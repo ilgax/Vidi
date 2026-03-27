@@ -1,19 +1,30 @@
 import logging
+import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Annotated
+from typing import Annotated, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.limiter import limiter
-from app.core.permissions import assert_student_owned_by_teacher, require_teacher
+from app.core.permissions import assert_device_owned_by_teacher, assert_student_owned_by_teacher, require_teacher
 from app.core.security import hash_password
 from app.database import get_session
+from app.models.alert import Alert
+from app.models.block_rule import BlockRule
+from app.models.device import Device
+from app.models.schedule import Schedule
+from app.models.dns_log import DnsLog
 from app.models.enrollment_token import EnrollmentToken
 from app.models.user import User
 from app.schemas import DataResponse
+from app.schemas.alert import AlertRead, AlertUpdate
+from app.schemas.block_rule import BlockRuleCreate, BlockRuleRead
+from app.schemas.schedule import ScheduleCreate, ScheduleRead, ScheduleUpdate
+from app.schemas.device import DeviceRead, DeviceUpdate
+from app.schemas.dns_log import DNSLogRead
 from app.schemas.token import EnrollmentTokenRead, TokenCreate
 from app.schemas.user import UserCreate, UserRead, UserUpdate
 
@@ -123,14 +134,14 @@ async def update_student(
     return DataResponse(data=UserRead.model_validate(student))
 
 
-@router.delete("/students/{student_id}", response_model=DataResponse[None])
+@router.delete("/students/{student_id}", response_model=DataResponse[dict])
 @limiter.limit("100/minute")
 async def delete_student(
     request: Request,
     student_id: uuid.UUID,
     teacher: Annotated[User, Depends(require_teacher)],
     session: Annotated[AsyncSession, Depends(get_session)],
-) -> DataResponse[None]:
+) -> DataResponse[dict]:
     result = await session.execute(
         select(User).where(User.id == student_id, User.role == "student")
     )
@@ -144,7 +155,7 @@ async def delete_student(
     await session.commit()
 
     logger.info("Teacher %s soft-deleted student %s", teacher.id, student.id)
-    return DataResponse(data=None)
+    return DataResponse(data={})
 
 
 # ── Tokens ────────────────────────────────────────────────────────────────────
@@ -167,7 +178,7 @@ async def create_token(
     assert_student_owned_by_teacher(student, teacher)
 
     token = EnrollmentToken(
-        token=str(uuid.uuid4()),
+        token=secrets.token_urlsafe(6),
         student_id=body.student_id,
         created_by=teacher.id,
         expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
@@ -198,3 +209,350 @@ async def list_tokens(
     result = await session.execute(query)
     tokens = result.scalars().all()
     return DataResponse(data=[EnrollmentTokenRead.model_validate(t) for t in tokens])
+
+
+# ── Devices ───────────────────────────────────────────────────────────────────
+
+@router.get("/devices", response_model=DataResponse[list[DeviceRead]])
+@limiter.limit("100/minute")
+async def list_devices(
+    request: Request,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[list[DeviceRead]]:
+    query = select(Device).join(User, User.id == Device.student_id)
+    if teacher.role != "dev":
+        query = query.where(User.created_by == teacher.id)
+    result = await session.execute(query)
+    devices = result.scalars().all()
+    return DataResponse(data=[DeviceRead.model_validate(d) for d in devices])
+
+
+@router.get("/devices/{device_id}", response_model=DataResponse[DeviceRead])
+@limiter.limit("100/minute")
+async def get_device(
+    request: Request,
+    device_id: uuid.UUID,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[DeviceRead]:
+    result = await session.execute(
+        select(Device).where(Device.id == device_id)
+    )
+    device = result.scalar_one_or_none()
+    if device is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
+
+    await assert_device_owned_by_teacher(device, teacher, session)
+    return DataResponse(data=DeviceRead.model_validate(device))
+
+
+@router.put("/devices/{device_id}", response_model=DataResponse[DeviceRead])
+@limiter.limit("100/minute")
+async def update_device(
+    request: Request,
+    device_id: uuid.UUID,
+    body: DeviceUpdate,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[DeviceRead]:
+    result = await session.execute(
+        select(Device).where(Device.id == device_id)
+    )
+    device = result.scalar_one_or_none()
+    if device is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
+
+    await assert_device_owned_by_teacher(device, teacher, session)
+
+    if body.name is not None:
+        device.name = body.name
+    if body.grace_period_mins is not None:
+        device.grace_period_mins = body.grace_period_mins
+    if body.status is not None:
+        device.status = body.status
+
+    await session.commit()
+    await session.refresh(device)
+    return DataResponse(data=DeviceRead.model_validate(device))
+
+
+# ── DNS logs ──────────────────────────────────────────────────────────────────
+
+@router.get("/dns-logs", response_model=DataResponse[list[DNSLogRead]])
+@limiter.limit("100/minute")
+async def list_dns_logs(
+    request: Request,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    device_id: Annotated[Optional[uuid.UUID], Query()] = None,
+    domain: Annotated[Optional[str], Query()] = None,
+    since: Annotated[Optional[datetime], Query()] = None,
+    until: Annotated[Optional[datetime], Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> DataResponse[list[DNSLogRead]]:
+    query = (
+        select(DnsLog)
+        .join(Device, Device.id == DnsLog.device_id)
+        .join(User, User.id == Device.student_id)
+        .order_by(DnsLog.queried_at.desc())
+    )
+
+    if teacher.role != "dev":
+        query = query.where(User.created_by == teacher.id)
+
+    if device_id is not None:
+        query = query.where(DnsLog.device_id == device_id)
+    if domain is not None:
+        query = query.where(DnsLog.domain == domain)
+    if since is not None:
+        query = query.where(DnsLog.queried_at >= since)
+    if until is not None:
+        query = query.where(DnsLog.queried_at <= until)
+
+    query = query.offset(offset).limit(limit)
+
+    result = await session.execute(query)
+    logs = result.scalars().all()
+    return DataResponse(data=[DNSLogRead.model_validate(l) for l in logs])
+
+
+# ── Alerts ────────────────────────────────────────────────────────────────────
+
+@router.get("/alerts", response_model=DataResponse[list[AlertRead]])
+@limiter.limit("100/minute")
+async def list_alerts(
+    request: Request,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[list[AlertRead]]:
+    query = (
+        select(Alert)
+        .join(Device, Device.id == Alert.device_id)
+        .join(User, User.id == Device.student_id)
+        .where(Alert.resolved_at.is_(None))
+        .order_by(Alert.triggered_at.desc())
+    )
+    if teacher.role != "dev":
+        query = query.where(User.created_by == teacher.id)
+
+    result = await session.execute(query)
+    alerts = result.scalars().all()
+    return DataResponse(data=[AlertRead.model_validate(a) for a in alerts])
+
+
+@router.put("/alerts/{alert_id}", response_model=DataResponse[AlertRead])
+@limiter.limit("100/minute")
+async def update_alert(
+    request: Request,
+    alert_id: uuid.UUID,
+    body: AlertUpdate,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[AlertRead]:
+    result = await session.execute(
+        select(Alert).where(Alert.id == alert_id)
+    )
+    alert = result.scalar_one_or_none()
+    if alert is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Alert not found")
+
+    await assert_device_owned_by_teacher(
+        (await session.execute(select(Device).where(Device.id == alert.device_id))).scalar_one(),
+        teacher,
+        session,
+    )
+
+    if body.acknowledged is not None:
+        alert.acknowledged = body.acknowledged
+    if body.resolved_at is not None:
+        alert.resolved_at = body.resolved_at
+
+    await session.commit()
+    await session.refresh(alert)
+    return DataResponse(data=AlertRead.model_validate(alert))
+
+
+# ── Block rules ───────────────────────────────────────────────────────────────
+
+@router.get("/blocks", response_model=DataResponse[list[BlockRuleRead]])
+@limiter.limit("100/minute")
+async def list_blocks(
+    request: Request,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[list[BlockRuleRead]]:
+    query = select(BlockRule).where(BlockRule.active == True)  # noqa: E712
+    if teacher.role != "dev":
+        query = query.where(BlockRule.created_by == teacher.id)
+    result = await session.execute(query)
+    rules = result.scalars().all()
+    return DataResponse(data=[BlockRuleRead.model_validate(r) for r in rules])
+
+
+@router.post("/blocks", response_model=DataResponse[BlockRuleRead], status_code=status.HTTP_201_CREATED)
+@limiter.limit("100/minute")
+async def create_block(
+    request: Request,
+    body: BlockRuleCreate,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[BlockRuleRead]:
+    # If scoped to a specific student, verify ownership
+    if body.student_id is not None:
+        result = await session.execute(
+            select(User).where(User.id == body.student_id, User.role == "student")
+        )
+        student = result.scalar_one_or_none()
+        if student is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found")
+        assert_student_owned_by_teacher(student, teacher)
+
+    rule = BlockRule(
+        domain=body.domain,
+        student_id=body.student_id,
+        created_by=teacher.id,
+    )
+    session.add(rule)
+    await session.commit()
+    await session.refresh(rule)
+
+    logger.info("Teacher %s created block rule for domain %s", teacher.id, body.domain)
+    return DataResponse(data=BlockRuleRead.model_validate(rule))
+
+
+@router.delete("/blocks/{block_id}", response_model=DataResponse[dict])
+@limiter.limit("100/minute")
+async def delete_block(
+    request: Request,
+    block_id: uuid.UUID,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[dict]:
+    result = await session.execute(
+        select(BlockRule).where(BlockRule.id == block_id)
+    )
+    rule = result.scalar_one_or_none()
+    if rule is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Block rule not found")
+
+    if teacher.role != "dev" and rule.created_by != teacher.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    await session.delete(rule)
+    await session.commit()
+
+    logger.info("Teacher %s deleted block rule %s", teacher.id, block_id)
+    return DataResponse(data={})
+
+
+# ── Schedules ─────────────────────────────────────────────────────────────────
+
+@router.get("/schedules", response_model=DataResponse[list[ScheduleRead]])
+@limiter.limit("100/minute")
+async def list_schedules(
+    request: Request,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[list[ScheduleRead]]:
+    query = select(Schedule).join(User, User.id == Schedule.student_id)
+    if teacher.role != "dev":
+        query = query.where(User.created_by == teacher.id)
+    result = await session.execute(query)
+    schedules = result.scalars().all()
+    return DataResponse(data=[ScheduleRead.model_validate(s) for s in schedules])
+
+
+@router.post("/schedules", response_model=DataResponse[ScheduleRead], status_code=status.HTTP_201_CREATED)
+@limiter.limit("100/minute")
+async def create_schedule(
+    request: Request,
+    body: ScheduleCreate,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[ScheduleRead]:
+    result = await session.execute(
+        select(User).where(User.id == body.student_id, User.role == "student")
+    )
+    student = result.scalar_one_or_none()
+    if student is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found")
+
+    assert_student_owned_by_teacher(student, teacher)
+
+    schedule = Schedule(
+        student_id=body.student_id,
+        days_of_week=body.days_of_week,
+        start_time=body.start_time,
+        end_time=body.end_time,
+        timezone=body.timezone,
+    )
+    session.add(schedule)
+    await session.commit()
+    await session.refresh(schedule)
+
+    logger.info("Teacher %s created schedule for student %s", teacher.id, body.student_id)
+    return DataResponse(data=ScheduleRead.model_validate(schedule))
+
+
+@router.put("/schedules/{schedule_id}", response_model=DataResponse[ScheduleRead])
+@limiter.limit("100/minute")
+async def update_schedule(
+    request: Request,
+    schedule_id: uuid.UUID,
+    body: ScheduleUpdate,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[ScheduleRead]:
+    result = await session.execute(
+        select(Schedule).where(Schedule.id == schedule_id)
+    )
+    schedule = result.scalar_one_or_none()
+    if schedule is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Schedule not found")
+
+    result = await session.execute(
+        select(User).where(User.id == schedule.student_id)
+    )
+    assert_student_owned_by_teacher(result.scalar_one(), teacher)
+
+    if body.days_of_week is not None:
+        schedule.days_of_week = body.days_of_week
+    if body.start_time is not None:
+        schedule.start_time = body.start_time
+    if body.end_time is not None:
+        schedule.end_time = body.end_time
+    if body.timezone is not None:
+        schedule.timezone = body.timezone
+
+    await session.commit()
+    await session.refresh(schedule)
+    return DataResponse(data=ScheduleRead.model_validate(schedule))
+
+
+@router.delete("/schedules/{schedule_id}", response_model=DataResponse[dict])
+@limiter.limit("100/minute")
+async def delete_schedule(
+    request: Request,
+    schedule_id: uuid.UUID,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[dict]:
+    result = await session.execute(
+        select(Schedule).where(Schedule.id == schedule_id)
+    )
+    schedule = result.scalar_one_or_none()
+    if schedule is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Schedule not found")
+
+    result = await session.execute(
+        select(User).where(User.id == schedule.student_id)
+    )
+    assert_student_owned_by_teacher(result.scalar_one(), teacher)
+
+    await session.delete(schedule)
+    await session.commit()
+
+    logger.info("Teacher %s deleted schedule %s", teacher.id, schedule_id)
+    return DataResponse(data={})

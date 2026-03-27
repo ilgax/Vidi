@@ -14,7 +14,6 @@ build/
 
 # PyCharm
 .idea/
-main.py
 
 # AI/Claude tooling
 .ai/
@@ -26,3 +25,4 @@ postgres_data/
 
 # Test artifacts
 *.pyc
+!/CLAUDE.md

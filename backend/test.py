@@ -5,12 +5,14 @@ Run inside the container: docker compose exec backend python test.py
 
 import asyncio
 import sys
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import httpx
 from sqlalchemy import delete, select, update
 
 from app.database import async_session_factory
+from app.models.alert import Alert
 from app.models.device import Device
 from app.models.enrollment_token import EnrollmentToken
 
@@ -19,6 +21,7 @@ DEV_EMAIL = "79969769+ilgax@users.noreply.github.com"
 DEV_PASSWORD = "changethisinproduction"
 TEST_DEVICE_ID = "00000000-0000-0000-0000-000000000002"
 TEST_ENROLLMENT_TOKEN = "00000000-0000-0000-0000-000000000003"
+TEST_ALERT_ID = "00000000-0000-0000-0000-000000000004"
 
 PASS = "\033[92mPASS\033[0m"
 FAIL = "\033[91mFAIL\033[0m"
@@ -63,6 +66,17 @@ async def _reset_test_data() -> None:
         await session.execute(
             delete(User).where(User.email.in_(test_emails))
         )
+        # Re-seed test alert
+        await session.execute(
+            delete(Alert).where(Alert.id == uuid.UUID(TEST_ALERT_ID))
+        )
+        session.add(Alert(
+            id=uuid.UUID(TEST_ALERT_ID),
+            device_id=uuid.UUID(TEST_DEVICE_ID),
+            type="vpn_suspected",
+            score=5,
+            acknowledged=False,
+        ))
         await session.commit()
 
 
@@ -279,6 +293,201 @@ r = client.post("/api/teacher/tokens", headers=auth_headers, json={
     "student_id": "00000000-0000-0000-0000-999999999999",
 })
 check_response("POST /api/teacher/tokens unknown student returns 404", r, 404)
+
+# ── Teacher: devices ──────────────────────────────────────────────────────────
+section("Teacher: devices")
+
+r = client.get("/api/teacher/devices", headers=auth_headers)
+if check_response("GET /api/teacher/devices returns 200", r, 200):
+    check("data is a list", isinstance(r.json().get("data"), list))
+    check("pre-seeded device in list", any(
+        d.get("id") == TEST_DEVICE_ID for d in r.json().get("data", [])
+    ))
+
+r = client.get(f"/api/teacher/devices/{TEST_DEVICE_ID}", headers=auth_headers)
+if check_response("GET /api/teacher/devices/{id} returns 200", r, 200):
+    d = r.json().get("data", {})
+    check("udid matches", d.get("udid") == "TEST-DEVICE-UDID-001")
+    check("platform is ios", d.get("platform") == "ios")
+
+r = client.put(f"/api/teacher/devices/{TEST_DEVICE_ID}", headers=auth_headers, json={
+    "name": "Updated iPad",
+    "grace_period_mins": 20,
+})
+if check_response("PUT /api/teacher/devices/{id} returns 200", r, 200):
+    d = r.json().get("data", {})
+    check("name updated", d.get("name") == "Updated iPad")
+    check("grace_period_mins updated", d.get("grace_period_mins") == 20)
+
+r = client.get(f"/api/teacher/devices/00000000-0000-0000-0000-999999999999", headers=auth_headers)
+check_response("GET /api/teacher/devices unknown returns 404", r, 404)
+
+# ── Teacher: dns-logs ─────────────────────────────────────────────────────────
+section("Teacher: dns-logs")
+
+r = client.get("/api/teacher/dns-logs", headers=auth_headers)
+if check_response("GET /api/teacher/dns-logs returns 200", r, 200):
+    logs = r.json().get("data", [])
+    check("data is a list", isinstance(logs, list))
+    check("list is non-empty", len(logs) > 0)
+    check("logs ordered newest first", len(logs) < 2 or logs[0]["queried_at"] >= logs[-1]["queried_at"])
+
+# Filter by device
+r = client.get(f"/api/teacher/dns-logs?device_id={TEST_DEVICE_ID}", headers=auth_headers)
+if check_response("GET /api/teacher/dns-logs?device_id= returns 200", r, 200):
+    logs = r.json().get("data", [])
+    check("all logs belong to device", all(l["device_id"] == TEST_DEVICE_ID for l in logs))
+
+# Filter by domain
+r = client.get("/api/teacher/dns-logs?domain=instagram.com", headers=auth_headers)
+if check_response("GET /api/teacher/dns-logs?domain= returns 200", r, 200):
+    logs = r.json().get("data", [])
+    check("all logs match domain", all(l["domain"] == "instagram.com" for l in logs))
+
+# Pagination
+r = client.get("/api/teacher/dns-logs?limit=1&offset=0", headers=auth_headers)
+if check_response("GET /api/teacher/dns-logs?limit=1 returns 200", r, 200):
+    check("returns at most 1 result", len(r.json().get("data", [])) <= 1)
+
+# Unauthenticated
+r = client.get("/api/teacher/dns-logs")
+check_response("GET /api/teacher/dns-logs without token returns 401", r, 401)
+
+# ── Teacher: alerts ───────────────────────────────────────────────────────────
+section("Teacher: alerts")
+
+r = client.get("/api/teacher/alerts", headers=auth_headers)
+if check_response("GET /api/teacher/alerts returns 200", r, 200):
+    alerts = r.json().get("data", [])
+    check("data is a list", isinstance(alerts, list))
+    check("test alert in list", any(a.get("id") == TEST_ALERT_ID for a in alerts))
+
+# Acknowledge alert
+r = client.put(f"/api/teacher/alerts/{TEST_ALERT_ID}", headers=auth_headers, json={
+    "acknowledged": True,
+})
+if check_response("PUT /api/teacher/alerts/{id} acknowledge returns 200", r, 200):
+    check("acknowledged is true", r.json().get("data", {}).get("acknowledged") is True)
+
+# Resolve alert
+r = client.put(f"/api/teacher/alerts/{TEST_ALERT_ID}", headers=auth_headers, json={
+    "resolved_at": datetime.now(timezone.utc).isoformat(),
+})
+if check_response("PUT /api/teacher/alerts/{id} resolve returns 200", r, 200):
+    check("resolved_at is set", r.json().get("data", {}).get("resolved_at") is not None)
+
+# Resolved alert should no longer appear in list
+r = client.get("/api/teacher/alerts", headers=auth_headers)
+ids = [a.get("id") for a in r.json().get("data", [])]
+check("Resolved alert not in list", TEST_ALERT_ID not in ids)
+
+# Unknown alert
+r = client.put(f"/api/teacher/alerts/00000000-0000-0000-0000-999999999999",
+               headers=auth_headers, json={"acknowledged": True})
+check_response("PUT /api/teacher/alerts unknown returns 404", r, 404)
+
+# ── Teacher: blocks ───────────────────────────────────────────────────────────
+section("Teacher: blocks")
+
+r = client.get("/api/teacher/blocks", headers=auth_headers)
+if check_response("GET /api/teacher/blocks returns 200", r, 200):
+    check("data is a list", isinstance(r.json().get("data"), list))
+
+# Global block rule
+r = client.post("/api/teacher/blocks", headers=auth_headers, json={
+    "domain": "tiktok.com",
+})
+if check_response("POST /api/teacher/blocks returns 201", r, 201):
+    block = r.json().get("data", {})
+    check("domain matches", block.get("domain") == "tiktok.com")
+    check("student_id is null", block.get("student_id") is None)
+    block_id = block.get("id")
+else:
+    block_id = None
+
+# List should include the new rule
+r = client.get("/api/teacher/blocks", headers=auth_headers)
+if r.status_code == 200 and block_id:
+    ids = [b.get("id") for b in r.json().get("data", [])]
+    check("new block in list", block_id in ids)
+
+# Delete
+if block_id:
+    r = client.delete(f"/api/teacher/blocks/{block_id}", headers=auth_headers)
+    check_response("DELETE /api/teacher/blocks/{id} returns 200", r, 200)
+
+    r = client.get("/api/teacher/blocks", headers=auth_headers)
+    ids = [b.get("id") for b in r.json().get("data", [])]
+    check("deleted block not in list", block_id not in ids)
+
+# Unknown block
+r = client.delete("/api/teacher/blocks/00000000-0000-0000-0000-999999999999", headers=auth_headers)
+check_response("DELETE /api/teacher/blocks unknown returns 404", r, 404)
+
+# ── Teacher: schedules ────────────────────────────────────────────────────────
+section("Teacher: schedules")
+
+r = client.get("/api/teacher/schedules", headers=auth_headers)
+if check_response("GET /api/teacher/schedules returns 200", r, 200):
+    check("data is a list", isinstance(r.json().get("data"), list))
+
+# Create a schedule (needs a valid student — use token_student_id if available)
+schedule_student_id = token_student_id  # created in tokens section
+if schedule_student_id:
+    r = client.post("/api/teacher/schedules", headers=auth_headers, json={
+        "student_id": schedule_student_id,
+        "days_of_week": [1, 2, 3, 4, 5],
+        "start_time": "09:00:00",
+        "end_time": "17:00:00",
+        "timezone": "Europe/Istanbul",
+    })
+    if check_response("POST /api/teacher/schedules returns 201", r, 201):
+        sched = r.json().get("data", {})
+        check("days_of_week matches", sched.get("days_of_week") == [1, 2, 3, 4, 5])
+        check("timezone matches", sched.get("timezone") == "Europe/Istanbul")
+        schedule_id = sched.get("id")
+    else:
+        schedule_id = None
+
+    if schedule_id:
+        # Update schedule
+        r = client.put(f"/api/teacher/schedules/{schedule_id}", headers=auth_headers, json={
+            "start_time": "08:00:00",
+            "end_time": "16:00:00",
+        })
+        if check_response("PUT /api/teacher/schedules/{id} returns 200", r, 200):
+            sched = r.json().get("data", {})
+            check("start_time updated", sched.get("start_time") == "08:00:00")
+            check("end_time updated", sched.get("end_time") == "16:00:00")
+
+        # Delete schedule
+        r = client.delete(f"/api/teacher/schedules/{schedule_id}", headers=auth_headers)
+        check_response("DELETE /api/teacher/schedules/{id} returns 200", r, 200)
+
+        r = client.get("/api/teacher/schedules", headers=auth_headers)
+        ids = [s.get("id") for s in r.json().get("data", [])]
+        check("deleted schedule not in list", schedule_id not in ids)
+else:
+    print("  SKIP  schedule tests — no test student available")
+
+# Invalid days_of_week value
+if schedule_student_id:
+    r = client.post("/api/teacher/schedules", headers=auth_headers, json={
+        "student_id": schedule_student_id,
+        "days_of_week": [7],
+        "start_time": "09:00:00",
+        "end_time": "17:00:00",
+        "timezone": "Europe/Istanbul",
+    })
+    check_response("POST /api/teacher/schedules invalid days returns 422", r, 422)
+
+# Unknown schedule
+r = client.put("/api/teacher/schedules/00000000-0000-0000-0000-999999999999",
+               headers=auth_headers, json={"start_time": "09:00:00"})
+check_response("PUT /api/teacher/schedules unknown returns 404", r, 404)
+
+r = client.delete("/api/teacher/schedules/00000000-0000-0000-0000-999999999999", headers=auth_headers)
+check_response("DELETE /api/teacher/schedules unknown returns 404", r, 404)
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 print(f"\n{'─' * 40}")
