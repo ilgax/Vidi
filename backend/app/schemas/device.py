@@ -1,0 +1,30 @@
+import uuid
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
+
+
+class DeviceRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    student_id: uuid.UUID
+    udid: str
+    platform: str
+    name: str | None
+    model: str | None
+    os_version: str | None
+    last_checkin: datetime | None
+    last_ip: str | None
+    last_asn: str | None
+    last_ip_type: str | None
+    grace_period_mins: int
+    status: str
+    enrolled_at: datetime
+
+
+class DeviceUpdate(BaseModel):
+    name: str | None = None
+    grace_period_mins: int | None = None
+    status: Literal["active", "silent", "vpn_suspected", "removed"] | None = None

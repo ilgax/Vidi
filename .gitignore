@@ -1,0 +1,28 @@
+# Environment
+.env
+*.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# PyCharm
+.idea/
+main.py
+resume.txt
+
+# AI/Claude tooling
+.ai/
+.claude/
+
+# Docker
+postgres_data/
+
+# Test artifacts
+*.pyc

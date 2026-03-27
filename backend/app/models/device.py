@@ -1,0 +1,56 @@
+import uuid
+from datetime import datetime
+from typing import Optional
+
+from sqlalchemy import DateTime, ForeignKey, Integer, Text, Boolean, func, text
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.database import Base
+
+
+class Device(Base):
+    __tablename__ = "devices"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    student_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=False,
+    )
+    udid: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    # 'ios' | 'android'
+    platform: Mapped[str] = mapped_column(Text, nullable=False)
+    name: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    model: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    os_version: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    last_checkin: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_ip: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    last_asn: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # 'residential' | 'datacenter' | 'vpn' | 'tor' | 'unknown'
+    last_ip_type: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    grace_period_mins: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=10,
+        server_default=text("10"),
+    )
+    # 'active' | 'silent' | 'vpn_suspected' | 'removed'
+    status: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        default="active",
+        server_default=text("'active'"),
+    )
+    enrolled_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
