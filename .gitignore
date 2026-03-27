@@ -15,11 +15,11 @@ build/
 # PyCharm
 .idea/
 main.py
-resume.txt
 
 # AI/Claude tooling
 .ai/
 .claude/
+CLAUDE.md
 
 # Docker
 postgres_data/
