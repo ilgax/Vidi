@@ -22,6 +22,7 @@ DEV_PASSWORD = "changethisinproduction"
 TEST_DEVICE_ID = "00000000-0000-0000-0000-000000000002"
 TEST_ENROLLMENT_TOKEN = "test-enroll-1"
 TEST_ALERT_ID = "00000000-0000-0000-0000-000000000004"
+TEST_PROFILE_TOKEN_EXPIRED = "test-profile-exp-1"
 
 PASS = "\033[92mPASS\033[0m"
 FAIL = "\033[91mFAIL\033[0m"
@@ -32,23 +33,20 @@ failures = 0
 async def _reset_test_data() -> None:
     """Reset stateful test fixtures so the suite is idempotent across runs."""
     async with async_session_factory() as session:
-        # Find the device created by the enrollment test (may not exist on first run)
+        # Find devices created by enrollment tests (may not exist on first run)
         result = await session.execute(
-            select(Device.id).where(Device.udid == "NEW-DEVICE-UDID-001")
+            select(Device.id).where(Device.udid.in_(["NEW-DEVICE-UDID-001", "PROFILE-TEST-UDID-001"]))
         )
-        enrolled_device_id = result.scalar_one_or_none()
+        enrolled_device_ids = [row[0] for row in result.all()]
 
-        if enrolled_device_id is not None:
-            # NULL out device_id on ANY token still referencing this device —
-            # matching by device UUID rather than token string catches leftovers
-            # from previous runs that didn't clean up fully.
+        if enrolled_device_ids:
             await session.execute(
                 update(EnrollmentToken)
-                .where(EnrollmentToken.device_id == enrolled_device_id)
+                .where(EnrollmentToken.device_id.in_(enrolled_device_ids))
                 .values(device_id=None)
             )
             await session.execute(
-                delete(Device).where(Device.id == enrolled_device_id)
+                delete(Device).where(Device.id.in_(enrolled_device_ids))
             )
 
         # Reset the test enrollment token: mark unused and refresh expiry
@@ -58,6 +56,7 @@ async def _reset_test_data() -> None:
             .values(
                 used_at=None,
                 device_id=None,
+                pre_device_id=None,
                 expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
             )
         )
@@ -67,6 +66,7 @@ async def _reset_test_data() -> None:
             "student-a@example.com",
             "student-a-updated@example.com",
             "token-student@example.com",
+            "profile-student@example.com",
         ]
         student_ids_result = await session.execute(
             select(User.id).where(User.email.in_(test_emails))
@@ -92,6 +92,24 @@ async def _reset_test_data() -> None:
             score=5,
             acknowledged=False,
         ))
+
+        # Seed a pre-expired enrollment token for the profile 410 test.
+        # Needs a valid student_id — borrow the seeded test device's student.
+        result = await session.execute(
+            select(Device.student_id).where(Device.id == uuid.UUID(TEST_DEVICE_ID))
+        )
+        test_student_id = result.scalar_one_or_none()
+        if test_student_id is not None:
+            await session.execute(
+                delete(EnrollmentToken).where(EnrollmentToken.token == TEST_PROFILE_TOKEN_EXPIRED)
+            )
+            session.add(EnrollmentToken(
+                token=TEST_PROFILE_TOKEN_EXPIRED,
+                student_id=test_student_id,
+                created_by=test_student_id,
+                expires_at=datetime.now(timezone.utc) - timedelta(hours=1),
+            ))
+
         await session.commit()
 
 
@@ -513,6 +531,116 @@ check_response("PUT /api/teacher/schedules unknown returns 404", r, 404)
 
 r = client.delete("/api/teacher/schedules/00000000-0000-0000-0000-999999999999", headers=auth_headers)
 check_response("DELETE /api/teacher/schedules unknown returns 404", r, 404)
+
+# ── MDM profile download ──────────────────────────────────────────────────────
+section("MDM profile download")
+
+# Unknown token
+r = client.get("/api/mdm/profile/totally-invalid-token")
+check_response("GET /api/mdm/profile unknown token returns 404", r, 404)
+
+# Create a dedicated student + token for profile tests
+r = client.post("/api/teacher/students", headers=auth_headers, json={
+    "email": "profile-student@example.com",
+    "password": "testpassword123",
+    "role": "student",
+})
+profile_student_id = r.json().get("data", {}).get("id") if r.status_code == 201 else None
+
+profile_token: str | None = None
+if profile_student_id:
+    r = client.post("/api/teacher/tokens", headers=auth_headers, json={"student_id": profile_student_id})
+    profile_token = r.json().get("data", {}).get("token") if r.status_code == 201 else None
+
+def _extract_device_id(body: bytes) -> str:
+    """Pull the X-Device-ID value out of the mobileconfig XML."""
+    marker = b"<key>X-Device-ID</key>"
+    idx = body.find(marker)
+    if idx == -1:
+        return ""
+    rest = body[idx + len(marker):]
+    start = rest.find(b"<string>") + len(b"<string>")
+    end = rest.find(b"</string>")
+    return rest[start:end].decode()
+
+if profile_token:
+    # Valid token — first download assigns pre_device_id and returns .mobileconfig
+    r = client.get(f"/api/mdm/profile/{profile_token}")
+    if check_response("GET /api/mdm/profile/{token} returns 200", r, 200):
+        check("content-type is mobileconfig", r.headers.get("content-type", "").startswith("application/x-apple-aspen-config"))
+        check("content-disposition is attachment", "attachment" in r.headers.get("content-disposition", ""))
+        check("body is non-empty", len(r.content) > 0)
+        check("body is XML plist", r.content.startswith(b"<?xml"))
+        check("contains DNSSettings payload", b"com.apple.dnsSettings.managed" in r.content)
+        check("contains X-Device-ID header", b"X-Device-ID" in r.content)
+        first_device_id = _extract_device_id(r.content)
+    else:
+        first_device_id = ""
+
+    # Second download must return the same pre_device_id (idempotent)
+    r2 = client.get(f"/api/mdm/profile/{profile_token}")
+    if check_response("GET /api/mdm/profile second download returns 200", r2, 200):
+        second_device_id = _extract_device_id(r2.content)
+        check("same X-Device-ID on repeated download",
+              bool(first_device_id) and first_device_id == second_device_id,
+              f"{first_device_id!r} != {second_device_id!r}")
+
+    # Expired token — use the pre-seeded fixture (no asyncio.run needed)
+    r = client.get(f"/api/mdm/profile/{TEST_PROFILE_TOKEN_EXPIRED}")
+    check_response("GET /api/mdm/profile expired token returns 410", r, 410)
+
+    # Used token — consume profile_token via enroll, then try profile again
+    client.post("/api/mdm/enroll", json={
+        "token": profile_token,
+        "udid": "PROFILE-TEST-UDID-001",
+        "platform": "ios",
+    })
+    r = client.get(f"/api/mdm/profile/{profile_token}")
+    check_response("GET /api/mdm/profile used token returns 409", r, 409)
+else:
+    print("  SKIP  profile download tests — token creation failed")
+
+# ── Auth: account update ──────────────────────────────────────────────────────
+section("Auth: account update")
+
+# Wrong current password
+r = client.put("/api/auth/account", headers=auth_headers, json={
+    "current_password": "wrongpassword",
+    "new_password": "newpassword123",
+})
+check_response("PUT /api/auth/account wrong password returns 422", r, 422)
+
+# Valid email update (change then change back)
+r = client.put("/api/auth/account", headers=auth_headers, json={
+    "current_password": DEV_PASSWORD,
+    "new_email": "ilgax-updated@xcyn.dev",
+})
+if check_response("PUT /api/auth/account email update returns 200", r, 200):
+    check("email updated", r.json().get("data", {}).get("email") == "ilgax-updated@xcyn.dev")
+    # Revert
+    client.put("/api/auth/account", headers=auth_headers, json={
+        "current_password": DEV_PASSWORD,
+        "new_email": DEV_EMAIL,
+    })
+
+# Unauthenticated
+r = client.put("/api/auth/account", json={
+    "current_password": DEV_PASSWORD,
+    "new_email": "x@x.com",
+})
+check_response("PUT /api/auth/account without token returns 401", r, 401)
+
+# ── DNS blocks endpoint ───────────────────────────────────────────────────────
+section("DNS blocks endpoint")
+
+r = client.get("/api/dns/blocks")
+if check_response("GET /api/dns/blocks returns 200", r, 200):
+    blocks = r.json().get("data", None)
+    check("response is a list", isinstance(blocks, list))
+    # Each entry must have domain and device_id keys
+    if blocks:
+        check("entries have domain key", all("domain" in b for b in blocks))
+        check("entries have device_id key", all("device_id" in b for b in blocks))
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 print(f"\n{'─' * 40}")
