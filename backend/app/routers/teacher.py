@@ -24,7 +24,7 @@ from app.schemas.alert import AlertRead, AlertUpdate
 from app.schemas.block_rule import BlockRuleCreate, BlockRuleRead
 from app.schemas.schedule import ScheduleCreate, ScheduleRead, ScheduleUpdate
 from app.schemas.device import DeviceRead, DeviceUpdate
-from app.schemas.dns_log import DNSLogRead
+from app.schemas.dns_log import DNSLogPage, DNSLogRead
 from app.schemas.token import EnrollmentTokenRead, TokenCreate
 from app.schemas.user import UserCreate, UserRead, UserUpdate
 
@@ -279,7 +279,7 @@ async def update_device(
 
 # ── DNS logs ──────────────────────────────────────────────────────────────────
 
-@router.get("/dns-logs", response_model=DataResponse[list[DNSLogRead]])
+@router.get("/dns-logs", response_model=DataResponse[DNSLogPage])
 @limiter.limit("100/minute")
 async def list_dns_logs(
     request: Request,
@@ -290,18 +290,21 @@ async def list_dns_logs(
     since: Annotated[Optional[datetime], Query()] = None,
     until: Annotated[Optional[datetime], Query()] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    offset: Annotated[int, Query(ge=0)] = 0,
-) -> DataResponse[list[DNSLogRead]]:
+    before: Annotated[Optional[int], Query()] = None,
+) -> DataResponse[DNSLogPage]:
+    # Cursor-based pagination: scan backwards through bigserial id (newest first)
     query = (
         select(DnsLog)
         .join(Device, Device.id == DnsLog.device_id)
         .join(User, User.id == Device.student_id)
-        .order_by(DnsLog.queried_at.desc())
+        .order_by(DnsLog.id.desc())
     )
 
     if teacher.role != "dev":
         query = query.where(User.created_by == teacher.id)
 
+    if before is not None:
+        query = query.where(DnsLog.id < before)
     if device_id is not None:
         query = query.where(DnsLog.device_id == device_id)
     if domain is not None:
@@ -311,11 +314,17 @@ async def list_dns_logs(
     if until is not None:
         query = query.where(DnsLog.queried_at <= until)
 
-    query = query.offset(offset).limit(limit)
+    query = query.limit(limit)
 
     result = await session.execute(query)
     logs = result.scalars().all()
-    return DataResponse(data=[DNSLogRead.model_validate(l) for l in logs])
+
+    # Provide the next cursor only when a full page was returned — indicates more rows exist
+    next_cursor = logs[-1].id if len(logs) == limit else None
+    return DataResponse(data=DNSLogPage(
+        items=[DNSLogRead.model_validate(l) for l in logs],
+        next_cursor=next_cursor,
+    ))
 
 
 # ── Alerts ────────────────────────────────────────────────────────────────────

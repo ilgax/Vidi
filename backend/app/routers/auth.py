@@ -3,11 +3,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
+from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.permissions import get_current_user
-from app.core.security import create_access_token, verify_password
+from app.core.security import create_access_token, hash_password, verify_password
 from app.database import get_session
 from app.models.user import User
 from app.schemas import DataResponse
@@ -46,4 +47,39 @@ async def login(
 async def me(
     user: Annotated[User, Depends(get_current_user)],
 ) -> DataResponse[UserRead]:
+    return DataResponse(data=UserRead.model_validate(user))
+
+
+class AccountUpdate(BaseModel):
+    current_password: str
+    new_email: EmailStr | None = None
+    new_password: str | None = None
+
+
+@router.put("/account", response_model=DataResponse[UserRead])
+async def update_account(
+    body: AccountUpdate,
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[UserRead]:
+    if user.role == "student":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Students cannot edit account details")
+
+    if not verify_password(body.current_password, user.password_hash):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Current password is incorrect")
+
+    if body.new_email and body.new_email != user.email:
+        existing = await session.execute(
+            select(User).where(User.email == body.new_email, User.id != user.id)
+        )
+        if existing.scalar_one_or_none() is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already in use")
+        user.email = body.new_email
+
+    if body.new_password:
+        user.password_hash = hash_password(body.new_password)
+
+    await session.commit()
+    await session.refresh(user)
+    logger.info("Account updated for user %s", user.id)
     return DataResponse(data=UserRead.model_validate(user))

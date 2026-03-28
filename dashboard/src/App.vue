@@ -7,11 +7,13 @@
       </div>
       <nav class="flex-1 px-2 py-3 space-y-1">
         <RouterLink to="/" class="nav-link">Students</RouterLink>
+        <RouterLink to="/alerts" class="nav-link">Alerts</RouterLink>
         <RouterLink to="/blocks" class="nav-link">Blocks</RouterLink>
       </nav>
-      <div class="px-4 py-3 border-t border-gray-200 text-xs text-gray-500 truncate">
-        {{ auth.user?.email }}
-        <button @click="handleLogout" class="block mt-1 text-red-500 hover:text-red-700">
+      <div class="px-4 py-3 border-t border-gray-200 text-xs text-gray-500">
+        <span class="block truncate">{{ auth.user?.email }}</span>
+        <RouterLink to="/account" class="block mt-2 text-gray-500 hover:text-gray-800">Account</RouterLink>
+        <button @click="handleLogout" class="block mt-2 text-red-500 hover:text-red-700">
           Log out
         </button>
       </div>

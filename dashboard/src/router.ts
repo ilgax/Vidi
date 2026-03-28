@@ -7,7 +7,9 @@ const router = createRouter({
     { path: '/login', component: () => import('./views/LoginView.vue'), meta: { public: true } },
     { path: '/', component: () => import('./views/StudentsView.vue') },
     { path: '/students/:id', component: () => import('./views/StudentDetailView.vue') },
+    { path: '/alerts', component: () => import('./views/AlertsView.vue') },
     { path: '/blocks', component: () => import('./views/BlocksView.vue') },
+    { path: '/account', component: () => import('./views/AccountView.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })
@@ -19,12 +21,18 @@ router.beforeEach(async (to) => {
   if (auth.token && !auth.user) {
     try {
       await auth.fetchMe()
+      await auth.fetchPasskeyStatus()
     } catch {
       auth.logout()
     }
   }
 
   if (!to.meta.public && !auth.user) {
+    return '/login'
+  }
+
+  if (auth.user?.role === 'student') {
+    auth.logout()
     return '/login'
   }
 

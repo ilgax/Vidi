@@ -1,5 +1,7 @@
 import logging.config
+import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from typing import AsyncIterator
 
 from fastapi import FastAPI
@@ -12,8 +14,15 @@ from app.config import settings
 from app.core.limiter import limiter
 from app.core.security import hash_password
 from app.database import async_session_factory, engine
+from app.models.device import Device
+from app.models.enrollment_token import EnrollmentToken
 from app.models.user import User
 from app.schemas import DataResponse
+
+# Fixed UUIDs for test fixtures — stable across restarts so test.py can reference them
+_TEST_STUDENT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
+_TEST_DEVICE_ID = uuid.UUID("00000000-0000-0000-0000-000000000002")
+_TEST_ENROLLMENT_TOKEN = "test-enroll-1"
 
 logging.basicConfig(
     level=logging.INFO,
@@ -22,13 +31,14 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-async def _seed_dev_account() -> None:
+async def _seed_dev_account() -> User:
     async with async_session_factory() as session:
         result = await session.execute(
             select(User).where(User.email == settings.DEV_EMAIL)
         )
-        if result.scalar_one_or_none() is not None:
-            return
+        existing = result.scalar_one_or_none()
+        if existing is not None:
+            return existing
 
         dev = User(
             email=settings.DEV_EMAIL,
@@ -40,12 +50,58 @@ async def _seed_dev_account() -> None:
         dev.created_by = dev.id
         await session.commit()
         logger.info("Dev account created: %s", settings.DEV_EMAIL)
+        return dev
+
+
+async def _seed_test_fixtures(dev_id: uuid.UUID) -> None:
+    """Seed fixed-ID fixtures used by test.py. Idempotent — skips rows that already exist."""
+    async with async_session_factory() as session:
+        result = await session.execute(
+            select(User).where(User.id == _TEST_STUDENT_ID)
+        )
+        if result.scalar_one_or_none() is None:
+            session.add(User(
+                id=_TEST_STUDENT_ID,
+                email="test-student@mihru.dev",
+                password_hash=hash_password("testpassword"),
+                role="student",
+                created_by=dev_id,
+            ))
+            await session.flush()  # must exist before device FK resolves
+
+        result = await session.execute(
+            select(Device).where(Device.id == _TEST_DEVICE_ID)
+        )
+        if result.scalar_one_or_none() is None:
+            session.add(Device(
+                id=_TEST_DEVICE_ID,
+                student_id=_TEST_STUDENT_ID,
+                udid="TEST-DEVICE-UDID-001",
+                platform="ios",
+                name="Test iPad",
+            ))
+
+        result = await session.execute(
+            select(EnrollmentToken).where(EnrollmentToken.token == _TEST_ENROLLMENT_TOKEN)
+        )
+        if result.scalar_one_or_none() is None:
+            session.add(EnrollmentToken(
+                token=_TEST_ENROLLMENT_TOKEN,
+                student_id=_TEST_STUDENT_ID,
+                created_by=dev_id,
+                # Far-future expiry; test.py resets this to +15 min before each run
+                expires_at=datetime.now(timezone.utc) + timedelta(days=3650),
+            ))
+
+        await session.commit()
+        logger.info("Test fixtures seeded")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info("MiHRu backend starting up")
-    await _seed_dev_account()
+    dev = await _seed_dev_account()
+    await _seed_test_fixtures(dev.id)
     yield
     await engine.dispose()
     logger.info("MiHRu backend shutting down")
@@ -72,9 +128,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-from app.routers import auth, dns, mdm, teacher
+from app.routers import auth, dns, mdm, passkey, teacher
 
 app.include_router(auth.router)
+app.include_router(passkey.router)
 app.include_router(dns.router)
 app.include_router(mdm.router)
 app.include_router(teacher.router)

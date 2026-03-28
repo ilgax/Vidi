@@ -1,0 +1,289 @@
+"""
+WebAuthn / Passkey authentication.
+
+Registration flow (requires existing JWT session — teacher registers their passkey):
+  POST /api/auth/passkey/register/begin    → registration options
+  POST /api/auth/passkey/register/complete → verify attestation, store credential
+
+Authentication flow (public — replaces password for returning users):
+  POST /api/auth/passkey/auth/begin        → authentication options + session_key
+  POST /api/auth/passkey/auth/complete     → verify assertion, return JWT
+
+Uses a discoverable credential strategy (allow_credentials=[]) so the browser
+(Chrome / Samsung Internet on Galaxy Tab) automatically offers stored passkeys
+for this RP without needing to type an email first.
+"""
+
+import json
+import logging
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import settings
+from app.core.permissions import get_current_user
+from app.core.security import create_access_token
+from app.database import get_session
+from app.models.passkey_credential import PasskeyCredential
+from app.models.user import User
+from app.schemas import DataResponse
+from app.schemas.token import TokenRead
+
+try:
+    from webauthn import (
+        base64url_to_bytes,
+        generate_authentication_options,
+        generate_registration_options,
+        options_to_json,
+        verify_authentication_response,
+        verify_registration_response,
+    )
+    from webauthn.helpers.structs import (
+        AuthenticatorAssertionResponse,
+        AuthenticatorAttestationResponse,
+        AuthenticatorSelectionCriteria,
+        AuthenticationCredential,
+        PublicKeyCredentialDescriptor,
+        RegistrationCredential,
+        ResidentKeyRequirement,
+        UserVerificationRequirement,
+    )
+except ImportError as exc:  # pragma: no cover
+    raise RuntimeError("webauthn package is required: pip install webauthn==2.2.0") from exc
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/auth/passkey", tags=["passkey"])
+
+# ── In-memory challenge stores ───────────────────────────────────────────────
+# Keyed by user_id (registration) or a random session_key (authentication).
+# Entries expire after CHALLENGE_TTL and are pruned lazily on each access.
+
+_CHALLENGE_TTL = timedelta(minutes=5)
+_reg_challenges: dict[str, tuple[bytes, datetime]] = {}
+_auth_challenges: dict[str, tuple[bytes, datetime]] = {}
+
+
+def _store_challenge(store: dict[str, tuple[bytes, datetime]], key: str, challenge: bytes) -> None:
+    now = datetime.now(timezone.utc)
+    expired = [k for k, (_, exp) in store.items() if exp < now]
+    for k in expired:
+        del store[k]
+    store[key] = (challenge, now + _CHALLENGE_TTL)
+
+
+def _pop_challenge(store: dict[str, tuple[bytes, datetime]], key: str) -> bytes:
+    now = datetime.now(timezone.utc)
+    entry = store.pop(key, None)
+    if entry is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Challenge not found or expired")
+    challenge, exp = entry
+    if exp < now:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Challenge expired")
+    return challenge
+
+
+# ── Status ───────────────────────────────────────────────────────────────────
+
+@router.get("/credentials", response_model=DataResponse[dict])
+async def list_credentials(
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[dict]:
+    """Return how many passkeys the current user has registered."""
+    result = await session.execute(
+        select(PasskeyCredential).where(PasskeyCredential.user_id == user.id)
+    )
+    count = len(result.scalars().all())
+    return DataResponse(data={"count": count})
+
+
+@router.delete("/credentials", response_model=DataResponse[dict])
+async def delete_credentials(
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[dict]:
+    """Remove all passkeys for the current user."""
+    from sqlalchemy import delete as sql_delete
+    await session.execute(
+        sql_delete(PasskeyCredential).where(PasskeyCredential.user_id == user.id)
+    )
+    await session.commit()
+    logger.info("All passkeys deleted for user %s", user.id)
+    return DataResponse(data={"deleted": True})
+
+
+# ── Registration ─────────────────────────────────────────────────────────────
+
+@router.post("/register/begin", response_model=DataResponse[dict])
+async def register_begin(
+    user: Annotated[User, Depends(get_current_user)],
+) -> DataResponse[dict]:
+    """Generate WebAuthn registration options. Requires an active JWT session."""
+    if user.role == "student":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Students cannot register passkeys")
+
+    options = generate_registration_options(
+        rp_id=settings.RP_ID,
+        rp_name=settings.RP_NAME,
+        user_id=str(user.id).encode(),
+        user_name=user.email,
+        user_display_name=user.email,
+        authenticator_selection=AuthenticatorSelectionCriteria(
+            resident_key=ResidentKeyRequirement.PREFERRED,
+            user_verification=UserVerificationRequirement.REQUIRED,
+        ),
+    )
+
+    _store_challenge(_reg_challenges, str(user.id), options.challenge)
+    return DataResponse(data=json.loads(options_to_json(options)))
+
+
+@router.post("/register/complete", response_model=DataResponse[dict])
+async def register_complete(
+    request: Request,
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[dict]:
+    """Verify attestation and persist the new passkey credential."""
+    body: dict[str, Any] = await request.json()
+    challenge = _pop_challenge(_reg_challenges, str(user.id))
+
+    try:
+        # Build RegistrationCredential from the camelCase JSON the browser sends.
+        # In py_webauthn 2.7+ all binary fields are bytes, not Base64URLStrings.
+        resp = body["response"]
+        reg_credential = RegistrationCredential(
+            id=body["id"],
+            raw_id=base64url_to_bytes(body["rawId"]),
+            response=AuthenticatorAttestationResponse(
+                client_data_json=base64url_to_bytes(resp["clientDataJSON"]),
+                attestation_object=base64url_to_bytes(resp["attestationObject"]),
+                transports=resp.get("transports"),
+            ),
+        )
+        verification = verify_registration_response(
+            credential=reg_credential,
+            expected_challenge=challenge,
+            expected_rp_id=settings.RP_ID,
+            expected_origin=settings.RP_ORIGIN,
+        )
+    except Exception as exc:
+        logger.warning("Passkey registration failed for user %s: %s", user.id, exc)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Passkey registration failed")
+
+    cred = PasskeyCredential(
+        user_id=user.id,
+        credential_id=verification.credential_id,
+        public_key=verification.credential_public_key,
+        sign_count=verification.sign_count,
+        aaguid=str(verification.aaguid) if verification.aaguid else "",
+    )
+    session.add(cred)
+    await session.commit()
+
+    logger.info("Passkey registered for user %s (aaguid=%s)", user.id, cred.aaguid)
+    return DataResponse(data={"registered": True})
+
+
+# ── Authentication ────────────────────────────────────────────────────────────
+
+class _AuthBeginData(BaseModel):
+    options: dict[str, Any]
+    session_key: str
+
+
+@router.post("/auth/begin", response_model=DataResponse[_AuthBeginData])
+async def auth_begin() -> DataResponse[_AuthBeginData]:
+    """
+    Generate WebAuthn authentication options.
+
+    Uses empty allow_credentials (discoverable/resident key) so the browser
+    prompts all available passkeys for this RP — no email required.
+    Returns a session_key that must be echoed back in auth/complete.
+    """
+    options = generate_authentication_options(
+        rp_id=settings.RP_ID,
+        allow_credentials=[],
+        user_verification=UserVerificationRequirement.REQUIRED,
+    )
+
+    session_key = str(uuid.uuid4())
+    _store_challenge(_auth_challenges, session_key, options.challenge)
+
+    return DataResponse(data=_AuthBeginData(
+        options=json.loads(options_to_json(options)),
+        session_key=session_key,
+    ))
+
+
+class _AuthCompleteBody(BaseModel):
+    session_key: str
+    credential: dict[str, Any]
+
+
+@router.post("/auth/complete", response_model=TokenRead)
+async def auth_complete(
+    body: _AuthCompleteBody,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> TokenRead:
+    """Verify the WebAuthn assertion and return a JWT on success."""
+    challenge = _pop_challenge(_auth_challenges, body.session_key)
+
+    cred_body = body.credential
+    try:
+        resp = cred_body["response"]
+        raw_id_bytes = base64url_to_bytes(cred_body["rawId"])
+        user_handle_raw = resp.get("userHandle")
+        auth_credential = AuthenticationCredential(
+            id=cred_body["id"],
+            raw_id=raw_id_bytes,
+            response=AuthenticatorAssertionResponse(
+                client_data_json=base64url_to_bytes(resp["clientDataJSON"]),
+                authenticator_data=base64url_to_bytes(resp["authenticatorData"]),
+                signature=base64url_to_bytes(resp["signature"]),
+                user_handle=base64url_to_bytes(user_handle_raw) if user_handle_raw else None,
+            ),
+        )
+    except (KeyError, TypeError) as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid credential format")
+
+    result = await session.execute(
+        select(PasskeyCredential).where(PasskeyCredential.credential_id == raw_id_bytes)
+    )
+    stored = result.scalar_one_or_none()
+    if stored is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Passkey not recognised")
+
+    try:
+        verification = verify_authentication_response(
+            credential=auth_credential,
+            expected_challenge=challenge,
+            expected_rp_id=settings.RP_ID,
+            expected_origin=settings.RP_ORIGIN,
+            credential_public_key=stored.public_key,
+            credential_current_sign_count=stored.sign_count,
+        )
+    except Exception as exc:
+        logger.warning("Passkey authentication failed (credential_id=%s): %s", cred_id_bytes.hex(), exc)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Passkey verification failed")
+
+    # Update the sign count — a lower count on the next login signals a cloned authenticator
+    stored.sign_count = verification.new_sign_count
+
+    result = await session.execute(
+        select(User).where(User.id == stored.user_id, User.is_active == True)  # noqa: E712
+    )
+    user = result.scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive")
+
+    await session.commit()
+
+    token = create_access_token(subject=str(user.id))
+    logger.info("User %s authenticated via passkey", user.id)
+    return TokenRead(access_token=token)

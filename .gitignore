@@ -18,6 +18,7 @@ build/
 # AI/Claude tooling
 .ai/
 .claude/
+CLAUDE.md
 
 # Docker
 postgres_data/

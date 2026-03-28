@@ -20,7 +20,7 @@ BASE = "http://localhost:8000"
 DEV_EMAIL = "79969769+ilgax@users.noreply.github.com"
 DEV_PASSWORD = "changethisinproduction"
 TEST_DEVICE_ID = "00000000-0000-0000-0000-000000000002"
-TEST_ENROLLMENT_TOKEN = "00000000-0000-0000-0000-000000000003"
+TEST_ENROLLMENT_TOKEN = "test-enroll-1"
 TEST_ALERT_ID = "00000000-0000-0000-0000-000000000004"
 
 PASS = "\033[92mPASS\033[0m"
@@ -32,7 +32,26 @@ failures = 0
 async def _reset_test_data() -> None:
     """Reset stateful test fixtures so the suite is idempotent across runs."""
     async with async_session_factory() as session:
-        # Must NULL out device_id on the token BEFORE deleting the device (FK constraint)
+        # Find the device created by the enrollment test (may not exist on first run)
+        result = await session.execute(
+            select(Device.id).where(Device.udid == "NEW-DEVICE-UDID-001")
+        )
+        enrolled_device_id = result.scalar_one_or_none()
+
+        if enrolled_device_id is not None:
+            # NULL out device_id on ANY token still referencing this device —
+            # matching by device UUID rather than token string catches leftovers
+            # from previous runs that didn't clean up fully.
+            await session.execute(
+                update(EnrollmentToken)
+                .where(EnrollmentToken.device_id == enrolled_device_id)
+                .values(device_id=None)
+            )
+            await session.execute(
+                delete(Device).where(Device.id == enrolled_device_id)
+            )
+
+        # Reset the test enrollment token: mark unused and refresh expiry
         await session.execute(
             update(EnrollmentToken)
             .where(EnrollmentToken.token == TEST_ENROLLMENT_TOKEN)
@@ -41,10 +60,6 @@ async def _reset_test_data() -> None:
                 device_id=None,
                 expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
             )
-        )
-        # Now safe to delete the enrolled device
-        await session.execute(
-            delete(Device).where(Device.udid == "NEW-DEVICE-UDID-001")
         )
         # Remove enrollment tokens for test students before deleting the students
         from app.models.user import User
@@ -327,27 +342,37 @@ section("Teacher: dns-logs")
 
 r = client.get("/api/teacher/dns-logs", headers=auth_headers)
 if check_response("GET /api/teacher/dns-logs returns 200", r, 200):
-    logs = r.json().get("data", [])
-    check("data is a list", isinstance(logs, list))
+    page = r.json().get("data", {})
+    logs = page.get("items", [])
+    check("data has items list", isinstance(logs, list))
     check("list is non-empty", len(logs) > 0)
-    check("logs ordered newest first", len(logs) < 2 or logs[0]["queried_at"] >= logs[-1]["queried_at"])
+    check("logs ordered newest first", len(logs) < 2 or logs[0]["id"] >= logs[-1]["id"])
 
 # Filter by device
 r = client.get(f"/api/teacher/dns-logs?device_id={TEST_DEVICE_ID}", headers=auth_headers)
 if check_response("GET /api/teacher/dns-logs?device_id= returns 200", r, 200):
-    logs = r.json().get("data", [])
+    logs = r.json().get("data", {}).get("items", [])
     check("all logs belong to device", all(l["device_id"] == TEST_DEVICE_ID for l in logs))
 
 # Filter by domain
 r = client.get("/api/teacher/dns-logs?domain=instagram.com", headers=auth_headers)
 if check_response("GET /api/teacher/dns-logs?domain= returns 200", r, 200):
-    logs = r.json().get("data", [])
+    logs = r.json().get("data", {}).get("items", [])
     check("all logs match domain", all(l["domain"] == "instagram.com" for l in logs))
 
-# Pagination
-r = client.get("/api/teacher/dns-logs?limit=1&offset=0", headers=auth_headers)
+# Cursor pagination: fetch first page then walk to next
+r = client.get("/api/teacher/dns-logs?limit=1", headers=auth_headers)
 if check_response("GET /api/teacher/dns-logs?limit=1 returns 200", r, 200):
-    check("returns at most 1 result", len(r.json().get("data", [])) <= 1)
+    page = r.json().get("data", {})
+    check("returns at most 1 item", len(page.get("items", [])) <= 1)
+    cursor = page.get("next_cursor")
+    check("next_cursor is set when full page returned", cursor is not None)
+
+    if cursor is not None:
+        r2 = client.get(f"/api/teacher/dns-logs?limit=1&before={cursor}", headers=auth_headers)
+        if check_response("GET /api/teacher/dns-logs?before= returns 200", r2, 200):
+            items2 = r2.json().get("data", {}).get("items", [])
+            check("cursor returns older results", not items2 or items2[0]["id"] < cursor)
 
 # Unauthenticated
 r = client.get("/api/teacher/dns-logs")
