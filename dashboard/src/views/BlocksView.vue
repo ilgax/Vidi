@@ -1,6 +1,6 @@
 <template>
   <div class="space-y-6">
-    <h2 class="text-lg font-semibold text-gray-900">Block rules</h2>
+    <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Block rules</h2>
 
     <div class="flex gap-2">
       <input
@@ -14,13 +14,13 @@
         {{ adding ? '…' : 'Block domain' }}
       </button>
     </div>
-    <p v-if="addError" class="text-sm text-red-600">{{ addError }}</p>
+    <p v-if="addError" class="text-sm text-red-600 dark:text-red-400">{{ addError }}</p>
 
-    <div v-if="loading" class="text-sm text-gray-500">Loading…</div>
-    <div v-else-if="blocks.length === 0" class="text-sm text-gray-500">No block rules.</div>
+    <div v-if="loading" class="text-sm text-gray-500 dark:text-gray-400">Loading…</div>
+    <div v-else-if="blocks.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No block rules.</div>
 
-    <table v-else class="w-full text-sm border border-gray-200 rounded bg-white">
-      <thead class="bg-gray-50 text-left text-xs text-gray-500 uppercase tracking-wide">
+    <table v-else class="w-full text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800">
+      <thead class="bg-gray-50 dark:bg-gray-700 text-left text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">
         <tr>
           <th class="px-4 py-2">Domain</th>
           <th class="px-4 py-2">Scope</th>
@@ -28,13 +28,13 @@
           <th class="px-4 py-2"></th>
         </tr>
       </thead>
-      <tbody class="divide-y divide-gray-100">
+      <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
         <tr v-for="b in blocks" :key="b.id">
-          <td class="px-4 py-2 font-mono text-xs">{{ b.domain }}</td>
-          <td class="px-4 py-2 text-gray-500">{{ b.student_id ? 'Per-student' : 'All students' }}</td>
-          <td class="px-4 py-2 text-gray-500 text-xs">{{ fmtDate(b.created_at) }}</td>
+          <td class="px-4 py-2 font-mono text-xs text-gray-900 dark:text-gray-100">{{ b.domain }}</td>
+          <td class="px-4 py-2 text-gray-500 dark:text-gray-400">{{ b.student_id ? 'Per-student' : 'All students' }}</td>
+          <td class="px-4 py-2 text-gray-500 dark:text-gray-400 text-xs">{{ fmtDate(b.created_at) }}</td>
           <td class="px-4 py-2 text-right">
-            <button @click="deleteBlock(b.id)" class="text-red-500 hover:text-red-700 text-xs">
+            <button @click="deleteBlock(b.id)" class="text-red-500 hover:text-red-700 dark:hover:text-red-400 text-xs">
               Remove
             </button>
           </td>
@@ -97,6 +97,6 @@ onMounted(load)
 
 <style scoped>
 @reference "tailwindcss";
-.input       { @apply border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-400; }
-.btn-primary { @apply bg-gray-900 text-white text-sm font-medium rounded px-3 py-1.5 hover:bg-gray-700 disabled:opacity-50; }
+.input       { @apply border border-gray-300 dark:border-gray-600 rounded px-3 py-2 text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-400; }
+.btn-primary { @apply bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 text-sm font-medium rounded px-3 py-1.5 hover:bg-gray-700 dark:hover:bg-white disabled:opacity-50; }
 </style>

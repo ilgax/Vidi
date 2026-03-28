@@ -1,12 +1,16 @@
 import logging
-from typing import Annotated
+import uuid
+from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.core.limiter import limiter
 from app.database import get_session
+from app.models.block_rule import BlockRule
 from app.models.device import Device
 from app.models.dns_log import DnsLog
 from app.schemas import DataResponse
@@ -17,22 +21,31 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/dns", tags=["dns"])
 
 
+def _require_dns_key(request: Request) -> None:
+    """Verify the shared DNS API key sent by the DNS proxy.
+
+    If DNS_API_KEY is empty (dev default), skip the check so local
+    development works without configuration.
+    """
+    if not settings.DNS_API_KEY:
+        return
+    if request.headers.get("X-DNS-Key") != settings.DNS_API_KEY:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid DNS API key")
+
+
 @router.post("/log", response_model=DataResponse[DNSLogRead])
 @limiter.limit("500/minute")
 async def ingest_dns_log(
     request: Request,
     payload: DNSLogCreate,
     session: Annotated[AsyncSession, Depends(get_session)],
+    _: Annotated[None, Depends(_require_dns_key)],
 ) -> DataResponse[DNSLogRead]:
-    # Verify the device exists — CoreDNS plugin must know the device UUID
     result = await session.execute(
         select(Device).where(Device.id == payload.device_id)
     )
     if result.scalar_one_or_none() is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Device not found",
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
 
     log = DnsLog(
         device_id=payload.device_id,
@@ -45,3 +58,50 @@ async def ingest_dns_log(
 
     logger.debug("DNS log ingested: device=%s domain=%s", payload.device_id, payload.domain)
     return DataResponse(data=DNSLogRead.model_validate(log))
+
+
+class BlockEntry(BaseModel):
+    domain: str
+    device_id: Optional[uuid.UUID]  # None = applies to all devices
+
+
+@router.get("/blocks", response_model=DataResponse[list[BlockEntry]])
+@limiter.limit("60/minute")
+async def list_blocks_for_dns(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _: Annotated[None, Depends(_require_dns_key)],
+) -> DataResponse[list[BlockEntry]]:
+    """Return all active block rules with resolved device IDs.
+
+    Global rules (student_id = NULL) are returned with device_id = None,
+    meaning they apply to every device. Per-student rules are expanded to
+    individual device UUIDs so the DNS proxy can do a simple lookup.
+    """
+    # Global rules — student_id IS NULL
+    global_result = await session.execute(
+        select(BlockRule.domain).where(
+            BlockRule.active == True,  # noqa: E712
+            BlockRule.student_id == None,  # noqa: E711
+        )
+    )
+    entries: list[BlockEntry] = [
+        BlockEntry(domain=row.domain, device_id=None)
+        for row in global_result.all()
+    ]
+
+    # Per-student rules — join to devices to get device UUIDs
+    per_student_result = await session.execute(
+        select(BlockRule.domain, Device.id.label("device_id"))
+        .join(Device, Device.student_id == BlockRule.student_id)
+        .where(
+            BlockRule.active == True,  # noqa: E712
+            BlockRule.student_id != None,  # noqa: E711
+        )
+    )
+    entries.extend(
+        BlockEntry(domain=row.domain, device_id=row.device_id)
+        for row in per_student_result.all()
+    )
+
+    return DataResponse(data=entries)

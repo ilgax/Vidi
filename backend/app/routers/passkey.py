@@ -269,7 +269,7 @@ async def auth_complete(
             credential_current_sign_count=stored.sign_count,
         )
     except Exception as exc:
-        logger.warning("Passkey authentication failed (credential_id=%s): %s", cred_id_bytes.hex(), exc)
+        logger.warning("Passkey authentication failed (credential_id=%s): %s", raw_id_bytes.hex(), exc)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Passkey verification failed")
 
     # Update the sign count — a lower count on the next login signals a cloned authenticator

@@ -11,6 +11,9 @@ class Settings(BaseSettings):
     DEV_PASSWORD: str = "changethisinproduction"
     EXPECTED_COUNTRY: str = "TR"  # ISO 3166-1 alpha-2 — alert if device IP resolves outside this country
 
+    # Shared secret for DNS plugin ↔ backend communication
+    DNS_API_KEY: str = ""
+
     # WebAuthn / Passkey settings
     # RP_ID must match the domain the dashboard is served from (no port, no protocol)
     RP_ID: str = "localhost"

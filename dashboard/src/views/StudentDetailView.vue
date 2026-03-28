@@ -1,27 +1,27 @@
 <template>
   <div class="space-y-6">
     <div class="flex items-center gap-2">
-      <RouterLink to="/" class="text-sm text-gray-500 hover:text-gray-700">← Students</RouterLink>
-      <span class="text-gray-300">/</span>
-      <span class="text-sm text-gray-900">{{ student?.email ?? id }}</span>
+      <RouterLink to="/" class="text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">← Students</RouterLink>
+      <span class="text-gray-300 dark:text-gray-600">/</span>
+      <span class="text-sm text-gray-900 dark:text-gray-100">{{ student?.email ?? id }}</span>
     </div>
 
-    <div v-if="loading" class="text-sm text-gray-500">Loading…</div>
+    <div v-if="loading" class="text-sm text-gray-500 dark:text-gray-400">Loading…</div>
 
     <template v-else>
       <!-- Alerts -->
       <section v-if="alerts.length" class="space-y-2">
-        <h3 class="text-sm font-semibold text-gray-700 uppercase tracking-wide">Alerts</h3>
+        <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">Alerts</h3>
         <div
           v-for="a in alerts"
           :key="a.id"
-          class="flex items-center justify-between bg-red-50 border border-red-200 rounded px-4 py-2 text-sm"
+          class="flex items-center justify-between bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded px-4 py-2 text-sm"
         >
-          <span class="text-red-700 font-medium">{{ a.type }}</span>
-          <span class="text-red-500 text-xs">score {{ a.score }}</span>
+          <span class="text-red-700 dark:text-red-400 font-medium">{{ a.type }}</span>
+          <span class="text-red-500 dark:text-red-400 text-xs">score {{ a.score }}</span>
           <button
             @click="acknowledgeAlert(a.id)"
-            class="text-xs text-red-600 underline hover:text-red-800"
+            class="text-xs text-red-600 dark:text-red-400 underline hover:text-red-800 dark:hover:text-red-300"
           >
             Acknowledge
           </button>
@@ -31,17 +31,17 @@
       <!-- Devices -->
       <section class="space-y-2">
         <div class="flex items-center justify-between">
-          <h3 class="text-sm font-semibold text-gray-700 uppercase tracking-wide">Devices</h3>
+          <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">Devices</h3>
           <button @click="generateToken" :disabled="generatingToken" class="btn-secondary text-xs">
             {{ generatingToken ? '…' : '+ Enrollment token' }}
           </button>
         </div>
-        <p v-if="newToken" class="text-xs bg-yellow-50 border border-yellow-200 rounded px-3 py-2 font-mono break-all">
+        <p v-if="newToken" class="text-xs bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-700 rounded px-3 py-2 font-mono break-all text-gray-800 dark:text-yellow-200">
           Token: {{ newToken }}
         </p>
-        <div v-if="devices.length === 0" class="text-sm text-gray-500">No devices enrolled.</div>
-        <table v-else class="w-full text-sm border border-gray-200 rounded bg-white">
-          <thead class="bg-gray-50 text-left text-xs text-gray-500 uppercase tracking-wide">
+        <div v-if="devices.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No devices enrolled.</div>
+        <table v-else class="w-full text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800">
+          <thead class="bg-gray-50 dark:bg-gray-700 text-left text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">
             <tr>
               <th class="px-4 py-2">Name</th>
               <th class="px-4 py-2">Platform</th>
@@ -50,15 +50,75 @@
               <th class="px-4 py-2">IP</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-gray-100">
+          <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
             <tr v-for="d in devices" :key="d.id">
-              <td class="px-4 py-2">{{ d.name ?? d.udid }}</td>
-              <td class="px-4 py-2 capitalize">{{ d.platform }}</td>
+              <td class="px-4 py-2 text-gray-900 dark:text-gray-100">{{ d.name ?? d.udid }}</td>
+              <td class="px-4 py-2 capitalize text-gray-900 dark:text-gray-100">{{ d.platform }}</td>
               <td class="px-4 py-2">
                 <span :class="statusBadge(d.status)">{{ d.status }}</span>
               </td>
-              <td class="px-4 py-2 text-gray-500">{{ d.last_checkin ? fmtDate(d.last_checkin) : '—' }}</td>
-              <td class="px-4 py-2 text-gray-500 font-mono text-xs">{{ d.last_ip ?? '—' }}</td>
+              <td class="px-4 py-2 text-gray-500 dark:text-gray-400">{{ d.last_checkin ? fmtDate(d.last_checkin) : '—' }}</td>
+              <td class="px-4 py-2 text-gray-500 dark:text-gray-400 font-mono text-xs">{{ d.last_ip ?? '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- Schedules -->
+      <section class="space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">Schedules</h3>
+          <button @click="showAddSchedule = !showAddSchedule" class="btn-secondary text-xs">
+            {{ showAddSchedule ? 'Cancel' : '+ Add schedule' }}
+          </button>
+        </div>
+
+        <div v-if="showAddSchedule" class="border border-gray-200 dark:border-gray-700 rounded bg-gray-50 dark:bg-gray-800/50 p-4 space-y-3 text-sm">
+          <div>
+            <p class="text-xs text-gray-500 dark:text-gray-400 mb-1">Days</p>
+            <div class="flex gap-3 flex-wrap">
+              <label v-for="[label, val] in DAY_LABELS" :key="val" class="flex items-center gap-1 cursor-pointer text-gray-700 dark:text-gray-300">
+                <input type="checkbox" :value="val" v-model="newSchedule.days_of_week" class="cursor-pointer" />
+                <span>{{ label }}</span>
+              </label>
+            </div>
+          </div>
+          <div class="flex gap-3">
+            <div class="flex-1">
+              <p class="text-xs text-gray-500 dark:text-gray-400 mb-1">Start time</p>
+              <input type="time" v-model="newSchedule.start_time" class="input w-full" />
+            </div>
+            <div class="flex-1">
+              <p class="text-xs text-gray-500 dark:text-gray-400 mb-1">End time</p>
+              <input type="time" v-model="newSchedule.end_time" class="input w-full" />
+            </div>
+          </div>
+          <p v-if="scheduleError" class="text-xs text-red-600 dark:text-red-400">{{ scheduleError }}</p>
+          <button
+            @click="addSchedule"
+            :disabled="addingSchedule || !canAddSchedule"
+            class="btn-secondary text-xs"
+          >
+            {{ addingSchedule ? '…' : 'Save' }}
+          </button>
+        </div>
+
+        <div v-if="schedules.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No monitoring schedules.</div>
+        <table v-else class="w-full text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800">
+          <thead class="bg-gray-50 dark:bg-gray-700 text-left text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">
+            <tr>
+              <th class="px-4 py-2">Days</th>
+              <th class="px-4 py-2">Hours</th>
+              <th class="px-4 py-2"></th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+            <tr v-for="s in schedules" :key="s.id">
+              <td class="px-4 py-2 text-xs text-gray-900 dark:text-gray-100">{{ fmtDays(s.days_of_week) }}</td>
+              <td class="px-4 py-2 font-mono text-xs text-gray-900 dark:text-gray-100">{{ s.start_time }} – {{ s.end_time }}</td>
+              <td class="px-4 py-2 text-right">
+                <button @click="deleteSchedule(s.id)" class="text-red-500 hover:text-red-700 dark:hover:text-red-400 text-xs">Remove</button>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -66,33 +126,33 @@
 
       <!-- DNS logs -->
       <section class="space-y-2">
-        <h3 class="text-sm font-semibold text-gray-700 uppercase tracking-wide">DNS logs</h3>
-        <div v-if="devices.length === 0" class="text-sm text-gray-500">No devices — no logs.</div>
+        <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">DNS logs</h3>
+        <div v-if="devices.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No devices — no logs.</div>
         <template v-else>
-          <div v-if="dnsLogs.length === 0" class="text-sm text-gray-500">No DNS logs.</div>
-          <table v-else class="w-full text-sm border border-gray-200 rounded bg-white">
-            <thead class="bg-gray-50 text-left text-xs text-gray-500 uppercase tracking-wide">
+          <div v-if="dnsLogs.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No DNS logs.</div>
+          <table v-else class="w-full text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800">
+            <thead class="bg-gray-50 dark:bg-gray-700 text-left text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">
               <tr>
                 <th class="px-4 py-2">Domain</th>
                 <th class="px-4 py-2">Blocked</th>
                 <th class="px-4 py-2">Time</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-gray-100">
+            <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
               <tr v-for="l in dnsLogs" :key="l.id">
-                <td class="px-4 py-2 font-mono text-xs">{{ l.domain }}</td>
+                <td class="px-4 py-2 font-mono text-xs text-gray-900 dark:text-gray-100">{{ l.domain }}</td>
                 <td class="px-4 py-2">
                   <span v-if="l.blocked" class="badge-red">Blocked</span>
                   <span v-else class="badge-gray">—</span>
                 </td>
-                <td class="px-4 py-2 text-gray-500 text-xs">{{ fmtDate(l.queried_at) }}</td>
+                <td class="px-4 py-2 text-gray-500 dark:text-gray-400 text-xs">{{ fmtDate(l.queried_at) }}</td>
               </tr>
             </tbody>
           </table>
           <button
             v-if="dnsCursor !== null"
             @click="loadMoreDns"
-            class="text-xs text-blue-600 hover:underline"
+            class="text-xs text-blue-600 dark:text-blue-400 hover:underline"
           >
             Load more
           </button>
@@ -103,7 +163,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import api from '../api'
 
@@ -117,7 +177,18 @@ interface Device {
 }
 interface DNSLog { id: number; domain: string; blocked: boolean; queried_at: string }
 interface Alert { id: string; device_id: string; type: string; score: number }
+interface Schedule {
+  id: string
+  student_id: string
+  days_of_week: number[]
+  start_time: string
+  end_time: string
+  timezone: string
+}
 
+// Display order starts Monday; each entry is [label, value] where value matches backend (0=Sun…6=Sat)
+const DAY_LABELS: [string, number][] = [['Mon', 1], ['Tue', 2], ['Wed', 3], ['Thu', 4], ['Fri', 5], ['Sat', 6], ['Sun', 0]]
+const DAY_NAME: Record<number, string> = Object.fromEntries(DAY_LABELS)
 const DNS_PAGE = 100
 
 const loading = ref(true)
@@ -128,19 +199,31 @@ const alerts = ref<Alert[]>([])
 const dnsCursor = ref<number | null>(null)
 const newToken = ref<string | null>(null)
 const generatingToken = ref(false)
+const schedules = ref<Schedule[]>([])
+const showAddSchedule = ref(false)
+const addingSchedule = ref(false)
+const scheduleError = ref('')
+const newSchedule = ref({ days_of_week: [] as number[], start_time: '', end_time: '' })
+
+const canAddSchedule = computed(
+  () => newSchedule.value.days_of_week.length > 0 && !!newSchedule.value.start_time && !!newSchedule.value.end_time
+)
 
 async function load() {
   loading.value = true
-  const [sRes, dRes, aRes] = await Promise.all([
+  const [sRes, dRes, aRes, schRes] = await Promise.all([
     api.get(`/teacher/students/${id}`),
     api.get('/teacher/devices'),
     api.get('/teacher/alerts'),
+    api.get('/teacher/schedules'),
   ])
 
   student.value = sRes.data.data
 
   // Only show devices belonging to this student
   devices.value = (dRes.data.data as Device[]).filter(d => d.student_id === id)
+
+  schedules.value = (schRes.data.data as Schedule[]).filter(s => s.student_id === id)
 
   // Only show alerts for this student's devices
   const deviceIds = new Set(devices.value.map(d => d.id))
@@ -183,6 +266,39 @@ async function generateToken() {
   }
 }
 
+async function addSchedule() {
+  addingSchedule.value = true
+  scheduleError.value = ''
+  try {
+    await api.post('/teacher/schedules', {
+      student_id: id,
+      days_of_week: newSchedule.value.days_of_week,
+      start_time: newSchedule.value.start_time,
+      end_time: newSchedule.value.end_time,
+      timezone: 'Europe/Istanbul',
+    })
+    newSchedule.value = { days_of_week: [], start_time: '', end_time: '' }
+    showAddSchedule.value = false
+    const { data } = await api.get('/teacher/schedules')
+    schedules.value = (data.data as Schedule[]).filter(s => s.student_id === id)
+  } catch (e: any) {
+    scheduleError.value = e.response?.data?.detail ?? 'Failed to save schedule.'
+  } finally {
+    addingSchedule.value = false
+  }
+}
+
+async function deleteSchedule(scheduleId: string) {
+  await api.delete(`/teacher/schedules/${scheduleId}`)
+  schedules.value = schedules.value.filter(s => s.id !== scheduleId)
+}
+
+function fmtDays(days: number[]): string {
+  // Sort by Mon-first display order
+  const order = DAY_LABELS.map(([, v]) => v)
+  return [...days].sort((a, b) => order.indexOf(a) - order.indexOf(b)).map(d => DAY_NAME[d]).join(', ')
+}
+
 async function acknowledgeAlert(alertId: string) {
   await api.put(`/teacher/alerts/${alertId}`, { acknowledged: true })
   alerts.value = alerts.value.filter(a => a.id !== alertId)
@@ -207,9 +323,10 @@ onMounted(load)
 
 <style scoped>
 @reference "tailwindcss";
-.badge-green  { @apply inline-block px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-700; }
-.badge-yellow { @apply inline-block px-2 py-0.5 rounded text-xs font-medium bg-yellow-100 text-yellow-700; }
-.badge-red    { @apply inline-block px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-700; }
-.badge-gray   { @apply inline-block px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-500; }
-.btn-secondary { @apply border border-gray-300 text-sm text-gray-700 rounded px-3 py-1.5 hover:bg-gray-50 disabled:opacity-50; }
+.badge-green  { @apply inline-block px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300; }
+.badge-yellow { @apply inline-block px-2 py-0.5 rounded text-xs font-medium bg-yellow-100 text-yellow-700 dark:bg-yellow-900 dark:text-yellow-300; }
+.badge-red    { @apply inline-block px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-700 dark:bg-red-900 dark:text-red-300; }
+.badge-gray   { @apply inline-block px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400; }
+.btn-secondary { @apply border border-gray-300 dark:border-gray-600 text-sm text-gray-700 dark:text-gray-300 rounded px-3 py-1.5 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50; }
+.input         { @apply border border-gray-300 dark:border-gray-600 rounded px-3 py-2 text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-400; }
 </style>
