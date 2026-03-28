@@ -1,86 +1,86 @@
 <template>
   <div class="max-w-lg space-y-8">
-    <h1 class="text-lg font-semibold text-gray-900">Account</h1>
+    <h1 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Account</h1>
 
     <!-- Email & Password -->
-    <section class="bg-white border border-gray-200 rounded-lg p-6 space-y-4">
-      <h2 class="text-sm font-medium text-gray-700">Email & Password</h2>
+    <section class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-6 space-y-4">
+      <h2 class="text-sm font-medium text-gray-700 dark:text-gray-300">Email & Password</h2>
 
       <div>
-        <label class="block text-sm text-gray-600 mb-1">New email</label>
+        <label class="block text-sm text-gray-600 dark:text-gray-400 mb-1">New email</label>
         <input
           v-model="newEmail"
           type="email"
           :placeholder="auth.user?.email"
           autocomplete="email"
-          class="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-400"
+          class="w-full border border-gray-300 dark:border-gray-600 rounded px-3 py-2 text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-400"
         />
       </div>
 
       <div>
-        <label class="block text-sm text-gray-600 mb-1">New password</label>
+        <label class="block text-sm text-gray-600 dark:text-gray-400 mb-1">New password</label>
         <input
           v-model="newPassword"
           type="password"
           placeholder="Leave blank to keep current"
           autocomplete="new-password"
-          class="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-400"
+          class="w-full border border-gray-300 dark:border-gray-600 rounded px-3 py-2 text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-400"
         />
       </div>
 
       <div>
-        <label class="block text-sm text-gray-600 mb-1">Current password <span class="text-gray-400">(required to save)</span></label>
+        <label class="block text-sm text-gray-600 dark:text-gray-400 mb-1">Current password <span class="text-gray-400 dark:text-gray-500">(required to save)</span></label>
         <input
           v-model="currentPassword"
           type="password"
           autocomplete="current-password"
-          class="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-400"
+          class="w-full border border-gray-300 dark:border-gray-600 rounded px-3 py-2 text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-400"
         />
       </div>
 
-      <p v-if="accountError" class="text-sm text-red-600">{{ accountError }}</p>
-      <p v-if="accountSuccess" class="text-sm text-green-600">{{ accountSuccess }}</p>
+      <p v-if="accountError" class="text-sm text-red-600 dark:text-red-400">{{ accountError }}</p>
+      <p v-if="accountSuccess" class="text-sm text-green-600 dark:text-green-400">{{ accountSuccess }}</p>
 
       <button
         @click="saveAccount"
         :disabled="accountLoading || !currentPassword"
-        class="bg-gray-900 text-white text-sm font-medium rounded px-4 py-2 hover:bg-gray-700 disabled:opacity-50"
+        class="bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 text-sm font-medium rounded px-4 py-2 hover:bg-gray-700 dark:hover:bg-white disabled:opacity-50"
       >
         {{ accountLoading ? 'Saving…' : 'Save changes' }}
       </button>
     </section>
 
     <!-- Passkey -->
-    <section class="bg-white border border-gray-200 rounded-lg p-6 space-y-4">
-      <h2 class="text-sm font-medium text-gray-700">Passkey</h2>
+    <section class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-6 space-y-4">
+      <h2 class="text-sm font-medium text-gray-700 dark:text-gray-300">Passkey</h2>
 
       <div v-if="auth.hasPasskey" class="flex items-center justify-between">
         <div>
-          <p class="text-sm text-gray-800">Passkey registered</p>
-          <p class="text-xs text-gray-400 mt-0.5">You can sign in without a password on this device.</p>
+          <p class="text-sm text-gray-800 dark:text-gray-200">Passkey registered</p>
+          <p class="text-xs text-gray-400 dark:text-gray-500 mt-0.5">You can sign in without a password on this device.</p>
         </div>
         <button
           @click="removePasskey"
           :disabled="passkeyLoading"
-          class="text-sm text-red-500 hover:text-red-700 disabled:opacity-50"
+          class="text-sm text-red-500 hover:text-red-700 dark:hover:text-red-400 disabled:opacity-50"
         >
           {{ passkeyLoading ? 'Deleting…' : 'Delete' }}
         </button>
       </div>
 
       <div v-else class="space-y-3">
-        <p class="text-sm text-gray-500">No passkey registered. Add one to sign in with biometrics or your device PIN.</p>
+        <p class="text-sm text-gray-500 dark:text-gray-400">No passkey registered. Add one to sign in with biometrics or your device PIN.</p>
         <button
           @click="addPasskey"
           :disabled="passkeyLoading"
-          class="bg-gray-900 text-white text-sm font-medium rounded px-4 py-2 hover:bg-gray-700 disabled:opacity-50"
+          class="bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 text-sm font-medium rounded px-4 py-2 hover:bg-gray-700 dark:hover:bg-white disabled:opacity-50"
         >
           {{ passkeyLoading ? 'Waiting for authenticator…' : 'Register passkey' }}
         </button>
       </div>
 
-      <p v-if="passkeyError" class="text-sm text-red-600">{{ passkeyError }}</p>
-      <p v-if="passkeySuccess" class="text-sm text-green-600">{{ passkeySuccess }}</p>
+      <p v-if="passkeyError" class="text-sm text-red-600 dark:text-red-400">{{ passkeyError }}</p>
+      <p v-if="passkeySuccess" class="text-sm text-green-600 dark:text-green-400">{{ passkeySuccess }}</p>
     </section>
   </div>
 </template>

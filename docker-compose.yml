@@ -26,5 +26,15 @@ services:
     volumes:
       - ./backend:/app
 
+  dns-plugin:
+    build: ./dns-plugin
+    ports:
+      - "8053:8053"
+    env_file: .env
+    environment:
+      BACKEND_URL: http://backend:8000
+    depends_on:
+      - backend
+
 volumes:
   postgres_data:

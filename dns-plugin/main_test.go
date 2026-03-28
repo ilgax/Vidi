@@ -1,0 +1,328 @@
+package main
+
+import (
+	"bytes"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/miekg/dns"
+)
+
+// ── rootDomain ────────────────────────────────────────────────────────────────
+
+func TestRootDomain(t *testing.T) {
+	cases := []struct {
+		input string
+		want  string
+	}{
+		{"cdn-0.instagram.com.", "instagram.com"},
+		{"api.twitter.com.", "twitter.com"},
+		{"instagram.com.", "instagram.com"},
+		{"instagram.com", "instagram.com"},
+		{"a.b.c.d.example.com.", "example.com"},
+		{"sub.sub.tiktok.com.", "tiktok.com"},
+		{"localhost", "localhost"},
+	}
+	for _, c := range cases {
+		got := rootDomain(c.input)
+		if got != c.want {
+			t.Errorf("rootDomain(%q) = %q, want %q", c.input, got, c.want)
+		}
+	}
+}
+
+// ── deduplication cache ───────────────────────────────────────────────────────
+
+func resetDedup() {
+	dedupMu.Lock()
+	dedup = make(map[string]time.Time)
+	dedupMu.Unlock()
+}
+
+func TestSeen_FirstCallFalse(t *testing.T) {
+	resetDedup()
+	if seen("dev1", "instagram.com") {
+		t.Error("first call: expected false")
+	}
+}
+
+func TestSeen_SecondCallTrue(t *testing.T) {
+	resetDedup()
+	seen("dev1", "instagram.com")
+	if !seen("dev1", "instagram.com") {
+		t.Error("second call: expected true (duplicate)")
+	}
+}
+
+func TestSeen_DifferentDevice(t *testing.T) {
+	resetDedup()
+	seen("dev1", "instagram.com")
+	if seen("dev2", "instagram.com") {
+		t.Error("different device: expected false")
+	}
+}
+
+func TestSeen_DifferentDomain(t *testing.T) {
+	resetDedup()
+	seen("dev1", "instagram.com")
+	if seen("dev1", "tiktok.com") {
+		t.Error("different domain: expected false")
+	}
+}
+
+// ── block rules ───────────────────────────────────────────────────────────────
+
+func setBlocks(global []string, perDevice map[string][]string) {
+	gb := make(map[string]struct{})
+	for _, d := range global {
+		gb[d] = struct{}{}
+	}
+	db := make(map[string]map[string]struct{})
+	for dev, domains := range perDevice {
+		db[dev] = make(map[string]struct{})
+		for _, d := range domains {
+			db[dev][d] = struct{}{}
+		}
+	}
+	blockMu.Lock()
+	globalBlocks = gb
+	deviceBlocks = db
+	blockMu.Unlock()
+}
+
+func TestIsBlocked_GlobalRule(t *testing.T) {
+	setBlocks([]string{"tiktok.com"}, nil)
+	if !isBlocked("any-device", "tiktok.com") {
+		t.Error("global rule should block any device")
+	}
+}
+
+func TestIsBlocked_PerDeviceRule(t *testing.T) {
+	setBlocks(nil, map[string][]string{"dev-abc": {"instagram.com"}})
+	if !isBlocked("dev-abc", "instagram.com") {
+		t.Error("per-device rule should block matching device")
+	}
+	if isBlocked("dev-xyz", "instagram.com") {
+		t.Error("per-device rule should not block other devices")
+	}
+}
+
+func TestIsBlocked_NotBlocked(t *testing.T) {
+	setBlocks([]string{"tiktok.com"}, nil)
+	if isBlocked("any-device", "google.com") {
+		t.Error("unlisted domain should not be blocked")
+	}
+}
+
+// ── DoH handler ───────────────────────────────────────────────────────────────
+
+// dohRequest builds a POST /dns-query request with the given DNS message and device ID.
+func dohRequest(t *testing.T, msg *dns.Msg, deviceID string) *http.Request {
+	t.Helper()
+	packed, err := msg.Pack()
+	if err != nil {
+		t.Fatalf("pack query: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/dns-query", bytes.NewReader(packed))
+	req.Header.Set("Content-Type", "application/dns-message")
+	if deviceID != "" {
+		req.Header.Set("X-Device-ID", deviceID)
+	}
+	return req
+}
+
+// mockBackend starts an httptest server that accepts any request with 200 OK.
+func mockBackend(t *testing.T) (url string, close func()) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	return srv.URL, srv.Close
+}
+
+// mockUpstream starts an httptest server that returns a valid A record (1.2.3.4) for any query.
+func mockUpstream(t *testing.T) (url string, close func()) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		query := new(dns.Msg)
+		if err := query.Unpack(body); err != nil {
+			http.Error(w, "bad dns", http.StatusBadRequest)
+			return
+		}
+		reply := new(dns.Msg)
+		reply.SetReply(query)
+		reply.Answer = append(reply.Answer, &dns.A{
+			Hdr: dns.RR_Header{
+				Name:   query.Question[0].Name,
+				Rrtype: dns.TypeA,
+				Class:  dns.ClassINET,
+				Ttl:    60,
+			},
+			A: net.ParseIP("1.2.3.4"),
+		})
+		packed, _ := reply.Pack()
+		w.Header().Set("Content-Type", "application/dns-message")
+		w.Write(packed)
+	}))
+	return srv.URL, srv.Close
+}
+
+func TestHandleDoH_MissingDeviceID(t *testing.T) {
+	msg := new(dns.Msg)
+	msg.SetQuestion(dns.Fqdn("google.com"), dns.TypeA)
+
+	w := httptest.NewRecorder()
+	handleDoH(w, dohRequest(t, msg, ""))
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("got %d, want 400", w.Code)
+	}
+}
+
+func TestHandleDoH_InvalidBody(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/dns-query", bytes.NewReader([]byte("not dns")))
+	req.Header.Set("Content-Type", "application/dns-message")
+	req.Header.Set("X-Device-ID", "dev1")
+
+	w := httptest.NewRecorder()
+	handleDoH(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("got %d, want 400", w.Code)
+	}
+}
+
+func TestHandleDoH_Canary(t *testing.T) {
+	msg := new(dns.Msg)
+	msg.SetQuestion(dns.Fqdn("use-application-dns.net"), dns.TypeA)
+
+	w := httptest.NewRecorder()
+	handleDoH(w, dohRequest(t, msg, "dev1"))
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("got %d, want 200", w.Code)
+	}
+	reply := new(dns.Msg)
+	if err := reply.Unpack(w.Body.Bytes()); err != nil {
+		t.Fatalf("unpack: %v", err)
+	}
+	if reply.Rcode != dns.RcodeNameError {
+		t.Errorf("got rcode %d, want NXDOMAIN", reply.Rcode)
+	}
+}
+
+func TestHandleDoH_BlockedDomain(t *testing.T) {
+	setBlocks([]string{"blocked.com"}, nil)
+	resetDedup()
+
+	beURL, beClose := mockBackend(t)
+	defer beClose()
+	oldBackend := backendURL
+	backendURL = beURL
+	defer func() { backendURL = oldBackend }()
+
+	msg := new(dns.Msg)
+	msg.SetQuestion(dns.Fqdn("sub.blocked.com"), dns.TypeA)
+
+	w := httptest.NewRecorder()
+	handleDoH(w, dohRequest(t, msg, "dev1"))
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("got %d, want 200", w.Code)
+	}
+	reply := new(dns.Msg)
+	if err := reply.Unpack(w.Body.Bytes()); err != nil {
+		t.Fatalf("unpack: %v", err)
+	}
+	if reply.Rcode != dns.RcodeNameError {
+		t.Errorf("got rcode %d, want NXDOMAIN", reply.Rcode)
+	}
+	// Let the async logQuery goroutine complete before defers close the server.
+	time.Sleep(50 * time.Millisecond)
+}
+
+func TestHandleDoH_ForwardQuery(t *testing.T) {
+	setBlocks(nil, nil)
+	resetDedup()
+
+	beURL, beClose := mockBackend(t)
+	defer beClose()
+	oldBackend := backendURL
+	backendURL = beURL
+	defer func() { backendURL = oldBackend }()
+
+	upURL, upClose := mockUpstream(t)
+	defer upClose()
+	oldUpstream := upstream
+	upstream = upURL
+	defer func() { upstream = oldUpstream }()
+
+	msg := new(dns.Msg)
+	msg.SetQuestion(dns.Fqdn("google.com"), dns.TypeA)
+
+	w := httptest.NewRecorder()
+	handleDoH(w, dohRequest(t, msg, "dev1"))
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("got %d, want 200", w.Code)
+	}
+	reply := new(dns.Msg)
+	if err := reply.Unpack(w.Body.Bytes()); err != nil {
+		t.Fatalf("unpack: %v", err)
+	}
+	if reply.Rcode != dns.RcodeSuccess {
+		t.Errorf("got rcode %d, want NOERROR", reply.Rcode)
+	}
+	if len(reply.Answer) == 0 {
+		t.Error("expected at least one answer record")
+	}
+	// Let the async logQuery goroutine complete before defers close the servers.
+	time.Sleep(50 * time.Millisecond)
+}
+
+func TestHandleDoH_Deduplication(t *testing.T) {
+	setBlocks(nil, nil)
+	resetDedup()
+
+	logCount := 0
+	beServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/dns/log" {
+			logCount++
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer beServer.Close()
+	oldBackend := backendURL
+	backendURL = beServer.URL
+	defer func() { backendURL = oldBackend }()
+
+	upURL, upClose := mockUpstream(t)
+	defer upClose()
+	oldUpstream := upstream
+	upstream = upURL
+	defer func() { upstream = oldUpstream }()
+
+	msg := new(dns.Msg)
+	msg.SetQuestion(dns.Fqdn("instagram.com"), dns.TypeA)
+
+	// Send the same query twice
+	for i := 0; i < 2; i++ {
+		w := httptest.NewRecorder()
+		handleDoH(w, dohRequest(t, msg, "dev1"))
+		if w.Code != http.StatusOK {
+			t.Fatalf("query %d: got %d, want 200", i+1, w.Code)
+		}
+	}
+
+	// Give async goroutines a moment to fire
+	time.Sleep(50 * time.Millisecond)
+
+	if logCount != 1 {
+		t.Errorf("expected 1 log write, got %d (dedup failed)", logCount)
+	}
+}
