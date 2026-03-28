@@ -13,6 +13,9 @@ class Settings(BaseSettings):
 
     # Shared secret for DNS plugin ↔ backend communication
     DNS_API_KEY: str = ""
+    # Domain the DNS proxy is served from — used to build the DoH URL in profiles
+    # e.g. dns.xcyn.dev  (no scheme, no path)
+    DNS_DOMAIN: str = "localhost:8053"
 
     # WebAuthn / Passkey settings
     # RP_ID must match the domain the dashboard is served from (no port, no protocol)

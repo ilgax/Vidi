@@ -44,3 +44,10 @@ class EnrollmentToken(Base):
         ForeignKey("devices.id"),
         nullable=True,
     )
+    # Pre-assigned device UUID written into the .mobileconfig profile when it is
+    # first downloaded.  Used as the device primary key at MDM enrollment so that
+    # DNS logs (which carry this UUID) are linkable to the device from day one.
+    pre_device_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=True,
+    )
