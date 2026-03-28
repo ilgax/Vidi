@@ -7,6 +7,7 @@ from app.models.dns_log import DnsLog
 from app.models.alert import Alert
 from app.models.block_rule import BlockRule
 from app.models.schedule import Schedule
+from app.models.passkey_credential import PasskeyCredential
 
 __all__ = [
     "User",
@@ -16,4 +17,5 @@ __all__ = [
     "Alert",
     "BlockRule",
     "Schedule",
+    "PasskeyCredential",
 ]

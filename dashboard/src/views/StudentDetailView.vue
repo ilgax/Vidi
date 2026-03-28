@@ -67,33 +67,36 @@
       <!-- DNS logs -->
       <section class="space-y-2">
         <h3 class="text-sm font-semibold text-gray-700 uppercase tracking-wide">DNS logs</h3>
-        <div v-if="dnsLogs.length === 0" class="text-sm text-gray-500">No DNS logs.</div>
-        <table v-else class="w-full text-sm border border-gray-200 rounded bg-white">
-          <thead class="bg-gray-50 text-left text-xs text-gray-500 uppercase tracking-wide">
-            <tr>
-              <th class="px-4 py-2">Domain</th>
-              <th class="px-4 py-2">Blocked</th>
-              <th class="px-4 py-2">Time</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-gray-100">
-            <tr v-for="l in dnsLogs" :key="l.id">
-              <td class="px-4 py-2 font-mono text-xs">{{ l.domain }}</td>
-              <td class="px-4 py-2">
-                <span v-if="l.blocked" class="badge-red">Blocked</span>
-                <span v-else class="badge-gray">—</span>
-              </td>
-              <td class="px-4 py-2 text-gray-500 text-xs">{{ fmtDate(l.queried_at) }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <button
-          v-if="dnsLogs.length >= dnsLimit"
-          @click="loadMoreDns"
-          class="text-xs text-blue-600 hover:underline"
-        >
-          Load more
-        </button>
+        <div v-if="devices.length === 0" class="text-sm text-gray-500">No devices — no logs.</div>
+        <template v-else>
+          <div v-if="dnsLogs.length === 0" class="text-sm text-gray-500">No DNS logs.</div>
+          <table v-else class="w-full text-sm border border-gray-200 rounded bg-white">
+            <thead class="bg-gray-50 text-left text-xs text-gray-500 uppercase tracking-wide">
+              <tr>
+                <th class="px-4 py-2">Domain</th>
+                <th class="px-4 py-2">Blocked</th>
+                <th class="px-4 py-2">Time</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              <tr v-for="l in dnsLogs" :key="l.id">
+                <td class="px-4 py-2 font-mono text-xs">{{ l.domain }}</td>
+                <td class="px-4 py-2">
+                  <span v-if="l.blocked" class="badge-red">Blocked</span>
+                  <span v-else class="badge-gray">—</span>
+                </td>
+                <td class="px-4 py-2 text-gray-500 text-xs">{{ fmtDate(l.queried_at) }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <button
+            v-if="dnsCursor !== null"
+            @click="loadMoreDns"
+            class="text-xs text-blue-600 hover:underline"
+          >
+            Load more
+          </button>
+        </template>
       </section>
     </template>
   </div>
@@ -110,49 +113,64 @@ const id = route.params.id as string
 interface Student { id: string; email: string }
 interface Device {
   id: string; udid: string; name: string | null; platform: string
-  status: string; last_checkin: string | null; last_ip: string | null
+  student_id: string; status: string; last_checkin: string | null; last_ip: string | null
 }
 interface DNSLog { id: number; domain: string; blocked: boolean; queried_at: string }
-interface Alert { id: string; type: string; score: number }
+interface Alert { id: string; device_id: string; type: string; score: number }
+
+const DNS_PAGE = 100
 
 const loading = ref(true)
 const student = ref<Student | null>(null)
 const devices = ref<Device[]>([])
 const dnsLogs = ref<DNSLog[]>([])
 const alerts = ref<Alert[]>([])
-const dnsLimit = ref(50)
+const dnsCursor = ref<number | null>(null)
 const newToken = ref<string | null>(null)
 const generatingToken = ref(false)
 
 async function load() {
   loading.value = true
-  const [sRes, dRes, logsRes, aRes] = await Promise.all([
+  const [sRes, dRes, aRes] = await Promise.all([
     api.get(`/teacher/students/${id}`),
     api.get('/teacher/devices'),
-    api.get(`/teacher/dns-logs?limit=${dnsLimit.value}&offset=0`),
     api.get('/teacher/alerts'),
   ])
+
   student.value = sRes.data.data
-  devices.value = dRes.data.data as Device[]
 
-  // Filter dns-logs to this student's devices
-  const studentDeviceIds = new Set(
-    (dRes.data.data as Device[]).map((d: Device) => d.id)
-  )
-  dnsLogs.value = (logsRes.data.data as DNSLog[]).filter((l: any) =>
-    studentDeviceIds.has(l.device_id)
-  )
+  // Only show devices belonging to this student
+  devices.value = (dRes.data.data as Device[]).filter(d => d.student_id === id)
 
-  alerts.value = (aRes.data.data as Alert[])
+  // Only show alerts for this student's devices
+  const deviceIds = new Set(devices.value.map(d => d.id))
+  alerts.value = (aRes.data.data as Alert[]).filter(a => deviceIds.has(a.device_id))
+
+  // Fetch DNS logs for the first enrolled device (students typically have one)
+  if (devices.value.length > 0) {
+    const { items, next_cursor } = await fetchDnsPage(null)
+    dnsLogs.value = items
+    dnsCursor.value = next_cursor
+  }
+
   loading.value = false
 }
 
+async function fetchDnsPage(cursor: number | null): Promise<{ items: DNSLog[]; next_cursor: number | null }> {
+  const deviceId = devices.value[0].id
+  const params = new URLSearchParams({ device_id: deviceId, limit: String(DNS_PAGE) })
+  if (cursor !== null) params.set('before', String(cursor))
+
+  const { data } = await api.get(`/teacher/dns-logs?${params}`)
+  const page = data.data
+  return { items: page.items as DNSLog[], next_cursor: page.next_cursor as number | null }
+}
+
 async function loadMoreDns() {
-  dnsLimit.value += 50
-  const dRes = await api.get('/teacher/devices')
-  const studentDeviceIds = new Set((dRes.data.data as Device[]).map((d: Device) => d.id))
-  const { data } = await api.get(`/teacher/dns-logs?limit=${dnsLimit.value}&offset=0`)
-  dnsLogs.value = (data.data as any[]).filter((l) => studentDeviceIds.has(l.device_id))
+  if (!dnsCursor.value) return
+  const { items, next_cursor } = await fetchDnsPage(dnsCursor.value)
+  dnsLogs.value = [...dnsLogs.value, ...items]
+  dnsCursor.value = next_cursor
 }
 
 async function generateToken() {
@@ -167,7 +185,7 @@ async function generateToken() {
 
 async function acknowledgeAlert(alertId: string) {
   await api.put(`/teacher/alerts/${alertId}`, { acknowledged: true })
-  alerts.value = alerts.value.filter((a) => a.id !== alertId)
+  alerts.value = alerts.value.filter(a => a.id !== alertId)
 }
 
 function fmtDate(iso: string): string {

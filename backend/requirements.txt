@@ -9,4 +9,5 @@ bcrypt==4.2.1
 httpx==0.28.1
 python-multipart==0.0.22
 slowapi==0.1.9
-email-validator==2.2.0
+email-validator==2.3.0
+webauthn==2.7.1

@@ -23,7 +23,7 @@ class Alert(Base):
         ForeignKey("devices.id"),
         nullable=False,
     )
-    # 'removed' | 'silent' | 'vpn_suspected' | 'token_abused'
+    # 'removed' | 'silent' | 'vpn_suspected'
     type: Mapped[str] = mapped_column(Text, nullable=False)
     # Suspicion score at the moment this alert was generated
     score: Mapped[int] = mapped_column(Integer, nullable=False)

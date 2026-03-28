@@ -1,18 +1,10 @@
-"""
-Suspicion scoring and alert generation.
-
-Called after every device checkin once IP intelligence has been resolved.
-Computes a score from the signals defined in CLAUDE.md and creates an Alert
-row if the threshold is reached. Also handles device status transitions and
-the removal detection (no checkin beyond grace_period_mins).
-"""
-
 import logging
 from datetime import datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.models.alert import Alert
 from app.models.device import Device
 from app.models.dns_log import DnsLog
@@ -116,28 +108,26 @@ async def score_checkin(
         elif ip_info.ip_type == "tor":
             alert_type = "vpn_suspected"
 
-    # ── Signal: ASN changed residential → different residential ────────────
+    # ── Signal: residential IP on a foreign ASN ────────────────────────────
+    # Domestic ISP switches (home → school → mobile) are normal and score nothing.
+    # A Turkish student appearing on a foreign residential ISP is suspicious.
     if (
         ip_info is not None
         and ip_info.ip_type == "residential"
-        and device.last_asn
-        and device.last_asn != ip_info.asn
+        and ip_info.country
+        and ip_info.country != settings.EXPECTED_COUNTRY
     ):
-        score += 1
+        score += 2
 
-    # ── Signal: IP geolocation changed country ─────────────────────────────
+    # ── Signal: IP resolves outside expected country ────────────────────────
+    # Catches VPNs that ipapi.is doesn't flag by type but route through foreign exit nodes.
     if (
         ip_info is not None
         and ip_info.country
-        and device.last_ip
-        and device.last_ip != ip_info.ip
+        and ip_info.country != settings.EXPECTED_COUNTRY
     ):
-        # We don't cache the old country separately; we detect it by comparing
-        # the new country against what ipapi.is returns for the previous IP.
-        # For simplicity we only fire this if we had a prior ASN and it changed
-        # and the new type indicates it's suspicious — a full country comparison
-        # would require a second lookup. Mark as TODO for now.
-        pass  # TODO: compare country codes across checkins to apply +4
+        score += 4
+        alert_type = "vpn_suspected"
 
     # ── Signal: DNS silence during active hours ─────────────────────────────
     if await _is_in_active_hours(session, device, now):

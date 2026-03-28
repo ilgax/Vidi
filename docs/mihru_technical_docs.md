@@ -158,14 +158,14 @@ Role 'dev' has one account (ilgax@xcyn.dev). Teachers are created by dev. Studen
 | Column | Type | Constraints | Notes |
 |--------|------|-------------|-------|
 | id | uuid | PK | |
-| token | text | UNIQUE NOT NULL | Cryptographically random UUID |
+| token | text | UNIQUE NOT NULL | secrets.token_urlsafe(6) — short URL-safe string |
 | student_id | uuid | NOT NULL, FK→users | Which student this token is for |
 | created_by | uuid | NOT NULL, FK→users | Teacher who generated it |
 | expires_at | timestamptz | NOT NULL | Created at + 15 minutes |
 | used_at | timestamptz | nullable | NULL = not yet used |
 | device_id | uuid | FK→devices, nullable | Set when consumed at enrollment |
 
-Token is single-use and 15-minute expiry. A student cannot re-enroll after profile removal without a teacher-generated token. Token generation frequency is logged for abuse detection.
+Token is single-use and 15-minute expiry. A student cannot re-enroll after profile removal without a teacher-generated token.
 
 ### dns_logs
 
@@ -185,7 +185,7 @@ Token is single-use and 15-minute expiry. A student cannot re-enroll after profi
 
 **Retention**: never auto-delete. Delete only via CASCADE when the student user account is deleted.
 
-**Estimated volume**: ~60,000–80,000 rows/day for 80 students after deduplication. ~1.5MB/day. ~540MB/year. Well within VPS disk limits.
+**Estimated volume**: ~60,000–80,000 rows/day for 80 students after deduplication. ~1.5MB/day. ~540MB/year.
 
 ### alerts
 
@@ -193,7 +193,7 @@ Token is single-use and 15-minute expiry. A student cannot re-enroll after profi
 |--------|------|-------------|-------|
 | id | uuid | PK | |
 | device_id | uuid | NOT NULL, FK→devices | |
-| type | text | NOT NULL | 'removed', 'silent', 'vpn_suspected', 'token_abused' |
+| type | text | NOT NULL | 'removed', 'silent', 'vpn_suspected' |
 | score | int | NOT NULL | Suspicion score at time of alert generation |
 | triggered_at | timestamptz | NOT NULL, default now() | |
 | resolved_at | timestamptz | nullable | NULL = unresolved, set when teacher dismisses |
@@ -223,6 +223,20 @@ Token is single-use and 15-minute expiry. A student cannot re-enroll after profi
 
 Schedules are used by the alert service to determine whether DNS silence is suspicious. Silence outside of schedule hours is expected and should not score.
 
+### passkey_credentials
+
+| Column | Type | Constraints | Notes |
+|--------|------|-------------|-------|
+| id | uuid | PK | |
+| user_id | uuid | NOT NULL, FK→users | Owner (teacher or dev only) |
+| credential_id | bytea | UNIQUE NOT NULL | Raw credential ID returned by authenticator |
+| public_key | bytea | NOT NULL | CBOR-encoded public key, passed to py_webauthn for verification |
+| sign_count | bigint | NOT NULL, default 0 | Monotonically increasing — used to detect cloned authenticators |
+| aaguid | text | NOT NULL, default '' | Authenticator make/model identifier (informational) |
+| created_at | timestamptz | NOT NULL, default now() | |
+
+Passkeys allow teachers and devs to sign in without a password using biometrics or device PIN (e.g. Samsung Pass, Windows Hello, Touch ID). Students are blocked from registering passkeys at the endpoint level.
+
 ---
 
 ## 4. Security Architecture
@@ -241,33 +255,40 @@ dev (ilgax@xcyn.dev)
 | teacher | Create/manage students. Generate tokens. View logs. Set blocks and schedules. Send alerts. | Only own students (created_by = self). Cannot access other teachers' data. |
 | student | Read own DNS logs. View own device status. | Read-only. Cannot modify anything. Cannot see other students. |
 
-**Hierarchy enforcement rule**: every teacher-scoped database query must JOIN through the created_by chain. It is not sufficient to check the teacher's role in middleware — the query itself must verify ownership. Example:
-
-```sql
--- CORRECT: teacher can only see students they created
-SELECT * FROM users
-WHERE id = :student_id
-AND created_by = :teacher_id
-AND role = 'student'
-
--- WRONG: only checks role, not ownership
-SELECT * FROM users
-WHERE id = :student_id
-AND role = 'student'
-```
+**Hierarchy enforcement rule**: every teacher-scoped database query must JOIN through the created_by chain. It is not sufficient to check the teacher's role in middleware — the query itself must verify ownership.
 
 ### JWT Authentication
 
 - All protected endpoints require `Authorization: Bearer <token>` header
-- Token payload: `{ "sub": user_id, "role": role, "exp": expiry }`
+- Token payload: `{ "sub": user_id, "exp": expiry }`
 - Dev override: token payload may include `"impersonate": target_user_id` — skip all permission checks and act as that user
 - Token expiry: 480 minutes (8 hours) by default, configurable via env
+- 401 is reserved exclusively for invalid/missing JWT. The dashboard axios interceptor redirects to /login on 401. Wrong passwords and wrong current passwords use 422 to avoid triggering this redirect.
+
+### WebAuthn / Passkey Authentication
+
+Teachers and devs can register a passkey (biometrics/PIN via FIDO2 platform authenticator) after initial password login. Subsequent logins can use passkey instead of password.
+
+**Flow — Registration:**
+1. `POST /api/auth/passkey/register/begin` (JWT required) — server generates a challenge, stores it in memory with 5-min TTL keyed by user_id, returns WebAuthn registration options
+2. Browser calls `navigator.credentials.create()` via `@simplewebauthn/browser` — platform authenticator (Samsung Pass, Windows Hello, etc.) creates a key pair and attestation
+3. `POST /api/auth/passkey/register/complete` (JWT required) — server verifies attestation using `py_webauthn`, stores `credential_id` (bytea) and `public_key` (CBOR bytea) in `passkey_credentials`
+
+**Flow — Authentication:**
+1. `POST /api/auth/passkey/auth/begin` (public) — server generates challenge, stores it keyed by a random `session_key`, returns options + session_key. Uses empty `allow_credentials=[]` (discoverable credentials) so the browser presents all passkeys for this RP without needing an email.
+2. Browser calls `navigator.credentials.get()` — platform authenticator signs the challenge
+3. `POST /api/auth/passkey/auth/complete` (public) — server decodes credential ID from the assertion, looks up `PasskeyCredential` by `credential_id` bytes, verifies assertion using stored public key, updates `sign_count` (clone detection), returns JWT
+
+**Implementation notes:**
+- `py_webauthn` 2.7.x: all binary struct fields are `bytes`, not Base64URLStrings — decode with `base64url_to_bytes()` before constructing structs
+- `@simplewebauthn/browser` 9.0.1: `startRegistration(options)` and `startAuthentication(options)` take options directly, not wrapped in `{ optionsJSON }` (that wrapper was added in v10+)
+- Challenge store is module-level dicts — suitable for single-instance deployment; use Redis for multi-instance
 
 ### API Security Rules
 
 - Unknown routes return 404, not 401 — do not confirm that a route exists
 - Rate limiting: 100 req/min per IP on teacher routes, 10 req/min on enrollment routes
-- Enrollment tokens: cryptographically random UUID (not sequential), 15-minute expiry, single-use, logged on consumption
+- Enrollment tokens: cryptographically random short string (secrets.token_urlsafe(6)), 15-minute expiry, single-use
 - All endpoints validate that the requesting user owns the resource being accessed
 
 ### Infrastructure Security
@@ -297,10 +318,10 @@ The alert service runs after every device checkin and calculates a suspicion sco
 | Signal | Score | Detection Method |
 |--------|-------|-----------------|
 | ASN changed to datacenter/VPN provider | +3 | ipapi.is classification on checkin IP |
+| Known VPN provider ASN | +3 | ipapi.is vpn=true (stacks with above → +6, FCM push) |
+| IP outside expected country | +4 | ipapi.is country != EXPECTED_COUNTRY (default 'TR') |
+| Residential IP on foreign ASN | +2 | residential type but country != EXPECTED_COUNTRY (stacks with country → +6 total) |
 | DNS silence during active schedule hours | +2 | No dns_logs rows for device in last grace_period_mins during scheduled hours |
-| IP geolocation changed country | +4 | ipapi.is country field differs from last known |
-| ASN belongs to known VPN provider | +3 | ipapi.is vpn=true or known VPN ASNs list |
-| ASN changed residential → different residential | +1 | ASN differs but both classified residential |
 | Device has prior unresolved alert | +1 | alerts table has unresolved row for this device |
 
 Thresholds:
@@ -338,7 +359,6 @@ removed → active (new enrollment via token)
 | removed | No checkin beyond grace period | Confront student, require re-enrollment |
 | silent | Checkin OK, no DNS during active hours | Warning |
 | vpn_suspected | Checkin from datacenter/VPN IP | Warning or confrontation |
-| token_abused | Multiple token generations in short time | Review token history |
 
 ---
 
@@ -387,8 +407,6 @@ Since iOS does not expose screen time data to third-party MDMs on unsupervised d
 | Offline games | Not detectable | No DNS queries generated |
 | Browsers | Unreliable | Only new page loads generate unique queries |
 
-All time estimates in the dashboard are labelled with ± margin. Teacher is informed these are approximations.
-
 ---
 
 ## 7. Technology Stack
@@ -397,16 +415,19 @@ All time estimates in the dashboard are labelled with ± margin. Teacher is info
 
 | Library | Version | Purpose |
 |---------|---------|---------|
-| fastapi | 0.115.0 | Web framework, automatic OpenAPI docs |
-| uvicorn[standard] | 0.30.6 | ASGI server |
-| sqlalchemy[asyncio] | 2.0.36 | Async ORM |
-| alembic | 1.13.3 | Database migrations |
-| asyncpg | 0.29.0 | Async PostgreSQL driver |
-| python-jose[cryptography] | 3.3.0 | JWT creation and verification |
-| passlib[bcrypt] | 1.7.4 | Password hashing |
-| httpx | 0.27.2 | Async HTTP client for ipapi.is calls |
-| python-multipart | 0.0.12 | Form data parsing |
-| pydantic-settings | 2.5.2 | Environment variable management |
+| fastapi | 0.135.2 | Web framework, automatic OpenAPI docs |
+| uvicorn[standard] | 0.42.0 | ASGI server |
+| sqlalchemy[asyncio] | 2.0.48 | Async ORM |
+| alembic | 1.18.4 | Database migrations |
+| asyncpg | 0.31.0 | Async PostgreSQL driver |
+| python-jose[cryptography] | 3.5.0 | JWT creation and verification |
+| bcrypt | 4.2.1 | Password hashing |
+| webauthn | 2.7.1 | WebAuthn/FIDO2 server-side (passkey registration + verification) |
+| httpx | 0.28.1 | Async HTTP client for ipapi.is calls |
+| python-multipart | 0.0.22 | Form data parsing |
+| pydantic-settings | 2.13.1 | Environment variable management |
+| slowapi | 0.1.9 | Rate limiting |
+| email-validator | 2.3.0 | Email validation in Pydantic schemas |
 
 ### DNS Plugin (Go)
 
@@ -420,7 +441,16 @@ CoreDNS plugin (~150 lines of Go). Must be written in Go because CoreDNS is Go a
 
 ### Dashboard (Vue 3)
 
-Vue 3 + Vite + PWA. Installable on teacher's Android tablet as a home screen app. Real-time updates via polling or WebSocket (TBD). Uses FCM for push notifications to teacher's device.
+Vue 3 + Vite + Tailwind CSS v4 + PWA. Installable on teacher's Android tablet as a home screen app.
+
+| Library | Version | Purpose |
+|---------|---------|---------|
+| vue | 3.5.30 | UI framework |
+| vue-router | 5.0.4 | Client-side routing |
+| pinia | 3.0.4 | State management (auth store) |
+| axios | 1.14.0 | HTTP client, JWT injection, 401 redirect |
+| @simplewebauthn/browser | 9.0.1 | WebAuthn client (passkey registration + authentication) |
+| tailwindcss | 4.2.2 | Utility CSS |
 
 ### JetBrains IDEs
 
@@ -497,6 +527,7 @@ Core platform targeting personal unsupervised iPads.
 - IP intelligence via ipapi.is (VPN/datacenter detection)
 - Multi-signal suspicion scoring system
 - Vue 3 PWA teacher dashboard
+- WebAuthn/passkey authentication for teacher dashboard
 - FCM push notifications to teacher
 - Cloudflare proxy for VPS IP hiding
 - Canary domain for automatic Firefox DoH disable
@@ -537,7 +568,7 @@ MiHRu is designed to be both a working tool and a strong CV piece for applicatio
 
 **Threat modelling**: Conducted systematic pentest analysis from the perspective of a motivated student attacker. Categorised attacks by technical severity, detectability, and realistic likelihood. Identified the residential VPN gap as the only unmitigated vector and documented it honestly.
 
-**Security architecture**: JWT authentication with role hierarchy, certificate-based MDM auth, separated route groups, rate limiting on sensitive endpoints, cryptographic enrollment tokens, soft delete with audit trail.
+**Security architecture**: JWT authentication with role hierarchy, WebAuthn/FIDO2 passkey authentication, certificate-based MDM auth, separated route groups, rate limiting on sensitive endpoints, cryptographic enrollment tokens, soft delete with audit trail. Uses sign_count for authenticator clone detection.
 
 **Network security**: DNS-over-HTTPS with certificate pinning, Cloudflare proxy for IP hiding, multi-signal VPN detection using ASN/IP intelligence, canary domain technique for browser bypass prevention.
 
@@ -558,6 +589,8 @@ MiHRu is designed to be both a working tool and a strong CV piece for applicatio
 - "Why detection instead of enforcement?" → Apple's platform explicitly prevents hard enforcement on personal unsupervised devices. I researched the platform constraints first and designed around them. The same approach is used by Qustodio, Bark, and every other serious BYOD MDM solution.
 
 - "How does the suspicion scoring work?" → No single signal is reliable enough to act on alone. Residential IP change might be a friend's house. DNS silence might be a dead battery. Combining multiple signals with weighted scores reduces false positives while catching real bypass attempts.
+
+- "Why passkeys instead of just passwords?" → Passwords can be shared or phished. Passkeys are bound to the physical device and require biometric or PIN authentication — a student can't log in to the teacher's dashboard even if they know the password, because they don't have the teacher's Samsung tablet with the registered authenticator.
 
 - "What would you do differently in v2?" → APNS certificate for real-time push instead of polling, Android client with VpnService for direct detection instead of DNS inference, and revisit iOS 26 URL Filter API if Apple removes the supervision requirement.
 
