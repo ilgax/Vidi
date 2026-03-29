@@ -61,6 +61,10 @@ class AccountUpdate(BaseModel):
     new_password: str | None = None
 
 
+class FcmTokenUpdate(BaseModel):
+    token: str
+
+
 @router.put("/account", response_model=DataResponse[UserRead])
 async def update_account(
     body: AccountUpdate,
@@ -84,3 +88,18 @@ async def update_account(
     await session.refresh(user)
     logger.info("Account updated for user %s", user.id)
     return DataResponse(data=UserRead.model_validate(user))
+
+
+# noinspection PyTypeChecker
+@router.put("/fcm-token", response_model=DataResponse[None])
+async def update_fcm_token(
+    body: FcmTokenUpdate,
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[None]:
+    if user.role == "student":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Students cannot register FCM tokens")
+    user.fcm_token = body.token
+    await session.commit()
+    logger.info("FCM token registered for user %s", user.id)
+    return DataResponse(data=None)

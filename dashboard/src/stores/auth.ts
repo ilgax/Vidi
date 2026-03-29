@@ -2,6 +2,7 @@ import { startAuthentication, startRegistration } from '@simplewebauthn/browser'
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import api from '../api'
+import { requestFcmToken } from '../firebase'
 
 interface User {
   id: string
@@ -31,6 +32,18 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.removeItem('impersonate_user')
   }
 
+  async function registerFcmToken(): Promise<void> {
+    // Only register for teachers and devs — students don't receive push notifications.
+    if (!user.value || user.value.role === 'student') return
+    const fcmToken = await requestFcmToken()
+    if (!fcmToken) return
+    try {
+      await api.put('/auth/fcm-token', { token: fcmToken })
+    } catch (e) {
+      console.warn('[FCM] failed to register token with backend:', e)
+    }
+  }
+
   async function login(name: string, password: string): Promise<void> {
     const form = new URLSearchParams({ username: name, password })
     const { data } = await api.post('/auth/login', form)
@@ -38,6 +51,7 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.setItem('token', data.access_token)
     await fetchMe()
     await fetchPasskeyStatus()
+    await registerFcmToken()
   }
 
   async function loginWithPasskey(): Promise<void> {
@@ -49,6 +63,7 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.setItem('token', completeResp.data.access_token)
     await fetchMe()
     await fetchPasskeyStatus()
+    await registerFcmToken()
   }
 
   async function registerPasskey(): Promise<void> {
@@ -98,5 +113,5 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.removeItem('impersonate_user')
   }
 
-  return { user, token, hasPasskey, impersonateUser, login, loginWithPasskey, registerPasskey, updateAccount, deletePasskey, fetchPasskeyStatus, fetchMe, logout, startImpersonating, stopImpersonating }
+  return { user, token, hasPasskey, impersonateUser, login, loginWithPasskey, registerPasskey, updateAccount, deletePasskey, fetchPasskeyStatus, fetchMe, logout, startImpersonating, stopImpersonating, registerFcmToken }
 })

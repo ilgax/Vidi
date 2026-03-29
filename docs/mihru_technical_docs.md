@@ -125,14 +125,16 @@ All tables use UUID primary keys except `dns_logs` which uses `bigserial` for wr
 | Column | Type | Constraints | Notes |
 |--------|------|-------------|-------|
 | id | uuid | PK, default gen_random_uuid() | |
-| email | text | UNIQUE NOT NULL | Login identifier |
+| name | text | nullable | Display name; login identifier for dev/teacher |
+| surname | text | nullable | |
 | password_hash | text | NOT NULL | bcrypt hash |
 | role | text | NOT NULL | 'dev' or 'teacher' or 'student' |
 | created_by | uuid | FK→users, nullable | NULL only for dev account |
 | created_at | timestamptz | NOT NULL, default now() | |
 | is_active | bool | NOT NULL, default true | Soft delete flag |
+| fcm_token | text | nullable | Browser FCM registration token; NULL until teacher grants notification permission |
 
-Role 'dev' has one account (79969769+ilgax@users.noreply.github.com). Teachers are created by dev. Students are created by teachers. The created_by chain is the source of truth for all permission checks.
+No email column — users are identified by name. Login uses `name` + `password`. Teachers are created by dev. Students are created by teachers. The created_by chain is the source of truth for all permission checks.
 
 ### devices
 
@@ -315,18 +317,20 @@ Teachers and devs can register a passkey (biometrics/PIN via FIDO2 platform auth
 
 The alert service runs after every device checkin and calculates a suspicion score. Multiple signals are combined to reduce false positives.
 
-| Signal | Score | Detection Method |
-|--------|-------|-----------------|
-| ASN changed to datacenter/VPN provider | +3 | ipapi.is classification on checkin IP |
-| Known VPN provider ASN | +3 | ipapi.is vpn=true (stacks with above → +6, FCM push) |
-| IP outside expected country | +4 | ipapi.is country != EXPECTED_COUNTRY (default 'TR') |
-| Residential IP on foreign ASN | +2 | residential type but country != EXPECTED_COUNTRY (stacks with country → +6 total) |
-| DNS silence during active schedule hours | +2 | No dns_logs rows for device in last grace_period_mins during scheduled hours |
-| Device has prior unresolved alert | +1 | alerts table has unresolved row for this device |
+All score weights and thresholds are configurable via environment variables — no code change required.
 
-Thresholds:
-- score >= 4: create alert, update device status, mark as warning
-- score >= 6: create alert, update device status, send FCM push notification to teacher
+| Signal | Default Score | Env Var | Detection Method |
+|--------|--------------|---------|-----------------|
+| ASN changed to datacenter/VPN provider | +3 | `SCORE_DATACENTER_ASN` | ipapi.is classification on checkin IP |
+| Known VPN provider ASN | +3 | `SCORE_VPN_PROVIDER` | ipapi.is vpn=true (stacks with above → +6, FCM push) |
+| IP outside expected country | +4 | `SCORE_FOREIGN_COUNTRY` | ipapi.is country != EXPECTED_COUNTRY (default 'TR') |
+| Residential IP on foreign ASN | +2 | `SCORE_FOREIGN_RESIDENTIAL` | residential type but country != EXPECTED_COUNTRY (stacks with country → +6 total) |
+| DNS silence during active schedule hours | +2 | `SCORE_DNS_SILENCE` | No dns_logs rows for device in last grace_period_mins during scheduled hours |
+| Device has prior unresolved alert | +1 | `SCORE_PRIOR_ALERT` | alerts table has unresolved row for this device |
+
+Thresholds (also env-configurable):
+- score >= `ALERT_THRESHOLD` (default 4): create alert, update device status
+- score >= `FCM_THRESHOLD` (default 6): create alert, update device status, send FCM push to teacher
 
 Profile removal detection is separate from scoring:
 - No checkin within `grace_period_mins` → device.status = 'removed', create alert type='removed'
@@ -457,6 +461,7 @@ Since iOS does not expose screen time data to third-party MDMs on unsupervised d
 | pydantic-settings | 2.13.1 | Environment variable management |
 | slowapi | 0.1.9 | Rate limiting |
 | email-validator | 2.3.0 | Email validation in Pydantic schemas |
+| firebase-admin | 7.3.0 | FCM push notifications via Google service account |
 
 ### DNS Plugin (Go)
 
@@ -480,6 +485,7 @@ Vue 3 + Vite + Tailwind CSS v4 + PWA. Installable on teacher's Android tablet as
 | axios | 1.14.0 | HTTP client, JWT injection, 401 redirect |
 | @simplewebauthn/browser | 9.0.1 | WebAuthn client (passkey registration + authentication) |
 | qrcode | 1.5.4 | QR code canvas rendering for enrollment token display |
+| firebase | 12.11.0 | FCM browser SDK — token registration, foreground message handling |
 | tailwindcss | 4.2.2 | Utility CSS |
 
 ### JetBrains IDEs
@@ -559,7 +565,7 @@ Core platform targeting personal unsupervised iPads.
 - Vue 3 PWA teacher dashboard with real-time WebSocket updates — **complete (PWA manifest pending)**
 - WebAuthn/passkey authentication for teacher dashboard — **complete**
 - DNS stats (total queries, blocked count, top domains per device) — **complete**
-- FCM push notifications to teacher — **pending**
+- FCM push notifications to teacher — **complete**
 - Cloudflare proxy for VPS IP hiding — pending production deployment
 - Canary domain for automatic Firefox DoH disable — **complete**
 

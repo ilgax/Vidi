@@ -27,6 +27,7 @@ router.beforeEach(async (to) => {
     try {
       await auth.fetchMe()
       await auth.fetchPasskeyStatus()
+      await auth.registerFcmToken()
     } catch {
       auth.logout()
     }

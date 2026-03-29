@@ -40,3 +40,6 @@ class User(Base):
         default=True,
         server_default=text("true"),
     )
+    # FCM registration token for push notifications — NULL until the teacher's
+    # browser grants notification permission and POSTs the token.
+    fcm_token: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

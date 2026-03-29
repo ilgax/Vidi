@@ -58,18 +58,45 @@
 
   <!-- No nav on login page -->
   <RouterView v-else />
+
+  <!-- FCM foreground notification toast -->
+  <Transition name="toast">
+    <div
+      v-if="fcmToast"
+      class="fixed bottom-5 right-5 z-50 max-w-sm bg-red-600 text-white rounded-lg shadow-lg px-4 py-3"
+    >
+      <p class="font-semibold text-sm">{{ fcmToast.title }}</p>
+      <p class="text-xs mt-0.5 opacity-90">{{ fcmToast.body }}</p>
+    </div>
+  </Transition>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from './stores/auth'
 import { useTheme } from './composables/useTheme'
+import { onForegroundMessage } from './firebase'
 
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const { isDark, toggle } = useTheme()
+
+// Simple foreground notification toast
+const fcmToast = ref<{ title: string; body: string } | null>(null)
+let toastTimer: ReturnType<typeof setTimeout> | null = null
+
+onForegroundMessage((payload) => {
+  if (toastTimer) clearTimeout(toastTimer)
+  fcmToast.value = {
+    title: payload.notification?.title ?? 'MiHRu Alert',
+    body: payload.notification?.body ?? '',
+  }
+  toastTimer = setTimeout(() => { fcmToast.value = null }, 6000)
+})
+
+onMounted(() => {})
 
 const showNav = computed(() => route.meta.public !== true && !!auth.user)
 const effectiveRole = computed(() => auth.impersonateUser?.role ?? auth.user?.role)
@@ -94,4 +121,6 @@ function handleLogout() {
 :deep(.nav-link.router-link-active) {
   @apply bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-gray-100 font-medium;
 }
+.toast-enter-active, .toast-leave-active { transition: all 0.3s ease; }
+.toast-enter-from, .toast-leave-to { opacity: 0; transform: translateY(12px); }
 </style>
