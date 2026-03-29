@@ -25,3 +25,15 @@ class DNSLogPage(BaseModel):
     items: list[DNSLogRead]
     # None means this is the last page (fewer results than limit were returned)
     next_cursor: int | None
+
+
+class DomainStat(BaseModel):
+    domain: str
+    count: int
+    blocked_count: int
+
+
+class DNSStats(BaseModel):
+    total: int
+    blocked: int
+    top_domains: list[DomainStat]
