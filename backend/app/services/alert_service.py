@@ -5,10 +5,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.core.ws_manager import manager as ws_manager
 from app.models.alert import Alert
 from app.models.device import Device
 from app.models.dns_log import DnsLog
 from app.models.schedule import Schedule
+from app.models.user import User
 from app.services.ip_intelligence import IPInfo
 
 logger = logging.getLogger(__name__)
@@ -168,6 +170,26 @@ async def score_checkin(
     logger.info(
         "Alert created: device=%s type=%s score=%d", device.id, alert_type, score
     )
+
+    # Broadcast alert to the teacher over WebSocket
+    teacher_result = await session.execute(
+        select(User.created_by).where(User.id == device.student_id)
+    )
+    teacher_id = teacher_result.scalar_one_or_none()
+    if teacher_id is not None:
+        await ws_manager.broadcast(teacher_id, {
+            "type": "alert",
+            "data": {
+                "id": str(alert.id),
+                "device_id": str(alert.device_id),
+                "type": alert.type,
+                "score": alert.score,
+                "triggered_at": alert.triggered_at.isoformat() if alert.triggered_at else None,
+                "acknowledged": alert.acknowledged,
+                "resolved_at": None,
+            },
+        })
+
     return score
 
 

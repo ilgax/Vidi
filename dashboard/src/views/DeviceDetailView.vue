@@ -1,0 +1,273 @@
+<template>
+  <div class="space-y-6">
+    <div class="flex items-center gap-2">
+      <RouterLink to="/" class="text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">← Students</RouterLink>
+      <span class="text-gray-300 dark:text-gray-600">/</span>
+      <RouterLink
+        v-if="device"
+        :to="`/students/${device.student_id}`"
+        class="text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+      >{{ studentEmail }}</RouterLink>
+      <span class="text-gray-300 dark:text-gray-600">/</span>
+      <span class="text-sm text-gray-900 dark:text-gray-100">{{ device?.name ?? id }}</span>
+    </div>
+
+    <div v-if="loading" class="text-sm text-gray-500 dark:text-gray-400">Loading…</div>
+
+    <template v-else-if="device">
+      <!-- Device info -->
+      <section class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">Device</h3>
+          <span :class="statusBadge(device.status)">{{ device.status }}</span>
+        </div>
+        <dl class="grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
+          <div>
+            <dt class="text-xs text-gray-500 dark:text-gray-400">Name</dt>
+            <dd class="text-gray-900 dark:text-gray-100">{{ device.name ?? '—' }}</dd>
+          </div>
+          <div>
+            <dt class="text-xs text-gray-500 dark:text-gray-400">Platform</dt>
+            <dd class="text-gray-900 dark:text-gray-100 capitalize">{{ device.platform }}</dd>
+          </div>
+          <div>
+            <dt class="text-xs text-gray-500 dark:text-gray-400">Model</dt>
+            <dd class="text-gray-900 dark:text-gray-100">{{ device.model ?? '—' }}</dd>
+          </div>
+          <div>
+            <dt class="text-xs text-gray-500 dark:text-gray-400">OS version</dt>
+            <dd class="text-gray-900 dark:text-gray-100">{{ device.os_version ?? '—' }}</dd>
+          </div>
+          <div>
+            <dt class="text-xs text-gray-500 dark:text-gray-400">UDID</dt>
+            <dd class="font-mono text-xs text-gray-700 dark:text-gray-300 break-all">{{ device.udid }}</dd>
+          </div>
+          <div>
+            <dt class="text-xs text-gray-500 dark:text-gray-400">Enrolled</dt>
+            <dd class="text-gray-900 dark:text-gray-100">{{ fmtDate(device.enrolled_at) }}</dd>
+          </div>
+          <div>
+            <dt class="text-xs text-gray-500 dark:text-gray-400">Last check-in</dt>
+            <dd class="text-gray-900 dark:text-gray-100">{{ device.last_checkin ? fmtDate(device.last_checkin) : '—' }}</dd>
+          </div>
+          <div>
+            <dt class="text-xs text-gray-500 dark:text-gray-400">Grace period</dt>
+            <dd class="flex items-center gap-2">
+              <template v-if="editingGrace">
+                <input
+                  v-model.number="graceDraft"
+                  type="number"
+                  min="1"
+                  max="1440"
+                  class="w-20 border border-gray-300 dark:border-gray-600 rounded px-2 py-0.5 text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-400"
+                />
+                <span class="text-sm text-gray-500 dark:text-gray-400">min</span>
+                <button @click="saveGrace" :disabled="savingGrace" class="text-xs text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-50">
+                  {{ savingGrace ? '…' : 'Save' }}
+                </button>
+                <button @click="editingGrace = false" class="text-xs text-gray-500 dark:text-gray-400 hover:underline">Cancel</button>
+              </template>
+              <template v-else>
+                <span class="text-gray-900 dark:text-gray-100">{{ device.grace_period_mins }} min</span>
+                <button @click="startEditGrace" class="text-xs text-gray-400 dark:text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 underline">Edit</button>
+              </template>
+            </dd>
+          </div>
+          <div>
+            <dt class="text-xs text-gray-500 dark:text-gray-400">Last IP</dt>
+            <dd class="font-mono text-xs text-gray-700 dark:text-gray-300">{{ device.last_ip ?? '—' }}</dd>
+          </div>
+          <div>
+            <dt class="text-xs text-gray-500 dark:text-gray-400">IP type</dt>
+            <dd class="text-gray-900 dark:text-gray-100">{{ device.last_ip_type ?? '—' }}</dd>
+          </div>
+          <div>
+            <dt class="text-xs text-gray-500 dark:text-gray-400">ASN</dt>
+            <dd class="font-mono text-xs text-gray-700 dark:text-gray-300">{{ device.last_asn ?? '—' }}</dd>
+          </div>
+        </dl>
+      </section>
+
+      <!-- Alerts -->
+      <section v-if="alerts.length" class="space-y-2">
+        <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">Alerts</h3>
+        <div
+          v-for="a in alerts"
+          :key="a.id"
+          class="flex items-center justify-between bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded px-4 py-2 text-sm"
+        >
+          <span class="text-red-700 dark:text-red-400 font-medium">{{ a.type }}</span>
+          <span class="text-red-500 dark:text-red-400 text-xs">score {{ a.score }}</span>
+          <button
+            @click="acknowledgeAlert(a.id)"
+            class="text-xs text-red-600 dark:text-red-400 underline hover:text-red-800 dark:hover:text-red-300"
+          >Acknowledge</button>
+        </div>
+      </section>
+
+      <!-- DNS logs -->
+      <section class="space-y-2">
+        <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">DNS logs</h3>
+        <div v-if="dnsLogs.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No DNS logs.</div>
+        <table v-else class="w-full text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800">
+          <thead class="bg-gray-50 dark:bg-gray-700 text-left text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">
+            <tr>
+              <th class="px-4 py-2">Domain</th>
+              <th class="px-4 py-2">Blocked</th>
+              <th class="px-4 py-2">Time</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+            <tr v-for="l in dnsLogs" :key="l.id">
+              <td class="px-4 py-2 font-mono text-xs text-gray-900 dark:text-gray-100">{{ l.domain }}</td>
+              <td class="px-4 py-2">
+                <span v-if="l.blocked" class="badge-red">Blocked</span>
+                <span v-else class="badge-gray">—</span>
+              </td>
+              <td class="px-4 py-2 text-gray-500 dark:text-gray-400 text-xs">{{ fmtDate(l.queried_at) }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <button
+          v-if="dnsCursor !== null"
+          @click="loadMoreDns"
+          class="text-xs text-blue-600 dark:text-blue-400 hover:underline"
+        >Load more</button>
+      </section>
+    </template>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
+import api from '../api'
+import { useWebSocket } from '../composables/useWebSocket'
+import { useAuthStore } from '../stores/auth'
+
+const route = useRoute()
+const id = route.params.id as string
+
+interface Device {
+  id: string; student_id: string; udid: string; platform: string
+  name: string | null; model: string | null; os_version: string | null
+  last_checkin: string | null; last_ip: string | null; last_asn: string | null
+  last_ip_type: string | null; grace_period_mins: number; status: string; enrolled_at: string
+}
+interface Alert { id: string; device_id: string; type: string; score: number }
+interface DNSLog { id: number; domain: string; blocked: boolean; queried_at: string }
+
+const DNS_PAGE = 100
+
+const loading = ref(true)
+const device = ref<Device | null>(null)
+const editingGrace = ref(false)
+const graceDraft = ref(0)
+const savingGrace = ref(false)
+const studentEmail = ref('')
+const alerts = ref<Alert[]>([])
+const dnsLogs = ref<DNSLog[]>([])
+const dnsCursor = ref<number | null>(null)
+
+async function load() {
+  loading.value = true
+  const [devRes, alertRes] = await Promise.all([
+    api.get(`/teacher/devices/${id}`),
+    api.get('/teacher/alerts'),
+  ])
+
+  device.value = devRes.data.data as Device
+
+  // Fetch student email for breadcrumb
+  const sRes = await api.get(`/teacher/students/${device.value.student_id}`)
+  studentEmail.value = sRes.data.data.email
+
+  alerts.value = (alertRes.data.data as Alert[]).filter(a => a.device_id === id)
+
+  const { items, next_cursor } = await fetchDnsPage(null)
+  dnsLogs.value = items
+  dnsCursor.value = next_cursor
+
+  loading.value = false
+}
+
+async function fetchDnsPage(cursor: number | null): Promise<{ items: DNSLog[]; next_cursor: number | null }> {
+  const params = new URLSearchParams({ device_id: id, limit: String(DNS_PAGE) })
+  if (cursor !== null) params.set('before', String(cursor))
+  const { data } = await api.get(`/teacher/dns-logs?${params}`)
+  const page = data.data
+  return { items: page.items as DNSLog[], next_cursor: page.next_cursor as number | null }
+}
+
+function startEditGrace() {
+  graceDraft.value = device.value!.grace_period_mins
+  editingGrace.value = true
+}
+
+async function saveGrace() {
+  if (!device.value || graceDraft.value < 1) return
+  savingGrace.value = true
+  try {
+    const { data } = await api.put(`/teacher/devices/${id}`, { grace_period_mins: graceDraft.value })
+    device.value.grace_period_mins = data.data.grace_period_mins
+    editingGrace.value = false
+  } finally {
+    savingGrace.value = false
+  }
+}
+
+async function loadMoreDns() {
+  if (!dnsCursor.value) return
+  const { items, next_cursor } = await fetchDnsPage(dnsCursor.value)
+  dnsLogs.value = [...dnsLogs.value, ...items]
+  dnsCursor.value = next_cursor
+}
+
+async function acknowledgeAlert(alertId: string) {
+  await api.put(`/teacher/alerts/${alertId}`, { acknowledged: true })
+  alerts.value = alerts.value.filter(a => a.id !== alertId)
+}
+
+function fmtDate(iso: string): string {
+  return new Date(iso).toLocaleString()
+}
+
+function statusBadge(status: string): string {
+  const map: Record<string, string> = {
+    active: 'badge-green',
+    silent: 'badge-yellow',
+    vpn_suspected: 'badge-red',
+    removed: 'badge-gray',
+  }
+  return map[status] ?? 'badge-gray'
+}
+
+onMounted(() => {
+  load()
+  const token = useAuthStore().token
+  if (token) {
+    useWebSocket(token, (type, data) => {
+      if (type === 'dns_log') {
+        const log = data as DNSLog & { device_id: string }
+        if (log.device_id === id) {
+          dnsLogs.value.unshift(log)
+        }
+      }
+      if (type === 'alert') {
+        const a = data as Alert & { device_id: string }
+        if (a.device_id === id && !alerts.value.find(x => x.id === a.id)) {
+          alerts.value.unshift(a)
+        }
+      }
+    })
+  }
+})
+</script>
+
+<style scoped>
+@reference "tailwindcss";
+.badge-green  { @apply inline-block px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300; }
+.badge-yellow { @apply inline-block px-2 py-0.5 rounded text-xs font-medium bg-yellow-100 text-yellow-700 dark:bg-yellow-900 dark:text-yellow-300; }
+.badge-red    { @apply inline-block px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-700 dark:bg-red-900 dark:text-red-300; }
+.badge-gray   { @apply inline-block px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400; }
+</style>

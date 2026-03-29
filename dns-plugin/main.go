@@ -106,18 +106,18 @@ var (
 	deviceBlocks = make(map[string]map[string]struct{}) // device_id → domain set
 )
 
-func refreshBlocks() {
+func refreshBlocks() bool {
 	req, err := http.NewRequest(http.MethodGet, backendURL+"/api/dns/blocks", nil)
 	if err != nil {
 		slog.Error("blocks: build request", "err", err)
-		return
+		return false
 	}
 	req.Header.Set("X-DNS-Key", apiKey)
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		slog.Error("blocks: fetch failed", "err", err)
-		return
+		return false
 	}
 	defer resp.Body.Close()
 
@@ -126,7 +126,7 @@ func refreshBlocks() {
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		slog.Error("blocks: decode failed", "err", err)
-		return
+		return false
 	}
 
 	gb := make(map[string]struct{})
@@ -148,6 +148,7 @@ func refreshBlocks() {
 	blockMu.Unlock()
 
 	slog.Info("blocks refreshed", "count", len(result.Data))
+	return true
 }
 
 func isBlocked(deviceID, domain string) bool {
@@ -320,11 +321,19 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 func main() {
 	slog.Info("MiHRu DNS proxy starting", "addr", listenAddr)
 
-	// Initial block rules load — retry is handled by the refresh ticker.
-	refreshBlocks()
+	// Initial block rules load — retry up to 10 times with 3s backoff in case
+	// the backend is still warming up despite the Docker healthcheck.
+	go func() {
+		for range 10 {
+			if refreshBlocks() {
+				break
+			}
+			time.Sleep(3 * time.Second)
+		}
+	}()
 	go func() {
 		for range time.NewTicker(time.Minute).C {
-			refreshBlocks()
+			_ = refreshBlocks()
 		}
 	}()
 

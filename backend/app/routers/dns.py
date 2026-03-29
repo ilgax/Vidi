@@ -9,10 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.limiter import limiter
+from app.core.ws_manager import manager as ws_manager
 from app.database import get_session
 from app.models.block_rule import BlockRule
 from app.models.device import Device
 from app.models.dns_log import DnsLog
+from app.models.user import User
 from app.schemas import DataResponse
 from app.schemas.dns_log import DNSLogCreate, DNSLogRead
 
@@ -44,7 +46,8 @@ async def ingest_dns_log(
     result = await session.execute(
         select(Device).where(Device.id == payload.device_id)
     )
-    if result.scalar_one_or_none() is None:
+    device = result.scalar_one_or_none()
+    if device is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
 
     log = DnsLog(
@@ -57,6 +60,18 @@ async def ingest_dns_log(
     await session.refresh(log)
 
     logger.debug("DNS log ingested: device=%s domain=%s", payload.device_id, payload.domain)
+
+    # Resolve the teacher (student's created_by) and broadcast
+    student_result = await session.execute(
+        select(User.created_by).where(User.id == device.student_id)
+    )
+    teacher_id = student_result.scalar_one_or_none()
+    if teacher_id is not None:
+        await ws_manager.broadcast(teacher_id, {
+            "type": "dns_log",
+            "data": DNSLogRead.model_validate(log).model_dump(mode="json"),
+        })
+
     return DataResponse(data=DNSLogRead.model_validate(log))
 
 
