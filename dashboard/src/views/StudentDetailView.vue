@@ -170,6 +170,39 @@
         </table>
       </section>
 
+      <!-- DNS stats -->
+      <section v-if="dnsStats && devices.length > 0" class="space-y-3">
+        <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">DNS stats</h3>
+        <div class="grid grid-cols-3 gap-3">
+          <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 text-center">
+            <p class="text-2xl font-semibold text-gray-900 dark:text-gray-100">{{ dnsStats.total.toLocaleString() }}</p>
+            <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">Total queries</p>
+          </div>
+          <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 text-center">
+            <p class="text-2xl font-semibold text-red-600 dark:text-red-400">{{ dnsStats.blocked.toLocaleString() }}</p>
+            <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">Blocked</p>
+          </div>
+          <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 text-center">
+            <p class="text-2xl font-semibold text-gray-900 dark:text-gray-100">{{ blockRate(dnsStats) }}%</p>
+            <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">Block rate</p>
+          </div>
+        </div>
+        <div v-if="dnsStats.top_domains.length" class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded">
+          <p class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide px-4 py-2 border-b border-gray-100 dark:border-gray-700">Top domains</p>
+          <table class="w-full text-sm">
+            <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+              <tr v-for="d in dnsStats.top_domains" :key="d.domain">
+                <td class="px-4 py-1.5 font-mono text-xs text-gray-900 dark:text-gray-100">{{ d.domain }}</td>
+                <td class="px-4 py-1.5 text-right text-xs text-gray-500 dark:text-gray-400">{{ d.count.toLocaleString() }}</td>
+                <td class="px-4 py-1.5 text-right">
+                  <span v-if="d.blocked_count > 0" class="badge-red">{{ d.blocked_count }} blocked</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       <!-- DNS logs -->
       <section class="space-y-2">
         <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">DNS logs</h3>
@@ -264,8 +297,12 @@ const qrCanvas = ref<HTMLCanvasElement | null>(null)
 const schedules = ref<Schedule[]>([])
 const showAddSchedule = ref(false)
 
+interface DomainStat { domain: string; count: number; blocked_count: number }
+interface DNSStats { total: number; blocked: number; top_domains: DomainStat[] }
+
 interface BlockRule { id: string; domain: string }
 const blocks = ref<BlockRule[]>([])
+const dnsStats = ref<DNSStats | null>(null)
 const showAddBlock = ref(false)
 const newBlockDomain = ref('')
 const addingBlock = ref(false)
@@ -300,11 +337,16 @@ async function load() {
   const deviceIds = new Set(devices.value.map(d => d.id))
   alerts.value = (aRes.data.data as Alert[]).filter(a => deviceIds.has(a.device_id))
 
-  // Fetch DNS logs for the first enrolled device (students typically have one)
+  // Fetch DNS logs and stats for the first enrolled device
   if (devices.value.length > 0) {
-    const { items, next_cursor } = await fetchDnsPage(null)
-    dnsLogs.value = items
-    dnsCursor.value = next_cursor
+    const deviceId = devices.value[0].id
+    const [dnsPage, statsRes] = await Promise.all([
+      fetchDnsPage(null),
+      api.get(`/teacher/dns-stats?device_id=${deviceId}`),
+    ])
+    dnsLogs.value = dnsPage.items
+    dnsCursor.value = dnsPage.next_cursor
+    dnsStats.value = statsRes.data.data as DNSStats
   }
 
   loading.value = false
@@ -416,6 +458,11 @@ function fmtDays(days: number[]): string {
   // Sort by Mon-first display order
   const order = DAY_LABELS.map(([, v]) => v)
   return [...days].sort((a, b) => order.indexOf(a) - order.indexOf(b)).map(d => DAY_NAME[d]).join(', ')
+}
+
+function blockRate(stats: DNSStats): string {
+  if (stats.total === 0) return '0'
+  return ((stats.blocked / stats.total) * 100).toFixed(1)
 }
 
 async function acknowledgeAlert(alertId: string) {

@@ -70,7 +70,7 @@ Deterrence through detection rather than technical enforcement. On personal unsu
 | Backend API | FastAPI (Python 3.12) | Auth, tokens, alerts, schedules, blocks |
 | DNS server | CoreDNS + custom Go plugin | DoH server, domain logging, deduplication |
 | Database | PostgreSQL 16 | All persistent data, keep forever |
-| Teacher dashboard | Vue 3 + Vite + PWA | Web UI, installable on Android tablet |
+| Teacher dashboard | Vue 3 + Vite + PWA | Web UI, real-time WebSocket updates, installable on Android tablet |
 | Push notifications | Firebase Cloud Messaging | Teacher alerts on mobile |
 | Reverse proxy | Nginx + Let's Encrypt | TLS termination, routing to internal services |
 | CDN / IP hiding | Cloudflare proxy (free tier) | Hides VPS IP, prevents router-level blocking |
@@ -395,6 +395,35 @@ For every DNS query received over DoH:
 | Mobile data | ~650–750KB/day | Less than one Instagram reel |
 | Mobile data/month | <30MB | |
 
+### DNS Stats API
+
+`GET /api/teacher/dns-stats` returns aggregate statistics for a teacher's devices without cursor pagination overhead. Parameters: `device_id`, `since`, `until`, `top_n` (1–50, default 10). Response shape:
+
+```json
+{
+  "data": {
+    "total": 14832,
+    "blocked": 207,
+    "top_domains": [
+      {"domain": "instagram.com", "count": 1420, "blocked_count": 0},
+      {"domain": "tiktok.com",    "count":  984, "blocked_count": 984}
+    ]
+  }
+}
+```
+
+Two separate SQL queries are issued — one `COUNT / COUNT FILTER` for totals, one `GROUP BY domain ORDER BY count DESC LIMIT n` for top domains. Both share the same ownership JOIN chain (device → student → teacher.created_by).
+
+### Real-Time Dashboard Updates (WebSocket)
+
+`GET /api/ws?token=<jwt>` upgrades to a WebSocket connection. Teachers and devs only — students are rejected with 4008. The server maintains a `ConnectionManager` singleton (`app/core/ws_manager.py`) mapping `teacher_id → list[WebSocket]`.
+
+Two event types are broadcast:
+- `{"type": "dns_log", "data": DNSLogRead}` — emitted from `dns.py` after every successfully committed DNS log row
+- `{"type": "alert", "data": AlertRead}` — emitted from `alert_service.py` after every new alert is flushed
+
+The backend resolves the owning teacher via a `SELECT users.created_by FROM devices JOIN users` chain before broadcasting, so each event is only sent to the teacher who owns that device. The dashboard composable (`useWebSocket.ts`) auto-reconnects after 3 seconds on unexpected disconnect and cleans up on component unmount.
+
 ### Screen Time Estimation
 
 Since iOS does not expose screen time data to third-party MDMs on unsupervised devices, MiHRu estimates active time from DNS query density:
@@ -450,6 +479,7 @@ Vue 3 + Vite + Tailwind CSS v4 + PWA. Installable on teacher's Android tablet as
 | pinia | 3.0.4 | State management (auth store) |
 | axios | 1.14.0 | HTTP client, JWT injection, 401 redirect |
 | @simplewebauthn/browser | 9.0.1 | WebAuthn client (passkey registration + authentication) |
+| qrcode | 1.5.4 | QR code canvas rendering for enrollment token display |
 | tailwindcss | 4.2.2 | Utility CSS |
 
 ### JetBrains IDEs
@@ -517,20 +547,21 @@ This is the same constraint faced by commercial parental control products (Qusto
 
 Core platform targeting personal unsupervised iPads.
 
-- NanoMDM backend (pull-based, no APNS required for v1)
-- FastAPI backend with full REST API
-- PostgreSQL with full data retention
-- CoreDNS DoH plugin with in-memory deduplication
-- Combined MDM + DoH .mobileconfig profile
-- Enrollment token system (15-minute expiry, single-use)
-- Pull-based heartbeat monitoring with per-student grace periods
-- IP intelligence via ipapi.is (VPN/datacenter detection)
-- Multi-signal suspicion scoring system
-- Vue 3 PWA teacher dashboard
-- WebAuthn/passkey authentication for teacher dashboard
-- FCM push notifications to teacher
-- Cloudflare proxy for VPS IP hiding
-- Canary domain for automatic Firefox DoH disable
+- NanoMDM backend (pull-based, no APNS required for v1) — **pending**
+- FastAPI backend with full REST API — **complete**
+- PostgreSQL with full data retention — **complete**
+- CoreDNS DoH plugin with in-memory deduplication — **complete**
+- Combined MDM + DoH .mobileconfig profile generator — **complete**
+- Enrollment token system (15-minute expiry, single-use, QR code display) — **complete**
+- Pull-based heartbeat monitoring with per-student configurable grace periods — **complete**
+- IP intelligence via ipapi.is (VPN/datacenter detection) — **complete**
+- Multi-signal suspicion scoring system — **complete**
+- Vue 3 PWA teacher dashboard with real-time WebSocket updates — **complete (PWA manifest pending)**
+- WebAuthn/passkey authentication for teacher dashboard — **complete**
+- DNS stats (total queries, blocked count, top domains per device) — **complete**
+- FCM push notifications to teacher — **pending**
+- Cloudflare proxy for VPS IP hiding — pending production deployment
+- Canary domain for automatic Firefox DoH disable — **complete**
 
 ### v2 — Android
 
@@ -554,7 +585,6 @@ Browser-level monitoring for Windows PCs used in coaching sessions.
 
 - iOS 26 URL Filter API integration if Apple removes the supervision requirement
 - Full URL logging (path + query string) not just domain
-- WebSocket real-time dashboard updates instead of polling
 
 ---
 
@@ -596,5 +626,5 @@ MiHRu is designed to be both a working tool and a strong CV piece for applicatio
 
 ---
 
-*MiHRu v1 Technical Documentation — March 2026*
+*MiHRu v1 Technical Documentation — March 2026 (updated)*
 *見張る — to keep watch*

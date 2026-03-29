@@ -105,6 +105,39 @@
         </div>
       </section>
 
+      <!-- DNS stats -->
+      <section v-if="dnsStats" class="space-y-3">
+        <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">DNS stats</h3>
+        <div class="grid grid-cols-3 gap-3">
+          <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 text-center">
+            <p class="text-2xl font-semibold text-gray-900 dark:text-gray-100">{{ dnsStats.total.toLocaleString() }}</p>
+            <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">Total queries</p>
+          </div>
+          <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 text-center">
+            <p class="text-2xl font-semibold text-red-600 dark:text-red-400">{{ dnsStats.blocked.toLocaleString() }}</p>
+            <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">Blocked</p>
+          </div>
+          <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 text-center">
+            <p class="text-2xl font-semibold text-gray-900 dark:text-gray-100">{{ blockRate }}%</p>
+            <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">Block rate</p>
+          </div>
+        </div>
+        <div v-if="dnsStats.top_domains.length" class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded">
+          <p class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide px-4 py-2 border-b border-gray-100 dark:border-gray-700">Top domains</p>
+          <table class="w-full text-sm">
+            <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+              <tr v-for="d in dnsStats.top_domains" :key="d.domain">
+                <td class="px-4 py-1.5 font-mono text-xs text-gray-900 dark:text-gray-100">{{ d.domain }}</td>
+                <td class="px-4 py-1.5 text-right text-xs text-gray-500 dark:text-gray-400">{{ d.count.toLocaleString() }}</td>
+                <td class="px-4 py-1.5 text-right">
+                  <span v-if="d.blocked_count > 0" class="badge-red">{{ d.blocked_count }} blocked</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       <!-- DNS logs -->
       <section class="space-y-2">
         <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">DNS logs</h3>
@@ -139,7 +172,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import api from '../api'
 import { useWebSocket } from '../composables/useWebSocket'
@@ -156,11 +189,14 @@ interface Device {
 }
 interface Alert { id: string; device_id: string; type: string; score: number }
 interface DNSLog { id: number; domain: string; blocked: boolean; queried_at: string }
+interface DomainStat { domain: string; count: number; blocked_count: number }
+interface DNSStats { total: number; blocked: number; top_domains: DomainStat[] }
 
 const DNS_PAGE = 100
 
 const loading = ref(true)
 const device = ref<Device | null>(null)
+const dnsStats = ref<DNSStats | null>(null)
 const editingGrace = ref(false)
 const graceDraft = ref(0)
 const savingGrace = ref(false)
@@ -169,14 +205,21 @@ const alerts = ref<Alert[]>([])
 const dnsLogs = ref<DNSLog[]>([])
 const dnsCursor = ref<number | null>(null)
 
+const blockRate = computed(() => {
+  if (!dnsStats.value || dnsStats.value.total === 0) return '0'
+  return ((dnsStats.value.blocked / dnsStats.value.total) * 100).toFixed(1)
+})
+
 async function load() {
   loading.value = true
-  const [devRes, alertRes] = await Promise.all([
+  const [devRes, alertRes, statsRes] = await Promise.all([
     api.get(`/teacher/devices/${id}`),
     api.get('/teacher/alerts'),
+    api.get(`/teacher/dns-stats?device_id=${id}`),
   ])
 
   device.value = devRes.data.data as Device
+  dnsStats.value = statsRes.data.data as DNSStats
 
   // Fetch student email for breadcrumb
   const sRes = await api.get(`/teacher/students/${device.value.student_id}`)

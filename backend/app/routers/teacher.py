@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.limiter import limiter
@@ -24,7 +24,7 @@ from app.schemas.alert import AlertRead, AlertUpdate
 from app.schemas.block_rule import BlockRuleCreate, BlockRuleRead
 from app.schemas.schedule import ScheduleCreate, ScheduleRead, ScheduleUpdate
 from app.schemas.device import DeviceRead, DeviceUpdate
-from app.schemas.dns_log import DNSLogPage, DNSLogRead
+from app.schemas.dns_log import DNSLogPage, DNSLogRead, DNSStats, DomainStat
 from app.schemas.token import EnrollmentTokenRead, TokenCreate
 from app.schemas.user import UserCreate, UserRead, UserUpdate
 
@@ -325,6 +325,63 @@ async def list_dns_logs(
         items=[DNSLogRead.model_validate(l) for l in logs],
         next_cursor=next_cursor,
     ))
+
+
+@router.get("/dns-stats", response_model=DataResponse[DNSStats])
+@limiter.limit("100/minute")
+async def get_dns_stats(
+    request: Request,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    device_id: Annotated[Optional[uuid.UUID], Query()] = None,
+    since: Annotated[Optional[datetime], Query()] = None,
+    until: Annotated[Optional[datetime], Query()] = None,
+    top_n: Annotated[int, Query(ge=1, le=50)] = 10,
+) -> DataResponse[DNSStats]:
+    # Base filter joining through device → student to enforce teacher ownership
+    def _apply_filters(q):  # type: ignore[no-untyped-def]
+        q = q.join(Device, Device.id == DnsLog.device_id).join(User, User.id == Device.student_id)
+        if teacher.role != "dev":
+            q = q.where(User.created_by == teacher.id)
+        if device_id is not None:
+            q = q.where(DnsLog.device_id == device_id)
+        if since is not None:
+            q = q.where(DnsLog.queried_at >= since)
+        if until is not None:
+            q = q.where(DnsLog.queried_at <= until)
+        return q
+
+    # Total + blocked counts
+    counts_q = _apply_filters(
+        select(
+            func.count().label("total"),
+            func.count().filter(DnsLog.blocked.is_(True)).label("blocked"),
+        )
+    )
+    counts_row = (await session.execute(counts_q)).one()
+    total: int = counts_row.total
+    blocked: int = counts_row.blocked
+
+    # Top N domains by query count
+    top_q = (
+        _apply_filters(
+            select(
+                DnsLog.domain,
+                func.count().label("query_count"),
+                func.count().filter(DnsLog.blocked.is_(True)).label("blocked_count"),
+            )
+        )
+        .group_by(DnsLog.domain)
+        .order_by(func.count().desc())
+        .limit(top_n)
+    )
+    top_rows = (await session.execute(top_q)).all()
+    top_domains = [
+        DomainStat(domain=row.domain, count=row.query_count, blocked_count=row.blocked_count)
+        for row in top_rows
+    ]
+
+    return DataResponse(data=DNSStats(total=total, blocked=blocked, top_domains=top_domains))
 
 
 # ── Alerts ────────────────────────────────────────────────────────────────────
