@@ -23,6 +23,22 @@ class Settings(BaseSettings):
     # RP_ORIGIN must match the exact origin the dashboard runs on (including port in dev)
     RP_ORIGIN: str = "http://localhost:5173"
 
+    # ── Suspicion scoring ─────────────────────────────────────────────────────
+    # Each constant maps to one detection signal. Adjust in .env without touching code.
+    SCORE_DATACENTER_ASN: int = 3       # IP type is datacenter, vpn, or tor
+    SCORE_VPN_PROVIDER: int = 3         # known VPN provider flag (stacks on top of SCORE_DATACENTER_ASN)
+    SCORE_FOREIGN_COUNTRY: int = 4      # IP resolves outside EXPECTED_COUNTRY
+    SCORE_FOREIGN_RESIDENTIAL: int = 2  # residential IP but foreign country (stacks with SCORE_FOREIGN_COUNTRY)
+    SCORE_DNS_SILENCE: int = 2          # no DNS logs during active schedule hours
+    SCORE_PRIOR_ALERT: int = 1          # device already has an unresolved alert
+    ALERT_THRESHOLD: int = 4            # minimum score to create an alert record
+    FCM_THRESHOLD: int = 6              # minimum score to send an FCM push to the teacher
+
+    # ── Firebase Cloud Messaging ──────────────────────────────────────────────
+    # Paste the entire service account JSON as a single-line string here.
+    # Leave empty to disable FCM (alerts still fire, just no push).
+    FCM_CREDENTIALS_JSON: str = ""
+
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 
 

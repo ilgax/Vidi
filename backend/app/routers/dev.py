@@ -13,6 +13,7 @@ from app.core.permissions import require_dev
 from app.core.security import hash_password
 from app.database import get_session
 from app.models.block_rule import BlockRule
+from app.models.device import Device
 from app.models.enrollment_token import EnrollmentToken
 from app.models.user import User
 from app.schemas import DataResponse
@@ -203,6 +204,7 @@ async def update_teacher(
     ))
 
 
+# noinspection PyTypeChecker
 @router.delete("/teachers/{teacher_id}", response_model=DataResponse[None])
 @limiter.limit("100/minute")
 async def delete_teacher(
@@ -284,3 +286,78 @@ async def get_teacher_activity(
 
     events.sort(key=lambda e: e.at, reverse=True)
     return DataResponse(data=events[:200])
+
+
+class TestAlertResponse(BaseModel):
+    score: int
+    alert_fired: bool
+    device_id: str
+    teacher_id: str | None
+    teacher_has_fcm_token: bool
+    fcm_configured: bool
+
+
+@router.post("/fire-test-alert", response_model=DataResponse[TestAlertResponse])
+@limiter.limit("10/minute")
+async def fire_test_alert(
+    request: Request,
+    dev: Annotated[User, Depends(require_dev)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[TestAlertResponse]:
+    """
+    Dev-only: trigger score_checkin with a foreign residential IP on the first
+    available device. Returns diagnostics so you can see exactly where the FCM
+    pipeline is or isn't working.
+    """
+    from app.config import settings as _settings
+    from app.services.alert_service import score_checkin
+    from app.services.ip_intelligence import IPInfo
+
+    # Pick a device whose student was created by the dev account so the
+    # FCM push goes to the right teacher (dev itself).
+    device_result = await session.execute(
+        select(Device).join(User, User.id == Device.student_id)
+        .where(User.created_by == dev.id)
+        .limit(1)
+    )
+    device = device_result.scalar_one_or_none()
+    if device is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No devices found for students created by this dev account",
+        )
+
+    # Look up teacher and FCM token before scoring so we can report on them
+    teacher_row = await session.execute(
+        select(User.id, User.fcm_token).where(User.id == (
+            select(User.created_by).where(User.id == device.student_id).scalar_subquery()
+        ))
+    )
+    teacher = teacher_row.one_or_none()
+    teacher_id = str(teacher[0]) if teacher else None
+    teacher_has_fcm_token = bool(teacher[1]) if teacher else False
+
+    fake_ip_info = IPInfo(
+        ip="1.2.3.4",
+        country="US",
+        asn="AS12345",
+        ip_type="residential",
+        is_vpn=False,
+        is_tor=False,
+        is_datacenter=False,
+    )
+    score = await score_checkin(session, device, fake_ip_info)
+    await session.commit()
+
+    logger.info(
+        "Dev fired test alert: device=%s score=%d teacher=%s has_fcm_token=%s",
+        device.id, score, teacher_id, teacher_has_fcm_token,
+    )
+    return DataResponse(data=TestAlertResponse(
+        score=score,
+        alert_fired=score >= 4,
+        device_id=str(device.id),
+        teacher_id=teacher_id,
+        teacher_has_fcm_token=teacher_has_fcm_token,
+        fcm_configured=bool(_settings.FCM_CREDENTIALS_JSON),
+    ))

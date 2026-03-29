@@ -15,10 +15,6 @@ from app.services.ip_intelligence import IPInfo
 
 logger = logging.getLogger(__name__)
 
-# Score thresholds
-ALERT_THRESHOLD = 4
-FCM_THRESHOLD = 6   # TODO: send FCM push when score >= 6
-
 
 async def _has_prior_unresolved_alert(session: AsyncSession, device_id: object) -> bool:
     result = await session.execute(
@@ -27,7 +23,7 @@ async def _has_prior_unresolved_alert(session: AsyncSession, device_id: object) 
             Alert.resolved_at.is_(None),
         )
     )
-    return result.scalar_one_or_none() is not None
+    return result.scalars().first() is not None
 
 
 async def _is_in_active_hours(
@@ -103,9 +99,9 @@ async def score_checkin(
 
     # ── Signal: ASN changed to datacenter/VPN ──────────────────────────────
     if ip_info is not None and ip_info.ip_type in ("datacenter", "vpn", "tor"):
-        score += 3
+        score += settings.SCORE_DATACENTER_ASN
         if ip_info.ip_type == "vpn" or ip_info.is_vpn:
-            score += 3  # known VPN provider ASN (+3 on top)
+            score += settings.SCORE_VPN_PROVIDER  # known VPN provider ASN (stacks)
             alert_type = "vpn_suspected"
         elif ip_info.ip_type == "tor":
             alert_type = "vpn_suspected"
@@ -119,7 +115,7 @@ async def score_checkin(
         and ip_info.country
         and ip_info.country != settings.EXPECTED_COUNTRY
     ):
-        score += 2
+        score += settings.SCORE_FOREIGN_RESIDENTIAL
 
     # ── Signal: IP resolves outside expected country ────────────────────────
     # Catches VPNs that ipapi.is doesn't flag by type but route through foreign exit nodes.
@@ -128,20 +124,20 @@ async def score_checkin(
         and ip_info.country
         and ip_info.country != settings.EXPECTED_COUNTRY
     ):
-        score += 4
+        score += settings.SCORE_FOREIGN_COUNTRY
         alert_type = "vpn_suspected"
 
     # ── Signal: DNS silence during active hours ─────────────────────────────
     if await _is_in_active_hours(session, device, now):
         if await _dns_silence(session, device, now):
-            score += 2
+            score += settings.SCORE_DNS_SILENCE
             alert_type = "silent"
 
     # ── Signal: device previously flagged ──────────────────────────────────
     if await _has_prior_unresolved_alert(session, device.id):
-        score += 1
+        score += settings.SCORE_PRIOR_ALERT
 
-    if score < ALERT_THRESHOLD:
+    if score < settings.ALERT_THRESHOLD:
         return score
 
     # ── Fire alert ─────────────────────────────────────────────────────────
@@ -162,23 +158,22 @@ async def score_checkin(
     await session.flush()
     await session.refresh(alert)
 
-    if score >= FCM_THRESHOLD:
-        # TODO: send FCM push notification to teacher
-        logger.warning(
-            "High-score alert (score=%d) for device=%s — FCM push not yet implemented",
-            score, device.id,
-        )
-
     logger.info(
         "Alert created: device=%s type=%s score=%d", device.id, alert_type, score
     )
 
-    # Broadcast alert to the teacher over WebSocket
-    teacher_result = await session.execute(
-        select(User.created_by).where(User.id == device.student_id)
+    # Look up the teacher (the user who created the student)
+    teacher_row = await session.execute(
+        select(User.id, User.fcm_token).where(User.id == (
+            select(User.created_by).where(User.id == device.student_id).scalar_subquery()
+        ))
     )
-    teacher_id = teacher_result.scalar_one_or_none()
-    if teacher_id is not None:
+    teacher = teacher_row.one_or_none()
+
+    if teacher is not None:
+        teacher_id, teacher_fcm_token = teacher
+
+        # Broadcast over WebSocket
         await ws_manager.broadcast(teacher_id, {
             "type": "alert",
             "data": {
@@ -191,6 +186,15 @@ async def score_checkin(
                 "resolved_at": None,
             },
         })
+
+        # FCM push for high-score alerts
+        if score >= settings.FCM_THRESHOLD and teacher_fcm_token:
+            from app.services.fcm import send_push
+            await send_push(
+                fcm_token=teacher_fcm_token,
+                title="MiHRu — High-Risk Alert",
+                body=f"Device {device.name or device.id} scored {score} ({alert_type.replace('_', ' ')})",
+            )
 
     return score
 
