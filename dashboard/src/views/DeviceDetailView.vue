@@ -1,7 +1,7 @@
 <template>
   <div class="space-y-6">
     <div class="flex items-center gap-2">
-      <RouterLink to="/" class="text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">← Students</RouterLink>
+      <RouterLink to="/students" class="text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">← Students</RouterLink>
       <span class="text-gray-300 dark:text-gray-600">/</span>
       <RouterLink
         v-if="device"

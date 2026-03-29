@@ -2,19 +2,29 @@
   <div class="max-w-lg space-y-8">
     <h1 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Account</h1>
 
-    <!-- Email & Password -->
+    <!-- Name & Password -->
     <section class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-6 space-y-4">
-      <h2 class="text-sm font-medium text-gray-700 dark:text-gray-300">Email & Password</h2>
+      <h2 class="text-sm font-medium text-gray-700 dark:text-gray-300">Name & Password</h2>
 
-      <div>
-        <label class="block text-sm text-gray-600 dark:text-gray-400 mb-1">New email</label>
-        <input
-          v-model="newEmail"
-          type="email"
-          :placeholder="auth.user?.email"
-          autocomplete="email"
-          class="w-full border border-gray-300 dark:border-gray-600 rounded px-3 py-2 text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-400"
-        />
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-sm text-gray-600 dark:text-gray-400 mb-1">Name</label>
+          <input
+            v-model="newName"
+            type="text"
+            :placeholder="auth.user?.name ?? ''"
+            class="w-full border border-gray-300 dark:border-gray-600 rounded px-3 py-2 text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-400"
+          />
+        </div>
+        <div>
+          <label class="block text-sm text-gray-600 dark:text-gray-400 mb-1">Surname</label>
+          <input
+            v-model="newSurname"
+            type="text"
+            :placeholder="auth.user?.surname ?? ''"
+            class="w-full border border-gray-300 dark:border-gray-600 rounded px-3 py-2 text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-400"
+          />
+        </div>
       </div>
 
       <div>
@@ -92,7 +102,8 @@ import { useAuthStore } from '../stores/auth'
 const auth = useAuthStore()
 
 // ── Account ──────────────────────────────────────────────────────────────────
-const newEmail = ref('')
+const newName = ref('')
+const newSurname = ref('')
 const newPassword = ref('')
 const currentPassword = ref('')
 const accountLoading = ref(false)
@@ -107,19 +118,19 @@ async function saveAccount() {
   try {
     await auth.updateAccount({
       current_password: currentPassword.value,
-      new_email: newEmail.value || undefined,
+      new_name: newName.value || undefined,
+      new_surname: newSurname.value || undefined,
       new_password: newPassword.value || undefined,
     })
     accountSuccess.value = 'Changes saved.'
     currentPassword.value = ''
+    newName.value = ''
+    newSurname.value = ''
     newPassword.value = ''
-    if (newEmail.value) newEmail.value = ''
   } catch (e: any) {
     const detail = e?.response?.data?.detail
     if (e?.response?.status === 422 && detail === 'Current password is incorrect') {
       accountError.value = 'Current password is incorrect.'
-    } else if (detail === 'Email already in use') {
-      accountError.value = 'That email is already taken.'
     } else {
       accountError.value = 'Could not save changes.'
     }

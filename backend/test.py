@@ -13,12 +13,15 @@ from sqlalchemy import delete, select, update
 
 from app.database import async_session_factory
 from app.models.alert import Alert
+from app.models.block_rule import BlockRule
 from app.models.device import Device
+from app.models.dns_log import DnsLog
 from app.models.enrollment_token import EnrollmentToken
 
 BASE = "http://localhost:8000"
-DEV_EMAIL = "79969769+ilgax@users.noreply.github.com"
 DEV_PASSWORD = "changethisinproduction"
+# Fixed IDs — seeded at startup by main.py, must NOT be deleted by teardown
+_TEST_STUDENT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 TEST_DEVICE_ID = "00000000-0000-0000-0000-000000000002"
 TEST_ENROLLMENT_TOKEN = "test-enroll-1"
 TEST_ALERT_ID = "00000000-0000-0000-0000-000000000004"
@@ -62,25 +65,37 @@ async def _reset_test_data() -> None:
         )
         # Remove enrollment tokens for test students before deleting the students
         from app.models.user import User
-        test_emails = [
-            "student-a@example.com",
-            "student-a-updated@example.com",
-            "token-student@example.com",
-            "profile-student@example.com",
-        ]
+        # Delete test students created by the dev account, excluding startup fixtures
         student_ids_result = await session.execute(
-            select(User.id).where(User.email.in_(test_emails))
+            select(User.id).where(
+                User.role == "student",
+                User.id != _TEST_STUDENT_ID,
+                User.created_by.in_(
+                    select(User.id).where(User.role == "dev").scalar_subquery()
+                ),
+            )
         )
         test_student_ids = [row[0] for row in student_ids_result.all()]
         if test_student_ids:
+            device_ids_result = await session.execute(
+                select(Device.id).where(Device.student_id.in_(test_student_ids))
+            )
+            device_ids = [row[0] for row in device_ids_result.all()]
+            if device_ids:
+                await session.execute(delete(Alert).where(Alert.device_id.in_(device_ids)))
+                await session.execute(delete(DnsLog).where(DnsLog.device_id.in_(device_ids)))
+                await session.execute(delete(Device).where(Device.id.in_(device_ids)))
             await session.execute(
                 delete(EnrollmentToken).where(
                     EnrollmentToken.student_id.in_(test_student_ids)
                 )
             )
-        await session.execute(
-            delete(User).where(User.email.in_(test_emails))
-        )
+            await session.execute(
+                delete(BlockRule).where(BlockRule.student_id.in_(test_student_ids))
+            )
+            await session.execute(
+                delete(User).where(User.id.in_(test_student_ids))
+            )
         # Re-seed test alert
         await session.execute(
             delete(Alert).where(Alert.id == uuid.UUID(TEST_ALERT_ID))
@@ -110,12 +125,21 @@ async def _reset_test_data() -> None:
                 expires_at=datetime.now(timezone.utc) - timedelta(hours=1),
             ))
 
-        # Ensure dev account email is reset to DEV_EMAIL in case a previous
+        # Delete test teachers created by the dev account (name="TestTeacher" or "UpdatedTeacher")
+        # These are created by the dev endpoint smoke tests and may be left over from a failed run.
+        await session.execute(
+            delete(User).where(
+                User.role == "teacher",
+                User.name.in_(["TestTeacher", "UpdatedTeacher", "DebugTeacher"]),
+            )
+        )
+
+        # Ensure dev account name is reset to "dev" in case a previous
         # test run changed it and the in-test revert failed.
         await session.execute(
             update(User)
             .where(User.role == "dev")
-            .values(email=DEV_EMAIL)
+            .values(name="dev")
         )
 
         await session.commit()
@@ -153,7 +177,7 @@ check("data.status is ok", r.json().get("data", {}).get("status") == "ok")
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
 section("Auth")
-r = client.post("/api/auth/login", data={"username": DEV_EMAIL, "password": DEV_PASSWORD})
+r = client.post("/api/auth/login", data={"username": "dev", "password": DEV_PASSWORD})
 login_ok = check_response("POST /api/auth/login returns 200", r, 200)
 token = r.json().get("access_token", "") if login_ok else ""
 check("Response contains access_token", bool(token))
@@ -168,12 +192,12 @@ r = client.get("/api/auth/me", headers=auth_headers)
 check_response("GET /api/auth/me returns 200", r, 200)
 me = r.json().get("data", {})
 check("role is dev", me.get("role") == "dev")
-check("email matches", me.get("email") == DEV_EMAIL)
+check("name is dev", me.get("name") == "dev")
 
 r = client.get("/api/auth/me")
 check_response("GET /api/auth/me without token returns 401", r, 401)
 
-r = client.post("/api/auth/login", data={"username": DEV_EMAIL, "password": "wrongpassword"})
+r = client.post("/api/auth/login", data={"username": "dev", "password": "wrongpassword"})
 check_response("POST /api/auth/login with wrong password returns 401", r, 401)
 
 # ── DNS log ingestion ─────────────────────────────────────────────────────────
@@ -256,25 +280,19 @@ if check_response("GET /api/teacher/students returns 200", r, 200):
 
 # Create a student
 r = client.post("/api/teacher/students", headers=auth_headers, json={
-    "email": "student-a@example.com",
-    "password": "testpassword123",
     "role": "student",
+    "name": "Alice",
+    "surname": "Test",
 })
 if check_response("POST /api/teacher/students returns 201", r, 201):
     student = r.json().get("data", {})
     check("role is student", student.get("role") == "student")
     check("is_active is true", student.get("is_active") is True)
+    check("name matches", student.get("name") == "Alice")
+    check("surname matches", student.get("surname") == "Test")
     student_id = student.get("id")
 else:
     student_id = None
-
-# Duplicate email must fail
-r = client.post("/api/teacher/students", headers=auth_headers, json={
-    "email": "student-a@example.com",
-    "password": "testpassword123",
-    "role": "student",
-})
-check_response("POST /api/teacher/students duplicate email returns 409", r, 409)
 
 if student_id:
     # Get student
@@ -283,10 +301,13 @@ if student_id:
 
     # Update student
     r = client.put(f"/api/teacher/students/{student_id}", headers=auth_headers, json={
-        "email": "student-a-updated@example.com",
+        "name": "Alicia",
+        "surname": "Updated",
     })
     if check_response("PUT /api/teacher/students/{id} returns 200", r, 200):
-        check("email updated", r.json().get("data", {}).get("email") == "student-a-updated@example.com")
+        updated = r.json().get("data", {})
+        check("name updated", updated.get("name") == "Alicia")
+        check("surname updated", updated.get("surname") == "Updated")
 
     # Soft delete
     r = client.delete(f"/api/teacher/students/{student_id}", headers=auth_headers)
@@ -306,13 +327,16 @@ section("Teacher: tokens")
 
 # Create a fresh student to issue a token for
 r = client.post("/api/teacher/students", headers=auth_headers, json={
-    "email": "token-student@example.com",
-    "password": "testpassword123",
     "role": "student",
+    "name": "Token",
+    "surname": "Student",
 })
 token_student_id = r.json().get("data", {}).get("id") if r.status_code == 201 else None
 
+issued_token_id: str | None = None
+
 if token_student_id:
+    # Default expiry (15 min)
     r = client.post("/api/teacher/tokens", headers=auth_headers, json={
         "student_id": token_student_id,
     })
@@ -321,11 +345,67 @@ if token_student_id:
         check("token is a string", isinstance(t.get("token"), str))
         check("used_at is null", t.get("used_at") is None)
         check("device_id is null", t.get("device_id") is None)
+        issued_token_id = t.get("id")
+
+    # Custom expiry
+    r = client.post("/api/teacher/tokens", headers=auth_headers, json={
+        "student_id": token_student_id,
+        "expires_in_minutes": 60,
+    })
+    if check_response("POST /api/teacher/tokens with custom expiry returns 201", r, 201):
+        custom = r.json().get("data", {})
+        check("custom token is a string", isinstance(custom.get("token"), str))
+        # expires_at should be roughly 60 min from now — check it's > 45 min away
+        expires = datetime.fromisoformat(custom["expires_at"].replace("Z", "+00:00"))
+        check("custom expiry is ~60 min out", expires > datetime.now(timezone.utc) + timedelta(minutes=45))
+        custom_token_id = custom.get("id")
+    else:
+        custom_token_id = None
+
+    # Invalid expiry values rejected
+    r = client.post("/api/teacher/tokens", headers=auth_headers, json={
+        "student_id": token_student_id,
+        "expires_in_minutes": 0,
+    })
+    check_response("POST /api/teacher/tokens expires_in_minutes=0 returns 422", r, 422)
+
+    r = client.post("/api/teacher/tokens", headers=auth_headers, json={
+        "student_id": token_student_id,
+        "expires_in_minutes": 99999,
+    })
+    check_response("POST /api/teacher/tokens expires_in_minutes too large returns 422", r, 422)
 
     r = client.get("/api/teacher/tokens", headers=auth_headers)
     if check_response("GET /api/teacher/tokens returns 200", r, 200):
         check("data is a list", isinstance(r.json().get("data"), list))
         check("list is non-empty", len(r.json().get("data", [])) > 0)
+
+    # Delete a token
+    if custom_token_id:
+        r = client.delete(f"/api/teacher/tokens/{custom_token_id}", headers=auth_headers)
+        if check_response("DELETE /api/teacher/tokens/{id} returns 200", r, 200):
+            # Should no longer appear in list
+            r = client.get("/api/teacher/tokens", headers=auth_headers)
+            ids = [t.get("id") for t in r.json().get("data", [])]
+            check("deleted token not in list", custom_token_id not in ids)
+
+    # Token for a soft-deleted student must still be deletable
+    r = client.post("/api/teacher/students", headers=auth_headers, json={
+        "role": "student", "name": "Orphan", "surname": "Student",
+    })
+    orphan_id = r.json().get("data", {}).get("id") if r.status_code == 201 else None
+    if orphan_id:
+        r = client.post("/api/teacher/tokens", headers=auth_headers, json={"student_id": orphan_id})
+        orphan_token_id = r.json().get("data", {}).get("id") if r.status_code == 201 else None
+        client.delete(f"/api/teacher/students/{orphan_id}", headers=auth_headers)  # soft-delete student
+        if orphan_token_id:
+            r = client.delete(f"/api/teacher/tokens/{orphan_token_id}", headers=auth_headers)
+            check_response("DELETE token for soft-deleted student returns 200", r, 200)
+
+    # Delete unknown token returns 404
+    r = client.delete("/api/teacher/tokens/00000000-0000-0000-0000-999999999999", headers=auth_headers)
+    check_response("DELETE /api/teacher/tokens unknown returns 404", r, 404)
+
 else:
     print("  SKIP  token tests — student creation failed")
 
@@ -590,9 +670,9 @@ check_response("GET /api/mdm/profile unknown token returns 404", r, 404)
 
 # Create a dedicated student + token for profile tests
 r = client.post("/api/teacher/students", headers=auth_headers, json={
-    "email": "profile-student@example.com",
-    "password": "testpassword123",
     "role": "student",
+    "name": "Profile",
+    "surname": "Student",
 })
 profile_student_id = r.json().get("data", {}).get("id") if r.status_code == 201 else None
 
@@ -659,23 +739,23 @@ r = client.put("/api/auth/account", headers=auth_headers, json={
 })
 check_response("PUT /api/auth/account wrong password returns 422", r, 422)
 
-# Valid email update (change then change back)
+# Valid name update (change then change back)
 r = client.put("/api/auth/account", headers=auth_headers, json={
     "current_password": DEV_PASSWORD,
-    "new_email": "ilgax-updated@xcyn.dev",
+    "new_name": "dev-updated",
 })
-if check_response("PUT /api/auth/account email update returns 200", r, 200):
-    check("email updated", r.json().get("data", {}).get("email") == "ilgax-updated@xcyn.dev")
+if check_response("PUT /api/auth/account name update returns 200", r, 200):
+    check("name updated", r.json().get("data", {}).get("name") == "dev-updated")
     # Revert
     client.put("/api/auth/account", headers=auth_headers, json={
         "current_password": DEV_PASSWORD,
-        "new_email": DEV_EMAIL,
+        "new_name": "dev",
     })
 
 # Unauthenticated
 r = client.put("/api/auth/account", json={
     "current_password": DEV_PASSWORD,
-    "new_email": "x@x.com",
+    "new_name": "x",
 })
 check_response("PUT /api/auth/account without token returns 401", r, 401)
 
@@ -749,6 +829,157 @@ async def _ws_tests() -> list[tuple[str, bool, str]]:
 
 for name, passed, detail in _asyncio.run(_ws_tests()):
     check(name, passed, detail)
+
+# ── Dev endpoints ─────────────────────────────────────────────────────────────
+section("Dev endpoints")
+
+# List all non-dev users
+r = client.get("/api/dev/users", headers=auth_headers)
+if check_response("GET /api/dev/users returns 200", r, 200):
+    users_list = r.json().get("data", [])
+    check("data is a list", isinstance(users_list, list))
+    check("no dev in list", all(u.get("role") != "dev" for u in users_list))
+
+# List teachers
+r = client.get("/api/dev/teachers", headers=auth_headers)
+if check_response("GET /api/dev/teachers returns 200", r, 200):
+    teachers_list = r.json().get("data", [])
+    check("data is a list", isinstance(teachers_list, list))
+    if teachers_list:
+        check("teachers have student_count", all("student_count" in t for t in teachers_list))
+
+# Create teacher
+r = client.post("/api/dev/teachers", headers=auth_headers, json={
+    "name": "TestTeacher",
+    "surname": "Smoke",
+    "password": "testpassword123",
+})
+if check_response("POST /api/dev/teachers returns 201", r, 201):
+    new_teacher = r.json().get("data", {})
+    check("name matches", new_teacher.get("name") == "TestTeacher")
+    check("surname matches", new_teacher.get("surname") == "Smoke")
+    check("is_active is true", new_teacher.get("is_active") is True)
+    check("student_count is 0", new_teacher.get("student_count") == 0)
+    new_teacher_id = new_teacher.get("id")
+else:
+    new_teacher_id = None
+
+if new_teacher_id:
+    # Update teacher name/surname
+    r = client.put(f"/api/dev/teachers/{new_teacher_id}", headers=auth_headers, json={
+        "name": "UpdatedTeacher",
+        "surname": "Updated",
+    })
+    if check_response("PUT /api/dev/teachers/{id} returns 200", r, 200):
+        updated = r.json().get("data", {})
+        check("name updated", updated.get("name") == "UpdatedTeacher")
+        check("surname updated", updated.get("surname") == "Updated")
+        check("still active", updated.get("is_active") is True)
+
+    # Disable teacher
+    r = client.put(f"/api/dev/teachers/{new_teacher_id}", headers=auth_headers, json={
+        "is_active": False,
+    })
+    if check_response("PUT /api/dev/teachers/{id} disable returns 200", r, 200):
+        check("is_active is false", r.json().get("data", {}).get("is_active") is False)
+
+    # Re-enable teacher
+    r = client.put(f"/api/dev/teachers/{new_teacher_id}", headers=auth_headers, json={
+        "is_active": True,
+    })
+    check_response("PUT /api/dev/teachers/{id} re-enable returns 200", r, 200)
+
+    # Activity log — empty for brand-new teacher
+    r = client.get(f"/api/dev/teachers/{new_teacher_id}/activity", headers=auth_headers)
+    if check_response("GET /api/dev/teachers/{id}/activity returns 200", r, 200):
+        activity = r.json().get("data", [])
+        check("activity is a list", isinstance(activity, list))
+        # No students, tokens or blocks yet — should be empty
+        check("activity is empty for new teacher", len(activity) == 0)
+
+    # Unknown teacher
+    r = client.get("/api/dev/teachers/00000000-0000-0000-0000-999999999999/activity",
+                   headers=auth_headers)
+    check_response("GET /api/dev/teachers unknown activity returns 404", r, 404)
+
+    r = client.put("/api/dev/teachers/00000000-0000-0000-0000-999999999999",
+                   headers=auth_headers, json={"name": "x"})
+    check_response("PUT /api/dev/teachers unknown returns 404", r, 404)
+
+    # Delete (soft-disable) teacher
+    r = client.delete(f"/api/dev/teachers/{new_teacher_id}", headers=auth_headers)
+    check_response("DELETE /api/dev/teachers/{id} returns 200", r, 200)
+
+    # Teacher should now be disabled (still in list but is_active=false)
+    r = client.get("/api/dev/teachers", headers=auth_headers)
+    if r.status_code == 200:
+        match = next((t for t in r.json().get("data", []) if t.get("id") == new_teacher_id), None)
+        check("deleted teacher is disabled", match is not None and match.get("is_active") is False)
+else:
+    print("  SKIP  teacher update/delete tests — teacher creation failed")
+
+# Dev-only routes must reject non-dev users
+r = client.get("/api/dev/users")
+check_response("GET /api/dev/users without token returns 401", r, 401)
+
+# ── Post-run teardown ─────────────────────────────────────────────────────────
+# Hard-delete test teachers so they don't appear in the dashboard between runs.
+# (DELETE /api/dev/teachers only soft-disables — we need an actual DB delete.)
+# Use a fresh engine so asyncpg doesn't try to close connections from a previous loop.
+async def _teardown() -> None:
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from app.config import settings
+    from app.models.alert import Alert as _Alert
+    from app.models.block_rule import BlockRule as _BlockRule
+    from app.models.device import Device as _Device
+    from app.models.dns_log import DnsLog as _DnsLog
+    from app.models.enrollment_token import EnrollmentToken as _Token
+    from app.models.user import User as _User
+
+    fresh_engine = create_async_engine(str(settings.DATABASE_URL))
+    FreshSession = async_sessionmaker(fresh_engine, expire_on_commit=False)
+
+    async with FreshSession() as session:
+        # Delete test teachers (soft-disables leave rows behind)
+        await session.execute(
+            delete(_User).where(
+                _User.role == "teacher",
+                _User.name.in_(["TestTeacher", "UpdatedTeacher", "DebugTeacher"]),
+            )
+        )
+
+        # Delete test students created by the dev account (all except the seeded fixture)
+        dev_ids = (select(_User.id).where(_User.role == "dev").scalar_subquery())
+        student_ids = (
+            await session.execute(
+                select(_User.id).where(
+                    _User.role == "student",
+                    _User.id != _TEST_STUDENT_ID,
+                    _User.created_by.in_(dev_ids),
+                )
+            )
+        ).scalars().all()
+
+        if student_ids:
+            device_ids = (
+                await session.execute(
+                    select(_Device.id).where(_Device.student_id.in_(student_ids))
+                )
+            ).scalars().all()
+            # Tokens must be deleted before devices (enrollment_tokens.device_id FK)
+            await session.execute(delete(_Token).where(_Token.student_id.in_(student_ids)))
+            if device_ids:
+                await session.execute(delete(_Alert).where(_Alert.device_id.in_(device_ids)))
+                await session.execute(delete(_DnsLog).where(_DnsLog.device_id.in_(device_ids)))
+                await session.execute(delete(_Device).where(_Device.id.in_(device_ids)))
+            await session.execute(delete(_BlockRule).where(_BlockRule.student_id.in_(student_ids)))
+            await session.execute(delete(_User).where(_User.id.in_(student_ids)))
+
+        await session.commit()
+
+    await fresh_engine.dispose()
+
+asyncio.run(_teardown())
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 print(f"\n{'─' * 40}")

@@ -5,10 +5,10 @@
 
       <form @submit.prevent="submit" class="space-y-4">
         <div>
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Email</label>
+          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Name</label>
           <input
-            v-model="email"
-            type="email"
+            v-model="name"
+            type="text"
             required
             autocomplete="username"
             class="w-full border border-gray-300 dark:border-gray-600 rounded px-3 py-2 text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-400 dark:focus:ring-gray-500"
@@ -65,7 +65,7 @@ import { useAuthStore } from '../stores/auth'
 const auth = useAuthStore()
 const router = useRouter()
 
-const email = ref('')
+const name = ref('')
 const password = ref('')
 const loading = ref(false)
 const passkeyLoading = ref(false)
@@ -75,7 +75,7 @@ async function submit() {
   loading.value = true
   error.value = ''
   try {
-    await auth.login(email.value, password.value)
+    await auth.login(name.value, password.value)
     if (auth.user?.role === 'student') {
       auth.logout()
       error.value = 'This dashboard is for teachers only.'
@@ -83,7 +83,7 @@ async function submit() {
     }
     router.push('/')
   } catch {
-    error.value = 'Invalid email or password.'
+    error.value = 'Invalid name or password.'
   } finally {
     loading.value = false
   }

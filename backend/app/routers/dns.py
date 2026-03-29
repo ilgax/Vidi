@@ -93,15 +93,18 @@ async def list_blocks_for_dns(
     meaning they apply to every device. Per-student rules are expanded to
     individual device UUIDs so the DNS proxy can do a simple lookup.
     """
-    # Global rules — student_id IS NULL
+    # Global rules — student_id IS NULL, expanded to all devices under the creating teacher
     global_result = await session.execute(
-        select(BlockRule.domain).where(
+        select(BlockRule.domain, Device.id.label("device_id"))
+        .join(User, (User.created_by == BlockRule.created_by) & (User.role == "student"))
+        .join(Device, Device.student_id == User.id)
+        .where(
             BlockRule.active == True,  # noqa: E712
             BlockRule.student_id == None,  # noqa: E711
         )
     )
     entries: list[BlockEntry] = [
-        BlockEntry(domain=row.domain, device_id=None)
+        BlockEntry(domain=row.domain, device_id=row.device_id)
         for row in global_result.all()
     ]
 

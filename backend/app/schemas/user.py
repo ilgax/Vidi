@@ -2,20 +2,22 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr
+from pydantic import BaseModel, ConfigDict
 
 
 class UserCreate(BaseModel):
-    email: EmailStr
-    password: str
     role: Literal["teacher", "student"]
+    name: str | None = None
+    surname: str | None = None
+    password: str | None = None
 
 
 class UserRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
-    email: str
+    name: str | None
+    surname: str | None
     role: str
     created_by: uuid.UUID | None
     created_at: datetime
@@ -23,5 +25,6 @@ class UserRead(BaseModel):
 
 
 class UserUpdate(BaseModel):
-    email: EmailStr | None = None
+    name: str | None = None
+    surname: str | None = None
     is_active: bool | None = None

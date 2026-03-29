@@ -34,14 +34,14 @@ logger = logging.getLogger(__name__)
 async def _seed_dev_account() -> User:
     async with async_session_factory() as session:
         result = await session.execute(
-            select(User).where(User.email == settings.DEV_EMAIL)
+            select(User).where(User.role == "dev")
         )
         existing = result.scalar_one_or_none()
         if existing is not None:
             return existing
 
         dev = User(
-            email=settings.DEV_EMAIL,
+            name="dev",
             password_hash=hash_password(settings.DEV_PASSWORD),
             role="dev",
         )
@@ -49,7 +49,7 @@ async def _seed_dev_account() -> User:
         await session.flush()  # assigns dev.id before we reference it
         dev.created_by = dev.id
         await session.commit()
-        logger.info("Dev account created: %s", settings.DEV_EMAIL)
+        logger.info("Dev account created")
         return dev
 
 
@@ -62,7 +62,8 @@ async def _seed_test_fixtures(dev_id: uuid.UUID) -> None:
         if result.scalar_one_or_none() is None:
             session.add(User(
                 id=_TEST_STUDENT_ID,
-                email="test-student@mihru.dev",
+                name="Test",
+                surname="Student",
                 password_hash=hash_password("testpassword"),
                 role="student",
                 created_by=dev_id,
@@ -136,10 +137,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-from app.routers import auth, dns, mdm, passkey, teacher, ws
+from app.routers import auth, dev, dns, mdm, passkey, teacher, ws
 
 app.include_router(auth.router)
 app.include_router(passkey.router)
+app.include_router(dev.router)
 app.include_router(dns.router)
 app.include_router(mdm.router)
 app.include_router(teacher.router)

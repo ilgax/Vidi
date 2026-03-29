@@ -7,7 +7,6 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 480
     IPAPI_KEY: str = ""
-    DEV_EMAIL: str = "79969769+ilgax@users.noreply.github.com"
     DEV_PASSWORD: str = "changethisinproduction"
     EXPECTED_COUNTRY: str = "TR"  # ISO 3166-1 alpha-2 — alert if device IP resolves outside this country
 

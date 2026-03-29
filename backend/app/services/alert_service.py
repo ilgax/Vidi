@@ -149,6 +149,7 @@ async def score_checkin(
         device_id=device.id,
         type=alert_type,
         score=score,
+        triggered_at=now,
     )
     session.add(alert)
 
@@ -159,6 +160,7 @@ async def score_checkin(
         device.status = "silent"
 
     await session.flush()
+    await session.refresh(alert)
 
     if score >= FCM_THRESHOLD:
         # TODO: send FCM push notification to teacher
@@ -224,6 +226,7 @@ async def check_removal(
         device_id=device.id,
         type="removed",
         score=4,
+        triggered_at=now,
     )
     session.add(alert)
     await session.flush()

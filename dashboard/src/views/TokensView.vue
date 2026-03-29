@@ -1,0 +1,252 @@
+<template>
+  <div class="space-y-4">
+    <div class="flex items-center justify-between">
+      <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Enrollment Tokens</h2>
+      <button @click="showIssue = true" class="btn-primary">+ Issue token</button>
+    </div>
+
+    <div class="flex gap-2">
+      <select v-model="filterStatus" class="input w-36">
+        <option value="all">All</option>
+        <option value="active">Active</option>
+        <option value="used">Used</option>
+        <option value="expired">Expired</option>
+      </select>
+      <input v-model="search" type="search" placeholder="Search student…" class="input w-52" />
+    </div>
+
+    <div v-if="loading" class="text-sm text-gray-500 dark:text-gray-400">Loading…</div>
+    <div v-else-if="filtered.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No tokens match.</div>
+
+    <table v-else class="w-full text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800">
+      <thead class="bg-gray-50 dark:bg-gray-700 text-left text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">
+        <tr>
+          <th class="px-4 py-2">Student</th>
+          <th class="px-4 py-2">Token</th>
+          <th class="px-4 py-2">Status</th>
+          <th class="px-4 py-2">Expires</th>
+          <th class="px-4 py-2"></th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+        <tr v-for="t in filtered" :key="t.id" :class="tokenStatus(t) === 'active' ? '' : 'opacity-50'">
+          <td class="px-4 py-2">
+            <RouterLink :to="`/students/${t.student_id}`" class="text-blue-600 dark:text-blue-400 hover:underline">
+              {{ studentName(t.student_id) }}
+            </RouterLink>
+          </td>
+          <td class="px-4 py-2 font-mono text-xs text-gray-600 dark:text-gray-300">{{ t.token }}</td>
+          <td class="px-4 py-2">
+            <span :class="statusBadge(tokenStatus(t))">{{ tokenStatus(t) }}</span>
+          </td>
+          <td class="px-4 py-2 text-xs text-gray-400 dark:text-gray-500">{{ fmtDate(t.expires_at) }}</td>
+          <td class="px-4 py-2 text-right space-x-3">
+            <button
+              v-if="tokenStatus(t) === 'active'"
+              @click="openQr(t)"
+              class="text-xs text-blue-500 hover:text-blue-700 dark:hover:text-blue-400"
+            >
+              QR / Link
+            </button>
+            <button
+              @click="deleteToken(t)"
+              class="text-xs text-red-400 hover:text-red-600 dark:hover:text-red-300"
+            >
+              Delete
+            </button>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+
+    <!-- Issue token modal -->
+    <div v-if="showIssue" class="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
+      <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-6 w-full max-w-sm space-y-4">
+        <h3 class="font-semibold text-gray-900 dark:text-gray-100">Issue enrollment token</h3>
+        <div>
+          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Student</label>
+          <select v-model="issueStudentId" class="input">
+            <option value="">— select —</option>
+            <option v-for="s in students" :key="s.id" :value="s.id">{{ displayName(s) }}</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Expires in (minutes)</label>
+          <input v-model.number="issueExpiresIn" type="number" min="1" max="10080" class="input" />
+        </div>
+        <p v-if="issueError" class="text-sm text-red-600 dark:text-red-400">{{ issueError }}</p>
+        <div class="flex justify-end gap-2">
+          <button @click="showIssue = false; issueStudentId = ''; issueExpiresIn = 15; issueError = ''" class="btn-secondary">Cancel</button>
+          <button @click="issueToken" :disabled="issuing || !issueStudentId" class="btn-primary">
+            {{ issuing ? 'Issuing…' : 'Issue' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- QR / link modal -->
+    <div v-if="qrToken" class="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
+      <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-6 w-full max-w-sm space-y-4">
+        <div class="flex items-center justify-between">
+          <h3 class="font-semibold text-gray-900 dark:text-gray-100">
+            Token for {{ studentName(qrToken.student_id) }}
+          </h3>
+          <button @click="qrToken = null" class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 text-lg leading-none">✕</button>
+        </div>
+        <div class="flex justify-center">
+          <canvas ref="qrCanvas" />
+        </div>
+        <div class="text-center space-y-1">
+          <p class="font-mono text-sm text-gray-700 dark:text-gray-300">{{ qrToken.token }}</p>
+          <p class="text-xs text-gray-400 dark:text-gray-500">Expires {{ fmtDate(qrToken.expires_at) }}</p>
+        </div>
+        <button
+          @click="copyLink(qrToken.token)"
+          class="w-full btn-secondary text-xs"
+        >
+          {{ copied ? 'Copied!' : 'Copy enrollment link' }}
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, computed, watch, nextTick, onMounted } from 'vue'
+import QRCode from 'qrcode'
+import api from '../api'
+
+interface Token {
+  id: string
+  token: string
+  student_id: string
+  expires_at: string
+  used_at: string | null
+  device_id: string | null
+}
+
+interface Student {
+  id: string
+  name: string | null
+  surname: string | null
+}
+
+const tokens = ref<Token[]>([])
+const students = ref<Student[]>([])
+const loading = ref(true)
+const search = ref('')
+const filterStatus = ref<'all' | 'active' | 'used' | 'expired'>('all')
+
+const showIssue = ref(false)
+const issueStudentId = ref('')
+const issueExpiresIn = ref(15)
+const issuing = ref(false)
+const issueError = ref('')
+
+const qrToken = ref<Token | null>(null)
+const qrCanvas = ref<HTMLCanvasElement | null>(null)
+const copied = ref(false)
+
+function displayName(s: Student): string {
+  if (s.name && s.surname) return `${s.name} ${s.surname}`
+  return s.name ?? s.surname ?? '(unnamed)'
+}
+
+function studentName(id: string): string {
+  const s = students.value.find(s => s.id === id)
+  return s ? displayName(s) : '—'
+}
+
+function tokenStatus(t: Token): 'used' | 'expired' | 'active' {
+  if (t.used_at) return 'used'
+  if (new Date(t.expires_at) < new Date()) return 'expired'
+  return 'active'
+}
+
+function statusBadge(s: string): string {
+  if (s === 'active') return 'badge-green'
+  if (s === 'used') return 'badge-blue'
+  return 'badge-gray'
+}
+
+function fmtDate(iso: string): string {
+  return new Date(iso).toLocaleString()
+}
+
+function profileUrl(token: string): string {
+  return `${window.location.origin}/api/mdm/profile/${token}`
+}
+
+const filtered = computed(() => {
+  const q = search.value.trim().toLowerCase()
+  return tokens.value
+    .filter(t => filterStatus.value === 'all' || tokenStatus(t) === filterStatus.value)
+    .filter(t => !q || studentName(t.student_id).toLowerCase().includes(q))
+    .sort((a, b) => new Date(b.expires_at).getTime() - new Date(a.expires_at).getTime())
+})
+
+async function load() {
+  loading.value = true
+  const [tRes, sRes] = await Promise.all([
+    api.get('/teacher/tokens'),
+    api.get('/teacher/students'),
+  ])
+  tokens.value = tRes.data.data
+  students.value = sRes.data.data
+  loading.value = false
+}
+
+async function issueToken() {
+  issuing.value = true
+  issueError.value = ''
+  try {
+    await api.post('/teacher/tokens', {
+      student_id: issueStudentId.value,
+      expires_in_minutes: issueExpiresIn.value,
+    })
+    showIssue.value = false
+    issueStudentId.value = ''
+    issueExpiresIn.value = 15
+    await load()
+  } catch (e: any) {
+    issueError.value = e.response?.data?.detail ?? 'Failed to issue token.'
+  } finally {
+    issuing.value = false
+  }
+}
+
+async function deleteToken(t: Token) {
+  if (!confirm(`Delete token for ${studentName(t.student_id)}?`)) return
+  await api.delete(`/teacher/tokens/${t.id}`)
+  await load()
+}
+
+function openQr(t: Token) {
+  qrToken.value = t
+  copied.value = false
+}
+
+async function copyLink(token: string) {
+  await navigator.clipboard.writeText(profileUrl(token))
+  copied.value = true
+  setTimeout(() => { copied.value = false }, 2000)
+}
+
+watch([qrToken, qrCanvas], async ([token, canvas]) => {
+  if (!token || !canvas) return
+  await nextTick()
+  QRCode.toCanvas(canvas, profileUrl(token.token), { width: 200, margin: 2 })
+})
+
+onMounted(load)
+</script>
+
+<style scoped>
+@reference "tailwindcss";
+.badge-green { @apply inline-block px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300; }
+.badge-blue  { @apply inline-block px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300; }
+.badge-gray  { @apply inline-block px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400; }
+.input       { @apply w-full border border-gray-300 dark:border-gray-600 rounded px-3 py-2 text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-400; }
+.btn-primary { @apply bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 text-sm font-medium rounded px-3 py-1.5 hover:bg-gray-700 dark:hover:bg-white disabled:opacity-50; }
+.btn-secondary { @apply border border-gray-300 dark:border-gray-600 text-sm text-gray-700 dark:text-gray-300 rounded px-3 py-1.5 hover:bg-gray-50 dark:hover:bg-gray-700; }
+</style>

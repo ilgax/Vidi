@@ -131,8 +131,8 @@ async def register_begin(
         rp_id=settings.RP_ID,
         rp_name=settings.RP_NAME,
         user_id=str(user.id).encode(),
-        user_name=user.email,
-        user_display_name=user.email,
+        user_name=user.name or str(user.id),
+        user_display_name=user.name or str(user.id),
         authenticator_selection=AuthenticatorSelectionCriteria(
             resident_key=ResidentKeyRequirement.PREFERRED,
             user_verification=UserVerificationRequirement.REQUIRED,

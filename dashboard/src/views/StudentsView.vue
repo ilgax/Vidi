@@ -5,22 +5,30 @@
       <button @click="showCreate = true" class="btn-primary">+ Add student</button>
     </div>
 
+    <input
+      v-model="search"
+      type="search"
+      placeholder="Search students…"
+      class="input w-64"
+    />
+
     <div v-if="loading" class="text-sm text-gray-500 dark:text-gray-400">Loading…</div>
     <div v-else-if="students.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No students yet.</div>
+    <div v-else-if="filtered.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No students match "{{ search }}".</div>
 
     <table v-else class="w-full text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800">
       <thead class="bg-gray-50 dark:bg-gray-700 text-left text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">
         <tr>
-          <th class="px-4 py-2">Email</th>
+          <th class="px-4 py-2">Name</th>
           <th class="px-4 py-2">Active</th>
           <th class="px-4 py-2"></th>
         </tr>
       </thead>
       <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-        <tr v-for="s in students" :key="s.id" class="hover:bg-gray-50 dark:hover:bg-gray-700">
+        <tr v-for="s in filtered" :key="s.id" class="hover:bg-gray-50 dark:hover:bg-gray-700">
           <td class="px-4 py-2">
             <RouterLink :to="`/students/${s.id}`" class="text-blue-600 dark:text-blue-400 hover:underline">
-              {{ s.email }}
+              {{ displayName(s) }}
             </RouterLink>
           </td>
           <td class="px-4 py-2">
@@ -41,13 +49,15 @@
     <div v-if="showCreate" class="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
       <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-6 w-full max-w-sm space-y-4">
         <h3 class="font-semibold text-gray-900 dark:text-gray-100">New student</h3>
-        <div>
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Email</label>
-          <input v-model="newEmail" type="email" class="input" />
-        </div>
-        <div>
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Password</label>
-          <input v-model="newPassword" type="password" class="input" />
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Name</label>
+            <input v-model="newName" type="text" class="input" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Surname</label>
+            <input v-model="newSurname" type="text" class="input" />
+          </div>
         </div>
         <p v-if="createError" class="text-sm text-red-600 dark:text-red-400">{{ createError }}</p>
         <div class="flex justify-end gap-2">
@@ -62,21 +72,35 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import api from '../api'
 
 interface Student {
   id: string
-  email: string
+  name: string | null
+  surname: string | null
   is_active: boolean
 }
 
 const students = ref<Student[]>([])
+const search = ref('')
+const filtered = computed(() => {
+  const q = search.value.trim().toLowerCase()
+  if (!q) return students.value
+  return students.value.filter(s => displayName(s).toLowerCase().includes(q))
+})
+
+function displayName(s: Student): string {
+  if (s.name && s.surname) return `${s.name} ${s.surname}`
+  if (s.name) return s.name
+  if (s.surname) return s.surname
+  return '(unnamed)'
+}
 const loading = ref(true)
 
 const showCreate = ref(false)
-const newEmail = ref('')
-const newPassword = ref('')
+const newName = ref('')
+const newSurname = ref('')
 const creating = ref(false)
 const createError = ref('')
 
@@ -92,13 +116,13 @@ async function createStudent() {
   createError.value = ''
   try {
     await api.post('/teacher/students', {
-      email: newEmail.value,
-      password: newPassword.value,
       role: 'student',
+      name: newName.value || null,
+      surname: newSurname.value || null,
     })
     showCreate.value = false
-    newEmail.value = ''
-    newPassword.value = ''
+    newName.value = ''
+    newSurname.value = ''
     await load()
   } catch (e: any) {
     createError.value = e.response?.data?.detail ?? 'Failed to create student.'

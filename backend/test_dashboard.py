@@ -8,7 +8,7 @@ Run:
     docker compose exec backend python test_dashboard.py
 
 Then log in at http://localhost:5173 with:
-    teacher@example.test / example-only-password
+    name: Teacher / password: example-only-password
 """
 
 import asyncio
@@ -29,16 +29,17 @@ from app.models.user import User
 # ── Fixed IDs (stable across re-runs) ─────────────────────────────────────────
 
 TEACHER_ID = uuid.UUID("00000000-0002-0000-0000-000000000000")
-TEACHER_EMAIL = "teacher@example.test"
+TEACHER_NAME = "Teacher"
 TEACHER_PASSWORD = "example-only-password"
 
 STUDENTS = [
     {
         "id":         uuid.UUID("00000000-0002-0000-0000-000000000001"),
-        "email":      "student-vpn@mihru.dev",
+        "name":       "Ahmet",
+        "surname":    "Yılmaz",
         "device_id":  uuid.UUID("00000000-0002-0000-0000-000000000011"),
         "udid":       "DASH-VPN-001",
-        "name":       "VPN Student's iPad",
+        "device_name": "Ahmet's iPad",
         "status":     "vpn_suspected",
         "last_ip":    "45.33.32.156",
         "last_ip_type": "vpn",
@@ -47,10 +48,11 @@ STUDENTS = [
     },
     {
         "id":         uuid.UUID("00000000-0002-0000-0000-000000000002"),
-        "email":      "student-silent@mihru.dev",
+        "name":       "Elif",
+        "surname":    "Kaya",
         "device_id":  uuid.UUID("00000000-0002-0000-0000-000000000012"),
         "udid":       "DASH-SILENT-001",
-        "name":       "Silent Student's iPad",
+        "device_name": "Elif's iPad",
         "status":     "silent",
         "last_ip":    "78.190.42.11",
         "last_ip_type": "residential",
@@ -59,10 +61,11 @@ STUDENTS = [
     },
     {
         "id":         uuid.UUID("00000000-0002-0000-0000-000000000003"),
-        "email":      "student-removed@mihru.dev",
+        "name":       "Mert",
+        "surname":    "Demir",
         "device_id":  uuid.UUID("00000000-0002-0000-0000-000000000013"),
         "udid":       "DASH-REMOVED-001",
-        "name":       "Removed Student's iPad",
+        "device_name": "Mert's iPad",
         "status":     "removed",
         "last_ip":    "78.191.10.5",
         "last_ip_type": "residential",
@@ -71,10 +74,11 @@ STUDENTS = [
     },
     {
         "id":         uuid.UUID("00000000-0002-0000-0000-000000000005"),
-        "email":      "student-clean@mihru.dev",
+        "name":       "Zeynep",
+        "surname":    "Çelik",
         "device_id":  uuid.UUID("00000000-0002-0000-0000-000000000015"),
         "udid":       "DASH-CLEAN-001",
-        "name":       "Clean Student's iPad",
+        "device_name": "Zeynep's iPad",
         "status":     "active",
         "last_ip":    "78.190.55.77",
         "last_ip_type": "residential",
@@ -140,7 +144,7 @@ async def seed() -> None:
         # Teacher
         session.add(User(
             id=TEACHER_ID,
-            email=TEACHER_EMAIL,
+            name=TEACHER_NAME,
             password_hash=hash_password(TEACHER_PASSWORD),
             role="teacher",
             created_by=dev.id,
@@ -151,7 +155,8 @@ async def seed() -> None:
             # Student account
             session.add(User(
                 id=s["id"],
-                email=s["email"],
+                name=s["name"],
+                surname=s["surname"],
                 password_hash=hash_password("student123"),
                 role="student",
                 created_by=TEACHER_ID,
@@ -164,7 +169,7 @@ async def seed() -> None:
                 student_id=s["id"],
                 udid=s["udid"],
                 platform="ios",
-                name=s["name"],
+                name=s["device_name"],
                 last_checkin=now - timedelta(minutes=5),
                 last_ip=s["last_ip"],
                 last_ip_type=s["last_ip_type"],
@@ -214,11 +219,11 @@ asyncio.run(seed())
 print()
 print("── Dashboard test data ───────────────────────────────")
 print(f"  URL:      http://localhost:5173")
-print(f"  Login:    {TEACHER_EMAIL}")
+print(f"  Name:     {TEACHER_NAME}")
 print(f"  Password: {TEACHER_PASSWORD}")
 print()
 print("  Students seeded:")
 for s in STUDENTS:
     tag = f"[{s['alert_type']}]" if s["alert_type"] else "[clean]"
-    print(f"    {tag:<20}  {s['email']}")
+    print(f"    {tag:<20}  {s['name']} {s['surname']}")
 print("──────────────────────────────────────────────────────")
