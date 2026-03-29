@@ -3,7 +3,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,14 +27,18 @@ async def login(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> TokenRead:
     result = await session.execute(
-        select(User).where(User.email == form.username, User.is_active == True)  # noqa: E712
+        select(User).where(
+            User.name == form.username,
+            User.role.in_(["dev", "teacher"]),
+            User.is_active == True,  # noqa: E712
+        )
     )
     user = result.scalar_one_or_none()
 
     if user is None or not verify_password(form.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password",
+            detail="Invalid name or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -52,7 +56,8 @@ async def me(
 
 class AccountUpdate(BaseModel):
     current_password: str
-    new_email: EmailStr | None = None
+    new_name: str | None = None
+    new_surname: str | None = None
     new_password: str | None = None
 
 
@@ -68,14 +73,10 @@ async def update_account(
     if not verify_password(body.current_password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Current password is incorrect")
 
-    if body.new_email and body.new_email != user.email:
-        existing = await session.execute(
-            select(User).where(User.email == body.new_email, User.id != user.id)
-        )
-        if existing.scalar_one_or_none() is not None:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already in use")
-        user.email = body.new_email
-
+    if body.new_name is not None:
+        user.name = body.new_name
+    if body.new_surname is not None:
+        user.surname = body.new_surname
     if body.new_password:
         user.password_hash = hash_password(body.new_password)
 

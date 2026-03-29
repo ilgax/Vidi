@@ -63,16 +63,16 @@ async def download_profile(
         await session.commit()
         await session.refresh(enrollment)
 
-    # Fetch student email for the profile display name.
+    # Fetch student name for the profile display name.
     student_result = await session.execute(
-        select(User.email).where(User.id == enrollment.student_id)
+        select(User.name).where(User.id == enrollment.student_id)
     )
-    student_email: str = student_result.scalar_one_or_none() or "Unknown"
+    student_name: str = student_result.scalar_one_or_none() or "Unknown"
 
     profile_bytes = generate_profile(
         pre_device_id=enrollment.pre_device_id,
         doh_domain=settings.DNS_DOMAIN,
-        student_email=student_email,
+        student_name=student_name,
     )
 
     logger.info(

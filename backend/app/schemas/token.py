@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 # Response body for POST /api/auth/login
@@ -13,6 +13,7 @@ class TokenRead(BaseModel):
 # Input for POST /api/teacher/tokens — create an enrollment token for a student
 class TokenCreate(BaseModel):
     student_id: uuid.UUID
+    expires_in_minutes: int = Field(default=15, ge=1, le=10080)  # 1 min – 1 week
 
 
 # Input for POST /api/mdm/enroll — device submits this with the one-time token

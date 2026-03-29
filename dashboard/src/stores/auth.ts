@@ -5,7 +5,8 @@ import api from '../api'
 
 interface User {
   id: string
-  email: string
+  name: string | null
+  surname: string | null
   role: string
   is_active: boolean
 }
@@ -15,8 +16,23 @@ export const useAuthStore = defineStore('auth', () => {
   const token = ref<string | null>(localStorage.getItem('token'))
   const hasPasskey = ref(false)
 
-  async function login(email: string, password: string): Promise<void> {
-    const form = new URLSearchParams({ username: email, password })
+  const _savedImpersonate = localStorage.getItem('impersonate_user')
+  const impersonateUser = ref<User | null>(_savedImpersonate ? JSON.parse(_savedImpersonate) : null)
+
+  function startImpersonating(target: User): void {
+    impersonateUser.value = target
+    localStorage.setItem('impersonate_id', target.id)
+    localStorage.setItem('impersonate_user', JSON.stringify(target))
+  }
+
+  function stopImpersonating(): void {
+    impersonateUser.value = null
+    localStorage.removeItem('impersonate_id')
+    localStorage.removeItem('impersonate_user')
+  }
+
+  async function login(name: string, password: string): Promise<void> {
+    const form = new URLSearchParams({ username: name, password })
     const { data } = await api.post('/auth/login', form)
     token.value = data.access_token
     localStorage.setItem('token', data.access_token)
@@ -45,7 +61,8 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function updateAccount(payload: {
     current_password: string
-    new_email?: string
+    new_name?: string
+    new_surname?: string
     new_password?: string
   }): Promise<void> {
     const { data } = await api.put('/auth/account', payload)
@@ -67,7 +84,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function fetchMe(): Promise<void> {
-    const { data } = await api.get('/auth/me')
+    const { data } = await api.get('/auth/me', { _skipImpersonate: true } as any)
     user.value = data.data
   }
 
@@ -75,8 +92,11 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = null
     token.value = null
     hasPasskey.value = false
+    impersonateUser.value = null
     localStorage.removeItem('token')
+    localStorage.removeItem('impersonate_id')
+    localStorage.removeItem('impersonate_user')
   }
 
-  return { user, token, hasPasskey, login, loginWithPasskey, registerPasskey, updateAccount, deletePasskey, fetchPasskeyStatus, fetchMe, logout }
+  return { user, token, hasPasskey, impersonateUser, login, loginWithPasskey, registerPasskey, updateAccount, deletePasskey, fetchPasskeyStatus, fetchMe, logout, startImpersonating, stopImpersonating }
 })

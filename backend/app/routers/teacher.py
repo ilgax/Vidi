@@ -33,6 +33,56 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/teacher", tags=["teacher"])
 
 
+# ── Private helpers ───────────────────────────────────────────────────────────
+
+async def _get_owned_student(
+    student_id: uuid.UUID,
+    teacher: User,
+    session: AsyncSession,
+) -> User:
+    result = await session.execute(
+        select(User).where(User.id == student_id, User.role == "student", User.is_active == True)  # noqa: E712
+    )
+    student = result.scalar_one_or_none()
+    if student is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found")
+    assert_student_owned_by_teacher(student, teacher)
+    return student
+
+
+async def _get_owned_device(
+    device_id: uuid.UUID,
+    teacher: User,
+    session: AsyncSession,
+) -> Device:
+    result = await session.execute(
+        select(Device).where(Device.id == device_id)
+    )
+    device = result.scalar_one_or_none()
+    if device is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
+    await assert_device_owned_by_teacher(device, teacher, session)
+    return device
+
+
+async def _get_owned_schedule(
+    schedule_id: uuid.UUID,
+    teacher: User,
+    session: AsyncSession,
+) -> Schedule:
+    result = await session.execute(
+        select(Schedule).where(Schedule.id == schedule_id)
+    )
+    schedule = result.scalar_one_or_none()
+    if schedule is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Schedule not found")
+    owner = (await session.execute(select(User).where(User.id == schedule.student_id))).scalar_one_or_none()
+    if owner is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found")
+    assert_student_owned_by_teacher(owner, teacher)
+    return schedule
+
+
 # ── Students ──────────────────────────────────────────────────────────────────
 
 @router.get("/students", response_model=DataResponse[list[UserRead]])
@@ -64,18 +114,12 @@ async def create_student(
             detail="Teachers can only create student accounts",
         )
 
-    result = await session.execute(
-        select(User).where(User.email == body.email)
-    )
-    if result.scalar_one_or_none() is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Email already in use",
-        )
+    password = body.password or secrets.token_urlsafe(24)
 
     student = User(
-        email=body.email,
-        password_hash=hash_password(body.password),
+        name=body.name,
+        surname=body.surname,
+        password_hash=hash_password(password),
         role="student",
         created_by=teacher.id,
     )
@@ -95,14 +139,7 @@ async def get_student(
     teacher: Annotated[User, Depends(require_teacher)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[UserRead]:
-    result = await session.execute(
-        select(User).where(User.id == student_id, User.role == "student")
-    )
-    student = result.scalar_one_or_none()
-    if student is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found")
-
-    assert_student_owned_by_teacher(student, teacher)
+    student = await _get_owned_student(student_id, teacher, session)
     return DataResponse(data=UserRead.model_validate(student))
 
 
@@ -115,17 +152,12 @@ async def update_student(
     teacher: Annotated[User, Depends(require_teacher)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[UserRead]:
-    result = await session.execute(
-        select(User).where(User.id == student_id, User.role == "student")
-    )
-    student = result.scalar_one_or_none()
-    if student is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found")
+    student = await _get_owned_student(student_id, teacher, session)
 
-    assert_student_owned_by_teacher(student, teacher)
-
-    if body.email is not None:
-        student.email = body.email
+    if body.name is not None:
+        student.name = body.name
+    if body.surname is not None:
+        student.surname = body.surname
     if body.is_active is not None:
         student.is_active = body.is_active
 
@@ -142,15 +174,7 @@ async def delete_student(
     teacher: Annotated[User, Depends(require_teacher)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[dict]:
-    result = await session.execute(
-        select(User).where(User.id == student_id, User.role == "student")
-    )
-    student = result.scalar_one_or_none()
-    if student is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found")
-
-    assert_student_owned_by_teacher(student, teacher)
-
+    student = await _get_owned_student(student_id, teacher, session)
     student.is_active = False
     await session.commit()
 
@@ -168,20 +192,13 @@ async def create_token(
     teacher: Annotated[User, Depends(require_teacher)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[EnrollmentTokenRead]:
-    result = await session.execute(
-        select(User).where(User.id == body.student_id, User.role == "student")
-    )
-    student = result.scalar_one_or_none()
-    if student is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found")
-
-    assert_student_owned_by_teacher(student, teacher)
+    await _get_owned_student(body.student_id, teacher, session)
 
     token = EnrollmentToken(
         token=secrets.token_urlsafe(6),
         student_id=body.student_id,
         created_by=teacher.id,
-        expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=body.expires_in_minutes),
     )
     session.add(token)
     await session.commit()
@@ -211,6 +228,38 @@ async def list_tokens(
     return DataResponse(data=[EnrollmentTokenRead.model_validate(t) for t in tokens])
 
 
+@router.delete("/tokens/{token_id}", response_model=DataResponse[dict])
+@limiter.limit("100/minute")
+async def delete_token(
+    request: Request,
+    token_id: uuid.UUID,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[dict]:
+    result = await session.execute(
+        select(EnrollmentToken).where(EnrollmentToken.id == token_id)
+    )
+    enrollment = result.scalar_one_or_none()
+    if enrollment is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Token not found")
+
+    # Verify the token belongs to one of this teacher's students.
+    # Do not filter by is_active — tokens for soft-deleted students must still be deletable.
+    result = await session.execute(
+        select(User).where(User.id == enrollment.student_id, User.role == "student")
+    )
+    student = result.scalar_one_or_none()
+    if student is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Token not found")
+    assert_student_owned_by_teacher(student, teacher)
+
+    await session.delete(enrollment)
+    await session.commit()
+
+    logger.info("Teacher %s deleted enrollment token %s", teacher.id, token_id)
+    return DataResponse(data={})
+
+
 # ── Devices ───────────────────────────────────────────────────────────────────
 
 @router.get("/devices", response_model=DataResponse[list[DeviceRead]])
@@ -236,14 +285,7 @@ async def get_device(
     teacher: Annotated[User, Depends(require_teacher)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[DeviceRead]:
-    result = await session.execute(
-        select(Device).where(Device.id == device_id)
-    )
-    device = result.scalar_one_or_none()
-    if device is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
-
-    await assert_device_owned_by_teacher(device, teacher, session)
+    device = await _get_owned_device(device_id, teacher, session)
     return DataResponse(data=DeviceRead.model_validate(device))
 
 
@@ -256,14 +298,7 @@ async def update_device(
     teacher: Annotated[User, Depends(require_teacher)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[DeviceRead]:
-    result = await session.execute(
-        select(Device).where(Device.id == device_id)
-    )
-    device = result.scalar_one_or_none()
-    if device is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
-
-    await assert_device_owned_by_teacher(device, teacher, session)
+    device = await _get_owned_device(device_id, teacher, session)
 
     if body.name is not None:
         device.name = body.name
@@ -424,11 +459,7 @@ async def update_alert(
     if alert is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Alert not found")
 
-    await assert_device_owned_by_teacher(
-        (await session.execute(select(Device).where(Device.id == alert.device_id))).scalar_one(),
-        teacher,
-        session,
-    )
+    await _get_owned_device(alert.device_id, teacher, session)
 
     if body.acknowledged is not None:
         alert.acknowledged = body.acknowledged
@@ -467,13 +498,7 @@ async def create_block(
 ) -> DataResponse[BlockRuleRead]:
     # If scoped to a specific student, verify ownership
     if body.student_id is not None:
-        result = await session.execute(
-            select(User).where(User.id == body.student_id, User.role == "student")
-        )
-        student = result.scalar_one_or_none()
-        if student is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found")
-        assert_student_owned_by_teacher(student, teacher)
+        await _get_owned_student(body.student_id, teacher, session)
 
     rule = BlockRule(
         domain=body.domain,
@@ -538,14 +563,7 @@ async def create_schedule(
     teacher: Annotated[User, Depends(require_teacher)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[ScheduleRead]:
-    result = await session.execute(
-        select(User).where(User.id == body.student_id, User.role == "student")
-    )
-    student = result.scalar_one_or_none()
-    if student is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found")
-
-    assert_student_owned_by_teacher(student, teacher)
+    await _get_owned_student(body.student_id, teacher, session)
 
     schedule = Schedule(
         student_id=body.student_id,
@@ -571,17 +589,7 @@ async def update_schedule(
     teacher: Annotated[User, Depends(require_teacher)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[ScheduleRead]:
-    result = await session.execute(
-        select(Schedule).where(Schedule.id == schedule_id)
-    )
-    schedule = result.scalar_one_or_none()
-    if schedule is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Schedule not found")
-
-    result = await session.execute(
-        select(User).where(User.id == schedule.student_id)
-    )
-    assert_student_owned_by_teacher(result.scalar_one(), teacher)
+    schedule = await _get_owned_schedule(schedule_id, teacher, session)
 
     if body.days_of_week is not None:
         schedule.days_of_week = body.days_of_week
@@ -605,18 +613,7 @@ async def delete_schedule(
     teacher: Annotated[User, Depends(require_teacher)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[dict]:
-    result = await session.execute(
-        select(Schedule).where(Schedule.id == schedule_id)
-    )
-    schedule = result.scalar_one_or_none()
-    if schedule is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Schedule not found")
-
-    result = await session.execute(
-        select(User).where(User.id == schedule.student_id)
-    )
-    assert_student_owned_by_teacher(result.scalar_one(), teacher)
-
+    schedule = await _get_owned_schedule(schedule_id, teacher, session)
     await session.delete(schedule)
     await session.commit()
 

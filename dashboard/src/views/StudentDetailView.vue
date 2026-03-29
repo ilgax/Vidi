@@ -1,9 +1,9 @@
 <template>
   <div class="space-y-6">
     <div class="flex items-center gap-2">
-      <RouterLink to="/" class="text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">← Students</RouterLink>
+      <RouterLink to="/students" class="text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">← Students</RouterLink>
       <span class="text-gray-300 dark:text-gray-600">/</span>
-      <span class="text-sm text-gray-900 dark:text-gray-100">{{ student?.email ?? id }}</span>
+      <span class="text-sm text-gray-900 dark:text-gray-100">{{ studentDisplayName }}</span>
     </div>
 
     <div v-if="loading" class="text-sm text-gray-500 dark:text-gray-400">Loading…</div>
@@ -262,7 +262,7 @@ import { useAuthStore } from '../stores/auth'
 const route = useRoute()
 const id = route.params.id as string
 
-interface Student { id: string; email: string }
+interface Student { id: string; email: string; name: string | null; surname: string | null }
 interface Device {
   id: string; udid: string; name: string | null; platform: string
   student_id: string; status: string; last_checkin: string | null; last_ip: string | null
@@ -285,6 +285,14 @@ const DNS_PAGE = 100
 
 const loading = ref(true)
 const student = ref<Student | null>(null)
+const studentDisplayName = computed(() => {
+  const s = student.value
+  if (!s) return id
+  if (s.name && s.surname) return `${s.name} ${s.surname}`
+  if (s.name) return s.name
+  if (s.surname) return s.surname
+  return s.email
+})
 const devices = ref<Device[]>([])
 const dnsLogs = ref<DNSLog[]>([])
 const alerts = ref<Alert[]>([])

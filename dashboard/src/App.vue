@@ -6,12 +6,16 @@
         <span class="font-semibold text-gray-800 dark:text-gray-100 tracking-tight">MiHRu</span>
       </div>
       <nav class="flex-1 px-2 py-3 space-y-1">
-        <RouterLink to="/" class="nav-link">Students</RouterLink>
+        <RouterLink to="/" class="nav-link">Overview</RouterLink>
+        <RouterLink v-if="effectiveRole === 'dev'" to="/teachers" class="nav-link">Teachers</RouterLink>
+        <RouterLink v-if="effectiveRole === 'dev'" to="/impersonate" class="nav-link">Impersonate</RouterLink>
+        <RouterLink to="/students" class="nav-link">Students</RouterLink>
+        <RouterLink to="/tokens" class="nav-link">Tokens</RouterLink>
         <RouterLink to="/alerts" class="nav-link">Alerts</RouterLink>
         <RouterLink to="/blocks" class="nav-link">Blocks</RouterLink>
       </nav>
       <div class="px-4 py-3 border-t border-gray-200 dark:border-gray-700 text-xs text-gray-500 dark:text-gray-400">
-        <span class="block truncate">{{ auth.user?.email }}</span>
+        <span class="block truncate">{{ auth.user?.name }}{{ auth.user?.surname ? ' ' + auth.user.surname : '' }}</span>
         <RouterLink to="/account" class="block mt-2 text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-100">Account</RouterLink>
         <button @click="handleLogout" class="block mt-2 text-red-500 hover:text-red-700 dark:hover:text-red-400">
           Log out
@@ -35,8 +39,20 @@
     </aside>
 
     <!-- Main content -->
-    <main class="flex-1 overflow-y-auto p-6">
-      <RouterView />
+    <main class="flex-1 overflow-y-auto">
+      <!-- Impersonation banner -->
+      <div v-if="auth.impersonateUser" class="bg-yellow-100 dark:bg-yellow-900/40 border-b border-yellow-300 dark:border-yellow-700 px-6 py-2 flex items-center justify-between text-sm">
+        <span class="text-yellow-800 dark:text-yellow-300">
+          Impersonating <strong>{{ impersonateName }}</strong> ({{ auth.impersonateUser.role }})
+          — all API calls use their identity
+        </span>
+        <button @click="auth.stopImpersonating()" class="text-yellow-700 dark:text-yellow-400 underline hover:no-underline text-xs">
+          Stop impersonating
+        </button>
+      </div>
+      <div class="p-6">
+        <RouterView />
+      </div>
     </main>
   </div>
 
@@ -56,6 +72,13 @@ const router = useRouter()
 const { isDark, toggle } = useTheme()
 
 const showNav = computed(() => route.meta.public !== true && !!auth.user)
+const effectiveRole = computed(() => auth.impersonateUser?.role ?? auth.user?.role)
+const impersonateName = computed(() => {
+  const u = auth.impersonateUser
+  if (!u) return ''
+  if (u.name && u.surname) return `${u.name} ${u.surname}`
+  return u.name ?? u.surname ?? '(unnamed)'
+})
 
 function handleLogout() {
   auth.logout()

@@ -19,7 +19,7 @@ import uuid
 def generate_profile(
     pre_device_id: uuid.UUID,
     doh_domain: str,
-    student_email: str,
+    student_name: str,
 ) -> bytes:
     """Return a signed-ready .mobileconfig plist as bytes.
 
@@ -29,7 +29,7 @@ def generate_profile(
         doh_domain:    Hostname of the DNS proxy, e.g. ``dns.xcyn.dev``.
                        The DoH URL is constructed as
                        ``https://{doh_domain}/dns-query``.
-        student_email: Used only in the profile display name so teachers can
+        student_name:  Used only in the profile display name so teachers can
                        tell profiles apart on a shared screen.
     """
     profile_uuid = uuid.uuid4()
@@ -42,7 +42,7 @@ def generate_profile(
         "PayloadVersion": 1,
         "PayloadIdentifier": f"{doh_domain}.mihru.profile.{profile_uuid}",
         "PayloadUUID": str(profile_uuid).upper(),
-        "PayloadDisplayName": f"MiHRu — {student_email}",
+        "PayloadDisplayName": f"MiHRu — {student_name}",
         "PayloadDescription": (
             "MiHRu device monitoring. "
             "Removing this profile immediately alerts your teacher."

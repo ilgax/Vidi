@@ -20,7 +20,7 @@
         <tr v-for="a in enriched" :key="a.id" :class="a.acknowledged ? 'opacity-50' : ''">
           <td class="px-4 py-2">
             <RouterLink :to="`/students/${a.student_id}`" class="text-blue-600 dark:text-blue-400 hover:underline">
-              {{ a.student_email }}
+              {{ a.student_name }}
             </RouterLink>
           </td>
           <td class="px-4 py-2 text-gray-600 dark:text-gray-300">{{ a.device_name }}</td>
@@ -74,7 +74,8 @@ interface Device {
 
 interface Student {
   id: string
-  email: string
+  name: string | null
+  surname: string | null
 }
 
 const loading = ref(true)
@@ -90,7 +91,7 @@ const enriched = computed(() =>
       ...a,
       device_name: device?.name ?? device?.udid ?? '—',
       student_id: student?.id ?? '',
-      student_email: student?.email ?? '—',
+      student_name: student ? (student.name && student.surname ? `${student.name} ${student.surname}` : student.name ?? student.surname ?? '—') : '—',
     }
   })
 )

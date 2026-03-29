@@ -18,7 +18,8 @@ class User(Base):
         default=uuid.uuid4,
         server_default=text("gen_random_uuid()"),
     )
-    email: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    name: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    surname: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     # 'dev' | 'teacher' | 'student'
     role: Mapped[str] = mapped_column(Text, nullable=False)
