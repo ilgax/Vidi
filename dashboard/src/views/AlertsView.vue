@@ -53,6 +53,8 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import api from '../api'
+import { useWebSocket } from '../composables/useWebSocket'
+import { useAuthStore } from '../stores/auth'
 
 interface Alert {
   id: string
@@ -138,7 +140,20 @@ function typeBadge(type: string): string {
   return map[type] ?? 'badge-gray'
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  const token = useAuthStore().token
+  if (token) {
+    useWebSocket(token, (type, data) => {
+      if (type === 'alert') {
+        const a = data as Alert
+        if (!alerts.value.find(x => x.id === a.id)) {
+          alerts.value.unshift(a)
+        }
+      }
+    })
+  }
+})
 </script>
 
 <style scoped>

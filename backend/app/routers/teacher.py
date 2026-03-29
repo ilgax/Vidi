@@ -308,7 +308,7 @@ async def list_dns_logs(
     if device_id is not None:
         query = query.where(DnsLog.device_id == device_id)
     if domain is not None:
-        query = query.where(DnsLog.domain == domain)
+        query = query.where(DnsLog.domain.ilike(f"%{domain}%"))
     if since is not None:
         query = query.where(DnsLog.queried_at >= since)
     if until is not None:

@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.config import settings
 from app.core.limiter import limiter
@@ -93,6 +93,14 @@ async def _seed_test_fixtures(dev_id: uuid.UUID) -> None:
                 expires_at=datetime.now(timezone.utc) + timedelta(days=3650),
             ))
 
+        # Backfill created_by for the test student in case the row was seeded
+        # before this column was populated (idempotent check skips re-insertion).
+        await session.execute(
+            update(User)
+            .where(User.id == _TEST_STUDENT_ID, User.created_by == None)  # noqa: E711
+            .values(created_by=dev_id)
+        )
+
         await session.commit()
         logger.info("Test fixtures seeded")
 
@@ -128,13 +136,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-from app.routers import auth, dns, mdm, passkey, teacher
+from app.routers import auth, dns, mdm, passkey, teacher, ws
 
 app.include_router(auth.router)
 app.include_router(passkey.router)
 app.include_router(dns.router)
 app.include_router(mdm.router)
 app.include_router(teacher.router)
+app.include_router(ws.router)
 
 
 @app.get("/api/health", response_model=DataResponse[dict], tags=["health"])

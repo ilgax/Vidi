@@ -110,6 +110,14 @@ async def _reset_test_data() -> None:
                 expires_at=datetime.now(timezone.utc) - timedelta(hours=1),
             ))
 
+        # Ensure dev account email is reset to DEV_EMAIL in case a previous
+        # test run changed it and the in-test revert failed.
+        await session.execute(
+            update(User)
+            .where(User.role == "dev")
+            .values(email=DEV_EMAIL)
+        )
+
         await session.commit()
 
 
@@ -372,11 +380,25 @@ if check_response("GET /api/teacher/dns-logs?device_id= returns 200", r, 200):
     logs = r.json().get("data", {}).get("items", [])
     check("all logs belong to device", all(l["device_id"] == TEST_DEVICE_ID for l in logs))
 
-# Filter by domain
+# Filter by exact domain
 r = client.get("/api/teacher/dns-logs?domain=instagram.com", headers=auth_headers)
 if check_response("GET /api/teacher/dns-logs?domain= returns 200", r, 200):
     logs = r.json().get("data", {}).get("items", [])
     check("all logs match domain", all(l["domain"] == "instagram.com" for l in logs))
+
+# Filter by partial domain (ilike)
+r = client.get("/api/teacher/dns-logs?domain=instagr", headers=auth_headers)
+if check_response("GET /api/teacher/dns-logs?domain=partial returns 200", r, 200):
+    logs = r.json().get("data", {}).get("items", [])
+    check("partial domain filter matches", all("instagr" in l["domain"] for l in logs))
+    check("partial filter returns results", len(logs) > 0)
+
+# Filter by partial domain — case insensitive
+r = client.get("/api/teacher/dns-logs?domain=TIKTOK", headers=auth_headers)
+if check_response("GET /api/teacher/dns-logs?domain=uppercase returns 200", r, 200):
+    logs = r.json().get("data", {}).get("items", [])
+    check("case-insensitive filter matches", all("tiktok" in l["domain"].lower() for l in logs))
+    check("case-insensitive filter returns results", len(logs) > 0)
 
 # Cursor pagination: fetch first page then walk to next
 r = client.get("/api/teacher/dns-logs?limit=1", headers=auth_headers)
@@ -466,6 +488,33 @@ if block_id:
 # Unknown block
 r = client.delete("/api/teacher/blocks/00000000-0000-0000-0000-999999999999", headers=auth_headers)
 check_response("DELETE /api/teacher/blocks unknown returns 404", r, 404)
+
+# Per-student block rule (uses token_student_id created in tokens section)
+if token_student_id:
+    r = client.post("/api/teacher/blocks", headers=auth_headers, json={
+        "domain": "snapchat.com",
+        "student_id": token_student_id,
+    })
+    if check_response("POST /api/teacher/blocks per-student returns 201", r, 201):
+        per_block = r.json().get("data", {})
+        check("per-student domain matches", per_block.get("domain") == "snapchat.com")
+        check("per-student student_id set", per_block.get("student_id") == token_student_id)
+        per_block_id = per_block.get("id")
+    else:
+        per_block_id = None
+
+    # List should contain the per-student rule
+    r = client.get("/api/teacher/blocks", headers=auth_headers)
+    if r.status_code == 200 and per_block_id:
+        ids = [b.get("id") for b in r.json().get("data", [])]
+        check("per-student block in list", per_block_id in ids)
+
+    # Clean up
+    if per_block_id:
+        r = client.delete(f"/api/teacher/blocks/{per_block_id}", headers=auth_headers)
+        check_response("DELETE /api/teacher/blocks per-student returns 200", r, 200)
+else:
+    print("  SKIP  per-student block tests — no test student available")
 
 # ── Teacher: schedules ────────────────────────────────────────────────────────
 section("Teacher: schedules")
@@ -641,6 +690,65 @@ if check_response("GET /api/dns/blocks returns 200", r, 200):
     if blocks:
         check("entries have domain key", all("domain" in b for b in blocks))
         check("entries have device_id key", all("device_id" in b for b in blocks))
+
+# ── WebSocket ────────────────────────────────────────────────────────────────
+section("WebSocket")
+
+import asyncio as _asyncio
+import json as _json
+import websockets as _ws
+
+WS_BASE = "ws://localhost:8000"
+
+async def _ws_tests() -> list[tuple[str, bool, str]]:
+    results: list[tuple[str, bool, str]] = []
+
+    import httpx as _httpx
+
+    # Invalid token — server must reject (403 or 1008)
+    try:
+        async with _ws.connect(f"{WS_BASE}/api/ws?token=badtoken") as conn:
+            await conn.recv()
+        results.append(("WS invalid token rejected", False, "connection was accepted"))
+    except Exception as e:
+        msg = str(e)
+        results.append(("WS invalid token rejected", "403" in msg or "1008" in msg, msg))
+
+    # Valid token — connect, verify open, then test broadcast
+    try:
+        async with _ws.connect(f"{WS_BASE}/api/ws?token={token}") as conn:
+            results.append(("WS valid token accepted", True, ""))
+
+            # Create recv task BEFORE posting so it is definitely listening
+            # when the server broadcasts.
+            recv_task = _asyncio.create_task(conn.recv())
+
+            async with _httpx.AsyncClient(base_url=BASE) as ac:
+                await ac.post(
+                    "/api/dns/log",
+                    json={"device_id": TEST_DEVICE_ID, "domain": "ws-test.com", "blocked": False},
+                )
+
+            try:
+                raw = await _asyncio.wait_for(recv_task, timeout=5.0)
+                msg = _json.loads(raw)
+                results.append(("WS receives dns_log message", msg.get("type") == "dns_log", f"type={msg.get('type')}"))
+                data = msg.get("data", {})
+                results.append(("WS dns_log data has domain", data.get("domain") == "ws-test.com", f"domain={data.get('domain')}"))
+                results.append(("WS dns_log data has device_id", data.get("device_id") == TEST_DEVICE_ID, f"device_id={data.get('device_id')}"))
+            except (_asyncio.TimeoutError, TimeoutError):
+                recv_task.cancel()
+                results.append(("WS receives dns_log message", False, "timed out after 5s"))
+                results.append(("WS dns_log data has domain", False, "no message received"))
+                results.append(("WS dns_log data has device_id", False, "no message received"))
+
+    except Exception as e:
+        results.append(("WS valid token accepted", False, str(e)))
+
+    return results
+
+for name, passed, detail in _asyncio.run(_ws_tests()):
+    check(name, passed, detail)
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 print(f"\n{'─' * 40}")

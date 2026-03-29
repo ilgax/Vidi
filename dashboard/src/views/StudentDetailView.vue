@@ -36,9 +36,11 @@
             {{ generatingToken ? '…' : '+ Enrollment token' }}
           </button>
         </div>
-        <p v-if="newToken" class="text-xs bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-700 rounded px-3 py-2 font-mono break-all text-gray-800 dark:text-yellow-200">
-          Token: {{ newToken }}
-        </p>
+        <div v-if="newToken" class="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-700 rounded px-3 py-3 space-y-2">
+          <p class="text-xs font-mono break-all text-gray-800 dark:text-yellow-200">{{ profileUrl(newToken) }}</p>
+          <canvas ref="qrCanvas" class="block mx-auto rounded" />
+          <p class="text-xs text-center text-gray-500 dark:text-gray-400">Scan with iPad to install profile</p>
+        </div>
         <div v-if="devices.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No devices enrolled.</div>
         <table v-else class="w-full text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800">
           <thead class="bg-gray-50 dark:bg-gray-700 text-left text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">
@@ -52,7 +54,9 @@
           </thead>
           <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
             <tr v-for="d in devices" :key="d.id">
-              <td class="px-4 py-2 text-gray-900 dark:text-gray-100">{{ d.name ?? d.udid }}</td>
+              <td class="px-4 py-2">
+                <RouterLink :to="`/devices/${d.id}`" class="text-blue-600 dark:text-blue-400 hover:underline">{{ d.name ?? d.udid }}</RouterLink>
+              </td>
               <td class="px-4 py-2 capitalize text-gray-900 dark:text-gray-100">{{ d.platform }}</td>
               <td class="px-4 py-2">
                 <span :class="statusBadge(d.status)">{{ d.status }}</span>
@@ -124,11 +128,63 @@
         </table>
       </section>
 
+      <!-- Block rules -->
+      <section class="space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">Block rules</h3>
+          <button @click="showAddBlock = !showAddBlock" class="btn-secondary text-xs">
+            {{ showAddBlock ? 'Cancel' : '+ Block domain' }}
+          </button>
+        </div>
+
+        <div v-if="showAddBlock" class="flex gap-2">
+          <input
+            v-model="newBlockDomain"
+            type="text"
+            placeholder="instagram.com"
+            class="input flex-1 text-xs"
+            @keydown.enter="addBlock"
+          />
+          <button @click="addBlock" :disabled="!newBlockDomain || addingBlock" class="btn-secondary text-xs">
+            {{ addingBlock ? '…' : 'Block' }}
+          </button>
+        </div>
+        <p v-if="blockError" class="text-xs text-red-600 dark:text-red-400">{{ blockError }}</p>
+
+        <div v-if="blocks.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No block rules for this student.</div>
+        <table v-else class="w-full text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800">
+          <thead class="bg-gray-50 dark:bg-gray-700 text-left text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">
+            <tr>
+              <th class="px-4 py-2">Domain</th>
+              <th class="px-4 py-2"></th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+            <tr v-for="b in blocks" :key="b.id">
+              <td class="px-4 py-2 font-mono text-xs text-gray-900 dark:text-gray-100">{{ b.domain }}</td>
+              <td class="px-4 py-2 text-right">
+                <button @click="deleteBlock(b.id)" class="text-red-500 hover:text-red-700 dark:hover:text-red-400 text-xs">Remove</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
       <!-- DNS logs -->
       <section class="space-y-2">
         <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">DNS logs</h3>
         <div v-if="devices.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No devices — no logs.</div>
         <template v-else>
+          <form @submit.prevent="applyDomainFilter" class="flex gap-2">
+            <input
+              v-model="domainFilter"
+              type="text"
+              placeholder="Filter by domain…"
+              class="input flex-1 text-xs"
+            />
+            <button type="submit" class="btn-secondary text-xs">Filter</button>
+            <button v-if="activeDomainFilter" type="button" @click="clearDomainFilter" class="btn-secondary text-xs">Clear</button>
+          </form>
           <div v-if="dnsLogs.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No DNS logs.</div>
           <table v-else class="w-full text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800">
             <thead class="bg-gray-50 dark:bg-gray-700 text-left text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">
@@ -163,9 +219,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
+import QRCode from 'qrcode'
 import api from '../api'
+import { useWebSocket } from '../composables/useWebSocket'
+import { useAuthStore } from '../stores/auth'
 
 const route = useRoute()
 const id = route.params.id as string
@@ -197,10 +256,20 @@ const devices = ref<Device[]>([])
 const dnsLogs = ref<DNSLog[]>([])
 const alerts = ref<Alert[]>([])
 const dnsCursor = ref<number | null>(null)
+const domainFilter = ref('')
+const activeDomainFilter = ref('')
 const newToken = ref<string | null>(null)
 const generatingToken = ref(false)
+const qrCanvas = ref<HTMLCanvasElement | null>(null)
 const schedules = ref<Schedule[]>([])
 const showAddSchedule = ref(false)
+
+interface BlockRule { id: string; domain: string }
+const blocks = ref<BlockRule[]>([])
+const showAddBlock = ref(false)
+const newBlockDomain = ref('')
+const addingBlock = ref(false)
+const blockError = ref('')
 const addingSchedule = ref(false)
 const scheduleError = ref('')
 const newSchedule = ref({ days_of_week: [] as number[], start_time: '', end_time: '' })
@@ -211,11 +280,12 @@ const canAddSchedule = computed(
 
 async function load() {
   loading.value = true
-  const [sRes, dRes, aRes, schRes] = await Promise.all([
+  const [sRes, dRes, aRes, schRes, bRes] = await Promise.all([
     api.get(`/teacher/students/${id}`),
     api.get('/teacher/devices'),
     api.get('/teacher/alerts'),
     api.get('/teacher/schedules'),
+    api.get('/teacher/blocks'),
   ])
 
   student.value = sRes.data.data
@@ -224,6 +294,7 @@ async function load() {
   devices.value = (dRes.data.data as Device[]).filter(d => d.student_id === id)
 
   schedules.value = (schRes.data.data as Schedule[]).filter(s => s.student_id === id)
+  blocks.value = (bRes.data.data as (BlockRule & { student_id: string | null })[]).filter(b => b.student_id === id)
 
   // Only show alerts for this student's devices
   const deviceIds = new Set(devices.value.map(d => d.id))
@@ -243,10 +314,26 @@ async function fetchDnsPage(cursor: number | null): Promise<{ items: DNSLog[]; n
   const deviceId = devices.value[0].id
   const params = new URLSearchParams({ device_id: deviceId, limit: String(DNS_PAGE) })
   if (cursor !== null) params.set('before', String(cursor))
+  if (activeDomainFilter.value) params.set('domain', activeDomainFilter.value)
 
   const { data } = await api.get(`/teacher/dns-logs?${params}`)
   const page = data.data
   return { items: page.items as DNSLog[], next_cursor: page.next_cursor as number | null }
+}
+
+async function applyDomainFilter() {
+  activeDomainFilter.value = domainFilter.value.trim()
+  const { items, next_cursor } = await fetchDnsPage(null)
+  dnsLogs.value = items
+  dnsCursor.value = next_cursor
+}
+
+async function clearDomainFilter() {
+  domainFilter.value = ''
+  activeDomainFilter.value = ''
+  const { items, next_cursor } = await fetchDnsPage(null)
+  dnsLogs.value = items
+  dnsCursor.value = next_cursor
 }
 
 async function loadMoreDns() {
@@ -254,6 +341,10 @@ async function loadMoreDns() {
   const { items, next_cursor } = await fetchDnsPage(dnsCursor.value)
   dnsLogs.value = [...dnsLogs.value, ...items]
   dnsCursor.value = next_cursor
+}
+
+function profileUrl(token: string): string {
+  return `${window.location.origin}/api/mdm/profile/${token}`
 }
 
 async function generateToken() {
@@ -264,6 +355,34 @@ async function generateToken() {
   } finally {
     generatingToken.value = false
   }
+}
+
+watch([newToken, qrCanvas], async ([token, canvas]) => {
+  if (!token || !canvas) return
+  await nextTick()
+  QRCode.toCanvas(canvas, profileUrl(token), { width: 200, margin: 2 })
+})
+
+async function addBlock() {
+  if (!newBlockDomain.value) return
+  addingBlock.value = true
+  blockError.value = ''
+  try {
+    await api.post('/teacher/blocks', { domain: newBlockDomain.value, student_id: id })
+    newBlockDomain.value = ''
+    showAddBlock.value = false
+    const { data } = await api.get('/teacher/blocks')
+    blocks.value = (data.data as (BlockRule & { student_id: string | null })[]).filter(b => b.student_id === id)
+  } catch (e: any) {
+    blockError.value = e.response?.data?.detail ?? 'Failed to add block rule.'
+  } finally {
+    addingBlock.value = false
+  }
+}
+
+async function deleteBlock(blockId: string) {
+  await api.delete(`/teacher/blocks/${blockId}`)
+  blocks.value = blocks.value.filter(b => b.id !== blockId)
 }
 
 async function addSchedule() {
@@ -318,7 +437,29 @@ function statusBadge(status: string): string {
   return map[status] ?? 'badge-gray'
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  const token = useAuthStore().token
+  if (token) {
+    useWebSocket(token, (type, data) => {
+      if (type === 'dns_log') {
+        const log = data as DNSLog & { device_id: string }
+        // Only prepend if it belongs to one of this student's devices
+        const deviceIds = new Set(devices.value.map(d => d.id))
+        if (deviceIds.has(log.device_id) && !activeDomainFilter.value) {
+          dnsLogs.value.unshift(log)
+        }
+      }
+      if (type === 'alert') {
+        const a = data as Alert & { device_id: string }
+        const deviceIds = new Set(devices.value.map(d => d.id))
+        if (deviceIds.has(a.device_id) && !alerts.value.find(x => x.id === a.id)) {
+          alerts.value.unshift(a)
+        }
+      }
+    })
+  }
+})
 </script>
 
 <style scoped>
