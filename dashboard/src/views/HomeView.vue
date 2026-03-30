@@ -33,7 +33,7 @@
       <!-- DNS stats today -->
       <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-4 space-y-3">
         <div class="flex items-center justify-between">
-          <span class="text-sm font-medium text-gray-700 dark:text-gray-300">DNS — today</span>
+          <span class="text-sm font-medium text-gray-700 dark:text-gray-300">DNS · today</span>
           <span class="text-xs text-gray-400 dark:text-gray-500">{{ dnsTotal.toLocaleString() }} queries · {{ dnsBlocked.toLocaleString() }} blocked</span>
         </div>
         <div v-if="topDomains.length === 0" class="text-sm text-gray-400 dark:text-gray-500">No queries today.</div>
@@ -64,7 +64,7 @@
                   {{ studentNameForDevice(a.device_id) }}
                 </RouterLink>
               </td>
-              <td class="py-1 text-gray-500 dark:text-gray-400">{{ deviceMap.get(a.device_id)?.name ?? deviceMap.get(a.device_id)?.udid ?? '—' }}</td>
+              <td class="py-1 text-gray-500 dark:text-gray-400">{{ deviceMap.get(a.device_id)?.name ?? deviceMap.get(a.device_id)?.udid ?? 'None' }}</td>
               <td class="py-1"><span :class="typeBadge(a.type)">{{ a.type }}</span></td>
               <td class="py-1 text-xs text-gray-400 dark:text-gray-500 text-right">{{ fmtDate(a.triggered_at) }}</td>
             </tr>
@@ -156,9 +156,9 @@ onMounted(async () => {
 
 function studentNameForDevice(deviceId: string): string {
   const s = studentMap.value.get(deviceMap.value.get(deviceId)?.student_id ?? '')
-  if (!s) return '—'
+  if (!s) return 'None'
   if (s.name && s.surname) return `${s.name} ${s.surname}`
-  return s.name ?? s.surname ?? '—'
+  return s.name ?? s.surname ?? 'None'
 }
 
 function fmtDate(iso: string): string {

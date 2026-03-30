@@ -89,7 +89,7 @@
       <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-6 w-full max-w-sm space-y-4">
         <div class="flex items-center justify-between">
           <h3 class="font-semibold text-gray-900 dark:text-gray-100">
-            Token for {{ studentName(qrToken.student_id) }}
+            Token for {{ studentName(qrToken!.student_id) }}
           </h3>
           <button @click="qrToken = null" class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 text-lg leading-none">✕</button>
         </div>
@@ -97,11 +97,11 @@
           <canvas ref="qrCanvas" />
         </div>
         <div class="text-center space-y-1">
-          <p class="font-mono text-sm text-gray-700 dark:text-gray-300">{{ qrToken.token }}</p>
-          <p class="text-xs text-gray-400 dark:text-gray-500">Expires {{ fmtDate(qrToken.expires_at) }}</p>
+          <p class="font-mono text-sm text-gray-700 dark:text-gray-300">{{ qrToken!.token }}</p>
+          <p class="text-xs text-gray-400 dark:text-gray-500">Expires {{ fmtDate(qrToken!.expires_at) }}</p>
         </div>
         <button
-          @click="copyLink(qrToken.token)"
+          @click="copyLink(qrToken!.token)"
           class="w-full btn-secondary text-xs"
         >
           {{ copied ? 'Copied!' : 'Copy enrollment link' }}
@@ -154,7 +154,7 @@ function displayName(s: Student): string {
 
 function studentName(id: string): string {
   const s = students.value.find(s => s.id === id)
-  return s ? displayName(s) : '—'
+  return s ? displayName(s) : 'None'
 }
 
 function tokenStatus(t: Token): 'used' | 'expired' | 'active' {
