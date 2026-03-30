@@ -279,7 +279,7 @@ interface Schedule {
 }
 
 // Display order starts Monday; each entry is [label, value] where value matches backend (0=Sun…6=Sat)
-const DAY_LABELS: [string, number][] = [['Mon', 1], ['Tue', 2], ['Wed', 3], ['Thu', 4], ['Fri', 5], ['Sat', 6], ['Sun', 0]]
+const DAY_LABELS: [number, string][] = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']]
 const DAY_NAME: Record<number, string> = Object.fromEntries(DAY_LABELS)
 const DNS_PAGE = 100
 
@@ -463,8 +463,7 @@ async function deleteSchedule(scheduleId: string) {
 }
 
 function fmtDays(days: number[]): string {
-  // Sort by Mon-first display order
-  const order = DAY_LABELS.map(([, v]) => v)
+  const order = DAY_LABELS.map(([v]) => v)
   return [...days].sort((a, b) => order.indexOf(a) - order.indexOf(b)).map(d => DAY_NAME[d]).join(', ')
 }
 
