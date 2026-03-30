@@ -89,9 +89,9 @@ const enriched = computed(() =>
     const student = device ? studentMap.value.get(device.student_id) : undefined
     return {
       ...a,
-      device_name: device?.name ?? device?.udid ?? '—',
+      device_name: device?.name ?? device?.udid ?? 'none',
       student_id: student?.id ?? '',
-      student_name: student ? (student.name && student.surname ? `${student.name} ${student.surname}` : student.name ?? student.surname ?? '—') : '—',
+      student_name: student ? (student.name && student.surname ? `${student.name} ${student.surname}` : student.name ?? student.surname ?? 'none') : 'none',
     }
   })
 )

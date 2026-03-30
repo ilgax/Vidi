@@ -24,7 +24,7 @@
         <dl class="grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
           <div>
             <dt class="text-xs text-gray-500 dark:text-gray-400">Name</dt>
-            <dd class="text-gray-900 dark:text-gray-100">{{ device.name ?? '—' }}</dd>
+            <dd class="text-gray-900 dark:text-gray-100">{{ device.name ?? 'None' }}</dd>
           </div>
           <div>
             <dt class="text-xs text-gray-500 dark:text-gray-400">Platform</dt>
@@ -32,11 +32,11 @@
           </div>
           <div>
             <dt class="text-xs text-gray-500 dark:text-gray-400">Model</dt>
-            <dd class="text-gray-900 dark:text-gray-100">{{ device.model ?? '—' }}</dd>
+            <dd class="text-gray-900 dark:text-gray-100">{{ device.model ?? 'None' }}</dd>
           </div>
           <div>
             <dt class="text-xs text-gray-500 dark:text-gray-400">OS version</dt>
-            <dd class="text-gray-900 dark:text-gray-100">{{ device.os_version ?? '—' }}</dd>
+            <dd class="text-gray-900 dark:text-gray-100">{{ device.os_version ?? 'None' }}</dd>
           </div>
           <div>
             <dt class="text-xs text-gray-500 dark:text-gray-400">UDID</dt>
@@ -48,7 +48,7 @@
           </div>
           <div>
             <dt class="text-xs text-gray-500 dark:text-gray-400">Last check-in</dt>
-            <dd class="text-gray-900 dark:text-gray-100">{{ device.last_checkin ? fmtDate(device.last_checkin) : '—' }}</dd>
+            <dd class="text-gray-900 dark:text-gray-100">{{ device.last_checkin ? fmtDate(device.last_checkin) : 'None' }}</dd>
           </div>
           <div>
             <dt class="text-xs text-gray-500 dark:text-gray-400">Grace period</dt>
@@ -75,15 +75,15 @@
           </div>
           <div>
             <dt class="text-xs text-gray-500 dark:text-gray-400">Last IP</dt>
-            <dd class="font-mono text-xs text-gray-700 dark:text-gray-300">{{ device.last_ip ?? '—' }}</dd>
+            <dd class="font-mono text-xs text-gray-700 dark:text-gray-300">{{ device.last_ip ?? 'None' }}</dd>
           </div>
           <div>
             <dt class="text-xs text-gray-500 dark:text-gray-400">IP type</dt>
-            <dd class="text-gray-900 dark:text-gray-100">{{ device.last_ip_type ?? '—' }}</dd>
+            <dd class="text-gray-900 dark:text-gray-100">{{ device.last_ip_type ?? 'None' }}</dd>
           </div>
           <div>
             <dt class="text-xs text-gray-500 dark:text-gray-400">ASN</dt>
-            <dd class="font-mono text-xs text-gray-700 dark:text-gray-300">{{ device.last_asn ?? '—' }}</dd>
+            <dd class="font-mono text-xs text-gray-700 dark:text-gray-300">{{ device.last_asn ?? 'None' }}</dd>
           </div>
         </dl>
       </section>
@@ -155,7 +155,6 @@
               <td class="px-4 py-2 font-mono text-xs text-gray-900 dark:text-gray-100">{{ l.domain }}</td>
               <td class="px-4 py-2">
                 <span v-if="l.blocked" class="badge-red">Blocked</span>
-                <span v-else class="badge-gray">—</span>
               </td>
               <td class="px-4 py-2 text-gray-500 dark:text-gray-400 text-xs">{{ fmtDate(l.queried_at) }}</td>
             </tr>

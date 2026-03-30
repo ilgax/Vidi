@@ -61,8 +61,8 @@
               <td class="px-4 py-2">
                 <span :class="statusBadge(d.status)">{{ d.status }}</span>
               </td>
-              <td class="px-4 py-2 text-gray-500 dark:text-gray-400">{{ d.last_checkin ? fmtDate(d.last_checkin) : '—' }}</td>
-              <td class="px-4 py-2 text-gray-500 dark:text-gray-400 font-mono text-xs">{{ d.last_ip ?? '—' }}</td>
+              <td class="px-4 py-2 text-gray-500 dark:text-gray-400">{{ d.last_checkin ? fmtDate(d.last_checkin) : 'None' }}</td>
+              <td class="px-4 py-2 text-gray-500 dark:text-gray-400 font-mono text-xs">{{ d.last_ip ?? 'None' }}</td>
             </tr>
           </tbody>
         </table>
@@ -206,7 +206,7 @@
       <!-- DNS logs -->
       <section class="space-y-2">
         <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">DNS logs</h3>
-        <div v-if="devices.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No devices — no logs.</div>
+        <div v-if="devices.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No devices, no logs.</div>
         <template v-else>
           <form @submit.prevent="applyDomainFilter" class="flex gap-2">
             <input
@@ -232,7 +232,6 @@
                 <td class="px-4 py-2 font-mono text-xs text-gray-900 dark:text-gray-100">{{ l.domain }}</td>
                 <td class="px-4 py-2">
                   <span v-if="l.blocked" class="badge-red">Blocked</span>
-                  <span v-else class="badge-gray">—</span>
                 </td>
                 <td class="px-4 py-2 text-gray-500 dark:text-gray-400 text-xs">{{ fmtDate(l.queried_at) }}</td>
               </tr>
