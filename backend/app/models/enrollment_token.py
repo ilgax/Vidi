@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import DateTime, ForeignKey, Text, text
+from sqlalchemy import DateTime, ForeignKey, LargeBinary, Text, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -51,3 +51,9 @@ class EnrollmentToken(Base):
         UUID(as_uuid=True),
         nullable=True,
     )
+    # Per-device PKCS#12 identity certificate bundle (DER bytes).
+    # Generated on first profile download, reused on subsequent downloads.
+    # The certificate CN is str(pre_device_id) — NanoMDM stores the cert PEM
+    # in nano_devices.identity_cert after Authenticate, and the webhook handler
+    # reads it to link the device UDID back to this enrollment token.
+    identity_p12: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)

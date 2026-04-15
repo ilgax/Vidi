@@ -1,7 +1,7 @@
 <template>
   <div class="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900">
     <div class="w-full max-w-sm bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-8 space-y-6">
-      <h1 class="text-xl font-semibold text-gray-900 dark:text-gray-100 text-center">MiHRu</h1>
+      <h1 class="text-xl font-semibold text-gray-900 dark:text-gray-100 text-center">Vidi</h1>
 
       <form @submit.prevent="submit" class="space-y-4">
         <div>

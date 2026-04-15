@@ -1,5 +1,5 @@
 """
-MiHRu API smoke tests.
+Vidi API smoke tests.
 Run inside the container: docker compose exec backend python test.py
 """
 
@@ -18,12 +18,15 @@ from app.models.device import Device
 from app.models.dns_log import DnsLog
 from app.models.enrollment_token import EnrollmentToken
 
+from app.config import settings
+
 BASE = "http://localhost:8000"
-DEV_PASSWORD = "changethisinproduction"
+DEV_PASSWORD = settings.DEV_PASSWORD
 # Fixed IDs — seeded at startup by main.py, must NOT be deleted by teardown
 _TEST_STUDENT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 TEST_DEVICE_ID = "00000000-0000-0000-0000-000000000002"
 TEST_ENROLLMENT_TOKEN = "test-enroll-1"
+TEST_ENROLLMENT_TOKEN_ANDROID = "test-enroll-android"
 TEST_ALERT_ID = "00000000-0000-0000-0000-000000000004"
 TEST_PROFILE_TOKEN_EXPIRED = "test-profile-exp-1"
 
@@ -31,6 +34,7 @@ PASS = "\033[92mPASS\033[0m"
 FAIL = "\033[91mFAIL\033[0m"
 
 failures = 0
+failed_tests = []
 
 
 async def _reset_test_data() -> None:
@@ -38,7 +42,7 @@ async def _reset_test_data() -> None:
     async with async_session_factory() as session:
         # Find devices created by enrollment tests (may not exist on first run)
         result = await session.execute(
-            select(Device.id).where(Device.udid.in_(["NEW-DEVICE-UDID-001", "PROFILE-TEST-UDID-001"]))
+            select(Device.id).where(Device.udid.in_(["NEW-DEVICE-UDID-001", "PROFILE-TEST-UDID-001", "ANDROID-UDID-001"]))
         )
         enrolled_device_ids = [row[0] for row in result.all()]
 
@@ -66,11 +70,17 @@ async def _reset_test_data() -> None:
         dev_id_row = await session.execute(select(User.id).where(User.role == "dev").limit(1))
         _dev_id = dev_id_row.scalar_one_or_none()
         await session.execute(
-            delete(EnrollmentToken).where(EnrollmentToken.token == TEST_ENROLLMENT_TOKEN)
+            delete(EnrollmentToken).where(EnrollmentToken.token.in_([TEST_ENROLLMENT_TOKEN, TEST_ENROLLMENT_TOKEN_ANDROID]))
         )
         if _dev_id is not None:
             session.add(EnrollmentToken(
                 token=TEST_ENROLLMENT_TOKEN,
+                student_id=_TEST_STUDENT_ID,
+                created_by=_dev_id,
+                expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
+            ))
+            session.add(EnrollmentToken(
+                token=TEST_ENROLLMENT_TOKEN_ANDROID,
                 student_id=_TEST_STUDENT_ID,
                 created_by=_dev_id,
                 expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
@@ -164,6 +174,7 @@ def check(name: str, condition: bool, detail: str = "") -> None:
         print(f"  {PASS}  {name}")
     else:
         failures += 1
+        failed_tests.append((name, detail))
         print(f"  {FAIL}  {name}" + (f" — {detail}" if detail else ""))
 
 
@@ -279,9 +290,9 @@ check_response("POST /api/mdm/enroll reuse returns 409", r, 409)
 
 # Duplicate UDID must fail (re-enrolling same device with a different token would need a new token)
 if enrolled_device_id:
-    r = client.post("/api/mdm/checkin")
+    r = client.post("/api/mdm/checkin", headers={"X-Device-ID": enrolled_device_id}, json={})
     check_response("POST /api/mdm/checkin returns 200", r, 200)
-    check("commands list present", "commands" in r.json())
+    check("commands list present", "commands" in r.json().get("data", {}))
 
 # ── Teacher: students ─────────────────────────────────────────────────────────
 section("Teacher: students")
@@ -742,6 +753,59 @@ if profile_token:
 else:
     print("  SKIP  profile download tests — token creation failed")
 
+# ── Android v2: Enroll + Checkin ──────────────────────────────────────────────
+section("Android v2: Enroll + Checkin")
+
+# Use dedicated Android token (reset by _reset_test_data)
+r = client.post("/api/mdm/enroll", json={
+    "token": TEST_ENROLLMENT_TOKEN_ANDROID,
+    "udid": "ANDROID-UDID-001",
+    "platform": "android",
+    "name": "Pixel 8",
+    "model": "GC3VE",
+})
+if check_response("POST /api/mdm/enroll returns 200", r, 200):
+    device = r.json().get("data", {})
+    android_id = device.get("id")
+    check("platform is android", device.get("platform") == "android")
+else:
+    android_id = None
+
+if android_id:
+    # Heartbeat
+    r = client.post(
+        "/api/mdm/checkin",
+        headers={"X-Device-ID": android_id},
+        json={
+            "os_version": "Android 14",
+            "model": "Pixel 8 Pro", # update model
+        }
+    )
+    if check_response("POST /api/mdm/checkin returns 200", r, 200):
+        data = r.json().get("data", {})
+        check("status is active", data.get("status") == "active")
+        check("commands is a list", isinstance(data.get("commands"), list))
+
+    # Verify device update in DB
+    r = client.get(f"/api/teacher/devices/{android_id}", headers=auth_headers)
+    if r.status_code == 200:
+        d = r.json().get("data", {})
+        check("os_version updated", d.get("os_version") == "Android 14")
+        check("model updated", d.get("model") == "Pixel 8 Pro")
+        check("last_checkin updated", d.get("last_checkin") is not None)
+
+# Missing header
+r = client.post("/api/mdm/checkin", json={})
+check_response("POST /api/mdm/checkin without header returns 400", r, 400)
+
+# Invalid ID
+r = client.post("/api/mdm/checkin", headers={"X-Device-ID": "not-a-uuid"}, json={})
+check_response("POST /api/mdm/checkin with invalid ID returns 400", r, 400)
+
+# Unknown device
+r = client.post("/api/mdm/checkin", headers={"X-Device-ID": str(uuid.uuid4())}, json={})
+check_response("POST /api/mdm/checkin with unknown device returns 404", r, 404)
+
 # ── Auth: account update ──────────────────────────────────────────────────────
 section("Auth: account update")
 
@@ -1132,5 +1196,7 @@ print(f"\n{'─' * 40}")
 if failures == 0:
     print(f"  {PASS}  All tests passed")
 else:
-    print(f"  {FAIL}  {failures} test(s) failed")
+    print(f"  {FAIL}  {failures} test(s) failed:")
+    for name, detail in failed_tests:
+        print(f"    - {name}" + (f": {detail}" if detail else ""))
     sys.exit(1)

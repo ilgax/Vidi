@@ -1,4 +1,4 @@
-// MiHRu DNS proxy — standalone DoH server for device monitoring.
+// Vidi DNS proxy — standalone DoH server for device monitoring.
 //
 // Each enrolled iOS device sends DoH queries to this service with an
 // X-Device-ID header (set in the .mobileconfig DNSSettings payload via
@@ -319,7 +319,7 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 // ── Main ──────────────────────────────────────────────────────────────────────
 
 func main() {
-	slog.Info("MiHRu DNS proxy starting", "addr", listenAddr)
+	slog.Info("Vidi DNS proxy starting", "addr", listenAddr)
 
 	// Initial block rules load — retry up to 10 times with 3s backoff in case
 	// the backend is still warming up despite the Docker healthcheck.

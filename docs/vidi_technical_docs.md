@@ -1,4 +1,4 @@
-# MiHRu v1 — Technical Documentation
+# Vidi v1 — Technical Documentation
 
 > 見張る (miharu) — to keep watch, to stand guard
 
@@ -19,15 +19,15 @@
 
 ## 1. Project Overview
 
-MiHRu is an open-source student device monitoring platform built for coaching and tutoring environments. A coaching teacher has approximately 80 students mostly on personal iPads. MiHRu provides DNS-level activity logging, device heartbeat monitoring, enrollment management, and a real-time teacher dashboard.
+Vidi is an open-source student device monitoring platform built for coaching and tutoring environments. A coaching teacher has approximately 80 students mostly on personal iPads. Vidi provides DNS-level activity logging, device heartbeat monitoring, enrollment management, and a real-time teacher dashboard.
 
 ### Name
 
-MiHRu is derived from 見張る (miharu), a Japanese verb meaning "to keep watch" or "to stand guard." The A is dropped following the YoRHa naming convention (NieR:Automata) — a real word with a letter removed and unusual capitalization to create a distinctive coined name. The capital H and R act as a bridge between the two parts of the original word.
+Vidi is derived from 見張る (miharu), a Japanese verb meaning "to keep watch" or "to stand guard." The A is dropped following the YoRHa naming convention (NieR:Automata) — a real word with a letter removed and unusual capitalization to create a distinctive coined name. The capital H and R act as a bridge between the two parts of the original word.
 
 ### Core Principle
 
-Deterrence through detection rather than technical enforcement. On personal unsupervised iOS devices, Apple's platform constraints prevent hard enforcement. MiHRu makes bypass attempts visible and socially costly instead.
+Deterrence through detection rather than technical enforcement. On personal unsupervised iOS devices, Apple's platform constraints prevent hard enforcement. Vidi makes bypass attempts visible and socially costly instead.
 
 ### Goals
 
@@ -78,8 +78,8 @@ Deterrence through detection rather than technical enforcement. On personal unsu
 
 ### Infrastructure
 
-- Single VPS: Vultr $12/month (2 vCPU, 4GB RAM, 80GB SSD)
-- Ubuntu 22.04 LTS
+- Single VPS: Vultr $12/month (1 vCPU, 4GB RAM, 64GB NVMe)
+- Ubuntu 24.04 LTS
 - All internal services (FastAPI, PostgreSQL, NanoMDM) bind to 127.0.0.1 only
 - Only Nginx exposed publicly on port 443
 - Port 53 open for legacy DNS fallback only
@@ -88,31 +88,45 @@ Deterrence through detection rather than technical enforcement. On personal unsu
 
 ### iOS Client (No App Required)
 
-A single `.mobileconfig` profile containing two payloads, delivered to students via a teacher-generated enrollment link:
+A single `.mobileconfig` profile containing three payloads, delivered to students via a teacher-generated enrollment link:
 
-1. **MDM enrollment payload** — heartbeat (pull-based polling), remote lock (queued), device info queries
-2. **DNSSettings payload (DoH)** — routes all system DNS through MiHRu's CoreDNS server
+1. **DNSSettings payload (DoH)** — routes all system DNS through Vidi's CoreDNS server. Carries the `X-Device-ID` header so DNS logs are linkable to the device from the moment the profile is installed, before MDM enrollment completes.
+2. **PKCS#12 identity payload** — per-device RSA-2048 certificate signed by the Vidi CA. CN = `str(pre_device_id)`. This is the device's identity credential for MDM — iOS presents it on every NanoMDM checkin via mutual TLS (`SignMessage: True`), proving the message originated from the specific enrolled device.
+3. **MDM enrollment payload** — enrolls the device with NanoMDM. Pull-based polling (no APNS). `CheckOutWhenRemoved: True` causes iOS to send a `CheckOut` MDM message when the profile is deleted, which Vidi detects immediately as a removal event.
 
-Both payloads are combined in one profile. Removing the profile removes both simultaneously, triggering immediate MDM unenrollment detection. The DoH payload operates at MDM priority level — higher than any user-installed DNS profile.
+All three payloads are combined in one profile. Removing the profile removes all three simultaneously. The DoH payload operates at MDM priority level — higher than any user-installed DNS profile.
 
 ### iOS DNS Priority Order
 
 1. Captive portal resolution (always wins, can't override)
-2. **MDM/enterprise pushed DNS** ← MiHRu's DoH profile sits here
-3. User-installed DoH profiles ← student cannot override MiHRu from here
+2. **MDM/enterprise pushed DNS** ← Vidi's DoH profile sits here
+3. User-installed DoH profiles ← student cannot override Vidi from here
 4. Per-domain resolvers
 5. Router/DHCP DNS
 
 ### APNS / Pull-Based Heartbeat
 
-No APNS certificate is available yet. The system uses pull-based (device-initiated) communication:
+No APNS certificate is available. The system uses pull-based (device-initiated) communication:
 
-- Device polls `/api/mdm/checkin` on a schedule (no push needed)
-- Server queues commands; device receives them on next poll
+- Device polls NanoMDM (`/mdm`) on iOS's own schedule — typically every few minutes on WiFi
+- NanoMDM sends a webhook to Vidi's backend on each poll (`mdm.Connect` topic)
 - All DNS logging, enrollment, and detection work without APNS
-- Remote lock works with polling delay equal to polling interval
+- Remote lock works with polling delay equal to the polling interval
 
-The MDM checkin auth method is still TBD — teacher is deciding between server authority and device authority. The checkin endpoint is stubbed until this decision is made.
+When an APNS certificate is provisioned, the `Topic` field is added to the MDM payload in the profile and NanoMDM is configured with the push cert. No other code change is required.
+
+### NanoMDM Webhook Events
+
+NanoMDM is configured with `-webhook-url http://backend:8000/api/mdm/event?key=<secret>`. The backend handles four topics:
+
+| Topic | When it fires | Vidi action |
+|-------|---------------|--------------|
+| `mdm.Authenticate` | Device first contacts NanoMDM after profile install | Reads cert CN from `nano_devices.identity_cert` (shared PostgreSQL), resolves `pre_device_id`, creates `Device` row, marks token used |
+| `mdm.TokenUpdate` | Device completes enrollment; also fires on re-enrollment | Updates `last_checkin`; retries device creation if `Authenticate` had a race condition |
+| `mdm.Connect` | Device polls for commands (periodic heartbeat) | Updates `last_checkin`, runs suspicion scoring (DNS-silence + prior-alert signals) |
+| `mdm.CheckOut` | Student removes the profile | Immediately marks device `removed`, creates `removed` alert, broadcasts WebSocket event, sends FCM push if score ≥ threshold |
+
+The UDID → student link is resolved at `Authenticate` time: NanoMDM stores the device's identity cert PEM in its `nano_devices` table (shared PostgreSQL, `nano_` prefix). Vidi reads that PEM, extracts the CN (`= str(pre_device_id)`), and finds the corresponding enrollment token.
 
 ---
 
@@ -165,9 +179,19 @@ No email column — users are identified by name. Login uses `name` + `password`
 | created_by | uuid | NOT NULL, FK→users | Teacher who generated it |
 | expires_at | timestamptz | NOT NULL | Created at + 15 minutes |
 | used_at | timestamptz | nullable | NULL = not yet used |
-| device_id | uuid | FK→devices, nullable | Set when consumed at enrollment |
+| device_id | uuid | FK→devices, nullable | Set when token is consumed at enrollment |
+| pre_device_id | uuid | nullable | Assigned on first profile download; becomes the Device PK so DNS logs recorded before MDM enrollment link correctly |
+| identity_p12 | bytea | nullable | Per-device PKCS#12 identity bundle (DER). Generated once on first profile download, reused on subsequent downloads. CN = str(pre_device_id). Encrypted with a password derived from pre_device_id. |
 
 Token is single-use and 15-minute expiry. A student cannot re-enroll after profile removal without a teacher-generated token.
+
+**Enrollment flow with NanoMDM:**
+1. Teacher generates token → student opens the profile URL
+2. Backend generates `pre_device_id` + PKCS#12 cert (CN = `str(pre_device_id)`), stores both in the token row
+3. Student installs the profile → iOS sends `Authenticate` to NanoMDM
+4. NanoMDM stores the device cert PEM in `nano_devices.identity_cert`; fires `mdm.Authenticate` webhook
+5. Backend reads cert from `nano_devices`, extracts CN, finds token by `pre_device_id`, creates `Device` row, marks token used
+6. iOS sends `TokenUpdate` → backend updates `last_checkin`; device is fully active
 
 ### dns_logs
 
@@ -286,12 +310,28 @@ Teachers and devs can register a passkey (biometrics/PIN via FIDO2 platform auth
 - `@simplewebauthn/browser` 9.0.1: `startRegistration(options)` and `startAuthentication(options)` take options directly, not wrapped in `{ optionsJSON }` (that wrapper was added in v10+)
 - Challenge store is module-level dicts — suitable for single-instance deployment; use Redis for multi-instance
 
+### MDM Device Authority
+
+The MDM checkin uses **device authority**: each device authenticates using a unique identity certificate rather than a shared secret or API key.
+
+**Certificate lifecycle:**
+1. The Vidi CA (RSA-4096, self-generated, stored as base64 PEM in env) is loaded at startup via `cert_service.py`.
+2. On first profile download, `generate_device_p12()` creates a per-device RSA-2048 cert signed by the CA. CN = `str(pre_device_id)`. Stored as BYTEA in `enrollment_tokens.identity_p12`.
+3. The cert is embedded in the `.mobileconfig` as a `com.apple.security.pkcs12` payload.
+4. `SignMessage: True` in the MDM payload causes iOS to sign every MDM message body with the device's private key. NanoMDM verifies the signature.
+5. Re-downloads of the same enrollment token return the same PKCS#12 (idempotent).
+
+**Why this matters:** a replay attack or a device pretending to be another device cannot forge a valid signature without the private key, which never leaves the enrolled iPad.
+
+**CA operations note:** back up `vidi_ca.key` externally. Losing it requires re-generating the CA, which invalidates all enrolled device certs — every student would need to re-enroll.
+
 ### API Security Rules
 
 - Unknown routes return 404, not 401 — do not confirm that a route exists
 - Rate limiting: 100 req/min per IP on teacher routes, 10 req/min on enrollment routes
 - Enrollment tokens: cryptographically random short string (secrets.token_urlsafe(6)), 15-minute expiry, single-use
 - All endpoints validate that the requesting user owns the resource being accessed
+- NanoMDM webhook endpoint (`POST /api/mdm/event`) authenticated via shared secret query parameter — no JWT, internal Docker network only
 
 ### Infrastructure Security
 
@@ -304,9 +344,10 @@ Teachers and devs can register a passkey (biometrics/PIN via FIDO2 platform auth
 
 ### Profile Security
 
-- MDM + DoH combined in single profile — removing either removes both
+- MDM + DoH + device identity cert combined in single profile — removing the profile removes all three simultaneously
 - Profile optionally signed with Apple Developer certificate
 - DoH at MDM priority level overrides user-installed DNS profiles
+- `CheckOutWhenRemoved: True` — profile removal fires an immediate MDM `CheckOut` message to NanoMDM, which triggers a `removed` alert in Vidi before the grace period expires
 - Canary domain `use-application-dns.net` returns NXDOMAIN → Firefox disables its internal DoH automatically
 
 ---
@@ -332,9 +373,9 @@ Thresholds (also env-configurable):
 - score >= `ALERT_THRESHOLD` (default 4): create alert, update device status
 - score >= `FCM_THRESHOLD` (default 6): create alert, update device status, send FCM push to teacher
 
-Profile removal detection is separate from scoring:
-- No checkin within `grace_period_mins` → device.status = 'removed', create alert type='removed'
-- This fires regardless of score
+Profile removal detection is separate from scoring and has two paths:
+1. **Immediate (primary):** iOS sends `CheckOut` MDM message when profile is deleted → NanoMDM webhook → device marked `removed` + alert created within seconds, regardless of score or grace period.
+2. **Timeout fallback:** `check_removal()` is implemented for devices that go silent without sending `CheckOut` (e.g. battery dead, no network). Not yet called automatically — a periodic background task should invoke it for all active devices. This is the only path that depends on `grace_period_mins` for removal detection.
 
 ### Device Status Transitions
 
@@ -430,7 +471,7 @@ The backend resolves the owning teacher via a `SELECT users.created_by FROM devi
 
 ### Screen Time Estimation
 
-Since iOS does not expose screen time data to third-party MDMs on unsupervised devices, MiHRu estimates active time from DNS query density:
+Since iOS does not expose screen time data to third-party MDMs on unsupervised devices, Vidi estimates active time from DNS query density:
 
 | App Type | Estimate Accuracy | Method |
 |----------|-----------------|--------|
@@ -462,6 +503,21 @@ Since iOS does not expose screen time data to third-party MDMs on unsupervised d
 | slowapi | 0.1.9 | Rate limiting |
 | email-validator | 2.3.0 | Email validation in Pydantic schemas |
 | firebase-admin | 7.3.0 | FCM push notifications via Google service account |
+| cryptography | ≥42.0 | RSA key generation, X.509 cert creation, PKCS#12 serialisation for device identity certs |
+
+### NanoMDM (Go)
+
+NanoMDM is the Apple MDM protocol server. It runs as a sidecar Docker service built from source (pinned to v0.9.0). Configuration:
+
+| Flag | Value | Purpose |
+|------|-------|---------|
+| `-storage pgsql` | shared PostgreSQL | Stores device enrollment state in `nano_` prefixed tables |
+| `-webhook-url` | `http://backend:8000/api/mdm/event?key=…` | Posts MDM lifecycle events to Vidi backend |
+| `-disable-push` | — | No APNS — devices poll on their own schedule |
+| `-retro` | — | Allows retroactive cert-device association on re-enrollment |
+| `-api` | `NANOMDM_API_KEY` | Secures NanoMDM's management API |
+
+NanoMDM's PostgreSQL tables (`nano_devices`, `nano_cert_auth_associations`, etc.) are created automatically on startup using `CREATE TABLE IF NOT EXISTS`. They coexist with Vidi's Alembic-managed tables without conflict.
 
 ### DNS Plugin (Go)
 
@@ -499,10 +555,11 @@ Vue 3 + Vite + Tailwind CSS v4 + PWA. Installable on teacher's Android tablet as
 ### Repository Structure
 
 ```
-mihru/
+vidi/
 ├── backend/      ← FastAPI Python app
 ├── dashboard/    ← Vue 3 PWA
 ├── dns-plugin/   ← CoreDNS plugin in Go
+├── nanomdm/      ← NanoMDM Dockerfile (built from source, v0.9.0)
 ├── profiles/     ← .mobileconfig XML templates
 ├── docs/         ← documentation
 ├── docker-compose.yml
@@ -520,7 +577,7 @@ Conducted from the perspective of a motivated student with technical knowledge a
 | Remove .mobileconfig profile | MDM unenrollment fires immediately | Yes — instantly | Very — trivial to do |
 | Re-enroll silently after removal | Requires teacher-generated token | Yes — impossible without teacher | Yes — but now gated |
 | Full tunnel VPN (e.g. ProtonVPN) | DNS goes silent + checkin IP becomes datacenter | Yes — dual signal, score +6 | Yes — common |
-| Split tunnel VPN (app-level) | DNS still routes through MiHRu (IP routing, not DNS) | N/A — not a bypass | Yes — common |
+| Split tunnel VPN (app-level) | DNS still routes through Vidi (IP routing, not DNS) | N/A — not a bypass | Yes — common |
 | Full tunnel residential VPN | DNS silent only, checkin IP looks residential | Partial — score +2 only, yellow warning | Unlikely — expensive and complex |
 | Firefox manual DoH setting | Only browser DNS affected, all apps still logged | Partial | Low — bad UX for student |
 | Canary domain present | Firefox checks `use-application-dns.net` → NXDOMAIN → disables internal DoH | Yes — automatic | N/A — auto-mitigated |
@@ -553,13 +610,16 @@ This is the same constraint faced by commercial parental control products (Qusto
 
 Core platform targeting personal unsupervised iPads.
 
-- NanoMDM backend (pull-based, no APNS required for v1) — **pending**
+- NanoMDM backend (pull-based, no APNS required for v1) — **complete**
 - FastAPI backend with full REST API — **complete**
 - PostgreSQL with full data retention — **complete**
 - CoreDNS DoH plugin with in-memory deduplication — **complete**
-- Combined MDM + DoH .mobileconfig profile generator — **complete**
+- .mobileconfig profile generator (DoH + PKCS#12 identity + MDM payloads) — **complete**
 - Enrollment token system (15-minute expiry, single-use, QR code display) — **complete**
-- Pull-based heartbeat monitoring with per-student configurable grace periods — **complete**
+- Device authority via per-device RSA-2048 identity certs (Vidi CA) — **complete**
+- Pull-based heartbeat monitoring via NanoMDM webhook (mdm.Connect) — **complete**
+- Immediate profile removal detection via CheckOut webhook — **complete**
+- Per-student configurable grace periods — **complete**
 - IP intelligence via ipapi.is (VPN/datacenter detection) — **complete**
 - Multi-signal suspicion scoring system — **complete**
 - Vue 3 PWA teacher dashboard with real-time WebSocket updates — **complete (PWA manifest pending)**
@@ -596,7 +656,7 @@ Browser-level monitoring for Windows PCs used in coaching sessions.
 
 ## 10. CV / Portfolio Notes
 
-MiHRu is designed to be both a working tool and a strong CV piece for applications to TCD, UCD, and DCU Computer Science with cybersecurity specialisation.
+Vidi is designed to be both a working tool and a strong CV piece for applications to TCD, UCD, and DCU Computer Science with cybersecurity specialisation.
 
 ### What This Project Demonstrates
 
@@ -604,7 +664,7 @@ MiHRu is designed to be both a working tool and a strong CV piece for applicatio
 
 **Threat modelling**: Conducted systematic pentest analysis from the perspective of a motivated student attacker. Categorised attacks by technical severity, detectability, and realistic likelihood. Identified the residential VPN gap as the only unmitigated vector and documented it honestly.
 
-**Security architecture**: JWT authentication with role hierarchy, WebAuthn/FIDO2 passkey authentication, certificate-based MDM auth, separated route groups, rate limiting on sensitive endpoints, cryptographic enrollment tokens, soft delete with audit trail. Uses sign_count for authenticator clone detection.
+**Security architecture**: JWT authentication with role hierarchy, WebAuthn/FIDO2 passkey authentication, MDM device authority via per-device X.509 identity certs signed by a custom CA, separated route groups, rate limiting on sensitive endpoints, cryptographic enrollment tokens, soft delete with audit trail. Uses sign_count for authenticator clone detection.
 
 **Network security**: DNS-over-HTTPS with certificate pinning, Cloudflare proxy for IP hiding, multi-signal VPN detection using ASN/IP intelligence, canary domain technique for browser bypass prevention.
 
@@ -628,9 +688,11 @@ MiHRu is designed to be both a working tool and a strong CV piece for applicatio
 
 - "Why passkeys instead of just passwords?" → Passwords can be shared or phished. Passkeys are bound to the physical device and require biometric or PIN authentication — a student can't log in to the teacher's dashboard even if they know the password, because they don't have the teacher's Samsung tablet with the registered authenticator.
 
+- "What does device authority mean in your MDM setup?" → Each device has a unique RSA-2048 identity certificate signed by the Vidi CA and embedded in the profile. iOS signs every MDM message body with the device's private key (`SignMessage: True`). NanoMDM verifies the signature — so a student can't replay someone else's checkin or forge a heartbeat. The cert CN encodes the `pre_device_id` UUID, which is how the backend links the Apple UDID back to a specific student at enrollment time without a database round-trip to our own tables.
+
 - "What would you do differently in v2?" → APNS certificate for real-time push instead of polling, Android client with VpnService for direct detection instead of DNS inference, and revisit iOS 26 URL Filter API if Apple removes the supervision requirement.
 
 ---
 
-*MiHRu v1 Technical Documentation — March 2026 (updated)*
+*Vidi v1 Technical Documentation — April 2026 (updated)*
 *見張る — to keep watch*
