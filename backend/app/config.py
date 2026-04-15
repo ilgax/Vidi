@@ -2,7 +2,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    DATABASE_URL: str = "postgresql+asyncpg://mihru:changethisinproduction@postgres:5432/mihru"
+    DATABASE_URL: str = "postgresql+asyncpg://vidi:changethisinproduction@postgres:5432/vidi"
     SECRET_KEY: str = "changethisinproduction"
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 480
@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     # WebAuthn / Passkey settings
     # RP_ID must match the domain the dashboard is served from (no port, no protocol)
     RP_ID: str = "localhost"
-    RP_NAME: str = "MiHRu"
+    RP_NAME: str = "Vidi"
     # RP_ORIGIN must match the exact origin the dashboard runs on (including port in dev)
     RP_ORIGIN: str = "http://localhost:5173"
 
@@ -38,6 +38,33 @@ class Settings(BaseSettings):
     # Paste the entire service account JSON as a single-line string here.
     # Leave empty to disable FCM (alerts still fire, just no push).
     FCM_CREDENTIALS_JSON: str = ""
+
+    # ── NanoMDM / Apple MDM ───────────────────────────────────────────────────
+    # Public URL of the NanoMDM server — embedded into .mobileconfig profiles.
+    # Must be reachable by student iPads (i.e. the production domain).
+    MDM_SERVER_URL: str = "https://mdm.sayackac.net"
+
+    # Shared secret used to authenticate NanoMDM webhook calls.
+    # Pass as ?key=<value> on the webhook URL:
+    #   -webhook-url http://backend:8000/api/mdm/event?key=<NANOMDM_WEBHOOK_KEY>
+    NANOMDM_WEBHOOK_KEY: str = "changethisinproduction"
+
+    # NanoMDM management API key (the value passed to NanoMDM's -api flag).
+    # Used by the backend to call NanoMDM's management API if needed.
+    NANOMDM_API_KEY: str = "changethisinproduction"
+
+    # Vidi Certificate Authority — signs per-device identity certs.
+    # Both values must be base64-encoded PEM strings.
+    # Generate once and back up; losing these requires re-enrollment of all devices.
+    #
+    # To generate:
+    #   openssl genrsa -out vidi_ca.key 4096
+    #   openssl req -new -x509 -days 3650 -key vidi_ca.key -out vidi_ca.crt \
+    #       -subj "/CN=Vidi CA/O=Vidi"
+    #   base64 -w0 vidi_ca.crt   # → CA_CERT_PEM value
+    #   base64 -w0 vidi_ca.key   # → CA_KEY_PEM value
+    CA_CERT_PEM: str = ""  # base64-encoded PEM
+    CA_KEY_PEM: str = ""   # base64-encoded PEM
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 

@@ -29,8 +29,8 @@ from app.models.user import User
 # ── Fixed IDs (stable across re-runs) ─────────────────────────────────────────
 
 TEACHER_ID = uuid.UUID("00000000-0002-0000-0000-000000000000")
-TEACHER_NAME = "Teacher"
-TEACHER_PASSWORD = "example-only-password"
+TEACHER_NAME = "ercan"
+TEACHER_PASSWORD = "ercan123"
 
 STUDENTS = [
     {

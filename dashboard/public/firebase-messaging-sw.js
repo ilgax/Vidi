@@ -14,9 +14,9 @@ importScripts('https://www.gstatic.com/firebasejs/12.11.0/firebase-messaging-com
 
 firebase.initializeApp({
   apiKey: 'FIREBASE_API_KEY',               // VITE_FIREBASE_API_KEY
-  authDomain: 'mihrufirebase.firebaseapp.com',           // VITE_FIREBASE_AUTH_DOMAIN
-  projectId: 'mihrufirebase',            // VITE_FIREBASE_PROJECT_ID
-  storageBucket: 'mihrufirebase.firebasestorage.app',        // VITE_FIREBASE_STORAGE_BUCKET
+  authDomain: 'vidifirebase.firebaseapp.com',           // VITE_FIREBASE_AUTH_DOMAIN
+  projectId: 'vidifirebase',            // VITE_FIREBASE_PROJECT_ID
+  storageBucket: 'vidifirebase.firebasestorage.app',        // VITE_FIREBASE_STORAGE_BUCKET
   messagingSenderId: '768637156553',    // VITE_FIREBASE_MESSAGING_SENDER_ID
   appId: '1:768637156553:web:82ea2528a8d677d9d4e118',                // VITE_FIREBASE_APP_ID
 })

@@ -1,6 +1,7 @@
 services:
   postgres:
     image: postgres:16
+    restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
@@ -8,7 +9,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5433:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
@@ -17,14 +18,13 @@ services:
 
   backend:
     build: ./backend
+    restart: unless-stopped
     ports:
-      - "${BACKEND_PORT:-8000}:8000"
+      - "127.0.0.1:8001:8000"
     env_file: .env
     depends_on:
       postgres:
         condition: service_healthy
-    volumes:
-      - ./backend:/app
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')\""]
       interval: 5s
@@ -34,11 +34,32 @@ services:
 
   dns-plugin:
     build: ./dns-plugin
+    restart: unless-stopped
     ports:
-      - "8053:8053"
+      - "127.0.0.1:8054:8053"
     env_file: .env
     environment:
       BACKEND_URL: http://backend:8000
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  nanomdm:
+    build: ./nanomdm
+    restart: unless-stopped
+    # Bound to 127.0.0.1 — Nginx proxies external HTTPS traffic to this port.
+    # In development, real iPads cannot reach this without a tunnel (e.g. ngrok).
+    ports:
+      - "127.0.0.1:9000:9000"
+    command: >
+      -storage pgsql
+      -storage-dsn "host=postgres user=${POSTGRES_USER} password=${POSTGRES_PASSWORD} dbname=${POSTGRES_DB} sslmode=disable"
+      -listen :9000
+      -debug
+      -webhook-url http://backend:8000/api/mdm/event?key=${NANOMDM_WEBHOOK_KEY}
+      -api ${NANOMDM_API_KEY}
+      -retro
+    env_file: .env
     depends_on:
       backend:
         condition: service_healthy

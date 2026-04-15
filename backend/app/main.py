@@ -108,16 +108,16 @@ async def _seed_test_fixtures(dev_id: uuid.UUID) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    logger.info("MiHRu backend starting up")
+    logger.info("Vidi backend starting up")
     dev = await _seed_dev_account()
     await _seed_test_fixtures(dev.id)
     yield
     await engine.dispose()
-    logger.info("MiHRu backend shutting down")
+    logger.info("Vidi backend shutting down")
 
 
 app = FastAPI(
-    title="MiHRu",
+    title="Vidi",
     description="Student device monitoring platform - 見張る",
     version="0.1.0",
     docs_url="/api/docs",

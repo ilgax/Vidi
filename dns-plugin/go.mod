@@ -1,4 +1,4 @@
-module github.com/xcyn/mihru/dns-plugin
+module github.com/xcyn/vidi/dns-plugin
 
 go 1.22
 

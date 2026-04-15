@@ -28,3 +28,16 @@ class DeviceUpdate(BaseModel):
     name: str | None = None
     grace_period_mins: int | None = None
     status: Literal["active", "silent", "vpn_suspected", "removed"] | None = None
+
+
+class CheckinRequest(BaseModel):
+    # Optional fields to update on each heartbeat
+    os_version: str | None = None
+    model: str | None = None
+    name: str | None = None
+
+
+class CheckinResponse(BaseModel):
+    status: str
+    # Future: commands for the device
+    commands: list[dict] = []

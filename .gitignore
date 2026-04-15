@@ -18,12 +18,12 @@ build/
 # AI/Claude tooling
 .ai/
 .claude/
-CLAUDE.md
+GEMINI.md
 
 # Docker
 postgres_data/
 
 # Test artifacts
 *.pyc
-!/CLAUDE.md
+!/GEMINI.md
 !/.serena/

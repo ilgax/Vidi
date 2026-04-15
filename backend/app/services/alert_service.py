@@ -192,7 +192,7 @@ async def score_checkin(
             from app.services.fcm import send_push
             await send_push(
                 fcm_token=teacher_fcm_token,
-                title="MiHRu — High-Risk Alert",
+                title="Vidi — High-Risk Alert",
                 body=f"Device {device.name or device.id} scored {score} ({alert_type.replace('_', ' ')})",
             )
 
