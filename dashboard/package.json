@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@simplewebauthn/browser": "^9.0.0",
-    "axios": "^1.14.0",
+    "axios": "^1.15.0",
     "firebase": "^12.11.0",
     "pinia": "^3.0.4",
     "qrcode": "^1.5.4",
@@ -25,7 +25,7 @@
     "@vue/tsconfig": "^0.9.0",
     "tailwindcss": "^4.2.2",
     "typescript": "~5.9.3",
-    "vite": "^8.0.1",
+    "vite": "8.0.8",
     "vue-tsc": "^3.2.5"
   }
 }

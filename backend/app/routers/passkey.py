@@ -68,6 +68,29 @@ _reg_challenges: dict[str, tuple[bytes, datetime]] = {}
 _auth_challenges: dict[str, tuple[bytes, datetime]] = {}
 
 
+def _get_rp_params(request: Request) -> tuple[str, str]:
+    """Determine RP_ID and RP_ORIGIN from the incoming request host.
+    
+    Allows passkeys to work on both dev (localhost) and production (sayackac.net).
+    """
+    host = request.url.hostname or "localhost"
+    origin = request.headers.get("Origin", "")
+    
+    # 1. Determine RP ID
+    if "sayackac.net" in host:
+        rp_id = "sayackac.net"
+    else:
+        # Default to localhost for anything else
+        rp_id = "localhost"
+    
+    # 2. Determine Origin (if missing, infer from URL)
+    if not origin:
+        proto = "https" if request.url.is_secure else "http"
+        origin = f"{proto}://{request.url.netloc}"
+    
+    return rp_id, origin
+
+
 def _store_challenge(store: dict[str, tuple[bytes, datetime]], key: str, challenge: bytes) -> None:
     now = datetime.now(timezone.utc)
     expired = [k for k, (_, exp) in store.items() if exp < now]
@@ -89,46 +112,50 @@ def _pop_challenge(store: dict[str, tuple[bytes, datetime]], key: str) -> bytes:
 
 # ── Status ───────────────────────────────────────────────────────────────────
 
-@router.get("/credentials", response_model=DataResponse[dict])
+@router.get("/credentials", response_model=DataResponse[list[dict]])
 async def list_credentials(
     user: Annotated[User, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
-) -> DataResponse[dict]:
-    """Return how many passkeys the current user has registered."""
+) -> DataResponse[list[dict]]:
+    """Return list of passkeys the current user has registered."""
     result = await session.execute(
         select(PasskeyCredential).where(PasskeyCredential.user_id == user.id)
     )
-    count = len(result.scalars().all())
-    return DataResponse(data={"count": count})
+    creds = result.scalars().all()
+    return DataResponse(data=[
+        {
+            "id": str(c.id),
+            "aaguid": c.aaguid,
+            "created_at": c.created_at.isoformat(),
+            "sign_count": c.sign_count,
+        }
+        for c in creds
+    ])
 
-
-@router.delete("/credentials", response_model=DataResponse[dict])
-async def delete_credentials(
-    user: Annotated[User, Depends(get_current_user)],
-    session: Annotated[AsyncSession, Depends(get_session)],
-) -> DataResponse[dict]:
-    """Remove all passkeys for the current user."""
-    from sqlalchemy import delete as sql_delete
-    await session.execute(
-        sql_delete(PasskeyCredential).where(PasskeyCredential.user_id == user.id)
-    )
-    await session.commit()
-    logger.info("All passkeys deleted for user %s", user.id)
-    return DataResponse(data={"deleted": True})
-
-
-# ── Registration ─────────────────────────────────────────────────────────────
 
 @router.post("/register/begin", response_model=DataResponse[dict])
 async def register_begin(
+    request: Request,
     user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[dict]:
     """Generate WebAuthn registration options. Requires an active JWT session."""
     if user.role == "student":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Students cannot register passkeys")
 
+    rp_id, _ = _get_rp_params(request)
+
+    # Fetch existing credentials to exclude them from registration
+    result = await session.execute(
+        select(PasskeyCredential.credential_id).where(PasskeyCredential.user_id == user.id)
+    )
+    existing_ids = result.scalars().all()
+    exclude_credentials = [
+        PublicKeyCredentialDescriptor(id=cid) for cid in existing_ids
+    ]
+
     options = generate_registration_options(
-        rp_id=settings.RP_ID,
+        rp_id=rp_id,
         rp_name=settings.RP_NAME,
         user_id=str(user.id).encode(),
         user_name=user.name or str(user.id),
@@ -137,6 +164,7 @@ async def register_begin(
             resident_key=ResidentKeyRequirement.PREFERRED,
             user_verification=UserVerificationRequirement.REQUIRED,
         ),
+        exclude_credentials=exclude_credentials,
     )
 
     _store_challenge(_reg_challenges, str(user.id), options.challenge)
@@ -152,6 +180,7 @@ async def register_complete(
     """Verify attestation and persist the new passkey credential."""
     body: dict[str, Any] = await request.json()
     challenge = _pop_challenge(_reg_challenges, str(user.id))
+    rp_id, origin = _get_rp_params(request)
 
     try:
         # Build RegistrationCredential from the camelCase JSON the browser sends.
@@ -169,8 +198,8 @@ async def register_complete(
         verification = verify_registration_response(
             credential=reg_credential,
             expected_challenge=challenge,
-            expected_rp_id=settings.RP_ID,
-            expected_origin=settings.RP_ORIGIN,
+            expected_rp_id=rp_id,
+            expected_origin=origin,
         )
     except Exception as exc:
         logger.warning("Passkey registration failed for user %s: %s", user.id, exc)
@@ -198,7 +227,7 @@ class _AuthBeginData(BaseModel):
 
 
 @router.post("/auth/begin", response_model=DataResponse[_AuthBeginData])
-async def auth_begin() -> DataResponse[_AuthBeginData]:
+async def auth_begin(request: Request) -> DataResponse[_AuthBeginData]:
     """
     Generate WebAuthn authentication options.
 
@@ -206,8 +235,10 @@ async def auth_begin() -> DataResponse[_AuthBeginData]:
     prompts all available passkeys for this RP — no email required.
     Returns a session_key that must be echoed back in auth/complete.
     """
+    rp_id, _ = _get_rp_params(request)
+
     options = generate_authentication_options(
-        rp_id=settings.RP_ID,
+        rp_id=rp_id,
         allow_credentials=[],
         user_verification=UserVerificationRequirement.REQUIRED,
     )
@@ -228,11 +259,13 @@ class _AuthCompleteBody(BaseModel):
 
 @router.post("/auth/complete", response_model=TokenRead)
 async def auth_complete(
+    request: Request,
     body: _AuthCompleteBody,
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> TokenRead:
     """Verify the WebAuthn assertion and return a JWT on success."""
     challenge = _pop_challenge(_auth_challenges, body.session_key)
+    rp_id, origin = _get_rp_params(request)
 
     cred_body = body.credential
     try:
@@ -263,8 +296,8 @@ async def auth_complete(
         verification = verify_authentication_response(
             credential=auth_credential,
             expected_challenge=challenge,
-            expected_rp_id=settings.RP_ID,
-            expected_origin=settings.RP_ORIGIN,
+            expected_rp_id=rp_id,
+            expected_origin=origin,
             credential_public_key=stored.public_key,
             credential_current_sign_count=stored.sign_count,
         )

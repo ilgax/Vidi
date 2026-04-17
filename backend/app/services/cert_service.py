@@ -24,27 +24,73 @@ from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import NameOID
 
 from app.config import settings
+import logging
+import os
 
+logger = logging.getLogger(__name__)
 
 @lru_cache(maxsize=1)
 def _load_ca() -> tuple[x509.Certificate, rsa.RSAPrivateKey]:
-    """Load and cache the Vidi CA cert and key from settings.
-
-    Called lazily on first use — if CA_CERT_PEM / CA_KEY_PEM are not
-    configured, the profile download endpoint raises a 503.
+    """Load and cache the Vidi CA cert and key.
+    
+    Order of preference:
+    1. Raw PEM files from settings.CA_CERT_PATH / CA_KEY_PATH (if they exist)
+    2. Base64-encoded PEM strings from settings.CA_CERT_PEM / CA_KEY_PEM
     """
-    if not settings.CA_CERT_PEM or not settings.CA_KEY_PEM:
+    cert_bytes: bytes | None = None
+    key_bytes: bytes | None = None
+
+    # 1. Try file paths first
+    for path in [settings.CA_CERT_PATH, "vidi_ca.crt", "/app/vidi_ca.crt"]:
+        logger.info("Checking CA cert path: %s", path)
+        if path and os.path.exists(path):
+            logger.info("Found CA cert at: %s", path)
+            with open(path, "rb") as f:
+                cert_bytes = f.read()
+            break
+    
+    for path in [settings.CA_KEY_PATH, "vidi_ca.key", "/app/vidi_ca.key"]:
+        if path and os.path.exists(path):
+            with open(path, "rb") as f:
+                key_bytes = f.read()
+            break
+
+    # 2. Fallback to base64 strings
+    if not cert_bytes and settings.CA_CERT_PEM:
+        try:
+            cert_bytes = base64.b64decode(settings.CA_CERT_PEM)
+        except Exception:
+            cert_bytes = settings.CA_CERT_PEM.encode()
+
+    if not key_bytes and settings.CA_KEY_PEM:
+        try:
+            key_bytes = base64.b64decode(settings.CA_KEY_PEM)
+        except Exception:
+            key_bytes = settings.CA_KEY_PEM.encode()
+
+    if not cert_bytes or not key_bytes:
         raise RuntimeError(
-            "CA_CERT_PEM and CA_KEY_PEM must be set in .env to generate "
-            "device identity certificates."
+            "Vidi CA certificates not found. Set CA_CERT_PATH/CA_KEY_PATH to "
+            "PEM file paths OR provide CA_CERT_PEM/CA_KEY_PEM as base64 strings."
         )
-    ca_cert = x509.load_pem_x509_certificate(
-        base64.b64decode(settings.CA_CERT_PEM)
-    )
-    ca_key: rsa.RSAPrivateKey = serialization.load_pem_private_key(  # type: ignore[assignment]
-        base64.b64decode(settings.CA_KEY_PEM),
-        password=None,
-    )
+
+    # Load into cryptography objects
+    try:
+        ca_cert = x509.load_pem_x509_certificate(cert_bytes) # type: ignore
+    except Exception as exc:
+        raise RuntimeError(f"Failed to load CA certificate: {exc}") from exc
+
+    try:
+        ca_key = serialization.load_pem_private_key(
+            key_bytes, # type: ignore
+            password=None,
+        )
+    except Exception as exc:
+        raise RuntimeError(f"Failed to load CA private key: {exc}") from exc
+
+    if not isinstance(ca_key, rsa.RSAPrivateKey):
+        raise RuntimeError("CA key is not an RSA private key")
+
     return ca_cert, ca_key
 
 
