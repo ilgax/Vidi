@@ -9,6 +9,8 @@
  * Also update the importScripts version to match the firebase package you installed.
  */
 
+import firebase from "firebase/compat/app";
+
 importScripts('https://www.gstatic.com/firebasejs/12.11.0/firebase-app-compat.js')
 importScripts('https://www.gstatic.com/firebasejs/12.11.0/firebase-messaging-compat.js')
 
@@ -20,8 +22,6 @@ firebase.initializeApp({
   messagingSenderId: '768637156553',    // VITE_FIREBASE_MESSAGING_SENDER_ID
   appId: '1:768637156553:web:82ea2528a8d677d9d4e118',                // VITE_FIREBASE_APP_ID
 })
-
-const messaging = firebase.messaging()
 
 // Background messages with a `notification` payload are displayed automatically
 // by the browser — no handler needed. A handler here would show a second

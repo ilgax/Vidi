@@ -2,13 +2,11 @@ import asyncio
 import os
 import sys
 from logging.config import fileConfig
-from typing import Any
 
+from alembic import context
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
-
-from alembic import context
 
 # Make `app` importable when alembic is run from backend/
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
