@@ -26,6 +26,8 @@ backups/
 
 # Test artifacts
 *.pyc
+!/GEMINI.md
+!/.serena/
 
 # Production Secrets & Keys
 secrets/
