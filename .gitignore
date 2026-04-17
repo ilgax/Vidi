@@ -1,6 +1,10 @@
 # Environment
 .env
 *.env
+GEMINI.md
+GEMINI.original.md
+TODO.md
+docker-compose.override.yml
 
 # Python
 __pycache__/
