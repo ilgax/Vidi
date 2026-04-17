@@ -81,7 +81,7 @@ async function submit() {
       error.value = 'This dashboard is for teachers only.'
       return
     }
-    router.push('/')
+    await router.push('/')
   } catch {
     error.value = 'Invalid name or password.'
   } finally {
@@ -99,7 +99,7 @@ async function submitPasskey() {
       error.value = 'This dashboard is for teachers only.'
       return
     }
-    router.push('/')
+    await router.push('/')
   } catch (e: any) {
     if (e?.name === 'NotAllowedError') {
       error.value = 'Passkey sign-in was cancelled.'
