@@ -45,3 +45,4 @@ android/local.properties
 # Certs
 cert.b64
 key.b64
+/.serena/
