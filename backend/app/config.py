@@ -1,4 +1,18 @@
+from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _secrets_dir_if_valid() -> str | None:
+    """Enable Docker secrets only when at least one mapped entry is a file."""
+    secrets_dir = Path("/run/secrets")
+    if not secrets_dir.is_dir():
+        return None
+
+    # Avoid pydantic warnings when mounts are directories due a bad compose secret source.
+    expected = ("DATABASE_URL", "SECRET_KEY", "FCM_CREDENTIALS_JSON")
+    if any((secrets_dir / name).is_file() for name in expected):
+        return str(secrets_dir)
+    return None
 
 
 class Settings(BaseSettings):
@@ -33,6 +47,7 @@ class Settings(BaseSettings):
     SCORE_PRIOR_ALERT: int = 1          # device already has an unresolved alert
     ALERT_THRESHOLD: int = 4            # minimum score to create an alert record
     FCM_THRESHOLD: int = 6              # minimum score to send an FCM push to the teacher
+    HEARTBEAT_TIMEOUT_MINUTES: int = 30 # alert if no heartbeat during schedule (looser than grace_period)
 
     # ── Firebase Cloud Messaging ──────────────────────────────────────────────
     # Paste the entire service account JSON as a single-line string here.
@@ -54,19 +69,19 @@ class Settings(BaseSettings):
     NANOMDM_API_KEY: str = "changethisinproduction"
 
     # Vidi Certificate Authority — signs per-device identity certs.
-    # Both values must be base64-encoded PEM strings.
+    # Can be provided as base64-encoded PEM strings directly in .env
+    # OR as absolute/relative file paths to the raw PEM files.
     # Generate once and back up; losing these requires re-enrollment of all devices.
-    #
-    # To generate:
-    #   openssl genrsa -out vidi_ca.key 4096
-    #   openssl req -new -x509 -days 3650 -key vidi_ca.key -out vidi_ca.crt \
-    #       -subj "/CN=Vidi CA/O=Vidi"
-    #   base64 -w0 vidi_ca.crt   # → CA_CERT_PEM value
-    #   base64 -w0 vidi_ca.key   # → CA_KEY_PEM value
     CA_CERT_PEM: str = ""  # base64-encoded PEM
     CA_KEY_PEM: str = ""   # base64-encoded PEM
+    CA_CERT_PATH: str = "vidi_ca.crt"
+    CA_KEY_PATH: str = "vidi_ca.key"
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        secrets_dir=_secrets_dir_if_valid(),
+    )
 
 
 settings = Settings()

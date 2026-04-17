@@ -1,5 +1,15 @@
+name: vidi
+
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   postgres:
+    container_name: vidi-postgres
+    logging: *default-logging
     image: postgres:16
     restart: unless-stopped
     environment:
@@ -17,11 +27,15 @@ services:
       retries: 5
 
   backend:
+    container_name: vidi-backend
+    logging: *default-logging
     build: ./backend
     restart: unless-stopped
     ports:
       - "127.0.0.1:8001:8000"
     env_file: .env
+    volumes:
+      - ./certs:/app/certs:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -33,6 +47,8 @@ services:
       start_period: 10s
 
   dns-plugin:
+    container_name: vidi-dns-plugin
+    logging: *default-logging
     build: ./dns-plugin
     restart: unless-stopped
     ports:
@@ -45,6 +61,8 @@ services:
         condition: service_healthy
 
   nanomdm:
+    container_name: vidi-nanomdm
+    logging: *default-logging
     build: ./nanomdm
     restart: unless-stopped
     # Bound to 127.0.0.1 — Nginx proxies external HTTPS traffic to this port.
@@ -58,11 +76,30 @@ services:
       -debug
       -webhook-url http://backend:8000/api/mdm/event?key=${NANOMDM_WEBHOOK_KEY}
       -api ${NANOMDM_API_KEY}
+      -cert-header X-Ssl-Client-Cert
       -retro
     env_file: .env
     depends_on:
       backend:
         condition: service_healthy
+
+  nginx:
+    container_name: vidi-nginx
+    logging: *default-logging
+    build: ./nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./dashboard/dist:/usr/share/nginx/html:ro
+      - ./certs:/etc/nginx/certs:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+      nanomdm:
+        condition: service_started
+
 
 volumes:
   postgres_data:

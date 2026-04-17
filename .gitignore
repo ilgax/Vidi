@@ -22,8 +22,26 @@ GEMINI.md
 
 # Docker
 postgres_data/
+backups/
 
 # Test artifacts
 *.pyc
 !/GEMINI.md
 !/.serena/
+
+# Production Secrets & Keys
+secrets/
+vidi_ca.key
+*.pem
+*.p12
+*.crt
+
+# Android
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
+
+# Certs
+cert.b64
+key.b64

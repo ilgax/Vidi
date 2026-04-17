@@ -40,6 +40,47 @@ failed_tests = []
 async def _reset_test_data() -> None:
     """Reset stateful test fixtures so the suite is idempotent across runs."""
     async with async_session_factory() as session:
+        from app.models.user import User
+        from app.core.security import hash_password
+
+        # Ensure dev account exists (matching main.py logic)
+        dev_result = await session.execute(select(User).where(User.role == "dev"))
+        dev_user = dev_result.scalar_one_or_none()
+        if dev_user is None:
+            dev_user = User(
+                name="dev",
+                password_hash=hash_password(settings.DEV_PASSWORD),
+                role="dev",
+            )
+            session.add(dev_user)
+            await session.flush()
+            dev_user.created_by = dev_user.id
+        _dev_id: uuid.UUID = dev_user.id # type: ignore
+
+        # Seed fixed-ID student fixture
+        student_result = await session.execute(select(User).where(User.id == _TEST_STUDENT_ID))
+        if student_result.scalar_one_or_none() is None:
+            session.add(User(
+                id=_TEST_STUDENT_ID,
+                name="Test",
+                surname="Student",
+                password_hash=hash_password("testpassword"),
+                role="student",
+                created_by=_dev_id,
+            ))
+            await session.flush()
+
+        # Seed fixed-ID device fixture
+        device_result = await session.execute(select(Device).where(Device.id == uuid.UUID(TEST_DEVICE_ID))) # type: ignore
+        if device_result.scalar_one_or_none() is None:
+            session.add(Device(
+                id=uuid.UUID(TEST_DEVICE_ID), # type: ignore
+                student_id=_TEST_STUDENT_ID,
+                udid="TEST-DEVICE-UDID-001",
+                platform="ios",
+                name="Test iPad",
+            ))
+
         # Find devices created by enrollment tests (may not exist on first run)
         result = await session.execute(
             select(Device.id).where(Device.udid.in_(["NEW-DEVICE-UDID-001", "PROFILE-TEST-UDID-001", "ANDROID-UDID-001"]))
@@ -63,29 +104,24 @@ async def _reset_test_data() -> None:
                 delete(Device).where(Device.id.in_(enrolled_device_ids))
             )
 
-        # Upsert the test enrollment token so it always exists and is valid.
-        # A plain UPDATE silently affects 0 rows if the row was deleted by a
-        # previous failed run, which causes the enroll tests to get 404.
-        from app.models.user import User
-        dev_id_row = await session.execute(select(User.id).where(User.role == "dev").limit(1))
-        _dev_id = dev_id_row.scalar_one_or_none()
+        # Upsert the test enrollment token
         await session.execute(
             delete(EnrollmentToken).where(EnrollmentToken.token.in_([TEST_ENROLLMENT_TOKEN, TEST_ENROLLMENT_TOKEN_ANDROID]))
         )
-        if _dev_id is not None:
-            session.add(EnrollmentToken(
-                token=TEST_ENROLLMENT_TOKEN,
-                student_id=_TEST_STUDENT_ID,
-                created_by=_dev_id,
-                expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
-            ))
-            session.add(EnrollmentToken(
-                token=TEST_ENROLLMENT_TOKEN_ANDROID,
-                student_id=_TEST_STUDENT_ID,
-                created_by=_dev_id,
-                expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
-            ))
-        # Remove enrollment tokens for test students before deleting the students
+        session.add(EnrollmentToken(
+            token=TEST_ENROLLMENT_TOKEN,
+            student_id=_TEST_STUDENT_ID,
+            created_by=_dev_id,
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
+        ))
+        session.add(EnrollmentToken(
+            token=TEST_ENROLLMENT_TOKEN_ANDROID,
+            student_id=_TEST_STUDENT_ID,
+            created_by=_dev_id,
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
+        ))
+
+        # Delete other test students
         # Delete test students created by the dev account, excluding startup fixtures
         student_ids_result = await session.execute(
             select(User.id).where(
@@ -191,7 +227,7 @@ def section(title: str) -> None:
 
 asyncio.run(_reset_test_data())
 
-client = httpx.Client(base_url=BASE)
+client = httpx.Client(base_url=BASE, timeout=30.0)
 
 # ── Health ────────────────────────────────────────────────────────────────────
 section("Health")

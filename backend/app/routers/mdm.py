@@ -70,18 +70,13 @@ async def download_profile(
         enrollment.pre_device_id = uuid.uuid4()
 
     if enrollment.identity_p12 is None:
-        if not settings.CA_CERT_PEM or not settings.CA_KEY_PEM:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="MDM identity certificates are not configured (CA_CERT_PEM / CA_KEY_PEM missing).",
-            )
         try:
             enrollment.identity_p12 = generate_device_p12(enrollment.pre_device_id)
         except RuntimeError as exc:
             logger.error("Failed to generate device P12: %s", exc)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Failed to generate device identity certificate.",
+                detail="Failed to generate device identity certificate. Configure CA_CERT_PATH/CA_KEY_PATH or CA_CERT_PEM/CA_KEY_PEM.",
             ) from exc
 
         await session.commit()
@@ -201,11 +196,23 @@ async def _handle_authenticate(session: AsyncSession, udid: str) -> None:
         return
 
     # Read identity cert from NanoMDM's table (shared PostgreSQL, nano_ prefix).
-    result = await session.execute(
-        text("SELECT identity_cert FROM nano_devices WHERE id = :udid"),
-        {"udid": udid},
-    )
-    cert_pem: str | None = result.scalar_one_or_none()
+    try:
+        result = await session.execute(
+            text("SELECT identity_cert FROM nano_devices WHERE id = :udid"),
+            {"udid": udid},
+        )
+        cert_pem: str | None = result.scalar_one_or_none()
+    except Exception as exc:
+        # Check if it's "table does not exist"
+        if "does not exist" in str(exc).lower():
+            logger.error(
+                "Authenticate: nano_devices table does not exist. "
+                "Ensure NanoMDM is sharing the same database and migrations are run. "
+                "Error: %s", exc
+            )
+        else:
+            logger.error("Authenticate: failed to query nano_devices: %s", exc)
+        return
 
     if cert_pem is None:
         logger.warning(
