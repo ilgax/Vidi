@@ -78,7 +78,7 @@
       <section class="space-y-4">
         <h2 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">Usage (last 24h)</h2>
 
-        <div v-if="Object.keys(stats).length === 0" class="text-sm text-gray-500 dark:text-gray-400">No data.</div>
+        <div v-if="!stats || Object.keys(stats).length === 0" class="text-sm text-gray-500 dark:text-gray-400">No data.</div>
 
         <div v-else class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           <div v-for="(s, deviceId) in stats" :key="deviceId" class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4 space-y-3">
@@ -293,8 +293,8 @@ async function load() {
   student.value = sRes.data.data
   devices.value = (dRes.data.data as Device[]).filter(d => d.studentId === id)
   schedules.value = (schRes.data.data as Schedule[]).filter(s => s.studentId === id)
-  stats.value = stRes.data.data.device_stats
-  dnsLogs.value = lRes.data.data
+  stats.value = stRes.data.data || {}
+  dnsLogs.value = lRes.data.data.items || []
   alerts.value = (aRes.data.data as Alert[]).filter(a => devices.value.some(d => d.id === a.deviceId))
 
   loading.value = false
