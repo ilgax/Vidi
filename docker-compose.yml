@@ -77,7 +77,6 @@ services:
       -webhook-url http://backend:8000/api/mdm/event?key=${NANOMDM_WEBHOOK_KEY}
       -api ${NANOMDM_API_KEY}
       -ca /app/certs/vidi_ca.crt
-      -key /app/certs/vidi_ca.key
       -cert-header X-Ssl-Client-Cert
       -retro
     env_file: .env
