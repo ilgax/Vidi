@@ -222,7 +222,21 @@ async def check_removal(
 
     from datetime import timedelta
     grace = timedelta(minutes=device.grace_period_mins)
-    if now - device.last_checkin <= grace:
+    # Ensure TZ-aware comparison
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    
+    last_checkin = device.last_checkin
+    assert last_checkin is not None
+    
+    # Ensure TZ-aware comparison
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    
+    if last_checkin.tzinfo is None:
+        last_checkin = last_checkin.replace(tzinfo=timezone.utc)
+
+    if now - last_checkin <= grace:
         return False
 
     device.status = "removed"
