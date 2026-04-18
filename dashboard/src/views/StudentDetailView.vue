@@ -119,7 +119,7 @@
                 <tr v-for="l in dnsLogs" :key="l.id">
                   <td class="px-4 py-2 text-gray-400 whitespace-nowrap">{{ fmtDate(l.queried_at).split(', ')[1] }}</td>
                   <td class="px-4 py-2 font-mono text-gray-700 dark:text-gray-300 break-all">{{ l.domain }}</td>
-                  <td class="px-4 py-2 text-gray-500 dark:text-gray-400 whitespace-nowrap">{{ devices.find(d => d.id === l.device_id)?.name ?? 'Device' }}</td>
+                  <td class="px-4 py-2 text-gray-500 dark:text-gray-400 whitespace-nowrap">{{ devices.find(d => d.id === l.deviceId)?.name ?? 'Device' }}</td>
                   <td class="px-4 py-2 text-right">
                     <span v-if="l.blocked" class="badge-red">Blocked</span>
                   </td>
@@ -226,11 +226,12 @@ interface Device {
   last_ip_type: string | null
   last_asn: string | null
   blocked_count: number
+  studentId: string
 }
 
 interface Schedule {
   id: string
-  student_id: string
+  studentId: string
   days_of_week: number[]
   start_time: string
   end_time: string
@@ -246,11 +247,12 @@ interface DNSLog {
   domain: string
   blocked: boolean
   queried_at: string
+  deviceId: string
 }
 
 interface Alert {
   id: string
-  device_id: string
+  deviceId: string
   type: string
   score: number
   triggered_at: string
@@ -289,11 +291,11 @@ async function load() {
   ])
 
   student.value = sRes.data.data
-  devices.value = (dRes.data.data as Device[]).filter(d => d.student_id === id)
-  schedules.value = (schRes.data.data as Schedule[]).filter(s => s.student_id === id)
+  devices.value = (dRes.data.data as Device[]).filter(d => d.studentId === id)
+  schedules.value = (schRes.data.data as Schedule[]).filter(s => s.studentId === id)
   stats.value = stRes.data.data.device_stats
   dnsLogs.value = lRes.data.data
-  alerts.value = (aRes.data.data as Alert[]).filter(a => devices.value.some(d => d.id === a.device_id))
+  alerts.value = (aRes.data.data as Alert[]).filter(a => devices.value.some(d => d.id === a.deviceId))
 
   loading.value = false
 }
@@ -336,7 +338,7 @@ async function saveSchedule() {
     showAddSchedule.value = false
     // Reload schedules
     const { data } = await api.get('/teacher/schedules')
-    schedules.value = (data.data as Schedule[]).filter(s => s.student_id === id)
+    schedules.value = (data.data as Schedule[]).filter(s => s.studentId === id)
   } catch (e: any) {
     scheduleError.value = e.response?.data?.detail ?? 'Failed to save schedule.'
   } finally {
@@ -351,7 +353,7 @@ async function deleteSchedule(scheduleId: string) {
 
 function fmtDays(days: number[]): string {
   const order = DAY_LABELS.map(([v]) => v)
-  return [...days].sort((a, b) => order.indexOf(a) - order.indexOf(b)).map(d => DAY_NAME[d]).join(', ')
+  return [...days].sort((a, b) => order.indexOf(a) - order.indexOf(b)).map(d => DAY_NAME[d as 1 | 2 | 3 | 4 | 5 | 6 | 7]).join(', ')
 }
 
 function blockRate(stats: DNSStats): string {
