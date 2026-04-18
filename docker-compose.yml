@@ -94,6 +94,7 @@ services:
     volumes:
       - ./dashboard/dist:/usr/share/nginx/html:ro
       - ./certs:/etc/nginx/certs:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
     depends_on:
       backend:
         condition: service_healthy

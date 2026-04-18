@@ -47,3 +47,4 @@ android/local.properties
 cert.b64
 key.b64
 /.serena/
+.blackboxcli/
