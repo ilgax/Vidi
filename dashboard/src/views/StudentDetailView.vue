@@ -353,7 +353,10 @@ async function deleteSchedule(scheduleId: string) {
 
 function fmtDays(days: number[]): string {
   const order = DAY_LABELS.map(([v]) => v)
-  return [...days].sort((a, b) => order.indexOf(a) - order.indexOf(b)).map(d => DAY_NAME[d as 1 | 2 | 3 | 4 | 5 | 6 | 7]).join(', ')
+  return [...days]
+    .sort((a, b) => order.indexOf(a as 1 | 2 | 3 | 4 | 5 | 6 | 7) - order.indexOf(b as 1 | 2 | 3 | 4 | 5 | 6 | 7))
+    .map(d => DAY_NAME[d as 1 | 2 | 3 | 4 | 5 | 6 | 7])
+    .join(', ')
 }
 
 function blockRate(stats: DNSStats): string {
@@ -393,7 +396,7 @@ onMounted(() => {
         }
       } else if (type === 'alert') {
         const a = data as Alert
-        if (devices.value.some(d => d.id === a.device_id) && !alerts.value.find(x => x.id === a.id)) {
+        if (devices.value.some(d => d.id === a.deviceId) && !alerts.value.find(x => x.id === a.id)) {
           alerts.value.unshift(a)
         }
       }

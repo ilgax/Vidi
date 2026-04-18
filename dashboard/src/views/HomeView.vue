@@ -60,11 +60,11 @@
           <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
             <tr v-for="a in alerts.slice(0, 5)" :key="a.id">
               <td class="py-1">
-                <RouterLink :to="`/students/${deviceMap.get(a.device_id)?.student_id}`" class="text-blue-600 dark:text-blue-400 hover:underline">
-                  {{ studentNameForDevice(a.device_id) }}
+                <RouterLink :to="`/students/${deviceMap.get(a.deviceId)?.student_id}`" class="text-blue-600 dark:text-blue-400 hover:underline">
+                  {{ studentNameForDevice(a.deviceId) }}
                 </RouterLink>
               </td>
-              <td class="py-1 text-gray-500 dark:text-gray-400">{{ deviceMap.get(a.device_id)?.name ?? deviceMap.get(a.device_id)?.udid ?? 'None' }}</td>
+              <td class="py-1 text-gray-500 dark:text-gray-400">{{ deviceMap.get(a.deviceId)?.name ?? deviceMap.get(a.deviceId)?.udid ?? 'None' }}</td>
               <td class="py-1"><span :class="typeBadge(a.type)">{{ a.type }}</span></td>
               <td class="py-1 text-xs text-gray-400 dark:text-gray-500 text-right">{{ fmtDate(a.triggered_at) }}</td>
             </tr>

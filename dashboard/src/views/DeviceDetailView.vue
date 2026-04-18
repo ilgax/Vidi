@@ -224,7 +224,7 @@ async function load() {
   const sRes = await api.get(`/teacher/students/${device.value.student_id}`)
   studentEmail.value = sRes.data.data.email
 
-  alerts.value = (alertRes.data.data as Alert[]).filter(a => a.device_id === id)
+  alerts.value = (alertRes.data.data as Alert[]).filter(a => a.deviceId === id)
 
   const { items, next_cursor } = await fetchDnsPage(null)
   dnsLogs.value = items
@@ -296,8 +296,8 @@ onMounted(() => {
         }
       }
       if (type === 'alert') {
-        const a = data as Alert & { device_id: string }
-        if (a.device_id === id && !alerts.value.find(x => x.id === a.id)) {
+        const a = data as Alert & { deviceId: string }
+        if (a.deviceId === id && !alerts.value.find(x => x.id === a.id)) {
           alerts.value.unshift(a)
         }
       }
