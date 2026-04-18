@@ -85,7 +85,7 @@ const studentMap = ref<Map<string, Student>>(new Map())
 
 const enriched = computed(() =>
   alerts.value.map((a) => {
-    const device = deviceMap.value.get(a.device_id)
+    const device = deviceMap.value.get(a.deviceId)
     const student = device ? studentMap.value.get(device.student_id) : undefined
     return {
       ...a,
