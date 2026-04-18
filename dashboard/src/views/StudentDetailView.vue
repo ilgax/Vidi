@@ -302,7 +302,7 @@ async function load() {
 
 async function unenroll(deviceId: string) {
   if (!confirm('Unenroll this device?')) return
-  await api.delete(`/teacher/devices/${deviceId}`)
+  await api.put(`/teacher/devices/${deviceId}`, { status: 'removed' })
   devices.value = devices.value.filter(d => d.id !== deviceId)
 }
 
