@@ -22,7 +22,6 @@ build/
 # AI/Claude tooling
 .ai/
 .claude/
-GEMINI.md
 
 # Docker
 postgres_data/
