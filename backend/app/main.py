@@ -4,7 +4,7 @@ from typing import AsyncIterator
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from slowapi import _rate_limit_exceeded_handler
+from slowapi import _rate_limit_exceeded_handler as rate_limit_handler
 from slowapi.errors import RateLimitExceeded
 from sqlalchemy import select
 
@@ -28,21 +28,21 @@ async def _seed_dev_account() -> User:
         result = await session.execute(
             select(User).where(User.role == "dev")
         )
-        existing = result.scalar_one_or_none()
+        existing: User | None = result.scalar_one_or_none()
         if existing is not None:
             return existing
 
-        dev = User(
+        dev_user = User(
             name="dev",
             password_hash=hash_password(settings.DEV_PASSWORD),
             role="dev",
         )
-        session.add(dev)
-        await session.flush()  # assigns dev.id before we reference it
-        dev.created_by = dev.id
+        session.add(dev_user)
+        await session.flush()  # assigns dev_user.id before we reference it
+        dev_user.created_by = dev_user.id
         await session.commit()
         logger.info("Dev account created")
-        return dev
+        return dev_user
 
 
 @asynccontextmanager
@@ -69,7 +69,7 @@ app = FastAPI(
 )
 
 app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_exception_handler(RateLimitExceeded, rate_limit_handler)
 
 app.add_middleware(
     CORSMiddleware,

@@ -28,11 +28,12 @@ def _get_firebase_app() -> object | None:
         import firebase_admin
         from firebase_admin import credentials
 
-        if firebase_admin._apps:
+        # Try to get existing app, initialize if not found
+        try:
             return firebase_admin.get_app()
-
-        cred = credentials.Certificate(json.loads(settings.FCM_CREDENTIALS_JSON))
-        return firebase_admin.initialize_app(cred)
+        except ValueError:
+            cred = credentials.Certificate(json.loads(settings.FCM_CREDENTIALS_JSON))
+            return firebase_admin.initialize_app(cred)
     except Exception:
         logger.exception("Failed to initialise firebase-admin — push notifications disabled")
         return None
