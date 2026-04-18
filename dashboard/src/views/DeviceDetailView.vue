@@ -186,7 +186,7 @@ interface Device {
   last_checkin: string | null; last_ip: string | null; last_asn: string | null
   last_ip_type: string | null; grace_period_mins: number; status: string; enrolled_at: string
 }
-interface Alert { id: string; device_id: string; type: string; score: number }
+interface Alert { id: string; deviceId: string; type: string; score: number }
 interface DNSLog { id: number; domain: string; blocked: boolean; queried_at: string }
 interface DomainStat { domain: string; count: number; blocked_count: number }
 interface DNSStats { total: number; blocked: number; top_domains: DomainStat[] }

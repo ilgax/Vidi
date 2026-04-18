@@ -58,7 +58,7 @@ import { useAuthStore } from '../stores/auth'
 
 interface Alert {
   id: string
-  device_id: string
+  deviceId: string
   type: string
   score: number
   triggered_at: string
