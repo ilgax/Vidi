@@ -82,6 +82,10 @@ async def download_profile(
         await session.commit()
         await session.refresh(enrollment)
 
+    # Mark token as used immediately.
+    enrollment.used_at = datetime.now(timezone.utc)
+    await session.commit()
+
     # Fetch student name for the profile display name.
     student_result = await session.execute(
         select(User.name).where(User.id == enrollment.student_id)
