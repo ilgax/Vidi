@@ -106,30 +106,30 @@ def generate_profile(
                 "Password": p12_password,
             },
             # ── 3. MDM enrollment ─────────────────────────────────────────────
-            {
-                "PayloadType": "com.apple.mdm",
-                "PayloadVersion": 1,
-                "PayloadIdentifier": f"{doh_domain}.vidi.mdm.{mdm_payload_uuid}",
-                "PayloadUUID": str(mdm_payload_uuid).upper(),
-                "PayloadDisplayName": "Vidi MDM",
-                "PayloadDescription": "Vidi device management.",
-                # Both ServerURL and CheckInURL point to the same NanoMDM endpoint.
-                "ServerURL": mdm_url,
-                "CheckInURL": mdm_url,
-                # The device authenticates using the PKCS#12 identity above.
-                "IdentityCertificateUUID": str(p12_payload_uuid).upper(),
-                # Device signs every MDM message body with its identity key.
-                # The server verifies the signature — this enforces device authority.
-                "SignMessage": True,
-                # Send a CheckOut message when the profile is removed so Vidi
-                # can detect removal immediately rather than via the grace period.
-                "CheckOutWhenRemoved": True,
-                # Full access rights — appropriate for an internal monitoring tool.
-                "AccessRights": 8191,
-                # No "Topic" field — APNS is not available yet.
-                # The device will poll ServerURL on its own schedule (pull-based).
-                # TODO: add Topic + push cert when APNS certificate is provisioned.
-            },
+            # {
+            #     "PayloadType": "com.apple.mdm",
+            #     "PayloadVersion": 1,
+            #     "PayloadIdentifier": f"{doh_domain}.vidi.mdm.{mdm_payload_uuid}",
+            #     "PayloadUUID": str(mdm_payload_uuid).upper(),
+            #     "PayloadDisplayName": "Vidi MDM",
+            #     "PayloadDescription": "Vidi device management.",
+            #     # Both ServerURL and CheckInURL point to the same NanoMDM endpoint.
+            #     "ServerURL": mdm_url,
+            #     "CheckInURL": mdm_url,
+            #     # The device authenticates using the PKCS#12 identity above.
+            #     "IdentityCertificateUUID": str(p12_payload_uuid).upper(),
+            #     # Device signs every MDM message body with its identity key.
+            #     # The server verifies the signature — this enforces device authority.
+            #     "SignMessage": True,
+            #     # Send a CheckOut message when the profile is removed so Vidi
+            #     # can detect removal immediately rather than via the grace period.
+            #     "CheckOutWhenRemoved": True,
+            #     # Full access rights — appropriate for an internal monitoring tool.
+            #     "AccessRights": 8191,
+            #     # No "Topic" field — APNS is not available yet.
+            #     # The device will poll ServerURL on its own schedule (pull-based).
+            #     # TODO: add Topic + push cert when APNS certificate is provisioned.
+            # },
         ],
     }
 

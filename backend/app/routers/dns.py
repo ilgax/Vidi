@@ -1,5 +1,6 @@
 import logging
 import uuid
+from datetime import datetime, timezone
 from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -14,6 +15,7 @@ from app.database import get_session
 from app.models.block_rule import BlockRule
 from app.models.device import Device
 from app.models.dns_log import DnsLog
+from app.models.enrollment_token import EnrollmentToken
 from app.models.user import User
 from app.schemas import DataResponse
 from app.schemas.dns_log import DNSLogCreate, DNSLogRead
@@ -48,7 +50,28 @@ async def ingest_dns_log(
     )
     device = result.scalar_one_or_none()
     if device is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
+        # Check if the device_id matches an EnrollmentToken that hasn't been linked to a device yet
+        enrollment_result = await session.execute(
+            select(EnrollmentToken).where(
+                (EnrollmentToken.pre_device_id == payload.device_id) &
+                (EnrollmentToken.device_id == None)
+            )
+        )
+        enrollment = enrollment_result.scalar_one_or_none()
+        if enrollment:
+            # Auto-enroll: create a new device and link it to the token
+            device = Device(
+                id=payload.device_id,
+                student_id=enrollment.student_id,
+                udid=str(payload.device_id),
+                platform="ios",
+                last_checkin=datetime.now(timezone.utc),
+            )
+            session.add(device)
+            enrollment.device_id = device.id
+            logger.info("Auto-enrolled iOS device: %s for student %s", device.id, device.student_id)
+        else:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
 
     log = DnsLog(
         device_id=payload.device_id,
