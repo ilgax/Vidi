@@ -180,4 +180,5 @@ def extract_cn_from_pem(cert_pem: str) -> str:
     attrs = cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
     if not attrs:
         raise ValueError("Certificate has no CN attribute")
-    return attrs[0].value
+    val = attrs[0].value
+    return val if isinstance(val, str) else val.decode("utf-8")

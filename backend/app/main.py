@@ -163,7 +163,7 @@ app = FastAPI(
 )
 
 app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, rate_limit_handler)
+app.add_exception_handler(RateLimitExceeded, rate_limit_handler)  # type: ignore[arg-type]
 
 # Order matters: RequestIDMiddleware first so request_id is in scope
 # before AccessLogMiddleware records it.
