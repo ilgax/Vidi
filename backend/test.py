@@ -522,7 +522,7 @@ if check_response("PUT /api/teacher/devices/{id} returns 200", r, 200):
     check("name updated", d.get("name") == "Updated iPad")
     check("grace_period_mins updated", d.get("grace_period_mins") == 20)
 
-r = client.get(f"/api/teacher/devices/00000000-0000-0000-0000-999999999999", headers=auth_headers)
+r = client.get("/api/teacher/devices/00000000-0000-0000-0000-999999999999", headers=auth_headers)
 check_response("GET /api/teacher/devices unknown returns 404", r, 404)
 
 # ── Teacher: dns-logs ─────────────────────────────────────────────────────────
@@ -609,7 +609,7 @@ ids = [a.get("id") for a in r.json().get("data", [])]
 check("Resolved alert not in list", TEST_ALERT_ID not in ids)
 
 # Unknown alert
-r = client.put(f"/api/teacher/alerts/00000000-0000-0000-0000-999999999999",
+r = client.put("/api/teacher/alerts/00000000-0000-0000-0000-999999999999",
                headers=auth_headers, json={"acknowledged": True})
 check_response("PUT /api/teacher/alerts unknown returns 404", r, 404)
 

@@ -2,9 +2,8 @@
 Unit tests for passkey router — challenge store and RP param detection.
 """
 
-import uuid
 from datetime import datetime, timedelta, timezone
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 

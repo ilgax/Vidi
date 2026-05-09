@@ -2,10 +2,8 @@
 Unit tests for cert_service.py — CA loading and certificate operations.
 """
 
-import base64
 import uuid
 from datetime import datetime, timezone
-from unittest.mock import patch, MagicMock
 
 import pytest
 from cryptography import x509
@@ -15,9 +13,7 @@ from cryptography.x509.oid import NameOID
 
 from app.services.cert_service import (
     extract_cn_from_pem,
-    generate_device_p12,
     p12_password_for,
-    _load_ca,
 )
 
 

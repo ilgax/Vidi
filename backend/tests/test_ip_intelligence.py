@@ -2,9 +2,8 @@
 Unit tests for ip_intelligence.py — IP classification and response parsing.
 """
 
-import pytest
 
-from app.services.ip_intelligence import _classify, _parse_response, IPInfo
+from app.services.ip_intelligence import _classify, _parse_response
 
 
 class TestClassify:

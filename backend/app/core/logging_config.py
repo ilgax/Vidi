@@ -67,7 +67,6 @@ class RequestIDMiddleware:
                 message["headers"] = list(headers.items())
             await send(message)
 
-        from starlette.middleware.base import BaseHTTPMiddleware
         # Use ASGI middleware directly so request_id is available before
         # AccessLogMiddleware runs
         await self._app(scope, receive, send_with_id)
