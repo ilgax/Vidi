@@ -105,6 +105,17 @@ All three payloads are combined in one profile. Removing the profile removes all
 4. Per-domain resolvers
 5. Router/DHCP DNS
 
+### Android Client (Kotlin App)
+
+A native Kotlin/Compose application installed via APK, designed for students on Android devices:
+
+1. **QR Enrollment**: Students scan a teacher-generated QR code. The app extracts the token, fetches a unique `ANDROID_ID`, and registers with the backend via `POST /api/mdm/enroll`.
+2. **DataStore Persistence**: The device ID and enrollment status are persisted locally using Jetpack DataStore.
+3. **Background Heartbeat**: Uses `WorkManager` to schedule a periodic background task (every 15 minutes) that hits `POST /api/mdm/checkin`. This allows the server to verify the app is still installed and active.
+4. **Push-Based Wakeup (FCM)**: The backend can trigger an immediate check-in by sending a silent data push via Firebase Cloud Messaging. The app's `VidiMessagingService` catches this payload and executes a check-in even if the device is in deep sleep (Doze mode).
+5. **Private DNS Support (v1.1)**: Students manually configure the Vidi DoH hostname in Android's "Private DNS" settings.
+6. **VpnService (Planned v2)**: Future versions will use the Android `VpnService` API to force all DNS traffic through Vidi automatically, removing the need for manual DNS configuration.
+
 ### APNS / Real-Time Communication
 
 Vidi uses the Apple Push Notification service (APNs) for real-time MDM commands (lock, wipe, query) and reliable monitoring.

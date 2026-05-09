@@ -24,7 +24,12 @@ from app.schemas import DataResponse
 from app.services.monitor_service import start_monitor
 
 # ── Sentry ────────────────────────────────────────────────────────────────────
-setup_logging()
+import logging
+
+import sentry_sdk
+from sentry_sdk.integrations.logging import LoggingIntegration
+
+logger = logging.getLogger(__name__)
 
 sentry_sdk.init(
     dsn=os.environ.get("SENTRY_DSN"),
@@ -40,10 +45,6 @@ sentry_sdk.init(
         ),
     ],
 )
-
-import logging  # noqa: E402
-
-logger = logging.getLogger(__name__)
 
 if os.environ.get("SENTRY_DSN"):
     logger.info("Sentry enabled: environment=%s", os.environ.get("SENTRY_ENVIRONMENT", "development"))
