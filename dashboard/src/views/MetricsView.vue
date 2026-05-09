@@ -69,10 +69,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
-import { useAuthStore } from '../stores/auth'
+import {computed, onMounted, ref} from 'vue'
+import api from '../api'
 
-const auth = useAuthStore()
 const error = ref('')
 
 interface DNSMetrics {
@@ -107,7 +106,7 @@ const upstream = computed(() => data.value?.upstream ?? '')
 async function fetchMetrics() {
   error.value = ''
   try {
-    const res = await auth.api.get('/dev/metrics')
+    const res = await api.get('/dev/metrics')
     if (res.data?.data) {
       data.value = res.data.data
     }

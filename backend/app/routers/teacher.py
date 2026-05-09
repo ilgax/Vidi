@@ -362,7 +362,7 @@ async def list_dns_logs(
     # Provide the next cursor only when a full page was returned — indicates more rows exist
     next_cursor = logs[-1].id if len(logs) == limit else None
     return DataResponse(data=DNSLogPage(
-        items=[DNSLogRead.model_validate(l) for l in logs],
+        items=[DNSLogRead.model_validate(log_item) for log_item in logs],
         next_cursor=next_cursor,
     ))
 

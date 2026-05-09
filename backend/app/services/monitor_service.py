@@ -17,6 +17,21 @@ logger = logging.getLogger(__name__)
 _BATCH_SIZE = 50
 _POKE_THRESHOLD_MINUTES = 10
 
+async def _cleanup_passkey_challenges():
+    """Delete expired passkey challenges."""
+    async with async_session_factory() as session:
+        try:
+            result = await session.execute(
+                delete(PasskeyChallenge).where(
+                    PasskeyChallenge.expires_at < datetime.now(timezone.utc)
+                )
+            )
+            rowcount = result.rowcount
+            if rowcount:
+                await session.commit()
+                logger.info("Cleaned up %d expired passkey challenges", rowcount)
+        except Exception as e:
+            logger.error("Failed to cleanup passkey challenges: %s", e)
 
 async def _poke_device(device: Device) -> None:
     """Send a push to wake up a silent device."""

@@ -41,12 +41,16 @@ sentry_sdk.init(
     ],
 )
 
+import logging  # noqa: E402
+
+logger = logging.getLogger(__name__)
+
 if os.environ.get("SENTRY_DSN"):
     logger.info("Sentry enabled: environment=%s", os.environ.get("SENTRY_ENVIRONMENT", "development"))
 else:
     logger.info("Sentry disabled: SENTRY_DSN not set")
 
-logger = logging.getLogger(__name__)
+
 access_logger = logging.getLogger("vidi.access")
 
 
@@ -178,7 +182,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-from app.routers import auth, dev, dns, mdm, passkey, teacher, ws
+from app.routers import auth, dev, dns, mdm, passkey, teacher, ws  # noqa: E402
 
 app.include_router(auth.router)
 app.include_router(passkey.router)

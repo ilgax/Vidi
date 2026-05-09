@@ -218,7 +218,7 @@ asyncio.run(seed())
 
 print()
 print("── Dashboard test data ───────────────────────────────")
-print(f"  URL:      http://localhost:5173")
+print("  URL:      http://localhost:5173")
 print(f"  Name:     {TEACHER_NAME}")
 print(f"  Password: {TEACHER_PASSWORD}")
 print()

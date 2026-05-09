@@ -80,7 +80,7 @@ try:
     check("DNS log with IP accepted", r.status_code == 200, response=r)
 
     section("5. Verify Device metadata update")
-    r = client.get(f"/api/teacher/devices", headers=teacher_headers)
+    r = client.get("/api/teacher/devices", headers=teacher_headers)
     devices = r.json().get("data", [])
     device = next((d for d in devices if d.get("id") == device_id), None)
     

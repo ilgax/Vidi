@@ -5,12 +5,9 @@ DB-intensive paths (score_checkin with schedules, _dns_silence, etc.)
 require a real Postgres and are covered by test.py smoke tests.
 """
 
-import uuid
 from datetime import datetime, timedelta, timezone
 
-import pytest
 
-from app.services.alert_service import check_removal
 from tests.conftest import make_device
 
 

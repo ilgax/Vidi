@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@sentry/vue": "^10.52.0",
     "@simplewebauthn/browser": "^9.0.0",
     "axios": "^1.15.0",
     "firebase": "^12.11.0",

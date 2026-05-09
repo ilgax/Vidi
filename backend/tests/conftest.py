@@ -1,14 +1,8 @@
 import uuid
-from datetime import datetime, time, timezone
+from datetime import datetime, timezone
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.alert_service import (
-    check_removal,
-    score_checkin,
-)
-from app.services.ip_intelligence import IPInfo
 from app.models.device import Device
 
 

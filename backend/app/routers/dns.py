@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.limiter import limiter
-from app.core.audit import audit
 from app.core.ws_manager import manager as ws_manager
 from app.database import get_session
 from app.models.block_rule import BlockRule
@@ -59,7 +58,7 @@ async def ingest_dns_log(
         enrollment_result = await session.execute(
             select(EnrollmentToken).where(
                 (EnrollmentToken.pre_device_id == payload.device_id) &
-                (EnrollmentToken.device_id == None)
+                (EnrollmentToken.device_id.is_(None))
             )
         )
         enrollment = enrollment_result.scalar_one_or_none()
