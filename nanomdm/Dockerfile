@@ -10,7 +10,7 @@ RUN go build -o /nanomdm ./cmd/nanomdm
 
 # ── Runtime image ──────────────────────────────────────────────────────────────
 FROM alpine:3.21
-
+RUN apk add --no-cache netcat-openbsd
 COPY --from=builder /nanomdm /nanomdm
 
 # NanoMDM listens on :9000 by default.

@@ -112,12 +112,14 @@ async def _reset_test_data() -> None:
             token=TEST_ENROLLMENT_TOKEN,
             student_id=_TEST_STUDENT_ID,
             created_by=_dev_id,
+            created_at=datetime.now(timezone.utc),
             expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
         ))
         session.add(EnrollmentToken(
             token=TEST_ENROLLMENT_TOKEN_ANDROID,
             student_id=_TEST_STUDENT_ID,
             created_by=_dev_id,
+            created_at=datetime.now(timezone.utc),
             expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
         ))
 
@@ -179,6 +181,7 @@ async def _reset_test_data() -> None:
                 token=TEST_PROFILE_TOKEN_EXPIRED,
                 student_id=test_student_id,
                 created_by=test_student_id,
+                created_at=datetime.now(timezone.utc),
                 expires_at=datetime.now(timezone.utc) - timedelta(hours=1),
             ))
 
@@ -287,6 +290,25 @@ r = client.post("/api/dns/log", json={
     "blocked": False,
 })
 check_response("POST /api/dns/log with unknown device returns 404", r, 404)
+
+# DNS log with IP (IP Intelligence)
+section("DNS log with IP (IP Intelligence)")
+test_ip = "8.8.8.8"  # Google Public DNS (datacenter)
+r = client.post("/api/dns/log", json={
+    "device_id": TEST_DEVICE_ID,
+    "domain": "ip-test.com",
+    "blocked": False,
+    "ip": test_ip
+})
+if check_response("POST /api/dns/log with IP returns 200", r, 200):
+    # Verify device metadata updated
+    r = client.get(f"/api/teacher/devices/{TEST_DEVICE_ID}", headers=auth_headers)
+    if check_response("GET updated device returns 200", r, 200):
+        d = r.json().get("data", {})
+        check("last_ip updated to 8.8.8.8", d.get("last_ip") == test_ip)
+        check("last_ip_type is datacenter or vpn", d.get("last_ip_type") in ("datacenter", "vpn"))
+        check("last_asn is populated", bool(d.get("last_asn")))
+        print(f"    Detected ASN: {d.get('last_asn')}")
 
 # ── MDM enrollment ───────────────────────────────────────────────────────────
 section("MDM enrollment")

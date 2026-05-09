@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     # Domain the DNS proxy is served from — used to build the DoH URL in profiles
     # e.g. dns.xcyn.dev  (no scheme, no path)
     DNS_DOMAIN: str = "localhost:8053"
+    # Full URL of the DNS plugin metrics endpoint (used by /api/dev/metrics)
+    DNS_PLUGIN_URL: str = "http://dns-plugin:8053"
 
     # WebAuthn / Passkey settings
     # RP_ID must match the domain the dashboard is served from (no port, no protocol)
@@ -67,6 +69,13 @@ class Settings(BaseSettings):
     # NanoMDM management API key (the value passed to NanoMDM's -api flag).
     # Used by the backend to call NanoMDM's management API if needed.
     NANOMDM_API_KEY: str = "changethisinproduction"
+
+    # Internal URL for NanoMDM management API (used for sending APNS pushes)
+    NANOMDM_API_URL: str = "http://nanomdm:9000"
+
+    # Apple Push Notification service topic (e.g. com.apple.mgmt.External.<guid>)
+    # Required for real-time MDM commands (lock/wipe) and reliable monitoring.
+    MDM_PUSH_TOPIC: str = ""
 
     # Vidi Certificate Authority — signs per-device identity certs.
     # Can be provided as base64-encoded PEM strings directly in .env

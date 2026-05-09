@@ -3,13 +3,15 @@ package main
 import (
 	"bytes"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"testing"
 	"time"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
+	"codeberg.org/miekg/dns/dnsutil"
+	"codeberg.org/miekg/dns/rdata"
 )
 
 // ── rootDomain ────────────────────────────────────────────────────────────────
@@ -123,11 +125,10 @@ func TestIsBlocked_NotBlocked(t *testing.T) {
 // dohRequest builds a POST /dns-query request with the given DNS message and device ID.
 func dohRequest(t *testing.T, msg *dns.Msg, deviceID string) *http.Request {
 	t.Helper()
-	packed, err := msg.Pack()
-	if err != nil {
+	if err := msg.Pack(); err != nil {
 		t.Fatalf("pack query: %v", err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/dns-query", bytes.NewReader(packed))
+	req := httptest.NewRequest(http.MethodPost, "/dns-query", bytes.NewReader(msg.Data))
 	req.Header.Set("Content-Type", "application/dns-message")
 	if deviceID != "" {
 		req.Header.Set("X-Device-ID", deviceID)
@@ -150,31 +151,30 @@ func mockUpstream(t *testing.T) (url string, close func()) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		query := new(dns.Msg)
-		if err := query.Unpack(body); err != nil {
+		query.Data = body
+		if err := query.Unpack(); err != nil {
 			http.Error(w, "bad dns", http.StatusBadRequest)
 			return
 		}
 		reply := new(dns.Msg)
-		reply.SetReply(query)
-		reply.Answer = append(reply.Answer, &dns.A{
-			Hdr: dns.RR_Header{
-				Name:   query.Question[0].Name,
-				Rrtype: dns.TypeA,
-				Class:  dns.ClassINET,
-				Ttl:    60,
-			},
-			A: net.ParseIP("1.2.3.4"),
-		})
-		packed, _ := reply.Pack()
+		dnsutil.SetReply(reply, query)
+		reply.Answer = []dns.RR{&dns.A{
+			Hdr: dns.Header{Name: query.Question[0].Header().Name, Class: dns.ClassINET, TTL: 60},
+			A:   rdata.A{Addr: netip.MustParseAddr("1.2.3.4")},
+		}}
+		if err := reply.Pack(); err != nil {
+			http.Error(w, "pack error", http.StatusInternalServerError)
+			return
+		}
 		w.Header().Set("Content-Type", "application/dns-message")
-		w.Write(packed)
+		w.Write(reply.Data)
 	}))
 	return srv.URL, srv.Close
 }
 
 func TestHandleDoH_MissingDeviceID(t *testing.T) {
 	msg := new(dns.Msg)
-	msg.SetQuestion(dns.Fqdn("google.com"), dns.TypeA)
+	dnsutil.SetQuestion(msg, dnsutil.Fqdn("google.com"), dns.TypeA)
 
 	w := httptest.NewRecorder()
 	handleDoH(w, dohRequest(t, msg, ""))
@@ -199,7 +199,7 @@ func TestHandleDoH_InvalidBody(t *testing.T) {
 
 func TestHandleDoH_Canary(t *testing.T) {
 	msg := new(dns.Msg)
-	msg.SetQuestion(dns.Fqdn("use-application-dns.net"), dns.TypeA)
+	dnsutil.SetQuestion(msg, dnsutil.Fqdn("use-application-dns.net"), dns.TypeA)
 
 	w := httptest.NewRecorder()
 	handleDoH(w, dohRequest(t, msg, "dev1"))
@@ -208,7 +208,8 @@ func TestHandleDoH_Canary(t *testing.T) {
 		t.Fatalf("got %d, want 200", w.Code)
 	}
 	reply := new(dns.Msg)
-	if err := reply.Unpack(w.Body.Bytes()); err != nil {
+	reply.Data = w.Body.Bytes()
+	if err := reply.Unpack(); err != nil {
 		t.Fatalf("unpack: %v", err)
 	}
 	if reply.Rcode != dns.RcodeNameError {
@@ -227,7 +228,7 @@ func TestHandleDoH_BlockedDomain(t *testing.T) {
 	defer func() { backendURL = oldBackend }()
 
 	msg := new(dns.Msg)
-	msg.SetQuestion(dns.Fqdn("sub.blocked.com"), dns.TypeA)
+	dnsutil.SetQuestion(msg, dnsutil.Fqdn("sub.blocked.com"), dns.TypeA)
 
 	w := httptest.NewRecorder()
 	handleDoH(w, dohRequest(t, msg, "dev1"))
@@ -236,7 +237,8 @@ func TestHandleDoH_BlockedDomain(t *testing.T) {
 		t.Fatalf("got %d, want 200", w.Code)
 	}
 	reply := new(dns.Msg)
-	if err := reply.Unpack(w.Body.Bytes()); err != nil {
+	reply.Data = w.Body.Bytes()
+	if err := reply.Unpack(); err != nil {
 		t.Fatalf("unpack: %v", err)
 	}
 	if reply.Rcode != dns.RcodeNameError {
@@ -263,7 +265,7 @@ func TestHandleDoH_ForwardQuery(t *testing.T) {
 	defer func() { upstream = oldUpstream }()
 
 	msg := new(dns.Msg)
-	msg.SetQuestion(dns.Fqdn("google.com"), dns.TypeA)
+	dnsutil.SetQuestion(msg, dnsutil.Fqdn("google.com"), dns.TypeA)
 
 	w := httptest.NewRecorder()
 	handleDoH(w, dohRequest(t, msg, "dev1"))
@@ -272,7 +274,8 @@ func TestHandleDoH_ForwardQuery(t *testing.T) {
 		t.Fatalf("got %d, want 200", w.Code)
 	}
 	reply := new(dns.Msg)
-	if err := reply.Unpack(w.Body.Bytes()); err != nil {
+	reply.Data = w.Body.Bytes()
+	if err := reply.Unpack(); err != nil {
 		t.Fatalf("unpack: %v", err)
 	}
 	if reply.Rcode != dns.RcodeSuccess {
@@ -308,7 +311,7 @@ func TestHandleDoH_Deduplication(t *testing.T) {
 	defer func() { upstream = oldUpstream }()
 
 	msg := new(dns.Msg)
-	msg.SetQuestion(dns.Fqdn("instagram.com"), dns.TypeA)
+	dnsutil.SetQuestion(msg, dnsutil.Fqdn("instagram.com"), dns.TypeA)
 
 	// Send the same query twice
 	for i := 0; i < 2; i++ {

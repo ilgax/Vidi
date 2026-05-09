@@ -23,6 +23,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -31,7 +32,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
+	"codeberg.org/miekg/dns/dnsutil"
+	"github.com/getsentry/sentry-go"
+	sentryhttp "github.com/getsentry/sentry-go/http"
 )
 
 // ── Config ────────────────────────────────────────────────────────────────────
@@ -87,6 +91,89 @@ func seen(deviceID, domain string) bool {
 	}
 	dedup[key] = now.Add(dedupTTL)
 	return false
+}
+
+// ── DNS response cache ─────────────────────────────────────────────────────────
+//
+// Caches upstream responses keyed by (name, type) to avoid redundant upstream
+// queries. Entries expire based on the minimum TTL from the answer section,
+// capped at maxCacheTTL (5 minutes). Pruned lazily on each insert.
+
+const maxCacheTTL = 5 * time.Minute
+
+type cEntry struct {
+	data    []byte
+	created time.Time
+	ttl     time.Duration
+}
+
+var (
+	cacheMu sync.Mutex
+	cache   = make(map[string]cEntry)
+
+	metricsMu     sync.Mutex
+	cacheHits     int64
+	cacheMisses   int64
+	cacheStores   int64
+)
+
+func lookupCache(key string) ([]byte, bool) {
+	cacheMu.Lock()
+	defer cacheMu.Unlock()
+
+	e, ok := cache[key]
+	if !ok {
+		metricsMu.Lock()
+		cacheMisses++
+		metricsMu.Unlock()
+		return nil, false
+	}
+	if time.Since(e.created) > e.ttl {
+		delete(cache, key)
+		metricsMu.Lock()
+		cacheMisses++
+		metricsMu.Unlock()
+		return nil, false
+	}
+	metricsMu.Lock()
+	cacheHits++
+	metricsMu.Unlock()
+	return e.data, true
+}
+
+func storeCache(key string, data []byte, ttl time.Duration) {
+	if ttl <= 0 {
+		return
+	}
+	if ttl > maxCacheTTL {
+		ttl = maxCacheTTL
+	}
+	cacheMu.Lock()
+	defer cacheMu.Unlock()
+
+	now := time.Now()
+	for k, e := range cache {
+		if now.After(e.created.Add(e.ttl)) {
+			delete(cache, k)
+		}
+	}
+	cache[key] = cEntry{data: data, created: now, ttl: ttl}
+	metricsMu.Lock()
+	cacheStores++
+	metricsMu.Unlock()
+}
+
+func minTTL(msg *dns.Msg) time.Duration {
+	min := uint32(0)
+	for _, rr := range msg.Answer {
+		if h := rr.Header(); h != nil && h.TTL > 0 && (min == 0 || h.TTL < min) {
+			min = h.TTL
+		}
+	}
+	if min == 0 {
+		return 0
+	}
+	return time.Duration(min) * time.Second
 }
 
 // ── Block rules cache ─────────────────────────────────────────────────────────
@@ -184,12 +271,11 @@ func rootDomain(name string) string {
 // ── Upstream forwarding ───────────────────────────────────────────────────────
 
 func forwardUpstream(msg *dns.Msg) (*dns.Msg, error) {
-	packed, err := msg.Pack()
-	if err != nil {
+	if err := msg.Pack(); err != nil {
 		return nil, err
 	}
 
-	req, err := http.NewRequest(http.MethodPost, upstream, bytes.NewReader(packed))
+	req, err := http.NewRequest(http.MethodPost, upstream, bytes.NewReader(msg.Data))
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +294,8 @@ func forwardUpstream(msg *dns.Msg) (*dns.Msg, error) {
 	}
 
 	reply := new(dns.Msg)
-	return reply, reply.Unpack(body)
+	reply.Data = body
+	return reply, reply.Unpack()
 }
 
 // ── Backend logging ───────────────────────────────────────────────────────────
@@ -242,10 +329,10 @@ func logQuery(deviceID, domain string, blocked bool) {
 
 func nxdomain(query *dns.Msg) []byte {
 	reply := new(dns.Msg)
-	reply.SetReply(query)
+	dnsutil.SetReply(reply, query)
 	reply.Rcode = dns.RcodeNameError
-	packed, _ := reply.Pack()
-	return packed
+	reply.Pack()
+	return reply.Data
 }
 
 func handleDoH(w http.ResponseWriter, r *http.Request) {
@@ -264,7 +351,8 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 	}
 
 	msg := new(dns.Msg)
-	if err := msg.Unpack(body); err != nil {
+	msg.Data = body
+	if err := msg.Unpack(); err != nil {
 		http.Error(w, "invalid dns message", http.StatusBadRequest)
 		return
 	}
@@ -273,7 +361,7 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	domain := rootDomain(msg.Question[0].Name)
+	domain := rootDomain(msg.Question[0].Header().Name)
 
 	// Canary domain: returning NXDOMAIN here causes Firefox to automatically
 	// disable its internal DoH resolver (use-application-dns.net is Firefox's
@@ -295,6 +383,17 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Check response cache before hitting upstream.
+	cKey := fmt.Sprintf("%s_%d", strings.ToLower(msg.Question[0].Header().Name), dns.RRToType(msg.Question[0]))
+	if cached, ok := lookupCache(cKey); ok {
+		if !seen(deviceID, domain) {
+			go logQuery(deviceID, domain, false)
+		}
+		w.Header().Set("Content-Type", "application/dns-message")
+		w.Write(cached)
+		return
+	}
+
 	reply, err := forwardUpstream(msg)
 	if err != nil {
 		slog.Error("upstream error", "domain", domain, "err", err)
@@ -302,24 +401,46 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Cache successful responses.
+	if ttl := minTTL(reply); ttl > 0 {
+		storeCache(cKey, reply.Data, ttl)
+	}
+
 	if !seen(deviceID, domain) {
 		go logQuery(deviceID, domain, false)
 	}
 
-	packed, err := reply.Pack()
-	if err != nil {
+	if err := reply.Pack(); err != nil {
 		http.Error(w, "pack error", http.StatusInternalServerError)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/dns-message")
-	w.Write(packed)
+	w.Write(reply.Data)
 }
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 
 func main() {
 	slog.Info("Vidi DNS proxy starting", "addr", listenAddr)
+
+	// Sentry error tracking
+	if dsn := os.Getenv("SENTRY_DSN"); dsn != "" {
+		if err := sentry.Init(sentry.ClientOptions{
+			Dsn:              dsn,
+			Environment:      os.Getenv("SENTRY_ENVIRONMENT"),
+			SendDefaultPII:   true,
+			AttachStacktrace: true,
+			EnableTracing:    true,
+			TracesSampleRate: 1.0,
+			EnableLogs:       true,
+		}); err != nil {
+			slog.Error("sentry.Init failed", "err", err)
+		} else {
+			defer sentry.Flush(2 * time.Second)
+			slog.Info("Sentry initialized")
+		}
+	}
 
 	// Initial block rules load — retry up to 10 times with 3s backoff in case
 	// the backend is still warming up despite the Docker healthcheck.
@@ -342,8 +463,32 @@ func main() {
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
+	mux.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) {
+		cacheMu.Lock()
+		cacheSize := len(cache)
+		cacheMu.Unlock()
+		metricsMu.Lock()
+		hits := cacheHits
+		misses := cacheMisses
+		stores := cacheStores
+		metricsMu.Unlock()
 
-	if err := http.ListenAndServe(listenAddr, mux); err != nil {
+		hitPct := 0.0
+		if hits+misses > 0 {
+			hitPct = float64(hits) / float64(hits+misses) * 100
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"cache_size":  cacheSize,
+			"cache_hits":  hits,
+			"cache_misses": misses,
+			"cache_stores": stores,
+			"hit_pct":      fmt.Sprintf("%.1f", hitPct),
+		})
+	})
+
+	if err := http.ListenAndServe(listenAddr, sentryhttp.New(sentryhttp.Options{}).Handle(mux)); err != nil {
 		slog.Error("server failed", "err", err)
 		os.Exit(1)
 	}

@@ -24,6 +24,7 @@ class EnrollRequest(BaseModel):
     name: str | None = None
     model: str | None = None
     os_version: str | None = None
+    push_token: str | None = None
 
 
 # Response body for enrollment token list/create
@@ -34,6 +35,7 @@ class EnrollmentTokenRead(BaseModel):
     token: str
     student_id: uuid.UUID
     created_by: uuid.UUID
+    created_at: datetime
     expires_at: datetime
     used_at: datetime | None
     device_id: uuid.UUID | None

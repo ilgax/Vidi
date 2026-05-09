@@ -75,6 +75,7 @@ Deterrence through detection rather than technical enforcement. On personal unsu
 | Reverse proxy | Nginx + Let's Encrypt | TLS termination, routing to internal services |
 | CDN / IP hiding | Cloudflare proxy (free tier) | Hides VPS IP, prevents router-level blocking |
 | IP intelligence | ipapi.is (free tier) | Detects VPN/datacenter IPs on heartbeat |
+| Error tracking | Sentry (Python/Go/Vue SDKs) | Real-time error monitoring, performance tracing, session replay |
 
 ### Infrastructure
 
@@ -104,16 +105,20 @@ All three payloads are combined in one profile. Removing the profile removes all
 4. Per-domain resolvers
 5. Router/DHCP DNS
 
-### APNS / Pull-Based Heartbeat
+### APNS / Real-Time Communication
 
-No APNS certificate is available. The system uses pull-based (device-initiated) communication:
+Vidi uses the Apple Push Notification service (APNs) for real-time MDM commands (lock, wipe, query) and reliable monitoring.
 
-- Device polls NanoMDM (`/mdm`) on iOS's own schedule — typically every few minutes on WiFi
-- NanoMDM sends a webhook to Vidi's backend on each poll (`mdm.Connect` topic)
-- All DNS logging, enrollment, and detection work without APNS
-- Remote lock works with polling delay equal to the polling interval
+#### Configuration
+1. **Provision APNS Certificate**: Use `mdmctl` or a similar tool to generate a CSR, sign it with a vendor certificate, and obtain the final push certificate from Apple's Push Certificates Portal.
+2. **Set MDM_PUSH_TOPIC**: Add the push topic (e.g. `com.apple.mgmt.External.<guid>`) to your `.env` file as `MDM_PUSH_TOPIC`. This is automatically included in all new `.mobileconfig` profiles.
+3. **Upload to NanoMDM**: Concatenate your push certificate and unencrypted private key into a single PEM file and upload it to NanoMDM:
+   ```bash
+   curl -u "nanomdm:<NANOMDM_API_KEY>" -T apns_combined.pem https://mdm.sayackac.net/v1/pushcert
+   ```
 
-When an APNS certificate is provisioned, the `Topic` field is added to the MDM payload in the profile and NanoMDM is configured with the push cert. No other code change is required.
+#### Fallback (Polling)
+If `MDM_PUSH_TOPIC` is not set or the certificate is missing, NanoMDM remains functional in "pull-based" polling mode, but commands like `DeviceLock` will only execute when the device naturally checks in.
 
 ### NanoMDM Webhook Events
 
@@ -122,11 +127,28 @@ NanoMDM is configured with `-webhook-url http://backend:8000/api/mdm/event?key=<
 | Topic | When it fires | Vidi action |
 |-------|---------------|--------------|
 | `mdm.Authenticate` | Device first contacts NanoMDM after profile install | Reads cert CN from `nano_devices.identity_cert` (shared PostgreSQL), resolves `pre_device_id`, creates `Device` row, marks token used |
-| `mdm.TokenUpdate` | Device completes enrollment; also fires on re-enrollment | Updates `last_checkin`; retries device creation if `Authenticate` had a race condition |
-| `mdm.Connect` | Device polls for commands (periodic heartbeat) | Updates `last_checkin`, runs suspicion scoring (DNS-silence + prior-alert signals) |
+| `mdm.TokenUpdate` | Device completes enrollment; also fires on re-enrollment | Updates `last_checkin` and push token; retries device creation if `Authenticate` had a race condition |
+| `mdm.Connect` | Device polls or responds to push | Updates `last_checkin`, runs suspicion scoring (DNS-silence + prior-alert signals) |
 | `mdm.CheckOut` | Student removes the profile | Immediately marks device `removed`, creates `removed` alert, broadcasts WebSocket event, sends FCM push if score ≥ threshold |
 
-The UDID → student link is resolved at `Authenticate` time: NanoMDM stores the device's identity cert PEM in its `nano_devices` table (shared PostgreSQL, `nano_` prefix). Vidi reads that PEM, extracts the CN (`= str(pre_device_id)`), and finds the corresponding enrollment token.
+The UDID → student link is resolved at `Authenticate` time: NanoMDM stores the device's identity cert PEM in its `nano_devices` table (shared PostgreSQL, `nano_` prefixed). Vidi reads that PEM, extracts the CN (`= str(pre_device_id)`), and finds the corresponding enrollment token.
+
+### Student IP Logging via DNS Queries
+
+Vidi now captures the student's real IP address directly from their DNS queries. This addresses the "IP gap" where MDM heartbeats might not consistently provide the client IP, especially for iOS devices.
+
+#### Mechanism:
+1.  **DNS Proxy Capture:** The `dns-plugin` (Go) now extracts the client's IP address from the incoming DoH request headers.
+2.  **Forwarding to Backend:** This IP address is included in the payload sent to the backend's `/api/dns/log` endpoint.
+3.  **Backend Processing:**
+    *   The backend's `DNSLogCreate` schema and `ingest_dns_log` endpoint are updated to accept this IP.
+    *   Upon receiving a DNS log entry with an IP, the backend updates the corresponding `Device` record with `last_ip`, `last_asn`, and `last_ip_type`.
+    *   The backend then calls the IP intelligence service (`ipapi.is`) to resolve details about the IP address.
+    *   The suspicion scoring logic is triggered, using the IP intelligence data to detect VPNs, Tor exit nodes, or datacenter IPs.
+
+#### Benefits:
+*   **Enhanced Detection:** Provides immediate IP intelligence for *every* DNS query, not just MDM heartbeats. This means VPN or datacenter bypasses are detected faster and more reliably, even for devices that do not send frequent MDM check-ins.
+*   **Complete Picture:** Offers a more comprehensive view of device network activity by correlating DNS usage with network origin.
 
 ---
 
@@ -165,7 +187,7 @@ No email column — users are identified by name. Login uses `name` + `password`
 | last_ip | text | nullable | Source IP of last heartbeat |
 | last_asn | text | nullable | ASN of last heartbeat IP |
 | last_ip_type | text | nullable | 'residential', 'datacenter', 'vpn', 'tor', 'unknown' |
-| grace_period_mins | int | NOT NULL, default 10 | Per-student configurable |
+| grace_period_mins | int | NOT NULL, default 20 | Per-student configurable |
 | status | text | NOT NULL, default 'active' | 'active', 'silent', 'vpn_suspected', 'removed' |
 | enrolled_at | timestamptz | NOT NULL, default now() | |
 
@@ -177,7 +199,8 @@ No email column — users are identified by name. Login uses `name` + `password`
 | token | text | UNIQUE NOT NULL | secrets.token_urlsafe(6) — short URL-safe string |
 | student_id | uuid | NOT NULL, FK→users | Which student this token is for |
 | created_by | uuid | NOT NULL, FK→users | Teacher who generated it |
-| expires_at | timestamptz | NOT NULL | Created at + 15 minutes |
+| created_at | timestamptz | NOT NULL | When the token was generated |
+| expires_at | timestamptz | NOT NULL | created_at + 15 minutes |
 | used_at | timestamptz | nullable | NULL = not yet used |
 | device_id | uuid | FK→devices, nullable | Set when token is consumed at enrollment |
 | pre_device_id | uuid | nullable | Assigned on first profile download; becomes the Device PK so DNS logs recorded before MDM enrollment link correctly |
@@ -308,7 +331,7 @@ Teachers and devs can register a passkey (biometrics/PIN via FIDO2 platform auth
 **Implementation notes:**
 - `py_webauthn` 2.7.x: all binary struct fields are `bytes`, not Base64URLStrings — decode with `base64url_to_bytes()` before constructing structs
 - `@simplewebauthn/browser` 9.0.1: `startRegistration(options)` and `startAuthentication(options)` take options directly, not wrapped in `{ optionsJSON }` (that wrapper was added in v10+)
-- Challenge store is module-level dicts — suitable for single-instance deployment; use Redis for multi-instance
+- Challenge store is DB-backed (`passkey_challenges` table with TTL-based expiry) — survives restarts
 
 ### MDM Device Authority
 
@@ -628,6 +651,21 @@ Core platform targeting personal unsupervised iPads.
 - FCM push notifications to teacher — **complete**
 - Cloudflare proxy for VPS IP hiding — pending production deployment
 - Canary domain for automatic Firefox DoH disable — **complete**
+- Sentry error tracking across all 3 components (Python/FastAPI, Vue, Go) — **complete**
+
+### Sentry Error Tracking
+
+Vidi uses Sentry for real-time error monitoring, performance tracing, and session replay across all three components:
+
+| Component | SDK | Features |
+|-----------|-----|----------|
+| Backend (Python) | `sentry-sdk[fastapi]` 2.49+ | Unhandled exceptions, structured log forwarding, 100% transaction tracing, ASGI middleware |
+| Dashboard (Vue) | `@sentry/vue` | Browser errors, component tracking, session replay (10% session, 100% on error), Vue Router tracing |
+| DNS Proxy (Go) | `sentry-go` v0.46+ | Panic capture, net/http middleware tracing, slog-based breadcrumbs |
+
+**Configuration:** Single DSN via `SENTRY_DSN` env var with `SENTRY_ENVIRONMENT` tagging (development/production). No separate DSNs needed — Sentry handles routing by environment tag.
+
+**Testing:** Dev-only endpoint `POST /api/dev/sentry-test` triggers a test event. Dashboard testing via browser console: `throw new Error("Sentry test")`.
 
 ### v2 — Android
 
@@ -651,6 +689,7 @@ Browser-level monitoring for Windows PCs used in coaching sessions.
 
 - iOS 26 URL Filter API integration if Apple removes the supervision requirement
 - Full URL logging (path + query string) not just domain
+- **Auth migration to Clerk**: Replace custom JWT + WebAuthn with Clerk's managed auth service. Provides passkey/login UI out of the box, removes ~300 lines of auth code (`passkey.py`, login endpoint, JWT logic, `PasskeyCredential` + `PasskeyChallenge` models). Role system (`dev`/`teacher`/`student`) and `created_by` chain stay custom — Clerk handles identity, Vidi handles authorization. Free tier: 10k MAU (Vidi has ~2). Mitigates maintenance burden of WebAuthn specification drift and authenticator compatibility issues.
 
 ---
 

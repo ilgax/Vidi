@@ -46,6 +46,7 @@ android/
 - DataStore Preferences
 - WorkManager
 - CameraX + ML Kit barcode scanning
+- Firebase Cloud Messaging (FCM) for push-based heartbeat
 
 ## Implementation Steps
 
@@ -57,23 +58,25 @@ android/
 - `network_security_config.xml` allowing cleartext to `10.0.2.2` in debug only
 - Empty `MainActivity.kt` with Compose scaffold
 - Add Android entries to root `.gitignore`
+- Configure Firebase app and add `google-services.json`.
 
 ### Step 2: Networking + Data Layer
 - `Models.kt` — DTOs matching backend schemas:
-  - `EnrollRequestBody(token, udid, platform, name, model, os_version)`
+  - `EnrollRequestBody(token, udid, platform, name, model, os_version, push_token)`
   - `CheckinRequestBody(os_version, model, name)` (all nullable)
   - `DataResponse<T>(data, error)` wrapper
   - `EnrollResponseData(id, student_id, status, ...)`
   - `CheckinResponseData(status, commands)`
 - `VidiApi.kt` — Retrofit interface with `enroll()` and `checkin()`
 - `ApiClient.kt` — singleton, OkHttp interceptor injects `X-Device-ID` header from DataStore
-- `DeviceStore.kt` — DataStore Preferences: `device_id`, `enrolled_at`, `last_status`
+- `DeviceStore.kt` — DataStore Preferences: `device_id`, `enrolled_at`, `last_status`, `push_token`
 - `DeviceInfo.kt` — reads `Settings.Secure.ANDROID_ID`, `Build.MODEL`, `Build.VERSION.RELEASE`
 
 ### Step 3: Enrollment Screen
 - `EnrollScreen.kt` with CameraX preview + ML Kit barcode scanner
+- Get FCM token via `FirebaseMessaging.getInstance().token`.
 - QR parsing: extract token from existing dashboard URL format (`/api/mdm/profile/{token}` — take last path segment) or treat as raw token string
-- On scan: call `POST /api/mdm/enroll`, persist `device_id` to DataStore, schedule heartbeat worker, navigate to StatusScreen
+- On scan: call `POST /api/mdm/enroll` (including the FCM token), persist `device_id` to DataStore, schedule heartbeat worker, navigate to StatusScreen
 - Error handling: 404 (invalid token), 409 (already used / UDID exists), 410 (expired), network errors
 - Camera permission runtime request
 
@@ -82,10 +85,12 @@ android/
 - Pull-to-refresh: trigger manual checkin
 - "Unenroll" button: clears DataStore, cancels WorkManager, navigates back to EnrollScreen
 
-### Step 5: Background Heartbeat
-- `HeartbeatWorker.kt` — reads device ID from DataStore, calls `POST /api/mdm/checkin`
-- Enqueued as `PeriodicWorkRequest(15, MINUTES, flex=5, MINUTES)` (WorkManager minimum)
-- Scheduled on enrollment success; re-scheduled on app start if device ID exists
+### Step 5: Background Heartbeat (FCM + WorkManager Fallback)
+- `VidiMessagingService.kt` — extends `FirebaseMessagingService`.
+  - On `onMessageReceived` (silent data payload with `action=checkin`): wake up and execute `POST /api/mdm/checkin`.
+  - On `onNewToken`: potentially update backend with the new token.
+- `HeartbeatWorker.kt` — fallback mechanism. Reads device ID from DataStore, calls `POST /api/mdm/checkin`.
+- Enqueued as `PeriodicWorkRequest(15, MINUTES, flex=5, MINUTES)` to ensure check-ins happen even if FCM is delayed by Doze.
 - Cancelled on unenroll
 - On 404 response: auto-unenroll (device removed server-side)
 

@@ -11,6 +11,7 @@ const router = createRouter({
     { path: '/devices/:id', component: () => import('./views/DeviceDetailView.vue') },
     { path: '/teachers', component: () => import('./views/TeachersView.vue') },
     { path: '/impersonate', component: () => import('./views/ImpersonateView.vue') },
+    { path: '/metrics', component: () => import('./views/MetricsView.vue') },
     { path: '/tokens', component: () => import('./views/TokensView.vue') },
     { path: '/alerts', component: () => import('./views/AlertsView.vue') },
     { path: '/blocks', component: () => import('./views/BlocksView.vue') },

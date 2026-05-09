@@ -30,6 +30,10 @@ class EnrollmentToken(Base):
         ForeignKey("users.id"),
         nullable=False,
     )
+    # now() — set by the application when the token is generated
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
     # now() + 15 minutes — set by the application, not a server_default
     expires_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False

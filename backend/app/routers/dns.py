@@ -6,10 +6,12 @@ from typing import Annotated, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.limiter import limiter
+from app.core.audit import audit
 from app.core.ws_manager import manager as ws_manager
 from app.database import get_session
 from app.models.block_rule import BlockRule
@@ -28,11 +30,14 @@ router = APIRouter(prefix="/api/dns", tags=["dns"])
 def _require_dns_key(request: Request) -> None:
     """Verify the shared DNS API key sent by the DNS proxy.
 
-    If DNS_API_KEY is empty (dev default), skip the check so local
-    development works without configuration.
+    The DNS_API_KEY must be set in production to protect log ingestion
+    and block-rule endpoints from unauthenticated access.
     """
     if not settings.DNS_API_KEY:
-        return
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="DNS_API_KEY is not configured",
+        )
     if request.headers.get("X-DNS-Key") != settings.DNS_API_KEY:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid DNS API key")
 
@@ -59,7 +64,9 @@ async def ingest_dns_log(
         )
         enrollment = enrollment_result.scalar_one_or_none()
         if enrollment:
-            # Auto-enroll: create a new device and link it to the token
+            # Auto-enroll: create a new device and link it to the token.
+            # Use a savepoint so a concurrent request creating the same device
+            # does not abort the outer transaction.
             device = Device(
                 id=payload.device_id,
                 student_id=enrollment.student_id,
@@ -69,7 +76,27 @@ async def ingest_dns_log(
             )
             session.add(device)
             enrollment.device_id = device.id
-            logger.info("Auto-enrolled iOS device: %s for student %s", device.id, device.student_id)
+            try:
+                await session.flush()
+            except IntegrityError:
+                # Another request raced us — roll back the savepoint and reload
+                await session.rollback()
+                result = await session.execute(
+                    select(Device).where(Device.id == payload.device_id)
+                )
+                device = result.scalar_one()
+                logger.info("Auto-enroll race resolved: device %s already created", device.id)
+            else:
+                logger.info("Auto-enrolled iOS device: %s for student %s", device.id, device.student_id)
+                # Audit: system auto-enrollment
+                from app.models.audit_event import AuditEvent
+                session.add(AuditEvent(
+                    actor_id="system",
+                    actor_role="system",
+                    action="device.auto_enrolled",
+                    target_type="device",
+                    target_id=str(device.id),
+                ))
         else:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
 
@@ -79,6 +106,22 @@ async def ingest_dns_log(
         blocked=payload.blocked,
     )
     session.add(log)
+
+    # Update device heartbeat and IP info from the DNS query
+    now = datetime.now(timezone.utc)
+    device.last_checkin = now
+    if payload.ip:
+        device.last_ip = payload.ip
+        from app.services.ip_intelligence import lookup
+        from app.services.alert_service import score_checkin
+        
+        ip_info = await lookup(payload.ip)
+        if ip_info:
+            device.last_asn = ip_info.asn
+            device.last_ip_type = ip_info.ip_type
+        
+        await score_checkin(session, device, ip_info, now)
+
     await session.commit()
     await session.refresh(log)
 

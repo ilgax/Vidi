@@ -1,0 +1,133 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+jobs:
+  # ── Backend lint + typecheck ─────────────────────────────────────────────
+  backend-check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install deps
+        run: pip install ruff mypy sqlalchemy[mypy] -r requirements.txt
+
+      - name: Lint (ruff)
+        run: ruff check .
+
+      - name: Typecheck (mypy)
+        run: mypy app/
+
+  # ── Backend tests ───────────────────────────────────────────────────────
+  backend-test:
+    runs-on: ubuntu-latest
+    needs: backend-check
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: vidi_test
+          POSTGRES_USER: vidi
+          POSTGRES_PASSWORD: testpass
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U vidi -d vidi_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql+asyncpg://vidi:testpass@localhost:5432/vidi_test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install deps
+        run: pip install -r requirements.txt
+
+      - name: Run tests
+        run: python -m pytest tests/ -v --cov=app --cov-report=term
+
+  # ── DNS plugin check + test ─────────────────────────────────────────────
+  dns-check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dns-plugin
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test ./... -v -count=1
+
+  # ── Dashboard build check ───────────────────────────────────────────────
+  dashboard-check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck (vue-tsc)
+        run: npx vue-tsc --noEmit
+
+      - name: Build
+        run: npm run build
+
+  # ── Docker build verification ───────────────────────────────────────────
+  docker-build:
+    runs-on: ubuntu-latest
+    needs: [backend-test, dns-check, dashboard-check]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create dummy .env
+        run: |
+          cp .env.example .env
+          echo "SECRET_KEY=ci_$(openssl rand -hex 16)" >> .env
+          echo "POSTGRES_PASSWORD=ci" >> .env
+          echo "DEV_PASSWORD=ci" >> .env
+          echo "DNS_API_KEY=ci" >> .env
+          echo "NANOMDM_WEBHOOK_KEY=ci" >> .env
+          echo "NANOMDM_API_KEY=ci" >> .env
+
+      - name: Create dummy certs
+        run: |
+          mkdir -p certs
+          openssl genrsa -out certs/vidi_ca.key 2048
+          openssl req -new -x509 -key certs/vidi_ca.key -out certs/vidi_ca.crt -days 1 -subj "/CN=Vidi CA"
+
+      - name: Build all images
+        run: docker compose build

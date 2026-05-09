@@ -470,6 +470,7 @@ async def enroll(
         name=payload.name,
         model=payload.model,
         os_version=payload.os_version,
+        push_token=payload.push_token,
     )
     if enrollment.pre_device_id is not None:
         device_kwargs["id"] = enrollment.pre_device_id
