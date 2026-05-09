@@ -48,3 +48,7 @@ cert.b64
 key.b64
 /.serena/
 .blackboxcli/
+
+# Go binaries
+*.exe
+dns-plugin/dns-proxy

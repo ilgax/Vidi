@@ -51,7 +51,10 @@ def _classify(data: dict) -> str:
 
 def _parse_response(ip: str, data: dict) -> IPInfo:
     asn_obj = data.get("asn") or {}
-    asn = asn_obj.get("asn", "") if isinstance(asn_obj, dict) else ""
+    # ASN might be an int or a string (e.g. 13335 or "AS13335"). 
+    # Always cast to string for the database.
+    asn_raw = asn_obj.get("asn", "") if isinstance(asn_obj, dict) else ""
+    asn = str(asn_raw) if asn_raw else ""
 
     location = data.get("location") or {}
     country = location.get("country_code", "") if isinstance(location, dict) else ""

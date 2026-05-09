@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.audit import audit
 from app.core.limiter import limiter
 from app.core.permissions import assert_device_owned_by_teacher, assert_student_owned_by_teacher, require_teacher
 from app.core.security import hash_password
@@ -198,6 +199,7 @@ async def create_token(
         token=secrets.token_urlsafe(6),
         student_id=body.student_id,
         created_by=teacher.id,
+        created_at=datetime.now(timezone.utc),
         expires_at=datetime.now(timezone.utc) + timedelta(minutes=body.expires_in_minutes),
     )
     session.add(token)
@@ -205,6 +207,9 @@ async def create_token(
     await session.refresh(token)
 
     logger.info("Teacher %s created enrollment token for student %s", teacher.id, body.student_id)
+    await audit(session, actor=teacher, action="token.created",
+                target_type="enrollment_token", target_id=str(token.id),
+                details={"student_id": str(body.student_id)})
     return DataResponse(data=EnrollmentTokenRead.model_validate(token))
 
 

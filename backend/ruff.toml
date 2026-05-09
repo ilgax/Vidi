@@ -1,0 +1,14 @@
+[lint]
+# Target Python 3.12
+target-version = "py312"
+
+[lint.per-file-ignores]
+# Alembic migrations — don't enforce style on generated boilerplate
+"alembic/versions/*" = ["ALL"]
+# Smoke tests — intentionally loose
+"test.py" = ["E402"]
+"test_*.py" = ["E402"]
+"conftest.py" = ["E402"]
+
+[lint.isort]
+known-first-party = ["app"]

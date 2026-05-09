@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import uuid
 
@@ -12,6 +13,8 @@ from app.models.user import User
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["ws"])
+
+_PING_INTERVAL = 30  # seconds
 
 
 @router.websocket("/api/ws")
@@ -51,9 +54,11 @@ async def websocket_endpoint(
     logger.info("WS connected: teacher=%s", teacher_id)
 
     try:
-        # Keep the connection alive — the server only pushes, never reads
         while True:
-            await ws.receive_text()
+            try:
+                await asyncio.wait_for(ws.receive_text(), timeout=_PING_INTERVAL)
+            except asyncio.TimeoutError:
+                await ws.send_json({"type": "ping"})
     except WebSocketDisconnect:
         pass
     finally:

@@ -39,8 +39,8 @@ class Device(Base):
     grace_period_mins: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
-        default=10,
-        server_default=text("10"),
+        default=20,
+        server_default=text("20"),
     )
     # 'active' | 'silent' | 'vpn_suspected' | 'removed'
     status: Mapped[str] = mapped_column(
@@ -49,6 +49,7 @@ class Device(Base):
         default="active",
         server_default=text("'active'"),
     )
+    push_token: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     enrolled_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

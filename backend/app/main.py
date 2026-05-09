@@ -1,26 +1,114 @@
-import logging.config
+import logging
+import os
+import time
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
-from fastapi import FastAPI
+import sentry_sdk
+from sentry_sdk.integrations.logging import LoggingIntegration
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi import _rate_limit_exceeded_handler as rate_limit_handler
 from slowapi.errors import RateLimitExceeded
-from sqlalchemy import select
+from sqlalchemy import select, text
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.config import settings
 from app.core.limiter import limiter
+from app.core.logging_config import setup_logging
 from app.core.security import hash_password
 from app.database import async_session_factory, engine
 from app.models.user import User
 from app.schemas import DataResponse
 from app.services.monitor_service import start_monitor
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s — %(message)s",
+# ── Sentry ────────────────────────────────────────────────────────────────────
+setup_logging()
+
+sentry_sdk.init(
+    dsn=os.environ.get("SENTRY_DSN"),
+    environment=os.environ.get("SENTRY_ENVIRONMENT", "development"),
+    send_default_pii=True,
+    traces_sample_rate=1.0,
+    enable_logs=True,
+    integrations=[
+        LoggingIntegration(
+            sentry_logs_level=logging.INFO,
+            level=logging.INFO,
+            event_level=logging.ERROR,
+        ),
+    ],
 )
+
+if os.environ.get("SENTRY_DSN"):
+    logger.info("Sentry enabled: environment=%s", os.environ.get("SENTRY_ENVIRONMENT", "development"))
+else:
+    logger.info("Sentry disabled: SENTRY_DSN not set")
+
 logger = logging.getLogger(__name__)
+access_logger = logging.getLogger("vidi.access")
+
+
+# ── Middleware ────────────────────────────────────────────────────────────────
+
+
+class RequestIDMiddleware:
+    """Inject X-Request-ID into every response and attach it to log context."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+
+        import uuid
+        request_id = str(uuid.uuid4())
+        scope["request_id"] = request_id
+
+        async def send_with_id(message):
+            if message["type"] == "http.response.start":
+                headers = dict(message.get("headers", []))
+                headers[b"x-request-id"] = request_id.encode()
+                message["headers"] = list(headers.items())
+            await send(message)
+
+        await self._app(scope, receive, send_with_id)
+
+
+class AccessLogMiddleware(BaseHTTPMiddleware):
+    """Log every request with structured fields: method, path, status, duration, request_id."""
+
+    async def dispatch(self, request: Request, call_next):
+        start = time.monotonic()
+        response = await call_next(request)
+        duration_ms = (time.monotonic() - start) * 1000
+
+        record = logging.LogRecord(
+            name="vidi.access",
+            level=logging.INFO,
+            pathname="",
+            lineno=0,
+            msg=f"{request.method} {request.url.path}",
+            args=(),
+            exc_info=None,
+        )
+        record.method = request.method
+        record.path = request.url.path
+        record.status_code = response.status_code
+        record.duration_ms = duration_ms
+        req_id = request.scope.get("request_id")
+        if req_id:
+            record.request_id = req_id
+
+        logger = logging.getLogger("vidi.access")
+        logger.handle(record)
+        return response
+
+
+# ── Startup ───────────────────────────────────────────────────────────────────
 
 
 async def _seed_dev_account() -> User:
@@ -30,6 +118,9 @@ async def _seed_dev_account() -> User:
         )
         existing: User | None = result.scalar_one_or_none()
         if existing is not None:
+            existing.password_hash = hash_password(settings.DEV_PASSWORD)
+            await session.commit()
+            logger.info("Dev account password synced")
             return existing
 
         dev_user = User(
@@ -38,7 +129,7 @@ async def _seed_dev_account() -> User:
             role="dev",
         )
         session.add(dev_user)
-        await session.flush()  # assigns dev_user.id before we reference it
+        await session.flush()
         dev_user.created_by = dev_user.id
         await session.commit()
         logger.info("Dev account created")
@@ -49,14 +140,13 @@ async def _seed_dev_account() -> User:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info("Vidi backend starting up")
     await _seed_dev_account()
-
-    # Start background monitor service
     start_monitor()
-
     yield
     await engine.dispose()
     logger.info("Vidi backend shutting down")
 
+
+# ── App ───────────────────────────────────────────────────────────────────────
 
 app = FastAPI(
     title="Vidi",
@@ -70,6 +160,11 @@ app = FastAPI(
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, rate_limit_handler)
+
+# Order matters: RequestIDMiddleware first so request_id is in scope
+# before AccessLogMiddleware records it.
+app.add_middleware(RequestIDMiddleware)
+app.add_middleware(AccessLogMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
@@ -96,4 +191,9 @@ app.include_router(ws.router)
 
 @app.get("/api/health", response_model=DataResponse[dict], tags=["health"])
 async def health() -> DataResponse[dict]:
-    return DataResponse(data={"status": "ok"})
+    try:
+        async with async_session_factory() as session:
+            await session.execute(text("SELECT 1"))
+        return DataResponse(data={"status": "ok", "database": "connected"})
+    except Exception:
+        return DataResponse(data={"status": "degraded", "database": "unavailable"})

@@ -1,13 +1,15 @@
 import logging
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.audit import audit
 from app.core.limiter import limiter
 from app.core.permissions import require_dev
 from app.core.security import hash_password
@@ -19,8 +21,116 @@ from app.models.user import User
 from app.schemas import DataResponse
 
 logger = logging.getLogger(__name__)
-
 router = APIRouter(prefix="/api/dev", tags=["dev"])
+
+
+# ── Metrics schemas ────────────────────────────────────────────────────────
+
+class DNSMetrics(BaseModel):
+    cache_size: int = 0
+    cache_hits: int = 0
+    cache_misses: int = 0
+    cache_stores: int = 0
+    hit_pct: str = "0.0"
+
+
+class BackendMetrics(BaseModel):
+    total_devices: int = 0
+    active_devices: int = 0
+    total_students: int = 0
+    total_teachers: int = 0
+    open_alerts: int = 0
+    recent_logins: int = 0
+
+
+class MetricsResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    dns: DNSMetrics = DNSMetrics()
+    backend: BackendMetrics = BackendMetrics()
+    upstream: str = ""
+
+
+# ── Metrics endpoint ───────────────────────────────────────────────────────
+
+@router.get("/metrics", response_model=DataResponse[MetricsResponse])
+@limiter.limit("30/minute")
+async def get_metrics(
+    request: Request,
+    dev: Annotated[User, Depends(require_dev)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[MetricsResponse]:
+    """Aggregated metrics from DNS plugin and backend."""
+    from app.config import settings as _settings
+
+    dns_metrics = DNSMetrics()
+    upstream_url = _settings.DNS_PLUGIN_URL
+
+    # Fetch DNS plugin metrics
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            resp = await client.get(f"{upstream_url}/metrics")
+            if resp.status_code == 200:
+                data = resp.json()
+                dns_metrics = DNSMetrics(
+                    cache_size=data.get("cache_size", 0),
+                    cache_hits=data.get("cache_hits", 0),
+                    cache_misses=data.get("cache_misses", 0),
+                    cache_stores=data.get("cache_stores", 0),
+                    hit_pct=data.get("hit_pct", "0.0"),
+                )
+    except Exception as e:
+        logger.warning("Failed to fetch DNS metrics: %s", e)
+
+    # Backend metrics
+    now = datetime.utcnow()
+    last_24h = now - timedelta(hours=24)
+
+    devices_result = await session.execute(select(func.count()).select_from(Device))
+    total_devices = devices_result.scalar_one()
+
+    active_result = await session.execute(
+        select(func.count()).select_from(Device).where(Device.status == "active")
+    )
+    active_devices = active_result.scalar_one()
+
+    students_result = await session.execute(
+        select(func.count()).select_from(User).where(User.role == "student")
+    )
+    total_students = students_result.scalar_one()
+
+    teachers_result = await session.execute(
+        select(func.count()).select_from(User).where(User.role == "teacher")
+    )
+    total_teachers = teachers_result.scalar_one()
+
+    from app.models.alert import Alert
+    alerts_result = await session.execute(
+        select(func.count()).select_from(Alert).where(Alert.resolved_at.is_(None))
+    )
+    open_alerts = alerts_result.scalar_one()
+
+    from app.models.enrollment_token import EnrollmentToken
+    logins_result = await session.execute(
+        select(func.count()).select_from(EnrollmentToken)
+        .where(EnrollmentToken.used_at >= last_24h)
+    )
+    recent_logins = logins_result.scalar_one()
+
+    backend_metrics = BackendMetrics(
+        total_devices=total_devices,
+        active_devices=active_devices,
+        total_students=total_students,
+        total_teachers=total_teachers,
+        open_alerts=open_alerts,
+        recent_logins=recent_logins,
+    )
+
+    return DataResponse(data=MetricsResponse(
+        dns=dns_metrics,
+        backend=backend_metrics,
+        upstream=upstream_url,
+    ))
 
 
 class UserSummary(BaseModel):
@@ -154,6 +264,8 @@ async def create_teacher(
     await session.commit()
     await session.refresh(teacher)
     logger.info("Dev created teacher %s", teacher.id)
+    await audit(session, actor=dev, action="teacher.created",
+                target_type="user", target_id=str(teacher.id))
     return DataResponse(data=TeacherRead(
         id=teacher.id,
         name=teacher.name,
@@ -217,6 +329,8 @@ async def delete_teacher(
     teacher.is_active = False
     await session.commit()
     logger.info("Dev deactivated teacher %s", teacher.id)
+    await audit(session, actor=dev, action="teacher.deactivated",
+                target_type="user", target_id=str(teacher.id))
     return DataResponse(data=None)
 
 
@@ -247,21 +361,20 @@ async def get_teacher_activity(
             at=created_at,
         ))
 
-    # Enrollment tokens issued — use expires_at as the issue timestamp
-    # (tokens expire 15 minutes after creation; expires_at is the only stored time)
+    # Enrollment tokens issued — use created_at for the issue timestamp
     tokens_result = await session.execute(
-        select(EnrollmentToken.expires_at, User.name, User.surname)
+        select(EnrollmentToken.created_at, User.name, User.surname)
         .join(User, User.id == EnrollmentToken.student_id)
         .where(EnrollmentToken.created_by == teacher_id)
-        .order_by(EnrollmentToken.expires_at.desc())
+        .order_by(EnrollmentToken.created_at.desc())
         .limit(200)
     )
-    for created_at, name, surname in tokens_result.all():
+    for issued_at, name, surname in tokens_result.all():
         display = " ".join(p for p in [name, surname] if p) or "(unnamed)"
         events.append(ActivityItem(
             type="token_issued",
             description=f"Issued enrollment token for {display}",
-            at=created_at,
+            at=issued_at,
         ))
 
     # Block rules added
@@ -361,3 +474,16 @@ async def fire_test_alert(
         teacher_has_fcm_token=teacher_has_fcm_token,
         fcm_configured=bool(_settings.FCM_CREDENTIALS_JSON),
     ))
+
+
+@router.post("/sentry-test", response_model=DataResponse[dict])
+@limiter.limit("10/minute")
+async def sentry_test(
+    request: Request,
+    dev: Annotated[User, Depends(require_dev)],
+) -> DataResponse[dict]:
+    """Fire a test event to Sentry to verify the SDK is working."""
+    import sentry_sdk
+    sentry_sdk.capture_message("Vidi Sentry test from dev panel")
+    logger.info("Sentry test event fired by dev %s", dev.id)
+    return DataResponse(data={"sentry": "test event sent"})

@@ -22,13 +22,14 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.permissions import get_current_user
 from app.core.security import create_access_token
 from app.database import get_session
+from app.models.passkey_challenge import PasskeyChallenge
 from app.models.passkey_credential import PasskeyCredential
 from app.models.user import User
 from app.schemas import DataResponse
@@ -59,55 +60,74 @@ except ImportError as exc:  # pragma: no cover
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/auth/passkey", tags=["passkey"])
 
-# ── In-memory challenge stores ───────────────────────────────────────────────
-# Keyed by user_id (registration) or a random session_key (authentication).
-# Entries expire after CHALLENGE_TTL and are pruned lazily on each access.
+# ── DB-backed challenge store ────────────────────────────────────────────
+# Challenges are persisted in the passkey_challenges table so they survive
+# server restarts. Entries expire after 5 minutes and are pruned lazily.
 
 _CHALLENGE_TTL = timedelta(minutes=5)
-_reg_challenges: dict[str, tuple[bytes, datetime]] = {}
-_auth_challenges: dict[str, tuple[bytes, datetime]] = {}
+
+
+async def _store_challenge(
+    session: AsyncSession,
+    challenge_key: str,
+    challenge: bytes,
+) -> None:
+    """Store a WebAuthn challenge in DB, pruning expired entries first."""
+    now = datetime.now(timezone.utc)
+    await session.execute(
+        delete(PasskeyChallenge).where(PasskeyChallenge.expires_at < now)
+    )
+    session.add(PasskeyChallenge(
+        challenge_key=challenge_key,
+        challenge=challenge,
+        expires_at=now + _CHALLENGE_TTL,
+    ))
+    await session.commit()
+
+
+async def _pop_challenge(session: AsyncSession, challenge_key: str) -> bytes:
+    """Retrieve and delete a WebAuthn challenge from DB, or raise."""
+    now = datetime.now(timezone.utc)
+    result = await session.execute(
+        select(PasskeyChallenge).where(
+            PasskeyChallenge.challenge_key == challenge_key,
+            PasskeyChallenge.expires_at >= now,
+        )
+    )
+    row = result.scalar_one_or_none()
+    if row is not None:
+        await session.delete(row)
+        await session.commit()
+        return row.challenge
+
+    # Check if the key exists but is expired
+    result = await session.execute(
+        select(PasskeyChallenge.expires_at).where(PasskeyChallenge.challenge_key == challenge_key)
+    )
+    expired = result.scalar_one_or_none()
+    if expired is not None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Challenge expired")
+    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Challenge not found")
 
 
 def _get_rp_params(request: Request) -> tuple[str, str]:
     """Determine RP_ID and RP_ORIGIN from the incoming request host.
-    
+
     Allows passkeys to work on both dev (localhost) and production (sayackac.net).
     """
     host = request.url.hostname or "localhost"
     origin = request.headers.get("Origin", "")
-    
-    # 1. Determine RP ID
+
     if "sayackac.net" in host:
         rp_id = "sayackac.net"
     else:
-        # Default to localhost for anything else
         rp_id = "localhost"
-    
-    # 2. Determine Origin (if missing, infer from URL)
+
     if not origin:
         proto = "https" if request.url.is_secure else "http"
         origin = f"{proto}://{request.url.netloc}"
-    
+
     return rp_id, origin
-
-
-def _store_challenge(store: dict[str, tuple[bytes, datetime]], key: str, challenge: bytes) -> None:
-    now = datetime.now(timezone.utc)
-    expired = [k for k, (_, exp) in store.items() if exp < now]
-    for k in expired:
-        del store[k]
-    store[key] = (challenge, now + _CHALLENGE_TTL)
-
-
-def _pop_challenge(store: dict[str, tuple[bytes, datetime]], key: str) -> bytes:
-    now = datetime.now(timezone.utc)
-    entry = store.pop(key, None)
-    if entry is None:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Challenge not found or expired")
-    challenge, exp = entry
-    if exp < now:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Challenge expired")
-    return challenge
 
 
 # ── Status ───────────────────────────────────────────────────────────────────
@@ -145,7 +165,6 @@ async def register_begin(
 
     rp_id, _ = _get_rp_params(request)
 
-    # Fetch existing credentials to exclude them from registration
     result = await session.execute(
         select(PasskeyCredential.credential_id).where(PasskeyCredential.user_id == user.id)
     )
@@ -167,7 +186,7 @@ async def register_begin(
         exclude_credentials=exclude_credentials,
     )
 
-    _store_challenge(_reg_challenges, str(user.id), options.challenge)
+    await _store_challenge(session, f"reg:{user.id}", options.challenge)
     return DataResponse(data=json.loads(options_to_json(options)))
 
 
@@ -179,12 +198,10 @@ async def register_complete(
 ) -> DataResponse[dict]:
     """Verify attestation and persist the new passkey credential."""
     body: dict[str, Any] = await request.json()
-    challenge = _pop_challenge(_reg_challenges, str(user.id))
+    challenge = await _pop_challenge(session, f"reg:{user.id}")
     rp_id, origin = _get_rp_params(request)
 
     try:
-        # Build RegistrationCredential from the camelCase JSON the browser sends.
-        # In py_webauthn 2.7+ all binary fields are bytes, not Base64URLStrings.
         resp = body["response"]
         reg_credential = RegistrationCredential(
             id=body["id"],
@@ -227,7 +244,10 @@ class _AuthBeginData(BaseModel):
 
 
 @router.post("/auth/begin", response_model=DataResponse[_AuthBeginData])
-async def auth_begin(request: Request) -> DataResponse[_AuthBeginData]:
+async def auth_begin(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[_AuthBeginData]:
     """
     Generate WebAuthn authentication options.
 
@@ -244,7 +264,7 @@ async def auth_begin(request: Request) -> DataResponse[_AuthBeginData]:
     )
 
     session_key = str(uuid.uuid4())
-    _store_challenge(_auth_challenges, session_key, options.challenge)
+    await _store_challenge(session, f"auth:{session_key}", options.challenge)
 
     return DataResponse(data=_AuthBeginData(
         options=json.loads(options_to_json(options)),
@@ -264,7 +284,7 @@ async def auth_complete(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> TokenRead:
     """Verify the WebAuthn assertion and return a JWT on success."""
-    challenge = _pop_challenge(_auth_challenges, body.session_key)
+    challenge = await _pop_challenge(session, f"auth:{body.session_key}")
     rp_id, origin = _get_rp_params(request)
 
     cred_body = body.credential
@@ -305,7 +325,6 @@ async def auth_complete(
         logger.warning("Passkey authentication failed (credential_id=%s): %s", raw_id_bytes.hex(), exc)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Passkey verification failed")
 
-    # Update the sign count — a lower count on the next login signals a cloned authenticator
     stored.sign_count = verification.new_sign_count
 
     result = await session.execute(

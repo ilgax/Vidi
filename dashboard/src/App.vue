@@ -9,6 +9,7 @@
         <RouterLink to="/" class="nav-link">Overview</RouterLink>
         <RouterLink v-if="effectiveRole === 'dev'" to="/teachers" class="nav-link">Teachers</RouterLink>
         <RouterLink v-if="effectiveRole === 'dev'" to="/impersonate" class="nav-link">Impersonate</RouterLink>
+        <RouterLink v-if="effectiveRole === 'dev'" to="/metrics" class="nav-link">Metrics</RouterLink>
         <RouterLink to="/students" class="nav-link">Students</RouterLink>
         <RouterLink to="/tokens" class="nav-link">Tokens</RouterLink>
         <RouterLink to="/alerts" class="nav-link">Alerts</RouterLink>
@@ -73,7 +74,7 @@
 
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, RouterLink, RouterView } from 'vue-router'
 import { useAuthStore } from './stores/auth'
 import { useTheme } from './composables/useTheme'
 import { onForegroundMessage } from './firebase'
