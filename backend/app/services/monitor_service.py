@@ -41,7 +41,7 @@ async def _poke_device(device: Device) -> None:
             async with httpx.AsyncClient() as client:
                 resp = await client.put(
                     f"{settings.NANOMDM_API_URL}/v1/push/{device.udid}",
-                    auth=("nanomdm", settings.NANOMDM_API_KEY) if settings.NANOMDM_API_KEY else None,
+                    auth=("nanomdm", settings.NANOMDM_API_KEY) if settings.NANOMDM_API_KEY else None,  # type: ignore
                     timeout=5.0
                 )
                 if resp.status_code >= 400:

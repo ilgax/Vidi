@@ -43,7 +43,7 @@ async def _is_in_active_hours(
     try:
         import zoneinfo
     except ImportError:
-        import backports.zoneinfo as zoneinfo  # type: ignore[no-redef]
+        import backports.zoneinfo as zoneinfo  # type: ignore
 
     for sched in schedules:
         try:

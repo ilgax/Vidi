@@ -250,10 +250,10 @@ async def delete_token(
 
     # Verify the token belongs to one of this teacher's students.
     # Do not filter by is_active — tokens for soft-deleted students must still be deletable.
-    result = await session.execute(
+    result_user = await session.execute(
         select(User).where(User.id == enrollment.student_id, User.role == "student")
     )
-    student = result.scalar_one_or_none()
+    student = result_user.scalar_one_or_none()
     if student is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Token not found")
     assert_student_owned_by_teacher(student, teacher)
