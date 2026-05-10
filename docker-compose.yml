@@ -188,9 +188,6 @@ services:
     env_file: .env
     environment:
       POSTGRES_HOST: postgres
-      RCLONE_CONFIG: /app/rclone.conf
-    volumes:
-      - ./scripts/rclone.conf:/app/rclone.conf:ro
     depends_on:
       postgres:
         condition: service_healthy

@@ -1,6 +1,28 @@
 <template>
   <div class="space-y-6">
-    <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Overview</h2>
+    <div class="flex items-center justify-between">
+      <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Overview</h2>
+
+      <div class="flex items-center space-x-2">
+        <span class="text-sm font-medium text-gray-600 dark:text-gray-400">Maintenance Mode</span>
+        <button
+          @click="toggleMaintenance"
+          :disabled="maintenanceLoading"
+          class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden focus:ring-2 focus:ring-blue-600 focus:ring-offset-2 disabled:opacity-50"
+          :class="maintenanceOn ? 'bg-orange-500' : 'bg-gray-200 dark:bg-gray-700'"
+        >
+          <span
+            aria-hidden="true"
+            class="pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out"
+            :class="maintenanceOn ? 'translate-x-5' : 'translate-x-0'"
+          ></span>
+        </button>
+      </div>
+    </div>
+
+    <div v-if="maintenanceOn" class="bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-800 rounded p-3 text-sm text-orange-800 dark:text-orange-300">
+      <span class="font-bold">Maintenance Mode is Active.</span> Monitoring alerts are currently paused.
+    </div>
 
     <div v-if="loading" class="text-sm text-gray-500 dark:text-gray-400">Loading…</div>
 
@@ -118,15 +140,19 @@ const dnsTotal = ref(0)
 const dnsBlocked = ref(0)
 const topDomains = ref<DomainStat[]>([])
 
+const maintenanceOn = ref(false)
+const maintenanceLoading = ref(false)
+
 onMounted(async () => {
   const todayStart = new Date()
   todayStart.setHours(0, 0, 0, 0)
 
-  const [sRes, dRes, aRes, statsRes] = await Promise.all([
+  const [sRes, dRes, aRes, statsRes, mRes] = await Promise.all([
     api.get('/teacher/students'),
     api.get('/teacher/devices'),
     api.get('/teacher/alerts'),
     api.get('/teacher/dns-stats', { params: { since: todayStart.toISOString(), top_n: 10 } }),
+    api.get('/teacher/maintenance'),
   ])
 
   const students = sRes.data.data as Student[]
@@ -151,8 +177,20 @@ onMounted(async () => {
   dnsBlocked.value = stats.blocked
   topDomains.value = stats.top_domains
 
+  maintenanceOn.value = mRes.data.data as boolean
+
   loading.value = false
 })
+
+async function toggleMaintenance() {
+  maintenanceLoading.value = true
+  try {
+    const res = await api.post('/teacher/maintenance', null, { params: { is_on: !maintenanceOn.value } })
+    maintenanceOn.value = res.data.data as boolean
+  } finally {
+    maintenanceLoading.value = false
+  }
+}
 
 function studentNameForDevice(deviceId: string): string {
   const s = studentMap.value.get(deviceMap.value.get(deviceId)?.student_id ?? '')

@@ -8,6 +8,7 @@ from app.models.alert import Alert
 from app.models.block_rule import BlockRule
 from app.models.schedule import Schedule
 from app.models.passkey_credential import PasskeyCredential
+from app.models.system_setting import SystemSetting
 
 __all__ = [
     "User",
@@ -18,4 +19,5 @@ __all__ = [
     "BlockRule",
     "Schedule",
     "PasskeyCredential",
+    "SystemSetting",
 ]
