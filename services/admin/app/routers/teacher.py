@@ -21,14 +21,17 @@ from app.models.dns_log import DnsLog
 from app.models.enrollment_token import EnrollmentToken
 from app.models.system_setting import SystemSetting
 from app.models.user import User
+from app.services.fcm import send_silent_push
 from app.schemas import DataResponse
 from app.schemas.alert import AlertRead, AlertUpdate
 from app.schemas.block_rule import BlockRuleCreate, BlockRuleRead
 from app.schemas.schedule import ScheduleCreate, ScheduleRead, ScheduleUpdate
-from app.schemas.device import DeviceRead, DeviceUpdate
+from app.schemas.device import DeviceRead, DeviceUpdate, DeviceLockRequest
 from app.schemas.dns_log import DNSLogPage, DNSLogRead, DNSStats, DomainStat
 from app.schemas.token import EnrollmentTokenRead, TokenCreate
 from app.schemas.user import UserCreate, UserRead, UserUpdate
+from app.services.storage import upload_lock_image
+from fastapi import UploadFile, File
 
 logger = logging.getLogger(__name__)
 
@@ -317,6 +320,82 @@ async def update_device(
     await session.refresh(device)
     return DataResponse(data=DeviceRead.model_validate(device))
 
+
+@router.post("/devices/{device_id}/lock", response_model=DataResponse[DeviceRead])
+@limiter.limit("20/minute")
+async def lock_device(
+    request: Request,
+    device_id: uuid.UUID,
+    body: DeviceLockRequest,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[DeviceRead]:
+    import httpx
+    device = await _get_owned_device(device_id, teacher, session)
+
+    if body.duration_mins:
+        device.locked_until = datetime.now(timezone.utc) + timedelta(minutes=body.duration_mins)
+    else:
+        # Indefinite lock (set to very far future)
+        device.locked_until = datetime(9999, 12, 31, tzinfo=timezone.utc)
+
+    await session.commit()
+
+    # Send FCM for Android
+    if device.platform == "android" and device.push_token:
+        try:
+            await send_silent_push(device.push_token, {
+                "action": "lock",
+                "until": device.locked_until.isoformat() if device.locked_until else "none",
+                "message": body.message or "",
+                "image_url": body.image_url or ""
+            })
+        except Exception:
+            logger.exception("Failed to send FCM lock to Android device %s", device_id)
+
+    # Trigger action in Go Core (mainly for iOS MDM)
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            await client.post(
+                f"{settings.CORE_API_URL}/internal/device/{device_id}/lock",
+                json={"locked_until": device.locked_until.isoformat() if device.locked_until else None}
+            )
+    except Exception:
+        logger.exception("Failed to notify core service of device lock")
+
+    await audit(session, teacher, "device_lock", {"device_id": str(device_id), "duration": body.duration_mins}) 
+    return DataResponse(data=DeviceRead.model_validate(device))
+
+
+@router.post("/devices/{device_id}/unlock", response_model=DataResponse[DeviceRead])
+@limiter.limit("20/minute")
+async def unlock_device(
+    request: Request,
+    device_id: uuid.UUID,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[DeviceRead]:
+    import httpx
+    device = await _get_owned_device(device_id, teacher, session)
+    device.locked_until = None
+    await session.commit()
+
+    # Send FCM for Android
+    if device.platform == "android" and device.push_token:
+        try:
+            await send_silent_push(device.push_token, {"action": "unlock"})
+        except Exception:
+            logger.exception("Failed to send FCM unlock to Android device %s", device_id)
+
+    # Trigger action in Go Core
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            await client.post(f"{settings.CORE_API_URL}/internal/device/{device_id}/unlock")
+    except Exception:
+        logger.exception("Failed to notify core service of device unlock")
+
+    await audit(session, teacher, "device_unlock", {"device_id": str(device_id)})
+    return DataResponse(data=DeviceRead.model_validate(device))
 
 # ── DNS logs ──────────────────────────────────────────────────────────────────
 
@@ -660,4 +739,23 @@ async def set_maintenance_mode(
     await audit(session, actor=teacher, action="maintenance_mode_toggle", details={"is_on": is_on})
     logger.info("Teacher %s set maintenance mode to %s", teacher.id, is_on)
     return DataResponse(data=is_on)
+
+
+@router.post("/lock-image", response_model=DataResponse[str])
+@limiter.limit("5/minute")
+async def upload_device_lock_image(
+    request: Request,
+    teacher: Annotated[User, Depends(require_teacher)],
+    file: UploadFile = File(...),
+) -> DataResponse[str]:
+    # 1. Basic validation
+    if not file.content_type or not file.content_type.startswith("image/"):
+        raise HTTPException(status_code=400, detail="File must be an image")
+
+    # 2. Upload to R2
+    url = await upload_lock_image(file.file, file.filename or "lock.png")
+    if not url:
+        raise HTTPException(status_code=500, detail="Failed to upload image")
+
+    return DataResponse(data=url)
 

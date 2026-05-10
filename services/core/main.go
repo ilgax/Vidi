@@ -70,6 +70,8 @@ func main() {
 
 	r.Get("/api/ws", api.HandleWebSocket)
 	r.Post("/internal/broadcast", api.HandleInternalBroadcast)
+	r.Post("/internal/device/{id}/lock", api.HandleInternalDeviceLock)
+	r.Post("/internal/device/{id}/unlock", api.HandleInternalDeviceUnlock)
 
 	sentryMiddleware := sentryhttp.New(sentryhttp.Options{
 		Repanic: true,
