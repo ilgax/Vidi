@@ -3,7 +3,9 @@ package db
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -37,11 +39,27 @@ func Init() error {
 		}
 	}
 
-	pool, err := pgxpool.New(context.Background(), dsn)
+	config, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
-		return fmt.Errorf("unable to create connection pool: %w", err)
+		return fmt.Errorf("invalid DSN: %w", err)
 	}
 
-	Pool = pool
-	return Pool.Ping(context.Background())
+	// Retry loop: wait for Postgres to be ready
+	var pool *pgxpool.Pool
+	maxRetries := 10
+	for i := 0; i < maxRetries; i++ {
+		pool, err = pgxpool.NewWithConfig(context.Background(), config)
+		if err == nil {
+			if err = pool.Ping(context.Background()); err == nil {
+				slog.Info("database connected successfully")
+				Pool = pool
+				return nil
+			}
+		}
+
+		slog.Warn("database not ready, retrying...", "attempt", i+1, "max", maxRetries, "err", err)
+		time.Sleep(3 * time.Second)
+	}
+
+	return fmt.Errorf("failed to connect to database after %d attempts: %w", maxRetries, err)
 }
