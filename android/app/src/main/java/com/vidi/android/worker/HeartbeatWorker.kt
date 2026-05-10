@@ -10,11 +10,25 @@ import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.util.DeviceInfo
 import kotlinx.coroutines.flow.first
 import android.util.Log
+import androidx.work.*
 
 class HeartbeatWorker(
     private val context: Context,
     workerParams: WorkerParameters
 ) : CoroutineWorker(context, workerParams) {
+
+    companion object {
+        fun triggerNow(context: Context) {
+            val request = OneTimeWorkRequestBuilder<HeartbeatWorker>()
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                "manual_checkin",
+                ExistingWorkPolicy.REPLACE,
+                request
+            )
+        }
+    }
 
     override suspend fun doWork(): Result {
         val deviceStore = DeviceStore(context)

@@ -124,7 +124,7 @@
                   class="flex-1 text-sm border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-2 py-1"
                 />
                 <button
-                  @click="$refs.fileInput.click()"
+                  @click="triggerFileUpload"
                   class="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
                   title="Upload image"
                 >
@@ -265,6 +265,7 @@ const locking = ref(false)
 const lockDuration = ref(0)
 const lockMessage = ref('')
 const lockImageUrl = ref('')
+const fileInput = ref<HTMLInputElement | null>(null)
 
 const isCurrentlyLocked = (iso: string | null) => {
   if (!iso) return false
@@ -307,6 +308,10 @@ async function handleFileUpload(event: Event) {
   } finally {
     locking.value = false
   }
+}
+
+function triggerFileUpload() {
+  fileInput.value?.click()
 }
 
 async function unlockDevice() {

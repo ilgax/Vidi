@@ -12,6 +12,7 @@ from app.core.audit import audit
 from app.core.limiter import limiter
 from app.core.permissions import assert_device_owned_by_teacher, assert_student_owned_by_teacher, require_teacher
 from app.core.security import hash_password
+from app.config import settings
 from app.database import get_session
 from app.models.alert import Alert
 from app.models.block_rule import BlockRule

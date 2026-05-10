@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Base application theme. Using built-in Material theme to avoid external dependency issues in XML -->
     <style name="Theme.Vidi" parent="android:Theme.Material.Light.NoActionBar">
+        <!-- Status and Navigation bars handled via WindowCompat in Activity -->
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 </resources>
