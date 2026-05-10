@@ -1,6 +1,6 @@
 module github.com/xcyn/vidi/dns-plugin
 
-go 1.25.0
+go 1.26.3
 
 require (
 	codeberg.org/miekg/dns v0.6.74
