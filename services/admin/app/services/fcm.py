@@ -18,10 +18,22 @@ logger = logging.getLogger(__name__)
 def _get_firebase_app() -> object | None:
     """Initialise firebase-admin once and cache the app handle."""
     import json
+    import os
     from app.config import settings
 
-    if not settings.FCM_CREDENTIALS_JSON:
-        logger.warning("FCM_CREDENTIALS_JSON not set — push notifications disabled")
+    cred_json = settings.FCM_CREDENTIALS_JSON
+    cred_path = settings.FCM_CREDENTIALS_PATH
+
+    # Prefer file path if it exists
+    if not cred_json and cred_path and os.path.isfile(cred_path):
+        try:
+            with open(cred_path, "r") as f:
+                cred_json = f.read()
+        except Exception:
+            logger.exception("Failed to read FCM credentials from file: %s", cred_path)
+
+    if not cred_json:
+        logger.warning("FCM credentials not found (checked JSON and file path) — push notifications disabled")
         return None
 
     try:
@@ -32,7 +44,7 @@ def _get_firebase_app() -> object | None:
         try:
             return firebase_admin.get_app()
         except ValueError:
-            cred = credentials.Certificate(json.loads(settings.FCM_CREDENTIALS_JSON))
+            cred = credentials.Certificate(json.loads(cred_json))
             return firebase_admin.initialize_app(cred)
     except Exception:
         logger.exception("Failed to initialise firebase-admin — push notifications disabled")

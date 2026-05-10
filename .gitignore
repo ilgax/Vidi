@@ -38,6 +38,7 @@ vidi_ca.key
 *.crt
 cert.b64
 key.b64
+fcm_credentials.json
 
 # Clients - Android
 android/.gradle/

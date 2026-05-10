@@ -52,9 +52,10 @@ class Settings(BaseSettings):
     HEARTBEAT_TIMEOUT_MINUTES: int = 30 # alert if no heartbeat during schedule (looser than grace_period)
 
     # ── Firebase Cloud Messaging ──────────────────────────────────────────────
-    # Paste the entire service account JSON as a single-line string here.
-    # Leave empty to disable FCM (alerts still fire, just no push).
+    # Either paste the entire JSON string into FCM_CREDENTIALS_JSON
+    # OR provide an absolute path to the JSON file in FCM_CREDENTIALS_PATH.
     FCM_CREDENTIALS_JSON: str = ""
+    FCM_CREDENTIALS_PATH: str = "/app/secrets/fcm_credentials.json"
 
     # ── NanoMDM / Apple MDM ───────────────────────────────────────────────────
     # Public URL of the NanoMDM server — embedded into .mobileconfig profiles.

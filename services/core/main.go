@@ -13,6 +13,8 @@ import (
 	"vidi-core/internal/db"
 	"vidi-core/internal/monitor"
 
+	"github.com/getsentry/sentry-go"
+	sentryhttp "github.com/getsentry/sentry-go/http"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 )
@@ -20,6 +22,23 @@ import (
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
+
+	if dsn := os.Getenv("SENTRY_DSN"); dsn != "" {
+		if err := sentry.Init(sentry.ClientOptions{
+			Dsn:              dsn,
+			Environment:      os.Getenv("SENTRY_ENVIRONMENT"),
+			SendDefaultPII:   true,
+			AttachStacktrace: true,
+			EnableTracing:    true,
+			TracesSampleRate: 1.0,
+			EnableLogs:       true,
+		}); err != nil {
+			slog.Error("sentry.Init failed", "err", err)
+		} else {
+			defer sentry.Flush(2 * time.Second)
+			slog.Info("Sentry initialized")
+		}
+	}
 
 	if err := db.Init(); err != nil {
 		slog.Error("failed to initialize database", "err", err)
@@ -51,9 +70,13 @@ func main() {
 	r.Get("/api/ws", api.HandleWebSocket)
 	r.Post("/internal/broadcast", api.HandleInternalBroadcast)
 
+	sentryMiddleware := sentryhttp.New(sentryhttp.Options{
+		Repanic: true,
+	})
+
 	server := &http.Server{
 		Addr:    ":" + port,
-		Handler: r,
+		Handler: sentryMiddleware.Handle(r),
 	}
 
 	go func() {
