@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"time"
@@ -15,16 +16,25 @@ import (
 
 var (
 	expectedCountry = os.Getenv("EXPECTED_COUNTRY")
-	alertThreshold  = 4
-	fcmThreshold    = 6
+	alertThreshold  = envInt("ALERT_THRESHOLD", 4)
+	fcmThreshold    = envInt("FCM_THRESHOLD", 6)
+
+	scoreDatacenter     = envInt("SCORE_DATACENTER_ASN", 3)
+	scoreVpnProvider    = envInt("SCORE_VPN_PROVIDER", 3)
+	scoreForeignCountry = envInt("SCORE_FOREIGN_COUNTRY", 4)
+	scoreForeignRes     = envInt("SCORE_FOREIGN_RESIDENTIAL", 2)
+	scoreDnsSilence     = envInt("SCORE_DNS_SILENCE", 2)
+	scorePriorAlert     = envInt("SCORE_PRIOR_ALERT", 1)
 )
 
-type Alert struct {
-	ID          uuid.UUID `json:"id"`
-	DeviceID    uuid.UUID `json:"device_id"`
-	Type        string    `json:"type"`
-	Score       int       `json:"score"`
-	TriggeredAt time.Time `json:"triggered_at"`
+func envInt(key string, def int) int {
+	if v := os.Getenv(key); v != "" {
+		var i int
+		if _, err := fmt.Sscanf(v, "%d", &i); err == nil {
+			return i
+		}
+	}
+	return def
 }
 
 func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, ipInfo *intel.IPInfo) (int, error) {
@@ -34,20 +44,21 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 	// 1. ASN check
 	if ipInfo != nil {
 		if ipInfo.IPType == "datacenter" || ipInfo.IPType == "vpn" || ipInfo.IPType == "tor" {
-			score += 3 // SCORE_DATACENTER_ASN
+			score += scoreDatacenter
 			if ipInfo.IPType == "vpn" || ipInfo.IsVPN {
-				score += 3 // SCORE_VPN_PROVIDER
+				score += scoreVpnProvider
 			}
 		}
 
 		// 2. Foreign residential
 		if ipInfo.IPType == "residential" && ipInfo.Country != "" && expectedCountry != "" && ipInfo.Country != expectedCountry {
-			score += 2 // SCORE_FOREIGN_RESIDENTIAL
+			score += scoreForeignRes
 		}
 
 		// 3. Foreign country
 		if ipInfo.Country != "" && expectedCountry != "" && ipInfo.Country != expectedCountry {
-			score += 4 // SCORE_FOREIGN_COUNTRY
+			score += scoreForeignCountry
+			alertType = "vpn_suspected"
 		}
 	}
 
@@ -56,7 +67,7 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 	if err == nil && isInActive {
 		isSilent, _ := isDeviceSilent(ctx, deviceID)
 		if isSilent {
-			score += 2 // SCORE_DNS_SILENCE
+			score += scoreDnsSilence
 			alertType = "silent"
 		}
 	}
@@ -64,7 +75,7 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 	// 5. Prior alert
 	hasPrior, _ := hasUnresolvedAlert(ctx, deviceID)
 	if hasPrior {
-		score += 1 // SCORE_PRIOR_ALERT
+		score += scorePriorAlert
 	}
 
 	if score < alertThreshold {
@@ -107,18 +118,65 @@ func isStudentInActiveHours(ctx context.Context, studentID uuid.UUID) (bool, err
 	}
 	defer rows.Close()
 
-	// Implement schedule logic (simplified for now - assume True if no schedules)
+	now := time.Now()
 	hasSchedules := false
+
 	for rows.Next() {
 		hasSchedules = true
-		// Full time/timezone matching logic should go here
-		// For v1 of migration, we can assume "In active hours" if any schedule matches the current day/time
+		var days []int32
+		var startTime, endTime time.Time // pgx maps Time to time.Time (base date 0001-01-01)
+		var tzStr string
+
+		if err := rows.Scan(&days, &startTime, &endTime, &tzStr); err != nil {
+			continue
+		}
+
+		// Load timezone
+		loc, err := time.LoadLocation(tzStr)
+		if err != nil {
+			loc = time.UTC
+		}
+
+		// Get local time for student
+		localNow := now.In(loc)
+
+		// 0=Sun ... 6=Sat (matching our Python/Dashboard convention)
+		dow := int(localNow.Weekday())
+
+		// Check day
+		dayMatch := false
+		for _, d := range days {
+			if int(d) == dow {
+				dayMatch = true
+				break
+			}
+		}
+		if !dayMatch {
+			continue
+		}
+
+		// Check time
+		// We only care about the Clock part (Hour/Min/Sec)
+		currHour, currMin, currSec := localNow.Clock()
+		currSeconds := currHour*3600 + currMin*60 + currSec
+
+		startHour, startMin, startSec := startTime.Clock()
+		startSeconds := startHour*3600 + startMin*60 + startSec
+
+		endHour, endMin, endSec := endTime.Clock()
+		endSeconds := endHour*3600 + endMin*60 + endSec
+
+		if currSeconds >= startSeconds && currSeconds <= endSeconds {
+			return true, nil
+		}
 	}
+
 	if !hasSchedules {
+		// No schedule means always monitored
 		return true, nil
 	}
 
-	return true, nil // Placeholder
+	return false, nil
 }
 
 func isDeviceSilent(ctx context.Context, deviceID uuid.UUID) (bool, error) {
