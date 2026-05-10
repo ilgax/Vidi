@@ -36,6 +36,7 @@ services:
   backend:
     container_name: vidi-backend
     logging: *default-logging
+    image: ghcr.io/ilgax/vidi-backend:latest
     build: ./backend
     restart: unless-stopped
     ports:
@@ -63,6 +64,7 @@ services:
   vidi-core:
     container_name: vidi-core
     logging: *default-logging
+    image: ghcr.io/ilgax/vidi-vidi-core:latest
     build: ./vidi-core
     restart: unless-stopped
     ports:
@@ -82,6 +84,7 @@ services:
   dns-plugin:
     container_name: vidi-dns-plugin
     logging: *default-logging
+    image: ghcr.io/ilgax/vidi-dns-plugin:latest
     build: ./dns-plugin
     restart: unless-stopped
     ports:
@@ -109,6 +112,7 @@ services:
   nanomdm:
     container_name: vidi-nanomdm
     logging: *default-logging
+    image: ghcr.io/ilgax/vidi-nanomdm:latest
     build: ./nanomdm
     restart: unless-stopped
     # Bound to 127.0.0.1 — Nginx proxies external HTTPS traffic to this port.
@@ -148,6 +152,7 @@ services:
   nginx:
     container_name: vidi-nginx
     logging: *default-logging
+    image: ghcr.io/ilgax/vidi-nginx:latest
     build: ./nginx
     restart: unless-stopped
     ports:

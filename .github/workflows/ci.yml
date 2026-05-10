@@ -3,8 +3,14 @@ name: CI
 on:
   push:
     branches: [master]
+    tags: ["v*"]
   pull_request:
     branches: [master]
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  REGISTRY: ghcr.io
+  IMAGE_NAME_PREFIX: ghcr.io/${{ github.repository_owner }}/vidi
 
 jobs:
   # ── Backend lint + typecheck ─────────────────────────────────────────────
@@ -38,7 +44,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.26.3"
+          go-version-file: vidi-core/go.mod
 
       - name: Test dns-plugin
         run: cd dns-plugin && go test -v ./...
@@ -93,7 +99,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26.3"
+          go-version-file: dns-plugin/go.mod
 
       - name: Vet
         run: go vet ./...
@@ -122,6 +128,45 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  # ── Release (Build & Push to GHCR) ───────────────────────────────────────
+  release:
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [backend-test, go-tests, dashboard-check]
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        service: [backend, vidi-core, dns-plugin, nanomdm, nginx]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to the Container registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata (tags, labels) for Docker
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_NAME_PREFIX }}-${{ matrix.service }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=sha,format=long
+            latest
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./${{ matrix.service }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
 
   # ── Docker build verification ───────────────────────────────────────────
   docker-build:
