@@ -1,4 +1,4 @@
-# Vidi — Student Device Monitor
+# Vidi - Student Device Monitor
 
 Open-source DNS-level student device monitoring for coaching and tutoring environments. ~80 students, iPads. DNS logging, VPN detection, MDM enrollment, real-time teacher dashboard with push alerts.
 
@@ -42,4 +42,4 @@ Vidi is designed to be built in CI and deployed via Docker.
 
 ## License
 
-AGPL-3.0 — see [LICENSE](LICENSE) for details.
+AGPL-3.0
