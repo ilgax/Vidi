@@ -1,0 +1,18 @@
+FROM golang:1.24-alpine AS builder
+
+WORKDIR /app
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -o vidi-core .
+
+FROM alpine:latest
+
+WORKDIR /app
+COPY --from=builder /app/vidi-core .
+
+EXPOSE 8002
+
+CMD ["./vidi-core"]

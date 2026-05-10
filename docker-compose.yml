@@ -10,7 +10,7 @@ services:
   postgres:
     container_name: vidi-postgres
     logging: *default-logging
-    image: postgres:16
+    image: timescale/timescaledb:latest-pg16
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
@@ -59,6 +59,25 @@ services:
           cpus: "1.5"
         reservations:
           memory: 256M
+
+  vidi-core:
+    container_name: vidi-core
+    logging: *default-logging
+    build: ./vidi-core
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8002:8002"
+    env_file: .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.5"
+        reservations:
+          memory: 32M
 
   dns-plugin:
     container_name: vidi-dns-plugin
