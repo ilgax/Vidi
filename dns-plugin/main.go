@@ -265,13 +265,17 @@ type logPayload struct {
 	IP       string `json:"ip,omitempty"`
 }
 
-var logChan = make(chan logPayload, 1000)
+var (
+	logChan       = make(chan logPayload, 1000)
+	batchInterval = 3 * time.Second
+	batchSize     = 50
+)
 
 func startLogWorker() {
 	go func() {
 		var batch []logPayload
-		ticker := time.NewTicker(3 * time.Second)
-		maxBatch := 50
+		ticker := time.NewTicker(batchInterval)
+		defer ticker.Stop()
 
 		sendBatch := func() {
 			if len(batch) == 0 {
@@ -287,7 +291,7 @@ func startLogWorker() {
 			select {
 			case item := <-logChan:
 				batch = append(batch, item)
-				if len(batch) >= maxBatch {
+				if len(batch) >= batchSize {
 					sendBatch()
 				}
 			case <-ticker.C:

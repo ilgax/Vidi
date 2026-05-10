@@ -29,6 +29,23 @@ jobs:
       - name: Typecheck (mypy)
         run: mypy app/
 
+  # ── Go tests ─────────────────────────────────────────────────────────────
+  go-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Test dns-plugin
+        run: cd dns-plugin && go test -v ./...
+
+      - name: Test vidi-core
+        run: cd vidi-core && go test -v ./...
+
   # ── Backend tests ───────────────────────────────────────────────────────
   backend-test:
     runs-on: ubuntu-latest

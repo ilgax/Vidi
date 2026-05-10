@@ -14,6 +14,12 @@ import (
 	"codeberg.org/miekg/dns/rdata"
 )
 
+func init() {
+	batchInterval = 10 * time.Millisecond
+	batchSize = 1
+	startLogWorker()
+}
+
 // ── rootDomain ────────────────────────────────────────────────────────────────
 
 func TestRootDomain(t *testing.T) {
@@ -167,7 +173,7 @@ func mockUpstream(t *testing.T) (url string, close func()) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/dns-message")
-		w.Write(reply.Data)
+		_, _ = w.Write(reply.Data)
 	}))
 	return srv.URL, srv.Close
 }
