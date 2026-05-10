@@ -5,10 +5,19 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-var Pool *pgxpool.Pool
+type DB interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	Ping(ctx context.Context) error
+	Close()
+}
+
+var Pool DB
 
 func Init() error {
 	dsn := os.Getenv("DATABASE_URL")
@@ -16,11 +25,11 @@ func Init() error {
 		return fmt.Errorf("DATABASE_URL not set")
 	}
 
-	var err error
-	Pool, err = pgxpool.New(context.Background(), dsn)
+	pool, err := pgxpool.New(context.Background(), dsn)
 	if err != nil {
 		return fmt.Errorf("unable to create connection pool: %w", err)
 	}
 
+	Pool = pool
 	return Pool.Ping(context.Background())
 }
