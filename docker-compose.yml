@@ -33,10 +33,10 @@ services:
         reservations:
           memory: 128M
 
-  backend:
-    container_name: vidi-backend
+  admin:
+    container_name: vidi-admin
     logging: *default-logging
-    image: ghcr.io/ilgax/vidi-backend:latest
+    image: ghcr.io/ilgax/vidi-admin:latest
     build: ./services/admin
     restart: unless-stopped
     ports:
@@ -61,10 +61,10 @@ services:
         reservations:
           memory: 256M
 
-  vidi-core:
+  core:
     container_name: vidi-core
     logging: *default-logging
-    image: ghcr.io/ilgax/vidi-vidi-core:latest
+    image: ghcr.io/ilgax/vidi-core:latest
     build: ./services/core
     restart: unless-stopped
     ports:
@@ -81,19 +81,19 @@ services:
         reservations:
           memory: 32M
 
-  dns-plugin:
-    container_name: vidi-dns-plugin
+  dns:
+    container_name: vidi-dns
     logging: *default-logging
-    image: ghcr.io/ilgax/vidi-dns-plugin:latest
+    image: ghcr.io/ilgax/vidi-dns:latest
     build: ./services/dns
     restart: unless-stopped
     ports:
       - "127.0.0.1:8054:8053"
     env_file: .env
     environment:
-      BACKEND_URL: http://vidi-core:8002
+      BACKEND_URL: http://core:8002
     depends_on:
-      vidi-core:
+      core:
         condition: service_started
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:8053/health"]
@@ -109,10 +109,10 @@ services:
         reservations:
           memory: 16M
 
-  nanomdm:
-    container_name: vidi-nanomdm
+  mdm:
+    container_name: vidi-mdm
     logging: *default-logging
-    image: ghcr.io/ilgax/vidi-nanomdm:latest
+    image: ghcr.io/ilgax/vidi-mdm:latest
     build: ./services/mdm
     restart: unless-stopped
     ports:
@@ -122,7 +122,7 @@ services:
       -storage-dsn "host=postgres user=${POSTGRES_USER} password=${POSTGRES_PASSWORD} dbname=${POSTGRES_DB} sslmode=disable"
       -listen :9000
       -debug
-      -webhook-url http://vidi-core:8002/api/mdm/event?key=${NANOMDM_WEBHOOK_KEY}
+      -webhook-url http://core:8002/api/mdm/event?key=${NANOMDM_WEBHOOK_KEY}
       -api ${NANOMDM_API_KEY}
       -ca /app/certs/vidi_ca.crt
       -cert-header X-Ssl-Client-Cert
@@ -131,7 +131,7 @@ services:
     volumes:
       - ./certs:/app/certs:ro
     depends_on:
-      backend:
+      admin:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "nc -z localhost 9000"]
@@ -147,10 +147,10 @@ services:
         reservations:
           memory: 64M
 
-  nginx:
-    container_name: vidi-nginx
+  proxy:
+    container_name: vidi-proxy
     logging: *default-logging
-    image: ghcr.io/ilgax/vidi-nginx:latest
+    image: ghcr.io/ilgax/vidi-proxy:latest
     build: ./services/proxy
     restart: unless-stopped
     ports:
@@ -161,9 +161,9 @@ services:
       - ./certs:/etc/nginx/certs:ro
       - /etc/letsencrypt:/etc/letsencrypt:ro
     depends_on:
-      backend:
+      admin:
         condition: service_healthy
-      nanomdm:
+      mdm:
         condition: service_started
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:80/"]
