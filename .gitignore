@@ -1,6 +1,7 @@
 # Environment
 .env
 *.env
+*.local.conf
 GEMINI.md
 GEMINI.original.md
 TODO.md
