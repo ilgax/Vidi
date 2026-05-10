@@ -27,14 +27,14 @@ secrets["NANOMDM_WEBHOOK_KEY"]=$(generate_secret 16)
 if [ "$force_update" = true ]; then
     SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
     ENV_PATH="$SCRIPT_DIR/../.env"
-    EXAMPLE_PATH="$SCRIPT_DIR/../.env.example"
+    EXAMPLE_PATH="$SCRIPT_DIR/../docs/.env.example"
 
     if [ ! -f "$ENV_PATH" ]; then
         if [ -f "$EXAMPLE_PATH" ]; then
-            echo "Creating .env from .env.example..."
+            echo "Creating .env from docs/.env.example..."
             cp "$EXAMPLE_PATH" "$ENV_PATH"
         else
-            echo "Error: .env or .env.example not found."
+            echo "Error: .env or docs/.env.example not found."
             exit 1
         fi
     fi

@@ -6,8 +6,8 @@ Open-source DNS-level student device monitoring for coaching and tutoring enviro
 
 ```bash
 # 1. Clone and env
-cp .env.example .env
-# Fill in SECRET_KEY, DNS_API_KEY, DEV_PASSWORD (see .env.example)
+cp docs/.env.example .env
+# Fill in SECRET_KEY, DNS_API_KEY, DEV_PASSWORD (see docs/.env.example)
 
 # 2. Start services
 docker compose up -d --build

@@ -1,8 +1,13 @@
 # Vidi Start Script (Windows PowerShell)
+# Usage: .\scripts\start.ps1
 
 Write-Host "Starting Vidi infrastructure..." -ForegroundColor Cyan
 
-# 1. Start Docker containers (Postgres, Backend, DNS, NanoMDM)
+# Change to project root to run docker-compose
+$ProjectRoot = (Get-Item $PSScriptRoot).Parent.FullName
+Set-Location $ProjectRoot
+
+# 1. Start Docker containers
 docker compose up -d
 
 if ($LASTEXITCODE -ne 0) {
@@ -10,11 +15,11 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
-Write-Host "Waiting for backend to be healthy..." -ForegroundColor Yellow
+Write-Host "Waiting for admin service to be healthy..." -ForegroundColor Yellow
 $healthy = $false
 $retries = 30
 while (-not $healthy -and $retries -gt 0) {
-    $status = docker inspect --format='{{.State.Health.Status}}' vidi-backend
+    $status = docker inspect --format='{{.State.Health.Status}}' admin
     if ($status -eq "healthy") {
         $healthy = $true
     } else {
@@ -25,7 +30,7 @@ while (-not $healthy -and $retries -gt 0) {
 }
 
 if (-not $healthy) {
-    Write-Host "`nError: Backend did not become healthy in time." -ForegroundColor Red
+    Write-Host "`nError: Admin service did not become healthy in time." -ForegroundColor Red
     exit 1
 }
 
@@ -33,7 +38,7 @@ Write-Host "`nInfrastructure is up!" -ForegroundColor Green
 
 # 2. Start Vite Dashboard
 Write-Host "Starting Vite dashboard..." -ForegroundColor Cyan
-Set-Location dashboard
+Set-Location (Join-Path $ProjectRoot "dashboard")
 
 # Install dependencies if node_modules doesn't exist
 if (-not (Test-Path "node_modules")) {

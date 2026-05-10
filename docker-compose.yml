@@ -8,7 +8,7 @@ x-logging: &default-logging
 
 services:
   postgres:
-    container_name: vidi-postgres
+    container_name: postgres
     logging: *default-logging
     image: timescale/timescaledb:latest-pg16
     restart: unless-stopped
@@ -34,7 +34,7 @@ services:
           memory: 128M
 
   admin:
-    container_name: vidi-admin
+    container_name: admin
     logging: *default-logging
     image: ghcr.io/ilgax/vidi-admin:latest
     build: ./services/admin
@@ -63,7 +63,7 @@ services:
           memory: 256M
 
   core:
-    container_name: vidi-core
+    container_name: core
     logging: *default-logging
     image: ghcr.io/ilgax/vidi-core:latest
     build: ./services/core
@@ -83,7 +83,7 @@ services:
           memory: 32M
 
   dns:
-    container_name: vidi-dns
+    container_name: dns
     logging: *default-logging
     image: ghcr.io/ilgax/vidi-dns:latest
     build: ./services/dns
@@ -111,7 +111,7 @@ services:
           memory: 16M
 
   mdm:
-    container_name: vidi-mdm
+    container_name: mdm
     logging: *default-logging
     image: ghcr.io/ilgax/vidi-mdm:latest
     build: ./services/mdm
@@ -149,7 +149,7 @@ services:
           memory: 64M
 
   proxy:
-    container_name: vidi-proxy
+    container_name: proxy
     logging: *default-logging
     image: ghcr.io/ilgax/vidi-proxy:latest
     build:
@@ -184,7 +184,7 @@ services:
           memory: 32M
 
   backup:
-    container_name: vidi-backup
+    container_name: backup
     image: ghcr.io/ilgax/vidi-backup:latest
     build:
       context: ./scripts

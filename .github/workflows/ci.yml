@@ -184,7 +184,7 @@ jobs:
 
       - name: Create dummy .env
         run: |
-          cp .env.example .env
+          cp docs/.env.example .env
           echo "SECRET_KEY=ci_$(openssl rand -hex 16)" >> .env
           echo "POSTGRES_PASSWORD=ci" >> .env
           echo "DEV_PASSWORD=ci" >> .env
