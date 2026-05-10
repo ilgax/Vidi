@@ -38,6 +38,11 @@ func envInt(key string, def int) int {
 }
 
 func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, ipInfo *intel.IPInfo) (int, error) {
+	// Skip all scoring if maintenance mode is ON
+	if on, _ := isMaintenanceMode(ctx); on {
+		return 0, nil
+	}
+
 	score := 0
 	alertType := "vpn_suspected"
 
@@ -232,4 +237,13 @@ func broadcastAlert(ctx context.Context, studentID, alertID, deviceID uuid.UUID,
 func mustMarshal(v interface{}) []byte {
 	b, _ := json.Marshal(v)
 	return b
+}
+
+func isMaintenanceMode(ctx context.Context) (bool, error) {
+	var val string
+	err := db.Pool.QueryRow(ctx, "SELECT value FROM system_settings WHERE key = 'maintenance_mode'").Scan(&val)
+	if err != nil {
+		return false, err
+	}
+	return val == "true", nil
 }

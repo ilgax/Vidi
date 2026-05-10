@@ -19,7 +19,8 @@ from app.models.device import Device
 from app.models.schedule import Schedule
 from app.models.dns_log import DnsLog
 from app.models.enrollment_token import EnrollmentToken
-from app.models.user import User
+from app.models.passkey_credential import PasskeyCredential
+from app.models.system_setting import SystemSetting
 from app.schemas import DataResponse
 from app.schemas.alert import AlertRead, AlertUpdate
 from app.schemas.block_rule import BlockRuleCreate, BlockRuleRead
@@ -624,3 +625,38 @@ async def delete_schedule(
 
     logger.info("Teacher %s deleted schedule %s", teacher.id, schedule_id)
     return DataResponse(data={})
+
+
+# ── System Settings ───────────────────────────────────────────────────────────
+
+@router.get("/maintenance", response_model=DataResponse[bool])
+async def get_maintenance_mode(
+    request: Request,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[bool]:
+    result = await session.execute(select(SystemSetting).where(SystemSetting.key == "maintenance_mode"))
+    setting = result.scalar_one_or_none()
+    is_on = setting.value == "true" if setting else False
+    return DataResponse(data=is_on)
+
+
+@router.post("/maintenance", response_model=DataResponse[bool])
+async def set_maintenance_mode(
+    request: Request,
+    is_on: bool,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[bool]:
+    result = await session.execute(select(SystemSetting).where(SystemSetting.key == "maintenance_mode"))
+    setting = result.scalar_one_or_none()
+    if not setting:
+        setting = SystemSetting(key="maintenance_mode", value="false")
+        session.add(setting)
+
+    setting.value = "true" if is_on else "false"
+    await session.commit()
+
+    await audit(session, teacher.id, "maintenance_mode_toggle", {"is_on": is_on})
+    logger.info("Teacher %s set maintenance mode to %s", teacher.id, is_on)
+    return DataResponse(data=is_on)
