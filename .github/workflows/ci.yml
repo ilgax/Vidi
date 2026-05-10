@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: backend
+        working-directory: services/admin
     steps:
       - uses: actions/checkout@v4
 
@@ -44,13 +44,13 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: vidi-core/go.mod
+          go-version-file: services/core/go.mod
 
-      - name: Test dns-plugin
-        run: cd dns-plugin && go test -v ./...
+      - name: Test dns
+        run: cd services/dns && go test -v ./...
 
-      - name: Test vidi-core
-        run: cd vidi-core && go test -v ./...
+      - name: Test core
+        run: cd services/core && go test -v ./...
 
   # ── Backend tests ───────────────────────────────────────────────────────
   backend-test:
@@ -58,7 +58,7 @@ jobs:
     needs: backend-check
     defaults:
       run:
-        working-directory: backend
+        working-directory: services/admin
     services:
       postgres:
         image: postgres:16
@@ -93,13 +93,13 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: dns-plugin
+        working-directory: services/dns
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: dns-plugin/go.mod
+          go-version-file: services/dns/go.mod
 
       - name: Vet
         run: go vet ./...
@@ -110,6 +110,7 @@ jobs:
   # ── Dashboard build check ───────────────────────────────────────────────
   dashboard-check:
     runs-on: ubuntu-latest
+    needs: go-tests
     defaults:
       run:
         working-directory: dashboard
@@ -139,7 +140,13 @@ jobs:
       packages: write
     strategy:
       matrix:
-        service: [backend, vidi-core, dns-plugin, nanomdm, nginx]
+        service:
+          - { name: admin, path: services/admin }
+          - { name: core, path: services/core }
+          - { name: dns, path: services/dns }
+          - { name: mdm, path: services/mdm }
+          - { name: proxy, path: services/proxy }
+          - { name: web, path: dashboard }
     steps:
       - uses: actions/checkout@v4
 
@@ -154,7 +161,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.IMAGE_NAME_PREFIX }}-${{ matrix.service }}
+          images: ${{ env.IMAGE_NAME_PREFIX }}-${{ matrix.service.name }}
           tags: |
             type=semver,pattern={{version}}
             type=sha,format=long
@@ -163,13 +170,13 @@ jobs:
       - name: Build and push Docker image
         uses: docker/build-push-action@v5
         with:
-          context: ./${{ matrix.service }}
+          context: ./${{ matrix.service.path }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
-  # ── Docker build verification ───────────────────────────────────────────
-  docker-build:
+  # ── Docker build verification (local build check) ──────────────────────
+  docker-build-verify:
     runs-on: ubuntu-latest
     needs: [backend-test, dns-check, dashboard-check]
     steps:

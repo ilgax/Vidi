@@ -13,15 +13,15 @@ __pycache__/
 .venv/
 venv/
 *.egg-info/
-dist/
-build/
+**/dist/
+**/build/
 
-# PyCharm
+# IDEs
 .idea/
+.vscode/
 
-# AI/Claude tooling
-.ai/
-.claude/
+# Project Tools
+.crush/
 
 # Docker
 postgres_data/
@@ -36,20 +36,20 @@ vidi_ca.key
 *.pem
 *.p12
 *.crt
+cert.b64
+key.b64
 
-# Android
+# Clients - Android
 android/.gradle/
 android/app/build/
 android/build/
 android/local.properties
 
-# Certs
-cert.b64
-key.b64
-/.serena/
-.blackboxcli/
+# Clients - Web
+dashboard/node_modules/
+dashboard/dist/
 
-# Go binaries
+# Services - Go Binaries
 *.exe
-dns-plugin/dns-proxy
-vidi-core/vidi-core
+services/dns/dns-proxy
+services/core/vidi-core
