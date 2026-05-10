@@ -28,7 +28,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import coil.compose.AsyncImage
 import com.vidi.android.R
-import com.vidi.android.ui.theme.VidiTheme
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -63,7 +62,7 @@ class LockActivity : ComponentActivity() {
         val imageUrl = intent.getStringExtra("image_url")
 
         setContent {
-            VidiTheme {
+            MaterialTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.errorContainer
@@ -72,7 +71,7 @@ class LockActivity : ComponentActivity() {
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(32.dp),
-                        verticalArrangement = Alignment.Center,
+                        verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         if (!imageUrl.isNullOrBlank()) {
