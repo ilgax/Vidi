@@ -151,13 +151,16 @@ services:
     container_name: vidi-proxy
     logging: *default-logging
     image: ghcr.io/ilgax/vidi-proxy:latest
-    build: ./services/proxy
+    build:
+      context: .
+      dockerfile: ./services/proxy/Dockerfile
     restart: unless-stopped
     ports:
       - "80:80"
       - "443:443"
     volumes:
-      - ./dashboard/dist:/usr/share/nginx/html:ro
+      # Dashboard is now baked into the image. 
+      # Mount certificates for SSL.
       - ./certs:/etc/nginx/certs:ro
       - /etc/letsencrypt:/etc/letsencrypt:ro
     depends_on:

@@ -26,6 +26,17 @@ func Init() error {
 		return fmt.Errorf("DATABASE_URL not set")
 	}
 
+	// pgx doesn't support the +asyncpg dialect used by SQLAlchemy
+	if len(dsn) > 10 && dsn[:11] == "postgresql+" {
+		// Find the first ':' after 'postgresql+'
+		for i := 11; i < len(dsn); i++ {
+			if dsn[i] == ':' {
+				dsn = "postgres" + dsn[i:]
+				break
+			}
+		}
+	}
+
 	pool, err := pgxpool.New(context.Background(), dsn)
 	if err != nil {
 		return fmt.Errorf("unable to create connection pool: %w", err)
