@@ -88,10 +88,10 @@ services:
       - "127.0.0.1:8054:8053"
     env_file: .env
     environment:
-      BACKEND_URL: http://backend:8000
+      BACKEND_URL: http://vidi-core:8002
     depends_on:
-      backend:
-        condition: service_healthy
+      vidi-core:
+        condition: service_started
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:8053/health"]
       interval: 10s
@@ -120,7 +120,7 @@ services:
       -storage-dsn "host=postgres user=${POSTGRES_USER} password=${POSTGRES_PASSWORD} dbname=${POSTGRES_DB} sslmode=disable"
       -listen :9000
       -debug
-      -webhook-url http://backend:8000/api/mdm/event?key=${NANOMDM_WEBHOOK_KEY}
+      -webhook-url http://vidi-core:8002/api/mdm/event?key=${NANOMDM_WEBHOOK_KEY}
       -api ${NANOMDM_API_KEY}
       -ca /app/certs/vidi_ca.crt
       -cert-header X-Ssl-Client-Cert
