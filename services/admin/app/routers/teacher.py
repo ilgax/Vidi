@@ -19,8 +19,8 @@ from app.models.device import Device
 from app.models.schedule import Schedule
 from app.models.dns_log import DnsLog
 from app.models.enrollment_token import EnrollmentToken
-from app.models.passkey_credential import PasskeyCredential
 from app.models.system_setting import SystemSetting
+from app.models.user import User
 from app.schemas import DataResponse
 from app.schemas.alert import AlertRead, AlertUpdate
 from app.schemas.block_rule import BlockRuleCreate, BlockRuleRead
@@ -637,7 +637,7 @@ async def get_maintenance_mode(
 ) -> DataResponse[bool]:
     result = await session.execute(select(SystemSetting).where(SystemSetting.key == "maintenance_mode"))
     setting = result.scalar_one_or_none()
-    is_on = setting.value == "true" if setting else False
+    is_on = bool(setting.value == "true") if setting is not None else False
     return DataResponse(data=is_on)
 
 
@@ -650,13 +650,14 @@ async def set_maintenance_mode(
 ) -> DataResponse[bool]:
     result = await session.execute(select(SystemSetting).where(SystemSetting.key == "maintenance_mode"))
     setting = result.scalar_one_or_none()
-    if not setting:
+    if setting is None:
         setting = SystemSetting(key="maintenance_mode", value="false")
         session.add(setting)
 
-    setting.value = "true" if is_on else "false"
+    setting.value = "true" if is_on else "false"  # type: ignore[assignment]
     await session.commit()
 
-    await audit(session, teacher.id, "maintenance_mode_toggle", {"is_on": is_on})
+    await audit(session, actor=teacher, action="maintenance_mode_toggle", details={"is_on": is_on})
     logger.info("Teacher %s set maintenance mode to %s", teacher.id, is_on)
     return DataResponse(data=is_on)
+
