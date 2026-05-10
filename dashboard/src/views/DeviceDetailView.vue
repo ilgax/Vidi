@@ -85,6 +85,62 @@
             <dt class="text-xs text-gray-500 dark:text-gray-400">ASN</dt>
             <dd class="font-mono text-xs text-gray-700 dark:text-gray-300">{{ device.last_asn ?? 'None' }}</dd>
           </div>
+          <div class="col-span-2 pt-2 border-t border-gray-100 dark:border-gray-700 mt-2">
+            <dt class="text-xs font-semibold text-gray-600 dark:text-gray-400 uppercase tracking-tight mb-2">Remote Management</dt>
+            <dd class="flex items-center gap-3">
+              <template v-if="device.locked_until && isCurrentlyLocked(device.locked_until)">
+                <div class="flex-1 text-sm text-red-600 dark:text-red-400 flex items-center gap-1.5">
+                  <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                  </svg>
+                  Locked until {{ fmtDate(device.locked_until) }}
+                </div>
+                <button
+                  @click="unlockDevice"
+                  :disabled="locking"
+                  class="btn-secondary text-xs px-3 py-1"
+                >{{ locking ? '…' : 'Unlock Now' }}</button>
+              </template>
+              <template v-else>
+                <select
+                  v-model="lockDuration"
+                  class="text-sm border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-2 py-1"
+                >
+                  <option :value="0">Until unlocked</option>
+                  <option :value="15">15 minutes</option>
+                  <option :value="30">30 minutes</option>
+                  <option :value="60">1 hour</option>
+                  <option :value="120">2 hours</option>
+                  <option :value="240">4 hours</option>
+                </select>
+                <input
+                  v-model="lockMessage"
+                  placeholder="Lock message..."
+                  class="flex-1 text-sm border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-2 py-1"
+                />
+                <input
+                  v-model="lockImageUrl"
+                  placeholder="Image URL..."
+                  class="flex-1 text-sm border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-2 py-1"
+                />
+                <button
+                  @click="$refs.fileInput.click()"
+                  class="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+                  title="Upload image"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                  </svg>
+                </button>
+                <input type="file" ref="fileInput" class="hidden" accept="image/*" @change="handleFileUpload" />
+                <button
+                  @click="lockDevice"
+                  :disabled="locking"
+                  class="btn-primary bg-red-600 hover:bg-red-700 border-red-700 text-xs px-4 py-1"
+                >{{ locking ? '…' : 'Lock Device' }}</button>
+              </template>
+            </dd>
+          </div>
         </dl>
       </section>
 
@@ -185,6 +241,7 @@ interface Device {
   name: string | null; model: string | null; os_version: string | null
   last_checkin: string | null; last_ip: string | null; last_asn: string | null
   last_ip_type: string | null; grace_period_mins: number; status: string; enrolled_at: string
+  locked_until: string | null
 }
 interface Alert { id: string; deviceId: string; type: string; score: number }
 interface DNSLog { id: number; domain: string; blocked: boolean; queried_at: string }
@@ -203,6 +260,65 @@ const studentEmail = ref('')
 const alerts = ref<Alert[]>([])
 const dnsLogs = ref<DNSLog[]>([])
 const dnsCursor = ref<number | null>(null)
+
+const locking = ref(false)
+const lockDuration = ref(0)
+const lockMessage = ref('')
+const lockImageUrl = ref('')
+
+const isCurrentlyLocked = (iso: string | null) => {
+  if (!iso) return false
+  const dt = new Date(iso)
+  return dt > new Date()
+}
+
+async function lockDevice() {
+  if (!device.value) return
+  locking.value = true
+  try {
+    const { data } = await api.post(`/teacher/devices/${id}/lock`, { 
+      duration_mins: lockDuration.value || null,
+      message: lockMessage.value || null,
+      image_url: lockImageUrl.value || null
+    })
+    device.value.locked_until = data.data.locked_until
+    lockMessage.value = ''
+    lockImageUrl.value = ''
+  } finally {
+    locking.value = false
+  }
+}
+
+async function handleFileUpload(event: Event) {
+  const file = (event.target as HTMLInputElement).files?.[0]
+  if (!file) return
+
+  const formData = new FormData()
+  formData.append('file', file)
+
+  locking.value = true
+  try {
+    const { data } = await api.post('/teacher/lock-image', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    })
+    lockImageUrl.value = data.data
+  } catch (e: any) {
+    alert(e.response?.data?.detail ?? 'Failed to upload image')
+  } finally {
+    locking.value = false
+  }
+}
+
+async function unlockDevice() {
+  if (!device.value) return
+  locking.value = true
+  try {
+    const { data } = await api.post(`/teacher/devices/${id}/unlock`)
+    device.value.locked_until = data.data.locked_until
+  } finally {
+    locking.value = false
+  }
+}
 
 const blockRate = computed(() => {
   if (!dnsStats.value || dnsStats.value.total === 0) return '0'

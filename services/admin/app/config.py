@@ -30,7 +30,9 @@ class Settings(BaseSettings):
     # e.g. dns.xcyn.dev  (no scheme, no path)
     DNS_DOMAIN: str = "localhost:8053"
     # Full URL of the DNS plugin metrics endpoint (used by /api/dev/metrics)
-    DNS_PLUGIN_URL: str = "http://dns-plugin:8053"
+    DNS_PLUGIN_URL: str = "http://dns:8053"
+    # Internal URL for the Go Core service
+    CORE_API_URL: str = "http://core:8002"
 
     # WebAuthn / Passkey settings
     # RP_ID must match the domain the dashboard is served from (no port, no protocol)

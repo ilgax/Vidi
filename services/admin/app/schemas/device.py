@@ -21,6 +21,7 @@ class DeviceRead(BaseModel):
     last_ip_type: str | None
     grace_period_mins: int
     status: str
+    locked_until: datetime | None
     enrolled_at: datetime
 
 
@@ -28,6 +29,12 @@ class DeviceUpdate(BaseModel):
     name: str | None = None
     grace_period_mins: int | None = None
     status: Literal["active", "silent", "vpn_suspected", "removed"] | None = None
+
+
+class DeviceLockRequest(BaseModel):
+    duration_mins: int | None = None  # NULL = indefinite
+    message: str | None = None
+    image_url: str | None = None
 
 
 class CheckinRequest(BaseModel):

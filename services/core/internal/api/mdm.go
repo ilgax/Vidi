@@ -15,10 +15,22 @@ import (
 	"vidi-core/internal/db"
 	"vidi-core/internal/intel"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
 
-var nanomdmWebhookKey = os.Getenv("NANOMDM_WEBHOOK_KEY")
+var (
+	nanomdmApiUrl     = envOr("NANOMDM_API_URL", "http://nanomdm:9000")
+	nanomdmApiKey     = os.Getenv("NANOMDM_API_KEY")
+	nanomdmWebhookKey = os.Getenv("NANOMDM_WEBHOOK_KEY")
+)
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
 
 type MdmEvent struct {
 	Topic        string `json:"topic"`
@@ -63,8 +75,70 @@ func HandleMdmEvent(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 }
 
+// ── Internal Device Management ───────────────────────────────────────────────
+
+func HandleInternalDeviceLock(w http.ResponseWriter, r *http.Request) {
+	idStr := chi.URLParam(r, "id")
+	deviceID, err := uuid.Parse(idStr)
+	if err != nil {
+		http.Error(w, "invalid uuid", http.StatusBadRequest)
+		return
+	}
+
+	// 1. Get device info
+	var udid, platform string
+	var pushToken *string
+	err = db.Pool.QueryRow(r.Context(), "SELECT udid, platform, push_token FROM devices WHERE id = $1", deviceID).Scan(&udid, &platform, &pushToken)
+	if err != nil {
+		http.Error(w, "device not found", http.StatusNotFound)
+		return
+	}
+
+	if platform == "ios" {
+		// iOS Remote Lock (One-shot command)
+		// We enqueue 'DeviceLock' in NanoMDM
+		url := fmt.Sprintf("%s/v1/enqueue/%s/DeviceLock", nanomdmApiUrl, udid)
+		req, _ := http.NewRequest(http.MethodPost, url, nil)
+		if nanomdmApiKey != "" {
+			req.SetBasicAuth("nanomdm", nanomdmApiKey)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			slog.Error("mdm lock: enqueue failed", "udid", udid, "err", err)
+			http.Error(w, "mdm fail", http.StatusInternalServerError)
+			return
+		}
+		_ = resp.Body.Close()
+		slog.Info("mdm lock: enqueued", "udid", udid)
+
+	} else if platform == "android" {
+		// Android Remote Lock (Custom FCM payload)
+		// Since we don't have FCM in Go yet, we forward this back to Python or log it
+		// For now, let's assume Python sends the FCM before calling this Go endpoint
+		// or we can add FCM here later.
+		slog.Info("android lock triggered", "id", deviceID)
+	}
+
+	w.WriteHeader(http.StatusOK)
+}
+
+func HandleInternalDeviceUnlock(w http.ResponseWriter, r *http.Request) {
+	idStr := chi.URLParam(r, "id")
+	deviceID, err := uuid.Parse(idStr)
+	if err != nil {
+		http.Error(w, "invalid uuid", http.StatusBadRequest)
+		return
+	}
+
+	// For iOS, there is no 'unlock' command (the user enters their passcode).
+	// For Android, we would send an 'unlock' FCM payload.
+	slog.Info("device unlock triggered", "id", deviceID)
+	w.WriteHeader(http.StatusOK)
+}
+
+// ── Webhook Handlers ─────────────────────────────────────────────────────────
+
 func handleAuthenticate(ctx context.Context, udid string) {
-	// 1. Get identity cert from nano_devices
 	var certPem string
 	err := db.Pool.QueryRow(ctx, "SELECT identity_cert FROM nano_devices WHERE id = $1", udid).Scan(&certPem)
 	if err != nil {
@@ -72,7 +146,6 @@ func handleAuthenticate(ctx context.Context, udid string) {
 		return
 	}
 
-	// 2. Parse cert to get pre_device_id (CN)
 	cn, err := extractCN(certPem)
 	if err != nil {
 		slog.Error("mdm authenticate: failed to extract CN", "udid", udid, "err", err)
@@ -84,7 +157,6 @@ func handleAuthenticate(ctx context.Context, udid string) {
 		return
 	}
 
-	// 3. Find enrollment token
 	var studentID uuid.UUID
 	err = db.Pool.QueryRow(ctx,
 		"SELECT student_id FROM enrollment_tokens WHERE pre_device_id = $1 AND used_at IS NULL AND expires_at > now()",
@@ -95,7 +167,6 @@ func handleAuthenticate(ctx context.Context, udid string) {
 		return
 	}
 
-	// 4. Create device
 	_, err = db.Pool.Exec(ctx,
 		"INSERT INTO devices (id, student_id, udid, platform, last_checkin, status) VALUES ($1, $2, $3, 'ios', $4, 'active') ON CONFLICT DO NOTHING",
 		preDeviceID, studentID, udid, time.Now(),
@@ -105,9 +176,7 @@ func handleAuthenticate(ctx context.Context, udid string) {
 		return
 	}
 
-	// 5. Mark token as used
 	_, _ = db.Pool.Exec(ctx, "UPDATE enrollment_tokens SET used_at = $1, device_id = $2 WHERE pre_device_id = $3", time.Now(), preDeviceID, preDeviceID)
-
 	slog.Info("mdm enrolled device", "udid", udid, "student_id", studentID)
 }
 
@@ -122,7 +191,6 @@ func handleTokenUpdate(ctx context.Context, udid string) {
 }
 
 func handleConnect(ctx context.Context, udid string, forwardedIP string) {
-	// 1. Resolve device
 	var deviceID, studentID uuid.UUID
 	err := db.Pool.QueryRow(ctx, "SELECT id, student_id FROM devices WHERE udid = $1", udid).Scan(&deviceID, &studentID)
 	if err != nil {
@@ -132,7 +200,6 @@ func handleConnect(ctx context.Context, udid string, forwardedIP string) {
 	now := time.Now()
 	_, _ = db.Pool.Exec(ctx, "UPDATE devices SET last_checkin = $1 WHERE id = $2", now, deviceID)
 
-	// 2. IP scoring (if we have an IP)
 	ip := forwardedIP
 	if ip != "" {
 		if idx := strings.LastIndex(ip, ":"); idx != -1 {
@@ -166,7 +233,6 @@ func handleCheckOut(ctx context.Context, udid string) {
 	now := time.Now()
 	_, _ = db.Pool.Exec(ctx, "UPDATE devices SET status = 'removed' WHERE id = $1", deviceID)
 
-	// Fire removed alert
 	alertID := uuid.New()
 	_, _ = db.Pool.Exec(ctx,
 		"INSERT INTO alerts (id, device_id, type, score, triggered_at, acknowledged) VALUES ($1, $2, 'removed', 4, $3, false)",
