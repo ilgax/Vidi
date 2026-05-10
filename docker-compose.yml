@@ -19,7 +19,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
-      - "127.0.0.1:5433:5432"
+      - "5433:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
@@ -40,7 +40,7 @@ services:
     build: ./services/admin
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8001:8000"
+      - "8001:8000"
     env_file: .env
     volumes:
       - ./certs:/app/certs:ro
@@ -69,7 +69,7 @@ services:
     build: ./services/core
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8002:8002"
+      - "8002:8002"
     env_file: .env
     depends_on:
       postgres:
@@ -89,7 +89,7 @@ services:
     build: ./services/dns
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8054:8053"
+      - "8054:8053"
     env_file: .env
     environment:
       BACKEND_URL: http://core:8002
@@ -117,7 +117,7 @@ services:
     build: ./services/mdm
     restart: unless-stopped
     ports:
-      - "127.0.0.1:9000:9000"
+      - "9000:9000"
     command: >
       -storage pgsql
       -storage-dsn "host=postgres user=${POSTGRES_USER} password=${POSTGRES_PASSWORD} dbname=${POSTGRES_DB} sslmode=disable"
@@ -203,5 +203,10 @@ services:
           cpus: "0.5"
 
 
+networks:
+  default:
+    name: net
+
 volumes:
   postgres_data:
+    name: postgres_data

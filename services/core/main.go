@@ -60,7 +60,8 @@ func main() {
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Timeout(60 * time.Second))
 
-	r.Get("/health", api.HandleHealth)
+	r.Get("/api/health", api.HandleHealth)
+	r.Get("/health", api.HandleHealth) // Keep root /health for Docker healthchecks
 
 	r.Post("/api/dns/log", api.HandleDnsLog)
 	r.Get("/api/dns/blocks", api.HandleGetBlocks)

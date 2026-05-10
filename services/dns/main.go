@@ -465,7 +465,8 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/dns-query", handleDoH)
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ok","service":"dns-proxy"}`))
 	})
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) {
 		cacheMu.Lock()
