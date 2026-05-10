@@ -141,12 +141,11 @@ jobs:
     strategy:
       matrix:
         service:
-          - { name: admin, path: services/admin }
-          - { name: core, path: services/core }
-          - { name: dns, path: services/dns }
-          - { name: mdm, path: services/mdm }
-          - { name: proxy, path: services/proxy }
-          - { name: web, path: dashboard }
+          - { name: admin, path: services/admin, context: ./services/admin }
+          - { name: core, path: services/core, context: ./services/core }
+          - { name: dns, path: services/dns, context: ./services/dns }
+          - { name: mdm, path: services/mdm, context: ./services/mdm }
+          - { name: proxy, path: services/proxy, context: . }
     steps:
       - uses: actions/checkout@v4
 
@@ -170,7 +169,8 @@ jobs:
       - name: Build and push Docker image
         uses: docker/build-push-action@v5
         with:
-          context: ./${{ matrix.service.path }}
+          context: ${{ matrix.service.context }}
+          file: ${{ matrix.service.path }}/Dockerfile
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
