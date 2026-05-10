@@ -23,14 +23,14 @@ $secrets = @{
 
 if ($f) {
     $envPath = Join-Path (Get-Item $PSScriptRoot).Parent.FullName ".env"
-    $examplePath = Join-Path (Get-Item $PSScriptRoot).Parent.FullName ".env.example"
+    $examplePath = Join-Path (Get-Item $PSScriptRoot).Parent.FullName "docs\.env.example"
 
     if (!(Test-Path $envPath)) {
         if (Test-Path $examplePath) {
-            Write-Host "Creating .env from .env.example..." -ForegroundColor Gray
+            Write-Host "Creating .env from docs/.env.example..." -ForegroundColor Gray
             Copy-Item $examplePath $envPath
         } else {
-            Write-Host "Error: .env or .env.example not found at $envPath" -ForegroundColor Red
+            Write-Host "Error: .env or docs/.env.example not found." -ForegroundColor Red
             return
         }
     }
