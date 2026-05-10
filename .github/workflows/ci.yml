@@ -38,7 +38,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version: "1.26.3"
 
       - name: Test dns-plugin
         run: cd dns-plugin && go test -v ./...
@@ -93,7 +93,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.25"
+          go-version: "1.26.3"
 
       - name: Vet
         run: go vet ./...
