@@ -1,23 +1,4 @@
 // Vidi DNS proxy — standalone DoH server for device monitoring.
-//
-// Each enrolled iOS device sends DoH queries to this service with an
-// X-Device-ID header (set in the .mobileconfig DNSSettings payload via
-// HTTPExtraHeaders). The proxy:
-//
-//  1. Deduplicates queries: same device+domain within 5 minutes is logged once.
-//  2. Checks active block rules: returns NXDOMAIN for blocked domains.
-//  3. Returns NXDOMAIN for use-application-dns.net (disables Firefox DoH).
-//  4. Forwards the query to 1.1.1.1 DoH and returns the response.
-//  5. Logs the query to the backend async (device never waits for the log write).
-//
-// Block rules are fetched from the backend every minute and held in memory.
-//
-// Environment variables:
-//
-//	LISTEN_ADDR   (default :8053)         — address to bind
-//	BACKEND_URL   (default http://backend:8000)
-//	DNS_UPSTREAM  (default https://1.1.1.1/dns-query)
-//	DNS_API_KEY                           — shared secret, must match backend
 package main
 
 import (
@@ -54,15 +35,9 @@ func envOr(key, def string) string {
 	return def
 }
 
-// ── Shared HTTP client ────────────────────────────────────────────────────────
-
 var httpClient = &http.Client{Timeout: 5 * time.Second}
 
 // ── Deduplication cache ───────────────────────────────────────────────────────
-//
-// Keeps a "device:domain" → expiry map in memory.
-// A query is considered a duplicate if the same device queried the same
-// root domain within the last 5 minutes. Pruned lazily on each access.
 
 const dedupTTL = 5 * time.Minute
 
@@ -71,8 +46,6 @@ var (
 	dedup   = make(map[string]time.Time)
 )
 
-// seen returns true if (deviceID, domain) was already seen within dedupTTL.
-// If not seen, it records the observation and returns false.
 func seen(deviceID, domain string) bool {
 	key := deviceID + ":" + domain
 	now := time.Now()
@@ -94,10 +67,6 @@ func seen(deviceID, domain string) bool {
 }
 
 // ── DNS response cache ─────────────────────────────────────────────────────────
-//
-// Caches upstream responses keyed by (name, type) to avoid redundant upstream
-// queries. Entries expire based on the minimum TTL from the answer section,
-// capped at maxCacheTTL (5 minutes). Pruned lazily on each insert.
 
 const maxCacheTTL = 5 * time.Minute
 
@@ -111,10 +80,10 @@ var (
 	cacheMu sync.Mutex
 	cache   = make(map[string]cEntry)
 
-	metricsMu     sync.Mutex
-	cacheHits     int64
-	cacheMisses   int64
-	cacheStores   int64
+	metricsMu   sync.Mutex
+	cacheHits   int64
+	cacheMisses int64
+	cacheStores int64
 )
 
 func lookupCache(key string) ([]byte, bool) {
@@ -164,23 +133,19 @@ func storeCache(key string, data []byte, ttl time.Duration) {
 }
 
 func minTTL(msg *dns.Msg) time.Duration {
-	min := uint32(0)
+	minVal := uint32(0)
 	for _, rr := range msg.Answer {
-		if h := rr.Header(); h != nil && h.TTL > 0 && (min == 0 || h.TTL < min) {
-			min = h.TTL
+		if h := rr.Header(); h != nil && h.TTL > 0 && (minVal == 0 || h.TTL < minVal) {
+			minVal = h.TTL
 		}
 	}
-	if min == 0 {
+	if minVal == 0 {
 		return 0
 	}
-	return time.Duration(min) * time.Second
+	return time.Duration(minVal) * time.Second
 }
 
 // ── Block rules cache ─────────────────────────────────────────────────────────
-//
-// Fetched from GET /api/dns/blocks every minute.
-// Global rules (device_id == nil) apply to every device.
-// Per-device rules apply to a specific device UUID.
 
 type blockEntry struct {
 	Domain   string  `json:"domain"`
@@ -189,8 +154,8 @@ type blockEntry struct {
 
 var (
 	blockMu      sync.RWMutex
-	globalBlocks = make(map[string]struct{})            // domain → applies everywhere
-	deviceBlocks = make(map[string]map[string]struct{}) // device_id → domain set
+	globalBlocks = make(map[string]struct{})
+	deviceBlocks = make(map[string]map[string]struct{})
 )
 
 func refreshBlocks() bool {
@@ -206,7 +171,7 @@ func refreshBlocks() bool {
 		slog.Error("blocks: fetch failed", "err", err)
 		return false
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	var result struct {
 		Data []blockEntry `json:"data"`
@@ -252,13 +217,6 @@ func isBlocked(deviceID, domain string) bool {
 	return false
 }
 
-// ── Root domain extraction ────────────────────────────────────────────────────
-//
-// Strips subdomains to the registrable domain using a simple last-two-labels
-// heuristic. Accurate for the vast majority of consumer domains (instagram.com,
-// tiktok.com, etc.). Does not handle multi-part TLDs like .co.uk correctly —
-// use golang.org/x/net/publicsuffix if that matters.
-
 func rootDomain(name string) string {
 	name = strings.TrimSuffix(name, ".")
 	parts := strings.Split(name, ".")
@@ -286,7 +244,7 @@ func forwardUpstream(msg *dns.Msg) (*dns.Msg, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -304,14 +262,45 @@ type logPayload struct {
 	DeviceID string `json:"device_id"`
 	Domain   string `json:"domain"`
 	Blocked  bool   `json:"blocked"`
+	IP       string `json:"ip,omitempty"`
 }
 
-func logQuery(deviceID, domain string, blocked bool) {
-	body, _ := json.Marshal(logPayload{DeviceID: deviceID, Domain: domain, Blocked: blocked})
+var logChan = make(chan logPayload, 1000)
 
+func startLogWorker() {
+	go func() {
+		var batch []logPayload
+		ticker := time.NewTicker(3 * time.Second)
+		maxBatch := 50
+
+		sendBatch := func() {
+			if len(batch) == 0 {
+				return
+			}
+			for _, item := range batch {
+				sendSingleLog(item)
+			}
+			batch = nil
+		}
+
+		for {
+			select {
+			case item := <-logChan:
+				batch = append(batch, item)
+				if len(batch) >= maxBatch {
+					sendBatch()
+				}
+			case <-ticker.C:
+				sendBatch()
+			}
+		}
+	}()
+}
+
+func sendSingleLog(payload logPayload) {
+	body, _ := json.Marshal(payload)
 	req, err := http.NewRequest(http.MethodPost, backendURL+"/api/dns/log", bytes.NewReader(body))
 	if err != nil {
-		slog.Error("log: build request", "err", err)
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -319,10 +308,17 @@ func logQuery(deviceID, domain string, blocked bool) {
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		slog.Error("log: request failed", "err", err)
 		return
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
+}
+
+func queueLog(deviceID, domain, ip string, blocked bool) {
+	select {
+	case logChan <- logPayload{DeviceID: deviceID, Domain: domain, IP: ip, Blocked: blocked}:
+	default:
+		slog.Warn("log: buffer full, dropping log", "domain", domain)
+	}
 }
 
 // ── DoH handler ───────────────────────────────────────────────────────────────
@@ -331,8 +327,20 @@ func nxdomain(query *dns.Msg) []byte {
 	reply := new(dns.Msg)
 	dnsutil.SetReply(reply, query)
 	reply.Rcode = dns.RcodeNameError
-	reply.Pack()
+	_ = reply.Pack()
 	return reply.Data
+}
+
+func getClientIP(r *http.Request) string {
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		parts := strings.Split(xff, ",")
+		return strings.TrimSpace(parts[0])
+	}
+	addr := r.RemoteAddr
+	if idx := strings.LastIndex(addr, ":"); idx != -1 {
+		return addr[:idx]
+	}
+	return addr
 }
 
 func handleDoH(w http.ResponseWriter, r *http.Request) {
@@ -341,9 +349,8 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing X-Device-ID", http.StatusBadRequest)
 		return
 	}
+	clientIP := getClientIP(r)
 
-	// RFC 8484: DoH uses POST with application/dns-message body.
-	// iOS always uses POST; GET support is omitted intentionally.
 	body, err := io.ReadAll(io.LimitReader(r.Body, 4096))
 	if err != nil || len(body) == 0 {
 		http.Error(w, "bad body", http.StatusBadRequest)
@@ -363,12 +370,9 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 
 	domain := rootDomain(msg.Question[0].Header().Name)
 
-	// Canary domain: returning NXDOMAIN here causes Firefox to automatically
-	// disable its internal DoH resolver (use-application-dns.net is Firefox's
-	// canary check — NXDOMAIN = "network policy disables DoH").
 	if domain == "use-application-dns.net" {
 		w.Header().Set("Content-Type", "application/dns-message")
-		w.Write(nxdomain(msg))
+		_, _ = w.Write(nxdomain(msg))
 		return
 	}
 
@@ -376,21 +380,20 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 
 	if blocked {
 		if !seen(deviceID, domain) {
-			go logQuery(deviceID, domain, true)
+			queueLog(deviceID, domain, clientIP, true)
 		}
 		w.Header().Set("Content-Type", "application/dns-message")
-		w.Write(nxdomain(msg))
+		_, _ = w.Write(nxdomain(msg))
 		return
 	}
 
-	// Check response cache before hitting upstream.
 	cKey := fmt.Sprintf("%s_%d", strings.ToLower(msg.Question[0].Header().Name), dns.RRToType(msg.Question[0]))
 	if cached, ok := lookupCache(cKey); ok {
 		if !seen(deviceID, domain) {
-			go logQuery(deviceID, domain, false)
+			queueLog(deviceID, domain, clientIP, false)
 		}
 		w.Header().Set("Content-Type", "application/dns-message")
-		w.Write(cached)
+		_, _ = w.Write(cached)
 		return
 	}
 
@@ -401,13 +404,12 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Cache successful responses.
 	if ttl := minTTL(reply); ttl > 0 {
 		storeCache(cKey, reply.Data, ttl)
 	}
 
 	if !seen(deviceID, domain) {
-		go logQuery(deviceID, domain, false)
+		queueLog(deviceID, domain, clientIP, false)
 	}
 
 	if err := reply.Pack(); err != nil {
@@ -416,15 +418,15 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/dns-message")
-	w.Write(reply.Data)
+	_, _ = w.Write(reply.Data)
 }
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 
 func main() {
 	slog.Info("Vidi DNS proxy starting", "addr", listenAddr)
+	startLogWorker()
 
-	// Sentry error tracking
 	if dsn := os.Getenv("SENTRY_DSN"); dsn != "" {
 		if err := sentry.Init(sentry.ClientOptions{
 			Dsn:              dsn,
@@ -442,8 +444,6 @@ func main() {
 		}
 	}
 
-	// Initial block rules load — retry up to 10 times with 3s backoff in case
-	// the backend is still warming up despite the Docker healthcheck.
 	go func() {
 		for range 10 {
 			if refreshBlocks() {
@@ -479,9 +479,9 @@ func main() {
 		}
 
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"cache_size":  cacheSize,
-			"cache_hits":  hits,
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"cache_size":   cacheSize,
+			"cache_hits":   hits,
 			"cache_misses": misses,
 			"cache_stores": stores,
 			"hit_pct":      fmt.Sprintf("%.1f", hitPct),
