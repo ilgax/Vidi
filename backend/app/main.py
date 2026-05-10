@@ -16,7 +16,6 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.config import settings
 from app.core.limiter import limiter
-from app.core.logging_config import setup_logging
 from app.core.security import hash_password
 from app.database import async_session_factory, engine
 from app.models.user import User
@@ -24,10 +23,6 @@ from app.schemas import DataResponse
 from app.services.monitor_service import start_monitor
 
 # ── Sentry ────────────────────────────────────────────────────────────────────
-import logging
-
-import sentry_sdk
-from sentry_sdk.integrations.logging import LoggingIntegration
 
 logger = logging.getLogger(__name__)
 
