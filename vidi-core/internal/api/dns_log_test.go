@@ -14,9 +14,21 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+type MockRow struct {
+	ScanFunc func(dest ...any) error
+}
+
+func (m *MockRow) Scan(dest ...any) error {
+	if m.ScanFunc != nil {
+		return m.ScanFunc(dest...)
+	}
+	return nil
+}
+
 type MockDB struct {
-	ExecFunc  func(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
-	QueryFunc func(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	ExecFunc     func(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+	QueryFunc    func(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRowFunc func(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
 func (m *MockDB) Exec(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
@@ -25,6 +37,10 @@ func (m *MockDB) Exec(_ context.Context, _ string, _ ...any) (pgconn.CommandTag,
 
 func (m *MockDB) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
 	return nil, nil
+}
+
+func (m *MockDB) QueryRow(_ context.Context, _ string, _ ...any) pgx.Row {
+	return &MockRow{}
 }
 
 func (m *MockDB) Ping(_ context.Context) error { return nil }

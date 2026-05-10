@@ -44,6 +44,9 @@ func main() {
 	r.Get("/health", api.HandleHealth)
 
 	r.Post("/api/dns/log", api.HandleDnsLog)
+	r.Get("/api/dns/blocks", api.HandleGetBlocks)
+	r.Post("/api/mdm/event", api.HandleMdmEvent)
+	r.Post("/api/mdm/checkin", api.HandleCheckin)
 
 	r.Get("/api/ws", api.HandleWebSocket)
 	r.Post("/internal/broadcast", api.HandleInternalBroadcast)
