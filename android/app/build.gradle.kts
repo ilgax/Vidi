@@ -32,6 +32,9 @@ android {
                 "proguard-rules.pro"
             )
             buildConfigField("String", "API_BASE_URL", "\"https://panel.sayackac.net\"")
+            
+            // Disable PNG crunching which can fail in CI
+            isCrunchPngs = false
         }
         debug {
             buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8000\"")
