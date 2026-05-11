@@ -20,7 +20,7 @@ class TokenCreate(BaseModel):
 class EnrollRequest(BaseModel):
     token: str
     udid: str
-    platform: str
+    platform: str = "android"
     name: str | None = None
     model: str | None = None
     os_version: str | None = None
