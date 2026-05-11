@@ -190,6 +190,7 @@ jobs:
           - { name: dns, path: services/dns, context: ./services/dns }
           - { name: mdm, path: services/mdm, context: ./services/mdm }
           - { name: proxy, path: services/proxy, context: . }
+          - { name: backup, path: scripts, context: ./scripts }
     steps:
       - uses: actions/checkout@v4
 

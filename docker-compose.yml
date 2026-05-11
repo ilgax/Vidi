@@ -190,7 +190,7 @@ services:
     image: ghcr.io/ilgax/vidi-backup:latest
     build:
       context: ./scripts
-      dockerfile: Dockerfile.backup
+      dockerfile: Dockerfile
     env_file: .env
     environment:
       POSTGRES_HOST: postgres
