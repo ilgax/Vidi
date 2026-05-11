@@ -94,6 +94,9 @@ dependencies {
     // Image Loading
     implementation(libs.coil.compose)
 
+    // DNS Parsing
+    implementation(libs.dnsjava)
+
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)

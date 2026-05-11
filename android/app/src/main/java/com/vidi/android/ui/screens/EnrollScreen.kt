@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -38,6 +39,7 @@ import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
+import com.vidi.android.R
 import com.vidi.android.data.api.ApiClient
 import com.vidi.android.data.api.EnrollRequestBody
 import com.vidi.android.data.local.DeviceStore
@@ -134,16 +136,16 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                             onEnrollSuccess()
                         }
                     } else {
-                        errorMsg = "Invalid response from server"
+                        errorMsg = context.getString(R.string.invalid_response_server)
                         isProcessing = false
                     }
                 } else {
-                    errorMsg = "Enrollment failed: ${response.code()}"
+                    errorMsg = context.getString(R.string.enrollment_failed, response.code().toString())
                     isProcessing = false
                 }
             } catch (e: Exception) {
                 Log.e("EnrollScreen", "Enroll error", e)
-                errorMsg = "Network error: ${e.localizedMessage}"
+                errorMsg = context.getString(R.string.network_error, e.localizedMessage ?: "Unknown")
                 isProcessing = false
             }
         }
@@ -219,7 +221,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                 }
                 
                 Text(
-                    "Scan QR Code to Enroll",
+                    stringResource(R.string.scan_qr_to_enroll),
                     color = Color.White,
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = 64.dp)
@@ -232,9 +234,9 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Text("Camera permission is required to scan the enrollment QR code.", textAlign = TextAlign.Center, modifier = Modifier.padding(16.dp))
+                Text(stringResource(R.string.camera_permission_required), textAlign = TextAlign.Center, modifier = Modifier.padding(16.dp))
                 Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
-                    Text("Grant Permission")
+                    Text(stringResource(R.string.grant_permission))
                 }
             }
         }
@@ -249,7 +251,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator(color = Color.White)
                     Spacer(modifier = Modifier.height(16.dp))
-                    Text("Enrolling...", color = Color.White)
+                    Text(stringResource(R.string.enrolling), color = Color.White)
                 }
             }
         }

@@ -36,6 +36,15 @@
             </intent-filter>
         </service>
 
+        <service android:name=".worker.VidiVpnService"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:foregroundServiceType="specialUse"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
+
         <activity
             android:name=".ui.LockActivity"
             android:exported="false"

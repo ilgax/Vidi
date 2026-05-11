@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -97,7 +98,7 @@ class LockActivity : ComponentActivity() {
                         Spacer(modifier = Modifier.height(32.dp))
                         
                         Text(
-                            text = "Focus Mode Active",
+                            text = stringResource(R.string.focus_mode_active),
                             style = MaterialTheme.typography.displaySmall,
                             fontWeight = FontWeight.Black,
                             color = MaterialTheme.colorScheme.error
@@ -120,12 +121,12 @@ class LockActivity : ComponentActivity() {
                             try {
                                 val dt = ZonedDateTime.parse(untilStr)
                                 val formatter = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
-                                "Scheduled until ${dt.format(formatter)}"
+                                stringResource(R.string.scheduled_until, dt.format(formatter))
                             } catch (e: Exception) {
-                                "Scheduled lock active"
+                                stringResource(R.string.scheduled_lock_active)
                             }
                         } else {
-                            "Locked indefinitely"
+                            stringResource(R.string.locked_indefinitely)
                         }
                         
                         Text(
@@ -139,7 +140,7 @@ class LockActivity : ComponentActivity() {
                         Spacer(modifier = Modifier.weight(1f))
                         
                         Text(
-                            text = "Please focus on your studies.\nContact instructor to unlock.",
+                            text = stringResource(R.string.focus_instructions),
                             style = MaterialTheme.typography.bodyMedium,
                             textAlign = TextAlign.Center,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
