@@ -8,7 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"vidi-core/internal/db"
+	"core/internal/db"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"

@@ -364,7 +364,7 @@ async def lock_device(
     except Exception:
         logger.exception("Failed to notify core service of device lock")
 
-    await audit(session, teacher, "device_lock", {"device_id": str(device_id), "duration": body.duration_mins}) 
+    await audit(session, actor=teacher, action="device_lock", details={"device_id": str(device_id), "duration": body.duration_mins}) 
     return DataResponse(data=DeviceRead.model_validate(device))
 
 
@@ -395,7 +395,7 @@ async def unlock_device(
     except Exception:
         logger.exception("Failed to notify core service of device unlock")
 
-    await audit(session, teacher, "device_unlock", {"device_id": str(device_id)})
+    await audit(session, actor=teacher, action="device_unlock", details={"device_id": str(device_id)})
     return DataResponse(data=DeviceRead.model_validate(device))
 
 # ── DNS logs ──────────────────────────────────────────────────────────────────

@@ -5,7 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 
-	"vidi-core/internal/db"
+	"core/internal/db"
 )
 
 type BlockRule struct {
