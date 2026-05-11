@@ -8,7 +8,7 @@ import (
 	"os"
 	"time"
 
-	"vidi-core/internal/db"
+	"core/internal/db"
 
 	"github.com/google/uuid"
 )

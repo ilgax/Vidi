@@ -1,4 +1,4 @@
-module vidi-core
+module core
 
 go 1.26.3
 

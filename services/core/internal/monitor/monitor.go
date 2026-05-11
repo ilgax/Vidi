@@ -7,7 +7,7 @@ import (
 	"os"
 	"time"
 
-	"vidi-core/internal/db"
+	"core/internal/db"
 
 	"github.com/google/uuid"
 )
@@ -72,7 +72,8 @@ func runMonitorTask() {
 }
 
 func pokeDevice(udid, platform string, pushToken *string) error {
-	if platform == "ios" {
+	switch platform {
+	case "ios":
 		req, err := http.NewRequest(http.MethodPut, nanomdmApiUrl+"/v1/push/"+udid, nil)
 		if err != nil {
 			return err
@@ -87,9 +88,11 @@ func pokeDevice(udid, platform string, pushToken *string) error {
 		}
 		_ = resp.Body.Close()
 		slog.Debug("poked ios device", "udid", udid)
-	} else if platform == "android" && pushToken != nil {
-		// Forward FCM poke to vidi-admin (Python) since it has the firebase-admin SDK
-		// Or we could implement FCM in Go later. For v1, let's keep it simple.
+	case "android":
+		if pushToken != nil {
+			// Forward FCM poke to vidi-admin (Python) since it has the firebase-admin SDK
+			// Or we could implement FCM in Go later. For v1, let's keep it simple.
+		}
 	}
 	return nil
 }

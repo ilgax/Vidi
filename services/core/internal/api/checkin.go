@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"vidi-core/internal/db"
-	"vidi-core/internal/intel"
+	"core/internal/db"
+	"core/internal/intel"
 
 	"github.com/google/uuid"
 )

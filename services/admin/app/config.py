@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     # Internal URL for the Go Core service
     CORE_API_URL: str = "http://core:8002"
 
+    R2_BUCKET_NAME: str = "vidi-backups"
+    R2_ACCESS_KEY_ID: str | None = None
+    R2_SECRET_ACCESS_KEY: str | None = None
+    R2_ENDPOINT: str | None = None
+
     # WebAuthn / Passkey settings
     # RP_ID must match the domain the dashboard is served from (no port, no protocol)
     RP_ID: str = "localhost"

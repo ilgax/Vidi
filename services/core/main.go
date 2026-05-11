@@ -9,9 +9,9 @@ import (
 	"syscall"
 	"time"
 
-	"vidi-core/internal/api"
-	"vidi-core/internal/db"
-	"vidi-core/internal/monitor"
+	"core/internal/api"
+	"core/internal/db"
+	"core/internal/monitor"
 
 	"github.com/getsentry/sentry-go"
 	sentryhttp "github.com/getsentry/sentry-go/http"
