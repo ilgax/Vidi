@@ -94,6 +94,8 @@ services:
     environment:
       BACKEND_URL: http://core:8002
     depends_on:
+      postgres:
+        condition: service_healthy
       core:
         condition: service_started
     healthcheck:

@@ -3,6 +3,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"codeberg.org/miekg/dns/dnsutil"
 	"github.com/getsentry/sentry-go"
 	sentryhttp "github.com/getsentry/sentry-go/http"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // ── Config ────────────────────────────────────────────────────────────────────
@@ -26,6 +28,7 @@ var (
 	backendURL = envOr("BACKEND_URL", "http://backend:8000")
 	upstream   = envOr("DNS_UPSTREAM", "https://1.1.1.1/dns-query")
 	apiKey     = envOr("DNS_API_KEY", "")
+	dbUrl      = envOr("DATABASE_URL", "")
 )
 
 func envOr(key, def string) string {
@@ -35,7 +38,47 @@ func envOr(key, def string) string {
 	return def
 }
 
-var httpClient = &http.Client{Timeout: 5 * time.Second}
+var (
+	httpClient = &http.Client{Timeout: 5 * time.Second}
+	dbPool     *pgxpool.Pool
+)
+
+func initDB() error {
+	if dbUrl == "" {
+		return fmt.Errorf("DATABASE_URL not set")
+	}
+
+	dsn := dbUrl
+	if strings.HasPrefix(dsn, "postgresql+") {
+		idx := strings.Index(dsn, ":")
+		if idx != -1 {
+			dsn = "postgres" + dsn[idx:]
+		}
+	}
+
+	config, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return fmt.Errorf("invalid DSN: %w", err)
+	}
+
+	var pool *pgxpool.Pool
+	maxRetries := 10
+	for i := 0; i < maxRetries; i++ {
+		pool, err = pgxpool.NewWithConfig(context.Background(), config)
+		if err == nil {
+			if err = pool.Ping(context.Background()); err == nil {
+				slog.Info("dns-proxy database connected successfully")
+				dbPool = pool
+				return nil
+			}
+		}
+
+		slog.Warn("database not ready, retrying...", "attempt", i+1, "err", err)
+		time.Sleep(3 * time.Second)
+	}
+
+	return fmt.Errorf("failed to connect to database: %w", err)
+}
 
 // ── Deduplication cache ───────────────────────────────────────────────────────
 
@@ -446,6 +489,12 @@ func main() {
 			defer sentry.Flush(2 * time.Second)
 			slog.Info("Sentry initialized")
 		}
+	}
+
+	if err := initDB(); err != nil {
+		slog.Error("failed to initialize database", "err", err)
+		// We don't exit here. The DNS proxy can still forward queries even if the DB is down,
+		// it just won't be able to fetch block rules.
 	}
 
 	go func() {
