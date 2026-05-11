@@ -6,7 +6,7 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [master]
-  workflow_dispatch: {} # Explicitly allow manual triggering
+  workflow_dispatch: {} # Manual trigger button
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -112,7 +112,6 @@ jobs:
   dashboard-check:
     runs-on: ubuntu-latest
     needs: go-tests
-    if: (github.event_name != 'workflow_dispatch' || inputs.run_dashboard) && !cancelled()
     defaults:
       run:
         working-directory: dashboard
@@ -237,19 +236,6 @@ jobs:
           echo "POSTGRES_PASSWORD=ci" >> .env
           echo "DEV_PASSWORD=ci" >> .env
           echo "DNS_API_KEY=ci" >> .env
-          echo "NANOMDM_WEBHOOK_KEY=ci" >> .env
-          echo "NANOMDM_API_KEY=ci" >> .env
-
-      - name: Create dummy certs
-        run: |
-          mkdir -p certs
-          openssl genrsa -out certs/vidi_ca.key 2048
-          openssl req -new -x509 -key certs/vidi_ca.key -out certs/vidi_ca.crt -days 1 -subj "/CN=Vidi CA"
-
-      - name: Build all images
-        run: docker compose build
-: docker compose build
- echo "DNS_API_KEY=ci" >> .env
           echo "NANOMDM_WEBHOOK_KEY=ci" >> .env
           echo "NANOMDM_API_KEY=ci" >> .env
 
