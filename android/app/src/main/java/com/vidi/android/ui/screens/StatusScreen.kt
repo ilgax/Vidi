@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -90,10 +91,10 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
             if (isEnrolled) {
                 // Status Badge
                 val (badgeColor, statusText) = when (status) {
-                    "active" -> Color(0xFF4CAF50) to "Active"
-                    "silent" -> Color(0xFFFFC107) to "Silent"
-                    "vpn_suspected" -> Color(0xFFF44336) to "Flagged"
-                    else -> Color.Gray to "Monitoring"
+                    "active" -> Color(0xFF4CAF50) to stringResource(R.string.status_active)
+                    "silent" -> Color(0xFFFFC107) to stringResource(R.string.status_silent)
+                    "vpn_suspected" -> Color(0xFFF44336) to stringResource(R.string.status_flagged)
+                    else -> Color.Gray to stringResource(R.string.status_monitoring)
                 }
 
                 Box(
@@ -105,7 +106,7 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
                 }
             } else {
                 Text(
-                    "Device Not Enrolled",
+                    stringResource(R.string.device_not_enrolled),
                     color = Color.Gray,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Medium
@@ -115,63 +116,27 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
             Spacer(modifier = Modifier.weight(1f))
 
             if (isEnrolled) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(
-                        onClick = {
-                            if (!isCheckingIn) {
-                                isCheckingIn = true
-                                coroutineScope.launch {
-                                    try {
-                                        val body = CheckinRequestBody(
-                                            os_version = DeviceInfo.osVersion,
-                                            model = DeviceInfo.model,
-                                            name = DeviceInfo.deviceName
-                                        )
-                                        val response = withContext(Dispatchers.IO) { ApiClient.api.checkin(body) }
-                                        if (response.isSuccessful) {
-                                            response.body()?.data?.status?.let { deviceStore.saveStatus(it) }
-                                            Toast.makeText(context, "Check-in successful", Toast.LENGTH_SHORT).show()
-                                        } else if (response.code() == 404) {
-                                            deviceStore.clear()
-                                            onNavigateToEnroll()
-                                        }
-                                    } catch (e: Exception) {
-                                        Toast.makeText(context, "Network error", Toast.LENGTH_SHORT).show()
-                                    } finally {
-                                        isCheckingIn = false
-                                    }
-                                }
-                            }
-                        },
-                        enabled = !isCheckingIn,
-                        modifier = Modifier.weight(1.5f)
-                    ) {
-                        if (isCheckingIn) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
+                Button(
+                    onClick = {
+                        val vpnIntent = android.net.VpnService.prepare(context)
+                        if (vpnIntent != null) {
+                            (context as android.app.Activity).startActivityForResult(vpnIntent, 0)
                         } else {
-                            Text("Check-in")
+                            val intent = Intent(context, com.vidi.android.worker.VidiVpnService::class.java)
+                            context.startService(intent)
+                            Toast.makeText(context, context.getString(R.string.monitoring_started), Toast.LENGTH_SHORT).show()
                         }
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            coroutineScope.launch {
-                                deviceStore.clear()
-                                WorkManager.getInstance(context).cancelUniqueWork("heartbeat_worker")
-                                withContext(Dispatchers.Main) { onNavigateToEnroll() }
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Unenroll", color = MaterialTheme.colorScheme.error)
-                    }
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp)
+                ) {
+                    Text(stringResource(R.string.enable_monitoring_vpn))
                 }
             } else {
                 Button(
                     onClick = onNavigateToEnroll,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Enroll Device")
+                    Text(stringResource(R.string.enroll_device))
                 }
             }
 
@@ -180,12 +145,12 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
             // Device ID at the very bottom
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    "Device ID", 
+                    stringResource(R.string.device_id_label), 
                     style = MaterialTheme.typography.labelSmall, 
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                 )
                 Text(
-                    deviceId ?: "Unassigned", 
+                    deviceId ?: stringResource(R.string.unassigned), 
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                     fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,

@@ -92,12 +92,17 @@ async def download_profile(
     )
     student_name: str = student_result.scalar_one_or_none() or "Unknown"
 
+    # Detect language from Accept-Language header
+    accept_lang = request.headers.get("Accept-Language", "en")
+    lang = "tr" if "tr" in accept_lang.lower() else "en"
+
     profile_bytes = generate_profile(
         pre_device_id=enrollment.pre_device_id,
         doh_domain=settings.DNS_DOMAIN,
         student_name=student_name,
         mdm_server_url=settings.MDM_SERVER_URL,
         identity_p12=enrollment.identity_p12,
+        lang=lang,
     )
 
     logger.info(
@@ -108,10 +113,11 @@ async def download_profile(
     )
 
     return Response(
-        content=profile_bytes,
+        content=p12,
         media_type="application/x-apple-aspen-config",
-        headers={"Content-Disposition": 'attachment; filename="vidi.mobileconfig"'},
+        headers={"Content-Disposition": 'attachment; filename="sayackacnet.mobileconfig"'},
     )
+
 
 
 # ── NanoMDM webhook ───────────────────────────────────────────────────────────
@@ -418,8 +424,8 @@ async def _handle_checkout(
             from app.services.fcm import send_push
             await send_push(
                 fcm_token=teacher_fcm_token,
-                title="Vidi — Profile Removed",
-                body=f"Device {device.name or device.id} removed its MDM profile.",
+                title="Sayaç Kaç Net — Profil Kaldırıldı",
+                body=f"{device.name or device.id} isimli cihaz izleme profilini kaldırdı.",
             )
 
     await session.commit()

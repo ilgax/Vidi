@@ -1,0 +1,37 @@
+<resources>
+    <string name="app_name">Sayaç Kaç Net</string>
+    
+    <!-- Status Screen -->
+    <string name="status_active">Aktif</string>
+    <string name="status_silent">Sessiz</string>
+    <string name="status_flagged">Uyarı</string>
+    <string name="status_monitoring">İzleniyor</string>
+    <string name="device_not_enrolled">Cihaz Kayıtlı Değil</string>
+    <string name="enable_monitoring_vpn">İzlemeyi Başlat (VPN)</string>
+    <string name="enroll_device">Cihazı Kaydet</string>
+    <string name="monitoring_started">İzleme başladı</string>
+    <string name="device_id_label">Cihaz Kimliği</string>
+    <string name="unassigned">Atanmadı</string>
+
+    <!-- Enroll Screen -->
+    <string name="scan_qr_to_enroll">Kayıt için QR Kodu Taratın</string>
+    <string name="camera_permission_required">Kayıt QR kodunu taratmak için kamera izni gereklidir.</string>
+    <string name="grant_permission">İzin Ver</string>
+    <string name="enrolling">Kaydediliyor…</string>
+    <string name="invalid_response_server">Sunucudan geçersiz yanıt</string>
+    <string name="enrollment_failed">Kayıt başarısız: %1$s</string>
+    <string name="network_error">Ağ hatası: %1$s</string>
+
+    <!-- Lock Screen -->
+    <string name="focus_mode_active">Odaklanma Modu Aktif</string>
+    <string name="scheduled_until">Şu zamana kadar planlandı: %1$s</string>
+    <string name="scheduled_lock_active">Planlı kilit aktif</string>
+    <string name="locked_indefinitely">Süresiz kilitlendi</string>
+    <string name="focus_instructions">Lütfen derslerinize odaklanın.\nKilidi açmak için eğitmenle iletişime geçin.</string>
+
+    <!-- VPN Service -->
+    <string name="vpn_notification_title">İzleme Aktif</string>
+    <string name="vpn_notification_text">DNS koruması çalışıyor.</string>
+    <string name="vpn_revoke_message">VPN İzleme Devre Dışı Bırakıldı.</string>
+    <string name="vpn_session_name">Güvenli İzleme</string>
+</resources>

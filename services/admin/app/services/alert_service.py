@@ -190,10 +190,16 @@ async def score_checkin(
         # FCM push for high-score alerts
         if score >= settings.FCM_THRESHOLD and teacher_fcm_token:
             from app.services.fcm import send_push
+            alert_name = {
+                "vpn_suspected": "VPN Şüphesi",
+                "silent": "Sessizlik",
+                "removed": "Kaldırıldı"
+            }.get(alert_type, alert_type.replace('_', ' '))
+            
             await send_push(
                 fcm_token=teacher_fcm_token,
-                title="Vidi — High-Risk Alert",
-                body=f"Device {device.name or device.id} scored {score} ({alert_type.replace('_', ' ')})",
+                title="Sayaç Kaç Net — Yüksek Risk Uyarısı",
+                body=f"{device.name or device.id} isimli cihaz {score} puan aldı ({alert_name})",
             )
 
     return score

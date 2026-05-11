@@ -3,7 +3,7 @@
     <!-- Sidebar -->
     <aside class="w-48 bg-white dark:bg-gray-800 border-r border-gray-200 dark:border-gray-700 flex flex-col shrink-0">
       <div class="px-4 py-4 border-b border-gray-200 dark:border-gray-700">
-        <span class="font-semibold text-gray-800 dark:text-gray-100 tracking-tight">Vidi</span>
+        <span class="font-bold text-gray-800 dark:text-gray-100 tracking-wider uppercase text-xs">Sayaç Kaç Net</span>
       </div>
       <nav class="flex-1 px-2 py-3 space-y-1">
         <RouterLink to="/" class="nav-link">Overview</RouterLink>
@@ -91,7 +91,7 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null
 onForegroundMessage((payload) => {
   if (toastTimer) clearTimeout(toastTimer)
   fcmToast.value = {
-    title: payload.notification?.title ?? 'Vidi Alert',
+    title: payload.notification?.title ?? 'Sayaç Kaç Net Alert',
     body: payload.notification?.body ?? '',
   }
   toastTimer = setTimeout(() => { fcmToast.value = null }, 6000)

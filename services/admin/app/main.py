@@ -138,20 +138,20 @@ async def _seed_dev_account() -> User:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    logger.info("Vidi backend starting up")
+    logger.info("Backend starting up")
     await _seed_dev_account()
     start_monitor()
     yield
     await engine.dispose()
-    logger.info("Vidi backend shutting down")
+    logger.info("Backend shutting down")
 
 
 # ── App ───────────────────────────────────────────────────────────────────────
 
 app = FastAPI(
     title="Vidi",
-    description="Student device monitoring platform - 見張る",
-    version="0.1.0",
+    description="Student device monitoring platform",
+    version="0.5.0",
     docs_url="/api/docs",
     redoc_url="/api/redoc",
     openapi_url="/api/openapi.json",

@@ -1,6 +1,6 @@
 {
-  "name": "Vidi Dashboard",
-  "short_name": "Vidi",
+  "name": "Sayaç Kaç Net Dashboard",
+  "short_name": "Sayaç Kaç Net",
   "description": "Student device monitoring and coaching platform.",
   "start_url": "/",
   "display": "standalone",
