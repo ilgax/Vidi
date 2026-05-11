@@ -22,7 +22,7 @@ class TestGenerateProfile:
         )
         profile = plistlib.loads(profile_bytes)
 
-        assert profile["PayloadDisplayName"] == "Vidi — John Doe"
+        assert profile["PayloadDisplayName"] == "Sayaç Kaç Net — John Doe"
         assert profile["PayloadOrganization"] == "Vidi"
         assert profile["PayloadType"] == "Configuration"
 
