@@ -113,7 +113,7 @@ async def download_profile(
     )
 
     return Response(
-        content=p12,
+        content=profile_bytes,
         media_type="application/x-apple-aspen-config",
         headers={"Content-Disposition": 'attachment; filename="sayackacnet.mobileconfig"'},
     )
