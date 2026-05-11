@@ -37,7 +37,9 @@ android {
             isCrunchPngs = false
         }
         debug {
-            buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8000\"")
+            val isCi = System.getenv("CI") == "true"
+            val baseUrl = if (isCi) "\"https://panel.sayackac.net\"" else "\"http://10.0.2.2:8000\""
+            buildConfigField("String", "API_BASE_URL", baseUrl)
         }
     }
     compileOptions {
