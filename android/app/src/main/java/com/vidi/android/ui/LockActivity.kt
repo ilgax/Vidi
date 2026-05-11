@@ -118,11 +118,18 @@ class LockActivity : ComponentActivity() {
                         }
                         
                         val timeMessage = if (untilStr != null && untilStr != "none" && untilStr != "indefinite") {
+                            var formattedDate: String? = null
                             try {
                                 val dt = ZonedDateTime.parse(untilStr)
                                 val formatter = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
-                                stringResource(R.string.scheduled_until, dt.format(formatter))
+                                formattedDate = dt.format(formatter)
                             } catch (e: Exception) {
+                                // Fallback handled below
+                            }
+                            
+                            if (formattedDate != null) {
+                                stringResource(R.string.scheduled_until, formattedDate)
+                            } else {
                                 stringResource(R.string.scheduled_lock_active)
                             }
                         } else {
