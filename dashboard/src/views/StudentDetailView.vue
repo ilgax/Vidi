@@ -226,12 +226,12 @@ interface Device {
   last_ip_type: string | null
   last_asn: string | null
   blocked_count: number
-  studentId: string
+  student_id: string
 }
 
 interface Schedule {
   id: string
-  studentId: string
+  student_id: string
   days_of_week: number[]
   start_time: string
   end_time: string
@@ -291,8 +291,8 @@ async function load() {
   ])
 
   student.value = sRes.data.data
-  devices.value = (dRes.data.data as Device[]).filter(d => d.studentId === id)
-  schedules.value = (schRes.data.data as Schedule[]).filter(s => s.studentId === id)
+  devices.value = (dRes.data.data as Device[]).filter(d => d.student_id === id)
+  schedules.value = (schRes.data.data as Schedule[]).filter(s => s.student_id === id)
   stats.value = stRes.data.data || {}
   dnsLogs.value = lRes.data.data.items || []
   alerts.value = (aRes.data.data as Alert[]).filter(a => devices.value.some(d => d.id === a.deviceId))
