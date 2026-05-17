@@ -61,8 +61,14 @@ class VidiVpnService : VpnService() {
                 .setSession(getString(R.string.vpn_session_name))
                 .addAddress("10.0.0.2", 32)
                 .addDnsServer("10.0.0.2")
-                .addRoute("10.0.0.2", 32)
+                .addRoute("0.0.0.0", 0) // Route all, but we will filter
+                .addRoute("::", 0)
                 .setBlocking(false)
+            
+            // CRITICAL: Prevent the app from catching its own traffic
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                builder.addDisallowedApplication(packageName)
+            }
 
             vpnInterface = builder.establish()
             isRunning = true
