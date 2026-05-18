@@ -338,7 +338,7 @@ async function saveSchedule() {
     showAddSchedule.value = false
     // Reload schedules
     const { data } = await api.get('/teacher/schedules')
-    schedules.value = (data.data as Schedule[]).filter(s => s.studentId === id)
+    schedules.value = (data.data as Schedule[]).filter(s => s.student_id === id)
   } catch (e: any) {
     scheduleError.value = e.response?.data?.detail ?? 'Failed to save schedule.'
   } finally {
