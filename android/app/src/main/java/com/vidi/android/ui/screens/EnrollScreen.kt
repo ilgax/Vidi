@@ -3,8 +3,10 @@ package com.vidi.android.ui.screens
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.net.VpnService
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -35,6 +37,7 @@ import androidx.core.content.ContextCompat
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.vidi.android.worker.VidiVpnService
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -73,6 +76,18 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
         contract = ActivityResultContracts.RequestPermission(),
         onResult = { granted ->
             hasCameraPermission = granted
+        }
+    )
+
+    val vpnLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+        onResult = { result ->
+            if (result.resultCode == android.app.Activity.RESULT_OK) {
+                val intent = Intent(context, VidiVpnService::class.java)
+                context.startService(intent)
+                Toast.makeText(context, context.getString(R.string.monitoring_started), Toast.LENGTH_SHORT).show()
+            }
+            onEnrollSuccess()
         }
     )
 
@@ -131,9 +146,17 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                             workRequest
                         )
 
-                        // 4. Navigate
+                        // 4. Start VPN monitoring
                         withContext(Dispatchers.Main) {
-                            onEnrollSuccess()
+                            val vpnIntent = VpnService.prepare(context)
+                            if (vpnIntent != null) {
+                                vpnLauncher.launch(vpnIntent)
+                            } else {
+                                val intent = Intent(context, VidiVpnService::class.java)
+                                context.startService(intent)
+                                Toast.makeText(context, context.getString(R.string.monitoring_started), Toast.LENGTH_SHORT).show()
+                                onEnrollSuccess()
+                            }
                         }
                     } else {
                         errorMsg = context.getString(R.string.invalid_response_server)
