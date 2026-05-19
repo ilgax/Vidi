@@ -1,0 +1,424 @@
+package api
+
+import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/pem"
+	"fmt"
+	"log/slog"
+	"math/big"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"core/internal/db"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"software.sslmate.com/src/go-pkcs12"
+)
+
+var (
+	caCertPEM, caKeyPEM string
+	dnsDomain           = os.Getenv("DNS_DOMAIN")
+	mdmServerURL        = os.Getenv("MDM_SERVER_URL")
+	mdmPushTopic        = os.Getenv("MDM_PUSH_TOPIC")
+)
+
+func init() {
+	caCertPEM = loadCA()
+	caKeyPEM = loadCAKey()
+}
+
+func loadCA() string {
+	// Try file paths
+	for _, path := range []string{
+		os.Getenv("CA_CERT_PATH"),
+		"vidi_ca.crt",
+		"/app/vidi_ca.crt",
+	} {
+		if path != "" {
+			if data, err := os.ReadFile(path); err == nil {
+				return string(data)
+			}
+		}
+	}
+	// Try base64 env var
+	if b64 := os.Getenv("CA_CERT_PEM"); b64 != "" {
+		if data, err := base64.StdEncoding.DecodeString(b64); err == nil {
+			return string(data)
+		}
+		return b64
+	}
+	return ""
+}
+
+func loadCAKey() string {
+	for _, path := range []string{
+		os.Getenv("CA_KEY_PATH"),
+		"vidi_ca.key",
+		"/app/vidi_ca.key",
+	} {
+		if path != "" {
+			if data, err := os.ReadFile(path); err == nil {
+				return string(data)
+			}
+		}
+	}
+	if b64 := os.Getenv("CA_KEY_PEM"); b64 != "" {
+		if data, err := base64.StdEncoding.DecodeString(b64); err == nil {
+			return string(data)
+		}
+		return b64
+	}
+	return ""
+}
+
+func HandleMdmProfile(w http.ResponseWriter, r *http.Request) {
+	token := chi.URLParam(r, "token")
+	ctx := r.Context()
+
+	// 1. Look up enrollment token
+	var tokenID, preDeviceID uuid.UUID
+	var studentID uuid.UUID
+	var usedAt *time.Time
+	var expiresAt time.Time
+	var identityP12 []byte
+
+	err := db.Pool.QueryRow(ctx,
+		`SELECT id, student_id, used_at, expires_at, pre_device_id, identity_p12
+		 FROM enrollment_tokens WHERE token = $1`, token,
+	).Scan(&tokenID, &studentID, &usedAt, &expiresAt, &preDeviceID, &identityP12)
+	if err != nil {
+		http.Error(w, "invalid enrollment token", http.StatusNotFound)
+		return
+	}
+
+	now := time.Now()
+
+	if usedAt != nil {
+		http.Error(w, "enrollment token has already been used", http.StatusConflict)
+		return
+	}
+
+	if expiresAt.Before(now) {
+		http.Error(w, "enrollment token has expired", http.StatusGone)
+		return
+	}
+
+	// 2. Assign pre_device_id and generate identity cert on first download
+	if preDeviceID == uuid.Nil {
+		preDeviceID = uuid.New()
+		_, _ = db.Pool.Exec(ctx,
+			"UPDATE enrollment_tokens SET pre_device_id = $1 WHERE id = $2",
+			preDeviceID, tokenID,
+		)
+	}
+
+	if len(identityP12) == 0 {
+		if caCertPEM == "" || caKeyPEM == "" {
+			slog.Error("mdm profile: CA not configured")
+			http.Error(w, "CA not configured", http.StatusServiceUnavailable)
+			return
+		}
+		p12Bytes, err := generateDeviceP12(preDeviceID)
+		if err != nil {
+			slog.Error("mdm profile: failed to generate P12", "err", err)
+			http.Error(w, "failed to generate device identity certificate", http.StatusServiceUnavailable)
+			return
+		}
+		identityP12 = p12Bytes
+		_, _ = db.Pool.Exec(ctx,
+			"UPDATE enrollment_tokens SET identity_p12 = $1 WHERE id = $2",
+			identityP12, tokenID,
+		)
+	}
+
+	// 3. Mark token as used
+	_, _ = db.Pool.Exec(ctx,
+		"UPDATE enrollment_tokens SET used_at = $1 WHERE id = $2",
+		now, tokenID,
+	)
+
+	// 4. Get student name
+	var studentName string
+	_ = db.Pool.QueryRow(ctx,
+		"SELECT COALESCE(name, 'Unknown') FROM users WHERE id = $1", studentID,
+	).Scan(&studentName)
+
+	// 5. Detect language
+	lang := "en"
+	if acceptLang := r.Header.Get("Accept-Language"); strings.Contains(strings.ToLower(acceptLang), "tr") {
+		lang = "tr"
+	}
+
+	// 6. Generate .mobileconfig profile
+	profileXML := generateProfileXML(preDeviceID, studentName, identityP12, lang)
+
+	slog.Info("profile downloaded", "token", token, "student_id", studentID, "pre_device_id", preDeviceID)
+
+	w.Header().Set("Content-Type", "application/x-apple-aspen-config")
+	w.Header().Set("Content-Disposition", `attachment; filename="sayackacnet.mobileconfig"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(profileXML))
+}
+
+func generateDeviceP12(preDeviceID uuid.UUID) ([]byte, error) {
+	// Parse CA
+	caCertBlock, _ := pem.Decode([]byte(caCertPEM))
+	if caCertBlock == nil {
+		return nil, fmt.Errorf("failed to decode CA certificate PEM")
+	}
+	caCert, err := x509.ParseCertificate(caCertBlock.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse CA certificate: %w", err)
+	}
+
+	caKeyBlock, _ := pem.Decode([]byte(caKeyPEM))
+	if caKeyBlock == nil {
+		return nil, fmt.Errorf("failed to decode CA key PEM")
+	}
+	caKey, err := x509.ParsePKCS8PrivateKey(caKeyBlock.Bytes)
+	if err != nil {
+		// Try PKCS1
+		caKey, err = x509.ParsePKCS1PrivateKey(caKeyBlock.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse CA private key: %w", err)
+		}
+	}
+	caRSAKey, ok := caKey.(*rsa.PrivateKey)
+	if !ok {
+		return nil, fmt.Errorf("CA key is not RSA")
+	}
+
+	// Generate device key
+	deviceKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate device key: %w", err)
+	}
+
+	// Build certificate
+	now := time.Now()
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate serial: %w", err)
+	}
+
+	template := &x509.Certificate{
+		SerialNumber: serial,
+		Subject: pkix.Name{
+			CommonName:   preDeviceID.String(),
+			Organization: []string{"Vidi"},
+		},
+		NotBefore:             now,
+		NotAfter:              now.AddDate(10, 0, 0),
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		BasicConstraintsValid: true,
+		IsCA:                  false,
+	}
+
+	certDER, err := x509.CreateCertificate(rand.Reader, template, caCert, &deviceKey.PublicKey, caRSAKey)
+	if err != nil {
+		return nil, fmt.Errorf("failed to sign certificate: %w", err)
+	}
+
+	cert, err := x509.ParseCertificate(certDER)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse signed cert: %w", err)
+	}
+
+	// Serialize as PKCS#12
+	p12Password := strings.ReplaceAll(preDeviceID.String(), "-", "")
+
+	p12Bytes, err := pkcs12.Modern.Encode(deviceKey, cert, nil, p12Password)
+	if err != nil {
+		return nil, fmt.Errorf("failed to encode PKCS12: %w", err)
+	}
+
+	return p12Bytes, nil
+}
+
+func p12PasswordFor(preDeviceID string) string {
+	return strings.ReplaceAll(preDeviceID, "-", "")
+}
+
+// ── Profile XML Generation ────────────────────────────────────────────────────
+
+type profileStrings struct {
+	mdmDisplayName      string
+	mdmDescription      string
+	profileDisplayName  string
+	profileDescription  string
+	dnsDisplayName      string
+	dnsDescription      string
+	identityDisplayName string
+	identityDescription string
+}
+
+func getProfileStrings(lang string) profileStrings {
+	if lang == "tr" {
+		return profileStrings{
+			mdmDisplayName:      "Cihaz Yönetimi",
+			mdmDescription:      "Cihazı uzaktan izleme için kaydeder.",
+			profileDisplayName:  "Sayaç Kaç Net — %s",
+			profileDescription:  "Öğrenci cihazı izleme servisi. Bu profilin kaldırılması eğitmeninize anında bildirim gönderir.",
+			dnsDisplayName:      "İzleme DNS",
+			dnsDescription:      "Cihaz DNS trafiğini izleme sunucusu üzerinden yönlendirir.",
+			identityDisplayName: "Cihaz Kimliği",
+			identityDescription: "İzleme kimlik doğrulaması için sertifika.",
+		}
+	}
+	return profileStrings{
+		mdmDisplayName:      "Device Management",
+		mdmDescription:      "Enrolls the device for remote monitoring.",
+		profileDisplayName:  "Sayaç Kaç Net — %s",
+		profileDescription:  "Student device monitoring service. Removing this profile immediately alerts your teacher.",
+		dnsDisplayName:      "Monitoring DNS",
+		dnsDescription:      "Routes device DNS through the monitoring server.",
+		identityDisplayName: "Device Identity",
+		identityDescription: "Identity certificate for monitoring authentication.",
+	}
+}
+
+func generateProfileXML(preDeviceID uuid.UUID, studentName string, identityP12 []byte, lang string) string {
+	s := getProfileStrings(lang)
+
+	profileUUID := uuid.New()
+	dnsPayloadUUID := uuid.New()
+	p12PayloadUUID := uuid.New()
+	mdmPayloadUUID := uuid.New()
+
+	preDeviceIDStr := preDeviceID.String()
+	dohURL := fmt.Sprintf("https://%s/dns-query", dnsDomain)
+	mdmURL := fmt.Sprintf("%s/mdm", mdmServerURL)
+	p12Password := p12PasswordFor(preDeviceIDStr)
+
+	mdmPayload := fmt.Sprintf(`		<dict>
+			<key>PayloadType</key>
+			<string>com.apple.mdm</string>
+			<key>PayloadVersion</key>
+			<integer>1</integer>
+			<key>PayloadIdentifier</key>
+			<string>%[1]s.vidi.mdm.%[2]s</string>
+			<key>PayloadUUID</key>
+			<string>%[2]s</string>
+			<key>PayloadDisplayName</key>
+			<string>%[3]s</string>
+			<key>PayloadDescription</key>
+			<string>%[4]s</string>
+			<key>ServerURL</key>
+			<string>%[5]s</string>
+			<key>CheckInURL</key>
+			<string>%[5]s</string>
+			<key>IdentityCertificateUUID</key>
+			<string>%[6]s</string>
+			<key>SignMessage</key>
+			<true/>
+			<key>CheckOutWhenRemoved</key>
+			<true/>
+			<key>AccessRights</key>
+			<integer>8191</integer>%[7]s
+		</dict>`,
+		dnsDomain, mdmPayloadUUID.String(), s.mdmDisplayName, s.mdmDescription,
+		mdmURL, p12PayloadUUID.String(), mdmPushTopicStr())
+
+	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>PayloadType</key>
+	<string>Configuration</string>
+	<key>PayloadVersion</key>
+	<integer>1</integer>
+	<key>PayloadIdentifier</key>
+	<string>%[1]s.vidi.profile.%[2]s</string>
+	<key>PayloadUUID</key>
+	<string>%[2]s</string>
+	<key>PayloadDisplayName</key>
+	<string>%[3]s</string>
+	<key>PayloadDescription</key>
+	<string>%[4]s</string>
+	<key>PayloadOrganization</key>
+	<string>Vidi</string>
+	<key>PayloadRemovalDisallowed</key>
+	<false/>
+	<key>PayloadContent</key>
+	<array>
+		<dict>
+			<key>PayloadType</key>
+			<string>com.apple.dnsSettings.managed</string>
+			<key>PayloadVersion</key>
+			<integer>1</integer>
+			<key>PayloadIdentifier</key>
+			<string>%[1]s.vidi.dns.%[5]s</string>
+			<key>PayloadUUID</key>
+			<string>%[5]s</string>
+			<key>PayloadDisplayName</key>
+			<string>%[6]s</string>
+			<key>PayloadDescription</key>
+			<string>%[7]s</string>
+			<key>DNSSettings</key>
+			<dict>
+				<key>DNSProtocol</key>
+				<string>HTTPS</string>
+				<key>ServerURL</key>
+				<string>%[8]s</string>
+				<key>ServerName</key>
+				<string>%[1]s</string>
+				<key>HTTPExtraHeaders</key>
+				<dict>
+					<key>X-Device-ID</key>
+					<string>%[10]s</string>
+				</dict>
+			</dict>
+		</dict>
+		<dict>
+			<key>PayloadType</key>
+			<string>com.apple.security.pkcs12</string>
+			<key>PayloadVersion</key>
+			<integer>1</integer>
+			<key>PayloadIdentifier</key>
+			<string>%[1]s.vidi.identity.%[9]s</string>
+			<key>PayloadUUID</key>
+			<string>%[9]s</string>
+			<key>PayloadDisplayName</key>
+			<string>%[11]s</string>
+			<key>PayloadDescription</key>
+			<string>%[12]s</string>
+			<key>PayloadContent</key>
+			<data>%[13]s</data>
+			<key>Password</key>
+			<string>%[14]s</string>
+		</dict>
+%[15]s
+	</array>
+</dict>
+</plist>`,
+		dnsDomain,
+		profileUUID.String(),
+		fmt.Sprintf(s.profileDisplayName, studentName),
+		s.profileDescription,
+		dnsPayloadUUID.String(),
+		s.dnsDisplayName,
+		s.dnsDescription,
+		dohURL,
+		p12PayloadUUID.String(),
+		preDeviceIDStr,
+		s.identityDisplayName,
+		s.identityDescription,
+		base64.StdEncoding.EncodeToString(identityP12),
+		p12Password,
+		mdmPayload,
+	)
+}
+
+func mdmPushTopicStr() string {
+	if mdmPushTopic != "" {
+		return fmt.Sprintf("\n\t\t\t<key>Topic</key>\n\t\t\t<string>%s</string>", mdmPushTopic)
+	}
+	return ""
+}

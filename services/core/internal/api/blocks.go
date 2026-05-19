@@ -19,21 +19,53 @@ func HandleGetBlocks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rows, err := db.Pool.Query(r.Context(), "SELECT domain, device_id FROM block_rules")
+	var rules []BlockRule
+	ctx := r.Context()
+
+	// Global rules — student_id IS NULL, active=true — expand to ALL devices
+	// under the teacher(s) who created the rule
+	globalRows, err := db.Pool.Query(ctx,
+		`SELECT br.domain, d.id::text AS device_id
+		 FROM block_rules br
+		 JOIN users u ON u.created_by = br.created_by AND u.role = 'student'
+		 JOIN devices d ON d.student_id = u.id
+		 WHERE br.active = true AND br.student_id IS NULL`,
+	)
 	if err != nil {
-		slog.Error("failed to query block rules", "err", err)
+		slog.Error("failed to query global block rules", "err", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	defer rows.Close()
+	defer globalRows.Close()
 
-	var rules []BlockRule
-	for rows.Next() {
-		var r BlockRule
-		if err := rows.Scan(&r.Domain, &r.DeviceID); err != nil {
+	for globalRows.Next() {
+		var domain, deviceID string
+		if err := globalRows.Scan(&domain, &deviceID); err != nil {
 			continue
 		}
-		rules = append(rules, r)
+		rules = append(rules, BlockRule{Domain: domain, DeviceID: &deviceID})
+	}
+
+	// Per-student rules — student_id IS NOT NULL, active=true — join to devices
+	perStudentRows, err := db.Pool.Query(ctx,
+		`SELECT br.domain, d.id::text AS device_id
+		 FROM block_rules br
+		 JOIN devices d ON d.student_id = br.student_id
+		 WHERE br.active = true AND br.student_id IS NOT NULL`,
+	)
+	if err != nil {
+		slog.Error("failed to query per-student block rules", "err", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	defer perStudentRows.Close()
+
+	for perStudentRows.Next() {
+		var domain, deviceID string
+		if err := perStudentRows.Scan(&domain, &deviceID); err != nil {
+			continue
+		}
+		rules = append(rules, BlockRule{Domain: domain, DeviceID: &deviceID})
 	}
 
 	w.Header().Set("Content-Type", "application/json")
