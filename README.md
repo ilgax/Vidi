@@ -20,14 +20,14 @@ cd dashboard && npm install && npm run dev
 
 ## Architecture
 
-| Component | Tech | Path |
+| Component | Tech | Role |
 |-----------|------|------|
-| **vidi-admin** | Python / FastAPI | `services/admin` |
-| **vidi-core** | Go (High-perf ingestion) | `services/core` |
-| **vidi-dns** | Go DoH Proxy | `services/dns` |
-| **vidi-mdm** | NanoMDM (Go) | `services/mdm` |
-| **Dashboard** | Vue 3 + Tailwind v4 | `dashboard` |
-| **Android App**| Kotlin / Compose | `android` |
+| **vidi-admin** | Python / FastAPI | Auth (JWT + Passkey), CRUD, FCM proxy, rate limiting |
+| **vidi-core** | Go | Data plane — scoring, monitoring, WebSocket, DNS ingestion, MDM |
+| **vidi-dns** | Go DoH Proxy | Student device DNS forwarding + blocking |
+| **vidi-mdm** | NanoMDM (Go) | Apple MDM protocol handler |
+| **Dashboard** | Vue 3 + Tailwind v4 | Teacher real-time panel |
+| **Android App**| Kotlin / Compose | Student device agent |
 
 ## Deployment (Production)
 

@@ -18,16 +18,22 @@ Vidi follows a **Service-Oriented Architecture** split by traffic frequency:
 
 | Component | Technology | Role |
 |-----------|-----------|------|
-| **Core Service** | Go 1.26 | High-perf ingestion (DNS logs, MDM webhooks, WebSockets). |
-| **Admin Service**| Python 3.12 | Administrative management (CRUD, Passkeys, Dashboard API). |
+| **Core Service** | Go 1.26 | Full data plane — DNS log ingestion, MDM webhooks + profiles, suspicion scoring, device monitoring, WebSocket real-time push with JWT auth. |
+| **Admin Service**| Python 3.12 | Auth (JWT + WebAuthn/Passkey), CRUD (students, teachers, tokens, schedules, alerts, blocks), rate limiting, audit trail, FCM proxy. |
 | **DNS Service**  | Go | Standalone DoH proxy for student devices. |
 | **MDM Service**  | NanoMDM | Apple MDM protocol handler. |
 | **Proxy Service**| Nginx | Reverse proxy with A+ security headers and baked-in Dashboard. |
 | **Database**     | TimescaleDB | High-performance time-series logging + relational storage. |
 | **Backups**      | Rclone / R2 | Automated daily DB dumps to Cloudflare R2. |
 
-### Performance Optimization (Phase 5)
-High-frequency endpoints (`/api/dns/log`, `/api/mdm/event`, `/api/ws`) are handled by the Go **Core** service. This reduces memory footprint and enables asynchronous IP intelligence lookup without blocking the student's request path.
+### Data Plane (Go Core)
+All high-frequency, latency-sensitive paths run in the Go **Core** service:
+* **`POST /api/dns/log`** — DNS log ingestion with async IP intelligence lookup
+* **`POST /api/mdm/event`** — NanoMDM webhook handler (Authenticate, TokenUpdate, Connect, CheckOut)
+* **`GET /api/ws`** — WebSocket connections with JWT Bearer token auth via query param
+* **`GET /api/mdm/profile/{token}`** — iOS `.mobileconfig` enrollment profile generation
+* **Background monitor** — 1-minute scan loop: checks device removal timeouts, scores DNS silence, pokes silent devices (iOS APNS via NanoMDM, Android FCM via `/internal/fcm`)
+* **Scoring engine** — inline on every checkin/DNS-log/MDM-connect: IP type analysis, foreign country detection, DNS silence during active hours, prior-alert stacking. Alerts fire in-process and broadcast instantly via WebSocket.
 
 ### Remote Management (Locking)
 Vidi supports remote locking for both platforms:
@@ -55,8 +61,9 @@ The Nginx proxy is configured for an **A+ rating** on securityheaders.com:
 *   **TLS 1.3**: Only modern, secure cipher suites allowed.
 
 ### Authentication
-*   **Passkeys (WebAuthn)**: Biometric/PIN login for teachers.
-*   **JWT**: Stateless session management with role-based hierarchy.
+*   **Passkeys (WebAuthn)**: Biometric/PIN login for teachers — handled by Python admin.
+*   **JWT**: HS256-signed tokens. Used by both Python (HTTP headers) and Go core (WebSocket `?token=` query param). Same `SECRET_KEY`, zero token duplication.
+*   **FCM Push**: High-score alerts trigger push notifications. Go core builds the payload and forwards to Python's `POST /internal/fcm` which uses the `firebase-admin` SDK.
 
 ---
 
