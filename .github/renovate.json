@@ -1,0 +1,47 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended"
+  ],
+  "minimumReleaseAge": "1 day",
+  "prConcurrentLimit": 5,
+  "labels": ["dependencies"],
+  "packageRules": [
+    {
+      "matchCategories": ["python"],
+      "matchManagers": ["pip_requirements"],
+      "matchFileNames": ["services/admin/requirements.txt"],
+      "groupName": "Python dependencies"
+    },
+    {
+      "matchCategories": ["go"],
+      "matchManagers": ["gomod"],
+      "matchFileNames": ["services/core/go.mod"],
+      "groupName": "Go Core dependencies"
+    },
+    {
+      "matchCategories": ["go"],
+      "matchManagers": ["gomod"],
+      "matchFileNames": ["services/dns/go.mod"],
+      "groupName": "Go DNS dependencies"
+    },
+    {
+      "matchCategories": ["go"],
+      "matchManagers": ["gomod"],
+      "matchFileNames": ["services/mdm/go.mod"],
+      "groupName": "Go MDM dependencies"
+    },
+    {
+      "matchCategories": ["js"],
+      "matchManagers": ["npm"],
+      "matchFileNames": ["dashboard/package.json"],
+      "groupName": "Dashboard dependencies"
+    },
+    {
+      "matchCategories": ["java"],
+      "matchManagers": ["gradle"],
+      "matchFileNames": ["android/**"],
+      "groupName": "Android dependencies"
+    }
+  ]
+}

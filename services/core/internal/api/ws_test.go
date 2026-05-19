@@ -1,0 +1,213 @@
+package api
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/gorilla/websocket"
+)
+
+func TestNewHub(t *testing.T) {
+	hub := NewHub()
+	if hub == nil {
+		t.Fatal("NewHub returned nil")
+	}
+	if hub.clients == nil {
+		t.Fatal("hub.clients map is nil")
+	}
+}
+
+func TestHubRegister(t *testing.T) {
+	server, wsURL := newTestWSServer()
+	defer server.Close()
+
+	hub := NewHub()
+
+	conn, err := dialTestWS(wsURL)
+	if err != nil {
+		t.Fatal("dial:", err)
+	}
+	defer closeConn(conn)
+
+	hub.Register(&Client{Hub: hub, Conn: conn, TeacherID: "teacher-1"})
+
+	hub.mu.Lock()
+	count := len(hub.clients["teacher-1"])
+	hub.mu.Unlock()
+	if count != 1 {
+		t.Fatalf("expected 1 client, got %d", count)
+	}
+}
+
+func TestHubRegisterMultiple(t *testing.T) {
+	server, wsURL := newTestWSServer()
+	defer server.Close()
+
+	hub := NewHub()
+
+	conn1, err := dialTestWS(wsURL)
+	if err != nil {
+		t.Fatal("dial:", err)
+	}
+	defer closeConn(conn1)
+	conn2, err := dialTestWS(wsURL)
+	if err != nil {
+		t.Fatal("dial:", err)
+	}
+	defer closeConn(conn2)
+
+	hub.Register(&Client{Hub: hub, Conn: conn1, TeacherID: "teacher-1"})
+	hub.Register(&Client{Hub: hub, Conn: conn2, TeacherID: "teacher-1"})
+
+	hub.mu.Lock()
+	count := len(hub.clients["teacher-1"])
+	hub.mu.Unlock()
+	if count != 2 {
+		t.Fatalf("expected 2 clients, got %d", count)
+	}
+}
+
+func TestHubUnregister(t *testing.T) {
+	server, wsURL := newTestWSServer()
+	defer server.Close()
+
+	hub := NewHub()
+
+	conn1, err := dialTestWS(wsURL)
+	if err != nil {
+		t.Fatal("dial:", err)
+	}
+	defer closeConn(conn1)
+	conn2, err := dialTestWS(wsURL)
+	if err != nil {
+		t.Fatal("dial:", err)
+	}
+	defer closeConn(conn2)
+
+	c1 := &Client{Hub: hub, Conn: conn1, TeacherID: "teacher-1"}
+	c2 := &Client{Hub: hub, Conn: conn2, TeacherID: "teacher-1"}
+	hub.Register(c1)
+	hub.Register(c2)
+	hub.Unregister(c1)
+
+	hub.mu.Lock()
+	count := len(hub.clients["teacher-1"])
+	remaining := hub.clients["teacher-1"][0]
+	hub.mu.Unlock()
+
+	if count != 1 {
+		t.Fatalf("expected 1 client after unregister, got %d", count)
+	}
+	if remaining != c2 {
+		t.Error("wrong client remained after unregister")
+	}
+}
+
+func TestHubUnregisterLastDeletesKey(t *testing.T) {
+	server, wsURL := newTestWSServer()
+	defer server.Close()
+
+	hub := NewHub()
+
+	conn, err := dialTestWS(wsURL)
+	if err != nil {
+		t.Fatal("dial:", err)
+	}
+	defer closeConn(conn)
+
+	c := &Client{Hub: hub, Conn: conn, TeacherID: "teacher-1"}
+	hub.Register(c)
+	hub.Unregister(c)
+
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	if _, ok := hub.clients["teacher-1"]; ok {
+		t.Error("expected teacher key to be deleted after last client unregistered")
+	}
+}
+
+func TestHubBroadcastDeliversMessage(t *testing.T) {
+	server, wsURL := newTestWSServer()
+	defer server.Close()
+
+	hub := NewHub()
+
+	conn, err := dialTestWS(wsURL)
+	if err != nil {
+		t.Fatal("dial:", err)
+	}
+	defer closeConn(conn)
+
+	hub.Register(&Client{Hub: hub, Conn: conn, TeacherID: "teacher-1"})
+
+	hub.Broadcast("teacher-1", []byte(`{"type":"test","msg":"hello"}`))
+
+	msgType, msg, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatal("expected to read broadcast message:", err)
+	}
+	if msgType != websocket.TextMessage {
+		t.Errorf("expected TextMessage, got %d", msgType)
+	}
+	if string(msg) != `{"type":"test","msg":"hello"}` {
+		t.Errorf("unexpected message: %s", string(msg))
+	}
+}
+
+func TestHubBroadcastWrongTeacher(t *testing.T) {
+	server, wsURL := newTestWSServer()
+	defer server.Close()
+
+	hub := NewHub()
+
+	conn, err := dialTestWS(wsURL)
+	if err != nil {
+		t.Fatal("dial:", err)
+	}
+	defer closeConn(conn)
+
+	hub.Register(&Client{Hub: hub, Conn: conn, TeacherID: "teacher-2"})
+
+	hub.Broadcast("teacher-1", []byte(`{"type":"test"}`))
+}
+
+func TestHubBroadcastEmptyClients(t *testing.T) {
+	hub := NewHub()
+	hub.Broadcast("teacher-1", []byte(`{"type":"test"}`))
+}
+
+func TestHandleWebSocketMissingTeacherID(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/api/ws", nil)
+	w := httptest.NewRecorder()
+
+	HandleWebSocket(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected status 400, got %d", w.Code)
+	}
+}
+
+func TestHandleInternalBroadcast(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/internal/broadcast",
+		bodyFromString(`{"teacher_id":"teacher-1","payload":{"type":"test"}}`))
+	w := httptest.NewRecorder()
+
+	HandleInternalBroadcast(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("expected status 200, got %d", w.Code)
+	}
+}
+
+func TestHandleInternalBroadcastBadJSON(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/internal/broadcast",
+		bodyFromString("not json"))
+	w := httptest.NewRecorder()
+
+	HandleInternalBroadcast(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected status 400, got %d", w.Code)
+	}
+}
