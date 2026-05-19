@@ -42,7 +42,10 @@ sentry_sdk.init(
 )
 
 if os.environ.get("SENTRY_DSN"):
-    logger.info("Sentry enabled: environment=%s", os.environ.get("SENTRY_ENVIRONMENT", "development"))
+    logger.info(
+        "Sentry enabled: environment=%s",
+        os.environ.get("SENTRY_ENVIRONMENT", "development"),
+    )
 else:
     logger.info("Sentry disabled: SENTRY_DSN not set")
 
@@ -65,6 +68,7 @@ class RequestIDMiddleware:
             return
 
         import uuid
+
         request_id = str(uuid.uuid4())
         scope["request_id"] = request_id
 
@@ -113,9 +117,7 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
 
 async def _seed_dev_account() -> User:
     async with async_session_factory() as session:
-        result = await session.execute(
-            select(User).where(User.role == "dev")
-        )
+        result = await session.execute(select(User).where(User.role == "dev"))
         existing: User | None = result.scalar_one_or_none()
         if existing is not None:
             existing.password_hash = hash_password(settings.DEV_PASSWORD)
@@ -178,12 +180,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-from app.routers import auth, dev, dns, mdm, passkey, teacher, ws  # noqa: E402
+from app.routers import auth, dev, mdm, passkey, teacher, ws  # noqa: E402
 
 app.include_router(auth.router)
 app.include_router(passkey.router)
 app.include_router(dev.router)
-app.include_router(dns.router)
 app.include_router(mdm.router)
 app.include_router(teacher.router)
 app.include_router(ws.router)
