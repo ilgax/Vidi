@@ -907,104 +907,6 @@ check_response("PUT /api/auth/fcm-token without token returns 401", r, 401)
 r = client.put("/api/auth/fcm-token", headers=auth_headers, json={})
 check_response("PUT /api/auth/fcm-token missing token field returns 422", r, 422)
 
-# Clear the test token so the scoring section below doesn't attempt a real FCM send to a fake token
-client.put("/api/auth/fcm-token", headers=auth_headers, json={"token": ""})
-
-# ── Alert scoring ─────────────────────────────────────────────────────────────
-# Calls score_checkin directly with fake IPInfo so we can verify score logic
-# and the FCM path without going through /api/mdm/checkin.
-# To test a real FCM push: make sure FCM_CREDENTIALS_JSON is set in .env and
-# the teacher has a registered FCM token (log in to the dashboard first).
-section("Alert scoring")
-
-from app.services.alert_service import score_checkin
-from app.services.ip_intelligence import IPInfo as _IPInfo
-
-async def _scoring_tests() -> list[tuple[str, bool, str]]:
-    results: list[tuple[str, bool, str]] = []
-    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-    from app.config import settings as _settings
-    from app.models.alert import Alert as _Alert
-    from app.models.device import Device as _Device
-    from sqlalchemy import select, delete
-
-    fresh_engine = create_async_engine(str(_settings.DATABASE_URL))
-    FreshSession = async_sessionmaker(fresh_engine, expire_on_commit=False)
-
-    async with FreshSession() as session:
-        device_result = await session.execute(
-            select(_Device).where(_Device.id == uuid.UUID(TEST_DEVICE_ID))
-        )
-        device = device_result.scalar_one_or_none()
-        if device is None:
-            results.append(("score_checkin test device found", False, "device not in DB"))
-            return results
-        results.append(("score_checkin test device found", True, ""))
-
-        # ── Foreign residential IP — should score 6 (SCORE_FOREIGN_COUNTRY=4 + SCORE_FOREIGN_RESIDENTIAL=2)
-        ip_info = _IPInfo(
-            ip="1.2.3.4",
-            country="US",           # not TR → triggers SCORE_FOREIGN_COUNTRY + SCORE_FOREIGN_RESIDENTIAL
-            asn="AS12345",
-            ip_type="residential",
-            is_vpn=False,
-            is_tor=False,
-            is_datacenter=False,
-        )
-        score = await score_checkin(session, device, ip_info)
-        await session.commit()
-        results.append(("score_checkin foreign residential scores >= 6", score >= 6, f"score={score}"))
-        results.append(("score_checkin foreign residential meets FCM threshold", score >= 6, f"score={score}"))
-
-        # Clean up all alerts for this device so later sub-tests start fresh
-        await session.execute(
-            delete(_Alert).where(_Alert.device_id == uuid.UUID(TEST_DEVICE_ID))
-        )
-        # Reset device status back to active
-        device.status = "active"
-        await session.commit()
-
-        # ── Known VPN IP — should score >= 6 (SCORE_DATACENTER_ASN=3 + SCORE_VPN_PROVIDER=3)
-        ip_info_vpn = _IPInfo(
-            ip="5.6.7.8",
-            country="TR",
-            asn="AS9999",
-            ip_type="vpn",
-            is_vpn=True,
-            is_tor=False,
-            is_datacenter=False,
-        )
-        score_vpn = await score_checkin(session, device, ip_info_vpn)
-        await session.commit()
-        results.append(("score_checkin known VPN scores >= 6", score_vpn >= 6, f"score={score_vpn}"))
-
-        # Clean up all alerts for this device so the clean IP test starts fresh
-        await session.execute(
-            delete(_Alert).where(_Alert.device_id == uuid.UUID(TEST_DEVICE_ID))
-        )
-        device.status = "active"
-        await session.commit()
-
-        # ── Clean residential domestic IP — should score 0
-        ip_info_clean = _IPInfo(
-            ip="9.10.11.12",
-            country="TR",
-            asn="AS1111",
-            ip_type="residential",
-            is_vpn=False,
-            is_tor=False,
-            is_datacenter=False,
-        )
-        score_clean = await score_checkin(session, device, ip_info_clean)
-        await session.commit()
-        results.append(("score_checkin clean domestic IP scores 0", score_clean == 0, f"score={score_clean}"))
-
-    await fresh_engine.dispose()
-    return results
-
-for name, passed, detail in asyncio.run(_scoring_tests()):
-    check(name, passed, detail)
-
 # ── DNS blocks endpoint ───────────────────────────────────────────────────────
 section("DNS blocks endpoint")
 
@@ -1168,22 +1070,6 @@ else:
 r = client.get("/api/dev/users")
 check_response("GET /api/dev/users without token returns 401", r, 401)
 
-# ── Dev: fire-test-alert ──────────────────────────────────────────────────────
-section("Dev: fire-test-alert")
-
-r = client.post("/api/dev/fire-test-alert", headers=auth_headers)
-if check_response("POST /api/dev/fire-test-alert returns 200", r, 200):
-    d = r.json().get("data", {})
-    check("score > 0", d.get("score", 0) > 0)
-    check("score >= FCM_THRESHOLD (6)", d.get("score", 0) >= 6)
-    check("alert_fired is true", d.get("alert_fired") is True)
-    check("device_id is present", bool(d.get("device_id")))
-    check("fcm_configured is bool", isinstance(d.get("fcm_configured"), bool))
-    check("teacher_has_fcm_token is bool", isinstance(d.get("teacher_has_fcm_token"), bool))
-
-r = client.post("/api/dev/fire-test-alert")
-check_response("POST /api/dev/fire-test-alert without token returns 401", r, 401)
-
 # ── Post-run teardown ─────────────────────────────────────────────────────────
 # Hard-delete test teachers so they don't appear in the dashboard between runs.
 # (DELETE /api/dev/teachers only soft-disables — we need an actual DB delete.)
@@ -1202,12 +1088,6 @@ async def _teardown() -> None:
     FreshSession = async_sessionmaker(fresh_engine, expire_on_commit=False)
 
     async with FreshSession() as session:
-        # Remove alerts fired by the fire-test-alert endpoint during this run.
-        # These target real devices so they'd pollute the dashboard otherwise.
-        await session.execute(
-            delete(_Alert).where(_Alert.type == "vpn_suspected", _Alert.score >= 6)
-        )
-
         # Delete test teachers (soft-disables leave rows behind)
         await session.execute(
             delete(_User).where(

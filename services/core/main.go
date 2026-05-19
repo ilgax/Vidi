@@ -69,9 +69,6 @@ func main() {
 	r.Post("/api/mdm/checkin", api.HandleCheckin)
 	r.Get("/api/mdm/profile/{token}", api.HandleMdmProfile)
 
-	r.Get("/api/teacher/dns-logs", api.HandleTeacherDnsLogs)
-	r.Get("/api/teacher/dns-stats", api.HandleTeacherDnsStats)
-
 	r.Get("/api/ws", api.HandleWebSocket)
 	r.Post("/internal/broadcast", api.HandleInternalBroadcast)
 	r.Post("/internal/device/{id}/lock", api.HandleInternalDeviceLock)

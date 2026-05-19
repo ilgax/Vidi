@@ -2,10 +2,14 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"sync"
 
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 )
 
@@ -71,9 +75,15 @@ func (h *Hub) Broadcast(teacherID string, message []byte) {
 }
 
 func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
-	teacherID := r.URL.Query().Get("teacher_id") // Nginx will pass this after auth
-	if teacherID == "" {
-		http.Error(w, "missing teacher_id", http.StatusBadRequest)
+	tokenString := r.URL.Query().Get("token")
+	if tokenString == "" {
+		http.Error(w, "missing token", http.StatusUnauthorized)
+		return
+	}
+
+	teacherID, err := validateJWToken(tokenString)
+	if err != nil {
+		http.Error(w, "invalid token", http.StatusUnauthorized)
 		return
 	}
 
@@ -83,7 +93,7 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	client := &Client{Hub: GlobalHub, Conn: conn, TeacherID: teacherID}
+	client := &Client{Hub: GlobalHub, Conn: conn, TeacherID: teacherID.String()}
 	GlobalHub.Register(client)
 
 	defer func() {
@@ -119,4 +129,35 @@ func HandleInternalBroadcast(w http.ResponseWriter, r *http.Request) {
 	GlobalHub.Broadcast(req.TeacherID, payload)
 
 	w.WriteHeader(http.StatusOK)
+}
+
+var jwtSecret = os.Getenv("SECRET_KEY")
+
+func validateJWToken(tokenString string) (uuid.UUID, error) {
+	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
+		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
+		}
+		return []byte(jwtSecret), nil
+	})
+	if err != nil || !token.Valid {
+		return uuid.Nil, fmt.Errorf("invalid token")
+	}
+
+	claims, ok := token.Claims.(jwt.MapClaims)
+	if !ok {
+		return uuid.Nil, fmt.Errorf("invalid claims")
+	}
+
+	sub, err := claims.GetSubject()
+	if err != nil || sub == "" {
+		return uuid.Nil, fmt.Errorf("missing sub claim")
+	}
+
+	uid, err := uuid.Parse(sub)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("invalid sub uuid: %w", err)
+	}
+
+	return uid, nil
 }

@@ -239,7 +239,7 @@ func handleCheckOut(ctx context.Context, udid string) {
 		alertID, deviceID, now,
 	)
 
-	broadcastAlert(ctx, studentID, alertID, deviceID, "removed", 4, now)
+	BroadcastAlert(ctx, studentID, alertID, deviceID, "removed", 4, now)
 }
 
 func extractCN(certPem string) (string, error) {

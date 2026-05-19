@@ -26,6 +26,7 @@ router = APIRouter(prefix="/api/dev", tags=["dev"])
 
 # ── Metrics schemas ────────────────────────────────────────────────────────
 
+
 class DNSMetrics(BaseModel):
     cache_size: int = 0
     cache_hits: int = 0
@@ -52,6 +53,7 @@ class MetricsResponse(BaseModel):
 
 
 # ── Metrics endpoint ───────────────────────────────────────────────────────
+
 
 @router.get("/metrics", response_model=DataResponse[MetricsResponse])
 @limiter.limit("30/minute")
@@ -105,14 +107,17 @@ async def get_metrics(
     total_teachers = teachers_result.scalar_one()
 
     from app.models.alert import Alert
+
     alerts_result = await session.execute(
         select(func.count()).select_from(Alert).where(Alert.resolved_at.is_(None))
     )
     open_alerts = alerts_result.scalar_one()
 
     from app.models.enrollment_token import EnrollmentToken
+
     logins_result = await session.execute(
-        select(func.count()).select_from(EnrollmentToken)
+        select(func.count())
+        .select_from(EnrollmentToken)
         .where(EnrollmentToken.used_at >= last_24h)
     )
     recent_logins = logins_result.scalar_one()
@@ -126,11 +131,13 @@ async def get_metrics(
         recent_logins=recent_logins,
     )
 
-    return DataResponse(data=MetricsResponse(
-        dns=dns_metrics,
-        backend=backend_metrics,
-        upstream=upstream_url,
-    ))
+    return DataResponse(
+        data=MetricsResponse(
+            dns=dns_metrics,
+            backend=backend_metrics,
+            upstream=upstream_url,
+        )
+    )
 
 
 class UserSummary(BaseModel):
@@ -144,6 +151,7 @@ class UserSummary(BaseModel):
 
 
 # ── Schemas ───────────────────────────────────────────────────────────────────
+
 
 class TeacherCreate(BaseModel):
     name: str
@@ -170,14 +178,17 @@ class TeacherRead(BaseModel):
 
 
 class ActivityItem(BaseModel):
-    type: str        # 'student_created' | 'token_issued' | 'block_added'
+    type: str  # 'student_created' | 'token_issued' | 'block_added'
     description: str
     at: datetime
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
-async def _get_teacher(teacher_id: uuid.UUID, dev_id: uuid.UUID, session: AsyncSession) -> User:
+
+async def _get_teacher(
+    teacher_id: uuid.UUID, dev_id: uuid.UUID, session: AsyncSession
+) -> User:
     result = await session.execute(
         select(User).where(
             User.id == teacher_id,
@@ -187,11 +198,14 @@ async def _get_teacher(teacher_id: uuid.UUID, dev_id: uuid.UUID, session: AsyncS
     )
     teacher = result.scalar_one_or_none()
     if teacher is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Teacher not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Teacher not found"
+        )
     return teacher
 
 
 # ── Routes ────────────────────────────────────────────────────────────────────
+
 
 @router.get("/users", response_model=DataResponse[list[UserSummary]])
 @limiter.limit("100/minute")
@@ -202,9 +216,7 @@ async def list_users(
 ) -> DataResponse[list[UserSummary]]:
     """All non-dev users, for the impersonation picker."""
     result = await session.execute(
-        select(User)
-        .where(User.role != "dev")
-        .order_by(User.role, User.name)
+        select(User).where(User.role != "dev").order_by(User.role, User.name)
     )
     users = result.scalars().all()
     return DataResponse(data=[UserSummary.model_validate(u) for u in users])
@@ -223,7 +235,9 @@ async def list_teachers(
         .where(User.role == "student", User.created_by.isnot(None))
         .group_by(User.created_by)
     )
-    student_counts: dict[uuid.UUID, int] = {row[0]: row[1] for row in counts_result.all()}
+    student_counts: dict[uuid.UUID, int] = {
+        row[0]: row[1] for row in counts_result.all()
+    }
 
     result = await session.execute(
         select(User)
@@ -232,20 +246,26 @@ async def list_teachers(
     )
     teachers = result.scalars().all()
 
-    return DataResponse(data=[
-        TeacherRead(
-            id=t.id,
-            name=t.name,
-            surname=t.surname,
-            is_active=t.is_active,
-            created_at=t.created_at,
-            student_count=student_counts.get(t.id, 0),
-        )
-        for t in teachers
-    ])
+    return DataResponse(
+        data=[
+            TeacherRead(
+                id=t.id,
+                name=t.name,
+                surname=t.surname,
+                is_active=t.is_active,
+                created_at=t.created_at,
+                student_count=student_counts.get(t.id, 0),
+            )
+            for t in teachers
+        ]
+    )
 
 
-@router.post("/teachers", response_model=DataResponse[TeacherRead], status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/teachers",
+    response_model=DataResponse[TeacherRead],
+    status_code=status.HTTP_201_CREATED,
+)
 @limiter.limit("100/minute")
 async def create_teacher(
     request: Request,
@@ -264,16 +284,23 @@ async def create_teacher(
     await session.commit()
     await session.refresh(teacher)
     logger.info("Dev created teacher %s", teacher.id)
-    await audit(session, actor=dev, action="teacher.created",
-                target_type="user", target_id=str(teacher.id))
-    return DataResponse(data=TeacherRead(
-        id=teacher.id,
-        name=teacher.name,
-        surname=teacher.surname,
-        is_active=teacher.is_active,
-        created_at=teacher.created_at,
-        student_count=0,
-    ))
+    await audit(
+        session,
+        actor=dev,
+        action="teacher.created",
+        target_type="user",
+        target_id=str(teacher.id),
+    )
+    return DataResponse(
+        data=TeacherRead(
+            id=teacher.id,
+            name=teacher.name,
+            surname=teacher.surname,
+            is_active=teacher.is_active,
+            created_at=teacher.created_at,
+            student_count=0,
+        )
+    )
 
 
 @router.put("/teachers/{teacher_id}", response_model=DataResponse[TeacherRead])
@@ -300,20 +327,23 @@ async def update_teacher(
     await session.refresh(teacher)
 
     counts_result = await session.execute(
-        select(func.count(User.id))
-        .where(User.role == "student", User.created_by == teacher.id)
+        select(func.count(User.id)).where(
+            User.role == "student", User.created_by == teacher.id
+        )
     )
     student_count: int = counts_result.scalar_one()
 
     logger.info("Dev updated teacher %s", teacher.id)
-    return DataResponse(data=TeacherRead(
-        id=teacher.id,
-        name=teacher.name,
-        surname=teacher.surname,
-        is_active=teacher.is_active,
-        created_at=teacher.created_at,
-        student_count=student_count,
-    ))
+    return DataResponse(
+        data=TeacherRead(
+            id=teacher.id,
+            name=teacher.name,
+            surname=teacher.surname,
+            is_active=teacher.is_active,
+            created_at=teacher.created_at,
+            student_count=student_count,
+        )
+    )
 
 
 # noinspection PyTypeChecker
@@ -329,12 +359,19 @@ async def delete_teacher(
     teacher.is_active = False
     await session.commit()
     logger.info("Dev deactivated teacher %s", teacher.id)
-    await audit(session, actor=dev, action="teacher.deactivated",
-                target_type="user", target_id=str(teacher.id))
+    await audit(
+        session,
+        actor=dev,
+        action="teacher.deactivated",
+        target_type="user",
+        target_id=str(teacher.id),
+    )
     return DataResponse(data=None)
 
 
-@router.get("/teachers/{teacher_id}/activity", response_model=DataResponse[list[ActivityItem]])
+@router.get(
+    "/teachers/{teacher_id}/activity", response_model=DataResponse[list[ActivityItem]]
+)
 @limiter.limit("100/minute")
 async def get_teacher_activity(
     request: Request,
@@ -355,11 +392,13 @@ async def get_teacher_activity(
     )
     for name, surname, created_at in students_result.all():
         display = " ".join(p for p in [name, surname] if p) or "(unnamed)"
-        events.append(ActivityItem(
-            type="student_created",
-            description=f"Created student {display}",
-            at=created_at,
-        ))
+        events.append(
+            ActivityItem(
+                type="student_created",
+                description=f"Created student {display}",
+                at=created_at,
+            )
+        )
 
     # Enrollment tokens issued — use created_at for the issue timestamp
     tokens_result = await session.execute(
@@ -371,11 +410,13 @@ async def get_teacher_activity(
     )
     for issued_at, name, surname in tokens_result.all():
         display = " ".join(p for p in [name, surname] if p) or "(unnamed)"
-        events.append(ActivityItem(
-            type="token_issued",
-            description=f"Issued enrollment token for {display}",
-            at=issued_at,
-        ))
+        events.append(
+            ActivityItem(
+                type="token_issued",
+                description=f"Issued enrollment token for {display}",
+                at=issued_at,
+            )
+        )
 
     # Block rules added
     blocks_result = await session.execute(
@@ -391,99 +432,13 @@ async def get_teacher_activity(
             desc = f"Blocked {domain} for {target}"
         else:
             desc = f"Blocked {domain} globally"
-        events.append(ActivityItem(
-            type="block_added",
-            description=desc,
-            at=created_at,
-        ))
+        events.append(
+            ActivityItem(
+                type="block_added",
+                description=desc,
+                at=created_at,
+            )
+        )
 
     events.sort(key=lambda e: e.at, reverse=True)
     return DataResponse(data=events[:200])
-
-
-class TestAlertResponse(BaseModel):
-    score: int
-    alert_fired: bool
-    device_id: str
-    teacher_id: str | None
-    teacher_has_fcm_token: bool
-    fcm_configured: bool
-
-
-@router.post("/fire-test-alert", response_model=DataResponse[TestAlertResponse])
-@limiter.limit("10/minute")
-async def fire_test_alert(
-    request: Request,
-    dev: Annotated[User, Depends(require_dev)],
-    session: Annotated[AsyncSession, Depends(get_session)],
-) -> DataResponse[TestAlertResponse]:
-    """
-    Dev-only: trigger score_checkin with a foreign residential IP on the first
-    available device. Returns diagnostics so you can see exactly where the FCM
-    pipeline is or isn't working.
-    """
-    from app.config import settings as _settings
-    from app.services.alert_service import score_checkin
-    from app.services.ip_intelligence import IPInfo
-
-    # Pick a device whose student was created by the dev account so the
-    # FCM push goes to the right teacher (dev itself).
-    device_result = await session.execute(
-        select(Device).join(User, User.id == Device.student_id)
-        .where(User.created_by == dev.id)
-        .limit(1)
-    )
-    device = device_result.scalar_one_or_none()
-    if device is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No devices found for students created by this dev account",
-        )
-
-    # Look up teacher and FCM token before scoring so we can report on them
-    teacher_row = await session.execute(
-        select(User.id, User.fcm_token).where(User.id == (
-            select(User.created_by).where(User.id == device.student_id).scalar_subquery()
-        ))
-    )
-    teacher = teacher_row.one_or_none()
-    teacher_id = str(teacher[0]) if teacher else None
-    teacher_has_fcm_token = bool(teacher[1]) if teacher else False
-
-    fake_ip_info = IPInfo(
-        ip="1.2.3.4",
-        country="US",
-        asn="AS12345",
-        ip_type="residential",
-        is_vpn=False,
-        is_tor=False,
-        is_datacenter=False,
-    )
-    score = await score_checkin(session, device, fake_ip_info)
-    await session.commit()
-
-    logger.info(
-        "Dev fired test alert: device=%s score=%d teacher=%s has_fcm_token=%s",
-        device.id, score, teacher_id, teacher_has_fcm_token,
-    )
-    return DataResponse(data=TestAlertResponse(
-        score=score,
-        alert_fired=score >= 4,
-        device_id=str(device.id),
-        teacher_id=teacher_id,
-        teacher_has_fcm_token=teacher_has_fcm_token,
-        fcm_configured=bool(_settings.FCM_CREDENTIALS_JSON),
-    ))
-
-
-@router.post("/sentry-test", response_model=DataResponse[dict])
-@limiter.limit("10/minute")
-async def sentry_test(
-    request: Request,
-    dev: Annotated[User, Depends(require_dev)],
-) -> DataResponse[dict]:
-    """Fire a test event to Sentry to verify the SDK is working."""
-    import sentry_sdk
-    sentry_sdk.capture_message("Vidi Sentry test from dev panel")
-    logger.info("Sentry test event fired by dev %s", dev.id)
-    return DataResponse(data={"sentry": "test event sent"})

@@ -105,10 +105,12 @@ func (m *MockRows) RawValues() [][]byte    { return nil }
 func (m *MockRows) Conn() *pgx.Conn        { return nil }
 
 type MockDB struct {
-	ExecFunc       func(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
-	QueryFunc      func(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-	QueryRowFunc   func(ctx context.Context, sql string, args ...any) pgx.Row
-	queryRowScanFn func(dest ...any) error
+	ExecFunc        func(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+	QueryFunc       func(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRowFunc    func(ctx context.Context, sql string, args ...any) pgx.Row
+	queryRowScanFn  func(dest ...any) error
+	queryRowScanFns []func(dest ...any) error
+	queryRowNext    int
 }
 
 func (m *MockDB) Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
@@ -128,6 +130,11 @@ func (m *MockDB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, 
 func (m *MockDB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
 	if m.QueryRowFunc != nil {
 		return m.QueryRowFunc(ctx, sql, args...)
+	}
+	if len(m.queryRowScanFns) > 0 && m.queryRowNext < len(m.queryRowScanFns) {
+		fn := m.queryRowScanFns[m.queryRowNext]
+		m.queryRowNext++
+		return &MockRow{ScanFunc: fn}
 	}
 	if m.queryRowScanFn != nil {
 		return &MockRow{ScanFunc: m.queryRowScanFn}
