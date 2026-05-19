@@ -71,6 +71,8 @@ services:
     ports:
       - "8002:8002"
     env_file: .env
+    volumes:
+      - ./fcm_credentials.json:/app/secrets/fcm_credentials.json:ro
     depends_on:
       postgres:
         condition: service_healthy

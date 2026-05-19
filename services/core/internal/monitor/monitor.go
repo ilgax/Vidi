@@ -1,9 +1,7 @@
 package monitor
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"os"
@@ -11,12 +9,12 @@ import (
 
 	"core/internal/api"
 	"core/internal/db"
+	"core/internal/fcm"
 
 	"github.com/google/uuid"
 )
 
 var (
-	adminApiUrl   = envOr("ADMIN_API_URL", "http://admin:8000")
 	nanomdmApiUrl = envOr("NANOMDM_API_URL", "http://nanomdm:9000")
 	nanomdmApiKey = os.Getenv("NANOMDM_API_KEY")
 
@@ -127,17 +125,6 @@ func pokeIOS(udid string) error {
 }
 
 func pokeAndroid(pushToken string) error {
-	body := map[string]interface{}{
-		"token": pushToken,
-		"data":  map[string]string{"action": "checkin"},
-	}
-	b, _ := json.Marshal(body)
-
-	resp, err := http.Post(adminApiUrl+"/internal/fcm", "application/json", bytes.NewReader(b))
-	if err != nil {
-		slog.Debug("poke: android fcm forward failed", "err", err)
-		return err
-	}
-	_ = resp.Body.Close()
+	fcm.SendSilent(context.Background(), pushToken, map[string]string{"action": "checkin"})
 	return nil
 }
