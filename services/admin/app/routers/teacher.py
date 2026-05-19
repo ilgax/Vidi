@@ -5,12 +5,16 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import func, select
+from sqlalchemy import delete as sa_delete, func, select, update as sa_update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import audit
 from app.core.limiter import limiter
-from app.core.permissions import assert_device_owned_by_teacher, assert_student_owned_by_teacher, require_teacher
+from app.core.permissions import (
+    assert_device_owned_by_teacher,
+    assert_student_owned_by_teacher,
+    require_teacher,
+)
 from app.core.security import hash_password
 from app.config import settings
 from app.database import get_session
@@ -41,17 +45,22 @@ router = APIRouter(prefix="/api/teacher", tags=["teacher"])
 
 # ── Private helpers ───────────────────────────────────────────────────────────
 
+
 async def _get_owned_student(
     student_id: uuid.UUID,
     teacher: User,
     session: AsyncSession,
 ) -> User:
     result = await session.execute(
-        select(User).where(User.id == student_id, User.role == "student", User.is_active == True)  # noqa: E712
+        select(User).where(
+            User.id == student_id, User.role == "student", User.is_active
+        )
     )
     student = result.scalar_one_or_none()
     if student is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Student not found"
+        )
     assert_student_owned_by_teacher(student, teacher)
     return student
 
@@ -61,12 +70,12 @@ async def _get_owned_device(
     teacher: User,
     session: AsyncSession,
 ) -> Device:
-    result = await session.execute(
-        select(Device).where(Device.id == device_id)
-    )
+    result = await session.execute(select(Device).where(Device.id == device_id))
     device = result.scalar_one_or_none()
     if device is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Device not found"
+        )
     await assert_device_owned_by_teacher(device, teacher, session)
     return device
 
@@ -76,20 +85,25 @@ async def _get_owned_schedule(
     teacher: User,
     session: AsyncSession,
 ) -> Schedule:
-    result = await session.execute(
-        select(Schedule).where(Schedule.id == schedule_id)
-    )
+    result = await session.execute(select(Schedule).where(Schedule.id == schedule_id))
     schedule = result.scalar_one_or_none()
     if schedule is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Schedule not found")
-    owner = (await session.execute(select(User).where(User.id == schedule.student_id))).scalar_one_or_none()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Schedule not found"
+        )
+    owner = (
+        await session.execute(select(User).where(User.id == schedule.student_id))
+    ).scalar_one_or_none()
     if owner is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Student not found"
+        )
     assert_student_owned_by_teacher(owner, teacher)
     return schedule
 
 
 # ── Students ──────────────────────────────────────────────────────────────────
+
 
 @router.get("/students", response_model=DataResponse[list[UserRead]])
 @limiter.limit("100/minute")
@@ -106,7 +120,11 @@ async def list_students(
     return DataResponse(data=[UserRead.model_validate(s) for s in students])
 
 
-@router.post("/students", response_model=DataResponse[UserRead], status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/students",
+    response_model=DataResponse[UserRead],
+    status_code=status.HTTP_201_CREATED,
+)
 @limiter.limit("100/minute")
 async def create_student(
     request: Request,
@@ -190,7 +208,12 @@ async def delete_student(
 
 # ── Tokens ────────────────────────────────────────────────────────────────────
 
-@router.post("/tokens", response_model=DataResponse[EnrollmentTokenRead], status_code=status.HTTP_201_CREATED)
+
+@router.post(
+    "/tokens",
+    response_model=DataResponse[EnrollmentTokenRead],
+    status_code=status.HTTP_201_CREATED,
+)
 @limiter.limit("100/minute")
 async def create_token(
     request: Request,
@@ -205,16 +228,26 @@ async def create_token(
         student_id=body.student_id,
         created_by=teacher.id,
         created_at=datetime.now(timezone.utc),
-        expires_at=datetime.now(timezone.utc) + timedelta(minutes=body.expires_in_minutes),
+        expires_at=datetime.now(timezone.utc)
+        + timedelta(minutes=body.expires_in_minutes),
     )
     session.add(token)
     await session.commit()
     await session.refresh(token)
 
-    logger.info("Teacher %s created enrollment token for student %s", teacher.id, body.student_id)
-    await audit(session, actor=teacher, action="token.created",
-                target_type="enrollment_token", target_id=str(token.id),
-                details={"student_id": str(body.student_id)})
+    logger.info(
+        "Teacher %s created enrollment token for student %s",
+        teacher.id,
+        body.student_id,
+    )
+    await audit(
+        session,
+        actor=teacher,
+        action="token.created",
+        target_type="enrollment_token",
+        target_id=str(token.id),
+        details={"student_id": str(body.student_id)},
+    )
     return DataResponse(data=EnrollmentTokenRead.model_validate(token))
 
 
@@ -226,10 +259,7 @@ async def list_tokens(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[list[EnrollmentTokenRead]]:
     # Join through student to enforce teacher ownership
-    query = (
-        select(EnrollmentToken)
-        .join(User, User.id == EnrollmentToken.student_id)
-    )
+    query = select(EnrollmentToken).join(User, User.id == EnrollmentToken.student_id)
     if teacher.role != "dev":
         query = query.where(User.created_by == teacher.id)
 
@@ -251,7 +281,9 @@ async def delete_token(
     )
     enrollment = result.scalar_one_or_none()
     if enrollment is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Token not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Token not found"
+        )
 
     # Verify the token belongs to one of this teacher's students.
     # Do not filter by is_active — tokens for soft-deleted students must still be deletable.
@@ -260,7 +292,9 @@ async def delete_token(
     )
     student = result_user.scalar_one_or_none()
     if student is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Token not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Token not found"
+        )
     assert_student_owned_by_teacher(student, teacher)
 
     await session.delete(enrollment)
@@ -271,6 +305,7 @@ async def delete_token(
 
 
 # ── Devices ───────────────────────────────────────────────────────────────────
+
 
 @router.get("/devices", response_model=DataResponse[list[DeviceRead]])
 @limiter.limit("100/minute")
@@ -322,6 +357,30 @@ async def update_device(
     return DataResponse(data=DeviceRead.model_validate(device))
 
 
+@router.delete("/devices/{device_id}", response_model=DataResponse[dict])
+@limiter.limit("10/minute")
+async def delete_device(
+    request: Request,
+    device_id: uuid.UUID,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[dict]:
+    device = await _get_owned_device(device_id, teacher, session)
+
+    await session.execute(sa_delete(Alert).where(Alert.device_id == device_id))
+    await session.execute(sa_delete(DnsLog).where(DnsLog.device_id == device_id))
+    await session.execute(
+        sa_update(EnrollmentToken)
+        .where(EnrollmentToken.device_id == device_id)
+        .values(device_id=None)
+    )
+
+    await session.delete(device)
+    await session.commit()
+    logger.info("Device deleted: id=%s student_id=%s", device.id, device.student_id)
+    return DataResponse(data={"deleted": str(device_id)})
+
+
 @router.post("/devices/{device_id}/lock", response_model=DataResponse[DeviceRead])
 @limiter.limit("20/minute")
 async def lock_device(
@@ -332,10 +391,13 @@ async def lock_device(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[DeviceRead]:
     import httpx
+
     device = await _get_owned_device(device_id, teacher, session)
 
     if body.duration_mins:
-        device.locked_until = datetime.now(timezone.utc) + timedelta(minutes=body.duration_mins)
+        device.locked_until = datetime.now(timezone.utc) + timedelta(
+            minutes=body.duration_mins
+        )
     else:
         # Indefinite lock (set to very far future)
         device.locked_until = datetime(9999, 12, 31, tzinfo=timezone.utc)
@@ -345,12 +407,17 @@ async def lock_device(
     # Send FCM for Android
     if device.platform == "android" and device.push_token:
         try:
-            await send_silent_push(device.push_token, {
-                "action": "lock",
-                "until": device.locked_until.isoformat() if device.locked_until else "none",
-                "message": body.message or "",
-                "image_url": body.image_url or ""
-            })
+            await send_silent_push(
+                device.push_token,
+                {
+                    "action": "lock",
+                    "until": device.locked_until.isoformat()
+                    if device.locked_until
+                    else "none",
+                    "message": body.message or "",
+                    "image_url": body.image_url or "",
+                },
+            )
         except Exception:
             logger.exception("Failed to send FCM lock to Android device %s", device_id)
 
@@ -359,12 +426,21 @@ async def lock_device(
         async with httpx.AsyncClient(timeout=10.0) as client:
             await client.post(
                 f"{settings.CORE_API_URL}/internal/device/{device_id}/lock",
-                json={"locked_until": device.locked_until.isoformat() if device.locked_until else None}
+                json={
+                    "locked_until": device.locked_until.isoformat()
+                    if device.locked_until
+                    else None
+                },
             )
     except Exception:
         logger.exception("Failed to notify core service of device lock")
 
-    await audit(session, actor=teacher, action="device_lock", details={"device_id": str(device_id), "duration": body.duration_mins}) 
+    await audit(
+        session,
+        actor=teacher,
+        action="device_lock",
+        details={"device_id": str(device_id), "duration": body.duration_mins},
+    )
     return DataResponse(data=DeviceRead.model_validate(device))
 
 
@@ -377,6 +453,7 @@ async def unlock_device(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[DeviceRead]:
     import httpx
+
     device = await _get_owned_device(device_id, teacher, session)
     device.locked_until = None
     await session.commit()
@@ -386,19 +463,30 @@ async def unlock_device(
         try:
             await send_silent_push(device.push_token, {"action": "unlock"})
         except Exception:
-            logger.exception("Failed to send FCM unlock to Android device %s", device_id)
+            logger.exception(
+                "Failed to send FCM unlock to Android device %s", device_id
+            )
 
     # Trigger action in Go Core
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            await client.post(f"{settings.CORE_API_URL}/internal/device/{device_id}/unlock")
+            await client.post(
+                f"{settings.CORE_API_URL}/internal/device/{device_id}/unlock"
+            )
     except Exception:
         logger.exception("Failed to notify core service of device unlock")
 
-    await audit(session, actor=teacher, action="device_unlock", details={"device_id": str(device_id)})
+    await audit(
+        session,
+        actor=teacher,
+        action="device_unlock",
+        details={"device_id": str(device_id)},
+    )
     return DataResponse(data=DeviceRead.model_validate(device))
 
+
 # ── DNS logs ──────────────────────────────────────────────────────────────────
+
 
 @router.get("/dns-logs", response_model=DataResponse[DNSLogPage])
 @limiter.limit("100/minute")
@@ -442,10 +530,12 @@ async def list_dns_logs(
 
     # Provide the next cursor only when a full page was returned — indicates more rows exist
     next_cursor = logs[-1].id if len(logs) == limit else None
-    return DataResponse(data=DNSLogPage(
-        items=[DNSLogRead.model_validate(log_item) for log_item in logs],
-        next_cursor=next_cursor,
-    ))
+    return DataResponse(
+        data=DNSLogPage(
+            items=[DNSLogRead.model_validate(log_item) for log_item in logs],
+            next_cursor=next_cursor,
+        )
+    )
 
 
 @router.get("/dns-stats", response_model=DataResponse[DNSStats])
@@ -461,7 +551,9 @@ async def get_dns_stats(
 ) -> DataResponse[DNSStats]:
     # Base filter joining through device → student to enforce teacher ownership
     def _apply_filters(q):  # type: ignore[no-untyped-def]
-        q = q.join(Device, Device.id == DnsLog.device_id).join(User, User.id == Device.student_id)
+        q = q.join(Device, Device.id == DnsLog.device_id).join(
+            User, User.id == Device.student_id
+        )
         if teacher.role != "dev":
             q = q.where(User.created_by == teacher.id)
         if device_id is not None:
@@ -498,14 +590,19 @@ async def get_dns_stats(
     )
     top_rows = (await session.execute(top_q)).all()
     top_domains = [
-        DomainStat(domain=row.domain, count=row.query_count, blocked_count=row.blocked_count)
+        DomainStat(
+            domain=row.domain, count=row.query_count, blocked_count=row.blocked_count
+        )
         for row in top_rows
     ]
 
-    return DataResponse(data=DNSStats(total=total, blocked=blocked, top_domains=top_domains))
+    return DataResponse(
+        data=DNSStats(total=total, blocked=blocked, top_domains=top_domains)
+    )
 
 
 # ── Alerts ────────────────────────────────────────────────────────────────────
+
 
 @router.get("/alerts", response_model=DataResponse[list[AlertRead]])
 @limiter.limit("100/minute")
@@ -538,12 +635,12 @@ async def update_alert(
     teacher: Annotated[User, Depends(require_teacher)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[AlertRead]:
-    result = await session.execute(
-        select(Alert).where(Alert.id == alert_id)
-    )
+    result = await session.execute(select(Alert).where(Alert.id == alert_id))
     alert = result.scalar_one_or_none()
     if alert is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Alert not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Alert not found"
+        )
 
     await _get_owned_device(alert.device_id, teacher, session)
 
@@ -558,6 +655,7 @@ async def update_alert(
 
 
 # ── Block rules ───────────────────────────────────────────────────────────────
+
 
 @router.get("/blocks", response_model=DataResponse[list[BlockRuleRead]])
 @limiter.limit("100/minute")
@@ -574,7 +672,11 @@ async def list_blocks(
     return DataResponse(data=[BlockRuleRead.model_validate(r) for r in rules])
 
 
-@router.post("/blocks", response_model=DataResponse[BlockRuleRead], status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/blocks",
+    response_model=DataResponse[BlockRuleRead],
+    status_code=status.HTTP_201_CREATED,
+)
 @limiter.limit("100/minute")
 async def create_block(
     request: Request,
@@ -607,15 +709,17 @@ async def delete_block(
     teacher: Annotated[User, Depends(require_teacher)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[dict]:
-    result = await session.execute(
-        select(BlockRule).where(BlockRule.id == block_id)
-    )
+    result = await session.execute(select(BlockRule).where(BlockRule.id == block_id))
     rule = result.scalar_one_or_none()
     if rule is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Block rule not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Block rule not found"
+        )
 
     if teacher.role != "dev" and rule.created_by != teacher.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Access denied"
+        )
 
     await session.delete(rule)
     await session.commit()
@@ -625,6 +729,7 @@ async def delete_block(
 
 
 # ── Schedules ─────────────────────────────────────────────────────────────────
+
 
 @router.get("/schedules", response_model=DataResponse[list[ScheduleRead]])
 @limiter.limit("100/minute")
@@ -641,7 +746,11 @@ async def list_schedules(
     return DataResponse(data=[ScheduleRead.model_validate(s) for s in schedules])
 
 
-@router.post("/schedules", response_model=DataResponse[ScheduleRead], status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/schedules",
+    response_model=DataResponse[ScheduleRead],
+    status_code=status.HTTP_201_CREATED,
+)
 @limiter.limit("100/minute")
 async def create_schedule(
     request: Request,
@@ -662,7 +771,9 @@ async def create_schedule(
     await session.commit()
     await session.refresh(schedule)
 
-    logger.info("Teacher %s created schedule for student %s", teacher.id, body.student_id)
+    logger.info(
+        "Teacher %s created schedule for student %s", teacher.id, body.student_id
+    )
     return DataResponse(data=ScheduleRead.model_validate(schedule))
 
 
@@ -709,13 +820,16 @@ async def delete_schedule(
 
 # ── System Settings ───────────────────────────────────────────────────────────
 
+
 @router.get("/maintenance", response_model=DataResponse[bool])
 async def get_maintenance_mode(
     request: Request,
     teacher: Annotated[User, Depends(require_teacher)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[bool]:
-    result = await session.execute(select(SystemSetting).where(SystemSetting.key == "maintenance_mode"))
+    result = await session.execute(
+        select(SystemSetting).where(SystemSetting.key == "maintenance_mode")
+    )
     setting = result.scalar_one_or_none()
     is_on = bool(setting.value == "true") if setting is not None else False
     return DataResponse(data=is_on)
@@ -728,7 +842,9 @@ async def set_maintenance_mode(
     teacher: Annotated[User, Depends(require_teacher)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[bool]:
-    result = await session.execute(select(SystemSetting).where(SystemSetting.key == "maintenance_mode"))
+    result = await session.execute(
+        select(SystemSetting).where(SystemSetting.key == "maintenance_mode")
+    )
     setting = result.scalar_one_or_none()
     if setting is None:
         setting = SystemSetting(key="maintenance_mode", value="false")
@@ -737,7 +853,12 @@ async def set_maintenance_mode(
     setting.value = "true" if is_on else "false"  # type: ignore[assignment]
     await session.commit()
 
-    await audit(session, actor=teacher, action="maintenance_mode_toggle", details={"is_on": is_on})
+    await audit(
+        session,
+        actor=teacher,
+        action="maintenance_mode_toggle",
+        details={"is_on": is_on},
+    )
     logger.info("Teacher %s set maintenance mode to %s", teacher.id, is_on)
     return DataResponse(data=is_on)
 
@@ -759,4 +880,3 @@ async def upload_device_lock_image(
         raise HTTPException(status_code=500, detail="Failed to upload image")
 
     return DataResponse(data=url)
-

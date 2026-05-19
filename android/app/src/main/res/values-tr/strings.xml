@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">Sayaç Kaç Net</string>
-    
+
     <!-- Status Screen -->
     <string name="status_active">Aktif</string>
     <string name="status_silent">Sessiz</string>
@@ -34,4 +34,10 @@
     <string name="vpn_notification_text">DNS koruması çalışıyor.</string>
     <string name="vpn_revoke_message">VPN İzleme Devre Dışı Bırakıldı.</string>
     <string name="vpn_session_name">Güvenli İzleme</string>
+
+    <!-- Manual Enrollment -->
+    <string name="manual_enrollment">Manuel Kayıt</string>
+    <string name="enter_token_manually">QR kodu taratamıyorsanız, kayıt kodunu aşağıya girin:</string>
+    <string name="enrollment_token">Kayıt Kodu</string>
+    <string name="enroll">Kaydet</string>
 </resources>

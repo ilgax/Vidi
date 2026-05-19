@@ -23,14 +23,18 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.xbill.DNS.Message
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.net.InetSocketAddress
+import java.net.*
 import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.concurrent.thread
 
 class VidiVpnService : VpnService() {
 
     private var vpnInterface: ParcelFileDescriptor? = null
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var isRunning = false
+
+    private val tcpConnections = ConcurrentHashMap<String, TcpProxy>()
 
     override fun onCreate() {
         super.onCreate()
@@ -48,7 +52,7 @@ class VidiVpnService : VpnService() {
         } else {
             startForeground(1, createNotification())
         }
-        
+
         startVpn()
         return START_STICKY
     }
@@ -60,14 +64,17 @@ class VidiVpnService : VpnService() {
             val builder = Builder()
                 .setSession(getString(R.string.vpn_session_name))
                 .addAddress("10.0.0.2", 32)
-                .addDnsServer("10.0.0.2")
-                .addRoute("0.0.0.0", 0) // Route all, but we will filter
+                .addDnsServer("1.1.1.1")
+                .addRoute("0.0.0.0", 0)
                 .addRoute("::", 0)
                 .setBlocking(false)
-            
-            // CRITICAL: Prevent the app from catching its own traffic
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                builder.addDisallowedApplication(packageName)
+                .setMtu(1500)
+
+            val ourPackage = packageName
+            builder.addDisallowedApplication(ourPackage)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                builder.setAlwaysOn(true)
             }
 
             vpnInterface = builder.establish()
@@ -107,36 +114,269 @@ class VidiVpnService : VpnService() {
     private suspend fun handlePacket(packet: ByteArray, outputStream: FileOutputStream) {
         try {
             val version = (packet[0].toInt() and 0xF0) shr 4
-            if (version != 4) return // Only handle IPv4 for now
+            if (version != 4) return
 
             val ihl = (packet[0].toInt() and 0x0F) * 4
             val protocol = packet[9].toInt()
-            
-            if (protocol != 17) return // Only handle UDP
+            val totalLen = ((packet[2].toInt() and 0xFF) shl 8) or (packet[3].toInt() and 0xFF)
 
-            val srcPort = ((packet[ihl].toInt() and 0xFF) shl 8) or (packet[ihl + 1].toInt() and 0xFF)
-            val dstPort = ((packet[ihl + 2].toInt() and 0xFF) shl 8) or (packet[ihl + 3].toInt() and 0xFF)
+            val srcIp = packet.copyOfRange(12, 16)
+            val dstIp = packet.copyOfRange(16, 20)
 
-            if (dstPort == 53) {
-                val udpHeaderLen = 8
-                val payloadOffset = ihl + udpHeaderLen
-                val dnsPayload = packet.copyOfRange(payloadOffset, packet.size)
+            if (protocol == 17) {
+                val srcPort = ((packet[ihl].toInt() and 0xFF) shl 8) or (packet[ihl + 1].toInt() and 0xFF)
+                val dstPort = ((packet[ihl + 2].toInt() and 0xFF) shl 8) or (packet[ihl + 3].toInt() and 0xFF)
 
-                // 1. Parse with dnsjava to verify it's valid
-                val dnsMsg = Message(dnsPayload)
-                Log.d("VidiVpn", "Intercepted DNS: ${dnsMsg.question.name}")
+                if (dstPort == 53) {
+                    val payloadOffset = ihl + 8
+                    val dnsPayload = packet.copyOfRange(payloadOffset, packet.size)
 
-                // 2. Forward via DoH
-                val responsePayload = forwardDoH(dnsPayload)
+                    val dnsMsg = Message(dnsPayload)
+                    Log.d("VidiVpn", "Intercepted DNS: ${dnsMsg.question.name}")
 
-                if (responsePayload != null) {
-                    Log.d("VidiVpn", "DoH response received, len: ${responsePayload.size}")
+                    val responsePayload = forwardDoH(dnsPayload)
+
+                    if (responsePayload != null) {
+                        Log.d("VidiVpn", "DoH response received, len: ${responsePayload.size}")
+                        val responsePacket = buildDnsResponse(packet, ihl, srcPort, dstPort, responsePayload)
+                        outputStream.write(responsePacket)
+                    } else {
+                        forwardUdp(packet, ihl, srcIp, dstIp, srcPort, dstPort, outputStream)
+                    }
+                    return
                 }
+
+                forwardUdp(packet, ihl, srcIp, dstIp, srcPort, dstPort, outputStream)
+                return
+            }
+
+            if (protocol == 6) {
+                val srcPort = ((packet[ihl].toInt() and 0xFF) shl 8) or (packet[ihl + 1].toInt() and 0xFF)
+                val dstPort = ((packet[ihl + 2].toInt() and 0xFF) shl 8) or (packet[ihl + 3].toInt() and 0xFF)
+                val tcpFlags = packet[ihl + 13].toInt() and 0xFF
+                val isSyn = (tcpFlags and 0x02) != 0
+                val isRst = (tcpFlags and 0x04) != 0
+                val isFin = (tcpFlags and 0x01) != 0
+
+                forwardTcp(packet, ihl, srcIp, dstIp, srcPort, dstPort, isSyn, isRst, isFin, outputStream)
+                return
             }
         } catch (e: Exception) {
             Log.e("VidiVpn", "Error parsing packet", e)
         }
     }
+
+    // ── DNS Response Builder ───────────────────────────────────────────────
+
+    private fun buildDnsResponse(
+        original: ByteArray, ihl: Int,
+        srcPort: Int, dstPort: Int,
+        dnsResponse: ByteArray
+    ): ByteArray {
+        val respSize = ihl + 8 + dnsResponse.size
+        val resp = ByteArray(respSize)
+
+        // Copy and modify IP header
+        System.arraycopy(original, 0, resp, 0, ihl)
+        for (i in 0..3) {
+            resp[12 + i] = original[16 + i]  // dst <- src
+            resp[16 + i] = original[12 + i]  // src <- dst
+        }
+        resp[2] = ((respSize shr 8) and 0xFF).toByte()
+        resp[3] = (respSize and 0xFF).toByte()
+        resp[8] = 64 // TTL
+        resp[10] = 0; resp[11] = 0
+        val ipCsum = ipChecksum(resp.copyOfRange(0, ihl))
+        resp[10] = ((ipCsum shr 8) and 0xFF).toByte()
+        resp[11] = (ipCsum and 0xFF).toByte()
+
+        // UDP header
+        resp[ihl] = ((dstPort shr 8) and 0xFF).toByte()
+        resp[ihl + 1] = (dstPort and 0xFF).toByte()
+        resp[ihl + 2] = ((srcPort shr 8) and 0xFF).toByte()
+        resp[ihl + 3] = (srcPort and 0xFF).toByte()
+        val udpLen = 8 + dnsResponse.size
+        resp[ihl + 4] = ((udpLen shr 8) and 0xFF).toByte()
+        resp[ihl + 5] = (udpLen and 0xFF).toByte()
+        resp[ihl + 6] = 0; resp[ihl + 7] = 0
+
+        System.arraycopy(dnsResponse, 0, resp, ihl + 8, dnsResponse.size)
+        return resp
+    }
+
+    private fun ipChecksum(header: ByteArray): Int {
+        var sum = 0
+        for (i in header.indices step 2) {
+            val hi = (header[i].toInt() and 0xFF) shl 8
+            val lo = if (i + 1 < header.size) header[i + 1].toInt() and 0xFF else 0
+            sum += hi or lo
+        }
+        while ((sum shr 16) > 0) sum = (sum and 0xFFFF) + (sum shr 16)
+        return sum.inv() and 0xFFFF
+    }
+
+    // ── UDP Forwarding ──────────────────────────────────────────────────────
+
+    private fun forwardUdp(
+        packet: ByteArray, ihl: Int,
+        srcIp: ByteArray, dstIp: ByteArray,
+        srcPort: Int, dstPort: Int,
+        outputStream: FileOutputStream
+    ) {
+        try {
+            val payloadOffset = ihl + 8
+            val payload = packet.copyOfRange(payloadOffset, packet.size)
+
+            val socket = DatagramSocket()
+            val addr = InetAddress.getByAddress(dstIp)
+            val dp = DatagramPacket(payload, payload.size, addr, dstPort)
+            socket.send(dp)
+            socket.soTimeout = 5000
+
+            val recvBuf = ByteArray(65535)
+            val recvPacket = DatagramPacket(recvBuf, recvBuf.size)
+            socket.receive(recvPacket)
+            socket.close()
+
+            val udpPayload = recvPacket.data.copyOf(recvPacket.length)
+            val resp = buildIpPacket(ihl, 17, dstIp, srcIp, dstPort, srcPort, udpPayload)
+            outputStream.write(resp)
+        } catch (e: Exception) {
+            Log.d("VidiVpn", "UDP forward failed", e)
+        }
+    }
+
+    // ── TCP Forwarding ──────────────────────────────────────────────────────
+
+    private fun forwardTcp(
+        packet: ByteArray, ihl: Int,
+        srcIp: ByteArray, dstIp: ByteArray,
+        srcPort: Int, dstPort: Int,
+        isSyn: Boolean, isRst: Boolean, isFin: Boolean,
+        outputStream: FileOutputStream
+    ) {
+        val key = "${bytesToHex(srcIp)}:$srcPort->${bytesToHex(dstIp)}:$dstPort"
+
+        try {
+            if (isSyn && !tcpConnections.containsKey(key)) {
+                val addr = InetAddress.getByAddress(dstIp)
+                val socket = Socket()
+                socket.connect(InetSocketAddress(addr, dstPort), 5000)
+
+                val proxy = TcpProxy(socket, outputStream, srcIp, dstIp, srcPort, dstPort, ihl)
+                tcpConnections[key] = proxy
+
+                thread(name = "tcp-read-$key") {
+                    proxy.readLoop()
+                }
+            }
+
+            val proxy = tcpConnections[key] ?: return
+            if (isRst || isFin) {
+                tcpConnections.remove(key)
+                proxy.close()
+                return
+            }
+
+            val tcpHeaderLen = ((packet[ihl + 12].toInt() and 0xF0) shr 4) * 4
+            val payloadOffset = ihl + tcpHeaderLen
+            if (payloadOffset < packet.size) {
+                val data = packet.copyOfRange(payloadOffset, packet.size)
+                proxy.write(data)
+            }
+        } catch (e: Exception) {
+            Log.d("VidiVpn", "TCP forward failed for $key", e)
+        }
+    }
+
+    private inner class TcpProxy(
+        private val socket: Socket,
+        private val outputStream: FileOutputStream,
+        private val srcIp: ByteArray,
+        private val dstIp: ByteArray,
+        private val srcPort: Int,
+        private val dstPort: Int,
+        private val ihl: Int
+    ) {
+        private val input = socket.getInputStream()
+
+        fun write(data: ByteArray) {
+            try {
+                socket.getOutputStream().write(data)
+            } catch (e: Exception) {
+                Log.d("VidiVpn", "TCP write error", e)
+            }
+        }
+
+        fun readLoop() {
+            val buf = ByteArray(16384)
+            try {
+                while (isRunning && socket.isConnected && !socket.isClosed) {
+                    val len = input.read(buf)
+                    if (len < 0) break
+                    val data = buf.copyOf(len)
+                    val resp = buildIpPacket(ihl, 6, dstIp, srcIp, dstPort, srcPort, data)
+                    synchronized(outputStream) {
+                        outputStream.write(resp)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.d("VidiVpn", "TCP read loop ended", e)
+            } finally {
+                close()
+            }
+        }
+
+        fun close() {
+            try { socket.close() } catch (_: Exception) {}
+        }
+    }
+
+    // ── IP Packet Builder ──────────────────────────────────────────────────
+
+    private fun buildIpPacket(
+        ihl: Int, protocol: Int,
+        srcIp: ByteArray, dstIp: ByteArray,
+        srcPort: Int, dstPort: Int,
+        payload: ByteArray
+    ): ByteArray {
+        val headerLen = ihl + (if (protocol == 17 || protocol == 6) 8 else 0)
+        val packet = ByteArray(headerLen + payload.size)
+
+        // IP header
+        packet[0] = (0x45).toByte()
+        val totalLen = packet.size
+        packet[2] = ((totalLen shr 8) and 0xFF).toByte()
+        packet[3] = (totalLen and 0xFF).toByte()
+        packet[4] = ((System.nanoTime() and 0xFFFF0000) shr 16).toByte()
+        packet[5] = ((System.nanoTime()) and 0xFF).toByte()
+        packet[6] = 0x40.toByte()
+        packet[8] = 64
+        packet[9] = protocol.toByte()
+        packet[10] = 0; packet[11] = 0
+        System.arraycopy(srcIp, 0, packet, 12, 4)
+        System.arraycopy(dstIp, 0, packet, 16, 4)
+        val ipCsum = ipChecksum(packet.copyOfRange(0, ihl))
+        packet[10] = ((ipCsum shr 8) and 0xFF).toByte()
+        packet[11] = (ipCsum and 0xFF).toByte()
+
+        if (protocol == 17 || protocol == 6) {
+            val u = ihl
+            packet[u] = ((srcPort shr 8) and 0xFF).toByte()
+            packet[u + 1] = (srcPort and 0xFF).toByte()
+            packet[u + 2] = ((dstPort shr 8) and 0xFF).toByte()
+            packet[u + 3] = (dstPort and 0xFF).toByte()
+            val segLen = 8 + payload.size
+            packet[u + 4] = ((segLen shr 8) and 0xFF).toByte()
+            packet[u + 5] = (segLen and 0xFF).toByte()
+            packet[u + 6] = 0; packet[u + 7] = 0
+        }
+
+        System.arraycopy(payload, 0, packet, headerLen, payload.size)
+        return packet
+    }
+
+    // ── DNS Forwarding ──────────────────────────────────────────────────────
 
     private suspend fun forwardDoH(dnsPayload: ByteArray): ByteArray? {
         val deviceStore = DeviceStore(this)
@@ -144,7 +384,7 @@ class VidiVpnService : VpnService() {
         val baseUrl = com.vidi.android.BuildConfig.API_BASE_URL
 
         val reqBody = dnsPayload.toRequestBody("application/dns-message".toMediaType())
-        
+
         val request = Request.Builder()
             .url("$baseUrl/dns-query")
             .post(reqBody)
@@ -167,7 +407,6 @@ class VidiVpnService : VpnService() {
 
     override fun onRevoke() {
         super.onRevoke()
-        // If the OS or user kills the VPN, instantly lock the device
         val intent = Intent(this, LockActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -181,6 +420,8 @@ class VidiVpnService : VpnService() {
     private fun stopVpn() {
         isRunning = false
         scope.cancel()
+        tcpConnections.values.forEach { it.close() }
+        tcpConnections.clear()
         try {
             vpnInterface?.close()
         } catch (e: Exception) {
@@ -215,5 +456,9 @@ class VidiVpnService : VpnService() {
             .setSmallIcon(android.R.drawable.ic_secure)
             .setOngoing(true)
             .build()
+    }
+
+    private fun bytesToHex(bytes: ByteArray): String {
+        return bytes.joinToString("") { "%02x".format(it) }
     }
 }
