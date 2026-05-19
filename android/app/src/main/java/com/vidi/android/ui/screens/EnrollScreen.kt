@@ -2,7 +2,6 @@ package com.vidi.android.ui.screens
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -19,10 +18,11 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,7 +37,6 @@ import androidx.core.content.ContextCompat
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
-import com.vidi.android.worker.VidiVpnService
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -48,6 +47,7 @@ import com.vidi.android.data.api.EnrollRequestBody
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.util.DeviceInfo
 import com.vidi.android.worker.HeartbeatWorker
+import com.vidi.android.worker.VidiVpnService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -59,24 +59,22 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
-    
+
     var hasCameraPermission by remember {
         mutableStateOf(
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.CAMERA
-            ) == PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
         )
     }
 
     var isProcessing by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var manualToken by remember { mutableStateOf("") }
+    var showManualEntry by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
-        onResult = { granted ->
-            hasCameraPermission = granted
-        }
+        onResult = { granted -> hasCameraPermission = granted }
     )
 
     val vpnLauncher = rememberLauncherForActivityResult(
@@ -97,22 +95,20 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
         }
     }
 
-    fun handleQrCode(qrText: String) {
+    fun handleToken(tokenRaw: String) {
         if (isProcessing) return
         isProcessing = true
         errorMsg = null
 
-        // Extract token. It might be a full URL (dashboard format) or raw token.
         val token = try {
-            val uri = Uri.parse(qrText)
-            uri.lastPathSegment ?: qrText
+            val uri = Uri.parse(tokenRaw)
+            uri.lastPathSegment ?: tokenRaw
         } catch (e: Exception) {
-            qrText
+            tokenRaw
         }
 
         coroutineScope.launch {
             try {
-                // 1. Call enroll API
                 val udid = DeviceInfo.getUdid(context)
                 val body = EnrollRequestBody(
                     token = token,
@@ -131,14 +127,11 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                 if (response.isSuccessful) {
                     val deviceData = response.body()?.data
                     if (deviceData != null) {
-                        // 2. Save to DataStore
                         val deviceStore = DeviceStore(context)
                         deviceStore.saveDeviceData(deviceData.id, deviceData.status)
 
-                        // 3. Schedule HeartbeatWorker
                         val workRequest = PeriodicWorkRequestBuilder<HeartbeatWorker>(
-                            15, TimeUnit.MINUTES,
-                            5, TimeUnit.MINUTES
+                            15, TimeUnit.MINUTES, 5, TimeUnit.MINUTES
                         ).build()
                         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                             "heartbeat_worker",
@@ -146,7 +139,6 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                             workRequest
                         )
 
-                        // 4. Start VPN monitoring
                         withContext(Dispatchers.Main) {
                             val vpnIntent = VpnService.prepare(context)
                             if (vpnIntent != null) {
@@ -184,7 +176,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
 
                     cameraProviderFuture.addListener({
                         val cameraProvider = cameraProviderFuture.get()
-                        
+
                         val preview = Preview.Builder().build().also {
                             it.setSurfaceProvider(previewView.surfaceProvider)
                         }
@@ -201,10 +193,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                             .also {
                                 it.setAnalyzer(executor) { imageProxy ->
                                     processImageProxy(scanner, imageProxy) { qrText ->
-                                        // Run on main thread
-                                        previewView.post {
-                                            handleQrCode(qrText)
-                                        }
+                                        previewView.post { handleToken(qrText) }
                                     }
                                 }
                             }
@@ -225,24 +214,13 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                     previewView
                 }
             )
-            
-            // Scanner overlay
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.5f)),
+                    .background(Color.Black.copy(alpha = 0.3f)),
                 contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(250.dp)
-                        .background(Color.Transparent)
-                ) {
-                    // A simple square cutout effect would require a custom canvas,
-                    // but for v1, just a clear center or simple box border is fine.
-                    // We can just rely on the user pointing the camera.
-                }
-                
                 Text(
                     stringResource(R.string.scan_qr_to_enroll),
                     color = Color.White,
@@ -250,7 +228,6 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = 64.dp)
                 )
             }
-
         } else {
             Column(
                 modifier = Modifier.fillMaxSize(),
@@ -266,9 +243,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
 
         if (isProcessing) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.7f)),
+                modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f)),
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -279,13 +254,74 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
             }
         }
 
+        // ── Manual token entry panel at bottom ──────────────────────────
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth(),
+            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+            tonalElevation = 8.dp
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        stringResource(R.string.manual_enrollment),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    IconButton(onClick = { showManualEntry = !showManualEntry }) {
+                        Icon(
+                            if (showManualEntry) Icons.Filled.KeyboardArrowDown
+                            else Icons.Filled.KeyboardArrowUp,
+                            contentDescription = "Toggle manual entry"
+                        )
+                    }
+                }
+
+                if (showManualEntry) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        stringResource(R.string.enter_token_manually),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = manualToken,
+                            onValueChange = { manualToken = it },
+                            modifier = Modifier.weight(1f),
+                            label = { Text(stringResource(R.string.enrollment_token)) },
+                            singleLine = true,
+                            enabled = !isProcessing
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = { handleToken(manualToken) },
+                            enabled = manualToken.isNotBlank() && !isProcessing
+                        ) {
+                            Text(stringResource(R.string.enroll))
+                        }
+                    }
+                }
+            }
+        }
+
         errorMsg?.let { msg ->
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
-                    .padding(16.dp)
-                    .background(Color.Red.copy(alpha = 0.8f))
+                    .padding(bottom = if (showManualEntry) 180.dp else 80.dp)
+                    .padding(horizontal = 16.dp)
+                    .background(Color.Red.copy(alpha = 0.85f), RoundedCornerShape(12.dp))
                     .padding(16.dp)
             ) {
                 Text(msg, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
@@ -313,12 +349,8 @@ private fun processImageProxy(
                     }
                 }
             }
-            .addOnFailureListener {
-                Log.e("EnrollScreen", "Barcode scanning failed", it)
-            }
-            .addOnCompleteListener {
-                imageProxy.close()
-            }
+            .addOnFailureListener { Log.e("EnrollScreen", "Barcode scanning failed", it) }
+            .addOnCompleteListener { imageProxy.close() }
     } else {
         imageProxy.close()
     }
