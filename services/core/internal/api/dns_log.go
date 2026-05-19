@@ -6,9 +6,11 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"core/internal/db"
+	"core/internal/intel"
 
 	"github.com/google/uuid"
 )
@@ -20,6 +22,14 @@ type DnsLogRequest struct {
 	Domain   string `json:"domain"`
 	Blocked  bool   `json:"blocked"`
 	IP       string `json:"ip"`
+}
+
+type DnsLogResponse struct {
+	ID        int       `json:"id"`
+	DeviceID  string    `json:"device_id"`
+	Domain    string    `json:"domain"`
+	QueriedAt time.Time `json:"queried_at"`
+	Blocked   bool      `json:"blocked"`
 }
 
 func HandleDnsLog(w http.ResponseWriter, r *http.Request) {
@@ -40,29 +50,142 @@ func HandleDnsLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 1. Insert into dns_logs hypertable
-	_, err = db.Pool.Exec(r.Context(),
-		"INSERT INTO dns_logs (device_id, domain, blocked, queried_at) VALUES ($1, $2, $3, $4)",
-		deviceID, req.Domain, req.Blocked, time.Now(),
-	)
+	ctx := r.Context()
+	now := time.Now()
+
+	// 1. Resolve device — try lookup first
+	var studentID uuid.UUID
+	err = db.Pool.QueryRow(ctx,
+		"SELECT student_id FROM devices WHERE id = $1", deviceID,
+	).Scan(&studentID)
+
+	if err != nil {
+		// Device not found — attempt auto-enrollment via enrollment_tokens
+		autoEnrolled := tryAutoEnroll(ctx, deviceID, req.IP)
+		if !autoEnrolled {
+			http.Error(w, "device not found", http.StatusNotFound)
+			return
+		}
+		// Re-read student_id after auto-enrollment
+		_ = db.Pool.QueryRow(ctx,
+			"SELECT student_id FROM devices WHERE id = $1", deviceID,
+		).Scan(&studentID)
+	}
+
+	// 2. Insert into dns_logs hypertable
+	var logID int
+	err = db.Pool.QueryRow(ctx,
+		"INSERT INTO dns_logs (device_id, domain, blocked, queried_at) VALUES ($1, $2, $3, $4) RETURNING id",
+		deviceID, req.Domain, req.Blocked, now,
+	).Scan(&logID)
 	if err != nil {
 		slog.Error("failed to insert dns log", "err", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
 
-	// 2. If IP is provided, update device table (IP Intelligence signal)
+	// 3. Update device heartbeat and IP info
 	if req.IP != "" {
+		_, _ = db.Pool.Exec(ctx,
+			"UPDATE devices SET last_checkin = $1, last_ip = $2 WHERE id = $3",
+			now, req.IP, deviceID,
+		)
+
+		// IP intelligence + scoring (async)
 		go func() {
-			_, err := db.Pool.Exec(context.Background(),
-				"UPDATE devices SET last_ip = $1, last_checkin = $2 WHERE id = $3",
-				req.IP, time.Now(), deviceID,
-			)
-			if err != nil {
-				slog.Error("failed to update device ip", "err", err)
+			bgCtx := context.Background()
+			ip := req.IP
+			if idx := strings.LastIndex(ip, ":"); idx != -1 {
+				ip = ip[:idx]
+			}
+			if !intel.IsPrivate(ip) {
+				info, err := intel.Lookup(bgCtx, ip)
+				if err == nil && info != nil {
+					_, _ = db.Pool.Exec(bgCtx,
+						"UPDATE devices SET last_asn = $1, last_ip_type = $2 WHERE id = $3",
+						info.ASN, info.IPType, deviceID,
+					)
+					_, _ = ScoreCheckin(bgCtx, deviceID, studentID, info)
+				} else {
+					_, _ = ScoreCheckin(bgCtx, deviceID, studentID, nil)
+				}
 			}
 		}()
 	}
 
+	// 4. Broadcast DNS log to teacher via WebSocket
+	broadcastDnsLog(ctx, deviceID, studentID, logID, req.Domain, req.Blocked, now)
+
+	// 5. Respond
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"data": DnsLogResponse{
+			ID:        logID,
+			DeviceID:  deviceID.String(),
+			Domain:    req.Domain,
+			QueriedAt: now,
+			Blocked:   req.Blocked,
+		},
+	})
+}
+
+func tryAutoEnroll(ctx context.Context, deviceID uuid.UUID, ip string) bool {
+	// Look for an unused enrollment token with matching pre_device_id
+	var tokenID, studentID uuid.UUID
+	err := db.Pool.QueryRow(ctx,
+		`SELECT id, student_id FROM enrollment_tokens
+		 WHERE pre_device_id = $1 AND used_at IS NULL AND expires_at > now()`,
+		deviceID,
+	).Scan(&tokenID, &studentID)
+	if err != nil {
+		return false
+	}
+
+	// Create the device (ON CONFLICT DO NOTHING handles race conditions)
+	now := time.Now()
+	_, err = db.Pool.Exec(ctx,
+		`INSERT INTO devices (id, student_id, udid, platform, last_checkin, status)
+		 VALUES ($1, $2, $3, 'ios', $4, 'active')
+		 ON CONFLICT DO NOTHING`,
+		deviceID, studentID, deviceID.String(), now,
+	)
+	if err != nil {
+		slog.Error("auto-enroll: failed to create device", "device_id", deviceID, "err", err)
+		return false
+	}
+
+	// Mark token as used
+	_, _ = db.Pool.Exec(ctx,
+		"UPDATE enrollment_tokens SET used_at = $1, device_id = $2 WHERE id = $3",
+		now, deviceID, tokenID,
+	)
+
+	slog.Info("auto-enrolled device via dns log", "device_id", deviceID, "student_id", studentID)
+	return true
+}
+
+func broadcastDnsLog(ctx context.Context, deviceID, studentID uuid.UUID, logID int, domain string, blocked bool, ts time.Time) {
+	// Find the teacher (created_by of the student)
+	var teacherID uuid.UUID
+	err := db.Pool.QueryRow(ctx,
+		"SELECT created_by FROM users WHERE id = $1", studentID,
+	).Scan(&teacherID)
+	if err != nil {
+		slog.Error("broadcast dns_log: failed to find teacher", "student_id", studentID, "err", err)
+		return
+	}
+
+	payload := map[string]interface{}{
+		"type": "dns_log",
+		"data": map[string]interface{}{
+			"id":         logID,
+			"device_id":  deviceID.String(),
+			"domain":     domain,
+			"queried_at": ts.Format(time.RFC3339),
+			"blocked":    blocked,
+		},
+	}
+
+	GlobalHub.Broadcast(teacherID.String(), mustMarshal(payload))
 }
