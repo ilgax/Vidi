@@ -1,8 +1,14 @@
 package api
 
 import (
+	"context"
 	"os"
 	"testing"
+	"time"
+
+	"core/internal/db"
+
+	"github.com/google/uuid"
 )
 
 func TestEnvIntDefault(t *testing.T) {
@@ -64,5 +70,131 @@ func TestEnvIntNegative(t *testing.T) {
 	got := envInt(key, 10)
 	if got != -5 {
 		t.Errorf("expected -5, got %d", got)
+	}
+}
+
+func TestCheckRemovalDeviceNotFound(t *testing.T) {
+	origPool := db.Pool
+	defer func() { db.Pool = origPool }()
+
+	mock := &MockDB{
+		queryRowScanFns: []func(dest ...any) error{
+			func(dest ...any) error {
+				return &SimpleError{msg: "no rows"}
+			},
+		},
+	}
+	db.Pool = mock
+
+	deviceID := uuid.New()
+	removed, err := CheckRemoval(context.Background(), deviceID)
+	if err == nil {
+		t.Error("expected error for device not found")
+	}
+	if removed {
+		t.Error("expected not removed when device not found")
+	}
+}
+
+func TestCheckRemovalAlreadyRemoved(t *testing.T) {
+	origPool := db.Pool
+	defer func() { db.Pool = origPool }()
+
+	deviceID := uuid.New()
+	mock := &MockDB{
+		queryRowScanFns: []func(dest ...any) error{
+			func(dest ...any) error {
+				lastCheckin := dest[0].(*time.Time)
+				studentID := dest[1].(*uuid.UUID)
+				grace := dest[2].(*int)
+				status := dest[3].(*string)
+				*lastCheckin = time.Now().Add(-1 * time.Hour)
+				*studentID = uuid.New()
+				*grace = 30
+				*status = "removed"
+				return nil
+			},
+		},
+	}
+	db.Pool = mock
+
+	removed, err := CheckRemoval(context.Background(), deviceID)
+	if err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if removed {
+		t.Error("expected not removed when already removed")
+	}
+}
+
+func TestCheckRemovalNotTimedOut(t *testing.T) {
+	origPool := db.Pool
+	defer func() { db.Pool = origPool }()
+
+	deviceID := uuid.New()
+	mock := &MockDB{
+		queryRowScanFns: []func(dest ...any) error{
+			func(dest ...any) error {
+				lastCheckin := dest[0].(*time.Time)
+				studentID := dest[1].(*uuid.UUID)
+				grace := dest[2].(*int)
+				status := dest[3].(*string)
+				*lastCheckin = time.Now()
+				*studentID = uuid.New()
+				*grace = 30
+				*status = "active"
+				return nil
+			},
+		},
+	}
+	db.Pool = mock
+
+	removed, err := CheckRemoval(context.Background(), deviceID)
+	if err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if removed {
+		t.Error("expected not removed when device just checked in")
+	}
+}
+
+func TestCheckRemovalTimedOut(t *testing.T) {
+	origPool := db.Pool
+	defer func() { db.Pool = origPool }()
+
+	deviceID := uuid.New()
+	studentID := uuid.New()
+	teacherID := uuid.New()
+
+	mock := &MockDB{
+		queryRowScanFns: []func(dest ...any) error{
+			// QueryRow #1: device info
+			func(dest ...any) error {
+				lastCheckin := dest[0].(*time.Time)
+				sid := dest[1].(*uuid.UUID)
+				grace := dest[2].(*int)
+				status := dest[3].(*string)
+				*lastCheckin = time.Now().Add(-2 * time.Hour)
+				*sid = studentID
+				*grace = 30
+				*status = "active"
+				return nil
+			},
+			// QueryRow #2: BroadcastAlert finds teacher
+			func(dest ...any) error {
+				tid := dest[0].(*uuid.UUID)
+				*tid = teacherID
+				return nil
+			},
+		},
+	}
+	db.Pool = mock
+
+	removed, err := CheckRemoval(context.Background(), deviceID)
+	if err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if !removed {
+		t.Error("expected device to be removed after timeout")
 	}
 }

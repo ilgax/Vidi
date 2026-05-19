@@ -1,10 +1,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 )
 
 var (
+	adminApiUrl     = envOr("ADMIN_API_URL", "http://admin:8000")
 	expectedCountry = os.Getenv("EXPECTED_COUNTRY")
 	alertThreshold  = envInt("ALERT_THRESHOLD", 4)
 	fcmThreshold    = envInt("FCM_THRESHOLD", 6)
@@ -67,7 +70,7 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 		}
 	}
 
-	// 4. DNS silence
+	// 4. DNS silence — use per-device grace_period_mins from DB
 	isInActive, err := isStudentInActiveHours(ctx, studentID)
 	if err == nil && isInActive {
 		isSilent, _ := isDeviceSilent(ctx, deviceID)
@@ -103,14 +106,14 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 	status := "active"
 	if alertType == "vpn_suspected" {
 		status = "vpn_suspected"
-	} else if alertType == "silent" {
+	} else {
 		status = "silent"
 	}
 
 	_, _ = db.Pool.Exec(ctx, "UPDATE devices SET status = $1 WHERE id = $2", status, deviceID)
 
 	// Broadcast alert
-	broadcastAlert(ctx, studentID, alertID, deviceID, alertType, score, now)
+	BroadcastAlert(ctx, studentID, alertID, deviceID, alertType, score, now)
 
 	return score, nil
 }
@@ -185,10 +188,17 @@ func isStudentInActiveHours(ctx context.Context, studentID uuid.UUID) (bool, err
 }
 
 func isDeviceSilent(ctx context.Context, deviceID uuid.UUID) (bool, error) {
-	var count int
-	// We check for any log in the last 20 minutes (default grace)
+	var graceMins int
 	err := db.Pool.QueryRow(ctx,
-		"SELECT count(*) FROM dns_logs WHERE device_id = $1 AND queried_at > now() - INTERVAL '20 minutes'",
+		"SELECT grace_period_mins FROM devices WHERE id = $1", deviceID,
+	).Scan(&graceMins)
+	if err != nil || graceMins == 0 {
+		graceMins = 20
+	}
+
+	var count int
+	err = db.Pool.QueryRow(ctx,
+		fmt.Sprintf("SELECT count(*) FROM dns_logs WHERE device_id = $1 AND queried_at > now() - INTERVAL '%d minutes'", graceMins),
 		deviceID,
 	).Scan(&count)
 	return count == 0, err
@@ -203,10 +213,14 @@ func hasUnresolvedAlert(ctx context.Context, deviceID uuid.UUID) (bool, error) {
 	return count > 0, err
 }
 
-func broadcastAlert(ctx context.Context, studentID, alertID, deviceID uuid.UUID, alertType string, score int, now time.Time) {
+func BroadcastAlert(ctx context.Context, studentID, alertID, deviceID uuid.UUID, alertType string, score int, now time.Time) {
 	// 1. Find the teacher (created_by of the student)
 	var teacherID uuid.UUID
-	err := db.Pool.QueryRow(ctx, "SELECT created_by FROM users WHERE id = $1", studentID).Scan(&teacherID)
+	var teacherFcmToken *string
+	err := db.Pool.QueryRow(ctx,
+		"SELECT u.id, u.fcm_token FROM users u WHERE u.id = (SELECT created_by FROM users WHERE id = $1)",
+		studentID,
+	).Scan(&teacherID, &teacherFcmToken)
 	if err != nil {
 		slog.Error("broadcast: failed to find teacher", "student_id", studentID, "err", err)
 		return
@@ -226,15 +240,48 @@ func broadcastAlert(ctx context.Context, studentID, alertID, deviceID uuid.UUID,
 	}
 
 	// 3. Send to WebSocket Hub
-	GlobalHub.Broadcast(teacherID.String(), mustMarshal(payload))
+	GlobalHub.Broadcast(teacherID.String(), MustMarshal(payload))
 
-	// 4. Trigger FCM (forward to vidi-admin/Python for now)
-	if score >= fcmThreshold {
-		// TODO: Internal API call to Python to trigger FCM
+	// 4. Trigger FCM push for high-score alerts
+	if score >= fcmThreshold && teacherFcmToken != nil && *teacherFcmToken != "" {
+		alertNames := map[string]string{
+			"vpn_suspected": "VPN Şüphesi",
+			"silent":        "Sessizlik",
+			"removed":       "Kaldırıldı",
+		}
+		alertName := alertType
+		if n, ok := alertNames[alertType]; ok {
+			alertName = n
+		}
+
+		var deviceName string
+		_ = db.Pool.QueryRow(ctx,
+			"SELECT COALESCE(name, '') FROM devices WHERE id = $1", deviceID,
+		).Scan(&deviceName)
+		if deviceName == "" {
+			deviceName = deviceID.String()
+		}
+
+		pushBody := map[string]interface{}{
+			"token": *teacherFcmToken,
+			"notification": map[string]string{
+				"title": "Sayaç Kaç Net — Yüksek Risk Uyarısı",
+				"body":  fmt.Sprintf("%s isimli cihaz %d puan aldı (%s)", deviceName, score, alertName),
+			},
+		}
+		b, _ := json.Marshal(pushBody)
+		go func() {
+			resp, err := http.Post(adminApiUrl+"/internal/fcm", "application/json", bytes.NewReader(b))
+			if err != nil {
+				slog.Debug("broadcast: fcm forward failed", "err", err)
+				return
+			}
+			_ = resp.Body.Close()
+		}()
 	}
 }
 
-func mustMarshal(v interface{}) []byte {
+func MustMarshal(v interface{}) []byte {
 	b, _ := json.Marshal(v)
 	return b
 }
@@ -246,4 +293,50 @@ func isMaintenanceMode(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	return val == "true", nil
+}
+
+var heartbeatTimeout = envInt("HEARTBEAT_TIMEOUT_MINUTES", 30)
+
+func CheckRemoval(ctx context.Context, deviceID uuid.UUID) (bool, error) {
+	var lastCheckin time.Time
+	var studentID uuid.UUID
+	var gracePeriodMins int
+	var status string
+
+	err := db.Pool.QueryRow(ctx,
+		"SELECT last_checkin, student_id, grace_period_mins, status FROM devices WHERE id = $1",
+		deviceID,
+	).Scan(&lastCheckin, &studentID, &gracePeriodMins, &status)
+	if err != nil {
+		return false, err
+	}
+
+	if gracePeriodMins == 0 {
+		gracePeriodMins = heartbeatTimeout
+	}
+
+	if status == "removed" {
+		return false, nil
+	}
+
+	if time.Since(lastCheckin) <= time.Duration(gracePeriodMins)*time.Minute {
+		return false, nil
+	}
+
+	_, _ = db.Pool.Exec(ctx,
+		"UPDATE devices SET status = 'removed' WHERE id = $1", deviceID,
+	)
+
+	alertID := uuid.New()
+	now := time.Now()
+	_, _ = db.Pool.Exec(ctx,
+		"INSERT INTO alerts (id, device_id, type, score, triggered_at, acknowledged) VALUES ($1, $2, 'removed', 4, $3, false)",
+		alertID, deviceID, now,
+	)
+
+	slog.Info("device marked removed", "device_id", deviceID)
+
+	BroadcastAlert(ctx, studentID, alertID, deviceID, "removed", 4, now)
+
+	return true, nil
 }

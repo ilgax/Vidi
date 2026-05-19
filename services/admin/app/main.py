@@ -20,7 +20,6 @@ from app.core.security import hash_password
 from app.database import async_session_factory, engine
 from app.models.user import User
 from app.schemas import DataResponse
-from app.services.monitor_service import start_monitor
 
 # ── Sentry ────────────────────────────────────────────────────────────────────
 
@@ -142,7 +141,6 @@ async def _seed_dev_account() -> User:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info("Backend starting up")
     await _seed_dev_account()
-    start_monitor()
     yield
     await engine.dispose()
     logger.info("Backend shutting down")
@@ -180,11 +178,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-from app.routers import auth, dev, mdm, passkey, teacher, ws  # noqa: E402
+from app.routers import auth, dev, internal, mdm, passkey, teacher, ws  # noqa: E402
 
 app.include_router(auth.router)
 app.include_router(passkey.router)
 app.include_router(dev.router)
+app.include_router(internal.router)
 app.include_router(mdm.router)
 app.include_router(teacher.router)
 app.include_router(ws.router)

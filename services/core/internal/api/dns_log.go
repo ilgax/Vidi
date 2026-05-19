@@ -61,7 +61,7 @@ func HandleDnsLog(w http.ResponseWriter, r *http.Request) {
 
 	if err != nil {
 		// Device not found — attempt auto-enrollment via enrollment_tokens
-		autoEnrolled := tryAutoEnroll(ctx, deviceID, req.IP)
+		autoEnrolled := tryAutoEnroll(ctx, deviceID)
 		if !autoEnrolled {
 			http.Error(w, "device not found", http.StatusNotFound)
 			return
@@ -130,7 +130,7 @@ func HandleDnsLog(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func tryAutoEnroll(ctx context.Context, deviceID uuid.UUID, ip string) bool {
+func tryAutoEnroll(ctx context.Context, deviceID uuid.UUID) bool {
 	// Look for an unused enrollment token with matching pre_device_id
 	var tokenID, studentID uuid.UUID
 	err := db.Pool.QueryRow(ctx,
@@ -187,5 +187,5 @@ func broadcastDnsLog(ctx context.Context, deviceID, studentID uuid.UUID, logID i
 		},
 	}
 
-	GlobalHub.Broadcast(teacherID.String(), mustMarshal(payload))
+	GlobalHub.Broadcast(teacherID.String(), MustMarshal(payload))
 }

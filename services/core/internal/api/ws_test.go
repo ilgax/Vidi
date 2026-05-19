@@ -177,14 +177,25 @@ func TestHubBroadcastEmptyClients(t *testing.T) {
 	hub.Broadcast("teacher-1", []byte(`{"type":"test"}`))
 }
 
-func TestHandleWebSocketMissingTeacherID(t *testing.T) {
+func TestHandleWebSocketMissingToken(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/ws", nil)
 	w := httptest.NewRecorder()
 
 	HandleWebSocket(w, req)
 
-	if w.Code != http.StatusBadRequest {
-		t.Errorf("expected status 400, got %d", w.Code)
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("expected status 401, got %d", w.Code)
+	}
+}
+
+func TestHandleWebSocketInvalidToken(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/api/ws?token=not.a.jwt", nil)
+	w := httptest.NewRecorder()
+
+	HandleWebSocket(w, req)
+
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("expected status 401, got %d", w.Code)
 	}
 }
 
