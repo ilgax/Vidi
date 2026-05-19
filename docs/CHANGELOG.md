@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.1] - 2026-05-18
+### Added
+- **Android VPN Auto-Start**: `VpnService` now launches automatically after QR enrollment. Removes the manual "Enable Monitoring" step — VPN starts immediately with system consent dialog on first use.
+
+### Changed
+- **CI Dependencies**: Updated `softprops/action-gh-release` to v3.0.0 and `actions/upload-artifact` to v7.0.1.
+
+### Fixed
+- **Dashboard TypeScript**: Fixed `studentId` → `student_id` property name in `StudentDetailView.vue` schedule filter.
+
 ## [0.5.0] - 2026-05-10
 ### Added
 - **Go Performance Overhaul**: Migrated high-frequency student traffic (DNS logs, MDM events, Heartbeats, WebSockets, IP Scoring) to a new Go-based `core` service.

@@ -93,13 +93,70 @@
           </tbody>
         </table>
       </div>
+
+      <!-- Live DNS -->
+      <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Live DNS</span>
+          <div class="flex items-center gap-2">
+            <span v-if="!dnsPaused" class="text-[10px] text-gray-400 px-2 py-0.5 border border-gray-200 dark:border-gray-700 rounded-full animate-pulse">Streaming</span>
+            <span v-else class="text-[10px] text-orange-500 dark:text-orange-400 px-2 py-0.5 border border-orange-200 dark:border-orange-700 rounded-full">Paused</span>
+            <button
+              @click="toggleDnsPause"
+              class="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 underline"
+            >{{ dnsPaused ? 'Resume' : 'Pause' }}</button>
+          </div>
+        </div>
+
+        <!-- Filter pills -->
+        <div class="flex gap-1">
+          <button
+            v-for="f in dnsFilters"
+            :key="f.value"
+            @click="dnsFilter = f.value"
+            class="px-2 py-0.5 text-[11px] rounded-full border transition-colors"
+            :class="dnsFilter === f.value
+              ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 border-gray-900 dark:border-gray-100'
+              : 'border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400 hover:border-gray-400'"
+          >{{ f.label }}</button>
+        </div>
+
+        <div class="overflow-hidden">
+          <table class="w-full text-xs text-left">
+            <thead class="bg-gray-50 dark:bg-gray-700 text-gray-500 dark:text-gray-400 uppercase tracking-tight">
+              <tr>
+                <th class="px-3 py-2 font-medium">Time</th>
+                <th class="px-3 py-2 font-medium">Domain</th>
+                <th class="px-3 py-2 font-medium">Student</th>
+                <th class="px-3 py-2 font-medium text-right">Status</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+              <tr v-for="l in filteredDnsLogs" :key="l.id">
+                <td class="px-3 py-2 text-gray-400 whitespace-nowrap">{{ fmtTime(l.queried_at) }}</td>
+                <td class="px-3 py-2 font-mono text-gray-700 dark:text-gray-300 break-all">{{ l.domain }}</td>
+                <td class="px-3 py-2 text-gray-500 dark:text-gray-400 whitespace-nowrap">{{ studentNameForDevice(l.device_id) }}</td>
+                <td class="px-3 py-2 text-right whitespace-nowrap">
+                  <span v-if="l.blocked" class="badge-red">Denied</span>
+                  <span v-else class="badge-green">Allowed</span>
+                </td>
+              </tr>
+              <tr v-if="filteredDnsLogs.length === 0">
+                <td colspan="4" class="px-3 py-8 text-center text-gray-400">{{ liveDnsLogs.length === 0 ? 'Waiting for DNS queries…' : 'No matches for this filter.' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import api from '../api'
+import { useWebSocket } from '../composables/useWebSocket'
+import { useAuthStore } from '../stores/auth'
 
 interface Alert {
   id: string
@@ -129,6 +186,14 @@ interface DomainStat {
   blocked_count: number
 }
 
+interface DnsLogEntry {
+  id: number
+  device_id: string
+  domain: string
+  queried_at: string
+  blocked: boolean
+}
+
 const loading = ref(true)
 const studentCount = ref(0)
 const deviceCount = ref(0)
@@ -139,6 +204,21 @@ const studentMap = ref<Map<string, Student>>(new Map())
 const dnsTotal = ref(0)
 const dnsBlocked = ref(0)
 const topDomains = ref<DomainStat[]>([])
+const liveDnsLogs = ref<DnsLogEntry[]>([])
+const dnsPaused = ref(false)
+const pendingLogs = ref<DnsLogEntry[]>([])
+const dnsFilter = ref<'all' | 'allowed' | 'denied'>('all')
+const dnsFilters = [
+  { value: 'all' as const, label: 'All' },
+  { value: 'allowed' as const, label: 'Allowed' },
+  { value: 'denied' as const, label: 'Denied' },
+]
+
+const filteredDnsLogs = computed(() => {
+  if (dnsFilter.value === 'all') return liveDnsLogs.value
+  if (dnsFilter.value === 'allowed') return liveDnsLogs.value.filter(l => !l.blocked)
+  return liveDnsLogs.value.filter(l => l.blocked)
+})
 
 const maintenanceOn = ref(false)
 const maintenanceLoading = ref(false)
@@ -147,12 +227,13 @@ onMounted(async () => {
   const todayStart = new Date()
   todayStart.setHours(0, 0, 0, 0)
 
-  const [sRes, dRes, aRes, statsRes, mRes] = await Promise.all([
+  const [sRes, dRes, aRes, statsRes, mRes, logsRes] = await Promise.all([
     api.get('/teacher/students'),
     api.get('/teacher/devices'),
     api.get('/teacher/alerts'),
     api.get('/teacher/dns-stats', { params: { since: todayStart.toISOString(), top_n: 10 } }),
     api.get('/teacher/maintenance'),
+    api.get('/teacher/dns-logs', { params: { limit: 10 } }),
   ])
 
   const students = sRes.data.data as Student[]
@@ -179,7 +260,27 @@ onMounted(async () => {
 
   maintenanceOn.value = mRes.data.data as boolean
 
+  // Seed live DNS from recent logs
+  liveDnsLogs.value = (logsRes.data.data.items || []) as DnsLogEntry[]
+
   loading.value = false
+
+  // Live DNS via WebSocket
+  const token = useAuthStore().token
+  if (token) {
+    useWebSocket(token, (type, data) => {
+      if (type === 'dns_log') {
+        const log = data as DnsLogEntry
+        if (dnsPaused.value) {
+          pendingLogs.value.unshift(log)
+          if (pendingLogs.value.length > 50) pendingLogs.value.pop()
+        } else {
+          liveDnsLogs.value.unshift(log)
+          if (liveDnsLogs.value.length > 20) liveDnsLogs.value.pop()
+        }
+      }
+    })
+  }
 })
 
 async function toggleMaintenance() {
@@ -203,6 +304,10 @@ function fmtDate(iso: string): string {
   return new Date(iso).toLocaleString()
 }
 
+function fmtTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString()
+}
+
 function typeBadge(type: string): string {
   const map: Record<string, string> = {
     vpn_suspected: 'badge-red',
@@ -210,6 +315,20 @@ function typeBadge(type: string): string {
     removed: 'badge-gray',
   }
   return map[type] ?? 'badge-gray'
+}
+
+function toggleDnsPause() {
+  dnsPaused.value = !dnsPaused.value
+  if (!dnsPaused.value) {
+    // Flush pending logs into the main list
+    for (const log of pendingLogs.value.reverse()) {
+      liveDnsLogs.value.unshift(log)
+    }
+    pendingLogs.value = []
+    if (liveDnsLogs.value.length > 20) {
+      liveDnsLogs.value = liveDnsLogs.value.slice(0, 20)
+    }
+  }
 }
 </script>
 
