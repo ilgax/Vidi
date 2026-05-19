@@ -24,6 +24,6 @@ cd android
 APK is located at `android/app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Future Roadmap (v2)
-- [ ] **Direct DNS**: Automatic DNS routing via `VpnService` (removing manual setup).
+- [x] **VPN Auto-Start**: `VpnService` launches immediately after enrollment — no manual button press required.
 - [ ] **Tamper Detection**: Alert if "Private DNS" is disabled by the student.
 - [ ] **Device Admin**: Prevent uninstallation of the monitor app.
