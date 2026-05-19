@@ -32,8 +32,9 @@ All high-frequency, latency-sensitive paths run in the Go **Core** service:
 * **`POST /api/mdm/event`** — NanoMDM webhook handler (Authenticate, TokenUpdate, Connect, CheckOut)
 * **`GET /api/ws`** — WebSocket connections with JWT Bearer token auth via query param
 * **`GET /api/mdm/profile/{token}`** — iOS `.mobileconfig` enrollment profile generation
-* **Background monitor** — 1-minute scan loop: checks device removal timeouts, scores DNS silence, pokes silent devices (iOS APNS via NanoMDM, Android FCM via `/internal/fcm`)
-* **Scoring engine** — inline on every checkin/DNS-log/MDM-connect: IP type analysis, foreign country detection, DNS silence during active hours, prior-alert stacking. Alerts fire in-process and broadcast instantly via WebSocket.
+* **Background monitor** — 1-minute scan loop: checks device removal timeouts, scores DNS silence, pokes silent devices (iOS APNS via NanoMDM, Android FCM via local Firebase Admin SDK)
+* **Scoring engine** — inline on every checkin/DNS-log/MDM-connect: IP type analysis, foreign country detection, DNS silence during active hours, prior-alert stacking. Alerts fire in-process, broadcast instantly via WebSocket, and push via Firebase Admin SDK.
+* **Device lock/unlock** — iOS: MDM `DeviceLock` command via NanoMDM. Android: FCM silent push via Firebase Admin SDK.
 
 ### Remote Management (Locking)
 Vidi supports remote locking for both platforms:
@@ -63,7 +64,7 @@ The Nginx proxy is configured for an **A+ rating** on securityheaders.com:
 ### Authentication
 *   **Passkeys (WebAuthn)**: Biometric/PIN login for teachers — handled by Python admin.
 *   **JWT**: HS256-signed tokens. Used by both Python (HTTP headers) and Go core (WebSocket `?token=` query param). Same `SECRET_KEY`, zero token duplication.
-*   **FCM Push**: High-score alerts trigger push notifications. Go core builds the payload and forwards to Python's `POST /internal/fcm` which uses the `firebase-admin` SDK.
+*   **FCM Push**: Firebase Admin Go SDK sends push notifications directly from the core service — no HTTP forwarding to Python needed.
 
 ---
 

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"core/internal/db"
+	"core/internal/fcm"
 	"core/internal/intel"
 
 	"github.com/go-chi/chi/v5"
@@ -95,8 +96,6 @@ func HandleInternalDeviceLock(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if platform == "ios" {
-		// iOS Remote Lock (One-shot command)
-		// We enqueue 'DeviceLock' in NanoMDM
 		url := fmt.Sprintf("%s/v1/enqueue/%s/DeviceLock", nanomdmApiUrl, udid)
 		req, _ := http.NewRequest(http.MethodPost, url, nil)
 		if nanomdmApiKey != "" {
@@ -111,12 +110,16 @@ func HandleInternalDeviceLock(w http.ResponseWriter, r *http.Request) {
 		_ = resp.Body.Close()
 		slog.Info("mdm lock: enqueued", "udid", udid)
 
-	} else if platform == "android" {
-		// Android Remote Lock (Custom FCM payload)
-		// Since we don't have FCM in Go yet, we forward this back to Python or log it
-		// For now, let's assume Python sends the FCM before calling this Go endpoint
-		// or we can add FCM here later.
-		slog.Info("android lock triggered", "id", deviceID)
+	} else if platform == "android" && pushToken != nil && *pushToken != "" {
+		payload := map[string]string{"action": "lock"}
+		var body struct {
+			LockedUntil string `json:"locked_until"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err == nil && body.LockedUntil != "" {
+			payload["until"] = body.LockedUntil
+		}
+		go fcm.SendSilent(context.Background(), *pushToken, payload)
+		slog.Info("android lock fcm sent", "id", deviceID)
 	}
 
 	w.WriteHeader(http.StatusOK)
@@ -130,8 +133,15 @@ func HandleInternalDeviceUnlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// For iOS, there is no 'unlock' command (the user enters their passcode).
-	// For Android, we would send an 'unlock' FCM payload.
+	var pushToken *string
+	_ = db.Pool.QueryRow(r.Context(),
+		"SELECT push_token FROM devices WHERE id = $1", deviceID,
+	).Scan(&pushToken)
+
+	if pushToken != nil && *pushToken != "" {
+		go fcm.SendSilent(context.Background(), *pushToken, map[string]string{"action": "unlock"})
+	}
+
 	slog.Info("device unlock triggered", "id", deviceID)
 	w.WriteHeader(http.StatusOK)
 }

@@ -1,12 +1,11 @@
 package api
 
 import (
-	"bytes"
 	"context"
+	"core/internal/fcm"
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"time"
 
@@ -17,7 +16,6 @@ import (
 )
 
 var (
-	adminApiUrl     = envOr("ADMIN_API_URL", "http://admin:8000")
 	expectedCountry = os.Getenv("EXPECTED_COUNTRY")
 	alertThreshold  = envInt("ALERT_THRESHOLD", 4)
 	fcmThreshold    = envInt("FCM_THRESHOLD", 6)
@@ -262,22 +260,11 @@ func BroadcastAlert(ctx context.Context, studentID, alertID, deviceID uuid.UUID,
 			deviceName = deviceID.String()
 		}
 
-		pushBody := map[string]interface{}{
-			"token": *teacherFcmToken,
-			"notification": map[string]string{
-				"title": "Sayaç Kaç Net — Yüksek Risk Uyarısı",
-				"body":  fmt.Sprintf("%s isimli cihaz %d puan aldı (%s)", deviceName, score, alertName),
-			},
-		}
-		b, _ := json.Marshal(pushBody)
-		go func() {
-			resp, err := http.Post(adminApiUrl+"/internal/fcm", "application/json", bytes.NewReader(b))
-			if err != nil {
-				slog.Debug("broadcast: fcm forward failed", "err", err)
-				return
-			}
-			_ = resp.Body.Close()
-		}()
+		go fcm.SendPush(context.Background(),
+			*teacherFcmToken,
+			"Sayaç Kaç Net — Yüksek Risk Uyarısı",
+			fmt.Sprintf("%s isimli cihaz %d puan aldı (%s)", deviceName, score, alertName),
+		)
 	}
 }
 

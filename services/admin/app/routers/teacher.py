@@ -21,12 +21,11 @@ from app.database import get_session
 from app.models.alert import Alert
 from app.models.block_rule import BlockRule
 from app.models.device import Device
-from app.models.schedule import Schedule
 from app.models.dns_log import DnsLog
 from app.models.enrollment_token import EnrollmentToken
+from app.models.schedule import Schedule
 from app.models.system_setting import SystemSetting
 from app.models.user import User
-from app.services.fcm import send_silent_push
 from app.schemas import DataResponse
 from app.schemas.alert import AlertRead, AlertUpdate
 from app.schemas.block_rule import BlockRuleCreate, BlockRuleRead
@@ -404,24 +403,7 @@ async def lock_device(
 
     await session.commit()
 
-    # Send FCM for Android
-    if device.platform == "android" and device.push_token:
-        try:
-            await send_silent_push(
-                device.push_token,
-                {
-                    "action": "lock",
-                    "until": device.locked_until.isoformat()
-                    if device.locked_until
-                    else "none",
-                    "message": body.message or "",
-                    "image_url": body.image_url or "",
-                },
-            )
-        except Exception:
-            logger.exception("Failed to send FCM lock to Android device %s", device_id)
-
-    # Trigger action in Go Core (mainly for iOS MDM)
+    # Trigger action in Go Core (handles iOS MDM + Android FCM)
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             await client.post(
@@ -458,16 +440,7 @@ async def unlock_device(
     device.locked_until = None
     await session.commit()
 
-    # Send FCM for Android
-    if device.platform == "android" and device.push_token:
-        try:
-            await send_silent_push(device.push_token, {"action": "unlock"})
-        except Exception:
-            logger.exception(
-                "Failed to send FCM unlock to Android device %s", device_id
-            )
-
-    # Trigger action in Go Core
+    # Trigger action in Go Core (handles iOS MDM + Android FCM)
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             await client.post(
