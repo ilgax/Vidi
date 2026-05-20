@@ -18,6 +18,22 @@ from app.config import settings
 from app.core.limiter import limiter
 from app.core.security import hash_password
 from app.database import async_session_factory, engine
+from app.routers import (
+    auth,
+    dev,
+    mdm,
+    passkey,
+    ws,
+    teacher_students,
+    teacher_tokens,
+    teacher_devices,
+    teacher_dns,
+    teacher_alerts,
+    teacher_blocks,
+    teacher_schedules,
+    teacher_maintenance,
+    teacher_lock_image,
+)
 from app.models.user import User
 from app.schemas import DataResponse
 
@@ -181,14 +197,20 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-from app.routers import auth, dev, mdm, passkey, teacher, ws  # noqa: E402
-
 app.include_router(auth.router)
 app.include_router(passkey.router)
 app.include_router(dev.router)
 app.include_router(mdm.router)
-app.include_router(teacher.router)
 app.include_router(ws.router)
+app.include_router(teacher_students.router)
+app.include_router(teacher_tokens.router)
+app.include_router(teacher_devices.router)
+app.include_router(teacher_dns.router)
+app.include_router(teacher_alerts.router)
+app.include_router(teacher_blocks.router)
+app.include_router(teacher_schedules.router)
+app.include_router(teacher_maintenance.router)
+app.include_router(teacher_lock_image.router)
 
 
 @app.get("/api/health", response_model=DataResponse[dict], tags=["health"])
