@@ -1,18 +1,12 @@
 package db
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
 
 func TestInitWithNoURL(t *testing.T) {
-	// Temporarily clear environment variable
-	oldURL := os.Getenv("DATABASE_URL")
-	if err := os.Setenv("DATABASE_URL", ""); err != nil {
-		t.Fatalf("failed to set env: %v", err)
-	}
-	defer func() { _ = os.Setenv("DATABASE_URL", oldURL) }()
+	t.Setenv("DATABASE_URL", "")
 
 	err := Init()
 	if err == nil {
@@ -24,12 +18,7 @@ func TestInitWithNoURL(t *testing.T) {
 }
 
 func TestInitWithInvalidURL(t *testing.T) {
-	// Temporarily set a completely invalid DSN
-	oldURL := os.Getenv("DATABASE_URL")
-	if err := os.Setenv("DATABASE_URL", "not-a-valid-url"); err != nil {
-		t.Fatalf("failed to set env: %v", err)
-	}
-	defer func() { _ = os.Setenv("DATABASE_URL", oldURL) }()
+	t.Setenv("DATABASE_URL", "not-a-valid-url")
 
 	err := Init()
 	if err == nil {

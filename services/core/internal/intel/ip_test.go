@@ -6,6 +6,8 @@ import (
 )
 
 func TestIsPrivate(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		ip       string
 		expected bool
@@ -22,6 +24,7 @@ func TestIsPrivate(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.ip, func(t *testing.T) {
+			t.Parallel()
 			if got := IsPrivate(tt.ip); got != tt.expected {
 				t.Errorf("IsPrivate(%q) = %v, want %v", tt.ip, got, tt.expected)
 			}
@@ -30,6 +33,8 @@ func TestIsPrivate(t *testing.T) {
 }
 
 func TestParseResponse(t *testing.T) {
+	t.Parallel()
+
 	ip := "1.2.3.4"
 	data := map[string]interface{}{
 		"asn": map[string]interface{}{
