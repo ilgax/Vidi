@@ -13,6 +13,8 @@ FROM alpine:3.21
 RUN apk add --no-cache netcat-openbsd
 COPY --from=builder /nanomdm /nanomdm
 
+USER 65534
+
 # NanoMDM listens on :9000 by default.
 EXPOSE 9000
 

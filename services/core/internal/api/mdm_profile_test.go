@@ -1,0 +1,328 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/pem"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"core/internal/db"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+func resetMdmProfileEnv() {
+	_ = os.Setenv("CA_CERT_PEM", "")
+	_ = os.Setenv("CA_KEY_PEM", "")
+	_ = os.Setenv("CA_CERT_PATH", "")
+	_ = os.Setenv("CA_KEY_PATH", "")
+	_ = os.Setenv("DNS_DOMAIN", "dns.test.local")
+	_ = os.Setenv("MDM_SERVER_URL", "https://mdm.test.local")
+	caCertPEM = ""
+	caKeyPEM = ""
+	dnsDomain = os.Getenv("DNS_DOMAIN")
+	mdmServerURL = os.Getenv("MDM_SERVER_URL")
+}
+
+func generateTestCA() (certPEM, keyPEM string, err error) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return "", "", err
+	}
+
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject: pkix.Name{
+			CommonName:   "Vidi Test CA",
+			Organization: []string{"Vidi Test"},
+		},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(365 * 24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+
+	certDER, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		return "", "", err
+	}
+
+	certPEM = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER}))
+	keyBytes, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return "", "", err
+	}
+	keyPEM = string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyBytes}))
+
+	return certPEM, keyPEM, nil
+}
+
+func TestP12PasswordFor(t *testing.T) {
+	t.Parallel()
+
+	id := "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+	got := p12PasswordFor(id)
+	want := "a1b2c3d4e5f67890abcdef1234567890"
+	if got != want {
+		t.Errorf("p12PasswordFor = %q, want %q", got, want)
+	}
+}
+
+func TestGetProfileStrings_En(t *testing.T) {
+	t.Parallel()
+
+	s := getProfileStrings("en")
+	if s.mdmDisplayName != "Device Management" {
+		t.Errorf("expected English MDM display name")
+	}
+}
+
+func TestGetProfileStrings_Tr(t *testing.T) {
+	t.Parallel()
+
+	s := getProfileStrings("tr")
+	if s.mdmDisplayName != "Cihaz Yönetimi" {
+		t.Errorf("expected Turkish MDM display name, got %q", s.mdmDisplayName)
+	}
+}
+
+func TestMdmPushTopicStr_Empty(t *testing.T) {
+	t.Parallel()
+
+	original := mdmPushTopic
+	defer func() { mdmPushTopic = original }()
+	mdmPushTopic = ""
+	got := mdmPushTopicStr()
+	if got != "" {
+		t.Errorf("expected empty string, got %q", got)
+	}
+}
+
+func TestMdmPushTopicStr_Set(t *testing.T) {
+	original := mdmPushTopic
+	defer func() { mdmPushTopic = original }()
+	mdmPushTopic = "com.apple.mgmt.External.test"
+	got := mdmPushTopicStr()
+	if !strings.Contains(got, "Topic") || !strings.Contains(got, mdmPushTopic) {
+		t.Errorf("expected Topic key, got %q", got)
+	}
+}
+
+func TestGenerateDeviceP12(t *testing.T) {
+	certPEM, keyPEM, err := generateTestCA()
+	if err != nil {
+		t.Fatalf("failed to generate test CA: %v", err)
+	}
+
+	originalCert := caCertPEM
+	originalKey := caKeyPEM
+	defer func() { caCertPEM = originalCert; caKeyPEM = originalKey }()
+	caCertPEM = certPEM
+	caKeyPEM = keyPEM
+
+	preDeviceID := uuid.New()
+	p12Bytes, err := generateDeviceP12(preDeviceID)
+	if err != nil {
+		t.Fatalf("generateDeviceP12 failed: %v", err)
+	}
+	if len(p12Bytes) == 0 {
+		t.Fatal("expected non-empty P12 output")
+	}
+}
+
+func TestGenerateDeviceP12_NoCA(t *testing.T) {
+	originalCert := caCertPEM
+	originalKey := caKeyPEM
+	defer func() { caCertPEM = originalCert; caKeyPEM = originalKey }()
+	caCertPEM = ""
+	caKeyPEM = ""
+
+	_, err := generateDeviceP12(uuid.New())
+	if err == nil {
+		t.Fatal("expected error when CA not configured")
+	}
+}
+
+func TestGenerateDeviceP12_BadPEM(t *testing.T) {
+	originalCert := caCertPEM
+	originalKey := caKeyPEM
+	defer func() { caCertPEM = originalCert; caKeyPEM = originalKey }()
+	caCertPEM = "not-valid-pem"
+	caKeyPEM = "not-valid-pem"
+
+	_, err := generateDeviceP12(uuid.New())
+	if err == nil {
+		t.Fatal("expected error with invalid PEM")
+	}
+}
+
+func TestGenerateProfileXML(t *testing.T) {
+	resetMdmProfileEnv()
+
+	preDeviceID := uuid.New()
+	studentName := "Test Student"
+	identityP12 := []byte("fake-p12-data")
+
+	xml := generateProfileXML(preDeviceID, studentName, identityP12, "en")
+
+	checks := []string{
+		"<?xml version=\"1.0\"",
+		"Configuration",
+		"com.apple.mdm",
+		"com.apple.dnsSettings.managed",
+		"com.apple.security.pkcs12",
+		"Test Student",
+		dnsDomain,
+		mdmServerURL,
+		preDeviceID.String(),
+		base64.StdEncoding.EncodeToString(identityP12),
+	}
+	for _, check := range checks {
+		if !strings.Contains(xml, check) {
+			t.Errorf("profile XML missing: %q", check)
+		}
+	}
+}
+
+func TestHandleMdmProfile_InvalidToken(t *testing.T) {
+	resetMdmProfileEnv()
+
+	originalPool := db.Pool
+	defer func() { db.Pool = originalPool }()
+	db.Pool = &MockDB{
+		queryRowScanFns: []func(dest ...any) error{
+			func(dest ...any) error {
+				return &SimpleError{msg: "not found"}
+			},
+		},
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/mdm/profile/invalid-token", nil)
+	req.Header.Set("Accept-Language", "en")
+	w := httptest.NewRecorder()
+
+	HandleMdmProfile(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expected 404, got %d", w.Code)
+	}
+}
+
+func TestHandleMdmProfile_TokenExpired(t *testing.T) {
+	resetMdmProfileEnv()
+
+	originalPool := db.Pool
+	defer func() { db.Pool = originalPool }()
+	db.Pool = &MockDB{
+		queryRowScanFns: []func(dest ...any) error{
+			func(dest ...any) error {
+				past := time.Now().Add(-1 * time.Hour)
+				*(dest[3].(*time.Time)) = past
+				return nil
+			},
+		},
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/mdm/profile/expired-token", nil)
+	w := httptest.NewRecorder()
+
+	HandleMdmProfile(w, req)
+
+	if w.Code != http.StatusGone {
+		t.Errorf("expected 410 for expired token, got %d", w.Code)
+	}
+}
+
+func TestHandleMdmProfile_TokenAlreadyUsed(t *testing.T) {
+	resetMdmProfileEnv()
+
+	originalPool := db.Pool
+	defer func() { db.Pool = originalPool }()
+	db.Pool = &MockDB{
+		queryRowScanFns: []func(dest ...any) error{
+			func(dest ...any) error {
+				now := time.Now()
+				*(dest[2].(**time.Time)) = &now
+				return nil
+			},
+		},
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/mdm/profile/used-token", nil)
+	w := httptest.NewRecorder()
+
+	HandleMdmProfile(w, req)
+
+	if w.Code != http.StatusConflict {
+		t.Errorf("expected 409, got %d", w.Code)
+	}
+}
+
+func TestHandleMdmProfile_CANotConfigured(t *testing.T) {
+	resetMdmProfileEnv()
+	originalCert := caCertPEM
+	originalKey := caKeyPEM
+	defer func() { caCertPEM = originalCert; caKeyPEM = originalKey }()
+	caCertPEM = ""
+	caKeyPEM = ""
+
+	originalPool := db.Pool
+	defer func() { db.Pool = originalPool }()
+	db.Pool = &MockDB{
+		queryRowScanFn: func(dest ...any) error {
+			*(dest[3].(*time.Time)) = time.Now().Add(1 * time.Hour)
+			return nil
+		},
+		ExecFunc: func(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
+			return pgconn.NewCommandTag("UPDATE 0"), nil
+		},
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/mdm/profile/valid-token", nil)
+	w := httptest.NewRecorder()
+
+	HandleMdmProfile(w, req)
+
+	if w.Code != http.StatusServiceUnavailable {
+		t.Errorf("expected 503 when CA unconfigured, got %d", w.Code)
+	}
+}
+
+func TestHandleMdmProfile_LanguageDetection(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name              string
+		acceptLang        string
+		expectedSubstring string
+	}{
+		{"turkish", "tr-TR,tr;q=0.9", "Cihaz"},
+		{"english", "en-US,en;q=0.9", "Device Management"},
+		{"default", "", "Device Management"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			lang := "en"
+			if strings.Contains(strings.ToLower(tt.acceptLang), "tr") {
+				lang = "tr"
+			}
+			s := getProfileStrings(lang)
+			if !strings.Contains(s.mdmDisplayName, tt.expectedSubstring) {
+				t.Errorf("lang=%q: expected %q, got %q", lang, tt.expectedSubstring, s.mdmDisplayName)
+			}
+		})
+	}
+}

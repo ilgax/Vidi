@@ -193,7 +193,7 @@ func isDeviceSilent(ctx context.Context, deviceID uuid.UUID) (bool, error) {
 		"SELECT grace_period_mins FROM devices WHERE id = $1", deviceID,
 	).Scan(&graceMins)
 	if err != nil || graceMins == 0 {
-		graceMins = 20
+		graceMins = silenceGracePeriod
 	}
 
 	var count int
@@ -285,6 +285,7 @@ func isMaintenanceMode(ctx context.Context) (bool, error) {
 }
 
 var heartbeatTimeout = envInt("HEARTBEAT_TIMEOUT_MINUTES", 30)
+var silenceGracePeriod = envInt("SILENCE_GRACE_PERIOD", 20)
 
 func CheckRemoval(ctx context.Context, deviceID uuid.UUID) (bool, error) {
 	var lastCheckin time.Time
