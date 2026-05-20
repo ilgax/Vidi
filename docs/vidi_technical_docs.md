@@ -20,7 +20,7 @@ Vidi follows a **Service-Oriented Architecture** split by traffic frequency:
 |-----------|-----------|------|
 | **Core Service** | Go | Full data plane — DNS log ingestion, MDM webhooks + profiles, suspicion scoring, device monitoring, WebSocket real-time push with JWT auth, FCM push via Firebase Admin SDK. |
 | **Admin Service**| Python 3.12 | Auth (JWT + WebAuthn/Passkey), CRUD (students, teachers, tokens, schedules, alerts, blocks), rate limiting, audit trail. |
-| **DNS Service**  | Go | Standalone DoH proxy for student devices. |
+| **DNS Service**  | Go | Standalone DoH proxy for student devices. Directly queries `block_rules` via DB pool for per-device blocking decisions. |
 | **MDM Service**  | NanoMDM | Apple MDM protocol handler. |
 | **Proxy Service**| Nginx | Reverse proxy with A+ security headers and baked-in Dashboard. |
 | **Backup Service** | Rclone / R2 | Automated daily DB dumps to Cloudflare R2. |
