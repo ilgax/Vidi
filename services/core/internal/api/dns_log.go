@@ -16,6 +16,7 @@ import (
 )
 
 var dnsApiKey = os.Getenv("DNS_API_KEY")
+var ipIntelSem = make(chan struct{}, 100)
 
 type DnsLogRequest struct {
 	DeviceID string `json:"device_id"`
@@ -96,26 +97,32 @@ func HandleDnsLog(w http.ResponseWriter, r *http.Request) {
 			slog.Error("dns_log: heartbeat update failed", "device_id", deviceID, "err", err)
 		}
 
-		// IP intelligence + scoring (async)
-		go func() {
-			bgCtx := context.Background()
-			ip := req.IP
-			if idx := strings.LastIndex(ip, ":"); idx != -1 {
-				ip = ip[:idx]
-			}
-			if !intel.IsPrivate(ip) {
-				info, err := intel.Lookup(bgCtx, ip)
-				if err == nil && info != nil {
-					_, _ = db.Pool.Exec(bgCtx,
-						"UPDATE devices SET last_asn = $1, last_ip_type = $2 WHERE id = $3",
-						info.ASN, info.IPType, deviceID,
-					)
-					_, _ = ScoreCheckin(bgCtx, deviceID, studentID, info)
-				} else {
-					_, _ = ScoreCheckin(bgCtx, deviceID, studentID, nil)
+		// IP intelligence + scoring (async, semaphore-bounded)
+		select {
+		case ipIntelSem <- struct{}{}:
+			go func() {
+				defer func() { <-ipIntelSem }()
+				bgCtx := context.Background()
+				ip := req.IP
+				if idx := strings.LastIndex(ip, ":"); idx != -1 {
+					ip = ip[:idx]
 				}
-			}
-		}()
+				if !intel.IsPrivate(ip) {
+					info, err := intel.Lookup(bgCtx, ip)
+					if err == nil && info != nil {
+						_, _ = db.Pool.Exec(bgCtx,
+							"UPDATE devices SET last_asn = $1, last_ip_type = $2 WHERE id = $3",
+							info.ASN, info.IPType, deviceID,
+						)
+						_, _ = ScoreCheckin(bgCtx, deviceID, studentID, info)
+					} else {
+						_, _ = ScoreCheckin(bgCtx, deviceID, studentID, nil)
+					}
+				}
+			}()
+		default:
+			// Drop lookup if overloaded (graceful degradation)
+		}
 	}
 
 	// 4. Broadcast DNS log to teacher via WebSocket

@@ -169,6 +169,9 @@ app.add_middleware(AccessLogMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
+        origin.strip() for origin in settings.CORS_ORIGINS.split(",") if origin.strip()
+    ]
+    or [
         "https://panel.sayackac.net",
         "http://localhost:5173",
         "http://127.0.0.1:5173",

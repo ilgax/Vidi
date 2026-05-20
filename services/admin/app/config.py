@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     # RP_ORIGIN must match the exact origin the dashboard runs on (including port in dev)
     RP_ORIGIN: str = "http://localhost:5173"
 
+    # CORS allowed origins — comma-separated. Falls back to hardcoded defaults if empty.
+    CORS_ORIGINS: str = ""
+
     # ── Suspicion scoring ─────────────────────────────────────────────────────
     # Each constant maps to one detection signal. Adjust in .env without touching code.
     SCORE_DATACENTER_ASN: int = 3  # IP type is datacenter, vpn, or tor

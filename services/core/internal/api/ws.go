@@ -131,14 +131,16 @@ func HandleInternalBroadcast(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-var jwtSecret = os.Getenv("SECRET_KEY")
+func jwtSecret() string {
+	return os.Getenv("SECRET_KEY")
+}
 
 func validateJWToken(tokenString string) (uuid.UUID, error) {
 	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 		}
-		return []byte(jwtSecret), nil
+		return []byte(jwtSecret()), nil
 	})
 	if err != nil || !token.Valid {
 		return uuid.Nil, fmt.Errorf("invalid token")
