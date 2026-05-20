@@ -245,7 +245,7 @@ jobs:
 
       - name: Download dashboard dist (proxy only)
         if: matrix.service == 'proxy'
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: dashboard-dist
           path: dashboard/dist
