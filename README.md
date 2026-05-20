@@ -57,7 +57,6 @@ Vidi is built in CI and deployed via Docker. GitHub Actions builds **6** Docker 
 |-----|-------------|
 | [`docs/vidi_technical_docs.md`](docs/vidi_technical_docs.md) | Full technical documentation |
 | [`docs/android_v1_plan.md`](docs/android_v1_plan.md) | Android app implementation |
-| [`docs/gemini.md`](docs/gemini.md) | Gemini crawler handling |
 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | Version changelog |
 | [`docs/.env.example`](docs/.env.example) | Environment variable reference |
 
