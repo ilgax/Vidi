@@ -1,5 +1,6 @@
 <template>
   <div class="space-y-6">
+    <!-- Breadcrumbs -->
     <div class="flex items-center gap-2">
       <RouterLink to="/students" class="text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">← Students</RouterLink>
       <span class="text-gray-300 dark:text-gray-600">/</span>
@@ -12,7 +13,18 @@
       <span class="text-sm text-gray-900 dark:text-gray-100">{{ device?.name ?? id }}</span>
     </div>
 
-    <div v-if="loading" class="text-sm text-gray-500 dark:text-gray-400">Loading…</div>
+    <!-- Skeleton loading -->
+    <template v-if="loading">
+      <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-4 space-y-3">
+        <div class="skeleton h-4 w-16"></div>
+        <div class="grid grid-cols-2 gap-x-6 gap-y-2">
+          <div v-for="i in 8" :key="i" class="space-y-1">
+            <div class="skeleton h-3 w-12"></div>
+            <div class="skeleton h-4 w-24"></div>
+          </div>
+        </div>
+      </div>
+    </template>
 
     <template v-else-if="device">
       <!-- Device info -->
@@ -232,9 +244,11 @@ import { useRoute } from 'vue-router'
 import api from '../api'
 import { useWebSocket } from '../composables/useWebSocket'
 import { useAuthStore } from '../stores/auth'
+import { useToast } from '../composables/useToast'
 
 const route = useRoute()
 const id = route.params.id as string
+const toast = useToast()
 
 interface Device {
   id: string; student_id: string; udid: string; platform: string
@@ -285,6 +299,9 @@ async function lockDevice() {
     device.value.locked_until = data.data.locked_until
     lockMessage.value = ''
     lockImageUrl.value = ''
+    toast.add('Device locked.', 'success')
+  } catch (e: any) {
+    toast.add(e.response?.data?.detail ?? 'Failed to lock device.')
   } finally {
     locking.value = false
   }
@@ -304,7 +321,7 @@ async function handleFileUpload(event: Event) {
     })
     lockImageUrl.value = data.data
   } catch (e: any) {
-    alert(e.response?.data?.detail ?? 'Failed to upload image')
+    toast.add(e.response?.data?.detail ?? 'Failed to upload image.')
   } finally {
     locking.value = false
   }
@@ -320,6 +337,9 @@ async function unlockDevice() {
   try {
     const { data } = await api.post(`/teacher/devices/${id}/unlock`)
     device.value.locked_until = data.data.locked_until
+    toast.add('Device unlocked.', 'success')
+  } catch (e: any) {
+    toast.add(e.response?.data?.detail ?? 'Failed to unlock device.')
   } finally {
     locking.value = false
   }
@@ -332,26 +352,29 @@ const blockRate = computed(() => {
 
 async function load() {
   loading.value = true
-  const [devRes, alertRes, statsRes] = await Promise.all([
-    api.get(`/teacher/devices/${id}`),
-    api.get('/teacher/alerts'),
-    api.get(`/teacher/dns-stats?device_id=${id}`),
-  ])
+  try {
+    const [devRes, alertRes, statsRes] = await Promise.all([
+      api.get(`/teacher/devices/${id}`),
+      api.get('/teacher/alerts'),
+      api.get(`/teacher/dns-stats?device_id=${id}`),
+    ])
 
-  device.value = devRes.data.data as Device
-  dnsStats.value = statsRes.data.data as DNSStats
+    device.value = devRes.data.data as Device
+    dnsStats.value = statsRes.data.data as DNSStats
 
-  // Fetch student email for breadcrumb
-  const sRes = await api.get(`/teacher/students/${device.value.student_id}`)
-  studentEmail.value = sRes.data.data.email
+    const sRes = await api.get(`/teacher/students/${device.value.student_id}`)
+    studentEmail.value = sRes.data.data.email
 
-  alerts.value = (alertRes.data.data as Alert[]).filter(a => a.deviceId === id)
+    alerts.value = (alertRes.data.data as Alert[]).filter(a => a.deviceId === id)
 
-  const { items, next_cursor } = await fetchDnsPage(null)
-  dnsLogs.value = items
-  dnsCursor.value = next_cursor
-
-  loading.value = false
+    const { items, next_cursor } = await fetchDnsPage(null)
+    dnsLogs.value = items
+    dnsCursor.value = next_cursor
+  } catch (e: any) {
+    toast.add(e.response?.data?.detail ?? 'Failed to load device data.')
+  } finally {
+    loading.value = false
+  }
 }
 
 async function fetchDnsPage(cursor: number | null): Promise<{ items: DNSLog[]; next_cursor: number | null }> {
@@ -374,6 +397,8 @@ async function saveGrace() {
     const { data } = await api.put(`/teacher/devices/${id}`, { grace_period_mins: graceDraft.value })
     device.value.grace_period_mins = data.data.grace_period_mins
     editingGrace.value = false
+  } catch (e: any) {
+    toast.add(e.response?.data?.detail ?? 'Failed to update grace period.')
   } finally {
     savingGrace.value = false
   }
@@ -381,14 +406,22 @@ async function saveGrace() {
 
 async function loadMoreDns() {
   if (!dnsCursor.value) return
-  const { items, next_cursor } = await fetchDnsPage(dnsCursor.value)
-  dnsLogs.value = [...dnsLogs.value, ...items]
-  dnsCursor.value = next_cursor
+  try {
+    const { items, next_cursor } = await fetchDnsPage(dnsCursor.value)
+    dnsLogs.value = [...dnsLogs.value, ...items]
+    dnsCursor.value = next_cursor
+  } catch (e: any) {
+    toast.add('Failed to load more DNS logs.')
+  }
 }
 
 async function acknowledgeAlert(alertId: string) {
-  await api.put(`/teacher/alerts/${alertId}`, { acknowledged: true })
-  alerts.value = alerts.value.filter(a => a.id !== alertId)
+  try {
+    await api.put(`/teacher/alerts/${alertId}`, { acknowledged: true })
+    alerts.value = alerts.value.filter(a => a.id !== alertId)
+  } catch (e: any) {
+    toast.add(e.response?.data?.detail ?? 'Failed to acknowledge alert.')
+  }
 }
 
 function fmtDate(iso: string): string {

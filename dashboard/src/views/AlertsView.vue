@@ -2,8 +2,20 @@
   <div class="space-y-4">
     <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Alerts</h2>
 
+    <!-- Filters -->
+    <div class="flex gap-2">
+      <select v-model="filterType" class="input w-40">
+        <option value="">All types</option>
+        <option value="vpn_suspected">VPN Suspected</option>
+        <option value="silent">Silent</option>
+        <option value="removed">Removed</option>
+      </select>
+      <input v-model="search" type="search" placeholder="Search student or device…" class="input w-52" />
+    </div>
+
     <div v-if="loading" class="text-sm text-gray-500 dark:text-gray-400">Loading…</div>
     <div v-else-if="enriched.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No unresolved alerts.</div>
+    <div v-else-if="filtered.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No alerts match filters.</div>
 
     <table v-else class="w-full text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800">
       <thead class="bg-gray-50 dark:bg-gray-700 text-left text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">
@@ -17,7 +29,7 @@
         </tr>
       </thead>
       <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-        <tr v-for="a in enriched" :key="a.id" :class="a.acknowledged ? 'opacity-50' : ''">
+        <tr v-for="a in filtered" :key="a.id" :class="a.acknowledged ? 'opacity-50' : ''">
           <td class="px-4 py-2">
             <RouterLink :to="`/students/${a.student_id}`" class="text-blue-600 dark:text-blue-400 hover:underline">
               {{ a.student_name }}
@@ -55,6 +67,7 @@ import { ref, computed, onMounted } from 'vue'
 import api from '../api'
 import { useWebSocket } from '../composables/useWebSocket'
 import { useAuthStore } from '../stores/auth'
+import { useToast } from '../composables/useToast'
 
 interface Alert {
   id: string
@@ -82,6 +95,9 @@ const loading = ref(true)
 const alerts = ref<Alert[]>([])
 const deviceMap = ref<Map<string, Device>>(new Map())
 const studentMap = ref<Map<string, Student>>(new Map())
+const search = ref('')
+const filterType = ref('')
+const toast = useToast()
 
 const enriched = computed(() =>
   alerts.value.map((a) => {
@@ -96,36 +112,57 @@ const enriched = computed(() =>
   })
 )
 
+const filtered = computed(() => {
+  const q = search.value.trim().toLowerCase()
+  return enriched.value.filter(a => {
+    if (filterType.value && a.type !== filterType.value) return false
+    if (q && !a.student_name.toLowerCase().includes(q) && !a.device_name.toLowerCase().includes(q)) return false
+    return true
+  })
+})
+
 async function load() {
   loading.value = true
-  const [aRes, dRes, sRes] = await Promise.all([
-    api.get('/teacher/alerts'),
-    api.get('/teacher/devices'),
-    api.get('/teacher/students'),
-  ])
+  try {
+    const [aRes, dRes, sRes] = await Promise.all([
+      api.get('/teacher/alerts'),
+      api.get('/teacher/devices'),
+      api.get('/teacher/students'),
+    ])
 
-  alerts.value = aRes.data.data as Alert[]
+    alerts.value = aRes.data.data as Alert[]
 
-  const dm = new Map<string, Device>()
-  for (const d of dRes.data.data as Device[]) dm.set(d.id, d)
-  deviceMap.value = dm
+    const dm = new Map<string, Device>()
+    for (const d of dRes.data.data as Device[]) dm.set(d.id, d)
+    deviceMap.value = dm
 
-  const sm = new Map<string, Student>()
-  for (const s of sRes.data.data as Student[]) sm.set(s.id, s)
-  studentMap.value = sm
-
-  loading.value = false
+    const sm = new Map<string, Student>()
+    for (const s of sRes.data.data as Student[]) sm.set(s.id, s)
+    studentMap.value = sm
+  } catch (e: any) {
+    toast.add(e.response?.data?.detail ?? 'Failed to load alerts.')
+  } finally {
+    loading.value = false
+  }
 }
 
 async function acknowledge(id: string) {
-  await api.put(`/teacher/alerts/${id}`, { acknowledged: true })
-  const a = alerts.value.find(a => a.id === id)
-  if (a) a.acknowledged = true
+  try {
+    await api.put(`/teacher/alerts/${id}`, { acknowledged: true })
+    const a = alerts.value.find(a => a.id === id)
+    if (a) a.acknowledged = true
+  } catch (e: any) {
+    toast.add(e.response?.data?.detail ?? 'Failed to acknowledge alert.')
+  }
 }
 
 async function resolve(id: string) {
-  await api.put(`/teacher/alerts/${id}`, { resolved_at: new Date().toISOString() })
-  alerts.value = alerts.value.filter(a => a.id !== id)
+  try {
+    await api.put(`/teacher/alerts/${id}`, { resolved_at: new Date().toISOString() })
+    alerts.value = alerts.value.filter(a => a.id !== id)
+  } catch (e: any) {
+    toast.add(e.response?.data?.detail ?? 'Failed to resolve alert.')
+  }
 }
 
 function fmtDate(iso: string): string {
