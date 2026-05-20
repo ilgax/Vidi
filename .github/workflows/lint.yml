@@ -51,13 +51,13 @@ jobs:
           cache-dependency-path: services/core/go.sum
 
       - name: Lint core
-        uses: golangci/golangci-lint-action@v7
+        uses: golangci/golangci-lint-action@v9
         with:
           working-directory: services/core
           args: --timeout=3m
 
       - name: Lint dns
-        uses: golangci/golangci-lint-action@v7
+        uses: golangci/golangci-lint-action@v9
         with:
           working-directory: services/dns
           args: --timeout=3m
