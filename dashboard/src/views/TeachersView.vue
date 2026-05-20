@@ -8,36 +8,47 @@
     <div v-if="loading" class="text-sm text-gray-500 dark:text-gray-400">Loading…</div>
     <div v-else-if="teachers.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No teachers yet.</div>
 
-    <table v-else class="w-full text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800">
-      <thead class="bg-gray-50 dark:bg-gray-700 text-left text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-        <tr>
-          <th class="px-4 py-2">Name</th>
-          <th class="px-4 py-2">Students</th>
-          <th class="px-4 py-2">Status</th>
-          <th class="px-4 py-2">Since</th>
-          <th class="px-4 py-2"></th>
-        </tr>
-      </thead>
-      <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-        <tr v-for="t in teachers" :key="t.id" :class="!t.is_active ? 'opacity-50' : ''">
-          <td class="px-4 py-2 font-medium text-gray-900 dark:text-gray-100">{{ displayName(t) }}</td>
-          <td class="px-4 py-2 text-gray-500 dark:text-gray-400">{{ t.student_count }}</td>
-          <td class="px-4 py-2">
-            <span :class="t.is_active ? 'badge-green' : 'badge-gray'">
-              {{ t.is_active ? 'Active' : 'Disabled' }}
-            </span>
-          </td>
-          <td class="px-4 py-2 text-xs text-gray-400 dark:text-gray-500">{{ fmtDate(t.created_at) }}</td>
-          <td class="px-4 py-2 text-right space-x-3">
-            <button @click="openActivity(t)" class="text-xs text-blue-500 hover:text-blue-700 dark:hover:text-blue-400">Activity</button>
-            <button @click="openEdit(t)" class="text-xs text-gray-500 hover:text-gray-800 dark:hover:text-gray-200">Edit</button>
-            <button @click="toggleActive(t)" class="text-xs" :class="t.is_active ? 'text-yellow-600 hover:text-yellow-800' : 'text-green-600 hover:text-green-800'">
-              {{ t.is_active ? 'Disable' : 'Enable' }}
-            </button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+    <template v-else>
+      <table class="w-full text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800">
+        <thead class="bg-gray-50 dark:bg-gray-700 text-left text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">
+          <tr>
+            <th class="px-4 py-2">Name</th>
+            <th class="px-4 py-2">Students</th>
+            <th class="px-4 py-2">Status</th>
+            <th class="px-4 py-2">Since</th>
+            <th class="px-4 py-2"></th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+          <tr v-for="t in paged" :key="t.id" :class="!t.is_active ? 'opacity-50' : ''">
+            <td class="px-4 py-2 font-medium text-gray-900 dark:text-gray-100">{{ displayName(t) }}</td>
+            <td class="px-4 py-2 text-gray-500 dark:text-gray-400">{{ t.student_count }}</td>
+            <td class="px-4 py-2">
+              <span :class="t.is_active ? 'badge-green' : 'badge-gray'">
+                {{ t.is_active ? 'Active' : 'Disabled' }}
+              </span>
+            </td>
+            <td class="px-4 py-2 text-xs text-gray-400 dark:text-gray-500">{{ fmtDate(t.created_at) }}</td>
+            <td class="px-4 py-2 text-right space-x-3">
+              <button @click="openActivity(t)" class="text-xs text-blue-500 hover:text-blue-700 dark:hover:text-blue-400">Activity</button>
+              <button @click="openEdit(t)" class="text-xs text-gray-500 hover:text-gray-800 dark:hover:text-gray-200">Edit</button>
+              <button @click="toggleActive(t)" class="text-xs" :class="t.is_active ? 'text-yellow-600 hover:text-yellow-800' : 'text-green-600 hover:text-green-800'">
+                {{ t.is_active ? 'Disable' : 'Enable' }}
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <!-- Pagination -->
+      <div v-if="teachers.length > PAGE_SIZE" class="flex items-center justify-between text-xs text-gray-400">
+        <span>{{ page * PAGE_SIZE + 1 }}–{{ Math.min((page + 1) * PAGE_SIZE, teachers.length) }} of {{ teachers.length }}</span>
+        <div class="flex gap-1">
+          <button @click="page--" :disabled="page === 0" class="px-2 py-0.5 border border-gray-200 dark:border-gray-700 rounded hover:border-gray-400 disabled:opacity-30">Prev</button>
+          <button @click="page++" :disabled="(page + 1) * PAGE_SIZE >= teachers.length" class="px-2 py-0.5 border border-gray-200 dark:border-gray-700 rounded hover:border-gray-400 disabled:opacity-30">Next</button>
+        </div>
+      </div>
+    </template>
 
     <!-- Create modal -->
     <div v-if="showCreate" class="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
@@ -115,8 +126,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import api from '../api'
+import { useToast } from '../composables/useToast'
 
 interface Teacher {
   id: string
@@ -133,8 +145,16 @@ interface ActivityItem {
   at: string
 }
 
+const PAGE_SIZE = 10
+
 const teachers = ref<Teacher[]>([])
 const loading = ref(true)
+const page = ref(0)
+const paged = computed(() => {
+  const start = page.value * PAGE_SIZE
+  return teachers.value.slice(start, start + PAGE_SIZE)
+})
+const toast = useToast()
 
 const showCreate = ref(false)
 const showEdit = ref(false)
@@ -168,9 +188,14 @@ function typeDot(type: string): string {
 
 async function load() {
   loading.value = true
-  const { data } = await api.get('/dev/teachers')
-  teachers.value = data.data
-  loading.value = false
+  try {
+    const { data } = await api.get('/dev/teachers')
+    teachers.value = data.data
+  } catch (e: any) {
+    toast.add(e.response?.data?.detail ?? 'Failed to load teachers.')
+  } finally {
+    loading.value = false
+  }
 }
 
 function openCreate() {
@@ -194,6 +219,8 @@ async function openActivity(t: Teacher) {
   try {
     const { data } = await api.get(`/dev/teachers/${t.id}/activity`)
     activity.value = data.data
+  } catch (e: any) {
+    toast.add(e.response?.data?.detail ?? 'Failed to load activity.')
   } finally {
     activityLoading.value = false
   }
@@ -247,8 +274,12 @@ async function submitEdit() {
 }
 
 async function toggleActive(t: Teacher) {
-  await api.put(`/dev/teachers/${t.id}`, { is_active: !t.is_active })
-  await load()
+  try {
+    await api.put(`/dev/teachers/${t.id}`, { is_active: !t.is_active })
+    await load()
+  } catch (e: any) {
+    toast.add(e.response?.data?.detail ?? 'Failed to toggle status.')
+  }
 }
 
 onMounted(load)

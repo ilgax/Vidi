@@ -18,46 +18,57 @@
     <div v-if="loading" class="text-sm text-gray-500 dark:text-gray-400">Loading…</div>
     <div v-else-if="filtered.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No tokens match.</div>
 
-    <table v-else class="w-full text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800">
-      <thead class="bg-gray-50 dark:bg-gray-700 text-left text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-        <tr>
-          <th class="px-4 py-2">Student</th>
-          <th class="px-4 py-2">Token</th>
-          <th class="px-4 py-2">Status</th>
-          <th class="px-4 py-2">Expires</th>
-          <th class="px-4 py-2"></th>
-        </tr>
-      </thead>
-      <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-        <tr v-for="t in filtered" :key="t.id" :class="tokenStatus(t) === 'active' ? '' : 'opacity-50'">
-          <td class="px-4 py-2">
-            <RouterLink :to="`/students/${t.student_id}`" class="text-blue-600 dark:text-blue-400 hover:underline">
-              {{ studentName(t.student_id) }}
-            </RouterLink>
-          </td>
-          <td class="px-4 py-2 font-mono text-xs text-gray-600 dark:text-gray-300">{{ t.token }}</td>
-          <td class="px-4 py-2">
-            <span :class="statusBadge(tokenStatus(t))">{{ tokenStatus(t) }}</span>
-          </td>
-          <td class="px-4 py-2 text-xs text-gray-400 dark:text-gray-500">{{ fmtDate(t.expires_at) }}</td>
-          <td class="px-4 py-2 text-right space-x-3">
-            <button
-              v-if="tokenStatus(t) === 'active'"
-              @click="openQr(t)"
-              class="text-xs text-blue-500 hover:text-blue-700 dark:hover:text-blue-400"
-            >
-              QR / Link
-            </button>
-            <button
-              @click="deleteToken(t)"
-              class="text-xs text-red-400 hover:text-red-600 dark:hover:text-red-300"
-            >
-              Delete
-            </button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+    <template v-else>
+      <table class="w-full text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800">
+        <thead class="bg-gray-50 dark:bg-gray-700 text-left text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">
+          <tr>
+            <th class="px-4 py-2">Student</th>
+            <th class="px-4 py-2">Token</th>
+            <th class="px-4 py-2">Status</th>
+            <th class="px-4 py-2">Expires</th>
+            <th class="px-4 py-2"></th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+          <tr v-for="t in paged" :key="t.id" :class="tokenStatus(t) === 'active' ? '' : 'opacity-50'">
+            <td class="px-4 py-2">
+              <RouterLink :to="`/students/${t.student_id}`" class="text-blue-600 dark:text-blue-400 hover:underline">
+                {{ studentName(t.student_id) }}
+              </RouterLink>
+            </td>
+            <td class="px-4 py-2 font-mono text-xs text-gray-600 dark:text-gray-300">{{ t.token }}</td>
+            <td class="px-4 py-2">
+              <span :class="statusBadge(tokenStatus(t))">{{ tokenStatus(t) }}</span>
+            </td>
+            <td class="px-4 py-2 text-xs text-gray-400 dark:text-gray-500">{{ fmtDate(t.expires_at) }}</td>
+            <td class="px-4 py-2 text-right space-x-3">
+              <button
+                v-if="tokenStatus(t) === 'active'"
+                @click="openQr(t)"
+                class="text-xs text-blue-500 hover:text-blue-700 dark:hover:text-blue-400"
+              >
+                QR / Link
+              </button>
+              <button
+                @click="deleteToken(t)"
+                class="text-xs text-red-400 hover:text-red-600 dark:hover:text-red-300"
+              >
+                Delete
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <!-- Pagination -->
+      <div v-if="filtered.length > PAGE_SIZE" class="flex items-center justify-between text-xs text-gray-400">
+        <span>{{ page * PAGE_SIZE + 1 }}–{{ Math.min((page + 1) * PAGE_SIZE, filtered.length) }} of {{ filtered.length }}</span>
+        <div class="flex gap-1">
+          <button @click="page--" :disabled="page === 0" class="px-2 py-0.5 border border-gray-200 dark:border-gray-700 rounded hover:border-gray-400 disabled:opacity-30">Prev</button>
+          <button @click="page++" :disabled="(page + 1) * PAGE_SIZE >= filtered.length" class="px-2 py-0.5 border border-gray-200 dark:border-gray-700 rounded hover:border-gray-400 disabled:opacity-30">Next</button>
+        </div>
+      </div>
+    </template>
 
     <!-- Issue token modal -->
     <div v-if="showIssue" class="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
@@ -131,11 +142,14 @@ interface Student {
   surname: string | null
 }
 
+const PAGE_SIZE = 10
+
 const tokens = ref<Token[]>([])
 const students = ref<Student[]>([])
 const loading = ref(true)
 const search = ref('')
 const filterStatus = ref<'all' | 'active' | 'used' | 'expired'>('all')
+const page = ref(0)
 
 const showIssue = ref(false)
 const issueStudentId = ref('')
@@ -146,6 +160,8 @@ const issueError = ref('')
 const qrToken = ref<Token | null>(null)
 const qrCanvas = ref<HTMLCanvasElement | null>(null)
 const copied = ref(false)
+
+watch([search, filterStatus], () => { page.value = 0 })
 
 function displayName(s: Student): string {
   if (s.name && s.surname) return `${s.name} ${s.surname}`
@@ -183,6 +199,11 @@ const filtered = computed(() => {
     .filter(t => filterStatus.value === 'all' || tokenStatus(t) === filterStatus.value)
     .filter(t => !q || studentName(t.student_id).toLowerCase().includes(q))
     .sort((a, b) => new Date(b.expires_at).getTime() - new Date(a.expires_at).getTime())
+})
+
+const paged = computed(() => {
+  const start = page.value * PAGE_SIZE
+  return filtered.value.slice(start, start + PAGE_SIZE)
 })
 
 async function load() {

@@ -7,7 +7,25 @@
       <span class="text-sm text-gray-900 dark:text-gray-100">{{ studentName }}</span>
     </div>
 
-    <div v-if="loading" class="text-sm text-gray-500 dark:text-gray-400">Loading…</div>
+    <!-- Skeleton loading -->
+    <template v-if="loading">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div class="space-y-3">
+          <div class="skeleton h-4 w-20"></div>
+          <div v-for="i in 2" :key="i" class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4 space-y-3">
+            <div class="skeleton h-4 w-32"></div>
+            <div class="grid grid-cols-2 gap-2">
+              <div class="skeleton h-3 w-full"></div>
+              <div class="skeleton h-3 w-full"></div>
+            </div>
+          </div>
+        </div>
+        <div class="space-y-3">
+          <div class="skeleton h-4 w-36"></div>
+          <div class="skeleton h-16 w-full rounded-lg"></div>
+        </div>
+      </div>
+    </template>
 
     <template v-else-if="student">
       <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -209,6 +227,7 @@ import { useRoute } from 'vue-router'
 import api from '../api'
 import { useWebSocket } from '../composables/useWebSocket'
 import { useAuthStore } from '../stores/auth'
+import { useToast } from '../composables/useToast'
 
 interface Student {
   id: string
@@ -263,6 +282,7 @@ const DAY_NAME: Record<number, string> = {1:'Mon',2:'Tue',3:'Wed',4:'Thu',5:'Fri
 
 const route = useRoute()
 const id = route.params.id as string
+const toast = useToast()
 
 const loading = ref(true)
 const student = ref<Student | null>(null)
@@ -281,29 +301,37 @@ const studentName = computed(() => {
 
 async function load() {
   loading.value = true
-  const [sRes, dRes, schRes, stRes, lRes, aRes] = await Promise.all([
-    api.get(`/teacher/students/${id}`),
-    api.get('/teacher/devices'),
-    api.get('/teacher/schedules'),
-    api.get('/teacher/dns-stats', { params: { student_id: id } }),
-    api.get('/teacher/dns-logs', { params: { student_id: id, limit: 10 } }),
-    api.get('/teacher/alerts'),
-  ])
+  try {
+    const [sRes, dRes, schRes, stRes, lRes, aRes] = await Promise.all([
+      api.get(`/teacher/students/${id}`),
+      api.get('/teacher/devices'),
+      api.get('/teacher/schedules'),
+      api.get('/teacher/dns-stats', { params: { student_id: id } }),
+      api.get('/teacher/dns-logs', { params: { student_id: id, limit: 10 } }),
+      api.get('/teacher/alerts'),
+    ])
 
-  student.value = sRes.data.data
-  devices.value = (dRes.data.data as Device[]).filter(d => d.student_id === id)
-  schedules.value = (schRes.data.data as Schedule[]).filter(s => s.student_id === id)
-  stats.value = stRes.data.data || {}
-  dnsLogs.value = lRes.data.data.items || []
-  alerts.value = (aRes.data.data as Alert[]).filter(a => devices.value.some(d => d.id === a.deviceId))
-
-  loading.value = false
+    student.value = sRes.data.data
+    devices.value = (dRes.data.data as Device[]).filter(d => d.student_id === id)
+    schedules.value = (schRes.data.data as Schedule[]).filter(s => s.student_id === id)
+    stats.value = stRes.data.data || {}
+    dnsLogs.value = lRes.data.data.items || []
+    alerts.value = (aRes.data.data as Alert[]).filter(a => devices.value.some(d => d.id === a.deviceId))
+  } catch (e: any) {
+    toast.add(e.response?.data?.detail ?? 'Failed to load student data.')
+  } finally {
+    loading.value = false
+  }
 }
 
 async function unenroll(deviceId: string) {
   if (!confirm('Unenroll this device?')) return
-  await api.delete(`/teacher/devices/${deviceId}`)
-  devices.value = devices.value.filter(d => d.id !== deviceId)
+  try {
+    await api.delete(`/teacher/devices/${deviceId}`)
+    devices.value = devices.value.filter(d => d.id !== deviceId)
+  } catch (e: any) {
+    toast.add(e.response?.data?.detail ?? 'Failed to unenroll device.')
+  }
 }
 
 const showAddSchedule = ref(false)
@@ -336,7 +364,6 @@ async function saveSchedule() {
       end_time: newEnd.value,
     })
     showAddSchedule.value = false
-    // Reload schedules
     const { data } = await api.get('/teacher/schedules')
     schedules.value = (data.data as Schedule[]).filter(s => s.student_id === id)
   } catch (e: any) {
@@ -347,8 +374,12 @@ async function saveSchedule() {
 }
 
 async function deleteSchedule(scheduleId: string) {
-  await api.delete(`/teacher/schedules/${scheduleId}`)
-  schedules.value = schedules.value.filter(s => s.id !== scheduleId)
+  try {
+    await api.delete(`/teacher/schedules/${scheduleId}`)
+    schedules.value = schedules.value.filter(s => s.id !== scheduleId)
+  } catch (e: any) {
+    toast.add(e.response?.data?.detail ?? 'Failed to delete schedule.')
+  }
 }
 
 function fmtDays(days: number[]): string {
@@ -365,8 +396,12 @@ function blockRate(stats: DNSStats): string {
 }
 
 async function acknowledgeAlert(alertId: string) {
-  await api.put(`/teacher/alerts/${alertId}`, { acknowledged: true })
-  alerts.value = alerts.value.filter(a => a.id !== alertId)
+  try {
+    await api.put(`/teacher/alerts/${alertId}`, { acknowledged: true })
+    alerts.value = alerts.value.filter(a => a.id !== alertId)
+  } catch (e: any) {
+    toast.add(e.response?.data?.detail ?? 'Failed to acknowledge alert.')
+  }
 }
 
 function fmtDate(iso: string): string {

@@ -24,7 +24,19 @@
       <span class="font-bold">Maintenance Mode is Active.</span> Monitoring alerts are currently paused.
     </div>
 
-    <div v-if="loading" class="text-sm text-gray-500 dark:text-gray-400">Loading…</div>
+    <!-- Skeleton loading -->
+    <template v-if="loading">
+      <div class="grid grid-cols-3 gap-4">
+        <div v-for="i in 3" :key="i" class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-4 space-y-2">
+          <div class="skeleton h-3 w-16"></div>
+          <div class="skeleton h-6 w-10"></div>
+        </div>
+      </div>
+      <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-4 space-y-3">
+        <div class="skeleton h-4 w-24"></div>
+        <div class="skeleton h-8 w-full"></div>
+      </div>
+    </template>
 
     <template v-else>
       <!-- Summary cards -->
@@ -101,10 +113,12 @@
           <div class="flex items-center gap-2">
             <span v-if="!dnsPaused" class="text-[10px] text-gray-400 px-2 py-0.5 border border-gray-200 dark:border-gray-700 rounded-full animate-pulse">Streaming</span>
             <span v-else class="text-[10px] text-orange-500 dark:text-orange-400 px-2 py-0.5 border border-orange-200 dark:border-orange-700 rounded-full">Paused</span>
-            <button
-              @click="toggleDnsPause"
-              class="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 underline"
-            >{{ dnsPaused ? 'Resume' : 'Pause' }}</button>
+            <button @click="toggleDnsPause" class="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 underline">
+              {{ dnsPaused ? 'Resume' : 'Pause' }}
+            </button>
+            <button @click="clearDnsLogs" class="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 underline">
+              Clear
+            </button>
           </div>
         </div>
 
@@ -132,7 +146,7 @@
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-              <tr v-for="l in filteredDnsLogs" :key="l.id">
+              <tr v-for="l in filteredPage" :key="l.id">
                 <td class="px-3 py-2 text-gray-400 whitespace-nowrap">{{ fmtTime(l.queried_at) }}</td>
                 <td class="px-3 py-2 font-mono text-gray-700 dark:text-gray-300 break-all">{{ l.domain }}</td>
                 <td class="px-3 py-2 text-gray-500 dark:text-gray-400 whitespace-nowrap">{{ studentNameForDevice(l.device_id) }}</td>
@@ -147,6 +161,14 @@
             </tbody>
           </table>
         </div>
+        <!-- Live DNS pagination -->
+        <div v-if="filteredDnsLogs.length > DNS_PAGE" class="flex items-center justify-between text-xs text-gray-400">
+          <span>{{ dnsPage * DNS_PAGE + 1 }}–{{ Math.min((dnsPage + 1) * DNS_PAGE, filteredDnsLogs.length) }} of {{ filteredDnsLogs.length }}</span>
+          <div class="flex gap-1">
+            <button @click="dnsPage--" :disabled="dnsPage === 0" class="px-2 py-0.5 border border-gray-200 dark:border-gray-700 rounded hover:border-gray-400 disabled:opacity-30">Prev</button>
+            <button @click="dnsPage++" :disabled="(dnsPage + 1) * DNS_PAGE >= filteredDnsLogs.length" class="px-2 py-0.5 border border-gray-200 dark:border-gray-700 rounded hover:border-gray-400 disabled:opacity-30">Next</button>
+          </div>
+        </div>
       </div>
     </template>
   </div>
@@ -157,6 +179,7 @@ import { ref, computed, onMounted } from 'vue'
 import api from '../api'
 import { useWebSocket } from '../composables/useWebSocket'
 import { useAuthStore } from '../stores/auth'
+import { useToast } from '../composables/useToast'
 
 interface Alert {
   id: string
@@ -194,6 +217,9 @@ interface DnsLogEntry {
   blocked: boolean
 }
 
+const DNS_PAGE = 15
+const toast = useToast()
+
 const loading = ref(true)
 const studentCount = ref(0)
 const deviceCount = ref(0)
@@ -208,6 +234,7 @@ const liveDnsLogs = ref<DnsLogEntry[]>([])
 const dnsPaused = ref(false)
 const pendingLogs = ref<DnsLogEntry[]>([])
 const dnsFilter = ref<'all' | 'allowed' | 'denied'>('all')
+const dnsPage = ref(0)
 const dnsFilters = [
   { value: 'all' as const, label: 'All' },
   { value: 'allowed' as const, label: 'Allowed' },
@@ -220,6 +247,11 @@ const filteredDnsLogs = computed(() => {
   return liveDnsLogs.value.filter(l => l.blocked)
 })
 
+const filteredPage = computed(() => {
+  const start = dnsPage.value * DNS_PAGE
+  return filteredDnsLogs.value.slice(start, start + DNS_PAGE)
+})
+
 const maintenanceOn = ref(false)
 const maintenanceLoading = ref(false)
 
@@ -227,45 +259,47 @@ onMounted(async () => {
   const todayStart = new Date()
   todayStart.setHours(0, 0, 0, 0)
 
-  const [sRes, dRes, aRes, statsRes, mRes, logsRes] = await Promise.all([
-    api.get('/teacher/students'),
-    api.get('/teacher/devices'),
-    api.get('/teacher/alerts'),
-    api.get('/teacher/dns-stats', { params: { since: todayStart.toISOString(), top_n: 10 } }),
-    api.get('/teacher/maintenance'),
-    api.get('/teacher/dns-logs', { params: { limit: 10 } }),
-  ])
+  try {
+    const [sRes, dRes, aRes, statsRes, mRes, logsRes] = await Promise.all([
+      api.get('/teacher/students'),
+      api.get('/teacher/devices'),
+      api.get('/teacher/alerts'),
+      api.get('/teacher/dns-stats', { params: { since: todayStart.toISOString(), top_n: 10 } }),
+      api.get('/teacher/maintenance'),
+      api.get('/teacher/dns-logs', { params: { limit: 10 } }),
+    ])
 
-  const students = sRes.data.data as Student[]
-  const devices = dRes.data.data as Device[]
+    const students = sRes.data.data as Student[]
+    const devices = dRes.data.data as Device[]
 
-  studentCount.value = students.length
-  deviceCount.value = devices.length
+    studentCount.value = students.length
+    deviceCount.value = devices.length
 
-  const dm = new Map<string, Device>()
-  for (const d of devices) dm.set(d.id, d)
-  deviceMap.value = dm
+    const dm = new Map<string, Device>()
+    for (const d of devices) dm.set(d.id, d)
+    deviceMap.value = dm
 
-  const sm = new Map<string, Student>()
-  for (const s of students) sm.set(s.id, s)
-  studentMap.value = sm
+    const sm = new Map<string, Student>()
+    for (const s of students) sm.set(s.id, s)
+    studentMap.value = sm
 
-  alerts.value = aRes.data.data as Alert[]
-  alertCount.value = alerts.value.length
+    alerts.value = aRes.data.data as Alert[]
+    alertCount.value = alerts.value.length
 
-  const stats = statsRes.data.data
-  dnsTotal.value = stats.total
-  dnsBlocked.value = stats.blocked
-  topDomains.value = stats.top_domains
+    const stats = statsRes.data.data
+    dnsTotal.value = stats.total
+    dnsBlocked.value = stats.blocked
+    topDomains.value = stats.top_domains
 
-  maintenanceOn.value = mRes.data.data as boolean
+    maintenanceOn.value = mRes.data.data as boolean
 
-  // Seed live DNS from recent logs
-  liveDnsLogs.value = (logsRes.data.data.items || []) as DnsLogEntry[]
+    liveDnsLogs.value = (logsRes.data.data.items || []) as DnsLogEntry[]
+  } catch (e: any) {
+    toast.add(e.response?.data?.detail ?? 'Failed to load dashboard data.')
+  } finally {
+    loading.value = false
+  }
 
-  loading.value = false
-
-  // Live DNS via WebSocket
   const token = useAuthStore().token
   if (token) {
     useWebSocket(token, (type, data) => {
@@ -276,7 +310,7 @@ onMounted(async () => {
           if (pendingLogs.value.length > 50) pendingLogs.value.pop()
         } else {
           liveDnsLogs.value.unshift(log)
-          if (liveDnsLogs.value.length > 20) liveDnsLogs.value.pop()
+          if (liveDnsLogs.value.length > 500) liveDnsLogs.value.pop()
         }
       }
     })
@@ -288,9 +322,17 @@ async function toggleMaintenance() {
   try {
     const res = await api.post('/teacher/maintenance', null, { params: { is_on: !maintenanceOn.value } })
     maintenanceOn.value = res.data.data as boolean
+  } catch (e: any) {
+    toast.add(e.response?.data?.detail ?? 'Failed to toggle maintenance mode.')
   } finally {
     maintenanceLoading.value = false
   }
+}
+
+function clearDnsLogs() {
+  liveDnsLogs.value = []
+  pendingLogs.value = []
+  dnsPage.value = 0
 }
 
 function studentNameForDevice(deviceId: string): string {
@@ -320,14 +362,11 @@ function typeBadge(type: string): string {
 function toggleDnsPause() {
   dnsPaused.value = !dnsPaused.value
   if (!dnsPaused.value) {
-    // Flush pending logs into the main list
     for (const log of pendingLogs.value.reverse()) {
       liveDnsLogs.value.unshift(log)
+      if (liveDnsLogs.value.length > 500) liveDnsLogs.value.pop()
     }
     pendingLogs.value = []
-    if (liveDnsLogs.value.length > 20) {
-      liveDnsLogs.value = liveDnsLogs.value.slice(0, 20)
-    }
   }
 }
 </script>

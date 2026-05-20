@@ -11,9 +11,9 @@
           class="input flex-1"
           @keydown.enter="addBlock"
         />
-        <select v-model="newStudentId" class="input">
+        <select v-model="newStudentId" class="input w-44">
           <option value="">All students</option>
-          <option v-for="s in students" :key="s.id" :value="s.id">{{ s.email }}</option>
+          <option v-for="s in students" :key="s.id" :value="s.id">{{ truncate(s.email, 22) }}</option>
         </select>
         <button @click="addBlock" :disabled="!newDomain || adding" class="btn-primary">
           {{ adding ? '…' : 'Block domain' }}
@@ -55,6 +55,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import api from '../api'
+import { useToast } from '../composables/useToast'
 
 interface BlockRule {
   id: string
@@ -71,16 +72,22 @@ const newDomain = ref('')
 const newStudentId = ref('')
 const adding = ref(false)
 const addError = ref('')
+const toast = useToast()
 
 async function load() {
   loading.value = true
-  const [bRes, sRes] = await Promise.all([
-    api.get('/teacher/blocks'),
-    api.get('/teacher/students'),
-  ])
-  blocks.value = bRes.data.data
-  students.value = sRes.data.data
-  loading.value = false
+  try {
+    const [bRes, sRes] = await Promise.all([
+      api.get('/teacher/blocks'),
+      api.get('/teacher/students'),
+    ])
+    blocks.value = bRes.data.data
+    students.value = sRes.data.data
+  } catch (e: any) {
+    toast.add(e.response?.data?.detail ?? 'Failed to load block rules.')
+  } finally {
+    loading.value = false
+  }
 }
 
 function studentEmail(id: string): string | null {
@@ -106,19 +113,22 @@ async function addBlock() {
 }
 
 async function deleteBlock(id: string) {
-  await api.delete(`/teacher/blocks/${id}`)
-  await load()
+  if (!confirm('Remove this block rule?')) return
+  try {
+    await api.delete(`/teacher/blocks/${id}`)
+    await load()
+  } catch (e: any) {
+    toast.add(e.response?.data?.detail ?? 'Failed to remove block rule.')
+  }
 }
 
 function fmtDate(iso: string): string {
   return new Date(iso).toLocaleString()
 }
 
+function truncate(s: string, max: number): string {
+  return s.length > max ? s.substring(0, max) + '\u2026' : s
+}
+
 onMounted(load)
 </script>
-
-<style scoped>
-@reference "tailwindcss";
-.input       { @apply border border-gray-300 dark:border-gray-600 rounded px-3 py-2 text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-400; }
-.btn-primary { @apply bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 text-sm font-medium rounded px-3 py-1.5 hover:bg-gray-700 dark:hover:bg-white disabled:opacity-50; }
-</style>
