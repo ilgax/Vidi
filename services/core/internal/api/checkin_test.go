@@ -9,6 +9,7 @@ import (
 )
 
 func TestHandleCheckinMissingDeviceID(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest(http.MethodPost, "/api/mdm/checkin", bodyFromString(`{}`))
 	req.RemoteAddr = "1.2.3.4:12345"
 	w := httptest.NewRecorder()
@@ -21,6 +22,7 @@ func TestHandleCheckinMissingDeviceID(t *testing.T) {
 }
 
 func TestHandleCheckinInvalidDeviceID(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest(http.MethodPost, "/api/mdm/checkin", bodyFromString(`{}`))
 	req.Header.Set("X-Device-ID", "not-a-uuid")
 	req.RemoteAddr = "1.2.3.4:12345"

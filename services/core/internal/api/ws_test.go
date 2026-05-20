@@ -9,6 +9,7 @@ import (
 )
 
 func TestNewHub(t *testing.T) {
+	t.Parallel()
 	hub := NewHub()
 	if hub == nil {
 		t.Fatal("NewHub returned nil")
@@ -19,6 +20,7 @@ func TestNewHub(t *testing.T) {
 }
 
 func TestHubRegister(t *testing.T) {
+	t.Parallel()
 	server, wsURL := newTestWSServer()
 	defer server.Close()
 
@@ -41,6 +43,7 @@ func TestHubRegister(t *testing.T) {
 }
 
 func TestHubRegisterMultiple(t *testing.T) {
+	t.Parallel()
 	server, wsURL := newTestWSServer()
 	defer server.Close()
 
@@ -69,6 +72,7 @@ func TestHubRegisterMultiple(t *testing.T) {
 }
 
 func TestHubUnregister(t *testing.T) {
+	t.Parallel()
 	server, wsURL := newTestWSServer()
 	defer server.Close()
 
@@ -105,6 +109,7 @@ func TestHubUnregister(t *testing.T) {
 }
 
 func TestHubUnregisterLastDeletesKey(t *testing.T) {
+	t.Parallel()
 	server, wsURL := newTestWSServer()
 	defer server.Close()
 
@@ -128,6 +133,7 @@ func TestHubUnregisterLastDeletesKey(t *testing.T) {
 }
 
 func TestHubBroadcastDeliversMessage(t *testing.T) {
+	t.Parallel()
 	server, wsURL := newTestWSServer()
 	defer server.Close()
 
@@ -156,6 +162,7 @@ func TestHubBroadcastDeliversMessage(t *testing.T) {
 }
 
 func TestHubBroadcastWrongTeacher(t *testing.T) {
+	t.Parallel()
 	server, wsURL := newTestWSServer()
 	defer server.Close()
 
@@ -173,11 +180,13 @@ func TestHubBroadcastWrongTeacher(t *testing.T) {
 }
 
 func TestHubBroadcastEmptyClients(t *testing.T) {
+	t.Parallel()
 	hub := NewHub()
 	hub.Broadcast("teacher-1", []byte(`{"type":"test"}`))
 }
 
 func TestHandleWebSocketMissingToken(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest(http.MethodGet, "/api/ws", nil)
 	w := httptest.NewRecorder()
 
@@ -189,6 +198,7 @@ func TestHandleWebSocketMissingToken(t *testing.T) {
 }
 
 func TestHandleWebSocketInvalidToken(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest(http.MethodGet, "/api/ws?token=not.a.jwt", nil)
 	w := httptest.NewRecorder()
 
@@ -200,6 +210,7 @@ func TestHandleWebSocketInvalidToken(t *testing.T) {
 }
 
 func TestHandleInternalBroadcast(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest(http.MethodPost, "/internal/broadcast",
 		bodyFromString(`{"teacher_id":"teacher-1","payload":{"type":"test"}}`))
 	w := httptest.NewRecorder()
@@ -212,6 +223,7 @@ func TestHandleInternalBroadcast(t *testing.T) {
 }
 
 func TestHandleInternalBroadcastBadJSON(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest(http.MethodPost, "/internal/broadcast",
 		bodyFromString("not json"))
 	w := httptest.NewRecorder()

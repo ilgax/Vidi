@@ -12,8 +12,10 @@ import (
 )
 
 func TestEnvIntDefault(t *testing.T) {
+	t.Parallel()
 	key := "TEST_ENV_INT_DEFAULT_98765"
 	_ = os.Unsetenv(key)
+	t.Cleanup(func() { _ = os.Unsetenv(key) })
 
 	got := envInt(key, 42)
 	if got != 42 {
@@ -22,6 +24,7 @@ func TestEnvIntDefault(t *testing.T) {
 }
 
 func TestEnvIntFromEnv(t *testing.T) {
+	t.Parallel()
 	key := "TEST_ENV_INT_VALUE_98765"
 	if err := os.Setenv(key, "99"); err != nil {
 		t.Fatal(err)
@@ -35,6 +38,7 @@ func TestEnvIntFromEnv(t *testing.T) {
 }
 
 func TestEnvIntInvalidValue(t *testing.T) {
+	t.Parallel()
 	key := "TEST_ENV_INT_INVALID_98765"
 	if err := os.Setenv(key, "not-a-number"); err != nil {
 		t.Fatal(err)
@@ -48,6 +52,7 @@ func TestEnvIntInvalidValue(t *testing.T) {
 }
 
 func TestEnvIntZero(t *testing.T) {
+	t.Parallel()
 	key := "TEST_ENV_INT_ZERO_98765"
 	if err := os.Setenv(key, "0"); err != nil {
 		t.Fatal(err)
@@ -61,6 +66,7 @@ func TestEnvIntZero(t *testing.T) {
 }
 
 func TestEnvIntNegative(t *testing.T) {
+	t.Parallel()
 	key := "TEST_ENV_INT_NEG_98765"
 	if err := os.Setenv(key, "-5"); err != nil {
 		t.Fatal(err)
