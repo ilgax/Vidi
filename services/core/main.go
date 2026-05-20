@@ -64,7 +64,6 @@ func main() {
 	r.Get("/health", api.HandleHealth) // Keep root /health for Docker healthchecks
 
 	r.Post("/api/dns/log", api.HandleDnsLog)
-	r.Get("/api/dns/blocks", api.HandleGetBlocks)
 	r.Post("/api/mdm/event", api.HandleMdmEvent)
 	r.Post("/api/mdm/checkin", api.HandleCheckin)
 	r.Get("/api/mdm/profile/{token}", api.HandleMdmProfile)

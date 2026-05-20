@@ -40,7 +40,7 @@ func envOr(key, def string) string {
 
 var (
 	httpClient = &http.Client{Timeout: 5 * time.Second}
-	dbPool     *pgxpool.Pool //nolint:unused // reserved for Phase 6: direct DB DNS blocking
+	dbPool     *pgxpool.Pool
 )
 
 func initDB() error {
@@ -190,11 +190,6 @@ func minTTL(msg *dns.Msg) time.Duration {
 
 // ── Block rules cache ─────────────────────────────────────────────────────────
 
-type blockEntry struct {
-	Domain   string  `json:"domain"`
-	DeviceID *string `json:"device_id"`
-}
-
 var (
 	blockMu      sync.RWMutex
 	globalBlocks = make(map[string]struct{})
@@ -202,39 +197,46 @@ var (
 )
 
 func refreshBlocks() bool {
-	req, err := http.NewRequest(http.MethodGet, backendURL+"/api/dns/blocks", nil)
-	if err != nil {
-		slog.Error("blocks: build request", "err", err)
+	if dbPool == nil {
+		slog.Error("blocks: no database pool")
 		return false
 	}
-	req.Header.Set("X-DNS-Key", apiKey)
 
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		slog.Error("blocks: fetch failed", "err", err)
-		return false
-	}
-	defer func() { _ = resp.Body.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 
-	var result struct {
-		Data []blockEntry `json:"data"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		slog.Error("blocks: decode failed", "err", err)
+	rows, err := dbPool.Query(ctx,
+		`SELECT br.domain, d.id::text AS device_id
+		 FROM block_rules br
+		 JOIN devices d ON d.student_id = br.student_id
+		 WHERE br.active = true AND br.student_id IS NOT NULL
+		 UNION
+		 SELECT br.domain, d.id::text AS device_id
+		 FROM block_rules br
+		 JOIN users u ON u.created_by = br.created_by AND u.role = 'student'
+		 JOIN devices d ON d.student_id = u.id
+		 WHERE br.active = true AND br.student_id IS NULL`,
+	)
+	if err != nil {
+		slog.Error("blocks: query failed", "err", err)
 		return false
 	}
+	defer rows.Close()
 
 	gb := make(map[string]struct{})
 	db := make(map[string]map[string]struct{})
-	for _, e := range result.Data {
-		if e.DeviceID == nil {
-			gb[e.Domain] = struct{}{}
-		} else {
-			if db[*e.DeviceID] == nil {
-				db[*e.DeviceID] = make(map[string]struct{})
-			}
-			db[*e.DeviceID][e.Domain] = struct{}{}
+	for rows.Next() {
+		var domain, deviceID string
+		if err := rows.Scan(&domain, &deviceID); err != nil {
+			continue
 		}
+		if db[deviceID] == nil {
+			db[deviceID] = make(map[string]struct{})
+		}
+		db[deviceID][domain] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		slog.Error("blocks: rows iteration error", "err", err)
 	}
 
 	blockMu.Lock()
@@ -242,7 +244,7 @@ func refreshBlocks() bool {
 	deviceBlocks = db
 	blockMu.Unlock()
 
-	slog.Info("blocks refreshed", "count", len(result.Data))
+	slog.Info("blocks refreshed", "device_rules", len(db))
 	return true
 }
 
