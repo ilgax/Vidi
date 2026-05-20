@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"core/internal/fcm"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -10,6 +9,7 @@ import (
 	"time"
 
 	"core/internal/db"
+	"core/internal/fcm"
 	"core/internal/intel"
 
 	"github.com/google/uuid"
@@ -101,14 +101,16 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 	}
 
 	// Update device status
-	status := "active"
+	var status string
 	if alertType == "vpn_suspected" {
 		status = "vpn_suspected"
 	} else {
 		status = "silent"
 	}
 
-	_, _ = db.Pool.Exec(ctx, "UPDATE devices SET status = $1 WHERE id = $2", status, deviceID)
+	if _, err := db.Pool.Exec(ctx, "UPDATE devices SET status = $1 WHERE id = $2", status, deviceID); err != nil {
+		slog.Error("scoring: status update failed after alert", "device_id", deviceID, "status", status, "err", err)
+	}
 
 	// Broadcast alert
 	BroadcastAlert(ctx, studentID, alertID, deviceID, alertType, score, now)
@@ -196,8 +198,8 @@ func isDeviceSilent(ctx context.Context, deviceID uuid.UUID) (bool, error) {
 
 	var count int
 	err = db.Pool.QueryRow(ctx,
-		fmt.Sprintf("SELECT count(*) FROM dns_logs WHERE device_id = $1 AND queried_at > now() - INTERVAL '%d minutes'", graceMins),
-		deviceID,
+		"SELECT count(*) FROM dns_logs WHERE device_id = $1 AND queried_at > now() - INTERVAL '1 minute' * $2",
+		deviceID, graceMins,
 	).Scan(&count)
 	return count == 0, err
 }
@@ -310,16 +312,20 @@ func CheckRemoval(ctx context.Context, deviceID uuid.UUID) (bool, error) {
 		return false, nil
 	}
 
-	_, _ = db.Pool.Exec(ctx,
+	if _, err := db.Pool.Exec(ctx,
 		"UPDATE devices SET status = 'removed' WHERE id = $1", deviceID,
-	)
+	); err != nil {
+		slog.Error("check_removal: status update failed", "device_id", deviceID, "err", err)
+	}
 
 	alertID := uuid.New()
 	now := time.Now()
-	_, _ = db.Pool.Exec(ctx,
+	if _, err := db.Pool.Exec(ctx,
 		"INSERT INTO alerts (id, device_id, type, score, triggered_at, acknowledged) VALUES ($1, $2, 'removed', 4, $3, false)",
 		alertID, deviceID, now,
-	)
+	); err != nil {
+		slog.Error("check_removal: alert insert failed", "device_id", deviceID, "err", err)
+	}
 
 	slog.Info("device marked removed", "device_id", deviceID)
 

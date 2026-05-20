@@ -65,6 +65,30 @@ jobs:
       - name: Test core
         run: cd services/core && go test ./...
 
+  # ── Go lint ──────────────────────────────────────────────────────────────
+  golangci-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: services/core/go.mod
+          cache: true
+          cache-dependency-path: services/core/go.sum
+
+      - name: Lint core
+        uses: golangci/golangci-lint-action@v7
+        with:
+          working-directory: services/core
+          args: --timeout=3m
+
+      - name: Lint dns
+        uses: golangci/golangci-lint-action@v7
+        with:
+          working-directory: services/dns
+          args: --timeout=3m
+
   # ── Admin tests ─────────────────────────────────────────────────────────
   admin-test:
     runs-on: ubuntu-latest
@@ -172,7 +196,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [admin-test, go-tests, dashboard-check]
+    needs: [admin-test, go-tests, golangci-lint, dashboard-check]
     permissions:
       contents: read
       packages: write
@@ -224,7 +248,7 @@ jobs:
   # ── Docker build verification (parallel, GHA-cached) ────────────────────
   docker-build-verify:
     runs-on: ubuntu-latest
-    needs: [admin-test, go-tests, dashboard-check]
+    needs: [admin-test, go-tests, golangci-lint, dashboard-check]
     strategy:
       fail-fast: false
       matrix:

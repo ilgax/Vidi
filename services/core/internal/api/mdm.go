@@ -134,9 +134,11 @@ func HandleInternalDeviceUnlock(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var pushToken *string
-	_ = db.Pool.QueryRow(r.Context(),
+	if err := db.Pool.QueryRow(r.Context(),
 		"SELECT push_token FROM devices WHERE id = $1", deviceID,
-	).Scan(&pushToken)
+	).Scan(&pushToken); err != nil {
+		slog.Error("unlock: failed to read push_token", "device_id", deviceID, "err", err)
+	}
 
 	if pushToken != nil && *pushToken != "" {
 		go fcm.SendSilent(context.Background(), *pushToken, map[string]string{"action": "unlock"})
@@ -186,7 +188,9 @@ func handleAuthenticate(ctx context.Context, udid string) {
 		return
 	}
 
-	_, _ = db.Pool.Exec(ctx, "UPDATE enrollment_tokens SET used_at = $1, device_id = $2 WHERE pre_device_id = $3", time.Now(), preDeviceID, preDeviceID)
+	if _, err := db.Pool.Exec(ctx, "UPDATE enrollment_tokens SET used_at = $1, device_id = $2 WHERE pre_device_id = $3", time.Now(), preDeviceID, preDeviceID); err != nil {
+		slog.Error("mdm authenticate: failed to mark token used", "pre_device_id", preDeviceID, "err", err)
+	}
 	slog.Info("mdm enrolled device", "udid", udid, "student_id", studentID)
 }
 
@@ -208,7 +212,9 @@ func handleConnect(ctx context.Context, udid string, forwardedIP string) {
 	}
 
 	now := time.Now()
-	_, _ = db.Pool.Exec(ctx, "UPDATE devices SET last_checkin = $1 WHERE id = $2", now, deviceID)
+	if _, err := db.Pool.Exec(ctx, "UPDATE devices SET last_checkin = $1 WHERE id = $2", now, deviceID); err != nil {
+		slog.Error("mdm connect: heartbeat update failed", "device_id", deviceID, "err", err)
+	}
 
 	ip := forwardedIP
 	if ip != "" {
@@ -219,10 +225,13 @@ func handleConnect(ctx context.Context, udid string, forwardedIP string) {
 		go func() {
 			info, _ := intel.Lookup(context.Background(), ip)
 			if info != nil {
-				_, _ = db.Pool.Exec(context.Background(),
+				_, err := db.Pool.Exec(context.Background(),
 					"UPDATE devices SET last_ip = $1, last_asn = $2, last_ip_type = $3 WHERE id = $4",
 					ip, info.ASN, info.IPType, deviceID,
 				)
+				if err != nil {
+					slog.Error("mdm connect: IP update failed", "device_id", deviceID, "err", err)
+				}
 				_, _ = ScoreCheckin(context.Background(), deviceID, studentID, info)
 			} else {
 				_, _ = ScoreCheckin(context.Background(), deviceID, studentID, nil)
@@ -241,13 +250,17 @@ func handleCheckOut(ctx context.Context, udid string) {
 	}
 
 	now := time.Now()
-	_, _ = db.Pool.Exec(ctx, "UPDATE devices SET status = 'removed' WHERE id = $1", deviceID)
+	if _, err := db.Pool.Exec(ctx, "UPDATE devices SET status = 'removed' WHERE id = $1", deviceID); err != nil {
+		slog.Error("mdm checkout: status update failed", "device_id", deviceID, "err", err)
+	}
 
 	alertID := uuid.New()
-	_, _ = db.Pool.Exec(ctx,
+	if _, err := db.Pool.Exec(ctx,
 		"INSERT INTO alerts (id, device_id, type, score, triggered_at, acknowledged) VALUES ($1, $2, 'removed', 4, $3, false)",
 		alertID, deviceID, now,
-	)
+	); err != nil {
+		slog.Error("mdm checkout: alert insert failed", "device_id", deviceID, "err", err)
+	}
 
 	BroadcastAlert(ctx, studentID, alertID, deviceID, "removed", 4, now)
 }

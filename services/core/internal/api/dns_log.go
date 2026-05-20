@@ -67,9 +67,12 @@ func HandleDnsLog(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// Re-read student_id after auto-enrollment
-		_ = db.Pool.QueryRow(ctx,
+		err = db.Pool.QueryRow(ctx,
 			"SELECT student_id FROM devices WHERE id = $1", deviceID,
 		).Scan(&studentID)
+		if err != nil {
+			slog.Error("auto-enroll: failed to re-read student_id", "device_id", deviceID, "err", err)
+		}
 	}
 
 	// 2. Insert into dns_logs hypertable
@@ -86,10 +89,12 @@ func HandleDnsLog(w http.ResponseWriter, r *http.Request) {
 
 	// 3. Update device heartbeat and IP info
 	if req.IP != "" {
-		_, _ = db.Pool.Exec(ctx,
+		if _, err := db.Pool.Exec(ctx,
 			"UPDATE devices SET last_checkin = $1, last_ip = $2 WHERE id = $3",
 			now, req.IP, deviceID,
-		)
+		); err != nil {
+			slog.Error("dns_log: heartbeat update failed", "device_id", deviceID, "err", err)
+		}
 
 		// IP intelligence + scoring (async)
 		go func() {
@@ -156,10 +161,12 @@ func tryAutoEnroll(ctx context.Context, deviceID uuid.UUID) bool {
 	}
 
 	// Mark token as used
-	_, _ = db.Pool.Exec(ctx,
+	if _, err := db.Pool.Exec(ctx,
 		"UPDATE enrollment_tokens SET used_at = $1, device_id = $2 WHERE id = $3",
 		now, deviceID, tokenID,
-	)
+	); err != nil {
+		slog.Error("auto-enroll: failed to mark token used", "token_id", tokenID, "err", err)
+	}
 
 	slog.Info("auto-enrolled device via dns log", "device_id", deviceID, "student_id", studentID)
 	return true

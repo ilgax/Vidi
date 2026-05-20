@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -33,7 +34,9 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req CheckinRequest
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		slog.Warn("checkin: invalid JSON body", "device_id", deviceID, "err", err)
+	}
 
 	// 1. Resolve device
 	var studentID uuid.UUID
@@ -53,10 +56,12 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 2. Update device metadata
-	_, _ = db.Pool.Exec(r.Context(),
+	if _, err := db.Pool.Exec(r.Context(),
 		"UPDATE devices SET last_checkin = $1, last_ip = $2, os_version = COALESCE(NULLIF($3, ''), os_version), model = COALESCE(NULLIF($4, ''), model), name = COALESCE(NULLIF($5, ''), name) WHERE id = $6",
 		now, clientIP, req.OsVersion, req.Model, req.Name, deviceID,
-	)
+	); err != nil {
+		slog.Error("checkin: device update failed", "device_id", deviceID, "err", err)
+	}
 
 	// 3. IP Scoring (Async)
 	go func() {
@@ -78,7 +83,10 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 
 	// 4. Return status
 	var status string
-	_ = db.Pool.QueryRow(r.Context(), "SELECT status FROM devices WHERE id = $1", deviceID).Scan(&status)
+	if err := db.Pool.QueryRow(r.Context(), "SELECT status FROM devices WHERE id = $1", deviceID).Scan(&status); err != nil {
+		slog.Error("checkin: failed to read status", "device_id", deviceID, "err", err)
+		status = "unknown"
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{

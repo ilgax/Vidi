@@ -113,10 +113,12 @@ func HandleMdmProfile(w http.ResponseWriter, r *http.Request) {
 	// 2. Assign pre_device_id and generate identity cert on first download
 	if preDeviceID == uuid.Nil {
 		preDeviceID = uuid.New()
-		_, _ = db.Pool.Exec(ctx,
+		if _, err := db.Pool.Exec(ctx,
 			"UPDATE enrollment_tokens SET pre_device_id = $1 WHERE id = $2",
 			preDeviceID, tokenID,
-		)
+		); err != nil {
+			slog.Error("mdm profile: failed to assign pre_device_id", "token_id", tokenID, "err", err)
+		}
 	}
 
 	if len(identityP12) == 0 {
@@ -132,23 +134,30 @@ func HandleMdmProfile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		identityP12 = p12Bytes
-		_, _ = db.Pool.Exec(ctx,
+		if _, err := db.Pool.Exec(ctx,
 			"UPDATE enrollment_tokens SET identity_p12 = $1 WHERE id = $2",
 			identityP12, tokenID,
-		)
+		); err != nil {
+			slog.Error("mdm profile: failed to store identity_p12", "token_id", tokenID, "err", err)
+		}
 	}
 
 	// 3. Mark token as used
-	_, _ = db.Pool.Exec(ctx,
+	if _, err := db.Pool.Exec(ctx,
 		"UPDATE enrollment_tokens SET used_at = $1 WHERE id = $2",
 		now, tokenID,
-	)
+	); err != nil {
+		slog.Error("mdm profile: failed to mark token used", "token_id", tokenID, "err", err)
+	}
 
 	// 4. Get student name
 	var studentName string
-	_ = db.Pool.QueryRow(ctx,
+	if err := db.Pool.QueryRow(ctx,
 		"SELECT COALESCE(name, 'Unknown') FROM users WHERE id = $1", studentID,
-	).Scan(&studentName)
+	).Scan(&studentName); err != nil {
+		slog.Warn("mdm profile: failed to get student name", "student_id", studentID, "err", err)
+		studentName = "Unknown"
+	}
 
 	// 5. Detect language
 	lang := "en"

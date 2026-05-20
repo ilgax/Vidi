@@ -40,7 +40,7 @@ func envOr(key, def string) string {
 
 var (
 	httpClient = &http.Client{Timeout: 5 * time.Second}
-	dbPool     *pgxpool.Pool
+	dbPool     *pgxpool.Pool //nolint:unused // reserved for Phase 6: direct DB DNS blocking
 )
 
 func initDB() error {
