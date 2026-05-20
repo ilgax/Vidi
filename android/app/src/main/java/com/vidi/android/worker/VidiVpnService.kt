@@ -73,10 +73,6 @@ class VidiVpnService : VpnService() {
             val ourPackage = packageName
             builder.addDisallowedApplication(ourPackage)
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                builder.setAlwaysOn(true)
-            }
-
             vpnInterface = builder.establish()
             isRunning = true
 
