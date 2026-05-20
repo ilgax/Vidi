@@ -18,13 +18,13 @@ Vidi follows a **Service-Oriented Architecture** split by traffic frequency:
 
 | Component | Technology | Role |
 |-----------|-----------|------|
-| **Core Service** | Go 1.26 | Full data plane — DNS log ingestion, MDM webhooks + profiles, suspicion scoring, device monitoring, WebSocket real-time push with JWT auth. |
-| **Admin Service**| Python 3.12 | Auth (JWT + WebAuthn/Passkey), CRUD (students, teachers, tokens, schedules, alerts, blocks), rate limiting, audit trail, FCM proxy. |
+| **Core Service** | Go | Full data plane — DNS log ingestion, MDM webhooks + profiles, suspicion scoring, device monitoring, WebSocket real-time push with JWT auth, FCM push via Firebase Admin SDK. |
+| **Admin Service**| Python 3.12 | Auth (JWT + WebAuthn/Passkey), CRUD (students, teachers, tokens, schedules, alerts, blocks), rate limiting, audit trail. |
 | **DNS Service**  | Go | Standalone DoH proxy for student devices. |
 | **MDM Service**  | NanoMDM | Apple MDM protocol handler. |
 | **Proxy Service**| Nginx | Reverse proxy with A+ security headers and baked-in Dashboard. |
+| **Backup Service** | Rclone / R2 | Automated daily DB dumps to Cloudflare R2. |
 | **Database**     | TimescaleDB | High-performance time-series logging + relational storage. |
-| **Backups**      | Rclone / R2 | Automated daily DB dumps to Cloudflare R2. |
 
 ### Data Plane (Go Core)
 All high-frequency, latency-sensitive paths run in the Go **Core** service:
@@ -38,7 +38,7 @@ All high-frequency, latency-sensitive paths run in the Go **Core** service:
 
 ### Remote Management (Locking)
 Vidi supports remote locking for both platforms:
-*   **Android**: A custom full-screen immersive overlay triggered via FCM. Supports custom teacher messages and branding images.
+*   **Android**: A custom full-screen immersive overlay triggered via FCM silent push from Go core. Supports custom teacher messages and branding images.
 *   **iOS**: Native MDM `DeviceLock` command. Forces the device to the system passcode screen immediately.
 
 ---
@@ -80,7 +80,7 @@ Following the **Wifies ARG** theme, Vidi contains hidden "Archive" entries:
 ## 6. Deployment Workflow
 
 1.  **Tag Release**: `git tag v0.5.0 && git push origin v0.5.0`
-2.  **Build**: GitHub Actions builds 5 Docker images and pushes to GHCR.
+2.  **Build**: GitHub Actions builds **6** Docker images and pushes to GHCR.
 3.  **Deploy**: 
     ```bash
     docker compose pull
