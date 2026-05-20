@@ -16,13 +16,17 @@ def _secrets_dir_if_valid() -> str | None:
 
 
 class Settings(BaseSettings):
-    DATABASE_URL: str = "postgresql+asyncpg://vidi:changethisinproduction@postgres:5432/vidi"
+    DATABASE_URL: str = (
+        "postgresql+asyncpg://vidi:changethisinproduction@postgres:5432/vidi"
+    )
     SECRET_KEY: str = "changethisinproduction"
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 480
     IPAPI_KEY: str = ""
     DEV_PASSWORD: str = "changethisinproduction"
-    EXPECTED_COUNTRY: str = "TR"  # ISO 3166-1 alpha-2 — alert if device IP resolves outside this country
+    EXPECTED_COUNTRY: str = (
+        "TR"  # ISO 3166-1 alpha-2 — alert if device IP resolves outside this country
+    )
 
     # Shared secret for DNS plugin ↔ backend communication
     DNS_API_KEY: str = ""
@@ -48,15 +52,22 @@ class Settings(BaseSettings):
 
     # ── Suspicion scoring ─────────────────────────────────────────────────────
     # Each constant maps to one detection signal. Adjust in .env without touching code.
-    SCORE_DATACENTER_ASN: int = 3       # IP type is datacenter, vpn, or tor
-    SCORE_VPN_PROVIDER: int = 3         # known VPN provider flag (stacks on top of SCORE_DATACENTER_ASN)
-    SCORE_FOREIGN_COUNTRY: int = 4      # IP resolves outside EXPECTED_COUNTRY
-    SCORE_FOREIGN_RESIDENTIAL: int = 2  # residential IP but foreign country (stacks with SCORE_FOREIGN_COUNTRY)
-    SCORE_DNS_SILENCE: int = 2          # no DNS logs during active schedule hours
-    SCORE_PRIOR_ALERT: int = 1          # device already has an unresolved alert
-    ALERT_THRESHOLD: int = 4            # minimum score to create an alert record
-    FCM_THRESHOLD: int = 6              # minimum score to send an FCM push to the teacher
-    HEARTBEAT_TIMEOUT_MINUTES: int = 30 # alert if no heartbeat during schedule (looser than grace_period)
+    SCORE_DATACENTER_ASN: int = 3  # IP type is datacenter, vpn, or tor
+    SCORE_VPN_PROVIDER: int = (
+        3  # known VPN provider flag (stacks on top of SCORE_DATACENTER_ASN)
+    )
+    SCORE_FOREIGN_COUNTRY: int = 4  # IP resolves outside EXPECTED_COUNTRY
+    SCORE_FOREIGN_RESIDENTIAL: int = (
+        2  # residential IP but foreign country (stacks with SCORE_FOREIGN_COUNTRY)
+    )
+    SCORE_DNS_SILENCE: int = 2  # no DNS logs during active schedule hours
+    SCORE_PRIOR_ALERT: int = 1  # device already has an unresolved alert
+    ALERT_THRESHOLD: int = 4  # minimum score to create an alert record
+    FCM_THRESHOLD: int = 6  # minimum score to send an FCM push to the teacher
+    HEARTBEAT_TIMEOUT_MINUTES: int = (
+        30  # alert if no heartbeat during schedule (looser than grace_period)
+    )
+    SILENCE_GRACE_PERIOD: int = 20  # minutes without DNS logs before flagging "silent"
 
     # ── Firebase Cloud Messaging ──────────────────────────────────────────────
     # Either paste the entire JSON string into FCM_CREDENTIALS_JSON
@@ -90,7 +101,7 @@ class Settings(BaseSettings):
     # OR as absolute/relative file paths to the raw PEM files.
     # Generate once and back up; losing these requires re-enrollment of all devices.
     CA_CERT_PEM: str = ""  # base64-encoded PEM
-    CA_KEY_PEM: str = ""   # base64-encoded PEM
+    CA_KEY_PEM: str = ""  # base64-encoded PEM
     CA_CERT_PATH: str = "vidi_ca.crt"
     CA_KEY_PATH: str = "vidi_ca.key"
 

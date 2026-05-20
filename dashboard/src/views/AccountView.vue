@@ -49,7 +49,6 @@
       </div>
 
       <p v-if="accountError" class="text-sm text-red-600 dark:text-red-400">{{ accountError }}</p>
-      <p v-if="accountSuccess" class="text-sm text-green-600 dark:text-green-400">{{ accountSuccess }}</p>
 
       <button
         @click="saveAccount"
@@ -90,7 +89,6 @@
       </div>
 
       <p v-if="passkeyError" class="text-sm text-red-600 dark:text-red-400">{{ passkeyError }}</p>
-      <p v-if="passkeySuccess" class="text-sm text-green-600 dark:text-green-400">{{ passkeySuccess }}</p>
     </section>
   </div>
 </template>
@@ -98,8 +96,10 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useAuthStore } from '../stores/auth'
+import { useToast } from '../composables/useToast'
 
 const auth = useAuthStore()
+const toast = useToast()
 
 // ── Account ──────────────────────────────────────────────────────────────────
 const newName = ref('')
@@ -108,13 +108,14 @@ const newPassword = ref('')
 const currentPassword = ref('')
 const accountLoading = ref(false)
 const accountError = ref('')
-const accountSuccess = ref('')
+
+const passkeyLoading = ref(false)
+const passkeyError = ref('')
 
 async function saveAccount() {
   if (!currentPassword.value) return
   accountLoading.value = true
   accountError.value = ''
-  accountSuccess.value = ''
   try {
     await auth.updateAccount({
       current_password: currentPassword.value,
@@ -122,7 +123,7 @@ async function saveAccount() {
       new_surname: newSurname.value || undefined,
       new_password: newPassword.value || undefined,
     })
-    accountSuccess.value = 'Changes saved.'
+    toast.add('Changes saved.', 'success')
     currentPassword.value = ''
     newName.value = ''
     newSurname.value = ''
@@ -139,18 +140,12 @@ async function saveAccount() {
   }
 }
 
-// ── Passkey ───────────────────────────────────────────────────────────────────
-const passkeyLoading = ref(false)
-const passkeyError = ref('')
-const passkeySuccess = ref('')
-
 async function addPasskey() {
   passkeyLoading.value = true
   passkeyError.value = ''
-  passkeySuccess.value = ''
   try {
     await auth.registerPasskey()
-    passkeySuccess.value = 'Passkey registered.'
+    toast.add('Passkey registered.', 'success')
   } catch (e: any) {
     if (e?.name === 'NotAllowedError') {
       passkeyError.value = 'Cancelled.'
@@ -165,10 +160,9 @@ async function addPasskey() {
 async function removePasskey() {
   passkeyLoading.value = true
   passkeyError.value = ''
-  passkeySuccess.value = ''
   try {
     await auth.deletePasskey()
-    passkeySuccess.value = 'Passkey removed.'
+    toast.add('Passkey removed.', 'success')
   } catch {
     passkeyError.value = 'Could not delete passkey.'
   } finally {

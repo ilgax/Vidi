@@ -85,6 +85,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import api from '../api'
+import { useToast } from '../composables/useToast'
 
 interface Student {
   id: string
@@ -98,6 +99,7 @@ const PAGE_SIZE = 15
 const students = ref<Student[]>([])
 const search = ref('')
 const page = ref(0)
+const toast = useToast()
 const filtered = computed(() => {
   const q = search.value.trim().toLowerCase()
   if (!q) return students.value
@@ -126,9 +128,14 @@ const createError = ref('')
 
 async function load() {
   loading.value = true
-  const { data } = await api.get('/teacher/students')
-  students.value = data.data
-  loading.value = false
+  try {
+    const { data } = await api.get('/teacher/students')
+    students.value = data.data
+  } catch (e: any) {
+    toast.add(e.response?.data?.detail ?? 'Failed to load students.')
+  } finally {
+    loading.value = false
+  }
 }
 
 async function createStudent() {
@@ -153,8 +160,12 @@ async function createStudent() {
 
 async function deleteStudent(id: string) {
   if (!confirm('Delete this student?')) return
-  await api.delete(`/teacher/students/${id}`)
-  await load()
+  try {
+    await api.delete(`/teacher/students/${id}`)
+    await load()
+  } catch (e: any) {
+    toast.add(e.response?.data?.detail ?? 'Failed to delete student.')
+  }
 }
 
 onMounted(load)

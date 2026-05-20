@@ -13,6 +13,8 @@ FROM alpine:latest
 WORKDIR /app
 COPY --from=builder /app/vidi-core .
 
+USER 65534
+
 EXPOSE 8002
 
 CMD ["./vidi-core"]

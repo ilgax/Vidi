@@ -10,4 +10,6 @@ WORKDIR /app
 COPY backup.sh .
 RUN chmod +x backup.sh
 
+USER 1000
+
 CMD ["./backup.sh"]

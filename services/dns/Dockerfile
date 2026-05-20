@@ -9,5 +9,7 @@ FROM alpine:3.19
 RUN apk add --no-cache ca-certificates curl
 WORKDIR /app
 COPY --from=builder /app/dns-proxy .
+
+USER 65534
 EXPOSE 8053
 CMD ["./dns-proxy"]

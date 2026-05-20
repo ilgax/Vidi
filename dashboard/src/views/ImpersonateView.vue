@@ -74,6 +74,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import api from '../api'
 import { useAuthStore } from '../stores/auth'
+import { useToast } from '../composables/useToast'
 
 interface UserSummary {
   id: string
@@ -85,6 +86,7 @@ interface UserSummary {
 
 const auth = useAuthStore()
 const router = useRouter()
+const toast = useToast()
 const users = ref<UserSummary[]>([])
 const loading = ref(true)
 const search = ref('')
@@ -114,9 +116,14 @@ function impersonate(u: UserSummary) {
 }
 
 onMounted(async () => {
-  const { data } = await api.get('/dev/users')
-  users.value = data.data
-  loading.value = false
+  try {
+    const { data } = await api.get('/dev/users')
+    users.value = data.data
+  } catch (e: any) {
+    toast.add(e.response?.data?.detail ?? 'Failed to load users.')
+  } finally {
+    loading.value = false
+  }
 })
 </script>
 
