@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
-	"strings"
 	"sync"
 	"time"
 )
@@ -35,6 +35,30 @@ var (
 )
 
 const cacheTTL = 10 * time.Minute
+const maxCacheSize = 10000
+
+func StartCleanup() {
+	go func() {
+		ticker := time.NewTicker(2 * time.Minute)
+		for range ticker.C {
+			cacheMu.Lock()
+			if len(cache) > maxCacheSize {
+				slog.Warn("ip cache oversized, clearing", "size", len(cache))
+				for k := range cache {
+					delete(cache, k)
+				}
+			} else {
+				now := time.Now()
+				for k, v := range cache {
+					if now.After(v.expiry) {
+						delete(cache, k)
+					}
+				}
+			}
+			cacheMu.Unlock()
+		}
+	}()
+}
 
 func Lookup(ctx context.Context, ip string) (*IPInfo, error) {
 	if IsPrivate(ip) {
@@ -85,16 +109,12 @@ func Lookup(ctx context.Context, ip string) (*IPInfo, error) {
 	return info, nil
 }
 
-func IsPrivate(ip string) bool {
-	return ip == "127.0.0.1" || ip == "::1" ||
-		strings.HasPrefix(ip, "192.168.") ||
-		strings.HasPrefix(ip, "10.") ||
-		strings.HasPrefix(ip, "172.16.") || // Rough check for 172.16.0.0/12
-		strings.HasPrefix(ip, "172.17.") ||
-		strings.HasPrefix(ip, "172.18.") ||
-		strings.HasPrefix(ip, "172.19.") ||
-		strings.HasPrefix(ip, "172.2") ||
-		strings.HasPrefix(ip, "172.3")
+func IsPrivate(ipStr string) bool {
+	ip := net.ParseIP(ipStr)
+	if ip == nil {
+		return true
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()
 }
 
 func parseResponse(ip string, data map[string]interface{}) *IPInfo {

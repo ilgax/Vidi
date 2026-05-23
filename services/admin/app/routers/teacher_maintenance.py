@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import audit
+from app.core.limiter import limiter
 from app.core.permissions import require_teacher
 from app.database import get_session
 from app.models.system_setting import SystemSetting
@@ -18,6 +19,7 @@ router = APIRouter(prefix="/api/teacher", tags=["teacher-maintenance"])
 
 
 @router.get("/maintenance", response_model=DataResponse[bool])
+@limiter.limit("30/minute")
 async def get_maintenance_mode(
     request: Request,
     teacher: Annotated[User, Depends(require_teacher)],
@@ -32,6 +34,7 @@ async def get_maintenance_mode(
 
 
 @router.post("/maintenance", response_model=DataResponse[bool])
+@limiter.limit("10/minute")
 async def set_maintenance_mode(
     request: Request,
     is_on: bool,

@@ -72,11 +72,19 @@ func generateTestCA() (certPEM, keyPEM string, err error) {
 func TestP12PasswordFor(t *testing.T) {
 	t.Parallel()
 
+	_ = os.Setenv("SECRET_KEY", "test-secret-key")
 	id := "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
 	got := p12PasswordFor(id)
-	want := "a1b2c3d4e5f67890abcdef1234567890"
-	if got != want {
-		t.Errorf("p12PasswordFor = %q, want %q", got, want)
+	if got == id || got == "a1b2c3d4e5f67890abcdef1234567890" {
+		t.Errorf("p12PasswordFor should be HMAC-derived, not plain UUID: got %q", got)
+	}
+	if len(got) != 64 {
+		t.Errorf("p12PasswordFor should be 64 hex chars (SHA-256): got %d", len(got))
+	}
+
+	got2 := p12PasswordFor(id)
+	if got != got2 {
+		t.Errorf("p12PasswordFor must be deterministic: %q != %q", got, got2)
 	}
 }
 

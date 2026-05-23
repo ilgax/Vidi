@@ -9,7 +9,10 @@
       class="input w-64"
     />
 
-    <div v-if="loading" class="text-sm text-gray-500 dark:text-gray-400">Loading…</div>
+    <div v-if="loading" class="space-y-2 p-4">
+      <div class="skeleton h-10 w-48 rounded"></div>
+      <div v-for="i in 4" :key="i" class="skeleton h-12 w-full rounded"></div>
+    </div>
 
     <template v-else>
       <!-- Teachers -->
