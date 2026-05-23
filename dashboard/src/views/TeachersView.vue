@@ -129,6 +129,7 @@
 import { ref, computed, onMounted } from 'vue'
 import api from '../api'
 import { useToast } from '../composables/useToast'
+import { useConfirm } from '../composables/useConfirm'
 
 interface Teacher {
   id: string
@@ -155,6 +156,7 @@ const paged = computed(() => {
   return teachers.value.slice(start, start + PAGE_SIZE)
 })
 const toast = useToast()
+const confirm = useConfirm()
 
 const showCreate = ref(false)
 const showEdit = ref(false)
@@ -274,6 +276,8 @@ async function submitEdit() {
 }
 
 async function toggleActive(t: Teacher) {
+  const action = t.is_active ? 'Disable' : 'Enable'
+  if (!(await confirm.show(`${action} teacher "${t.name} ${t.surname}"?`))) return
   try {
     await api.put(`/dev/teachers/${t.id}`, { is_active: !t.is_active })
     await load()

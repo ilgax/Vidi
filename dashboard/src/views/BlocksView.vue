@@ -56,6 +56,7 @@
 import { ref, onMounted } from 'vue'
 import api from '../api'
 import { useToast } from '../composables/useToast'
+import { useConfirm } from '../composables/useConfirm'
 
 interface BlockRule {
   id: string
@@ -73,6 +74,7 @@ const newStudentId = ref('')
 const adding = ref(false)
 const addError = ref('')
 const toast = useToast()
+const confirm = useConfirm()
 
 async function load() {
   loading.value = true
@@ -113,7 +115,7 @@ async function addBlock() {
 }
 
 async function deleteBlock(id: string) {
-  if (!confirm('Remove this block rule?')) return
+  if (!(await confirm.show('Remove this block rule?'))) return
   try {
     await api.delete(`/teacher/blocks/${id}`)
     await load()

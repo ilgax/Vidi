@@ -127,6 +127,7 @@ import { ref, computed, watch, nextTick, onMounted } from 'vue'
 import QRCode from 'qrcode'
 import api from '../api'
 import { useToast } from '../composables/useToast'
+import { useConfirm } from '../composables/useConfirm'
 
 interface Token {
   id: string
@@ -149,6 +150,7 @@ const tokens = ref<Token[]>([])
 const students = ref<Student[]>([])
 const loading = ref(true)
 const toast = useToast()
+const confirm = useConfirm()
 const search = ref('')
 const filterStatus = ref<'all' | 'active' | 'used' | 'expired'>('all')
 const page = ref(0)
@@ -239,7 +241,7 @@ async function issueToken() {
 }
 
 async function deleteToken(t: Token) {
-  if (!confirm(`Delete token for ${studentName(t.student_id)}?`)) return
+  if (!(await confirm.show(`Delete token for ${studentName(t.student_id)}?`))) return
   try {
     await api.delete(`/teacher/tokens/${t.id}`)
     await load()

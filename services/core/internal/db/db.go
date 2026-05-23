@@ -44,6 +44,12 @@ func Init() error {
 		return fmt.Errorf("invalid DSN: %w", err)
 	}
 
+	config.MaxConns = 20
+	config.MinConns = 2
+	config.MaxConnLifetime = 30 * time.Minute
+	config.MaxConnIdleTime = 5 * time.Minute
+	config.HealthCheckPeriod = 1 * time.Minute
+
 	// Retry loop: wait for Postgres to be ready
 	var pool *pgxpool.Pool
 	maxRetries := 10

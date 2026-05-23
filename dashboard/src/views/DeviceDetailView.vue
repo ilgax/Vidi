@@ -245,10 +245,12 @@ import api from '../api'
 import { useWebSocket } from '../composables/useWebSocket'
 import { useAuthStore } from '../stores/auth'
 import { useToast } from '../composables/useToast'
+import { useConfirm } from '../composables/useConfirm'
 
 const route = useRoute()
 const id = route.params.id as string
 const toast = useToast()
+const confirm = useConfirm()
 
 interface Device {
   id: string; student_id: string; udid: string; platform: string
@@ -289,6 +291,7 @@ const isCurrentlyLocked = (iso: string | null) => {
 
 async function lockDevice() {
   if (!device.value) return
+  if (!(await confirm.show('Lock this device?', 'Lock'))) return
   locking.value = true
   try {
     const { data } = await api.post(`/teacher/devices/${id}/lock`, { 
@@ -333,6 +336,7 @@ function triggerFileUpload() {
 
 async function unlockDevice() {
   if (!device.value) return
+  if (!(await confirm.show('Unlock this device?', 'Unlock'))) return
   locking.value = true
   try {
     const { data } = await api.post(`/teacher/devices/${id}/unlock`)

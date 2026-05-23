@@ -31,12 +31,13 @@ func envOr(key, def string) string {
 
 func Start() {
 	slog.Info("monitor service starting (1-min scan)")
-	go func() {
+	api.SafeGo(func() {
 		ticker := time.NewTicker(1 * time.Minute)
+		defer ticker.Stop()
 		for range ticker.C {
 			runMonitorTask()
 		}
-	}()
+	})
 }
 
 func runMonitorTask() {
@@ -68,7 +69,9 @@ func runMonitorTask() {
 
 		// 1. Check removal (timeout since last checkin)
 		if lastCheckin != nil {
-			if removed, _ := api.CheckRemoval(ctx, id); removed {
+			if removed, err := api.CheckRemoval(ctx, id); err != nil {
+				slog.Error("monitor: check removal failed", "device_id", id, "err", err)
+			} else if removed {
 				slog.Debug("monitor: device removed", "device_id", id)
 				continue
 			}

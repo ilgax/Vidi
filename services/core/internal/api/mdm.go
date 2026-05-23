@@ -40,6 +40,8 @@ type MdmEvent struct {
 }
 
 func HandleMdmEvent(w http.ResponseWriter, r *http.Request) {
+	limitBody(w, r, 65536)
+
 	if nanomdmWebhookKey != "" && r.URL.Query().Get("key") != nanomdmWebhookKey {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
@@ -79,6 +81,8 @@ func HandleMdmEvent(w http.ResponseWriter, r *http.Request) {
 // ── Internal Device Management ───────────────────────────────────────────────
 
 func HandleInternalDeviceLock(w http.ResponseWriter, r *http.Request) {
+	limitBody(w, r, 2048)
+
 	idStr := chi.URLParam(r, "id")
 	deviceID, err := uuid.Parse(idStr)
 	if err != nil {
@@ -118,7 +122,7 @@ func HandleInternalDeviceLock(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(r.Body).Decode(&body); err == nil && body.LockedUntil != "" {
 			payload["until"] = body.LockedUntil
 		}
-		go fcm.SendSilent(context.Background(), *pushToken, payload)
+		SafeGo(func() { fcm.SendSilent(context.Background(), *pushToken, payload) })
 		slog.Info("android lock fcm sent", "id", deviceID)
 	}
 
@@ -141,7 +145,7 @@ func HandleInternalDeviceUnlock(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if pushToken != nil && *pushToken != "" {
-		go fcm.SendSilent(context.Background(), *pushToken, map[string]string{"action": "unlock"})
+		SafeGo(func() { fcm.SendSilent(context.Background(), *pushToken, map[string]string{"action": "unlock"}) })
 	}
 
 	slog.Info("device unlock triggered", "id", deviceID)
@@ -222,23 +226,34 @@ func handleConnect(ctx context.Context, udid string, forwardedIP string) {
 			ip = ip[:idx]
 		}
 
-		go func() {
-			info, _ := intel.Lookup(context.Background(), ip)
+		SafeGo(func() {
+			bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			info, err := intel.Lookup(bgCtx, ip)
+			if err != nil {
+				slog.Error("mdm connect: IP lookup failed", "ip", ip, "err", err)
+			}
 			if info != nil {
-				_, err := db.Pool.Exec(context.Background(),
+				_, dberr := db.Pool.Exec(bgCtx,
 					"UPDATE devices SET last_ip = $1, last_asn = $2, last_ip_type = $3 WHERE id = $4",
 					ip, info.ASN, info.IPType, deviceID,
 				)
-				if err != nil {
-					slog.Error("mdm connect: IP update failed", "device_id", deviceID, "err", err)
+				if dberr != nil {
+					slog.Error("mdm connect: IP update failed", "device_id", deviceID, "err", dberr)
 				}
-				_, _ = ScoreCheckin(context.Background(), deviceID, studentID, info)
+				if _, scerr := ScoreCheckin(bgCtx, deviceID, studentID, info); scerr != nil {
+					slog.Error("mdm connect: score failed", "device_id", deviceID, "err", scerr)
+				}
 			} else {
-				_, _ = ScoreCheckin(context.Background(), deviceID, studentID, nil)
+				if _, scerr := ScoreCheckin(bgCtx, deviceID, studentID, nil); scerr != nil {
+					slog.Error("mdm connect: score failed (no info)", "device_id", deviceID, "err", scerr)
+				}
 			}
-		}()
+		})
 	} else {
-		_, _ = ScoreCheckin(ctx, deviceID, studentID, nil)
+		if _, err := ScoreCheckin(ctx, deviceID, studentID, nil); err != nil {
+			slog.Error("mdm connect: score failed", "device_id", deviceID, "err", err)
+		}
 	}
 }
 
