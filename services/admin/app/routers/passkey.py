@@ -26,6 +26,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.core.limiter import limiter
 from app.core.permissions import get_current_user
 from app.core.security import create_access_token
 from app.database import get_session
@@ -55,10 +56,25 @@ try:
         UserVerificationRequirement,
     )
 except ImportError as exc:  # pragma: no cover
-    raise RuntimeError("webauthn package is required: pip install webauthn==2.2.0") from exc
+    raise RuntimeError(
+        "webauthn package is required: pip install webauthn==2.2.0"
+    ) from exc
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/auth/passkey", tags=["passkey"])
+
+
+class _AttestationResponse(BaseModel):
+    client_data_json: str
+    attestation_object: str
+    transports: list[str] | None = None
+
+
+class RegisterCompleteBody(BaseModel):
+    id: str
+    raw_id: str
+    response: _AttestationResponse
+
 
 # ── DB-backed challenge store ────────────────────────────────────────────
 # Challenges are persisted in the passkey_challenges table so they survive
@@ -77,11 +93,13 @@ async def _store_challenge(
     await session.execute(
         delete(PasskeyChallenge).where(PasskeyChallenge.expires_at < now)
     )
-    session.add(PasskeyChallenge(
-        challenge_key=challenge_key,
-        challenge=challenge,
-        expires_at=now + _CHALLENGE_TTL,
-    ))
+    session.add(
+        PasskeyChallenge(
+            challenge_key=challenge_key,
+            challenge=challenge,
+            expires_at=now + _CHALLENGE_TTL,
+        )
+    )
     await session.commit()
 
 
@@ -102,12 +120,18 @@ async def _pop_challenge(session: AsyncSession, challenge_key: str) -> bytes:
 
     # Check if the key exists but is expired
     result = await session.execute(
-        select(PasskeyChallenge.expires_at).where(PasskeyChallenge.challenge_key == challenge_key)
+        select(PasskeyChallenge.expires_at).where(
+            PasskeyChallenge.challenge_key == challenge_key
+        )
     )
     expired = result.scalar_one_or_none()
     if expired is not None:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Challenge expired")
-    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Challenge not found")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Challenge expired"
+        )
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST, detail="Challenge not found"
+    )
 
 
 def _get_rp_params(request: Request) -> tuple[str, str]:
@@ -132,6 +156,7 @@ def _get_rp_params(request: Request) -> tuple[str, str]:
 
 # ── Status ───────────────────────────────────────────────────────────────────
 
+
 @router.get("/credentials", response_model=DataResponse[list[dict]])
 async def list_credentials(
     user: Annotated[User, Depends(get_current_user)],
@@ -142,18 +167,21 @@ async def list_credentials(
         select(PasskeyCredential).where(PasskeyCredential.user_id == user.id)
     )
     creds = result.scalars().all()
-    return DataResponse(data=[
-        {
-            "id": str(c.id),
-            "aaguid": c.aaguid,
-            "created_at": c.created_at.isoformat(),
-            "sign_count": c.sign_count,
-        }
-        for c in creds
-    ])
+    return DataResponse(
+        data=[
+            {
+                "id": str(c.id),
+                "aaguid": c.aaguid,
+                "created_at": c.created_at.isoformat(),
+                "sign_count": c.sign_count,
+            }
+            for c in creds
+        ]
+    )
 
 
 @router.post("/register/begin", response_model=DataResponse[dict])
+@limiter.limit("20/minute")
 async def register_begin(
     request: Request,
     user: Annotated[User, Depends(get_current_user)],
@@ -161,12 +189,17 @@ async def register_begin(
 ) -> DataResponse[dict]:
     """Generate WebAuthn registration options. Requires an active JWT session."""
     if user.role == "student":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Students cannot register passkeys")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Students cannot register passkeys",
+        )
 
     rp_id, _ = _get_rp_params(request)
 
     result = await session.execute(
-        select(PasskeyCredential.credential_id).where(PasskeyCredential.user_id == user.id)
+        select(PasskeyCredential.credential_id).where(
+            PasskeyCredential.user_id == user.id
+        )
     )
     existing_ids = result.scalars().all()
     exclude_credentials = [
@@ -191,25 +224,25 @@ async def register_begin(
 
 
 @router.post("/register/complete", response_model=DataResponse[dict])
+@limiter.limit("20/minute")
 async def register_complete(
     request: Request,
+    body: RegisterCompleteBody,
     user: Annotated[User, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[dict]:
     """Verify attestation and persist the new passkey credential."""
-    body: dict[str, Any] = await request.json()
     challenge = await _pop_challenge(session, f"reg:{user.id}")
     rp_id, origin = _get_rp_params(request)
 
     try:
-        resp = body["response"]
         reg_credential = RegistrationCredential(
-            id=body["id"],
-            raw_id=base64url_to_bytes(body["rawId"]),
+            id=body.id,
+            raw_id=base64url_to_bytes(body.raw_id),
             response=AuthenticatorAttestationResponse(
-                client_data_json=base64url_to_bytes(resp["clientDataJSON"]),
-                attestation_object=base64url_to_bytes(resp["attestationObject"]),
-                transports=resp.get("transports"),
+                client_data_json=base64url_to_bytes(body.response.client_data_json),
+                attestation_object=base64url_to_bytes(body.response.attestation_object),
+                transports=body.response.transports,
             ),
         )
         verification = verify_registration_response(
@@ -220,7 +253,10 @@ async def register_complete(
         )
     except Exception as exc:
         logger.warning("Passkey registration failed for user %s: %s", user.id, exc)
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Passkey registration failed")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Passkey registration failed",
+        )
 
     cred = PasskeyCredential(
         user_id=user.id,
@@ -238,12 +274,14 @@ async def register_complete(
 
 # ── Authentication ────────────────────────────────────────────────────────────
 
+
 class _AuthBeginData(BaseModel):
     options: dict[str, Any]
     session_key: str
 
 
 @router.post("/auth/begin", response_model=DataResponse[_AuthBeginData])
+@limiter.limit("30/minute")
 async def auth_begin(
     request: Request,
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -266,10 +304,12 @@ async def auth_begin(
     session_key = str(uuid.uuid4())
     await _store_challenge(session, f"auth:{session_key}", options.challenge)
 
-    return DataResponse(data=_AuthBeginData(
-        options=json.loads(options_to_json(options)),
-        session_key=session_key,
-    ))
+    return DataResponse(
+        data=_AuthBeginData(
+            options=json.loads(options_to_json(options)),
+            session_key=session_key,
+        )
+    )
 
 
 class _AuthCompleteBody(BaseModel):
@@ -278,6 +318,7 @@ class _AuthCompleteBody(BaseModel):
 
 
 @router.post("/auth/complete", response_model=TokenRead)
+@limiter.limit("30/minute")
 async def auth_complete(
     request: Request,
     body: _AuthCompleteBody,
@@ -299,18 +340,24 @@ async def auth_complete(
                 client_data_json=base64url_to_bytes(resp["clientDataJSON"]),
                 authenticator_data=base64url_to_bytes(resp["authenticatorData"]),
                 signature=base64url_to_bytes(resp["signature"]),
-                user_handle=base64url_to_bytes(user_handle_raw) if user_handle_raw else None,
+                user_handle=base64url_to_bytes(user_handle_raw)
+                if user_handle_raw
+                else None,
             ),
         )
     except (KeyError, TypeError):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid credential format")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid credential format"
+        )
 
     result = await session.execute(
         select(PasskeyCredential).where(PasskeyCredential.credential_id == raw_id_bytes)
     )
     stored = result.scalar_one_or_none()
     if stored is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Passkey not recognised")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Passkey not recognised"
+        )
 
     try:
         verification = verify_authentication_response(
@@ -322,8 +369,15 @@ async def auth_complete(
             credential_current_sign_count=stored.sign_count,
         )
     except Exception as exc:
-        logger.warning("Passkey authentication failed (credential_id=%s): %s", raw_id_bytes.hex(), exc)
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Passkey verification failed")
+        logger.warning(
+            "Passkey authentication failed (credential_id=%s): %s",
+            raw_id_bytes.hex(),
+            exc,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Passkey verification failed",
+        )
 
     stored.sign_count = verification.new_sign_count
 
@@ -332,7 +386,10 @@ async def auth_complete(
     )
     user = result.scalar_one_or_none()
     if user is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User not found or inactive",
+        )
 
     await session.commit()
 

@@ -5,7 +5,9 @@
       <button @click="openCreate" class="btn-primary">+ Add teacher</button>
     </div>
 
-    <div v-if="loading" class="text-sm text-gray-500 dark:text-gray-400">Loading…</div>
+    <div v-if="loading" class="space-y-2 p-4">
+      <div v-for="i in 6" :key="i" class="skeleton h-10 w-full rounded"></div>
+    </div>
     <div v-else-if="teachers.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No teachers yet.</div>
 
     <template v-else>
@@ -109,7 +111,9 @@
           <h3 class="font-semibold text-gray-900 dark:text-gray-100">Activity · {{ displayName(activityTarget) }}</h3>
           <button @click="closeModals" class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 text-lg leading-none">✕</button>
         </div>
-        <div v-if="activityLoading" class="text-sm text-gray-500 dark:text-gray-400">Loading…</div>
+        <div v-if="activityLoading" class="space-y-2">
+          <div v-for="i in 3" :key="i" class="skeleton h-6 w-full rounded"></div>
+        </div>
         <div v-else-if="activity.length === 0" class="text-sm text-gray-400 dark:text-gray-500">No activity recorded yet.</div>
         <div v-else class="max-h-96 overflow-y-auto divide-y divide-gray-100 dark:divide-gray-700">
           <div v-for="(item, i) in activity" :key="i" class="py-2 flex items-start gap-3">

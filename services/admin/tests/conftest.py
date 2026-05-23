@@ -50,12 +50,14 @@ def make_device(device_id, student_id, **kwargs):
 
 
 def make_user(user_id, role="teacher", name="test_user", created_by=None, **kwargs):
+    now = datetime.now(timezone.utc)
     defaults = {
         "id": user_id,
         "name": name,
         "password_hash": hash_password("testpass123"),
         "role": role,
         "is_active": True,
+        "created_at": now,
     }
     if created_by:
         defaults["created_by"] = created_by
@@ -71,6 +73,11 @@ class MockScalarResult:
         self._value = value
 
     def scalar_one_or_none(self):
+        return self._value
+
+    def scalar_one(self):
+        if self._value is None:
+            raise ValueError("no rows")
         return self._value
 
 

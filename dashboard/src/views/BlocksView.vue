@@ -22,7 +22,10 @@
       <p v-if="addError" class="text-sm text-red-600 dark:text-red-400">{{ addError }}</p>
     </div>
 
-    <div v-if="loading" class="text-sm text-gray-500 dark:text-gray-400">Loading…</div>
+    <div v-if="loading" class="space-y-2 p-4">
+      <div class="skeleton h-10 w-64 rounded"></div>
+      <div v-for="i in 3" :key="i" class="skeleton h-8 w-full rounded"></div>
+    </div>
     <div v-else-if="blocks.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No block rules.</div>
 
     <table v-else class="w-full text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800">

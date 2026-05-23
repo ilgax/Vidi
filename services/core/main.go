@@ -11,6 +11,7 @@ import (
 
 	"core/internal/api"
 	"core/internal/db"
+	"core/internal/intel"
 	"core/internal/monitor"
 
 	"github.com/getsentry/sentry-go"
@@ -51,6 +52,7 @@ func main() {
 	}
 
 	monitor.Start()
+	intel.StartCleanup()
 
 	port := os.Getenv("PORT")
 	if port == "" {

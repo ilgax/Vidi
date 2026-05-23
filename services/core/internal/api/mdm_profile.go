@@ -1,8 +1,10 @@
 package api
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
@@ -241,7 +243,7 @@ func generateDeviceP12(preDeviceID uuid.UUID) ([]byte, error) {
 	}
 
 	// Serialize as PKCS#12
-	p12Password := strings.ReplaceAll(preDeviceID.String(), "-", "")
+	p12Password := p12PasswordFor(preDeviceID.String())
 
 	p12Bytes, err := pkcs12.Modern.Encode(deviceKey, cert, nil, p12Password)
 	if err != nil {
@@ -252,7 +254,9 @@ func generateDeviceP12(preDeviceID uuid.UUID) ([]byte, error) {
 }
 
 func p12PasswordFor(preDeviceID string) string {
-	return strings.ReplaceAll(preDeviceID, "-", "")
+	mac := hmac.New(sha256.New, []byte(jwtSecret()))
+	mac.Write([]byte(preDeviceID))
+	return fmt.Sprintf("%x", mac.Sum(nil))
 }
 
 // ── Profile XML Generation ────────────────────────────────────────────────────

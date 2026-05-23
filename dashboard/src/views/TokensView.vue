@@ -15,7 +15,10 @@
       <input v-model="search" type="search" placeholder="Search student…" class="input w-52" />
     </div>
 
-    <div v-if="loading" class="text-sm text-gray-500 dark:text-gray-400">Loading…</div>
+    <div v-if="loading" class="space-y-2 p-4">
+      <div class="skeleton h-4 w-32 rounded"></div>
+      <div v-for="i in 5" :key="i" class="skeleton h-12 w-full rounded"></div>
+    </div>
     <div v-else-if="filtered.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No tokens match.</div>
 
     <template v-else>

@@ -2,7 +2,9 @@
   <div>
     <h1 class="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-6">Metrics</h1>
 
-    <div v-if="loading" class="text-sm text-gray-500 dark:text-gray-400">Loading…</div>
+    <div v-if="loading" class="grid grid-cols-3 gap-4 p-4">
+      <div v-for="i in 3" :key="i" class="skeleton h-24 rounded"></div>
+    </div>
 
     <template v-else-if="data">
       <!-- DNS Plugin Metrics -->
