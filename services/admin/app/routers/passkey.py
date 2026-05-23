@@ -49,6 +49,7 @@ try:
         AuthenticatorAssertionResponse,
         AuthenticatorAttestationResponse,
         AuthenticatorSelectionCriteria,
+        AuthenticatorTransport,
         AuthenticationCredential,
         PublicKeyCredentialDescriptor,
         RegistrationCredential,
@@ -242,7 +243,11 @@ async def register_complete(
             response=AuthenticatorAttestationResponse(
                 client_data_json=base64url_to_bytes(body.response.client_data_json),
                 attestation_object=base64url_to_bytes(body.response.attestation_object),
-                transports=body.response.transports,
+                transports=(
+                    [AuthenticatorTransport(t) for t in body.response.transports]
+                    if body.response.transports
+                    else None
+                ),
             ),
         )
         verification = verify_registration_response(
