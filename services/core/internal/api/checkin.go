@@ -21,6 +21,8 @@ type CheckinRequest struct {
 }
 
 func HandleCheckin(w http.ResponseWriter, r *http.Request) {
+	limitBody(w, r, 2048)
+
 	deviceIDStr := r.Header.Get("X-Device-ID")
 	if deviceIDStr == "" {
 		http.Error(w, "missing X-Device-ID", http.StatusBadRequest)
@@ -64,22 +66,33 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 3. IP Scoring (Async)
-	go func() {
+	SafeGo(func() {
 		if clientIP != "" && !intel.IsPrivate(clientIP) {
-			info, _ := intel.Lookup(context.Background(), clientIP)
+			info, err := intel.Lookup(context.Background(), clientIP)
+			if err != nil {
+				slog.Error("checkin: IP lookup failed", "ip", clientIP, "err", err)
+			}
 			if info != nil {
-				_, _ = db.Pool.Exec(context.Background(),
+				if _, err := db.Pool.Exec(context.Background(),
 					"UPDATE devices SET last_asn = $1, last_ip_type = $2 WHERE id = $3",
 					info.ASN, info.IPType, deviceID,
-				)
-				_, _ = ScoreCheckin(context.Background(), deviceID, studentID, info)
+				); err != nil {
+					slog.Error("checkin: ASN update failed", "device_id", deviceID, "err", err)
+				}
+				if _, err := ScoreCheckin(context.Background(), deviceID, studentID, info); err != nil {
+					slog.Error("checkin: score failed", "device_id", deviceID, "err", err)
+				}
 			} else {
-				_, _ = ScoreCheckin(context.Background(), deviceID, studentID, nil)
+				if _, err := ScoreCheckin(context.Background(), deviceID, studentID, nil); err != nil {
+					slog.Error("checkin: score failed (no info)", "device_id", deviceID, "err", err)
+				}
 			}
 		} else {
-			_, _ = ScoreCheckin(context.Background(), deviceID, studentID, nil)
+			if _, err := ScoreCheckin(context.Background(), deviceID, studentID, nil); err != nil {
+				slog.Error("checkin: score failed (private IP)", "device_id", deviceID, "err", err)
+			}
 		}
-	}()
+	})
 
 	// 4. Return status
 	var status string

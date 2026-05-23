@@ -180,6 +180,7 @@ import api from '../api'
 import { useWebSocket } from '../composables/useWebSocket'
 import { useAuthStore } from '../stores/auth'
 import { useToast } from '../composables/useToast'
+import { useConfirm } from '../composables/useConfirm'
 
 interface Alert {
   id: string
@@ -219,6 +220,7 @@ interface DnsLogEntry {
 
 const DNS_PAGE = 15
 const toast = useToast()
+const confirm = useConfirm()
 
 const loading = ref(true)
 const studentCount = ref(0)
@@ -318,6 +320,8 @@ onMounted(async () => {
 })
 
 async function toggleMaintenance() {
+  const action = maintenanceOn.value ? 'Disable' : 'Enable'
+  if (!(await confirm.show(`${action} maintenance mode? This ${maintenanceOn.value ? 'resumes' : 'pauses'} all monitoring alerts.`))) return
   maintenanceLoading.value = true
   try {
     const res = await api.post('/teacher/maintenance', null, { params: { is_on: !maintenanceOn.value } })
@@ -329,7 +333,9 @@ async function toggleMaintenance() {
   }
 }
 
-function clearDnsLogs() {
+async function clearDnsLogs() {
+  if (liveDnsLogs.value.length === 0) return
+  if (!(await confirm.show('Clear all live DNS logs?'))) return
   liveDnsLogs.value = []
   pendingLogs.value = []
   dnsPage.value = 0

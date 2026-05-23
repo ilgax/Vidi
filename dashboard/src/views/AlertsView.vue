@@ -68,6 +68,7 @@ import api from '../api'
 import { useWebSocket } from '../composables/useWebSocket'
 import { useAuthStore } from '../stores/auth'
 import { useToast } from '../composables/useToast'
+import { useConfirm } from '../composables/useConfirm'
 
 interface Alert {
   id: string
@@ -98,6 +99,7 @@ const studentMap = ref<Map<string, Student>>(new Map())
 const search = ref('')
 const filterType = ref('')
 const toast = useToast()
+const confirm = useConfirm()
 
 const enriched = computed(() =>
   alerts.value.map((a) => {
@@ -157,6 +159,7 @@ async function acknowledge(id: string) {
 }
 
 async function resolve(id: string) {
+  if (!(await confirm.show('Resolve this alert?'))) return
   try {
     await api.put(`/teacher/alerts/${id}`, { resolved_at: new Date().toISOString() })
     alerts.value = alerts.value.filter(a => a.id !== id)

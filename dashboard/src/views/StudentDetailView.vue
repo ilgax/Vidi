@@ -228,6 +228,7 @@ import api from '../api'
 import { useWebSocket } from '../composables/useWebSocket'
 import { useAuthStore } from '../stores/auth'
 import { useToast } from '../composables/useToast'
+import { useConfirm } from '../composables/useConfirm'
 
 interface Student {
   id: string
@@ -283,6 +284,7 @@ const DAY_NAME: Record<number, string> = {1:'Mon',2:'Tue',3:'Wed',4:'Thu',5:'Fri
 const route = useRoute()
 const id = route.params.id as string
 const toast = useToast()
+const confirm = useConfirm()
 
 const loading = ref(true)
 const student = ref<Student | null>(null)
@@ -325,7 +327,7 @@ async function load() {
 }
 
 async function unenroll(deviceId: string) {
-  if (!confirm('Unenroll this device?')) return
+  if (!(await confirm.show('Unenroll this device?'))) return
   try {
     await api.delete(`/teacher/devices/${deviceId}`)
     devices.value = devices.value.filter(d => d.id !== deviceId)

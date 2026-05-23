@@ -82,6 +82,9 @@
 
     <!-- Toast container -->
     <ToastContainer />
+
+    <!-- Confirm dialog -->
+    <ConfirmModal />
   </div>
 
   <!-- No nav on login page -->
@@ -106,6 +109,7 @@ import { useAuthStore } from './stores/auth'
 import { useTheme } from './composables/useTheme'
 import { onForegroundMessage } from './firebase'
 import ToastContainer from './components/ToastContainer.vue'
+import ConfirmModal from './components/ConfirmModal.vue'
 
 const auth = useAuthStore()
 const route = useRoute()

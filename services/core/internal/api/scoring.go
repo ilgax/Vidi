@@ -262,16 +262,22 @@ func BroadcastAlert(ctx context.Context, studentID, alertID, deviceID uuid.UUID,
 			deviceName = deviceID.String()
 		}
 
-		go fcm.SendPush(context.Background(),
-			*teacherFcmToken,
-			"Sayaç Kaç Net — Yüksek Risk Uyarısı",
-			fmt.Sprintf("%s isimli cihaz %d puan aldı (%s)", deviceName, score, alertName),
-		)
+		SafeGo(func() {
+			fcm.SendPush(context.Background(),
+				*teacherFcmToken,
+				"Sayaç Kaç Net — Yüksek Risk Uyarısı",
+				fmt.Sprintf("%s isimli cihaz %d puan aldı (%s)", deviceName, score, alertName),
+			)
+		})
 	}
 }
 
 func MustMarshal(v interface{}) []byte {
-	b, _ := json.Marshal(v)
+	b, err := json.Marshal(v)
+	if err != nil {
+		slog.Error("mustmarshal: json encode failed", "err", err)
+		return []byte("{}")
+	}
 	return b
 }
 

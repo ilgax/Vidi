@@ -45,6 +45,11 @@ func main() {
 		os.Exit(1)
 	}
 
+	if os.Getenv("SECRET_KEY") == "" {
+		slog.Error("SECRET_KEY is required but not set — refusing to start")
+		os.Exit(1)
+	}
+
 	monitor.Start()
 
 	port := os.Getenv("PORT")
@@ -58,20 +63,22 @@ func main() {
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
-	r.Use(middleware.Timeout(60 * time.Second))
 
-	r.Get("/api/health", api.HandleHealth)
-	r.Get("/health", api.HandleHealth) // Keep root /health for Docker healthchecks
+	r.Group(func(r chi.Router) {
+		r.Use(middleware.Timeout(60 * time.Second))
 
-	r.Post("/api/dns/log", api.HandleDnsLog)
-	r.Post("/api/mdm/event", api.HandleMdmEvent)
-	r.Post("/api/mdm/checkin", api.HandleCheckin)
-	r.Get("/api/mdm/profile/{token}", api.HandleMdmProfile)
+		r.Get("/api/health", api.HandleHealth)
+		r.Get("/health", api.HandleHealth)
+		r.Post("/api/dns/log", api.HandleDnsLog)
+		r.Post("/api/mdm/event", api.HandleMdmEvent)
+		r.Post("/api/mdm/checkin", api.HandleCheckin)
+		r.Get("/api/mdm/profile/{token}", api.HandleMdmProfile)
+		r.Post("/internal/broadcast", api.HandleInternalBroadcast)
+		r.Post("/internal/device/{id}/lock", api.HandleInternalDeviceLock)
+		r.Post("/internal/device/{id}/unlock", api.HandleInternalDeviceUnlock)
+	})
 
 	r.Get("/api/ws", api.HandleWebSocket)
-	r.Post("/internal/broadcast", api.HandleInternalBroadcast)
-	r.Post("/internal/device/{id}/lock", api.HandleInternalDeviceLock)
-	r.Post("/internal/device/{id}/unlock", api.HandleInternalDeviceUnlock)
 
 	sentryMiddleware := sentryhttp.New(sentryhttp.Options{
 		Repanic: true,

@@ -34,6 +34,8 @@ type DnsLogResponse struct {
 }
 
 func HandleDnsLog(w http.ResponseWriter, r *http.Request) {
+	limitBody(w, r, 4096)
+
 	if dnsApiKey != "" && r.Header.Get("X-DNS-Key") != dnsApiKey {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
@@ -100,26 +102,36 @@ func HandleDnsLog(w http.ResponseWriter, r *http.Request) {
 		// IP intelligence + scoring (async, semaphore-bounded)
 		select {
 		case ipIntelSem <- struct{}{}:
-			go func() {
+			SafeGo(func() {
 				defer func() { <-ipIntelSem }()
-				bgCtx := context.Background()
+				bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
 				ip := req.IP
 				if idx := strings.LastIndex(ip, ":"); idx != -1 {
 					ip = ip[:idx]
 				}
 				if !intel.IsPrivate(ip) {
 					info, err := intel.Lookup(bgCtx, ip)
+					if err != nil {
+						slog.Error("dns_log: IP lookup failed", "ip", ip, "err", err)
+					}
 					if err == nil && info != nil {
-						_, _ = db.Pool.Exec(bgCtx,
+						if _, dberr := db.Pool.Exec(bgCtx,
 							"UPDATE devices SET last_asn = $1, last_ip_type = $2 WHERE id = $3",
 							info.ASN, info.IPType, deviceID,
-						)
-						_, _ = ScoreCheckin(bgCtx, deviceID, studentID, info)
+						); dberr != nil {
+							slog.Error("dns_log: ASN update failed", "device_id", deviceID, "err", dberr)
+						}
+						if _, scerr := ScoreCheckin(bgCtx, deviceID, studentID, info); scerr != nil {
+							slog.Error("dns_log: score failed", "device_id", deviceID, "err", scerr)
+						}
 					} else {
-						_, _ = ScoreCheckin(bgCtx, deviceID, studentID, nil)
+						if _, scerr := ScoreCheckin(bgCtx, deviceID, studentID, nil); scerr != nil {
+							slog.Error("dns_log: score failed (no info)", "device_id", deviceID, "err", scerr)
+						}
 					}
 				}
-			}()
+			})
 		default:
 			// Drop lookup if overloaded (graceful degradation)
 		}

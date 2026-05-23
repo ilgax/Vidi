@@ -17,6 +17,8 @@ var upgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool {
 		return true // Nginx handles CORS
 	},
+	ReadBufferSize:  1024,
+	WriteBufferSize: 1024,
 }
 
 type Client struct {
@@ -115,6 +117,8 @@ type BroadcastRequest struct {
 }
 
 func HandleInternalBroadcast(w http.ResponseWriter, r *http.Request) {
+	limitBody(w, r, 16384)
+
 	var req BroadcastRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)

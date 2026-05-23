@@ -97,9 +97,11 @@
 import { ref } from 'vue'
 import { useAuthStore } from '../stores/auth'
 import { useToast } from '../composables/useToast'
+import { useConfirm } from '../composables/useConfirm'
 
 const auth = useAuthStore()
 const toast = useToast()
+const confirm = useConfirm()
 
 // ── Account ──────────────────────────────────────────────────────────────────
 const newName = ref('')
@@ -158,6 +160,7 @@ async function addPasskey() {
 }
 
 async function removePasskey() {
+  if (!(await confirm.show('Remove your passkey? You will need to set one up again.', 'Remove'))) return
   passkeyLoading.value = true
   passkeyError.value = ''
   try {

@@ -10,8 +10,10 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"codeberg.org/miekg/dns"
@@ -60,6 +62,12 @@ func initDB() error {
 	if err != nil {
 		return fmt.Errorf("invalid DSN: %w", err)
 	}
+
+	config.MaxConns = 10
+	config.MinConns = 1
+	config.MaxConnLifetime = 30 * time.Minute
+	config.MaxConnIdleTime = 5 * time.Minute
+	config.HealthCheckPeriod = 1 * time.Minute
 
 	var pool *pgxpool.Pool
 	maxRetries := 10
@@ -334,7 +342,11 @@ func startLogWorker() {
 
 		for {
 			select {
-			case item := <-logChan:
+			case item, ok := <-logChan:
+				if !ok {
+					sendBatch()
+					return
+				}
 				batch = append(batch, item)
 				if len(batch) >= batchSize {
 					sendBatch()
@@ -473,8 +485,12 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 // ── Main ──────────────────────────────────────────────────────────────────────
 
 func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	slog.SetDefault(logger)
+
 	slog.Info("Vidi DNS proxy starting", "addr", listenAddr)
-	startLogWorker()
+
+	var sentryFlushed bool
 
 	if dsn := os.Getenv("SENTRY_DSN"); dsn != "" {
 		if err := sentry.Init(sentry.ClientOptions{
@@ -489,16 +505,20 @@ func main() {
 			slog.Error("sentry.Init failed", "err", err)
 		} else {
 			defer sentry.Flush(2 * time.Second)
+			sentryFlushed = true
 			slog.Info("Sentry initialized")
 		}
 	}
 
+	startLogWorker()
+
 	if err := initDB(); err != nil {
 		slog.Error("failed to initialize database", "err", err)
-		// We don't exit here. The DNS proxy can still forward queries even if the DB is down,
-		// it just won't be able to fetch block rules.
+		// The DNS proxy can still forward queries without block rules.
 	}
 
+	// Refresh block rules on startup + periodically
+	stopBlocks := make(chan struct{})
 	go func() {
 		for range 10 {
 			if refreshBlocks() {
@@ -506,10 +526,15 @@ func main() {
 			}
 			time.Sleep(3 * time.Second)
 		}
-	}()
-	go func() {
-		for range time.NewTicker(time.Minute).C {
-			_ = refreshBlocks()
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				_ = refreshBlocks()
+			case <-stopBlocks:
+				return
+			}
 		}
 	}()
 
@@ -544,8 +569,49 @@ func main() {
 		})
 	})
 
-	if err := http.ListenAndServe(listenAddr, sentryhttp.New(sentryhttp.Options{}).Handle(mux)); err != nil {
-		slog.Error("server failed", "err", err)
-		os.Exit(1)
+	sentryHandler := sentryhttp.New(sentryhttp.Options{Repanic: true})
+
+	server := &http.Server{
+		Addr:              listenAddr,
+		Handler:           sentryHandler.Handle(mux),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+
+	go func() {
+		slog.Info("dns-proxy listening", "addr", listenAddr)
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			slog.Error("server failed", "err", err)
+			os.Exit(1)
+		}
+	}()
+
+	// Graceful shutdown
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	<-stop
+
+	slog.Info("shutting down dns-proxy")
+
+	close(stopBlocks)
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		slog.Error("shutdown failed", "err", err)
+	}
+
+	slog.Info("draining log buffer", "remaining", len(logChan))
+	close(logChan)
+
+	if dbPool != nil {
+		dbPool.Close()
+		slog.Info("database pool closed")
+	}
+
+	if sentryFlushed {
+		slog.Info("dns-proxy stopped gracefully")
 	}
 }

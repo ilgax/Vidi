@@ -84,16 +84,15 @@ async def delete_device(
 ) -> DataResponse[dict]:
     device = await _get_owned_device(device_id, teacher, session)
 
-    await session.execute(sa_delete(Alert).where(Alert.device_id == device_id))
-    await session.execute(sa_delete(DnsLog).where(DnsLog.device_id == device_id))
-    await session.execute(
-        sa_update(EnrollmentToken)
-        .where(EnrollmentToken.device_id == device_id)
-        .values(device_id=None)
-    )
-
-    await session.delete(device)
-    await session.commit()
+    async with session.begin():
+        await session.execute(sa_delete(Alert).where(Alert.device_id == device_id))
+        await session.execute(sa_delete(DnsLog).where(DnsLog.device_id == device_id))
+        await session.execute(
+            sa_update(EnrollmentToken)
+            .where(EnrollmentToken.device_id == device_id)
+            .values(device_id=None)
+        )
+        await session.delete(device)
     logger.info("Device deleted: id=%s student_id=%s", device.id, device.student_id)
     return DataResponse(data={"deleted": str(device_id)})
 

@@ -86,6 +86,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import api from '../api'
 import { useToast } from '../composables/useToast'
+import { useConfirm } from '../composables/useConfirm'
 
 interface Student {
   id: string
@@ -100,6 +101,7 @@ const students = ref<Student[]>([])
 const search = ref('')
 const page = ref(0)
 const toast = useToast()
+const confirm = useConfirm()
 const filtered = computed(() => {
   const q = search.value.trim().toLowerCase()
   if (!q) return students.value
@@ -159,7 +161,7 @@ async function createStudent() {
 }
 
 async function deleteStudent(id: string) {
-  if (!confirm('Delete this student?')) return
+  if (!(await confirm.show('Delete this student?'))) return
   try {
     await api.delete(`/teacher/students/${id}`)
     await load()
