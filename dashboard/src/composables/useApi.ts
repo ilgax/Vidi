@@ -11,7 +11,7 @@ export function useApi() {
       return await fn()
     } catch (e: any) {
       const msg = errorMsg || e?.response?.data?.detail || e?.message || 'Request failed'
-      toast.add({ message: msg, type: 'error' })
+      toast.add(msg, 'error')
       return null
     } finally {
       loading.value = false
