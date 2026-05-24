@@ -65,7 +65,9 @@ func (h *Hub) Unregister(c *Client) {
 	for i, client := range clients {
 		if client == c {
 			h.clients[c.TeacherID] = append(clients[:i], clients[i+1:]...)
-			close(c.send)
+			if c.send != nil {
+				close(c.send)
+			}
 			break
 		}
 	}

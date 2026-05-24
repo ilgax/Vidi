@@ -32,7 +32,7 @@ func TestHubRegister(t *testing.T) {
 	}
 	defer closeConn(conn)
 
-	hub.Register(&Client{Hub: hub, Conn: conn, TeacherID: "teacher-1"})
+	hub.Register(&Client{Hub: hub, Conn: conn, TeacherID: "teacher-1", send: make(chan []byte, 64)})
 
 	hub.mu.Lock()
 	count := len(hub.clients["teacher-1"])
@@ -60,8 +60,8 @@ func TestHubRegisterMultiple(t *testing.T) {
 	}
 	defer closeConn(conn2)
 
-	hub.Register(&Client{Hub: hub, Conn: conn1, TeacherID: "teacher-1"})
-	hub.Register(&Client{Hub: hub, Conn: conn2, TeacherID: "teacher-1"})
+	hub.Register(&Client{Hub: hub, Conn: conn1, TeacherID: "teacher-1", send: make(chan []byte, 64)})
+	hub.Register(&Client{Hub: hub, Conn: conn2, TeacherID: "teacher-1", send: make(chan []byte, 64)})
 
 	hub.mu.Lock()
 	count := len(hub.clients["teacher-1"])
@@ -89,8 +89,8 @@ func TestHubUnregister(t *testing.T) {
 	}
 	defer closeConn(conn2)
 
-	c1 := &Client{Hub: hub, Conn: conn1, TeacherID: "teacher-1"}
-	c2 := &Client{Hub: hub, Conn: conn2, TeacherID: "teacher-1"}
+	c1 := &Client{Hub: hub, Conn: conn1, TeacherID: "teacher-1", send: make(chan []byte, 64)}
+	c2 := &Client{Hub: hub, Conn: conn2, TeacherID: "teacher-1", send: make(chan []byte, 64)}
 	hub.Register(c1)
 	hub.Register(c2)
 	hub.Unregister(c1)
@@ -121,7 +121,7 @@ func TestHubUnregisterLastDeletesKey(t *testing.T) {
 	}
 	defer closeConn(conn)
 
-	c := &Client{Hub: hub, Conn: conn, TeacherID: "teacher-1"}
+	c := &Client{Hub: hub, Conn: conn, TeacherID: "teacher-1", send: make(chan []byte, 64)}
 	hub.Register(c)
 	hub.Unregister(c)
 
@@ -145,7 +145,9 @@ func TestHubBroadcastDeliversMessage(t *testing.T) {
 	}
 	defer closeConn(conn)
 
-	hub.Register(&Client{Hub: hub, Conn: conn, TeacherID: "teacher-1"})
+	c := &Client{Hub: hub, Conn: conn, TeacherID: "teacher-1", send: make(chan []byte, 64)}
+	hub.Register(c)
+	go c.writePump()
 
 	hub.Broadcast("teacher-1", []byte(`{"type":"test","msg":"hello"}`))
 
@@ -174,7 +176,7 @@ func TestHubBroadcastWrongTeacher(t *testing.T) {
 	}
 	defer closeConn(conn)
 
-	hub.Register(&Client{Hub: hub, Conn: conn, TeacherID: "teacher-2"})
+	hub.Register(&Client{Hub: hub, Conn: conn, TeacherID: "teacher-2", send: make(chan []byte, 64)})
 
 	hub.Broadcast("teacher-1", []byte(`{"type":"test"}`))
 }
