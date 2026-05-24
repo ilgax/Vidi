@@ -40,4 +40,14 @@
     <string name="enter_token_manually">If you cannot scan the QR code, enter the enrollment token below:</string>
     <string name="enrollment_token">Enrollment Token</string>
     <string name="enroll">Enroll</string>
+    
+    <!-- Extracted Hardcoded Strings -->
+    <string name="device_admin_declined">Warning: Device Admin declined.</string>
+    <string name="device_admin_explanation">Please enable Device Admin to prevent accidental app removal.</string>
+    <string name="error_unknown">Unknown</string>
+    <string name="device_admin_disable_warning">Contact your teacher before removing this app</string>
+    <string name="content_desc_lock_image">Lock Image</string>
+    <string name="content_desc_focus">Focus</string>
+    <string name="content_desc_toggle_manual">Toggle manual entry</string>
+    <string name="vpn_required">VPN consent is required for monitoring.</string>
 </resources>

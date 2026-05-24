@@ -2,9 +2,9 @@
   <div class="space-y-6">
     <!-- Breadcrumbs -->
     <div class="flex items-center gap-2">
-      <RouterLink to="/students" class="text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">← Students</RouterLink>
-      <span class="text-gray-300 dark:text-gray-600">/</span>
-      <span class="text-sm text-gray-900 dark:text-gray-100">{{ studentName }}</span>
+      <RouterLink to="/students" class="text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition-colors">&larr; {{ $t('student_detail.breadcrumbs.students') }}</RouterLink>
+      <span class="text-slate-300 dark:text-slate-600">/</span>
+      <span class="text-sm font-semibold text-slate-900 dark:text-slate-100">{{ studentName }}</span>
     </div>
 
     <!-- Skeleton loading -->
@@ -12,7 +12,7 @@
       <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div class="space-y-3">
           <div class="skeleton h-4 w-20"></div>
-          <div v-for="i in 2" :key="i" class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4 space-y-3">
+          <div v-for="i in 2" :key="i" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 space-y-3">
             <div class="skeleton h-4 w-32"></div>
             <div class="grid grid-cols-2 gap-2">
               <div class="skeleton h-3 w-full"></div>
@@ -22,7 +22,7 @@
         </div>
         <div class="space-y-3">
           <div class="skeleton h-4 w-36"></div>
-          <div class="skeleton h-16 w-full rounded-lg"></div>
+          <div class="skeleton h-16 w-full rounded-md shadow-sm"></div>
         </div>
       </div>
     </template>
@@ -31,36 +31,36 @@
       <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
         <!-- Devices -->
         <section class="space-y-3">
-          <h2 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">Devices</h2>
-          <div v-if="devices.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No devices enrolled.</div>
+          <h2 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('student_detail.devices.title') }}</h2>
+          <div v-if="devices.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('student_detail.devices.empty') }}</div>
           <div v-else class="space-y-3">
             <div
               v-for="d in devices"
               :key="d.id"
-              class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4 space-y-3"
+              class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 space-y-4 transition-colors hover:border-slate-300 dark:hover:border-slate-700"
             >
-              <div class="flex items-center justify-between">
+              <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
                 <RouterLink
                   :to="`/devices/${d.id}`"
-                  class="font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                  class="font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors"
                 >
                   {{ d.name ?? d.udid }}
                 </RouterLink>
                 <span :class="statusBadge(d.status)">{{ d.status }}</span>
               </div>
-              <div class="grid grid-cols-2 gap-2 text-xs">
-                <div class="text-gray-500 dark:text-gray-400">Platform: <span class="text-gray-900 dark:text-gray-100 capitalize">{{ d.platform }}</span></div>
-                <div class="text-gray-500 dark:text-gray-400">Last check-in: <span class="text-gray-900 dark:text-gray-100">{{ d.last_checkin ? fmtDate(d.last_checkin) : 'Never' }}</span></div>
-                <div class="text-gray-500 dark:text-gray-400">ASN: <span class="text-gray-900 dark:text-gray-100">{{ d.last_asn ?? 'N/A' }}</span></div>
-                <div class="text-gray-500 dark:text-gray-400">IP Type: <span class="text-gray-900 dark:text-gray-100">{{ d.last_ip_type ?? 'N/A' }}</span></div>
+              <div class="grid grid-cols-2 gap-y-3 gap-x-2 text-xs">
+                <div class="text-slate-500 dark:text-slate-400">{{ $t('student_detail.devices.platform') }} <span class="font-medium text-slate-900 dark:text-slate-100 capitalize">{{ d.platform }}</span></div>
+                <div class="text-slate-500 dark:text-slate-400">{{ $t('student_detail.devices.last_checkin') }} <span class="font-medium text-slate-900 dark:text-slate-100">{{ d.last_checkin ? fmtDate(d.last_checkin) : $t('student_detail.devices.never') }}</span></div>
+                <div class="text-slate-500 dark:text-slate-400">{{ $t('student_detail.devices.asn') }} <span class="font-medium text-slate-900 dark:text-slate-100">{{ d.last_asn ?? 'N/A' }}</span></div>
+                <div class="text-slate-500 dark:text-slate-400">{{ $t('student_detail.devices.ip_type') }} <span class="font-medium text-slate-900 dark:text-slate-100">{{ d.last_ip_type ?? 'N/A' }}</span></div>
               </div>
-              <div class="flex items-center gap-3">
-                <span v-if="d.blocked_count > 0" class="badge-red">{{ d.blocked_count }} blocked</span>
+              <div class="flex items-center gap-3 pt-1">
+                <span v-if="d.blocked_count > 0" class="badge-red">{{ d.blocked_count }} {{ $t('student_detail.devices.blocked') }}</span>
                 <button
                   @click="unenroll(d.id)"
-                  class="text-xs text-red-500 hover:text-red-700 dark:hover:text-red-400 ml-auto"
+                  class="text-xs font-medium text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 ml-auto transition-colors"
                 >
-                  Unenroll
+                  {{ $t('student_detail.devices.unenroll') }}
                 </button>
               </div>
             </div>
@@ -70,23 +70,27 @@
         <!-- Schedules -->
         <section class="space-y-3">
           <div class="flex items-center justify-between">
-            <h2 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">Monitoring Schedules</h2>
-            <button @click="showAddSchedule = true" class="text-xs text-blue-600 dark:text-blue-400 hover:underline">+ Add</button>
+            <h2 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('student_detail.schedules.title') }}</h2>
+            <button @click="showAddSchedule = true" class="text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors">{{ $t('student_detail.schedules.add') }}</button>
           </div>
-          <div v-if="schedules.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No schedules set. Monitoring is always active.</div>
-          <div v-else class="space-y-2">
+          <div v-if="schedules.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('student_detail.schedules.empty') }}</div>
+          <div v-else class="space-y-3">
             <div
               v-for="s in schedules"
               :key="s.id"
-              class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-3 flex items-center justify-between"
+              class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-4 flex items-center justify-between hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
             >
               <div class="text-sm">
-                <div class="font-medium text-gray-900 dark:text-gray-100">
-                  {{ s.start_time.slice(0, 5) }} – {{ s.end_time.slice(0, 5) }}
+                <div class="font-semibold text-slate-900 dark:text-slate-100 mb-1">
+                  {{ s.start_time.slice(0, 5) }} &mdash; {{ s.end_time.slice(0, 5) }}
                 </div>
-                <div class="text-xs text-gray-500 dark:text-gray-400">{{ fmtDays(s.days_of_week) }}</div>
+                <div class="text-xs font-medium text-slate-500 dark:text-slate-400">{{ fmtDays(s.days_of_week) }}</div>
               </div>
-              <button @click="deleteSchedule(s.id)" class="text-xs text-red-400 hover:text-red-600">✕</button>
+              <button @click="deleteSchedule(s.id)" class="text-slate-400 hover:text-rose-500 transition-colors p-2" title="Delete Schedule">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                </svg>
+              </button>
             </div>
           </div>
         </section>
@@ -94,56 +98,56 @@
 
       <!-- Stats & Logs -->
       <section class="space-y-4">
-        <h2 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">Usage (last 24h)</h2>
+        <h2 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('student_detail.stats.title') }}</h2>
 
-        <div v-if="!stats || Object.keys(stats).length === 0" class="text-sm text-gray-500 dark:text-gray-400">No data.</div>
+        <div v-if="!stats || Object.keys(stats).length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('student_detail.stats.empty') }}</div>
 
-        <div v-else class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          <div v-for="(s, deviceId) in stats" :key="deviceId" class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4 space-y-3">
-            <div class="text-sm font-medium text-gray-700 dark:text-gray-300 truncate">
-              {{ devices.find(d => d.id === deviceId)?.name ?? devices.find(d => d.id === deviceId)?.udid ?? 'Device' }}
+        <div v-else class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div v-for="(s, deviceId) in stats" :key="deviceId" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 flex flex-col justify-between">
+            <div class="text-sm font-semibold text-slate-700 dark:text-slate-300 truncate mb-4">
+              {{ devices.find(d => d.id === deviceId)?.name ?? devices.find(d => d.id === deviceId)?.udid ?? $t('student_detail.stats.device_fallback') }}
             </div>
-            <div class="grid grid-cols-2 gap-2">
-              <div class="bg-gray-50 dark:bg-gray-900/40 rounded p-2 text-center">
-                <div class="text-[10px] text-gray-400 uppercase">Queries</div>
-                <div class="text-lg font-semibold text-gray-900 dark:text-gray-100">{{ s.total }}</div>
+            <div class="grid grid-cols-2 gap-3 mb-4">
+              <div class="bg-slate-50 dark:bg-slate-800/50 rounded-md p-3 text-center border border-slate-100 dark:border-slate-700/50">
+                <div class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('student_detail.stats.queries') }}</div>
+                <div class="text-xl font-bold text-slate-900 dark:text-white">{{ s.total }}</div>
               </div>
-              <div class="bg-red-50 dark:bg-red-900/10 rounded p-2 text-center">
-                <div class="text-[10px] text-red-400 uppercase">Blocked</div>
-                <div class="text-lg font-semibold text-red-600 dark:text-red-400">{{ s.blocked }}</div>
+              <div class="bg-rose-50 dark:bg-rose-900/10 rounded-md p-3 text-center border border-rose-100 dark:border-rose-800/30">
+                <div class="text-[10px] font-semibold text-rose-500 uppercase tracking-wider mb-1">{{ $t('student_detail.stats.blocked') }}</div>
+                <div class="text-xl font-bold text-rose-600 dark:text-rose-400">{{ s.blocked }}</div>
               </div>
             </div>
-            <div class="text-xs text-gray-400 text-center">{{ blockRate(s) }}% block rate</div>
+            <div class="text-xs font-medium text-slate-400 text-center">{{ $t('student_detail.stats.block_rate', { rate: blockRate(s) }) }}</div>
           </div>
         </div>
 
         <!-- DNS Logs -->
-        <div class="space-y-2">
+        <div class="space-y-3 pt-2">
           <div class="flex items-center justify-between">
-            <h3 class="text-xs font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wide">Live DNS Logs</h3>
-            <span class="text-[10px] text-gray-400 px-2 py-0.5 border border-gray-200 dark:border-gray-700 rounded-full animate-pulse">Streaming</span>
+            <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('student_detail.live.title') }}</h3>
+            <span class="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-900/30 px-2 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800/50"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> {{ $t('student_detail.live.streaming') }}</span>
           </div>
-          <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
-            <table class="w-full text-xs text-left">
-              <thead class="bg-gray-50 dark:bg-gray-700 text-gray-500 dark:text-gray-400 uppercase tracking-tight">
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md overflow-hidden">
+            <table class="w-full text-sm text-left">
+              <thead class="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-slate-700/50">
                 <tr>
-                  <th class="px-4 py-2 font-medium">Time</th>
-                  <th class="px-4 py-2 font-medium">Domain</th>
-                  <th class="px-4 py-2 font-medium">Device</th>
-                  <th class="px-4 py-2 font-medium"></th>
+                  <th class="px-5 py-3 w-24">{{ $t('student_detail.live.columns.time') }}</th>
+                  <th class="px-5 py-3">{{ $t('student_detail.live.columns.domain') }}</th>
+                  <th class="px-5 py-3">{{ $t('student_detail.live.columns.device') }}</th>
+                  <th class="px-5 py-3 text-right">{{ $t('student_detail.live.columns.status') }}</th>
                 </tr>
               </thead>
-              <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-                <tr v-for="l in dnsLogs" :key="l.id">
-                  <td class="px-4 py-2 text-gray-400 whitespace-nowrap">{{ fmtDate(l.queried_at).split(', ')[1] }}</td>
-                  <td class="px-4 py-2 font-mono text-gray-700 dark:text-gray-300 break-all">{{ l.domain }}</td>
-                  <td class="px-4 py-2 text-gray-500 dark:text-gray-400 whitespace-nowrap">{{ devices.find(d => d.id === l.deviceId)?.name ?? 'Device' }}</td>
-                  <td class="px-4 py-2 text-right">
-                    <span v-if="l.blocked" class="badge-red">Blocked</span>
+              <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
+                <tr v-for="l in dnsLogs" :key="l.id" class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                  <td class="px-5 py-2.5 text-slate-400 dark:text-slate-500 text-xs whitespace-nowrap">{{ fmtDate(l.queried_at).split(', ')[1] }}</td>
+                  <td class="px-5 py-2.5 text-slate-700 dark:text-slate-300 font-medium break-all">{{ l.domain }}</td>
+                  <td class="px-5 py-2.5 text-slate-500 dark:text-slate-400 whitespace-nowrap">{{ devices.find(d => d.id === l.deviceId)?.name ?? $t('student_detail.stats.device_fallback') }}</td>
+                  <td class="px-5 py-2.5 text-right whitespace-nowrap">
+                    <span v-if="l.blocked" class="badge-red">{{ $t('student_detail.live.status_blocked') }}</span>
                   </td>
                 </tr>
                 <tr v-if="dnsLogs.length === 0">
-                  <td colspan="4" class="px-4 py-8 text-center text-gray-400">No logs yet.</td>
+                  <td colspan="4" class="px-5 py-12 text-center text-slate-400 dark:text-slate-500 italic">{{ $t('student_detail.live.waiting') }}</td>
                 </tr>
               </tbody>
             </table>
@@ -152,67 +156,67 @@
       </section>
 
       <!-- Active Alerts -->
-      <section v-if="alerts.length > 0" class="space-y-3">
-        <h2 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">Unresolved Alerts</h2>
-        <div class="space-y-2">
+      <section v-if="alerts.length > 0" class="space-y-3 pt-4">
+        <h2 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('student_detail.alerts.title') }}</h2>
+        <div class="space-y-3">
           <div
             v-for="a in alerts"
             :key="a.id"
-            class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4 flex items-center justify-between"
+            class="bg-rose-50 dark:bg-rose-900/10 border border-rose-200 dark:border-rose-800/30 shadow-sm rounded-md p-4 flex flex-wrap items-center gap-4 justify-between"
           >
             <div>
-              <div class="text-sm font-semibold text-red-700 dark:text-red-400 capitalize">
+              <div class="text-sm font-bold text-rose-700 dark:text-rose-400 capitalize mb-1 tracking-tight">
                 {{ a.type.replace('_', ' ') }}
               </div>
-              <div class="text-xs text-red-500 dark:text-red-400/70">
-                Score {{ a.score }} · Triggered {{ fmtDate(a.triggered_at) }}
+              <div class="text-xs font-medium text-rose-500/80 dark:text-rose-400/70">
+                {{ $t('student_detail.alerts.meta', { score: a.score, time: fmtDate(a.triggered_at) }) }}
               </div>
             </div>
             <button
               @click="acknowledgeAlert(a.id)"
-              class="text-xs bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-400 px-3 py-1 rounded-md hover:bg-red-200 dark:hover:bg-red-900/60"
+              class="text-xs font-semibold bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-800/50 shadow-sm text-rose-700 dark:text-rose-400 px-3 py-1.5 rounded hover:bg-rose-50 dark:hover:bg-slate-700 transition-colors"
             >
-              Acknowledge
+              {{ $t('student_detail.alerts.acknowledge') }}
             </button>
           </div>
         </div>
       </section>
 
       <!-- Add schedule modal -->
-      <div v-if="showAddSchedule" class="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-        <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-6 w-full max-w-sm space-y-4">
-          <h3 class="font-semibold text-gray-900 dark:text-gray-100">Add schedule</h3>
-          <div class="grid grid-cols-2 gap-4">
+      <div v-if="showAddSchedule" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+        <div class="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-xl p-6 w-full max-w-sm space-y-5">
+          <h3 class="font-semibold text-lg text-slate-900 dark:text-white tracking-tight">{{ $t('student_detail.schedules.modal.title') }}</h3>
+          <div class="grid grid-cols-2 gap-5">
             <div>
-              <label class="block text-sm text-gray-600 dark:text-gray-400 mb-1">Start</label>
-              <input v-model="newStart" type="time" class="input" />
+              <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('student_detail.schedules.modal.start_time') }}</label>
+              <input v-model="newStart" type="time" class="input shadow-sm" />
             </div>
             <div>
-              <label class="block text-sm text-gray-600 dark:text-gray-400 mb-1">End</label>
-              <input v-model="newEnd" type="time" class="input" />
+              <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('student_detail.schedules.modal.end_time') }}</label>
+              <input v-model="newEnd" type="time" class="input shadow-sm" />
             </div>
           </div>
           <div>
-            <label class="block text-sm text-gray-600 dark:text-gray-400 mb-2">Days</label>
-            <div class="flex flex-wrap gap-2">
+            <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-3">{{ $t('student_detail.schedules.modal.days') }}</label>
+            <div class="flex flex-wrap justify-between gap-2">
               <button
                 v-for="[val, label] in DAY_LABELS"
                 :key="val"
                 @click="toggleDay(val)"
-                class="w-9 h-9 text-xs rounded-full border transition-colors"
+                class="w-10 h-10 text-xs font-semibold rounded-full border transition-all shadow-sm"
                 :class="newDays.includes(val)
-                  ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 border-gray-900 dark:border-gray-100'
-                  : 'border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400 hover:border-gray-400'"
+                  ? 'bg-blue-600 dark:bg-blue-500 text-white border-blue-600 dark:border-blue-500 ring-2 ring-blue-600/20 ring-offset-1 dark:ring-offset-slate-900'
+                  : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-600'"
               >
                 {{ label }}
               </button>
             </div>
           </div>
-          <p v-if="scheduleError" class="text-sm text-red-600 dark:text-red-400">{{ scheduleError }}</p>
-          <div class="flex justify-end gap-2">
-            <button @click="showAddSchedule = false; scheduleError = ''" class="btn-secondary">Cancel</button>
+          <p v-if="scheduleError" class="text-sm font-medium text-rose-600 dark:text-rose-400">{{ scheduleError }}</p>
+          <div class="flex justify-end gap-3 pt-2">
+            <button @click="showAddSchedule = false; scheduleError = ''" class="btn-secondary">{{ $t('btn.cancel') }}</button>
             <button @click="saveSchedule" :disabled="addingSchedule" class="btn-primary">
-              {{ addingSchedule ? 'Saving…' : 'Save' }}
+              {{ addingSchedule ? $t('student_detail.schedules.modal.btn_saving') : $t('student_detail.schedules.modal.btn_save') }}
             </button>
           </div>
         </div>
@@ -224,6 +228,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useWsStore } from '../stores/ws'
 import { useToast } from '../composables/useToast'
@@ -284,6 +289,7 @@ const route = useRoute()
 const id = route.params.id as string
 const toast = useToast()
 const confirm = useConfirm()
+const { t } = useI18n()
 
 const loading = ref(true)
 const student = ref<Student | null>(null)
@@ -371,19 +377,19 @@ async function load() {
     dnsLogs.value = lRes.data.data.items || []
     alerts.value = (aRes.data.data as Alert[]).filter(a => devices.value.some(d => d.id === a.deviceId))
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to load student data.')
+    toast.add(e.response?.data?.detail ?? t('student_detail.script.err_load'))
   } finally {
     loading.value = false
   }
 }
 
 async function unenroll(deviceId: string) {
-  if (!(await confirm.show('Unenroll this device?'))) return
+  if (!(await confirm.show(t('student_detail.script.confirm_unenroll')))) return
   try {
     await api.delete(`/teacher/devices/${deviceId}`)
     devices.value = devices.value.filter(d => d.id !== deviceId)
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to unenroll device.')
+    toast.add(e.response?.data?.detail ?? t('student_detail.script.err_unenroll'))
   }
 }
 
@@ -404,7 +410,7 @@ function toggleDay(d: number) {
 
 async function saveSchedule() {
   if (newDays.value.length === 0) {
-    scheduleError.value = 'Select at least one day.'
+    scheduleError.value = t('student_detail.script.err_no_days')
     return
   }
   addingSchedule.value = true
@@ -420,7 +426,7 @@ async function saveSchedule() {
     const { data } = await api.get('/teacher/schedules')
     schedules.value = (data.data as Schedule[]).filter(s => s.student_id === id)
   } catch (e: any) {
-    scheduleError.value = e.response?.data?.detail ?? 'Failed to save schedule.'
+    scheduleError.value = e.response?.data?.detail ?? t('student_detail.script.err_save_sch')
   } finally {
     addingSchedule.value = false
   }
@@ -431,7 +437,7 @@ async function deleteSchedule(scheduleId: string) {
     await api.delete(`/teacher/schedules/${scheduleId}`)
     schedules.value = schedules.value.filter(s => s.id !== scheduleId)
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to delete schedule.')
+    toast.add(e.response?.data?.detail ?? t('student_detail.script.err_del_sch'))
   }
 }
 
@@ -453,7 +459,7 @@ async function acknowledgeAlert(alertId: string) {
     await api.put(`/teacher/alerts/${alertId}`, { acknowledged: true })
     alerts.value = alerts.value.filter(a => a.id !== alertId)
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to acknowledge alert.')
+    toast.add(e.response?.data?.detail ?? t('student_detail.script.err_ack'))
   }
 }
 

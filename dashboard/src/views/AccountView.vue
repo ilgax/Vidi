@@ -1,100 +1,110 @@
 <template>
-  <div class="max-w-lg space-y-8">
-    <h1 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Account</h1>
+  <div class="max-w-lg space-y-6">
+    <h2 class="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">{{ $t('account.title') }}</h2>
 
     <!-- Name & Password -->
-    <section class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-6 space-y-4">
-      <h2 class="text-sm font-medium text-gray-700 dark:text-gray-300">Name & Password</h2>
+    <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-6 space-y-5">
+      <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wide border-b border-slate-100 dark:border-slate-800 pb-2">{{ $t('account.name_pass.title') }}</h3>
 
-      <div class="grid grid-cols-2 gap-3">
+      <div class="grid grid-cols-2 gap-4 pt-1">
         <div>
-          <label class="block text-sm text-gray-600 dark:text-gray-400 mb-1">Name</label>
+          <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('account.name_pass.first_name') }}</label>
           <input
             v-model="newName"
             type="text"
             :placeholder="auth.user?.name ?? ''"
-            class="w-full border border-gray-300 dark:border-gray-600 rounded px-3 py-2 text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-400"
+            class="input shadow-sm w-full"
           />
         </div>
         <div>
-          <label class="block text-sm text-gray-600 dark:text-gray-400 mb-1">Surname</label>
+          <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('account.name_pass.last_name') }}</label>
           <input
             v-model="newSurname"
             type="text"
             :placeholder="auth.user?.surname ?? ''"
-            class="w-full border border-gray-300 dark:border-gray-600 rounded px-3 py-2 text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-400"
+            class="input shadow-sm w-full"
           />
         </div>
       </div>
 
       <div>
-        <label class="block text-sm text-gray-600 dark:text-gray-400 mb-1">New password</label>
+        <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('account.name_pass.new_password') }}</label>
         <input
           v-model="newPassword"
           type="password"
-          placeholder="Leave blank to keep current"
+          :placeholder="$t('account.name_pass.leave_blank')"
           autocomplete="new-password"
-          class="w-full border border-gray-300 dark:border-gray-600 rounded px-3 py-2 text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-400"
+          class="input shadow-sm w-full"
         />
       </div>
 
       <div>
-        <label class="block text-sm text-gray-600 dark:text-gray-400 mb-1">Current password <span class="text-gray-400 dark:text-gray-500">(required to save)</span></label>
+        <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('account.name_pass.current_password') }} <span class="text-[10px] font-normal text-slate-400 dark:text-slate-500 lowercase">{{ $t('account.name_pass.required') }}</span></label>
         <input
           v-model="currentPassword"
           type="password"
           autocomplete="current-password"
-          class="w-full border border-gray-300 dark:border-gray-600 rounded px-3 py-2 text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-400"
+          class="input shadow-sm w-full"
         />
       </div>
 
-      <p v-if="accountError" class="text-sm text-red-600 dark:text-red-400">{{ accountError }}</p>
+      <p v-if="accountError" class="text-sm font-medium text-rose-600 dark:text-rose-400">{{ accountError }}</p>
 
       <button
         @click="saveAccount"
         :disabled="accountLoading || !currentPassword"
-        class="bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 text-sm font-medium rounded px-4 py-2 hover:bg-gray-700 dark:hover:bg-white disabled:opacity-50"
+        class="btn-primary w-full py-2"
       >
-        {{ accountLoading ? 'Saving…' : 'Save changes' }}
+        {{ accountLoading ? $t('account.name_pass.btn_saving') : $t('account.name_pass.btn_save') }}
       </button>
     </section>
 
     <!-- Passkey -->
-    <section class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-6 space-y-4">
-      <h2 class="text-sm font-medium text-gray-700 dark:text-gray-300">Passkey</h2>
+    <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-6 space-y-5">
+      <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wide border-b border-slate-100 dark:border-slate-800 pb-2">{{ $t('account.passkey.title') }}</h3>
 
-      <div v-if="auth.hasPasskey" class="flex items-center justify-between">
+      <div v-if="auth.hasPasskey" class="flex items-center justify-between pt-1">
         <div>
-          <p class="text-sm text-gray-800 dark:text-gray-200">Passkey registered</p>
-          <p class="text-xs text-gray-400 dark:text-gray-500 mt-0.5">You can sign in without a password on this device.</p>
+          <p class="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-2">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-emerald-500" viewBox="0 0 20 20" fill="currentColor">
+              <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd" />
+            </svg>
+            {{ $t('account.passkey.registered') }}
+          </p>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{{ $t('account.passkey.description') }}</p>
         </div>
         <button
           @click="removePasskey"
           :disabled="passkeyLoading"
-          class="text-sm text-red-500 hover:text-red-700 dark:hover:text-red-400 disabled:opacity-50"
+          class="text-xs font-semibold text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 transition-colors disabled:opacity-50"
         >
-          {{ passkeyLoading ? 'Deleting…' : 'Delete' }}
+          {{ passkeyLoading ? $t('account.passkey.btn_removing') : $t('account.passkey.btn_remove') }}
         </button>
       </div>
 
-      <div v-else class="space-y-3">
-        <p class="text-sm text-gray-500 dark:text-gray-400">No passkey registered. Add one to sign in with biometrics or your device PIN.</p>
+      <div v-else class="space-y-4 pt-1">
+        <p class="text-xs font-medium text-slate-600 dark:text-slate-400 leading-relaxed">{{ $t('account.passkey.no_passkey') }}</p>
         <button
           @click="addPasskey"
           :disabled="passkeyLoading"
-          class="bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 text-sm font-medium rounded px-4 py-2 hover:bg-gray-700 dark:hover:bg-white disabled:opacity-50"
+          class="btn-secondary w-full py-2 flex items-center justify-center gap-2"
         >
-          {{ passkeyLoading ? 'Waiting for authenticator…' : 'Register passkey' }}
+          <svg v-if="!passkeyLoading" xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-slate-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 7a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm0 0v2m-6 4a6 6 0 0 1 6-6" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 17H5a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2h4" />
+          </svg>
+          {{ passkeyLoading ? $t('account.passkey.btn_waiting') : $t('account.passkey.btn_register') }}
         </button>
       </div>
 
-      <p v-if="passkeyError" class="text-sm text-red-600 dark:text-red-400">{{ passkeyError }}</p>
+      <p v-if="passkeyError" class="text-sm font-medium text-rose-600 dark:text-rose-400">{{ passkeyError }}</p>
     </section>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
@@ -102,6 +112,7 @@ import { useConfirm } from '../composables/useConfirm'
 const auth = useAuthStore()
 const toast = useToast()
 const confirm = useConfirm()
+const { t } = useI18n()
 
 // ── Account ──────────────────────────────────────────────────────────────────
 const newName = ref('')
@@ -125,7 +136,7 @@ async function saveAccount() {
       new_surname: newSurname.value || undefined,
       new_password: newPassword.value || undefined,
     })
-    toast.add('Changes saved.', 'success')
+    toast.add(t('account.script.msg_saved'), 'success')
     currentPassword.value = ''
     newName.value = ''
     newSurname.value = ''
@@ -133,9 +144,9 @@ async function saveAccount() {
   } catch (e: any) {
     const detail = e?.response?.data?.detail
     if (e?.response?.status === 422 && detail === 'Current password is incorrect') {
-      accountError.value = 'Current password is incorrect.'
+      accountError.value = t('account.script.err_current_pass')
     } else {
-      accountError.value = 'Could not save changes.'
+      accountError.value = t('account.script.err_save')
     }
   } finally {
     accountLoading.value = false
@@ -147,12 +158,12 @@ async function addPasskey() {
   passkeyError.value = ''
   try {
     await auth.registerPasskey()
-    toast.add('Passkey registered.', 'success')
+    toast.add(t('account.script.msg_passkey_reg'), 'success')
   } catch (e: any) {
     if (e?.name === 'NotAllowedError') {
-      passkeyError.value = 'Cancelled.'
+      passkeyError.value = t('account.script.err_cancelled')
     } else {
-      passkeyError.value = e?.message ?? 'Registration failed.'
+      passkeyError.value = e?.message ?? t('account.script.err_reg_fail')
     }
   } finally {
     passkeyLoading.value = false
@@ -160,14 +171,14 @@ async function addPasskey() {
 }
 
 async function removePasskey() {
-  if (!(await confirm.show('Remove your passkey? You will need to set one up again.', 'Remove'))) return
+  if (!(await confirm.show(t('account.script.confirm_remove'), t('account.script.btn_remove_confirm')))) return
   passkeyLoading.value = true
   passkeyError.value = ''
   try {
     await auth.deletePasskey()
-    toast.add('Passkey removed.', 'success')
+    toast.add(t('account.script.msg_passkey_rem'), 'success')
   } catch {
-    passkeyError.value = 'Could not delete passkey.'
+    passkeyError.value = t('account.script.err_passkey_rem')
   } finally {
     passkeyLoading.value = false
   }

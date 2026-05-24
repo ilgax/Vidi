@@ -1,0 +1,507 @@
+{
+  "nav": {
+    "home": "Home",
+    "alerts": "Alerts",
+    "students": "Students",
+    "blocks": "Blocks",
+    "tokens": "Tokens",
+    "teachers": "Teachers",
+    "metrics": "Metrics",
+    "impersonate": "Impersonate"
+  },
+  "app": {
+    "account": "Account",
+    "theme": "Theme",
+    "logout": "Logout",
+    "system_maintenance": "System is in maintenance mode",
+    "reconnect": "Reconnect",
+    "impersonating": "Impersonating",
+    "stop_impersonating": "Stop impersonating",
+    "connected": "Connected",
+    "connecting": "Connecting",
+    "disconnected": "Disconnected"
+  },
+  "btn": {
+    "prev": "Previous",
+    "next": "Next",
+    "save": "Save",
+    "cancel": "Cancel",
+    "edit": "Edit",
+    "delete": "Delete",
+    "activity": "Activity",
+    "disable": "Disable",
+    "enable": "Enable",
+    "previous": "Previous",
+    "saving": "Saving…",
+    "save_changes": "Save Changes",
+    "close": "Close",
+    "qr_link": "QR / Link"
+  },
+  "home": {
+    "title": "Overview",
+    "maintenance": {
+      "title": "Maintenance Mode",
+      "active_desc": "Monitoring alerts are currently paused."
+    },
+    "summary": {
+      "students": "Students",
+      "devices": "Devices",
+      "alerts": "Unresolved Alerts"
+    },
+    "dns": {
+      "title": "DNS Summary Today",
+      "queries": "queries",
+      "blocked": "blocked",
+      "empty": "No queries recorded today."
+    },
+    "alerts": {
+      "title": "Recent Alerts",
+      "view_all": "View all →"
+    },
+    "live": {
+      "title": "Live DNS Stream",
+      "streaming": "Streaming",
+      "paused": "Paused",
+      "btn_resume": "Resume",
+      "btn_pause": "Pause",
+      "btn_clear": "Clear",
+      "time": "Time",
+      "domain": "Domain",
+      "student": "Student",
+      "status": "Status",
+      "blocked": "Blocked",
+      "allowed": "Allowed",
+      "waiting": "Waiting for DNS queries…",
+      "no_matches": "No matches for this filter.",
+      "showing": "Showing {start} to {end} of {total}"
+    },
+    "script": {
+      "err_load": "Failed to load dashboard data.",
+      "err_toggle_maint": "Failed to toggle maintenance mode.",
+      "confirm_maint": "{action} maintenance mode? This {state} all monitoring alerts.",
+      "action_enable": "Enable",
+      "action_disable": "Disable",
+      "state_resumes": "resumes",
+      "state_pauses": "pauses",
+      "confirm_clear": "Clear all live DNS logs?",
+      "unknown_device": "Unknown Device",
+      "none": "None"
+    }
+  },
+  "alerts": {
+    "title": "Alerts",
+    "filter": {
+      "all_types": "All types",
+      "vpn": "VPN Suspected",
+      "silent": "Silent",
+      "removed": "Removed",
+      "search_placeholder": "Search student or device…"
+    },
+    "empty": {
+      "no_unresolved": "No unresolved alerts.",
+      "no_match": "No alerts match filters."
+    },
+    "columns": {
+      "student": "Student",
+      "device": "Device",
+      "type": "Type",
+      "score": "Score",
+      "triggered": "Triggered",
+      "actions": "Actions"
+    },
+    "actions": {
+      "acknowledge": "Acknowledge",
+      "resolve": "Resolve"
+    },
+    "script": {
+      "err_load": "Failed to load alerts.",
+      "err_ack": "Failed to acknowledge alert.",
+      "confirm_resolve": "Resolve this alert?",
+      "err_resolve": "Failed to resolve alert.",
+      "none": "none"
+    }
+  },
+  "blocks": {
+    "title": "Block rules",
+    "filter": {
+      "all_students": "All students",
+      "domain_placeholder": "instagram.com"
+    },
+    "btn": {
+      "block": "Block domain",
+      "adding": "Adding…"
+    },
+    "empty": "No block rules configured.",
+    "columns": {
+      "domain": "Domain",
+      "scope": "Scope",
+      "created": "Created",
+      "actions": "Actions"
+    },
+    "scope": {
+      "all": "All students",
+      "per_student": "Per-student"
+    },
+    "script": {
+      "err_load": "Failed to load block rules.",
+      "err_add": "Failed to add block rule.",
+      "confirm_remove": "Remove this block rule?",
+      "err_remove": "Failed to remove block rule."
+    }
+  },
+  "students": {
+    "title": "Students",
+    "btn": {
+      "add": "+ Add Student"
+    },
+    "filter": {
+      "search_placeholder": "Search students by name…"
+    },
+    "empty": {
+      "no_students": "No students yet. Add one to get started.",
+      "no_match": "No students match \"{search}\"."
+    },
+    "columns": {
+      "name": "Name",
+      "status": "Status",
+      "actions": "Actions"
+    },
+    "status": {
+      "active": "Active",
+      "inactive": "Inactive"
+    },
+    "modal": {
+      "title": "New Student",
+      "first_name": "First Name",
+      "last_name": "Last Name",
+      "btn_create": "Create Student",
+      "btn_creating": "Creating…"
+    },
+    "script": {
+      "unnamed": "(unnamed)",
+      "err_load": "Failed to load students.",
+      "err_create": "Failed to create student.",
+      "confirm_delete": "Delete this student?",
+      "err_delete": "Failed to delete student."
+    }
+  },
+  "student_detail": {
+    "breadcrumbs": {
+      "students": "Students"
+    },
+    "devices": {
+      "title": "Devices",
+      "empty": "No devices enrolled.",
+      "platform": "Platform:",
+      "last_checkin": "Last check-in:",
+      "never": "Never",
+      "asn": "ASN:",
+      "ip_type": "IP Type:",
+      "blocked": "blocked",
+      "unenroll": "Unenroll"
+    },
+    "schedules": {
+      "title": "Monitoring Schedules",
+      "add": "+ Add Schedule",
+      "empty": "No schedules set. Monitoring is always active.",
+      "modal": {
+        "title": "Add Schedule",
+        "start_time": "Start Time",
+        "end_time": "End Time",
+        "days": "Days of Week",
+        "btn_save": "Save Schedule",
+        "btn_saving": "Saving…"
+      }
+    },
+    "stats": {
+      "title": "Usage (Last 24h)",
+      "empty": "No data available.",
+      "device_fallback": "Device",
+      "queries": "Queries",
+      "blocked": "Blocked",
+      "block_rate": "{rate}% block rate"
+    },
+    "live": {
+      "title": "Live DNS Stream",
+      "streaming": "Streaming",
+      "columns": {
+        "time": "Time",
+        "domain": "Domain",
+        "device": "Device",
+        "status": "Status"
+      },
+      "status_blocked": "Blocked",
+      "waiting": "Waiting for DNS queries…"
+    },
+    "alerts": {
+      "title": "Unresolved Alerts",
+      "meta": "Score {score} • Triggered {time}",
+      "acknowledge": "Acknowledge"
+    },
+    "script": {
+      "err_load": "Failed to load student data.",
+      "confirm_unenroll": "Unenroll this device?",
+      "err_unenroll": "Failed to unenroll device.",
+      "err_no_days": "Select at least one day.",
+      "err_save_sch": "Failed to save schedule.",
+      "err_del_sch": "Failed to delete schedule.",
+      "err_ack": "Failed to acknowledge alert."
+    }
+  },
+  "device_detail": {
+    "title": "Device Details",
+    "info": {
+      "name": "Name",
+      "none": "None",
+      "platform": "Platform",
+      "model": "Model",
+      "os_version": "OS version",
+      "udid": "UDID",
+      "enrolled": "Enrolled",
+      "last_checkin": "Last check-in",
+      "grace_period": "Grace period",
+      "min": "min",
+      "last_ip": "Last IP",
+      "ip_type": "IP type",
+      "asn": "ASN"
+    },
+    "remote": {
+      "title": "Remote Management",
+      "locked_until": "Locked until {time}",
+      "unlocking": "Unlocking…",
+      "unlock": "Unlock Now",
+      "until_unlocked": "Until unlocked",
+      "durations": {
+        "m15": "15 minutes",
+        "m30": "30 minutes",
+        "h1": "1 hour",
+        "h2": "2 hours",
+        "h4": "4 hours"
+      },
+      "msg_placeholder": "Lock message...",
+      "img_placeholder": "Image URL...",
+      "locking": "Locking…",
+      "lock_device": "Lock Device"
+    },
+    "alerts": {
+      "title": "Unresolved Alerts",
+      "score": "Score {score}",
+      "acknowledge": "Acknowledge"
+    },
+    "stats": {
+      "title": "DNS Statistics",
+      "total": "Total queries",
+      "blocked": "Blocked",
+      "rate": "Block rate",
+      "top_domains": "Top Domains",
+      "blocked_count": "{count} blocked"
+    },
+    "logs": {
+      "title": "DNS Logs",
+      "empty": "No DNS logs available.",
+      "columns": {
+        "domain": "Domain",
+        "status": "Status",
+        "time": "Time"
+      },
+      "load_more": "Load More Logs"
+    },
+    "script": {
+      "confirm_lock": "Lock this device?",
+      "locked": "Device locked.",
+      "err_lock": "Failed to lock device.",
+      "err_upload": "Failed to upload image.",
+      "confirm_unlock": "Unlock this device?",
+      "unlocked": "Device unlocked.",
+      "err_unlock": "Failed to unlock device.",
+      "err_load": "Failed to load device data.",
+      "err_grace": "Failed to update grace period.",
+      "err_load_more": "Failed to load more DNS logs.",
+      "err_ack": "Failed to acknowledge alert."
+    }
+  },
+  "teachers": {
+    "title": "Teachers",
+    "add_btn": "+ Add Teacher",
+    "empty": "No teachers yet.",
+    "columns": {
+      "name": "Name",
+      "students": "Students",
+      "status": "Status",
+      "since": "Since",
+      "actions": "Actions"
+    },
+    "status": {
+      "active": "Active",
+      "disabled": "Disabled"
+    },
+    "pagination": "Showing {start} — {end} of {total}",
+    "modal": {
+      "first_name": "First Name",
+      "last_name": "Last Name",
+      "password": "Password",
+      "new": {
+        "title": "New Teacher",
+        "btn_creating": "Creating…",
+        "btn_create": "Create Teacher"
+      },
+      "edit": {
+        "title": "Edit {name}",
+        "new_password": "New Password",
+        "leave_blank": "(leave blank to keep)"
+      }
+    },
+    "activity": {
+      "title": "Activity · {name}",
+      "empty": "No activity recorded yet."
+    },
+    "script": {
+      "unnamed": "(unnamed)",
+      "err_load": "Failed to load teachers.",
+      "err_activity": "Failed to load activity.",
+      "err_name_req": "Name is required.",
+      "err_pass_req": "Password is required.",
+      "err_create": "Failed to create teacher.",
+      "err_save": "Failed to save changes.",
+      "confirm_disable": "Disable teacher \"{name}\"?",
+      "confirm_enable": "Enable teacher \"{name}\"?",
+      "err_toggle": "Failed to toggle status."
+    }
+  },
+  "tokens": {
+    "title": "Enrollment Tokens",
+    "issue_btn": "+ Issue Token",
+    "filter_all": "All Statuses",
+    "status": {
+      "active": "Active",
+      "used": "Used",
+      "expired": "Expired"
+    },
+    "search": "Search by student name…",
+    "empty": "No tokens match the current filters.",
+    "columns": {
+      "student": "Student",
+      "code": "Token Code",
+      "status": "Status",
+      "expires": "Expires",
+      "actions": "Actions"
+    },
+    "pagination": "Showing {start} — {end} of {total}",
+    "modal": {
+      "issue": {
+        "title": "Issue Enrollment Token",
+        "student": "Student",
+        "select_student": "— select student —",
+        "expires_in": "Expires In (Minutes)",
+        "btn_issuing": "Issuing…",
+        "btn_issue": "Issue Token"
+      },
+      "qr": {
+        "title": "Token for {name}",
+        "expires": "Expires {date}",
+        "copied": "Link Copied!",
+        "copy_link": "Copy Enrollment Link"
+      }
+    },
+    "script": {
+      "unnamed": "(unnamed)",
+      "none": "None",
+      "err_load": "Failed to load tokens.",
+      "err_issue": "Failed to issue token.",
+      "confirm_delete": "Delete token for {name}?",
+      "err_delete": "Failed to delete token."
+    }
+  },
+  "login": {
+    "title": "Sayaç Kaç Net",
+    "subtitle": "Teacher Dashboard",
+    "name_label": "Name",
+    "name_placeholder": "Your name",
+    "password_label": "Password",
+    "btn_signing_in": "Signing in…",
+    "btn_sign_in": "Sign In",
+    "or": "or",
+    "btn_passkey_waiting": "Waiting for authenticator…",
+    "btn_passkey": "Sign In with Passkey",
+    "script": {
+      "err_teacher_only": "This dashboard is for teachers only.",
+      "err_invalid": "Invalid name or password.",
+      "err_passkey_cancel": "Passkey sign-in was cancelled.",
+      "err_passkey_fail": "Passkey sign-in failed. Try your password instead."
+    }
+  },
+  "account": {
+    "title": "Account Settings",
+    "name_pass": {
+      "title": "Name & Password",
+      "first_name": "First Name",
+      "last_name": "Last Name",
+      "new_password": "New Password",
+      "leave_blank": "Leave blank to keep current",
+      "current_password": "Current Password",
+      "required": "(required to save)",
+      "btn_saving": "Saving…",
+      "btn_save": "Save Changes"
+    },
+    "passkey": {
+      "title": "Passkey Authentication",
+      "registered": "Passkey Registered",
+      "description": "You can sign in without a password on this device.",
+      "btn_removing": "Removing…",
+      "btn_remove": "Remove",
+      "no_passkey": "No passkey registered. Add one to securely sign in using your device's biometric authentication (fingerprint, face recognition) or PIN.",
+      "btn_waiting": "Waiting for authenticator…",
+      "btn_register": "Register Passkey"
+    },
+    "script": {
+      "msg_saved": "Changes saved.",
+      "err_current_pass": "Current password is incorrect.",
+      "err_save": "Could not save changes.",
+      "msg_passkey_reg": "Passkey registered.",
+      "err_cancelled": "Cancelled.",
+      "err_reg_fail": "Registration failed.",
+      "confirm_remove": "Remove your passkey? You will need to set one up again.",
+      "btn_remove_confirm": "Remove",
+      "msg_passkey_rem": "Passkey removed.",
+      "err_passkey_rem": "Could not delete passkey."
+    }
+  },
+  "impersonate": {
+    "title": "Impersonate User",
+    "search": "Search users by name…",
+    "teachers": "Teachers",
+    "active": "Active",
+    "disabled": "Disabled",
+    "btn_impersonate": "Impersonate",
+    "students": "Students",
+    "empty": "No users match \"{search}\".",
+    "script": {
+      "unnamed": "(unnamed)",
+      "err_load": "Failed to load users."
+    }
+  },
+  "metrics": {
+    "title": "System Metrics",
+    "dns": {
+      "title": "DNS Plugin",
+      "cache_size": "Cache Size",
+      "cache_hits": "Cache Hits",
+      "cache_misses": "Cache Misses",
+      "cache_stores": "Cache Stores",
+      "hit_rate": "Hit Rate",
+      "upstream": "Upstream Server"
+    },
+    "backend": {
+      "title": "Backend Services",
+      "total_devices": "Total Devices",
+      "active_devices": "Active Devices",
+      "students": "Students",
+      "teachers": "Teachers",
+      "open_alerts": "Open Alerts",
+      "recent_logins": "Recent Logins"
+    },
+    "script": {
+      "err_load": "Failed to load metrics"
+    }
+  }
+}

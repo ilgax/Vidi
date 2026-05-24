@@ -1,0 +1,507 @@
+{
+  "nav": {
+    "home": "Ana Sayfa",
+    "alerts": "Uyarılar",
+    "students": "Öğrenciler",
+    "blocks": "Engellemeler",
+    "tokens": "Kayıt Kodları",
+    "teachers": "Eğitmenler",
+    "metrics": "Metrikler",
+    "impersonate": "Kimliğe Bürün"
+  },
+  "app": {
+    "account": "Hesap",
+    "theme": "Tema",
+    "logout": "Çıkış Yap",
+    "system_maintenance": "Sistem bakım modunda",
+    "reconnect": "Yeniden Bağlan",
+    "impersonating": "Kimliğine bürünülüyor",
+    "stop_impersonating": "Kimliğe bürünmeyi durdur",
+    "connected": "Bağlandı",
+    "connecting": "Bağlanıyor",
+    "disconnected": "Bağlantı Kesildi"
+  },
+  "btn": {
+    "prev": "Önceki",
+    "next": "Sonraki",
+    "save": "Kaydet",
+    "cancel": "İptal",
+    "edit": "Düzenle",
+    "delete": "Sil",
+    "activity": "Aktivite",
+    "disable": "Devre Dışı Bırak",
+    "enable": "Etkinleştir",
+    "previous": "Önceki",
+    "saving": "Kaydediliyor…",
+    "save_changes": "Değişiklikleri Kaydet",
+    "close": "Kapat",
+    "qr_link": "QR / Bağlantı"
+  },
+  "home": {
+    "title": "Genel Bakış",
+    "maintenance": {
+      "title": "Bakım Modu",
+      "active_desc": "İzleme uyarıları şu anda duraklatıldı."
+    },
+    "summary": {
+      "students": "Öğrenciler",
+      "devices": "Cihazlar",
+      "alerts": "Çözülmemiş Uyarılar"
+    },
+    "dns": {
+      "title": "Bugünkü DNS Özeti",
+      "queries": "sorgu",
+      "blocked": "engellendi",
+      "empty": "Bugün hiçbir sorgu kaydedilmedi."
+    },
+    "alerts": {
+      "title": "Son Uyarılar",
+      "view_all": "Tümünü görüntüle →"
+    },
+    "live": {
+      "title": "Canlı DNS Akışı",
+      "streaming": "Akış Aktif",
+      "paused": "Duraklatıldı",
+      "btn_resume": "Devam Et",
+      "btn_pause": "Duraklat",
+      "btn_clear": "Temizle",
+      "time": "Zaman",
+      "domain": "Alan Adı",
+      "student": "Öğrenci",
+      "status": "Durum",
+      "blocked": "Engellendi",
+      "allowed": "İzin Verildi",
+      "waiting": "DNS sorguları bekleniyor…",
+      "no_matches": "Bu filtre için eşleşme yok.",
+      "showing": "{total} kayıttan {start} - {end} arası gösteriliyor"
+    },
+    "script": {
+      "err_load": "Kontrol paneli verileri yüklenemedi.",
+      "err_toggle_maint": "Bakım modu değiştirilemedi.",
+      "confirm_maint": "Bakım modu {action} mi? Bu işlem tüm izleme uyarılarını {state}.",
+      "action_enable": "etkinleştirilsin",
+      "action_disable": "devre dışı bırakılsın",
+      "state_resumes": "devam ettirir",
+      "state_pauses": "duraklatır",
+      "confirm_clear": "Tüm canlı DNS kayıtları temizlensin mi?",
+      "unknown_device": "Bilinmeyen Cihaz",
+      "none": "Hiçbiri"
+    }
+  },
+  "alerts": {
+    "title": "Uyarılar",
+    "filter": {
+      "all_types": "Tüm türler",
+      "vpn": "VPN Şüphesi",
+      "silent": "Sessiz",
+      "removed": "Kaldırıldı",
+      "search_placeholder": "Öğrenci veya cihaz ara…"
+    },
+    "empty": {
+      "no_unresolved": "Çözülmemiş uyarı yok.",
+      "no_match": "Filtrelere uygun uyarı yok."
+    },
+    "columns": {
+      "student": "Öğrenci",
+      "device": "Cihaz",
+      "type": "Tür",
+      "score": "Skor",
+      "triggered": "Tetiklenme Zamanı",
+      "actions": "İşlemler"
+    },
+    "actions": {
+      "acknowledge": "Onayla",
+      "resolve": "Çöz"
+    },
+    "script": {
+      "err_load": "Uyarılar yüklenemedi.",
+      "err_ack": "Uyarı onaylanamadı.",
+      "confirm_resolve": "Bu uyarı çözüldü olarak işaretlensin mi?",
+      "err_resolve": "Uyarı çözülemedi.",
+      "none": "hiçbiri"
+    }
+  },
+  "blocks": {
+    "title": "Engelleme Kuralları",
+    "filter": {
+      "all_students": "Tüm öğrenciler",
+      "domain_placeholder": "instagram.com"
+    },
+    "btn": {
+      "block": "Alan Adını Engelle",
+      "adding": "Ekleniyor…"
+    },
+    "empty": "Yapılandırılmış engelleme kuralı yok.",
+    "columns": {
+      "domain": "Alan Adı",
+      "scope": "Kapsam",
+      "created": "Oluşturulma",
+      "actions": "İşlemler"
+    },
+    "scope": {
+      "all": "Tüm öğrenciler",
+      "per_student": "Öğrenciye özel"
+    },
+    "script": {
+      "err_load": "Engelleme kuralları yüklenemedi.",
+      "err_add": "Engelleme kuralı eklenemedi.",
+      "confirm_remove": "Bu engelleme kuralı kaldırılsın mı?",
+      "err_remove": "Engelleme kuralı kaldırılamadı."
+    }
+  },
+  "students": {
+    "title": "Öğrenciler",
+    "btn": {
+      "add": "+ Öğrenci Ekle"
+    },
+    "filter": {
+      "search_placeholder": "İsme göre öğrenci ara…"
+    },
+    "empty": {
+      "no_students": "Henüz öğrenci yok. Başlamak için bir tane ekleyin.",
+      "no_match": "\"{search}\" ile eşleşen öğrenci yok."
+    },
+    "columns": {
+      "name": "İsim",
+      "status": "Durum",
+      "actions": "İşlemler"
+    },
+    "status": {
+      "active": "Aktif",
+      "inactive": "İnaktif"
+    },
+    "modal": {
+      "title": "Yeni Öğrenci",
+      "first_name": "Ad",
+      "last_name": "Soyad",
+      "btn_create": "Öğrenci Oluştur",
+      "btn_creating": "Oluşturuluyor…"
+    },
+    "script": {
+      "unnamed": "(isimsiz)",
+      "err_load": "Öğrenciler yüklenemedi.",
+      "err_create": "Öğrenci oluşturulamadı.",
+      "confirm_delete": "Bu öğrenci silinsin mi?",
+      "err_delete": "Öğrenci silinemedi."
+    }
+  },
+  "student_detail": {
+    "breadcrumbs": {
+      "students": "Öğrenciler"
+    },
+    "devices": {
+      "title": "Cihazlar",
+      "empty": "Kayıtlı cihaz yok.",
+      "platform": "Platform:",
+      "last_checkin": "Son bağlantı:",
+      "never": "Asla",
+      "asn": "ASN:",
+      "ip_type": "IP Türü:",
+      "blocked": "engellendi",
+      "unenroll": "Kaydı Sil"
+    },
+    "schedules": {
+      "title": "İzleme Programları",
+      "add": "+ Program Ekle",
+      "empty": "Ayarlanmış program yok. İzleme her zaman aktif.",
+      "modal": {
+        "title": "Program Ekle",
+        "start_time": "Başlangıç Zamanı",
+        "end_time": "Bitiş Zamanı",
+        "days": "Haftanın Günleri",
+        "btn_save": "Programı Kaydet",
+        "btn_saving": "Kaydediliyor…"
+      }
+    },
+    "stats": {
+      "title": "Kullanım (Son 24s)",
+      "empty": "Mevcut veri yok.",
+      "device_fallback": "Cihaz",
+      "queries": "Sorgular",
+      "blocked": "Engellenen",
+      "block_rate": "%{rate} engelleme oranı"
+    },
+    "live": {
+      "title": "Canlı DNS Akışı",
+      "streaming": "Akış Aktif",
+      "columns": {
+        "time": "Zaman",
+        "domain": "Alan Adı",
+        "device": "Cihaz",
+        "status": "Durum"
+      },
+      "status_blocked": "Engellendi",
+      "waiting": "DNS sorguları bekleniyor…"
+    },
+    "alerts": {
+      "title": "Çözülmemiş Uyarılar",
+      "meta": "Skor {score} • Tetiklenme {time}",
+      "acknowledge": "Onayla"
+    },
+    "script": {
+      "err_load": "Öğrenci verileri yüklenemedi.",
+      "confirm_unenroll": "Bu cihazın kaydı silinsin mi?",
+      "err_unenroll": "Cihaz kaydı silinemedi.",
+      "err_no_days": "En az bir gün seçin.",
+      "err_save_sch": "Program kaydedilemedi.",
+      "err_del_sch": "Program silinemedi.",
+      "err_ack": "Uyarı onaylanamadı."
+    }
+  },
+  "device_detail": {
+    "title": "Cihaz Detayları",
+    "info": {
+      "name": "İsim",
+      "none": "Yok",
+      "platform": "Platform",
+      "model": "Model",
+      "os_version": "İşletim Sistemi",
+      "udid": "UDID",
+      "enrolled": "Kayıt Tarihi",
+      "last_checkin": "Son Bağlantı",
+      "grace_period": "Tolerans Süresi",
+      "min": "dk",
+      "last_ip": "Son IP",
+      "ip_type": "IP Türü",
+      "asn": "ASN"
+    },
+    "remote": {
+      "title": "Uzaktan Yönetim",
+      "locked_until": "{time} tarihine kadar kilitli",
+      "unlocking": "Kilit açılıyor…",
+      "unlock": "Kilidi Aç",
+      "until_unlocked": "Açılana kadar",
+      "durations": {
+        "m15": "15 dakika",
+        "m30": "30 dakika",
+        "h1": "1 saat",
+        "h2": "2 saat",
+        "h4": "4 saat"
+      },
+      "msg_placeholder": "Kilit mesajı...",
+      "img_placeholder": "Görsel URL...",
+      "locking": "Kilitleniyor…",
+      "lock_device": "Cihazı Kilitle"
+    },
+    "alerts": {
+      "title": "Çözülmemiş Uyarılar",
+      "score": "Skor {score}",
+      "acknowledge": "Onayla"
+    },
+    "stats": {
+      "title": "DNS İstatistikleri",
+      "total": "Toplam sorgular",
+      "blocked": "Engellenen",
+      "rate": "Engelleme oranı",
+      "top_domains": "En Çok Ziyaret Edilenler",
+      "blocked_count": "{count} engellendi"
+    },
+    "logs": {
+      "title": "DNS Kayıtları",
+      "empty": "Mevcut DNS kaydı yok.",
+      "columns": {
+        "domain": "Alan Adı",
+        "status": "Durum",
+        "time": "Zaman"
+      },
+      "load_more": "Daha Fazla Yükle"
+    },
+    "script": {
+      "confirm_lock": "Cihaz kilitlensin mi?",
+      "locked": "Cihaz kilitlendi.",
+      "err_lock": "Cihaz kilitlenemedi.",
+      "err_upload": "Görsel yüklenemedi.",
+      "confirm_unlock": "Cihaz kilidi açılsın mı?",
+      "unlocked": "Cihaz kilidi açıldı.",
+      "err_unlock": "Cihaz kilidi açılamadı.",
+      "err_load": "Cihaz verileri yüklenemedi.",
+      "err_grace": "Tolerans süresi güncellenemedi.",
+      "err_load_more": "Daha fazla DNS kaydı yüklenemedi.",
+      "err_ack": "Uyarı onaylanamadı."
+    }
+  },
+  "teachers": {
+    "title": "Öğretmenler",
+    "add_btn": "+ Öğretmen Ekle",
+    "empty": "Henüz öğretmen yok.",
+    "columns": {
+      "name": "İsim",
+      "students": "Öğrenciler",
+      "status": "Durum",
+      "since": "Kayıt",
+      "actions": "İşlemler"
+    },
+    "status": {
+      "active": "Aktif",
+      "disabled": "Devre Dışı"
+    },
+    "pagination": "Gösterilen: {start} — {end} (Toplam {total})",
+    "modal": {
+      "first_name": "Ad",
+      "last_name": "Soyad",
+      "password": "Şifre",
+      "new": {
+        "title": "Yeni Öğretmen",
+        "btn_creating": "Oluşturuluyor…",
+        "btn_create": "Öğretmen Oluştur"
+      },
+      "edit": {
+        "title": "Düzenle: {name}",
+        "new_password": "Yeni Şifre",
+        "leave_blank": "(aynı kalması için boş bırakın)"
+      }
+    },
+    "activity": {
+      "title": "Aktivite · {name}",
+      "empty": "Henüz aktivite kaydedilmedi."
+    },
+    "script": {
+      "unnamed": "(isimsiz)",
+      "err_load": "Öğretmenler yüklenemedi.",
+      "err_activity": "Aktivite yüklenemedi.",
+      "err_name_req": "Ad zorunludur.",
+      "err_pass_req": "Şifre zorunludur.",
+      "err_create": "Öğretmen oluşturulamadı.",
+      "err_save": "Değişiklikler kaydedilemedi.",
+      "confirm_disable": "\"{name}\" adlı öğretmen devre dışı bırakılsın mı?",
+      "confirm_enable": "\"{name}\" adlı öğretmen etkinleştirilsin mi?",
+      "err_toggle": "Durum değiştirilemedi."
+    }
+  },
+  "tokens": {
+    "title": "Kayıt Jetonları",
+    "issue_btn": "+ Jeton Ver",
+    "filter_all": "Tüm Durumlar",
+    "status": {
+      "active": "Aktif",
+      "used": "Kullanıldı",
+      "expired": "Süresi Doldu"
+    },
+    "search": "Öğrenci adına göre ara…",
+    "empty": "Mevcut filtrelere uygun jeton yok.",
+    "columns": {
+      "student": "Öğrenci",
+      "code": "Jeton Kodu",
+      "status": "Durum",
+      "expires": "Geçerlilik",
+      "actions": "İşlemler"
+    },
+    "pagination": "Gösterilen: {start} — {end} (Toplam {total})",
+    "modal": {
+      "issue": {
+        "title": "Kayıt Jetonu Ver",
+        "student": "Öğrenci",
+        "select_student": "— öğrenci seç —",
+        "expires_in": "Geçerlilik Süresi (Dakika)",
+        "btn_issuing": "Veriliyor…",
+        "btn_issue": "Jeton Ver"
+      },
+      "qr": {
+        "title": "{name} için Jeton",
+        "expires": "{date} tarihine kadar geçerli",
+        "copied": "Bağlantı Kopyalandı!",
+        "copy_link": "Kayıt Bağlantısını Kopyala"
+      }
+    },
+    "script": {
+      "unnamed": "(isimsiz)",
+      "none": "Yok",
+      "err_load": "Jetonlar yüklenemedi.",
+      "err_issue": "Jeton verilemedi.",
+      "confirm_delete": "{name} için jeton silinsin mi?",
+      "err_delete": "Jeton silinemedi."
+    }
+  },
+  "login": {
+    "title": "Sayaç Kaç Net",
+    "subtitle": "Öğretmen Paneli",
+    "name_label": "İsim",
+    "name_placeholder": "İsminiz",
+    "password_label": "Şifre",
+    "btn_signing_in": "Giriş yapılıyor…",
+    "btn_sign_in": "Giriş Yap",
+    "or": "veya",
+    "btn_passkey_waiting": "Doğrulayıcı bekleniyor…",
+    "btn_passkey": "Geçiş Anahtarı (Passkey) ile Giriş Yap",
+    "script": {
+      "err_teacher_only": "Bu panel sadece öğretmenler içindir.",
+      "err_invalid": "Geçersiz isim veya şifre.",
+      "err_passkey_cancel": "Geçiş anahtarı ile giriş iptal edildi.",
+      "err_passkey_fail": "Geçiş anahtarı ile giriş başarısız oldu. Şifrenizi kullanmayı deneyin."
+    }
+  },
+  "account": {
+    "title": "Hesap Ayarları",
+    "name_pass": {
+      "title": "İsim ve Şifre",
+      "first_name": "Ad",
+      "last_name": "Soyad",
+      "new_password": "Yeni Şifre",
+      "leave_blank": "Aynı kalması için boş bırakın",
+      "current_password": "Mevcut Şifre",
+      "required": "(kaydetmek için gerekli)",
+      "btn_saving": "Kaydediliyor…",
+      "btn_save": "Değişiklikleri Kaydet"
+    },
+    "passkey": {
+      "title": "Geçiş Anahtarı (Passkey) ile Giriş",
+      "registered": "Geçiş Anahtarı Kayıtlı",
+      "description": "Bu cihazda şifresiz giriş yapabilirsiniz.",
+      "btn_removing": "Kaldırılıyor…",
+      "btn_remove": "Kaldır",
+      "no_passkey": "Kayıtlı geçiş anahtarı yok. Cihazınızın biyometrik doğrulamasını (parmak izi, yüz tanıma) veya PIN kodunu kullanarak güvenli giriş yapmak için bir tane ekleyin.",
+      "btn_waiting": "Doğrulayıcı bekleniyor…",
+      "btn_register": "Geçiş Anahtarı Kaydet"
+    },
+    "script": {
+      "msg_saved": "Değişiklikler kaydedildi.",
+      "err_current_pass": "Mevcut şifre yanlış.",
+      "err_save": "Değişiklikler kaydedilemedi.",
+      "msg_passkey_reg": "Geçiş anahtarı kaydedildi.",
+      "err_cancelled": "İptal edildi.",
+      "err_reg_fail": "Kayıt başarısız oldu.",
+      "confirm_remove": "Geçiş anahtarı kaldırılsın mı? Tekrar ayarlamanız gerekecektir.",
+      "btn_remove_confirm": "Kaldır",
+      "msg_passkey_rem": "Geçiş anahtarı kaldırıldı.",
+      "err_passkey_rem": "Geçiş anahtarı silinemedi."
+    }
+  },
+  "impersonate": {
+    "title": "Kullanıcı Kimliğine Bürün (Impersonate)",
+    "search": "Kullanıcıları isme göre ara…",
+    "teachers": "Öğretmenler",
+    "active": "Aktif",
+    "disabled": "Devre Dışı",
+    "btn_impersonate": "Kimliğine Bürün",
+    "students": "Öğrenciler",
+    "empty": "\"{search}\" ile eşleşen kullanıcı yok.",
+    "script": {
+      "unnamed": "(isimsiz)",
+      "err_load": "Kullanıcılar yüklenemedi."
+    }
+  },
+  "metrics": {
+    "title": "Sistem Metrikleri",
+    "dns": {
+      "title": "DNS Eklentisi",
+      "cache_size": "Önbellek Boyutu",
+      "cache_hits": "Önbellek İsabeti (Hit)",
+      "cache_misses": "Önbellek Kaçırma (Miss)",
+      "cache_stores": "Önbellek Kayıtları",
+      "hit_rate": "İsabet Oranı",
+      "upstream": "Üst Akış (Upstream) Sunucusu"
+    },
+    "backend": {
+      "title": "Arka Uç Servisleri",
+      "total_devices": "Toplam Cihaz",
+      "active_devices": "Aktif Cihaz",
+      "students": "Öğrenciler",
+      "teachers": "Öğretmenler",
+      "open_alerts": "Açık Uyarılar",
+      "recent_logins": "Son Girişler"
+    },
+    "script": {
+      "err_load": "Metrikler yüklenemedi"
+    }
+  }
+}

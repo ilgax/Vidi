@@ -1,72 +1,77 @@
 <template>
-  <div class="space-y-4">
-    <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Alerts</h2>
+  <div class="space-y-6">
+    <h2 class="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">{{ $t('alerts.title') }}</h2>
 
     <!-- Filters -->
-    <div class="flex gap-2">
-      <select v-model="filterType" class="input w-40">
-        <option value="">All types</option>
-        <option value="vpn_suspected">VPN Suspected</option>
-        <option value="silent">Silent</option>
-        <option value="removed">Removed</option>
+    <div class="flex flex-wrap gap-3">
+      <select v-model="filterType" class="input w-40 shadow-sm">
+        <option value="">{{ $t('alerts.filter.all_types') }}</option>
+        <option value="vpn_suspected">{{ $t('alerts.filter.vpn') }}</option>
+        <option value="silent">{{ $t('alerts.filter.silent') }}</option>
+        <option value="removed">{{ $t('alerts.filter.removed') }}</option>
       </select>
-      <input v-model="search" type="search" placeholder="Search student or device…" class="input w-52" />
+      <input v-model="search" type="search" :placeholder="$t('alerts.filter.search_placeholder')" class="input w-64 shadow-sm" />
     </div>
 
-    <div v-if="loading" class="space-y-2 p-4">
-      <div class="skeleton h-4 w-32 rounded"></div>
-      <div v-for="i in 4" :key="i" class="skeleton h-16 w-full rounded"></div>
+    <div v-if="loading" class="space-y-3">
+      <div class="skeleton h-4 w-32 rounded-md"></div>
+      <div v-for="i in 4" :key="i" class="skeleton h-16 w-full rounded-md shadow-sm"></div>
     </div>
-    <div v-else-if="enriched.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No unresolved alerts.</div>
-    <div v-else-if="filtered.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No alerts match filters.</div>
+    <div v-else-if="enriched.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('alerts.empty.no_unresolved') }}</div>
+    <div v-else-if="filtered.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('alerts.empty.no_match') }}</div>
 
-    <table v-else class="w-full text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800">
-      <thead class="bg-gray-50 dark:bg-gray-700 text-left text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-        <tr>
-          <th class="px-4 py-2">Student</th>
-          <th class="px-4 py-2">Device</th>
-          <th class="px-4 py-2">Type</th>
-          <th class="px-4 py-2">Score</th>
-          <th class="px-4 py-2">Triggered</th>
-          <th class="px-4 py-2"></th>
-        </tr>
-      </thead>
-      <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-        <tr v-for="a in filtered" :key="a.id" :class="a.acknowledged ? 'opacity-50' : ''">
-          <td class="px-4 py-2">
-            <RouterLink :to="`/students/${a.student_id}`" class="text-blue-600 dark:text-blue-400 hover:underline">
-              {{ a.student_name }}
-            </RouterLink>
-          </td>
-          <td class="px-4 py-2 text-gray-600 dark:text-gray-300">{{ a.device_name }}</td>
-          <td class="px-4 py-2">
-            <span :class="typeBadge(a.type)">{{ a.type }}</span>
-          </td>
-          <td class="px-4 py-2 font-mono text-gray-900 dark:text-gray-100">{{ a.score }}</td>
-          <td class="px-4 py-2 text-gray-500 dark:text-gray-400 text-xs">{{ fmtDate(a.triggered_at) }}</td>
-          <td class="px-4 py-2 text-right space-x-3">
-            <button
-              v-if="!a.acknowledged"
-              @click="acknowledge(a.id)"
-              class="text-xs text-gray-500 dark:text-gray-400 underline hover:text-gray-800 dark:hover:text-gray-200"
-            >
-              Acknowledge
-            </button>
-            <button
-              @click="resolve(a.id)"
-              class="text-xs text-red-500 underline hover:text-red-700 dark:hover:text-red-400"
-            >
-              Resolve
-            </button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+    <div v-else class="overflow-x-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md shadow-sm">
+      <table class="w-full text-sm text-left">
+        <thead class="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-slate-700/50">
+          <tr>
+            <th class="px-5 py-3">{{ $t('alerts.columns.student') }}</th>
+            <th class="px-5 py-3">{{ $t('alerts.columns.device') }}</th>
+            <th class="px-5 py-3">{{ $t('alerts.columns.type') }}</th>
+            <th class="px-5 py-3">{{ $t('alerts.columns.score') }}</th>
+            <th class="px-5 py-3">{{ $t('alerts.columns.triggered') }}</th>
+            <th class="px-5 py-3 text-right">{{ $t('alerts.columns.actions') }}</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
+          <tr v-for="a in filtered" :key="a.id" 
+              class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+              :class="a.acknowledged ? 'opacity-50 grayscale-[50%]' : ''">
+            <td class="px-5 py-3">
+              <RouterLink :to="`/students/${a.student_id}`" class="font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors">
+                {{ a.student_name }}
+              </RouterLink>
+            </td>
+            <td class="px-5 py-3 text-slate-600 dark:text-slate-300">{{ a.device_name }}</td>
+            <td class="px-5 py-3">
+              <span :class="typeBadge(a.type)">{{ a.type }}</span>
+            </td>
+            <td class="px-5 py-3 font-semibold text-slate-900 dark:text-slate-100">{{ a.score }}</td>
+            <td class="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs">{{ fmtDate(a.triggered_at) }}</td>
+            <td class="px-5 py-3 text-right space-x-4">
+              <button
+                v-if="!a.acknowledged"
+                @click="acknowledge(a.id)"
+                class="text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 transition-colors"
+              >
+                {{ $t('alerts.actions.acknowledge') }}
+              </button>
+              <button
+                @click="resolve(a.id)"
+                class="text-xs font-medium text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 transition-colors"
+              >
+                {{ $t('alerts.actions.resolve') }}
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useWsStore } from '../stores/ws'
 import { useToast } from '../composables/useToast'
@@ -103,6 +108,7 @@ const filterType = ref('')
 const toast = useToast()
 const confirm = useConfirm()
 const wsStore = useWsStore()
+const { t } = useI18n()
 
 // Subscribe to new alert events from the shared WebSocket store.
 function handleWsAlert(data: unknown) {
@@ -121,9 +127,9 @@ const enriched = computed(() =>
     const student = device ? studentMap.value.get(device.student_id) : undefined
     return {
       ...a,
-      device_name: device?.name ?? device?.udid ?? 'none',
+      device_name: device?.name ?? device?.udid ?? t('alerts.script.none'),
       student_id: student?.id ?? '',
-      student_name: student ? (student.name && student.surname ? `${student.name} ${student.surname}` : student.name ?? student.surname ?? 'none') : 'none',
+      student_name: student ? (student.name && student.surname ? `${student.name} ${student.surname}` : student.name ?? student.surname ?? t('alerts.script.none')) : t('alerts.script.none'),
     }
   })
 )
@@ -156,7 +162,7 @@ async function load() {
     for (const s of sRes.data.data as Student[]) sm.set(s.id, s)
     studentMap.value = sm
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to load alerts.')
+    toast.add(e.response?.data?.detail ?? t('alerts.script.err_load'))
   } finally {
     loading.value = false
   }
@@ -168,17 +174,17 @@ async function acknowledge(id: string) {
     const a = alerts.value.find(a => a.id === id)
     if (a) a.acknowledged = true
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to acknowledge alert.')
+    toast.add(e.response?.data?.detail ?? t('alerts.script.err_ack'))
   }
 }
 
 async function resolve(id: string) {
-  if (!(await confirm.show('Resolve this alert?'))) return
+  if (!(await confirm.show(t('alerts.script.confirm_resolve')))) return
   try {
     await api.put(`/teacher/alerts/${id}`, { resolved_at: new Date().toISOString() })
     alerts.value = alerts.value.filter(a => a.id !== id)
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to resolve alert.')
+    toast.add(e.response?.data?.detail ?? t('alerts.script.err_resolve'))
   }
 }
 

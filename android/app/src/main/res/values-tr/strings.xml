@@ -40,4 +40,14 @@
     <string name="enter_token_manually">QR kodu taratamıyorsanız, kayıt kodunu aşağıya girin:</string>
     <string name="enrollment_token">Kayıt Kodu</string>
     <string name="enroll">Kaydet</string>
+
+    <!-- Extracted Hardcoded Strings -->
+    <string name="device_admin_declined">Uyarı: Cihaz Yöneticisi reddedildi.</string>
+    <string name="device_admin_explanation">Yanlışlıkla uygulama silinmesini önlemek için lütfen Cihaz Yöneticisini etkinleştirin.</string>
+    <string name="error_unknown">Bilinmiyor</string>
+    <string name="device_admin_disable_warning">Bu uygulamayı kaldırmadan önce eğitmeninizle iletişime geçin</string>
+    <string name="content_desc_lock_image">Kilit Görseli</string>
+    <string name="content_desc_focus">Odak</string>
+    <string name="content_desc_toggle_manual">Manuel girişi değiştir</string>
+    <string name="vpn_required">İzleme için VPN onayı gereklidir.</string>
 </resources>

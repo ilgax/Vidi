@@ -1,126 +1,132 @@
 <template>
-  <div class="space-y-4">
-    <div class="flex items-center justify-between">
-      <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Teachers</h2>
-      <button @click="openCreate" class="btn-primary">+ Add teacher</button>
+  <div class="space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <h2 class="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">{{ $t('teachers.title') }}</h2>
+      <button @click="openCreate" class="btn-primary whitespace-nowrap">{{ $t('teachers.add_btn') }}</button>
     </div>
 
-    <div v-if="loading" class="space-y-2 p-4">
-      <div v-for="i in 6" :key="i" class="skeleton h-10 w-full rounded"></div>
+    <div v-if="loading" class="space-y-3">
+      <div v-for="i in 6" :key="i" class="skeleton h-12 w-full rounded-md shadow-sm"></div>
     </div>
-    <div v-else-if="teachers.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No teachers yet.</div>
+    <div v-else-if="teachers.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('teachers.empty') }}</div>
 
     <template v-else>
-      <table class="w-full text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800">
-        <thead class="bg-gray-50 dark:bg-gray-700 text-left text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-          <tr>
-            <th class="px-4 py-2">Name</th>
-            <th class="px-4 py-2">Students</th>
-            <th class="px-4 py-2">Status</th>
-            <th class="px-4 py-2">Since</th>
-            <th class="px-4 py-2"></th>
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-          <tr v-for="t in paged" :key="t.id" :class="!t.is_active ? 'opacity-50' : ''">
-            <td class="px-4 py-2 font-medium text-gray-900 dark:text-gray-100">{{ displayName(t) }}</td>
-            <td class="px-4 py-2 text-gray-500 dark:text-gray-400">{{ t.student_count }}</td>
-            <td class="px-4 py-2">
-              <span :class="t.is_active ? 'badge-green' : 'badge-gray'">
-                {{ t.is_active ? 'Active' : 'Disabled' }}
-              </span>
-            </td>
-            <td class="px-4 py-2 text-xs text-gray-400 dark:text-gray-500">{{ fmtDate(t.created_at) }}</td>
-            <td class="px-4 py-2 text-right space-x-3">
-              <button @click="openActivity(t)" class="text-xs text-blue-500 hover:text-blue-700 dark:hover:text-blue-400">Activity</button>
-              <button @click="openEdit(t)" class="text-xs text-gray-500 hover:text-gray-800 dark:hover:text-gray-200">Edit</button>
-              <button @click="toggleActive(t)" class="text-xs" :class="t.is_active ? 'text-yellow-600 hover:text-yellow-800' : 'text-green-600 hover:text-green-800'">
-                {{ t.is_active ? 'Disable' : 'Enable' }}
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      <div class="overflow-x-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md shadow-sm">
+        <table class="w-full text-sm text-left">
+          <thead class="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-slate-700/50">
+            <tr>
+              <th class="px-5 py-3">{{ $t('teachers.columns.name') }}</th>
+              <th class="px-5 py-3 w-28">{{ $t('teachers.columns.students') }}</th>
+              <th class="px-5 py-3 w-32">{{ $t('teachers.columns.status') }}</th>
+              <th class="px-5 py-3 w-40">{{ $t('teachers.columns.since') }}</th>
+              <th class="px-5 py-3 text-right">{{ $t('teachers.columns.actions') }}</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
+            <tr v-for="t in paged" :key="t.id" 
+                class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                :class="!t.is_active ? 'opacity-60 grayscale-[30%]' : ''">
+              <td class="px-5 py-3 font-medium text-slate-900 dark:text-slate-100">{{ displayName(t) }}</td>
+              <td class="px-5 py-3 font-medium text-slate-600 dark:text-slate-400">{{ t.student_count }}</td>
+              <td class="px-5 py-3">
+                <span :class="t.is_active ? 'badge-green' : 'badge-gray'">
+                  {{ t.is_active ? $t('teachers.status.active') : $t('teachers.status.disabled') }}
+                </span>
+              </td>
+              <td class="px-5 py-3 text-xs font-medium text-slate-500 dark:text-slate-400">{{ fmtDate(t.created_at) }}</td>
+              <td class="px-5 py-3 text-right space-x-4">
+                <button @click="openActivity(t)" class="text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 transition-colors">{{ $t('btn.activity') }}</button>
+                <button @click="openEdit(t)" class="text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 transition-colors">{{ $t('btn.edit') }}</button>
+                <button @click="toggleActive(t)" class="text-xs font-medium transition-colors" :class="t.is_active ? 'text-amber-600 hover:text-amber-800 dark:text-amber-500 dark:hover:text-amber-400' : 'text-emerald-600 hover:text-emerald-800 dark:text-emerald-500 dark:hover:text-emerald-400'">
+                  {{ t.is_active ? $t('btn.disable') : $t('btn.enable') }}
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
 
       <!-- Pagination -->
-      <div v-if="teachers.length > PAGE_SIZE" class="flex items-center justify-between text-xs text-gray-400">
-        <span>{{ page * PAGE_SIZE + 1 }}–{{ Math.min((page + 1) * PAGE_SIZE, teachers.length) }} of {{ teachers.length }}</span>
-        <div class="flex gap-1">
-          <button @click="page--" :disabled="page === 0" class="px-2 py-0.5 border border-gray-200 dark:border-gray-700 rounded hover:border-gray-400 disabled:opacity-30">Prev</button>
-          <button @click="page++" :disabled="(page + 1) * PAGE_SIZE >= teachers.length" class="px-2 py-0.5 border border-gray-200 dark:border-gray-700 rounded hover:border-gray-400 disabled:opacity-30">Next</button>
+      <div v-if="teachers.length > PAGE_SIZE" class="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400 px-1 pt-2">
+        <span>{{ $t('teachers.pagination', { start: page * PAGE_SIZE + 1, end: Math.min((page + 1) * PAGE_SIZE, teachers.length), total: teachers.length }) }}</span>
+        <div class="flex gap-2">
+          <button @click="page--" :disabled="page === 0" class="px-3 py-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded shadow-sm hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors disabled:opacity-50 disabled:pointer-events-none text-slate-700 dark:text-slate-300">{{ $t('btn.previous') }}</button>
+          <button @click="page++" :disabled="(page + 1) * PAGE_SIZE >= teachers.length" class="px-3 py-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded shadow-sm hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors disabled:opacity-50 disabled:pointer-events-none text-slate-700 dark:text-slate-300">{{ $t('btn.next') }}</button>
         </div>
       </div>
     </template>
 
     <!-- Create modal -->
-    <div v-if="showCreate" class="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-      <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-6 w-full max-w-sm space-y-4">
-        <h3 class="font-semibold text-gray-900 dark:text-gray-100">New teacher</h3>
-        <div class="grid grid-cols-2 gap-3">
+    <div v-if="showCreate" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+      <div class="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-xl p-6 w-full max-w-sm space-y-5">
+        <h3 class="font-semibold text-lg text-slate-900 dark:text-white tracking-tight">{{ $t('teachers.modal.new.title') }}</h3>
+        <div class="grid grid-cols-2 gap-4">
           <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Name <span class="text-red-500">*</span></label>
-            <input v-model="form.name" type="text" class="input" />
+            <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('teachers.modal.first_name') }} <span class="text-rose-500">*</span></label>
+            <input v-model="form.name" type="text" class="input shadow-sm" placeholder="Jane" />
           </div>
           <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Surname</label>
-            <input v-model="form.surname" type="text" class="input" />
+            <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('teachers.modal.last_name') }}</label>
+            <input v-model="form.surname" type="text" class="input shadow-sm" placeholder="Smith" />
           </div>
         </div>
         <div>
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Password <span class="text-red-500">*</span></label>
-          <input v-model="form.password" type="password" class="input" autocomplete="new-password" />
+          <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('teachers.modal.password') }} <span class="text-rose-500">*</span></label>
+          <input v-model="form.password" type="password" class="input shadow-sm" autocomplete="new-password" placeholder="••••••••" />
         </div>
-        <p v-if="formError" class="text-sm text-red-600 dark:text-red-400">{{ formError }}</p>
-        <div class="flex justify-end gap-2">
-          <button @click="closeModals" class="btn-secondary">Cancel</button>
-          <button @click="submitCreate" :disabled="saving" class="btn-primary">{{ saving ? 'Creating…' : 'Create' }}</button>
+        <p v-if="formError" class="text-sm font-medium text-rose-600 dark:text-rose-400">{{ formError }}</p>
+        <div class="flex justify-end gap-3 pt-2">
+          <button @click="closeModals" class="btn-secondary">{{ $t('btn.cancel') }}</button>
+          <button @click="submitCreate" :disabled="saving" class="btn-primary">{{ saving ? $t('teachers.modal.new.btn_creating') : $t('teachers.modal.new.btn_create') }}</button>
         </div>
       </div>
     </div>
 
     <!-- Edit modal -->
-    <div v-if="showEdit && editTarget" class="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-      <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-6 w-full max-w-sm space-y-4">
-        <h3 class="font-semibold text-gray-900 dark:text-gray-100">Edit {{ displayName(editTarget) }}</h3>
-        <div class="grid grid-cols-2 gap-3">
+    <div v-if="showEdit && editTarget" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+      <div class="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-xl p-6 w-full max-w-sm space-y-5">
+        <h3 class="font-semibold text-lg text-slate-900 dark:text-white tracking-tight">{{ $t('teachers.modal.edit.title', { name: displayName(editTarget) }) }}</h3>
+        <div class="grid grid-cols-2 gap-4">
           <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Name</label>
-            <input v-model="form.name" type="text" class="input" />
+            <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('teachers.modal.first_name') }}</label>
+            <input v-model="form.name" type="text" class="input shadow-sm" />
           </div>
           <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Surname</label>
-            <input v-model="form.surname" type="text" class="input" />
+            <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('teachers.modal.last_name') }}</label>
+            <input v-model="form.surname" type="text" class="input shadow-sm" />
           </div>
         </div>
         <div>
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">New password <span class="text-xs font-normal text-gray-400">(leave blank to keep)</span></label>
-          <input v-model="form.password" type="password" class="input" autocomplete="new-password" />
+          <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('teachers.modal.edit.new_password') }} <span class="text-[10px] font-normal text-slate-400 dark:text-slate-500 lowercase">{{ $t('teachers.modal.edit.leave_blank') }}</span></label>
+          <input v-model="form.password" type="password" class="input shadow-sm" autocomplete="new-password" placeholder="••••••••" />
         </div>
-        <p v-if="formError" class="text-sm text-red-600 dark:text-red-400">{{ formError }}</p>
-        <div class="flex justify-end gap-2">
-          <button @click="closeModals" class="btn-secondary">Cancel</button>
-          <button @click="submitEdit" :disabled="saving" class="btn-primary">{{ saving ? 'Saving…' : 'Save' }}</button>
+        <p v-if="formError" class="text-sm font-medium text-rose-600 dark:text-rose-400">{{ formError }}</p>
+        <div class="flex justify-end gap-3 pt-2">
+          <button @click="closeModals" class="btn-secondary">{{ $t('btn.cancel') }}</button>
+          <button @click="submitEdit" :disabled="saving" class="btn-primary">{{ saving ? $t('btn.saving') : $t('btn.save_changes') }}</button>
         </div>
       </div>
     </div>
 
     <!-- Activity modal -->
-    <div v-if="showActivity && activityTarget" class="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-      <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-6 w-full max-w-lg space-y-4">
-        <div class="flex items-center justify-between">
-          <h3 class="font-semibold text-gray-900 dark:text-gray-100">Activity · {{ displayName(activityTarget) }}</h3>
-          <button @click="closeModals" class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 text-lg leading-none">✕</button>
+    <div v-if="showActivity && activityTarget" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+      <div class="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-xl p-6 w-full max-w-lg space-y-5">
+        <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+          <h3 class="font-semibold text-slate-900 dark:text-white tracking-tight">{{ $t('teachers.activity.title', { name: displayName(activityTarget) }) }}</h3>
+          <button @click="closeModals" class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors p-1" :title="$t('btn.close')">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
+          </button>
         </div>
-        <div v-if="activityLoading" class="space-y-2">
-          <div v-for="i in 3" :key="i" class="skeleton h-6 w-full rounded"></div>
+        <div v-if="activityLoading" class="space-y-3">
+          <div v-for="i in 3" :key="i" class="skeleton h-8 w-full rounded-md shadow-sm"></div>
         </div>
-        <div v-else-if="activity.length === 0" class="text-sm text-gray-400 dark:text-gray-500">No activity recorded yet.</div>
-        <div v-else class="max-h-96 overflow-y-auto divide-y divide-gray-100 dark:divide-gray-700">
-          <div v-for="(item, i) in activity" :key="i" class="py-2 flex items-start gap-3">
-            <span :class="typeDot(item.type)" class="mt-1 shrink-0 w-2 h-2 rounded-full"></span>
+        <div v-else-if="activity.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic text-center py-4 bg-slate-50 dark:bg-slate-800/50 rounded border border-slate-100 dark:border-slate-800">{{ $t('teachers.activity.empty') }}</div>
+        <div v-else class="max-h-96 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/50 pr-2">
+          <div v-for="(item, i) in activity" :key="i" class="py-3 flex items-start gap-3">
+            <span :class="typeDot(item.type)" class="mt-1.5 shrink-0 w-2 h-2 rounded-full ring-2 ring-white dark:ring-slate-900"></span>
             <div class="flex-1 min-w-0">
-              <p class="text-sm text-gray-800 dark:text-gray-200">{{ item.description }}</p>
-              <p class="text-xs text-gray-400 dark:text-gray-500 mt-0.5">{{ fmtDate(item.at) }}</p>
+              <p class="text-sm font-medium text-slate-800 dark:text-slate-200">{{ item.description }}</p>
+              <p class="text-[10px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider mt-1">{{ fmtDate(item.at) }}</p>
             </div>
           </div>
         </div>
@@ -131,6 +137,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
@@ -161,6 +168,7 @@ const paged = computed(() => {
 })
 const toast = useToast()
 const confirm = useConfirm()
+const { t } = useI18n()
 
 const showCreate = ref(false)
 const showEdit = ref(false)
@@ -174,9 +182,9 @@ const form = ref({ name: '', surname: '', password: '' })
 const formError = ref('')
 const saving = ref(false)
 
-function displayName(t: Teacher): string {
-  if (t.name && t.surname) return `${t.name} ${t.surname}`
-  return t.name ?? t.surname ?? '(unnamed)'
+function displayName(teacher: Teacher): string {
+  if (teacher.name && teacher.surname) return `${teacher.name} ${teacher.surname}`
+  return teacher.name ?? teacher.surname ?? t('teachers.script.unnamed')
 }
 
 function fmtDate(iso: string): string {
@@ -198,7 +206,7 @@ async function load() {
     const { data } = await api.get('/dev/teachers')
     teachers.value = data.data
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to load teachers.')
+    toast.add(e.response?.data?.detail ?? t('teachers.script.err_load'))
   } finally {
     loading.value = false
   }
@@ -210,23 +218,23 @@ function openCreate() {
   showCreate.value = true
 }
 
-function openEdit(t: Teacher) {
-  editTarget.value = t
-  form.value = { name: t.name ?? '', surname: t.surname ?? '', password: '' }
+function openEdit(teacher: Teacher) {
+  editTarget.value = teacher
+  form.value = { name: teacher.name ?? '', surname: teacher.surname ?? '', password: '' }
   formError.value = ''
   showEdit.value = true
 }
 
-async function openActivity(t: Teacher) {
-  activityTarget.value = t
+async function openActivity(teacher: Teacher) {
+  activityTarget.value = teacher
   showActivity.value = true
   activityLoading.value = true
   activity.value = []
   try {
-    const { data } = await api.get(`/dev/teachers/${t.id}/activity`)
+    const { data } = await api.get(`/dev/teachers/${teacher.id}/activity`)
     activity.value = data.data
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to load activity.')
+    toast.add(e.response?.data?.detail ?? t('teachers.script.err_activity'))
   } finally {
     activityLoading.value = false
   }
@@ -241,8 +249,8 @@ function closeModals() {
 }
 
 async function submitCreate() {
-  if (!form.value.name.trim()) { formError.value = 'Name is required.'; return }
-  if (!form.value.password) { formError.value = 'Password is required.'; return }
+  if (!form.value.name.trim()) { formError.value = t('teachers.script.err_name_req'); return }
+  if (!form.value.password) { formError.value = t('teachers.script.err_pass_req'); return }
   saving.value = true
   formError.value = ''
   try {
@@ -254,7 +262,7 @@ async function submitCreate() {
     closeModals()
     await load()
   } catch (e: any) {
-    formError.value = e.response?.data?.detail ?? 'Failed to create teacher.'
+    formError.value = e.response?.data?.detail ?? t('teachers.script.err_create')
   } finally {
     saving.value = false
   }
@@ -273,20 +281,20 @@ async function submitEdit() {
     closeModals()
     await load()
   } catch (e: any) {
-    formError.value = e.response?.data?.detail ?? 'Failed to save changes.'
+    formError.value = e.response?.data?.detail ?? t('teachers.script.err_save')
   } finally {
     saving.value = false
   }
 }
 
-async function toggleActive(t: Teacher) {
-  const action = t.is_active ? 'Disable' : 'Enable'
-  if (!(await confirm.show(`${action} teacher "${t.name} ${t.surname}"?`))) return
+async function toggleActive(teacher: Teacher) {
+  const msgKey = teacher.is_active ? 'teachers.script.confirm_disable' : 'teachers.script.confirm_enable'
+  if (!(await confirm.show(t(msgKey, { name: displayName(teacher) })))) return
   try {
-    await api.put(`/dev/teachers/${t.id}`, { is_active: !t.is_active })
+    await api.put(`/dev/teachers/${teacher.id}`, { is_active: !teacher.is_active })
     await load()
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to toggle status.')
+    toast.add(e.response?.data?.detail ?? t('teachers.script.err_toggle'))
   }
 }
 
