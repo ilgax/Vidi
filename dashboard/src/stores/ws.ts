@@ -5,6 +5,7 @@ type MessageHandler = (data: unknown) => void
 
 export const useWsStore = defineStore('ws', () => {
   const status = ref<'disconnected' | 'connecting' | 'connected'>('disconnected')
+  const pendingCount = ref(0)
 
   // Internal connection state — not reactive (no need to expose raw socket)
   let ws: WebSocket | null = null
@@ -40,6 +41,7 @@ export const useWsStore = defineStore('ws', () => {
       try {
         const msg = JSON.parse(event.data)
         if (msg.type && msg.data !== undefined) {
+          if (msg.type === 'dns_log') pendingCount.value++
           _emit(msg.type, msg.data)
         }
       } catch {
@@ -109,5 +111,5 @@ export const useWsStore = defineStore('ws', () => {
     handlers.get(type)?.delete(handler)
   }
 
-  return { status, connect, disconnect, on, off }
+  return { status, pendingCount, connect, disconnect, on, off }
 })

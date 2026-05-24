@@ -15,6 +15,8 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+var maxWSConnsPerTeacher = envInt("MAX_WS_CONNS_PER_TEACHER", 5)
+
 var upgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool {
 		return true // Nginx handles CORS
@@ -27,11 +29,12 @@ type Client struct {
 	Hub       *Hub
 	Conn      *websocket.Conn
 	TeacherID string
+	send      chan []byte
 }
 
 type Hub struct {
 	clients map[string][]*Client // teacher_id -> clients
-	mu      sync.Mutex
+	mu      sync.RWMutex
 }
 
 func NewHub() *Hub {
@@ -41,6 +44,12 @@ func NewHub() *Hub {
 }
 
 var GlobalHub = NewHub()
+
+func (h *Hub) AllowConnect(teacherID string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.clients[teacherID]) < maxWSConnsPerTeacher
+}
 
 func (h *Hub) Register(c *Client) {
 	h.mu.Lock()
@@ -56,6 +65,7 @@ func (h *Hub) Unregister(c *Client) {
 	for i, client := range clients {
 		if client == c {
 			h.clients[c.TeacherID] = append(clients[:i], clients[i+1:]...)
+			close(c.send)
 			break
 		}
 	}
@@ -66,14 +76,28 @@ func (h *Hub) Unregister(c *Client) {
 }
 
 func (h *Hub) Broadcast(teacherID string, message []byte) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.mu.RLock()
+	defer h.mu.RUnlock()
 	if clients, ok := h.clients[teacherID]; ok {
 		for _, c := range clients {
-			err := c.Conn.WriteMessage(websocket.TextMessage, message)
-			if err != nil {
-				slog.Error("ws broadcast failed", "err", err)
+			select {
+			case c.send <- message:
+			default:
+				slog.Warn("ws broadcast dropped (slow client)", "teacher_id", teacherID)
 			}
+		}
+	}
+}
+
+func (c *Client) writePump() {
+	defer func() {
+		_ = c.Conn.Close()
+	}()
+	for message := range c.send {
+		err := c.Conn.WriteMessage(websocket.TextMessage, message)
+		if err != nil {
+			slog.Error("ws write failed", "err", err, "teacher_id", c.TeacherID)
+			return
 		}
 	}
 }
@@ -101,14 +125,21 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !GlobalHub.AllowConnect(teacherID.String()) {
+		http.Error(w, "too many connections", http.StatusTooManyRequests)
+		return
+	}
+
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		slog.Error("ws upgrade failed", "err", err)
 		return
 	}
 
-	client := &Client{Hub: GlobalHub, Conn: conn, TeacherID: teacherID.String()}
+	client := &Client{Hub: GlobalHub, Conn: conn, TeacherID: teacherID.String(), send: make(chan []byte, 64)}
 	GlobalHub.Register(client)
+
+	go client.writePump()
 
 	defer func() {
 		GlobalHub.Unregister(client)

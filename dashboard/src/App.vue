@@ -36,19 +36,31 @@
         <button @click="handleLogout" class="block mt-2 text-red-500 hover:text-red-700 dark:hover:text-red-400">
           Log out
         </button>
-        <button
-          @click="toggle"
-          class="flex items-center gap-1.5 mt-3 text-gray-400 dark:text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
-          :title="isDark ? 'Switch to light mode' : 'Switch to dark mode'"
-        >
-          <svg v-if="isDark" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="4"/>
-            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
-          </svg>
-          <svg v-else xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
-          </svg>
-        </button>
+        <div class="flex items-center justify-between mt-3">
+          <div class="flex items-center gap-2">
+            <span v-if="wsStore.status === 'connected'" class="h-2 w-2 rounded-full bg-green-500 animate-pulse" title="Connected"></span>
+            <svg v-else-if="wsStore.status === 'connecting'" class="animate-spin h-3 w-3 text-yellow-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" title="Connecting">
+              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+            </svg>
+            <span v-else class="h-2 w-2 rounded-full bg-red-500" title="Disconnected"></span>
+            <span class="text-xs text-gray-500 dark:text-gray-400 capitalize">{{ wsStore.status }}</span>
+            <button v-if="wsStore.status === 'disconnected'" @click="auth.token && wsStore.connect(auth.token)" class="text-xs text-blue-500 hover:underline">Reconnect</button>
+          </div>
+          <button
+            @click="toggle"
+            class="flex items-center gap-1.5 text-gray-400 dark:text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+            :title="isDark ? 'Switch to light mode' : 'Switch to dark mode'"
+          >
+            <svg v-if="isDark" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+            </svg>
+            <svg v-else xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+            </svg>
+          </button>
+        </div>
       </div>
     </aside>
 

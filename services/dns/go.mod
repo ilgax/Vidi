@@ -5,6 +5,7 @@ go 1.26.3
 require (
 	codeberg.org/miekg/dns v0.6.74
 	github.com/getsentry/sentry-go v0.46.2
+	github.com/gorilla/websocket v1.5.3
 	github.com/jackc/pgx/v5 v5.9.2
 )
 

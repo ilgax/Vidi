@@ -6,7 +6,7 @@ COPY . .
 RUN go build -o dns-proxy .
 
 FROM alpine:3.19
-RUN apk add --no-cache ca-certificates curl
+RUN apk add --no-cache ca-certificates
 WORKDIR /app
 COPY --from=builder /app/dns-proxy .
 
