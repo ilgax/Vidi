@@ -66,10 +66,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import api from '../api'
-import { useWebSocket } from '../composables/useWebSocket'
-import { useAuthStore } from '../stores/auth'
+import { useWsStore } from '../stores/ws'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
 
@@ -103,6 +102,18 @@ const search = ref('')
 const filterType = ref('')
 const toast = useToast()
 const confirm = useConfirm()
+const wsStore = useWsStore()
+
+// Subscribe to new alert events from the shared WebSocket store.
+function handleWsAlert(data: unknown) {
+  const a = data as Alert
+  if (!alerts.value.find(x => x.id === a.id)) {
+    alerts.value.unshift(a)
+  }
+}
+
+wsStore.on('alert', handleWsAlert)
+onUnmounted(() => wsStore.off('alert', handleWsAlert))
 
 const enriched = computed(() =>
   alerts.value.map((a) => {
@@ -186,17 +197,6 @@ function typeBadge(type: string): string {
 
 onMounted(() => {
   load()
-  const token = useAuthStore().token
-  if (token) {
-    useWebSocket(token, (type, data) => {
-      if (type === 'alert') {
-        const a = data as Alert
-        if (!alerts.value.find(x => x.id === a.id)) {
-          alerts.value.unshift(a)
-        }
-      }
-    })
-  }
 })
 </script>
 

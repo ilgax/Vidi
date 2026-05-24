@@ -8,6 +8,8 @@ import (
 	"os"
 	"sync"
 
+	"core/internal/db"
+
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
@@ -86,6 +88,16 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	teacherID, err := validateJWToken(tokenString)
 	if err != nil {
 		http.Error(w, "invalid token", http.StatusUnauthorized)
+		return
+	}
+
+	// Verify the teacher account is still active. A JWT remains valid until
+	// expiry (up to 8h), so we must check the DB to catch deactivated accounts.
+	var isActive bool
+	if err := db.Pool.QueryRow(r.Context(),
+		"SELECT is_active FROM users WHERE id = $1", teacherID,
+	).Scan(&isActive); err != nil || !isActive {
+		http.Error(w, "account inactive or not found", http.StatusUnauthorized)
 		return
 	}
 

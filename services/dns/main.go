@@ -104,17 +104,38 @@ func seen(deviceID, domain string) bool {
 	dedupMu.Lock()
 	defer dedupMu.Unlock()
 
-	for k, exp := range dedup {
-		if now.After(exp) {
-			delete(dedup, k)
-		}
-	}
-
+	// Hot path: point lookup only. Expiry sweeps are handled by the
+	// background startDedupCleaner goroutine to avoid O(N) work per request.
 	if exp, ok := dedup[key]; ok && now.Before(exp) {
 		return true
 	}
 	dedup[key] = now.Add(dedupTTL)
 	return false
+}
+
+// startDedupCleaner runs a background goroutine that periodically removes
+// expired entries from the deduplication map, keeping the O(N) sweep off
+// the hot DNS-query path.
+func startDedupCleaner(stop <-chan struct{}) {
+	go func() {
+		ticker := time.NewTicker(60 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				now := time.Now()
+				dedupMu.Lock()
+				for k, exp := range dedup {
+					if now.After(exp) {
+						delete(dedup, k)
+					}
+				}
+				dedupMu.Unlock()
+			case <-stop:
+				return
+			}
+		}
+	}()
 }
 
 // ── DNS response cache ─────────────────────────────────────────────────────────
@@ -171,16 +192,36 @@ func storeCache(key string, data []byte, ttl time.Duration) {
 	cacheMu.Lock()
 	defer cacheMu.Unlock()
 
-	now := time.Now()
-	for k, e := range cache {
-		if now.After(e.created.Add(e.ttl)) {
-			delete(cache, k)
-		}
-	}
-	cache[key] = cEntry{data: data, created: now, ttl: ttl}
+	// Hot path: point insert only. Expiry sweeps are handled by the
+	// background startCacheCleaner goroutine to avoid O(N) work per request.
+	cache[key] = cEntry{data: data, created: time.Now(), ttl: ttl}
 	metricsMu.Lock()
 	cacheStores++
 	metricsMu.Unlock()
+}
+
+// startCacheCleaner runs a background goroutine that periodically removes
+// expired DNS cache entries, keeping the O(N) sweep off the hot DNS path.
+func startCacheCleaner(stop <-chan struct{}) {
+	go func() {
+		ticker := time.NewTicker(60 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				now := time.Now()
+				cacheMu.Lock()
+				for k, e := range cache {
+					if now.After(e.created.Add(e.ttl)) {
+						delete(cache, k)
+					}
+				}
+				cacheMu.Unlock()
+			case <-stop:
+				return
+			}
+		}
+	}()
 }
 
 func minTTL(msg *dns.Msg) time.Duration {
@@ -334,8 +375,10 @@ func startLogWorker() {
 			if len(batch) == 0 {
 				return
 			}
+			// Spawn each log send in its own goroutine so HTTP latency
+			// does not block the worker channel (fixes silent log drops).
 			for _, item := range batch {
-				sendSingleLog(item)
+				go sendSingleLog(item)
 			}
 			batch = nil
 		}
@@ -512,6 +555,12 @@ func main() {
 
 	startLogWorker()
 
+	// Start background goroutines to periodically sweep expired entries from
+	// the dedup and DNS response caches (keeping the hot path O(1)).
+	stopCleaners := make(chan struct{})
+	startDedupCleaner(stopCleaners)
+	startCacheCleaner(stopCleaners)
+
 	if err := initDB(); err != nil {
 		slog.Error("failed to initialize database", "err", err)
 		// The DNS proxy can still forward queries without block rules.
@@ -596,6 +645,7 @@ func main() {
 	slog.Info("shutting down dns-proxy")
 
 	close(stopBlocks)
+	close(stopCleaners)
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

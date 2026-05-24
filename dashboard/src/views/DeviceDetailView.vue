@@ -239,11 +239,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import api from '../api'
-import { useWebSocket } from '../composables/useWebSocket'
-import { useAuthStore } from '../stores/auth'
+import { useWsStore } from '../stores/ws'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
 
@@ -282,6 +281,30 @@ const lockDuration = ref(0)
 const lockMessage = ref('')
 const lockImageUrl = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
+
+const wsStore = useWsStore()
+
+// Subscribe to device-specific DNS and alert events from the shared WebSocket store.
+function handleWsDns(data: unknown) {
+  const log = data as DNSLog & { device_id: string }
+  if (log.device_id === id) {
+    dnsLogs.value.unshift(log)
+  }
+}
+
+function handleWsAlert(data: unknown) {
+  const a = data as Alert & { deviceId: string }
+  if (a.deviceId === id && !alerts.value.find(x => x.id === a.id)) {
+    alerts.value.unshift(a)
+  }
+}
+
+wsStore.on('dns_log', handleWsDns)
+wsStore.on('alert', handleWsAlert)
+onUnmounted(() => {
+  wsStore.off('dns_log', handleWsDns)
+  wsStore.off('alert', handleWsAlert)
+})
 
 const isCurrentlyLocked = (iso: string | null) => {
   if (!iso) return false
@@ -444,23 +467,6 @@ function statusBadge(status: string): string {
 
 onMounted(() => {
   load()
-  const token = useAuthStore().token
-  if (token) {
-    useWebSocket(token, (type, data) => {
-      if (type === 'dns_log') {
-        const log = data as DNSLog & { device_id: string }
-        if (log.device_id === id) {
-          dnsLogs.value.unshift(log)
-        }
-      }
-      if (type === 'alert') {
-        const a = data as Alert & { deviceId: string }
-        if (a.deviceId === id && !alerts.value.find(x => x.id === a.id)) {
-          alerts.value.unshift(a)
-        }
-      }
-    })
-  }
 })
 </script>
 

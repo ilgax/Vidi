@@ -215,13 +215,18 @@ const paged = computed(() => {
 
 async function load() {
   loading.value = true
-  const [tRes, sRes] = await Promise.all([
-    api.get('/teacher/tokens'),
-    api.get('/teacher/students'),
-  ])
-  tokens.value = tRes.data.data
-  students.value = sRes.data.data
-  loading.value = false
+  try {
+    const [tRes, sRes] = await Promise.all([
+      api.get('/teacher/tokens'),
+      api.get('/teacher/students'),
+    ])
+    tokens.value = tRes.data.data
+    students.value = sRes.data.data
+  } catch (e: any) {
+    toast.add(e.response?.data?.detail ?? 'Failed to load tokens.')
+  } finally {
+    loading.value = false
+  }
 }
 
 async function issueToken() {

@@ -40,6 +40,15 @@ func Start() {
 	})
 }
 
+type deviceRow struct {
+	id          uuid.UUID
+	udid        uuid.UUID
+	platform    string
+	lastCheckin *time.Time
+	pushToken   *string
+	studentID   uuid.UUID
+}
+
 func runMonitorTask() {
 	ctx := context.Background()
 
@@ -50,51 +59,49 @@ func runMonitorTask() {
 		slog.Error("monitor: fetch devices failed", "err", err)
 		return
 	}
-	defer rows.Close()
 
-	now := time.Now()
-	var i int
-
+	// Load all devices into memory first, then close the cursor immediately.
+	// This frees the DB connection before we make any HTTP calls or nested
+	// DB queries, preventing connection pool starvation (MaxConns=20).
+	var devices []deviceRow
 	for rows.Next() {
-		i++
-
-		var id, udid, studentID uuid.UUID
-		var platform string
-		var lastCheckin *time.Time
-		var pushToken *string
-
-		if err := rows.Scan(&id, &udid, &platform, &lastCheckin, &pushToken, &studentID); err != nil {
+		var d deviceRow
+		if err := rows.Scan(&d.id, &d.udid, &d.platform, &d.lastCheckin, &d.pushToken, &d.studentID); err != nil {
 			continue
 		}
+		devices = append(devices, d)
+	}
+	if err := rows.Err(); err != nil {
+		slog.Error("monitor: rows iteration error", "err", err)
+	}
+	rows.Close() // release connection back to pool before processing
 
+	now := time.Now()
+	for i, d := range devices {
 		// 1. Check removal (timeout since last checkin)
-		if lastCheckin != nil {
-			if removed, err := api.CheckRemoval(ctx, id); err != nil {
-				slog.Error("monitor: check removal failed", "device_id", id, "err", err)
+		if d.lastCheckin != nil {
+			if removed, err := api.CheckRemoval(ctx, d.id); err != nil {
+				slog.Error("monitor: check removal failed", "device_id", d.id, "err", err)
 			} else if removed {
-				slog.Debug("monitor: device removed", "device_id", id)
+				slog.Debug("monitor: device removed", "device_id", d.id)
 				continue
 			}
 		}
 
 		// 2. Poke silent devices
-		if lastCheckin != nil && now.Sub(*lastCheckin) > pokeThreshold {
-			_ = pokeDevice(udid.String(), platform, pushToken)
+		if d.lastCheckin != nil && now.Sub(*d.lastCheckin) > pokeThreshold {
+			_ = pokeDevice(d.udid.String(), d.platform, d.pushToken)
 		}
 
 		// 3. Score checkin (DNS silence detection during active hours)
-		if _, err := api.ScoreCheckin(ctx, id, studentID, nil); err != nil {
-			slog.Error("monitor: score checkin failed", "device_id", id, "err", err)
+		if _, err := api.ScoreCheckin(ctx, d.id, d.studentID, nil); err != nil {
+			slog.Error("monitor: score checkin failed", "device_id", d.id, "err", err)
 		}
 
 		// 4. Batch cooldown to avoid DB spike
-		if i%batchSize == 0 {
+		if (i+1)%batchSize == 0 {
 			time.Sleep(1 * time.Second)
 		}
-	}
-
-	if err := rows.Err(); err != nil {
-		slog.Error("monitor: rows iteration error", "err", err)
 	}
 }
 

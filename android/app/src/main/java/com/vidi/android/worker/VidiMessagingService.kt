@@ -1,5 +1,10 @@
 package com.vidi.android.worker
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.google.firebase.messaging.FirebaseMessagingService
@@ -35,16 +40,46 @@ class VidiMessagingService : FirebaseMessagingService() {
         val deviceStore = DeviceStore(applicationContext)
         scope.launch {
             deviceStore.saveLockState(until ?: "indefinite", imageUrl)
-            
-            // Start LockActivity
-            val intent = Intent(applicationContext, LockActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
+            // On Android 10+ (API 29+), background startActivity() is blocked by the OS.
+            // The approved pattern is to post a high-priority notification with a
+            // fullScreenIntent, which the OS promotes to a foreground activity.
+            val lockIntent = Intent(applicationContext, LockActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 putExtra("until", until)
                 putExtra("message", customMsg)
                 putExtra("image_url", imageUrl)
             }
-            startActivity(intent)
+            val fullScreenPendingIntent = PendingIntent.getActivity(
+                applicationContext,
+                0,
+                lockIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val channelId = "vidi_lock_channel"
+            val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (nm.getNotificationChannel(channelId) == null) {
+                val channel = NotificationChannel(
+                    channelId,
+                    "Device Lock",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply { description = "Remote device lock notifications" }
+                nm.createNotificationChannel(channel)
+            }
+
+            val notification = Notification.Builder(applicationContext, channelId)
+                .setSmallIcon(android.R.drawable.ic_lock_lock)
+                .setContentTitle("Device Locked")
+                .setContentText(customMsg ?: "Your device has been locked by your teacher.")
+                .setPriority(Notification.PRIORITY_HIGH)
+                .setCategory(Notification.CATEGORY_ALARM)
+                .setFullScreenIntent(fullScreenPendingIntent, true)
+                .setAutoCancel(false)
+                .setOngoing(true)
+                .build()
+
+            nm.notify(1001, notification)
         }
     }
 
