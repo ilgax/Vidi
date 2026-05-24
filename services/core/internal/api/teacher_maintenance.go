@@ -58,5 +58,5 @@ func HandleTeacherSetMaintenance(w http.ResponseWriter, r *http.Request) {
 	go auditEvent(r.Context(), t.ID.String(), t.Role,
 		"maintenance_set", "system", "maintenance_mode")
 
-	writeJSON(w, http.StatusOK, maintenanceResponse{Enabled: body.Enabled})
+	writeJSON(w, http.StatusOK, maintenanceResponse(body))
 }
