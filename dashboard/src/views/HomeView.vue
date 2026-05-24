@@ -175,10 +175,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import api from '../api'
-import { useWebSocket } from '../composables/useWebSocket'
-import { useAuthStore } from '../stores/auth'
+import { useWsStore } from '../stores/ws'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
 
@@ -221,6 +220,22 @@ interface DnsLogEntry {
 const DNS_PAGE = 15
 const toast = useToast()
 const confirm = useConfirm()
+const wsStore = useWsStore()
+
+// Subscribe to live DNS log events from the shared WebSocket store.
+function handleWsMessage(data: unknown) {
+  const log = data as DnsLogEntry
+  if (dnsPaused.value) {
+    pendingLogs.value.unshift(log)
+    if (pendingLogs.value.length > 50) pendingLogs.value.pop()
+  } else {
+    liveDnsLogs.value.unshift(log)
+    if (liveDnsLogs.value.length > 500) liveDnsLogs.value.pop()
+  }
+}
+
+wsStore.on('dns_log', handleWsMessage)
+onUnmounted(() => wsStore.off('dns_log', handleWsMessage))
 
 const loading = ref(true)
 const studentCount = ref(0)
@@ -300,22 +315,6 @@ onMounted(async () => {
     toast.add(e.response?.data?.detail ?? 'Failed to load dashboard data.')
   } finally {
     loading.value = false
-  }
-
-  const token = useAuthStore().token
-  if (token) {
-    useWebSocket(token, (type, data) => {
-      if (type === 'dns_log') {
-        const log = data as DnsLogEntry
-        if (dnsPaused.value) {
-          pendingLogs.value.unshift(log)
-          if (pendingLogs.value.length > 50) pendingLogs.value.pop()
-        } else {
-          liveDnsLogs.value.unshift(log)
-          if (liveDnsLogs.value.length > 500) liveDnsLogs.value.pop()
-        }
-      }
-    })
   }
 })
 

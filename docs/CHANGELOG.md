@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.6.0] - 2026-05-24
+### Added
+- **Performance Indexes**: Implemented target indexes on high-frequency query fields (`alerts.device_id`, `block_rules.student_id`, `block_rules.created_by`, `devices.student_id`) via Alembic migration `a8f3c2e1d0b9`.
+
+### Changed
+- **Android Immersive Lock**: Upgraded FCM lock commands to trigger high-priority `fullScreenIntent` alerts, ensuring lock screens wake up sleeping devices. Declared standard `USE_FULL_SCREEN_INTENT` permission.
+- **Silence Scoring Tuning**: Adjusted `SCORE_DNS_SILENCE` weight from 2 to 3 to correctly penalize persistent lack of DNS traffic during school hours.
+
+### Fixed
+- **Go Core Cursor Starvation**: Resolved background thread database locks by reading rows into local memory slices before long-running evaluation, instantly returning connection instances to the pool.
+- **Go Core Alert Idempotency**: Wired a guard condition checking for active student suspicion events before emitting new alerts, eliminating high-volume duplicate notifications.
+- **Go Core Auth Hardening**: Added teacher active validation (`is_active` DB status) within Go Core WebSocket JWT authorization flow.
+- **Go DNS Ingestion Latency**: Shifted active O(N) mutex-controlled cache sweep tasks to standard background loop cleaners and configured parallel asynchronous batch sending of DNS logs.
+- **Android VPN Consent Flow**: Restructured VpnService auto-start routines and consent dialog checks using `startForegroundService` to eliminate permission bypass scenarios.
+- **Dashboard WebSocket Leaks**: Relocated real-time subscriptions to top-level setup lifecycle scripts across Home, Alerts, StudentDetail, and DeviceDetail dashboard views to avoid lingering connections on route changes.
+- **Dashboard UI Graceful Failure**: Added full `try/catch/finally` hooks to the `load()` wrapper in token configuration views, preventing perpetual spinner animations on connection errors.
+- **Nginx Security CSP**: Stripped `'unsafe-inline'` policies from the primary `script-src` Nginx header to prevent potential cross-site scripting vectors.
+
 ## [0.5.1] - 2026-05-18
 ### Added
 - **Android VPN Auto-Start**: `VpnService` now launches automatically after QR enrollment. Removes the manual "Enable Monitoring" step — VPN starts immediately with system consent dialog on first use.

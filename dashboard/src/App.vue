@@ -103,18 +103,31 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter, RouterLink, RouterView } from 'vue-router'
 import { useAuthStore } from './stores/auth'
+import { useWsStore } from './stores/ws'
 import { useTheme } from './composables/useTheme'
 import { onForegroundMessage } from './firebase'
 import ToastContainer from './components/ToastContainer.vue'
 import ConfirmModal from './components/ConfirmModal.vue'
 
 const auth = useAuthStore()
+const wsStore = useWsStore()
 const route = useRoute()
 const router = useRouter()
 const { isDark, toggle } = useTheme()
+
+// Drive the single shared WebSocket connection from here.
+// When a token is available (login or page-refresh restore), connect.
+// When it disappears (logout), the auth store already calls wsStore.disconnect().
+watch(
+  () => auth.token,
+  (token) => {
+    if (token) wsStore.connect(token)
+  },
+  { immediate: true },
+)
 
 const sidebarOpen = ref(false)
 

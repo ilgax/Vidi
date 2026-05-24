@@ -30,10 +30,10 @@ Vidi follows a **Service-Oriented Architecture** split by traffic frequency:
 All high-frequency, latency-sensitive paths run in the Go **Core** service:
 * **`POST /api/dns/log`** — DNS log ingestion with async IP intelligence lookup
 * **`POST /api/mdm/event`** — NanoMDM webhook handler (Authenticate, TokenUpdate, Connect, CheckOut)
-* **`GET /api/ws`** — WebSocket connections with JWT Bearer token auth via query param
+* **`GET /api/ws`** — WebSocket connections with JWT Bearer token auth and user active-status verification via query param
 * **`GET /api/mdm/profile/{token}`** — iOS `.mobileconfig` enrollment profile generation
 * **Background monitor** — 1-minute scan loop: checks device removal timeouts, scores DNS silence, pokes silent devices (iOS APNS via NanoMDM, Android FCM via local Firebase Admin SDK)
-* **Scoring engine** — inline on every checkin/DNS-log/MDM-connect: IP type analysis, foreign country detection, DNS silence during active hours, prior-alert stacking. Alerts fire in-process, broadcast instantly via WebSocket, and push via Firebase Admin SDK.
+* **Scoring engine** — inline on every checkin/DNS-log/MDM-connect: IP type analysis, foreign country detection, DNS silence during active hours, and idempotent prior-alert stacking. Alerts fire in-process, broadcast instantly via WebSocket, and push via Firebase Admin SDK.
 * **Device lock/unlock** — iOS: MDM `DeviceLock` command via NanoMDM. Android: FCM silent push via Firebase Admin SDK.
 
 ### Remote Management (Locking)
@@ -50,6 +50,7 @@ Tables are managed via **Alembic (Python)** and squashed into a clean `v1_initia
 *   **`dns_logs`**: Stored as a **TimescaleDB Hypertable** for 1-year data retention with efficient compression.
 *   **`system_settings`**: Stores global flags like **Maintenance Mode**.
 *   **`devices`**: Tracks `locked_until` timestamps for remote management.
+*   **Performance Indexes**: Target indexes on foreign keys (`alerts.device_id`, `block_rules.student_id`, `block_rules.created_by`, `devices.student_id`) to accelerate dashboard loading and monitoring checks.
 
 ---
 
@@ -79,7 +80,7 @@ Following the **Wifies ARG** theme, Vidi contains hidden "Archive" entries:
 
 ## 6. Deployment Workflow
 
-1.  **Tag Release**: `git tag v0.5.0 && git push origin v0.5.0`
+1.  **Tag Release**: `git tag v0.6.0 && git push origin v0.6.0`
 2.  **Build**: GitHub Actions builds **6** Docker images and pushes to GHCR.
 3.  **Deploy**: 
     ```bash

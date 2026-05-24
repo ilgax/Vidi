@@ -82,10 +82,14 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
         onResult = { result ->
             if (result.resultCode == android.app.Activity.RESULT_OK) {
                 val intent = Intent(context, VidiVpnService::class.java)
-                context.startService(intent)
+                ContextCompat.startForegroundService(context, intent)
                 Toast.makeText(context, context.getString(R.string.monitoring_started), Toast.LENGTH_SHORT).show()
+                onEnrollSuccess()
+            } else {
+                // Student denied VPN consent — enrollment cannot proceed without monitoring
+                isProcessing = false
+                Toast.makeText(context, context.getString(R.string.vpn_required), Toast.LENGTH_LONG).show()
             }
-            onEnrollSuccess()
         }
     )
 
@@ -142,10 +146,12 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                         withContext(Dispatchers.Main) {
                             val vpnIntent = VpnService.prepare(context)
                             if (vpnIntent != null) {
+                                // System consent dialog needed — result handled in vpnLauncher
                                 vpnLauncher.launch(vpnIntent)
                             } else {
+                                // VPN already permitted, start immediately
                                 val intent = Intent(context, VidiVpnService::class.java)
-                                context.startService(intent)
+                                ContextCompat.startForegroundService(context, intent)
                                 Toast.makeText(context, context.getString(R.string.monitoring_started), Toast.LENGTH_SHORT).show()
                                 onEnrollSuccess()
                             }

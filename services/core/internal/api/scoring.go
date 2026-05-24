@@ -24,7 +24,7 @@ var (
 	scoreVpnProvider    = envInt("SCORE_VPN_PROVIDER", 3)
 	scoreForeignCountry = envInt("SCORE_FOREIGN_COUNTRY", 4)
 	scoreForeignRes     = envInt("SCORE_FOREIGN_RESIDENTIAL", 2)
-	scoreDnsSilence     = envInt("SCORE_DNS_SILENCE", 2)
+	scoreDnsSilence     = envInt("SCORE_DNS_SILENCE", 3)
 	scorePriorAlert     = envInt("SCORE_PRIOR_ALERT", 1)
 )
 
@@ -85,6 +85,13 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 	}
 
 	if score < alertThreshold {
+		return score, nil
+	}
+
+	// Idempotency guard: if there is already an active unresolved alert for
+	// this device, do not insert a duplicate. The existing alert already
+	// notified the teacher and will stay visible until resolved.
+	if hasPrior {
 		return score, nil
 	}
 
@@ -196,12 +203,13 @@ func isDeviceSilent(ctx context.Context, deviceID uuid.UUID) (bool, error) {
 		graceMins = silenceGracePeriod
 	}
 
-	var count int
+	// Use EXISTS instead of COUNT(*) to short-circuit on first matching row.
+	var hasDnsActivity bool
 	err = db.Pool.QueryRow(ctx,
-		"SELECT count(*) FROM dns_logs WHERE device_id = $1 AND queried_at > now() - INTERVAL '1 minute' * $2",
+		"SELECT EXISTS(SELECT 1 FROM dns_logs WHERE device_id = $1 AND queried_at > now() - INTERVAL '1 minute' * $2)",
 		deviceID, graceMins,
-	).Scan(&count)
-	return count == 0, err
+	).Scan(&hasDnsActivity)
+	return !hasDnsActivity, err
 }
 
 func hasUnresolvedAlert(ctx context.Context, deviceID uuid.UUID) (bool, error) {

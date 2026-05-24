@@ -1,8 +1,9 @@
-import { startAuthentication, startRegistration } from '@simplewebauthn/browser'
-import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import {startAuthentication, startRegistration} from '@simplewebauthn/browser'
+import {defineStore} from 'pinia'
+import {ref} from 'vue'
 import api from '../api'
-import { requestFcmToken } from '../firebase'
+import {requestFcmToken} from '../firebase'
+import {useWsStore} from './ws'
 
 interface User {
   id: string
@@ -111,6 +112,10 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.removeItem('token')
     localStorage.removeItem('impersonate_id')
     localStorage.removeItem('impersonate_user')
+    // Tear down the shared WebSocket immediately so deactivated sessions
+    // cannot keep receiving real-time student data.
+    const wsStore = useWsStore()
+    wsStore.disconnect()
   }
 
   return { user, token, hasPasskey, impersonateUser, login, loginWithPasskey, registerPasskey, updateAccount, deletePasskey, fetchPasskeyStatus, fetchMe, logout, startImpersonating, stopImpersonating, registerFcmToken }
