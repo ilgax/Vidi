@@ -1,0 +1,382 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"core/internal/db"
+	"core/internal/fcm"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// ── Shared device response type ───────────────────────────────────────────────
+
+type deviceResponse struct {
+	ID              string     `json:"id"`
+	StudentID       string     `json:"student_id"`
+	UDID            string     `json:"udid"`
+	Platform        string     `json:"platform"`
+	Name            *string    `json:"name"`
+	Model           *string    `json:"model"`
+	OsVersion       *string    `json:"os_version"`
+	LastCheckin     *time.Time `json:"last_checkin"`
+	LastIP          *string    `json:"last_ip"`
+	LastASN         *string    `json:"last_asn"`
+	LastIPType      *string    `json:"last_ip_type"`
+	GracePeriodMins int        `json:"grace_period_mins"`
+	Status          string     `json:"status"`
+	PushToken       *string    `json:"push_token,omitempty"`
+	LockedUntil     *time.Time `json:"locked_until"`
+	EnrolledAt      time.Time  `json:"enrolled_at"`
+}
+
+const deviceCols = `d.id, d.student_id, d.udid, d.platform, d.name, d.model, d.os_version,
+	d.last_checkin, d.last_ip, d.last_asn, d.last_ip_type, d.grace_period_mins,
+	d.status, d.push_token, d.locked_until, d.enrolled_at`
+
+func scanDevice(s scanner) (*deviceResponse, error) {
+	var d deviceResponse
+	var id, studentID uuid.UUID
+	if err := s.Scan(
+		&id, &studentID, &d.UDID, &d.Platform,
+		&d.Name, &d.Model, &d.OsVersion,
+		&d.LastCheckin, &d.LastIP, &d.LastASN, &d.LastIPType,
+		&d.GracePeriodMins, &d.Status, &d.PushToken, &d.LockedUntil, &d.EnrolledAt,
+	); err != nil {
+		return nil, err
+	}
+	d.ID = id.String()
+	d.StudentID = studentID.String()
+	return &d, nil
+}
+
+// ── GET /api/teacher/devices ──────────────────────────────────────────────────
+
+func HandleTeacherListDevices(w http.ResponseWriter, r *http.Request) {
+	t := teacherFromCtx(r.Context())
+
+	var (
+		rows pgx.Rows //nolint:gocritic
+		err  error
+	)
+	if t.Role == "dev" {
+		rows, err = db.Pool.Query(r.Context(),
+			`SELECT `+deviceCols+` FROM devices d`)
+	} else {
+		rows, err = db.Pool.Query(r.Context(),
+			`SELECT `+deviceCols+
+				` FROM devices d
+			 JOIN users u ON u.id = d.student_id
+			 WHERE u.created_by = $1`,
+			t.ID)
+	}
+	if err != nil {
+		slog.Error("list devices: query failed", "err", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+
+	devices := make([]deviceResponse, 0)
+	for rows.Next() {
+		d, err := scanDevice(rows)
+		if err != nil {
+			slog.Error("list devices: scan failed", "err", err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+		devices = append(devices, *d)
+	}
+	writeJSON(w, http.StatusOK, devices)
+}
+
+// ── GET /api/teacher/devices/{id} ────────────────────────────────────────────
+
+func HandleTeacherGetDevice(w http.ResponseWriter, r *http.Request) {
+	t := teacherFromCtx(r.Context())
+	deviceID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, "invalid device id", http.StatusBadRequest)
+		return
+	}
+
+	row := db.Pool.QueryRow(r.Context(),
+		`SELECT `+deviceCols+` FROM devices d WHERE d.id = $1`, deviceID)
+	d, err := scanDevice(row)
+	if err != nil {
+		http.Error(w, "device not found", http.StatusNotFound)
+		return
+	}
+
+	owned, err := deviceOwned(r.Context(), db.Pool, deviceID, t)
+	if err != nil || !owned {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+// ── PUT /api/teacher/devices/{id} ────────────────────────────────────────────
+
+type deviceUpdateRequest struct {
+	Name            *string `json:"name"`
+	GracePeriodMins *int    `json:"grace_period_mins"`
+	Status          *string `json:"status"`
+}
+
+func HandleTeacherUpdateDevice(w http.ResponseWriter, r *http.Request) {
+	t := teacherFromCtx(r.Context())
+	deviceID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, "invalid device id", http.StatusBadRequest)
+		return
+	}
+
+	var body deviceUpdateRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+
+	// Ownership check first.
+	owned, err := deviceOwned(r.Context(), db.Pool, deviceID, t)
+	if err != nil {
+		http.Error(w, "device not found", http.StatusNotFound)
+		return
+	}
+	if !owned {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+
+	if _, err := db.Pool.Exec(r.Context(),
+		`UPDATE devices
+		 SET    name             = COALESCE($1, name),
+		        grace_period_mins = COALESCE($2, grace_period_mins),
+		        status           = COALESCE($3, status)
+		 WHERE  id = $4`,
+		body.Name, body.GracePeriodMins, body.Status, deviceID,
+	); err != nil {
+		slog.Error("update device: exec failed", "device_id", deviceID, "err", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	row := db.Pool.QueryRow(r.Context(),
+		`SELECT `+deviceCols+` FROM devices d WHERE d.id = $1`, deviceID)
+	d, err := scanDevice(row)
+	if err != nil {
+		http.Error(w, "device not found after update", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+// ── DELETE /api/teacher/devices/{id} ─────────────────────────────────────────
+
+func HandleTeacherDeleteDevice(w http.ResponseWriter, r *http.Request) {
+	t := teacherFromCtx(r.Context())
+	deviceID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, "invalid device id", http.StatusBadRequest)
+		return
+	}
+
+	owned, err := deviceOwned(r.Context(), db.Pool, deviceID, t)
+	if err != nil {
+		http.Error(w, "device not found", http.StatusNotFound)
+		return
+	}
+	if !owned {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+
+	// Delete child rows and the device atomically via a data-modifying CTE.
+	// PostgreSQL defers FK constraint checks to end-of-statement, so the
+	// order of the CTEs does not matter.
+	_, err = db.Pool.Exec(r.Context(),
+		`WITH
+		 del_alerts AS (
+		     DELETE FROM alerts WHERE device_id = $1
+		 ),
+		 del_logs AS (
+		     DELETE FROM dns_logs WHERE device_id = $1
+		 ),
+		 nullify_tokens AS (
+		     UPDATE enrollment_tokens SET device_id = NULL WHERE device_id = $1
+		 )
+		 DELETE FROM devices WHERE id = $1`,
+		deviceID,
+	)
+	if err != nil {
+		slog.Error("delete device: exec failed", "device_id", deviceID, "err", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	go auditEvent(context.Background(), t.ID.String(), t.Role, "device_delete", "device", deviceID.String())
+	writeJSON(w, http.StatusOK, map[string]string{"deleted": deviceID.String()})
+}
+
+// ── POST /api/teacher/devices/{id}/lock ──────────────────────────────────────
+
+type deviceLockRequest struct {
+	DurationMins *int `json:"duration_mins"`
+}
+
+func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
+	t := teacherFromCtx(r.Context())
+	deviceID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, "invalid device id", http.StatusBadRequest)
+		return
+	}
+
+	var body deviceLockRequest
+	_ = json.NewDecoder(r.Body).Decode(&body)
+
+	owned, err := deviceOwned(r.Context(), db.Pool, deviceID, t)
+	if err != nil {
+		http.Error(w, "device not found", http.StatusNotFound)
+		return
+	}
+	if !owned {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+
+	var lockedUntil time.Time
+	if body.DurationMins != nil && *body.DurationMins > 0 {
+		lockedUntil = time.Now().UTC().Add(time.Duration(*body.DurationMins) * time.Minute)
+	} else {
+		lockedUntil = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
+	}
+
+	if _, err := db.Pool.Exec(r.Context(),
+		`UPDATE devices SET locked_until = $1 WHERE id = $2`,
+		lockedUntil, deviceID,
+	); err != nil {
+		slog.Error("lock device: update failed", "device_id", deviceID, "err", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	// Read device info to trigger platform-specific lock command.
+	var udid, platform string
+	var pushToken *string
+	if err := db.Pool.QueryRow(r.Context(),
+		`SELECT udid, platform, push_token FROM devices WHERE id = $1`, deviceID,
+	).Scan(&udid, &platform, &pushToken); err != nil {
+		slog.Error("lock device: read device failed", "device_id", deviceID, "err", err)
+		http.Error(w, "device not found", http.StatusNotFound)
+		return
+	}
+
+	sendDeviceLockCommand(r.Context(), deviceID, udid, platform, pushToken, lockedUntil)
+	go auditEvent(context.Background(), t.ID.String(), t.Role, "device_lock", "device", deviceID.String())
+
+	row := db.Pool.QueryRow(r.Context(),
+		`SELECT `+deviceCols+` FROM devices d WHERE d.id = $1`, deviceID)
+	d, err := scanDevice(row)
+	if err != nil {
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+// ── POST /api/teacher/devices/{id}/unlock ────────────────────────────────────
+
+func HandleTeacherUnlockDevice(w http.ResponseWriter, r *http.Request) {
+	t := teacherFromCtx(r.Context())
+	deviceID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, "invalid device id", http.StatusBadRequest)
+		return
+	}
+
+	owned, err := deviceOwned(r.Context(), db.Pool, deviceID, t)
+	if err != nil {
+		http.Error(w, "device not found", http.StatusNotFound)
+		return
+	}
+	if !owned {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+
+	if _, err := db.Pool.Exec(r.Context(),
+		`UPDATE devices SET locked_until = NULL WHERE id = $1`, deviceID,
+	); err != nil {
+		slog.Error("unlock device: update failed", "device_id", deviceID, "err", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	var pushToken *string
+	if err := db.Pool.QueryRow(r.Context(),
+		`SELECT push_token FROM devices WHERE id = $1`, deviceID,
+	).Scan(&pushToken); err == nil && pushToken != nil && *pushToken != "" {
+		SafeGo(func() {
+			fcm.SendSilent(context.Background(), *pushToken, map[string]string{"action": "unlock"})
+		})
+	}
+
+	go auditEvent(context.Background(), t.ID.String(), t.Role, "device_unlock", "device", deviceID.String())
+
+	row := db.Pool.QueryRow(r.Context(),
+		`SELECT `+deviceCols+` FROM devices d WHERE d.id = $1`, deviceID)
+	d, err := scanDevice(row)
+	if err != nil {
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+// ── sendDeviceLockCommand ─────────────────────────────────────────────────────
+// Extracted for testability: triggers the platform-specific lock command.
+// For iOS it enqueues a NanoMDM DeviceLock. For Android it sends FCM.
+
+// newHTTPRequest is a variable so tests can inject a failing constructor.
+var newHTTPRequest = http.NewRequestWithContext
+
+func sendDeviceLockCommand(ctx context.Context, deviceID uuid.UUID, udid, platform string, pushToken *string, lockedUntil time.Time) {
+	switch platform {
+	case "ios":
+		url := fmt.Sprintf("%s/v1/enqueue/%s/DeviceLock", nanomdmApiUrl, udid)
+		req, err := newHTTPRequest(ctx, http.MethodPost, url, nil)
+		if err != nil {
+			slog.Error("lock: build MDM request failed", "err", err)
+			return
+		}
+		if nanomdmApiKey != "" {
+			req.SetBasicAuth("nanomdm", nanomdmApiKey)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			slog.Error("lock: MDM enqueue failed", "udid", udid, "err", err)
+			return
+		}
+		_ = resp.Body.Close()
+		slog.Info("lock: MDM DeviceLock enqueued", "udid", udid)
+
+	case "android":
+		if pushToken != nil && *pushToken != "" {
+			payload := map[string]string{
+				"action": "lock",
+				"until":  lockedUntil.Format(time.RFC3339),
+			}
+			SafeGo(func() { fcm.SendSilent(context.Background(), *pushToken, payload) })
+			slog.Info("lock: FCM push sent", "device_id", deviceID)
+		}
+	}
+}

@@ -81,6 +81,36 @@ func main() {
 		r.Get("/internal/dns-stream", api.HandleDnsStream)
 	})
 
+	// ── Teacher-facing endpoints (JWT required) ────────────────────────────────
+	r.Group(func(r chi.Router) {
+		r.Use(middleware.Timeout(60 * time.Second))
+		r.Use(api.RequireTeacher)
+
+		// Devices
+		r.Get("/api/teacher/devices", api.HandleTeacherListDevices)
+		r.Get("/api/teacher/devices/{id}", api.HandleTeacherGetDevice)
+		r.Put("/api/teacher/devices/{id}", api.HandleTeacherUpdateDevice)
+		r.Delete("/api/teacher/devices/{id}", api.HandleTeacherDeleteDevice)
+		r.Post("/api/teacher/devices/{id}/lock", api.HandleTeacherLockDevice)
+		r.Post("/api/teacher/devices/{id}/unlock", api.HandleTeacherUnlockDevice)
+
+		// Block rules
+		r.Get("/api/teacher/blocks", api.HandleTeacherListBlocks)
+		r.Post("/api/teacher/blocks", api.HandleTeacherCreateBlock)
+		r.Delete("/api/teacher/blocks/{id}", api.HandleTeacherDeleteBlock)
+
+		// Alerts
+		r.Get("/api/teacher/alerts", api.HandleTeacherListAlerts)
+		r.Put("/api/teacher/alerts/{id}", api.HandleTeacherUpdateAlert)
+
+		// Maintenance mode
+		r.Get("/api/teacher/maintenance", api.HandleTeacherGetMaintenance)
+		r.Post("/api/teacher/maintenance", api.HandleTeacherSetMaintenance)
+	})
+
+	// Enrollment — no auth; short-lived token is the credential
+	r.Post("/api/mdm/enroll", api.HandleEnroll)
+
 	r.Get("/api/ws", api.HandleWebSocket)
 
 	sentryMiddleware := sentryhttp.New(sentryhttp.Options{

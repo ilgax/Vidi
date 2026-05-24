@@ -1,0 +1,806 @@
+package api
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"core/internal/db"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/assert"
+)
+
+// ── helpers ───────────────────────────────────────────────────────────────────
+
+func deviceScanFn(id, studentID uuid.UUID) func(...any) error {
+	return func(dest ...any) error {
+		*dest[0].(*uuid.UUID) = id
+		*dest[1].(*uuid.UUID) = studentID
+		*dest[2].(*string) = "udid-123"
+		*dest[3].(*string) = "android"
+		*dest[4].(**string) = nil    // name
+		*dest[5].(**string) = nil    // model
+		*dest[6].(**string) = nil    // os_version
+		*dest[7].(**time.Time) = nil // last_checkin
+		*dest[8].(**string) = nil    // last_ip
+		*dest[9].(**string) = nil    // last_asn
+		*dest[10].(**string) = nil   // last_ip_type
+		*dest[11].(*int) = 20
+		*dest[12].(*string) = "active"
+		*dest[13].(**string) = nil    // push_token
+		*dest[14].(**time.Time) = nil // locked_until
+		*dest[15].(*time.Time) = time.Now()
+		return nil
+	}
+}
+
+func chiCtxWithID(r *http.Request, key, val string) *http.Request {
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add(key, val)
+	return r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
+}
+
+// ── HandleTeacherListDevices ──────────────────────────────────────────────────
+
+func TestListDevices_Dev_Empty(t *testing.T) {
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryFunc: func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+			return &FuncRows{}, nil
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(httptest.NewRequest(http.MethodGet, "/api/teacher/devices", nil),
+		teacherCtx{ID: uuid.New(), Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherListDevices(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"data":[]`)
+}
+
+func TestListDevices_Teacher_One(t *testing.T) {
+	teacherID := uuid.New()
+	devID := uuid.New()
+	stuID := uuid.New()
+
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryFunc: func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+			return &FuncRows{scanFns: []func(...any) error{
+				deviceScanFn(devID, stuID),
+			}}, nil
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(httptest.NewRequest(http.MethodGet, "/api/teacher/devices", nil),
+		teacherCtx{ID: teacherID, Role: "teacher"})
+	rec := httptest.NewRecorder()
+	HandleTeacherListDevices(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), devID.String())
+}
+
+func TestListDevices_QueryError(t *testing.T) {
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryFunc: func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+			return nil, &SimpleError{msg: "db down"}
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(httptest.NewRequest(http.MethodGet, "/", nil),
+		teacherCtx{ID: uuid.New(), Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherListDevices(rec, req)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+func TestListDevices_ScanError(t *testing.T) {
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryFunc: func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+			return &FuncRows{scanFns: []func(...any) error{
+				func(_ ...any) error { return &SimpleError{msg: "scan fail"} },
+			}}, nil
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(httptest.NewRequest(http.MethodGet, "/", nil),
+		teacherCtx{ID: uuid.New(), Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherListDevices(rec, req)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+// ── HandleTeacherGetDevice ────────────────────────────────────────────────────
+
+func TestGetDevice_BadID(t *testing.T) {
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodGet, "/", nil), "id", "not-a-uuid"),
+		teacherCtx{Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherGetDevice(rec, req)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+func TestGetDevice_NotFound(t *testing.T) {
+	devID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFn: func(_ ...any) error { return &SimpleError{msg: "no rows"} },
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodGet, "/", nil), "id", devID.String()),
+		teacherCtx{Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherGetDevice(rec, req)
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+func TestGetDevice_Forbidden(t *testing.T) {
+	devID := uuid.New()
+	stuID := uuid.New()
+	teacherID := uuid.New()
+
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFns: []func(...any) error{
+			deviceScanFn(devID, stuID),
+			// ownership: createdBy is some other teacher
+			func(dest ...any) error { *dest[0].(*uuid.UUID) = uuid.New(); return nil },
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodGet, "/", nil), "id", devID.String()),
+		teacherCtx{ID: teacherID, Role: "teacher"})
+	rec := httptest.NewRecorder()
+	HandleTeacherGetDevice(rec, req)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+}
+
+func TestGetDevice_OK_Dev(t *testing.T) {
+	devID := uuid.New()
+	stuID := uuid.New()
+
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFn: deviceScanFn(devID, stuID),
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodGet, "/", nil), "id", devID.String()),
+		teacherCtx{ID: uuid.New(), Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherGetDevice(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), devID.String())
+}
+
+func TestGetDevice_OwnershipDBError(t *testing.T) {
+	devID := uuid.New()
+	stuID := uuid.New()
+
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFns: []func(...any) error{
+			deviceScanFn(devID, stuID),
+			func(_ ...any) error { return &SimpleError{msg: "ownership db error"} },
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodGet, "/", nil), "id", devID.String()),
+		teacherCtx{ID: uuid.New(), Role: "teacher"})
+	rec := httptest.NewRecorder()
+	HandleTeacherGetDevice(rec, req)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+}
+
+// ── HandleTeacherUpdateDevice ─────────────────────────────────────────────────
+
+func TestUpdateDevice_BadID(t *testing.T) {
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPut, "/", strings.NewReader(`{}`)), "id", "bad"),
+		teacherCtx{Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherUpdateDevice(rec, req)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+func TestUpdateDevice_BadJSON(t *testing.T) {
+	devID := uuid.New()
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPut, "/", strings.NewReader(`{invalid`)), "id", devID.String()),
+		teacherCtx{Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherUpdateDevice(rec, req)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+func TestUpdateDevice_OwnershipNotFound(t *testing.T) {
+	devID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFn: func(_ ...any) error { return &SimpleError{msg: "not found"} },
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPut, "/", strings.NewReader(`{}`)), "id", devID.String()),
+		teacherCtx{Role: "teacher"})
+	rec := httptest.NewRecorder()
+	HandleTeacherUpdateDevice(rec, req)
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+func TestUpdateDevice_Forbidden(t *testing.T) {
+	devID := uuid.New()
+	teacherID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFn: func(dest ...any) error { *dest[0].(*uuid.UUID) = uuid.New(); return nil },
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPut, "/", strings.NewReader(`{}`)), "id", devID.String()),
+		teacherCtx{ID: teacherID, Role: "teacher"})
+	rec := httptest.NewRecorder()
+	HandleTeacherUpdateDevice(rec, req)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+}
+
+func TestUpdateDevice_ExecError(t *testing.T) {
+	devID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFn: func(dest ...any) error { *dest[0].(*uuid.UUID) = uuid.New(); return nil },
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			return pgconn.CommandTag{}, &SimpleError{msg: "exec fail"}
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPut, "/", strings.NewReader(`{}`)), "id", devID.String()),
+		teacherCtx{Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherUpdateDevice(rec, req)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+func TestUpdateDevice_OK(t *testing.T) {
+	devID := uuid.New()
+	stuID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		// 1. ownership (dev: no queryRow for this)
+		// 1. Exec UPDATE succeeds
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+		// 2. SELECT after update
+		queryRowScanFn: deviceScanFn(devID, stuID),
+	}
+	defer func() { db.Pool = old }()
+
+	name := "New Name"
+	body := `{"name":"New Name"}`
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPut, "/", strings.NewReader(body)), "id", devID.String()),
+		teacherCtx{ID: uuid.New(), Role: "dev"})
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	HandleTeacherUpdateDevice(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	_ = name
+}
+
+func TestUpdateDevice_RefetchError(t *testing.T) {
+	devID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+		queryRowScanFn: func(_ ...any) error { return &SimpleError{msg: "refetch fail"} },
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPut, "/", strings.NewReader(`{}`)), "id", devID.String()),
+		teacherCtx{Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherUpdateDevice(rec, req)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+// ── HandleTeacherDeleteDevice ─────────────────────────────────────────────────
+
+func TestDeleteDevice_BadID(t *testing.T) {
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodDelete, "/", nil), "id", "bad"),
+		teacherCtx{Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherDeleteDevice(rec, req)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+func TestDeleteDevice_NotFound(t *testing.T) {
+	devID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFn: func(_ ...any) error { return &SimpleError{msg: "no rows"} },
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodDelete, "/", nil), "id", devID.String()),
+		teacherCtx{Role: "teacher"})
+	rec := httptest.NewRecorder()
+	HandleTeacherDeleteDevice(rec, req)
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+func TestDeleteDevice_Forbidden(t *testing.T) {
+	devID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFn: func(dest ...any) error { *dest[0].(*uuid.UUID) = uuid.New(); return nil },
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodDelete, "/", nil), "id", devID.String()),
+		teacherCtx{ID: uuid.New(), Role: "teacher"})
+	rec := httptest.NewRecorder()
+	HandleTeacherDeleteDevice(rec, req)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+}
+
+func TestDeleteDevice_ExecError(t *testing.T) {
+	devID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFn: func(dest ...any) error { *dest[0].(*uuid.UUID) = uuid.New(); return nil },
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			return pgconn.CommandTag{}, &SimpleError{msg: "exec fail"}
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodDelete, "/", nil), "id", devID.String()),
+		teacherCtx{Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherDeleteDevice(rec, req)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+func TestDeleteDevice_OK(t *testing.T) {
+	devID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+			return pgconn.NewCommandTag("DELETE 1"), nil
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodDelete, "/", nil), "id", devID.String()),
+		teacherCtx{ID: uuid.New(), Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherDeleteDevice(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), devID.String())
+}
+
+// ── HandleTeacherLockDevice ───────────────────────────────────────────────────
+
+func TestLockDevice_BadID(t *testing.T) {
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPost, "/", nil), "id", "bad"),
+		teacherCtx{Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherLockDevice(rec, req)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+func TestLockDevice_NotFound(t *testing.T) {
+	devID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFn: func(_ ...any) error { return &SimpleError{msg: "no rows"} },
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{}`)), "id", devID.String()),
+		teacherCtx{Role: "teacher"})
+	rec := httptest.NewRecorder()
+	HandleTeacherLockDevice(rec, req)
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+func TestLockDevice_Forbidden(t *testing.T) {
+	devID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFn: func(dest ...any) error { *dest[0].(*uuid.UUID) = uuid.New(); return nil },
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{}`)), "id", devID.String()),
+		teacherCtx{ID: uuid.New(), Role: "teacher"})
+	rec := httptest.NewRecorder()
+	HandleTeacherLockDevice(rec, req)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+}
+
+func TestLockDevice_ExecError(t *testing.T) {
+	devID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			return pgconn.CommandTag{}, &SimpleError{msg: "exec fail"}
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{}`)), "id", devID.String()),
+		teacherCtx{Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherLockDevice(rec, req)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+func TestLockDevice_ReadDeviceError(t *testing.T) {
+	devID := uuid.New()
+	execCalled := 0
+	old := db.Pool
+	db.Pool = &MockDB{
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			execCalled++
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+		queryRowScanFn: func(_ ...any) error { return &SimpleError{msg: "no rows"} },
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{}`)), "id", devID.String()),
+		teacherCtx{Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherLockDevice(rec, req)
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+func TestLockDevice_OK_Indefinite(t *testing.T) {
+	devID := uuid.New()
+	stuID := uuid.New()
+	execCount := 0
+	rowCount := 0
+	old := db.Pool
+	db.Pool = &MockDB{
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			execCount++
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+		queryRowScanFns: []func(...any) error{
+			// SELECT udid, platform, push_token
+			func(dest ...any) error {
+				rowCount++
+				*dest[0].(*string) = "udid-x"
+				*dest[1].(*string) = "android"
+				*dest[2].(**string) = nil
+				return nil
+			},
+			// SELECT final device
+			deviceScanFn(devID, stuID),
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{}`)), "id", devID.String()),
+		teacherCtx{ID: uuid.New(), Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherLockDevice(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+}
+
+func TestLockDevice_OK_WithDuration(t *testing.T) {
+	devID := uuid.New()
+	stuID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+		queryRowScanFns: []func(...any) error{
+			func(dest ...any) error {
+				*dest[0].(*string) = "udid-y"
+				*dest[1].(*string) = "ios"
+				*dest[2].(**string) = nil
+				return nil
+			},
+			deviceScanFn(devID, stuID),
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"duration_mins":30}`)), "id", devID.String()),
+		teacherCtx{ID: uuid.New(), Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherLockDevice(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+}
+
+func TestLockDevice_RefetchError(t *testing.T) {
+	devID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+		queryRowScanFns: []func(...any) error{
+			func(dest ...any) error {
+				*dest[0].(*string) = "udid"
+				*dest[1].(*string) = "android"
+				*dest[2].(**string) = nil
+				return nil
+			},
+			func(_ ...any) error { return &SimpleError{msg: "refetch fail"} },
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{}`)), "id", devID.String()),
+		teacherCtx{Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherLockDevice(rec, req)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+// ── HandleTeacherUnlockDevice ─────────────────────────────────────────────────
+
+func TestUnlockDevice_BadID(t *testing.T) {
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPost, "/", nil), "id", "bad"),
+		teacherCtx{Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherUnlockDevice(rec, req)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+func TestUnlockDevice_NotFound(t *testing.T) {
+	devID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFn: func(_ ...any) error { return &SimpleError{msg: "no rows"} },
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPost, "/", nil), "id", devID.String()),
+		teacherCtx{Role: "teacher"})
+	rec := httptest.NewRecorder()
+	HandleTeacherUnlockDevice(rec, req)
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+func TestUnlockDevice_Forbidden(t *testing.T) {
+	devID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFn: func(dest ...any) error { *dest[0].(*uuid.UUID) = uuid.New(); return nil },
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPost, "/", nil), "id", devID.String()),
+		teacherCtx{ID: uuid.New(), Role: "teacher"})
+	rec := httptest.NewRecorder()
+	HandleTeacherUnlockDevice(rec, req)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+}
+
+func TestUnlockDevice_ExecError(t *testing.T) {
+	devID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			return pgconn.CommandTag{}, &SimpleError{msg: "exec fail"}
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPost, "/", nil), "id", devID.String()),
+		teacherCtx{Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherUnlockDevice(rec, req)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+func TestUnlockDevice_OK(t *testing.T) {
+	devID := uuid.New()
+	stuID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+		queryRowScanFns: []func(...any) error{
+			// push_token query
+			func(dest ...any) error { *dest[0].(**string) = nil; return nil },
+			// final device fetch
+			deviceScanFn(devID, stuID),
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPost, "/", nil), "id", devID.String()),
+		teacherCtx{ID: uuid.New(), Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherUnlockDevice(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+}
+
+func TestUnlockDevice_RefetchError(t *testing.T) {
+	devID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+		queryRowScanFns: []func(...any) error{
+			func(dest ...any) error { *dest[0].(**string) = nil; return nil },
+			func(_ ...any) error { return &SimpleError{msg: "refetch fail"} },
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPost, "/", nil), "id", devID.String()),
+		teacherCtx{Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherUnlockDevice(rec, req)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+// ── sendDeviceLockCommand ─────────────────────────────────────────────────────
+
+func TestSendDeviceLockCommand_UnknownPlatform(t *testing.T) {
+	t.Parallel()
+	// Should not panic for unknown platform.
+	sendDeviceLockCommand(context.Background(), uuid.New(), "udid", "unknown", nil, time.Now())
+}
+
+func TestSendDeviceLockCommand_Android_NilToken(t *testing.T) {
+	t.Parallel()
+	sendDeviceLockCommand(context.Background(), uuid.New(), "udid", "android", nil, time.Now())
+}
+
+func TestSendDeviceLockCommand_Android_WithToken(t *testing.T) {
+	t.Parallel()
+	token := "fcm-token-abc"
+	// Must not panic even when FCM is not reachable in tests.
+	sendDeviceLockCommand(context.Background(), uuid.New(), "udid", "android", &token, time.Now())
+}
+
+func TestSendDeviceLockCommand_iOS_OK(t *testing.T) {
+	// Stand up a fake NanoMDM endpoint.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	// Point nanomdmApiUrl at our fake server.
+	old := nanomdmApiUrl
+	nanomdmApiUrl = srv.URL
+	defer func() { nanomdmApiUrl = old }()
+
+	sendDeviceLockCommand(context.Background(), uuid.New(), "udid-ios", "ios", nil, time.Now())
+}
+
+func TestSendDeviceLockCommand_iOS_RequestBuildError(t *testing.T) {
+	// Inject a failing newHTTPRequest to cover the err!=nil early-return branch.
+	old := newHTTPRequest
+	newHTTPRequest = func(_ context.Context, _, _ string, _ io.Reader) (*http.Request, error) {
+		return nil, &SimpleError{msg: "injected build error"}
+	}
+	defer func() { newHTTPRequest = old }()
+
+	// Must not panic.
+	sendDeviceLockCommand(context.Background(), uuid.New(), "udid", "ios", nil, time.Now())
+}
+
+func TestSendDeviceLockCommand_iOS_HTTPError(t *testing.T) {
+	// Use a closed server to force connection refused.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	url := srv.URL
+	srv.Close() // immediately close so requests fail
+
+	old := nanomdmApiUrl
+	nanomdmApiUrl = url
+	defer func() { nanomdmApiUrl = old }()
+
+	// Should log the error and return without panicking.
+	sendDeviceLockCommand(context.Background(), uuid.New(), "udid-ios", "ios", nil, time.Now())
+}
+
+func TestSendDeviceLockCommand_iOS_WithAPIKey(t *testing.T) {
+	// Cover the nanomdmApiKey != "" branch that sets BasicAuth.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, pass, ok := r.BasicAuth()
+		if !ok || user != "nanomdm" || pass != "test-key" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	oldURL := nanomdmApiUrl
+	oldKey := nanomdmApiKey
+	nanomdmApiUrl = srv.URL
+	nanomdmApiKey = "test-key"
+	defer func() {
+		nanomdmApiUrl = oldURL
+		nanomdmApiKey = oldKey
+	}()
+
+	sendDeviceLockCommand(context.Background(), uuid.New(), "udid-ios-key", "ios", nil, time.Now())
+}
+
+func TestUnlockDevice_WithPushToken(t *testing.T) {
+	devID := uuid.New()
+	stuID := uuid.New()
+	token := "push-tok-xyz"
+
+	old := db.Pool
+	db.Pool = &MockDB{
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+		queryRowScanFns: []func(...any) error{
+			// push_token query — returns a non-nil token → triggers SafeGo(FCM)
+			func(dest ...any) error { *dest[0].(**string) = &token; return nil },
+			// final device fetch
+			deviceScanFn(devID, stuID),
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPost, "/", nil), "id", devID.String()),
+		teacherCtx{ID: uuid.New(), Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherUnlockDevice(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+}

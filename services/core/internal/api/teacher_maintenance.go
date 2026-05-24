@@ -1,0 +1,62 @@
+package api
+
+import (
+	"encoding/json"
+	"log/slog"
+	"net/http"
+
+	"core/internal/db"
+)
+
+// ── GET /api/teacher/maintenance ─────────────────────────────────────────────
+
+type maintenanceResponse struct {
+	Enabled bool `json:"enabled"`
+}
+
+func HandleTeacherGetMaintenance(w http.ResponseWriter, r *http.Request) {
+	var raw json.RawMessage
+	err := db.Pool.QueryRow(r.Context(),
+		`SELECT value FROM system_settings WHERE key = 'maintenance_mode'`,
+	).Scan(&raw)
+
+	enabled := false
+	if err == nil {
+		// value is a JSON boolean stored in the JSONB column
+		_ = json.Unmarshal(raw, &enabled)
+	}
+	writeJSON(w, http.StatusOK, maintenanceResponse{Enabled: enabled})
+}
+
+// ── POST /api/teacher/maintenance ────────────────────────────────────────────
+
+type maintenanceSetRequest struct {
+	Enabled bool `json:"enabled"`
+}
+
+func HandleTeacherSetMaintenance(w http.ResponseWriter, r *http.Request) {
+	t := teacherFromCtx(r.Context())
+
+	var body maintenanceSetRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+
+	value, _ := json.Marshal(body.Enabled)
+	if _, err := db.Pool.Exec(r.Context(),
+		`INSERT INTO system_settings (key, value)
+		 VALUES ('maintenance_mode', $1)
+		 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+		string(value),
+	); err != nil {
+		slog.Error("set maintenance: exec failed", "err", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	go auditEvent(r.Context(), t.ID.String(), t.Role,
+		"maintenance_set", "system", "maintenance_mode")
+
+	writeJSON(w, http.StatusOK, maintenanceResponse{Enabled: body.Enabled})
+}
