@@ -62,7 +62,7 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
             // Focus Image in the center (Trigger for Easter Egg)
             Image(
                 painter = painterResource(id = R.drawable.focus_image),
-                contentDescription = "Focus",
+                contentDescription = stringResource(R.string.content_desc_focus),
                 modifier = Modifier
                     .size(280.dp)
                     .padding(bottom = 16.dp)

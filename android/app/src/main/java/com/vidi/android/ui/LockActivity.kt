@@ -78,7 +78,7 @@ class LockActivity : ComponentActivity() {
                         if (!imageUrl.isNullOrBlank()) {
                             AsyncImage(
                                 model = imageUrl,
-                                contentDescription = "Lock Image",
+                                contentDescription = stringResource(R.string.content_desc_lock_image),
                                 modifier = Modifier
                                     .size(250.dp)
                                     .padding(bottom = 16.dp),
@@ -87,7 +87,7 @@ class LockActivity : ComponentActivity() {
                         } else {
                             Image(
                                 painter = painterResource(id = R.drawable.focus_image),
-                                contentDescription = "Focus",
+                                contentDescription = stringResource(R.string.content_desc_focus),
                                 modifier = Modifier
                                     .size(250.dp)
                                     .padding(bottom = 16.dp),

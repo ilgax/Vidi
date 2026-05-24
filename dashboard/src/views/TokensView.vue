@@ -1,124 +1,132 @@
 <template>
-  <div class="space-y-4">
-    <div class="flex items-center justify-between">
-      <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Enrollment Tokens</h2>
-      <button @click="showIssue = true" class="btn-primary">+ Issue token</button>
+  <div class="space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <h2 class="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">{{ $t('tokens.title') }}</h2>
+      <button @click="showIssue = true" class="btn-primary whitespace-nowrap">{{ $t('tokens.issue_btn') }}</button>
     </div>
 
-    <div class="flex gap-2">
-      <select v-model="filterStatus" class="input w-36">
-        <option value="all">All</option>
-        <option value="active">Active</option>
-        <option value="used">Used</option>
-        <option value="expired">Expired</option>
+    <div class="bg-white dark:bg-slate-900 p-5 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm flex flex-wrap gap-3">
+      <select v-model="filterStatus" class="input w-40 shadow-sm">
+        <option value="all">{{ $t('tokens.filter_all') }}</option>
+        <option value="active">{{ $t('tokens.status.active') }}</option>
+        <option value="used">{{ $t('tokens.status.used') }}</option>
+        <option value="expired">{{ $t('tokens.status.expired') }}</option>
       </select>
-      <input v-model="search" type="search" placeholder="Search student…" class="input w-52" />
+      <input v-model="search" type="search" :placeholder="$t('tokens.search')" class="input w-full max-w-sm shadow-sm" />
     </div>
 
-    <div v-if="loading" class="space-y-2 p-4">
-      <div class="skeleton h-4 w-32 rounded"></div>
-      <div v-for="i in 5" :key="i" class="skeleton h-12 w-full rounded"></div>
+    <div v-if="loading" class="space-y-3">
+      <div class="skeleton h-4 w-32 rounded-md"></div>
+      <div v-for="i in 5" :key="i" class="skeleton h-12 w-full rounded-md shadow-sm"></div>
     </div>
-    <div v-else-if="filtered.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No tokens match.</div>
+    <div v-else-if="filtered.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('tokens.empty') }}</div>
 
     <template v-else>
-      <table class="w-full text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800">
-        <thead class="bg-gray-50 dark:bg-gray-700 text-left text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-          <tr>
-            <th class="px-4 py-2">Student</th>
-            <th class="px-4 py-2">Token</th>
-            <th class="px-4 py-2">Status</th>
-            <th class="px-4 py-2">Expires</th>
-            <th class="px-4 py-2"></th>
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-          <tr v-for="t in paged" :key="t.id" :class="tokenStatus(t) === 'active' ? '' : 'opacity-50'">
-            <td class="px-4 py-2">
-              <RouterLink :to="`/students/${t.student_id}`" class="text-blue-600 dark:text-blue-400 hover:underline">
-                {{ studentName(t.student_id) }}
-              </RouterLink>
-            </td>
-            <td class="px-4 py-2 font-mono text-xs text-gray-600 dark:text-gray-300">{{ t.token }}</td>
-            <td class="px-4 py-2">
-              <span :class="statusBadge(tokenStatus(t))">{{ tokenStatus(t) }}</span>
-            </td>
-            <td class="px-4 py-2 text-xs text-gray-400 dark:text-gray-500">{{ fmtDate(t.expires_at) }}</td>
-            <td class="px-4 py-2 text-right space-x-3">
-              <button
-                v-if="tokenStatus(t) === 'active'"
-                @click="openQr(t)"
-                class="text-xs text-blue-500 hover:text-blue-700 dark:hover:text-blue-400"
-              >
-                QR / Link
-              </button>
-              <button
-                @click="deleteToken(t)"
-                class="text-xs text-red-400 hover:text-red-600 dark:hover:text-red-300"
-              >
-                Delete
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      <div class="overflow-x-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md shadow-sm">
+        <table class="w-full text-sm text-left">
+          <thead class="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-slate-700/50">
+            <tr>
+              <th class="px-5 py-3">{{ $t('tokens.columns.student') }}</th>
+              <th class="px-5 py-3">{{ $t('tokens.columns.code') }}</th>
+              <th class="px-5 py-3 w-32">{{ $t('tokens.columns.status') }}</th>
+              <th class="px-5 py-3">{{ $t('tokens.columns.expires') }}</th>
+              <th class="px-5 py-3 text-right">{{ $t('tokens.columns.actions') }}</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
+            <tr v-for="t in paged" :key="t.id" 
+                class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                :class="tokenStatus(t) === 'active' ? '' : 'opacity-60 grayscale-[30%]'">
+              <td class="px-5 py-3">
+                <RouterLink :to="`/students/${t.student_id}`" class="font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors">
+                  {{ studentName(t.student_id) }}
+                </RouterLink>
+              </td>
+              <td class="px-5 py-3 font-mono text-xs font-medium text-slate-600 dark:text-slate-400">{{ t.token }}</td>
+              <td class="px-5 py-3">
+                <span :class="statusBadge(tokenStatus(t))">{{ $t(`tokens.status.${tokenStatus(t)}`) }}</span>
+              </td>
+              <td class="px-5 py-3 text-xs font-medium text-slate-500 dark:text-slate-400">{{ fmtDate(t.expires_at) }}</td>
+              <td class="px-5 py-3 text-right space-x-4">
+                <button
+                  v-if="tokenStatus(t) === 'active'"
+                  @click="openQr(t)"
+                  class="text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 transition-colors"
+                >
+                  {{ $t('btn.qr_link') }}
+                </button>
+                <button
+                  @click="deleteToken(t)"
+                  class="text-xs font-medium text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 transition-colors"
+                >
+                  {{ $t('btn.delete') }}
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
 
       <!-- Pagination -->
-      <div v-if="filtered.length > PAGE_SIZE" class="flex items-center justify-between text-xs text-gray-400">
-        <span>{{ page * PAGE_SIZE + 1 }}–{{ Math.min((page + 1) * PAGE_SIZE, filtered.length) }} of {{ filtered.length }}</span>
-        <div class="flex gap-1">
-          <button @click="page--" :disabled="page === 0" class="px-2 py-0.5 border border-gray-200 dark:border-gray-700 rounded hover:border-gray-400 disabled:opacity-30">Prev</button>
-          <button @click="page++" :disabled="(page + 1) * PAGE_SIZE >= filtered.length" class="px-2 py-0.5 border border-gray-200 dark:border-gray-700 rounded hover:border-gray-400 disabled:opacity-30">Next</button>
+      <div v-if="filtered.length > PAGE_SIZE" class="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400 px-1 pt-2">
+        <span>{{ $t('tokens.pagination', { start: page * PAGE_SIZE + 1, end: Math.min((page + 1) * PAGE_SIZE, filtered.length), total: filtered.length }) }}</span>
+        <div class="flex gap-2">
+          <button @click="page--" :disabled="page === 0" class="px-3 py-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded shadow-sm hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors disabled:opacity-50 disabled:pointer-events-none text-slate-700 dark:text-slate-300">{{ $t('btn.previous') }}</button>
+          <button @click="page++" :disabled="(page + 1) * PAGE_SIZE >= filtered.length" class="px-3 py-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded shadow-sm hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors disabled:opacity-50 disabled:pointer-events-none text-slate-700 dark:text-slate-300">{{ $t('btn.next') }}</button>
         </div>
       </div>
     </template>
 
     <!-- Issue token modal -->
-    <div v-if="showIssue" class="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-      <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-6 w-full max-w-sm space-y-4">
-        <h3 class="font-semibold text-gray-900 dark:text-gray-100">Issue enrollment token</h3>
-        <div>
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Student</label>
-          <select v-model="issueStudentId" class="input">
-            <option value="">— select —</option>
-            <option v-for="s in students" :key="s.id" :value="s.id">{{ displayName(s) }}</option>
-          </select>
+    <div v-if="showIssue" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+      <div class="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-xl p-6 w-full max-w-sm space-y-5">
+        <h3 class="font-semibold text-lg text-slate-900 dark:text-white tracking-tight">{{ $t('tokens.modal.issue.title') }}</h3>
+        <div class="space-y-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('tokens.modal.issue.student') }}</label>
+            <select v-model="issueStudentId" class="input shadow-sm">
+              <option value="">{{ $t('tokens.modal.issue.select_student') }}</option>
+              <option v-for="s in students" :key="s.id" :value="s.id">{{ displayName(s) }}</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('tokens.modal.issue.expires_in') }}</label>
+            <input v-model.number="issueExpiresIn" type="number" min="1" max="10080" class="input shadow-sm" />
+          </div>
         </div>
-        <div>
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Expires in (minutes)</label>
-          <input v-model.number="issueExpiresIn" type="number" min="1" max="10080" class="input" />
-        </div>
-        <p v-if="issueError" class="text-sm text-red-600 dark:text-red-400">{{ issueError }}</p>
-        <div class="flex justify-end gap-2">
-          <button @click="showIssue = false; issueStudentId = ''; issueExpiresIn = 15; issueError = ''" class="btn-secondary">Cancel</button>
+        <p v-if="issueError" class="text-sm font-medium text-rose-600 dark:text-rose-400">{{ issueError }}</p>
+        <div class="flex justify-end gap-3 pt-2">
+          <button @click="showIssue = false; issueStudentId = ''; issueExpiresIn = 15; issueError = ''" class="btn-secondary">{{ $t('btn.cancel') }}</button>
           <button @click="issueToken" :disabled="issuing || !issueStudentId" class="btn-primary">
-            {{ issuing ? 'Issuing…' : 'Issue' }}
+            {{ issuing ? $t('tokens.modal.issue.btn_issuing') : $t('tokens.modal.issue.btn_issue') }}
           </button>
         </div>
       </div>
     </div>
 
     <!-- QR / link modal -->
-    <div v-if="qrToken" class="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-      <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-6 w-full max-w-sm space-y-4">
-        <div class="flex items-center justify-between">
-          <h3 class="font-semibold text-gray-900 dark:text-gray-100">
-            Token for {{ studentName(qrToken!.student_id) }}
+    <div v-if="qrToken" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+      <div class="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-xl p-6 w-full max-w-sm space-y-5">
+        <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+          <h3 class="font-semibold text-slate-900 dark:text-white tracking-tight">
+            {{ $t('tokens.modal.qr.title', { name: studentName(qrToken!.student_id) }) }}
           </h3>
-          <button @click="qrToken = null" class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 text-lg leading-none">✕</button>
+          <button @click="qrToken = null" class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors p-1" :title="$t('btn.close')">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
+          </button>
         </div>
-        <div class="flex justify-center">
-          <canvas ref="qrCanvas" />
+        <div class="flex justify-center bg-white p-4 rounded-md border border-slate-100 shadow-inner">
+          <canvas ref="qrCanvas" class="max-w-full h-auto" />
         </div>
-        <div class="text-center space-y-1">
-          <p class="font-mono text-sm text-gray-700 dark:text-gray-300">{{ qrToken!.token }}</p>
-          <p class="text-xs text-gray-400 dark:text-gray-500">Expires {{ fmtDate(qrToken!.expires_at) }}</p>
+        <div class="text-center space-y-1.5 bg-slate-50 dark:bg-slate-800/50 p-3 rounded-md border border-slate-100 dark:border-slate-800">
+          <p class="font-mono text-sm font-bold text-slate-700 dark:text-slate-300 tracking-wider">{{ qrToken!.token }}</p>
+          <p class="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">{{ $t('tokens.modal.qr.expires', { date: fmtDate(qrToken!.expires_at) }) }}</p>
         </div>
         <button
           @click="copyLink(qrToken!.token)"
-          class="w-full btn-secondary text-xs"
+          class="w-full btn-secondary py-2 font-medium"
         >
-          {{ copied ? 'Copied!' : 'Copy enrollment link' }}
+          {{ copied ? $t('tokens.modal.qr.copied') : $t('tokens.modal.qr.copy_link') }}
         </button>
       </div>
     </div>
@@ -128,6 +136,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted } from 'vue'
 import QRCode from 'qrcode'
+import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
@@ -154,6 +163,7 @@ const students = ref<Student[]>([])
 const loading = ref(true)
 const toast = useToast()
 const confirm = useConfirm()
+const { t } = useI18n()
 const search = ref('')
 const filterStatus = ref<'all' | 'active' | 'used' | 'expired'>('all')
 const page = ref(0)
@@ -172,12 +182,12 @@ watch([search, filterStatus], () => { page.value = 0 })
 
 function displayName(s: Student): string {
   if (s.name && s.surname) return `${s.name} ${s.surname}`
-  return s.name ?? s.surname ?? '(unnamed)'
+  return s.name ?? s.surname ?? t('tokens.script.unnamed')
 }
 
 function studentName(id: string): string {
   const s = students.value.find(s => s.id === id)
-  return s ? displayName(s) : 'None'
+  return s ? displayName(s) : t('tokens.script.none')
 }
 
 function tokenStatus(t: Token): 'used' | 'expired' | 'active' {
@@ -223,7 +233,7 @@ async function load() {
     tokens.value = tRes.data.data
     students.value = sRes.data.data
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to load tokens.')
+    toast.add(e.response?.data?.detail ?? t('tokens.script.err_load'))
   } finally {
     loading.value = false
   }
@@ -242,19 +252,19 @@ async function issueToken() {
     issueExpiresIn.value = 15
     await load()
   } catch (e: any) {
-    issueError.value = e.response?.data?.detail ?? 'Failed to issue token.'
+    issueError.value = e.response?.data?.detail ?? t('tokens.script.err_issue')
   } finally {
     issuing.value = false
   }
 }
 
-async function deleteToken(t: Token) {
-  if (!(await confirm.show(`Delete token for ${studentName(t.student_id)}?`))) return
+async function deleteToken(token: Token) {
+  if (!(await confirm.show(t('tokens.script.confirm_delete', { name: studentName(token.student_id) })))) return
   try {
-    await api.delete(`/teacher/tokens/${t.id}`)
+    await api.delete(`/teacher/tokens/${token.id}`)
     await load()
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to delete token.')
+    toast.add(e.response?.data?.detail ?? t('tokens.script.err_delete'))
   }
 }
 

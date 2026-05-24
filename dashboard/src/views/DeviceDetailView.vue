@@ -2,25 +2,25 @@
   <div class="space-y-6">
     <!-- Breadcrumbs -->
     <div class="flex items-center gap-2">
-      <RouterLink to="/students" class="text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">← Students</RouterLink>
-      <span class="text-gray-300 dark:text-gray-600">/</span>
+      <RouterLink to="/students" class="text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition-colors">&larr; {{ $t('device_detail.breadcrumbs.students', 'Students') }}</RouterLink>
+      <span class="text-slate-300 dark:text-slate-600">/</span>
       <RouterLink
         v-if="device"
         :to="`/students/${device.student_id}`"
-        class="text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+        class="text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
       >{{ studentEmail }}</RouterLink>
-      <span class="text-gray-300 dark:text-gray-600">/</span>
-      <span class="text-sm text-gray-900 dark:text-gray-100">{{ device?.name ?? id }}</span>
+      <span class="text-slate-300 dark:text-slate-600">/</span>
+      <span class="text-sm font-semibold text-slate-900 dark:text-slate-100">{{ device?.name ?? id }}</span>
     </div>
 
     <!-- Skeleton loading -->
     <template v-if="loading">
-      <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-4 space-y-3">
+      <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 space-y-4">
         <div class="skeleton h-4 w-16"></div>
-        <div class="grid grid-cols-2 gap-x-6 gap-y-2">
-          <div v-for="i in 8" :key="i" class="space-y-1">
-            <div class="skeleton h-3 w-12"></div>
-            <div class="skeleton h-4 w-24"></div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
+          <div v-for="i in 8" :key="i" class="space-y-2">
+            <div class="skeleton h-3 w-16"></div>
+            <div class="skeleton h-4 w-32"></div>
           </div>
         </div>
       </div>
@@ -28,42 +28,42 @@
 
     <template v-else-if="device">
       <!-- Device info -->
-      <section class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-4 space-y-3">
-        <div class="flex items-center justify-between">
-          <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">Device</h3>
+      <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 md:p-6 space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+          <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('device_detail.title') }}</h3>
           <span :class="statusBadge(device.status)">{{ device.status }}</span>
         </div>
-        <dl class="grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
+        <dl class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-5 text-sm pt-2">
           <div>
-            <dt class="text-xs text-gray-500 dark:text-gray-400">Name</dt>
-            <dd class="text-gray-900 dark:text-gray-100">{{ device.name ?? 'None' }}</dd>
+            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.name') }}</dt>
+            <dd class="font-medium text-slate-900 dark:text-slate-100">{{ device.name ?? $t('device_detail.info.none') }}</dd>
           </div>
           <div>
-            <dt class="text-xs text-gray-500 dark:text-gray-400">Platform</dt>
-            <dd class="text-gray-900 dark:text-gray-100 capitalize">{{ device.platform }}</dd>
+            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.platform') }}</dt>
+            <dd class="font-medium text-slate-900 dark:text-slate-100 capitalize">{{ device.platform }}</dd>
           </div>
           <div>
-            <dt class="text-xs text-gray-500 dark:text-gray-400">Model</dt>
-            <dd class="text-gray-900 dark:text-gray-100">{{ device.model ?? 'None' }}</dd>
+            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.model') }}</dt>
+            <dd class="font-medium text-slate-900 dark:text-slate-100">{{ device.model ?? $t('device_detail.info.none') }}</dd>
           </div>
           <div>
-            <dt class="text-xs text-gray-500 dark:text-gray-400">OS version</dt>
-            <dd class="text-gray-900 dark:text-gray-100">{{ device.os_version ?? 'None' }}</dd>
+            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.os_version') }}</dt>
+            <dd class="font-medium text-slate-900 dark:text-slate-100">{{ device.os_version ?? $t('device_detail.info.none') }}</dd>
           </div>
           <div>
-            <dt class="text-xs text-gray-500 dark:text-gray-400">UDID</dt>
-            <dd class="font-mono text-xs text-gray-700 dark:text-gray-300 break-all">{{ device.udid }}</dd>
+            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.udid') }}</dt>
+            <dd class="font-medium text-slate-700 dark:text-slate-300 break-all text-xs">{{ device.udid }}</dd>
           </div>
           <div>
-            <dt class="text-xs text-gray-500 dark:text-gray-400">Enrolled</dt>
-            <dd class="text-gray-900 dark:text-gray-100">{{ fmtDate(device.enrolled_at) }}</dd>
+            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.enrolled') }}</dt>
+            <dd class="font-medium text-slate-900 dark:text-slate-100">{{ fmtDate(device.enrolled_at) }}</dd>
           </div>
           <div>
-            <dt class="text-xs text-gray-500 dark:text-gray-400">Last check-in</dt>
-            <dd class="text-gray-900 dark:text-gray-100">{{ device.last_checkin ? fmtDate(device.last_checkin) : 'None' }}</dd>
+            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.last_checkin') }}</dt>
+            <dd class="font-medium text-slate-900 dark:text-slate-100">{{ device.last_checkin ? fmtDate(device.last_checkin) : $t('device_detail.info.none') }}</dd>
           </div>
           <div>
-            <dt class="text-xs text-gray-500 dark:text-gray-400">Grace period</dt>
+            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.grace_period') }}</dt>
             <dd class="flex items-center gap-2">
               <template v-if="editingGrace">
                 <input
@@ -71,85 +71,90 @@
                   type="number"
                   min="1"
                   max="1440"
-                  class="w-20 border border-gray-300 dark:border-gray-600 rounded px-2 py-0.5 text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-400"
+                  class="w-20 border border-slate-300 dark:border-slate-600 shadow-sm rounded-md px-2 py-1 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/50"
                 />
-                <span class="text-sm text-gray-500 dark:text-gray-400">min</span>
-                <button @click="saveGrace" :disabled="savingGrace" class="text-xs text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-50">
-                  {{ savingGrace ? '…' : 'Save' }}
+                <span class="text-sm font-medium text-slate-500 dark:text-slate-400">{{ $t('device_detail.info.min') }}</span>
+                <button @click="saveGrace" :disabled="savingGrace" class="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 transition-colors disabled:opacity-50">
+                  {{ savingGrace ? $t('btn.saving') : $t('btn.save') }}
                 </button>
-                <button @click="editingGrace = false" class="text-xs text-gray-500 dark:text-gray-400 hover:underline">Cancel</button>
+                <button @click="editingGrace = false" class="text-xs font-medium text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 transition-colors">{{ $t('btn.cancel') }}</button>
               </template>
               <template v-else>
-                <span class="text-gray-900 dark:text-gray-100">{{ device.grace_period_mins }} min</span>
-                <button @click="startEditGrace" class="text-xs text-gray-400 dark:text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 underline">Edit</button>
+                <span class="font-medium text-slate-900 dark:text-slate-100">{{ device.grace_period_mins }} {{ $t('device_detail.info.min') }}</span>
+                <button @click="startEditGrace" class="text-[10px] uppercase font-bold tracking-wider text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition-colors ml-1 border border-slate-200 dark:border-slate-700 rounded px-1.5 py-0.5">{{ $t('btn.edit') }}</button>
               </template>
             </dd>
           </div>
           <div>
-            <dt class="text-xs text-gray-500 dark:text-gray-400">Last IP</dt>
-            <dd class="font-mono text-xs text-gray-700 dark:text-gray-300">{{ device.last_ip ?? 'None' }}</dd>
+            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.last_ip') }}</dt>
+            <dd class="font-medium text-slate-700 dark:text-slate-300 text-xs">{{ device.last_ip ?? $t('device_detail.info.none') }}</dd>
           </div>
           <div>
-            <dt class="text-xs text-gray-500 dark:text-gray-400">IP type</dt>
-            <dd class="text-gray-900 dark:text-gray-100">{{ device.last_ip_type ?? 'None' }}</dd>
+            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.ip_type') }}</dt>
+            <dd class="font-medium text-slate-900 dark:text-slate-100">{{ device.last_ip_type ?? $t('device_detail.info.none') }}</dd>
           </div>
           <div>
-            <dt class="text-xs text-gray-500 dark:text-gray-400">ASN</dt>
-            <dd class="font-mono text-xs text-gray-700 dark:text-gray-300">{{ device.last_asn ?? 'None' }}</dd>
+            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.asn') }}</dt>
+            <dd class="font-medium text-slate-700 dark:text-slate-300 text-xs">{{ device.last_asn ?? $t('device_detail.info.none') }}</dd>
           </div>
-          <div class="col-span-2 pt-2 border-t border-gray-100 dark:border-gray-700 mt-2">
-            <dt class="text-xs font-semibold text-gray-600 dark:text-gray-400 uppercase tracking-tight mb-2">Remote Management</dt>
-            <dd class="flex items-center gap-3">
+          
+          <div class="col-span-1 md:col-span-2 lg:col-span-3 pt-4 border-t border-slate-100 dark:border-slate-800 mt-2">
+            <dt class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-3">{{ $t('device_detail.remote.title') }}</dt>
+            <dd class="flex flex-wrap items-center gap-3">
               <template v-if="device.locked_until && isCurrentlyLocked(device.locked_until)">
-                <div class="flex-1 text-sm text-red-600 dark:text-red-400 flex items-center gap-1.5">
+                <div class="flex-1 text-sm font-medium text-rose-600 dark:text-rose-400 flex items-center gap-2 bg-rose-50 dark:bg-rose-900/10 px-4 py-2 rounded-md border border-rose-100 dark:border-rose-800/30">
                   <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
                   </svg>
-                  Locked until {{ fmtDate(device.locked_until) }}
+                  {{ $t('device_detail.remote.locked_until', { time: fmtDate(device.locked_until) }) }}
                 </div>
                 <button
                   @click="unlockDevice"
                   :disabled="locking"
-                  class="btn-secondary text-xs px-3 py-1"
-                >{{ locking ? '…' : 'Unlock Now' }}</button>
+                  class="btn-secondary whitespace-nowrap"
+                >{{ locking ? $t('device_detail.remote.unlocking') : $t('device_detail.remote.unlock') }}</button>
               </template>
               <template v-else>
-                <select
-                  v-model="lockDuration"
-                  class="text-sm border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-2 py-1"
-                >
-                  <option :value="0">Until unlocked</option>
-                  <option :value="15">15 minutes</option>
-                  <option :value="30">30 minutes</option>
-                  <option :value="60">1 hour</option>
-                  <option :value="120">2 hours</option>
-                  <option :value="240">4 hours</option>
-                </select>
-                <input
-                  v-model="lockMessage"
-                  placeholder="Lock message..."
-                  class="flex-1 text-sm border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-2 py-1"
-                />
-                <input
-                  v-model="lockImageUrl"
-                  placeholder="Image URL..."
-                  class="flex-1 text-sm border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-2 py-1"
-                />
-                <button
-                  @click="triggerFileUpload"
-                  class="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-                  title="Upload image"
-                >
-                  <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
-                  </svg>
-                </button>
-                <input type="file" ref="fileInput" class="hidden" accept="image/*" @change="handleFileUpload" />
-                <button
-                  @click="lockDevice"
-                  :disabled="locking"
-                  class="btn-primary bg-red-600 hover:bg-red-700 border-red-700 text-xs px-4 py-1"
-                >{{ locking ? '…' : 'Lock Device' }}</button>
+                <div class="flex flex-wrap items-center gap-2 w-full max-w-3xl">
+                  <select
+                    v-model="lockDuration"
+                    class="text-sm border border-slate-300 dark:border-slate-600 shadow-sm rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 w-full sm:w-auto focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500 outline-none transition-shadow"
+                  >
+                    <option :value="0">{{ $t('device_detail.remote.until_unlocked') }}</option>
+                    <option :value="15">{{ $t('device_detail.remote.durations.m15') }}</option>
+                    <option :value="30">{{ $t('device_detail.remote.durations.m30') }}</option>
+                    <option :value="60">{{ $t('device_detail.remote.durations.h1') }}</option>
+                    <option :value="120">{{ $t('device_detail.remote.durations.h2') }}</option>
+                    <option :value="240">{{ $t('device_detail.remote.durations.h4') }}</option>
+                  </select>
+                  <input
+                    v-model="lockMessage"
+                    :placeholder="$t('device_detail.remote.msg_placeholder')"
+                    class="flex-1 text-sm border border-slate-300 dark:border-slate-600 shadow-sm rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 min-w-[200px] focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500 outline-none transition-shadow"
+                  />
+                  <div class="relative flex-1 min-w-[200px] flex items-center">
+                    <input
+                      v-model="lockImageUrl"
+                      :placeholder="$t('device_detail.remote.img_placeholder')"
+                      class="w-full text-sm border border-slate-300 dark:border-slate-600 shadow-sm rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 pr-10 focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500 outline-none transition-shadow"
+                    />
+                    <button
+                      @click="triggerFileUpload"
+                      class="absolute right-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition-colors p-1"
+                      title="Upload image"
+                    >
+                      <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                      </svg>
+                    </button>
+                    <input type="file" ref="fileInput" class="hidden" accept="image/*" @change="handleFileUpload" />
+                  </div>
+                  <button
+                    @click="lockDevice"
+                    :disabled="locking"
+                    class="btn-primary bg-rose-600 hover:bg-rose-700 border-rose-700 dark:border-rose-600 focus:ring-rose-500/50 whitespace-nowrap px-5"
+                  >{{ locking ? $t('device_detail.remote.locking') : $t('device_detail.remote.lock_device') }}</button>
+                </div>
               </template>
             </dd>
           </div>
@@ -157,82 +162,94 @@
       </section>
 
       <!-- Alerts -->
-      <section v-if="alerts.length" class="space-y-2">
-        <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">Alerts</h3>
-        <div
-          v-for="a in alerts"
-          :key="a.id"
-          class="flex items-center justify-between bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded px-4 py-2 text-sm"
-        >
-          <span class="text-red-700 dark:text-red-400 font-medium">{{ a.type }}</span>
-          <span class="text-red-500 dark:text-red-400 text-xs">score {{ a.score }}</span>
-          <button
-            @click="acknowledgeAlert(a.id)"
-            class="text-xs text-red-600 dark:text-red-400 underline hover:text-red-800 dark:hover:text-red-300"
-          >Acknowledge</button>
+      <section v-if="alerts.length" class="space-y-3">
+        <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('device_detail.alerts.title') }}</h3>
+        <div class="space-y-2">
+          <div
+            v-for="a in alerts"
+            :key="a.id"
+            class="flex items-center justify-between bg-rose-50 dark:bg-rose-900/10 border border-rose-200 dark:border-rose-800/30 shadow-sm rounded-md px-5 py-3 text-sm"
+          >
+            <div class="flex items-center gap-3">
+              <span class="text-rose-700 dark:text-rose-400 font-bold tracking-tight capitalize">{{ a.type.replace('_', ' ') }}</span>
+              <span class="text-rose-500/80 dark:text-rose-400/70 text-xs font-medium bg-white dark:bg-slate-800 border border-rose-100 dark:border-rose-800/50 px-2 py-0.5 rounded-full">{{ $t('device_detail.alerts.score', { score: a.score }) }}</span>
+            </div>
+            <button
+              @click="acknowledgeAlert(a.id)"
+              class="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-300 transition-colors bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-800/50 px-3 py-1.5 rounded shadow-sm"
+            >{{ $t('device_detail.alerts.acknowledge') }}</button>
+          </div>
         </div>
       </section>
 
       <!-- DNS stats -->
-      <section v-if="dnsStats" class="space-y-3">
-        <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">DNS stats</h3>
-        <div class="grid grid-cols-3 gap-3">
-          <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 text-center">
-            <p class="text-2xl font-semibold text-gray-900 dark:text-gray-100">{{ dnsStats.total.toLocaleString() }}</p>
-            <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">Total queries</p>
+      <section v-if="dnsStats" class="space-y-4 pt-2">
+        <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('device_detail.stats.title') }}</h3>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-4 text-center">
+            <p class="text-3xl font-bold text-slate-900 dark:text-white">{{ dnsStats.total.toLocaleString() }}</p>
+            <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mt-1">{{ $t('device_detail.stats.total') }}</p>
           </div>
-          <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 text-center">
-            <p class="text-2xl font-semibold text-red-600 dark:text-red-400">{{ dnsStats.blocked.toLocaleString() }}</p>
-            <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">Blocked</p>
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-4 text-center">
+            <p class="text-3xl font-bold text-rose-600 dark:text-rose-400">{{ dnsStats.blocked.toLocaleString() }}</p>
+            <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mt-1">{{ $t('device_detail.stats.blocked') }}</p>
           </div>
-          <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 text-center">
-            <p class="text-2xl font-semibold text-gray-900 dark:text-gray-100">{{ blockRate }}%</p>
-            <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">Block rate</p>
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-4 text-center">
+            <p class="text-3xl font-bold text-slate-900 dark:text-white">{{ blockRate }}%</p>
+            <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mt-1">{{ $t('device_detail.stats.rate') }}</p>
           </div>
         </div>
-        <div v-if="dnsStats.top_domains.length" class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded">
-          <p class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide px-4 py-2 border-b border-gray-100 dark:border-gray-700">Top domains</p>
-          <table class="w-full text-sm">
-            <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-              <tr v-for="d in dnsStats.top_domains" :key="d.domain">
-                <td class="px-4 py-1.5 font-mono text-xs text-gray-900 dark:text-gray-100">{{ d.domain }}</td>
-                <td class="px-4 py-1.5 text-right text-xs text-gray-500 dark:text-gray-400">{{ d.count.toLocaleString() }}</td>
-                <td class="px-4 py-1.5 text-right">
-                  <span v-if="d.blocked_count > 0" class="badge-red">{{ d.blocked_count }} blocked</span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+        
+        <div v-if="dnsStats.top_domains.length" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md overflow-hidden">
+          <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider px-5 py-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">{{ $t('device_detail.stats.top_domains') }}</p>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+              <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
+                <tr v-for="d in dnsStats.top_domains" :key="d.domain" class="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                  <td class="px-5 py-2.5 font-medium text-slate-700 dark:text-slate-300">{{ d.domain }}</td>
+                  <td class="px-5 py-2.5 text-right font-semibold text-slate-900 dark:text-slate-100">{{ d.count.toLocaleString() }}</td>
+                  <td class="px-5 py-2.5 text-right w-32">
+                    <span v-if="d.blocked_count > 0" class="badge-red">{{ $t('device_detail.stats.blocked_count', { count: d.blocked_count }) }}</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
       <!-- DNS logs -->
-      <section class="space-y-2">
-        <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">DNS logs</h3>
-        <div v-if="dnsLogs.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No DNS logs.</div>
-        <table v-else class="w-full text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800">
-          <thead class="bg-gray-50 dark:bg-gray-700 text-left text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-            <tr>
-              <th class="px-4 py-2">Domain</th>
-              <th class="px-4 py-2">Blocked</th>
-              <th class="px-4 py-2">Time</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-            <tr v-for="l in dnsLogs" :key="l.id">
-              <td class="px-4 py-2 font-mono text-xs text-gray-900 dark:text-gray-100">{{ l.domain }}</td>
-              <td class="px-4 py-2">
-                <span v-if="l.blocked" class="badge-red">Blocked</span>
-              </td>
-              <td class="px-4 py-2 text-gray-500 dark:text-gray-400 text-xs">{{ fmtDate(l.queried_at) }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <button
-          v-if="dnsCursor !== null"
-          @click="loadMoreDns"
-          class="text-xs text-blue-600 dark:text-blue-400 hover:underline"
-        >Load more</button>
+      <section class="space-y-3 pt-2">
+        <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('device_detail.logs.title') }}</h3>
+        <div v-if="dnsLogs.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('device_detail.logs.empty') }}</div>
+        <div v-else class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+              <thead class="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-slate-700/50">
+                <tr>
+                  <th class="px-5 py-3">{{ $t('device_detail.logs.columns.domain') }}</th>
+                  <th class="px-5 py-3 w-28">{{ $t('device_detail.logs.columns.status') }}</th>
+                  <th class="px-5 py-3 w-40">{{ $t('device_detail.logs.columns.time') }}</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
+                <tr v-for="l in dnsLogs" :key="l.id" class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                  <td class="px-5 py-2.5 font-medium text-slate-700 dark:text-slate-300 break-all">{{ l.domain }}</td>
+                  <td class="px-5 py-2.5">
+                    <span v-if="l.blocked" class="badge-red">Blocked</span>
+                  </td>
+                  <td class="px-5 py-2.5 text-slate-500 dark:text-slate-400 text-xs whitespace-nowrap">{{ fmtDate(l.queried_at) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="flex justify-center pt-2" v-if="dnsCursor !== null">
+          <button
+            @click="loadMoreDns"
+            class="btn-secondary text-xs px-4 py-1.5"
+          >{{ $t('device_detail.logs.load_more') }}</button>
+        </div>
       </section>
     </template>
   </div>
@@ -241,6 +258,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useWsStore } from '../stores/ws'
 import { useToast } from '../composables/useToast'
@@ -250,6 +268,7 @@ const route = useRoute()
 const id = route.params.id as string
 const toast = useToast()
 const confirm = useConfirm()
+const { t } = useI18n()
 
 interface Device {
   id: string; student_id: string; udid: string; platform: string
@@ -341,7 +360,7 @@ const isCurrentlyLocked = (iso: string | null) => {
 
 async function lockDevice() {
   if (!device.value) return
-  if (!(await confirm.show('Lock this device?', 'Lock'))) return
+  if (!(await confirm.show(t('device_detail.script.confirm_lock'), 'Lock'))) return
   locking.value = true
   try {
     const { data } = await api.post(`/teacher/devices/${id}/lock`, { 
@@ -352,9 +371,9 @@ async function lockDevice() {
     device.value.locked_until = data.data.locked_until
     lockMessage.value = ''
     lockImageUrl.value = ''
-    toast.add('Device locked.', 'success')
+    toast.add(t('device_detail.script.locked'), 'success')
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to lock device.')
+    toast.add(e.response?.data?.detail ?? t('device_detail.script.err_lock'))
   } finally {
     locking.value = false
   }
@@ -374,7 +393,7 @@ async function handleFileUpload(event: Event) {
     })
     lockImageUrl.value = data.data
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to upload image.')
+    toast.add(e.response?.data?.detail ?? t('device_detail.script.err_upload'))
   } finally {
     locking.value = false
   }
@@ -386,14 +405,14 @@ function triggerFileUpload() {
 
 async function unlockDevice() {
   if (!device.value) return
-  if (!(await confirm.show('Unlock this device?', 'Unlock'))) return
+  if (!(await confirm.show(t('device_detail.script.confirm_unlock'), 'Unlock'))) return
   locking.value = true
   try {
     const { data } = await api.post(`/teacher/devices/${id}/unlock`)
     device.value.locked_until = data.data.locked_until
-    toast.add('Device unlocked.', 'success')
+    toast.add(t('device_detail.script.unlocked'), 'success')
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to unlock device.')
+    toast.add(e.response?.data?.detail ?? t('device_detail.script.err_unlock'))
   } finally {
     locking.value = false
   }
@@ -425,7 +444,7 @@ async function load() {
     dnsLogs.value = items
     dnsCursor.value = next_cursor
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to load device data.')
+    toast.add(e.response?.data?.detail ?? t('device_detail.script.err_load'))
   } finally {
     loading.value = false
   }
@@ -452,7 +471,7 @@ async function saveGrace() {
     device.value.grace_period_mins = data.data.grace_period_mins
     editingGrace.value = false
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to update grace period.')
+    toast.add(e.response?.data?.detail ?? t('device_detail.script.err_grace'))
   } finally {
     savingGrace.value = false
   }
@@ -465,7 +484,7 @@ async function loadMoreDns() {
     dnsLogs.value = [...dnsLogs.value, ...items]
     dnsCursor.value = next_cursor
   } catch (e: any) {
-    toast.add('Failed to load more DNS logs.')
+    toast.add(t('device_detail.script.err_load_more'))
   }
 }
 
@@ -474,7 +493,7 @@ async function acknowledgeAlert(alertId: string) {
     await api.put(`/teacher/alerts/${alertId}`, { acknowledged: true })
     alerts.value = alerts.value.filter(a => a.id !== alertId)
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to acknowledge alert.')
+    toast.add(e.response?.data?.detail ?? t('device_detail.script.err_ack'))
   }
 }
 

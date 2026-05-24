@@ -1,67 +1,70 @@
 <template>
-  <div>
-    <h1 class="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-6">Metrics</h1>
+  <div class="space-y-6">
+    <h2 class="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">{{ $t('metrics.title') }}</h2>
 
-    <div v-if="loading" class="grid grid-cols-3 gap-4 p-4">
-      <div v-for="i in 3" :key="i" class="skeleton h-24 rounded"></div>
+    <div v-if="loading" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+      <div v-for="i in 5" :key="i" class="skeleton h-24 rounded-md shadow-sm"></div>
     </div>
 
     <template v-else-if="data">
       <!-- DNS Plugin Metrics -->
-      <section class="mb-8">
-        <h2 class="text-lg font-medium text-gray-800 dark:text-gray-200 mb-3">DNS Plugin</h2>
+      <section class="space-y-4">
+        <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wide border-b border-slate-200 dark:border-slate-800 pb-2">{{ $t('metrics.dns.title') }}</h3>
         <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
-          <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-            <p class="text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">Cache Size</p>
-            <p class="mt-1 text-2xl font-semibold text-gray-900 dark:text-gray-100">{{ dns.cache_size }}</p>
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5">
+            <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('metrics.dns.cache_size') }}</p>
+            <p class="mt-1.5 text-3xl font-bold text-slate-900 dark:text-white">{{ dns.cache_size.toLocaleString() }}</p>
           </div>
-          <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-            <p class="text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">Cache Hits</p>
-            <p class="mt-1 text-2xl font-semibold text-green-600 dark:text-green-400">{{ dns.cache_hits }}</p>
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5">
+            <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('metrics.dns.cache_hits') }}</p>
+            <p class="mt-1.5 text-3xl font-bold text-emerald-600 dark:text-emerald-400">{{ dns.cache_hits.toLocaleString() }}</p>
           </div>
-          <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-            <p class="text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">Cache Misses</p>
-            <p class="mt-1 text-2xl font-semibold text-yellow-600 dark:text-yellow-400">{{ dns.cache_misses }}</p>
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5">
+            <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('metrics.dns.cache_misses') }}</p>
+            <p class="mt-1.5 text-3xl font-bold text-amber-600 dark:text-amber-400">{{ dns.cache_misses.toLocaleString() }}</p>
           </div>
-          <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-            <p class="text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">Cache Stores</p>
-            <p class="mt-1 text-2xl font-semibold text-blue-600 dark:text-blue-400">{{ dns.cache_stores }}</p>
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5">
+            <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('metrics.dns.cache_stores') }}</p>
+            <p class="mt-1.5 text-3xl font-bold text-blue-600 dark:text-blue-400">{{ dns.cache_stores.toLocaleString() }}</p>
           </div>
-          <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-            <p class="text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">Hit Rate</p>
-            <p class="mt-1 text-2xl font-semibold text-gray-900 dark:text-gray-100">{{ dns.hit_pct }}%</p>
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5">
+            <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('metrics.dns.hit_rate') }}</p>
+            <p class="mt-1.5 text-3xl font-bold text-slate-900 dark:text-white">{{ dns.hit_pct }}%</p>
           </div>
         </div>
-        <p class="mt-2 text-xs text-gray-400 dark:text-gray-500">Upstream: {{ upstream }}</p>
+        <div class="flex items-center gap-2 mt-2">
+          <span class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('metrics.dns.upstream') }}</span>
+          <span class="text-xs font-medium text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-1 rounded border border-slate-200 dark:border-slate-700">{{ upstream }}</span>
+        </div>
       </section>
 
       <!-- Backend Metrics -->
-      <section>
-        <h2 class="text-lg font-medium text-gray-800 dark:text-gray-200 mb-3">Backend</h2>
+      <section class="space-y-4 pt-4">
+        <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wide border-b border-slate-200 dark:border-slate-800 pb-2">{{ $t('metrics.backend.title') }}</h3>
         <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-          <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-            <p class="text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">Total Devices</p>
-            <p class="mt-1 text-2xl font-semibold text-gray-900 dark:text-gray-100">{{ backend.total_devices }}</p>
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-4">
+            <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('metrics.backend.total_devices') }}</p>
+            <p class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white">{{ backend.total_devices.toLocaleString() }}</p>
           </div>
-          <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-            <p class="text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">Active Devices</p>
-            <p class="mt-1 text-2xl font-semibold text-green-600 dark:text-green-400">{{ backend.active_devices }}</p>
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-4">
+            <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('metrics.backend.active_devices') }}</p>
+            <p class="mt-1.5 text-2xl font-bold text-emerald-600 dark:text-emerald-400">{{ backend.active_devices.toLocaleString() }}</p>
           </div>
-          <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-            <p class="text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">Students</p>
-            <p class="mt-1 text-2xl font-semibold text-blue-600 dark:text-blue-400">{{ backend.total_students }}</p>
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-4">
+            <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('metrics.backend.students') }}</p>
+            <p class="mt-1.5 text-2xl font-bold text-blue-600 dark:text-blue-400">{{ backend.total_students.toLocaleString() }}</p>
           </div>
-          <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-            <p class="text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">Teachers</p>
-            <p class="mt-1 text-2xl font-semibold text-purple-600 dark:text-purple-400">{{ backend.total_teachers }}</p>
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-4">
+            <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('metrics.backend.teachers') }}</p>
+            <p class="mt-1.5 text-2xl font-bold text-purple-600 dark:text-purple-400">{{ backend.total_teachers.toLocaleString() }}</p>
           </div>
-          <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-            <p class="text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">Open Alerts</p>
-            <p class="mt-1 text-2xl font-semibold text-red-600 dark:text-red-400">{{ backend.open_alerts }}</p>
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-4">
+            <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('metrics.backend.open_alerts') }}</p>
+            <p class="mt-1.5 text-2xl font-bold text-rose-600 dark:text-rose-400">{{ backend.open_alerts.toLocaleString() }}</p>
           </div>
-          <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-            <p class="text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">Recent Logins (24h)</p>
-            <p class="mt-1 text-2xl font-semibold text-gray-900 dark:text-gray-100">{{ backend.recent_logins }}</p>
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-4">
+            <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('metrics.backend.recent_logins') }}</p>
+            <p class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white">{{ backend.recent_logins.toLocaleString() }}</p>
           </div>
         </div>
       </section>
@@ -71,10 +74,12 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useToast } from '../composables/useToast'
 
 const toast = useToast()
+const { t } = useI18n()
 const loading = ref(true)
 
 interface DNSMetrics {
@@ -114,7 +119,7 @@ async function fetchMetrics() {
       data.value = res.data.data
     }
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to load metrics')
+    toast.add(e.response?.data?.detail ?? t('metrics.script.err_load'))
   } finally {
     loading.value = false
   }

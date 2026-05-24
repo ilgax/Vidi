@@ -1,172 +1,181 @@
 <template>
   <div class="space-y-6">
     <div class="flex items-center justify-between">
-      <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Overview</h2>
+      <h2 class="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">{{ $t('home.title') }}</h2>
 
-      <div class="flex items-center space-x-2">
-        <span class="text-sm font-medium text-gray-600 dark:text-gray-400">Maintenance Mode</span>
+      <div class="flex items-center space-x-3">
+        <span class="text-sm font-medium text-slate-600 dark:text-slate-400">{{ $t('home.maintenance.title') }}</span>
         <button
           @click="toggleMaintenance"
           :disabled="maintenanceLoading"
-          class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden focus:ring-2 focus:ring-blue-600 focus:ring-offset-2 disabled:opacity-50"
-          :class="maintenanceOn ? 'bg-orange-500' : 'bg-gray-200 dark:bg-gray-700'"
+          class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:opacity-50 shadow-inner"
+          :class="maintenanceOn ? 'bg-amber-500' : 'bg-slate-200 dark:bg-slate-700'"
         >
           <span
             aria-hidden="true"
-            class="pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out"
+            class="pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out"
             :class="maintenanceOn ? 'translate-x-5' : 'translate-x-0'"
           ></span>
         </button>
       </div>
     </div>
 
-    <div v-if="maintenanceOn" class="bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-800 rounded p-3 text-sm text-orange-800 dark:text-orange-300">
-      <span class="font-bold">Maintenance Mode is Active.</span> Monitoring alerts are currently paused.
+    <div v-if="maintenanceOn" class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 rounded-md p-4 text-sm text-amber-800 dark:text-amber-300 shadow-sm">
+      <span class="font-semibold">{{ $t('home.maintenance.title') }} is Active.</span> {{ $t('home.maintenance.active_desc') }}
     </div>
 
     <!-- Skeleton loading -->
     <template v-if="loading">
-      <div class="grid grid-cols-3 gap-4">
-        <div v-for="i in 3" :key="i" class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-4 space-y-2">
+      <div class="grid grid-cols-3 gap-6">
+        <div v-for="i in 3" :key="i" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 space-y-3">
           <div class="skeleton h-3 w-16"></div>
-          <div class="skeleton h-6 w-10"></div>
+          <div class="skeleton h-8 w-12"></div>
         </div>
       </div>
-      <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-4 space-y-3">
-        <div class="skeleton h-4 w-24"></div>
-        <div class="skeleton h-8 w-full"></div>
+      <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 space-y-4">
+        <div class="skeleton h-4 w-32"></div>
+        <div class="skeleton h-10 w-full"></div>
       </div>
     </template>
 
     <template v-else>
       <!-- Summary cards -->
-      <div class="grid grid-cols-3 gap-4">
-        <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-4">
-          <div class="text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-1">Students</div>
-          <div class="text-2xl font-semibold text-gray-900 dark:text-gray-100">{{ studentCount }}</div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 flex flex-col justify-center">
+          <div class="text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('home.summary.students') }}</div>
+          <div class="text-3xl font-bold text-slate-900 dark:text-white">{{ studentCount }}</div>
         </div>
-        <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-4">
-          <div class="text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-1">Devices</div>
-          <div class="text-2xl font-semibold text-gray-900 dark:text-gray-100">{{ deviceCount }}</div>
+        <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 flex flex-col justify-center">
+          <div class="text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('home.summary.devices') }}</div>
+          <div class="text-3xl font-bold text-slate-900 dark:text-white">{{ deviceCount }}</div>
         </div>
         <div
-          class="border rounded p-4"
+          class="rounded-md p-5 shadow-sm border flex flex-col justify-center transition-colors"
           :class="alertCount > 0
-            ? 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800'
-            : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700'"
+            ? 'bg-rose-50 dark:bg-rose-900/10 border-rose-200 dark:border-rose-800/50'
+            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'"
         >
-          <div class="text-xs uppercase tracking-wide mb-1"
-            :class="alertCount > 0 ? 'text-red-500 dark:text-red-400' : 'text-gray-500 dark:text-gray-400'"
-          >Unresolved Alerts</div>
-          <div class="text-2xl font-semibold"
-            :class="alertCount > 0 ? 'text-red-600 dark:text-red-400' : 'text-gray-900 dark:text-gray-100'"
+          <div class="text-xs font-medium uppercase tracking-wider mb-2"
+            :class="alertCount > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'"
+          >{{ $t('home.summary.alerts') }}</div>
+          <div class="text-3xl font-bold"
+            :class="alertCount > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'"
           >{{ alertCount }}</div>
         </div>
       </div>
 
       <!-- DNS stats today -->
-      <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-4 space-y-3">
-        <div class="flex items-center justify-between">
-          <span class="text-sm font-medium text-gray-700 dark:text-gray-300">DNS · today</span>
-          <span class="text-xs text-gray-400 dark:text-gray-500">{{ dnsTotal.toLocaleString() }} queries · {{ dnsBlocked.toLocaleString() }} blocked</span>
+      <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-100 dark:border-slate-800/50 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/20">
+          <h3 class="text-sm font-semibold text-slate-800 dark:text-slate-200">{{ $t('home.dns.title') }}</h3>
+          <span class="text-xs font-medium text-slate-500 dark:text-slate-400">{{ dnsTotal.toLocaleString() }} {{ $t('home.dns.queries') }} · <span class="text-rose-500 dark:text-rose-400">{{ dnsBlocked.toLocaleString() }} {{ $t('home.dns.blocked') }}</span></span>
         </div>
-        <div v-if="topDomains.length === 0" class="text-sm text-gray-400 dark:text-gray-500">No queries today.</div>
-        <table v-else class="w-full text-sm">
-          <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-            <tr v-for="d in topDomains" :key="d.domain">
-              <td class="py-1 font-mono text-gray-800 dark:text-gray-200">{{ d.domain }}</td>
-              <td class="py-1 text-right text-gray-500 dark:text-gray-400 w-20">{{ d.count.toLocaleString() }}</td>
-              <td class="py-1 text-right w-20">
-                <span v-if="d.blocked_count > 0" class="text-xs text-red-500 dark:text-red-400">{{ d.blocked_count }} blocked</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <!-- Unresolved alerts mini-list -->
-      <div v-if="alerts.length > 0" class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-4 space-y-3">
-        <div class="flex items-center justify-between">
-          <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Unresolved alerts</span>
-          <RouterLink to="/alerts" class="text-xs text-blue-600 dark:text-blue-400 hover:underline">View all</RouterLink>
-        </div>
-        <table class="w-full text-sm">
-          <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-            <tr v-for="a in alerts.slice(0, 5)" :key="a.id">
-              <td class="py-1">
-                <RouterLink :to="`/students/${deviceMap.get(a.deviceId)?.student_id}`" class="text-blue-600 dark:text-blue-400 hover:underline">
-                  {{ studentNameForDevice(a.deviceId) }}
-                </RouterLink>
-              </td>
-              <td class="py-1 text-gray-500 dark:text-gray-400">{{ deviceMap.get(a.deviceId)?.name ?? deviceMap.get(a.deviceId)?.udid ?? 'None' }}</td>
-              <td class="py-1"><span :class="typeBadge(a.type)">{{ a.type }}</span></td>
-              <td class="py-1 text-xs text-gray-400 dark:text-gray-500 text-right">{{ fmtDate(a.triggered_at) }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <!-- Live DNS -->
-      <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-4 space-y-3">
-        <div class="flex items-center justify-between">
-          <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Live DNS</span>
-          <div class="flex items-center gap-2">
-            <span v-if="!dnsPaused" class="text-[10px] text-gray-400 px-2 py-0.5 border border-gray-200 dark:border-gray-700 rounded-full animate-pulse">Streaming</span>
-            <span v-else class="text-[10px] text-orange-500 dark:text-orange-400 px-2 py-0.5 border border-orange-200 dark:border-orange-700 rounded-full">Paused</span>
-            <button @click="toggleDnsPause" class="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 underline">
-              {{ dnsPaused ? 'Resume' : 'Pause' }}
-            </button>
-            <button @click="clearDnsLogs" class="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 underline">
-              Clear
-            </button>
-          </div>
-        </div>
-
-        <!-- Filter pills -->
-        <div class="flex gap-1">
-          <button
-            v-for="f in dnsFilters"
-            :key="f.value"
-            @click="dnsFilter = f.value"
-            class="px-2 py-0.5 text-[11px] rounded-full border transition-colors"
-            :class="dnsFilter === f.value
-              ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 border-gray-900 dark:border-gray-100'
-              : 'border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400 hover:border-gray-400'"
-          >{{ f.label }}</button>
-        </div>
-
-        <div class="overflow-hidden">
-          <table class="w-full text-xs text-left">
-            <thead class="bg-gray-50 dark:bg-gray-700 text-gray-500 dark:text-gray-400 uppercase tracking-tight">
-              <tr>
-                <th class="px-3 py-2 font-medium">Time</th>
-                <th class="px-3 py-2 font-medium">Domain</th>
-                <th class="px-3 py-2 font-medium">Student</th>
-                <th class="px-3 py-2 font-medium text-right">Status</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-              <tr v-for="l in filteredPage" :key="l.id">
-                <td class="px-3 py-2 text-gray-400 whitespace-nowrap">{{ fmtTime(l.queried_at) }}</td>
-                <td class="px-3 py-2 font-mono text-gray-700 dark:text-gray-300 break-all">{{ l.domain }}</td>
-                <td class="px-3 py-2 text-gray-500 dark:text-gray-400 whitespace-nowrap">{{ studentNameForDevice(l.device_id) }}</td>
-                <td class="px-3 py-2 text-right whitespace-nowrap">
-                  <span v-if="l.blocked" class="badge-red">Denied</span>
-                  <span v-else class="badge-green">Allowed</span>
+        <div class="p-5">
+          <div v-if="topDomains.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic">{{ $t('home.dns.empty') }}</div>
+          <table v-else class="w-full text-sm">
+            <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
+              <tr v-for="d in topDomains" :key="d.domain" class="group">
+                <td class="py-2 text-slate-700 dark:text-slate-300">{{ d.domain }}</td>
+                <td class="py-2 text-right text-slate-500 dark:text-slate-400 w-24 font-medium">{{ d.count.toLocaleString() }}</td>
+                <td class="py-2 text-right w-24">
+                  <span v-if="d.blocked_count > 0" class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400 border border-rose-200 dark:border-rose-800/50">{{ d.blocked_count }} {{ $t('home.dns.blocked') }}</span>
                 </td>
-              </tr>
-              <tr v-if="filteredDnsLogs.length === 0">
-                <td colspan="4" class="px-3 py-8 text-center text-gray-400">{{ liveDnsLogs.length === 0 ? 'Waiting for DNS queries…' : 'No matches for this filter.' }}</td>
               </tr>
             </tbody>
           </table>
         </div>
+      </div>
+
+      <!-- Unresolved alerts mini-list -->
+      <div v-if="alerts.length > 0" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-100 dark:border-slate-800/50 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/20">
+          <h3 class="text-sm font-semibold text-slate-800 dark:text-slate-200">{{ $t('home.alerts.title') }}</h3>
+          <RouterLink to="/alerts" class="text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300">{{ $t('home.alerts.view_all') }}</RouterLink>
+        </div>
+        <div class="p-0">
+          <table class="w-full text-sm">
+            <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
+              <tr v-for="a in alerts.slice(0, 5)" :key="a.id" class="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors">
+                <td class="py-3 px-5">
+                  <RouterLink :to="`/students/${deviceMap.get(a.deviceId)?.student_id}`" class="font-medium text-slate-900 dark:text-slate-100 hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
+                    {{ studentNameForDevice(a.deviceId) }}
+                  </RouterLink>
+                </td>
+                <td class="py-3 px-5 text-slate-500 dark:text-slate-400">{{ deviceMap.get(a.deviceId)?.name ?? $t('home.script.unknown_device') }}</td>
+                <td class="py-3 px-5"><span :class="typeBadge(a.type)">{{ a.type }}</span></td>
+                <td class="py-3 px-5 text-xs text-slate-400 dark:text-slate-500 text-right">{{ fmtDate(a.triggered_at) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Live DNS -->
+      <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md overflow-hidden flex flex-col">
+        <div class="px-5 py-4 border-b border-slate-100 dark:border-slate-800/50 flex flex-wrap gap-4 items-center justify-between bg-slate-50/50 dark:bg-slate-800/20">
+          <div class="flex items-center gap-3">
+            <h3 class="text-sm font-semibold text-slate-800 dark:text-slate-200">{{ $t('home.live.title') }}</h3>
+            <span v-if="!dnsPaused" class="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-900/30 px-2 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800/50"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> {{ $t('home.live.streaming') }}</span>
+            <span v-else class="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-semibold text-amber-600 dark:text-amber-400 bg-amber-100 dark:bg-amber-900/30 px-2 py-0.5 rounded-full border border-amber-200 dark:border-amber-800/50"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> {{ $t('home.live.paused') }}</span>
+          </div>
+          
+          <div class="flex items-center gap-3">
+            <div class="flex bg-slate-100 dark:bg-slate-800 p-0.5 rounded-md border border-slate-200 dark:border-slate-700">
+              <button
+                v-for="f in dnsFilters"
+                :key="f.value"
+                @click="dnsFilter = f.value"
+                class="px-3 py-1 text-[11px] font-medium rounded-sm transition-all"
+                :class="dnsFilter === f.value
+                  ? 'bg-white dark:bg-slate-600 text-slate-900 dark:text-white shadow-sm'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'"
+              >{{ f.label }}</button>
+            </div>
+
+            <div class="h-4 w-px bg-slate-300 dark:bg-slate-700"></div>
+
+            <button @click="toggleDnsPause" class="text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 transition-colors">
+              {{ dnsPaused ? $t('home.live.btn_resume') : $t('home.live.btn_pause') }}
+            </button>
+            <button @click="clearDnsLogs" class="text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 transition-colors">
+              {{ $t('home.live.btn_clear') }}
+            </button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-slate-700/50">
+              <tr>
+                <th class="px-5 py-3 w-24">{{ $t('home.live.time') }}</th>
+                <th class="px-5 py-3">{{ $t('home.live.domain') }}</th>
+                <th class="px-5 py-3">{{ $t('home.live.student') }}</th>
+                <th class="px-5 py-3 text-right">{{ $t('home.live.status') }}</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
+              <tr v-for="l in filteredPage" :key="l.id" class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                <td class="px-5 py-2.5 text-slate-400 dark:text-slate-500 text-xs whitespace-nowrap">{{ fmtTime(l.queried_at) }}</td>
+                <td class="px-5 py-2.5 text-slate-700 dark:text-slate-300 break-all">{{ l.domain }}</td>
+                <td class="px-5 py-2.5 text-slate-600 dark:text-slate-400 whitespace-nowrap font-medium">{{ studentNameForDevice(l.device_id) }}</td>
+                <td class="px-5 py-2.5 text-right whitespace-nowrap">
+                  <span v-if="l.blocked" class="badge-red">{{ $t('home.live.blocked') }}</span>
+                  <span v-else class="badge-green">{{ $t('home.live.allowed') }}</span>
+                </td>
+              </tr>
+              <tr v-if="filteredDnsLogs.length === 0">
+                <td colspan="4" class="px-5 py-12 text-center text-slate-400 dark:text-slate-500 italic">{{ liveDnsLogs.length === 0 ? $t('home.live.waiting') : $t('home.live.no_matches') }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        
         <!-- Live DNS pagination -->
-        <div v-if="filteredDnsLogs.length > DNS_PAGE" class="flex items-center justify-between text-xs text-gray-400">
-          <span>{{ dnsPage * DNS_PAGE + 1 }}–{{ Math.min((dnsPage + 1) * DNS_PAGE, filteredDnsLogs.length) }} of {{ filteredDnsLogs.length }}</span>
-          <div class="flex gap-1">
-            <button @click="dnsPage--" :disabled="dnsPage === 0" class="px-2 py-0.5 border border-gray-200 dark:border-gray-700 rounded hover:border-gray-400 disabled:opacity-30">Prev</button>
-            <button @click="dnsPage++" :disabled="(dnsPage + 1) * DNS_PAGE >= filteredDnsLogs.length" class="px-2 py-0.5 border border-gray-200 dark:border-gray-700 rounded hover:border-gray-400 disabled:opacity-30">Next</button>
+        <div v-if="filteredDnsLogs.length > DNS_PAGE" class="px-5 py-3 border-t border-slate-100 dark:border-slate-800/50 bg-slate-50/50 dark:bg-slate-800/20 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+          <span class="font-medium">{{ $t('home.live.showing', { start: dnsPage * DNS_PAGE + 1, end: Math.min((dnsPage + 1) * DNS_PAGE, filteredDnsLogs.length), total: filteredDnsLogs.length }) }}</span>
+          <div class="flex gap-2">
+            <button @click="dnsPage--" :disabled="dnsPage === 0" class="btn-secondary px-3 py-1 text-xs">{{ $t('btn.prev') }}</button>
+            <button @click="dnsPage++" :disabled="(dnsPage + 1) * DNS_PAGE >= filteredDnsLogs.length" class="btn-secondary px-3 py-1 text-xs">{{ $t('btn.next') }}</button>
           </div>
         </div>
       </div>
@@ -176,6 +185,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useWsStore } from '../stores/ws'
 import { useToast } from '../composables/useToast'
@@ -221,6 +231,7 @@ const DNS_PAGE = 15
 const toast = useToast()
 const confirm = useConfirm()
 const wsStore = useWsStore()
+const { t } = useI18n()
 
 let dnsRaf: number | null = null
 let lastFlush = performance.now()
@@ -339,21 +350,22 @@ onMounted(async () => {
 
     liveDnsLogs.value = (logsRes.data.data.items || []) as DnsLogEntry[]
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to load dashboard data.')
+    toast.add(e.response?.data?.detail ?? t('home.script.err_load'))
   } finally {
     loading.value = false
   }
 })
 
 async function toggleMaintenance() {
-  const action = maintenanceOn.value ? 'Disable' : 'Enable'
-  if (!(await confirm.show(`${action} maintenance mode? This ${maintenanceOn.value ? 'resumes' : 'pauses'} all monitoring alerts.`))) return
+  const action = maintenanceOn.value ? t('home.script.action_disable') : t('home.script.action_enable')
+  const state = maintenanceOn.value ? t('home.script.state_resumes') : t('home.script.state_pauses')
+  if (!(await confirm.show(t('home.script.confirm_maint', { action, state })))) return
   maintenanceLoading.value = true
   try {
     const res = await api.post('/teacher/maintenance', null, { params: { is_on: !maintenanceOn.value } })
     maintenanceOn.value = res.data.data as boolean
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to toggle maintenance mode.')
+    toast.add(e.response?.data?.detail ?? t('home.script.err_toggle_maint'))
   } finally {
     maintenanceLoading.value = false
   }
@@ -361,7 +373,7 @@ async function toggleMaintenance() {
 
 async function clearDnsLogs() {
   if (liveDnsLogs.value.length === 0) return
-  if (!(await confirm.show('Clear all live DNS logs?'))) return
+  if (!(await confirm.show(t('home.script.confirm_clear')))) return
   liveDnsLogs.value = []
   pendingLogs.value = []
   dnsPage.value = 0
@@ -369,9 +381,9 @@ async function clearDnsLogs() {
 
 function studentNameForDevice(deviceId: string): string {
   const s = studentMap.value.get(deviceMap.value.get(deviceId)?.student_id ?? '')
-  if (!s) return 'None'
+  if (!s) return t('home.script.none')
   if (s.name && s.surname) return `${s.name} ${s.surname}`
-  return s.name ?? s.surname ?? 'None'
+  return s.name ?? s.surname ?? t('home.script.none')
 }
 
 function fmtDate(iso: string): string {

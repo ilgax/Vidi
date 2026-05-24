@@ -6,6 +6,6 @@ import android.content.Intent
 
 class VidiAdminReceiver : DeviceAdminReceiver() {
     override fun onDisableRequested(context: Context, intent: Intent): CharSequence {
-        return "Contact your teacher before removing this app"
+        return context.getString(R.string.device_admin_disable_warning)
     }
 }

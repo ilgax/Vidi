@@ -81,7 +81,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
         contract = ActivityResultContracts.StartActivityForResult(),
         onResult = { result ->
             if (result.resultCode != android.app.Activity.RESULT_OK) {
-                Toast.makeText(context, "Warning: Device Admin declined.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, context.getString(R.string.device_admin_declined), Toast.LENGTH_SHORT).show()
             }
             onEnrollSuccess()
         }
@@ -94,7 +94,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
         if (!dpm.isAdminActive(componentName)) {
             val intent = Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
                 putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, componentName)
-                putExtra(android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION, "Please enable Device Admin to prevent accidental app removal.")
+                putExtra(android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION, context.getString(R.string.device_admin_explanation))
             }
             deviceAdminLauncher.launch(intent)
         } else {
@@ -191,7 +191,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                 }
             } catch (e: Exception) {
                 Log.e("EnrollScreen", "Enroll error", e)
-                errorMsg = context.getString(R.string.network_error, e.localizedMessage ?: "Unknown")
+                errorMsg = context.getString(R.string.network_error, e.localizedMessage ?: context.getString(R.string.error_unknown))
                 isProcessing = false
             }
         }
@@ -308,7 +308,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                         Icon(
                             if (showManualEntry) Icons.Filled.KeyboardArrowDown
                             else Icons.Filled.KeyboardArrowUp,
-                            contentDescription = "Toggle manual entry"
+                            contentDescription = stringResource(R.string.content_desc_toggle_manual)
                         )
                     }
                 }

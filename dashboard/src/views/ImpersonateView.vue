@@ -1,72 +1,78 @@
 <template>
-  <div class="space-y-4">
-    <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Impersonate</h2>
+  <div class="space-y-6">
+    <h2 class="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">{{ $t('impersonate.title') }}</h2>
 
-    <input
-      v-model="search"
-      type="search"
-      placeholder="Search users…"
-      class="input w-64"
-    />
+    <div class="bg-white dark:bg-slate-900 p-5 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm">
+      <input
+        v-model="search"
+        type="search"
+        :placeholder="$t('impersonate.search')"
+        class="input w-full max-w-md shadow-sm"
+      />
+    </div>
 
-    <div v-if="loading" class="space-y-2 p-4">
-      <div class="skeleton h-10 w-48 rounded"></div>
-      <div v-for="i in 4" :key="i" class="skeleton h-12 w-full rounded"></div>
+    <div v-if="loading" class="space-y-3">
+      <div class="skeleton h-8 w-48 rounded-md"></div>
+      <div v-for="i in 4" :key="i" class="skeleton h-12 w-full rounded-md shadow-sm"></div>
     </div>
 
     <template v-else>
       <!-- Teachers -->
-      <div v-if="filteredTeachers.length > 0">
-        <h3 class="text-xs font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wide mb-2">Teachers</h3>
-        <table class="w-full text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800">
-          <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-            <tr v-for="u in filteredTeachers" :key="u.id" class="hover:bg-gray-50 dark:hover:bg-gray-700">
-              <td class="px-4 py-2 font-medium text-gray-900 dark:text-gray-100">{{ displayName(u) }}</td>
-              <td class="px-4 py-2">
-                <span :class="u.is_active ? 'badge-green' : 'badge-gray'">{{ u.is_active ? 'Active' : 'Disabled' }}</span>
-              </td>
-              <td class="px-4 py-2 text-right">
-                <button
-                  v-if="auth.impersonateUser?.id !== u.id"
-                  @click="impersonate(u)"
-                  class="text-xs text-blue-600 dark:text-blue-400 hover:underline"
-                >
-                  Impersonate
-                </button>
-                <span v-else class="text-xs text-green-600 dark:text-green-400 font-medium">Active</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+      <div v-if="filteredTeachers.length > 0" class="space-y-3">
+        <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('impersonate.teachers') }}</h3>
+        <div class="overflow-hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md shadow-sm">
+          <table class="w-full text-sm text-left">
+            <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
+              <tr v-for="u in filteredTeachers" :key="u.id" class="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                <td class="px-5 py-3 font-medium text-slate-900 dark:text-slate-100">{{ displayName(u) }}</td>
+                <td class="px-5 py-3 w-32">
+                  <span :class="u.is_active ? 'badge-green' : 'badge-gray'">{{ u.is_active ? $t('impersonate.active') : $t('impersonate.disabled') }}</span>
+                </td>
+                <td class="px-5 py-3 text-right w-32">
+                  <button
+                    v-if="auth.impersonateUser?.id !== u.id"
+                    @click="impersonate(u)"
+                    class="text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 transition-colors"
+                  >
+                    {{ $t('impersonate.btn_impersonate') }}
+                  </button>
+                  <span v-else class="text-xs font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/10 px-2 py-1 rounded border border-emerald-100 dark:border-emerald-800/30">{{ $t('impersonate.active') }}</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
 
       <!-- Students -->
-      <div v-if="filteredStudents.length > 0">
-        <h3 class="text-xs font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wide mb-2">Students</h3>
-        <table class="w-full text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800">
-          <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-            <tr v-for="u in filteredStudents" :key="u.id" class="hover:bg-gray-50 dark:hover:bg-gray-700">
-              <td class="px-4 py-2 font-medium text-gray-900 dark:text-gray-100">{{ displayName(u) }}</td>
-              <td class="px-4 py-2">
-                <span :class="u.is_active ? 'badge-green' : 'badge-gray'">{{ u.is_active ? 'Active' : 'Disabled' }}</span>
-              </td>
-              <td class="px-4 py-2 text-right">
-                <button
-                  v-if="auth.impersonateUser?.id !== u.id"
-                  @click="impersonate(u)"
-                  class="text-xs text-blue-600 dark:text-blue-400 hover:underline"
-                >
-                  Impersonate
-                </button>
-                <span v-else class="text-xs text-green-600 dark:text-green-400 font-medium">Active</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+      <div v-if="filteredStudents.length > 0" class="space-y-3 pt-2">
+        <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('impersonate.students') }}</h3>
+        <div class="overflow-hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md shadow-sm">
+          <table class="w-full text-sm text-left">
+            <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
+              <tr v-for="u in filteredStudents" :key="u.id" class="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                <td class="px-5 py-3 font-medium text-slate-900 dark:text-slate-100">{{ displayName(u) }}</td>
+                <td class="px-5 py-3 w-32">
+                  <span :class="u.is_active ? 'badge-green' : 'badge-gray'">{{ u.is_active ? $t('impersonate.active') : $t('impersonate.disabled') }}</span>
+                </td>
+                <td class="px-5 py-3 text-right w-32">
+                  <button
+                    v-if="auth.impersonateUser?.id !== u.id"
+                    @click="impersonate(u)"
+                    class="text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 transition-colors"
+                  >
+                    {{ $t('impersonate.btn_impersonate') }}
+                  </button>
+                  <span v-else class="text-xs font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/10 px-2 py-1 rounded border border-emerald-100 dark:border-emerald-800/30">{{ $t('impersonate.active') }}</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
 
-      <div v-if="filteredTeachers.length === 0 && filteredStudents.length === 0" class="text-sm text-gray-400 dark:text-gray-500">
-        No users match "{{ search }}".
+      <div v-if="filteredTeachers.length === 0 && filteredStudents.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">
+        {{ $t('impersonate.empty', { search }) }}
       </div>
     </template>
   </div>
@@ -75,6 +81,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useAuthStore } from '../stores/auth'
 import { useToast } from '../composables/useToast'
@@ -90,6 +97,7 @@ interface UserSummary {
 const auth = useAuthStore()
 const router = useRouter()
 const toast = useToast()
+const { t } = useI18n()
 const users = ref<UserSummary[]>([])
 const loading = ref(true)
 const search = ref('')
@@ -110,7 +118,7 @@ const filteredStudents = computed(() => {
 
 function displayName(u: UserSummary): string {
   if (u.name && u.surname) return `${u.name} ${u.surname}`
-  return u.name ?? u.surname ?? '(unnamed)'
+  return u.name ?? u.surname ?? t('impersonate.script.unnamed')
 }
 
 function impersonate(u: UserSummary) {
@@ -123,7 +131,7 @@ onMounted(async () => {
     const { data } = await api.get('/dev/users')
     users.value = data.data
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to load users.')
+    toast.add(e.response?.data?.detail ?? t('impersonate.script.err_load'))
   } finally {
     loading.value = false
   }

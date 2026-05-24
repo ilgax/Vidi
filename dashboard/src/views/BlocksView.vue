@@ -1,62 +1,66 @@
 <template>
   <div class="space-y-6">
-    <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Block rules</h2>
+    <h2 class="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">{{ $t('blocks.title') }}</h2>
 
-    <div class="space-y-2">
-      <div class="flex gap-2">
+    <div class="space-y-3 bg-white dark:bg-slate-900 p-5 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm">
+      <div class="flex flex-wrap gap-3">
         <input
           v-model="newDomain"
           type="text"
-          placeholder="instagram.com"
-          class="input flex-1"
+          :placeholder="$t('blocks.filter.domain_placeholder')"
+          class="input flex-1 shadow-sm"
           @keydown.enter="addBlock"
         />
-        <select v-model="newStudentId" class="input w-44">
-          <option value="">All students</option>
+        <select v-model="newStudentId" class="input w-48 shadow-sm">
+          <option value="">{{ $t('blocks.filter.all_students') }}</option>
           <option v-for="s in students" :key="s.id" :value="s.id">{{ truncate(s.email, 22) }}</option>
         </select>
-        <button @click="addBlock" :disabled="!newDomain || adding" class="btn-primary">
-          {{ adding ? '…' : 'Block domain' }}
+        <button @click="addBlock" :disabled="!newDomain || adding" class="btn-primary whitespace-nowrap">
+          {{ adding ? $t('blocks.btn.adding') : $t('blocks.btn.block') }}
         </button>
       </div>
-      <p v-if="addError" class="text-sm text-red-600 dark:text-red-400">{{ addError }}</p>
+      <p v-if="addError" class="text-sm font-medium text-rose-600 dark:text-rose-400">{{ addError }}</p>
     </div>
 
-    <div v-if="loading" class="space-y-2 p-4">
-      <div class="skeleton h-10 w-64 rounded"></div>
-      <div v-for="i in 3" :key="i" class="skeleton h-8 w-full rounded"></div>
+    <div v-if="loading" class="space-y-3">
+      <div class="skeleton h-12 w-64 rounded-md"></div>
+      <div v-for="i in 3" :key="i" class="skeleton h-12 w-full rounded-md shadow-sm"></div>
     </div>
-    <div v-else-if="blocks.length === 0" class="text-sm text-gray-500 dark:text-gray-400">No block rules.</div>
+    <div v-else-if="blocks.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('blocks.empty') }}</div>
 
-    <table v-else class="w-full text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800">
-      <thead class="bg-gray-50 dark:bg-gray-700 text-left text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-        <tr>
-          <th class="px-4 py-2">Domain</th>
-          <th class="px-4 py-2">Scope</th>
-          <th class="px-4 py-2">Created</th>
-          <th class="px-4 py-2"></th>
-        </tr>
-      </thead>
-      <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-        <tr v-for="b in blocks" :key="b.id">
-          <td class="px-4 py-2 font-mono text-xs text-gray-900 dark:text-gray-100">{{ b.domain }}</td>
-          <td class="px-4 py-2 text-gray-500 dark:text-gray-400 text-xs">
-            {{ b.student_id ? (studentEmail(b.student_id) ?? 'Per-student') : 'All students' }}
-          </td>
-          <td class="px-4 py-2 text-gray-500 dark:text-gray-400 text-xs">{{ fmtDate(b.created_at) }}</td>
-          <td class="px-4 py-2 text-right">
-            <button @click="deleteBlock(b.id)" class="text-red-500 hover:text-red-700 dark:hover:text-red-400 text-xs">
-              Remove
-            </button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+    <div v-else class="overflow-x-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md shadow-sm">
+      <table class="w-full text-sm text-left">
+        <thead class="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-slate-700/50">
+          <tr>
+            <th class="px-5 py-3">{{ $t('blocks.columns.domain') }}</th>
+            <th class="px-5 py-3">{{ $t('blocks.columns.scope') }}</th>
+            <th class="px-5 py-3">{{ $t('blocks.columns.created') }}</th>
+            <th class="px-5 py-3 text-right">{{ $t('blocks.columns.actions') }}</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
+          <tr v-for="b in blocks" :key="b.id" class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+            <td class="px-5 py-3 font-medium text-slate-700 dark:text-slate-300">{{ b.domain }}</td>
+            <td class="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs">
+              <span v-if="!b.student_id" class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700">{{ $t('blocks.scope.all') }}</span>
+              <span v-else>{{ studentEmail(b.student_id) ?? $t('blocks.scope.per_student') }}</span>
+            </td>
+            <td class="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs">{{ fmtDate(b.created_at) }}</td>
+            <td class="px-5 py-3 text-right">
+              <button @click="deleteBlock(b.id)" class="text-xs font-medium text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 transition-colors">
+                {{ $t('btn.delete') }}
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
@@ -78,6 +82,7 @@ const adding = ref(false)
 const addError = ref('')
 const toast = useToast()
 const confirm = useConfirm()
+const { t } = useI18n()
 
 async function load() {
   loading.value = true
@@ -89,7 +94,7 @@ async function load() {
     blocks.value = bRes.data.data
     students.value = sRes.data.data
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to load block rules.')
+    toast.add(e.response?.data?.detail ?? t('blocks.script.err_load'))
   } finally {
     loading.value = false
   }
@@ -111,19 +116,19 @@ async function addBlock() {
     newStudentId.value = ''
     await load()
   } catch (e: any) {
-    addError.value = e.response?.data?.detail ?? 'Failed to add block rule.'
+    addError.value = e.response?.data?.detail ?? t('blocks.script.err_add')
   } finally {
     adding.value = false
   }
 }
 
 async function deleteBlock(id: string) {
-  if (!(await confirm.show('Remove this block rule?'))) return
+  if (!(await confirm.show(t('blocks.script.confirm_remove')))) return
   try {
     await api.delete(`/teacher/blocks/${id}`)
     await load()
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? 'Failed to remove block rule.')
+    toast.add(e.response?.data?.detail ?? t('blocks.script.err_remove'))
   }
 }
 
