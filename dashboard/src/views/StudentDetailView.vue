@@ -295,12 +295,39 @@ const alerts = ref<Alert[]>([])
 
 const wsStore = useWsStore()
 
+let dnsRaf: number | null = null
+let lastFlush = performance.now()
+const dnsBuffer: (DNSLog & { device_id: string })[] = []
+
+function flushDns() {
+  if (dnsBuffer.length === 0) {
+    dnsRaf = null
+    return
+  }
+  dnsLogs.value.unshift(...dnsBuffer)
+  if (dnsLogs.value.length > 20) dnsLogs.value = dnsLogs.value.slice(0, 20)
+  dnsBuffer.length = 0
+  dnsRaf = null
+  wsStore.pendingCount = 0
+}
+
 // Subscribe to this student's device events from the shared WebSocket store.
 function handleWsDns(data: unknown) {
   const log = data as DNSLog & { device_id: string }
   if (devices.value.some(d => d.id === log.device_id)) {
-    dnsLogs.value.unshift(log)
-    if (dnsLogs.value.length > 20) dnsLogs.value.pop()
+    dnsBuffer.unshift(log)
+    
+    if (!dnsRaf) {
+      const loop = (time: number) => {
+        if (time - lastFlush >= 500) {
+          flushDns()
+          lastFlush = time
+        } else {
+          dnsRaf = requestAnimationFrame(loop)
+        }
+      }
+      dnsRaf = requestAnimationFrame(loop)
+    }
   }
 }
 

@@ -20,6 +20,7 @@ import (
 	"codeberg.org/miekg/dns/dnsutil"
 	"github.com/getsentry/sentry-go"
 	sentryhttp "github.com/getsentry/sentry-go/http"
+	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -43,6 +44,10 @@ func envOr(key, def string) string {
 var (
 	httpClient = &http.Client{Timeout: 5 * time.Second}
 	dbPool     *pgxpool.Pool
+
+	wsConn  *websocket.Conn
+	wsMu    sync.Mutex
+	writeMu sync.Mutex
 )
 
 func initDB() error {
@@ -402,19 +407,79 @@ func startLogWorker() {
 }
 
 func sendSingleLog(payload logPayload) {
-	body, _ := json.Marshal(payload)
-	req, err := http.NewRequest(http.MethodPost, backendURL+"/api/dns/log", bytes.NewReader(body))
-	if err != nil {
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-DNS-Key", apiKey)
+	wsMu.Lock()
+	conn := wsConn
+	wsMu.Unlock()
 
-	resp, err := httpClient.Do(req)
-	if err != nil {
+	if conn == nil {
+		slog.Warn("dns stream: not connected, dropping log", "domain", payload.Domain)
 		return
 	}
-	_ = resp.Body.Close()
+
+	writeMu.Lock()
+	defer writeMu.Unlock()
+	if err := conn.WriteJSON(payload); err != nil {
+		slog.Error("dns stream: write failed", "err", err)
+		_ = conn.Close() // Force reconnect
+	}
+}
+
+func startDnsLogStream() {
+	go func() {
+		backoff := 1 * time.Second
+		maxBackoff := 30 * time.Second
+
+		for {
+			wsURL := strings.Replace(backendURL, "http://", "ws://", 1)
+			wsURL = strings.Replace(wsURL, "https://", "wss://", 1)
+			wsURL += "/internal/dns-stream"
+
+			slog.Info("dns stream: connecting", "url", wsURL)
+
+			conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+			if err != nil {
+				slog.Error("dns stream: connect failed", "err", err, "backoff", backoff)
+				time.Sleep(backoff)
+				backoff *= 2
+				if backoff > maxBackoff {
+					backoff = maxBackoff
+				}
+				continue
+			}
+
+			// Send auth frame
+			authReq := map[string]string{"api_key": apiKey}
+			if err := conn.WriteJSON(authReq); err != nil {
+				slog.Error("dns stream: auth failed", "err", err)
+				_ = conn.Close()
+				time.Sleep(backoff)
+				continue
+			}
+
+			slog.Info("dns stream: connected")
+			backoff = 1 * time.Second
+
+			wsMu.Lock()
+			wsConn = conn
+			wsMu.Unlock()
+
+			// Block by reading until connection is closed
+			for {
+				if _, _, err := conn.ReadMessage(); err != nil {
+					slog.Error("dns stream: connection lost", "err", err)
+					break
+				}
+			}
+
+			wsMu.Lock()
+			if wsConn == conn {
+				wsConn = nil
+			}
+			wsMu.Unlock()
+			_ = conn.Close()
+			time.Sleep(backoff)
+		}
+	}()
 }
 
 func queueLog(deviceID, domain, ip string, blocked bool) {
@@ -554,6 +619,7 @@ func main() {
 	}
 
 	startLogWorker()
+	startDnsLogStream()
 
 	// Start background goroutines to periodically sweep expired entries from
 	// the dedup and DNS response caches (keeping the hot path O(1)).

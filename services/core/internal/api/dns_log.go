@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -33,27 +34,14 @@ type DnsLogResponse struct {
 	Blocked   bool      `json:"blocked"`
 }
 
-func HandleDnsLog(w http.ResponseWriter, r *http.Request) {
-	limitBody(w, r, 4096)
-
-	if dnsApiKey != "" && r.Header.Get("X-DNS-Key") != dnsApiKey {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-
-	var req DnsLogRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
-		return
-	}
+func processDnsLogEntry(ctx context.Context, req DnsLogRequest) (DnsLogResponse, error) {
+	var resp DnsLogResponse
 
 	deviceID, err := uuid.Parse(req.DeviceID)
 	if err != nil {
-		http.Error(w, "invalid device_id", http.StatusBadRequest)
-		return
+		return resp, fmt.Errorf("invalid device_id: %w", err)
 	}
 
-	ctx := r.Context()
 	now := time.Now()
 
 	// 1. Resolve device — try lookup first
@@ -63,11 +51,10 @@ func HandleDnsLog(w http.ResponseWriter, r *http.Request) {
 	).Scan(&studentID)
 
 	if err != nil {
-		// Device not found — attempt auto-enrollment via enrollment_tokens
+		// Device not found — attempt auto-enrollment
 		autoEnrolled := tryAutoEnroll(ctx, deviceID)
 		if !autoEnrolled {
-			http.Error(w, "device not found", http.StatusNotFound)
-			return
+			return resp, fmt.Errorf("device not found")
 		}
 		// Re-read student_id after auto-enrollment
 		err = db.Pool.QueryRow(ctx,
@@ -86,8 +73,7 @@ func HandleDnsLog(w http.ResponseWriter, r *http.Request) {
 	).Scan(&logID)
 	if err != nil {
 		slog.Error("failed to insert dns log", "err", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
-		return
+		return resp, fmt.Errorf("internal server error")
 	}
 
 	// 3. Update device heartbeat and IP info
@@ -140,17 +126,47 @@ func HandleDnsLog(w http.ResponseWriter, r *http.Request) {
 	// 4. Broadcast DNS log to teacher via WebSocket
 	broadcastDnsLog(ctx, deviceID, studentID, logID, req.Domain, req.Blocked, now)
 
-	// 5. Respond
+	resp = DnsLogResponse{
+		ID:        logID,
+		DeviceID:  deviceID.String(),
+		Domain:    req.Domain,
+		QueriedAt: now,
+		Blocked:   req.Blocked,
+	}
+
+	return resp, nil
+}
+
+func HandleDnsLog(w http.ResponseWriter, r *http.Request) {
+	limitBody(w, r, 4096)
+
+	if dnsApiKey != "" && r.Header.Get("X-DNS-Key") != dnsApiKey {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	var req DnsLogRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+
+	resp, err := processDnsLogEntry(r.Context(), req)
+	if err != nil {
+		if strings.Contains(err.Error(), "invalid device_id") {
+			http.Error(w, "invalid device_id", http.StatusBadRequest)
+		} else if strings.Contains(err.Error(), "device not found") {
+			http.Error(w, "device not found", http.StatusNotFound)
+		} else {
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+		}
+		return
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"data": DnsLogResponse{
-			ID:        logID,
-			DeviceID:  deviceID.String(),
-			Domain:    req.Domain,
-			QueriedAt: now,
-			Blocked:   req.Blocked,
-		},
+		"data": resp,
 	})
 }
 

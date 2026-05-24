@@ -284,11 +284,38 @@ const fileInput = ref<HTMLInputElement | null>(null)
 
 const wsStore = useWsStore()
 
+let dnsRaf: number | null = null
+let lastFlush = performance.now()
+const dnsBuffer: (DNSLog & { device_id: string })[] = []
+
+function flushDns() {
+  if (dnsBuffer.length === 0) {
+    dnsRaf = null
+    return
+  }
+  dnsLogs.value.unshift(...dnsBuffer)
+  dnsBuffer.length = 0
+  dnsRaf = null
+  wsStore.pendingCount = 0
+}
+
 // Subscribe to device-specific DNS and alert events from the shared WebSocket store.
 function handleWsDns(data: unknown) {
   const log = data as DNSLog & { device_id: string }
   if (log.device_id === id) {
-    dnsLogs.value.unshift(log)
+    dnsBuffer.unshift(log)
+    
+    if (!dnsRaf) {
+      const loop = (time: number) => {
+        if (time - lastFlush >= 500) {
+          flushDns()
+          lastFlush = time
+        } else {
+          dnsRaf = requestAnimationFrame(loop)
+        }
+      }
+      dnsRaf = requestAnimationFrame(loop)
+    }
   }
 }
 

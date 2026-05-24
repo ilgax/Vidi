@@ -77,6 +77,31 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
         onResult = { granted -> hasCameraPermission = granted }
     )
 
+    val deviceAdminLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+        onResult = { result ->
+            if (result.resultCode != android.app.Activity.RESULT_OK) {
+                Toast.makeText(context, "Warning: Device Admin declined.", Toast.LENGTH_SHORT).show()
+            }
+            onEnrollSuccess()
+        }
+    )
+
+    fun checkAndRequestDeviceAdmin() {
+        val dpm = context.getSystemService(android.content.Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
+        val componentName = android.content.ComponentName(context, com.vidi.android.worker.VidiAdminReceiver::class.java)
+        
+        if (!dpm.isAdminActive(componentName)) {
+            val intent = Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, componentName)
+                putExtra(android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION, "Please enable Device Admin to prevent accidental app removal.")
+            }
+            deviceAdminLauncher.launch(intent)
+        } else {
+            onEnrollSuccess()
+        }
+    }
+
     val vpnLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
         onResult = { result ->
@@ -84,7 +109,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                 val intent = Intent(context, VidiVpnService::class.java)
                 ContextCompat.startForegroundService(context, intent)
                 Toast.makeText(context, context.getString(R.string.monitoring_started), Toast.LENGTH_SHORT).show()
-                onEnrollSuccess()
+                checkAndRequestDeviceAdmin()
             } else {
                 // Student denied VPN consent — enrollment cannot proceed without monitoring
                 isProcessing = false
@@ -153,7 +178,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                                 val intent = Intent(context, VidiVpnService::class.java)
                                 ContextCompat.startForegroundService(context, intent)
                                 Toast.makeText(context, context.getString(R.string.monitoring_started), Toast.LENGTH_SHORT).show()
-                                onEnrollSuccess()
+                                checkAndRequestDeviceAdmin()
                             }
                         }
                     } else {

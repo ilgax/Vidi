@@ -222,15 +222,42 @@ const toast = useToast()
 const confirm = useConfirm()
 const wsStore = useWsStore()
 
+let dnsRaf: number | null = null
+let lastFlush = performance.now()
+const dnsBuffer: DnsLogEntry[] = []
+
+function flushDns() {
+  if (dnsBuffer.length === 0) {
+    dnsRaf = null
+    return
+  }
+  if (dnsPaused.value) {
+    pendingLogs.value.unshift(...dnsBuffer)
+    if (pendingLogs.value.length > 50) pendingLogs.value = pendingLogs.value.slice(0, 50)
+  } else {
+    liveDnsLogs.value.unshift(...dnsBuffer)
+    if (liveDnsLogs.value.length > 500) liveDnsLogs.value = liveDnsLogs.value.slice(0, 500)
+  }
+  dnsBuffer.length = 0
+  dnsRaf = null
+  wsStore.pendingCount = 0
+}
+
 // Subscribe to live DNS log events from the shared WebSocket store.
 function handleWsMessage(data: unknown) {
   const log = data as DnsLogEntry
-  if (dnsPaused.value) {
-    pendingLogs.value.unshift(log)
-    if (pendingLogs.value.length > 50) pendingLogs.value.pop()
-  } else {
-    liveDnsLogs.value.unshift(log)
-    if (liveDnsLogs.value.length > 500) liveDnsLogs.value.pop()
+  dnsBuffer.unshift(log)
+  
+  if (!dnsRaf) {
+    const loop = (time: number) => {
+      if (time - lastFlush >= 500) {
+        flushDns()
+        lastFlush = time
+      } else {
+        dnsRaf = requestAnimationFrame(loop)
+      }
+    }
+    dnsRaf = requestAnimationFrame(loop)
   }
 }
 

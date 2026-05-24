@@ -19,8 +19,10 @@ engine = create_async_engine(
     pool_timeout=10,
     connect_args={
         "command_timeout": 30,
-        "statement_timeout": 30000,
         "timeout": 10,
+        "server_settings": {
+            "statement_timeout": "30000",
+        },
     },
 )
 

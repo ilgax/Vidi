@@ -234,3 +234,44 @@ func TestHandleInternalBroadcastBadJSON(t *testing.T) {
 		t.Errorf("expected status 400, got %d", w.Code)
 	}
 }
+
+func TestHubRegisterConnectionLimit(t *testing.T) {
+	t.Parallel()
+	server, wsURL := newTestWSServer()
+	defer server.Close()
+
+	hub := NewHub()
+
+	// Connect up to the limit
+	for i := 0; i < maxWSConnsPerTeacher; i++ {
+		conn, err := dialTestWS(wsURL)
+		if err != nil {
+			t.Fatal("dial:", err)
+		}
+		defer closeConn(conn)
+		hub.Register(&Client{Hub: hub, Conn: conn, TeacherID: "teacher-limit", send: make(chan []byte, 64)})
+	}
+
+	if hub.AllowConnect("teacher-limit") {
+		t.Error("expected AllowConnect to be false at limit")
+	}
+}
+
+func TestHubBroadcastNonBlocking(t *testing.T) {
+	t.Parallel()
+	hub := NewHub()
+
+	// Create a client with a small send channel
+	c := &Client{Hub: hub, TeacherID: "teacher-1", send: make(chan []byte, 1)}
+	hub.Register(c)
+
+	// Broadcast 5 messages, send channel has cap 1, should not block
+	for i := 0; i < 5; i++ {
+		hub.Broadcast("teacher-1", []byte("test"))
+	}
+
+	// Should have exactly 1 message in channel
+	if len(c.send) != 1 {
+		t.Errorf("expected 1 message in channel, got %d", len(c.send))
+	}
+}

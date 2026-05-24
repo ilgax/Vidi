@@ -78,6 +78,7 @@ func main() {
 		r.Post("/internal/broadcast", api.HandleInternalBroadcast)
 		r.Post("/internal/device/{id}/lock", api.HandleInternalDeviceLock)
 		r.Post("/internal/device/{id}/unlock", api.HandleInternalDeviceUnlock)
+		r.Get("/internal/dns-stream", api.HandleDnsStream)
 	})
 
 	r.Get("/api/ws", api.HandleWebSocket)
