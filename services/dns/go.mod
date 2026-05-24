@@ -1,4 +1,4 @@
-module github.com/xcyn/vidi/dns-plugin
+module dns
 
 go 1.26.3
 

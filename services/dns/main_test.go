@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -298,17 +299,12 @@ func TestHandleDoH_Deduplication(t *testing.T) {
 	setBlocks(nil, nil)
 	resetDedup()
 
-	logCount := 0
-	beServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/dns/log" {
-			logCount++
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer beServer.Close()
-	oldBackend := backendURL
-	backendURL = beServer.URL
-	defer func() { backendURL = oldBackend }()
+	var logCount int32
+	oldSend := sendSingleLog
+	sendSingleLog = func(payload logPayload) {
+		atomic.AddInt32(&logCount, 1)
+	}
+	defer func() { sendSingleLog = oldSend }()
 
 	upURL, upClose := mockUpstream(t)
 	defer upClose()
@@ -331,7 +327,7 @@ func TestHandleDoH_Deduplication(t *testing.T) {
 	// Give async goroutines a moment to fire
 	time.Sleep(50 * time.Millisecond)
 
-	if logCount != 1 {
-		t.Errorf("expected 1 log write, got %d (dedup failed)", logCount)
+	if count := atomic.LoadInt32(&logCount); count != 1 {
+		t.Errorf("expected 1 log write, got %d (dedup failed)", count)
 	}
 }

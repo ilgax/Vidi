@@ -406,7 +406,7 @@ func startLogWorker() {
 	}()
 }
 
-func sendSingleLog(payload logPayload) {
+var sendSingleLog = func(payload logPayload) {
 	wsMu.Lock()
 	conn := wsConn
 	wsMu.Unlock()
