@@ -22,8 +22,8 @@ cd dashboard && npm install && npm run dev
 
 | Component | Tech | Role |
 |-----------|------|------|
-| **vidi-admin** | Python / FastAPI | Auth (JWT + Passkey/WebAuthn), CRUD (students, teachers, tokens, schedules, alerts, blocks), rate limiting, audit trail |
-| **vidi-core** | Go 1.24 | Full data plane — DNS ingestion, MDM webhooks + profiles, suspicion scoring, background monitoring, WebSocket hub with JWT auth, FCM push notifications |
+| **vidi-admin** | Python / FastAPI | Auth (JWT + Passkey/WebAuthn), CRUD (students, tokens, schedules, dns), lock image uploads, audit trail |
+| **vidi-core** | Go 1.24 | Full data plane — DNS ingestion, MDM webhooks, background monitoring, WebSocket hub, FCM push, and Tier 1 Admin CRUD (devices, blocks, alerts, maintenance, enrollment) |
 | **vidi-dns** | Go DoH Proxy | Student device DNS forwarding + domain blocking |
 | **vidi-mdm** | NanoMDM (Go) | Apple MDM protocol handler |
 | **vidi-proxy** | Nginx | Reverse proxy with A+ security headers, baked-in Dashboard |

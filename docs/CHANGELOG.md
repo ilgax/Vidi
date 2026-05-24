@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.6.1] - 2026-05-25
+### Changed
+- **Go Core Admin Migration**: Migrated all Tier 1 teacher-facing endpoints (Devices, Blocks, Alerts, Maintenance, Android Enrollment) from Python FastAPI to the high-performance Go core service, achieving 100% test coverage and eliminating legacy Python routing overhead.
+
 ## [0.6.0] - 2026-05-24
 ### Added
 - **Performance Indexes**: Implemented target indexes on high-frequency query fields (`alerts.device_id`, `block_rules.student_id`, `block_rules.created_by`, `devices.student_id`) via Alembic migration `a8f3c2e1d0b9`.

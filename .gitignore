@@ -30,6 +30,12 @@ backups/
 
 # Test artifacts
 *.pyc
+cover
+*.cover
+*.out
+tmp/
+temp/
+$tmp
 
 # Production Secrets & Keys
 secrets/

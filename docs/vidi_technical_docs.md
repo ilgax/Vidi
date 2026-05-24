@@ -18,8 +18,8 @@ Vidi follows a **Service-Oriented Architecture** split by traffic frequency:
 
 | Component | Technology | Role |
 |-----------|-----------|------|
-| **Core Service** | Go | Full data plane — DNS log ingestion, MDM webhooks + profiles, suspicion scoring, device monitoring, WebSocket real-time push with JWT auth, FCM push via Firebase Admin SDK. |
-| **Admin Service**| Python 3.12 | Auth (JWT + WebAuthn/Passkey), CRUD (students, teachers, tokens, schedules, alerts, blocks), rate limiting, audit trail. |
+| **Core Service** | Go | Full data plane & Tier 1 API — DNS ingestion, MDM webhooks, device monitoring, suspicion scoring, WebSocket push, FCM push, and admin CRUD (devices, blocks, alerts, maintenance, enrollment). |
+| **Admin Service**| Python 3.12 | Core Auth (JWT + WebAuthn/Passkey), CRUD (students, tokens, schedules, DNS settings), lock image uploads, audit trail. |
 | **DNS Service**  | Go | Standalone DoH proxy for student devices. Directly queries `block_rules` via DB pool for per-device blocking decisions. |
 | **MDM Service**  | NanoMDM | Apple MDM protocol handler. |
 | **Proxy Service**| Nginx | Reverse proxy with A+ security headers and baked-in Dashboard. |
@@ -28,6 +28,7 @@ Vidi follows a **Service-Oriented Architecture** split by traffic frequency:
 
 ### Data Plane (Go Core)
 All high-frequency, latency-sensitive paths run in the Go **Core** service:
+* **Teacher API** — (`/api/teacher/devices`, `/api/teacher/blocks`, `/api/teacher/alerts`, `/api/teacher/maintenance`) and Android enrollment now run entirely in Go.
 * **`POST /api/dns/log`** — DNS log ingestion with async IP intelligence lookup
 * **`POST /api/mdm/event`** — NanoMDM webhook handler (Authenticate, TokenUpdate, Connect, CheckOut)
 * **`GET /api/ws`** — WebSocket connections with JWT Bearer token auth and user active-status verification via query param
