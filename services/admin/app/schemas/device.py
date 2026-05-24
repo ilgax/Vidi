@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict
 class DeviceRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    id: uuid.UUID
+    id: str
     student_id: uuid.UUID
     udid: str
     platform: str

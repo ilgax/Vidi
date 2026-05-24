@@ -23,6 +23,7 @@ secrets["POSTGRES_PASSWORD"]=$(generate_secret 16)
 secrets["DNS_API_KEY"]=$(generate_secret 16)
 secrets["NANOMDM_API_KEY"]=$(generate_secret 16)
 secrets["NANOMDM_WEBHOOK_KEY"]=$(generate_secret 16)
+# SECRET_KEY_K1 is intentionally left empty — only set manually during key rotation.
 
 if [ "$force_update" = true ]; then
     SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"

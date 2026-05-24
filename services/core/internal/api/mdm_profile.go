@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"core/internal/db"
+	"core/internal/security"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -306,6 +307,7 @@ func generateProfileXML(preDeviceID uuid.UUID, studentName string, identityP12 [
 	mdmPayloadUUID := uuid.New()
 
 	preDeviceIDStr := preDeviceID.String()
+	signedToken := security.GenerateDeviceToken(preDeviceIDStr, jwtSecret())
 	dohURL := fmt.Sprintf("https://%s/dns-query", dnsDomain)
 	mdmURL := fmt.Sprintf("%s/mdm", mdmServerURL)
 	p12Password := p12PasswordFor(preDeviceIDStr)
@@ -420,7 +422,7 @@ func generateProfileXML(preDeviceID uuid.UUID, studentName string, identityP12 [
 		s.dnsDescription,
 		dohURL,
 		p12PayloadUUID.String(),
-		preDeviceIDStr,
+		signedToken,
 		s.identityDisplayName,
 		s.identityDescription,
 		base64.StdEncoding.EncodeToString(identityP12),
