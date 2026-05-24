@@ -2,10 +2,15 @@ package main
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,10 +20,22 @@ import (
 	"codeberg.org/miekg/dns/rdata"
 )
 
+const testSecret = "test-secret-key-for-dns"
+const testDeviceUUID = "c64ec066-3df5-4082-8bb9-8a016a4772f1"
+
 func init() {
+	_ = os.Setenv("SECRET_KEY", testSecret)
 	batchInterval = 10 * time.Millisecond
 	batchSize = 1
 	startLogWorker()
+}
+
+// testToken returns a valid v1 HMAC-signed token for the given device UUID.
+func testToken(deviceUUID string) string {
+	msg := fmt.Sprintf("v1.%s", deviceUUID)
+	mac := hmac.New(sha256.New, []byte(testSecret))
+	mac.Write([]byte(msg))
+	return fmt.Sprintf("v1.%s.%s", deviceUUID, hex.EncodeToString(mac.Sum(nil)))
 }
 
 // ── rootDomain ────────────────────────────────────────────────────────────────
@@ -194,7 +211,7 @@ func TestHandleDoH_MissingDeviceID(t *testing.T) {
 func TestHandleDoH_InvalidBody(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/dns-query", bytes.NewReader([]byte("not dns")))
 	req.Header.Set("Content-Type", "application/dns-message")
-	req.Header.Set("X-Device-ID", "dev1")
+	req.Header.Set("X-Device-ID", testToken(testDeviceUUID))
 
 	w := httptest.NewRecorder()
 	handleDoH(w, req)
@@ -209,7 +226,7 @@ func TestHandleDoH_Canary(t *testing.T) {
 	dnsutil.SetQuestion(msg, dnsutil.Fqdn("use-application-dns.net"), dns.TypeA)
 
 	w := httptest.NewRecorder()
-	handleDoH(w, dohRequest(t, msg, "dev1"))
+	handleDoH(w, dohRequest(t, msg, testToken(testDeviceUUID)))
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("got %d, want 200", w.Code)
@@ -238,7 +255,7 @@ func TestHandleDoH_BlockedDomain(t *testing.T) {
 	dnsutil.SetQuestion(msg, dnsutil.Fqdn("sub.blocked.com"), dns.TypeA)
 
 	w := httptest.NewRecorder()
-	handleDoH(w, dohRequest(t, msg, "dev1"))
+	handleDoH(w, dohRequest(t, msg, testToken(testDeviceUUID)))
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("got %d, want 200", w.Code)
@@ -275,7 +292,7 @@ func TestHandleDoH_ForwardQuery(t *testing.T) {
 	dnsutil.SetQuestion(msg, dnsutil.Fqdn("google.com"), dns.TypeA)
 
 	w := httptest.NewRecorder()
-	handleDoH(w, dohRequest(t, msg, "dev1"))
+	handleDoH(w, dohRequest(t, msg, testToken(testDeviceUUID)))
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("got %d, want 200", w.Code)
@@ -318,7 +335,7 @@ func TestHandleDoH_Deduplication(t *testing.T) {
 	// Send the same query twice
 	for i := 0; i < 2; i++ {
 		w := httptest.NewRecorder()
-		handleDoH(w, dohRequest(t, msg, "dev1"))
+		handleDoH(w, dohRequest(t, msg, testToken(testDeviceUUID)))
 		if w.Code != http.StatusOK {
 			t.Fatalf("query %d: got %d, want 200", i+1, w.Code)
 		}

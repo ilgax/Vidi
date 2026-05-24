@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import logging
 from datetime import datetime, timezone
 from typing import Annotated
@@ -6,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.core.limiter import limiter
 from app.database import get_session
 from app.models.device import Device
@@ -87,4 +90,12 @@ async def enroll(
     logger.info(
         "Device enrolled (legacy): udid=%s student=%s", device.udid, device.student_id
     )
-    return DataResponse(data=DeviceRead.model_validate(device))
+
+    # Build signed v1 token — the device stores this opaque string as its identity.
+    device_uuid = str(device.id)
+    msg = f"v1.{device_uuid}".encode()
+    sig = hmac.new(settings.SECRET_KEY.encode(), msg, hashlib.sha256).hexdigest()
+    signed_token = f"v1.{device_uuid}.{sig}"
+
+    device_data = DeviceRead.model_validate(device)
+    return DataResponse(data=device_data.model_copy(update={"id": signed_token}))

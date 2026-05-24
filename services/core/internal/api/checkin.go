@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
 	"core/internal/db"
 	"core/internal/intel"
+	"core/internal/security"
 
 	"github.com/google/uuid"
 )
@@ -23,15 +25,15 @@ type CheckinRequest struct {
 func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	limitBody(w, r, 2048)
 
-	deviceIDStr := r.Header.Get("X-Device-ID")
-	if deviceIDStr == "" {
+	rawHeader := r.Header.Get("X-Device-ID")
+	if rawHeader == "" {
 		http.Error(w, "missing X-Device-ID", http.StatusBadRequest)
 		return
 	}
 
-	deviceID, err := uuid.Parse(deviceIDStr)
+	deviceID, err := security.VerifyDeviceToken(rawHeader, jwtSecret(), os.Getenv("SECRET_KEY_K1"))
 	if err != nil {
-		http.Error(w, "invalid device_id", http.StatusBadRequest)
+		http.Error(w, "invalid or unauthorized device token", http.StatusUnauthorized)
 		return
 	}
 

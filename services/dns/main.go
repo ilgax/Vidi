@@ -4,7 +4,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -512,10 +516,44 @@ func getClientIP(r *http.Request) string {
 	return addr
 }
 
+// verifyDeviceToken verifies a Vidi v1 HMAC-signed device token.
+// It tries primarySecret first, then fallbackSecret if set.
+// Returns the plain device UUID string on success.
+func verifyDeviceToken(tokenStr, primarySecret, fallbackSecret string) (string, error) {
+	parts := strings.Split(tokenStr, ".")
+	if len(parts) != 3 || parts[0] != "v1" {
+		return "", errors.New("invalid token format")
+	}
+	prefix := parts[0]
+	deviceID := parts[1]
+	signature := parts[2]
+	msg := prefix + "." + deviceID
+
+	checkHMAC := func(secret string) bool {
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write([]byte(msg))
+		expected := hex.EncodeToString(mac.Sum(nil))
+		return hmac.Equal([]byte(signature), []byte(expected))
+	}
+
+	if checkHMAC(primarySecret) {
+		return deviceID, nil
+	}
+	if fallbackSecret != "" && checkHMAC(fallbackSecret) {
+		return deviceID, nil
+	}
+	return "", errors.New("invalid token signature")
+}
+
 func handleDoH(w http.ResponseWriter, r *http.Request) {
-	deviceID := r.Header.Get("X-Device-ID")
-	if deviceID == "" {
+	rawHeader := r.Header.Get("X-Device-ID")
+	if rawHeader == "" {
 		http.Error(w, "missing X-Device-ID", http.StatusBadRequest)
+		return
+	}
+	deviceID, err := verifyDeviceToken(rawHeader, os.Getenv("SECRET_KEY"), os.Getenv("SECRET_KEY_K1"))
+	if err != nil {
+		http.Error(w, "invalid or unauthorized device token", http.StatusUnauthorized)
 		return
 	}
 	clientIP := getClientIP(r)
