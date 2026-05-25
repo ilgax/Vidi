@@ -698,19 +698,19 @@ func TestUnlockDevice_RefetchError(t *testing.T) {
 func TestSendDeviceLockCommand_UnknownPlatform(t *testing.T) {
 	t.Parallel()
 	// Should not panic for unknown platform.
-	sendDeviceLockCommand(context.Background(), uuid.New(), "udid", "unknown", nil, time.Now())
+	sendDeviceLockCommand(context.Background(), uuid.New(), "udid", "unknown", nil, time.Now(), nil, nil)
 }
 
 func TestSendDeviceLockCommand_Android_NilToken(t *testing.T) {
 	t.Parallel()
-	sendDeviceLockCommand(context.Background(), uuid.New(), "udid", "android", nil, time.Now())
+	sendDeviceLockCommand(context.Background(), uuid.New(), "udid", "android", nil, time.Now(), nil, nil)
 }
 
 func TestSendDeviceLockCommand_Android_WithToken(t *testing.T) {
 	t.Parallel()
 	token := "fcm-token-abc"
 	// Must not panic even when FCM is not reachable in tests.
-	sendDeviceLockCommand(context.Background(), uuid.New(), "udid", "android", &token, time.Now())
+	sendDeviceLockCommand(context.Background(), uuid.New(), "udid", "android", &token, time.Now(), nil, nil)
 }
 
 func TestSendDeviceLockCommand_iOS_OK(t *testing.T) {
@@ -725,7 +725,7 @@ func TestSendDeviceLockCommand_iOS_OK(t *testing.T) {
 	nanomdmApiUrl = srv.URL
 	defer func() { nanomdmApiUrl = old }()
 
-	sendDeviceLockCommand(context.Background(), uuid.New(), "udid-ios", "ios", nil, time.Now())
+	sendDeviceLockCommand(context.Background(), uuid.New(), "udid-ios", "ios", nil, time.Now(), nil, nil)
 }
 
 func TestSendDeviceLockCommand_iOS_RequestBuildError(t *testing.T) {
@@ -737,7 +737,7 @@ func TestSendDeviceLockCommand_iOS_RequestBuildError(t *testing.T) {
 	defer func() { newHTTPRequest = old }()
 
 	// Must not panic.
-	sendDeviceLockCommand(context.Background(), uuid.New(), "udid", "ios", nil, time.Now())
+	sendDeviceLockCommand(context.Background(), uuid.New(), "udid", "ios", nil, time.Now(), nil, nil)
 }
 
 func TestSendDeviceLockCommand_iOS_HTTPError(t *testing.T) {
@@ -751,7 +751,7 @@ func TestSendDeviceLockCommand_iOS_HTTPError(t *testing.T) {
 	defer func() { nanomdmApiUrl = old }()
 
 	// Should log the error and return without panicking.
-	sendDeviceLockCommand(context.Background(), uuid.New(), "udid-ios", "ios", nil, time.Now())
+	sendDeviceLockCommand(context.Background(), uuid.New(), "udid-ios", "ios", nil, time.Now(), nil, nil)
 }
 
 func TestSendDeviceLockCommand_iOS_WithAPIKey(t *testing.T) {
@@ -775,7 +775,7 @@ func TestSendDeviceLockCommand_iOS_WithAPIKey(t *testing.T) {
 		nanomdmApiKey = oldKey
 	}()
 
-	sendDeviceLockCommand(context.Background(), uuid.New(), "udid-ios-key", "ios", nil, time.Now())
+	sendDeviceLockCommand(context.Background(), uuid.New(), "udid-ios-key", "ios", nil, time.Now(), nil, nil)
 }
 
 func TestUnlockDevice_WithPushToken(t *testing.T) {

@@ -346,7 +346,8 @@ onMounted(async () => {
     dnsBlocked.value = stats.blocked
     topDomains.value = stats.top_domains
 
-    maintenanceOn.value = mRes.data.data as boolean
+    const maintData = mRes.data.data as any
+    maintenanceOn.value = maintData.enabled !== undefined ? maintData.enabled : Boolean(maintData)
 
     liveDnsLogs.value = (logsRes.data.data.items || []) as DnsLogEntry[]
   } catch (e: any) {
@@ -362,8 +363,9 @@ async function toggleMaintenance() {
   if (!(await confirm.show(t('home.script.confirm_maint', { action, state })))) return
   maintenanceLoading.value = true
   try {
-    const res = await api.post('/teacher/maintenance', null, { params: { is_on: !maintenanceOn.value } })
-    maintenanceOn.value = res.data.data as boolean
+    const res = await api.post('/teacher/maintenance', { enabled: !maintenanceOn.value })
+    const maintData = res.data.data as any
+    maintenanceOn.value = maintData.enabled !== undefined ? maintData.enabled : Boolean(maintData)
   } catch (e: any) {
     toast.add(e.response?.data?.detail ?? t('home.script.err_toggle_maint'))
   } finally {

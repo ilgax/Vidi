@@ -229,7 +229,9 @@ func HandleTeacherDeleteDevice(w http.ResponseWriter, r *http.Request) {
 // ── POST /api/teacher/devices/{id}/lock ──────────────────────────────────────
 
 type deviceLockRequest struct {
-	DurationMins *int `json:"duration_mins"`
+	DurationMins *int    `json:"duration_mins"`
+	Message      *string `json:"message"`
+	ImageURL     *string `json:"image_url"`
 }
 
 func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
@@ -280,7 +282,7 @@ func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sendDeviceLockCommand(r.Context(), deviceID, udid, platform, pushToken, lockedUntil)
+	sendDeviceLockCommand(r.Context(), deviceID, udid, platform, pushToken, lockedUntil, body.Message, body.ImageURL)
 	go auditEvent(context.Background(), t.ID.String(), t.Role, "device_lock", "device", deviceID.String())
 
 	row := db.Pool.QueryRow(r.Context(),
@@ -349,7 +351,7 @@ func HandleTeacherUnlockDevice(w http.ResponseWriter, r *http.Request) {
 // newHTTPRequest is a variable so tests can inject a failing constructor.
 var newHTTPRequest = http.NewRequestWithContext
 
-func sendDeviceLockCommand(ctx context.Context, deviceID uuid.UUID, udid, platform string, pushToken *string, lockedUntil time.Time) {
+func sendDeviceLockCommand(ctx context.Context, deviceID uuid.UUID, udid, platform string, pushToken *string, lockedUntil time.Time, message, imageURL *string) {
 	switch platform {
 	case "ios":
 		url := fmt.Sprintf("%s/v1/enqueue/%s/DeviceLock", nanomdmApiUrl, udid)
@@ -374,6 +376,12 @@ func sendDeviceLockCommand(ctx context.Context, deviceID uuid.UUID, udid, platfo
 			payload := map[string]string{
 				"action": "lock",
 				"until":  lockedUntil.Format(time.RFC3339),
+			}
+			if message != nil && *message != "" {
+				payload["message"] = *message
+			}
+			if imageURL != nil && *imageURL != "" {
+				payload["image_url"] = *imageURL
 			}
 			SafeGo(func() { fcm.SendSilent(context.Background(), *pushToken, payload) })
 			slog.Info("lock: FCM push sent", "device_id", deviceID)
