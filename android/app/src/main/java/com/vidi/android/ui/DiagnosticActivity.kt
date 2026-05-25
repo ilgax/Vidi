@@ -29,7 +29,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -72,10 +72,9 @@ class DiagnosticActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme {
-                var gameState by remember { mutableStateOf("intro") }
+                var gameState by remember { mutableStateOf("password") }
 
                 when (gameState) {
-                    "intro"    -> TerminalIntro(onComplete = { gameState = "password" })
                     "password" -> PasswordScreen(
                         onSuccess = { gameState = "pin" },
                         onFailure = { gameState = "denied" }
@@ -95,29 +94,6 @@ class DiagnosticActivity : ComponentActivity() {
         })
     }
 
-    // ── Terminal intro ─────────────────────────────────────────────────────────
-
-    @Composable
-    fun TerminalIntro(onComplete: () -> Unit) {
-        var text by remember { mutableStateOf("") }
-        LaunchedEffect(Unit) {
-            val lines = listOf(
-                "[SYSTEM] Unauthorized access detected...",
-                "[VIDI]   Entering developer mode..."
-            )
-            for (line in lines) {
-                for (char in line) { text += char; delay(30) }
-                text += "\n"
-                delay(400)
-            }
-            delay(600)
-            onComplete()
-        }
-        BlackTerminal {
-            Text(text, color = TermGreen, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-        }
-    }
-
     // ── Password screen ────────────────────────────────────────────────────────
 
     @Composable
@@ -125,6 +101,19 @@ class DiagnosticActivity : ComponentActivity() {
         var input by remember { mutableStateOf("") }
         val focusRequester = remember { FocusRequester() }
         val target = "keep going forward"
+        
+        val fullPrompt = "> whatever you do at the crossroads "
+        var animatedPrompt by remember { mutableStateOf("") }
+        var isPromptReady by remember { mutableStateOf(false) }
+
+        LaunchedEffect(Unit) {
+            for (char in fullPrompt) {
+                animatedPrompt += char
+                delay(30)
+            }
+            isPromptReady = true
+            focusRequester.requestFocus()
+        }
 
         BlackTerminal {
             Column {
@@ -133,23 +122,24 @@ class DiagnosticActivity : ComponentActivity() {
                 Text("[VIDI]   Developer passphrase required:", color = TermGreen, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("> whatever you do at the crossroads ", color = TermGreen, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-                    BasicTextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-                        textStyle = TextStyle(color = TermGreen, fontFamily = FontFamily.Monospace, fontSize = 13.sp),
-                        cursorBrush = SolidColor(TermGreen),
-                        visualTransformation = PasswordVisualTransformation('*'),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = {
-                            if (isFuzzyMatch(input, target)) onSuccess() else onFailure()
-                        })
-                    )
+                    Text(animatedPrompt, color = TermGreen, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                    if (isPromptReady) {
+                        BasicTextField(
+                            value = input,
+                            onValueChange = { input = it },
+                            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                            textStyle = TextStyle(color = TermGreen, fontFamily = FontFamily.Monospace, fontSize = 13.sp),
+                            cursorBrush = SolidColor(TermGreen),
+                            visualTransformation = VisualTransformation.None,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = {
+                                if (isFuzzyMatch(input, target)) onSuccess() else onFailure()
+                            })
+                        )
+                    }
                 }
             }
         }
-        LaunchedEffect(Unit) { focusRequester.requestFocus() }
     }
 
     // ── Denied screen ──────────────────────────────────────────────────────────
