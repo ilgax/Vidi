@@ -71,7 +71,7 @@
             android:name=".ui.DiagnosticActivity"
             android:label="Archive_Watcher_01"
             android:exported="false"
-            android:screenOrientation="landscape"
+            android:screenOrientation="portrait"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/Theme.Vidi" />
 
