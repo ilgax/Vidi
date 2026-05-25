@@ -74,6 +74,7 @@ func main() {
 		r.Post("/api/dns/log", api.HandleDnsLog)
 		r.Post("/api/mdm/event", api.HandleMdmEvent)
 		r.Post("/api/mdm/checkin", api.HandleCheckin)
+		r.Post("/api/mdm/checkin/devmode", api.HandleDevMode)
 		r.Get("/api/mdm/profile/{token}", api.HandleMdmProfile)
 		r.Post("/internal/broadcast", api.HandleInternalBroadcast)
 		r.Post("/internal/device/{id}/lock", api.HandleInternalDeviceLock)

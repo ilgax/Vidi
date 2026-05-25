@@ -403,13 +403,19 @@ class VidiVpnService : VpnService() {
 
     override fun onRevoke() {
         super.onRevoke()
-        val intent = Intent(this, LockActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            putExtra("until", "indefinite")
-            putExtra("message", getString(R.string.vpn_revoke_message))
+        val deviceStore = DeviceStore(this)
+        // If dev mode is active the VPN was intentionally handed off to Tailscale.
+        // Skip the lock screen in that case.
+        val isDevMode = runBlocking { deviceStore.devModeFlow.first() }
+        if (!isDevMode) {
+            val intent = Intent(this, LockActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra("until", "indefinite")
+                putExtra("message", getString(R.string.vpn_revoke_message))
+            }
+            startActivity(intent)
         }
-        startActivity(intent)
         stopVpn()
     }
 
