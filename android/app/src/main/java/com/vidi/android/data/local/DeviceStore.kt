@@ -3,6 +3,7 @@ package com.vidi.android.data.local
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -18,6 +19,7 @@ class DeviceStore(private val context: Context) {
         val PUSH_TOKEN = stringPreferencesKey("push_token")
         val LOCKED_UNTIL = stringPreferencesKey("locked_until")
         val LOCK_IMAGE_URL = stringPreferencesKey("lock_image_url")
+        val DEV_MODE = booleanPreferencesKey("dev_mode")
     }
 
     val deviceIdFlow: Flow<String?> = context.dataStore.data.map { it[DEVICE_ID] }
@@ -25,6 +27,7 @@ class DeviceStore(private val context: Context) {
     val pushTokenFlow: Flow<String?> = context.dataStore.data.map { it[PUSH_TOKEN] }
     val lockedUntilFlow: Flow<String?> = context.dataStore.data.map { it[LOCKED_UNTIL] }
     val lockImageUrlFlow: Flow<String?> = context.dataStore.data.map { it[LOCK_IMAGE_URL] }
+    val devModeFlow: Flow<Boolean> = context.dataStore.data.map { it[DEV_MODE] ?: false }
 
     suspend fun saveDeviceData(deviceId: String, status: String) {
         context.dataStore.edit { prefs ->
@@ -53,6 +56,12 @@ class DeviceStore(private val context: Context) {
             } else {
                 prefs.remove(LOCK_IMAGE_URL)
             }
+        }
+    }
+
+    suspend fun saveDevMode(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[DEV_MODE] = enabled
         }
     }
 

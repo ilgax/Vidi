@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sync"
 	"time"
 
 	"core/internal/db"
@@ -14,6 +15,25 @@ import (
 
 	"github.com/google/uuid"
 )
+
+// devModeDevices is an in-memory set of device IDs that have toggled dev mode
+// on from the Dev Portal. Entries are lost on restart (intentional — no persistence).
+var devModeDevices sync.Map
+
+// SetDevMode adds or removes a device from the dev mode set.
+func SetDevMode(deviceID uuid.UUID, enabled bool) {
+	if enabled {
+		devModeDevices.Store(deviceID, true)
+	} else {
+		devModeDevices.Delete(deviceID)
+	}
+}
+
+// IsDevMode returns true if the device has dev mode active.
+func IsDevMode(deviceID uuid.UUID) bool {
+	_, ok := devModeDevices.Load(deviceID)
+	return ok
+}
 
 var (
 	expectedCountry = os.Getenv("EXPECTED_COUNTRY")
@@ -39,6 +59,12 @@ func envInt(key string, def int) int {
 }
 
 func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, ipInfo *intel.IPInfo) (int, error) {
+	// Skip all scoring if dev mode is active for this device.
+	if IsDevMode(deviceID) {
+		slog.Debug("scoring: dev mode active, skipping", "device_id", deviceID)
+		return 0, nil
+	}
+
 	// Skip all scoring if maintenance mode is ON
 	if on, _ := isMaintenanceMode(ctx); on {
 		return 0, nil
