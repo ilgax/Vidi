@@ -3,6 +3,9 @@ package com.vidi.android.worker
 import android.app.admin.DeviceAdminReceiver
 import android.content.Context
 import android.content.Intent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import com.vidi.android.R
 import com.vidi.android.data.local.DeviceStore
 
@@ -13,6 +16,13 @@ class VidiAdminReceiver : DeviceAdminReceiver() {
 
     override fun onDisabled(context: Context, intent: Intent) {
         super.onDisabled(context, intent)
-        DeviceStore(context).clear()
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                DeviceStore(context).clear()
+            } finally {
+                pendingResult.finish()
+            }
+        }
     }
 }

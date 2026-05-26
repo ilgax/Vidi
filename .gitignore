@@ -32,6 +32,10 @@ backups/
 *.pyc
 cover
 *.cover
+coverage.out
+coverage.txt
+coverage.html
+coverage
 *.out
 tmp/
 temp/
