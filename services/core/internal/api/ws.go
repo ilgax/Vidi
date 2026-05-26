@@ -1,12 +1,14 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"sync"
+	"time"
 
 	"core/internal/db"
 
@@ -64,6 +66,7 @@ func (h *Hub) Unregister(c *Client) {
 	clients := h.clients[c.TeacherID]
 	for i, client := range clients {
 		if client == c {
+			clients[i] = nil
 			h.clients[c.TeacherID] = append(clients[:i], clients[i+1:]...)
 			if c.send != nil {
 				close(c.send)
@@ -147,6 +150,39 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		GlobalHub.Unregister(client)
 		_ = conn.Close()
 	}()
+
+	_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+	conn.SetPongHandler(func(string) error {
+		_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+		return nil
+	})
+
+	done := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				var isActive bool
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				if err := db.Pool.QueryRow(ctx, "SELECT is_active FROM users WHERE id = $1", teacherID).Scan(&isActive); err != nil || !isActive {
+					cancel()
+					slog.Info("ws closing: teacher account deactivated", "teacher_id", teacherID)
+					_ = conn.Close()
+					return
+				}
+				cancel()
+				if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)); err != nil {
+					return
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
+
+	defer close(done)
 
 	// Keep connection open and read (to detect closure)
 	for {

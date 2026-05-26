@@ -312,9 +312,9 @@ function flushDns() {
   }
   dnsLogs.value.unshift(...dnsBuffer)
   if (dnsLogs.value.length > 20) dnsLogs.value = dnsLogs.value.slice(0, 20)
+  wsStore.pendingCount = Math.max(0, wsStore.pendingCount - dnsBuffer.length)
   dnsBuffer.length = 0
   dnsRaf = null
-  wsStore.pendingCount = 0
 }
 
 // Subscribe to this student's device events from the shared WebSocket store.
@@ -349,6 +349,10 @@ wsStore.on('alert', handleWsAlert)
 onUnmounted(() => {
   wsStore.off('dns_log', handleWsDns)
   wsStore.off('alert', handleWsAlert)
+  if (dnsRaf !== null) {
+    cancelAnimationFrame(dnsRaf)
+    dnsRaf = null
+  }
 })
 
 const studentName = computed(() => {

@@ -15,6 +15,7 @@ import com.vidi.android.R
 import com.vidi.android.data.api.ApiClient
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.ui.LockActivity
+import android.app.PendingIntent
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import okhttp3.MediaType.Companion.toMediaType
@@ -414,7 +415,33 @@ class VidiVpnService : VpnService() {
                 putExtra("until", "indefinite")
                 putExtra("message", getString(R.string.vpn_revoke_message))
             }
-            startActivity(intent)
+            
+            val pendingIntent = PendingIntent.getActivity(
+                this,
+                0,
+                intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    "vidi_lock_channel",
+                    "Lock Screen",
+                    NotificationManager.IMPORTANCE_HIGH
+                )
+                manager.createNotificationChannel(channel)
+            }
+
+            val notification = NotificationCompat.Builder(this, "vidi_lock_channel")
+                .setContentTitle(getString(R.string.focus_mode_active))
+                .setSmallIcon(android.R.drawable.ic_secure)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setFullScreenIntent(pendingIntent, true)
+                .setAutoCancel(false)
+                .build()
+
+            manager.notify(99, notification)
         }
         stopVpn()
     }

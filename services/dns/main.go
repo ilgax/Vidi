@@ -12,11 +12,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -88,6 +90,7 @@ func initDB() error {
 				dbPool = pool
 				return nil
 			}
+			pool.Close()
 		}
 
 		slog.Warn("database not ready, retrying...", "attempt", i+1, "err", err)
@@ -369,45 +372,18 @@ type logPayload struct {
 }
 
 var (
-	logChan       = make(chan logPayload, 1000)
-	batchInterval = 3 * time.Second
-	batchSize     = 50
+	isShuttingDown atomic.Bool
+	logChan        = make(chan logPayload, 1000)
 )
 
 func startLogWorker() {
-	go func() {
-		var batch []logPayload
-		ticker := time.NewTicker(batchInterval)
-		defer ticker.Stop()
-
-		sendBatch := func() {
-			if len(batch) == 0 {
-				return
+	for i := 0; i < 10; i++ {
+		go func() {
+			for item := range logChan {
+				sendSingleLog(item)
 			}
-			// Spawn each log send in its own goroutine so HTTP latency
-			// does not block the worker channel (fixes silent log drops).
-			for _, item := range batch {
-				go sendSingleLog(item)
-			}
-			batch = nil
-		}
-
-		for {
-			select {
-			case item, ok := <-logChan:
-				if !ok {
-					sendBatch()
-					return
-				}
-				batch = append(batch, item)
-				if len(batch) >= batchSize {
-					sendBatch()
-				}
-			case <-ticker.C:
-				sendBatch()
-			}
-		}
-	}()
+		}()
+	}
 }
 
 var sendSingleLog = func(payload logPayload) {
@@ -431,7 +407,7 @@ var sendSingleLog = func(payload logPayload) {
 func startDnsLogStream() {
 	go func() {
 		backoff := 1 * time.Second
-		maxBackoff := 30 * time.Second
+		maxBackoff := 60 * time.Second
 
 		for {
 			wsURL := strings.Replace(backendURL, "http://", "ws://", 1)
@@ -457,11 +433,15 @@ func startDnsLogStream() {
 				slog.Error("dns stream: auth failed", "err", err)
 				_ = conn.Close()
 				time.Sleep(backoff)
+				backoff *= 2
+				if backoff > maxBackoff {
+					backoff = maxBackoff
+				}
 				continue
 			}
 
 			slog.Info("dns stream: connected")
-			backoff = 1 * time.Second
+			connectedAt := time.Now()
 
 			wsMu.Lock()
 			wsConn = conn
@@ -481,12 +461,23 @@ func startDnsLogStream() {
 			}
 			wsMu.Unlock()
 			_ = conn.Close()
+
+			if time.Since(connectedAt) > 5*time.Second {
+				backoff = 1 * time.Second
+			}
 			time.Sleep(backoff)
+			backoff *= 2
+			if backoff > maxBackoff {
+				backoff = maxBackoff
+			}
 		}
 	}()
 }
 
 func queueLog(deviceID, domain, ip string, blocked bool) {
+	if isShuttingDown.Load() {
+		return
+	}
 	select {
 	case logChan <- logPayload{DeviceID: deviceID, Domain: domain, IP: ip, Blocked: blocked}:
 	default:
@@ -505,15 +496,20 @@ func nxdomain(query *dns.Msg) []byte {
 }
 
 func getClientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		parts := strings.Split(xff, ",")
-		return strings.TrimSpace(parts[0])
-	}
 	addr := r.RemoteAddr
+	ipStr := addr
 	if idx := strings.LastIndex(addr, ":"); idx != -1 {
-		return addr[:idx]
+		ipStr = addr[:idx]
 	}
-	return addr
+
+	ip := net.ParseIP(ipStr)
+	if ip != nil && ip.IsPrivate() {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			parts := strings.Split(xff, ",")
+			return strings.TrimSpace(parts[0])
+		}
+	}
+	return ipStr
 }
 
 // verifyDeviceToken verifies a Vidi v1 HMAC-signed device token.
@@ -747,6 +743,7 @@ func main() {
 	<-stop
 
 	slog.Info("shutting down dns-proxy")
+	isShuttingDown.Store(true)
 
 	close(stopBlocks)
 	close(stopCleaners)

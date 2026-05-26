@@ -51,8 +51,11 @@ func main() {
 		os.Exit(1)
 	}
 
-	monitor.Start()
-	intel.StartCleanup()
+	// Background workers context
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+
+	monitor.Start(bgCtx)
+	intel.StartCleanup(bgCtx)
 
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -64,7 +67,9 @@ func main() {
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Logger)
-	r.Use(middleware.Recoverer)
+
+	// /internal/dns-stream is a persistent WebSocket — must NOT have a timeout.
+	r.Get("/internal/dns-stream", api.HandleDnsStream)
 
 	r.Group(func(r chi.Router) {
 		r.Use(middleware.Timeout(60 * time.Second))
@@ -79,7 +84,6 @@ func main() {
 		r.Post("/internal/broadcast", api.HandleInternalBroadcast)
 		r.Post("/internal/device/{id}/lock", api.HandleInternalDeviceLock)
 		r.Post("/internal/device/{id}/unlock", api.HandleInternalDeviceUnlock)
-		r.Get("/internal/dns-stream", api.HandleDnsStream)
 	})
 
 	// ── Teacher-facing endpoints (JWT required) ────────────────────────────────
@@ -137,9 +141,12 @@ func main() {
 	<-stop
 
 	slog.Info("shutting down vidi-core")
+	bgCancel() // stop background workers
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := server.Shutdown(ctx); err != nil {
 		slog.Error("shutdown failed", "err", err)
 	}
+	slog.Info("closing database pool")
+	db.Pool.Close()
 }

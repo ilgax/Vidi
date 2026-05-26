@@ -44,7 +44,7 @@ var (
 	scoreVpnProvider    = envInt("SCORE_VPN_PROVIDER", 3)
 	scoreForeignCountry = envInt("SCORE_FOREIGN_COUNTRY", 4)
 	scoreForeignRes     = envInt("SCORE_FOREIGN_RESIDENTIAL", 2)
-	scoreDnsSilence     = envInt("SCORE_DNS_SILENCE", 3)
+	scoreDnsSilence     = envInt("SCORE_DNS_SILENCE", 4)
 	scorePriorAlert     = envInt("SCORE_PRIOR_ALERT", 1)
 )
 
@@ -58,7 +58,7 @@ func envInt(key string, def int) int {
 	return def
 }
 
-func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, ipInfo *intel.IPInfo) (int, error) {
+func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, ipInfo *intel.IPInfo, graceMins *int) (int, error) {
 	// Skip all scoring if dev mode is active for this device.
 	if IsDevMode(deviceID) {
 		slog.Debug("scoring: dev mode active, skipping", "device_id", deviceID)
@@ -66,7 +66,7 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 	}
 
 	// Skip all scoring if maintenance mode is ON
-	if on, _ := isMaintenanceMode(ctx); on {
+	if on, _ := IsMaintenanceMode(ctx); on {
 		return 0, nil
 	}
 
@@ -97,7 +97,7 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 	// 4. DNS silence — use per-device grace_period_mins from DB
 	isInActive, err := isStudentInActiveHours(ctx, studentID)
 	if err == nil && isInActive {
-		isSilent, _ := isDeviceSilent(ctx, deviceID)
+		isSilent, _ := isDeviceSilent(ctx, deviceID, graceMins)
 		if isSilent {
 			score += scoreDnsSilence
 			alertType = "silent"
@@ -114,22 +114,19 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 		return score, nil
 	}
 
-	// Idempotency guard: if there is already an active unresolved alert for
-	// this device, do not insert a duplicate. The existing alert already
-	// notified the teacher and will stay visible until resolved.
-	if hasPrior {
-		return score, nil
-	}
-
 	// ── Fire Alert ─────────────────────────────────────────────────────────────
 	alertID := uuid.New()
 	now := time.Now()
 
-	_, err = db.Pool.Exec(ctx,
-		"INSERT INTO alerts (id, device_id, type, score, triggered_at, acknowledged) VALUES ($1, $2, $3, $4, $5, false)",
+	err = db.Pool.QueryRow(ctx,
+		"INSERT INTO alerts (id, device_id, type, score, triggered_at, acknowledged) SELECT $1, $2, $3, $4, $5, false WHERE NOT EXISTS (SELECT 1 FROM alerts WHERE device_id = $2 AND resolved_at IS NULL) RETURNING id",
 		alertID, deviceID, alertType, score, now,
-	)
+	).Scan(&alertID)
+
 	if err != nil {
+		if err.Error() == "no rows in result set" || err.Error() == "sql: no rows in result set" || err.Error() == "pgx: no rows in result set" {
+			return score, nil
+		}
 		return score, err
 	}
 
@@ -220,20 +217,24 @@ func isStudentInActiveHours(ctx context.Context, studentID uuid.UUID) (bool, err
 	return false, nil
 }
 
-func isDeviceSilent(ctx context.Context, deviceID uuid.UUID) (bool, error) {
-	var graceMins int
-	err := db.Pool.QueryRow(ctx,
-		"SELECT grace_period_mins FROM devices WHERE id = $1", deviceID,
-	).Scan(&graceMins)
-	if err != nil || graceMins == 0 {
-		graceMins = silenceGracePeriod
+func isDeviceSilent(ctx context.Context, deviceID uuid.UUID, graceMins *int) (bool, error) {
+	var grace int
+	if graceMins != nil {
+		grace = *graceMins
+	} else {
+		err := db.Pool.QueryRow(ctx,
+			"SELECT grace_period_mins FROM devices WHERE id = $1", deviceID,
+		).Scan(&grace)
+		if err != nil || grace == 0 {
+			grace = silenceGracePeriod
+		}
 	}
 
 	// Use EXISTS instead of COUNT(*) to short-circuit on first matching row.
 	var hasDnsActivity bool
-	err = db.Pool.QueryRow(ctx,
+	err := db.Pool.QueryRow(ctx,
 		"SELECT EXISTS(SELECT 1 FROM dns_logs WHERE device_id = $1 AND queried_at > now() - INTERVAL '1 minute' * $2)",
-		deviceID, graceMins,
+		deviceID, grace,
 	).Scan(&hasDnsActivity)
 	return !hasDnsActivity, err
 }
@@ -315,7 +316,7 @@ func MustMarshal(v interface{}) []byte {
 	return b
 }
 
-func isMaintenanceMode(ctx context.Context) (bool, error) {
+func IsMaintenanceMode(ctx context.Context) (bool, error) {
 	var val string
 	err := db.Pool.QueryRow(ctx, "SELECT value FROM system_settings WHERE key = 'maintenance_mode'").Scan(&val)
 	if err != nil {
@@ -327,20 +328,7 @@ func isMaintenanceMode(ctx context.Context) (bool, error) {
 var heartbeatTimeout = envInt("HEARTBEAT_TIMEOUT_MINUTES", 30)
 var silenceGracePeriod = envInt("SILENCE_GRACE_PERIOD", 20)
 
-func CheckRemoval(ctx context.Context, deviceID uuid.UUID) (bool, error) {
-	var lastCheckin time.Time
-	var studentID uuid.UUID
-	var gracePeriodMins int
-	var status string
-
-	err := db.Pool.QueryRow(ctx,
-		"SELECT last_checkin, student_id, grace_period_mins, status FROM devices WHERE id = $1",
-		deviceID,
-	).Scan(&lastCheckin, &studentID, &gracePeriodMins, &status)
-	if err != nil {
-		return false, err
-	}
-
+func CheckRemoval(ctx context.Context, deviceID uuid.UUID, lastCheckin time.Time, studentID uuid.UUID, gracePeriodMins int, status string) (bool, error) {
 	if gracePeriodMins == 0 {
 		gracePeriodMins = heartbeatTimeout
 	}

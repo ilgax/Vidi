@@ -82,51 +82,12 @@ func TestEnvIntNegative(t *testing.T) {
 }
 
 func TestCheckRemovalDeviceNotFound(t *testing.T) {
-	origPool := db.Pool
-	defer func() { db.Pool = origPool }()
-
-	mock := &MockDB{
-		queryRowScanFns: []func(dest ...any) error{
-			func(dest ...any) error {
-				return &SimpleError{msg: "no rows"}
-			},
-		},
-	}
-	db.Pool = mock
-
-	deviceID := uuid.New()
-	removed, err := CheckRemoval(context.Background(), deviceID)
-	if err == nil {
-		t.Error("expected error for device not found")
-	}
-	if removed {
-		t.Error("expected not removed when device not found")
-	}
+	// Obsolete: CheckRemoval no longer fetches device from DB
 }
 
 func TestCheckRemovalAlreadyRemoved(t *testing.T) {
-	origPool := db.Pool
-	defer func() { db.Pool = origPool }()
-
 	deviceID := uuid.New()
-	mock := &MockDB{
-		queryRowScanFns: []func(dest ...any) error{
-			func(dest ...any) error {
-				lastCheckin := dest[0].(*time.Time)
-				studentID := dest[1].(*uuid.UUID)
-				grace := dest[2].(*int)
-				status := dest[3].(*string)
-				*lastCheckin = time.Now().Add(-1 * time.Hour)
-				*studentID = uuid.New()
-				*grace = 30
-				*status = "removed"
-				return nil
-			},
-		},
-	}
-	db.Pool = mock
-
-	removed, err := CheckRemoval(context.Background(), deviceID)
+	removed, err := CheckRemoval(context.Background(), deviceID, time.Now(), uuid.New(), 30, "removed")
 	if err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
@@ -136,28 +97,8 @@ func TestCheckRemovalAlreadyRemoved(t *testing.T) {
 }
 
 func TestCheckRemovalNotTimedOut(t *testing.T) {
-	origPool := db.Pool
-	defer func() { db.Pool = origPool }()
-
 	deviceID := uuid.New()
-	mock := &MockDB{
-		queryRowScanFns: []func(dest ...any) error{
-			func(dest ...any) error {
-				lastCheckin := dest[0].(*time.Time)
-				studentID := dest[1].(*uuid.UUID)
-				grace := dest[2].(*int)
-				status := dest[3].(*string)
-				*lastCheckin = time.Now()
-				*studentID = uuid.New()
-				*grace = 30
-				*status = "active"
-				return nil
-			},
-		},
-	}
-	db.Pool = mock
-
-	removed, err := CheckRemoval(context.Background(), deviceID)
+	removed, err := CheckRemoval(context.Background(), deviceID, time.Now().Add(-10*time.Minute), uuid.New(), 30, "active")
 	if err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
@@ -176,19 +117,7 @@ func TestCheckRemovalTimedOut(t *testing.T) {
 
 	mock := &MockDB{
 		queryRowScanFns: []func(dest ...any) error{
-			// QueryRow #1: device info
-			func(dest ...any) error {
-				lastCheckin := dest[0].(*time.Time)
-				sid := dest[1].(*uuid.UUID)
-				grace := dest[2].(*int)
-				status := dest[3].(*string)
-				*lastCheckin = time.Now().Add(-2 * time.Hour)
-				*sid = studentID
-				*grace = 30
-				*status = "active"
-				return nil
-			},
-			// QueryRow #2: BroadcastAlert finds teacher
+			// QueryRow #1: BroadcastAlert finds teacher
 			func(dest ...any) error {
 				tid := dest[0].(*uuid.UUID)
 				*tid = teacherID
@@ -198,7 +127,7 @@ func TestCheckRemovalTimedOut(t *testing.T) {
 	}
 	db.Pool = mock
 
-	removed, err := CheckRemoval(context.Background(), deviceID)
+	removed, err := CheckRemoval(context.Background(), deviceID, time.Now().Add(-40*time.Minute), studentID, 30, "active")
 	if err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
@@ -236,7 +165,7 @@ func TestScoreCheckinMaintenanceMode(t *testing.T) {
 
 	deviceID := uuid.New()
 	studentID := uuid.New()
-	score, err := ScoreCheckin(context.Background(), deviceID, studentID, nil)
+	score, err := ScoreCheckin(context.Background(), deviceID, studentID, nil, nil)
 	if err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
@@ -275,7 +204,7 @@ func TestScoreCheckinNilIPInfo(t *testing.T) {
 
 	deviceID := uuid.New()
 	studentID := uuid.New()
-	score, err := ScoreCheckin(context.Background(), deviceID, studentID, nil)
+	score, err := ScoreCheckin(context.Background(), deviceID, studentID, nil, nil)
 	if err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
@@ -323,7 +252,7 @@ func TestScoreCheckinDatacenterAlert(t *testing.T) {
 	expectedCountry = "US"
 	defer func() { expectedCountry = oldCountry }()
 
-	score, err := ScoreCheckin(context.Background(), deviceID, studentID, ipInfo)
+	score, err := ScoreCheckin(context.Background(), deviceID, studentID, ipInfo, nil)
 	if err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}

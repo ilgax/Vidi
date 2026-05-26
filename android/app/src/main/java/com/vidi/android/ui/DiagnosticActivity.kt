@@ -133,7 +133,7 @@ class DiagnosticActivity : ComponentActivity() {
                             visualTransformation = VisualTransformation.None,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                             keyboardActions = KeyboardActions(onDone = {
-                                if (isFuzzyMatch(input, target)) onSuccess() else onFailure()
+                                if (input == target) onSuccess() else onFailure()
                             })
                         )
                     }
@@ -156,7 +156,7 @@ class DiagnosticActivity : ComponentActivity() {
 
     @Composable
     fun PinScreen(onSuccess: () -> Unit, onFailure: () -> Unit) {
-        // Change this to your preferred 6-digit PIN.
+        // Change this to your preferred 5-digit PIN.
         val correctPin = DEV_PIN
 
         var pin by remember { mutableStateOf("") }
@@ -214,7 +214,7 @@ class DiagnosticActivity : ComponentActivity() {
                                         else -> if (pin.length < 5) {
                                             pin += key
                                             if (pin.length == 5) {
-                                                // Auto-submit when 6 digits entered
+                                                // Auto-submit when 5 digits entered
                                                 if (pin == correctPin) {
                                                     onSuccess()
                                                 } else {
@@ -340,22 +340,22 @@ class DiagnosticActivity : ComponentActivity() {
                                         isLoading = true
                                         statusMessage = ""
                                         try {
-                                            // If enabling, stop Vidi VPN first
-                                            if (newValue) {
-                                                val stopIntent = Intent(this@DiagnosticActivity, VidiVpnService::class.java)
-                                                    .apply { action = "STOP" }
-                                                startService(stopIntent)
-                                            }
                                             // Tell the backend
                                             val resp = ApiClient.api.setDevMode(DevModeRequest(dev_mode = newValue))
                                             if (resp.isSuccessful || resp.code() == 200) {
                                                 devMode = newValue
                                                 deviceStore.saveDevMode(newValue)
-                                                statusMessage = if (newValue) "✓ Dev mode enabled. Vidi VPN stopped." else "✓ Dev mode disabled."
-                                                // If disabling, restart the VPN
-                                                if (!newValue) {
+                                                
+                                                // Adjust VPN based on new state
+                                                if (newValue) {
+                                                    val stopIntent = Intent(this@DiagnosticActivity, VidiVpnService::class.java)
+                                                        .apply { action = "STOP" }
+                                                    startService(stopIntent)
+                                                    statusMessage = "✓ Dev mode enabled. Vidi VPN stopped."
+                                                } else {
                                                     val startIntent = Intent(this@DiagnosticActivity, VidiVpnService::class.java)
                                                     startForegroundService(startIntent)
+                                                    statusMessage = "✓ Dev mode disabled."
                                                 }
                                             } else {
                                                 statusMessage = "✗ Backend error ${resp.code()}"
@@ -444,28 +444,4 @@ class DiagnosticActivity : ComponentActivity() {
         }
     }
 
-    // ── Fuzzy match ────────────────────────────────────────────────────────────
-
-    private fun isFuzzyMatch(input: String, target: String): Boolean {
-        val s1 = input.lowercase().filter { it.isLetter() }
-        val s2 = target.lowercase().filter { it.isLetter() }
-        if (s1 == s2) return true
-        val distance = levenshtein(s1, s2)
-        val maxLen = max(s1.length, s2.length)
-        if (maxLen == 0) return false
-        return 1.0 - (distance.toDouble() / maxLen.toDouble()) >= 0.82
-    }
-
-    private fun levenshtein(s1: String, s2: String): Int {
-        val dp = Array(s1.length + 1) { IntArray(s2.length + 1) }
-        for (i in 0..s1.length) dp[i][0] = i
-        for (j in 0..s2.length) dp[0][j] = j
-        for (i in 1..s1.length) {
-            for (j in 1..s2.length) {
-                val cost = if (s1[i - 1] == s2[j - 1]) 0 else 1
-                dp[i][j] = minOf(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost)
-            }
-        }
-        return dp[s1.length][s2.length]
-    }
 }

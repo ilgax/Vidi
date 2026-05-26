@@ -81,16 +81,16 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 				); err != nil {
 					slog.Error("checkin: ASN update failed", "device_id", deviceID, "err", err)
 				}
-				if _, err := ScoreCheckin(context.Background(), deviceID, studentID, info); err != nil {
+				if _, err := ScoreCheckin(context.Background(), deviceID, studentID, info, nil); err != nil {
 					slog.Error("checkin: score failed", "device_id", deviceID, "err", err)
 				}
 			} else {
-				if _, err := ScoreCheckin(context.Background(), deviceID, studentID, nil); err != nil {
+				if _, err := ScoreCheckin(context.Background(), deviceID, studentID, nil, nil); err != nil {
 					slog.Error("checkin: score failed (no info)", "device_id", deviceID, "err", err)
 				}
 			}
 		} else {
-			if _, err := ScoreCheckin(context.Background(), deviceID, studentID, nil); err != nil {
+			if _, err := ScoreCheckin(context.Background(), deviceID, studentID, nil, nil); err != nil {
 				slog.Error("checkin: score failed (private IP)", "device_id", deviceID, "err", err)
 			}
 		}

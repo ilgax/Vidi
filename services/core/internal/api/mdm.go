@@ -241,17 +241,17 @@ func handleConnect(ctx context.Context, udid string, forwardedIP string) {
 				if dberr != nil {
 					slog.Error("mdm connect: IP update failed", "device_id", deviceID, "err", dberr)
 				}
-				if _, scerr := ScoreCheckin(bgCtx, deviceID, studentID, info); scerr != nil {
+				if _, scerr := ScoreCheckin(bgCtx, deviceID, studentID, info, nil); scerr != nil {
 					slog.Error("mdm connect: score failed", "device_id", deviceID, "err", scerr)
 				}
 			} else {
-				if _, scerr := ScoreCheckin(bgCtx, deviceID, studentID, nil); scerr != nil {
+				if _, scerr := ScoreCheckin(bgCtx, deviceID, studentID, nil, nil); scerr != nil {
 					slog.Error("mdm connect: score failed (no info)", "device_id", deviceID, "err", scerr)
 				}
 			}
 		})
 	} else {
-		if _, err := ScoreCheckin(ctx, deviceID, studentID, nil); err != nil {
+		if _, err := ScoreCheckin(ctx, deviceID, studentID, nil, nil); err != nil {
 			slog.Error("mdm connect: score failed", "device_id", deviceID, "err", err)
 		}
 	}
