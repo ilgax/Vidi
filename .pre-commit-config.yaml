@@ -14,3 +14,21 @@ repos:
       - id: check-yaml
       - id: check-added-large-files
       - id: detect-private-key
+
+  - repo: local
+    hooks:
+      - id: goimports
+        name: goimports
+        entry: go run golang.org/x/tools/cmd/goimports@latest -w
+        language: system
+        types: [go]
+      - id: ineffassign
+        name: ineffassign
+        entry: go run github.com/gordonklaus/ineffassign@latest
+        language: system
+        types: [go]
+      - id: go-vet
+        name: go vet
+        entry: go vet
+        language: system
+        types: [go]
