@@ -41,7 +41,9 @@ export const useWsStore = defineStore('ws', () => {
       try {
         const msg = JSON.parse(event.data)
         if (msg.type && msg.data !== undefined) {
-          if (msg.type === 'dns_log') pendingCount.value++
+          if (msg.type === 'dns_log' && pendingCount.value < 99) {
+            pendingCount.value++
+          }
           _emit(msg.type, msg.data)
         }
       } catch {
@@ -111,5 +113,9 @@ export const useWsStore = defineStore('ws', () => {
     handlers.get(type)?.delete(handler)
   }
 
-  return { status, pendingCount, connect, disconnect, on, off }
+  function resetPendingCount(): void {
+    pendingCount.value = 0
+  }
+
+  return { status, pendingCount, connect, disconnect, on, off, resetPendingCount }
 })

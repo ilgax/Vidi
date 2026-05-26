@@ -249,9 +249,9 @@ function flushDns() {
     liveDnsLogs.value.unshift(...dnsBuffer)
     if (liveDnsLogs.value.length > 500) liveDnsLogs.value = liveDnsLogs.value.slice(0, 500)
   }
+  wsStore.pendingCount = Math.max(0, wsStore.pendingCount - dnsBuffer.length)
   dnsBuffer.length = 0
   dnsRaf = null
-  wsStore.pendingCount = 0
 }
 
 // Subscribe to live DNS log events from the shared WebSocket store.
@@ -273,7 +273,13 @@ function handleWsMessage(data: unknown) {
 }
 
 wsStore.on('dns_log', handleWsMessage)
-onUnmounted(() => wsStore.off('dns_log', handleWsMessage))
+onUnmounted(() => {
+  wsStore.off('dns_log', handleWsMessage)
+  if (dnsRaf !== null) {
+    cancelAnimationFrame(dnsRaf)
+    dnsRaf = null
+  }
+})
 
 const loading = ref(true)
 const studentCount = ref(0)

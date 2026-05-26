@@ -29,31 +29,42 @@ func envOr(key, def string) string {
 	return def
 }
 
-func Start() {
+func Start(ctx context.Context) {
 	slog.Info("monitor service starting (1-min scan)")
 	api.SafeGo(func() {
 		ticker := time.NewTicker(1 * time.Minute)
 		defer ticker.Stop()
-		for range ticker.C {
-			runMonitorTask()
+		for {
+			select {
+			case <-ticker.C:
+				runMonitorTask(ctx)
+			case <-ctx.Done():
+				slog.Info("monitor service stopping")
+				return
+			}
 		}
 	})
 }
 
 type deviceRow struct {
-	id          uuid.UUID
-	udid        uuid.UUID
-	platform    string
-	lastCheckin *time.Time
-	pushToken   *string
-	studentID   uuid.UUID
+	id              uuid.UUID
+	udid            uuid.UUID
+	platform        string
+	lastCheckin     *time.Time
+	pushToken       *string
+	studentID       uuid.UUID
+	gracePeriodMins int
+	status          string
 }
 
-func runMonitorTask() {
-	ctx := context.Background()
+func runMonitorTask(ctx context.Context) {
+	// Skip all scoring if maintenance mode is ON
+	if on, _ := api.IsMaintenanceMode(ctx); on {
+		return
+	}
 
 	rows, err := db.Pool.Query(ctx,
-		"SELECT id, udid, platform, last_checkin, push_token, student_id FROM devices WHERE status != 'removed'",
+		"SELECT id, udid, platform, last_checkin, push_token, student_id, grace_period_mins, status FROM devices WHERE status != 'removed'",
 	)
 	if err != nil {
 		slog.Error("monitor: fetch devices failed", "err", err)
@@ -66,7 +77,7 @@ func runMonitorTask() {
 	var devices []deviceRow
 	for rows.Next() {
 		var d deviceRow
-		if err := rows.Scan(&d.id, &d.udid, &d.platform, &d.lastCheckin, &d.pushToken, &d.studentID); err != nil {
+		if err := rows.Scan(&d.id, &d.udid, &d.platform, &d.lastCheckin, &d.pushToken, &d.studentID, &d.gracePeriodMins, &d.status); err != nil {
 			continue
 		}
 		devices = append(devices, d)
@@ -80,11 +91,13 @@ func runMonitorTask() {
 	for i, d := range devices {
 		// 1. Check removal (timeout since last checkin)
 		if d.lastCheckin != nil {
-			if removed, err := api.CheckRemoval(ctx, d.id); err != nil {
-				slog.Error("monitor: check removal failed", "device_id", d.id, "err", err)
-			} else if removed {
-				slog.Debug("monitor: device removed", "device_id", d.id)
-				continue
+			if time.Since(*d.lastCheckin) > 15*time.Minute {
+				if removed, err := api.CheckRemoval(ctx, d.id, *d.lastCheckin, d.studentID, d.gracePeriodMins, d.status); err != nil {
+					slog.Error("monitor: check removal failed", "device_id", d.id, "err", err)
+				} else if removed {
+					slog.Debug("monitor: device removed", "device_id", d.id)
+					continue
+				}
 			}
 		}
 
@@ -94,7 +107,7 @@ func runMonitorTask() {
 		}
 
 		// 3. Score checkin (DNS silence detection during active hours)
-		if _, err := api.ScoreCheckin(ctx, d.id, d.studentID, nil); err != nil {
+		if _, err := api.ScoreCheckin(ctx, d.id, d.studentID, nil, &d.gracePeriodMins); err != nil {
 			slog.Error("monitor: score checkin failed", "device_id", d.id, "err", err)
 		}
 

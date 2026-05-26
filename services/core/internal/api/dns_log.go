@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"core/internal/db"
@@ -18,6 +19,8 @@ import (
 
 var dnsApiKey = os.Getenv("DNS_API_KEY")
 var ipIntelSem = make(chan struct{}, 100)
+
+var deviceToStudentCache sync.Map
 
 type DnsLogRequest struct {
 	DeviceID string `json:"device_id"`
@@ -44,24 +47,32 @@ func processDnsLogEntry(ctx context.Context, req DnsLogRequest) (DnsLogResponse,
 
 	now := time.Now()
 
-	// 1. Resolve device — try lookup first
+	// 1. Resolve device
 	var studentID uuid.UUID
-	err = db.Pool.QueryRow(ctx,
-		"SELECT student_id FROM devices WHERE id = $1", deviceID,
-	).Scan(&studentID)
-
-	if err != nil {
-		// Device not found — attempt auto-enrollment
-		autoEnrolled := tryAutoEnroll(ctx, deviceID)
-		if !autoEnrolled {
-			return resp, fmt.Errorf("device not found")
-		}
-		// Re-read student_id after auto-enrollment
+	if cached, ok := deviceToStudentCache.Load(deviceID); ok {
+		studentID = cached.(uuid.UUID)
+	} else {
 		err = db.Pool.QueryRow(ctx,
 			"SELECT student_id FROM devices WHERE id = $1", deviceID,
 		).Scan(&studentID)
+
 		if err != nil {
-			slog.Error("auto-enroll: failed to re-read student_id", "device_id", deviceID, "err", err)
+			// Device not found — attempt auto-enrollment
+			autoEnrolled := tryAutoEnroll(ctx, deviceID)
+			if !autoEnrolled {
+				return resp, fmt.Errorf("device not found")
+			}
+			// Re-read student_id after auto-enrollment
+			err = db.Pool.QueryRow(ctx,
+				"SELECT student_id FROM devices WHERE id = $1", deviceID,
+			).Scan(&studentID)
+			if err != nil {
+				slog.Error("auto-enroll: failed to re-read student_id", "device_id", deviceID, "err", err)
+			} else {
+				deviceToStudentCache.Store(deviceID, studentID)
+			}
+		} else {
+			deviceToStudentCache.Store(deviceID, studentID)
 		}
 	}
 
@@ -108,11 +119,11 @@ func processDnsLogEntry(ctx context.Context, req DnsLogRequest) (DnsLogResponse,
 						); dberr != nil {
 							slog.Error("dns_log: ASN update failed", "device_id", deviceID, "err", dberr)
 						}
-						if _, scerr := ScoreCheckin(bgCtx, deviceID, studentID, info); scerr != nil {
+						if _, scerr := ScoreCheckin(bgCtx, deviceID, studentID, info, nil); scerr != nil {
 							slog.Error("dns_log: score failed", "device_id", deviceID, "err", scerr)
 						}
 					} else {
-						if _, scerr := ScoreCheckin(bgCtx, deviceID, studentID, nil); scerr != nil {
+						if _, scerr := ScoreCheckin(bgCtx, deviceID, studentID, nil, nil); scerr != nil {
 							slog.Error("dns_log: score failed (no info)", "device_id", deviceID, "err", scerr)
 						}
 					}

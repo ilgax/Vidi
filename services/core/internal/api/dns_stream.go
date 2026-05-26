@@ -34,7 +34,7 @@ func HandleDnsStream(w http.ResponseWriter, r *http.Request) {
 	var authReq struct {
 		ApiKey string `json:"api_key"`
 	}
-	if err := json.Unmarshal(authMsg, &authReq); err != nil || (dnsApiKey != "" && authReq.ApiKey != dnsApiKey) {
+	if err := json.Unmarshal(authMsg, &authReq); err != nil || (dnsApiKey == "" || authReq.ApiKey != dnsApiKey) {
 		slog.Warn("dns stream: unauthorized")
 		_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "unauthorized"))
 		return

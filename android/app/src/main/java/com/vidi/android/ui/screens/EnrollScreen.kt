@@ -72,63 +72,16 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
     var manualToken by remember { mutableStateOf("") }
     var showManualEntry by remember { mutableStateOf(false) }
 
+    var scannedToken by remember { mutableStateOf<String?>(null) }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
         onResult = { granted -> hasCameraPermission = granted }
     )
 
-    val deviceAdminLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult(),
-        onResult = { result ->
-            if (result.resultCode != android.app.Activity.RESULT_OK) {
-                Toast.makeText(context, context.getString(R.string.device_admin_declined), Toast.LENGTH_SHORT).show()
-            }
-            onEnrollSuccess()
-        }
-    )
-
-    fun checkAndRequestDeviceAdmin() {
-        val dpm = context.getSystemService(android.content.Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
-        val componentName = android.content.ComponentName(context, com.vidi.android.worker.VidiAdminReceiver::class.java)
+    fun performNetworkEnrollment() {
+        val tokenRaw = scannedToken ?: return
         
-        if (!dpm.isAdminActive(componentName)) {
-            val intent = Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
-                putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, componentName)
-                putExtra(android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION, context.getString(R.string.device_admin_explanation))
-            }
-            deviceAdminLauncher.launch(intent)
-        } else {
-            onEnrollSuccess()
-        }
-    }
-
-    val vpnLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult(),
-        onResult = { result ->
-            if (result.resultCode == android.app.Activity.RESULT_OK) {
-                val intent = Intent(context, VidiVpnService::class.java)
-                ContextCompat.startForegroundService(context, intent)
-                Toast.makeText(context, context.getString(R.string.monitoring_started), Toast.LENGTH_SHORT).show()
-                checkAndRequestDeviceAdmin()
-            } else {
-                // Student denied VPN consent — enrollment cannot proceed without monitoring
-                isProcessing = false
-                Toast.makeText(context, context.getString(R.string.vpn_required), Toast.LENGTH_LONG).show()
-            }
-        }
-    )
-
-    LaunchedEffect(Unit) {
-        if (!hasCameraPermission) {
-            permissionLauncher.launch(Manifest.permission.CAMERA)
-        }
-    }
-
-    fun handleToken(tokenRaw: String) {
-        if (isProcessing) return
-        isProcessing = true
-        errorMsg = null
-
         val token = try {
             val uri = Uri.parse(tokenRaw)
             uri.lastPathSegment ?: tokenRaw
@@ -169,17 +122,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                         )
 
                         withContext(Dispatchers.Main) {
-                            val vpnIntent = VpnService.prepare(context)
-                            if (vpnIntent != null) {
-                                // System consent dialog needed — result handled in vpnLauncher
-                                vpnLauncher.launch(vpnIntent)
-                            } else {
-                                // VPN already permitted, start immediately
-                                val intent = Intent(context, VidiVpnService::class.java)
-                                ContextCompat.startForegroundService(context, intent)
-                                Toast.makeText(context, context.getString(R.string.monitoring_started), Toast.LENGTH_SHORT).show()
-                                checkAndRequestDeviceAdmin()
-                            }
+                            onEnrollSuccess()
                         }
                     } else {
                         errorMsg = context.getString(R.string.invalid_response_server)
@@ -194,6 +137,71 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                 errorMsg = context.getString(R.string.network_error, e.localizedMessage ?: context.getString(R.string.error_unknown))
                 isProcessing = false
             }
+        }
+    }
+
+    val deviceAdminLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+        onResult = { result ->
+            if (result.resultCode != android.app.Activity.RESULT_OK) {
+                Toast.makeText(context, context.getString(R.string.device_admin_declined), Toast.LENGTH_SHORT).show()
+                isProcessing = false
+                return@rememberLauncherForActivityResult
+            }
+            performNetworkEnrollment()
+        }
+    )
+
+    fun checkAndRequestDeviceAdmin() {
+        val dpm = context.getSystemService(android.content.Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
+        val componentName = android.content.ComponentName(context, com.vidi.android.worker.VidiAdminReceiver::class.java)
+        
+        if (!dpm.isAdminActive(componentName)) {
+            val intent = Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, componentName)
+                putExtra(android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION, context.getString(R.string.device_admin_explanation))
+            }
+            deviceAdminLauncher.launch(intent)
+        } else {
+            performNetworkEnrollment()
+        }
+    }
+
+    val vpnLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+        onResult = { result ->
+            if (result.resultCode == android.app.Activity.RESULT_OK) {
+                val intent = Intent(context, VidiVpnService::class.java)
+                ContextCompat.startForegroundService(context, intent)
+                Toast.makeText(context, context.getString(R.string.monitoring_started), Toast.LENGTH_SHORT).show()
+                checkAndRequestDeviceAdmin()
+            } else {
+                isProcessing = false
+                Toast.makeText(context, context.getString(R.string.vpn_required), Toast.LENGTH_LONG).show()
+            }
+        }
+    )
+
+    LaunchedEffect(Unit) {
+        if (!hasCameraPermission) {
+            permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    fun handleToken(tokenRaw: String) {
+        if (isProcessing) return
+        isProcessing = true
+        errorMsg = null
+        scannedToken = tokenRaw
+
+        val vpnIntent = VpnService.prepare(context)
+        if (vpnIntent != null) {
+            vpnLauncher.launch(vpnIntent)
+        } else {
+            val intent = Intent(context, VidiVpnService::class.java)
+            ContextCompat.startForegroundService(context, intent)
+            Toast.makeText(context, context.getString(R.string.monitoring_started), Toast.LENGTH_SHORT).show()
+            checkAndRequestDeviceAdmin()
         }
     }
 

@@ -32,30 +32,40 @@ var (
 	cacheMu    sync.RWMutex
 	httpClient = &http.Client{Timeout: 5 * time.Second}
 	ipApiKey   = os.Getenv("IPAPI_KEY")
+	ipApiUrl   = "https://api.ipapi.is"
 )
 
 const cacheTTL = 10 * time.Minute
 const maxCacheSize = 10000
 
-func StartCleanup() {
+var cleanupInterval = 2 * time.Minute
+
+func StartCleanup(ctx context.Context) {
 	go func() {
-		ticker := time.NewTicker(2 * time.Minute)
-		for range ticker.C {
-			cacheMu.Lock()
-			if len(cache) > maxCacheSize {
-				slog.Warn("ip cache oversized, clearing", "size", len(cache))
-				for k := range cache {
-					delete(cache, k)
-				}
-			} else {
-				now := time.Now()
-				for k, v := range cache {
-					if now.After(v.expiry) {
+		ticker := time.NewTicker(cleanupInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				cacheMu.Lock()
+				if len(cache) > maxCacheSize {
+					slog.Warn("ip cache oversized, clearing", "size", len(cache))
+					for k := range cache {
 						delete(cache, k)
 					}
+				} else {
+					now := time.Now()
+					for k, v := range cache {
+						if now.After(v.expiry) {
+							delete(cache, k)
+						}
+					}
 				}
+				cacheMu.Unlock()
+			case <-ctx.Done():
+				slog.Info("intel cleanup stopping")
+				return
 			}
-			cacheMu.Unlock()
 		}
 	}()
 }
@@ -74,7 +84,7 @@ func Lookup(ctx context.Context, ip string) (*IPInfo, error) {
 		return entry.info, nil
 	}
 
-	url := fmt.Sprintf("https://api.ipapi.is/?q=%s", ip)
+	url := fmt.Sprintf("%s/?q=%s", ipApiUrl, ip)
 	if ipApiKey != "" {
 		url += "&key=" + ipApiKey
 	}

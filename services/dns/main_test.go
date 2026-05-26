@@ -25,8 +25,6 @@ const testDeviceUUID = "c64ec066-3df5-4082-8bb9-8a016a4772f1"
 
 func init() {
 	_ = os.Setenv("SECRET_KEY", testSecret)
-	batchInterval = 10 * time.Millisecond
-	batchSize = 1
 	startLogWorker()
 }
 

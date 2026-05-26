@@ -19,6 +19,7 @@ $secrets = @{
     "DNS_API_KEY"         = Get-RandomHex 16
     "NANOMDM_API_KEY"     = Get-RandomHex 16
     "NANOMDM_WEBHOOK_KEY" = Get-RandomHex 16
+    "DEV_PASSWORD"        = Get-RandomHex 16
     # SECRET_KEY_K1 is intentionally left empty — only set manually during key rotation.
 }
 
