@@ -122,7 +122,11 @@ func HandleInternalDeviceLock(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(r.Body).Decode(&body); err == nil && body.LockedUntil != "" {
 			payload["until"] = body.LockedUntil
 		}
-		SafeGo(func() { fcm.SendSilent(context.Background(), *pushToken, payload) })
+		SafeGo(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			fcm.SendSilent(ctx, *pushToken, payload)
+		})
 		slog.Info("android lock fcm sent", "id", deviceID)
 	}
 
@@ -145,7 +149,11 @@ func HandleInternalDeviceUnlock(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if pushToken != nil && *pushToken != "" {
-		SafeGo(func() { fcm.SendSilent(context.Background(), *pushToken, map[string]string{"action": "unlock"}) })
+		SafeGo(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			fcm.SendSilent(ctx, *pushToken, map[string]string{"action": "unlock"})
+		})
 	}
 
 	slog.Info("device unlock triggered", "id", deviceID)

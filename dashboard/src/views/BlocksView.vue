@@ -39,7 +39,7 @@
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
-          <tr v-for="b in blocks" :key="b.id" class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+          <tr v-for="b in paged" :key="b.id" class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
             <td class="px-5 py-3 font-medium text-slate-700 dark:text-slate-300">{{ b.domain }}</td>
             <td class="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs">
               <span v-if="!b.student_id" class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700">{{ $t('blocks.scope.all') }}</span>
@@ -55,11 +55,34 @@
         </tbody>
       </table>
     </div>
+
+    <!-- Pagination -->
+    <div v-if="blocks.length > pageSize" class="flex items-center justify-between">
+      <p class="text-sm text-slate-500 dark:text-slate-400">
+        {{ $t('pagination.showing') }} {{ (page - 1) * pageSize + 1 }} {{ $t('pagination.to') }} {{ Math.min(page * pageSize, blocks.length) }} {{ $t('pagination.of') }} {{ blocks.length }}
+      </p>
+      <div class="flex space-x-2">
+        <button
+          @click="page--"
+          :disabled="page === 1"
+          class="btn-secondary px-3 py-1 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {{ $t('pagination.prev') }}
+        </button>
+        <button
+          @click="page++"
+          :disabled="page * pageSize >= blocks.length"
+          class="btn-secondary px-3 py-1 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {{ $t('pagination.next') }}
+        </button>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useToast } from '../composables/useToast'
@@ -83,6 +106,14 @@ const addError = ref('')
 const toast = useToast()
 const confirm = useConfirm()
 const { t } = useI18n()
+
+const page = ref(1)
+const pageSize = 50
+
+const paged = computed(() => {
+  const start = (page.value - 1) * pageSize
+  return blocks.value.slice(start, start + pageSize)
+})
 
 async function load() {
   loading.value = true

@@ -33,7 +33,7 @@
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
-          <tr v-for="a in filtered" :key="a.id" 
+          <tr v-for="a in paged" :key="a.id" 
               class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
               :class="a.acknowledged ? 'opacity-50 grayscale-[50%]' : ''">
             <td class="px-5 py-3">
@@ -66,11 +66,34 @@
         </tbody>
       </table>
     </div>
+
+    <!-- Pagination -->
+    <div v-if="filtered.length > pageSize" class="flex items-center justify-between">
+      <p class="text-sm text-slate-500 dark:text-slate-400">
+        {{ $t('pagination.showing') }} {{ (page - 1) * pageSize + 1 }} {{ $t('pagination.to') }} {{ Math.min(page * pageSize, filtered.length) }} {{ $t('pagination.of') }} {{ filtered.length }}
+      </p>
+      <div class="flex space-x-2">
+        <button
+          @click="page--"
+          :disabled="page === 1"
+          class="btn-secondary px-3 py-1 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {{ $t('pagination.prev') }}
+        </button>
+        <button
+          @click="page++"
+          :disabled="page * pageSize >= filtered.length"
+          class="btn-secondary px-3 py-1 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {{ $t('pagination.next') }}
+        </button>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useWsStore } from '../stores/ws'
@@ -141,6 +164,18 @@ const filtered = computed(() => {
     if (q && !a.student_name.toLowerCase().includes(q) && !a.device_name.toLowerCase().includes(q)) return false
     return true
   })
+})
+
+const page = ref(1)
+const pageSize = 50
+
+watch([search, filterType], () => {
+  page.value = 1
+})
+
+const paged = computed(() => {
+  const start = (page.value - 1) * pageSize
+  return filtered.value.slice(start, start + pageSize)
 })
 
 async function load() {

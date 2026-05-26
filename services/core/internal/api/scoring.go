@@ -298,7 +298,9 @@ func BroadcastAlert(ctx context.Context, studentID, alertID, deviceID uuid.UUID,
 		}
 
 		SafeGo(func() {
-			fcm.SendPush(context.Background(),
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			fcm.SendPush(ctx,
 				*teacherFcmToken,
 				"Sayaç Kaç Net — Yüksek Risk Uyarısı",
 				fmt.Sprintf("%s isimli cihaz %d puan aldı (%s)", deviceName, score, alertName),

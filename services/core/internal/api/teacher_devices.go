@@ -328,7 +328,9 @@ func HandleTeacherUnlockDevice(w http.ResponseWriter, r *http.Request) {
 		`SELECT push_token FROM devices WHERE id = $1`, deviceID,
 	).Scan(&pushToken); err == nil && pushToken != nil && *pushToken != "" {
 		SafeGo(func() {
-			fcm.SendSilent(context.Background(), *pushToken, map[string]string{"action": "unlock"})
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			fcm.SendSilent(ctx, *pushToken, map[string]string{"action": "unlock"})
 		})
 	}
 
@@ -383,7 +385,11 @@ func sendDeviceLockCommand(ctx context.Context, deviceID uuid.UUID, udid, platfo
 			if imageURL != nil && *imageURL != "" {
 				payload["image_url"] = *imageURL
 			}
-			SafeGo(func() { fcm.SendSilent(context.Background(), *pushToken, payload) })
+			SafeGo(func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				fcm.SendSilent(ctx, *pushToken, payload)
+			})
 			slog.Info("lock: FCM push sent", "device_id", deviceID)
 		}
 	}

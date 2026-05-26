@@ -66,8 +66,8 @@ func (h *Hub) Unregister(c *Client) {
 	clients := h.clients[c.TeacherID]
 	for i, client := range clients {
 		if client == c {
-			clients[i] = nil
 			h.clients[c.TeacherID] = append(clients[:i], clients[i+1:]...)
+			clients[len(clients)-1] = nil
 			if c.send != nil {
 				close(c.send)
 			}
@@ -140,6 +140,7 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		slog.Error("ws upgrade failed", "err", err)
 		return
 	}
+	conn.SetReadLimit(1024 * 1024)
 
 	client := &Client{Hub: GlobalHub, Conn: conn, TeacherID: teacherID.String(), send: make(chan []byte, 64)}
 	GlobalHub.Register(client)
@@ -216,8 +217,14 @@ func HandleInternalBroadcast(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
+var jwtSecretKey string
+
+func init() {
+	jwtSecretKey = os.Getenv("SECRET_KEY")
+}
+
 func jwtSecret() string {
-	return os.Getenv("SECRET_KEY")
+	return jwtSecretKey
 }
 
 func validateJWToken(tokenString string) (uuid.UUID, error) {

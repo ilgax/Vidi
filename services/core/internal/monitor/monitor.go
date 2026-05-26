@@ -89,13 +89,16 @@ func runMonitorTask(ctx context.Context) {
 
 	now := time.Now()
 	for i, d := range devices {
+		ctxTimeout, cancel := context.WithTimeout(ctx, 5*time.Second)
+
 		// 1. Check removal (timeout since last checkin)
 		if d.lastCheckin != nil {
 			if time.Since(*d.lastCheckin) > 15*time.Minute {
-				if removed, err := api.CheckRemoval(ctx, d.id, *d.lastCheckin, d.studentID, d.gracePeriodMins, d.status); err != nil {
+				if removed, err := api.CheckRemoval(ctxTimeout, d.id, *d.lastCheckin, d.studentID, d.gracePeriodMins, d.status); err != nil {
 					slog.Error("monitor: check removal failed", "device_id", d.id, "err", err)
 				} else if removed {
 					slog.Debug("monitor: device removed", "device_id", d.id)
+					cancel()
 					continue
 				}
 			}
@@ -107,9 +110,10 @@ func runMonitorTask(ctx context.Context) {
 		}
 
 		// 3. Score checkin (DNS silence detection during active hours)
-		if _, err := api.ScoreCheckin(ctx, d.id, d.studentID, nil, &d.gracePeriodMins); err != nil {
+		if _, err := api.ScoreCheckin(ctxTimeout, d.id, d.studentID, nil, &d.gracePeriodMins); err != nil {
 			slog.Error("monitor: score checkin failed", "device_id", d.id, "err", err)
 		}
+		cancel()
 
 		// 4. Batch cooldown to avoid DB spike
 		if (i+1)%batchSize == 0 {
@@ -138,7 +142,8 @@ func pokeIOS(udid string) error {
 	if nanomdmApiKey != "" {
 		req.SetBasicAuth("nanomdm", nanomdmApiKey)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
 	if err != nil {
 		slog.Debug("poke: ios failed", "udid", udid, "err", err)
 		return err

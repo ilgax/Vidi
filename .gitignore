@@ -65,3 +65,7 @@ dashboard/dist/
 *.exe
 services/dns/dns-proxy
 services/core/vidi-core
+
+# Go Workspace
+go.work
+go.work.sum
