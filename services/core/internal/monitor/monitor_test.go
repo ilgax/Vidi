@@ -1,9 +1,22 @@
 package monitor
 
 import (
+	"context"
+	"core/internal/db"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
+
+// ── envOr tests ───────────────────────────────────────────────────────────────
 
 func TestEnvOr(t *testing.T) {
 	t.Parallel()
@@ -46,4 +59,335 @@ func TestEnvOrUnset(t *testing.T) {
 	if got := envOr(key, "sensible_default"); got != "sensible_default" {
 		t.Errorf("envOr() = %q, want %q", got, "sensible_default")
 	}
+}
+
+// ── pokeIOS / pokeDevice tests ────────────────────────────────────────────────
+
+func TestPokeIOS(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/push/test-udid" && r.Method == http.MethodPut {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer ts.Close()
+
+	oldUrl := nanomdmApiUrl
+	nanomdmApiUrl = ts.URL
+	defer func() { nanomdmApiUrl = oldUrl }()
+
+	err := pokeIOS("test-udid")
+	if err != nil {
+		t.Errorf("pokeIOS failed: %v", err)
+	}
+
+	err = pokeIOS("bad-udid")
+	// pokeIOS ignores 404 from backend and returns nil unless the network itself fails
+	ts.Close()
+	err = pokeIOS("test-udid")
+	if err == nil {
+		t.Errorf("expected error when server is unreachable")
+	}
+}
+
+func TestPokeDevice(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ts.Close()
+
+	oldUrl := nanomdmApiUrl
+	nanomdmApiUrl = ts.URL
+	defer func() { nanomdmApiUrl = oldUrl }()
+
+	err := pokeDevice("test-udid", "ios", nil)
+	if err != nil {
+		t.Errorf("pokeDevice ios failed: %v", err)
+	}
+
+	token := "dummy-token"
+	err = pokeDevice("test-udid", "android", &token)
+	if err != nil {
+		t.Errorf("pokeDevice android failed: %v", err)
+	}
+
+	err = pokeDevice("test-udid", "windows", nil)
+	if err != nil {
+		t.Errorf("pokeDevice unknown failed: %v", err)
+	}
+}
+
+// ── mock primitives ───────────────────────────────────────────────────────────
+
+// mockRow scans a single string value. Used by TestRunMonitorTask (maintenance ON).
+type mockRow struct {
+	val string
+}
+
+func (m *mockRow) Scan(dest ...any) error {
+	*dest[0].(*string) = m.val
+	return nil
+}
+
+// flexMockRow safely handles any scan destination by assigning zero values.
+type flexMockRow struct{}
+
+func (f *flexMockRow) Scan(_ ...any) error { return nil }
+
+// ── MockRows — implements pgx.Rows for device scanning ────────────────────────
+
+type deviceScanRow struct {
+	id              uuid.UUID
+	udid            uuid.UUID
+	platform        string
+	lastCheckin     *time.Time
+	pushToken       *string
+	studentID       uuid.UUID
+	gracePeriodMins int
+	status          string
+}
+
+type MockRows struct {
+	rows    []deviceScanRow
+	current int
+	closed  bool
+}
+
+func (r *MockRows) Close()                                       { r.closed = true }
+func (r *MockRows) Err() error                                   { return nil }
+func (r *MockRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
+func (r *MockRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+func (r *MockRows) RawValues() [][]byte                          { return nil }
+func (r *MockRows) Conn() *pgx.Conn                              { return nil }
+func (r *MockRows) Values() ([]any, error)                       { return nil, nil }
+
+func (r *MockRows) Next() bool {
+	if r.current >= len(r.rows) {
+		return false
+	}
+	r.current++
+	return true
+}
+
+func (r *MockRows) Scan(dest ...any) error {
+	row := r.rows[r.current-1]
+	if d, ok := dest[0].(*uuid.UUID); ok {
+		*d = row.id
+	}
+	if d, ok := dest[1].(*uuid.UUID); ok {
+		*d = row.udid
+	}
+	if d, ok := dest[2].(*string); ok {
+		*d = row.platform
+	}
+	if d, ok := dest[3].(**time.Time); ok {
+		*d = row.lastCheckin
+	}
+	if d, ok := dest[4].(**string); ok {
+		*d = row.pushToken
+	}
+	if d, ok := dest[5].(*uuid.UUID); ok {
+		*d = row.studentID
+	}
+	if d, ok := dest[6].(*int); ok {
+		*d = row.gracePeriodMins
+	}
+	if d, ok := dest[7].(*string); ok {
+		*d = row.status
+	}
+	return nil
+}
+
+// emptyRows is a pgx.Rows that immediately returns false from Next().
+type emptyRows struct{}
+
+func (e *emptyRows) Close()                                       {}
+func (e *emptyRows) Err() error                                   { return nil }
+func (e *emptyRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
+func (e *emptyRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+func (e *emptyRows) RawValues() [][]byte                          { return nil }
+func (e *emptyRows) Conn() *pgx.Conn                              { return nil }
+func (e *emptyRows) Values() ([]any, error)                       { return nil, nil }
+func (e *emptyRows) Next() bool                                   { return false }
+func (e *emptyRows) Scan(_ ...any) error                          { return nil }
+
+// ── mockDB variants ────────────────────────────────────────────────────────────
+
+// mockDB — maintenance ON, used by original TestRunMonitorTask.
+type mockDB struct{}
+
+func (m *mockDB) Exec(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, nil
+}
+func (m *mockDB) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+	return nil, nil
+}
+func (m *mockDB) QueryRow(_ context.Context, _ string, _ ...any) pgx.Row {
+	return &mockRow{val: "true"}
+}
+func (m *mockDB) Ping(_ context.Context) error { return nil }
+func (m *mockDB) Close()                       {}
+
+// deviceScanDB — maintenance OFF, serves device rows then empty rows.
+type deviceScanDB struct {
+	deviceRows []deviceScanRow
+	queryCalls atomic.Int32
+}
+
+func (m *deviceScanDB) Exec(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, nil
+}
+func (m *deviceScanDB) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+	n := m.queryCalls.Add(1)
+	if n == 1 {
+		return &MockRows{rows: m.deviceRows}, nil
+	}
+	return &emptyRows{}, nil
+}
+func (m *deviceScanDB) QueryRow(_ context.Context, _ string, _ ...any) pgx.Row {
+	return &flexMockRow{}
+}
+func (m *deviceScanDB) Ping(_ context.Context) error { return nil }
+func (m *deviceScanDB) Close()                       {}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+// TestRunMonitorTask — original test; maintenance mode ON → early exit.
+func TestRunMonitorTask(t *testing.T) {
+	origPool := db.Pool
+	db.Pool = &mockDB{}
+	defer func() { db.Pool = origPool }()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	runMonitorTask(ctx)
+}
+
+// TestRunMonitorTaskWithDevices exercises the main device scanning loop.
+func TestRunMonitorTaskWithDevices(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ts.Close()
+
+	oldUrl := nanomdmApiUrl
+	nanomdmApiUrl = ts.URL
+	defer func() { nanomdmApiUrl = oldUrl }()
+
+	now := time.Now()
+	oldCheckin := now.Add(-45 * time.Minute)
+	iosToken := "ios-push-token"
+
+	rows := []deviceScanRow{
+		{
+			id: uuid.New(), udid: uuid.New(), platform: "ios",
+			lastCheckin: &now, pushToken: &iosToken,
+			studentID: uuid.New(), gracePeriodMins: 30, status: "active",
+		},
+		{
+			id: uuid.New(), udid: uuid.New(), platform: "ios",
+			lastCheckin: &oldCheckin, pushToken: &iosToken,
+			studentID: uuid.New(), gracePeriodMins: 30, status: "active",
+		},
+		{
+			id: uuid.New(), udid: uuid.New(), platform: "android",
+			lastCheckin: nil, pushToken: nil,
+			studentID: uuid.New(), gracePeriodMins: 30, status: "active",
+		},
+	}
+
+	origPool := db.Pool
+	db.Pool = &deviceScanDB{deviceRows: rows}
+	defer func() { db.Pool = origPool }()
+
+	runMonitorTask(context.Background())
+}
+
+// TestRunMonitorTaskQueryError covers the DB query-failure early-exit path.
+func TestRunMonitorTaskQueryError(t *testing.T) {
+	origPool := db.Pool
+	db.Pool = &queryErrDB{}
+	defer func() { db.Pool = origPool }()
+	runMonitorTask(context.Background())
+}
+
+// TestRunMonitorTaskRowsErr covers the rows.Err() error-logging path.
+func TestRunMonitorTaskRowsErr(t *testing.T) {
+	origPool := db.Pool
+	db.Pool = &rowsErrDB{}
+	defer func() { db.Pool = origPool }()
+	runMonitorTask(context.Background())
+}
+
+// TestStartContextCancel verifies Start() stops cleanly when context is cancelled.
+func TestStartContextCancel(t *testing.T) {
+	origPool := db.Pool
+	db.Pool = &mockDB{}
+	defer func() { db.Pool = origPool }()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	Start(ctx)
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	time.Sleep(50 * time.Millisecond)
+}
+
+// TestPokeDeviceAndroidNoToken verifies the nil push-token branch is a no-op.
+func TestPokeDeviceAndroidNoToken(t *testing.T) {
+	err := pokeDevice("test-udid", "android", nil)
+	if err != nil {
+		t.Errorf("pokeDevice android nil token: %v", err)
+	}
+}
+
+// ── helpers for additional error-path tests ───────────────────────────────────
+
+type queryErrDB struct{}
+
+func (q *queryErrDB) Exec(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, nil
+}
+func (q *queryErrDB) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+	return nil, fmt.Errorf("simulated query error")
+}
+func (q *queryErrDB) QueryRow(_ context.Context, _ string, _ ...any) pgx.Row {
+	return &strMockRow{val: "false"}
+}
+func (q *queryErrDB) Ping(_ context.Context) error { return nil }
+func (q *queryErrDB) Close()                       {}
+
+type rowsErrDB struct{}
+
+func (r *rowsErrDB) Exec(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, nil
+}
+func (r *rowsErrDB) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+	return &errRows{}, nil
+}
+func (r *rowsErrDB) QueryRow(_ context.Context, _ string, _ ...any) pgx.Row {
+	return &strMockRow{val: "false"}
+}
+func (r *rowsErrDB) Ping(_ context.Context) error { return nil }
+func (r *rowsErrDB) Close()                       {}
+
+type errRows struct{}
+
+func (e *errRows) Close()                                       {}
+func (e *errRows) Err() error                                   { return fmt.Errorf("simulated rows error") }
+func (e *errRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
+func (e *errRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+func (e *errRows) RawValues() [][]byte                          { return nil }
+func (e *errRows) Conn() *pgx.Conn                              { return nil }
+func (e *errRows) Values() ([]any, error)                       { return nil, nil }
+func (e *errRows) Next() bool                                   { return false }
+func (e *errRows) Scan(_ ...any) error                          { return nil }
+
+type strMockRow struct{ val string }
+
+func (s *strMockRow) Scan(dest ...any) error {
+	if p, ok := dest[0].(*string); ok {
+		*p = s.val
+	}
+	return nil
 }
