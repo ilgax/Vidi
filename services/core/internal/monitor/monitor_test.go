@@ -2,7 +2,6 @@ package monitor
 
 import (
 	"context"
-	"core/internal/db"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +13,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"core/internal/db"
 )
 
 // ── envOr tests ───────────────────────────────────────────────────────────────
@@ -82,8 +83,8 @@ func TestPokeIOS(t *testing.T) {
 		t.Errorf("pokeIOS failed: %v", err)
 	}
 
-	err = pokeIOS("bad-udid")
-	// pokeIOS ignores 404 from backend and returns nil unless the network itself fails
+	_ = pokeIOS("bad-udid")
+	// Test network failure by closing the server
 	ts.Close()
 	err = pokeIOS("test-udid")
 	if err == nil {
