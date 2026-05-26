@@ -9,6 +9,8 @@ from app.models.block_rule import BlockRule
 from app.models.schedule import Schedule
 from app.models.passkey_credential import PasskeyCredential
 from app.models.system_setting import SystemSetting
+from app.models.audit_event import AuditEvent
+from app.models.passkey_challenge import PasskeyChallenge
 
 __all__ = [
     "User",
@@ -20,4 +22,6 @@ __all__ = [
     "Schedule",
     "PasskeyCredential",
     "SystemSetting",
+    "AuditEvent",
+    "PasskeyChallenge",
 ]

@@ -22,12 +22,13 @@ class EnrollmentToken(Base):
     token: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
     student_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("users.id"),
+        ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
+        index=True,
     )
     created_by: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("users.id"),
+        ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
     )
     # now() — set by the application when the token is generated
@@ -45,8 +46,9 @@ class EnrollmentToken(Base):
     # NULL until a device is created from this token
     device_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("devices.id"),
+        ForeignKey("devices.id", ondelete="CASCADE"),
         nullable=True,
+        index=True,
     )
     # Pre-assigned device UUID written into the .mobileconfig profile when it is
     # first downloaded.  Used as the device primary key at MDM enrollment so that

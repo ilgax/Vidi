@@ -19,11 +19,14 @@ class PasskeyCredential(Base):
     )
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("users.id"),
+        ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
+        index=True,
     )
     # Raw bytes of the credential ID returned by the authenticator
-    credential_id: Mapped[bytes] = mapped_column(LargeBinary, unique=True, nullable=False)
+    credential_id: Mapped[bytes] = mapped_column(
+        LargeBinary, unique=True, nullable=False
+    )
     # CBOR-encoded public key — stored and passed back to py_webauthn for verification
     public_key: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     # Monotonically increasing counter — used to detect cloned authenticators

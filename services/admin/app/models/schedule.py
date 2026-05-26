@@ -20,8 +20,9 @@ class Schedule(Base):
     )
     student_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("users.id"),
+        ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
+        index=True,
     )
     # 0=Sunday through 6=Saturday — PostgreSQL integer array
     days_of_week: Mapped[list[int]] = mapped_column(ARRAY(Integer), nullable=False)
