@@ -217,14 +217,8 @@ func HandleInternalBroadcast(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-var jwtSecretKey string
-
-func init() {
-	jwtSecretKey = os.Getenv("SECRET_KEY")
-}
-
 func jwtSecret() string {
-	return jwtSecretKey
+	return os.Getenv("SECRET_KEY")
 }
 
 func validateJWToken(tokenString string) (uuid.UUID, error) {
