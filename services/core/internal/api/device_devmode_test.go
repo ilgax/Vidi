@@ -3,7 +3,6 @@ package api
 import (
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 
@@ -26,8 +25,7 @@ func TestHandleDevMode_MissingHeader(t *testing.T) {
 }
 
 func TestHandleDevMode_InvalidToken(t *testing.T) {
-	os.Setenv("SECRET_KEY", "test-secret")
-	defer os.Unsetenv("SECRET_KEY")
+	t.Setenv("SECRET_KEY", "test-secret")
 
 	req := httptest.NewRequest(http.MethodPost, "/api/mdm/checkin/devmode", strings.NewReader(`{"dev_mode":true}`))
 	req.Header.Set("X-Device-ID", "garbage")
@@ -39,8 +37,7 @@ func TestHandleDevMode_InvalidToken(t *testing.T) {
 }
 
 func TestHandleDevMode_InvalidUUIDInToken(t *testing.T) {
-	os.Setenv("SECRET_KEY", "test-secret")
-	defer os.Unsetenv("SECRET_KEY")
+	t.Setenv("SECRET_KEY", "test-secret")
 
 	// Valid HMAC signature but non-UUID device id
 	tok := testDeviceToken("not-a-uuid", "test-secret")
@@ -54,8 +51,7 @@ func TestHandleDevMode_InvalidUUIDInToken(t *testing.T) {
 }
 
 func TestHandleDevMode_BadJSON(t *testing.T) {
-	os.Setenv("SECRET_KEY", "test-secret")
-	defer os.Unsetenv("SECRET_KEY")
+	t.Setenv("SECRET_KEY", "test-secret")
 
 	devID := uuid.New().String()
 	tok := testDeviceToken(devID, "test-secret")
@@ -69,8 +65,7 @@ func TestHandleDevMode_BadJSON(t *testing.T) {
 }
 
 func TestHandleDevMode_EnableAndDisable(t *testing.T) {
-	os.Setenv("SECRET_KEY", "test-secret")
-	defer os.Unsetenv("SECRET_KEY")
+	t.Setenv("SECRET_KEY", "test-secret")
 
 	devID := uuid.New()
 	tok := testDeviceToken(devID.String(), "test-secret")

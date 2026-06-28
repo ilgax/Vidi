@@ -7,8 +7,7 @@ import (
 )
 
 func TestLoadCredentials_EnvJSON(t *testing.T) {
-	os.Setenv("FCM_CREDENTIALS_JSON", `{"type":"service_account"}`)
-	defer os.Unsetenv("FCM_CREDENTIALS_JSON")
+	t.Setenv("FCM_CREDENTIALS_JSON", `{"type":"service_account"}`)
 
 	data, ok := loadCredentials()
 	if !ok {
@@ -20,8 +19,8 @@ func TestLoadCredentials_EnvJSON(t *testing.T) {
 }
 
 func TestLoadCredentials_NoCredentials(t *testing.T) {
-	os.Unsetenv("FCM_CREDENTIALS_JSON")
-	os.Unsetenv("FCM_CREDENTIALS_PATH")
+	t.Setenv("FCM_CREDENTIALS_JSON", "")
+	t.Setenv("FCM_CREDENTIALS_PATH", "")
 
 	_, ok := loadCredentials()
 	if ok {
@@ -30,13 +29,13 @@ func TestLoadCredentials_NoCredentials(t *testing.T) {
 }
 
 func TestLoadCredentials_FilePath(t *testing.T) {
-	tmpFile := os.TempDir() + "/test_fcm_creds.json"
-	os.WriteFile(tmpFile, []byte(`{"type":"service_account","file":true}`), 0644)
-	defer os.Remove(tmpFile)
+	tmpFile := t.TempDir() + "/test_fcm_creds.json"
+	if err := os.WriteFile(tmpFile, []byte(`{"type":"service_account","file":true}`), 0644); err != nil {
+		t.Fatal(err)
+	}
 
-	os.Unsetenv("FCM_CREDENTIALS_JSON")
-	os.Setenv("FCM_CREDENTIALS_PATH", tmpFile)
-	defer os.Unsetenv("FCM_CREDENTIALS_PATH")
+	t.Setenv("FCM_CREDENTIALS_JSON", "")
+	t.Setenv("FCM_CREDENTIALS_PATH", tmpFile)
 
 	data, ok := loadCredentials()
 	if !ok {
@@ -48,9 +47,8 @@ func TestLoadCredentials_FilePath(t *testing.T) {
 }
 
 func TestLoadCredentials_FilePathMissing(t *testing.T) {
-	os.Unsetenv("FCM_CREDENTIALS_JSON")
-	os.Setenv("FCM_CREDENTIALS_PATH", "/nonexistent/path/creds.json")
-	defer os.Unsetenv("FCM_CREDENTIALS_PATH")
+	t.Setenv("FCM_CREDENTIALS_JSON", "")
+	t.Setenv("FCM_CREDENTIALS_PATH", "/nonexistent/path/creds.json")
 
 	_, ok := loadCredentials()
 	if ok {
@@ -59,8 +57,6 @@ func TestLoadCredentials_FilePathMissing(t *testing.T) {
 }
 
 func TestSendPush_EmptyToken(t *testing.T) {
-	// Without a configured client, SendPush should return silently.
-	// This tests the no-client path without needing real FCM credentials.
 	SendPush(context.Background(), "", "title", "body")
 }
 

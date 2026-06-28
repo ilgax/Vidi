@@ -21,9 +21,8 @@ import (
 )
 
 var (
-	nanomdmApiUrl     = envOr("NANOMDM_API_URL", "http://nanomdm:9000")
-	nanomdmApiKey     = os.Getenv("NANOMDM_API_KEY")
-	nanomdmWebhookKey = os.Getenv("NANOMDM_WEBHOOK_KEY")
+	nanomdmApiUrl = envOr("NANOMDM_API_URL", "http://nanomdm:9000")
+	nanomdmApiKey = os.Getenv("NANOMDM_API_KEY")
 )
 
 func envOr(key, def string) string {

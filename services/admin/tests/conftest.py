@@ -14,6 +14,8 @@ os.environ.setdefault(
 )
 os.environ.setdefault("SECRET_KEY", "test-secret-key-not-for-production")
 os.environ.setdefault("DEV_PASSWORD", "test-dev-password-not-for-production")
+os.environ.setdefault("NANOMDM_WEBHOOK_KEY", "test-webhook-key-not-for-production")
+os.environ.setdefault("NANOMDM_API_KEY", "test-api-key-not-for-production")
 
 from app.models.device import Device  # noqa: E402
 from app.models.user import User  # noqa: E402

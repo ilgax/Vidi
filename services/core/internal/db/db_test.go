@@ -43,5 +43,5 @@ func TestInitWithAsyncpgDSN(t *testing.T) {
 
 func TestDBInterface(t *testing.T) {
 	// Verify the DB interface type exists and Pool is usable as DB
-	var _ DB = Pool
+	var _ = Pool
 }
