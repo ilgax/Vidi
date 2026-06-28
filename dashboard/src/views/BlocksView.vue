@@ -7,6 +7,7 @@
         <input
           v-model="newDomain"
           type="text"
+          maxlength="255"
           :placeholder="$t('blocks.filter.domain_placeholder')"
           class="input flex-1 shadow-sm"
           @keydown.enter="addBlock"

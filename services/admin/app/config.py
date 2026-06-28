@@ -1,4 +1,6 @@
 from pathlib import Path
+
+from pydantic import ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -16,14 +18,12 @@ def _secrets_dir_if_valid() -> str | None:
 
 
 class Settings(BaseSettings):
-    DATABASE_URL: str = (
-        "postgresql+asyncpg://vidi:changethisinproduction@postgres:5432/vidi"
-    )
-    SECRET_KEY: str = "changethisinproduction"
+    DATABASE_URL: str = ""
+    SECRET_KEY: str = ""
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 480
     IPAPI_KEY: str = ""
-    DEV_PASSWORD: str = "changethisinproduction"
+    DEV_PASSWORD: str = ""
     EXPECTED_COUNTRY: str = (
         "TR"  # ISO 3166-1 alpha-2 — alert if device IP resolves outside this country
     )
@@ -86,11 +86,11 @@ class Settings(BaseSettings):
     # Shared secret used to authenticate NanoMDM webhook calls.
     # Pass as ?key=<value> on the webhook URL:
     #   -webhook-url http://backend:8000/api/mdm/event?key=<NANOMDM_WEBHOOK_KEY>
-    NANOMDM_WEBHOOK_KEY: str = "changethisinproduction"
+    NANOMDM_WEBHOOK_KEY: str = ""
 
     # NanoMDM management API key (the value passed to NanoMDM's -api flag).
     # Used by the backend to call NanoMDM's management API if needed.
-    NANOMDM_API_KEY: str = "changethisinproduction"
+    NANOMDM_API_KEY: str = ""
 
     # Internal URL for NanoMDM management API (used for sending APNS pushes)
     NANOMDM_API_URL: str = "http://nanomdm:9000"
@@ -99,19 +99,28 @@ class Settings(BaseSettings):
     # Required for real-time MDM commands (lock/wipe) and reliable monitoring.
     MDM_PUSH_TOPIC: str = ""
 
-    # Vidi Certificate Authority — signs per-device identity certs.
-    # Can be provided as base64-encoded PEM strings directly in .env
-    # OR as absolute/relative file paths to the raw PEM files.
-    # Generate once and back up; losing these requires re-enrollment of all devices.
-    CA_CERT_PEM: str = ""  # base64-encoded PEM
-    CA_KEY_PEM: str = ""  # base64-encoded PEM
-    CA_CERT_PATH: str = "vidi_ca.crt"
-    CA_KEY_PATH: str = "vidi_ca.key"
+    @field_validator(
+        "DATABASE_URL",
+        "SECRET_KEY",
+        "DEV_PASSWORD",
+        "NANOMDM_WEBHOOK_KEY",
+        "NANOMDM_API_KEY",
+    )
+    @classmethod
+    def reject_unsafe_critical_settings(cls, value: str, info: ValidationInfo) -> str:
+        normalized = value.strip()
+        field_name = info.field_name
+        if not normalized:
+            raise ValueError(f"{field_name} must not be blank")
+        if "changethisinproduction" in normalized.lower():
+            raise ValueError(f"{field_name} uses the insecure default value")
+        return normalized
 
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
         secrets_dir=_secrets_dir_if_valid(),
+        validate_default=True,
     )
 
 

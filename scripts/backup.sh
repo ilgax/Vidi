@@ -9,6 +9,9 @@ TIMESTAMP=$(date +%Y-%m-%d_%H-%M-%S)
 BACKUP_NAME="vidi_db_${TIMESTAMP}.sql.gz"
 TEMP_DIR="/tmp/vidi_backups"
 
+# Cleanup temp directory on exit (covers success, error, and signal-based termination)
+trap 'rm -rf "${TEMP_DIR}"' EXIT
+
 echo "[$(date)] Starting Vidi database backup..."
 
 # Ensure temp directory exists
@@ -30,8 +33,12 @@ export RCLONE_CONFIG_VIDI_R2_ACL=private
 
 rclone copy "${TEMP_DIR}/${BACKUP_NAME}" "vidi-r2:${R2_BUCKET_NAME}/backups/"
 
-# 3. Cleanup local temp file
-echo "[$(date)] Cleaning up..."
+# 3. Verify the upload succeeded before deleting the local backup
+echo "[$(date)] Verifying upload..."
+rclone check "${TEMP_DIR}/${BACKUP_NAME}" "vidi-r2:${R2_BUCKET_NAME}/backups/${BACKUP_NAME}" --download
+
+# 4. Cleanup local temp file (only reached if verification passed)
+echo "[$(date)] Upload verified, cleaning up..."
 rm "${TEMP_DIR}/${BACKUP_NAME}"
 
 echo "[$(date)] Backup successful: ${BACKUP_NAME}"

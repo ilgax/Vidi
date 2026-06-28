@@ -3,7 +3,7 @@ WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN go build -o dns-proxy .
+RUN CGO_ENABLED=0 go build -o dns-proxy .
 
 FROM alpine:3.19
 RUN apk add --no-cache ca-certificates

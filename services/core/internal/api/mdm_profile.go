@@ -113,47 +113,44 @@ func HandleMdmProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 2. Assign pre_device_id and generate identity cert on first download
-	if preDeviceID == uuid.Nil {
-		preDeviceID = uuid.New()
-		if _, err := db.Pool.Exec(ctx,
-			"UPDATE enrollment_tokens SET pre_device_id = $1 WHERE id = $2",
-			preDeviceID, tokenID,
-		); err != nil {
-			slog.Error("mdm profile: failed to assign pre_device_id", "token_id", tokenID, "err", err)
-		}
+	// 2. Generate a candidate identity when none exists. The conditional update
+	// below makes the first writer authoritative and returns that stable identity
+	// to concurrent/retry requests.
+	candidateDeviceID := preDeviceID
+	if candidateDeviceID == uuid.Nil {
+		candidateDeviceID = uuid.New()
 	}
-
+	candidateP12 := identityP12
 	if len(identityP12) == 0 {
 		if caCertPEM == "" || caKeyPEM == "" {
 			slog.Error("mdm profile: CA not configured")
 			http.Error(w, "CA not configured", http.StatusServiceUnavailable)
 			return
 		}
-		p12Bytes, err := generateDeviceP12(preDeviceID)
+		p12Bytes, err := generateDeviceP12(candidateDeviceID)
 		if err != nil {
 			slog.Error("mdm profile: failed to generate P12", "err", err)
 			http.Error(w, "failed to generate device identity certificate", http.StatusServiceUnavailable)
 			return
 		}
-		identityP12 = p12Bytes
-		if _, err := db.Pool.Exec(ctx,
-			"UPDATE enrollment_tokens SET identity_p12 = $1 WHERE id = $2",
-			identityP12, tokenID,
-		); err != nil {
-			slog.Error("mdm profile: failed to store identity_p12", "token_id", tokenID, "err", err)
-		}
+		candidateP12 = p12Bytes
 	}
 
-	// 3. Mark token as used
-	if _, err := db.Pool.Exec(ctx,
-		"UPDATE enrollment_tokens SET used_at = $1 WHERE id = $2",
-		now, tokenID,
-	); err != nil {
-		slog.Error("mdm profile: failed to mark token used", "token_id", tokenID, "err", err)
+	if err := db.Pool.QueryRow(ctx,
+		`UPDATE enrollment_tokens
+		 SET pre_device_id = COALESCE(pre_device_id, $2),
+		     identity_p12 = COALESCE(identity_p12, $3),
+		     reserved_at = COALESCE(reserved_at, $4)
+		 WHERE id = $1 AND used_at IS NULL AND expires_at > $4
+		 RETURNING pre_device_id, identity_p12`,
+		tokenID, candidateDeviceID, candidateP12, now,
+	).Scan(&preDeviceID, &identityP12); err != nil {
+		slog.Warn("mdm profile: token reservation lost", "token_id", tokenID, "err", err)
+		http.Error(w, "enrollment token is no longer available", http.StatusConflict)
+		return
 	}
 
-	// 4. Get student name
+	// 3. Get student name
 	var studentName string
 	if err := db.Pool.QueryRow(ctx,
 		"SELECT COALESCE(name, 'Unknown') FROM users WHERE id = $1", studentID,
@@ -162,16 +159,16 @@ func HandleMdmProfile(w http.ResponseWriter, r *http.Request) {
 		studentName = "Unknown"
 	}
 
-	// 5. Detect language
+	// 4. Detect language
 	lang := "en"
 	if acceptLang := r.Header.Get("Accept-Language"); strings.Contains(strings.ToLower(acceptLang), "tr") {
 		lang = "tr"
 	}
 
-	// 6. Generate .mobileconfig profile
+	// 5. Generate .mobileconfig profile
 	profileXML := generateProfileXML(preDeviceID, studentName, identityP12, lang)
 
-	slog.Info("profile downloaded", "token", token, "student_id", studentID, "pre_device_id", preDeviceID)
+	slog.Info("profile downloaded", "token_id", tokenID, "student_id", studentID, "pre_device_id", preDeviceID)
 
 	w.Header().Set("Content-Type", "application/x-apple-aspen-config")
 	w.Header().Set("Content-Disposition", `attachment; filename="sayackacnet.mobileconfig"`)

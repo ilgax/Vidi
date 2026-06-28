@@ -13,15 +13,21 @@ api.interceptors.request.use((config) => {
   return config
 })
 
-// On 401 redirect to login
+// Sliding session: swap token when backend sends a fresh one
 api.interceptors.response.use(
-  (r) => r,
+  (r) => {
+    const newToken = r.headers['x-new-token']
+    if (newToken) localStorage.setItem('token', newToken)
+    return r
+  },
   (err) => {
     if (err.response?.status === 401) {
       localStorage.removeItem('token')
       localStorage.removeItem('impersonate_id')
       localStorage.removeItem('impersonate_user')
-      window.location.href = '/login'
+      if (window.location.pathname !== '/login') {
+        window.location.href = '/login'
+      }
     }
     return Promise.reject(err)
   },

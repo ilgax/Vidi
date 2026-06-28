@@ -49,6 +49,11 @@ import com.vidi.android.util.DeviceInfo
 import com.vidi.android.worker.HeartbeatWorker
 import com.vidi.android.worker.VidiVpnService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
@@ -92,6 +97,22 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
         coroutineScope.launch {
             try {
                 val udid = DeviceInfo.getUdid(context)
+                val deviceStore = DeviceStore(context)
+
+                var pushToken = deviceStore.pushTokenFlow.first()
+                if (pushToken.isNullOrEmpty()) {
+                    try {
+                        pushToken = com.google.android.gms.tasks.Tasks.await(
+                            com.google.firebase.messaging.FirebaseMessaging.getInstance().token
+                        )
+                        if (!pushToken.isNullOrEmpty()) {
+                            deviceStore.savePushToken(pushToken)
+                        }
+                    } catch (e: Exception) {
+                        Log.w("EnrollScreen", "FCM token not available yet; will update on next checkin", e)
+                    }
+                }
+
                 val body = EnrollRequestBody(
                     token = token,
                     udid = udid,
@@ -99,7 +120,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                     name = DeviceInfo.deviceName,
                     model = DeviceInfo.model,
                     os_version = DeviceInfo.osVersion,
-                    push_token = null
+                    push_token = pushToken
                 )
 
                 val response = withContext(Dispatchers.IO) {

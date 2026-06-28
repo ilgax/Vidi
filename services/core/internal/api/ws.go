@@ -47,10 +47,18 @@ func NewHub() *Hub {
 
 var GlobalHub = NewHub()
 
-func (h *Hub) AllowConnect(teacherID string) bool {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return len(h.clients[teacherID]) < maxWSConnsPerTeacher
+// TryRegister atomically checks the per-teacher connection limit and registers
+// the client if room is available. Returns false if the limit would be exceeded.
+// This replaces the separate AllowConnect+Register pair which had a TOCTOU race.
+func (h *Hub) TryRegister(c *Client) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.clients[c.TeacherID]) >= maxWSConnsPerTeacher {
+		return false
+	}
+	h.clients[c.TeacherID] = append(h.clients[c.TeacherID], c)
+	slog.Info("ws client registered", "teacher_id", c.TeacherID, "total_clients", len(h.clients[c.TeacherID]))
+	return true
 }
 
 func (h *Hub) Register(c *Client) {
@@ -123,15 +131,15 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	// Verify the teacher account is still active. A JWT remains valid until
 	// expiry (up to 8h), so we must check the DB to catch deactivated accounts.
 	var isActive bool
+	var role string
 	if err := db.Pool.QueryRow(r.Context(),
-		"SELECT is_active FROM users WHERE id = $1", teacherID,
-	).Scan(&isActive); err != nil || !isActive {
+		"SELECT is_active, role FROM users WHERE id = $1", teacherID,
+	).Scan(&isActive, &role); err != nil || !isActive {
 		http.Error(w, "account inactive or not found", http.StatusUnauthorized)
 		return
 	}
-
-	if !GlobalHub.AllowConnect(teacherID.String()) {
-		http.Error(w, "too many connections", http.StatusTooManyRequests)
+	if role != "teacher" && role != "dev" {
+		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 
@@ -143,7 +151,11 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	conn.SetReadLimit(1024 * 1024)
 
 	client := &Client{Hub: GlobalHub, Conn: conn, TeacherID: teacherID.String(), send: make(chan []byte, 64)}
-	GlobalHub.Register(client)
+	if !GlobalHub.TryRegister(client) {
+		_ = conn.Close()
+		http.Error(w, "too many connections", http.StatusTooManyRequests)
+		return
+	}
 
 	go client.writePump()
 
@@ -199,6 +211,9 @@ type BroadcastRequest struct {
 }
 
 func HandleInternalBroadcast(w http.ResponseWriter, r *http.Request) {
+	if !requireInternalAuth(w, r) {
+		return
+	}
 	limitBody(w, r, 16384)
 
 	var req BroadcastRequest

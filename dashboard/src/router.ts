@@ -9,9 +9,9 @@ const router = createRouter({
     { path: '/students', component: () => import('./views/StudentsView.vue') },
     { path: '/students/:id', component: () => import('./views/StudentDetailView.vue') },
     { path: '/devices/:id', component: () => import('./views/DeviceDetailView.vue') },
-    { path: '/teachers', component: () => import('./views/TeachersView.vue') },
-    { path: '/impersonate', component: () => import('./views/ImpersonateView.vue') },
-    { path: '/metrics', component: () => import('./views/MetricsView.vue') },
+    { path: '/teachers', component: () => import('./views/TeachersView.vue'), meta: { requiresRole: 'dev' } },
+    { path: '/impersonate', component: () => import('./views/ImpersonateView.vue'), meta: { requiresRole: 'dev' } },
+    { path: '/metrics', component: () => import('./views/MetricsView.vue'), meta: { requiresRole: 'dev' } },
     { path: '/tokens', component: () => import('./views/TokensView.vue') },
     { path: '/alerts', component: () => import('./views/AlertsView.vue') },
     { path: '/blocks', component: () => import('./views/BlocksView.vue') },
@@ -41,6 +41,10 @@ router.beforeEach(async (to) => {
   if (auth.user?.role === 'student') {
     auth.logout()
     return '/login'
+  }
+
+  if (to.meta.requiresRole === 'dev' && auth.effectiveRole !== 'dev') {
+    return '/'
   }
 
   if (to.path === '/login' && auth.user) {

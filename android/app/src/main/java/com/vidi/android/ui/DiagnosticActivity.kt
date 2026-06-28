@@ -24,6 +24,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -58,7 +59,7 @@ private val TermGreen   = Color(0xFF00FF00)
 class DiagnosticActivity : ComponentActivity() {
 
     companion object {
-        private const val DEV_PIN = "14278"
+        private const val TAG = "DiagnosticActivity"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -100,8 +101,10 @@ class DiagnosticActivity : ComponentActivity() {
     fun PasswordScreen(onSuccess: () -> Unit, onFailure: () -> Unit) {
         var input by remember { mutableStateOf("") }
         val focusRequester = remember { FocusRequester() }
-        val target = "keep going forward"
-        
+        var isVerifying by remember { mutableStateOf(false) }
+        val scope = rememberCoroutineScope()
+        val context = LocalContext.current
+
         val fullPrompt = "> whatever you do at the crossroads "
         var animatedPrompt by remember { mutableStateOf("") }
         var isPromptReady by remember { mutableStateOf(false) }
@@ -133,7 +136,14 @@ class DiagnosticActivity : ComponentActivity() {
                             visualTransformation = VisualTransformation.None,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                             keyboardActions = KeyboardActions(onDone = {
-                                if (input == target) onSuccess() else onFailure()
+                                if (!isVerifying && input.isNotEmpty()) {
+                                    isVerifying = true
+                                    scope.launch {
+                                        val result = verifyDevPortal(context, input, "")
+                                        isVerifying = false
+                                        if (result) onSuccess() else onFailure()
+                                    }
+                                }
                             })
                         )
                     }
@@ -156,12 +166,13 @@ class DiagnosticActivity : ComponentActivity() {
 
     @Composable
     fun PinScreen(onSuccess: () -> Unit, onFailure: () -> Unit) {
-        // Change this to your preferred 5-digit PIN.
-        val correctPin = DEV_PIN
-
         var pin by remember { mutableStateOf("") }
         var attempts by remember { mutableStateOf(0) }
         var shake by remember { mutableStateOf(false) }
+        var isVerifying by remember { mutableStateOf(false) }
+        val scope = rememberCoroutineScope()
+        val context = LocalContext.current
+        var pendingPassphrase by remember { mutableStateOf("") }
 
         LaunchedEffect(shake) {
             if (shake) { delay(500); shake = false }
@@ -202,26 +213,35 @@ class DiagnosticActivity : ComponentActivity() {
                                     when (key) {
                                         "⌫" -> if (pin.isNotEmpty()) pin = pin.dropLast(1)
                                         "✓" -> {
-                                            if (pin == correctPin) {
-                                                onSuccess()
-                                            } else {
-                                                attempts++
-                                                pin = ""
-                                                shake = true
-                                                if (attempts >= 3) onFailure()
+                                            if (!isVerifying && pin.isNotEmpty()) {
+                                                isVerifying = true
+                                                scope.launch {
+                                                    val result = verifyDevPortal(context, pendingPassphrase, pin)
+                                                    isVerifying = false
+                                                    if (result) onSuccess()
+                                                    else {
+                                                        attempts++
+                                                        pin = ""
+                                                        shake = true
+                                                        if (attempts >= 3) onFailure()
+                                                    }
+                                                }
                                             }
                                         }
                                         else -> if (pin.length < 5) {
                                             pin += key
-                                            if (pin.length == 5) {
-                                                // Auto-submit when 5 digits entered
-                                                if (pin == correctPin) {
-                                                    onSuccess()
-                                                } else {
-                                                    attempts++
-                                                    pin = ""
-                                                    shake = true
-                                                    if (attempts >= 3) onFailure()
+                                            if (pin.length == 5 && !isVerifying) {
+                                                isVerifying = true
+                                                scope.launch {
+                                                    val result = verifyDevPortal(context, pendingPassphrase, pin)
+                                                    isVerifying = false
+                                                    if (result) onSuccess()
+                                                    else {
+                                                        attempts++
+                                                        pin = ""
+                                                        shake = true
+                                                        if (attempts >= 3) onFailure()
+                                                    }
                                                 }
                                             }
                                         }
@@ -441,6 +461,20 @@ class DiagnosticActivity : ComponentActivity() {
     fun BlackTerminal(content: @Composable () -> Unit) {
         Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
             Box(modifier = Modifier.fillMaxSize().padding(32.dp)) { content() }
+        }
+    }
+
+    private suspend fun verifyDevPortal(context: android.content.Context, passphrase: String, pin: String): Boolean {
+        return try {
+            val response = withContext(Dispatchers.IO) {
+                ApiClient.api.devPortalAuth(
+                    com.vidi.android.data.api.DevPortalAuthRequest(passphrase, pin)
+                )
+            }
+            response.isSuccessful && response.body()?.authorized == true
+        } catch (e: Exception) {
+            Log.e(TAG, "Dev portal auth failed", e)
+            false
         }
     }
 

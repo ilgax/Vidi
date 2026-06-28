@@ -9,11 +9,19 @@
 
     <!-- Sidebar -->
     <aside
-      class="fixed lg:static inset-y-0 left-0 z-50 w-64 lg:w-56 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col shrink-0 transition-transform lg:translate-x-0 shadow-sm lg:shadow-none"
+      class="fixed lg:static inset-y-0 left-0 z-50 w-64 lg:w-56 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col shrink-0 transition-transform lg:translate-x-0 shadow-lg lg:shadow-none"
       :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full'"
     >
       <div class="px-5 py-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-        <span class="font-bold text-slate-800 dark:text-slate-100 tracking-wider uppercase text-xs">Vidi Monitor</span>
+        <div class="flex items-center gap-2">
+          <div class="w-7 h-7 rounded-lg bg-brand-600 flex items-center justify-center shadow-sm">
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7z"/>
+              <circle cx="12" cy="12" r="3"/>
+            </svg>
+          </div>
+          <span class="font-bold text-slate-800 dark:text-slate-100 tracking-tight text-sm">Vidi Monitor</span>
+        </div>
         <button @click="sidebarOpen = false" class="lg:hidden text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
           <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
@@ -30,9 +38,9 @@
         <RouterLink to="/alerts" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.alerts') }}</RouterLink>
         <RouterLink to="/blocks" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.blocks') }}</RouterLink>
       </nav>
-      <div class="px-5 py-4 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 bg-slate-50/50 dark:bg-slate-800/20">
+      <div class="px-5 py-4 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
         <span class="block truncate font-medium text-slate-700 dark:text-slate-300">{{ auth.user?.name }}{{ auth.user?.surname ? ' ' + auth.user.surname : '' }}</span>
-        <RouterLink to="/account" class="block mt-2 text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors">{{ $t('app.account') }}</RouterLink>
+        <RouterLink to="/account" class="block mt-2 text-slate-500 dark:text-slate-400 hover:text-brand-600 dark:hover:text-brand-400 transition-colors">{{ $t('app.account') }}</RouterLink>
         <button @click="handleLogout" class="block mt-2 text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 transition-colors">
           {{ $t('app.logout') }}
         </button>
@@ -79,7 +87,7 @@
 
       <!-- Mobile header -->
       <div class="lg:hidden flex items-center justify-between px-5 py-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm sticky top-0 z-30">
-        <span class="font-bold text-slate-800 dark:text-slate-100 text-xs tracking-wider uppercase">Vidi Monitor</span>
+        <span class="font-bold text-slate-800 dark:text-slate-100 text-sm tracking-tight">Vidi Monitor</span>
         <button @click="sidebarOpen = true" class="text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1">
           <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
@@ -106,7 +114,7 @@
   <Transition name="fcm-toast">
     <div
       v-if="fcmToast"
-      class="fixed bottom-6 right-6 z-50 max-w-sm bg-slate-900 text-white rounded-md shadow-xl border border-slate-700 px-5 py-4"
+      class="fixed bottom-6 right-6 z-50 max-w-sm bg-slate-900 text-white rounded-xl shadow-xl border border-slate-700 px-5 py-4"
     >
       <p class="font-semibold text-sm">{{ fcmToast.title }}</p>
       <p class="text-sm mt-1 text-slate-300">{{ fcmToast.body }}</p>
@@ -176,10 +184,10 @@ function handleLogout() {
 <style scoped>
 @reference "tailwindcss";
 .nav-link {
-  @apply block px-3 py-2 rounded-md text-sm font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-200 transition-colors;
+  @apply block px-3 py-2 rounded-lg text-sm font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-200 transition-all;
 }
 :deep(.nav-link.router-link-active) {
-  @apply bg-blue-50 dark:bg-blue-500/10 text-blue-700 dark:text-blue-400 border-l-2 border-blue-600 dark:border-blue-500 -ml-3 pl-5 rounded-l-none;
+  @apply bg-blue-50 dark:bg-blue-500/10 text-blue-700 dark:text-blue-400 font-semibold;
 }
 .fcm-toast-enter-active, .fcm-toast-leave-active { transition: all 0.3s ease; }
 .fcm-toast-enter-from, .fcm-toast-leave-to { opacity: 0; transform: translateY(12px); }

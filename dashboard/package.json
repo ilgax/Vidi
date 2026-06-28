@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.2.8",
     "@sentry/vue": "^10.52.0",
     "@simplewebauthn/browser": "^9.0.0",
     "axios": "^1.15.0",

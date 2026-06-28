@@ -1,3 +1,4 @@
+import os
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -8,9 +9,15 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.models.device import Device
-from app.models.user import User
-from app.core.security import hash_password
+os.environ.setdefault(
+    "DATABASE_URL", "postgresql+asyncpg://vidi:test-password@localhost:5432/vidi_test"
+)
+os.environ.setdefault("SECRET_KEY", "test-secret-key-not-for-production")
+os.environ.setdefault("DEV_PASSWORD", "test-dev-password-not-for-production")
+
+from app.models.device import Device  # noqa: E402
+from app.models.user import User  # noqa: E402
+from app.core.security import hash_password  # noqa: E402
 
 
 @pytest.fixture

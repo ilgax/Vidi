@@ -14,8 +14,7 @@ type BlockRule struct {
 }
 
 func HandleGetBlocks(w http.ResponseWriter, r *http.Request) {
-	if dnsApiKey != "" && r.Header.Get("X-DNS-Key") != dnsApiKey {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	if !requireDnsKeyAuth(w, r) {
 		return
 	}
 

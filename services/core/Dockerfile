@@ -8,7 +8,7 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -o vidi-core .
 
-FROM alpine:latest
+FROM alpine:3.21
 
 WORKDIR /app
 COPY --from=builder /app/vidi-core .

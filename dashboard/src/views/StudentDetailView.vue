@@ -58,7 +58,8 @@
                 <span v-if="d.blocked_count > 0" class="badge-red">{{ d.blocked_count }} {{ $t('student_detail.devices.blocked') }}</span>
                 <button
                   @click="unenroll(d.id)"
-                  class="text-xs font-medium text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 ml-auto transition-colors"
+                  :disabled="actingId === d.id"
+                  class="text-xs font-medium text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 ml-auto transition-colors disabled:opacity-50 disabled:pointer-events-none"
                 >
                   {{ $t('student_detail.devices.unenroll') }}
                 </button>
@@ -174,7 +175,8 @@
             </div>
             <button
               @click="acknowledgeAlert(a.id)"
-              class="text-xs font-semibold bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-800/50 shadow-sm text-rose-700 dark:text-rose-400 px-3 py-1.5 rounded hover:bg-rose-50 dark:hover:bg-slate-700 transition-colors"
+              :disabled="actingId === a.id"
+              class="text-xs font-semibold bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-800/50 shadow-sm text-rose-700 dark:text-rose-400 px-3 py-1.5 rounded hover:bg-rose-50 dark:hover:bg-slate-700 transition-colors disabled:opacity-50 disabled:pointer-events-none"
             >
               {{ $t('student_detail.alerts.acknowledge') }}
             </button>
@@ -298,6 +300,7 @@ const schedules = ref<Schedule[]>([])
 const stats = ref<Record<string, DNSStats>>({})
 const dnsLogs = ref<DNSLog[]>([])
 const alerts = ref<Alert[]>([])
+const actingId = ref<string | null>(null)
 
 const wsStore = useWsStore()
 
@@ -389,11 +392,14 @@ async function load() {
 
 async function unenroll(deviceId: string) {
   if (!(await confirm.show(t('student_detail.script.confirm_unenroll')))) return
+  actingId.value = deviceId
   try {
     await api.delete(`/teacher/devices/${deviceId}`)
     devices.value = devices.value.filter(d => d.id !== deviceId)
   } catch (e: any) {
     toast.add(e.response?.data?.detail ?? t('student_detail.script.err_unenroll'))
+  } finally {
+    actingId.value = null
   }
 }
 
@@ -459,11 +465,14 @@ function blockRate(stats: DNSStats): string {
 }
 
 async function acknowledgeAlert(alertId: string) {
+  actingId.value = alertId
   try {
     await api.put(`/teacher/alerts/${alertId}`, { acknowledged: true })
     alerts.value = alerts.value.filter(a => a.id !== alertId)
   } catch (e: any) {
     toast.add(e.response?.data?.detail ?? t('student_detail.script.err_ack'))
+  } finally {
+    actingId.value = null
   }
 }
 

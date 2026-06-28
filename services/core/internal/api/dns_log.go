@@ -151,8 +151,7 @@ func processDnsLogEntry(ctx context.Context, req DnsLogRequest) (DnsLogResponse,
 func HandleDnsLog(w http.ResponseWriter, r *http.Request) {
 	limitBody(w, r, 4096)
 
-	if dnsApiKey != "" && r.Header.Get("X-DNS-Key") != dnsApiKey {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	if !requireDnsKeyAuth(w, r) {
 		return
 	}
 

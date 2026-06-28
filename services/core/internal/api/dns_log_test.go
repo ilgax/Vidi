@@ -13,7 +13,7 @@ func TestHandleDnsLog_Success(t *testing.T) {
 	mock := &MockDB{}
 	db.Pool = mock
 	oldKey := dnsApiKey
-	dnsApiKey = ""
+	dnsApiKey = "secret-key"
 	defer func() { dnsApiKey = oldKey }()
 
 	reqBody := DnsLogRequest{
@@ -24,6 +24,7 @@ func TestHandleDnsLog_Success(t *testing.T) {
 	}
 	body, _ := json.Marshal(reqBody)
 	req := httptest.NewRequest(http.MethodPost, "/api/dns/log", bodyFromString(string(body)))
+	req.Header.Set("X-DNS-Key", "secret-key")
 	w := httptest.NewRecorder()
 
 	HandleDnsLog(w, req)
@@ -37,7 +38,7 @@ func TestHandleDnsLog_InvalidDeviceID(t *testing.T) {
 	mock := &MockDB{}
 	db.Pool = mock
 	oldKey := dnsApiKey
-	dnsApiKey = ""
+	dnsApiKey = "secret-key"
 	defer func() { dnsApiKey = oldKey }()
 
 	reqBody := DnsLogRequest{
@@ -46,6 +47,7 @@ func TestHandleDnsLog_InvalidDeviceID(t *testing.T) {
 	}
 	body, _ := json.Marshal(reqBody)
 	req := httptest.NewRequest(http.MethodPost, "/api/dns/log", bodyFromString(string(body)))
+	req.Header.Set("X-DNS-Key", "secret-key")
 	w := httptest.NewRecorder()
 
 	HandleDnsLog(w, req)

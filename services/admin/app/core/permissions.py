@@ -8,6 +8,7 @@ from jose import JWTError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.audit import audit
 from app.core.security import decode_access_token
 from app.database import get_session
 from app.models.device import Device
@@ -64,6 +65,15 @@ async def get_current_user(
                 detail="User to impersonate not found",
             )
         logger.warning("Dev %s impersonating user %s", user.id, impersonate_id)
+        await audit(
+            session,
+            actor=user,
+            action="dev.impersonate",
+            target_type="user",
+            target_id=str(impersonate_id),
+            details={"impersonated_role": target.role},
+        )
+        await session.commit()
         return target
 
     return user
@@ -110,9 +120,7 @@ async def assert_device_owned_by_teacher(
     """Raise 403 if this device's student does not belong to this teacher. Dev bypasses."""
     if teacher.role == "dev":
         return
-    result = await session.execute(
-        select(User).where(User.id == device.student_id)
-    )
+    result = await session.execute(select(User).where(User.id == device.student_id))
     student = result.scalar_one_or_none()
     if student is None or student.created_by != teacher.id:
         raise HTTPException(

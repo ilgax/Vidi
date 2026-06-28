@@ -11,6 +11,9 @@
 
 import firebase from "firebase/compat/app";
 
+// TODO: Self-host the Firebase SDK files to eliminate the supply-chain risk
+// from loading external scripts via importScripts. The version is pinned
+// (12.11.0) but gstatic.com could still serve compromised content.
 importScripts('https://www.gstatic.com/firebasejs/12.11.0/firebase-app-compat.js')
 importScripts('https://www.gstatic.com/firebasejs/12.11.0/firebase-messaging-compat.js')
 

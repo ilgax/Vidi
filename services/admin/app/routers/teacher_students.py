@@ -4,13 +4,14 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.limiter import limiter
 from app.core.permissions import require_teacher
 from app.core.security import hash_password
 from app.database import get_session
+from app.models.device import Device
 from app.models.user import User
 from app.routers._teacher_helpers import _get_owned_student
 from app.schemas import DataResponse
@@ -112,6 +113,10 @@ async def delete_student(
 ) -> DataResponse[dict]:
     student = await _get_owned_student(student_id, teacher, session)
     student.is_active = False
+    # Deactivate all devices so they stop ingesting DNS logs and alerts.
+    await session.execute(
+        update(Device).where(Device.student_id == student_id).values(status="removed")
+    )
     await session.commit()
     logger.info("Teacher %s soft-deleted student %s", teacher.id, student.id)
     return DataResponse(data={})

@@ -43,6 +43,11 @@ class EnrollmentToken(Base):
     used_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Set when an iOS profile first claims a stable device identity. The token
+    # remains retryable until NanoMDM Authenticate atomically consumes it.
+    reserved_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     # NULL until a device is created from this token
     device_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True),

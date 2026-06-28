@@ -1,6 +1,6 @@
 import {startAuthentication, startRegistration} from '@simplewebauthn/browser'
 import {defineStore} from 'pinia'
-import {ref} from 'vue'
+import {ref, computed} from 'vue'
 import api from '../api'
 import {requestFcmToken} from '../firebase'
 import {useWsStore} from './ws'
@@ -19,7 +19,14 @@ export const useAuthStore = defineStore('auth', () => {
   const hasPasskey = ref(false)
 
   const _savedImpersonate = localStorage.getItem('impersonate_user')
-  const impersonateUser = ref<User | null>(_savedImpersonate ? JSON.parse(_savedImpersonate) : null)
+  let _parsedImpersonate: User | null = null
+  try {
+    _parsedImpersonate = _savedImpersonate ? JSON.parse(_savedImpersonate) : null
+  } catch {
+    _parsedImpersonate = null
+  }
+  const impersonateUser = ref<User | null>(_parsedImpersonate)
+  const effectiveRole = computed(() => impersonateUser.value?.role ?? user.value?.role ?? '')
 
   function startImpersonating(target: User): void {
     impersonateUser.value = target
@@ -118,5 +125,5 @@ export const useAuthStore = defineStore('auth', () => {
     wsStore.disconnect()
   }
 
-  return { user, token, hasPasskey, impersonateUser, login, loginWithPasskey, registerPasskey, updateAccount, deletePasskey, fetchPasskeyStatus, fetchMe, logout, startImpersonating, stopImpersonating, registerFcmToken }
+  return { user, token, hasPasskey, impersonateUser, effectiveRole, login, loginWithPasskey, registerPasskey, updateAccount, deletePasskey, fetchPasskeyStatus, fetchMe, logout, startImpersonating, stopImpersonating, registerFcmToken }
 })

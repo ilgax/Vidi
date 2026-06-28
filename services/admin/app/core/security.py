@@ -36,9 +36,30 @@ def decode_access_token(token: str) -> str:
 def verify_token(token: str) -> dict | None:
     """Decode a JWT and return the payload dict, or None if invalid/expired."""
     try:
-        payload: dict = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        payload: dict = jwt.decode(
+            token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM]
+        )
         if payload.get("sub") is None:
             return None
         return payload
     except JWTError:
         return None
+
+
+def maybe_refresh_token(token: str) -> str | None:
+    """Return a fresh JWT if the current one expires within 1 hour, else None."""
+    try:
+        payload: dict = jwt.get_unverified_claims(token)
+        exp = payload.get("exp")
+        if exp is None:
+            return None
+        remaining = datetime.fromtimestamp(exp, tz=timezone.utc) - datetime.now(
+            timezone.utc
+        )
+        if remaining < timedelta(hours=1):
+            sub = payload.get("sub")
+            if sub:
+                return create_access_token(subject=sub)
+    except Exception:
+        pass
+    return None

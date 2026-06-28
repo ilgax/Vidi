@@ -213,8 +213,13 @@ func TestHandleWebSocketInvalidToken(t *testing.T) {
 
 func TestHandleInternalBroadcast(t *testing.T) {
 	t.Parallel()
+	origKey := internalApiKey
+	internalApiKey = "test-internal-key"
+	defer func() { internalApiKey = origKey }()
+
 	req := httptest.NewRequest(http.MethodPost, "/internal/broadcast",
 		bodyFromString(`{"teacher_id":"teacher-1","payload":{"type":"test"}}`))
+	req.Header.Set("X-Internal-Key", "test-internal-key")
 	w := httptest.NewRecorder()
 
 	HandleInternalBroadcast(w, req)
@@ -226,8 +231,13 @@ func TestHandleInternalBroadcast(t *testing.T) {
 
 func TestHandleInternalBroadcastBadJSON(t *testing.T) {
 	t.Parallel()
+	origKey := internalApiKey
+	internalApiKey = "test-internal-key"
+	defer func() { internalApiKey = origKey }()
+
 	req := httptest.NewRequest(http.MethodPost, "/internal/broadcast",
 		bodyFromString("not json"))
+	req.Header.Set("X-Internal-Key", "test-internal-key")
 	w := httptest.NewRecorder()
 
 	HandleInternalBroadcast(w, req)
@@ -254,8 +264,8 @@ func TestHubRegisterConnectionLimit(t *testing.T) {
 		hub.Register(&Client{Hub: hub, Conn: conn, TeacherID: "teacher-limit", send: make(chan []byte, 64)})
 	}
 
-	if hub.AllowConnect("teacher-limit") {
-		t.Error("expected AllowConnect to be false at limit")
+	if hub.TryRegister(&Client{Hub: hub, TeacherID: "teacher-limit", send: make(chan []byte, 64)}) {
+		t.Error("expected TryRegister to be false at limit")
 	}
 }
 

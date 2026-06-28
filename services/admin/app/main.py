@@ -41,7 +41,7 @@ logger = logging.getLogger(__name__)
 sentry_sdk.init(
     dsn=os.environ.get("SENTRY_DSN"),
     environment=os.environ.get("SENTRY_ENVIRONMENT", "development"),
-    send_default_pii=True,
+    send_default_pii=False,
     traces_sample_rate=1.0,
     enable_logs=True,
     integrations=[
@@ -101,6 +101,15 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
         start = time.monotonic()
         response = await call_next(request)
         duration_ms = (time.monotonic() - start) * 1000
+
+        # Sliding session: refresh token if it expires within 1 hour
+        auth = request.headers.get("authorization", "")
+        if auth.startswith("Bearer "):
+            from app.core.security import maybe_refresh_token
+
+            new_token = maybe_refresh_token(auth[7:])
+            if new_token:
+                response.headers["X-New-Token"] = new_token
 
         record = logging.LogRecord(
             name="vidi.access",

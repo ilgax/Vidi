@@ -105,19 +105,24 @@ async def _store_challenge(
 
 
 async def _pop_challenge(session: AsyncSession, challenge_key: str) -> bytes:
-    """Retrieve and delete a WebAuthn challenge from DB, or raise."""
+    """Retrieve and delete a WebAuthn challenge from DB, or raise.
+
+    Uses a single atomic DELETE ... RETURNING so concurrent assertions
+    with the same session_key cannot both read the challenge (replay).
+    """
     now = datetime.now(timezone.utc)
     result = await session.execute(
-        select(PasskeyChallenge).where(
+        delete(PasskeyChallenge)
+        .where(
             PasskeyChallenge.challenge_key == challenge_key,
             PasskeyChallenge.expires_at >= now,
         )
+        .returning(PasskeyChallenge.challenge)
     )
     row = result.scalar_one_or_none()
     if row is not None:
-        await session.delete(row)
         await session.commit()
-        return row.challenge
+        return row
 
     # Check if the key exists but is expired
     result = await session.execute(
@@ -387,13 +392,17 @@ async def auth_complete(
     stored.sign_count = verification.new_sign_count
 
     result = await session.execute(
-        select(User).where(User.id == stored.user_id, User.is_active == True)  # noqa: E712
+        select(User).where(
+            User.id == stored.user_id,
+            User.is_active == True,  # noqa: E712
+            User.role.in_(("teacher", "dev")),
+        )
     )
     user = result.scalar_one_or_none()
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User not found or inactive",
+            detail="User not found, inactive, or not authorized",
         )
 
     await session.commit()

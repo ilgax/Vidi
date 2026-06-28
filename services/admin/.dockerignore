@@ -1,0 +1,12 @@
+.env
+vidi_ca.crt
+vidi_ca.key
+secrets/
+certs/
+.mypy_cache/
+.ruff_cache/
+__pycache__/
+*.pyc
+tests/
+.git/
+.gitignore

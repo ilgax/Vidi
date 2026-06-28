@@ -1,7 +1,12 @@
 package com.vidi.android.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.work.WorkManager
 import com.vidi.android.R
 import com.vidi.android.data.api.ApiClient
@@ -48,6 +54,33 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
     var lastTapTime by remember { mutableLongStateOf(0L) }
 
     val isEnrolled = !deviceId.isNullOrEmpty()
+
+    // VPN consent handled via registerForActivityResult
+    val vpnConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val intent = Intent(context, com.vidi.android.worker.VidiVpnService::class.java)
+            ContextCompat.startForegroundService(context, intent)
+            Toast.makeText(context, context.getString(R.string.monitoring_started), Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(context, "VPN consent denied", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Request POST_NOTIFICATIONS on Android 13+ before starting VPN
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val vpnIntent = android.net.VpnService.prepare(context)
+        if (vpnIntent != null) {
+            vpnConsentLauncher.launch(vpnIntent)
+        } else {
+            val intent = Intent(context, com.vidi.android.worker.VidiVpnService::class.java)
+            ContextCompat.startForegroundService(context, intent)
+            Toast.makeText(context, context.getString(R.string.monitoring_started), Toast.LENGTH_SHORT).show()
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -118,12 +151,22 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
             if (isEnrolled) {
                 Button(
                     onClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (!granted) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                return@Button
+                            }
+                        }
                         val vpnIntent = android.net.VpnService.prepare(context)
                         if (vpnIntent != null) {
-                            (context as android.app.Activity).startActivityForResult(vpnIntent, 0)
+                            vpnConsentLauncher.launch(vpnIntent)
                         } else {
                             val intent = Intent(context, com.vidi.android.worker.VidiVpnService::class.java)
-                            context.startService(intent)
+                            ContextCompat.startForegroundService(context, intent)
                             Toast.makeText(context, context.getString(R.string.monitoring_started), Toast.LENGTH_SHORT).show()
                         }
                     },

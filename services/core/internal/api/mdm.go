@@ -42,8 +42,7 @@ type MdmEvent struct {
 func HandleMdmEvent(w http.ResponseWriter, r *http.Request) {
 	limitBody(w, r, 65536)
 
-	if nanomdmWebhookKey != "" && r.URL.Query().Get("key") != nanomdmWebhookKey {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	if !requireInternalAuth(w, r) {
 		return
 	}
 
@@ -81,6 +80,9 @@ func HandleMdmEvent(w http.ResponseWriter, r *http.Request) {
 // ── Internal Device Management ───────────────────────────────────────────────
 
 func HandleInternalDeviceLock(w http.ResponseWriter, r *http.Request) {
+	if !requireInternalAuth(w, r) {
+		return
+	}
 	limitBody(w, r, 2048)
 
 	idStr := chi.URLParam(r, "id")
@@ -101,11 +103,17 @@ func HandleInternalDeviceLock(w http.ResponseWriter, r *http.Request) {
 
 	if platform == "ios" {
 		url := fmt.Sprintf("%s/v1/enqueue/%s/DeviceLock", nanomdmApiUrl, udid)
-		req, _ := http.NewRequest(http.MethodPost, url, nil)
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, url, nil)
+		if err != nil {
+			slog.Error("mdm lock: build request failed", "udid", udid, "err", err)
+			http.Error(w, "mdm fail", http.StatusInternalServerError)
+			return
+		}
 		if nanomdmApiKey != "" {
 			req.SetBasicAuth("nanomdm", nanomdmApiKey)
 		}
-		resp, err := http.DefaultClient.Do(req)
+		client := &http.Client{Timeout: 10 * time.Second}
+		resp, err := client.Do(req)
 		if err != nil {
 			slog.Error("mdm lock: enqueue failed", "udid", udid, "err", err)
 			http.Error(w, "mdm fail", http.StatusInternalServerError)
@@ -134,6 +142,9 @@ func HandleInternalDeviceLock(w http.ResponseWriter, r *http.Request) {
 }
 
 func HandleInternalDeviceUnlock(w http.ResponseWriter, r *http.Request) {
+	if !requireInternalAuth(w, r) {
+		return
+	}
 	idStr := chi.URLParam(r, "id")
 	deviceID, err := uuid.Parse(idStr)
 	if err != nil {
@@ -182,26 +193,34 @@ func handleAuthenticate(ctx context.Context, udid string) {
 	}
 
 	var studentID uuid.UUID
+	now := time.Now()
 	err = db.Pool.QueryRow(ctx,
-		"SELECT student_id FROM enrollment_tokens WHERE pre_device_id = $1 AND used_at IS NULL AND expires_at > now()",
-		preDeviceID,
+		`WITH eligible AS (
+		    SELECT id, student_id, pre_device_id
+		    FROM enrollment_tokens
+		    WHERE pre_device_id = $1
+		      AND reserved_at IS NOT NULL
+		      AND used_at IS NULL
+		      AND expires_at > $3
+		    FOR UPDATE
+		), consumed AS (
+		    UPDATE enrollment_tokens AS token
+		    SET used_at = $3, device_id = eligible.pre_device_id
+		    FROM eligible
+		    WHERE token.id = eligible.id
+		    RETURNING eligible.student_id, eligible.pre_device_id
+		), ensured AS (
+		    INSERT INTO devices (id, student_id, udid, platform, last_checkin, status)
+		    SELECT pre_device_id, student_id, $2, 'ios', $3, 'active'
+		    FROM consumed
+		    ON CONFLICT DO NOTHING
+		)
+		SELECT student_id FROM consumed`,
+		preDeviceID, udid, now,
 	).Scan(&studentID)
 	if err != nil {
-		slog.Warn("mdm authenticate: no valid token", "pre_device_id", preDeviceID, "err", err)
+		slog.Warn("mdm authenticate: reservation unavailable", "pre_device_id", preDeviceID, "err", err)
 		return
-	}
-
-	_, err = db.Pool.Exec(ctx,
-		"INSERT INTO devices (id, student_id, udid, platform, last_checkin, status) VALUES ($1, $2, $3, 'ios', $4, 'active') ON CONFLICT DO NOTHING",
-		preDeviceID, studentID, udid, time.Now(),
-	)
-	if err != nil {
-		slog.Error("mdm authenticate: failed to create device", "err", err)
-		return
-	}
-
-	if _, err := db.Pool.Exec(ctx, "UPDATE enrollment_tokens SET used_at = $1, device_id = $2 WHERE pre_device_id = $3", time.Now(), preDeviceID, preDeviceID); err != nil {
-		slog.Error("mdm authenticate: failed to mark token used", "pre_device_id", preDeviceID, "err", err)
 	}
 	slog.Info("mdm enrolled device", "udid", udid, "student_id", studentID)
 }
