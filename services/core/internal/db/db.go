@@ -62,6 +62,10 @@ func Init() error {
 				return nil
 			}
 		}
+		// Close the failed pool so connections are released before retrying.
+		if pool != nil {
+			pool.Close()
+		}
 
 		slog.Warn("database not ready, retrying...", "attempt", i+1, "max", maxRetries, "err", err)
 		time.Sleep(3 * time.Second)

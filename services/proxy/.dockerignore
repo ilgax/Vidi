@@ -1,0 +1,6 @@
+.env
+certs/
+*.key
+*.crt
+.git/
+.gitignore

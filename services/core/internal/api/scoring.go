@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"core/internal/intel"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // devModeDevices is an in-memory set of device IDs that have toggled dev mode
@@ -124,7 +126,7 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 	).Scan(&alertID)
 
 	if err != nil {
-		if err.Error() == "no rows in result set" || err.Error() == "sql: no rows in result set" || err.Error() == "pgx: no rows in result set" {
+		if errors.Is(err, pgx.ErrNoRows) {
 			return score, nil
 		}
 		return score, err

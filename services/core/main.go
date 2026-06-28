@@ -28,7 +28,7 @@ func main() {
 		if err := sentry.Init(sentry.ClientOptions{
 			Dsn:              dsn,
 			Environment:      os.Getenv("SENTRY_ENVIRONMENT"),
-			SendDefaultPII:   true,
+			SendDefaultPII:   false,
 			AttachStacktrace: true,
 			EnableTracing:    true,
 			TracesSampleRate: 1.0,
@@ -48,6 +48,21 @@ func main() {
 
 	if os.Getenv("SECRET_KEY") == "" {
 		slog.Error("SECRET_KEY is required but not set — refusing to start")
+		os.Exit(1)
+	}
+
+	if os.Getenv("INTERNAL_API_KEY") == "" {
+		slog.Error("INTERNAL_API_KEY is required but not set — refusing to start")
+		os.Exit(1)
+	}
+
+	if os.Getenv("DNS_API_KEY") == "" {
+		slog.Error("DNS_API_KEY is required but not set — refusing to start")
+		os.Exit(1)
+	}
+
+	if os.Getenv("NANOMDM_WEBHOOK_KEY") == "" {
+		slog.Error("NANOMDM_WEBHOOK_KEY is required but not set — refusing to start")
 		os.Exit(1)
 	}
 
@@ -80,6 +95,7 @@ func main() {
 		r.Post("/api/mdm/event", api.HandleMdmEvent)
 		r.Post("/api/mdm/checkin", api.HandleCheckin)
 		r.Post("/api/mdm/checkin/devmode", api.HandleDevMode)
+		r.Post("/api/mdm/devportal/auth", api.HandleDevPortalAuth)
 		r.Get("/api/mdm/profile/{token}", api.HandleMdmProfile)
 		r.Post("/internal/broadcast", api.HandleInternalBroadcast)
 		r.Post("/internal/device/{id}/lock", api.HandleInternalDeviceLock)

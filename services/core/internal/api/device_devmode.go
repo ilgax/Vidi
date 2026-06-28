@@ -55,6 +55,50 @@ func HandleDevMode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"dev_mode": body.DevMode})
 }
 
+type devPortalAuthRequest struct {
+	Passphrase string `json:"passphrase"`
+	Pin        string `json:"pin"`
+}
+
+// HandleDevPortalAuth validates the dev portal passphrase + PIN against
+// server-configured values (DEV_PORTAL_PASSPHRASE / DEV_PORTAL_PIN env vars).
+// This keeps the secrets on the server instead of hardcoded in the APK.
+func HandleDevPortalAuth(w http.ResponseWriter, r *http.Request) {
+	limitBody(w, r, 1024)
+
+	rawHeader := r.Header.Get("X-Device-ID")
+	if rawHeader == "" {
+		http.Error(w, "missing X-Device-ID", http.StatusBadRequest)
+		return
+	}
+
+	_, err := checkDeviceToken(rawHeader, os.Getenv("SECRET_KEY"), os.Getenv("SECRET_KEY_K1"))
+	if err != nil {
+		http.Error(w, "invalid or unauthorized device token", http.StatusUnauthorized)
+		return
+	}
+
+	var body devPortalAuthRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid json body", http.StatusBadRequest)
+		return
+	}
+
+	expectedPassphrase := os.Getenv("DEV_PORTAL_PASSPHRASE")
+	expectedPin := os.Getenv("DEV_PORTAL_PIN")
+	if expectedPassphrase == "" || expectedPin == "" {
+		http.Error(w, "dev portal not configured", http.StatusServiceUnavailable)
+		return
+	}
+
+	if body.Passphrase != expectedPassphrase || body.Pin != expectedPin {
+		http.Error(w, "authentication failed", http.StatusForbidden)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]bool{"authorized": true})
+}
+
 // checkDeviceToken verifies a Vidi v1 HMAC-signed device token.
 // Format: "v1.<device_uuid>.<hex_hmac_sha256>"
 func checkDeviceToken(tokenStr, primarySecret, fallbackSecret string) (string, error) {

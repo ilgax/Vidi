@@ -1,0 +1,188 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"core/internal/db"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+func TestHandleHealth_DBOK(t *testing.T) {
+	old := db.Pool
+	db.Pool = &MockDB{
+		PingFunc: func(_ context.Context) error { return nil },
+	}
+	defer func() { db.Pool = old }()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	w := httptest.NewRecorder()
+	HandleHealth(w, req)
+	if w.Code != http.StatusOK {
+		t.Errorf("expected 200, got %d", w.Code)
+	}
+}
+
+func TestHandleHealth_DBDown(t *testing.T) {
+	old := db.Pool
+	db.Pool = &MockDB{
+		PingFunc: func(_ context.Context) error { return &SimpleError{msg: "connection refused"} },
+	}
+	defer func() { db.Pool = old }()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	w := httptest.NewRecorder()
+	HandleHealth(w, req)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Errorf("expected 503, got %d", w.Code)
+	}
+}
+
+func TestHandleTokenUpdate(t *testing.T) {
+	execCalled := false
+	old := db.Pool
+	db.Pool = &MockDB{
+		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+			execCalled = true
+			if !strings.Contains(sql, "UPDATE devices SET last_checkin") {
+				t.Errorf("unexpected SQL: %s", sql)
+			}
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	handleTokenUpdate(context.Background(), "test-udid")
+	if !execCalled {
+		t.Error("handleTokenUpdate should exec an UPDATE")
+	}
+}
+
+func TestHandleTokenUpdate_DBError(t *testing.T) {
+	old := db.Pool
+	db.Pool = &MockDB{
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			return pgconn.CommandTag{}, &SimpleError{msg: "db error"}
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	// Should not panic
+	handleTokenUpdate(context.Background(), "test-udid")
+}
+
+func TestHandleConnect_DeviceNotFound(t *testing.T) {
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFn: func(_ ...any) error { return &SimpleError{msg: "no rows"} },
+	}
+	defer func() { db.Pool = old }()
+
+	// Should return early without panic
+	handleConnect(context.Background(), "unknown-udid", "1.2.3.4")
+}
+
+func TestHandleConnect_NoForwardedIP(t *testing.T) {
+	devID := uuid.New()
+	stuID := uuid.New()
+	queryCount := 0
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			queryCount++
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				if strings.Contains(sql, "SELECT id, student_id FROM devices") {
+					*dest[0].(*uuid.UUID) = devID
+					*dest[1].(*uuid.UUID) = stuID
+				}
+				return nil
+			}}
+		},
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	handleConnect(context.Background(), "test-udid", "")
+	// Give SafeGo time to complete
+	time.Sleep(50 * time.Millisecond)
+}
+
+func TestHandleCheckOut_Success(t *testing.T) {
+	devID := uuid.New()
+	stuID := uuid.New()
+	teacherID := uuid.New()
+	queryCount := 0
+	execCount := 0
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			queryCount++
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				switch {
+				case strings.Contains(sql, "SELECT id, student_id FROM devices"):
+					*dest[0].(*uuid.UUID) = devID
+					*dest[1].(*uuid.UUID) = stuID
+				case strings.Contains(sql, "SELECT u.id, u.fcm_token"):
+					// BroadcastAlert teacher lookup
+					*dest[0].(*uuid.UUID) = teacherID
+					*dest[1].(**string) = nil // no FCM token
+				default:
+					return &SimpleError{msg: "unexpected query: " + sql}
+				}
+				return nil
+			}}
+		},
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			execCount++
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	handleCheckOut(context.Background(), "test-udid")
+	if queryCount < 1 {
+		t.Errorf("expected at least 1 QueryRow, got %d", queryCount)
+	}
+	if execCount != 2 { // status update + alert insert
+		t.Errorf("expected 2 Execs, got %d", execCount)
+	}
+}
+
+func TestHandleCheckOut_DeviceNotFound(t *testing.T) {
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFn: func(_ ...any) error { return &SimpleError{msg: "no rows"} },
+	}
+	defer func() { db.Pool = old }()
+
+	// Should return early without panic
+	handleCheckOut(context.Background(), "unknown-udid")
+}
+
+func TestExtractCN_BadPEM(t *testing.T) {
+	_, err := extractCN("not a pem")
+	if err == nil {
+		t.Error("expected error for bad PEM")
+	}
+}
+
+func TestExtractCN_ValidCert(t *testing.T) {
+	devID := uuid.New()
+	certPEM := identityCertFor(t, devID)
+	cn, err := extractCN(certPEM)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cn != devID.String() {
+		t.Errorf("expected CN %s, got %s", devID.String(), cn)
+	}
+}

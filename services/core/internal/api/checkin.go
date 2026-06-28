@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"core/internal/db"
@@ -20,6 +20,7 @@ type CheckinRequest struct {
 	OsVersion string `json:"os_version"`
 	Model     string `json:"model"`
 	Name      string `json:"name"`
+	PushToken string `json:"push_token"`
 }
 
 func HandleCheckin(w http.ResponseWriter, r *http.Request) {
@@ -55,14 +56,14 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	if clientIP == "" {
 		clientIP = r.RemoteAddr
 	}
-	if idx := strings.LastIndex(clientIP, ":"); idx != -1 {
-		clientIP = clientIP[:idx]
+	if host, _, err := net.SplitHostPort(clientIP); err == nil {
+		clientIP = host
 	}
 
-	// 2. Update device metadata
+	// 2. Update device metadata (including push_token if provided)
 	if _, err := db.Pool.Exec(r.Context(),
-		"UPDATE devices SET last_checkin = $1, last_ip = $2, os_version = COALESCE(NULLIF($3, ''), os_version), model = COALESCE(NULLIF($4, ''), model), name = COALESCE(NULLIF($5, ''), name) WHERE id = $6",
-		now, clientIP, req.OsVersion, req.Model, req.Name, deviceID,
+		"UPDATE devices SET last_checkin = $1, last_ip = $2, os_version = COALESCE(NULLIF($3, ''), os_version), model = COALESCE(NULLIF($4, ''), model), name = COALESCE(NULLIF($5, ''), name), push_token = COALESCE(NULLIF($6, ''), push_token) WHERE id = $7",
+		now, clientIP, req.OsVersion, req.Model, req.Name, req.PushToken, deviceID,
 	); err != nil {
 		slog.Error("checkin: device update failed", "device_id", deviceID, "err", err)
 	}

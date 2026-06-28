@@ -51,13 +51,15 @@
               <button
                 v-if="!a.acknowledged"
                 @click="acknowledge(a.id)"
-                class="text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 transition-colors"
+                :disabled="actingId === a.id"
+                class="text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 transition-colors disabled:opacity-50 disabled:pointer-events-none"
               >
                 {{ $t('alerts.actions.acknowledge') }}
               </button>
               <button
                 @click="resolve(a.id)"
-                class="text-xs font-medium text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 transition-colors"
+                :disabled="actingId === a.id"
+                class="text-xs font-medium text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 transition-colors disabled:opacity-50 disabled:pointer-events-none"
               >
                 {{ $t('alerts.actions.resolve') }}
               </button>
@@ -132,6 +134,7 @@ const toast = useToast()
 const confirm = useConfirm()
 const wsStore = useWsStore()
 const { t } = useI18n()
+const actingId = ref<string | null>(null)
 
 // Subscribe to new alert events from the shared WebSocket store.
 function handleWsAlert(data: unknown) {
@@ -204,22 +207,28 @@ async function load() {
 }
 
 async function acknowledge(id: string) {
+  actingId.value = id
   try {
     await api.put(`/teacher/alerts/${id}`, { acknowledged: true })
     const a = alerts.value.find(a => a.id === id)
     if (a) a.acknowledged = true
   } catch (e: any) {
     toast.add(e.response?.data?.detail ?? t('alerts.script.err_ack'))
+  } finally {
+    actingId.value = null
   }
 }
 
 async function resolve(id: string) {
   if (!(await confirm.show(t('alerts.script.confirm_resolve')))) return
+  actingId.value = id
   try {
     await api.put(`/teacher/alerts/${id}`, { resolved_at: new Date().toISOString() })
     alerts.value = alerts.value.filter(a => a.id !== id)
   } catch (e: any) {
     toast.add(e.response?.data?.detail ?? t('alerts.script.err_resolve'))
+  } finally {
+    actingId.value = null
   }
 }
 

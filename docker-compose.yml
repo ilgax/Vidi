@@ -12,12 +12,18 @@ services:
     logging: *default-logging
     image: timescale/timescaledb:latest-pg16
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    networks:
+      - data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
@@ -37,13 +43,18 @@ services:
     image: ghcr.io/ilgax/vidi-admin:latest
     build: ./services/admin
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     env_file: .env
     volumes:
-      - ./certs:/app/certs:ro
       - ./fcm_credentials.json:/app/secrets/fcm_credentials.json:ro
     depends_on:
       postgres:
         condition: service_healthy
+    networks:
+      - backend
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')\""]
       interval: 5s
@@ -64,12 +75,24 @@ services:
     image: ghcr.io/ilgax/vidi-core:latest
     build: ./services/core
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     env_file: .env
+    environment:
+      CA_CERT_PATH: /app/certs/vidi_ca.crt
+      CA_KEY_PATH: /app/certs/vidi_ca.key
     volumes:
       - ./fcm_credentials.json:/app/secrets/fcm_credentials.json:ro
+      - ./certs/vidi_ca.crt:/app/certs/vidi_ca.crt:ro
+      - ./certs/vidi_ca.key:/app/certs/vidi_ca.key:ro
     depends_on:
       postgres:
         condition: service_healthy
+    networks:
+      - backend
+      - data
     healthcheck:
       test: ["CMD-SHELL", "wget --spider -q http://localhost:8002/api/health || exit 1"]
       interval: 10s
@@ -90,6 +113,10 @@ services:
     image: ghcr.io/ilgax/vidi-dns:latest
     build: ./services/dns
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     env_file: .env
     environment:
       BACKEND_URL: http://core:8002
@@ -98,6 +125,9 @@ services:
         condition: service_healthy
       core:
         condition: service_healthy
+    networks:
+      - backend
+      - data
     healthcheck:
       test: ["CMD-SHELL", "wget --spider -q http://localhost:8053/health || exit 1"]
       interval: 10s
@@ -118,22 +148,34 @@ services:
     image: ghcr.io/ilgax/vidi-mdm:latest
     build: ./services/mdm
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     command: >
       -storage pgsql
-      -storage-dsn "host=postgres user=${POSTGRES_USER} password=${POSTGRES_PASSWORD} dbname=${POSTGRES_DB} sslmode=disable"
+      -storage-dsn "host=postgres user=$${POSTGRES_USER} password=$${POSTGRES_PASSWORD} dbname=$${POSTGRES_DB} sslmode=disable"
       -listen :9000
-      -debug
-      -webhook-url http://core:8002/api/mdm/event?key=${NANOMDM_WEBHOOK_KEY}
-      -api ${NANOMDM_API_KEY}
+      -webhook-url http://core:8002/api/mdm/event
+      -api $${NANOMDM_API_KEY}
       -ca /app/certs/vidi_ca.crt
       -cert-header X-Ssl-Client-Cert
       -retro
     env_file: .env
+    environment:
+      NANOMDM_WEBHOOK_KEY: ${NANOMDM_WEBHOOK_KEY}
+      NANOMDM_API_KEY: ${NANOMDM_API_KEY}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
     volumes:
-      - ./certs:/app/certs:ro
+      - ./certs/vidi_ca.crt:/app/certs/vidi_ca.crt:ro
     depends_on:
       postgres:
         condition: service_healthy
+    networks:
+      - backend
+      - data
     healthcheck:
       test: ["CMD-SHELL", "nc -z localhost 9000"]
       interval: 10s
@@ -156,19 +198,26 @@ services:
       context: .
       dockerfile: ./services/proxy/Dockerfile
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     ports:
       - "80:80"
       - "443:443"
     volumes:
-      # Dashboard is now baked into the image. 
-      # Mount certificates for SSL.
-      - ./certs:/etc/nginx/certs:ro
+      # Dashboard is now baked into the image.
+      # NanoMDM client-certificate trust anchor; private CA key stays in Core.
+      - ./certs/vidi_ca.crt:/etc/nginx/certs/vidi_ca.crt:ro
       - /etc/letsencrypt:/etc/letsencrypt:ro
     depends_on:
       admin:
         condition: service_healthy
       mdm:
         condition: service_healthy
+    networks:
+      - frontend
+      - backend
     healthcheck:
       test: ["CMD-SHELL", "wget --spider -q http://localhost:80/ || exit 1"]
       interval: 10s
@@ -189,12 +238,18 @@ services:
     build:
       context: ./scripts
       dockerfile: Dockerfile
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     env_file: .env
     environment:
       POSTGRES_HOST: postgres
     depends_on:
       postgres:
         condition: service_healthy
+    networks:
+      - data
     restart: "no"
     deploy:
       resources:
@@ -202,10 +257,13 @@ services:
           memory: 256M
           cpus: "0.5"
 
-
 networks:
-  default:
-    name: net
+  frontend:
+    name: vidi-frontend
+  backend:
+    name: vidi-backend
+  data:
+    name: vidi-data
 
 volumes:
   postgres_data:

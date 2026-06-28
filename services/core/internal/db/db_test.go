@@ -25,3 +25,23 @@ func TestInitWithInvalidURL(t *testing.T) {
 		t.Fatal("Expected error with invalid DSN, got nil")
 	}
 }
+
+func TestInitWithAsyncpgDSN(t *testing.T) {
+	// The asyncpg DSN should be converted to a pgx-compatible one.
+	// This will fail at connection time (no real DB) but should pass parsing.
+	t.Setenv("DATABASE_URL", "postgresql+asyncpg://user:pass@localhost:5432/db")
+
+	err := Init()
+	if err == nil {
+		t.Fatal("Expected error (no real DB), got nil")
+	}
+	// Should get past DSN parsing and fail at connection, not at parse
+	if strings.Contains(err.Error(), "invalid DSN") {
+		t.Errorf("asyncpg DSN should be converted, got parse error: %v", err)
+	}
+}
+
+func TestDBInterface(t *testing.T) {
+	// Verify the DB interface type exists and Pool is usable as DB
+	var _ DB = Pool
+}

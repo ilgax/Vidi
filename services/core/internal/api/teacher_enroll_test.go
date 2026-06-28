@@ -2,15 +2,16 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"core/internal/db"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 )
@@ -33,7 +34,12 @@ func TestEnroll_MissingFields(t *testing.T) {
 func TestEnroll_TokenNotFound(t *testing.T) {
 	old := db.Pool
 	db.Pool = &MockDB{
-		queryRowScanFn: func(_ ...any) error { return &SimpleError{msg: "no rows"} },
+		queryRowScanFns: []func(...any) error{
+			// atomic CTE returns ErrNoRows (token not found/used/expired)
+			func(_ ...any) error { return pgx.ErrNoRows },
+			// existence check: token does NOT exist → 404
+			func(dest ...any) error { *dest[0].(*bool) = false; return nil },
+		},
 	}
 	defer func() { db.Pool = old }()
 
@@ -45,15 +51,13 @@ func TestEnroll_TokenNotFound(t *testing.T) {
 }
 
 func TestEnroll_TokenAlreadyUsed(t *testing.T) {
-	used := time.Now()
 	old := db.Pool
 	db.Pool = &MockDB{
-		queryRowScanFn: func(dest ...any) error {
-			*dest[0].(*uuid.UUID) = uuid.New()
-			*dest[1].(**time.Time) = &used // used_at non-nil → already used
-			*dest[2].(*time.Time) = time.Now().Add(time.Hour)
-			*dest[3].(**uuid.UUID) = nil
-			return nil
+		queryRowScanFns: []func(...any) error{
+			// atomic CTE returns ErrNoRows (used_at IS NULL filter fails)
+			func(_ ...any) error { return pgx.ErrNoRows },
+			// existence check: token DOES exist → 409
+			func(dest ...any) error { *dest[0].(*bool) = true; return nil },
 		},
 	}
 	defer func() { db.Pool = old }()
@@ -67,63 +71,13 @@ func TestEnroll_TokenAlreadyUsed(t *testing.T) {
 }
 
 func TestEnroll_TokenExpired(t *testing.T) {
-	old := db.Pool
-	db.Pool = &MockDB{
-		queryRowScanFn: func(dest ...any) error {
-			*dest[0].(*uuid.UUID) = uuid.New()
-			*dest[1].(**time.Time) = nil
-			*dest[2].(*time.Time) = time.Now().Add(-time.Hour) // expired
-			*dest[3].(**uuid.UUID) = nil
-			return nil
-		},
-	}
-	defer func() { db.Pool = old }()
-
-	req := httptest.NewRequest(http.MethodPost, "/api/mdm/enroll",
-		strings.NewReader(`{"token":"t","udid":"U1","platform":"android"}`))
-	rec := httptest.NewRecorder()
-	HandleEnroll(rec, req)
-	assert.Equal(t, http.StatusGone, rec.Code)
-}
-
-func TestEnroll_UDIDCheckError(t *testing.T) {
+	// Expired tokens are rejected by the same atomic CTE (expires_at > $4 fails),
+	// so the behavior is identical to "already used" from the mock's perspective.
 	old := db.Pool
 	db.Pool = &MockDB{
 		queryRowScanFns: []func(...any) error{
-			func(dest ...any) error {
-				*dest[0].(*uuid.UUID) = uuid.New()
-				*dest[1].(**time.Time) = nil
-				*dest[2].(*time.Time) = time.Now().Add(time.Hour)
-				*dest[3].(**uuid.UUID) = nil
-				return nil
-			},
-			func(_ ...any) error { return &SimpleError{msg: "db error"} },
-		},
-	}
-	defer func() { db.Pool = old }()
-
-	req := httptest.NewRequest(http.MethodPost, "/api/mdm/enroll",
-		strings.NewReader(`{"token":"t","udid":"U1","platform":"android"}`))
-	rec := httptest.NewRecorder()
-	HandleEnroll(rec, req)
-	assert.Equal(t, http.StatusInternalServerError, rec.Code)
-}
-
-func TestEnroll_UDIDAlreadyEnrolled(t *testing.T) {
-	old := db.Pool
-	db.Pool = &MockDB{
-		queryRowScanFns: []func(...any) error{
-			func(dest ...any) error {
-				*dest[0].(*uuid.UUID) = uuid.New()
-				*dest[1].(**time.Time) = nil
-				*dest[2].(*time.Time) = time.Now().Add(time.Hour)
-				*dest[3].(**uuid.UUID) = nil
-				return nil
-			},
-			func(dest ...any) error {
-				*dest[0].(*bool) = true // udid exists
-				return nil
-			},
+			func(_ ...any) error { return pgx.ErrNoRows },
+			func(dest ...any) error { *dest[0].(*bool) = true; return nil },
 		},
 	}
 	defer func() { db.Pool = old }()
@@ -135,23 +89,31 @@ func TestEnroll_UDIDAlreadyEnrolled(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, rec.Code)
 }
 
-func TestEnroll_InsertDeviceError(t *testing.T) {
-	execCount := 0
+func TestEnroll_UDIDAlreadyEnrolled(t *testing.T) {
 	old := db.Pool
 	db.Pool = &MockDB{
 		queryRowScanFns: []func(...any) error{
-			func(dest ...any) error {
-				*dest[0].(*uuid.UUID) = uuid.New()
-				*dest[1].(**time.Time) = nil
-				*dest[2].(*time.Time) = time.Now().Add(time.Hour)
-				*dest[3].(**uuid.UUID) = nil
-				return nil
+			// atomic CTE fails with a unique-constraint violation (duplicate UDID)
+			func(_ ...any) error {
+				return &SimpleError{msg: "duplicate key value violates unique constraint"}
 			},
-			func(dest ...any) error { *dest[0].(*bool) = false; return nil },
 		},
-		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-			execCount++
-			return pgconn.CommandTag{}, &SimpleError{msg: "insert fail"}
+	}
+	defer func() { db.Pool = old }()
+
+	req := httptest.NewRequest(http.MethodPost, "/api/mdm/enroll",
+		strings.NewReader(`{"token":"t","udid":"U1","platform":"android"}`))
+	rec := httptest.NewRecorder()
+	HandleEnroll(rec, req)
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Contains(t, rec.Body.String(), "already enrolled")
+}
+
+func TestEnroll_CTEGenericError(t *testing.T) {
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFns: []func(...any) error{
+			func(_ ...any) error { return &SimpleError{msg: "connection reset"} },
 		},
 	}
 	defer func() { db.Pool = old }()
@@ -166,24 +128,16 @@ func TestEnroll_InsertDeviceError(t *testing.T) {
 func TestEnroll_OK_WithPreDeviceID(t *testing.T) {
 	t.Setenv("SECRET_KEY", "test-secret")
 	preDevID := uuid.New()
-	execCount := 0
+	stuID := uuid.New()
 	old := db.Pool
 	db.Pool = &MockDB{
 		queryRowScanFns: []func(...any) error{
-			// enrollment_tokens
+			// atomic CTE succeeds — returns student_id and device_id (pre_device_id)
 			func(dest ...any) error {
-				*dest[0].(*uuid.UUID) = uuid.New()
-				*dest[1].(**time.Time) = nil
-				*dest[2].(*time.Time) = time.Now().Add(time.Hour)
-				*dest[3].(**uuid.UUID) = &preDevID
+				*dest[0].(*uuid.UUID) = stuID
+				*dest[1].(*uuid.UUID) = preDevID
 				return nil
 			},
-			// udid exists check
-			func(dest ...any) error { *dest[0].(*bool) = false; return nil },
-		},
-		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-			execCount++
-			return pgconn.NewCommandTag("INSERT 0 1"), nil
 		},
 	}
 	defer func() { db.Pool = old }()
@@ -194,25 +148,21 @@ func TestEnroll_OK_WithPreDeviceID(t *testing.T) {
 	HandleEnroll(rec, req)
 	assert.Equal(t, http.StatusCreated, rec.Code)
 	assert.Contains(t, rec.Body.String(), "v1.")
-	assert.Equal(t, 2, execCount) // INSERT device + UPDATE token
 }
 
 func TestEnroll_OK_NewDeviceID(t *testing.T) {
 	t.Setenv("SECRET_KEY", "test-secret")
+	stuID := uuid.New()
+	devID := uuid.New()
 	old := db.Pool
 	db.Pool = &MockDB{
 		queryRowScanFns: []func(...any) error{
+			// atomic CTE succeeds — returns student_id and a freshly generated device_id
 			func(dest ...any) error {
-				*dest[0].(*uuid.UUID) = uuid.New()
-				*dest[1].(**time.Time) = nil
-				*dest[2].(*time.Time) = time.Now().Add(time.Hour)
-				*dest[3].(**uuid.UUID) = nil // no pre_device_id
+				*dest[0].(*uuid.UUID) = stuID
+				*dest[1].(*uuid.UUID) = devID
 				return nil
 			},
-			func(dest ...any) error { *dest[0].(*bool) = false; return nil },
-		},
-		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-			return pgconn.NewCommandTag("INSERT 0 1"), nil
 		},
 	}
 	defer func() { db.Pool = old }()
@@ -226,37 +176,36 @@ func TestEnroll_OK_NewDeviceID(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "ios")
 }
 
-func TestEnroll_MarkTokenUsedError_NonFatal(t *testing.T) {
+// TestEnroll_ConcurrentSameTokenAtomic verifies that the CTE uses FOR UPDATE
+// so concurrent enrollment attempts with the same token cannot both succeed.
+func TestEnroll_ConcurrentSameTokenAtomic(t *testing.T) {
 	t.Setenv("SECRET_KEY", "test-secret")
-	execCount := 0
+	stuID := uuid.New()
+	devID := uuid.New()
+	var sqlSeen string
 	old := db.Pool
 	db.Pool = &MockDB{
-		queryRowScanFns: []func(...any) error{
-			func(dest ...any) error {
-				*dest[0].(*uuid.UUID) = uuid.New()
-				*dest[1].(**time.Time) = nil
-				*dest[2].(*time.Time) = time.Now().Add(time.Hour)
-				*dest[3].(**uuid.UUID) = nil
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			sqlSeen = sql
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				*dest[0].(*uuid.UUID) = stuID
+				*dest[1].(*uuid.UUID) = devID
 				return nil
-			},
-			func(dest ...any) error { *dest[0].(*bool) = false; return nil },
-		},
-		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-			execCount++
-			if execCount == 1 {
-				// INSERT device succeeds
-				return pgconn.NewCommandTag("INSERT 0 1"), nil
-			}
-			// UPDATE token fails — but this is non-fatal
-			return pgconn.CommandTag{}, &SimpleError{msg: "update fail"}
+			}}
 		},
 	}
 	defer func() { db.Pool = old }()
 
 	req := httptest.NewRequest(http.MethodPost, "/api/mdm/enroll",
-		strings.NewReader(`{"token":"t","udid":"U3","platform":"android"}`))
+		strings.NewReader(`{"token":"t","udid":"U1","platform":"android"}`))
 	rec := httptest.NewRecorder()
 	HandleEnroll(rec, req)
-	// Should still return 201 even though mark-used failed
 	assert.Equal(t, http.StatusCreated, rec.Code)
+	assert.Contains(t, sqlSeen, "FOR UPDATE")
+	assert.Contains(t, sqlSeen, "used_at IS NULL")
+	assert.Contains(t, sqlSeen, "ON CONFLICT DO NOTHING")
 }
+
+// unused import guard — pgconn may be needed by other tests in the package.
+var _ = pgconn.CommandTag{}
+var _ = errors.Is

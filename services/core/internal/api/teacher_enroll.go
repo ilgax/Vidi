@@ -2,14 +2,17 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"core/internal/db"
 	"core/internal/security"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 type enrollRequest struct {
@@ -42,77 +45,59 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	now := time.Now().UTC()
 
-	// 1. Fetch enrollment token.
+	// 1. Atomically claim the token, validate it, insert the device, and mark
+	//    it used in a single CTE so concurrent enroll attempts cannot both
+	//    succeed (no TOCTOU window between SELECT and UPDATE).
 	var studentID uuid.UUID
-	var usedAt *time.Time
-	var expiresAt time.Time
-	var preDeviceID *uuid.UUID
-
-	if err := db.Pool.QueryRow(ctx,
-		`SELECT student_id, used_at, expires_at, pre_device_id
-		 FROM   enrollment_tokens
-		 WHERE  token = $1`,
-		body.Token,
-	).Scan(&studentID, &usedAt, &expiresAt, &preDeviceID); err != nil {
-		http.Error(w, "invalid enrollment token", http.StatusNotFound)
-		return
-	}
-
-	// 2. Token must not have been used.
-	if usedAt != nil {
-		http.Error(w, "enrollment token has already been used", http.StatusConflict)
-		return
-	}
-
-	// 3. Token must not be expired.
-	if expiresAt.Before(now) {
-		http.Error(w, "enrollment token has expired", http.StatusGone)
-		return
-	}
-
-	// 4. UDID must not already be enrolled.
-	var udidExists bool
-	if err := db.Pool.QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM devices WHERE udid = $1)`, body.UDID,
-	).Scan(&udidExists); err != nil {
-		slog.Error("enroll: udid check failed", "err", err)
+	var deviceID uuid.UUID
+	err := db.Pool.QueryRow(ctx,
+		`WITH eligible AS (
+		    SELECT id, student_id, pre_device_id
+		    FROM enrollment_tokens
+		    WHERE token = $1
+		      AND used_at IS NULL
+		      AND expires_at > $4
+		    FOR UPDATE
+		), consumed AS (
+		    UPDATE enrollment_tokens AS token
+		    SET used_at = $4, device_id = COALESCE(pre_device_id, $2)
+		    FROM eligible
+		    WHERE token.id = eligible.id
+		    RETURNING eligible.student_id, COALESCE(eligible.pre_device_id, $2)
+		), ensured AS (
+		    INSERT INTO devices (id, student_id, udid, platform, name, model, os_version, push_token)
+		    SELECT device_id, student_id, $3, $5, $6, $7, $8, $9
+		    FROM consumed
+		    ON CONFLICT DO NOTHING
+		)
+		SELECT student_id, device_id FROM consumed`,
+		body.Token, uuid.New(), body.UDID, now,
+		body.Platform, body.Name, body.Model, body.OsVersion, body.PushToken,
+	).Scan(&studentID, &deviceID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Distinguish expired/used vs not-found for a clearer client error.
+			var exists bool
+			if qErr := db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM enrollment_tokens WHERE token = $1)`, body.Token).Scan(&exists); qErr != nil {
+				slog.Error("enroll: token existence check failed", "err", qErr)
+				http.Error(w, "internal server error", http.StatusInternalServerError)
+				return
+			}
+			if exists {
+				http.Error(w, "enrollment token has already been used or expired", http.StatusConflict)
+			} else {
+				http.Error(w, "invalid enrollment token", http.StatusNotFound)
+			}
+			return
+		}
+		// UDID conflict surfaces as a unique-violation here.
+		if strings.Contains(err.Error(), "duplicate key") || strings.Contains(err.Error(), "unique constraint") {
+			http.Error(w, "device with this UDID is already enrolled", http.StatusConflict)
+			return
+		}
+		slog.Error("enroll: atomic consume failed", "err", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
-	}
-	if udidExists {
-		http.Error(w, "device with this UDID is already enrolled", http.StatusConflict)
-		return
-	}
-
-	// 5. Determine device ID.
-	deviceID := uuid.New()
-	if preDeviceID != nil {
-		deviceID = *preDeviceID
-	}
-
-	// 6. Insert the device.
-	if _, err := db.Pool.Exec(ctx,
-		`INSERT INTO devices
-		         (id, student_id, udid, platform, name, model, os_version, push_token)
-		 VALUES  ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		deviceID, studentID, body.UDID, body.Platform,
-		body.Name, body.Model, body.OsVersion, body.PushToken,
-	); err != nil {
-		slog.Error("enroll: insert device failed", "err", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
-		return
-	}
-
-	// 7. Mark token as used.
-	if _, err := db.Pool.Exec(ctx,
-		`UPDATE enrollment_tokens
-		 SET    used_at   = $1,
-		        device_id = $2
-		 WHERE  token = $3`,
-		now, deviceID, body.Token,
-	); err != nil {
-		slog.Error("enroll: mark token used failed", "device_id", deviceID, "err", err)
-		// Non-fatal: device is already created. Log and continue.
 	}
 
 	// 8. Build signed v1 HMAC token (same algorithm as Python: v1.<uuid>.<sha256>).

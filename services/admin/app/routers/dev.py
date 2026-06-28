@@ -1,6 +1,6 @@
 import logging
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 import httpx
@@ -85,7 +85,7 @@ async def get_metrics(
         logger.warning("Failed to fetch DNS metrics: %s", e)
 
     # Backend metrics
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     last_24h = now - timedelta(hours=24)
 
     devices_result = await session.execute(select(func.count()).select_from(Device))

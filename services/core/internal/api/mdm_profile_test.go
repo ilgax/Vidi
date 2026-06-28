@@ -18,7 +18,9 @@ import (
 
 	"core/internal/db"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -305,6 +307,72 @@ func TestHandleMdmProfile_CANotConfigured(t *testing.T) {
 
 	if w.Code != http.StatusServiceUnavailable {
 		t.Errorf("expected 503 when CA unconfigured, got %d", w.Code)
+	}
+}
+
+func TestHandleMdmProfile_RetryUsesStableReservation(t *testing.T) {
+	resetMdmProfileEnv()
+
+	tokenID := uuid.New()
+	studentID := uuid.New()
+	preDeviceID := uuid.New()
+	identityP12 := []byte("stable-identity")
+	expiresAt := time.Now().Add(time.Hour)
+
+	originalPool := db.Pool
+	defer func() { db.Pool = originalPool }()
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			switch {
+			case strings.Contains(sql, "FROM enrollment_tokens WHERE token"):
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*uuid.UUID) = tokenID
+					*dest[1].(*uuid.UUID) = studentID
+					*dest[3].(*time.Time) = expiresAt
+					*dest[4].(*uuid.UUID) = preDeviceID
+					*dest[5].(*[]byte) = identityP12
+					return nil
+				}}
+			case strings.Contains(sql, "UPDATE enrollment_tokens"):
+				if !strings.Contains(sql, "reserved_at = COALESCE") ||
+					!strings.Contains(sql, "used_at IS NULL") {
+					t.Errorf("reservation update is not atomic: %s", sql)
+				}
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*uuid.UUID) = preDeviceID
+					*dest[1].(*[]byte) = identityP12
+					return nil
+				}}
+			case strings.Contains(sql, "SELECT COALESCE(name"):
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*string) = "Test Student"
+					return nil
+				}}
+			default:
+				return &MockRow{ScanFunc: func(_ ...any) error {
+					return &SimpleError{msg: "unexpected query"}
+				}}
+			}
+		},
+	}
+
+	router := chi.NewRouter()
+	router.Get("/api/mdm/profile/{token}", HandleMdmProfile)
+	for attempt := 0; attempt < 2; attempt++ {
+		req := httptest.NewRequest(http.MethodGet, "/api/mdm/profile/retry-token", nil)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("attempt %d: expected 200, got %d", attempt+1, w.Code)
+		}
+		for _, stableValue := range []string{
+			preDeviceID.String(),
+			base64.StdEncoding.EncodeToString(identityP12),
+		} {
+			if !strings.Contains(w.Body.String(), stableValue) {
+				t.Fatalf("attempt %d: profile missing stable identity value", attempt+1)
+			}
+		}
 	}
 }
 

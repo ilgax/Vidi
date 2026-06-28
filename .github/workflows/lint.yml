@@ -14,6 +14,9 @@ on:
     branches: [master]
   workflow_dispatch: {}
 
+permissions:
+  contents: read
+
 jobs:
   admin-check:
     runs-on: ubuntu-latest

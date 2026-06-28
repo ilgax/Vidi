@@ -12,6 +12,8 @@ export const useWsStore = defineStore('ws', () => {
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
   let dead = false
   let currentToken: string | null = null
+  let reconnectDelay = 3000
+  const MAX_RECONNECT_DELAY = 60000
 
   // Event bus: type → set of handlers
   const handlers = new Map<string, Set<MessageHandler>>()
@@ -35,6 +37,7 @@ export const useWsStore = defineStore('ws', () => {
 
     ws.onopen = () => {
       status.value = 'connected'
+      reconnectDelay = 3000
     }
 
     ws.onmessage = (event) => {
@@ -54,10 +57,12 @@ export const useWsStore = defineStore('ws', () => {
     ws.onclose = () => {
       status.value = 'disconnected'
       if (dead) return
-      // Reconnect after 3 s on unexpected close
+      // Exponential backoff: start at 3s, double each retry, cap at 60s
+      const delay = reconnectDelay
+      reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_DELAY)
       reconnectTimer = setTimeout(() => {
         if (!dead && currentToken) _openSocket(currentToken)
-      }, 3000)
+      }, delay)
     }
 
     ws.onerror = () => {
@@ -77,6 +82,7 @@ export const useWsStore = defineStore('ws', () => {
 
     dead = false
     currentToken = token
+    reconnectDelay = 3000
     _openSocket(token)
   }
 

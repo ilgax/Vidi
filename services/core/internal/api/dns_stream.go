@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -34,7 +35,7 @@ func HandleDnsStream(w http.ResponseWriter, r *http.Request) {
 	var authReq struct {
 		ApiKey string `json:"api_key"`
 	}
-	if err := json.Unmarshal(authMsg, &authReq); err != nil || (dnsApiKey == "" || authReq.ApiKey != dnsApiKey) {
+	if err := json.Unmarshal(authMsg, &authReq); err != nil || dnsApiKey == "" || subtle.ConstantTimeCompare([]byte(authReq.ApiKey), []byte(dnsApiKey)) != 1 {
 		slog.Warn("dns stream: unauthorized")
 		_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "unauthorized"))
 		return

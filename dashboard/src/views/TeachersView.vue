@@ -63,11 +63,11 @@
         <div class="grid grid-cols-2 gap-4">
           <div>
             <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('teachers.modal.first_name') }} <span class="text-rose-500">*</span></label>
-            <input v-model="form.name" type="text" class="input shadow-sm" placeholder="Jane" />
+            <input v-model="form.name" type="text" maxlength="100" class="input shadow-sm" placeholder="Jane" />
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('teachers.modal.last_name') }}</label>
-            <input v-model="form.surname" type="text" class="input shadow-sm" placeholder="Smith" />
+            <input v-model="form.surname" type="text" maxlength="100" class="input shadow-sm" placeholder="Smith" />
           </div>
         </div>
         <div>
@@ -89,11 +89,11 @@
         <div class="grid grid-cols-2 gap-4">
           <div>
             <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('teachers.modal.first_name') }}</label>
-            <input v-model="form.name" type="text" class="input shadow-sm" />
+            <input v-model="form.name" type="text" maxlength="100" class="input shadow-sm" />
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('teachers.modal.last_name') }}</label>
-            <input v-model="form.surname" type="text" class="input shadow-sm" />
+            <input v-model="form.surname" type="text" maxlength="100" class="input shadow-sm" />
           </div>
         </div>
         <div>

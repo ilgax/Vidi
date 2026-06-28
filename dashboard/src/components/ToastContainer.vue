@@ -4,11 +4,11 @@
       <div
         v-for="t in toasts"
         :key="t.id"
-        class="px-4 py-3 rounded-lg shadow-lg text-sm cursor-pointer"
+        class="px-4 py-3 rounded-xl shadow-lg text-sm cursor-pointer font-medium"
         :class="{
-          'bg-red-600 text-white': t.type === 'error',
-          'bg-green-600 text-white': t.type === 'success',
-          'bg-gray-800 dark:bg-gray-200 text-white dark:text-gray-900': t.type === 'info',
+          'bg-rose-600 text-white': t.type === 'error',
+          'bg-emerald-600 text-white': t.type === 'success',
+          'bg-slate-900 dark:bg-slate-700 text-white': t.type === 'info',
         }"
         @click="remove(t.id)"
       >

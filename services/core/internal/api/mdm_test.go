@@ -1,21 +1,51 @@
 package api
 
 import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"core/internal/db"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
+func identityCertFor(t *testing.T, id uuid.UUID) string {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: id.String()},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+}
+
 func TestHandleMdmEventMissingKey(t *testing.T) {
-	oldKey := nanomdmWebhookKey
-	nanomdmWebhookKey = "secret"
-	defer func() { nanomdmWebhookKey = oldKey }()
+	oldKey := internalApiKey
+	internalApiKey = "secret"
+	defer func() { internalApiKey = oldKey }()
 
 	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event", bodyFromString(`{}`))
 	w := httptest.NewRecorder()
@@ -28,11 +58,12 @@ func TestHandleMdmEventMissingKey(t *testing.T) {
 }
 
 func TestHandleMdmEventAuthPassed(t *testing.T) {
-	oldKey := nanomdmWebhookKey
-	nanomdmWebhookKey = "secret"
-	defer func() { nanomdmWebhookKey = oldKey }()
+	oldKey := internalApiKey
+	internalApiKey = "secret"
+	defer func() { internalApiKey = oldKey }()
 
-	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event?key=secret", bodyFromString(`{"topic":"mdm.Authenticate","enrollment_id":"test-udid"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event", bodyFromString(`{"topic":"mdm.Authenticate","enrollment_id":"test-udid"}`))
+	req.Header.Set("X-Internal-Key", "secret")
 	w := httptest.NewRecorder()
 
 	mock := &MockDB{
@@ -52,11 +83,12 @@ func TestHandleMdmEventAuthPassed(t *testing.T) {
 }
 
 func TestHandleMdmEventEmptyEnrollmentID(t *testing.T) {
-	oldKey := nanomdmWebhookKey
-	nanomdmWebhookKey = ""
-	defer func() { nanomdmWebhookKey = oldKey }()
+	oldKey := internalApiKey
+	internalApiKey = "secret"
+	defer func() { internalApiKey = oldKey }()
 
 	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event", bodyFromString(`{"topic":"mdm.Connect","enrollment_id":""}`))
+	req.Header.Set("X-Internal-Key", "secret")
 	w := httptest.NewRecorder()
 
 	HandleMdmEvent(w, req)
@@ -67,11 +99,12 @@ func TestHandleMdmEventEmptyEnrollmentID(t *testing.T) {
 }
 
 func TestHandleMdmEventUnknownTopic(t *testing.T) {
-	oldKey := nanomdmWebhookKey
-	nanomdmWebhookKey = ""
-	defer func() { nanomdmWebhookKey = oldKey }()
+	oldKey := internalApiKey
+	internalApiKey = "secret"
+	defer func() { internalApiKey = oldKey }()
 
 	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event", bodyFromString(`{"topic":"mdm.Unknown","enrollment_id":"test-udid"}`))
+	req.Header.Set("X-Internal-Key", "secret")
 	w := httptest.NewRecorder()
 
 	mock := &MockDB{}
@@ -86,11 +119,93 @@ func TestHandleMdmEventUnknownTopic(t *testing.T) {
 	}
 }
 
+func TestHandleAuthenticateConsumesReservedTokenAtomically(t *testing.T) {
+	preDeviceID := uuid.New()
+	studentID := uuid.New()
+	certPEM := identityCertFor(t, preDeviceID)
+	consumeCalls := 0
+
+	origPool := db.Pool
+	defer func() { db.Pool = origPool }()
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "SELECT identity_cert") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*string) = certPEM
+					return nil
+				}}
+			}
+
+			consumeCalls++
+			for _, required := range []string{
+				"reserved_at IS NOT NULL",
+				"used_at IS NULL",
+				"FOR UPDATE",
+				"INSERT INTO devices",
+				"UPDATE enrollment_tokens",
+			} {
+				if !strings.Contains(sql, required) {
+					t.Errorf("atomic consume query missing %q", required)
+				}
+			}
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				if consumeCalls > 1 {
+					return &SimpleError{msg: "reservation already consumed"}
+				}
+				*dest[0].(*uuid.UUID) = studentID
+				return nil
+			}}
+		},
+	}
+
+	handleAuthenticate(context.Background(), "test-udid")
+	handleAuthenticate(context.Background(), "test-udid")
+	if consumeCalls != 2 {
+		t.Fatalf("expected one consume attempt per Authenticate, got %d", consumeCalls)
+	}
+}
+
+func TestHandleAuthenticateReEnrollWithExistingDevice(t *testing.T) {
+	preDeviceID := uuid.New()
+	studentID := uuid.New()
+	certPEM := identityCertFor(t, preDeviceID)
+
+	origPool := db.Pool
+	defer func() { db.Pool = origPool }()
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "SELECT identity_cert") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*string) = certPEM
+					return nil
+				}}
+			}
+			// Token is still eligible (unused) and a device row already exists.
+			// The query must consume the token and return student_id regardless
+			// of the ON CONFLICT DO NOTHING on the devices insert.
+			if !strings.Contains(sql, "ON CONFLICT DO NOTHING") {
+				t.Errorf("consume query should ensure device via ON CONFLICT DO NOTHING: %s", sql)
+			}
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				*dest[0].(*uuid.UUID) = studentID
+				return nil
+			}}
+		},
+	}
+
+	handleAuthenticate(context.Background(), "test-udid")
+}
+
 func TestHandleInternalDeviceLockInvalidID(t *testing.T) {
+	origKey := internalApiKey
+	internalApiKey = "test-internal-key"
+	defer func() { internalApiKey = origKey }()
+
 	r := chi.NewRouter()
 	r.Post("/internal/device/{id}/lock", HandleInternalDeviceLock)
 
 	req := httptest.NewRequest(http.MethodPost, "/internal/device/not-a-uuid/lock", nil)
+	req.Header.Set("X-Internal-Key", "test-internal-key")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -100,6 +215,10 @@ func TestHandleInternalDeviceLockInvalidID(t *testing.T) {
 }
 
 func TestHandleInternalDeviceLockDeviceNotFound(t *testing.T) {
+	origKey := internalApiKey
+	internalApiKey = "test-internal-key"
+	defer func() { internalApiKey = origKey }()
+
 	mock := &MockDB{
 		queryRowScanFn: func(dest ...any) error {
 			return &SimpleError{msg: "no rows"}
@@ -121,6 +240,7 @@ func TestHandleInternalDeviceLockDeviceNotFound(t *testing.T) {
 
 	deviceID := uuid.New()
 	req := httptest.NewRequest(http.MethodPost, "/internal/device/"+deviceID.String()+"/lock", nil)
+	req.Header.Set("X-Internal-Key", "test-internal-key")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -130,10 +250,15 @@ func TestHandleInternalDeviceLockDeviceNotFound(t *testing.T) {
 }
 
 func TestHandleInternalDeviceUnlockInvalidID(t *testing.T) {
+	origKey := internalApiKey
+	internalApiKey = "test-internal-key"
+	defer func() { internalApiKey = origKey }()
+
 	r := chi.NewRouter()
 	r.Post("/internal/device/{id}/unlock", HandleInternalDeviceUnlock)
 
 	req := httptest.NewRequest(http.MethodPost, "/internal/device/not-a-uuid/unlock", nil)
+	req.Header.Set("X-Internal-Key", "test-internal-key")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -143,6 +268,10 @@ func TestHandleInternalDeviceUnlockInvalidID(t *testing.T) {
 }
 
 func TestHandleInternalDeviceUnlockDeviceNotFound(t *testing.T) {
+	origKey := internalApiKey
+	internalApiKey = "test-internal-key"
+	defer func() { internalApiKey = origKey }()
+
 	mock := &MockDB{
 		queryRowScanFn: func(dest ...any) error {
 			return &SimpleError{msg: "no rows"}
@@ -157,6 +286,7 @@ func TestHandleInternalDeviceUnlockDeviceNotFound(t *testing.T) {
 
 	deviceID := uuid.New()
 	req := httptest.NewRequest(http.MethodPost, "/internal/device/"+deviceID.String()+"/unlock", nil)
+	req.Header.Set("X-Internal-Key", "test-internal-key")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 

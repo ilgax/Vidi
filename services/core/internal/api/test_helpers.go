@@ -108,6 +108,7 @@ type MockDB struct {
 	ExecFunc        func(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
 	QueryFunc       func(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRowFunc    func(ctx context.Context, sql string, args ...any) pgx.Row
+	PingFunc        func(ctx context.Context) error
 	queryRowScanFn  func(dest ...any) error
 	queryRowScanFns []func(dest ...any) error
 	queryRowNext    int
@@ -142,5 +143,10 @@ func (m *MockDB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row 
 	return &MockRow{}
 }
 
-func (m *MockDB) Ping(_ context.Context) error { return nil }
-func (m *MockDB) Close()                       {}
+func (m *MockDB) Ping(ctx context.Context) error {
+	if m.PingFunc != nil {
+		return m.PingFunc(ctx)
+	}
+	return nil
+}
+func (m *MockDB) Close() {}

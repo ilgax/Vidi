@@ -498,8 +498,8 @@ func nxdomain(query *dns.Msg) []byte {
 func getClientIP(r *http.Request) string {
 	addr := r.RemoteAddr
 	ipStr := addr
-	if idx := strings.LastIndex(addr, ":"); idx != -1 {
-		ipStr = addr[:idx]
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		ipStr = host
 	}
 
 	ip := net.ParseIP(ipStr)
@@ -539,6 +539,17 @@ func verifyDeviceToken(tokenStr, primarySecret, fallbackSecret string) (string, 
 		return deviceID, nil
 	}
 	return "", errors.New("invalid token signature")
+}
+
+func validateSecretKey(secret string) error {
+	normalized := strings.TrimSpace(secret)
+	if normalized == "" {
+		return errors.New("SECRET_KEY must not be blank")
+	}
+	if strings.EqualFold(normalized, "changethisinproduction") {
+		return errors.New("SECRET_KEY uses the insecure default value")
+	}
+	return nil
 }
 
 func handleDoH(w http.ResponseWriter, r *http.Request) {
@@ -629,6 +640,11 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
+
+	if err := validateSecretKey(os.Getenv("SECRET_KEY")); err != nil {
+		slog.Error("invalid configuration", "err", err)
+		os.Exit(1)
+	}
 
 	slog.Info("Vidi DNS proxy starting", "addr", listenAddr)
 

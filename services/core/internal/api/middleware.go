@@ -2,9 +2,11 @@ package api
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -12,6 +14,30 @@ import (
 
 	"github.com/google/uuid"
 )
+
+// internalApiKey guards inter-service endpoints (/internal/*). When unset the
+// service refuses to start (see main.go), so checks below can fail closed.
+var internalApiKey = os.Getenv("INTERNAL_API_KEY")
+
+// requireInternalAuth verifies the X-Internal-Key header against the shared
+// inter-service secret. Fails closed when the secret is unset.
+func requireInternalAuth(w http.ResponseWriter, r *http.Request) bool {
+	if internalApiKey == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Internal-Key")), []byte(internalApiKey)) != 1 {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return false
+	}
+	return true
+}
+
+// requireDnsKeyAuth verifies the X-DNS-Key header for DNS ingestion endpoints.
+// Fails closed when the secret is unset.
+func requireDnsKeyAuth(w http.ResponseWriter, r *http.Request) bool {
+	if dnsApiKey == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("X-DNS-Key")), []byte(dnsApiKey)) != 1 {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return false
+	}
+	return true
+}
 
 // ── Context types ─────────────────────────────────────────────────────────────
 

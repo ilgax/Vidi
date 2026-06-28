@@ -44,7 +44,7 @@
                 </span>
               </td>
               <td class="px-5 py-3 text-right">
-                <button @click="deleteStudent(s.id)" class="text-xs font-medium text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 transition-colors">
+                <button @click="deleteStudent(s.id)" :disabled="deleting === s.id" class="text-xs font-medium text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 transition-colors disabled:opacity-50 disabled:pointer-events-none">
                   {{ $t('btn.delete') }}
                 </button>
               </td>
@@ -136,6 +136,7 @@ const newName = ref('')
 const newSurname = ref('')
 const creating = ref(false)
 const createError = ref('')
+const deleting = ref<string | null>(null)
 
 async function load() {
   loading.value = true
@@ -171,11 +172,14 @@ async function createStudent() {
 
 async function deleteStudent(id: string) {
   if (!(await confirm.show(t('students.script.confirm_delete')))) return
+  deleting.value = id
   try {
     await api.delete(`/teacher/students/${id}`)
     await load()
   } catch (e: any) {
     toast.add(e.response?.data?.detail ?? t('students.script.err_delete'))
+  } finally {
+    deleting.value = null
   }
 }
 

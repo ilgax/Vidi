@@ -40,10 +40,12 @@ class HeartbeatWorker(
         }
 
         return try {
+            val pushToken = deviceStore.pushTokenFlow.first()
             val body = CheckinRequestBody(
                 os_version = DeviceInfo.osVersion,
                 model = DeviceInfo.model,
-                name = DeviceInfo.deviceName
+                name = DeviceInfo.deviceName,
+                push_token = pushToken
             )
             val response = ApiClient.api.checkin(body)
             if (response.isSuccessful) {

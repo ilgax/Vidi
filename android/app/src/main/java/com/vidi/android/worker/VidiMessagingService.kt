@@ -14,6 +14,7 @@ import com.vidi.android.ui.LockActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 class VidiMessagingService : FirebaseMessagingService() {
@@ -87,8 +88,10 @@ class VidiMessagingService : FirebaseMessagingService() {
         val deviceStore = DeviceStore(applicationContext)
         scope.launch {
             deviceStore.clearLockState()
-            // Send broadcast to close LockActivity if it's open
-            val intent = Intent("com.vidi.android.UNLOCK")
+            // Send explicit broadcast to own package to close LockActivity
+            val intent = Intent("com.vidi.android.UNLOCK").apply {
+                setPackage(packageName)
+            }
             sendBroadcast(intent)
         }
     }
@@ -103,5 +106,10 @@ class VidiMessagingService : FirebaseMessagingService() {
         scope.launch {
             deviceStore.savePushToken(token)
         }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
     }
 }

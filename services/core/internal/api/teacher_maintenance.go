@@ -36,6 +36,10 @@ type maintenanceSetRequest struct {
 
 func HandleTeacherSetMaintenance(w http.ResponseWriter, r *http.Request) {
 	t := teacherFromCtx(r.Context())
+	if t.Role != "dev" {
+		http.Error(w, "dev role required", http.StatusForbidden)
+		return
+	}
 
 	var body maintenanceSetRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {

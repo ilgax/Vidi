@@ -1,9 +1,15 @@
 <template>
-  <div class="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950">
-    <div class="w-full max-w-sm bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xl p-8 space-y-7">
-      <div class="text-center space-y-1">
-        <h1 class="text-2xl font-bold text-slate-900 dark:text-white tracking-tight uppercase">{{ $t('login.title') }}</h1>
-        <p class="text-xs font-medium text-slate-500 dark:text-slate-400">{{ $t('login.subtitle') }}</p>
+  <div class="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 via-slate-100 to-slate-200 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
+    <div class="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xl p-8 space-y-7">
+      <div class="text-center space-y-3">
+        <div class="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-brand-600 shadow-md">
+          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7z"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+        </div>
+        <h1 class="text-xl font-bold text-slate-900 dark:text-white tracking-tight">{{ $t('login.title') }}</h1>
+        <p class="text-xs text-slate-500 dark:text-slate-400">{{ $t('login.subtitle') }}</p>
       </div>
 
       <form @submit.prevent="submit" class="space-y-5">
@@ -13,6 +19,7 @@
             v-model="name"
             type="text"
             required
+            maxlength="100"
             autocomplete="username"
             class="input shadow-sm w-full"
             :placeholder="$t('login.name_placeholder')"
@@ -30,7 +37,7 @@
           />
         </div>
 
-        <p v-if="error" class="text-sm font-medium text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-900/10 border border-rose-100 dark:border-rose-800/30 p-3 rounded-md">{{ error }}</p>
+        <p v-if="error" class="text-sm font-medium text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-900/10 border border-rose-100 dark:border-rose-800/30 p-3 rounded-lg">{{ error }}</p>
 
         <button
           type="submit"

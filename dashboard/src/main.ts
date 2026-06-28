@@ -16,7 +16,7 @@ if (dsn) {
     app,
     dsn: dsn,
     environment: import.meta.env.MODE,
-    sendDefaultPii: true,
+    sendDefaultPii: false,
     integrations: [
       Sentry.browserTracingIntegration({ router }),
       Sentry.replayIntegration({
@@ -25,7 +25,7 @@ if (dsn) {
       }),
     ],
     tracesSampleRate: 1.0,
-    replaysSessionSampleRate: 0.1,
+    replaysSessionSampleRate: 0,
     replaysOnErrorSampleRate: 1.0,
   });
 }

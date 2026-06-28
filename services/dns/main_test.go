@@ -36,6 +36,29 @@ func testToken(deviceUUID string) string {
 	return fmt.Sprintf("v1.%s.%s", deviceUUID, hex.EncodeToString(mac.Sum(nil)))
 }
 
+func TestValidateSecretKey(t *testing.T) {
+	tests := []struct {
+		name    string
+		secret  string
+		wantErr bool
+	}{
+		{name: "valid", secret: testSecret},
+		{name: "blank", secret: "", wantErr: true},
+		{name: "whitespace", secret: "   ", wantErr: true},
+		{name: "known default", secret: "changethisinproduction", wantErr: true},
+		{name: "known default mixed case", secret: "ChangeThisInProduction", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateSecretKey(tt.secret)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("validateSecretKey() error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 // ── rootDomain ────────────────────────────────────────────────────────────────
 
 func TestRootDomain(t *testing.T) {

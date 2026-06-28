@@ -106,11 +106,19 @@ func TestSetMaintenance_Enable(t *testing.T) {
 	defer func() { db.Pool = old }()
 
 	req := withTeacher(httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"enabled":true}`)),
-		teacherCtx{ID: uuid.New(), Role: "teacher"})
+		teacherCtx{ID: uuid.New(), Role: "dev"})
 	rec := httptest.NewRecorder()
 	HandleTeacherSetMaintenance(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), `"enabled":true`)
+}
+
+func TestSetMaintenance_TeacherForbidden(t *testing.T) {
+	req := withTeacher(httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"enabled":true}`)),
+		teacherCtx{ID: uuid.New(), Role: "teacher"})
+	rec := httptest.NewRecorder()
+	HandleTeacherSetMaintenance(rec, req)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
 }
 
 func TestSetMaintenance_Disable(t *testing.T) {

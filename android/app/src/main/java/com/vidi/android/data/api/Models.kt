@@ -17,7 +17,8 @@ data class EnrollRequestBody(
 data class CheckinRequestBody(
     val os_version: String? = null,
     val model: String? = null,
-    val name: String? = null
+    val name: String? = null,
+    val push_token: String? = null
 )
 
 @Serializable
