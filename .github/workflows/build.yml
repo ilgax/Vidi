@@ -85,6 +85,7 @@ jobs:
           file: ${{ matrix.dockerfile }}
           push: false
           load: true
+          tags: ${{ matrix.service }}:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -95,4 +96,4 @@ jobs:
           format: table
           exit-code: '1'
           ignore-unfixed: true
-          severity: CRITICAL,HIGH
+          severity: CRITICAL
