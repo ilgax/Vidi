@@ -40,23 +40,24 @@ class TestChallengeStore:
 
     @pytest.mark.asyncio
     async def test_pop_returns_and_deletes(self, mock_session):
-        row = MagicMock()
-        row.challenge = b"some-challenge"
         result = MagicMock()
-        result.scalar_one_or_none.return_value = row
+        result.scalar_one_or_none.return_value = b"some-challenge"
         mock_session.execute = AsyncMock(return_value=result)
 
         challenge = await _pop_challenge(mock_session, "reg:user-1")
 
         assert challenge == b"some-challenge"
-        mock_session.delete.assert_called_once_with(row)
         mock_session.commit.assert_called()
 
     @pytest.mark.asyncio
     async def test_not_found_raises(self, mock_session):
-        result = MagicMock()
-        result.scalar_one_or_none.return_value = None
-        mock_session.execute = AsyncMock(return_value=result)
+        # DELETE...RETURNING returns None (no matching non-expired row)
+        result1 = MagicMock()
+        result1.scalar_one_or_none.return_value = None
+        # SELECT for expired check also returns None (key doesn't exist at all)
+        result2 = MagicMock()
+        result2.scalar_one_or_none.return_value = None
+        mock_session.execute = AsyncMock(side_effect=[result1, result2])
 
         with pytest.raises(Exception, match="not found"):
             await _pop_challenge(mock_session, "nonexistent")
