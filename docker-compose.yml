@@ -157,6 +157,7 @@ services:
       -storage-dsn "host=postgres user=$${POSTGRES_USER} password=$${POSTGRES_PASSWORD} dbname=$${POSTGRES_DB} sslmode=disable"
       -listen :9000
       -webhook-url http://core:8002/api/mdm/event
+      -webhook-hmac-key $${NANOMDM_WEBHOOK_KEY}
       -api $${NANOMDM_API_KEY}
       -ca /app/certs/vidi_ca.crt
       -cert-header X-Ssl-Client-Cert

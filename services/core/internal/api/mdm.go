@@ -1,11 +1,17 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -21,8 +27,9 @@ import (
 )
 
 var (
-	nanomdmApiUrl = envOr("NANOMDM_API_URL", "http://nanomdm:9000")
-	nanomdmApiKey = os.Getenv("NANOMDM_API_KEY")
+	nanomdmApiUrl     = envOr("NANOMDM_API_URL", "http://nanomdm:9000")
+	nanomdmApiKey     = os.Getenv("NANOMDM_API_KEY")
+	nanomdmWebhookKey = os.Getenv("NANOMDM_WEBHOOK_KEY")
 )
 
 func envOr(key, def string) string {
@@ -38,10 +45,51 @@ type MdmEvent struct {
 	RawPayload   string `json:"raw_payload"`
 }
 
+// verifyWebhookSignature validates the X-Hmac-Signature header sent by NanoMDM.
+// Format: "sha256=<hex HMAC-SHA256 of the raw request body>".
+// Fails closed when the shared secret is unset.
+func verifyWebhookSignature(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	if nanomdmWebhookKey == "" {
+		slog.Error("mdm webhook: NANOMDM_WEBHOOK_KEY unset — rejecting event")
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return nil, false
+	}
+
+	sigHeader := r.Header.Get("X-Hmac-Signature")
+	const prefix = "sha256="
+	if !strings.HasPrefix(sigHeader, prefix) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return nil, false
+	}
+	given, err := hex.DecodeString(strings.TrimPrefix(sigHeader, prefix))
+	if err != nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return nil, false
+	}
+
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return nil, false
+	}
+	r.Body.Close()
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+
+	mac := hmac.New(sha256.New, []byte(nanomdmWebhookKey))
+	mac.Write(raw)
+	expected := mac.Sum(nil)
+
+	if subtle.ConstantTimeCompare(given, expected) != 1 {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return nil, false
+	}
+	return raw, true
+}
+
 func HandleMdmEvent(w http.ResponseWriter, r *http.Request) {
 	limitBody(w, r, 65536)
 
-	if !requireInternalAuth(w, r) {
+	if _, ok := verifyWebhookSignature(w, r); !ok {
 		return
 	}
 

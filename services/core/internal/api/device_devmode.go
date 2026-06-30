@@ -3,6 +3,7 @@ package api
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -91,7 +92,8 @@ func HandleDevPortalAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if body.Passphrase != expectedPassphrase || body.Pin != expectedPin {
+	if subtle.ConstantTimeCompare([]byte(body.Passphrase), []byte(expectedPassphrase)) != 1 ||
+		subtle.ConstantTimeCompare([]byte(body.Pin), []byte(expectedPin)) != 1 {
 		http.Error(w, "authentication failed", http.StatusForbidden)
 		return
 	}

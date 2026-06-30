@@ -291,6 +291,7 @@ func refreshBlocks() bool {
 		if err := rows.Scan(&domain, &deviceID); err != nil {
 			continue
 		}
+		domain = strings.ToLower(domain)
 		if db[deviceID] == nil {
 			db[deviceID] = make(map[string]struct{})
 		}
@@ -310,6 +311,7 @@ func refreshBlocks() bool {
 }
 
 func isBlocked(deviceID, domain string) bool {
+	domain = strings.ToLower(domain)
 	blockMu.RLock()
 	defer blockMu.RUnlock()
 	if _, ok := globalBlocks[domain]; ok {
@@ -327,9 +329,9 @@ func rootDomain(name string) string {
 	name = strings.TrimSuffix(name, ".")
 	parts := strings.Split(name, ".")
 	if len(parts) <= 2 {
-		return name
+		return strings.ToLower(name)
 	}
-	return strings.Join(parts[len(parts)-2:], ".")
+	return strings.ToLower(strings.Join(parts[len(parts)-2:], "."))
 }
 
 // ── Upstream forwarding ───────────────────────────────────────────────────────
