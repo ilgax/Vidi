@@ -10,14 +10,12 @@ RUN npm run build
 
 # Stage 2: Final Proxy Image
 FROM nginx:1.27-alpine
-RUN apk add --no-cache curl
+RUN apk add --no-cache --upgrade curl openssl
 
 # Copy Nginx config
 COPY services/proxy/vidi.conf /etc/nginx/conf.d/default.conf
 
 # Copy built dashboard assets from Stage 1
 COPY --from=dashboard-builder /app/dist /usr/share/nginx/html
-
-USER nginx
 
 EXPOSE 80 443
