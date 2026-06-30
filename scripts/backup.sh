@@ -1,5 +1,5 @@
 #!/bin/bash
-set -e
+set -eo pipefail
 
 # Vidi Automated Backup Script (R2 / S3 Compatible)
 # --------------------------------------------------

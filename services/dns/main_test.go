@@ -165,6 +165,30 @@ func TestIsBlocked_NotBlocked(t *testing.T) {
 	}
 }
 
+func TestIsBlocked_CaseInsensitive(t *testing.T) {
+	setBlocks([]string{"tiktok.com"}, nil)
+	for _, d := range []string{"TikTok.com", "TIKTOK.COM", "Tiktok.COM"} {
+		if !isBlocked("any-device", d) {
+			t.Errorf("mixed-case %q should be blocked (DNS is case-insensitive)", d)
+		}
+	}
+}
+
+func TestRootDomain_Lowercases(t *testing.T) {
+	cases := []struct {
+		input, want string
+	}{
+		{"CDN-0.INSTAGRAM.COM.", "instagram.com"},
+		{"Api.Twitter.COM.", "twitter.com"},
+		{"Sub.Sub.TikTok.Com.", "tiktok.com"},
+	}
+	for _, c := range cases {
+		if got := rootDomain(c.input); got != c.want {
+			t.Errorf("rootDomain(%q) = %q, want %q", c.input, got, c.want)
+		}
+	}
+}
+
 // ── DoH handler ───────────────────────────────────────────────────────────────
 
 // dohRequest builds a POST /dns-query request with the given DNS message and device ID.

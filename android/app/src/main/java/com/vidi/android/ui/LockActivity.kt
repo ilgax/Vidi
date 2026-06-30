@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -157,7 +158,7 @@ class LockActivity : ComponentActivity() {
             }
         }
 
-        registerReceiver(unlockReceiver, IntentFilter("com.vidi.android.UNLOCK"), RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(this, unlockReceiver, IntentFilter("com.vidi.android.UNLOCK"), ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     override fun onDestroy() {

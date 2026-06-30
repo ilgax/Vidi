@@ -81,7 +81,7 @@ func SendPush(ctx context.Context, token, title, body string) {
 
 	resp, err := c.Send(ctx, msg)
 	if err != nil {
-		slog.Debug("fcm: push failed", "token_suffix", token[len(token)-6:], "err", err)
+		slog.Debug("fcm: push failed", "token_suffix", tokenSuffix(token), "err", err)
 		return
 	}
 	slog.Debug("fcm: push sent", "message_id", resp)
@@ -100,8 +100,17 @@ func SendSilent(ctx context.Context, token string, data map[string]string) {
 
 	resp, err := c.Send(ctx, msg)
 	if err != nil {
-		slog.Debug("fcm: silent push failed", "token_suffix", token[len(token)-6:], "err", err)
+		slog.Debug("fcm: silent push failed", "token_suffix", tokenSuffix(token), "err", err)
 		return
 	}
 	slog.Debug("fcm: silent push sent", "message_id", resp)
+}
+
+// tokenSuffix returns the last 6 chars of a token for logging, or a safe
+// fallback for short/empty tokens to avoid slice panics.
+func tokenSuffix(token string) string {
+	if len(token) < 6 {
+		return "<short>"
+	}
+	return token[len(token)-6:]
 }

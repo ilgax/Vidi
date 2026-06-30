@@ -2,10 +2,13 @@ package api
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/pem"
 	"math/big"
 	"net/http"
@@ -42,12 +45,20 @@ func identityCertFor(t *testing.T, id uuid.UUID) string {
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }
 
-func TestHandleMdmEventMissingKey(t *testing.T) {
-	oldKey := internalApiKey
-	internalApiKey = "secret"
-	defer func() { internalApiKey = oldKey }()
+// mdmWebhookSig sets a valid X-Hmac-Signature header on req for the given body.
+func mdmWebhookSig(req *http.Request, body, key string) {
+	mac := hmac.New(sha256.New, []byte(key))
+	mac.Write([]byte(body))
+	req.Header.Set("X-Hmac-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+}
 
-	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event", bodyFromString(`{}`))
+func TestHandleMdmEventMissingKey(t *testing.T) {
+	oldKey := nanomdmWebhookKey
+	nanomdmWebhookKey = "secret"
+	defer func() { nanomdmWebhookKey = oldKey }()
+
+	body := `{}`
+	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event", bodyFromString(body))
 	w := httptest.NewRecorder()
 
 	HandleMdmEvent(w, req)
@@ -57,13 +68,31 @@ func TestHandleMdmEventMissingKey(t *testing.T) {
 	}
 }
 
-func TestHandleMdmEventAuthPassed(t *testing.T) {
-	oldKey := internalApiKey
-	internalApiKey = "secret"
-	defer func() { internalApiKey = oldKey }()
+func TestHandleMdmEventBadSignature(t *testing.T) {
+	oldKey := nanomdmWebhookKey
+	nanomdmWebhookKey = "secret"
+	defer func() { nanomdmWebhookKey = oldKey }()
 
-	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event", bodyFromString(`{"topic":"mdm.Authenticate","enrollment_id":"test-udid"}`))
-	req.Header.Set("X-Internal-Key", "secret")
+	body := `{"topic":"mdm.Authenticate","enrollment_id":"test-udid"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event", bodyFromString(body))
+	req.Header.Set("X-Hmac-Signature", "sha256=deadbeef")
+	w := httptest.NewRecorder()
+
+	HandleMdmEvent(w, req)
+
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("expected status 401 for bad signature, got %d", w.Code)
+	}
+}
+
+func TestHandleMdmEventAuthPassed(t *testing.T) {
+	oldKey := nanomdmWebhookKey
+	nanomdmWebhookKey = "secret"
+	defer func() { nanomdmWebhookKey = oldKey }()
+
+	body := `{"topic":"mdm.Authenticate","enrollment_id":"test-udid"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event", bodyFromString(body))
+	mdmWebhookSig(req, body, "secret")
 	w := httptest.NewRecorder()
 
 	mock := &MockDB{
@@ -83,12 +112,13 @@ func TestHandleMdmEventAuthPassed(t *testing.T) {
 }
 
 func TestHandleMdmEventEmptyEnrollmentID(t *testing.T) {
-	oldKey := internalApiKey
-	internalApiKey = "secret"
-	defer func() { internalApiKey = oldKey }()
+	oldKey := nanomdmWebhookKey
+	nanomdmWebhookKey = "secret"
+	defer func() { nanomdmWebhookKey = oldKey }()
 
-	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event", bodyFromString(`{"topic":"mdm.Connect","enrollment_id":""}`))
-	req.Header.Set("X-Internal-Key", "secret")
+	body := `{"topic":"mdm.Connect","enrollment_id":""}`
+	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event", bodyFromString(body))
+	mdmWebhookSig(req, body, "secret")
 	w := httptest.NewRecorder()
 
 	HandleMdmEvent(w, req)
@@ -99,12 +129,13 @@ func TestHandleMdmEventEmptyEnrollmentID(t *testing.T) {
 }
 
 func TestHandleMdmEventUnknownTopic(t *testing.T) {
-	oldKey := internalApiKey
-	internalApiKey = "secret"
-	defer func() { internalApiKey = oldKey }()
+	oldKey := nanomdmWebhookKey
+	nanomdmWebhookKey = "secret"
+	defer func() { nanomdmWebhookKey = oldKey }()
 
-	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event", bodyFromString(`{"topic":"mdm.Unknown","enrollment_id":"test-udid"}`))
-	req.Header.Set("X-Internal-Key", "secret")
+	body := `{"topic":"mdm.Unknown","enrollment_id":"test-udid"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event", bodyFromString(body))
+	mdmWebhookSig(req, body, "secret")
 	w := httptest.NewRecorder()
 
 	mock := &MockDB{}
