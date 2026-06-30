@@ -1,6 +1,6 @@
 # Build NanoMDM from source.
 # Pinned to v0.9.0 — update the tag when upgrading.
-FROM golang:1.22-alpine AS builder
+FROM golang:1.25-alpine AS builder
 
 RUN apk add --no-cache git
 
@@ -9,7 +9,7 @@ RUN git clone --depth 1 --branch v0.9.0 https://github.com/micromdm/nanomdm.git 
 RUN go build -o /nanomdm ./cmd/nanomdm
 
 # ── Runtime image ──────────────────────────────────────────────────────────────
-FROM alpine:3.21
+FROM alpine:3.22
 RUN apk add --no-cache netcat-openbsd
 COPY --from=builder /nanomdm /nanomdm
 

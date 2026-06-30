@@ -1,6 +1,5 @@
 FROM nginx:1.27-alpine
-RUN apk add --no-cache curl
+RUN apk add --no-cache --upgrade curl openssl
 COPY services/proxy/vidi.conf /etc/nginx/conf.d/default.conf
 COPY dashboard/dist /usr/share/nginx/html
-USER nginx
 EXPOSE 80 443
