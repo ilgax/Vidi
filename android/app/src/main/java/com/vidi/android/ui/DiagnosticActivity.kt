@@ -2,6 +2,7 @@ package com.vidi.android.ui
 
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -41,9 +42,11 @@ import com.vidi.android.data.api.ApiClient
 import com.vidi.android.data.api.DevModeRequest
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.worker.VidiVpnService
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.max
 
 // ── Colour palette ────────────────────────────────────────────────────────────

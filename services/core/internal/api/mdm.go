@@ -72,7 +72,7 @@ func verifyWebhookSignature(w http.ResponseWriter, r *http.Request) ([]byte, boo
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return nil, false
 	}
-	r.Body.Close()
+	_ = r.Body.Close()
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 
 	mac := hmac.New(sha256.New, []byte(nanomdmWebhookKey))
