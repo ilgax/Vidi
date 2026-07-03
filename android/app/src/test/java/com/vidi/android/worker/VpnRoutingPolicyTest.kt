@@ -2,7 +2,6 @@ package com.vidi.android.worker
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VpnRoutingPolicyTest {
@@ -42,11 +41,11 @@ class PacketBuilderTest {
         header[16] = 10; header[17] = 0; header[18] = 0; header[19] = 2
 
         val csum = PacketBuilder.ipChecksum(header)
-        // Writing the checksum back and re-running should yield 0xFFFF (valid)
+        // Writing the checksum back and re-running should yield 0 (valid)
         header[10] = ((csum shr 8) and 0xFF).toByte()
         header[11] = (csum and 0xFF).toByte()
         val verify = PacketBuilder.ipChecksum(header)
-        assertEquals("checksum should validate to 0xFFFF", 0xFFFF, verify)
+        assertEquals("checksum should validate to 0", 0, verify)
     }
 
     @Test
@@ -78,11 +77,15 @@ class PacketBuilderTest {
         // Response should be 20 (IP) + 8 (UDP) + 3 (payload) = 31
         assertEquals(31, resp.size)
 
-        // IPs swapped: dst <- src, src <- dst
-        assertEquals(10, resp[12].toInt() and 0xFF)  // src = original dst
-        assertEquals(2, resp[13].toInt() and 0xFF)
-        assertEquals(10, resp[16].toInt() and 0xFF)  // dst = original src
-        assertEquals(1, resp[17].toInt() and 0xFF)
+        // IPs swapped: src <- original dst (10.0.0.2), dst <- original src (10.0.0.1)
+        assertEquals(10, resp[12].toInt() and 0xFF)
+        assertEquals(0, resp[13].toInt() and 0xFF)
+        assertEquals(0, resp[14].toInt() and 0xFF)
+        assertEquals(2, resp[15].toInt() and 0xFF)
+        assertEquals(10, resp[16].toInt() and 0xFF)
+        assertEquals(0, resp[17].toInt() and 0xFF)
+        assertEquals(0, resp[18].toInt() and 0xFF)
+        assertEquals(1, resp[19].toInt() and 0xFF)
 
         // Ports swapped
         assertEquals(0x00, resp[20].toInt() and 0xFF)  // dst port high = 53
@@ -134,8 +137,8 @@ class PacketBuilderTest {
         assertEquals(0xC0, reset[22].toInt() and 0xFF)
         assertEquals(0x00, reset[23].toInt() and 0xFF)
 
-        // IP checksum valid
-        assertEquals(0xFFFF, PacketBuilder.ipChecksum(reset.copyOfRange(0, 20)))
+        // IP checksum valid (0 when checksum is embedded in header)
+        assertEquals(0, PacketBuilder.ipChecksum(reset.copyOfRange(0, 20)))
     }
 
     // ── buildIcmpPortUnreachable ──────────────────────────────────────────────
@@ -158,15 +161,12 @@ class PacketBuilderTest {
         // Protocol = ICMP (1)
         assertEquals(1, icmp[9].toInt() and 0xFF)
 
-        // IP checksum valid
-        assertEquals(0xFFFF, PacketBuilder.ipChecksum(icmp.copyOfRange(0, 20)))
+        // IP checksum valid (0 when checksum is embedded in header)
+        assertEquals(0, PacketBuilder.ipChecksum(icmp.copyOfRange(0, 20)))
 
-        // ICMP checksum valid (bytes 20..end)
+        // ICMP checksum valid (0 when checksum is embedded)
         val icmpData = icmp.copyOfRange(20, icmp.size)
-        assertTrue(
-            "ICMP checksum should be valid",
-            PacketBuilder.ipChecksum(icmpData) == 0xFFFF,
-        )
+        assertEquals(0, PacketBuilder.ipChecksum(icmpData))
     }
 
     // ── tcpChecksum ───────────────────────────────────────────────────────────
@@ -178,9 +178,9 @@ class PacketBuilderTest {
         val tcpHeader = ByteArray(20)
         // With all zeros, checksum + complement should validate
         val csum = PacketBuilder.tcpChecksum(srcIp, dstIp, tcpHeader)
-        // Write checksum back and verify
+        // Write checksum back and verify (0 when checksum is embedded)
         tcpHeader[16] = ((csum shr 8) and 0xFF).toByte()
         tcpHeader[17] = (csum and 0xFF).toByte()
-        assertEquals(0xFFFF, PacketBuilder.tcpChecksum(srcIp, dstIp, tcpHeader))
+        assertEquals(0, PacketBuilder.tcpChecksum(srcIp, dstIp, tcpHeader))
     }
 }

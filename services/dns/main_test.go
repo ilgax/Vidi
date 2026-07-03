@@ -59,7 +59,7 @@ func TestVerifyDeviceToken_FallbackSecret(t *testing.T) {
 	// Token was generated with testSecret; verify fallback also works
 	oldToken := fmt.Sprintf("v1.%s.%s", testDeviceUUID, func() string {
 		mac := hmac.New(sha256.New, []byte(fallback))
-		mac.Write([]byte(fmt.Sprintf("v1.%s", testDeviceUUID)))
+		mac.Write([]byte(fmt.Sprintf("v1.%s", testDeviceUUID))) //nolint:staticcheck // QF1012: test code, clarity preferred
 		return hex.EncodeToString(mac.Sum(nil))
 	}())
 
