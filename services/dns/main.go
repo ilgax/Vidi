@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -43,6 +44,15 @@ var (
 func envOr(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
+	}
+	return def
+}
+
+func envFloat(key string, def float64) float64 {
+	if v := os.Getenv(key); v != "" {
+		if f, err := strconv.ParseFloat(v, 64); err == nil {
+			return f
+		}
 	}
 	return def
 }
@@ -656,10 +666,10 @@ func main() {
 		if err := sentry.Init(sentry.ClientOptions{
 			Dsn:              dsn,
 			Environment:      os.Getenv("SENTRY_ENVIRONMENT"),
-			SendDefaultPII:   true,
+			SendDefaultPII:   false,
 			AttachStacktrace: true,
 			EnableTracing:    true,
-			TracesSampleRate: 1.0,
+			TracesSampleRate: envFloat("SENTRY_TRACES_SAMPLE_RATE", 0.1),
 			EnableLogs:       true,
 		}); err != nil {
 			slog.Error("sentry.Init failed", "err", err)
@@ -736,11 +746,19 @@ func main() {
 		})
 	})
 
+	// Wrap with security headers middleware
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		mux.ServeHTTP(w, r)
+	})
+
 	sentryHandler := sentryhttp.New(sentryhttp.Options{Repanic: true})
 
 	server := &http.Server{
 		Addr:              listenAddr,
-		Handler:           sentryHandler.Handle(mux),
+		Handler:           sentryHandler.Handle(handler),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,

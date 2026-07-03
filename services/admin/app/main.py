@@ -18,7 +18,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.config import settings
 from app.core.limiter import limiter
-from app.core.security import hash_password
+from app.core.security import hash_password, verify_password
 from app.database import async_session_factory, engine
 from app.routers import (
     auth,
@@ -42,7 +42,7 @@ sentry_sdk.init(
     dsn=os.environ.get("SENTRY_DSN"),
     environment=os.environ.get("SENTRY_ENVIRONMENT", "development"),
     send_default_pii=False,
-    traces_sample_rate=1.0,
+    traces_sample_rate=float(os.environ.get("SENTRY_TRACES_SAMPLE_RATE", "0.1")),
     enable_logs=True,
     integrations=[
         LoggingIntegration(
@@ -141,9 +141,10 @@ async def _seed_dev_account() -> User:
         result = await session.execute(select(User).where(User.role == "dev"))
         existing: User | None = result.scalar_one_or_none()
         if existing is not None:
-            existing.password_hash = hash_password(settings.DEV_PASSWORD)
-            await session.commit()
-            logger.info("Dev account password synced")
+            if not verify_password(settings.DEV_PASSWORD, existing.password_hash):
+                existing.password_hash = hash_password(settings.DEV_PASSWORD)
+                await session.commit()
+                logger.info("Dev account password synced (changed)")
             return existing
 
         dev_user = User(
@@ -215,7 +216,6 @@ app.add_middleware(
         origin.strip() for origin in settings.CORS_ORIGINS.split(",") if origin.strip()
     ]
     or [
-        "https://panel.sayackac.net",
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ],

@@ -114,7 +114,7 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 		Name:            body.Name,
 		Model:           body.Model,
 		OsVersion:       body.OsVersion,
-		PushToken:       body.PushToken,
+		PushToken:       nil,
 		Status:          "active",
 		EnrolledAt:      now,
 		GracePeriodMins: 20,

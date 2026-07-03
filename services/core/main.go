@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -20,6 +21,15 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 )
 
+func envFloat(key string, def float64) float64 {
+	if v := os.Getenv(key); v != "" {
+		if f, err := strconv.ParseFloat(v, 64); err == nil {
+			return f
+		}
+	}
+	return def
+}
+
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
@@ -31,7 +41,7 @@ func main() {
 			SendDefaultPII:   false,
 			AttachStacktrace: true,
 			EnableTracing:    true,
-			TracesSampleRate: 1.0,
+			TracesSampleRate: envFloat("SENTRY_TRACES_SAMPLE_RATE", 0.1),
 			EnableLogs:       true,
 		}); err != nil {
 			slog.Error("sentry.Init failed", "err", err)

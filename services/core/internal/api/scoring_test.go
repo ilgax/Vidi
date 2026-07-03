@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"testing"
 	"time"
@@ -157,7 +158,7 @@ func TestScoreCheckinMaintenanceMode(t *testing.T) {
 
 	mock := &MockDB{
 		queryRowScanFn: func(dest ...any) error {
-			*(dest[0].(*string)) = "true"
+			*(dest[0].(*json.RawMessage)) = json.RawMessage("true")
 			return nil
 		},
 	}
@@ -184,7 +185,7 @@ func TestScoreCheckinNilIPInfo(t *testing.T) {
 			callCount++
 			switch callCount {
 			case 1: // isMaintenanceMode
-				*(dest[0].(*string)) = "false"
+				*(dest[0].(*json.RawMessage)) = json.RawMessage("false")
 				return nil
 			case 2: // hasUnresolvedAlert
 				*(dest[0].(*int)) = 0
@@ -223,7 +224,7 @@ func TestScoreCheckinDatacenterAlert(t *testing.T) {
 			callCount++
 			switch callCount {
 			case 1: // isMaintenanceMode
-				*(dest[0].(*string)) = "false"
+				*(dest[0].(*json.RawMessage)) = json.RawMessage("false")
 				return nil
 			case 2: // hasUnresolvedAlert
 				*(dest[0].(*int)) = 0

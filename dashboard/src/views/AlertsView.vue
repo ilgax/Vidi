@@ -141,6 +141,9 @@ function handleWsAlert(data: unknown) {
   const a = data as Alert
   if (!alerts.value.find(x => x.id === a.id)) {
     alerts.value.unshift(a)
+    if (alerts.value.length > 500) {
+      alerts.value = alerts.value.slice(0, 500)
+    }
   }
 }
 

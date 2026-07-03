@@ -24,7 +24,7 @@ if (dsn) {
         blockAllMedia: true,
       }),
     ],
-    tracesSampleRate: 1.0,
+    tracesSampleRate: Number(import.meta.env.VITE_SENTRY_TRACES_SAMPLE_RATE ?? "0.1"),
     replaysSessionSampleRate: 0,
     replaysOnErrorSampleRate: 1.0,
   });

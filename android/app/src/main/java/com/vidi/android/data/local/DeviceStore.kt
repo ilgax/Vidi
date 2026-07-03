@@ -19,6 +19,7 @@ class DeviceStore(private val context: Context) {
         val PUSH_TOKEN = stringPreferencesKey("push_token")
         val LOCKED_UNTIL = stringPreferencesKey("locked_until")
         val LOCK_IMAGE_URL = stringPreferencesKey("lock_image_url")
+        val LOCK_MESSAGE = stringPreferencesKey("lock_message")
         val DEV_MODE = booleanPreferencesKey("dev_mode")
     }
 
@@ -27,6 +28,7 @@ class DeviceStore(private val context: Context) {
     val pushTokenFlow: Flow<String?> = context.dataStore.data.map { it[PUSH_TOKEN] }
     val lockedUntilFlow: Flow<String?> = context.dataStore.data.map { it[LOCKED_UNTIL] }
     val lockImageUrlFlow: Flow<String?> = context.dataStore.data.map { it[LOCK_IMAGE_URL] }
+    val lockMessageFlow: Flow<String?> = context.dataStore.data.map { it[LOCK_MESSAGE] }
     val devModeFlow: Flow<Boolean> = context.dataStore.data.map { it[DEV_MODE] ?: false }
 
     suspend fun saveDeviceData(deviceId: String, status: String) {
@@ -48,13 +50,18 @@ class DeviceStore(private val context: Context) {
         }
     }
 
-    suspend fun saveLockState(until: String, imageUrl: String? = null) {
+    suspend fun saveLockState(until: String, imageUrl: String? = null, message: String? = null) {
         context.dataStore.edit { prefs ->
             prefs[LOCKED_UNTIL] = until
             if (imageUrl != null) {
                 prefs[LOCK_IMAGE_URL] = imageUrl
             } else {
                 prefs.remove(LOCK_IMAGE_URL)
+            }
+            if (message != null) {
+                prefs[LOCK_MESSAGE] = message
+            } else {
+                prefs.remove(LOCK_MESSAGE)
             }
         }
     }
@@ -69,6 +76,7 @@ class DeviceStore(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs.remove(LOCKED_UNTIL)
             prefs.remove(LOCK_IMAGE_URL)
+            prefs.remove(LOCK_MESSAGE)
         }
     }
 

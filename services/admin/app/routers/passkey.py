@@ -58,7 +58,7 @@ try:
     )
 except ImportError as exc:  # pragma: no cover
     raise RuntimeError(
-        "webauthn package is required: pip install webauthn==2.2.0"
+        "webauthn package is required: pip install webauthn==2.7.1"
     ) from exc
 
 logger = logging.getLogger(__name__)

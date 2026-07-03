@@ -223,6 +223,7 @@ func HandleTeacherDeleteDevice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	go auditEvent(context.Background(), t.ID.String(), t.Role, "device_delete", "device", deviceID.String())
+	deviceToStudentCache.Delete(deviceID)
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": deviceID.String()})
 }
 
@@ -353,6 +354,8 @@ func HandleTeacherUnlockDevice(w http.ResponseWriter, r *http.Request) {
 // newHTTPRequest is a variable so tests can inject a failing constructor.
 var newHTTPRequest = http.NewRequestWithContext
 
+var mdmHTTPClient = &http.Client{Timeout: 10 * time.Second}
+
 func sendDeviceLockCommand(ctx context.Context, deviceID uuid.UUID, udid, platform string, pushToken *string, lockedUntil time.Time, message, imageURL *string) {
 	switch platform {
 	case "ios":
@@ -365,7 +368,7 @@ func sendDeviceLockCommand(ctx context.Context, deviceID uuid.UUID, udid, platfo
 		if nanomdmApiKey != "" {
 			req.SetBasicAuth("nanomdm", nanomdmApiKey)
 		}
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := mdmHTTPClient.Do(req)
 		if err != nil {
 			slog.Error("lock: MDM enqueue failed", "udid", udid, "err", err)
 			return
