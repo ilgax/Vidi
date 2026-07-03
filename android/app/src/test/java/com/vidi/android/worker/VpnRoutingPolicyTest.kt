@@ -101,9 +101,9 @@ class PacketBuilderTest {
         // Protocol should be UDP (17)
         assertEquals(17, resp[9].toInt() and 0xFF)
 
-        // IP checksum should be valid
+        // IP checksum should be valid (0 when checksum is embedded in header)
         val ipHeader = resp.copyOfRange(0, 20)
-        assertEquals(0xFFFF, PacketBuilder.ipChecksum(ipHeader))
+        assertEquals(0, PacketBuilder.ipChecksum(ipHeader))
     }
 
     // ── buildTcpReset ─────────────────────────────────────────────────────────
