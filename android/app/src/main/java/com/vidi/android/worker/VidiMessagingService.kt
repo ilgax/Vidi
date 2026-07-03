@@ -40,7 +40,7 @@ class VidiMessagingService : FirebaseMessagingService() {
     private fun handleLock(until: String?, customMsg: String?, imageUrl: String?) {
         val deviceStore = DeviceStore(applicationContext)
         scope.launch {
-            deviceStore.saveLockState(until ?: "indefinite", imageUrl)
+            deviceStore.saveLockState(until ?: "indefinite", imageUrl, customMsg)
 
             // On Android 10+ (API 29+), background startActivity() is blocked by the OS.
             // The approved pattern is to post a high-priority notification with a

@@ -17,25 +17,45 @@ repos:
 
   - repo: local
     hooks:
-      - id: goimports
-        name: goimports
-        entry: go run golang.org/x/tools/cmd/goimports@latest -w
+      - id: goimports-core
+        name: goimports core
+        entry: go -C services/core run golang.org/x/tools/cmd/goimports@latest -w .
         language: system
         types: [go]
-      - id: ineffassign
-        name: ineffassign
-        entry: go run github.com/gordonklaus/ineffassign@latest
+        files: ^services/core/
+        pass_filenames: false
+      - id: goimports-dns
+        name: goimports dns
+        entry: go -C services/dns run golang.org/x/tools/cmd/goimports@latest -w .
         language: system
         types: [go]
+        files: ^services/dns/
+        pass_filenames: false
+      - id: ineffassign-core
+        name: ineffassign core
+        entry: go -C services/core run github.com/gordonklaus/ineffassign@latest ./...
+        language: system
+        types: [go]
+        files: ^services/core/
+        pass_filenames: false
+      - id: ineffassign-dns
+        name: ineffassign dns
+        entry: go -C services/dns run github.com/gordonklaus/ineffassign@latest ./...
+        language: system
+        types: [go]
+        files: ^services/dns/
+        pass_filenames: false
       - id: go-vet-core
         name: go vet core
         entry: go -C services/core vet ./...
         language: system
         types: [go]
+        files: ^services/core/
         pass_filenames: false
       - id: go-vet-dns
         name: go vet dns
         entry: go -C services/dns vet ./...
         language: system
         types: [go]
+        files: ^services/dns/
         pass_filenames: false

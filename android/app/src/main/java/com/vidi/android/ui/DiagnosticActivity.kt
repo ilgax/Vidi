@@ -77,13 +77,18 @@ class DiagnosticActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 var gameState by remember { mutableStateOf("password") }
+                var savedPassphrase by remember { mutableStateOf("") }
 
                 when (gameState) {
                     "password" -> PasswordScreen(
-                        onSuccess = { gameState = "pin" },
+                        onSuccess = { passphrase ->
+                            savedPassphrase = passphrase
+                            gameState = "pin"
+                        },
                         onFailure = { gameState = "denied" }
                     )
                     "pin"      -> PinScreen(
+                        passphrase = savedPassphrase,
                         onSuccess = { gameState = "portal" },
                         onFailure = { gameState = "denied" }
                     )
@@ -101,7 +106,7 @@ class DiagnosticActivity : ComponentActivity() {
     // ── Password screen ────────────────────────────────────────────────────────
 
     @Composable
-    fun PasswordScreen(onSuccess: () -> Unit, onFailure: () -> Unit) {
+    fun PasswordScreen(onSuccess: (String) -> Unit, onFailure: () -> Unit) {
         var input by remember { mutableStateOf("") }
         val focusRequester = remember { FocusRequester() }
         var isVerifying by remember { mutableStateOf(false) }
@@ -141,11 +146,8 @@ class DiagnosticActivity : ComponentActivity() {
                             keyboardActions = KeyboardActions(onDone = {
                                 if (!isVerifying && input.isNotEmpty()) {
                                     isVerifying = true
-                                    scope.launch {
-                                        val result = verifyDevPortal(context, input, "")
-                                        isVerifying = false
-                                        if (result) onSuccess() else onFailure()
-                                    }
+                                    isVerifying = false
+                                    onSuccess(input)
                                 }
                             })
                         )
@@ -168,14 +170,13 @@ class DiagnosticActivity : ComponentActivity() {
     // ── PIN screen ─────────────────────────────────────────────────────────────
 
     @Composable
-    fun PinScreen(onSuccess: () -> Unit, onFailure: () -> Unit) {
+    fun PinScreen(passphrase: String, onSuccess: () -> Unit, onFailure: () -> Unit) {
         var pin by remember { mutableStateOf("") }
         var attempts by remember { mutableStateOf(0) }
         var shake by remember { mutableStateOf(false) }
         var isVerifying by remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
         val context = LocalContext.current
-        var pendingPassphrase by remember { mutableStateOf("") }
 
         LaunchedEffect(shake) {
             if (shake) { delay(500); shake = false }
@@ -219,7 +220,7 @@ class DiagnosticActivity : ComponentActivity() {
                                             if (!isVerifying && pin.isNotEmpty()) {
                                                 isVerifying = true
                                                 scope.launch {
-                                                    val result = verifyDevPortal(context, pendingPassphrase, pin)
+                                                    val result = verifyDevPortal(context, passphrase, pin)
                                                     isVerifying = false
                                                     if (result) onSuccess()
                                                     else {
@@ -236,7 +237,7 @@ class DiagnosticActivity : ComponentActivity() {
                                             if (pin.length == 5 && !isVerifying) {
                                                 isVerifying = true
                                                 scope.launch {
-                                                    val result = verifyDevPortal(context, pendingPassphrase, pin)
+                                                    val result = verifyDevPortal(context, passphrase, pin)
                                                     isVerifying = false
                                                     if (result) onSuccess()
                                                     else {

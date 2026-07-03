@@ -321,12 +321,16 @@ func MustMarshal(v interface{}) []byte {
 }
 
 func IsMaintenanceMode(ctx context.Context) (bool, error) {
-	var val string
-	err := db.Pool.QueryRow(ctx, "SELECT value FROM system_settings WHERE key = 'maintenance_mode'").Scan(&val)
+	var raw json.RawMessage
+	err := db.Pool.QueryRow(ctx, "SELECT value FROM system_settings WHERE key = 'maintenance_mode'").Scan(&raw)
 	if err != nil {
 		return false, err
 	}
-	return val == "true", nil
+	var enabled bool
+	if err := json.Unmarshal(raw, &enabled); err != nil {
+		return false, err
+	}
+	return enabled, nil
 }
 
 var heartbeatTimeout = envInt("HEARTBEAT_TIMEOUT_MINUTES", 30)

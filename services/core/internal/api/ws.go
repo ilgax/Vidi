@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,11 +21,37 @@ import (
 var maxWSConnsPerTeacher = envInt("MAX_WS_CONNS_PER_TEACHER", 5)
 
 var upgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool {
-		return true // Nginx handles CORS
-	},
+	CheckOrigin:     checkWSOrigin,
 	ReadBufferSize:  1024,
 	WriteBufferSize: 1024,
+}
+
+// checkWSOrigin validates the WebSocket Origin header against configured
+// allowed origins. Falls back to allowing localhost for development.
+func checkWSOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true // Non-browser clients (e.g. curl) don't send Origin
+	}
+	origin = strings.TrimRight(origin, "/")
+
+	allowed := strings.Split(os.Getenv("WS_ALLOWED_ORIGINS"), ",")
+	for _, a := range allowed {
+		a = strings.TrimSpace(a)
+		if a != "" && strings.TrimRight(a, "/") == origin {
+			return true
+		}
+	}
+
+	// Allow localhost for development
+	for _, dev := range []string{"http://localhost:5173", "http://127.0.0.1:5173"} {
+		if origin == dev {
+			return true
+		}
+	}
+
+	slog.Warn("ws: origin rejected", "origin", origin)
+	return false
 }
 
 type Client struct {

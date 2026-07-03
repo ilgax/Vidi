@@ -31,13 +31,15 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val lockedUntil = deviceStore.lockedUntilFlow.first()
             if (lockedUntil != null) {
+                val lockMessage = deviceStore.lockMessageFlow.first()
+                val lockImageUrl = deviceStore.lockImageUrlFlow.first()
                 if (lockedUntil == "indefinite") {
-                    startLockActivity(lockedUntil)
+                    startLockActivity(lockedUntil, lockMessage, lockImageUrl)
                 } else {
                     try {
                         val until = ZonedDateTime.parse(lockedUntil)
                         if (until.isAfter(ZonedDateTime.now())) {
-                            startLockActivity(lockedUntil)
+                            startLockActivity(lockedUntil, lockMessage, lockImageUrl)
                         } else {
                             deviceStore.clearLockState()
                         }
@@ -68,9 +70,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun startLockActivity(until: String) {
+    private fun startLockActivity(until: String, message: String? = null, imageUrl: String? = null) {
         val intent = Intent(this, LockActivity::class.java).apply {
             putExtra("until", until)
+            if (message != null) putExtra("message", message)
+            if (imageUrl != null) putExtra("image_url", imageUrl)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         startActivity(intent)

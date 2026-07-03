@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -121,13 +122,13 @@ func TestPokeDevice(t *testing.T) {
 
 // ── mock primitives ───────────────────────────────────────────────────────────
 
-// mockRow scans a single string value. Used by TestRunMonitorTask (maintenance ON).
+// mockRow scans a single json.RawMessage value. Used by TestRunMonitorTask (maintenance ON).
 type mockRow struct {
-	val string
+	val []byte
 }
 
 func (m *mockRow) Scan(dest ...any) error {
-	*dest[0].(*string) = m.val
+	*dest[0].(*json.RawMessage) = m.val
 	return nil
 }
 
@@ -225,7 +226,7 @@ func (m *mockDB) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, error) 
 	return nil, nil
 }
 func (m *mockDB) QueryRow(_ context.Context, _ string, _ ...any) pgx.Row {
-	return &mockRow{val: "true"}
+	return &mockRow{val: json.RawMessage("true")}
 }
 func (m *mockDB) Ping(_ context.Context) error { return nil }
 func (m *mockDB) Close()                       {}

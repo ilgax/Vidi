@@ -41,4 +41,8 @@ rclone check "${TEMP_DIR}/${BACKUP_NAME}" "vidi-r2:${R2_BUCKET_NAME}/backups/${B
 echo "[$(date)] Upload verified, cleaning up..."
 rm "${TEMP_DIR}/${BACKUP_NAME}"
 
+# 5. Prune backups older than 7 days from R2
+echo "[$(date)] Pruning backups older than 7 days..."
+rclone delete "vidi-r2:${R2_BUCKET_NAME}/backups/" --min-age 7d || echo "[$(date)] WARNING: prune failed, continuing"
+
 echo "[$(date)] Backup successful: ${BACKUP_NAME}"

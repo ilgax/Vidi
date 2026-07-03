@@ -36,6 +36,69 @@ func testToken(deviceUUID string) string {
 	return fmt.Sprintf("v1.%s.%s", deviceUUID, hex.EncodeToString(mac.Sum(nil)))
 }
 
+// TestVerifyDeviceToken_CanonicalFormat verifies that verifyDeviceToken
+// accepts tokens generated with the canonical v1.<uuid>.<hmac> format
+// using the same HMAC-SHA256 algorithm as the core security package.
+// This guards against drift between the DNS and core implementations.
+func TestVerifyDeviceToken_CanonicalFormat(t *testing.T) {
+	token := testToken(testDeviceUUID)
+
+	id, err := verifyDeviceToken(token, testSecret, "")
+	if err != nil {
+		t.Fatalf("verifyDeviceToken failed: %v", err)
+	}
+	if id != testDeviceUUID {
+		t.Errorf("device ID mismatch: got=%s, want=%s", id, testDeviceUUID)
+	}
+}
+
+func TestVerifyDeviceToken_FallbackSecret(t *testing.T) {
+	fallback := "old-fallback-secret"
+	token := testToken(testDeviceUUID)
+
+	// Token was generated with testSecret; verify fallback also works
+	oldToken := fmt.Sprintf("v1.%s.%s", testDeviceUUID, func() string {
+		mac := hmac.New(sha256.New, []byte(fallback))
+		mac.Write([]byte(fmt.Sprintf("v1.%s", testDeviceUUID)))
+		return hex.EncodeToString(mac.Sum(nil))
+	}())
+
+	id, err := verifyDeviceToken(oldToken, "wrong-primary", fallback)
+	if err != nil {
+		t.Fatalf("fallback verification failed: %v", err)
+	}
+	if id != testDeviceUUID {
+		t.Errorf("device ID mismatch: got=%s, want=%s", id, testDeviceUUID)
+	}
+
+	// Primary should still work
+	_, err = verifyDeviceToken(token, testSecret, fallback)
+	if err != nil {
+		t.Fatalf("primary verification failed: %v", err)
+	}
+}
+
+func TestVerifyDeviceToken_Invalid(t *testing.T) {
+	tests := []struct {
+		name  string
+		token string
+	}{
+		{"malformed", "not-a-token"},
+		{"two parts", "v1.just-two-parts"},
+		{"wrong prefix", "v2.uuid.sig"},
+		{"bad signature", "v1." + testDeviceUUID + ".deadbeef"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := verifyDeviceToken(tc.token, testSecret, "")
+			if err == nil {
+				t.Error("expected error, got nil")
+			}
+		})
+	}
+}
+
 func TestValidateSecretKey(t *testing.T) {
 	tests := []struct {
 		name    string
