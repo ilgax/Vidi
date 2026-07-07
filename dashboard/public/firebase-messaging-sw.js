@@ -9,8 +9,6 @@
  * Also update the importScripts version to match the firebase package you installed.
  */
 
-import firebase from "firebase/compat/app";
-
 // TODO: Self-host the Firebase SDK files to eliminate the supply-chain risk
 // from loading external scripts via importScripts. The version is pinned
 // (12.11.0) but gstatic.com could still serve compromised content.

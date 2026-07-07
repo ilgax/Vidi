@@ -1,0 +1,83 @@
+name: vidi-backup-integration
+
+services:
+  source-db:
+    image: timescale/timescaledb:latest-pg16
+    environment:
+      POSTGRES_DB: vidi
+      POSTGRES_USER: vidi
+      POSTGRES_PASSWORD: source-password
+    volumes:
+      - ./fixtures/source-init.sql:/docker-entrypoint-initdb.d/01-source.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vidi -d vidi"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  restore-db:
+    image: timescale/timescaledb:latest-pg16
+    environment:
+      POSTGRES_PASSWORD: restore-password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  minio:
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: integration-access
+      MINIO_ROOT_PASSWORD: integration-secret
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent http://localhost:9000/minio/health/live"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  backup-test:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    command: ["bash", "/tests/backup-integration.sh"]
+    environment:
+      POSTGRES_HOST: source-db
+      POSTGRES_USER: vidi
+      POSTGRES_PASSWORD: source-password
+      POSTGRES_DB: vidi
+      NANOMDM_POSTGRES_DB: nanomdm
+      R2_BUCKET_NAME: vidi-test-backups
+      R2_ACCESS_KEY_ID: integration-access
+      R2_SECRET_ACCESS_KEY: integration-secret
+      R2_ENDPOINT: http://minio:9000
+      R2_PROVIDER: Minio
+      R2_FORCE_PATH_STYLE: "true"
+      BACKUP_R2_PREFIX: prod
+      BACKUP_PING_URL: http://minio:9000/minio/health/live#
+      BACKUP_VERIFY_PING_URL: http://minio:9000/minio/health/live#
+      VIDI_RELEASE: integration-test
+      BACKUP_ENV_FILE: /fixtures/recovery.env
+      BACKUP_FCM_FILE: /fixtures/missing-fcm.json
+      BACKUP_CA_CERT_FILE: /fixtures/missing-ca.crt
+      BACKUP_CA_KEY_FILE: /fixtures/missing-ca.key
+      BACKUP_STATE_DIR: /state
+      BACKUP_LAST_SUCCESS_FILE: /state/last-success
+      RESTORE_POSTGRES_HOST: restore-db
+      RESTORE_POSTGRES_USER: postgres
+      RESTORE_POSTGRES_PASSWORD: restore-password
+    volumes:
+      - ./backup-integration.sh:/tests/backup-integration.sh:ro
+      - ./fixtures:/fixtures:ro
+      - integration-state:/state
+    depends_on:
+      source-db:
+        condition: service_healthy
+      restore-db:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+
+volumes:
+  integration-state:

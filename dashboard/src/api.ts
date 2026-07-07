@@ -1,5 +1,7 @@
 import axios from 'axios'
 
+export const TOKEN_REFRESHED_EVENT = 'vidi:token-refreshed'
+
 const api = axios.create({ baseURL: '/api' })
 
 // Attach JWT and optional impersonation header on every request
@@ -17,7 +19,10 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (r) => {
     const newToken = r.headers['x-new-token']
-    if (newToken) localStorage.setItem('token', newToken)
+    if (newToken) {
+      localStorage.setItem('token', newToken)
+      window.dispatchEvent(new CustomEvent<string>(TOKEN_REFRESHED_EVENT, { detail: newToken }))
+    }
     return r
   },
   (err) => {

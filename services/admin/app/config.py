@@ -93,7 +93,7 @@ class Settings(BaseSettings):
     NANOMDM_API_KEY: str = ""
 
     # Internal URL for NanoMDM management API (used for sending APNS pushes)
-    NANOMDM_API_URL: str = "http://nanomdm:9000"
+    NANOMDM_API_URL: str = "http://mdm:9000"
 
     # Apple Push Notification service topic (e.g. com.apple.mgmt.External.<guid>)
     # Required for real-time MDM commands (lock/wipe) and reliable monitoring.

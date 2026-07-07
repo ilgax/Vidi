@@ -123,10 +123,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter, RouterLink, RouterView } from 'vue-router'
 import { useAuthStore } from './stores/auth'
 import { useWsStore } from './stores/ws'
+import { TOKEN_REFRESHED_EVENT } from './api'
 import { useTheme } from './composables/useTheme'
 import { onForegroundMessage } from './firebase'
 import ToastContainer from './components/ToastContainer.vue'
@@ -137,6 +138,10 @@ const wsStore = useWsStore()
 const route = useRoute()
 const router = useRouter()
 const { isDark, toggle } = useTheme()
+
+function handleTokenRefreshed(event: Event): void {
+  auth.setToken((event as CustomEvent<string>).detail)
+}
 
 // Drive the single shared WebSocket connection from here.
 // When a token is available (login or page-refresh restore), connect.
@@ -164,7 +169,8 @@ onForegroundMessage((payload) => {
   toastTimer = setTimeout(() => { fcmToast.value = null }, 6000)
 })
 
-onMounted(() => {})
+onMounted(() => window.addEventListener(TOKEN_REFRESHED_EVENT, handleTokenRefreshed))
+onUnmounted(() => window.removeEventListener(TOKEN_REFRESHED_EVENT, handleTokenRefreshed))
 
 const showNav = computed(() => route.meta.public !== true && !!auth.user)
 const effectiveRole = computed(() => auth.impersonateUser?.role ?? auth.user?.role)

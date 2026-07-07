@@ -4,7 +4,9 @@ ARG RCLONE_VERSION=1.74.3
 ARG RCLONE_SHA256=408cde598307dedc26b7108553cb2147a8d2d12853100447e802f47454582ecc
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
+    age \
     curl \
+    jq \
     unzip \
     ca-certificates \
     && curl -fsSL -o /tmp/rclone.deb \
@@ -15,9 +17,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
+COPY backupctl /usr/local/bin/backupctl
+COPY backup-entrypoint.sh /usr/local/bin/backup-entrypoint
 COPY backup.sh .
-RUN chmod +x backup.sh
+RUN chmod +x /usr/local/bin/backupctl /usr/local/bin/backup-entrypoint backup.sh \
+    && mkdir -p /var/lib/vidi-backup /restore-output \
+    && chown -R 1000:1000 /var/lib/vidi-backup /restore-output
 
-USER 1000
-
-CMD ["./backup.sh"]
+ENTRYPOINT ["backup-entrypoint"]
+CMD ["backupctl", "create"]

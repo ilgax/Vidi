@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -262,5 +263,17 @@ func TestScoreCheckinDatacenterAlert(t *testing.T) {
 	}
 	if score >= 4 {
 		t.Error("expected no alert for score below threshold with same country")
+	}
+}
+
+func TestAlertInsertSerializesPerDevice(t *testing.T) {
+	if !strings.Contains(insertAlertSQL, "pg_advisory_xact_lock") {
+		t.Fatal("alert insert must serialize competing inserts for the same device")
+	}
+	if !strings.Contains(insertAlertSQL, "resolved_at IS NULL") {
+		t.Fatal("alert insert must reject a second unresolved alert")
+	}
+	if strings.Index(insertAlertSQL, "pg_advisory_xact_lock") > strings.Index(insertAlertSQL, "WHERE NOT EXISTS") {
+		t.Fatal("device lock must be acquired before checking unresolved alerts")
 	}
 }

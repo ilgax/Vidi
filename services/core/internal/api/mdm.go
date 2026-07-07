@@ -7,7 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/x509"
-	"encoding/hex"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -27,7 +27,7 @@ import (
 )
 
 var (
-	nanomdmApiUrl     = envOr("NANOMDM_API_URL", "http://nanomdm:9000")
+	nanomdmApiUrl     = envOr("NANOMDM_API_URL", "http://mdm:9000")
 	nanomdmApiKey     = os.Getenv("NANOMDM_API_KEY")
 	nanomdmWebhookKey = os.Getenv("NANOMDM_WEBHOOK_KEY")
 )
@@ -46,7 +46,7 @@ type MdmEvent struct {
 }
 
 // verifyWebhookSignature validates the X-Hmac-Signature header sent by NanoMDM.
-// Format: "sha256=<hex HMAC-SHA256 of the raw request body>".
+// Format: Base64-encoded HMAC-SHA256 of the raw request body.
 // Fails closed when the shared secret is unset.
 func verifyWebhookSignature(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	if nanomdmWebhookKey == "" {
@@ -56,12 +56,7 @@ func verifyWebhookSignature(w http.ResponseWriter, r *http.Request) ([]byte, boo
 	}
 
 	sigHeader := r.Header.Get("X-Hmac-Signature")
-	const prefix = "sha256="
-	if !strings.HasPrefix(sigHeader, prefix) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return nil, false
-	}
-	given, err := hex.DecodeString(strings.TrimPrefix(sigHeader, prefix))
+	given, err := base64.StdEncoding.DecodeString(sigHeader)
 	if err != nil {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return nil, false

@@ -80,7 +80,7 @@ func TestLookupCache_Miss(t *testing.T) {
 	cache = make(map[string]cEntry)
 	cacheMu.Unlock()
 
-	_, ok := lookupCache("nonexistent")
+	_, _, ok := lookupCache("nonexistent")
 	if ok {
 		t.Error("expected cache miss for nonexistent key")
 	}
@@ -91,7 +91,7 @@ func TestLookupCache_Hit(t *testing.T) {
 	cache["hit-key"] = cEntry{data: []byte("cached"), created: time.Now(), ttl: 5 * time.Minute}
 	cacheMu.Unlock()
 
-	data, ok := lookupCache("hit-key")
+	data, _, ok := lookupCache("hit-key")
 	if !ok {
 		t.Fatal("expected cache hit")
 	}
@@ -105,7 +105,7 @@ func TestLookupCache_Expired(t *testing.T) {
 	cache["expired-key"] = cEntry{data: []byte("old"), created: time.Now().Add(-10 * time.Minute), ttl: 1 * time.Minute}
 	cacheMu.Unlock()
 
-	_, ok := lookupCache("expired-key")
+	_, _, ok := lookupCache("expired-key")
 	if ok {
 		t.Error("expected cache miss for expired entry")
 	}

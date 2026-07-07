@@ -8,7 +8,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/hex"
+	"encoding/base64"
 	"encoding/pem"
 	"math/big"
 	"net/http"
@@ -49,7 +49,7 @@ func identityCertFor(t *testing.T, id uuid.UUID) string {
 func mdmWebhookSig(req *http.Request, body, key string) {
 	mac := hmac.New(sha256.New, []byte(key))
 	mac.Write([]byte(body))
-	req.Header.Set("X-Hmac-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	req.Header.Set("X-Hmac-Signature", base64.StdEncoding.EncodeToString(mac.Sum(nil)))
 }
 
 func TestHandleMdmEventMissingKey(t *testing.T) {
@@ -75,7 +75,7 @@ func TestHandleMdmEventBadSignature(t *testing.T) {
 
 	body := `{"topic":"mdm.Authenticate","enrollment_id":"test-udid"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event", bodyFromString(body))
-	req.Header.Set("X-Hmac-Signature", "sha256=deadbeef")
+	req.Header.Set("X-Hmac-Signature", base64.StdEncoding.EncodeToString([]byte("bad-signature")))
 	w := httptest.NewRecorder()
 
 	HandleMdmEvent(w, req)

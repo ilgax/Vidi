@@ -29,6 +29,7 @@ import (
 	sentryhttp "github.com/getsentry/sentry-go/http"
 	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/net/publicsuffix"
 )
 
 // ── Config ────────────────────────────────────────────────────────────────────
@@ -180,7 +181,7 @@ var (
 	cacheStores int64
 )
 
-func lookupCache(key string) ([]byte, bool) {
+func lookupCache(key string) ([]byte, time.Duration, bool) {
 	cacheMu.Lock()
 	defer cacheMu.Unlock()
 
@@ -189,19 +190,47 @@ func lookupCache(key string) ([]byte, bool) {
 		metricsMu.Lock()
 		cacheMisses++
 		metricsMu.Unlock()
-		return nil, false
+		return nil, 0, false
 	}
 	if time.Since(e.created) > e.ttl {
 		delete(cache, key)
 		metricsMu.Lock()
 		cacheMisses++
 		metricsMu.Unlock()
-		return nil, false
+		return nil, 0, false
 	}
 	metricsMu.Lock()
 	cacheHits++
 	metricsMu.Unlock()
-	return e.data, true
+	return e.data, time.Since(e.created), true
+}
+
+func prepareCachedResponse(data []byte, age time.Duration, queryID uint16) ([]byte, error) {
+	msg := new(dns.Msg)
+	msg.Data = append([]byte(nil), data...)
+	if err := msg.Unpack(); err != nil {
+		return nil, err
+	}
+
+	msg.ID = queryID
+	ageSeconds := uint32(age / time.Second)
+	for _, section := range [][]dns.RR{msg.Answer, msg.Ns, msg.Extra} {
+		for _, rr := range section {
+			header := rr.Header()
+			if header == nil {
+				continue
+			}
+			if header.TTL > ageSeconds {
+				header.TTL -= ageSeconds
+			} else {
+				header.TTL = 0
+			}
+		}
+	}
+	if err := msg.Pack(); err != nil {
+		return nil, err
+	}
+	return append([]byte(nil), msg.Data...), nil
 }
 
 func storeCache(key string, data []byte, ttl time.Duration) {
@@ -293,13 +322,23 @@ func refreshBlocks() bool {
 		return false
 	}
 	defer rows.Close()
+	return replaceBlockMaps(rows)
+}
 
+type blockRows interface {
+	Next() bool
+	Scan(dest ...any) error
+	Err() error
+}
+
+func replaceBlockMaps(rows blockRows) bool {
 	gb := make(map[string]struct{})
 	db := make(map[string]map[string]struct{})
 	for rows.Next() {
 		var domain, deviceID string
 		if err := rows.Scan(&domain, &deviceID); err != nil {
-			continue
+			slog.Error("blocks: row scan failed", "err", err)
+			return false
 		}
 		domain = strings.ToLower(domain)
 		if db[deviceID] == nil {
@@ -309,6 +348,7 @@ func refreshBlocks() bool {
 	}
 	if err := rows.Err(); err != nil {
 		slog.Error("blocks: rows iteration error", "err", err)
+		return false
 	}
 
 	blockMu.Lock()
@@ -336,12 +376,12 @@ func isBlocked(deviceID, domain string) bool {
 }
 
 func rootDomain(name string) string {
-	name = strings.TrimSuffix(name, ".")
-	parts := strings.Split(name, ".")
-	if len(parts) <= 2 {
-		return strings.ToLower(name)
+	name = strings.ToLower(strings.TrimSuffix(name, "."))
+	registrable, err := publicsuffix.EffectiveTLDPlusOne(name)
+	if err != nil {
+		return name
 	}
-	return strings.ToLower(strings.Join(parts[len(parts)-2:], "."))
+	return registrable
 }
 
 // ── Upstream forwarding ───────────────────────────────────────────────────────
@@ -614,13 +654,21 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cKey := fmt.Sprintf("%s_%d", strings.ToLower(msg.Question[0].Header().Name), dns.RRToType(msg.Question[0]))
-	if cached, ok := lookupCache(cKey); ok {
-		if !seen(deviceID, domain) {
-			queueLog(deviceID, domain, clientIP, false)
+	if cached, age, ok := lookupCache(cKey); ok {
+		prepared, prepErr := prepareCachedResponse(cached, age, msg.ID)
+		if prepErr != nil {
+			slog.Warn("cache: invalid cached DNS response", "key", cKey, "err", prepErr)
+			cacheMu.Lock()
+			delete(cache, cKey)
+			cacheMu.Unlock()
+		} else {
+			if !seen(deviceID, domain) {
+				queueLog(deviceID, domain, clientIP, false)
+			}
+			w.Header().Set("Content-Type", "application/dns-message")
+			_, _ = w.Write(prepared)
+			return
 		}
-		w.Header().Set("Content-Type", "application/dns-message")
-		_, _ = w.Write(cached)
-		return
 	}
 
 	reply, err := forwardUpstream(msg)

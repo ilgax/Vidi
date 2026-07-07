@@ -7,6 +7,10 @@ on:
       - 'services/core/**'
       - 'services/dns/**'
       - 'services/admin/**'
+      - 'scripts/**'
+      - 'deploy/**'
+      - 'docs/backup-*.md'
+      - 'docs/backup-*.env.example'
       - '.github/workflows/test.yml'
   pull_request:
     branches: [master]
@@ -62,3 +66,15 @@ jobs:
 
       - name: Run tests
         run: python -m pytest tests/ -v --cov=app --cov-report=term
+
+  backup-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build and exercise encrypted backup recovery
+        run: docker compose -f scripts/tests/backup-compose.yml up --build --abort-on-container-exit --exit-code-from backup-test
+
+      - name: Remove disposable recovery environment
+        if: always()
+        run: docker compose -f scripts/tests/backup-compose.yml down --volumes --remove-orphans

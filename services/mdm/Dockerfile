@@ -10,8 +10,10 @@ RUN go build -o /nanomdm ./cmd/nanomdm
 
 # ── Runtime image ──────────────────────────────────────────────────────────────
 FROM alpine:3.22
-RUN apk add --no-cache netcat-openbsd
+RUN apk add --no-cache netcat-openbsd postgresql-client
 COPY --from=builder /nanomdm /nanomdm
+COPY --from=builder /build/storage/pgsql/schema.sql /usr/local/share/nanomdm/schema.sql
+COPY init-db.sh /init-db.sh
 
 USER 65534
 

@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -135,6 +136,7 @@ func TestRootDomain(t *testing.T) {
 		{"instagram.com", "instagram.com"},
 		{"a.b.c.d.example.com.", "example.com"},
 		{"sub.sub.tiktok.com.", "tiktok.com"},
+		{"sub.school.co.uk.", "school.co.uk"},
 		{"localhost", "localhost"},
 	}
 	for _, c := range cases {
@@ -142,6 +144,37 @@ func TestRootDomain(t *testing.T) {
 		if got != c.want {
 			t.Errorf("rootDomain(%q) = %q, want %q", c.input, got, c.want)
 		}
+	}
+}
+
+func TestPrepareCachedResponseUsesCurrentIDAndAgesTTL(t *testing.T) {
+	query := new(dns.Msg)
+	query.ID = 7
+	dnsutil.SetQuestion(query, dnsutil.Fqdn("example.com"), dns.TypeA)
+	reply := new(dns.Msg)
+	dnsutil.SetReply(reply, query)
+	reply.Answer = []dns.RR{&dns.A{
+		Hdr: dns.Header{Name: "example.com.", Class: dns.ClassINET, TTL: 60},
+		A:   rdata.A{Addr: netip.MustParseAddr("192.0.2.1")},
+	}}
+	if err := reply.Pack(); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := prepareCachedResponse(reply.Data, 10*time.Second, 99)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := new(dns.Msg)
+	got.Data = data
+	if err := got.Unpack(); err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != 99 {
+		t.Fatalf("cached response ID = %d, want 99", got.ID)
+	}
+	if ttl := got.Answer[0].Header().TTL; ttl != 50 {
+		t.Fatalf("cached response TTL = %d, want 50", ttl)
 	}
 }
 
@@ -234,6 +267,59 @@ func TestIsBlocked_CaseInsensitive(t *testing.T) {
 		if !isBlocked("any-device", d) {
 			t.Errorf("mixed-case %q should be blocked (DNS is case-insensitive)", d)
 		}
+	}
+}
+
+type failingBlockRows struct {
+	rows      [][2]string
+	index     int
+	scanError error
+	rowsError error
+}
+
+func (r *failingBlockRows) Next() bool {
+	return r.index < len(r.rows)
+}
+
+func (r *failingBlockRows) Scan(dest ...any) error {
+	if r.scanError != nil {
+		return r.scanError
+	}
+	row := r.rows[r.index]
+	r.index++
+	*dest[0].(*string) = row[0]
+	*dest[1].(*string) = row[1]
+	return nil
+}
+
+func (r *failingBlockRows) Err() error {
+	return r.rowsError
+}
+
+func TestReplaceBlockMapsPreservesPreviousRulesOnScanFailure(t *testing.T) {
+	setBlocks(nil, map[string][]string{"device-1": {"existing.example"}})
+	rows := &failingBlockRows{
+		rows:      [][2]string{{"replacement.example", "device-1"}},
+		scanError: errors.New("scan failed"),
+	}
+
+	if replaceBlockMaps(rows) {
+		t.Fatal("refresh should fail on row scan error")
+	}
+	if !isBlocked("device-1", "existing.example") {
+		t.Fatal("failed refresh replaced the previous block map")
+	}
+}
+
+func TestReplaceBlockMapsPreservesPreviousRulesOnIterationFailure(t *testing.T) {
+	setBlocks(nil, map[string][]string{"device-1": {"existing.example"}})
+	rows := &failingBlockRows{rowsError: errors.New("iteration failed")}
+
+	if replaceBlockMaps(rows) {
+		t.Fatal("refresh should fail on row iteration error")
+	}
+	if !isBlocked("device-1", "existing.example") {
+		t.Fatal("failed refresh replaced the previous block map")
 	}
 }
 

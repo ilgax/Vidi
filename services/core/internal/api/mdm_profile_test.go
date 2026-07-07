@@ -206,6 +206,19 @@ func TestGenerateProfileXML(t *testing.T) {
 	}
 }
 
+func TestGenerateProfileXMLEscapesStudentName(t *testing.T) {
+	resetMdmProfileEnv()
+
+	profile := generateProfileXML(uuid.New(), "R&D <Admin>", []byte("fake-p12-data"), "en")
+
+	if !strings.Contains(profile, "R&amp;D &lt;Admin&gt;") {
+		t.Fatalf("profile XML did not escape student name: %s", profile)
+	}
+	if strings.Contains(profile, "R&D <Admin>") {
+		t.Fatal("profile XML contains raw student name")
+	}
+}
+
 func TestHandleMdmProfile_InvalidToken(t *testing.T) {
 	resetMdmProfileEnv()
 

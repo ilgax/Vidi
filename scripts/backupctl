@@ -1,0 +1,521 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+PROGRAM=${0##*/}
+STATE_DIR=${BACKUP_STATE_DIR:-/var/lib/vidi-backup}
+LAST_SUCCESS_FILE=${BACKUP_LAST_SUCCESS_FILE:-${STATE_DIR}/last-success}
+CURRENT_TEMP=""
+PING_URL=""
+RCLONE_REMOTE_NAME=vidir2
+
+log() {
+    local level=$1 event=$2 message=$3
+    message=${message//\\/\\\\}
+    message=${message//\"/\\\"}
+    printf '{"time":"%s","level":"%s","event":"%s","message":"%s"}\n' \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$level" "$event" "$message"
+}
+
+die() {
+    log error fatal "$*" >&2
+    return 1
+}
+
+require_command() {
+    command -v "$1" >/dev/null 2>&1 || die "required command missing: $1"
+}
+
+require_env() {
+    local name=$1
+    [ -n "${!name:-}" ] || die "required environment variable missing: $name"
+}
+
+validate_identifier() {
+    local name=$1 value=$2
+    [[ "$value" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "$name must be a PostgreSQL identifier"
+}
+
+sql_ident() {
+    local value=${1//\"/\"\"}
+    printf '"%s"' "$value"
+}
+
+sql_literal() {
+    local value=${1//\'/\'\'}
+    printf "'%s'" "$value"
+}
+
+ping_monitor() {
+    local suffix=${1:-}
+    [ -n "$PING_URL" ] || return 0
+    if ! curl --fail --silent --show-error --max-time 10 --retry 2 "${PING_URL}${suffix}" >/dev/null; then
+        log warning monitor "monitor ping failed: ${suffix:-success}" >&2
+    fi
+}
+
+cleanup() {
+    if [ -n "$CURRENT_TEMP" ] && [ -d "$CURRENT_TEMP" ]; then
+        rm -rf -- "$CURRENT_TEMP"
+    fi
+}
+
+on_exit() {
+    local rc=$?
+    trap - EXIT
+    if [ "$rc" -ne 0 ]; then
+        ping_monitor /fail
+        log error job "backup command failed with exit code $rc" >&2
+    fi
+    cleanup
+    exit "$rc"
+}
+
+configure_rclone() {
+    require_env R2_BUCKET_NAME
+    require_env R2_ACCESS_KEY_ID
+    require_env R2_SECRET_ACCESS_KEY
+    require_env R2_ENDPOINT
+    export RCLONE_CONFIG_VIDIR2_TYPE=s3
+    export RCLONE_CONFIG_VIDIR2_PROVIDER=${R2_PROVIDER:-Cloudflare}
+    export RCLONE_CONFIG_VIDIR2_ACCESS_KEY_ID=$R2_ACCESS_KEY_ID
+    export RCLONE_CONFIG_VIDIR2_SECRET_ACCESS_KEY=$R2_SECRET_ACCESS_KEY
+    export RCLONE_CONFIG_VIDIR2_ENDPOINT=$R2_ENDPOINT
+    export RCLONE_CONFIG_VIDIR2_ACL=private
+    export RCLONE_CONFIG_VIDIR2_FORCE_PATH_STYLE=${R2_FORCE_PATH_STYLE:-false}
+}
+
+remote_root() {
+    printf '%s:%s/%s' "$RCLONE_REMOTE_NAME" "$R2_BUCKET_NAME" "${BACKUP_R2_PREFIX:-prod}"
+}
+
+psql_source() {
+    local database=$1
+    shift
+    PGPASSWORD=$POSTGRES_PASSWORD psql \
+        --host "${POSTGRES_HOST:-postgres}" \
+        --port "${POSTGRES_PORT:-5432}" \
+        --username "$POSTGRES_USER" \
+        --dbname "$database" \
+        --no-psqlrc --set ON_ERROR_STOP=1 "$@"
+}
+
+copy_recovery_files() {
+    local destination=$1 env_file=${BACKUP_ENV_FILE:-/recovery/.env}
+    local fcm_file=${BACKUP_FCM_FILE:-/recovery/fcm_credentials.json}
+    local ca_cert=${BACKUP_CA_CERT_FILE:-/recovery/certs/vidi_ca.crt}
+    local ca_key=${BACKUP_CA_KEY_FILE:-/recovery/certs/vidi_ca.key}
+
+    [ -s "$env_file" ] || die "recovery environment file missing: $env_file"
+    install -m 600 "$env_file" "$destination/.env"
+
+    if [ -s "$fcm_file" ]; then
+        install -m 600 "$fcm_file" "$destination/fcm_credentials.json"
+    elif ! grep -Eq '^FCM_CREDENTIALS_JSON=.+$' "$env_file"; then
+        die "Firebase credentials missing from file and environment"
+    fi
+
+    if [ -s "$ca_cert" ] && [ -s "$ca_key" ]; then
+        install -m 600 "$ca_cert" "$destination/vidi_ca.crt"
+        install -m 600 "$ca_key" "$destination/vidi_ca.key"
+    elif ! grep -Eq '^CA_CERT_PEM=.+$' "$env_file" || ! grep -Eq '^CA_KEY_PEM=.+$' "$env_file"; then
+        die "Vidi CA certificate or private key missing"
+    fi
+}
+
+dump_database() {
+    local database=$1 output=$2
+    log info dump "dumping database $database"
+    PGPASSWORD=$POSTGRES_PASSWORD pg_dump \
+        --host "${POSTGRES_HOST:-postgres}" \
+        --port "${POSTGRES_PORT:-5432}" \
+        --username "$POSTGRES_USER" \
+        --dbname "$database" \
+        --format custom --compress 6 --file "$output"
+    [ -s "$output" ] || die "database dump is empty: $database"
+    pg_restore --list "$output" >/dev/null
+}
+
+write_manifest() {
+    local payload=$1 timestamp=$2 snapshot_id=$3 app_schema=$4 mdm_schema=$5
+    jq --null-input \
+        --arg format_version "1" \
+        --arg created_at "$timestamp" \
+        --arg snapshot_id "$snapshot_id" \
+        --arg release "$VIDI_RELEASE" \
+        --arg postgres_db "$POSTGRES_DB" \
+        --arg nanomdm_db "$NANOMDM_POSTGRES_DB" \
+        --arg postgres_user "$POSTGRES_USER" \
+        --arg app_schema "$app_schema" \
+        --arg nanomdm_schema "$mdm_schema" \
+        '{format_version:$format_version,created_at:$created_at,snapshot_id:$snapshot_id,release:$release,databases:{application:$postgres_db,nanomdm:$nanomdm_db},postgres_user:$postgres_user,schema:{alembic:$app_schema,nanomdm:$nanomdm_schema}}' \
+        > "$payload/manifest.json"
+}
+
+payload_checksums() {
+    local payload=$1
+    local tmp
+    tmp=$(mktemp "${TMPDIR:-/tmp}/vidi-checksums.XXXXXXXX")
+    (
+        cd "$payload"
+        find . -type f ! -name SHA256SUMS -print0 \
+            | sort -z \
+            | xargs -0 sha256sum
+    ) > "$tmp"
+    mv "$tmp" "$payload/SHA256SUMS"
+}
+
+verify_round_trip() {
+    local local_file=$1 remote_file=$2 expected_sha=$3 downloaded=$4
+    rclone copyto "$remote_file" "$downloaded" --retries 3
+    local actual_sha
+    actual_sha=$(sha256sum "$downloaded" | awk '{print $1}')
+    [ "$actual_sha" = "$expected_sha" ] || die "uploaded object checksum mismatch"
+    rm -f -- "$downloaded"
+}
+
+upload_unique() {
+    local local_file=$1 remote_file=$2
+    local parent=${remote_file%/*}
+    local leaf=${remote_file##*/}
+    if rclone lsf "$parent" --files-only --max-depth 1 2>/dev/null | grep -Fxq "$leaf"; then
+        die "snapshot already exists: $remote_file"
+    fi
+    rclone copyto "$local_file" "$remote_file" --immutable --retries 3
+}
+
+create_snapshot() {
+    require_command age
+    require_command curl
+    require_command jq
+    require_command pg_dump
+    require_command pg_dumpall
+    require_command pg_restore
+    require_command psql
+    require_command rclone
+    require_command sha256sum
+    require_command tar
+
+    require_env POSTGRES_USER
+    require_env POSTGRES_PASSWORD
+    require_env POSTGRES_DB
+    require_env NANOMDM_POSTGRES_DB
+    require_env BACKUP_AGE_RECIPIENT
+    require_env BACKUP_PING_URL
+    require_env VIDI_RELEASE
+    validate_identifier POSTGRES_USER "$POSTGRES_USER"
+    validate_identifier POSTGRES_DB "$POSTGRES_DB"
+    validate_identifier NANOMDM_POSTGRES_DB "$NANOMDM_POSTGRES_DB"
+    configure_rclone
+
+    PING_URL=$BACKUP_PING_URL
+    ping_monitor /start
+    CURRENT_TEMP=$(mktemp -d "${TMPDIR:-/tmp}/vidi-backup.XXXXXXXX")
+    local payload=$CURRENT_TEMP/payload
+    mkdir -p "$payload/databases" "$payload/recovery" "$STATE_DIR"
+
+    local timestamp snapshot_id year month app_schema mdm_schema
+    timestamp=${BACKUP_NOW_UTC:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
+    year=${timestamp:0:4}
+    month=${timestamp:5:2}
+    snapshot_id=${BACKUP_SNAPSHOT_ID:-${timestamp//[:]/}-${HOSTNAME:-host}-${RANDOM}}
+
+    app_schema=$(psql_source "$POSTGRES_DB" --tuples-only --no-align --command 'SELECT version_num FROM alembic_version LIMIT 1')
+    mdm_schema=$(psql_source "$NANOMDM_POSTGRES_DB" --tuples-only --no-align --command "SELECT version FROM nanomdm_schema_meta LIMIT 1")
+    [ -n "$app_schema" ] || die "application migration version missing"
+    [ -n "$mdm_schema" ] || die "NanoMDM schema version missing"
+
+    dump_database "$POSTGRES_DB" "$payload/databases/application.dump"
+    dump_database "$NANOMDM_POSTGRES_DB" "$payload/databases/nanomdm.dump"
+    PGPASSWORD=$POSTGRES_PASSWORD pg_dumpall \
+        --host "${POSTGRES_HOST:-postgres}" \
+        --port "${POSTGRES_PORT:-5432}" \
+        --username "$POSTGRES_USER" \
+        --globals-only --no-role-passwords > "$payload/databases/globals.sql"
+    [ -s "$payload/databases/globals.sql" ] || die "PostgreSQL globals dump is empty"
+
+    copy_recovery_files "$payload/recovery"
+    write_manifest "$payload" "$timestamp" "$snapshot_id" "$app_schema" "$mdm_schema"
+    payload_checksums "$payload"
+
+    local plain_archive=$CURRENT_TEMP/${snapshot_id}.tar
+    tar --create --file "$plain_archive" --directory "$payload" .
+    local encrypted_temp=$CURRENT_TEMP/${snapshot_id}.tar.age
+    age --recipient "$BACKUP_AGE_RECIPIENT" --output "$encrypted_temp" "$plain_archive"
+    rm -f -- "$plain_archive"
+
+    local encrypted_sha object_name remote rolling_key monthly_key roundtrip
+    encrypted_sha=$(sha256sum "$encrypted_temp" | awk '{print $1}')
+    object_name="vidi-${snapshot_id}-sha256_${encrypted_sha}.tar.age"
+    mv "$encrypted_temp" "$CURRENT_TEMP/$object_name"
+    encrypted_temp=$CURRENT_TEMP/$object_name
+    remote=$(remote_root)
+    rolling_key="rolling/${year}/${month}/${object_name}"
+
+    log info upload "uploading $rolling_key"
+    upload_unique "$encrypted_temp" "$remote/$rolling_key"
+    roundtrip=$CURRENT_TEMP/roundtrip.age
+    verify_round_trip "$encrypted_temp" "$remote/$rolling_key" "$encrypted_sha" "$roundtrip"
+
+    monthly_key="monthly/${year}/${month}/${object_name}"
+    if [ -z "$(rclone lsf "$remote/monthly/${year}/${month}" --files-only --max-depth 1 2>/dev/null || true)" ]; then
+        log info monthly "creating monthly recovery point"
+        upload_unique "$encrypted_temp" "$remote/$monthly_key"
+        verify_round_trip "$encrypted_temp" "$remote/$monthly_key" "$encrypted_sha" "$roundtrip"
+    else
+        log info monthly "monthly recovery point already exists"
+    fi
+
+    local success_tmp=$CURRENT_TEMP/last-success
+    printf '%s\n%s\n' "$(date -u +%s)" "$rolling_key" > "$success_tmp"
+    install -m 600 "$success_tmp" "$LAST_SUCCESS_FILE"
+    ping_monitor
+    log info complete "snapshot stored: $rolling_key"
+}
+
+expected_checksum_from_name() {
+    local name=${1##*/}
+    if [[ "$name" =~ -sha256_([a-f0-9]{64})\.tar\.age$ ]]; then
+        printf '%s' "${BASH_REMATCH[1]}"
+        return 0
+    fi
+    return 1
+}
+
+resolve_snapshot_key() {
+    local requested=$1 remote=$2 relative
+    if [ "$requested" = latest ]; then
+        relative=$(rclone lsf "$remote/rolling" --recursive --files-only 2>/dev/null | LC_ALL=C sort | tail -n 1)
+        [ -n "$relative" ] && relative="rolling/$relative"
+    elif [[ "$requested" == rolling/* || "$requested" == monthly/* ]]; then
+        relative=$requested
+    else
+        relative=$(rclone lsf "$remote" --recursive --files-only 2>/dev/null \
+            | grep -F "$requested" | LC_ALL=C sort | tail -n 1)
+    fi
+    [ -n "$relative" ] || die "snapshot not found: $requested"
+    printf '%s' "$relative"
+}
+
+download_and_extract() {
+    local requested=$1 destination=$2
+    require_command age
+    require_command rclone
+    require_command sha256sum
+    require_command tar
+    require_env BACKUP_AGE_IDENTITY_FILE
+    [ -s "$BACKUP_AGE_IDENTITY_FILE" ] || die "age identity file missing: $BACKUP_AGE_IDENTITY_FILE"
+    configure_rclone
+
+    local remote key encrypted expected actual plain
+    remote=$(remote_root)
+    key=$(resolve_snapshot_key "$requested" "$remote")
+    encrypted=$destination/snapshot.tar.age
+    rclone copyto "$remote/$key" "$encrypted" --retries 3
+    expected=$(expected_checksum_from_name "$key") || die "snapshot name has no ciphertext checksum"
+    actual=$(sha256sum "$encrypted" | awk '{print $1}')
+    [ "$actual" = "$expected" ] || die "snapshot ciphertext checksum mismatch"
+
+    plain=$destination/snapshot.tar
+    age --decrypt --identity "$BACKUP_AGE_IDENTITY_FILE" --output "$plain" "$encrypted"
+    mkdir -p "$destination/payload"
+    tar --extract --file "$plain" --directory "$destination/payload"
+    (
+        cd "$destination/payload"
+        sha256sum --check --strict SHA256SUMS
+    )
+    printf '%s' "$key" > "$destination/snapshot-key"
+}
+
+target_psql() {
+    local database=$1
+    shift
+    PGPASSWORD=$RESTORE_POSTGRES_PASSWORD psql \
+        --host "$RESTORE_POSTGRES_HOST" \
+        --port "${RESTORE_POSTGRES_PORT:-5432}" \
+        --username "$RESTORE_POSTGRES_USER" \
+        --dbname "$database" --no-psqlrc --set ON_ERROR_STOP=1 "$@"
+}
+
+database_has_user_tables() {
+    local database=$1
+    target_psql "$database" --tuples-only --no-align --command \
+        "SELECT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind='r' AND n.nspname NOT IN ('pg_catalog','information_schema'));" \
+        | grep -qx t
+}
+
+database_exists() {
+    local database=$1
+    target_psql postgres --tuples-only --no-align --command \
+        "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $(sql_literal "$database"));" | grep -qx t
+}
+
+prepare_target_database() {
+    local database=$1 owner=$2 force=$3
+    if database_exists "$database"; then
+        if database_has_user_tables "$database" && [ "$force" -ne 1 ]; then
+            die "restore target is non-empty: $database; pass --force-nonempty to replace it"
+        fi
+        target_psql postgres --command \
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $(sql_literal "$database") AND pid <> pg_backend_pid();" >/dev/null
+        target_psql postgres --command "DROP DATABASE $(sql_ident "$database");" >/dev/null
+    fi
+    target_psql postgres --command \
+        "CREATE DATABASE $(sql_ident "$database") OWNER $(sql_ident "$owner");" >/dev/null
+}
+
+read_env_value() {
+    local key=$1 file=$2
+    awk -v key="$key" 'index($0,key "=")==1 {sub("^[^=]*=",""); sub("\\r$",""); print; exit}' "$file"
+}
+
+ensure_restore_role() {
+    local role=$1 password=$2
+    [ "$role" != "$RESTORE_POSTGRES_USER" ] || return 0
+    if ! target_psql postgres --tuples-only --no-align --command \
+        "SELECT 1 FROM pg_roles WHERE rolname = $(sql_literal "$role");" | grep -qx 1; then
+        PGPASSWORD=$RESTORE_POSTGRES_PASSWORD createuser \
+            --host "$RESTORE_POSTGRES_HOST" --port "${RESTORE_POSTGRES_PORT:-5432}" \
+            --username "$RESTORE_POSTGRES_USER" --superuser "$role"
+    fi
+    target_psql postgres --command \
+        "ALTER ROLE $(sql_ident "$role") WITH LOGIN SUPERUSER PASSWORD $(sql_literal "$password");" >/dev/null
+}
+
+restore_payload() {
+    local payload=$1 force=$2 output_dir=$3
+    require_env RESTORE_POSTGRES_HOST
+    require_env RESTORE_POSTGRES_USER
+    require_env RESTORE_POSTGRES_PASSWORD
+    require_command createuser
+    require_command jq
+    require_command pg_restore
+    require_command psql
+
+    local app_db mdm_db source_user source_password
+    app_db=$(jq -er '.databases.application' "$payload/manifest.json")
+    mdm_db=$(jq -er '.databases.nanomdm' "$payload/manifest.json")
+    source_user=$(jq -er '.postgres_user' "$payload/manifest.json")
+    source_password=$(read_env_value POSTGRES_PASSWORD "$payload/recovery/.env")
+    [ -n "$source_password" ] || die "POSTGRES_PASSWORD missing from recovery environment"
+    validate_identifier application_database "$app_db"
+    validate_identifier nanomdm_database "$mdm_db"
+    validate_identifier postgres_user "$source_user"
+
+    ensure_restore_role "$source_user" "$source_password"
+    prepare_target_database "$app_db" "$source_user" "$force"
+    prepare_target_database "$mdm_db" "$source_user" "$force"
+
+    PGPASSWORD=$RESTORE_POSTGRES_PASSWORD pg_restore \
+        --host "$RESTORE_POSTGRES_HOST" --port "${RESTORE_POSTGRES_PORT:-5432}" \
+        --username "$RESTORE_POSTGRES_USER" --dbname "$app_db" \
+        --exit-on-error --no-owner --role "$source_user" "$payload/databases/application.dump"
+    PGPASSWORD=$RESTORE_POSTGRES_PASSWORD pg_restore \
+        --host "$RESTORE_POSTGRES_HOST" --port "${RESTORE_POSTGRES_PORT:-5432}" \
+        --username "$RESTORE_POSTGRES_USER" --dbname "$mdm_db" \
+        --exit-on-error --no-owner --role "$source_user" "$payload/databases/nanomdm.dump"
+
+    mkdir -p "$output_dir"
+    cp -a "$payload/recovery/." "$output_dir/"
+    install -m 600 "$payload/manifest.json" "$output_dir/manifest.json"
+    log info restore "restored databases $app_db and $mdm_db"
+}
+
+restore_snapshot() {
+    local snapshot=latest force=0 output_dir=${BACKUP_RECOVERY_OUTPUT_DIR:-/restore-output}
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --snapshot) snapshot=${2:?missing snapshot}; shift 2 ;;
+            --force-nonempty) force=1; shift ;;
+            --output-dir) output_dir=${2:?missing output directory}; shift 2 ;;
+            *) die "unknown restore option: $1"; return 1 ;;
+        esac
+    done
+    CURRENT_TEMP=$(mktemp -d "${TMPDIR:-/tmp}/vidi-restore.XXXXXXXX")
+    download_and_extract "$snapshot" "$CURRENT_TEMP"
+    restore_payload "$CURRENT_TEMP/payload" "$force" "$output_dir"
+}
+
+verify_restored_data() {
+    local payload=$1
+    local app_db mdm_db expected_app expected_mdm actual_app actual_mdm
+    app_db=$(jq -er '.databases.application' "$payload/manifest.json")
+    mdm_db=$(jq -er '.databases.nanomdm' "$payload/manifest.json")
+    expected_app=$(jq -er '.schema.alembic' "$payload/manifest.json")
+    expected_mdm=$(jq -er '.schema.nanomdm' "$payload/manifest.json")
+    actual_app=$(target_psql "$app_db" --tuples-only --no-align --command 'SELECT version_num FROM alembic_version LIMIT 1')
+    actual_mdm=$(target_psql "$mdm_db" --tuples-only --no-align --command 'SELECT version FROM nanomdm_schema_meta LIMIT 1')
+    [ "$actual_app" = "$expected_app" ] || die "restored Alembic version mismatch"
+    [ "$actual_mdm" = "$expected_mdm" ] || die "restored NanoMDM schema version mismatch"
+
+    target_psql "$app_db" --command 'SELECT count(*) FROM users; SELECT count(*) FROM devices; SELECT count(*) FROM enrollment_tokens; SELECT count(*) FROM dns_logs;' >/dev/null
+    target_psql "$mdm_db" --command 'SELECT count(*) FROM nanomdm_schema_meta;' >/dev/null
+    local invalid_fk
+    invalid_fk=$(target_psql "$app_db" --tuples-only --no-align --command \
+        "SELECT count(*) FROM pg_constraint WHERE contype='f' AND NOT convalidated;")
+    [ "$invalid_fk" = 0 ] || die "restored database contains unvalidated foreign keys"
+}
+
+verify_snapshot() {
+    local snapshot=latest
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --snapshot) snapshot=${2:?missing snapshot}; shift 2 ;;
+            *) die "unknown verify option: $1"; return 1 ;;
+        esac
+    done
+    require_env BACKUP_VERIFY_PING_URL
+    PING_URL=$BACKUP_VERIFY_PING_URL
+    ping_monitor /start
+    CURRENT_TEMP=$(mktemp -d "${TMPDIR:-/tmp}/vidi-verify.XXXXXXXX")
+    download_and_extract "$snapshot" "$CURRENT_TEMP"
+    restore_payload "$CURRENT_TEMP/payload" 0 "$CURRENT_TEMP/recovery"
+    verify_restored_data "$CURRENT_TEMP/payload"
+    ping_monitor
+    log info verify "isolated restore verification completed"
+}
+
+check_freshness() {
+    local max_age=${1:-25200}
+    require_env BACKUP_PING_URL
+    PING_URL=$BACKUP_PING_URL
+    [ -s "$LAST_SUCCESS_FILE" ] || die "no successful backup marker"
+    local completed now age
+    completed=$(sed -n '1p' "$LAST_SUCCESS_FILE")
+    [[ "$completed" =~ ^[0-9]+$ ]] || die "invalid backup success marker"
+    now=$(date -u +%s)
+    age=$((now - completed))
+    if [ "$age" -gt "$max_age" ]; then
+        die "last successful backup is ${age}s old"
+    fi
+    log info freshness "last backup age ${age}s"
+}
+
+usage() {
+    cat <<EOF
+Usage:
+  $PROGRAM create
+  $PROGRAM restore [--snapshot latest|ID|KEY] [--force-nonempty] [--output-dir PATH]
+  $PROGRAM verify [--snapshot latest|ID|KEY]
+  $PROGRAM freshness [MAX_AGE_SECONDS]
+EOF
+}
+
+main() {
+    local command=${1:-}
+    [ -n "$command" ] || { usage >&2; return 2; }
+    shift || true
+    trap on_exit EXIT
+    case "$command" in
+        create) create_snapshot "$@" ;;
+        restore) restore_snapshot "$@" ;;
+        verify) verify_snapshot "$@" ;;
+        freshness) check_freshness "$@" ;;
+        help|-h|--help) usage ;;
+        *) usage >&2; die "unknown command: $command" ;;
+    esac
+}
+
+if [ "${BACKUPCTL_LIB_ONLY:-0}" != 1 ]; then
+    main "$@"
+fi

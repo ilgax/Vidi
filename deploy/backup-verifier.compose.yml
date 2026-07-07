@@ -1,0 +1,46 @@
+name: vidi-backup-verifier
+
+services:
+  verifier-db:
+    image: timescale/timescaledb:latest-pg16
+    env_file:
+      - ${BACKUP_VERIFY_ENV_FILE:-../docs/backup-verifier.env.example}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+    tmpfs:
+      - /var/lib/postgresql/data:size=4G
+
+  backup-verifier:
+    image: ghcr.io/ilgax/vidi-backup:latest
+    build:
+      context: ../scripts
+      dockerfile: Dockerfile
+    command: ["backupctl", "verify", "--snapshot", "latest"]
+    env_file:
+      - ${BACKUP_VERIFY_ENV_FILE:-../docs/backup-verifier.env.example}
+    environment:
+      BACKUP_AGE_IDENTITY_FILE: /secrets/age.identity
+      RESTORE_POSTGRES_HOST: verifier-db
+      RESTORE_POSTGRES_USER: postgres
+      HOME: /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    volumes:
+      - ${BACKUP_AGE_IDENTITY_HOST_FILE:-/etc/vidi/backup-age.identity}:/secrets/age.identity:ro
+      - verifier-state:/var/lib/vidi-backup
+      - verifier-output:/restore-output
+    tmpfs:
+      - /tmp:size=1G,mode=1777
+    depends_on:
+      verifier-db:
+        condition: service_healthy
+
+volumes:
+  verifier-state:
+  verifier-output:

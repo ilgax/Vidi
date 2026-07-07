@@ -25,9 +25,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.xbill.DNS.Message
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.net.DatagramPacket
-import java.net.DatagramSocket
-import java.net.InetAddress
 import java.nio.ByteBuffer
 
 class VidiVpnService : VpnService() {
@@ -148,10 +145,12 @@ class VidiVpnService : VpnService() {
                     val dnsPayload = packet.copyOfRange(payloadOffset, packet.size)
                     val dnsMsg = Message(dnsPayload)
 
-                    val responsePayload = forwardDoH(dnsPayload) ?: forwardDnsUdp(dnsPayload)
+                    val responsePayload = forwardDoH(dnsPayload)
                     if (responsePayload != null) {
                         val responsePacket = buildDnsResponse(packet, ihl, srcPort, dstPort, responsePayload)
                         outputStream.write(responsePacket)
+                    } else {
+                        Log.w("VidiVpn", "Monitored DNS unavailable; failing closed")
                     }
                 }
                 6 -> outputStream.write(buildTcpReset(packet, ihl, srcPort, dstPort))
@@ -186,26 +185,6 @@ class VidiVpnService : VpnService() {
     private fun buildIcmpPortUnreachable(original: ByteArray, ihl: Int): ByteArray =
         PacketBuilder.buildIcmpPortUnreachable(original, ihl)
 
-    private fun forwardDnsUdp(dnsPayload: ByteArray): ByteArray? {
-        val socket = DatagramSocket()
-        return try {
-            protect(socket)
-            socket.soTimeout = 5000
-            val upstream = InetAddress.getByName(VpnRoutingPolicy.UPSTREAM_DNS_ADDRESS)
-            socket.send(DatagramPacket(dnsPayload, dnsPayload.size, upstream, 53))
-
-            val responseBuffer = ByteArray(65535)
-            val response = DatagramPacket(responseBuffer, responseBuffer.size)
-            socket.receive(response)
-            response.data.copyOf(response.length)
-        } catch (e: Exception) {
-            Log.e("VidiVpn", "DNS fallback failed", e)
-            null
-        } finally {
-            socket.close()
-        }
-    }
-
     // ── DNS Forwarding ──────────────────────────────────────────────────────
 
     private suspend fun forwardDoH(dnsPayload: ByteArray): ByteArray? {
@@ -223,22 +202,22 @@ class VidiVpnService : VpnService() {
             .build()
 
         return try {
-            val response = ApiClient.okHttpClient.newCall(request).execute()
-            val contentLength = response.body?.contentLength() ?: -1L
-            if (contentLength in 1..Long.MAX_VALUE && contentLength > 65535) {
-                Log.w("VidiVpn", "DoH response too large (content-length=$contentLength)")
-                response.close()
-                return null
-            }
-            if (response.isSuccessful) {
-                val bytes = response.body?.bytes()
-                if (bytes != null && bytes.size > 65535) {
-                    Log.w("VidiVpn", "DoH response exceeded 65535 byte limit (${bytes.size} bytes)")
+            ApiClient.okHttpClient.newCall(request).execute().use { response ->
+                val contentLength = response.body?.contentLength() ?: -1L
+                if (contentLength in 1..Long.MAX_VALUE && contentLength > 65535) {
+                    Log.w("VidiVpn", "DoH response too large (content-length=$contentLength)")
                     return null
                 }
-                bytes
-            } else {
-                null
+                if (response.isSuccessful) {
+                    val bytes = response.body?.bytes()
+                    if (bytes != null && bytes.size > 65535) {
+                        Log.w("VidiVpn", "DoH response exceeded 65535 byte limit (${bytes.size} bytes)")
+                        return null
+                    }
+                    bytes
+                } else {
+                    null
+                }
             }
         } catch (e: Exception) {
             Log.e("VidiVpn", "DoH request failed", e)

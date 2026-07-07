@@ -2,13 +2,216 @@ from pathlib import Path
 
 
 COMPOSE_FILE = Path(__file__).resolve().parents[3] / "docker-compose.yml"
+PROXY_CONFIG = Path(__file__).resolve().parents[2] / "proxy" / "vidi.conf"
+ADMIN_ENTRYPOINT = Path(__file__).resolve().parents[1] / "entrypoint.sh"
+BUILD_WORKFLOW = (
+    Path(__file__).resolve().parents[3] / ".github" / "workflows" / "build.yml"
+)
+BACKUP_DOCKERFILE = Path(__file__).resolve().parents[3] / "scripts" / "Dockerfile"
+BACKUPCTL = Path(__file__).resolve().parents[3] / "scripts" / "backupctl"
+SYSTEMD_DIR = Path(__file__).resolve().parents[3] / "deploy" / "systemd"
+R2_POLICY_SCRIPT = (
+    Path(__file__).resolve().parents[3] / "scripts" / "configure-r2-retention.sh"
+)
+BACKUP_VERIFIER_COMPOSE = (
+    Path(__file__).resolve().parents[3] / "deploy" / "backup-verifier.compose.yml"
+)
+BACKUP_RUNBOOK = Path(__file__).resolve().parents[3] / "docs" / "backup-recovery.md"
 
 
-def test_ca_private_key_is_mounted_only_into_core():
+def test_ca_private_key_is_mounted_only_into_core_and_encrypted_backup_job():
     compose = COMPOSE_FILE.read_text(encoding="utf-8")
+    mdm_block = compose.split("\n  mdm:\n", 1)[1].split("\n  proxy:\n", 1)[0]
+    proxy_block = compose.split("\n  proxy:\n", 1)[1].split("\n  backup:\n", 1)[0]
 
-    assert compose.count("./certs/vidi_ca.key:") == 1
+    assert compose.count("./certs/vidi_ca.key:") == 2
     assert "./certs:/app/certs" not in compose
     assert "./certs:/etc/nginx/certs" not in compose
     assert "./certs/vidi_ca.crt:/app/certs/vidi_ca.crt:ro" in compose
     assert "./certs/vidi_ca.crt:/etc/nginx/certs/vidi_ca.crt:ro" in compose
+    assert "vidi_ca.key" not in mdm_block
+    assert "vidi_ca.key" not in proxy_block
+
+
+def test_admin_shares_database_network_with_postgres():
+    compose = COMPOSE_FILE.read_text(encoding="utf-8")
+    admin_block = compose.split("\n  admin:\n", 1)[1].split("\n  core:\n", 1)[0]
+
+    assert "      - backend\n      - data\n" in admin_block
+
+
+def test_nanomdm_command_values_are_expanded_by_compose():
+    compose = COMPOSE_FILE.read_text(encoding="utf-8")
+    mdm_block = compose.split("\n  mdm:\n", 1)[1].split("\n  proxy:\n", 1)[0]
+
+    assert "$${" not in mdm_block
+    assert "-webhook-hmac-key ${NANOMDM_WEBHOOK_KEY}" in mdm_block
+    assert "-api ${NANOMDM_API_KEY}" in mdm_block
+
+
+def test_nanomdm_receives_url_escaped_client_certificate():
+    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+
+    assert "X-Ssl-Client-Cert $ssl_client_escaped_cert" in proxy
+    assert "X-Ssl-Client-Cert $ssl_client_raw_cert" not in proxy
+
+
+def test_proxy_uses_production_domains_and_certificate_paths():
+    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+
+    assert "panel.example.com" not in proxy
+    assert "mdm.example.com" not in proxy
+    assert "server_name panel.sayackac.net;" in proxy
+    assert "/live/panel.sayackac.net/fullchain.pem" in proxy
+    assert "/live/panel.sayackac.net/privkey.pem" in proxy
+
+
+def test_admin_migration_failure_prevents_server_start():
+    entrypoint = ADMIN_ENTRYPOINT.read_text(encoding="utf-8")
+
+    assert "while ! alembic upgrade head" in entrypoint
+    assert "exit 1" in entrypoint
+    assert "exec uvicorn" in entrypoint
+    assert entrypoint.index("exit 1") < entrypoint.index("exec uvicorn")
+
+
+def test_proxy_overwrites_untrusted_forwarded_for_and_waits_for_core():
+    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    compose = COMPOSE_FILE.read_text(encoding="utf-8")
+    proxy_service = compose.split("\n  proxy:\n", 1)[1].split("\n  backup:\n", 1)[0]
+
+    assert "$proxy_add_x_forwarded_for" not in proxy
+    assert proxy.count("X-Forwarded-For $remote_addr") == 2
+    assert "      core:\n        condition: service_healthy" in proxy_service
+
+
+def test_critical_container_vulnerabilities_fail_build_workflow():
+    workflow = BUILD_WORKFLOW.read_text(encoding="utf-8")
+
+    assert "exit-code: '1'" in workflow
+    assert "severity: CRITICAL" in workflow
+
+
+def test_nanomdm_uses_separate_initialized_database():
+    compose = COMPOSE_FILE.read_text(encoding="utf-8")
+    mdm_init = compose.split("\n  mdm-init:\n", 1)[1].split("\n  mdm:\n", 1)[0]
+    mdm = compose.split("\n  mdm:\n", 1)[1].split("\n  proxy:\n", 1)[0]
+    dockerfile = (COMPOSE_FILE.parent / "services" / "mdm" / "Dockerfile").read_text(
+        encoding="utf-8"
+    )
+    init_script = (COMPOSE_FILE.parent / "services" / "mdm" / "init-db.sh").read_text(
+        encoding="utf-8"
+    )
+
+    assert "NANOMDM_POSTGRES_DB" in mdm_init
+    assert "    build: ./services/mdm" in mdm_init
+    assert "service_completed_successfully" in mdm
+    assert "dbname=${NANOMDM_POSTGRES_DB:-nanomdm}" in mdm
+    assert "/build/storage/pgsql/schema.sql" in dockerfile
+    assert "--single-transaction" in init_script
+    assert "nanomdm_schema_meta" in init_script
+
+
+def test_nanomdm_clients_use_compose_service_hostname():
+    compose = COMPOSE_FILE.read_text(encoding="utf-8")
+    core = compose.split("\n  core:\n", 1)[1].split("\n  dns:\n", 1)[0]
+    client_sources = [
+        COMPOSE_FILE.parent / "services" / "core" / "internal" / "api" / "mdm.go",
+        COMPOSE_FILE.parent
+        / "services"
+        / "core"
+        / "internal"
+        / "monitor"
+        / "monitor.go",
+        COMPOSE_FILE.parent / "services" / "admin" / "app" / "config.py",
+    ]
+
+    assert "NANOMDM_API_URL: http://mdm:9000" in core
+    assert "http://nanomdm:9000" not in compose
+    for source in client_sources:
+        text = source.read_text(encoding="utf-8")
+        assert "http://mdm:9000" in text
+        assert "http://nanomdm:9000" not in text
+
+
+def test_proxy_routes_monitored_doh_and_waits_for_dns():
+    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    compose = COMPOSE_FILE.read_text(encoding="utf-8")
+    proxy_service = compose.split("\n  proxy:\n", 1)[1].split("\n  backup:\n", 1)[0]
+
+    assert "location = /dns-query" in proxy
+    assert "proxy_pass http://dns:8053" in proxy
+    assert "      dns:\n        condition: service_healthy" in proxy_service
+
+
+def test_backup_job_has_full_recovery_inputs_and_no_private_age_identity():
+    compose = COMPOSE_FILE.read_text(encoding="utf-8")
+    backup = compose.split("\n  backup:\n", 1)[1].split("\nnetworks:\n", 1)[0]
+    dockerfile = BACKUP_DOCKERFILE.read_text(encoding="utf-8")
+    backupctl = BACKUPCTL.read_text(encoding="utf-8")
+
+    assert "profiles:\n      - backup" in backup
+    assert "./.env:/recovery/.env:ro" in backup
+    assert "./fcm_credentials.json:/recovery/fcm_credentials.json:ro" in backup
+    assert "./certs/vidi_ca.key:/recovery/certs/vidi_ca.key:ro" in backup
+    assert "backup_state:/var/lib/vidi-backup" in backup
+    assert "age-identity" not in backup
+    assert "read_only: true" in backup
+    assert "age" in dockerfile
+    assert 'ENTRYPOINT ["backup-entrypoint"]' in dockerfile
+    assert 'CMD ["backupctl", "create"]' in dockerfile
+    assert "gosu 1000:1000" in (
+        BACKUP_DOCKERFILE.parent / "backup-entrypoint.sh"
+    ).read_text(encoding="utf-8")
+    assert "NANOMDM_POSTGRES_DB" in backupctl
+    assert "rclone delete" not in backupctl
+    assert "rclone purge" not in backupctl
+
+
+def test_backup_systemd_schedule_is_bounded_persistent_and_serialized():
+    service = (SYSTEMD_DIR / "vidi-backup.service").read_text(encoding="utf-8")
+    timer = (SYSTEMD_DIR / "vidi-backup.timer").read_text(encoding="utf-8")
+    watchdog = (SYSTEMD_DIR / "vidi-backup-watchdog.service").read_text(
+        encoding="utf-8"
+    )
+
+    assert "flock --nonblock" in service
+    assert "backup backupctl create" in service
+    assert "TimeoutStartSec=1h" in service
+    assert "Restart=on-failure" in service
+    assert "StartLimitBurst=3" in service
+    assert "OnCalendar=*-*-* 00,06,12,18:15:00 UTC" in timer
+    assert "Persistent=true" in timer
+    assert "backupctl freshness 25200" in watchdog
+
+
+def test_r2_retention_policy_matches_recovery_contract():
+    policy = R2_POLICY_SCRIPT.read_text(encoding="utf-8")
+
+    assert "maxAgeSeconds:2592000" in policy
+    assert "maxAgeSeconds:31622400" in policy
+    assert "Expiration:{Days:31}" in policy
+    assert "Expiration:{Days:370}" in policy
+    assert "DaysAfterInitiation:1" in policy
+    assert "R2_CONFIG_ACCESS_KEY_ID" in policy
+    assert "CLOUDFLARE_API_TOKEN" in policy
+    assert "put-bucket-lifecycle-configuration" in policy
+    assert "get-bucket-lifecycle-configuration" in policy
+
+
+def test_backup_verifier_and_recovery_runbook_match_restore_contract():
+    verifier = BACKUP_VERIFIER_COMPOSE.read_text(encoding="utf-8")
+    service = (SYSTEMD_DIR / "vidi-backup-verify.service").read_text(encoding="utf-8")
+    timer = (SYSTEMD_DIR / "vidi-backup-verify.timer").read_text(encoding="utf-8")
+    runbook = BACKUP_RUNBOOK.read_text(encoding="utf-8")
+
+    assert 'command: ["backupctl", "verify", "--snapshot", "latest"]' in verifier
+    assert "BACKUP_AGE_IDENTITY_FILE: /secrets/age.identity" in verifier
+    assert "RESTORE_POSTGRES_HOST: verifier-db" in verifier
+    assert "read_only: true" in verifier
+    assert "down --volumes --remove-orphans" in service
+    assert "TimeoutStartSec=4h" in service
+    assert "OnCalendar=Sun *-*-* 03:30:00 UTC" in timer
+    assert "four hours" in runbook
+    assert "Reissue public TLS certificates" in runbook
+    assert "Rotate production R2 writer credentials" in runbook

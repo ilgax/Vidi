@@ -27,6 +27,7 @@ venv/
 # Docker
 postgres_data/
 backups/
+recovery-output/
 
 # Test artifacts
 *.pyc

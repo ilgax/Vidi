@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vue-tsc -b && vite build",
+    "build": "npm run check:service-worker && vue-tsc -b && vite build",
+    "check:service-worker": "node --check public/firebase-messaging-sw.js",
     "preview": "vite preview"
   },
   "dependencies": {
