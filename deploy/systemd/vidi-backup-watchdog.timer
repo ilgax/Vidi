@@ -1,0 +1,12 @@
+[Unit]
+Description=Alert when no Vidi backup succeeds for seven hours
+
+[Timer]
+OnBootSec=10min
+OnCalendar=hourly
+Persistent=true
+AccuracySec=5min
+Unit=vidi-backup-watchdog.service
+
+[Install]
+WantedBy=timers.target

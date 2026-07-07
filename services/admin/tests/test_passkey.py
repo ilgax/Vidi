@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from app.routers.passkey import (
     _store_challenge,
@@ -35,8 +36,22 @@ class TestChallengeStore:
 
         await _store_challenge(mock_session, "reg:user-1", b"challenge-bytes")
 
-        mock_session.add.assert_called_once()
+        assert mock_session.execute.await_count == 2
+        upsert = mock_session.execute.await_args_list[1].args[0]
+        sql = str(upsert.compile(dialect=postgresql.dialect()))
+        assert "ON CONFLICT (challenge_key) DO UPDATE" in sql
         mock_session.commit.assert_called()
+
+    @pytest.mark.asyncio
+    async def test_repeated_store_uses_atomic_upsert(self, mock_session):
+        await _store_challenge(mock_session, "reg:user-1", b"first")
+        await _store_challenge(mock_session, "reg:user-1", b"second")
+
+        upserts = [call.args[0] for call in mock_session.execute.await_args_list[1::2]]
+        assert len(upserts) == 2
+        for upsert in upserts:
+            sql = str(upsert.compile(dialect=postgresql.dialect()))
+            assert "ON CONFLICT (challenge_key) DO UPDATE" in sql
 
     @pytest.mark.asyncio
     async def test_pop_returns_and_deletes(self, mock_session):

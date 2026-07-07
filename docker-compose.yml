@@ -55,6 +55,7 @@ services:
         condition: service_healthy
     networks:
       - backend
+      - data
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')\""]
       interval: 5s
@@ -83,6 +84,7 @@ services:
     environment:
       CA_CERT_PATH: /app/certs/vidi_ca.crt
       CA_KEY_PATH: /app/certs/vidi_ca.key
+      NANOMDM_API_URL: http://mdm:9000
     volumes:
       - ./fcm_credentials.json:/app/secrets/fcm_credentials.json:ro
       - ./certs/vidi_ca.crt:/app/certs/vidi_ca.crt:ro
@@ -142,6 +144,24 @@ services:
         reservations:
           memory: 16M
 
+  mdm-init:
+    container_name: mdm-init
+    image: ghcr.io/ilgax/vidi-mdm:latest
+    build: ./services/mdm
+    entrypoint: ["/bin/sh", "/init-db.sh"]
+    env_file: .env
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      NANOMDM_POSTGRES_DB: ${NANOMDM_POSTGRES_DB:-nanomdm}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - data
+    restart: "no"
+
   mdm:
     container_name: mdm
     logging: *default-logging
@@ -154,11 +174,11 @@ services:
       - ALL
     command: >
       -storage pgsql
-      -storage-dsn "host=postgres user=$${POSTGRES_USER} password=$${POSTGRES_PASSWORD} dbname=$${POSTGRES_DB} sslmode=disable"
+      -storage-dsn "host=postgres user=${POSTGRES_USER} password=${POSTGRES_PASSWORD} dbname=${NANOMDM_POSTGRES_DB:-nanomdm} sslmode=disable"
       -listen :9000
       -webhook-url http://core:8002/api/mdm/event
-      -webhook-hmac-key $${NANOMDM_WEBHOOK_KEY}
-      -api $${NANOMDM_API_KEY}
+      -webhook-hmac-key ${NANOMDM_WEBHOOK_KEY}
+      -api ${NANOMDM_API_KEY}
       -ca /app/certs/vidi_ca.crt
       -cert-header X-Ssl-Client-Cert
       -retro
@@ -174,6 +194,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      mdm-init:
+        condition: service_completed_successfully
     networks:
       - backend
       - data
@@ -214,6 +236,10 @@ services:
     depends_on:
       admin:
         condition: service_healthy
+      core:
+        condition: service_healthy
+      dns:
+        condition: service_healthy
       mdm:
         condition: service_healthy
     networks:
@@ -243,9 +269,22 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    read_only: true
+    profiles:
+      - backup
     env_file: .env
     environment:
       POSTGRES_HOST: postgres
+      HOME: /tmp
+    volumes:
+      - ./.env:/recovery/.env:ro
+      - ./fcm_credentials.json:/recovery/fcm_credentials.json:ro
+      - ./certs/vidi_ca.crt:/recovery/certs/vidi_ca.crt:ro
+      - ./certs/vidi_ca.key:/recovery/certs/vidi_ca.key:ro
+      - backup_state:/var/lib/vidi-backup
+      - ${BACKUP_RECOVERY_OUTPUT_DIR:-./recovery-output}:/restore-output
+    tmpfs:
+      - /tmp:size=1G,mode=1777
     depends_on:
       postgres:
         condition: service_healthy
@@ -269,3 +308,5 @@ networks:
 volumes:
   postgres_data:
     name: postgres_data
+  backup_state:
+    name: vidi-backup-state

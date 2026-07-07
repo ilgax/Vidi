@@ -9,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/pem"
+	"encoding/xml"
 	"fmt"
 	"log/slog"
 	"math/big"
@@ -413,7 +414,7 @@ func generateProfileXML(preDeviceID uuid.UUID, studentName string, identityP12 [
 </plist>`,
 		dnsDomain,
 		profileUUID.String(),
-		fmt.Sprintf(s.profileDisplayName, studentName),
+		escapeXML(fmt.Sprintf(s.profileDisplayName, studentName)),
 		s.profileDescription,
 		dnsPayloadUUID.String(),
 		s.dnsDisplayName,
@@ -427,6 +428,12 @@ func generateProfileXML(preDeviceID uuid.UUID, studentName string, identityP12 [
 		p12Password,
 		mdmPayload,
 	)
+}
+
+func escapeXML(value string) string {
+	var escaped strings.Builder
+	_ = xml.EscapeText(&escaped, []byte(value))
+	return escaped.String()
 }
 
 func mdmPushTopicStr() string {

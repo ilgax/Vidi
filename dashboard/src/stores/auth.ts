@@ -28,6 +28,12 @@ export const useAuthStore = defineStore('auth', () => {
   const impersonateUser = ref<User | null>(_parsedImpersonate)
   const effectiveRole = computed(() => impersonateUser.value?.role ?? user.value?.role ?? '')
 
+  function setToken(nextToken: string | null): void {
+    token.value = nextToken
+    if (nextToken) localStorage.setItem('token', nextToken)
+    else localStorage.removeItem('token')
+  }
+
   function startImpersonating(target: User): void {
     impersonateUser.value = target
     localStorage.setItem('impersonate_id', target.id)
@@ -55,8 +61,7 @@ export const useAuthStore = defineStore('auth', () => {
   async function login(name: string, password: string): Promise<void> {
     const form = new URLSearchParams({ username: name, password })
     const { data } = await api.post('/auth/login', form)
-    token.value = data.access_token
-    localStorage.setItem('token', data.access_token)
+    setToken(data.access_token)
     await fetchMe()
     await fetchPasskeyStatus()
     await registerFcmToken()
@@ -67,8 +72,7 @@ export const useAuthStore = defineStore('auth', () => {
     const { options, session_key } = beginResp.data.data
     const credential = await startAuthentication(options)
     const completeResp = await api.post('/auth/passkey/auth/complete', { session_key, credential })
-    token.value = completeResp.data.access_token
-    localStorage.setItem('token', completeResp.data.access_token)
+    setToken(completeResp.data.access_token)
     await fetchMe()
     await fetchPasskeyStatus()
     await registerFcmToken()
@@ -113,10 +117,9 @@ export const useAuthStore = defineStore('auth', () => {
 
   function logout(): void {
     user.value = null
-    token.value = null
+    setToken(null)
     hasPasskey.value = false
     impersonateUser.value = null
-    localStorage.removeItem('token')
     localStorage.removeItem('impersonate_id')
     localStorage.removeItem('impersonate_user')
     // Tear down the shared WebSocket immediately so deactivated sessions
@@ -125,5 +128,5 @@ export const useAuthStore = defineStore('auth', () => {
     wsStore.disconnect()
   }
 
-  return { user, token, hasPasskey, impersonateUser, effectiveRole, login, loginWithPasskey, registerPasskey, updateAccount, deletePasskey, fetchPasskeyStatus, fetchMe, logout, startImpersonating, stopImpersonating, registerFcmToken }
+  return { user, token, hasPasskey, impersonateUser, effectiveRole, setToken, login, loginWithPasskey, registerPasskey, updateAccount, deletePasskey, fetchPasskeyStatus, fetchMe, logout, startImpersonating, stopImpersonating, registerFcmToken }
 })

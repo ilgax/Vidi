@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Vidi backup freshness
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/vidi
+ExecStart=/usr/bin/docker compose --profile backup run --rm backup backupctl freshness 25200
+TimeoutStartSec=5min

@@ -58,19 +58,20 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 		      AND used_at IS NULL
 		      AND expires_at > $4
 		    FOR UPDATE
-		), consumed AS (
-		    UPDATE enrollment_tokens AS token
-		    SET used_at = $4, device_id = COALESCE(pre_device_id, $2)
-		    FROM eligible
-		    WHERE token.id = eligible.id
-		    RETURNING eligible.student_id, COALESCE(eligible.pre_device_id, $2)
 		), ensured AS (
 		    INSERT INTO devices (id, student_id, udid, platform, name, model, os_version, push_token)
-		    SELECT device_id, student_id, $3, $5, $6, $7, $8, $9
-		    FROM consumed
-		    ON CONFLICT DO NOTHING
+		    SELECT COALESCE(pre_device_id, $2), student_id, $3, $5, $6, $7, $8, $9
+		    FROM eligible
+		    RETURNING id, student_id
+		), consumed AS (
+		    UPDATE enrollment_tokens AS token
+		    SET used_at = $4, device_id = ensured.id
+		    FROM eligible
+		    JOIN ensured ON ensured.id = COALESCE(eligible.pre_device_id, $2)
+		    WHERE token.id = eligible.id
+		    RETURNING eligible.student_id, ensured.id
 		)
-		SELECT student_id, device_id FROM consumed`,
+		SELECT student_id, id FROM consumed`,
 		body.Token, uuid.New(), body.UDID, now,
 		body.Platform, body.Name, body.Model, body.OsVersion, body.PushToken,
 	).Scan(&studentID, &deviceID)

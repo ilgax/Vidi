@@ -15,7 +15,7 @@ import (
 )
 
 var (
-	nanomdmApiUrl = envOr("NANOMDM_API_URL", "http://nanomdm:9000")
+	nanomdmApiUrl = envOr("NANOMDM_API_URL", "http://mdm:9000")
 	nanomdmApiKey = os.Getenv("NANOMDM_API_KEY")
 
 	pokeThreshold = 10 * time.Minute

@@ -203,7 +203,31 @@ func TestEnroll_ConcurrentSameTokenAtomic(t *testing.T) {
 	assert.Equal(t, http.StatusCreated, rec.Code)
 	assert.Contains(t, sqlSeen, "FOR UPDATE")
 	assert.Contains(t, sqlSeen, "used_at IS NULL")
-	assert.Contains(t, sqlSeen, "ON CONFLICT DO NOTHING")
+	assert.NotContains(t, sqlSeen, "ON CONFLICT DO NOTHING")
+	assert.Less(t, strings.Index(sqlSeen, "INSERT INTO devices"), strings.Index(sqlSeen, "UPDATE enrollment_tokens"))
+}
+
+func TestEnroll_DeviceConflictCannotConsumeToken(t *testing.T) {
+	var sqlSeen string
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			sqlSeen = sql
+			return &MockRow{ScanFunc: func(_ ...any) error {
+				return &SimpleError{msg: "duplicate key value violates unique constraint"}
+			}}
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := httptest.NewRequest(http.MethodPost, "/api/mdm/enroll",
+		strings.NewReader(`{"token":"t","udid":"U1","platform":"android"}`))
+	rec := httptest.NewRecorder()
+	HandleEnroll(rec, req)
+
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.NotContains(t, sqlSeen, "ON CONFLICT DO NOTHING")
+	assert.Less(t, strings.Index(sqlSeen, "INSERT INTO devices"), strings.Index(sqlSeen, "UPDATE enrollment_tokens"))
 }
 
 // unused import guard — pgconn may be needed by other tests in the package.

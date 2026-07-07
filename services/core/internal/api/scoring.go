@@ -50,6 +50,17 @@ var (
 	scorePriorAlert     = envInt("SCORE_PRIOR_ALERT", 1)
 )
 
+const insertAlertSQL = `WITH device_lock AS (
+    SELECT pg_advisory_xact_lock(hashtextextended($2::text, 0))
+)
+INSERT INTO alerts (id, device_id, type, score, triggered_at, acknowledged)
+SELECT $1, $2, $3, $4, $5, false
+FROM device_lock
+WHERE NOT EXISTS (
+    SELECT 1 FROM alerts WHERE device_id = $2 AND resolved_at IS NULL
+)
+RETURNING id`
+
 func envInt(key string, def int) int {
 	if v := os.Getenv(key); v != "" {
 		var i int
@@ -121,7 +132,7 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 	now := time.Now()
 
 	err = db.Pool.QueryRow(ctx,
-		"INSERT INTO alerts (id, device_id, type, score, triggered_at, acknowledged) SELECT $1, $2, $3, $4, $5, false WHERE NOT EXISTS (SELECT 1 FROM alerts WHERE device_id = $2 AND resolved_at IS NULL) RETURNING id",
+		insertAlertSQL,
 		alertID, deviceID, alertType, score, now,
 	).Scan(&alertID)
 

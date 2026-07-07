@@ -1,0 +1,18 @@
+[Unit]
+Description=Vidi encrypted production backup
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=1h
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/vidi
+ExecStart=/usr/bin/flock --nonblock /run/lock/vidi-backup.lock /usr/bin/docker compose --profile backup run --rm backup backupctl create
+TimeoutStartSec=1h
+Restart=on-failure
+RestartSec=5m
+
+[Install]
+WantedBy=multi-user.target

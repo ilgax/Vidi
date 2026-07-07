@@ -28,11 +28,15 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
 import coil.compose.AsyncImage
 import com.vidi.android.R
+import com.vidi.android.data.local.DeviceStore
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class LockActivity : ComponentActivity() {
 
@@ -62,6 +66,14 @@ class LockActivity : ComponentActivity() {
         val untilStr = intent.getStringExtra("until")
         val customMsg = intent.getStringExtra("message")
         val imageUrl = intent.getStringExtra("image_url")
+
+        LockExpiryPolicy.remainingMillis(untilStr)?.let { remainingMillis ->
+            lifecycleScope.launch {
+                delay(remainingMillis)
+                DeviceStore(this@LockActivity).clearLockState()
+                finish()
+            }
+        }
 
         setContent {
             MaterialTheme {

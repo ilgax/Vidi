@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly Vidi backup restore verification
+
+[Timer]
+OnCalendar=Sun *-*-* 03:30:00 UTC
+Persistent=true
+RandomizedDelaySec=15m
+Unit=vidi-backup-verify.service
+
+[Install]
+WantedBy=timers.target

@@ -13,6 +13,12 @@ class VpnRoutingPolicyTest {
         )
         assertFalse(VpnRoutingPolicy.routes.any { it.prefixLength == 0 })
     }
+
+    @Test
+    fun routingPolicyContainsNoPublicDnsFallback() {
+        val publicResolvers = setOf("1.1.1.1", "8.8.8.8", "9.9.9.9")
+        assertFalse(VpnRoutingPolicy.routes.any { it.address in publicResolvers })
+    }
 }
 
 class PacketBuilderTest {

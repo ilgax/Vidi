@@ -23,6 +23,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -94,13 +95,19 @@ async def _store_challenge(
     await session.execute(
         delete(PasskeyChallenge).where(PasskeyChallenge.expires_at < now)
     )
-    session.add(
-        PasskeyChallenge(
-            challenge_key=challenge_key,
-            challenge=challenge,
-            expires_at=now + _CHALLENGE_TTL,
-        )
+    statement = pg_insert(PasskeyChallenge).values(
+        challenge_key=challenge_key,
+        challenge=challenge,
+        expires_at=now + _CHALLENGE_TTL,
     )
+    statement = statement.on_conflict_do_update(
+        index_elements=[PasskeyChallenge.challenge_key],
+        set_={
+            "challenge": statement.excluded.challenge,
+            "expires_at": statement.excluded.expires_at,
+        },
+    )
+    await session.execute(statement)
     await session.commit()
 
 
