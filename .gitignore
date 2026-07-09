@@ -28,6 +28,7 @@ venv/
 postgres_data/
 backups/
 recovery-output/
+.deploy/
 
 # Test artifacts
 *.pyc

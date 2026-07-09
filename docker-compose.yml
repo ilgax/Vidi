@@ -40,7 +40,7 @@ services:
   admin:
     container_name: admin
     logging: *default-logging
-    image: ghcr.io/ilgax/vidi-admin:latest
+    image: ghcr.io/ilgax/vidi-admin:${VIDI_IMAGE_TAG:-latest}
     build: ./services/admin
     restart: unless-stopped
     security_opt:
@@ -73,7 +73,7 @@ services:
   core:
     container_name: core
     logging: *default-logging
-    image: ghcr.io/ilgax/vidi-core:latest
+    image: ghcr.io/ilgax/vidi-core:${VIDI_IMAGE_TAG:-latest}
     build: ./services/core
     restart: unless-stopped
     security_opt:
@@ -112,7 +112,7 @@ services:
   dns:
     container_name: dns
     logging: *default-logging
-    image: ghcr.io/ilgax/vidi-dns:latest
+    image: ghcr.io/ilgax/vidi-dns:${VIDI_IMAGE_TAG:-latest}
     build: ./services/dns
     restart: unless-stopped
     security_opt:
@@ -146,7 +146,7 @@ services:
 
   mdm-init:
     container_name: mdm-init
-    image: ghcr.io/ilgax/vidi-mdm:latest
+    image: ghcr.io/ilgax/vidi-mdm:${VIDI_IMAGE_TAG:-latest}
     build: ./services/mdm
     entrypoint: ["/bin/sh", "/init-db.sh"]
     env_file: .env
@@ -165,7 +165,7 @@ services:
   mdm:
     container_name: mdm
     logging: *default-logging
-    image: ghcr.io/ilgax/vidi-mdm:latest
+    image: ghcr.io/ilgax/vidi-mdm:${VIDI_IMAGE_TAG:-latest}
     build: ./services/mdm
     restart: unless-stopped
     security_opt:
@@ -216,7 +216,7 @@ services:
   proxy:
     container_name: proxy
     logging: *default-logging
-    image: ghcr.io/ilgax/vidi-proxy:latest
+    image: ghcr.io/ilgax/vidi-proxy:${VIDI_IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: ./services/proxy/Dockerfile
@@ -261,7 +261,7 @@ services:
 
   backup:
     container_name: backup
-    image: ghcr.io/ilgax/vidi-backup:latest
+    image: ghcr.io/ilgax/vidi-backup:${VIDI_IMAGE_TAG:-latest}
     build:
       context: ./scripts
       dockerfile: Dockerfile
