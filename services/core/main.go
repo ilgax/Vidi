@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -28,6 +30,20 @@ func envFloat(key string, def float64) float64 {
 		}
 	}
 	return def
+}
+
+func validateRequiredSecret(name, value string) error {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return fmt.Errorf("%s is required but not set", name)
+	}
+	if len(value) < 8 {
+		return fmt.Errorf("%s must be at least 8 characters", name)
+	}
+	if strings.Contains(strings.ToLower(value), "changethisinproduction") {
+		return fmt.Errorf("%s uses the insecure default value", name)
+	}
+	return nil
 }
 
 func main() {
@@ -56,24 +72,19 @@ func main() {
 		os.Exit(1)
 	}
 
-	if os.Getenv("SECRET_KEY") == "" {
-		slog.Error("SECRET_KEY is required but not set — refusing to start")
-		os.Exit(1)
-	}
-
-	if os.Getenv("INTERNAL_API_KEY") == "" {
-		slog.Error("INTERNAL_API_KEY is required but not set — refusing to start")
-		os.Exit(1)
-	}
-
-	if os.Getenv("DNS_API_KEY") == "" {
-		slog.Error("DNS_API_KEY is required but not set — refusing to start")
-		os.Exit(1)
-	}
-
-	if os.Getenv("NANOMDM_WEBHOOK_KEY") == "" {
-		slog.Error("NANOMDM_WEBHOOK_KEY is required but not set — refusing to start")
-		os.Exit(1)
+	for _, secret := range []struct {
+		name  string
+		value string
+	}{
+		{"SECRET_KEY", os.Getenv("SECRET_KEY")},
+		{"INTERNAL_API_KEY", os.Getenv("INTERNAL_API_KEY")},
+		{"DNS_API_KEY", os.Getenv("DNS_API_KEY")},
+		{"NANOMDM_WEBHOOK_KEY", os.Getenv("NANOMDM_WEBHOOK_KEY")},
+	} {
+		if err := validateRequiredSecret(secret.name, secret.value); err != nil {
+			slog.Error("invalid secret configuration — refusing to start", "err", err)
+			os.Exit(1)
+		}
 	}
 
 	// Background workers context

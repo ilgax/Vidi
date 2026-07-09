@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"time"
@@ -56,9 +55,7 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	if clientIP == "" {
 		clientIP = r.RemoteAddr
 	}
-	if host, _, err := net.SplitHostPort(clientIP); err == nil {
-		clientIP = host
-	}
+	clientIP = normalizedClientIP(clientIP)
 
 	// 2. Update device metadata (including push_token if provided)
 	if _, err := db.Pool.Exec(r.Context(),

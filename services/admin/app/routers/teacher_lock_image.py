@@ -18,11 +18,11 @@ async def upload_device_lock_image(
     teacher: Annotated[User, Depends(require_teacher)],
     file: UploadFile = File(...),
 ) -> DataResponse[str]:
-    if not file.content_type or not file.content_type.startswith("image/"):
-        raise HTTPException(status_code=400, detail="File must be an image")
-
     url = await upload_lock_image(file.file, file.filename or "lock.png")
     if not url:
-        raise HTTPException(status_code=500, detail="Failed to upload image")
+        raise HTTPException(
+            status_code=400,
+            detail="File must be a supported image smaller than 5 MiB",
+        )
 
     return DataResponse(data=url)

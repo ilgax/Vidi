@@ -1,7 +1,23 @@
 import uuid
 from datetime import time
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, field_validator
+
+
+def validate_timezone(value: str | None) -> str | None:
+    if value is None:
+        return None
+    normalized = value.strip()
+    if not normalized:
+        raise ValueError("timezone must not be blank")
+    try:
+        ZoneInfo(normalized)
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError(
+            f"timezone is not a valid IANA timezone: {normalized}"
+        ) from exc
+    return normalized
 
 
 class ScheduleCreate(BaseModel):
@@ -9,7 +25,7 @@ class ScheduleCreate(BaseModel):
     days_of_week: list[int]
     start_time: time
     end_time: time
-    timezone: str
+    timezone: str | None = None
 
     @field_validator("days_of_week")
     @classmethod
@@ -19,6 +35,11 @@ class ScheduleCreate(BaseModel):
         if any(d < 0 or d > 6 for d in v):
             raise ValueError("days_of_week values must be 0 (Sun) through 6 (Sat)")
         return v
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_timezone(cls, v: str | None) -> str | None:
+        return validate_timezone(v)
 
 
 class ScheduleRead(BaseModel):
@@ -48,3 +69,8 @@ class ScheduleUpdate(BaseModel):
         if any(d < 0 or d > 6 for d in v):
             raise ValueError("days_of_week values must be 0 (Sun) through 6 (Sat)")
         return v
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_timezone(cls, v: str | None) -> str | None:
+        return validate_timezone(v)

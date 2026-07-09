@@ -9,6 +9,11 @@ VALID_SETTINGS = {
     "SECRET_KEY": "safe-secret-key",
     "DEV_PASSWORD": "safe-dev-password",
 }
+REQUIRED_SETTINGS = {
+    **VALID_SETTINGS,
+    "NANOMDM_WEBHOOK_KEY": "safe-webhook-key",
+    "NANOMDM_API_KEY": "safe-api-key",
+}
 
 
 @pytest.mark.parametrize("field", VALID_SETTINGS)
@@ -30,3 +35,47 @@ def test_critical_settings_reject_unsafe_values(field, unsafe_value):
 
     with pytest.raises(ValidationError):
         Settings(**values, _env_file=None, _secrets_dir=None)
+
+
+@pytest.mark.parametrize(
+    "field",
+    ("SECRET_KEY", "DEV_PASSWORD", "NANOMDM_WEBHOOK_KEY", "NANOMDM_API_KEY"),
+)
+def test_critical_secrets_require_at_least_eight_characters(field):
+    values = {**REQUIRED_SETTINGS, field: "short"}
+
+    with pytest.raises(ValidationError, match="at least 8 characters"):
+        Settings(**values, _env_file=None, _secrets_dir=None)
+
+
+def test_school_timezone_defaults_from_expected_country_tr():
+    settings = Settings(
+        **REQUIRED_SETTINGS,
+        EXPECTED_COUNTRY="TR",
+        SCHOOL_TIMEZONE="",
+        _env_file=None,
+        _secrets_dir=None,
+    )
+
+    assert settings.SCHOOL_TIMEZONE == "Europe/Istanbul"
+
+
+def test_school_timezone_requires_valid_iana_timezone():
+    with pytest.raises(ValidationError):
+        Settings(
+            **REQUIRED_SETTINGS,
+            SCHOOL_TIMEZONE="Not/AZone",
+            _env_file=None,
+            _secrets_dir=None,
+        )
+
+
+def test_school_timezone_required_when_country_has_no_safe_default():
+    with pytest.raises(ValidationError):
+        Settings(
+            **REQUIRED_SETTINGS,
+            EXPECTED_COUNTRY="US",
+            SCHOOL_TIMEZONE="",
+            _env_file=None,
+            _secrets_dir=None,
+        )

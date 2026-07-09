@@ -147,24 +147,13 @@ async def _pop_challenge(session: AsyncSession, challenge_key: str) -> bytes:
     )
 
 
-def _get_rp_params(request: Request) -> tuple[str, str]:
-    """Determine RP_ID and RP_ORIGIN from the incoming request host.
+def _get_rp_params() -> tuple[str, str]:
+    """Return the configured WebAuthn relying-party identity.
 
-    Allows passkeys to work on both dev (localhost) and production (sayackac.net).
+    RP identity is deployment configuration, never a value inferred from
+    attacker-controlled Host or Origin request headers.
     """
-    host = request.url.hostname or "localhost"
-    origin = request.headers.get("Origin", "")
-
-    if "sayackac.net" in host:
-        rp_id = "sayackac.net"
-    else:
-        rp_id = "localhost"
-
-    if not origin:
-        proto = "https" if request.url.is_secure else "http"
-        origin = f"{proto}://{request.url.netloc}"
-
-    return rp_id, origin
+    return settings.RP_ID, settings.RP_ORIGIN
 
 
 # ── Status ───────────────────────────────────────────────────────────────────
@@ -207,7 +196,7 @@ async def register_begin(
             detail="Students cannot register passkeys",
         )
 
-    rp_id, _ = _get_rp_params(request)
+    rp_id, _ = _get_rp_params()
 
     result = await session.execute(
         select(PasskeyCredential.credential_id).where(
@@ -246,7 +235,7 @@ async def register_complete(
 ) -> DataResponse[dict]:
     """Verify attestation and persist the new passkey credential."""
     challenge = await _pop_challenge(session, f"reg:{user.id}")
-    rp_id, origin = _get_rp_params(request)
+    rp_id, origin = _get_rp_params()
 
     try:
         reg_credential = RegistrationCredential(
@@ -310,7 +299,7 @@ async def auth_begin(
     prompts all available passkeys for this RP — no email required.
     Returns a session_key that must be echoed back in auth/complete.
     """
-    rp_id, _ = _get_rp_params(request)
+    rp_id, _ = _get_rp_params()
 
     options = generate_authentication_options(
         rp_id=rp_id,
@@ -343,7 +332,7 @@ async def auth_complete(
 ) -> TokenRead:
     """Verify the WebAuthn assertion and return a JWT on success."""
     challenge = await _pop_challenge(session, f"auth:{body.session_key}")
-    rp_id, origin = _get_rp_params(request)
+    rp_id, origin = _get_rp_params()
 
     cred_body = body.credential
     try:

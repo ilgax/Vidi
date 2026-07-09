@@ -103,10 +103,7 @@ func processDnsLogEntry(ctx context.Context, req DnsLogRequest) (DnsLogResponse,
 				defer func() { <-ipIntelSem }()
 				bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
-				ip := req.IP
-				if idx := strings.LastIndex(ip, ":"); idx != -1 {
-					ip = ip[:idx]
-				}
+				ip := normalizedClientIP(req.IP)
 				if !intel.IsPrivate(ip) {
 					info, err := intel.Lookup(bgCtx, ip)
 					if err != nil {
