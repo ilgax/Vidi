@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Deploy a published Vidi release tag from the production checkout.
-# The checkout must contain the persistent .env, certificates, and FCM credentials.
+# Deploy a published Vidi release tag from the production runtime directory.
+# GitHub Actions uploads this script and docker-compose.yml; the server stores only
+# runtime configuration such as .env, certificates, and FCM credentials.
 set -Eeuo pipefail
 
 release="${1:?usage: deploy.sh vX.Y.Z}"
@@ -17,11 +18,6 @@ if [[ ! -f .env ]]; then
   exit 66
 fi
 
-if ! git diff --quiet || ! git diff --cached --quiet; then
-  echo "Refusing to deploy over tracked changes in the production checkout" >&2
-  exit 65
-fi
-
 mkdir -p .deploy
 exec 9>.deploy/production-deploy.lock
 if ! flock -n 9; then
@@ -29,7 +25,7 @@ if ! flock -n 9; then
   exit 75
 fi
 
-previous_release="$(git describe --tags --exact-match HEAD 2>/dev/null || true)"
+previous_release="$(<.deploy/active-release 2>/dev/null || true)"
 compose() {
   docker compose -f docker-compose.yml "$@"
 }
@@ -40,7 +36,6 @@ rollback() {
 
   if [[ -n "$previous_release" ]]; then
     echo "Deployment failed; restoring $previous_release" >&2
-    git checkout --detach "$previous_release"
     export VIDI_IMAGE_TAG="${previous_release#v}"
     compose config --quiet
     compose pull admin core dns mdm proxy backup
@@ -53,10 +48,6 @@ rollback() {
 }
 trap rollback ERR
 
-git fetch --force origin "refs/tags/$release:refs/tags/$release"
-git show-ref --verify --quiet "refs/tags/$release"
-git checkout --detach "$release"
-
 # docker/metadata-action publishes semver tags without the leading v.
 export VIDI_IMAGE_TAG="${release#v}"
 compose config --quiet
@@ -66,4 +57,5 @@ compose pull admin core dns mdm proxy backup
 compose up -d --remove-orphans --wait --wait-timeout 180
 
 trap - ERR
+printf '%s\n' "$release" >.deploy/active-release
 echo "Vidi $release is healthy."

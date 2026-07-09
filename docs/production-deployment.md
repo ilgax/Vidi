@@ -1,10 +1,10 @@
 # Production deployment
 
-Vidi deploys only release tags. A `vX.Y.Z` tag builds the six GHCR images, then the GitHub `production` environment connects to the server and deploys the matching immutable image tags. It never pulls the TimescaleDB image during an application release.
+Vidi deploys only release tags. A `vX.Y.Z` tag builds the six GHCR images, then the GitHub `production` environment uploads a minimal deployment bundle and deploys the matching immutable image tags. It never pulls the TimescaleDB image during an application release.
 
 ## One-time server setup
 
-On the production server, create a dedicated non-root deploy user with access to Docker, then clone this repository at `/opt/vidi`. Keep the production-only files outside Git in that checkout:
+On the production server, create a dedicated non-root deploy user with access to Docker, then create `/opt/vidi` owned by that user. The server does not need a Git checkout or GitHub repository access. Keep only these production-only runtime files there:
 
 - `.env`
 - `fcm_credentials.json`
@@ -12,22 +12,13 @@ On the production server, create a dedicated non-root deploy user with access to
 - `certs/vidi_ca.key`
 - the Let's Encrypt directory mounted by Compose
 
-The deploy user needs read access to the repository's `origin` remote so the deploy script can fetch release tags. For a private repository, add a read-only deploy key to the repository and configure that key for the server's Git remote.
-
-It also needs permission to pull the private GHCR packages. Log in once as the deploy user with a GitHub fine-grained personal access token limited to read-only `Packages` access:
+The deploy user needs permission to pull the private GHCR packages. Log in once as that user with a GitHub fine-grained personal access token limited to read-only `Packages` access:
 
 ```bash
 docker login ghcr.io
 ```
 
-Run one initial deployment from the server after the files are in place:
-
-```bash
-cd /opt/vidi
-bash ./deploy/production/deploy.sh vX.Y.Z
-```
-
-The server needs Docker Engine, Docker Compose v2 with `docker compose up --wait`, Git, Bash, and `flock` (normally provided by `util-linux`).
+The server needs Docker Engine, Docker Compose v2 with `docker compose up --wait`, Bash, and `flock` (normally provided by `util-linux`). GitHub Actions uploads `docker-compose.yml` and the deployment script for every release.
 
 ## GitHub setup
 
@@ -55,4 +46,4 @@ git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
 
-The workflow deploys after the images finish publishing. It uses `X.Y.Z`, not `latest`, and serializes production deployments. If health checks fail, it returns the checkout and containers to the preceding tagged release. To intentionally roll back, re-run the deployment script on the server with that older tag, or re-run the release deployment for that tag.
+The workflow deploys after the images finish publishing. It uses `X.Y.Z`, not `latest`, and serializes production deployments. If health checks fail, it returns containers to the preceding tagged release. To intentionally roll back, re-run the release deployment for that older tag.
