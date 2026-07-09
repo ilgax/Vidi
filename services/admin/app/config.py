@@ -1,4 +1,5 @@
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -17,6 +18,11 @@ def _secrets_dir_if_valid() -> str | None:
     return None
 
 
+COUNTRY_TIMEZONE_DEFAULTS = {
+    "TR": "Europe/Istanbul",
+}
+
+
 class Settings(BaseSettings):
     DATABASE_URL: str = ""
     SECRET_KEY: str = ""
@@ -27,6 +33,7 @@ class Settings(BaseSettings):
     EXPECTED_COUNTRY: str = (
         "TR"  # ISO 3166-1 alpha-2 — alert if device IP resolves outside this country
     )
+    SCHOOL_TIMEZONE: str = ""
 
     # Shared secret for DNS plugin ↔ backend communication
     DNS_API_KEY: str = ""
@@ -112,8 +119,29 @@ class Settings(BaseSettings):
         field_name = info.field_name
         if not normalized:
             raise ValueError(f"{field_name} must not be blank")
+        if field_name != "DATABASE_URL" and len(normalized) < 8:
+            raise ValueError(f"{field_name} must be at least 8 characters")
         if "changethisinproduction" in normalized.lower():
             raise ValueError(f"{field_name} uses the insecure default value")
+        return normalized
+
+    @field_validator("SCHOOL_TIMEZONE")
+    @classmethod
+    def validate_school_timezone(cls, value: str, info: ValidationInfo) -> str:
+        normalized = value.strip()
+        if not normalized:
+            country = str(info.data.get("EXPECTED_COUNTRY", "")).strip().upper()
+            normalized = COUNTRY_TIMEZONE_DEFAULTS.get(country, "")
+        if not normalized:
+            raise ValueError(
+                "SCHOOL_TIMEZONE must be set when EXPECTED_COUNTRY has no default timezone"
+            )
+        try:
+            ZoneInfo(normalized)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError(
+                f"SCHOOL_TIMEZONE is not a valid IANA timezone: {normalized}"
+            ) from exc
         return normalized
 
     model_config = SettingsConfigDict(

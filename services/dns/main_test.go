@@ -109,6 +109,7 @@ func TestValidateSecretKey(t *testing.T) {
 		{name: "valid", secret: testSecret},
 		{name: "blank", secret: "", wantErr: true},
 		{name: "whitespace", secret: "   ", wantErr: true},
+		{name: "too short", secret: "short", wantErr: true},
 		{name: "known default", secret: "changethisinproduction", wantErr: true},
 		{name: "known default mixed case", secret: "ChangeThisInProduction", wantErr: true},
 	}

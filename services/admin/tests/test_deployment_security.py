@@ -85,6 +85,16 @@ def test_proxy_overwrites_untrusted_forwarded_for_and_waits_for_core():
     assert "      core:\n        condition: service_healthy" in proxy_service
 
 
+def test_proxy_limits_lock_image_uploads_before_admin_parses_them():
+    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+
+    lock_image = proxy.split("location = /api/teacher/lock-image", 1)[1].split("}", 1)[
+        0
+    ]
+    assert "client_max_body_size 5m" in lock_image
+    assert "proxy_pass http://admin:8000" in lock_image
+
+
 def test_critical_container_vulnerabilities_fail_build_workflow():
     workflow = BUILD_WORKFLOW.read_text(encoding="utf-8")
 

@@ -15,7 +15,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"core/internal/db"
@@ -289,12 +288,8 @@ func handleConnect(ctx context.Context, udid string, forwardedIP string) {
 		slog.Error("mdm connect: heartbeat update failed", "device_id", deviceID, "err", err)
 	}
 
-	ip := forwardedIP
+	ip := normalizedClientIP(forwardedIP)
 	if ip != "" {
-		if idx := strings.LastIndex(ip, ":"); idx != -1 {
-			ip = ip[:idx]
-		}
-
 		SafeGo(func() {
 			bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()

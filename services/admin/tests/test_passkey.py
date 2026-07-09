@@ -108,40 +108,10 @@ class TestChallengeStore:
 
 
 class TestGetRpParams:
-    """Test RP_ID and origin detection from request."""
+    def test_uses_configured_relying_party(self, monkeypatch):
+        from app.config import settings
 
-    def make_request(self, hostname, origin=None):
-        request = MagicMock()
-        request.url.hostname = hostname
-        request.url.is_secure = False
-        request.headers.get.return_value = origin
-        return request
+        monkeypatch.setattr(settings, "RP_ID", "vidi.example.com")
+        monkeypatch.setattr(settings, "RP_ORIGIN", "https://vidi.example.com")
 
-    def test_localhost(self):
-        req = self.make_request("localhost", "http://localhost:5173")
-        rp_id, origin = _get_rp_params(req)
-        assert rp_id == "localhost"
-        assert origin == "http://localhost:5173"
-
-    def test_sayackac_net(self):
-        req = self.make_request("panel.sayackac.net", "https://panel.sayackac.net")
-        rp_id, origin = _get_rp_params(req)
-        assert rp_id == "sayackac.net"
-        assert origin == "https://panel.sayackac.net"
-
-    def test_sayack_subdomain(self):
-        req = self.make_request("api.sayackac.net", "https://api.sayackac.net")
-        rp_id, origin = _get_rp_params(req)
-        assert rp_id == "sayackac.net"
-
-    def test_unknown_host_uses_settings(self):
-        req = self.make_request("example.com", "https://example.com")
-        rp_id, origin = _get_rp_params(req)
-        assert rp_id == "localhost"
-
-    def test_no_origin_header_falls_back(self):
-        req = self.make_request("panel.sayackac.net", None)
-        req.url.netloc = "panel.sayackac.net"
-        rp_id, origin = _get_rp_params(req)
-        assert rp_id == "sayackac.net"
-        assert origin == "http://panel.sayackac.net"
+        assert _get_rp_params() == ("vidi.example.com", "https://vidi.example.com")

@@ -598,6 +598,9 @@ func validateSecretKey(secret string) error {
 	if normalized == "" {
 		return errors.New("SECRET_KEY must not be blank")
 	}
+	if len(normalized) < 8 {
+		return errors.New("SECRET_KEY must be at least 8 characters")
+	}
 	if strings.EqualFold(normalized, "changethisinproduction") {
 		return errors.New("SECRET_KEY uses the insecure default value")
 	}
