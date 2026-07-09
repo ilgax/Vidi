@@ -7,6 +7,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     age \
     curl \
     jq \
+    util-linux \
     unzip \
     ca-certificates \
     && curl -fsSL -o /tmp/rclone.deb \
@@ -14,6 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && echo "${RCLONE_SHA256}  /tmp/rclone.deb" | sha256sum -c - \
     && dpkg -i /tmp/rclone.deb \
     && rm -f /tmp/rclone.deb \
+    && rm -f /usr/local/bin/gosu \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

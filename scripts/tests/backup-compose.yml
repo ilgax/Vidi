@@ -58,7 +58,7 @@ services:
       BACKUP_PING_URL: http://minio:9000/minio/health/live#
       BACKUP_VERIFY_PING_URL: http://minio:9000/minio/health/live#
       VIDI_RELEASE: integration-test
-      BACKUP_ENV_FILE: /fixtures/recovery.env
+      BACKUP_ENV_FILE: /fixtures/recovery.env.fixture
       BACKUP_FCM_FILE: /fixtures/missing-fcm.json
       BACKUP_CA_CERT_FILE: /fixtures/missing-ca.crt
       BACKUP_CA_KEY_FILE: /fixtures/missing-ca.key
