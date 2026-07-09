@@ -160,7 +160,11 @@ def test_backup_job_has_full_recovery_inputs_and_no_private_age_identity():
     assert "age" in dockerfile
     assert 'ENTRYPOINT ["backup-entrypoint"]' in dockerfile
     assert 'CMD ["backupctl", "create"]' in dockerfile
-    assert "gosu 1000:1000" in (
+    assert "rm -f /usr/local/bin/gosu" in dockerfile
+    assert "setpriv --reuid=1000 --regid=1000 --clear-groups" in (
+        BACKUP_DOCKERFILE.parent / "backup-entrypoint.sh"
+    ).read_text(encoding="utf-8")
+    assert "export HOME=${BACKUP_HOME:-$state_dir}" in (
         BACKUP_DOCKERFILE.parent / "backup-entrypoint.sh"
     ).read_text(encoding="utf-8")
     assert "NANOMDM_POSTGRES_DB" in backupctl
