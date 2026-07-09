@@ -115,6 +115,18 @@ jobs:
       group: production
       cancel-in-progress: false
     steps:
+      - uses: actions/checkout@v6
+
+      - name: Upload deployment bundle
+        uses: appleboy/scp-action@v1
+        with:
+          host: ${{ secrets.PRODUCTION_HOST }}
+          username: ${{ secrets.PRODUCTION_USER }}
+          key: ${{ secrets.PRODUCTION_SSH_KEY }}
+          fingerprint: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
+          source: "docker-compose.yml,deploy/production/deploy.sh"
+          target: /opt/vidi
+
       - name: Deploy the published release
         uses: appleboy/ssh-action@v1.2.2
         with:

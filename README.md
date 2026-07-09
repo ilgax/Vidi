@@ -33,7 +33,7 @@ cd dashboard && npm install && npm run dev
 
 ## Deployment (Production)
 
-Pushing a release tag (for example `v0.6.0`) builds the six GHCR images and deploys that exact version automatically after the protected `production` GitHub Environment approves it. The deployment waits for health checks and rolls back to the prior release tag when the update cannot become healthy. See [`docs/production-deployment.md`](docs/production-deployment.md) for the one-time server and GitHub setup.
+Pushing a release tag (for example `v0.6.0`) builds the six GHCR images and deploys that exact version automatically after the protected `production` GitHub Environment approves it. Production receives only a small deployment bundle and the GHCR images—not the application source. The deployment waits for health checks and rolls back to the prior release tag when the update cannot become healthy. See [`docs/production-deployment.md`](docs/production-deployment.md) for the one-time server and GitHub setup.
 
 ## CI / Workflows
 
