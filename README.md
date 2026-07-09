@@ -33,14 +33,7 @@ cd dashboard && npm install && npm run dev
 
 ## Deployment (Production)
 
-Vidi is built in CI and deployed via Docker. GitHub Actions builds **6** Docker images and pushes them to GHCR.
-
-1.  **Release**: Create a git tag (e.g. `v0.6.0`) and push to GitHub.
-2.  **Build**: GitHub Actions will build production Docker images and push them to GHCR.
-3.  **Deploy**: On your VM, run:
-    ```bash
-    docker compose pull && docker compose up -d
-    ```
+Pushing a release tag (for example `v0.6.0`) builds the six GHCR images and deploys that exact version automatically after the protected `production` GitHub Environment approves it. The deployment waits for health checks and rolls back to the prior release tag when the update cannot become healthy. See [`docs/production-deployment.md`](docs/production-deployment.md) for the one-time server and GitHub setup.
 
 ## CI / Workflows
 
