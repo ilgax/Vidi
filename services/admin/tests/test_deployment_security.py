@@ -7,6 +7,9 @@ ADMIN_ENTRYPOINT = Path(__file__).resolve().parents[1] / "entrypoint.sh"
 BUILD_WORKFLOW = (
     Path(__file__).resolve().parents[3] / ".github" / "workflows" / "build.yml"
 )
+RELEASE_WORKFLOW = (
+    Path(__file__).resolve().parents[3] / ".github" / "workflows" / "release.yml"
+)
 BACKUP_DOCKERFILE = Path(__file__).resolve().parents[3] / "scripts" / "Dockerfile"
 BACKUPCTL = Path(__file__).resolve().parents[3] / "scripts" / "backupctl"
 SYSTEMD_DIR = Path(__file__).resolve().parents[3] / "deploy" / "systemd"
@@ -152,6 +155,58 @@ def test_proxy_routes_monitored_doh_and_waits_for_dns():
     assert "location = /dns-query" in proxy
     assert "proxy_pass http://dns:8053" in proxy
     assert "      dns:\n        condition: service_healthy" in proxy_service
+
+
+def test_proxy_routes_teacher_apis_to_their_owning_services():
+    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+
+    core_routes = proxy.split(
+        "location ~ ^/api/teacher/(devices|blocks|alerts|maintenance)(?:/|$)", 1
+    )[1].split("}", 1)[0]
+    admin_routes = proxy.split("location /api/teacher", 1)[1].split("}", 1)[0]
+    lock_image = proxy.split("location = /api/teacher/lock-image", 1)[1].split("}", 1)[
+        0
+    ]
+
+    assert "proxy_pass http://core:8002" in core_routes
+    assert "proxy_pass http://admin:8000" in admin_routes
+    assert "proxy_pass http://admin:8000" in lock_image
+
+
+def test_proxy_healthcheck_does_not_require_public_tls():
+    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    compose = COMPOSE_FILE.read_text(encoding="utf-8")
+    http_server = proxy.split("server {", 1)[1].split("server {", 1)[0]
+    proxy_service = compose.split("\n  proxy:\n", 1)[1].split("\n  backup:\n", 1)[0]
+
+    assert "location = /healthz" in http_server
+    assert 'return 200 "ok\\n"' in http_server
+    assert "location /" in http_server
+    assert "return 301 https://$host$request_uri" in http_server
+    assert "http://localhost:80/healthz" in proxy_service
+
+
+def test_tagged_release_requires_signed_production_android_artifact():
+    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    gradle = (COMPOSE_FILE.parent / "android" / "app" / "build.gradle.kts").read_text(
+        encoding="utf-8"
+    )
+
+    assert "assembleRelease" in workflow
+    assert "assembleDebug" not in workflow
+    assert "ANDROID_KEYSTORE_BASE64" in workflow
+    assert "ANDROID_KEYSTORE_PASSWORD" in workflow
+    assert "ANDROID_KEY_ALIAS" in workflow
+    assert "ANDROID_KEY_PASSWORD" in workflow
+    assert "android/app/build/outputs/apk/release/app-release.apk" in workflow
+    assert "needs: android-build" in workflow
+    assert "needs: [android-build, release]" in workflow
+    assert "needs: publish-github-release" in workflow
+    assert "ANDROID_KEYSTORE_PATH" in gradle
+    assert (
+        'buildConfigField("String", "API_BASE_URL", "\\"https://panel.sayackac.net\\"")'
+        in gradle
+    )
 
 
 def test_backup_job_has_full_recovery_inputs_and_no_private_age_identity():

@@ -10,6 +10,7 @@
     <string name="enable_monitoring_vpn">İzlemeyi Başlat (VPN)</string>
     <string name="enroll_device">Cihazı Kaydet</string>
     <string name="monitoring_started">İzleme başladı</string>
+    <string name="vpn_start_failed_retry">Kayıt tamamlandı, ancak izleme başlatılamadı. Durum ekranından tekrar deneyin.</string>
     <string name="device_id_label">Cihaz Kimliği</string>
     <string name="unassigned">Atanmadı</string>
 

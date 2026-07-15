@@ -124,6 +124,50 @@ func TestValidateSecretKey(t *testing.T) {
 	}
 }
 
+func TestInitializePolicyRejectsDatabaseFailure(t *testing.T) {
+	refreshCalled := false
+	err := initializePolicy(
+		func() error { return errors.New("database unavailable") },
+		func() bool {
+			refreshCalled = true
+			return true
+		},
+	)
+	if err == nil {
+		t.Fatal("expected database initialization failure")
+	}
+	if refreshCalled {
+		t.Fatal("policy refresh must not run after database initialization fails")
+	}
+}
+
+func TestInitializePolicyRejectsInitialRefreshFailure(t *testing.T) {
+	err := initializePolicy(func() error { return nil }, func() bool { return false })
+	if err == nil {
+		t.Fatal("expected initial policy refresh failure")
+	}
+}
+
+func TestInitializePolicyRequiresDatabaseAndInitialRefresh(t *testing.T) {
+	steps := make([]string, 0, 2)
+	err := initializePolicy(
+		func() error {
+			steps = append(steps, "database")
+			return nil
+		},
+		func() bool {
+			steps = append(steps, "policy")
+			return true
+		},
+	)
+	if err != nil {
+		t.Fatalf("initializePolicy() error = %v", err)
+	}
+	if got := fmt.Sprint(steps); got != "[database policy]" {
+		t.Fatalf("initialization order = %s, want [database policy]", got)
+	}
+}
+
 // ── rootDomain ────────────────────────────────────────────────────────────────
 
 func TestRootDomain(t *testing.T) {

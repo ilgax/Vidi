@@ -10,6 +10,7 @@
     <string name="enable_monitoring_vpn">Enable Monitoring (VPN)</string>
     <string name="enroll_device">Enroll Device</string>
     <string name="monitoring_started">Monitoring started</string>
+    <string name="vpn_start_failed_retry">Enrolled, but monitoring could not start. Retry from the status screen.</string>
     <string name="device_id_label">Device ID</string>
     <string name="unassigned">Unassigned</string>
 
