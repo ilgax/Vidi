@@ -246,7 +246,7 @@ services:
       - frontend
       - backend
     healthcheck:
-      test: ["CMD-SHELL", "wget --spider -q http://localhost:80/ || exit 1"]
+      test: ["CMD-SHELL", "wget --spider -q http://localhost:80/healthz || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 3

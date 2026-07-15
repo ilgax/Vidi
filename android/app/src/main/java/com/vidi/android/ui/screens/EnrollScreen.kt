@@ -127,7 +127,26 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                     val deviceData = response.body()?.data
                     if (deviceData != null) {
                         val deviceStore = DeviceStore(context)
-                        deviceStore.saveDeviceData(deviceData.id, deviceData.status)
+                        val vpnStartError = persistIdentityThenStartVpn(
+                            deviceId = deviceData.id,
+                            persistIdentity = {
+                                deviceStore.saveDeviceData(deviceData.id, deviceData.status)
+                            },
+                            startVpn = {
+                                val intent = Intent(context, VidiVpnService::class.java)
+                                ContextCompat.startForegroundService(context, intent)
+                            },
+                        )
+                        Toast.makeText(
+                            context,
+                            if (vpnStartError == null) {
+                                context.getString(R.string.monitoring_started)
+                            } else {
+                                Log.e("EnrollScreen", "VPN service start failed", vpnStartError)
+                                context.getString(R.string.vpn_start_failed_retry)
+                            },
+                            if (vpnStartError == null) Toast.LENGTH_SHORT else Toast.LENGTH_LONG,
+                        ).show()
 
                         val workRequest = PeriodicWorkRequestBuilder<HeartbeatWorker>(
                             15, TimeUnit.MINUTES, 5, TimeUnit.MINUTES
@@ -188,9 +207,6 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
         contract = ActivityResultContracts.StartActivityForResult(),
         onResult = { result ->
             if (result.resultCode == android.app.Activity.RESULT_OK) {
-                val intent = Intent(context, VidiVpnService::class.java)
-                ContextCompat.startForegroundService(context, intent)
-                Toast.makeText(context, context.getString(R.string.monitoring_started), Toast.LENGTH_SHORT).show()
                 checkAndRequestDeviceAdmin()
             } else {
                 isProcessing = false
@@ -215,9 +231,6 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
         if (vpnIntent != null) {
             vpnLauncher.launch(vpnIntent)
         } else {
-            val intent = Intent(context, VidiVpnService::class.java)
-            ContextCompat.startForegroundService(context, intent)
-            Toast.makeText(context, context.getString(R.string.monitoring_started), Toast.LENGTH_SHORT).show()
             checkAndRequestDeviceAdmin()
         }
     }

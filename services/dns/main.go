@@ -111,6 +111,16 @@ func initDB() error {
 	return fmt.Errorf("failed to connect to database: %w", err)
 }
 
+func initializePolicy(initDatabase func() error, loadInitialBlocks func() bool) error {
+	if err := initDatabase(); err != nil {
+		return fmt.Errorf("initialize database: %w", err)
+	}
+	if !loadInitialBlocks() {
+		return errors.New("load initial block policy")
+	}
+	return nil
+}
+
 // ── Deduplication cache ───────────────────────────────────────────────────────
 
 const dedupTTL = 5 * time.Minute
@@ -731,6 +741,11 @@ func main() {
 		}
 	}
 
+	if err := initializePolicy(initDB, refreshBlocks); err != nil {
+		slog.Error("failed to initialize DNS policy", "err", err)
+		os.Exit(1)
+	}
+
 	startLogWorker()
 	startDnsLogStream()
 
@@ -740,20 +755,10 @@ func main() {
 	startDedupCleaner(stopCleaners)
 	startCacheCleaner(stopCleaners)
 
-	if err := initDB(); err != nil {
-		slog.Error("failed to initialize database", "err", err)
-		// The DNS proxy can still forward queries without block rules.
-	}
-
-	// Refresh block rules on startup + periodically
+	// The initial policy is loaded synchronously above. Later refresh failures
+	// preserve the last valid maps through refreshBlocks' atomic swap behavior.
 	stopBlocks := make(chan struct{})
 	go func() {
-		for range 10 {
-			if refreshBlocks() {
-				break
-			}
-			time.Sleep(3 * time.Second)
-		}
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
 		for {
