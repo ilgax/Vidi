@@ -16,6 +16,8 @@ function Get-RandomHex {
 $secrets = @{
     "SECRET_KEY"          = Get-RandomHex 32
     "POSTGRES_PASSWORD"   = Get-RandomHex 16
+    "NANOMDM_POSTGRES_PASSWORD" = Get-RandomHex 16
+    "NANOMDM_READER_PASSWORD" = Get-RandomHex 16
     "DNS_API_KEY"         = Get-RandomHex 16
     "NANOMDM_API_KEY"     = Get-RandomHex 16
     "NANOMDM_WEBHOOK_KEY" = Get-RandomHex 16

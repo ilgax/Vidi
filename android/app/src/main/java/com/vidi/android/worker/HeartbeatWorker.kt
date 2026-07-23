@@ -1,11 +1,11 @@
 package com.vidi.android.worker
 
 import android.content.Context
+import android.content.Intent
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.vidi.android.data.api.ApiClient
 import com.vidi.android.data.api.CheckinRequestBody
-import com.vidi.android.data.local.dataStore
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.util.DeviceInfo
 import kotlinx.coroutines.flow.first
@@ -18,12 +18,15 @@ class HeartbeatWorker(
 ) : CoroutineWorker(context, workerParams) {
 
     companion object {
+        const val PERIODIC_WORK_NAME = "heartbeat_worker"
+        const val MANUAL_WORK_NAME = "manual_checkin"
+
         fun triggerNow(context: Context) {
             val request = OneTimeWorkRequestBuilder<HeartbeatWorker>()
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(
-                "manual_checkin",
+                MANUAL_WORK_NAME,
                 ExistingWorkPolicy.REPLACE,
                 request
             )
@@ -56,7 +59,16 @@ class HeartbeatWorker(
                 Result.success()
             } else if (response.code() == 404) {
                 // Device removed server-side
-                deviceStore.clear()
+                MonitoringShutdown(
+                    clearIdentity = { deviceStore.clear() },
+                    cancelHeartbeatWork = {
+                        WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_WORK_NAME)
+                        WorkManager.getInstance(context).cancelUniqueWork(MANUAL_WORK_NAME)
+                    },
+                    stopVpn = {
+                        context.stopService(Intent(context, VidiVpnService::class.java))
+                    }
+                ).run()
                 Result.failure()
             } else {
                 Result.retry()

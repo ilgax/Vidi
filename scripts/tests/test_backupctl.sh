@@ -7,6 +7,11 @@ export BACKUPCTL_LIB_ONLY=1
 # shellcheck source=scripts/backupctl
 source "$ROOT/scripts/backupctl"
 
+if grep -q $'\r' "$ROOT/scripts/backupctl"; then
+    printf 'FAIL: backupctl contains CRLF line endings\n' >&2
+    exit 1
+fi
+
 fail() {
     printf 'FAIL: %s\n' "$*" >&2
     exit 1
@@ -39,13 +44,30 @@ rclone() {
     if [ "$1" = lsf ]; then
         printf '%s\n' \
             '2026/06/vidi-old-sha256_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.tar.age' \
-            '2026/07/vidi-new-sha256_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.tar.age'
+            '2026/07/vidi-new-sha256_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.tar.age' \
+            '2026/99/vidi-signature-only-sha256_cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.tar.age.minisig'
         return 0
     fi
     return 1
 }
 latest=$(resolve_snapshot_key latest 'remote:bucket/prod')
 assert_eq "$latest" 'rolling/2026/07/vidi-new-sha256_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.tar.age'
+
+rclone() {
+    if [ "$1" = lsf ]; then
+        printf '%s\n' \
+            'rolling/2026/07/vidi-school-sha256_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.tar.age' \
+            'rolling/2026/07/vidi-school-extra-sha256_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.tar.age'
+        return 0
+    fi
+    return 1
+}
+exact=$(resolve_snapshot_key school 'remote:bucket/prod')
+assert_eq "$exact" 'rolling/2026/07/vidi-school-sha256_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.tar.age'
+
+if resolve_snapshot_key school-ex 'remote:bucket/prod' >/dev/null 2>&1; then
+    fail "snapshot lookup accepted a substring identifier"
+fi
 
 rclone() {
     if [ "$1" = lsf ]; then
@@ -58,15 +80,38 @@ if (upload_unique local remote:bucket/path/snapshot.tar.age >/dev/null 2>&1); th
     fail "accepted duplicate remote snapshot"
 fi
 
-database_exists() { return 0; }
-database_has_user_tables() { return 0; }
-target_psql() { fail "target_psql should not run for refused non-empty target"; }
-if (prepare_target_database occupied owner 0 >/dev/null 2>&1); then
-    fail "accepted non-empty restore target without override"
+restore_dir=$(mktemp -d)
+printf 'occupied\n' > "$restore_dir/existing"
+if (prepare_restore_output "$restore_dir" 0 >/dev/null 2>&1); then
+    fail "accepted non-empty physical restore target without override"
 fi
+prepare_restore_output "$restore_dir" 1 >/dev/null
+[ -z "$(find "$restore_dir" -mindepth 1 -print -quit)" ] || fail "forced restore target was not emptied"
+if (prepare_restore_output / 1 >/dev/null 2>&1); then
+    fail "accepted filesystem root as restore target"
+fi
+
+if grep -Eq 'pg_dump(all)?|pg_restore' "$ROOT/scripts/backupctl"; then
+    fail "physical backup CLI still contains logical dump commands"
+fi
+grep -q 'pg_basebackup' "$ROOT/scripts/backupctl" || fail "physical base backup command missing"
+grep -q 'pg_verifybackup' "$ROOT/scripts/backupctl" || fail "physical backup verification missing"
+grep -q 'minisign -S' "$ROOT/scripts/backupctl" || fail "detached signature creation missing"
+signature_line=$(grep -n 'verify_signature "$encrypted" "$signature"' "$ROOT/scripts/backupctl" | tail -n 1 | cut -d: -f1)
+decrypt_line=$(grep -n 'age --decrypt' "$ROOT/scripts/backupctl" | cut -d: -f1)
+[ "$signature_line" -lt "$decrypt_line" ] || fail "snapshot signature is not verified before decryption"
 
 if grep -Eq 'rclone[[:space:]]+delete|rclone[[:space:]]+purge' "$ROOT/scripts/backupctl"; then
     fail "runtime backup CLI contains client-side deletion"
+fi
+
+marker=$(mktemp)
+trap 'rm -f -- "$marker"; rm -rf -- "$restore_dir"' EXIT
+export BACKUP_PING_URL=https://monitor.invalid
+LAST_SUCCESS_FILE=$marker
+printf '%s\n' "$(($(date -u +%s) + 60))" > "$marker"
+if check_freshness 25200 >/dev/null 2>&1; then
+    fail "accepted future-dated backup success marker"
 fi
 
 printf 'backupctl unit checks complete\n'

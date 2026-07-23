@@ -66,6 +66,7 @@ def make_user(user_id, role="teacher", name="test_user", created_by=None, **kwar
         "password_hash": hash_password("testpass123"),
         "role": role,
         "is_active": True,
+        "auth_version": 0,
         "created_at": now,
     }
     if created_by:

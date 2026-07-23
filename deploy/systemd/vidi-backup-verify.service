@@ -11,7 +11,8 @@ Type=oneshot
 WorkingDirectory=/opt/vidi
 Environment=BACKUP_VERIFY_ENV_FILE=/etc/vidi/backup-verifier.env
 Environment=BACKUP_AGE_IDENTITY_HOST_FILE=/etc/vidi/backup-age.identity
-ExecStart=/usr/bin/flock --nonblock /run/lock/vidi-backup-verify.lock /usr/bin/docker compose -f /opt/vidi/deploy/backup-verifier.compose.yml up --build --abort-on-container-exit --exit-code-from backup-verifier
+Environment=BACKUP_SIGNING_PUBLIC_KEY_HOST_FILE=/etc/vidi/backup-signing.pub
+ExecStart=/usr/bin/flock --nonblock /run/lock/vidi-backup-verify.lock /usr/bin/bash /opt/vidi/deploy/verify-backup.sh
 ExecStopPost=/usr/bin/docker compose -f /opt/vidi/deploy/backup-verifier.compose.yml down --volumes --remove-orphans
 TimeoutStartSec=4h
 Restart=on-failure

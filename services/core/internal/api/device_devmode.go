@@ -2,8 +2,10 @@ package api
 
 import (
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -11,13 +13,25 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/google/uuid"
 )
 
 type devModeRequest struct {
-	DevMode bool `json:"dev_mode"`
+	DevMode bool   `json:"dev_mode"`
+	Proof   string `json:"proof"`
 }
+
+const devPortalProofTTL = 2 * time.Minute
+
+type devPortalProof struct {
+	DeviceID  uuid.UUID
+	ExpiresAt time.Time
+}
+
+var devPortalProofs sync.Map
 
 // HandleDevMode is called by the Android Dev Portal to toggle dev mode for a device.
 // Authentication uses the same HMAC device token as the DoH proxy (X-Device-ID header).
@@ -26,6 +40,8 @@ type devModeRequest struct {
 //	Header: X-Device-ID: v1.<uuid>.<hmac>
 //	Body:   {"dev_mode": true|false}
 func HandleDevMode(w http.ResponseWriter, r *http.Request) {
+	limitBody(w, r, 1024)
+
 	rawHeader := r.Header.Get("X-Device-ID")
 	if rawHeader == "" {
 		http.Error(w, "missing X-Device-ID", http.StatusBadRequest)
@@ -47,6 +63,10 @@ func HandleDevMode(w http.ResponseWriter, r *http.Request) {
 	var body devModeRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "invalid json body", http.StatusBadRequest)
+		return
+	}
+	if body.DevMode && !consumeDevPortalProof(body.Proof, deviceID, time.Now()) {
+		http.Error(w, "valid developer portal proof required", http.StatusForbidden)
 		return
 	}
 
@@ -73,9 +93,14 @@ func HandleDevPortalAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, err := checkDeviceToken(rawHeader, os.Getenv("SECRET_KEY"), os.Getenv("SECRET_KEY_K1"))
+	deviceIDStr, err := checkDeviceToken(rawHeader, os.Getenv("SECRET_KEY"), os.Getenv("SECRET_KEY_K1"))
 	if err != nil {
 		http.Error(w, "invalid or unauthorized device token", http.StatusUnauthorized)
+		return
+	}
+	deviceID, err := uuid.Parse(deviceIDStr)
+	if err != nil {
+		http.Error(w, "invalid device id", http.StatusBadRequest)
 		return
 	}
 
@@ -98,7 +123,51 @@ func HandleDevPortalAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]bool{"authorized": true})
+	proof, err := issueDevPortalProof(deviceID, time.Now())
+	if err != nil {
+		slog.Error("failed to issue dev portal proof", "device_id", deviceID, "error", err)
+		http.Error(w, "failed to authorize developer portal", http.StatusInternalServerError)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"authorized":         true,
+		"proof":              proof,
+		"expires_in_seconds": int(devPortalProofTTL.Seconds()),
+	})
+}
+
+func issueDevPortalProof(deviceID uuid.UUID, now time.Time) (string, error) {
+	pruneExpiredDevPortalProofs(now)
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	proof := base64.RawURLEncoding.EncodeToString(raw)
+	devPortalProofs.Store(proof, devPortalProof{DeviceID: deviceID, ExpiresAt: now.Add(devPortalProofTTL)})
+	return proof, nil
+}
+
+func consumeDevPortalProof(proof string, deviceID uuid.UUID, now time.Time) bool {
+	if proof == "" {
+		return false
+	}
+	value, ok := devPortalProofs.LoadAndDelete(proof)
+	if !ok {
+		return false
+	}
+	issued, ok := value.(devPortalProof)
+	return ok && issued.DeviceID == deviceID && now.Before(issued.ExpiresAt)
+}
+
+func pruneExpiredDevPortalProofs(now time.Time) {
+	devPortalProofs.Range(func(key, value any) bool {
+		issued, ok := value.(devPortalProof)
+		if !ok || !now.Before(issued.ExpiresAt) {
+			devPortalProofs.Delete(key)
+		}
+		return true
+	})
 }
 
 // checkDeviceToken verifies a Vidi v1 HMAC-signed device token.

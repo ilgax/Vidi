@@ -11,6 +11,7 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.ui.LockActivity
+import com.vidi.android.ui.LockExpiryPolicy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -69,7 +70,7 @@ class VidiMessagingService : FirebaseMessagingService() {
                 nm.createNotificationChannel(channel)
             }
 
-            val notification = Notification.Builder(applicationContext, channelId)
+            val notificationBuilder = Notification.Builder(applicationContext, channelId)
                 .setSmallIcon(android.R.drawable.ic_lock_lock)
                 .setContentTitle("Device Locked")
                 .setContentText(customMsg ?: "Your device has been locked by your teacher.")
@@ -78,9 +79,12 @@ class VidiMessagingService : FirebaseMessagingService() {
                 .setFullScreenIntent(fullScreenPendingIntent, true)
                 .setAutoCancel(false)
                 .setOngoing(true)
-                .build()
 
-            nm.notify(1001, notification)
+            LockExpiryPolicy.remainingMillis(until)?.let { remainingMillis ->
+                notificationBuilder.setTimeoutAfter(remainingMillis)
+            }
+
+            nm.notify(LockNotification.REMOTE_LOCK_ID, notificationBuilder.build())
         }
     }
 
@@ -88,6 +92,7 @@ class VidiMessagingService : FirebaseMessagingService() {
         val deviceStore = DeviceStore(applicationContext)
         scope.launch {
             deviceStore.clearLockState()
+            LockNotification.cancel(applicationContext)
             // Send explicit broadcast to own package to close LockActivity
             val intent = Intent("com.vidi.android.UNLOCK").apply {
                 setPackage(packageName)

@@ -10,15 +10,13 @@ export RCLONE_CONFIG_VIDIR2_FORCE_PATH_STYLE=true
 rclone mkdir "vidir2:${R2_BUCKET_NAME}"
 
 wait_for_sql() {
-    local host=$1 user=$2 password=$3 database=$4 query=$5
+    local host=$1 port=$2 user=$3 password=$4 database=$5 query=$6
     local _
     for _ in $(seq 1 60); do
         if PGPASSWORD=$password psql \
-            --host "$host" \
-            --username "$user" \
-            --dbname "$database" \
-            --tuples-only --no-align \
-            --command "$query" >/dev/null 2>&1; then
+            --host "$host" --port "$port" \
+            --username "$user" --dbname "$database" \
+            --tuples-only --no-align --command "$query" >/dev/null 2>&1; then
             return 0
         fi
         sleep 1
@@ -27,25 +25,44 @@ wait_for_sql() {
     exit 1
 }
 
-wait_for_sql "$POSTGRES_HOST" "$POSTGRES_USER" "$POSTGRES_PASSWORD" "$POSTGRES_DB" \
+wait_for_sql "$POSTGRES_HOST" 5432 "$POSTGRES_USER" "$POSTGRES_PASSWORD" "$POSTGRES_DB" \
     'SELECT version_num FROM alembic_version LIMIT 1'
-wait_for_sql "$POSTGRES_HOST" "$POSTGRES_USER" "$POSTGRES_PASSWORD" "$NANOMDM_POSTGRES_DB" \
+wait_for_sql "$POSTGRES_HOST" 5432 "$POSTGRES_USER" "$POSTGRES_PASSWORD" "$NANOMDM_POSTGRES_DB" \
     'SELECT version FROM nanomdm_schema_meta LIMIT 1'
-wait_for_sql "$RESTORE_POSTGRES_HOST" "$RESTORE_POSTGRES_USER" "$RESTORE_POSTGRES_PASSWORD" postgres \
-    'SELECT 1'
 
 key_dir=$(mktemp -d)
 identity=$key_dir/identity
 wrong_identity=$key_dir/wrong-identity
-trap 'rm -rf -- "$key_dir"' EXIT
+signing_key=$key_dir/signing.key
+signing_public=$key_dir/signing.pub
+wrong_signing_key=$key_dir/wrong-signing.key
+wrong_signing_public=$key_dir/wrong-signing.pub
+restored_server_running=0
+
+cleanup_integration() {
+    if [ "$restored_server_running" -eq 1 ]; then
+        pg_ctl --pgdata /tmp/restore-latest/postgres-data --mode fast stop >/dev/null 2>&1 || true
+    fi
+    rm -rf -- "$key_dir"
+}
+trap cleanup_integration EXIT
+
 age-keygen --output "$identity" >/dev/null
 age-keygen --output "$wrong_identity" >/dev/null
+minisign -G -W -s "$signing_key" -p "$signing_public" >/dev/null 2>&1
+minisign -G -W -s "$wrong_signing_key" -p "$wrong_signing_public" >/dev/null 2>&1
 export BACKUP_AGE_RECIPIENT
 BACKUP_AGE_RECIPIENT=$(age-keygen -y "$identity")
 export BACKUP_AGE_IDENTITY_FILE=$identity
+export BACKUP_SIGNING_KEY_FILE=$signing_key
+export BACKUP_SIGNING_PUBLIC_KEY_FILE=$signing_public
 
 if env -u BACKUP_AGE_RECIPIENT backupctl create >/tmp/missing-config.log 2>&1; then
     printf 'create accepted missing BACKUP_AGE_RECIPIENT\n' >&2
+    exit 1
+fi
+if env -u BACKUP_SIGNING_KEY_FILE backupctl create >/tmp/missing-signing-key.log 2>&1; then
+    printf 'create accepted missing BACKUP_SIGNING_KEY_FILE\n' >&2
     exit 1
 fi
 
@@ -58,38 +75,80 @@ backupctl create
 
 rolling_count=$(rclone lsf "vidir2:${R2_BUCKET_NAME}/${BACKUP_R2_PREFIX}/rolling/2026/07" --files-only | wc -l)
 monthly_count=$(rclone lsf "vidir2:${R2_BUCKET_NAME}/${BACKUP_R2_PREFIX}/monthly/2026/07" --files-only | wc -l)
-[ "$rolling_count" -eq 2 ]
-[ "$monthly_count" -eq 1 ]
+[ "$rolling_count" -eq 4 ]
+[ "$monthly_count" -eq 2 ]
 
-backupctl verify --snapshot latest
+backupctl restore --snapshot latest --output-dir /tmp/restore-latest
+pg_ctl --pgdata /tmp/restore-latest/postgres-data \
+    --options "-p 55432 -k /tmp -h 127.0.0.1" \
+    --log /tmp/restored-postgres.log start
+restored_server_running=1
+wait_for_sql 127.0.0.1 55432 "$POSTGRES_USER" "$POSTGRES_PASSWORD" "$POSTGRES_DB" 'SELECT 1'
+export RESTORE_POSTGRES_HOST=127.0.0.1
+export RESTORE_POSTGRES_PORT=55432
+backupctl verify-restored --output-dir /tmp/restore-latest
 
-PGPASSWORD=$RESTORE_POSTGRES_PASSWORD psql \
-    --host "$RESTORE_POSTGRES_HOST" --username "$RESTORE_POSTGRES_USER" --dbname vidi \
+PGPASSWORD=$POSTGRES_PASSWORD psql \
+    --host "$RESTORE_POSTGRES_HOST" --port "$RESTORE_POSTGRES_PORT" \
+    --username "$POSTGRES_USER" --dbname vidi \
     --tuples-only --no-align --command 'SELECT count(*) FROM users' | grep -qx 1
-PGPASSWORD=$RESTORE_POSTGRES_PASSWORD psql \
-    --host "$RESTORE_POSTGRES_HOST" --username "$RESTORE_POSTGRES_USER" --dbname nanomdm \
+PGPASSWORD=$POSTGRES_PASSWORD psql \
+    --host "$RESTORE_POSTGRES_HOST" --port "$RESTORE_POSTGRES_PORT" \
+    --username "$POSTGRES_USER" --dbname nanomdm \
     --tuples-only --no-align --command 'SELECT count(*) FROM enrollment' | grep -qx 1
 
-if backupctl restore --snapshot latest --output-dir /tmp/second-restore >/tmp/nonempty.log 2>&1; then
+if backupctl restore --snapshot latest --output-dir /tmp/restore-latest >/tmp/nonempty.log 2>&1; then
     printf 'restore accepted non-empty target without override\n' >&2
     exit 1
 fi
+mkdir -p /tmp/forced-restore
+printf 'occupied\n' > /tmp/forced-restore/existing
 backupctl restore --snapshot latest --force-nonempty --output-dir /tmp/forced-restore
 
+export BACKUP_SIGNING_PUBLIC_KEY_FILE=$wrong_signing_public
+if backupctl restore --snapshot latest --output-dir /tmp/wrong-signature >/tmp/wrong-signature.log 2>&1; then
+    printf 'restore accepted snapshot with the wrong signing public key\n' >&2
+    exit 1
+fi
+export BACKUP_SIGNING_PUBLIC_KEY_FILE=$signing_public
+
 export BACKUP_AGE_IDENTITY_FILE=$wrong_identity
-if backupctl verify --snapshot latest >/tmp/wrong-key.log 2>&1; then
-    printf 'verify accepted wrong age identity\n' >&2
+if backupctl restore --snapshot latest --output-dir /tmp/wrong-age >/tmp/wrong-key.log 2>&1; then
+    printf 'restore accepted wrong age identity\n' >&2
     exit 1
 fi
 export BACKUP_AGE_IDENTITY_FILE=$identity
 
+latest_relative=$(rclone lsf \
+    "vidir2:${R2_BUCKET_NAME}/${BACKUP_R2_PREFIX}/rolling" --recursive --files-only \
+    | grep '\.tar\.age$' | sort | tail -n 1)
+latest_leaf=${latest_relative##*/}
+replay_base="vidir2:${R2_BUCKET_NAME}/${BACKUP_R2_PREFIX}/rolling/9999/12/${latest_leaf}"
+rclone copyto \
+    "vidir2:${R2_BUCKET_NAME}/${BACKUP_R2_PREFIX}/rolling/${latest_relative}.minisig" \
+    "${replay_base}.minisig"
+rclone copyto \
+    "vidir2:${R2_BUCKET_NAME}/${BACKUP_R2_PREFIX}/rolling/${latest_relative}" \
+    "$replay_base"
+if backupctl restore --snapshot latest --output-dir /tmp/replayed-snapshot >/tmp/replay.log 2>&1; then
+    printf 'restore accepted a signed snapshot replayed under a later object prefix\n' >&2
+    exit 1
+fi
+rclone deletefile "${replay_base}.minisig"
+rclone deletefile "$replay_base"
+
 corrupt=/tmp/corrupt.tar.age
+corrupt_signature=${corrupt}.minisig
 printf 'corrupt' > "$corrupt"
+minisign -S -s "$signing_key" -m "$corrupt" -x "$corrupt_signature" -t 'Vidi backup corrupt' >/dev/null
 zeros=$(printf '%064d' 0)
+corrupt_key="vidi-corrupt-sha256_${zeros}.tar.age"
+rclone copyto "$corrupt_signature" \
+    "vidir2:${R2_BUCKET_NAME}/${BACKUP_R2_PREFIX}/rolling/9999/12/${corrupt_key}.minisig"
 rclone copyto "$corrupt" \
-    "vidir2:${R2_BUCKET_NAME}/${BACKUP_R2_PREFIX}/rolling/9999/12/vidi-corrupt-sha256_${zeros}.tar.age"
-if backupctl verify --snapshot corrupt >/tmp/corrupt.log 2>&1; then
-    printf 'verify accepted corrupt ciphertext\n' >&2
+    "vidir2:${R2_BUCKET_NAME}/${BACKUP_R2_PREFIX}/rolling/9999/12/${corrupt_key}"
+if backupctl restore --snapshot corrupt --output-dir /tmp/corrupt-restore >/tmp/corrupt.log 2>&1; then
+    printf 'restore accepted corrupt ciphertext\n' >&2
     exit 1
 fi
 

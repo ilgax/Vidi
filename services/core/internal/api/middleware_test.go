@@ -41,10 +41,15 @@ func (r *FuncRows) Conn() *pgx.Conn        { return nil }
 
 // makeJWT creates a signed HS256 JWT with the given user ID and signing secret.
 func makeJWT(tb testing.TB, userID uuid.UUID, secret string) string {
+	return makeJWTWithVersion(tb, userID, secret, 0)
+}
+
+func makeJWTWithVersion(tb testing.TB, userID uuid.UUID, secret string, authVersion int) string {
 	tb.Helper()
 	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 		"sub": userID.String(),
 		"exp": time.Now().Add(time.Hour).Unix(),
+		"ver": authVersion,
 	})
 	signed, err := tok.SignedString([]byte(secret))
 	if err != nil {
@@ -116,6 +121,7 @@ func TestRequireTeacher_UserInactive(t *testing.T) {
 		queryRowScanFn: func(dest ...any) error {
 			*dest[0].(*string) = "teacher"
 			*dest[1].(*bool) = false
+			*dest[2].(*int) = 0
 			return nil
 		},
 	}
@@ -136,6 +142,7 @@ func TestRequireTeacher_StudentRole(t *testing.T) {
 		queryRowScanFn: func(dest ...any) error {
 			*dest[0].(*string) = "student"
 			*dest[1].(*bool) = true
+			*dest[2].(*int) = 0
 			return nil
 		},
 	}
@@ -156,6 +163,7 @@ func TestRequireTeacher_TeacherOK(t *testing.T) {
 		queryRowScanFn: func(dest ...any) error {
 			*dest[0].(*string) = "teacher"
 			*dest[1].(*bool) = true
+			*dest[2].(*int) = 0
 			return nil
 		},
 	}
@@ -176,6 +184,7 @@ func TestRequireTeacher_DevOK(t *testing.T) {
 		queryRowScanFn: func(dest ...any) error {
 			*dest[0].(*string) = "dev"
 			*dest[1].(*bool) = true
+			*dest[2].(*int) = 0
 			return nil
 		},
 	}
@@ -186,6 +195,27 @@ func TestRequireTeacher_DevOK(t *testing.T) {
 	rec := httptest.NewRecorder()
 	RequireTeacher(sentinelHandler).ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
+}
+
+func TestRequireTeacher_StaleTokenVersion(t *testing.T) {
+	t.Setenv("SECRET_KEY", "test-secret")
+	uid := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFn: func(dest ...any) error {
+			*dest[0].(*string) = "teacher"
+			*dest[1].(*bool) = true
+			*dest[2].(*int) = 2
+			return nil
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Authorization", "Bearer "+makeJWTWithVersion(t, uid, "test-secret", 1))
+	rec := httptest.NewRecorder()
+	RequireTeacher(sentinelHandler).ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 }
 
 // ── deviceOwned tests ─────────────────────────────────────────────────────────

@@ -2,17 +2,21 @@
 Unit tests for passkey router — challenge store and RP param detection.
 """
 
+import base64
+import uuid
 from datetime import datetime, timedelta, timezone
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from sqlalchemy.dialects import postgresql
 
 from app.routers.passkey import (
+    _AuthCompleteBody,
     _store_challenge,
     _pop_challenge,
     _get_rp_params,
     _CHALLENGE_TTL,
+    auth_complete,
 )
 
 
@@ -115,3 +119,66 @@ class TestGetRpParams:
         monkeypatch.setattr(settings, "RP_ORIGIN", "https://vidi.example.com")
 
         assert _get_rp_params() == ("vidi.example.com", "https://vidi.example.com")
+
+
+@pytest.mark.asyncio
+async def test_passkey_token_uses_authenticated_user_auth_version():
+    def encoded(value: bytes) -> str:
+        return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
+
+    stored = MagicMock()
+    stored.user_id = uuid.uuid4()
+    stored.public_key = b"public-key"
+    stored.sign_count = 3
+
+    user = MagicMock()
+    user.id = stored.user_id
+    user.auth_version = 7
+
+    credential_result = MagicMock()
+    credential_result.scalar_one_or_none.return_value = stored
+    user_result = MagicMock()
+    user_result.scalar_one_or_none.return_value = user
+
+    session = AsyncMock()
+    session.execute = AsyncMock(side_effect=[credential_result, user_result])
+    session.commit = AsyncMock()
+
+    body = _AuthCompleteBody(
+        session_key="session-key",
+        credential={
+            "id": "credential-id",
+            "rawId": encoded(b"credential-id"),
+            "response": {
+                "clientDataJSON": encoded(b"client-data"),
+                "authenticatorData": encoded(b"authenticator-data"),
+                "signature": encoded(b"signature"),
+                "userHandle": None,
+            },
+        },
+    )
+
+    with (
+        patch(
+            "app.routers.passkey._pop_challenge", AsyncMock(return_value=b"challenge")
+        ),
+        patch(
+            "app.routers.passkey._get_rp_params",
+            return_value=("vidi.example.com", "https://vidi.example.com"),
+        ),
+        patch("app.routers.passkey.verify_authentication_response") as verify,
+        patch(
+            "app.routers.passkey.create_access_token", return_value="signed-token"
+        ) as create_token,
+    ):
+        verify.return_value = MagicMock(new_sign_count=4)
+        endpoint = auth_complete.__wrapped__
+        response = await endpoint(MagicMock(), body, session)
+
+    assert response.access_token == "signed-token"
+    create_token.assert_called_once_with(
+        subject=str(user.id),
+        auth_version=7,
+    )
+    assert stored.sign_count == 4
+    session.commit.assert_awaited_once()

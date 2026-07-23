@@ -78,6 +78,7 @@ class DiagnosticActivity : ComponentActivity() {
             MaterialTheme {
                 var gameState by remember { mutableStateOf("password") }
                 var savedPassphrase by remember { mutableStateOf("") }
+                var devPortalProof by remember { mutableStateOf<String?>(null) }
 
                 when (gameState) {
                     "password" -> PasswordScreen(
@@ -89,10 +90,21 @@ class DiagnosticActivity : ComponentActivity() {
                     )
                     "pin"      -> PinScreen(
                         passphrase = savedPassphrase,
-                        onSuccess = { gameState = "portal" },
+                        onSuccess = { proof ->
+                            devPortalProof = proof
+                            gameState = "portal"
+                        },
                         onFailure = { gameState = "denied" }
                     )
-                    "portal"   -> DevPortal()
+                    "portal"   -> DevPortal(
+                        proof = devPortalProof,
+                        onProofConsumed = { devPortalProof = null },
+                        onAuthorizationRequired = {
+                            devPortalProof = null
+                            savedPassphrase = ""
+                            gameState = "password"
+                        },
+                    )
                     "denied"   -> DeniedScreen()
                 }
             }
@@ -170,7 +182,7 @@ class DiagnosticActivity : ComponentActivity() {
     // ── PIN screen ─────────────────────────────────────────────────────────────
 
     @Composable
-    fun PinScreen(passphrase: String, onSuccess: () -> Unit, onFailure: () -> Unit) {
+    fun PinScreen(passphrase: String, onSuccess: (String) -> Unit, onFailure: () -> Unit) {
         var pin by remember { mutableStateOf("") }
         var attempts by remember { mutableStateOf(0) }
         var shake by remember { mutableStateOf(false) }
@@ -222,7 +234,7 @@ class DiagnosticActivity : ComponentActivity() {
                                                 scope.launch {
                                                     val result = verifyDevPortal(context, passphrase, pin)
                                                     isVerifying = false
-                                                    if (result) onSuccess()
+                                                    if (result != null) onSuccess(result)
                                                     else {
                                                         attempts++
                                                         pin = ""
@@ -239,7 +251,7 @@ class DiagnosticActivity : ComponentActivity() {
                                                 scope.launch {
                                                     val result = verifyDevPortal(context, passphrase, pin)
                                                     isVerifying = false
-                                                    if (result) onSuccess()
+                                                    if (result != null) onSuccess(result)
                                                     else {
                                                         attempts++
                                                         pin = ""
@@ -281,7 +293,11 @@ class DiagnosticActivity : ComponentActivity() {
     // ── Dev Portal ─────────────────────────────────────────────────────────────
 
     @Composable
-    fun DevPortal() {
+    fun DevPortal(
+        proof: String?,
+        onProofConsumed: () -> Unit,
+        onAuthorizationRequired: () -> Unit,
+    ) {
         val scope = rememberCoroutineScope()
         val deviceStore = remember { DeviceStore(this@DiagnosticActivity) }
 
@@ -360,12 +376,19 @@ class DiagnosticActivity : ComponentActivity() {
                             checked = devMode,
                             onCheckedChange = { newValue ->
                                 if (!isLoading) {
+                                    val proofForRequest = DevModeAuthorizationPolicy.proofForChange(newValue, proof)
+                                    if (newValue && proofForRequest == null) {
+                                        onAuthorizationRequired()
+                                        return@Switch
+                                    }
                                     scope.launch {
                                         isLoading = true
                                         statusMessage = ""
                                         try {
                                             // Tell the backend
-                                            val resp = ApiClient.api.setDevMode(DevModeRequest(dev_mode = newValue))
+                                            val resp = ApiClient.api.setDevMode(
+                                                DevModeRequest(dev_mode = newValue, proof = proofForRequest)
+                                            )
                                             if (resp.isSuccessful || resp.code() == 200) {
                                                 devMode = newValue
                                                 deviceStore.saveDevMode(newValue)
@@ -387,6 +410,7 @@ class DiagnosticActivity : ComponentActivity() {
                                         } catch (e: Exception) {
                                             statusMessage = "✗ Network error: ${e.message}"
                                         } finally {
+                                            if (newValue) onProofConsumed()
                                             isLoading = false
                                         }
                                     }
@@ -468,17 +492,19 @@ class DiagnosticActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun verifyDevPortal(context: android.content.Context, passphrase: String, pin: String): Boolean {
+    private suspend fun verifyDevPortal(context: android.content.Context, passphrase: String, pin: String): String? {
         return try {
             val response = withContext(Dispatchers.IO) {
                 ApiClient.api.devPortalAuth(
                     com.vidi.android.data.api.DevPortalAuthRequest(passphrase, pin)
                 )
             }
-            response.isSuccessful && response.body()?.authorized == true
+            response.body()?.data
+                ?.takeIf { response.isSuccessful && it.authorized && it.proof.isNotBlank() }
+                ?.proof
         } catch (e: Exception) {
             Log.e(TAG, "Dev portal auth failed", e)
-            false
+            null
         }
     }
 

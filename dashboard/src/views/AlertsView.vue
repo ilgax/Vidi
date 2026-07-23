@@ -104,7 +104,7 @@ import { useConfirm } from '../composables/useConfirm'
 
 interface Alert {
   id: string
-  deviceId: string
+  device_id: string
   type: string
   score: number
   triggered_at: string
@@ -152,7 +152,7 @@ onUnmounted(() => wsStore.off('alert', handleWsAlert))
 
 const enriched = computed(() =>
   alerts.value.map((a) => {
-    const device = deviceMap.value.get(a.deviceId)
+    const device = deviceMap.value.get(a.device_id)
     const student = device ? studentMap.value.get(device.student_id) : undefined
     return {
       ...a,

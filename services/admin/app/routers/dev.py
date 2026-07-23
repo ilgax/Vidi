@@ -10,6 +10,11 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import audit
+from app.core.login_identity import (
+    commit_login_identity,
+    ensure_login_name_available,
+    normalize_login_name,
+)
 from app.core.limiter import limiter
 from app.core.permissions import require_dev
 from app.core.security import hash_password
@@ -273,15 +278,16 @@ async def create_teacher(
     dev: Annotated[User, Depends(require_dev)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[TeacherRead]:
+    await ensure_login_name_available(session, body.name)
     teacher = User(
-        name=body.name,
+        name=normalize_login_name(body.name),
         surname=body.surname,
         password_hash=hash_password(body.password),
         role="teacher",
         created_by=dev.id,
     )
     session.add(teacher)
-    await session.commit()
+    await commit_login_identity(session)
     await session.refresh(teacher)
     logger.info("Dev created teacher %s", teacher.id)
     await audit(
@@ -315,15 +321,29 @@ async def update_teacher(
     teacher = await _get_teacher(teacher_id, dev.id, session)
 
     if body.name is not None:
-        teacher.name = body.name
+        await ensure_login_name_available(
+            session,
+            body.name,
+            exclude_user_id=teacher.id,
+        )
+        teacher.name = normalize_login_name(body.name)
     if body.surname is not None:
         teacher.surname = body.surname
     if body.password is not None:
         teacher.password_hash = hash_password(body.password)
+        teacher.auth_version += 1
     if body.is_active is not None:
+        if body.is_active and not teacher.is_active:
+            await ensure_login_name_available(
+                session,
+                teacher.name or "",
+                exclude_user_id=teacher.id,
+            )
         teacher.is_active = body.is_active
+        if not body.is_active:
+            teacher.auth_version += 1
 
-    await session.commit()
+    await commit_login_identity(session)
     await session.refresh(teacher)
 
     counts_result = await session.execute(
@@ -357,6 +377,7 @@ async def delete_teacher(
 ) -> DataResponse[None]:
     teacher = await _get_teacher(teacher_id, dev.id, session)
     teacher.is_active = False
+    teacher.auth_version += 1
     await session.commit()
     logger.info("Dev deactivated teacher %s", teacher.id)
     await audit(

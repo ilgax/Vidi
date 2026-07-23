@@ -141,7 +141,7 @@ func (f *flexMockRow) Scan(_ ...any) error { return nil }
 
 type deviceScanRow struct {
 	id              uuid.UUID
-	udid            uuid.UUID
+	udid            string
 	platform        string
 	lastCheckin     *time.Time
 	pushToken       *string
@@ -177,7 +177,7 @@ func (r *MockRows) Scan(dest ...any) error {
 	if d, ok := dest[0].(*uuid.UUID); ok {
 		*d = row.id
 	}
-	if d, ok := dest[1].(*uuid.UUID); ok {
+	if d, ok := dest[1].(*string); ok {
 		*d = row.udid
 	}
 	if d, ok := dest[2].(*string); ok {
@@ -283,17 +283,17 @@ func TestRunMonitorTaskWithDevices(t *testing.T) {
 
 	rows := []deviceScanRow{
 		{
-			id: uuid.New(), udid: uuid.New(), platform: "ios",
+			id: uuid.New(), udid: "00008110-001C2D113C42001E", platform: "ios",
 			lastCheckin: &now, pushToken: &iosToken,
 			studentID: uuid.New(), gracePeriodMins: 30, status: "active",
 		},
 		{
-			id: uuid.New(), udid: uuid.New(), platform: "ios",
+			id: uuid.New(), udid: "ios-device-with-text-udid", platform: "ios",
 			lastCheckin: &oldCheckin, pushToken: &iosToken,
 			studentID: uuid.New(), gracePeriodMins: 30, status: "active",
 		},
 		{
-			id: uuid.New(), udid: uuid.New(), platform: "android",
+			id: uuid.New(), udid: "android-device-id", platform: "android",
 			lastCheckin: nil, pushToken: nil,
 			studentID: uuid.New(), gracePeriodMins: 30, status: "active",
 		},

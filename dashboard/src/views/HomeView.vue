@@ -3,7 +3,7 @@
     <div class="flex items-center justify-between">
       <h2 class="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">{{ $t('home.title') }}</h2>
 
-      <div class="flex items-center space-x-3">
+      <div v-if="isDev" class="flex items-center space-x-3">
         <span class="text-sm font-medium text-slate-600 dark:text-slate-400">{{ $t('home.maintenance.title') }}</span>
         <button
           @click="toggleMaintenance"
@@ -97,11 +97,11 @@
             <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
               <tr v-for="a in alerts.slice(0, 5)" :key="a.id" class="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors">
                 <td class="py-3 px-5">
-                  <RouterLink :to="`/students/${deviceMap.get(a.deviceId)?.student_id}`" class="font-medium text-slate-900 dark:text-slate-100 hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
-                    {{ studentNameForDevice(a.deviceId) }}
+                  <RouterLink :to="`/students/${deviceMap.get(a.device_id)?.student_id}`" class="font-medium text-slate-900 dark:text-slate-100 hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
+                    {{ studentNameForDevice(a.device_id) }}
                   </RouterLink>
                 </td>
-                <td class="py-3 px-5 text-slate-500 dark:text-slate-400">{{ deviceMap.get(a.deviceId)?.name ?? $t('home.script.unknown_device') }}</td>
+                <td class="py-3 px-5 text-slate-500 dark:text-slate-400">{{ deviceMap.get(a.device_id)?.name ?? $t('home.script.unknown_device') }}</td>
                 <td class="py-3 px-5"><span :class="typeBadge(a.type)">{{ a.type }}</span></td>
                 <td class="py-3 px-5 text-xs text-slate-400 dark:text-slate-500 text-right">{{ fmtDate(a.triggered_at) }}</td>
               </tr>
@@ -188,12 +188,13 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useWsStore } from '../stores/ws'
+import { useAuthStore } from '../stores/auth'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
 
 interface Alert {
   id: string
-  deviceId: string
+  device_id: string
   type: string
   score: number
   triggered_at: string
@@ -231,7 +232,9 @@ const DNS_PAGE = 15
 const toast = useToast()
 const confirm = useConfirm()
 const wsStore = useWsStore()
+const authStore = useAuthStore()
 const { t } = useI18n()
+const isDev = computed(() => authStore.effectiveRole === 'dev')
 
 let dnsRaf: number | null = null
 let lastFlush = performance.now()
@@ -326,7 +329,9 @@ onMounted(async () => {
       api.get('/teacher/devices'),
       api.get('/teacher/alerts'),
       api.get('/teacher/dns-stats', { params: { since: todayStart.toISOString(), top_n: 10 } }),
-      api.get('/teacher/maintenance'),
+      isDev.value
+        ? api.get('/teacher/maintenance')
+        : Promise.resolve({ data: { data: { enabled: false } } }),
       api.get('/teacher/dns-logs', { params: { limit: 10 } }),
     ])
 
@@ -364,6 +369,7 @@ onMounted(async () => {
 })
 
 async function toggleMaintenance() {
+  if (!isDev.value) return
   const action = maintenanceOn.value ? t('home.script.action_disable') : t('home.script.action_enable')
   const state = maintenanceOn.value ? t('home.script.state_resumes') : t('home.script.state_pauses')
   if (!(await confirm.show(t('home.script.confirm_maint', { action, state })))) return

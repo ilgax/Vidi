@@ -2,14 +2,13 @@ import logging
 import uuid
 from typing import Annotated
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
-from jose import JWTError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import audit
-from app.core.security import decode_access_token
+from app.core.security import verify_token
 from app.database import get_session
 from app.models.device import Device
 from app.models.user import User
@@ -26,21 +25,28 @@ _CREDENTIALS_EXCEPTION = HTTPException(
 
 
 async def get_current_user(
+    request: Request,
     token: Annotated[str, Depends(oauth2_scheme)],
     session: Annotated[AsyncSession, Depends(get_session)],
     x_impersonate: Annotated[str | None, Header()] = None,
 ) -> User:
+    payload = verify_token(token)
+    if payload is None:
+        raise _CREDENTIALS_EXCEPTION
+
     try:
-        user_id = decode_access_token(token)
-    except JWTError:
+        user_id = uuid.UUID(payload["sub"])
+    except (ValueError, TypeError, KeyError):
         raise _CREDENTIALS_EXCEPTION
 
     result = await session.execute(
-        select(User).where(User.id == uuid.UUID(user_id), User.is_active == True)  # noqa: E712
+        select(User).where(User.id == user_id, User.is_active == True)  # noqa: E712
     )
     user = result.scalar_one_or_none()
-    if user is None:
+    if user is None or payload.get("ver") != user.auth_version:
         raise _CREDENTIALS_EXCEPTION
+
+    request.state.auth_user = user
 
     if x_impersonate is not None:
         if user.role != "dev":

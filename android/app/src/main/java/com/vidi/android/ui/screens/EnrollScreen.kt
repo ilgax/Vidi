@@ -152,7 +152,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                             15, TimeUnit.MINUTES, 5, TimeUnit.MINUTES
                         ).build()
                         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                            "heartbeat_worker",
+                            HeartbeatWorker.PERIODIC_WORK_NAME,
                             ExistingPeriodicWorkPolicy.UPDATE,
                             workRequest
                         )

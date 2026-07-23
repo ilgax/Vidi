@@ -1,0 +1,38 @@
+name: vidi-backup-recovery
+
+services:
+  backup-recovery:
+    image: ghcr.io/ilgax/vidi-backup:${VIDI_IMAGE_TAG:-latest}
+    user: "70:70"
+    entrypoint: ["backupctl"]
+    command:
+      - restore
+      - --snapshot
+      - ${BACKUP_RECOVERY_SNAPSHOT:-latest}
+      - --output-dir
+      - /restore-output
+      - --postgres-data-dir
+      - /postgres-data
+    env_file:
+      - ${BACKUP_RECOVERY_ENV_FILE:-../docs/backup-recovery.env.example}
+    environment:
+      BACKUP_AGE_IDENTITY_FILE: /secrets/age.identity
+      BACKUP_SIGNING_PUBLIC_KEY_FILE: /secrets/backup-signing.pub
+      BACKUP_RECOVERY_OUTPUT_DIR: /restore-output
+      HOME: /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    volumes:
+      - ${BACKUP_RECOVERY_AGE_IDENTITY_HOST_FILE:-/etc/vidi/backup-age.identity}:/secrets/age.identity:ro
+      - ${BACKUP_RECOVERY_SIGNING_PUBLIC_KEY_HOST_FILE:-/etc/vidi/backup-signing.pub}:/secrets/backup-signing.pub:ro
+      - ${BACKUP_RECOVERY_OUTPUT_HOST_DIR:-../recovery-output}:/restore-output
+      - recovered-postgres:/postgres-data
+    tmpfs:
+      - /tmp:size=1G,mode=1777
+
+volumes:
+  recovered-postgres:
+    name: ${RECOVERED_POSTGRES_VOLUME:-vidi-recovered-postgres}

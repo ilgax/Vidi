@@ -20,12 +20,33 @@ type DB interface {
 	Close()
 }
 
-var Pool DB
+var (
+	Pool        DB
+	NanoMDMPool DB
+)
 
 func Init() error {
-	dsn := os.Getenv("DATABASE_URL")
+	pool, err := connect("DATABASE_URL", 20, 2)
+	if err != nil {
+		return err
+	}
+	Pool = pool
+	return nil
+}
+
+func InitNanoMDM() error {
+	pool, err := connect("NANOMDM_DATABASE_URL", 4, 1)
+	if err != nil {
+		return err
+	}
+	NanoMDMPool = pool
+	return nil
+}
+
+func connect(envName string, maxConns, minConns int32) (DB, error) {
+	dsn := os.Getenv(envName)
 	if dsn == "" {
-		return fmt.Errorf("DATABASE_URL not set")
+		return nil, fmt.Errorf("%s not set", envName)
 	}
 
 	// pgx doesn't support the +asyncpg dialect used by SQLAlchemy
@@ -41,11 +62,11 @@ func Init() error {
 
 	config, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
-		return fmt.Errorf("invalid DSN: %w", err)
+		return nil, fmt.Errorf("invalid %s: %w", envName, err)
 	}
 
-	config.MaxConns = 20
-	config.MinConns = 2
+	config.MaxConns = maxConns
+	config.MinConns = minConns
 	config.MaxConnLifetime = 30 * time.Minute
 	config.MaxConnIdleTime = 5 * time.Minute
 	config.HealthCheckPeriod = 1 * time.Minute
@@ -57,9 +78,8 @@ func Init() error {
 		pool, err = pgxpool.NewWithConfig(context.Background(), config)
 		if err == nil {
 			if err = pool.Ping(context.Background()); err == nil {
-				slog.Info("database connected successfully")
-				Pool = pool
-				return nil
+				slog.Info("database connected successfully", "source", envName)
+				return pool, nil
 			}
 		}
 		// Close the failed pool so connections are released before retrying.
@@ -71,5 +91,5 @@ func Init() error {
 		time.Sleep(3 * time.Second)
 	}
 
-	return fmt.Errorf("failed to connect to database after %d attempts: %w", maxRetries, err)
+	return nil, fmt.Errorf("failed to connect using %s after %d attempts: %w", envName, maxRetries, err)
 }

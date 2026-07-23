@@ -15,6 +15,10 @@ type maintenanceResponse struct {
 }
 
 func HandleTeacherGetMaintenance(w http.ResponseWriter, r *http.Request) {
+	if teacherFromCtx(r.Context()).Role != "dev" {
+		http.Error(w, "dev role required", http.StatusForbidden)
+		return
+	}
 	var raw json.RawMessage
 	err := db.Pool.QueryRow(r.Context(),
 		`SELECT value FROM system_settings WHERE key = 'maintenance_mode'`,

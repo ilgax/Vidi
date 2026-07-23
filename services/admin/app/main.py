@@ -6,7 +6,7 @@ from typing import AsyncIterator
 
 import sentry_sdk
 from sentry_sdk.integrations.logging import LoggingIntegration
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -104,10 +104,14 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
 
         # Sliding session: refresh token if it expires within 1 hour
         auth = request.headers.get("authorization", "")
-        if auth.startswith("Bearer "):
+        auth_user = getattr(request.state, "auth_user", None)
+        if auth.startswith("Bearer ") and auth_user is not None:
             from app.core.security import maybe_refresh_token
 
-            new_token = maybe_refresh_token(auth[7:])
+            new_token = maybe_refresh_token(
+                auth[7:],
+                expected_auth_version=auth_user.auth_version,
+            )
             if new_token:
                 response.headers["X-New-Token"] = new_token
 
@@ -143,6 +147,7 @@ async def _seed_dev_account() -> User:
         if existing is not None:
             if not verify_password(settings.DEV_PASSWORD, existing.password_hash):
                 existing.password_hash = hash_password(settings.DEV_PASSWORD)
+                existing.auth_version += 1
                 await session.commit()
                 logger.info("Dev account password synced (changed)")
             return existing
@@ -242,4 +247,7 @@ async def health() -> DataResponse[dict]:
             await session.execute(text("SELECT 1"))
         return DataResponse(data={"status": "ok", "database": "connected"})
     except Exception:
-        return DataResponse(data={"status": "degraded", "database": "unavailable"})
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database unavailable",
+        )

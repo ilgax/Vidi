@@ -6,13 +6,17 @@ import retrofit2.http.POST
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class DevModeRequest(val dev_mode: Boolean)
+data class DevModeRequest(val dev_mode: Boolean, val proof: String? = null)
 
 @Serializable
 data class DevPortalAuthRequest(val passphrase: String, val pin: String)
 
 @Serializable
-data class DevPortalAuthResponse(val authorized: Boolean)
+data class DevPortalAuthResponse(
+    val authorized: Boolean,
+    val proof: String,
+    val expires_in_seconds: Int,
+)
 
 interface VidiApi {
     @POST("/api/mdm/enroll")
@@ -25,5 +29,5 @@ interface VidiApi {
     suspend fun setDevMode(@Body body: DevModeRequest): Response<Unit>
 
     @POST("/api/mdm/devportal/auth")
-    suspend fun devPortalAuth(@Body body: DevPortalAuthRequest): Response<DevPortalAuthResponse>
+    suspend fun devPortalAuth(@Body body: DevPortalAuthRequest): Response<DataResponse<DevPortalAuthResponse>>
 }

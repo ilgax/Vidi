@@ -142,7 +142,7 @@
                 <tr v-for="l in dnsLogs" :key="l.id" class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
                   <td class="px-5 py-2.5 text-slate-400 dark:text-slate-500 text-xs whitespace-nowrap">{{ fmtDate(l.queried_at).split(', ')[1] }}</td>
                   <td class="px-5 py-2.5 text-slate-700 dark:text-slate-300 font-medium break-all">{{ l.domain }}</td>
-                  <td class="px-5 py-2.5 text-slate-500 dark:text-slate-400 whitespace-nowrap">{{ devices.find(d => d.id === l.deviceId)?.name ?? $t('student_detail.stats.device_fallback') }}</td>
+                  <td class="px-5 py-2.5 text-slate-500 dark:text-slate-400 whitespace-nowrap">{{ devices.find(d => d.id === l.device_id)?.name ?? $t('student_detail.stats.device_fallback') }}</td>
                   <td class="px-5 py-2.5 text-right whitespace-nowrap">
                     <span v-if="l.blocked" class="badge-red">{{ $t('student_detail.live.status_blocked') }}</span>
                   </td>
@@ -273,19 +273,19 @@ interface DNSLog {
   domain: string
   blocked: boolean
   queried_at: string
-  deviceId: string
+  device_id: string
 }
 
 interface Alert {
   id: string
-  deviceId: string
+  device_id: string
   type: string
   score: number
   triggered_at: string
 }
 
-const DAY_LABELS = [[1,'M'],[2,'T'],[3,'W'],[4,'T'],[5,'F'],[6,'S'],[7,'S']] as const
-const DAY_NAME: Record<number, string> = {1:'Mon',2:'Tue',3:'Wed',4:'Thu',5:'Fri',6:'Sat',7:'Sun'}
+const DAY_LABELS = [[1,'M'],[2,'T'],[3,'W'],[4,'T'],[5,'F'],[6,'S'],[0,'S']] as const
+const DAY_NAME: Record<number, string> = {0:'Sun',1:'Mon',2:'Tue',3:'Wed',4:'Thu',5:'Fri',6:'Sat'}
 
 const route = useRoute()
 const id = route.params.id as string
@@ -342,7 +342,7 @@ function handleWsDns(data: unknown) {
 
 function handleWsAlert(data: unknown) {
   const a = data as Alert
-  if (devices.value.some(d => d.id === a.deviceId) && !alerts.value.find(x => x.id === a.id)) {
+  if (devices.value.some(d => d.id === a.device_id) && !alerts.value.find(x => x.id === a.id)) {
     alerts.value.unshift(a)
   }
 }
@@ -382,7 +382,7 @@ async function load() {
     schedules.value = (schRes.data.data as Schedule[]).filter(s => s.student_id === id)
     stats.value = stRes.data.data || {}
     dnsLogs.value = lRes.data.data.items || []
-    alerts.value = (aRes.data.data as Alert[]).filter(a => devices.value.some(d => d.id === a.deviceId))
+    alerts.value = (aRes.data.data as Alert[]).filter(a => devices.value.some(d => d.id === a.device_id))
   } catch (e: any) {
     toast.add(e.response?.data?.detail ?? t('student_detail.script.err_load'))
   } finally {
@@ -454,8 +454,8 @@ async function deleteSchedule(scheduleId: string) {
 function fmtDays(days: number[]): string {
   const order = DAY_LABELS.map(([v]) => v)
   return [...days]
-    .sort((a, b) => order.indexOf(a as 1 | 2 | 3 | 4 | 5 | 6 | 7) - order.indexOf(b as 1 | 2 | 3 | 4 | 5 | 6 | 7))
-    .map(d => DAY_NAME[d as 1 | 2 | 3 | 4 | 5 | 6 | 7])
+    .sort((a, b) => order.indexOf(a as 0 | 1 | 2 | 3 | 4 | 5 | 6) - order.indexOf(b as 0 | 1 | 2 | 3 | 4 | 5 | 6))
+    .map(d => DAY_NAME[d])
     .join(', ')
 }
 

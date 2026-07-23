@@ -191,35 +191,12 @@ func isStudentInActiveHours(ctx context.Context, studentID uuid.UUID) (bool, err
 		// Get local time for student
 		localNow := now.In(loc)
 
-		// 0=Sun ... 6=Sat (matching our Python/Dashboard convention)
-		dow := int(localNow.Weekday())
-
-		// Check day
-		dayMatch := false
-		for _, d := range days {
-			if int(d) == dow {
-				dayMatch = true
-				break
-			}
-		}
-		if !dayMatch {
-			continue
-		}
-
-		// Check time
-		// We only care about the Clock part (Hour/Min/Sec)
-		currHour, currMin, currSec := localNow.Clock()
-		currSeconds := currHour*3600 + currMin*60 + currSec
-
-		startHour, startMin, startSec := startTime.Clock()
-		startSeconds := startHour*3600 + startMin*60 + startSec
-
-		endHour, endMin, endSec := endTime.Clock()
-		endSeconds := endHour*3600 + endMin*60 + endSec
-
-		if currSeconds >= startSeconds && currSeconds <= endSeconds {
+		if scheduleActiveAt(localNow, days, startTime, endTime) {
 			return true, nil
 		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
 	}
 
 	if !hasSchedules {
@@ -228,6 +205,42 @@ func isStudentInActiveHours(ctx context.Context, studentID uuid.UUID) (bool, err
 	}
 
 	return false, nil
+}
+
+func scheduleActiveAt(localNow time.Time, days []int32, startTime, endTime time.Time) bool {
+	currSeconds := clockSeconds(localNow)
+	startSeconds := clockSeconds(startTime)
+	endSeconds := clockSeconds(endTime)
+
+	if startSeconds <= endSeconds {
+		return scheduleIncludesDay(days, localNow.Weekday()) &&
+			currSeconds >= startSeconds && currSeconds <= endSeconds
+	}
+
+	// For a schedule such as Monday 22:00–02:00, the late-night segment
+	// belongs to Monday and the after-midnight segment belongs to the schedule
+	// that started on the previous local calendar day.
+	if currSeconds >= startSeconds {
+		return scheduleIncludesDay(days, localNow.Weekday())
+	}
+	if currSeconds <= endSeconds {
+		return scheduleIncludesDay(days, localNow.AddDate(0, 0, -1).Weekday())
+	}
+	return false
+}
+
+func scheduleIncludesDay(days []int32, weekday time.Weekday) bool {
+	for _, day := range days {
+		if int(day) == int(weekday) {
+			return true
+		}
+	}
+	return false
+}
+
+func clockSeconds(value time.Time) int {
+	hour, minute, second := value.Clock()
+	return hour*3600 + minute*60 + second
 }
 
 func isDeviceSilent(ctx context.Context, deviceID uuid.UUID, graceMins *int) (bool, error) {

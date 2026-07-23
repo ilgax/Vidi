@@ -30,19 +30,23 @@ export const useWsStore = defineStore('ws', () => {
   }
 
   function _openSocket(token: string): void {
-    const wsUrl = `${window.location.origin.replace(/^http/, 'ws')}/api/ws?token=${token}`
+    const wsUrl = `${window.location.origin.replace(/^http/, 'ws')}/api/ws`
     status.value = 'connecting'
 
     ws = new WebSocket(wsUrl)
 
     ws.onopen = () => {
-      status.value = 'connected'
-      reconnectDelay = 3000
+      ws?.send(JSON.stringify({ type: 'auth', token }))
     }
 
     ws.onmessage = (event) => {
       try {
         const msg = JSON.parse(event.data)
+        if (msg.type === 'auth_ok') {
+          status.value = 'connected'
+          reconnectDelay = 3000
+          return
+        }
         if (msg.type && msg.data !== undefined) {
           if (msg.type === 'dns_log' && pendingCount.value < 99) {
             pendingCount.value++
