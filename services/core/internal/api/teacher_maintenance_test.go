@@ -70,6 +70,14 @@ func TestGetMaintenance_False(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), `"enabled":false`)
 }
 
+func TestGetMaintenance_TeacherForbidden(t *testing.T) {
+	req := withTeacher(httptest.NewRequest(http.MethodGet, "/", nil),
+		teacherCtx{Role: "teacher"})
+	rec := httptest.NewRecorder()
+	HandleTeacherGetMaintenance(rec, req)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+}
+
 // ── HandleTeacherSetMaintenance ───────────────────────────────────────────────
 
 func TestSetMaintenance_BadJSON(t *testing.T) {

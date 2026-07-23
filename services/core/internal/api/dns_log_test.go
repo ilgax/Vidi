@@ -1,13 +1,61 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"core/internal/db"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
+
+func TestTryAutoEnrollConsumesTokenAndCreatesDeviceAtomically(t *testing.T) {
+	deviceID := uuid.New()
+	studentID := uuid.New()
+	queryCalls := 0
+	execCalls := 0
+	mock := &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			queryCalls++
+			for _, required := range []string{
+				"WITH eligible AS",
+				"FOR UPDATE",
+				"INSERT INTO devices",
+				"UPDATE enrollment_tokens",
+				"SELECT student_id FROM consumed",
+			} {
+				if !strings.Contains(sql, required) {
+					t.Errorf("atomic auto-enroll query missing %q", required)
+				}
+			}
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				*dest[0].(*uuid.UUID) = studentID
+				return nil
+			}}
+		},
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			execCalls++
+			return pgconn.CommandTag{}, nil
+		},
+	}
+	origPool := db.Pool
+	db.Pool = mock
+	defer func() { db.Pool = origPool }()
+
+	gotStudentID, ok := tryAutoEnroll(context.Background(), deviceID)
+	if !ok || gotStudentID != studentID {
+		t.Fatalf("tryAutoEnroll() = (%s, %t), want (%s, true)", gotStudentID, ok, studentID)
+	}
+	if queryCalls != 1 || execCalls != 0 {
+		t.Fatalf("expected one atomic query and no separate exec, got queries=%d execs=%d", queryCalls, execCalls)
+	}
+}
 
 func TestHandleDnsLog_Success(t *testing.T) {
 	mock := &MockDB{}

@@ -17,11 +17,15 @@ def verify_password(plain: str, hashed: str) -> bool:
     return bcrypt.checkpw(plain.encode(), hashed.encode())
 
 
-def create_access_token(subject: str, expires_delta: timedelta | None = None) -> str:
+def create_access_token(
+    subject: str,
+    expires_delta: timedelta | None = None,
+    auth_version: int = 0,
+) -> str:
     expire = datetime.now(timezone.utc) + (
         expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     )
-    payload = {"sub": subject, "exp": expire}
+    payload = {"sub": subject, "exp": expire, "ver": auth_version}
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
@@ -46,10 +50,12 @@ def verify_token(token: str) -> dict | None:
         return None
 
 
-def maybe_refresh_token(token: str) -> str | None:
+def maybe_refresh_token(token: str, expected_auth_version: int) -> str | None:
     """Return a fresh JWT if the current one expires within 1 hour, else None."""
     payload = verify_token(token)
     if payload is None:
+        return None
+    if payload.get("ver") != expected_auth_version:
         return None
     exp = payload.get("exp")
     if exp is None:
@@ -60,5 +66,8 @@ def maybe_refresh_token(token: str) -> str | None:
     if remaining < timedelta(hours=1):
         sub = payload.get("sub")
         if sub:
-            return create_access_token(subject=sub)
+            return create_access_token(
+                subject=sub,
+                auth_version=expected_auth_version,
+            )
     return None

@@ -223,6 +223,75 @@ func TestPrepareCachedResponseUsesCurrentIDAndAgesTTL(t *testing.T) {
 	}
 }
 
+func TestPrepareCachedResponsePreservesEDNSMetadata(t *testing.T) {
+	query := new(dns.Msg)
+	query.ID = 7
+	query.UDPSize = 1232
+	query.Security = true
+	dnsutil.SetQuestion(query, dnsutil.Fqdn("example.com"), dns.TypeA)
+	reply := new(dns.Msg)
+	dnsutil.SetReply(reply, query)
+	reply.UDPSize = 1232
+	reply.Security = true
+	reply.Answer = []dns.RR{&dns.A{
+		Hdr: dns.Header{Name: "example.com.", Class: dns.ClassINET, TTL: 60},
+		A:   rdata.A{Addr: netip.MustParseAddr("192.0.2.1")},
+	}}
+	if err := reply.Pack(); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := prepareCachedResponse(reply.Data, 10*time.Second, 99)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := new(dns.Msg)
+	got.Data = data
+	if err := got.Unpack(); err != nil {
+		t.Fatal(err)
+	}
+	if got.UDPSize != 1232 || !got.Security {
+		t.Fatalf("cached EDNS metadata changed: udp_size=%d security=%t", got.UDPSize, got.Security)
+	}
+}
+
+func TestResponseCacheKeySeparatesDNSSECAndEDNSVariants(t *testing.T) {
+	plain := new(dns.Msg)
+	dnsutil.SetQuestion(plain, dnsutil.Fqdn("example.com"), dns.TypeA)
+
+	dnssec := plain.Copy()
+	dnssec.UDPSize = 1232
+	dnssec.Security = true
+
+	if responseCacheKey(plain) == responseCacheKey(dnssec) {
+		t.Fatal("cache key mixed plain and DNSSEC/EDNS query variants")
+	}
+}
+
+func TestDeliverLogRetriesUntilAcknowledged(t *testing.T) {
+	oldAttempt := sendLogAttempt
+	oldDelay := logRetryDelay
+	defer func() {
+		sendLogAttempt = oldAttempt
+		logRetryDelay = oldDelay
+	}()
+
+	attempts := 0
+	sendLogAttempt = func(payload logPayload) bool {
+		attempts++
+		if payload.MessageID == "" {
+			t.Fatal("delivery attempt missing stable message id")
+		}
+		return attempts == 2
+	}
+	logRetryDelay = time.Millisecond
+
+	deliverLog(logPayload{Domain: "example.com"})
+	if attempts != 2 {
+		t.Fatalf("delivery attempts = %d, want 2", attempts)
+	}
+}
+
 // ── deduplication cache ───────────────────────────────────────────────────────
 
 func resetDedup() {

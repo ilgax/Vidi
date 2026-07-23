@@ -356,10 +356,10 @@ async def auth_complete(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid credential format"
         )
 
-    result = await session.execute(
+    credential_result = await session.execute(
         select(PasskeyCredential).where(PasskeyCredential.credential_id == raw_id_bytes)
     )
-    stored = result.scalar_one_or_none()
+    stored = credential_result.scalar_one_or_none()
     if stored is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Passkey not recognised"
@@ -387,14 +387,14 @@ async def auth_complete(
 
     stored.sign_count = verification.new_sign_count
 
-    result = await session.execute(
+    user_result = await session.execute(
         select(User).where(
             User.id == stored.user_id,
             User.is_active == True,  # noqa: E712
             User.role.in_(("teacher", "dev")),
         )
     )
-    user = result.scalar_one_or_none()
+    user = user_result.scalar_one_or_none()
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -403,6 +403,9 @@ async def auth_complete(
 
     await session.commit()
 
-    token = create_access_token(subject=str(user.id))
+    token = create_access_token(
+        subject=str(user.id),
+        auth_version=user.auth_version,
+    )
     logger.info("User %s authenticated via passkey", user.id)
     return TokenRead(access_token=token)

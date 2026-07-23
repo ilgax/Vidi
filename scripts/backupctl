@@ -8,6 +8,7 @@ LAST_SUCCESS_FILE=${BACKUP_LAST_SUCCESS_FILE:-${STATE_DIR}/last-success}
 CURRENT_TEMP=""
 PING_URL=""
 RCLONE_REMOTE_NAME=vidir2
+POSTGRES_MAJOR=16
 
 log() {
     local level=$1 event=$2 message=$3
@@ -123,23 +124,58 @@ copy_recovery_files() {
     fi
 }
 
-dump_database() {
-    local database=$1 output=$2
-    log info dump "dumping database $database"
-    PGPASSWORD=$POSTGRES_PASSWORD pg_dump \
+extract_physical_backup() {
+    local archive_dir=$1 target=$2
+    [ -s "$archive_dir/base.tar.gz" ] || die "physical backup base archive missing"
+    [ -s "$archive_dir/pg_wal.tar.gz" ] || die "physical backup WAL archive missing"
+    [ -s "$archive_dir/backup_manifest" ] || die "PostgreSQL backup manifest missing"
+
+    mkdir -p "$target"
+    chmod 700 "$target"
+    tar --extract --gzip --file "$archive_dir/base.tar.gz" --directory "$target"
+    mkdir -p "$target/pg_wal"
+    tar --extract --gzip --file "$archive_dir/pg_wal.tar.gz" --directory "$target/pg_wal"
+    install -m 600 "$archive_dir/backup_manifest" "$target/backup_manifest"
+}
+
+verify_physical_backup() {
+    local archive_dir=$1 verification_dir=$2
+    extract_physical_backup "$archive_dir" "$verification_dir"
+    pg_verifybackup "$verification_dir"
+}
+
+create_physical_backup() {
+    local destination=$1 verification_dir=$2 external_tablespaces server_major
+    external_tablespaces=$(psql_source postgres --tuples-only --no-align --command \
+        "SELECT count(*) FROM pg_tablespace WHERE spcname NOT IN ('pg_default','pg_global');")
+    [ "$external_tablespaces" = 0 ] || die "external PostgreSQL tablespaces are not supported"
+
+    server_major=$(psql_source postgres --tuples-only --no-align --command \
+        "SELECT current_setting('server_version_num')::int / 10000;")
+    [ "$server_major" = "$POSTGRES_MAJOR" ] || die "PostgreSQL server major must be $POSTGRES_MAJOR"
+
+    log info basebackup "creating whole-cluster PostgreSQL physical backup"
+    mkdir -p "$destination"
+    PGPASSWORD=$POSTGRES_PASSWORD pg_basebackup \
         --host "${POSTGRES_HOST:-postgres}" \
         --port "${POSTGRES_PORT:-5432}" \
         --username "$POSTGRES_USER" \
-        --dbname "$database" \
-        --format custom --compress 6 --file "$output"
-    [ -s "$output" ] || die "database dump is empty: $database"
-    pg_restore --list "$output" >/dev/null
+        --pgdata "$destination" \
+        --format tar \
+        --gzip \
+        --wal-method stream \
+        --manifest-checksums SHA256 \
+        --no-password \
+        --progress
+    verify_physical_backup "$destination" "$verification_dir"
 }
 
 write_manifest() {
     local payload=$1 timestamp=$2 snapshot_id=$3 app_schema=$4 mdm_schema=$5
     jq --null-input \
-        --arg format_version "1" \
+        --arg format_version "2" \
+        --arg backup_format "postgresql-physical" \
+        --arg postgres_major "$POSTGRES_MAJOR" \
         --arg created_at "$timestamp" \
         --arg snapshot_id "$snapshot_id" \
         --arg release "$VIDI_RELEASE" \
@@ -148,7 +184,7 @@ write_manifest() {
         --arg postgres_user "$POSTGRES_USER" \
         --arg app_schema "$app_schema" \
         --arg nanomdm_schema "$mdm_schema" \
-        '{format_version:$format_version,created_at:$created_at,snapshot_id:$snapshot_id,release:$release,databases:{application:$postgres_db,nanomdm:$nanomdm_db},postgres_user:$postgres_user,schema:{alembic:$app_schema,nanomdm:$nanomdm_schema}}' \
+        '{format_version:$format_version,backup_format:$backup_format,postgres_major:$postgres_major,created_at:$created_at,snapshot_id:$snapshot_id,release:$release,databases:{application:$postgres_db,nanomdm:$nanomdm_db},postgres_user:$postgres_user,schema:{alembic:$app_schema,nanomdm:$nanomdm_schema}}' \
         > "$payload/manifest.json"
 }
 
@@ -165,13 +201,31 @@ payload_checksums() {
     mv "$tmp" "$payload/SHA256SUMS"
 }
 
+verify_signature() {
+    local encrypted=$1 signature=$2
+    require_env BACKUP_SIGNING_PUBLIC_KEY_FILE
+    [ -s "$BACKUP_SIGNING_PUBLIC_KEY_FILE" ] || die "backup signing public key missing: $BACKUP_SIGNING_PUBLIC_KEY_FILE"
+    minisign -V -p "$BACKUP_SIGNING_PUBLIC_KEY_FILE" -m "$encrypted" -x "$signature" >/dev/null
+}
+
+sign_snapshot() {
+    local encrypted=$1 signature=$2 snapshot_id=$3
+    require_env BACKUP_SIGNING_KEY_FILE
+    [ -s "$BACKUP_SIGNING_KEY_FILE" ] || die "backup signing private key missing: $BACKUP_SIGNING_KEY_FILE"
+    minisign -S -s "$BACKUP_SIGNING_KEY_FILE" -m "$encrypted" -x "$signature" \
+        -t "Vidi backup ${snapshot_id}" >/dev/null
+    [ -s "$signature" ] || die "detached backup signature is empty"
+}
+
 verify_round_trip() {
-    local local_file=$1 remote_file=$2 expected_sha=$3 downloaded=$4
+    local remote_file=$1 expected_sha=$2 downloaded=$3 downloaded_signature=$4
     rclone copyto "$remote_file" "$downloaded" --retries 3
+    rclone copyto "${remote_file}.minisig" "$downloaded_signature" --retries 3
+    verify_signature "$downloaded" "$downloaded_signature"
     local actual_sha
     actual_sha=$(sha256sum "$downloaded" | awk '{print $1}')
     [ "$actual_sha" = "$expected_sha" ] || die "uploaded object checksum mismatch"
-    rm -f -- "$downloaded"
+    rm -f -- "$downloaded" "$downloaded_signature"
 }
 
 upload_unique() {
@@ -184,13 +238,25 @@ upload_unique() {
     rclone copyto "$local_file" "$remote_file" --immutable --retries 3
 }
 
+upload_signed_snapshot() {
+    local encrypted=$1 signature=$2 remote_file=$3
+    upload_unique "$signature" "${remote_file}.minisig"
+    upload_unique "$encrypted" "$remote_file"
+}
+
+monthly_snapshot_exists() {
+    local remote_dir=$1
+    rclone lsf "$remote_dir" --files-only --max-depth 1 2>/dev/null \
+        | grep -Eq '\.tar\.age$'
+}
+
 create_snapshot() {
     require_command age
     require_command curl
     require_command jq
-    require_command pg_dump
-    require_command pg_dumpall
-    require_command pg_restore
+    require_command minisign
+    require_command pg_basebackup
+    require_command pg_verifybackup
     require_command psql
     require_command rclone
     require_command sha256sum
@@ -201,6 +267,8 @@ create_snapshot() {
     require_env POSTGRES_DB
     require_env NANOMDM_POSTGRES_DB
     require_env BACKUP_AGE_RECIPIENT
+    require_env BACKUP_SIGNING_KEY_FILE
+    require_env BACKUP_SIGNING_PUBLIC_KEY_FILE
     require_env BACKUP_PING_URL
     require_env VIDI_RELEASE
     validate_identifier POSTGRES_USER "$POSTGRES_USER"
@@ -212,7 +280,7 @@ create_snapshot() {
     ping_monitor /start
     CURRENT_TEMP=$(mktemp -d "${TMPDIR:-/tmp}/vidi-backup.XXXXXXXX")
     local payload=$CURRENT_TEMP/payload
-    mkdir -p "$payload/databases" "$payload/recovery" "$STATE_DIR"
+    mkdir -p "$payload/postgres" "$payload/recovery" "$STATE_DIR"
 
     local timestamp snapshot_id year month app_schema mdm_schema
     timestamp=${BACKUP_NOW_UTC:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
@@ -225,14 +293,7 @@ create_snapshot() {
     [ -n "$app_schema" ] || die "application migration version missing"
     [ -n "$mdm_schema" ] || die "NanoMDM schema version missing"
 
-    dump_database "$POSTGRES_DB" "$payload/databases/application.dump"
-    dump_database "$NANOMDM_POSTGRES_DB" "$payload/databases/nanomdm.dump"
-    PGPASSWORD=$POSTGRES_PASSWORD pg_dumpall \
-        --host "${POSTGRES_HOST:-postgres}" \
-        --port "${POSTGRES_PORT:-5432}" \
-        --username "$POSTGRES_USER" \
-        --globals-only --no-role-passwords > "$payload/databases/globals.sql"
-    [ -s "$payload/databases/globals.sql" ] || die "PostgreSQL globals dump is empty"
+    create_physical_backup "$payload/postgres" "$CURRENT_TEMP/source-verify"
 
     copy_recovery_files "$payload/recovery"
     write_manifest "$payload" "$timestamp" "$snapshot_id" "$app_schema" "$mdm_schema"
@@ -244,24 +305,27 @@ create_snapshot() {
     age --recipient "$BACKUP_AGE_RECIPIENT" --output "$encrypted_temp" "$plain_archive"
     rm -f -- "$plain_archive"
 
-    local encrypted_sha object_name remote rolling_key monthly_key roundtrip
+    local encrypted_sha object_name signature remote rolling_key monthly_key roundtrip roundtrip_signature
     encrypted_sha=$(sha256sum "$encrypted_temp" | awk '{print $1}')
     object_name="vidi-${snapshot_id}-sha256_${encrypted_sha}.tar.age"
     mv "$encrypted_temp" "$CURRENT_TEMP/$object_name"
     encrypted_temp=$CURRENT_TEMP/$object_name
+    signature=${encrypted_temp}.minisig
+    sign_snapshot "$encrypted_temp" "$signature" "$snapshot_id"
     remote=$(remote_root)
     rolling_key="rolling/${year}/${month}/${object_name}"
 
     log info upload "uploading $rolling_key"
-    upload_unique "$encrypted_temp" "$remote/$rolling_key"
+    upload_signed_snapshot "$encrypted_temp" "$signature" "$remote/$rolling_key"
     roundtrip=$CURRENT_TEMP/roundtrip.age
-    verify_round_trip "$encrypted_temp" "$remote/$rolling_key" "$encrypted_sha" "$roundtrip"
+    roundtrip_signature=$CURRENT_TEMP/roundtrip.age.minisig
+    verify_round_trip "$remote/$rolling_key" "$encrypted_sha" "$roundtrip" "$roundtrip_signature"
 
     monthly_key="monthly/${year}/${month}/${object_name}"
-    if [ -z "$(rclone lsf "$remote/monthly/${year}/${month}" --files-only --max-depth 1 2>/dev/null || true)" ]; then
+    if ! monthly_snapshot_exists "$remote/monthly/${year}/${month}"; then
         log info monthly "creating monthly recovery point"
-        upload_unique "$encrypted_temp" "$remote/$monthly_key"
-        verify_round_trip "$encrypted_temp" "$remote/$monthly_key" "$encrypted_sha" "$roundtrip"
+        upload_signed_snapshot "$encrypted_temp" "$signature" "$remote/$monthly_key"
+        verify_round_trip "$remote/$monthly_key" "$encrypted_sha" "$roundtrip" "$roundtrip_signature"
     else
         log info monthly "monthly recovery point already exists"
     fi
@@ -282,36 +346,87 @@ expected_checksum_from_name() {
     return 1
 }
 
+snapshot_key_matches() {
+    local key=$1 requested=$2 leaf snapshot_id
+    leaf=${key##*/}
+    [ "$leaf" = "$requested" ] && return 0
+    [[ "$leaf" == vidi-*-sha256_????????????????????????????????????????????????????????????????.tar.age ]] || return 1
+    snapshot_id=${leaf#vidi-}
+    snapshot_id=${snapshot_id%-sha256_*}
+    [ "$snapshot_id" = "$requested" ]
+}
+
 resolve_snapshot_key() {
     local requested=$1 remote=$2 relative
     if [ "$requested" = latest ]; then
-        relative=$(rclone lsf "$remote/rolling" --recursive --files-only 2>/dev/null | LC_ALL=C sort | tail -n 1)
+        relative=$(
+            while IFS= read -r candidate; do
+                [[ "$candidate" == *.tar.age ]] && printf '%s\n' "$candidate"
+            done < <(rclone lsf "$remote/rolling" --recursive --files-only 2>/dev/null) \
+                | LC_ALL=C sort | tail -n 1
+        )
         [ -n "$relative" ] && relative="rolling/$relative"
     elif [[ "$requested" == rolling/* || "$requested" == monthly/* ]]; then
         relative=$requested
     else
-        relative=$(rclone lsf "$remote" --recursive --files-only 2>/dev/null \
-            | grep -F "$requested" | LC_ALL=C sort | tail -n 1)
+        relative=$(
+            while IFS= read -r candidate; do
+                if snapshot_key_matches "$candidate" "$requested"; then
+                    printf '%s\n' "$candidate"
+                fi
+            done < <(rclone lsf "$remote" --recursive --files-only 2>/dev/null) \
+                | LC_ALL=C sort | tail -n 1
+        )
     fi
-    [ -n "$relative" ] || die "snapshot not found: $requested"
+    if [ -z "$relative" ]; then
+        die "snapshot not found: $requested"
+        return 1
+    fi
     printf '%s' "$relative"
+}
+
+validate_snapshot_identity() {
+    local key=$1 payload=$2 leaf expected_id actual_id created_at key_class key_year key_month
+    leaf=${key##*/}
+    expected_id=${leaf#vidi-}
+    expected_id=${expected_id%-sha256_*}
+    actual_id=$(jq -er '.snapshot_id' "$payload/manifest.json")
+    created_at=$(jq -er '.created_at' "$payload/manifest.json")
+    [ "$actual_id" = "$expected_id" ] || die "snapshot manifest identity does not match object key"
+
+    IFS=/ read -r key_class key_year key_month _ <<< "$key"
+    [[ "$key_class" == rolling || "$key_class" == monthly ]] || die "snapshot key has invalid retention class"
+    [ "${created_at:0:4}" = "$key_year" ] && [ "${created_at:5:2}" = "$key_month" ] \
+        || die "snapshot manifest creation month does not match object key"
+    [ "$(jq -er '.format_version' "$payload/manifest.json")" = 2 ] \
+        || die "unsupported snapshot format version"
+    [ "$(jq -er '.backup_format' "$payload/manifest.json")" = postgresql-physical ] \
+        || die "unsupported snapshot backup format"
+    [ "$(jq -er '.postgres_major' "$payload/manifest.json")" = "$POSTGRES_MAJOR" ] \
+        || die "snapshot PostgreSQL major mismatch"
 }
 
 download_and_extract() {
     local requested=$1 destination=$2
     require_command age
+    require_command jq
+    require_command minisign
     require_command rclone
     require_command sha256sum
     require_command tar
     require_env BACKUP_AGE_IDENTITY_FILE
+    require_env BACKUP_SIGNING_PUBLIC_KEY_FILE
     [ -s "$BACKUP_AGE_IDENTITY_FILE" ] || die "age identity file missing: $BACKUP_AGE_IDENTITY_FILE"
     configure_rclone
 
-    local remote key encrypted expected actual plain
+    local remote key encrypted signature expected actual plain
     remote=$(remote_root)
     key=$(resolve_snapshot_key "$requested" "$remote")
     encrypted=$destination/snapshot.tar.age
+    signature=$destination/snapshot.tar.age.minisig
     rclone copyto "$remote/$key" "$encrypted" --retries 3
+    rclone copyto "$remote/${key}.minisig" "$signature" --retries 3
+    verify_signature "$encrypted" "$signature"
     expected=$(expected_checksum_from_name "$key") || die "snapshot name has no ciphertext checksum"
     actual=$(sha256sum "$encrypted" | awk '{print $1}')
     [ "$actual" = "$expected" ] || die "snapshot ciphertext checksum mismatch"
@@ -324,6 +439,7 @@ download_and_extract() {
         cd "$destination/payload"
         sha256sum --check --strict SHA256SUMS
     )
+    validate_snapshot_identity "$key" "$destination/payload"
     printf '%s' "$key" > "$destination/snapshot-key"
 }
 
@@ -337,112 +453,96 @@ target_psql() {
         --dbname "$database" --no-psqlrc --set ON_ERROR_STOP=1 "$@"
 }
 
-database_has_user_tables() {
-    local database=$1
-    target_psql "$database" --tuples-only --no-align --command \
-        "SELECT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind='r' AND n.nspname NOT IN ('pg_catalog','information_schema'));" \
-        | grep -qx t
-}
-
-database_exists() {
-    local database=$1
-    target_psql postgres --tuples-only --no-align --command \
-        "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $(sql_literal "$database"));" | grep -qx t
-}
-
-prepare_target_database() {
-    local database=$1 owner=$2 force=$3
-    if database_exists "$database"; then
-        if database_has_user_tables "$database" && [ "$force" -ne 1 ]; then
-            die "restore target is non-empty: $database; pass --force-nonempty to replace it"
-        fi
-        target_psql postgres --command \
-            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $(sql_literal "$database") AND pid <> pg_backend_pid();" >/dev/null
-        target_psql postgres --command "DROP DATABASE $(sql_ident "$database");" >/dev/null
-    fi
-    target_psql postgres --command \
-        "CREATE DATABASE $(sql_ident "$database") OWNER $(sql_ident "$owner");" >/dev/null
-}
-
 read_env_value() {
     local key=$1 file=$2
     awk -v key="$key" 'index($0,key "=")==1 {sub("^[^=]*=",""); sub("\\r$",""); print; exit}' "$file"
 }
 
-ensure_restore_role() {
-    local role=$1 password=$2
-    [ "$role" != "$RESTORE_POSTGRES_USER" ] || return 0
-    if ! target_psql postgres --tuples-only --no-align --command \
-        "SELECT 1 FROM pg_roles WHERE rolname = $(sql_literal "$role");" | grep -qx 1; then
-        PGPASSWORD=$RESTORE_POSTGRES_PASSWORD createuser \
-            --host "$RESTORE_POSTGRES_HOST" --port "${RESTORE_POSTGRES_PORT:-5432}" \
-            --username "$RESTORE_POSTGRES_USER" --superuser "$role"
+prepare_restore_output() {
+    local requested=$1 force=$2 output_dir
+    output_dir=$(realpath -m "$requested")
+    case "$output_dir" in
+        /|/bin|/boot|/dev|/etc|/home|/lib|/lib64|/opt|/proc|/root|/run|/sbin|/srv|/sys|/tmp|/usr|/var)
+            die "unsafe restore output directory: $output_dir"
+            return 1
+            ;;
+    esac
+
+    mkdir -p "$output_dir"
+    if [ -n "$(find "$output_dir" -mindepth 1 -print -quit)" ]; then
+        if [ "$force" -ne 1 ]; then
+            die "restore output is non-empty: $output_dir; pass --force-nonempty to replace it"
+            return 1
+        fi
+        find "$output_dir" -mindepth 1 -depth -delete
     fi
-    target_psql postgres --command \
-        "ALTER ROLE $(sql_ident "$role") WITH LOGIN SUPERUSER PASSWORD $(sql_literal "$password");" >/dev/null
+    printf '%s' "$output_dir"
 }
 
 restore_payload() {
-    local payload=$1 force=$2 output_dir=$3
-    require_env RESTORE_POSTGRES_HOST
-    require_env RESTORE_POSTGRES_USER
-    require_env RESTORE_POSTGRES_PASSWORD
-    require_command createuser
+    local payload=$1 force=$2 output_dir=$3 postgres_data_dir=${4:-}
+    require_command find
     require_command jq
-    require_command pg_restore
-    require_command psql
+    require_command pg_verifybackup
+    require_command realpath
 
-    local app_db mdm_db source_user source_password
-    app_db=$(jq -er '.databases.application' "$payload/manifest.json")
-    mdm_db=$(jq -er '.databases.nanomdm' "$payload/manifest.json")
-    source_user=$(jq -er '.postgres_user' "$payload/manifest.json")
-    source_password=$(read_env_value POSTGRES_PASSWORD "$payload/recovery/.env")
-    [ -n "$source_password" ] || die "POSTGRES_PASSWORD missing from recovery environment"
-    validate_identifier application_database "$app_db"
-    validate_identifier nanomdm_database "$mdm_db"
-    validate_identifier postgres_user "$source_user"
-
-    ensure_restore_role "$source_user" "$source_password"
-    prepare_target_database "$app_db" "$source_user" "$force"
-    prepare_target_database "$mdm_db" "$source_user" "$force"
-
-    PGPASSWORD=$RESTORE_POSTGRES_PASSWORD pg_restore \
-        --host "$RESTORE_POSTGRES_HOST" --port "${RESTORE_POSTGRES_PORT:-5432}" \
-        --username "$RESTORE_POSTGRES_USER" --dbname "$app_db" \
-        --exit-on-error --no-owner --role "$source_user" "$payload/databases/application.dump"
-    PGPASSWORD=$RESTORE_POSTGRES_PASSWORD pg_restore \
-        --host "$RESTORE_POSTGRES_HOST" --port "${RESTORE_POSTGRES_PORT:-5432}" \
-        --username "$RESTORE_POSTGRES_USER" --dbname "$mdm_db" \
-        --exit-on-error --no-owner --role "$source_user" "$payload/databases/nanomdm.dump"
-
-    mkdir -p "$output_dir"
-    cp -a "$payload/recovery/." "$output_dir/"
+    output_dir=$(prepare_restore_output "$output_dir" "$force")
+    if [ -n "$postgres_data_dir" ]; then
+        postgres_data_dir=$(prepare_restore_output "$postgres_data_dir" "$force")
+    else
+        postgres_data_dir=$output_dir/postgres-data
+    fi
+    extract_physical_backup "$payload/postgres" "$postgres_data_dir"
+    pg_verifybackup "$postgres_data_dir"
+    mkdir -p "$output_dir/recovery"
+    cp -a "$payload/recovery/." "$output_dir/recovery/"
     install -m 600 "$payload/manifest.json" "$output_dir/manifest.json"
-    log info restore "restored databases $app_db and $mdm_db"
+    log info restore "materialized complete PostgreSQL cluster at $postgres_data_dir"
 }
 
 restore_snapshot() {
-    local snapshot=latest force=0 output_dir=${BACKUP_RECOVERY_OUTPUT_DIR:-/restore-output}
+    local snapshot=latest force=0 output_dir=${BACKUP_RECOVERY_OUTPUT_DIR:-/restore-output} postgres_data_dir=""
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --snapshot) snapshot=${2:?missing snapshot}; shift 2 ;;
             --force-nonempty) force=1; shift ;;
             --output-dir) output_dir=${2:?missing output directory}; shift 2 ;;
+            --postgres-data-dir) postgres_data_dir=${2:?missing PostgreSQL data directory}; shift 2 ;;
             *) die "unknown restore option: $1"; return 1 ;;
         esac
     done
+    if [ "${BACKUP_VERIFY_MATERIALIZE:-0}" = 1 ]; then
+        require_env BACKUP_VERIFY_PING_URL
+        PING_URL=$BACKUP_VERIFY_PING_URL
+    fi
+    output_dir=$(realpath -m "$output_dir")
+    if [ -n "$postgres_data_dir" ]; then
+        postgres_data_dir=$(realpath -m "$postgres_data_dir")
+    fi
     CURRENT_TEMP=$(mktemp -d "${TMPDIR:-/tmp}/vidi-restore.XXXXXXXX")
     download_and_extract "$snapshot" "$CURRENT_TEMP"
-    restore_payload "$CURRENT_TEMP/payload" "$force" "$output_dir"
+    restore_payload "$CURRENT_TEMP/payload" "$force" "$output_dir" "$postgres_data_dir"
+    install -m 600 "$CURRENT_TEMP/snapshot-key" "$output_dir/snapshot-key"
 }
 
 verify_restored_data() {
-    local payload=$1
+    local output_dir=$1 manifest=$1/manifest.json recovery_env=$1/recovery/.env
     local app_db mdm_db expected_app expected_mdm actual_app actual_mdm
-    app_db=$(jq -er '.databases.application' "$payload/manifest.json")
-    mdm_db=$(jq -er '.databases.nanomdm' "$payload/manifest.json")
-    expected_app=$(jq -er '.schema.alembic' "$payload/manifest.json")
-    expected_mdm=$(jq -er '.schema.nanomdm' "$payload/manifest.json")
+    require_env RESTORE_POSTGRES_HOST
+    require_command jq
+    require_command psql
+    [ -s "$manifest" ] || die "restored snapshot manifest missing"
+    [ -s "$recovery_env" ] || die "restored recovery environment missing"
+
+    RESTORE_POSTGRES_USER=$(jq -er '.postgres_user' "$manifest")
+    RESTORE_POSTGRES_PASSWORD=$(read_env_value POSTGRES_PASSWORD "$recovery_env")
+    [ -n "$RESTORE_POSTGRES_PASSWORD" ] || die "POSTGRES_PASSWORD missing from recovery environment"
+    export RESTORE_POSTGRES_USER RESTORE_POSTGRES_PASSWORD
+
+    app_db=$(jq -er '.databases.application' "$manifest")
+    mdm_db=$(jq -er '.databases.nanomdm' "$manifest")
+    expected_app=$(jq -er '.schema.alembic' "$manifest")
+    expected_mdm=$(jq -er '.schema.nanomdm' "$manifest")
     actual_app=$(target_psql "$app_db" --tuples-only --no-align --command 'SELECT version_num FROM alembic_version LIMIT 1')
     actual_mdm=$(target_psql "$mdm_db" --tuples-only --no-align --command 'SELECT version FROM nanomdm_schema_meta LIMIT 1')
     [ "$actual_app" = "$expected_app" ] || die "restored Alembic version mismatch"
@@ -456,37 +556,45 @@ verify_restored_data() {
     [ "$invalid_fk" = 0 ] || die "restored database contains unvalidated foreign keys"
 }
 
-verify_snapshot() {
-    local snapshot=latest
+verify_restored_snapshot() {
+    local output_dir=${BACKUP_RECOVERY_OUTPUT_DIR:-/restore-output}
     while [ "$#" -gt 0 ]; do
         case "$1" in
-            --snapshot) snapshot=${2:?missing snapshot}; shift 2 ;;
-            *) die "unknown verify option: $1"; return 1 ;;
+            --output-dir) output_dir=${2:?missing output directory}; shift 2 ;;
+            *) die "unknown verify-restored option: $1"; return 1 ;;
         esac
     done
     require_env BACKUP_VERIFY_PING_URL
     PING_URL=$BACKUP_VERIFY_PING_URL
     ping_monitor /start
-    CURRENT_TEMP=$(mktemp -d "${TMPDIR:-/tmp}/vidi-verify.XXXXXXXX")
-    download_and_extract "$snapshot" "$CURRENT_TEMP"
-    restore_payload "$CURRENT_TEMP/payload" 0 "$CURRENT_TEMP/recovery"
-    verify_restored_data "$CURRENT_TEMP/payload"
+    verify_restored_data "$output_dir"
     ping_monitor
-    log info verify "isolated restore verification completed"
+    log info verify "isolated whole-cluster restore verification completed"
 }
 
 check_freshness() {
     local max_age=${1:-25200}
     require_env BACKUP_PING_URL
     PING_URL=$BACKUP_PING_URL
-    [ -s "$LAST_SUCCESS_FILE" ] || die "no successful backup marker"
+    if [ ! -s "$LAST_SUCCESS_FILE" ]; then
+        die "no successful backup marker"
+        return 1
+    fi
     local completed now age
     completed=$(sed -n '1p' "$LAST_SUCCESS_FILE")
-    [[ "$completed" =~ ^[0-9]+$ ]] || die "invalid backup success marker"
+    if [[ ! "$completed" =~ ^[0-9]+$ ]]; then
+        die "invalid backup success marker"
+        return 1
+    fi
     now=$(date -u +%s)
+    if [ "$completed" -gt "$now" ]; then
+        die "backup success marker is in the future"
+        return 1
+    fi
     age=$((now - completed))
     if [ "$age" -gt "$max_age" ]; then
         die "last successful backup is ${age}s old"
+        return 1
     fi
     log info freshness "last backup age ${age}s"
 }
@@ -495,8 +603,8 @@ usage() {
     cat <<EOF
 Usage:
   $PROGRAM create
-  $PROGRAM restore [--snapshot latest|ID|KEY] [--force-nonempty] [--output-dir PATH]
-  $PROGRAM verify [--snapshot latest|ID|KEY]
+  $PROGRAM restore [--snapshot latest|ID|KEY] [--force-nonempty] [--output-dir PATH] [--postgres-data-dir PATH]
+  $PROGRAM verify-restored [--output-dir PATH]
   $PROGRAM freshness [MAX_AGE_SECONDS]
 EOF
 }
@@ -509,7 +617,7 @@ main() {
     case "$command" in
         create) create_snapshot "$@" ;;
         restore) restore_snapshot "$@" ;;
-        verify) verify_snapshot "$@" ;;
+        verify-restored) verify_restored_snapshot "$@" ;;
         freshness) check_freshness "$@" ;;
         help|-h|--help) usage ;;
         *) usage >&2; die "unknown command: $command" ;;

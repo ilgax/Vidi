@@ -65,6 +65,8 @@ var (
 	wsConn  *websocket.Conn
 	wsMu    sync.Mutex
 	writeMu sync.Mutex
+
+	pendingLogAcks sync.Map
 )
 
 func initDB() error {
@@ -224,6 +226,9 @@ func prepareCachedResponse(data []byte, age time.Duration, queryID uint16) ([]by
 
 	msg.ID = queryID
 	ageSeconds := uint32(age / time.Second)
+	// OPT is represented by msg.Pseudo in this DNS implementation. Age only
+	// real resource-record sections so EDNS flags and extended RCODE metadata
+	// are never treated as a TTL.
 	for _, section := range [][]dns.RR{msg.Answer, msg.Ns, msg.Extra} {
 		for _, rr := range section {
 			header := rr.Header()
@@ -241,6 +246,16 @@ func prepareCachedResponse(data []byte, age time.Duration, queryID uint16) ([]by
 		return nil, err
 	}
 	return append([]byte(nil), msg.Data...), nil
+}
+
+func responseCacheKey(msg *dns.Msg) string {
+	query := msg.Copy()
+	query.ID = 0
+	if err := query.Pack(); err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(query.Data)
+	return hex.EncodeToString(sum[:])
 }
 
 func storeCache(key string, data []byte, ttl time.Duration) {
@@ -427,15 +442,19 @@ func forwardUpstream(msg *dns.Msg) (*dns.Msg, error) {
 // ── Backend logging ───────────────────────────────────────────────────────────
 
 type logPayload struct {
-	DeviceID string `json:"device_id"`
-	Domain   string `json:"domain"`
-	Blocked  bool   `json:"blocked"`
-	IP       string `json:"ip,omitempty"`
+	MessageID string `json:"message_id"`
+	DeviceID  string `json:"device_id"`
+	Domain    string `json:"domain"`
+	Blocked   bool   `json:"blocked"`
+	IP        string `json:"ip,omitempty"`
 }
 
 var (
 	isShuttingDown atomic.Bool
 	logChan        = make(chan logPayload, 1000)
+	logSequence    atomic.Uint64
+	logAckTimeout  = 10 * time.Second
+	logRetryDelay  = 250 * time.Millisecond
 )
 
 func startLogWorker() {
@@ -448,22 +467,82 @@ func startLogWorker() {
 	}
 }
 
-var sendSingleLog = func(payload logPayload) {
+type dnsStreamAck struct {
+	MessageID string `json:"message_id"`
+	OK        bool   `json:"ok"`
+}
+
+func newLogMessageID() string {
+	return fmt.Sprintf("%d-%d", time.Now().UnixNano(), logSequence.Add(1))
+}
+
+func sendLogOnce(payload logPayload) bool {
 	wsMu.Lock()
 	conn := wsConn
 	wsMu.Unlock()
 
 	if conn == nil {
-		slog.Warn("dns stream: not connected, dropping log", "domain", payload.Domain)
-		return
+		return false
 	}
 
+	ackCh := make(chan bool, 1)
+	pendingLogAcks.Store(payload.MessageID, ackCh)
+	defer pendingLogAcks.Delete(payload.MessageID)
+
 	writeMu.Lock()
-	defer writeMu.Unlock()
-	if err := conn.WriteJSON(payload); err != nil {
+	err := conn.WriteJSON(payload)
+	writeMu.Unlock()
+	if err != nil {
 		slog.Error("dns stream: write failed", "err", err)
 		_ = conn.Close() // Force reconnect
+		return false
 	}
+
+	select {
+	case ok := <-ackCh:
+		return ok
+	case <-time.After(logAckTimeout):
+		slog.Warn("dns stream: acknowledgement timeout", "message_id", payload.MessageID)
+		_ = conn.Close()
+		return false
+	}
+}
+
+var sendLogAttempt = sendLogOnce
+
+func deliverLog(payload logPayload) {
+	if payload.MessageID == "" {
+		payload.MessageID = newLogMessageID()
+	}
+	for !sendLogAttempt(payload) {
+		if isShuttingDown.Load() {
+			return
+		}
+		time.Sleep(logRetryDelay)
+	}
+}
+
+var sendSingleLog = deliverLog
+
+func readDnsStreamAcks(conn *websocket.Conn) error {
+	for {
+		var ack dnsStreamAck
+		if err := conn.ReadJSON(&ack); err != nil {
+			return err
+		}
+		if pending, ok := pendingLogAcks.LoadAndDelete(ack.MessageID); ok {
+			pending.(chan bool) <- ack.OK
+		}
+	}
+}
+
+func failPendingLogAcks() {
+	pendingLogAcks.Range(func(key, value any) bool {
+		if _, loaded := pendingLogAcks.LoadAndDelete(key); loaded {
+			value.(chan bool) <- false
+		}
+		return true
+	})
 }
 
 func startDnsLogStream() {
@@ -509,13 +588,11 @@ func startDnsLogStream() {
 			wsConn = conn
 			wsMu.Unlock()
 
-			// Block by reading until connection is closed
-			for {
-				if _, _, err := conn.ReadMessage(); err != nil {
-					slog.Error("dns stream: connection lost", "err", err)
-					break
-				}
+			// Dispatch persistence acknowledgements until the connection closes.
+			if err := readDnsStreamAcks(conn); err != nil {
+				slog.Error("dns stream: connection lost", "err", err)
 			}
+			failPendingLogAcks()
 
 			wsMu.Lock()
 			if wsConn == conn {
@@ -541,7 +618,7 @@ func queueLog(deviceID, domain, ip string, blocked bool) {
 		return
 	}
 	select {
-	case logChan <- logPayload{DeviceID: deviceID, Domain: domain, IP: ip, Blocked: blocked}:
+	case logChan <- logPayload{MessageID: newLogMessageID(), DeviceID: deviceID, Domain: domain, IP: ip, Blocked: blocked}:
 	default:
 		slog.Warn("log: buffer full, dropping log", "domain", domain)
 	}
@@ -666,21 +743,23 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cKey := fmt.Sprintf("%s_%d", strings.ToLower(msg.Question[0].Header().Name), dns.RRToType(msg.Question[0]))
-	if cached, age, ok := lookupCache(cKey); ok {
-		prepared, prepErr := prepareCachedResponse(cached, age, msg.ID)
-		if prepErr != nil {
-			slog.Warn("cache: invalid cached DNS response", "key", cKey, "err", prepErr)
-			cacheMu.Lock()
-			delete(cache, cKey)
-			cacheMu.Unlock()
-		} else {
-			if !seen(deviceID, domain) {
-				queueLog(deviceID, domain, clientIP, false)
+	cKey := responseCacheKey(msg)
+	if cKey != "" {
+		if cached, age, ok := lookupCache(cKey); ok {
+			prepared, prepErr := prepareCachedResponse(cached, age, msg.ID)
+			if prepErr != nil {
+				slog.Warn("cache: invalid cached DNS response", "key", cKey, "err", prepErr)
+				cacheMu.Lock()
+				delete(cache, cKey)
+				cacheMu.Unlock()
+			} else {
+				if !seen(deviceID, domain) {
+					queueLog(deviceID, domain, clientIP, false)
+				}
+				w.Header().Set("Content-Type", "application/dns-message")
+				_, _ = w.Write(prepared)
+				return
 			}
-			w.Header().Set("Content-Type", "application/dns-message")
-			_, _ = w.Write(prepared)
-			return
 		}
 	}
 
@@ -691,7 +770,7 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if ttl := minTTL(reply); ttl > 0 {
+	if ttl := minTTL(reply); cKey != "" && ttl > 0 {
 		storeCache(cKey, reply.Data, ttl)
 	}
 

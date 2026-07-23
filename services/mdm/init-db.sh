@@ -2,23 +2,113 @@
 set -eu
 
 database="${NANOMDM_POSTGRES_DB:-nanomdm}"
-case "$database" in
-    *[!A-Za-z0-9_]*)
-        echo "NANOMDM_POSTGRES_DB must contain only letters, digits, and underscores" >&2
-        exit 1
-        ;;
-esac
+runtime_role="${NANOMDM_POSTGRES_USER:-nanomdm}"
+runtime_password="${NANOMDM_POSTGRES_PASSWORD:-}"
+reader_role="${NANOMDM_READER_USER:-vidi_core_nanomdm}"
+reader_password="${NANOMDM_READER_PASSWORD:-}"
+expected_version="v0.9.0"
 
-if [ "$(psql --dbname=postgres --tuples-only --no-align --command="SELECT 1 FROM pg_database WHERE datname = '$database'")" != "1" ]; then
-    createdb --maintenance-db=postgres "$database"
-fi
+validate_identifier() {
+    name="$1"
+    value="$2"
+    case "$value" in
+        ""|[0-9]*|*[!A-Za-z0-9_]*)
+            echo "$name must be a PostgreSQL identifier containing only letters, digits, and underscores" >&2
+            exit 1
+            ;;
+    esac
+}
+
+require_secret() {
+    name="$1"
+    value="$2"
+    if [ -z "$value" ]; then
+        echo "$name is required" >&2
+        exit 1
+    fi
+}
+
+validate_identifier NANOMDM_POSTGRES_DB "$database"
+validate_identifier NANOMDM_POSTGRES_USER "$runtime_role"
+validate_identifier NANOMDM_READER_USER "$reader_role"
+require_secret NANOMDM_POSTGRES_PASSWORD "$runtime_password"
+require_secret NANOMDM_READER_PASSWORD "$reader_password"
+
+psql --dbname=postgres --set=ON_ERROR_STOP=1 \
+    --set=runtime_role="$runtime_role" \
+    --set=runtime_password="$runtime_password" \
+    --set=reader_role="$reader_role" \
+    --set=reader_password="$reader_password" <<'SQL'
+SELECT format(
+    'CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD %L',
+    :'runtime_role', :'runtime_password'
+)
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'runtime_role') \gexec
+SELECT format(
+    'ALTER ROLE %I WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD %L',
+    :'runtime_role', :'runtime_password'
+) \gexec
+SELECT format(
+    'CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD %L',
+    :'reader_role', :'reader_password'
+)
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'reader_role') \gexec
+SELECT format(
+    'ALTER ROLE %I WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD %L',
+    :'reader_role', :'reader_password'
+) \gexec
+SQL
+
+psql --dbname=postgres --set=ON_ERROR_STOP=1 \
+    --set=database="$database" --set=runtime_role="$runtime_role" <<'SQL'
+SELECT format('CREATE DATABASE %I OWNER %I', :'database', :'runtime_role')
+WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'database') \gexec
+SELECT format('ALTER DATABASE %I OWNER TO %I', :'database', :'runtime_role') \gexec
+SQL
+
+# PostgreSQL grants CONNECT to PUBLIC by default. Remove that default across this
+# application-owned cluster, then explicitly allow the two NanoMDM roles only on
+# the NanoMDM database. The Compose application role is the cluster owner.
+psql --dbname=postgres --set=ON_ERROR_STOP=1 --set=database="$database" \
+    --set=runtime_role="$runtime_role" --set=reader_role="$reader_role" <<'SQL'
+SELECT format('REVOKE CONNECT ON DATABASE %I FROM PUBLIC', datname)
+FROM pg_database \gexec
+SELECT format('GRANT CONNECT ON DATABASE %I TO %I', :'database', :'runtime_role') \gexec
+SELECT format('GRANT CONNECT ON DATABASE %I TO %I', :'database', :'reader_role') \gexec
+SQL
 
 marker="$(psql --dbname="$database" --tuples-only --no-align --command="SELECT to_regclass('public.nanomdm_schema_meta')")"
-if [ "$marker" != "nanomdm_schema_meta" ]; then
-    psql \
+if [ "$marker" = "nanomdm_schema_meta" ]; then
+    installed_version="$(psql --dbname="$database" --tuples-only --no-align --set=ON_ERROR_STOP=1 --command="SELECT version FROM nanomdm_schema_meta")"
+    if [ "$installed_version" != "$expected_version" ]; then
+        echo "unsupported NanoMDM schema version: expected $expected_version, found $installed_version" >&2
+        exit 1
+    fi
+else
+    PGUSER="$runtime_role" PGPASSWORD="$runtime_password" psql \
         --dbname="$database" \
         --set=ON_ERROR_STOP=1 \
         --single-transaction \
         --file=/usr/local/share/nanomdm/schema.sql \
         --command="CREATE TABLE nanomdm_schema_meta (version TEXT PRIMARY KEY, installed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()); INSERT INTO nanomdm_schema_meta (version) VALUES ('v0.9.0');"
 fi
+
+for table in devices users enrollments commands command_results enrollment_queue push_certs cert_auth_associations nanomdm_schema_meta; do
+    relation="$(psql --dbname="$database" --tuples-only --no-align --set=ON_ERROR_STOP=1 --command="SELECT to_regclass('public.$table')")"
+    if [ "$relation" != "$table" ]; then
+        echo "NanoMDM schema is missing required table: $table" >&2
+        exit 1
+    fi
+done
+
+psql --dbname="$database" --set=ON_ERROR_STOP=1 \
+    --set=runtime_role="$runtime_role" --set=reader_role="$reader_role" <<'SQL'
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC;
+SELECT format('GRANT USAGE ON SCHEMA public TO %I', :'runtime_role') \gexec
+SELECT format('GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO %I', :'runtime_role') \gexec
+SELECT format('GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO %I', :'runtime_role') \gexec
+SELECT format('GRANT USAGE ON SCHEMA public TO %I', :'reader_role') \gexec
+SELECT format('GRANT SELECT (id, identity_cert) ON TABLE devices TO %I', :'reader_role') \gexec
+SQL

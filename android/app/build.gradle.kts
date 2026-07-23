@@ -2,7 +2,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.jetbrains.kotlin.android)
     alias(libs.plugins.kotlin.serialization)
-    // alias(libs.plugins.google.services) // Commented out for local testing
+    alias(libs.plugins.google.services)
 }
 
 android {

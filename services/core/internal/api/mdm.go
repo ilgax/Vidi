@@ -39,9 +39,24 @@ func envOr(key, def string) string {
 }
 
 type MdmEvent struct {
-	Topic        string `json:"topic"`
-	EnrollmentID string `json:"enrollment_id"` // device UDID
-	RawPayload   string `json:"raw_payload"`
+	Topic            string              `json:"topic"`
+	CheckinEvent     *MdmEnrollmentEvent `json:"checkin_event"`
+	AcknowledgeEvent *MdmEnrollmentEvent `json:"acknowledge_event"`
+}
+
+type MdmEnrollmentEvent struct {
+	EnrollmentID string `json:"enrollment_id"`
+	UDID         string `json:"udid"`
+}
+
+func (e MdmEvent) enrollmentID() string {
+	if e.CheckinEvent != nil && e.CheckinEvent.EnrollmentID != "" {
+		return e.CheckinEvent.EnrollmentID
+	}
+	if e.AcknowledgeEvent != nil && e.AcknowledgeEvent.EnrollmentID != "" {
+		return e.AcknowledgeEvent.EnrollmentID
+	}
+	return ""
 }
 
 // verifyWebhookSignature validates the X-Hmac-Signature header sent by NanoMDM.
@@ -93,25 +108,42 @@ func HandleMdmEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if event.EnrollmentID == "" {
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-
 	ctx := r.Context()
-	udid := event.EnrollmentID
+	udid := event.enrollmentID()
+	var processErr error
 
 	switch event.Topic {
 	case "mdm.Authenticate":
-		handleAuthenticate(ctx, udid)
+		if udid == "" {
+			http.Error(w, "missing check-in enrollment_id", http.StatusBadRequest)
+			return
+		}
+		processErr = handleAuthenticate(ctx, udid)
 	case "mdm.TokenUpdate":
-		handleTokenUpdate(ctx, udid)
+		if udid == "" {
+			http.Error(w, "missing check-in enrollment_id", http.StatusBadRequest)
+			return
+		}
+		processErr = handleTokenUpdate(ctx, udid)
 	case "mdm.Connect":
-		handleConnect(ctx, udid, r.Header.Get("X-Forwarded-For"))
+		if udid == "" {
+			http.Error(w, "missing acknowledge enrollment_id", http.StatusBadRequest)
+			return
+		}
+		processErr = handleConnect(ctx, udid, r.Header.Get("X-Forwarded-For"))
 	case "mdm.CheckOut":
-		handleCheckOut(ctx, udid)
+		if udid == "" {
+			http.Error(w, "missing check-in enrollment_id", http.StatusBadRequest)
+			return
+		}
+		processErr = handleCheckOut(ctx, udid)
 	default:
 		slog.Debug("mdm webhook: unhandled topic", "topic", event.Topic)
+	}
+	if processErr != nil {
+		slog.Error("mdm webhook: event processing failed", "topic", event.Topic, "udid", udid, "err", processErr)
+		http.Error(w, "event processing failed", http.StatusServiceUnavailable)
+		return
 	}
 
 	w.WriteHeader(http.StatusOK)
@@ -214,23 +246,23 @@ func HandleInternalDeviceUnlock(w http.ResponseWriter, r *http.Request) {
 
 // ── Webhook Handlers ─────────────────────────────────────────────────────────
 
-func handleAuthenticate(ctx context.Context, udid string) {
+func handleAuthenticate(ctx context.Context, udid string) error {
 	var certPem string
-	err := db.Pool.QueryRow(ctx, "SELECT identity_cert FROM nano_devices WHERE id = $1", udid).Scan(&certPem)
+	err := db.NanoMDMPool.QueryRow(ctx, "SELECT identity_cert FROM devices WHERE id = $1", udid).Scan(&certPem)
 	if err != nil {
 		slog.Error("mdm authenticate: failed to get cert", "udid", udid, "err", err)
-		return
+		return fmt.Errorf("get identity certificate: %w", err)
 	}
 
 	cn, err := extractCN(certPem)
 	if err != nil {
 		slog.Error("mdm authenticate: failed to extract CN", "udid", udid, "err", err)
-		return
+		return fmt.Errorf("extract identity common name: %w", err)
 	}
 	preDeviceID, err := uuid.Parse(cn)
 	if err != nil {
 		slog.Error("mdm authenticate: invalid CN UUID", "udid", udid, "cn", cn)
-		return
+		return fmt.Errorf("parse identity common name: %w", err)
 	}
 
 	var studentID uuid.UUID
@@ -261,31 +293,42 @@ func handleAuthenticate(ctx context.Context, udid string) {
 	).Scan(&studentID)
 	if err != nil {
 		slog.Warn("mdm authenticate: reservation unavailable", "pre_device_id", preDeviceID, "err", err)
-		return
+		return fmt.Errorf("consume enrollment reservation: %w", err)
 	}
 	slog.Info("mdm enrolled device", "udid", udid, "student_id", studentID)
+	return nil
 }
 
-func handleTokenUpdate(ctx context.Context, udid string) {
-	_, err := db.Pool.Exec(ctx,
+func handleTokenUpdate(ctx context.Context, udid string) error {
+	tag, err := db.Pool.Exec(ctx,
 		"UPDATE devices SET last_checkin = $1, status = CASE WHEN status = 'removed' THEN 'active' ELSE status END WHERE udid = $2",
 		time.Now(), udid,
 	)
 	if err != nil {
 		slog.Error("mdm tokenupdate failed", "udid", udid, "err", err)
+		return fmt.Errorf("update token heartbeat: %w", err)
 	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("update token heartbeat: device not found")
+	}
+	return nil
 }
 
-func handleConnect(ctx context.Context, udid string, forwardedIP string) {
+func handleConnect(ctx context.Context, udid string, forwardedIP string) error {
 	var deviceID, studentID uuid.UUID
 	err := db.Pool.QueryRow(ctx, "SELECT id, student_id FROM devices WHERE udid = $1", udid).Scan(&deviceID, &studentID)
 	if err != nil {
-		return
+		return fmt.Errorf("find connected device: %w", err)
 	}
 
 	now := time.Now()
-	if _, err := db.Pool.Exec(ctx, "UPDATE devices SET last_checkin = $1 WHERE id = $2", now, deviceID); err != nil {
+	tag, err := db.Pool.Exec(ctx, "UPDATE devices SET last_checkin = $1 WHERE id = $2", now, deviceID)
+	if err != nil {
 		slog.Error("mdm connect: heartbeat update failed", "device_id", deviceID, "err", err)
+		return fmt.Errorf("update connected device heartbeat: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("update connected device heartbeat: device disappeared")
 	}
 
 	ip := normalizedClientIP(forwardedIP)
@@ -317,31 +360,44 @@ func handleConnect(ctx context.Context, udid string, forwardedIP string) {
 	} else {
 		if _, err := ScoreCheckin(ctx, deviceID, studentID, nil, nil); err != nil {
 			slog.Error("mdm connect: score failed", "device_id", deviceID, "err", err)
+			return fmt.Errorf("score connected device: %w", err)
 		}
 	}
+	return nil
 }
 
-func handleCheckOut(ctx context.Context, udid string) {
+func handleCheckOut(ctx context.Context, udid string) error {
 	var deviceID, studentID uuid.UUID
 	err := db.Pool.QueryRow(ctx, "SELECT id, student_id FROM devices WHERE udid = $1", udid).Scan(&deviceID, &studentID)
 	if err != nil {
-		return
+		return fmt.Errorf("find checked-out device: %w", err)
 	}
 
 	now := time.Now()
-	if _, err := db.Pool.Exec(ctx, "UPDATE devices SET status = 'removed' WHERE id = $1", deviceID); err != nil {
+	tag, err := db.Pool.Exec(ctx, "UPDATE devices SET status = 'removed' WHERE id = $1", deviceID)
+	if err != nil {
 		slog.Error("mdm checkout: status update failed", "device_id", deviceID, "err", err)
+		return fmt.Errorf("mark device removed: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("mark device removed: device disappeared")
 	}
 
 	alertID := uuid.New()
-	if _, err := db.Pool.Exec(ctx,
+	tag, err = db.Pool.Exec(ctx,
 		"INSERT INTO alerts (id, device_id, type, score, triggered_at, acknowledged) VALUES ($1, $2, 'removed', 4, $3, false)",
 		alertID, deviceID, now,
-	); err != nil {
+	)
+	if err != nil {
 		slog.Error("mdm checkout: alert insert failed", "device_id", deviceID, "err", err)
+		return fmt.Errorf("insert removal alert: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("insert removal alert: no row inserted")
 	}
 
 	BroadcastAlert(ctx, studentID, alertID, deviceID, "removed", 4, now)
+	return nil
 }
 
 func extractCN(certPem string) (string, error) {

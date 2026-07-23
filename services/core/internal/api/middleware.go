@@ -70,7 +70,7 @@ func RequireTeacher(next http.Handler) http.Handler {
 		}
 		tokenStr := strings.TrimPrefix(auth, "Bearer ")
 
-		uid, err := validateJWToken(tokenStr)
+		identity, err := validateJWToken(tokenStr)
 		if err != nil {
 			http.Error(w, "invalid token", http.StatusUnauthorized)
 			return
@@ -78,9 +78,10 @@ func RequireTeacher(next http.Handler) http.Handler {
 
 		var role string
 		var isActive bool
+		var authVersion int
 		if err := db.Pool.QueryRow(r.Context(),
-			"SELECT role, is_active FROM users WHERE id = $1", uid,
-		).Scan(&role, &isActive); err != nil {
+			"SELECT role, is_active, auth_version FROM users WHERE id = $1", identity.UserID,
+		).Scan(&role, &isActive, &authVersion); err != nil {
 			http.Error(w, "user not found", http.StatusUnauthorized)
 			return
 		}
@@ -88,12 +89,16 @@ func RequireTeacher(next http.Handler) http.Handler {
 			http.Error(w, "account inactive", http.StatusUnauthorized)
 			return
 		}
+		if authVersion != identity.AuthVersion {
+			http.Error(w, "stale token", http.StatusUnauthorized)
+			return
+		}
 		if role != "teacher" && role != "dev" {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
 
-		ctx := context.WithValue(r.Context(), ctxTeacherKey{}, teacherCtx{ID: uid, Role: role})
+		ctx := context.WithValue(r.Context(), ctxTeacherKey{}, teacherCtx{ID: identity.UserID, Role: role})
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

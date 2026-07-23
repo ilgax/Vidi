@@ -58,19 +58,12 @@ func processDnsLogEntry(ctx context.Context, req DnsLogRequest) (DnsLogResponse,
 
 		if err != nil {
 			// Device not found — attempt auto-enrollment
-			autoEnrolled := tryAutoEnroll(ctx, deviceID)
+			autoStudentID, autoEnrolled := tryAutoEnroll(ctx, deviceID)
 			if !autoEnrolled {
 				return resp, fmt.Errorf("device not found")
 			}
-			// Re-read student_id after auto-enrollment
-			err = db.Pool.QueryRow(ctx,
-				"SELECT student_id FROM devices WHERE id = $1", deviceID,
-			).Scan(&studentID)
-			if err != nil {
-				slog.Error("auto-enroll: failed to re-read student_id", "device_id", deviceID, "err", err)
-			} else {
-				deviceToStudentCache.Store(deviceID, studentID)
-			}
+			studentID = autoStudentID
+			deviceToStudentCache.Store(deviceID, studentID)
 		} else {
 			deviceToStudentCache.Store(deviceID, studentID)
 		}
@@ -177,41 +170,42 @@ func HandleDnsLog(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func tryAutoEnroll(ctx context.Context, deviceID uuid.UUID) bool {
-	// Look for an unused enrollment token with matching pre_device_id
-	var tokenID, studentID uuid.UUID
-	err := db.Pool.QueryRow(ctx,
-		`SELECT id, student_id FROM enrollment_tokens
-		 WHERE pre_device_id = $1 AND used_at IS NULL AND expires_at > now()`,
-		deviceID,
-	).Scan(&tokenID, &studentID)
-	if err != nil {
-		return false
-	}
-
-	// Create the device (ON CONFLICT DO NOTHING handles race conditions)
+func tryAutoEnroll(ctx context.Context, deviceID uuid.UUID) (uuid.UUID, bool) {
+	var studentID uuid.UUID
 	now := time.Now()
-	_, err = db.Pool.Exec(ctx,
-		`INSERT INTO devices (id, student_id, udid, platform, last_checkin, status)
-		 VALUES ($1, $2, $3, 'ios', $4, 'active')
-		 ON CONFLICT DO NOTHING`,
-		deviceID, studentID, deviceID.String(), now,
-	)
+	err := db.Pool.QueryRow(ctx,
+		`WITH eligible AS (
+		    SELECT id, student_id
+		    FROM enrollment_tokens
+		    WHERE pre_device_id = $1
+		      AND used_at IS NULL
+		      AND expires_at > $2
+		    FOR UPDATE
+		), inserted AS (
+		    INSERT INTO devices (id, student_id, udid, platform, last_checkin, status)
+		    SELECT $1, student_id, $3, 'ios', $2, 'active'
+		    FROM eligible
+		    ON CONFLICT DO NOTHING
+		    RETURNING id
+		), consumed AS (
+		    UPDATE enrollment_tokens AS token
+		    SET used_at = $2, device_id = $1
+		    FROM eligible, inserted
+		    WHERE token.id = eligible.id
+		      AND inserted.id = $1
+		      AND token.used_at IS NULL
+		    RETURNING eligible.student_id
+		)
+		SELECT student_id FROM consumed`,
+		deviceID, now, deviceID.String(),
+	).Scan(&studentID)
 	if err != nil {
-		slog.Error("auto-enroll: failed to create device", "device_id", deviceID, "err", err)
-		return false
-	}
-
-	// Mark token as used
-	if _, err := db.Pool.Exec(ctx,
-		"UPDATE enrollment_tokens SET used_at = $1, device_id = $2 WHERE id = $3",
-		now, deviceID, tokenID,
-	); err != nil {
-		slog.Error("auto-enroll: failed to mark token used", "token_id", tokenID, "err", err)
+		slog.Warn("auto-enroll: atomic consume unavailable", "device_id", deviceID, "err", err)
+		return uuid.Nil, false
 	}
 
 	slog.Info("auto-enrolled device via dns log", "device_id", deviceID, "student_id", studentID)
-	return true
+	return studentID, true
 }
 
 func broadcastDnsLog(ctx context.Context, deviceID, studentID uuid.UUID, logID int, domain string, blocked bool, ts time.Time) {

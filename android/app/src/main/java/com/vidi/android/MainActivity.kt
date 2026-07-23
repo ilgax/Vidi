@@ -16,6 +16,7 @@ import androidx.lifecycle.lifecycleScope
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.ui.LockActivity
 import com.vidi.android.ui.navigation.NavGraph
+import com.vidi.android.worker.LockNotification
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
@@ -42,9 +43,11 @@ class MainActivity : ComponentActivity() {
                             startLockActivity(lockedUntil, lockMessage, lockImageUrl)
                         } else {
                             deviceStore.clearLockState()
+                            LockNotification.cancel(this@MainActivity)
                         }
                     } catch (e: Exception) {
                         deviceStore.clearLockState()
+                        LockNotification.cancel(this@MainActivity)
                     }
                 }
             }

@@ -12,18 +12,31 @@ from app.core.security import create_access_token, maybe_refresh_token
 class TestMaybeRefreshToken:
     def test_refreshes_valid_token_near_expiry(self):
         sub = "user-abc"
-        token = create_access_token(subject=sub, expires_delta=timedelta(minutes=5))
-        refreshed = maybe_refresh_token(token)
+        token = create_access_token(
+            subject=sub,
+            expires_delta=timedelta(minutes=5),
+            auth_version=3,
+        )
+        refreshed = maybe_refresh_token(token, expected_auth_version=3)
         assert refreshed is not None
         payload = jwt.decode(
             refreshed, settings.SECRET_KEY, algorithms=[settings.ALGORITHM]
         )
         assert payload["sub"] == sub
+        assert payload["ver"] == 3
+
+    def test_rejects_stale_auth_version(self):
+        token = create_access_token(
+            subject="user-abc",
+            expires_delta=timedelta(minutes=5),
+            auth_version=2,
+        )
+        assert maybe_refresh_token(token, expected_auth_version=3) is None
 
     def test_no_refresh_when_far_from_expiry(self):
         sub = "user-abc"
         token = create_access_token(subject=sub, expires_delta=timedelta(hours=2))
-        assert maybe_refresh_token(token) is None
+        assert maybe_refresh_token(token, expected_auth_version=0) is None
 
     def test_rejects_unsigned_token(self):
         # The old bug: get_unverified_claims accepted this, then minted a valid
@@ -37,8 +50,8 @@ class TestMaybeRefreshToken:
             "wrong-secret",
             algorithm=settings.ALGORITHM,
         )
-        assert maybe_refresh_token(forged) is None
+        assert maybe_refresh_token(forged, expected_auth_version=0) is None
 
     def test_rejects_garbage_input(self):
-        assert maybe_refresh_token("not-a-jwt") is None
-        assert maybe_refresh_token("") is None
+        assert maybe_refresh_token("not-a-jwt", expected_auth_version=0) is None
+        assert maybe_refresh_token("", expected_auth_version=0) is None

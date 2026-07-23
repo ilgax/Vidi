@@ -262,7 +262,7 @@ class VidiVpnService : VpnService() {
                 .setAutoCancel(false)
                 .build()
 
-            manager.notify(99, notification)
+            manager.notify(LockNotification.VPN_REVOKE_LOCK_ID, notification)
         }
         stopVpn()
     }

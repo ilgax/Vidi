@@ -32,6 +32,7 @@ import androidx.lifecycle.lifecycleScope
 import coil.compose.AsyncImage
 import com.vidi.android.R
 import com.vidi.android.data.local.DeviceStore
+import com.vidi.android.worker.LockNotification
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -71,6 +72,7 @@ class LockActivity : ComponentActivity() {
             lifecycleScope.launch {
                 delay(remainingMillis)
                 DeviceStore(this@LockActivity).clearLockState()
+                LockNotification.cancel(this@LockActivity)
                 finish()
             }
         }

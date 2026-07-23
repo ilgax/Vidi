@@ -23,6 +23,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func identityCertFor(t *testing.T, id uuid.UUID) string {
@@ -73,7 +74,7 @@ func TestHandleMdmEventBadSignature(t *testing.T) {
 	nanomdmWebhookKey = "secret"
 	defer func() { nanomdmWebhookKey = oldKey }()
 
-	body := `{"topic":"mdm.Authenticate","enrollment_id":"test-udid"}`
+	body := `{"topic":"mdm.Authenticate","checkin_event":{"enrollment_id":"test-udid"}}`
 	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event", bodyFromString(body))
 	req.Header.Set("X-Hmac-Signature", base64.StdEncoding.EncodeToString([]byte("bad-signature")))
 	w := httptest.NewRecorder()
@@ -85,12 +86,12 @@ func TestHandleMdmEventBadSignature(t *testing.T) {
 	}
 }
 
-func TestHandleMdmEventAuthPassed(t *testing.T) {
+func TestHandleMdmEventProcessingFailureRequestsRetry(t *testing.T) {
 	oldKey := nanomdmWebhookKey
 	nanomdmWebhookKey = "secret"
 	defer func() { nanomdmWebhookKey = oldKey }()
 
-	body := `{"topic":"mdm.Authenticate","enrollment_id":"test-udid"}`
+	body := `{"topic":"mdm.Authenticate","checkin_event":{"enrollment_id":"test-udid"}}`
 	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event", bodyFromString(body))
 	mdmWebhookSig(req, body, "secret")
 	w := httptest.NewRecorder()
@@ -101,7 +102,33 @@ func TestHandleMdmEventAuthPassed(t *testing.T) {
 		},
 	}
 	origPool := db.Pool
+	origNanoPool := db.NanoMDMPool
 	db.Pool = mock
+	db.NanoMDMPool = mock
+	defer func() {
+		db.Pool = origPool
+		db.NanoMDMPool = origNanoPool
+	}()
+
+	HandleMdmEvent(w, req)
+
+	if w.Code != http.StatusServiceUnavailable {
+		t.Errorf("expected status 503, got %d", w.Code)
+	}
+}
+
+func TestHandleMdmEventProcessingSuccess(t *testing.T) {
+	oldKey := nanomdmWebhookKey
+	nanomdmWebhookKey = "secret"
+	defer func() { nanomdmWebhookKey = oldKey }()
+
+	body := `{"topic":"mdm.TokenUpdate","checkin_event":{"enrollment_id":"test-udid"}}`
+	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event", bodyFromString(body))
+	mdmWebhookSig(req, body, "secret")
+	w := httptest.NewRecorder()
+
+	origPool := db.Pool
+	db.Pool = &MockDB{}
 	defer func() { db.Pool = origPool }()
 
 	HandleMdmEvent(w, req)
@@ -111,20 +138,45 @@ func TestHandleMdmEventAuthPassed(t *testing.T) {
 	}
 }
 
+func TestHandleMdmEventZeroRowUpdateRequestsRetry(t *testing.T) {
+	oldKey := nanomdmWebhookKey
+	nanomdmWebhookKey = "secret"
+	defer func() { nanomdmWebhookKey = oldKey }()
+
+	body := `{"topic":"mdm.TokenUpdate","checkin_event":{"enrollment_id":"missing-udid"}}`
+	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event", bodyFromString(body))
+	mdmWebhookSig(req, body, "secret")
+	w := httptest.NewRecorder()
+
+	origPool := db.Pool
+	db.Pool = &MockDB{
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			return pgconn.NewCommandTag("UPDATE 0"), nil
+		},
+	}
+	defer func() { db.Pool = origPool }()
+
+	HandleMdmEvent(w, req)
+
+	if w.Code != http.StatusServiceUnavailable {
+		t.Errorf("expected status 503, got %d", w.Code)
+	}
+}
+
 func TestHandleMdmEventEmptyEnrollmentID(t *testing.T) {
 	oldKey := nanomdmWebhookKey
 	nanomdmWebhookKey = "secret"
 	defer func() { nanomdmWebhookKey = oldKey }()
 
-	body := `{"topic":"mdm.Connect","enrollment_id":""}`
+	body := `{"topic":"mdm.Connect","acknowledge_event":{"enrollment_id":""}}`
 	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event", bodyFromString(body))
 	mdmWebhookSig(req, body, "secret")
 	w := httptest.NewRecorder()
 
 	HandleMdmEvent(w, req)
 
-	if w.Code != http.StatusOK {
-		t.Errorf("expected status 200 for empty enrollment_id, got %d", w.Code)
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected status 400 for empty enrollment_id, got %d", w.Code)
 	}
 }
 
@@ -157,16 +209,24 @@ func TestHandleAuthenticateConsumesReservedTokenAtomically(t *testing.T) {
 	consumeCalls := 0
 
 	origPool := db.Pool
-	defer func() { db.Pool = origPool }()
+	origNanoPool := db.NanoMDMPool
+	defer func() {
+		db.Pool = origPool
+		db.NanoMDMPool = origNanoPool
+	}()
+	db.NanoMDMPool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if !strings.Contains(sql, "FROM devices") || strings.Contains(sql, "nano_devices") {
+				t.Errorf("unexpected NanoMDM certificate query: %s", sql)
+			}
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				*dest[0].(*string) = certPEM
+				return nil
+			}}
+		},
+	}
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			if strings.Contains(sql, "SELECT identity_cert") {
-				return &MockRow{ScanFunc: func(dest ...any) error {
-					*dest[0].(*string) = certPEM
-					return nil
-				}}
-			}
-
 			consumeCalls++
 			for _, required := range []string{
 				"reserved_at IS NOT NULL",
@@ -202,15 +262,19 @@ func TestHandleAuthenticateReEnrollWithExistingDevice(t *testing.T) {
 	certPEM := identityCertFor(t, preDeviceID)
 
 	origPool := db.Pool
-	defer func() { db.Pool = origPool }()
+	origNanoPool := db.NanoMDMPool
+	defer func() {
+		db.Pool = origPool
+		db.NanoMDMPool = origNanoPool
+	}()
+	db.NanoMDMPool = &MockDB{
+		queryRowScanFn: func(dest ...any) error {
+			*dest[0].(*string) = certPEM
+			return nil
+		},
+	}
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			if strings.Contains(sql, "SELECT identity_cert") {
-				return &MockRow{ScanFunc: func(dest ...any) error {
-					*dest[0].(*string) = certPEM
-					return nil
-				}}
-			}
 			// Token is still eligible (unused) and a device row already exists.
 			// The query must consume the token and return student_id regardless
 			// of the ON CONFLICT DO NOTHING on the devices insert.

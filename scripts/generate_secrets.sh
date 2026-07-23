@@ -20,6 +20,8 @@ generate_secret() {
 declare -A secrets
 secrets["SECRET_KEY"]=$(generate_secret 32)
 secrets["POSTGRES_PASSWORD"]=$(generate_secret 16)
+secrets["NANOMDM_POSTGRES_PASSWORD"]=$(generate_secret 16)
+secrets["NANOMDM_READER_PASSWORD"]=$(generate_secret 16)
 secrets["DNS_API_KEY"]=$(generate_secret 16)
 secrets["NANOMDM_API_KEY"]=$(generate_secret 16)
 secrets["NANOMDM_WEBHOOK_KEY"]=$(generate_secret 16)

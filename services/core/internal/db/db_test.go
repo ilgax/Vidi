@@ -26,6 +26,18 @@ func TestInitWithInvalidURL(t *testing.T) {
 	}
 }
 
+func TestInitNanoMDMWithNoURL(t *testing.T) {
+	t.Setenv("NANOMDM_DATABASE_URL", "")
+
+	err := InitNanoMDM()
+	if err == nil {
+		t.Fatal("expected an error when NANOMDM_DATABASE_URL is not set")
+	}
+	if !strings.Contains(err.Error(), "NANOMDM_DATABASE_URL not set") {
+		t.Errorf("unexpected error: %v", err)
+	}
+}
+
 func TestInitWithAsyncpgDSN(t *testing.T) {
 	// The asyncpg DSN should be converted to a pgx-compatible one.
 	// This will fail at connection time (no real DB) but should pass parsing.
@@ -44,4 +56,5 @@ func TestInitWithAsyncpgDSN(t *testing.T) {
 func TestDBInterface(t *testing.T) {
 	// Verify the DB interface type exists and Pool is usable as DB
 	var _ = Pool
+	var _ = NanoMDMPool
 }

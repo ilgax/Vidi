@@ -71,6 +71,11 @@ func main() {
 		slog.Error("failed to initialize database", "err", err)
 		os.Exit(1)
 	}
+	if err := db.InitNanoMDM(); err != nil {
+		slog.Error("failed to initialize NanoMDM reader database", "err", err)
+		db.Pool.Close()
+		os.Exit(1)
+	}
 
 	for _, secret := range []struct {
 		name  string
@@ -185,5 +190,6 @@ func main() {
 		slog.Error("shutdown failed", "err", err)
 	}
 	slog.Info("closing database pool")
+	db.NanoMDMPool.Close()
 	db.Pool.Close()
 }

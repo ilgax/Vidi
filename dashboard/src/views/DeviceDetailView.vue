@@ -277,7 +277,7 @@ interface Device {
   last_ip_type: string | null; grace_period_mins: number; status: string; enrolled_at: string
   locked_until: string | null
 }
-interface Alert { id: string; deviceId: string; type: string; score: number }
+interface Alert { id: string; device_id: string; type: string; score: number }
 interface DNSLog { id: number; domain: string; blocked: boolean; queried_at: string }
 interface DomainStat { domain: string; count: number; blocked_count: number }
 interface DNSStats { total: number; blocked: number; top_domains: DomainStat[] }
@@ -342,8 +342,8 @@ function handleWsDns(data: unknown) {
 }
 
 function handleWsAlert(data: unknown) {
-  const a = data as Alert & { deviceId: string }
-  if (a.deviceId === id && !alerts.value.find(x => x.id === a.id)) {
+  const a = data as Alert
+  if (a.device_id === id && !alerts.value.find(x => x.id === a.id)) {
     alerts.value.unshift(a)
   }
 }
@@ -445,7 +445,7 @@ async function load() {
     const sRes = await api.get(`/teacher/students/${device.value.student_id}`)
     studentEmail.value = sRes.data.data.email
 
-    alerts.value = (alertRes.data.data as Alert[]).filter(a => a.deviceId === id)
+    alerts.value = (alertRes.data.data as Alert[]).filter(a => a.device_id === id)
 
     const { items, next_cursor } = await fetchDnsPage(null)
     dnsLogs.value = items

@@ -1,10 +1,12 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"core/internal/security"
 
@@ -70,8 +72,13 @@ func TestHandleDevMode_EnableAndDisable(t *testing.T) {
 	devID := uuid.New()
 	tok := testDeviceToken(devID.String(), "test-secret")
 
-	// Enable
-	req := httptest.NewRequest(http.MethodPost, "/api/mdm/checkin/devmode", strings.NewReader(`{"dev_mode":true}`))
+	proof, err := issueDevPortalProof(devID, time.Now())
+	if err != nil {
+		t.Fatalf("issue proof: %v", err)
+	}
+
+	// Enable with a device-bound proof.
+	req := httptest.NewRequest(http.MethodPost, "/api/mdm/checkin/devmode", strings.NewReader(`{"dev_mode":true,"proof":"`+proof+`"}`))
 	req.Header.Set("X-Device-ID", tok)
 	w := httptest.NewRecorder()
 	HandleDevMode(w, req)
@@ -92,6 +99,84 @@ func TestHandleDevMode_EnableAndDisable(t *testing.T) {
 	}
 	if IsDevMode(devID) {
 		t.Error("dev mode should be inactive after disable")
+	}
+}
+
+func TestHandleDevMode_EnableRequiresOneTimeProof(t *testing.T) {
+	t.Setenv("SECRET_KEY", "test-secret")
+	t.Setenv("DEV_PORTAL_PASSPHRASE", "crossroads")
+	t.Setenv("DEV_PORTAL_PIN", "12345")
+
+	devID := uuid.New()
+	tok := testDeviceToken(devID.String(), "test-secret")
+
+	withoutProof := httptest.NewRequest(http.MethodPost, "/api/mdm/checkin/devmode", strings.NewReader(`{"dev_mode":true}`))
+	withoutProof.Header.Set("X-Device-ID", tok)
+	withoutProofResult := httptest.NewRecorder()
+	HandleDevMode(withoutProofResult, withoutProof)
+	if withoutProofResult.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 without proof, got %d", withoutProofResult.Code)
+	}
+
+	auth := httptest.NewRequest(http.MethodPost, "/api/mdm/devportal/auth", strings.NewReader(`{"passphrase":"crossroads","pin":"12345"}`))
+	auth.Header.Set("X-Device-ID", tok)
+	authResult := httptest.NewRecorder()
+	HandleDevPortalAuth(authResult, auth)
+	if authResult.Code != http.StatusOK {
+		t.Fatalf("expected auth 200, got %d", authResult.Code)
+	}
+	var authEnvelope struct {
+		Data struct {
+			Authorized       bool   `json:"authorized"`
+			Proof            string `json:"proof"`
+			ExpiresInSeconds int    `json:"expires_in_seconds"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(authResult.Body).Decode(&authEnvelope); err != nil {
+		t.Fatalf("decode auth response: %v", err)
+	}
+	authBody := authEnvelope.Data
+	if !authBody.Authorized || authBody.Proof == "" || authBody.ExpiresInSeconds <= 0 {
+		t.Fatalf("invalid auth response: %+v", authBody)
+	}
+
+	enableBody := `{"dev_mode":true,"proof":"` + authBody.Proof + `"}`
+	enable := httptest.NewRequest(http.MethodPost, "/api/mdm/checkin/devmode", strings.NewReader(enableBody))
+	enable.Header.Set("X-Device-ID", tok)
+	enableResult := httptest.NewRecorder()
+	HandleDevMode(enableResult, enable)
+	if enableResult.Code != http.StatusOK {
+		t.Fatalf("expected first proof use 200, got %d", enableResult.Code)
+	}
+
+	replay := httptest.NewRequest(http.MethodPost, "/api/mdm/checkin/devmode", strings.NewReader(enableBody))
+	replay.Header.Set("X-Device-ID", tok)
+	replayResult := httptest.NewRecorder()
+	HandleDevMode(replayResult, replay)
+	if replayResult.Code != http.StatusForbidden {
+		t.Fatalf("expected replayed proof 403, got %d", replayResult.Code)
+	}
+}
+
+func TestConsumeDevPortalProof_RejectsWrongDeviceAndExpiry(t *testing.T) {
+	now := time.Now()
+	owner := uuid.New()
+	other := uuid.New()
+
+	wrongDeviceProof, err := issueDevPortalProof(owner, now)
+	if err != nil {
+		t.Fatalf("issue proof: %v", err)
+	}
+	if consumeDevPortalProof(wrongDeviceProof, other, now) {
+		t.Fatal("proof must be bound to its authenticated device")
+	}
+
+	expiredProof, err := issueDevPortalProof(owner, now)
+	if err != nil {
+		t.Fatalf("issue proof: %v", err)
+	}
+	if consumeDevPortalProof(expiredProof, owner, now.Add(devPortalProofTTL)) {
+		t.Fatal("proof must be rejected at expiry")
 	}
 }
 

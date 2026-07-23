@@ -1,11 +1,17 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"core/internal/db"
+
+	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
+	"github.com/jackc/pgx/v5"
 )
 
 func TestNewHub(t *testing.T) {
@@ -187,27 +193,53 @@ func TestHubBroadcastEmptyClients(t *testing.T) {
 	hub.Broadcast("teacher-1", []byte(`{"type":"test"}`))
 }
 
-func TestHandleWebSocketMissingToken(t *testing.T) {
-	t.Parallel()
-	req := httptest.NewRequest(http.MethodGet, "/api/ws", nil)
+func TestHandleWebSocketRejectsURLCredentials(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/api/ws?token=secret", nil)
 	w := httptest.NewRecorder()
 
 	HandleWebSocket(w, req)
 
-	if w.Code != http.StatusUnauthorized {
-		t.Errorf("expected status 401, got %d", w.Code)
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected status 400, got %d", w.Code)
 	}
 }
 
-func TestHandleWebSocketInvalidToken(t *testing.T) {
-	t.Parallel()
-	req := httptest.NewRequest(http.MethodGet, "/api/ws?token=not.a.jwt", nil)
-	w := httptest.NewRecorder()
+func TestHandleWebSocketAuthenticatesFromFirstFrame(t *testing.T) {
+	t.Setenv("SECRET_KEY", "test-secret")
+	teacherID := uuid.New()
+	origPool := db.Pool
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				*dest[0].(*bool) = true
+				*dest[1].(*string) = "teacher"
+				*dest[2].(*int) = 3
+				return nil
+			}}
+		},
+	}
+	defer func() { db.Pool = origPool }()
 
-	HandleWebSocket(w, req)
+	server := httptest.NewServer(http.HandlerFunc(HandleWebSocket))
+	defer server.Close()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
 
-	if w.Code != http.StatusUnauthorized {
-		t.Errorf("expected status 401, got %d", w.Code)
+	if err := conn.WriteJSON(wsAuthFrame{
+		Type:  "auth",
+		Token: makeJWTWithVersion(t, teacherID, "test-secret", 3),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var response map[string]string
+	if err := conn.ReadJSON(&response); err != nil {
+		t.Fatal(err)
+	}
+	if response["type"] != "auth_ok" {
+		t.Fatalf("unexpected auth response: %v", response)
 	}
 }
 

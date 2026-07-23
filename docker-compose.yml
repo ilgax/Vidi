@@ -20,8 +20,10 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    command: ["postgres", "-c", "hba_file=/etc/postgresql/vidi-pg_hba.conf"]
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./deploy/postgres/pg_hba.conf:/etc/postgresql/vidi-pg_hba.conf:ro
     networks:
       - data
     healthcheck:
@@ -85,6 +87,7 @@ services:
       CA_CERT_PATH: /app/certs/vidi_ca.crt
       CA_KEY_PATH: /app/certs/vidi_ca.key
       NANOMDM_API_URL: http://mdm:9000
+      NANOMDM_DATABASE_URL: "postgresql://${NANOMDM_READER_USER:-vidi_core_nanomdm}:${NANOMDM_READER_PASSWORD:?NANOMDM_READER_PASSWORD is required}@postgres:5432/${NANOMDM_POSTGRES_DB:-nanomdm}?sslmode=disable"
     volumes:
       - ./fcm_credentials.json:/app/secrets/fcm_credentials.json:ro
       - ./certs/vidi_ca.crt:/app/certs/vidi_ca.crt:ro
@@ -92,6 +95,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      mdm-init:
+        condition: service_completed_successfully
     networks:
       - backend
       - data
@@ -155,6 +160,10 @@ services:
       PGUSER: ${POSTGRES_USER}
       PGPASSWORD: ${POSTGRES_PASSWORD}
       NANOMDM_POSTGRES_DB: ${NANOMDM_POSTGRES_DB:-nanomdm}
+      NANOMDM_POSTGRES_USER: ${NANOMDM_POSTGRES_USER:-nanomdm}
+      NANOMDM_POSTGRES_PASSWORD: ${NANOMDM_POSTGRES_PASSWORD:?NANOMDM_POSTGRES_PASSWORD is required}
+      NANOMDM_READER_USER: ${NANOMDM_READER_USER:-vidi_core_nanomdm}
+      NANOMDM_READER_PASSWORD: ${NANOMDM_READER_PASSWORD:?NANOMDM_READER_PASSWORD is required}
     depends_on:
       postgres:
         condition: service_healthy
@@ -174,7 +183,7 @@ services:
       - ALL
     command: >
       -storage pgsql
-      -storage-dsn "host=postgres user=${POSTGRES_USER} password=${POSTGRES_PASSWORD} dbname=${NANOMDM_POSTGRES_DB:-nanomdm} sslmode=disable"
+      -storage-dsn "host=postgres user=${NANOMDM_POSTGRES_USER:-nanomdm} password=${NANOMDM_POSTGRES_PASSWORD:?NANOMDM_POSTGRES_PASSWORD is required} dbname=${NANOMDM_POSTGRES_DB:-nanomdm} sslmode=disable"
       -listen :9000
       -webhook-url http://core:8002/api/mdm/event
       -webhook-hmac-key ${NANOMDM_WEBHOOK_KEY}
@@ -186,9 +195,10 @@ services:
     environment:
       NANOMDM_WEBHOOK_KEY: ${NANOMDM_WEBHOOK_KEY}
       NANOMDM_API_KEY: ${NANOMDM_API_KEY}
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
+      PGHOST: postgres
+      PGUSER: ${NANOMDM_POSTGRES_USER:-nanomdm}
+      PGPASSWORD: ${NANOMDM_POSTGRES_PASSWORD:?NANOMDM_POSTGRES_PASSWORD is required}
+      PGDATABASE: ${NANOMDM_POSTGRES_DB:-nanomdm}
     volumes:
       - ./certs/vidi_ca.crt:/app/certs/vidi_ca.crt:ro
     depends_on:
@@ -200,7 +210,7 @@ services:
       - backend
       - data
     healthcheck:
-      test: ["CMD-SHELL", "nc -z localhost 9000"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9000/version | grep -Fq '\"version\":\"v0.9.0\"' && psql --tuples-only --no-align --set=ON_ERROR_STOP=1 --command='SELECT version FROM nanomdm_schema_meta' | grep -qx 'v0.9.0'"]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -265,6 +275,7 @@ services:
     build:
       context: ./scripts
       dockerfile: Dockerfile
+    user: "1000:1000"
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -275,12 +286,17 @@ services:
     env_file: .env
     environment:
       POSTGRES_HOST: postgres
+      BACKUP_SIGNING_KEY_FILE: /secrets/backup-signing.key
+      BACKUP_SIGNING_PUBLIC_KEY_FILE: /secrets/backup-signing.pub
+      BACKUP_RECOVERY_OUTPUT_DIR: /restore-output
       HOME: /tmp
     volumes:
       - ./.env:/recovery/.env:ro
       - ./fcm_credentials.json:/recovery/fcm_credentials.json:ro
       - ./certs/vidi_ca.crt:/recovery/certs/vidi_ca.crt:ro
       - ./certs/vidi_ca.key:/recovery/certs/vidi_ca.key:ro
+      - ${BACKUP_SIGNING_KEY_HOST_FILE:-/etc/vidi/backup-signing.key}:/secrets/backup-signing.key:ro
+      - ${BACKUP_SIGNING_PUBLIC_KEY_HOST_FILE:-/etc/vidi/backup-signing.pub}:/secrets/backup-signing.pub:ro
       - backup_state:/var/lib/vidi-backup
       - ${BACKUP_RECOVERY_OUTPUT_DIR:-./recovery-output}:/restore-output
     tmpfs:
@@ -307,6 +323,6 @@ networks:
 
 volumes:
   postgres_data:
-    name: postgres_data
+    name: ${POSTGRES_DATA_VOLUME:-postgres_data}
   backup_state:
     name: vidi-backup-state

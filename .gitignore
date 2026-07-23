@@ -52,12 +52,14 @@ vidi_ca.key
 cert.b64
 key.b64
 fcm_credentials.json
+backup-signing.key
 
 # Clients - Android
 android/.gradle/
 android/app/build/
 android/build/
 android/local.properties
+android/app/google-services.json
 
 # Clients - Web
 dashboard/node_modules/

@@ -48,7 +48,7 @@ func Start(ctx context.Context) {
 
 type deviceRow struct {
 	id              uuid.UUID
-	udid            uuid.UUID
+	udid            string
 	platform        string
 	lastCheckin     *time.Time
 	pushToken       *string
@@ -106,7 +106,7 @@ func runMonitorTask(ctx context.Context) {
 
 		// 2. Poke silent devices
 		if d.lastCheckin != nil && now.Sub(*d.lastCheckin) > pokeThreshold {
-			_ = pokeDevice(d.udid.String(), d.platform, d.pushToken)
+			_ = pokeDevice(d.udid, d.platform, d.pushToken)
 		}
 
 		// 3. Score checkin (DNS silence detection during active hours)

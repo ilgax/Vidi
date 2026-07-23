@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"strings"
@@ -59,6 +60,16 @@ type Client struct {
 	Conn      *websocket.Conn
 	TeacherID string
 	send      chan []byte
+}
+
+type wsAuthFrame struct {
+	Type  string `json:"type"`
+	Token string `json:"token"`
+}
+
+type validatedJWT struct {
+	UserID      uuid.UUID
+	AuthVersion int
 }
 
 type Hub struct {
@@ -143,30 +154,8 @@ func (c *Client) writePump() {
 }
 
 func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
-	tokenString := r.URL.Query().Get("token")
-	if tokenString == "" {
-		http.Error(w, "missing token", http.StatusUnauthorized)
-		return
-	}
-
-	teacherID, err := validateJWToken(tokenString)
-	if err != nil {
-		http.Error(w, "invalid token", http.StatusUnauthorized)
-		return
-	}
-
-	// Verify the teacher account is still active. A JWT remains valid until
-	// expiry (up to 8h), so we must check the DB to catch deactivated accounts.
-	var isActive bool
-	var role string
-	if err := db.Pool.QueryRow(r.Context(),
-		"SELECT is_active, role FROM users WHERE id = $1", teacherID,
-	).Scan(&isActive, &role); err != nil || !isActive {
-		http.Error(w, "account inactive or not found", http.StatusUnauthorized)
-		return
-	}
-	if role != "teacher" && role != "dev" {
-		http.Error(w, "forbidden", http.StatusForbidden)
+	if r.URL.Query().Has("token") {
+		http.Error(w, "URL credentials are not accepted", http.StatusBadRequest)
 		return
 	}
 
@@ -176,11 +165,66 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conn.SetReadLimit(1024 * 1024)
+	defer conn.Close()
+
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	var auth wsAuthFrame
+	if err := conn.ReadJSON(&auth); err != nil || auth.Type != "auth" || auth.Token == "" {
+		_ = conn.WriteControl(
+			websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "authentication required"),
+			time.Now().Add(time.Second),
+		)
+		return
+	}
+
+	identity, err := validateJWToken(auth.Token)
+	if err != nil {
+		_ = conn.WriteControl(
+			websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "invalid token"),
+			time.Now().Add(time.Second),
+		)
+		return
+	}
+
+	// Verify the account and token version before registering the socket.
+	var isActive bool
+	var role string
+	var authVersion int
+	if err := db.Pool.QueryRow(r.Context(),
+		"SELECT is_active, role, auth_version FROM users WHERE id = $1", identity.UserID,
+	).Scan(&isActive, &role, &authVersion); err != nil || !isActive || authVersion != identity.AuthVersion {
+		_ = conn.WriteControl(
+			websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "account inactive or token stale"),
+			time.Now().Add(time.Second),
+		)
+		return
+	}
+	if role != "teacher" && role != "dev" {
+		_ = conn.WriteControl(
+			websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "forbidden"),
+			time.Now().Add(time.Second),
+		)
+		return
+	}
+	_ = conn.SetReadDeadline(time.Time{})
+
+	teacherID := identity.UserID
 
 	client := &Client{Hub: GlobalHub, Conn: conn, TeacherID: teacherID.String(), send: make(chan []byte, 64)}
 	if !GlobalHub.TryRegister(client) {
-		_ = conn.Close()
-		http.Error(w, "too many connections", http.StatusTooManyRequests)
+		_ = conn.WriteControl(
+			websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.CloseTryAgainLater, "too many connections"),
+			time.Now().Add(time.Second),
+		)
+		return
+	}
+	if err := conn.WriteJSON(map[string]string{"type": "auth_ok"}); err != nil {
+		GlobalHub.Unregister(client)
 		return
 	}
 
@@ -188,7 +232,6 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 	defer func() {
 		GlobalHub.Unregister(client)
-		_ = conn.Close()
 	}()
 
 	_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
@@ -263,7 +306,7 @@ func jwtSecret() string {
 	return os.Getenv("SECRET_KEY")
 }
 
-func validateJWToken(tokenString string) (uuid.UUID, error) {
+func validateJWToken(tokenString string) (validatedJWT, error) {
 	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
@@ -271,23 +314,28 @@ func validateJWToken(tokenString string) (uuid.UUID, error) {
 		return []byte(jwtSecret()), nil
 	})
 	if err != nil || !token.Valid {
-		return uuid.Nil, fmt.Errorf("invalid token")
+		return validatedJWT{}, fmt.Errorf("invalid token")
 	}
 
 	claims, ok := token.Claims.(jwt.MapClaims)
 	if !ok {
-		return uuid.Nil, fmt.Errorf("invalid claims")
+		return validatedJWT{}, fmt.Errorf("invalid claims")
 	}
 
 	sub, err := claims.GetSubject()
 	if err != nil || sub == "" {
-		return uuid.Nil, fmt.Errorf("missing sub claim")
+		return validatedJWT{}, fmt.Errorf("missing sub claim")
 	}
 
 	uid, err := uuid.Parse(sub)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("invalid sub uuid: %w", err)
+		return validatedJWT{}, fmt.Errorf("invalid sub uuid: %w", err)
 	}
 
-	return uid, nil
+	version, ok := claims["ver"].(float64)
+	if !ok || version < 0 || version != math.Trunc(version) || version > math.MaxInt {
+		return validatedJWT{}, fmt.Errorf("invalid auth version")
+	}
+
+	return validatedJWT{UserID: uid, AuthVersion: int(version)}, nil
 }

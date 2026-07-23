@@ -19,6 +19,15 @@ R2_POLICY_SCRIPT = (
 BACKUP_VERIFIER_COMPOSE = (
     Path(__file__).resolve().parents[3] / "deploy" / "backup-verifier.compose.yml"
 )
+BACKUP_RECOVERY_COMPOSE = (
+    Path(__file__).resolve().parents[3] / "deploy" / "backup-recovery.compose.yml"
+)
+BACKUP_VERIFY_SCRIPT = (
+    Path(__file__).resolve().parents[3] / "deploy" / "verify-backup.sh"
+)
+POSTGRES_HBA = (
+    Path(__file__).resolve().parents[3] / "deploy" / "postgres" / "pg_hba.conf"
+)
 BACKUP_RUNBOOK = Path(__file__).resolve().parents[3] / "docs" / "backup-recovery.md"
 
 
@@ -103,10 +112,15 @@ def test_critical_container_vulnerabilities_fail_build_workflow():
 
     assert "exit-code: '1'" in workflow
     assert "severity: CRITICAL" in workflow
+    assert (
+        "aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25" in workflow
+    )
+    assert "aquasecurity/trivy-action@master" not in workflow
 
 
 def test_nanomdm_uses_separate_initialized_database():
     compose = COMPOSE_FILE.read_text(encoding="utf-8")
+    core = compose.split("\n  core:\n", 1)[1].split("\n  dns:\n", 1)[0]
     mdm_init = compose.split("\n  mdm-init:\n", 1)[1].split("\n  mdm:\n", 1)[0]
     mdm = compose.split("\n  mdm:\n", 1)[1].split("\n  proxy:\n", 1)[0]
     dockerfile = (COMPOSE_FILE.parent / "services" / "mdm" / "Dockerfile").read_text(
@@ -120,9 +134,39 @@ def test_nanomdm_uses_separate_initialized_database():
     assert "    build: ./services/mdm" in mdm_init
     assert "service_completed_successfully" in mdm
     assert "dbname=${NANOMDM_POSTGRES_DB:-nanomdm}" in mdm
+    assert "user=${NANOMDM_POSTGRES_USER:-nanomdm}" in mdm
+    assert "password=${NANOMDM_POSTGRES_PASSWORD:" in mdm
+    assert "user=${POSTGRES_USER}" not in mdm
+    assert "NANOMDM_DATABASE_URL" in core
+    assert "NANOMDM_READER_USER" in core
+    assert "NANOMDM_READER_PASSWORD" in core
     assert "/build/storage/pgsql/schema.sql" in dockerfile
     assert "--single-transaction" in init_script
     assert "nanomdm_schema_meta" in init_script
+    assert (
+        "ALTER ROLE %I WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION"
+        in init_script
+    )
+    assert "GRANT SELECT (id, identity_cert) ON TABLE devices" in init_script
+    assert 'installed_version" != "$expected_version' in init_script
+
+
+def test_nanomdm_image_and_health_are_immutable_and_storage_aware():
+    compose = COMPOSE_FILE.read_text(encoding="utf-8")
+    mdm = compose.split("\n  mdm:\n", 1)[1].split("\n  proxy:\n", 1)[0]
+    dockerfile = (COMPOSE_FILE.parent / "services" / "mdm" / "Dockerfile").read_text(
+        encoding="utf-8"
+    )
+
+    commit = "54b9eaf13b03e5f5b64965469964717347660fa5"
+    assert dockerfile.count(commit) >= 2
+    assert "git fetch --depth 1 origin" in dockerfile
+    assert "git checkout --detach FETCH_HEAD" in dockerfile
+    assert "git clone --depth 1 --branch" not in dockerfile
+    assert "-X main.version=${NANOMDM_VERSION}" in dockerfile
+    assert "http://localhost:9000/version" in mdm
+    assert "SELECT version FROM nanomdm_schema_meta" in mdm
+    assert "nc -z localhost 9000" not in mdm
 
 
 def test_nanomdm_clients_use_compose_service_hostname():
@@ -155,6 +199,23 @@ def test_proxy_routes_monitored_doh_and_waits_for_dns():
     assert "location = /dns-query" in proxy
     assert "proxy_pass http://dns:8053" in proxy
     assert "      dns:\n        condition: service_healthy" in proxy_service
+
+
+def test_proxy_routes_dev_portal_auth_to_core():
+    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    dev_portal = proxy.split("location = /api/mdm/devportal/auth", 1)[1].split("}", 1)[
+        0
+    ]
+
+    assert "proxy_pass http://core:8002" in dev_portal
+
+
+def test_proxy_doh_does_not_use_panel_ip_rate_limit():
+    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    doh = proxy.split("location = /dns-query", 1)[1].split("}", 1)[0]
+
+    assert "limit_req zone=api" not in doh
+    assert "proxy_pass http://dns:8053" in doh
 
 
 def test_proxy_routes_teacher_apis_to_their_owning_services():
@@ -191,6 +252,10 @@ def test_tagged_release_requires_signed_production_android_artifact():
     gradle = (COMPOSE_FILE.parent / "android" / "app" / "build.gradle.kts").read_text(
         encoding="utf-8"
     )
+    root_gradle = (COMPOSE_FILE.parent / "android" / "build.gradle.kts").read_text(
+        encoding="utf-8"
+    )
+    gitignore = (COMPOSE_FILE.parent / ".gitignore").read_text(encoding="utf-8")
 
     assert "assembleRelease" in workflow
     assert "assembleDebug" not in workflow
@@ -198,8 +263,19 @@ def test_tagged_release_requires_signed_production_android_artifact():
     assert "ANDROID_KEYSTORE_PASSWORD" in workflow
     assert "ANDROID_KEY_ALIAS" in workflow
     assert "ANDROID_KEY_PASSWORD" in workflow
+    assert workflow.count("ANDROID_GOOGLE_SERVICES_JSON_BASE64") == 4
+    assert workflow.count("secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64") == 2
+    assert (
+        workflow.count("prepare_google_services.py android/app/google-services.json")
+        == 2
+    )
+    assert "python3 -m unittest android.ci.test_prepare_google_services" in workflow
+    assert "alias(libs.plugins.google.services)" in gradle
+    assert "alias(libs.plugins.google.services) apply false" in root_gradle
+    assert "android/app/google-services.json" in gitignore
     assert "android/app/build/outputs/apk/release/app-release.apk" in workflow
     assert "needs: android-build" in workflow
+    assert "android-build:\n    needs: verification" in workflow
     assert "needs: [android-build, release]" in workflow
     assert "needs: publish-github-release" in workflow
     assert "ANDROID_KEYSTORE_PATH" in gradle
@@ -207,6 +283,52 @@ def test_tagged_release_requires_signed_production_android_artifact():
         'buildConfigField("String", "API_BASE_URL", "\\"https://panel.sayackac.net\\"")'
         in gradle
     )
+
+
+def test_android_ci_injects_firebase_config_without_committing_it():
+    workflow = (
+        COMPOSE_FILE.parent / ".github" / "workflows" / "android.yml"
+    ).read_text(encoding="utf-8")
+
+    assert "ANDROID_GOOGLE_SERVICES_JSON_BASE64" in workflow
+    assert (
+        "android/ci/prepare_google_services.py android/app/google-services.json"
+        in workflow
+    )
+    assert "if: always()" in workflow
+    assert "rm -f app/google-services.json" in workflow
+
+
+def test_tagged_release_verifies_every_module_before_signing_or_publication():
+    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+
+    for job in (
+        "verify-admin",
+        "verify-go",
+        "verify-dashboard",
+        "verify-android",
+        "verify-operations",
+    ):
+        assert f"  {job}:" in workflow
+        assert f"      - {job}" in workflow
+
+    assert "python -m pytest" in workflow
+    assert workflow.count("go test ./...") == 2
+    assert workflow.count("go vet ./...") == 2
+    assert "npm run build" in workflow
+    assert "android/gradlew -p android test" in workflow
+    assert "bash scripts/tests/test_backupctl.sh" in workflow
+    assert "docker compose config --quiet" in workflow
+    assert "scripts/tests/backup-compose.yml up --build" in workflow
+    assert "deploy/backup-verifier.compose.yml config --quiet" in workflow
+    assert "deploy/backup-recovery.compose.yml config --quiet" in workflow
+
+    verification = workflow.index("  verification:")
+    signing = workflow.index("  android-build:")
+    images = workflow.index("  release:")
+    publication = workflow.index("  publish-github-release:")
+    deployment = workflow.index("  deploy-production:")
+    assert verification < signing < images < publication < deployment
 
 
 def test_backup_job_has_full_recovery_inputs_and_no_private_age_identity():
@@ -220,19 +342,36 @@ def test_backup_job_has_full_recovery_inputs_and_no_private_age_identity():
     assert "./fcm_credentials.json:/recovery/fcm_credentials.json:ro" in backup
     assert "./certs/vidi_ca.key:/recovery/certs/vidi_ca.key:ro" in backup
     assert "backup_state:/var/lib/vidi-backup" in backup
+    assert 'user: "1000:1000"' in backup
     assert "age-identity" not in backup
+    assert "/secrets/backup-signing.key:ro" in backup
+    assert "/secrets/backup-signing.pub:ro" in backup
+    assert "BACKUP_SIGNING_KEY_FILE: /secrets/backup-signing.key" in backup
     assert "read_only: true" in backup
+    assert "cap_drop:\n      - ALL" in backup
     assert "age" in dockerfile
+    assert "minisign" in dockerfile
     assert 'ENTRYPOINT ["backup-entrypoint"]' in dockerfile
     assert 'CMD ["backupctl", "create"]' in dockerfile
     assert "rm -f /usr/local/bin/gosu" in dockerfile
-    assert "setpriv --reuid=1000 --regid=1000 --clear-groups" in (
+    assert 'setpriv --reuid="$run_uid" --regid="$run_gid" --clear-groups' in (
         BACKUP_DOCKERFILE.parent / "backup-entrypoint.sh"
     ).read_text(encoding="utf-8")
     assert "export HOME=${BACKUP_HOME:-$state_dir}" in (
         BACKUP_DOCKERFILE.parent / "backup-entrypoint.sh"
     ).read_text(encoding="utf-8")
     assert "NANOMDM_POSTGRES_DB" in backupctl
+    assert "pg_basebackup" in backupctl
+    assert "pg_verifybackup" in backupctl
+    assert "pg_dump" not in backupctl
+    assert "pg_restore" not in backupctl
+    assert 'minisign -S -s "$BACKUP_SIGNING_KEY_FILE"' in backupctl
+    assert 'minisign -V -p "$BACKUP_SIGNING_PUBLIC_KEY_FILE"' in backupctl
+    assert backupctl.index(
+        'verify_signature "$encrypted" "$signature"'
+    ) < backupctl.index("age --decrypt")
+    assert "host replication all" in POSTGRES_HBA.read_text(encoding="utf-8")
+    assert "hba_file=/etc/postgresql/vidi-pg_hba.conf" in compose
     assert "rclone delete" not in backupctl
     assert "rclone purge" not in backupctl
 
@@ -270,17 +409,36 @@ def test_r2_retention_policy_matches_recovery_contract():
 
 def test_backup_verifier_and_recovery_runbook_match_restore_contract():
     verifier = BACKUP_VERIFIER_COMPOSE.read_text(encoding="utf-8")
+    recovery = BACKUP_RECOVERY_COMPOSE.read_text(encoding="utf-8")
+    verify_script = BACKUP_VERIFY_SCRIPT.read_text(encoding="utf-8")
     service = (SYSTEMD_DIR / "vidi-backup-verify.service").read_text(encoding="utf-8")
     timer = (SYSTEMD_DIR / "vidi-backup-verify.timer").read_text(encoding="utf-8")
     runbook = BACKUP_RUNBOOK.read_text(encoding="utf-8")
 
-    assert 'command: ["backupctl", "verify", "--snapshot", "latest"]' in verifier
+    assert (
+        '["restore", "--snapshot", "latest", "--output-dir", "/restore-output"]'
+        in verifier
+    )
+    assert '["verify-restored", "--output-dir", "/restore-output"]' in verifier
     assert "BACKUP_AGE_IDENTITY_FILE: /secrets/age.identity" in verifier
+    assert "BACKUP_SIGNING_PUBLIC_KEY_FILE: /secrets/backup-signing.pub" in verifier
+    assert "backup-signing.key" not in verifier
+    assert "PGDATA: /restore/postgres-data" in verifier
     assert "RESTORE_POSTGRES_HOST: verifier-db" in verifier
     assert "read_only: true" in verifier
+    assert "run --rm --build backup-materialize" in verify_script
+    assert "up --no-deps --detach --wait verifier-db" in verify_script
+    assert "run --rm --no-deps backup-verifier" in verify_script
     assert "down --volumes --remove-orphans" in service
     assert "TimeoutStartSec=4h" in service
     assert "OnCalendar=Sun *-*-* 03:30:00 UTC" in timer
     assert "four hours" in runbook
+    assert "pg_verifybackup" in runbook
+    assert "BACKUP_RECOVERY_SIGNING_PUBLIC_KEY_HOST_FILE" in runbook
+    assert "POSTGRES_DATA_VOLUME=vidi-recovered-postgres" in runbook
+    assert "BACKUP_SIGNING_PUBLIC_KEY_FILE: /secrets/backup-signing.pub" in recovery
+    assert "backup-signing.key" not in recovery
+    assert "--postgres-data-dir" in recovery
+    assert "recovered-postgres:/postgres-data" in recovery
     assert "Reissue public TLS certificates" in runbook
     assert "Rotate production R2 writer credentials" in runbook

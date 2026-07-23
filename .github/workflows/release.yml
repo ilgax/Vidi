@@ -10,7 +10,144 @@ env:
   IMAGE_NAME_PREFIX: ghcr.io/${{ github.repository_owner }}/vidi
 
 jobs:
+  verify-admin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: services/admin/requirements.txt
+
+      - name: Verify Admin and deployment contracts
+        working-directory: services/admin
+        run: |
+          python -m pip install --requirement requirements.txt
+          python -m pytest
+
+  verify-go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.3'
+          cache-dependency-path: |
+            services/core/go.sum
+            services/dns/go.sum
+
+      - name: Verify Core
+        working-directory: services/core
+        run: |
+          go test ./...
+          go vet ./...
+
+      - name: Verify DNS
+        working-directory: services/dns
+        run: |
+          go test ./...
+          go vet ./...
+
+  verify-dashboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Verify Dashboard
+        working-directory: dashboard
+        run: |
+          npm ci
+          npm run build
+
+  verify-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: temurin
+          cache: gradle
+
+      - name: Prepare Firebase Android config
+        env:
+          ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          python3 -m unittest android.ci.test_prepare_google_services
+          python3 android/ci/prepare_google_services.py android/app/google-services.json
+
+      - name: Verify Android
+        run: |
+          chmod +x android/gradlew
+          android/gradlew -p android test
+
+      - name: Remove Firebase Android config
+        if: always()
+        run: rm -f android/app/google-services.json
+
+  verify-operations:
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_DB: vidi
+      POSTGRES_USER: vidi
+      POSTGRES_PASSWORD: ci-postgres-password
+      NANOMDM_POSTGRES_PASSWORD: ci-nanomdm-password
+      NANOMDM_READER_PASSWORD: ci-nanomdm-reader-password
+      NANOMDM_WEBHOOK_KEY: ci-nanomdm-webhook-key
+      NANOMDM_API_KEY: ci-nanomdm-api-key
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Verify shell and Compose contracts
+        run: |
+          bash -n services/mdm/init-db.sh
+          bash -n scripts/backupctl
+          bash -n scripts/backup-entrypoint.sh
+          bash -n deploy/verify-backup.sh
+          bash -n scripts/tests/backup-integration.sh
+          bash scripts/tests/test_backupctl.sh
+          docker compose config --quiet
+          docker compose -f deploy/backup-verifier.compose.yml config --quiet
+          docker compose -f deploy/backup-recovery.compose.yml config --quiet
+
+      - name: Verify signed physical backup and restore
+        run: docker compose -f scripts/tests/backup-compose.yml up --build --abort-on-container-exit --exit-code-from backup-test
+
+      - name: Remove backup integration resources
+        if: always()
+        run: docker compose -f scripts/tests/backup-compose.yml down --volumes --remove-orphans
+
+  verification:
+    runs-on: ubuntu-latest
+    if: always()
+    needs:
+      - verify-admin
+      - verify-go
+      - verify-dashboard
+      - verify-android
+      - verify-operations
+    steps:
+      - name: Require every verification job
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: test "$RESULTS" = "success success success success success"
+
   android-build:
+    needs: verification
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -28,6 +165,11 @@ jobs:
 
       - name: Grant execute permission for gradlew
         run: chmod +x android/gradlew
+
+      - name: Prepare Firebase Android config
+        env:
+          ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
+        run: python3 android/ci/prepare_google_services.py android/app/google-services.json
 
       - name: Decode Android release keystore
         env:
@@ -61,6 +203,12 @@ jobs:
           name: android-release-apk
           path: android/dist/vidi-${{ github.ref_name }}.apk
           if-no-files-found: error
+
+      - name: Remove temporary Android secrets
+        if: always()
+        run: |
+          rm -f android/app/google-services.json
+          rm -f "$RUNNER_TEMP/vidi-release.jks"
 
   release:
     needs: android-build

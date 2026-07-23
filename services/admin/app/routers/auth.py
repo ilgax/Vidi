@@ -4,9 +4,14 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.login_identity import (
+    commit_login_identity,
+    ensure_login_name_available,
+    normalize_login_name,
+)
 from app.core.limiter import limiter
 from app.core.permissions import get_current_user
 from app.core.security import create_access_token, hash_password, verify_password
@@ -31,7 +36,7 @@ async def login(
 ) -> TokenRead:
     result = await session.execute(
         select(User).where(
-            User.name == form.username,
+            func.lower(User.name) == form.username.strip().lower(),
             User.role.in_(["dev", "teacher"]),
             User.is_active == True,  # noqa: E712
         )
@@ -45,7 +50,10 @@ async def login(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    token = create_access_token(subject=str(user.id))
+    token = create_access_token(
+        subject=str(user.id),
+        auth_version=user.auth_version,
+    )
     logger.info("User %s logged in", user.id)
     return TokenRead(access_token=token)
 
@@ -91,13 +99,19 @@ async def update_account(
         )
 
     if body.new_name is not None:
-        user.name = body.new_name
+        await ensure_login_name_available(
+            session,
+            body.new_name,
+            exclude_user_id=user.id,
+        )
+        user.name = normalize_login_name(body.new_name)
     if body.new_surname is not None:
         user.surname = body.new_surname
     if body.new_password:
         user.password_hash = hash_password(body.new_password)
+        user.auth_version += 1
 
-    await session.commit()
+    await commit_login_identity(session)
     await session.refresh(user)
     logger.info("Account updated for user %s", user.id)
     return DataResponse(data=UserRead.model_validate(user))

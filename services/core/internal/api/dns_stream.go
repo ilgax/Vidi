@@ -15,6 +15,16 @@ var streamUpgrader = websocket.Upgrader{
 	},
 }
 
+type dnsStreamMessage struct {
+	MessageID string `json:"message_id"`
+	DnsLogRequest
+}
+
+type dnsStreamAck struct {
+	MessageID string `json:"message_id"`
+	OK        bool   `json:"ok"`
+}
+
 func HandleDnsStream(w http.ResponseWriter, r *http.Request) {
 	conn, err := streamUpgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -53,14 +63,27 @@ func HandleDnsStream(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 
-		var req DnsLogRequest
+		var req dnsStreamMessage
 		if err := json.Unmarshal(msg, &req); err != nil {
 			slog.Warn("dns stream: invalid message", "err", err)
 			continue
 		}
+		if req.MessageID == "" {
+			slog.Warn("dns stream: message missing id")
+			_ = conn.WriteJSON(dnsStreamAck{OK: false})
+			continue
+		}
 
-		if _, err := processDnsLogEntry(r.Context(), req); err != nil {
+		if _, err := processDnsLogEntry(r.Context(), req.DnsLogRequest); err != nil {
 			slog.Error("dns stream: processing failed", "err", err)
+			if writeErr := conn.WriteJSON(dnsStreamAck{MessageID: req.MessageID, OK: false}); writeErr != nil {
+				return
+			}
+			continue
+		}
+		if err := conn.WriteJSON(dnsStreamAck{MessageID: req.MessageID, OK: true}); err != nil {
+			slog.Error("dns stream: acknowledgement failed", "err", err)
+			return
 		}
 	}
 }

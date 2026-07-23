@@ -2,25 +2,17 @@ name: vidi-backup-integration
 
 services:
   source-db:
-    image: timescale/timescaledb:latest-pg16
+    image: postgres:16-bookworm
     environment:
       POSTGRES_DB: vidi
       POSTGRES_USER: vidi
       POSTGRES_PASSWORD: source-password
+    command: ["postgres", "-c", "hba_file=/etc/postgresql/vidi-pg_hba.conf"]
     volumes:
       - ./fixtures/source-init.sql:/docker-entrypoint-initdb.d/01-source.sql:ro
+      - ../../deploy/postgres/pg_hba.conf:/etc/postgresql/vidi-pg_hba.conf:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U vidi -d vidi"]
-      interval: 2s
-      timeout: 2s
-      retries: 30
-
-  restore-db:
-    image: timescale/timescaledb:latest-pg16
-    environment:
-      POSTGRES_PASSWORD: restore-password
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
       interval: 2s
       timeout: 2s
       retries: 30
@@ -64,17 +56,14 @@ services:
       BACKUP_CA_KEY_FILE: /fixtures/missing-ca.key
       BACKUP_STATE_DIR: /state
       BACKUP_LAST_SUCCESS_FILE: /state/last-success
-      RESTORE_POSTGRES_HOST: restore-db
-      RESTORE_POSTGRES_USER: postgres
-      RESTORE_POSTGRES_PASSWORD: restore-password
+      BACKUP_RUN_UID: "999"
+      BACKUP_RUN_GID: "999"
     volumes:
       - ./backup-integration.sh:/tests/backup-integration.sh:ro
       - ./fixtures:/fixtures:ro
       - integration-state:/state
     depends_on:
       source-db:
-        condition: service_healthy
-      restore-db:
         condition: service_healthy
       minio:
         condition: service_healthy

@@ -25,6 +25,15 @@ router = APIRouter(tags=["ws"])
 _PING_INTERVAL = 30  # seconds
 
 
+def is_websocket_user_authorized(user: User | None, payload: dict) -> bool:
+    return bool(
+        user is not None
+        and user.is_active
+        and user.role in ("teacher", "dev")
+        and payload.get("ver") == user.auth_version
+    )
+
+
 @router.websocket("/api/ws")
 async def websocket_endpoint(
     ws: WebSocket,
@@ -69,7 +78,7 @@ async def websocket_endpoint(
         result = await session.execute(select(User).where(User.id == teacher_id))
         user = result.scalar_one_or_none()
 
-    if user is None or user.role not in ("teacher", "dev"):
+    if not is_websocket_user_authorized(user, payload):
         raise WebSocketException(
             code=status.WS_1008_POLICY_VIOLATION, reason="Forbidden"
         )
