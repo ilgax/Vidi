@@ -59,7 +59,9 @@ func TestHandleTokenUpdate(t *testing.T) {
 	}
 	defer func() { db.Pool = old }()
 
-	handleTokenUpdate(context.Background(), "test-udid")
+	if err := handleTokenUpdate(context.Background(), "test-udid"); err != nil {
+		t.Fatalf("handleTokenUpdate returned an error: %v", err)
+	}
 	if !execCalled {
 		t.Error("handleTokenUpdate should exec an UPDATE")
 	}
@@ -74,8 +76,9 @@ func TestHandleTokenUpdate_DBError(t *testing.T) {
 	}
 	defer func() { db.Pool = old }()
 
-	// Should not panic
-	handleTokenUpdate(context.Background(), "test-udid")
+	if err := handleTokenUpdate(context.Background(), "test-udid"); err == nil {
+		t.Fatal("handleTokenUpdate should return the database error")
+	}
 }
 
 func TestHandleConnect_DeviceNotFound(t *testing.T) {
@@ -85,8 +88,9 @@ func TestHandleConnect_DeviceNotFound(t *testing.T) {
 	}
 	defer func() { db.Pool = old }()
 
-	// Should return early without panic
-	handleConnect(context.Background(), "unknown-udid", "1.2.3.4")
+	if err := handleConnect(context.Background(), "unknown-udid", "1.2.3.4"); err == nil {
+		t.Fatal("handleConnect should return an error for an unknown device")
+	}
 }
 
 func TestHandleConnect_NoForwardedIP(t *testing.T) {
@@ -111,7 +115,9 @@ func TestHandleConnect_NoForwardedIP(t *testing.T) {
 	}
 	defer func() { db.Pool = old }()
 
-	handleConnect(context.Background(), "test-udid", "")
+	if err := handleConnect(context.Background(), "test-udid", ""); err != nil {
+		t.Fatalf("handleConnect returned an error without a forwarded IP: %v", err)
+	}
 	// Give SafeGo time to complete
 	time.Sleep(50 * time.Millisecond)
 }
@@ -148,7 +154,9 @@ func TestHandleCheckOut_Success(t *testing.T) {
 	}
 	defer func() { db.Pool = old }()
 
-	handleCheckOut(context.Background(), "test-udid")
+	if err := handleCheckOut(context.Background(), "test-udid"); err != nil {
+		t.Fatalf("handleCheckOut returned an error: %v", err)
+	}
 	if queryCount < 1 {
 		t.Errorf("expected at least 1 QueryRow, got %d", queryCount)
 	}
@@ -164,8 +172,9 @@ func TestHandleCheckOut_DeviceNotFound(t *testing.T) {
 	}
 	defer func() { db.Pool = old }()
 
-	// Should return early without panic
-	handleCheckOut(context.Background(), "unknown-udid")
+	if err := handleCheckOut(context.Background(), "unknown-udid"); err == nil {
+		t.Fatal("handleCheckOut should return an error for an unknown device")
+	}
 }
 
 func TestExtractCN_BadPEM(t *testing.T) {

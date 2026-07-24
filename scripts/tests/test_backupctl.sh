@@ -97,7 +97,7 @@ fi
 grep -q 'pg_basebackup' "$ROOT/scripts/backupctl" || fail "physical base backup command missing"
 grep -q 'pg_verifybackup' "$ROOT/scripts/backupctl" || fail "physical backup verification missing"
 grep -q 'minisign -S' "$ROOT/scripts/backupctl" || fail "detached signature creation missing"
-signature_line=$(grep -n 'verify_signature "$encrypted" "$signature"' "$ROOT/scripts/backupctl" | tail -n 1 | cut -d: -f1)
+signature_line=$(grep -n "verify_signature \"\$encrypted\" \"\$signature\"" "$ROOT/scripts/backupctl" | tail -n 1 | cut -d: -f1)
 decrypt_line=$(grep -n 'age --decrypt' "$ROOT/scripts/backupctl" | cut -d: -f1)
 [ "$signature_line" -lt "$decrypt_line" ] || fail "snapshot signature is not verified before decryption"
 

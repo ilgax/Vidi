@@ -396,8 +396,9 @@ validate_snapshot_identity() {
 
     IFS=/ read -r key_class key_year key_month _ <<< "$key"
     [[ "$key_class" == rolling || "$key_class" == monthly ]] || die "snapshot key has invalid retention class"
-    [ "${created_at:0:4}" = "$key_year" ] && [ "${created_at:5:2}" = "$key_month" ] \
-        || die "snapshot manifest creation month does not match object key"
+    if [ "${created_at:0:4}" != "$key_year" ] || [ "${created_at:5:2}" != "$key_month" ]; then
+        die "snapshot manifest creation month does not match object key"
+    fi
     [ "$(jq -er '.format_version' "$payload/manifest.json")" = 2 ] \
         || die "unsupported snapshot format version"
     [ "$(jq -er '.backup_format' "$payload/manifest.json")" = postgresql-physical ] \

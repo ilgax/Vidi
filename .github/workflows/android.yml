@@ -42,7 +42,7 @@ jobs:
         run: |
           cd "$GITHUB_WORKSPACE"
           python3 -m unittest android.ci.test_prepare_google_services
-          python3 android/ci/prepare_google_services.py android/app/google-services.json
+          python3 android/ci/prepare_google_services.py android/app/google-services.json --allow-placeholder
 
       - name: Unit tests
         run: ./gradlew testDebugUnitTest --stacktrace

@@ -26,7 +26,7 @@ func TestDnsStreamAcknowledgesOnlyPersistedLogs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer closeConn(conn)
 
 	if err := conn.WriteJSON(map[string]string{"api_key": "stream-secret"}); err != nil {
 		t.Fatal(err)

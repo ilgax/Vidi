@@ -2,9 +2,19 @@ from __future__ import annotations
 
 import base64
 import json
+import os
+from pathlib import Path
+import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
-from android.ci.prepare_google_services import decode_config, validate_config
+from android.ci.prepare_google_services import (
+    ci_placeholder_config,
+    decode_config,
+    main,
+    validate_config,
+)
 
 
 def valid_config(package_name: str = "com.vidi.android") -> bytes:
@@ -39,6 +49,33 @@ class PrepareGoogleServicesTest(unittest.TestCase):
     def test_rejects_invalid_base64(self) -> None:
         with self.assertRaisesRegex(ValueError, "not valid Base64"):
             decode_config("not-base64!")
+
+    def test_ci_placeholder_is_a_valid_vidi_config(self) -> None:
+        validate_config(ci_placeholder_config())
+
+    def test_main_requires_secret_without_placeholder_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "google-services.json"
+            with (
+                patch.dict(os.environ, {}, clear=True),
+                patch.object(sys, "argv", ["prepare_google_services.py", str(output)]),
+            ):
+                self.assertEqual(1, main())
+            self.assertFalse(output.exists())
+
+    def test_main_writes_placeholder_only_when_allowed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "google-services.json"
+            with (
+                patch.dict(os.environ, {}, clear=True),
+                patch.object(
+                    sys,
+                    "argv",
+                    ["prepare_google_services.py", str(output), "--allow-placeholder"],
+                ),
+            ):
+                self.assertEqual(0, main())
+            validate_config(output.read_bytes())
 
 
 if __name__ == "__main__":

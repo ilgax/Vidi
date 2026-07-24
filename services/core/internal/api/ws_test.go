@@ -226,7 +226,7 @@ func TestHandleWebSocketAuthenticatesFromFirstFrame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer closeConn(conn)
 
 	if err := conn.WriteJSON(wsAuthFrame{
 		Type:  "auth",
