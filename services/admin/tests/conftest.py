@@ -1,8 +1,8 @@
 import os
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
-from typing import AsyncIterator
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -17,9 +17,9 @@ os.environ.setdefault("DEV_PASSWORD", "test-dev-password-not-for-production")
 os.environ.setdefault("NANOMDM_WEBHOOK_KEY", "test-webhook-key-not-for-production")
 os.environ.setdefault("NANOMDM_API_KEY", "test-api-key-not-for-production")
 
-from app.models.device import Device  # noqa: E402
-from app.models.user import User  # noqa: E402
-from app.core.security import hash_password  # noqa: E402
+from app.core.security import hash_password
+from app.models.device import Device
+from app.models.user import User
 
 
 @pytest.fixture
@@ -44,8 +44,8 @@ def make_device(device_id, student_id, **kwargs):
         "udid": str(device_id),
         "platform": "ios",
         "status": "active",
-        "last_checkin": datetime.now(timezone.utc),
-        "enrolled_at": datetime.now(timezone.utc),
+        "last_checkin": datetime.now(UTC),
+        "enrolled_at": datetime.now(UTC),
         "grace_period_mins": 10,
         "name": None,
         "model": None,
@@ -59,7 +59,7 @@ def make_device(device_id, student_id, **kwargs):
 
 
 def make_user(user_id, role="teacher", name="test_user", created_by=None, **kwargs):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     defaults = {
         "id": user_id,
         "name": name,

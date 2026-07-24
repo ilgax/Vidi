@@ -1,6 +1,5 @@
 import uuid
 from datetime import datetime
-from typing import Optional
 
 from sqlalchemy import DateTime, ForeignKey, Integer, Text, func, text
 from sqlalchemy.dialects.postgresql import UUID
@@ -26,16 +25,16 @@ class Device(Base):
     udid: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
     # 'ios' | 'android'
     platform: Mapped[str] = mapped_column(Text, nullable=False)
-    name: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    model: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    os_version: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    last_checkin: Mapped[Optional[datetime]] = mapped_column(
+    name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    model: Mapped[str | None] = mapped_column(Text, nullable=True)
+    os_version: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_checkin: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    last_ip: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    last_asn: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    last_ip: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_asn: Mapped[str | None] = mapped_column(Text, nullable=True)
     # 'residential' | 'datacenter' | 'vpn' | 'tor' | 'unknown'
-    last_ip_type: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    last_ip_type: Mapped[str | None] = mapped_column(Text, nullable=True)
     grace_period_mins: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
@@ -49,8 +48,8 @@ class Device(Base):
         default="active",
         server_default=text("'active'"),
     )
-    push_token: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    locked_until: Mapped[Optional[datetime]] = mapped_column(
+    push_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    locked_until: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     enrolled_at: Mapped[datetime] = mapped_column(

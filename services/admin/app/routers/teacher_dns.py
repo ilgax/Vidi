@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import Annotated, Optional
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import func, select
@@ -24,12 +24,12 @@ async def list_dns_logs(
     request: Request,
     teacher: Annotated[User, Depends(require_teacher)],
     session: Annotated[AsyncSession, Depends(get_session)],
-    device_id: Annotated[Optional[uuid.UUID], Query()] = None,
-    domain: Annotated[Optional[str], Query()] = None,
-    since: Annotated[Optional[datetime], Query()] = None,
-    until: Annotated[Optional[datetime], Query()] = None,
+    device_id: Annotated[uuid.UUID | None, Query()] = None,
+    domain: Annotated[str | None, Query()] = None,
+    since: Annotated[datetime | None, Query()] = None,
+    until: Annotated[datetime | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    before: Annotated[Optional[int], Query()] = None,
+    before: Annotated[int | None, Query()] = None,
 ) -> DataResponse[DNSLogPage]:
     query = (
         select(DnsLog)
@@ -72,9 +72,9 @@ async def get_dns_stats(
     request: Request,
     teacher: Annotated[User, Depends(require_teacher)],
     session: Annotated[AsyncSession, Depends(get_session)],
-    device_id: Annotated[Optional[uuid.UUID], Query()] = None,
-    since: Annotated[Optional[datetime], Query()] = None,
-    until: Annotated[Optional[datetime], Query()] = None,
+    device_id: Annotated[uuid.UUID | None, Query()] = None,
+    since: Annotated[datetime | None, Query()] = None,
+    until: Annotated[datetime | None, Query()] = None,
     top_n: Annotated[int, Query(ge=1, le=50)] = 10,
 ) -> DataResponse[DNSStats]:
     def _apply_filters(q):

@@ -1,6 +1,6 @@
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 import httpx
@@ -10,12 +10,12 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import audit
+from app.core.limiter import limiter
 from app.core.login_identity import (
     commit_login_identity,
     ensure_login_name_available,
     normalize_login_name,
 )
-from app.core.limiter import limiter
 from app.core.permissions import require_dev
 from app.core.security import hash_password
 from app.database import get_session
@@ -86,11 +86,11 @@ async def get_metrics(
                     cache_stores=data.get("cache_stores", 0),
                     hit_pct=data.get("hit_pct", "0.0"),
                 )
-    except Exception as e:
-        logger.warning("Failed to fetch DNS metrics: %s", e)
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("Failed to fetch DNS metrics: %s", exc)
 
     # Backend metrics
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     last_24h = now - timedelta(hours=24)
 
     devices_result = await session.execute(select(func.count()).select_from(Device))

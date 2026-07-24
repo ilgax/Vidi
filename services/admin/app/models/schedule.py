@@ -1,10 +1,9 @@
 import uuid
 from datetime import time
 
-from sqlalchemy import ForeignKey, Text, Time, text
+from sqlalchemy import ForeignKey, Integer, Text, Time, text
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy import Integer
 
 from app.database import Base
 

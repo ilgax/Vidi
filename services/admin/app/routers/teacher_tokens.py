@@ -1,7 +1,7 @@
 import logging
 import secrets
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -41,8 +41,8 @@ async def create_token(
         token=secrets.token_urlsafe(6),
         student_id=body.student_id,
         created_by=teacher.id,
-        created_at=datetime.now(timezone.utc),
-        expires_at=datetime.now(timezone.utc)
+        created_at=datetime.now(UTC),
+        expires_at=datetime.now(UTC)
         + timedelta(minutes=body.expires_in_minutes),
     )
     session.add(token)

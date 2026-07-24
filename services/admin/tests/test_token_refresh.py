@@ -1,7 +1,7 @@
 """Regression tests for token refresh — guards against the auth bypass where
 maybe_refresh_token minted a valid JWT from *unsigned* claims."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from jose import jwt
 
@@ -45,7 +45,7 @@ class TestMaybeRefreshToken:
         forged = jwt.encode(
             {
                 "sub": "attacker-target-uuid",
-                "exp": datetime.now(timezone.utc) + timedelta(minutes=1),
+                "exp": datetime.now(UTC) + timedelta(minutes=1),
             },
             "wrong-secret",
             algorithm=settings.ALGORITHM,

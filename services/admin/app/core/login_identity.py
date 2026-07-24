@@ -7,7 +7,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.user import User
 
-
 LOGIN_NAME_CONSTRAINT = "uq_users_active_login_name"
 
 
@@ -32,7 +31,7 @@ async def ensure_login_name_available(
     statement = select(User.id).where(
         func.lower(User.name) == normalized,
         User.role.in_(("dev", "teacher")),
-        User.is_active == True,  # noqa: E712
+        User.is_active == True,
     )
     if exclude_user_id is not None:
         statement = statement.where(User.id != exclude_user_id)

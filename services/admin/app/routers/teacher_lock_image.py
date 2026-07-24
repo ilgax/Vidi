@@ -16,7 +16,7 @@ router = APIRouter(prefix="/api/teacher", tags=["teacher-lock-image"])
 async def upload_device_lock_image(
     request: Request,
     teacher: Annotated[User, Depends(require_teacher)],
-    file: UploadFile = File(...),
+    file: Annotated[UploadFile, File()],
 ) -> DataResponse[str]:
     url = await upload_lock_image(file.file, file.filename or "lock.png")
     if not url:

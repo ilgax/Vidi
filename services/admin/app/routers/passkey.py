@@ -17,7 +17,7 @@ for this RP without needing to type an email first.
 import json
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -46,12 +46,13 @@ try:
         verify_authentication_response,
         verify_registration_response,
     )
+    from webauthn.helpers.exceptions import WebAuthnException
     from webauthn.helpers.structs import (
+        AuthenticationCredential,
         AuthenticatorAssertionResponse,
         AuthenticatorAttestationResponse,
         AuthenticatorSelectionCriteria,
         AuthenticatorTransport,
-        AuthenticationCredential,
         PublicKeyCredentialDescriptor,
         RegistrationCredential,
         ResidentKeyRequirement,
@@ -91,7 +92,7 @@ async def _store_challenge(
     challenge: bytes,
 ) -> None:
     """Store a WebAuthn challenge in DB, pruning expired entries first."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     await session.execute(
         delete(PasskeyChallenge).where(PasskeyChallenge.expires_at < now)
     )
@@ -117,7 +118,7 @@ async def _pop_challenge(session: AsyncSession, challenge_key: str) -> bytes:
     Uses a single atomic DELETE ... RETURNING so concurrent assertions
     with the same session_key cannot both read the challenge (replay).
     """
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     result = await session.execute(
         delete(PasskeyChallenge)
         .where(
@@ -257,12 +258,12 @@ async def register_complete(
             expected_rp_id=rp_id,
             expected_origin=origin,
         )
-    except Exception as exc:
+    except (TypeError, ValueError, WebAuthnException) as exc:
         logger.warning("Passkey registration failed for user %s: %s", user.id, exc)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Passkey registration failed",
-        )
+        ) from exc
 
     cred = PasskeyCredential(
         user_id=user.id,
@@ -374,7 +375,7 @@ async def auth_complete(
             credential_public_key=stored.public_key,
             credential_current_sign_count=stored.sign_count,
         )
-    except Exception as exc:
+    except (ValueError, WebAuthnException) as exc:
         logger.warning(
             "Passkey authentication failed (credential_id=%s): %s",
             raw_id_bytes.hex(),
@@ -383,14 +384,14 @@ async def auth_complete(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Passkey verification failed",
-        )
+        ) from exc
 
     stored.sign_count = verification.new_sign_count
 
     user_result = await session.execute(
         select(User).where(
             User.id == stored.user_id,
-            User.is_active == True,  # noqa: E712
+            User.is_active == True,
             User.role.in_(("teacher", "dev")),
         )
     )

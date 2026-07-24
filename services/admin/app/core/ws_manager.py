@@ -9,7 +9,7 @@ import logging
 import uuid
 from collections import defaultdict
 
-from fastapi import WebSocket
+from fastapi import WebSocket, WebSocketDisconnect
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,7 @@ class ConnectionManager:
         for ws in conns:
             try:
                 await ws.send_json(message)
-            except Exception:
+            except (RuntimeError, WebSocketDisconnect):
                 dead.append(ws)
 
         for ws in dead:

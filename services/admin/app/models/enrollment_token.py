@@ -1,6 +1,5 @@
 import uuid
 from datetime import datetime
-from typing import Optional
 
 from sqlalchemy import DateTime, ForeignKey, LargeBinary, Text, text
 from sqlalchemy.dialects.postgresql import UUID
@@ -40,16 +39,16 @@ class EnrollmentToken(Base):
         DateTime(timezone=True), nullable=False
     )
     # NULL until the token is consumed at enrollment
-    used_at: Mapped[Optional[datetime]] = mapped_column(
+    used_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     # Set when an iOS profile first claims a stable device identity. The token
     # remains retryable until NanoMDM Authenticate atomically consumes it.
-    reserved_at: Mapped[Optional[datetime]] = mapped_column(
+    reserved_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     # NULL until a device is created from this token
-    device_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+    device_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("devices.id", ondelete="CASCADE"),
         nullable=True,
@@ -58,7 +57,7 @@ class EnrollmentToken(Base):
     # Pre-assigned device UUID written into the .mobileconfig profile when it is
     # first downloaded.  Used as the device primary key at MDM enrollment so that
     # DNS logs (which carry this UUID) are linkable to the device from day one.
-    pre_device_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+    pre_device_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         nullable=True,
     )
@@ -68,4 +67,4 @@ class EnrollmentToken(Base):
     # its devices.identity_cert column after Authenticate. Core reads that value
     # through the dedicated read-only NanoMDM database role to link the device
     # UDID back to this enrollment token.
-    identity_p12: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    identity_p12: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)

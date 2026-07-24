@@ -91,7 +91,7 @@ async def websocket_endpoint(
         while True:
             try:
                 await asyncio.wait_for(ws.receive_text(), timeout=_PING_INTERVAL)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 await ws.send_json({"type": "ping"})
     except WebSocketDisconnect:
         pass

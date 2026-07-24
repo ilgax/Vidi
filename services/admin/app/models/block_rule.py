@@ -1,6 +1,5 @@
 import uuid
 from datetime import datetime
-from typing import Optional
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Text, func, text
 from sqlalchemy.dialects.postgresql import UUID
@@ -22,7 +21,7 @@ class BlockRule(Base):
     domain: Mapped[str] = mapped_column(Text, nullable=False)
     # NULL = rule applies to all students under the creating teacher
     # Non-NULL = rule applies to this specific student only
-    student_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+    student_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=True,

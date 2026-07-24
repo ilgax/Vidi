@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import bcrypt
 from jose import JWTError, jwt
@@ -22,7 +22,7 @@ def create_access_token(
     expires_delta: timedelta | None = None,
     auth_version: int = 0,
 ) -> str:
-    expire = datetime.now(timezone.utc) + (
+    expire = datetime.now(UTC) + (
         expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     )
     payload = {"sub": subject, "exp": expire, "ver": auth_version}
@@ -60,8 +60,8 @@ def maybe_refresh_token(token: str, expected_auth_version: int) -> str | None:
     exp = payload.get("exp")
     if exp is None:
         return None
-    remaining = datetime.fromtimestamp(exp, tz=timezone.utc) - datetime.now(
-        timezone.utc
+    remaining = datetime.fromtimestamp(exp, tz=UTC) - datetime.now(
+        UTC
     )
     if remaining < timedelta(hours=1):
         sub = payload.get("sub")

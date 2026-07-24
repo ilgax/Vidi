@@ -4,18 +4,18 @@ Unit tests for passkey router — challenge store and RP param detection.
 
 import base64
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from sqlalchemy.dialects import postgresql
 
 from app.routers.passkey import (
-    _AuthCompleteBody,
-    _store_challenge,
-    _pop_challenge,
-    _get_rp_params,
     _CHALLENGE_TTL,
+    _AuthCompleteBody,
+    _get_rp_params,
+    _pop_challenge,
+    _store_challenge,
     auth_complete,
 )
 
@@ -83,7 +83,7 @@ class TestChallengeStore:
 
     @pytest.mark.asyncio
     async def test_expired_raises(self, mock_session):
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         # First query for non-expired returns None
         result1 = MagicMock()
         result1.scalar_one_or_none.return_value = None

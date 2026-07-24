@@ -11,8 +11,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 # Make `app` importable when alembic is run from backend/
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.database import Base
 import app.models  # noqa: F401 — registers all model metadata with Base
+from app.database import Base
 
 config = context.config
 

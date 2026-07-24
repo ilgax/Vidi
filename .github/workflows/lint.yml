@@ -51,7 +51,7 @@ jobs:
           cache: 'pip'
 
       - name: Install deps
-        run: pip install ruff mypy sqlalchemy[mypy] -r requirements.txt
+        run: pip install ruff==0.16.0 mypy sqlalchemy[mypy] -r requirements.txt
 
       - name: Lint (ruff)
         run: ruff check .

@@ -29,7 +29,7 @@ async def list_students(
     teacher: Annotated[User, Depends(require_teacher)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[list[UserRead]]:
-    query = select(User).where(User.role == "student", User.is_active == True)  # noqa: E712
+    query = select(User).where(User.role == "student", User.is_active == True)
     if teacher.role != "dev":
         query = query.where(User.created_by == teacher.id)
     result = await session.execute(query)
