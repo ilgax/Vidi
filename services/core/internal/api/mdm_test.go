@@ -249,8 +249,12 @@ func TestHandleAuthenticateConsumesReservedTokenAtomically(t *testing.T) {
 		},
 	}
 
-	handleAuthenticate(context.Background(), "test-udid")
-	handleAuthenticate(context.Background(), "test-udid")
+	if err := handleAuthenticate(context.Background(), "test-udid"); err != nil {
+		t.Fatalf("first Authenticate should consume the reservation: %v", err)
+	}
+	if err := handleAuthenticate(context.Background(), "test-udid"); err == nil {
+		t.Fatal("second Authenticate should reject the consumed reservation")
+	}
 	if consumeCalls != 2 {
 		t.Fatalf("expected one consume attempt per Authenticate, got %d", consumeCalls)
 	}
@@ -288,7 +292,9 @@ func TestHandleAuthenticateReEnrollWithExistingDevice(t *testing.T) {
 		},
 	}
 
-	handleAuthenticate(context.Background(), "test-udid")
+	if err := handleAuthenticate(context.Background(), "test-udid"); err != nil {
+		t.Fatalf("Authenticate should allow re-enrollment of an existing device: %v", err)
+	}
 }
 
 func TestHandleInternalDeviceLockInvalidID(t *testing.T) {

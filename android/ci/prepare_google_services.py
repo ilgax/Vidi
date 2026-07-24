@@ -15,6 +15,29 @@ PACKAGE_NAME = "com.vidi.android"
 SECRET_NAME = "ANDROID_GOOGLE_SERVICES_JSON_BASE64"
 
 
+def ci_placeholder_config() -> bytes:
+    """Return a non-production Firebase config for compile-only CI jobs."""
+    return json.dumps(
+        {
+            "project_info": {
+                "project_number": "1234567890",
+                "project_id": "vidi-ci-placeholder",
+            },
+            "client": [
+                {
+                    "client_info": {
+                        "mobilesdk_app_id": "1:1234567890:android:0000000000000000",
+                        "android_client_info": {"package_name": PACKAGE_NAME},
+                    },
+                    "api_key": [{"current_key": "ci-placeholder-not-a-real-api-key"}],
+                }
+            ],
+            "configuration_version": "1",
+        },
+        separators=(",", ":"),
+    ).encode()
+
+
 def decode_config(encoded: str) -> bytes:
     try:
         return base64.b64decode("".join(encoded.split()), validate=True)
@@ -56,18 +79,25 @@ def validate_config(raw: bytes) -> None:
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
-        print("usage: prepare_google_services.py OUTPUT", file=sys.stderr)
+    allow_placeholder = len(sys.argv) == 3 and sys.argv[2] == "--allow-placeholder"
+    if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and not allow_placeholder):
+        print(
+            "usage: prepare_google_services.py OUTPUT [--allow-placeholder]",
+            file=sys.stderr,
+        )
         return 2
-
-    encoded = os.environ.get(SECRET_NAME, "")
-    if not encoded:
-        print(f"{SECRET_NAME} is required", file=sys.stderr)
-        return 1
 
     output = Path(sys.argv[1])
     try:
-        raw = decode_config(encoded)
+        encoded = os.environ.get(SECRET_NAME, "")
+        if encoded:
+            raw = decode_config(encoded)
+        elif allow_placeholder:
+            raw = ci_placeholder_config()
+        else:
+            print(f"{SECRET_NAME} is required", file=sys.stderr)
+            return 1
+
         validate_config(raw)
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_bytes(raw)
