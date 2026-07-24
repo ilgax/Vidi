@@ -269,24 +269,16 @@ func TestResponseCacheKeySeparatesDNSSECAndEDNSVariants(t *testing.T) {
 }
 
 func TestDeliverLogRetriesUntilAcknowledged(t *testing.T) {
-	oldAttempt := sendLogAttempt
-	oldDelay := logRetryDelay
-	defer func() {
-		sendLogAttempt = oldAttempt
-		logRetryDelay = oldDelay
-	}()
-
 	attempts := 0
-	sendLogAttempt = func(payload logPayload) bool {
+	attempt := func(payload logPayload) bool {
 		attempts++
 		if payload.MessageID == "" {
 			t.Fatal("delivery attempt missing stable message id")
 		}
 		return attempts == 2
 	}
-	logRetryDelay = time.Millisecond
 
-	deliverLog(logPayload{Domain: "example.com"})
+	deliverLogWithRetry(logPayload{Domain: "example.com"}, attempt, time.Millisecond)
 	if attempts != 2 {
 		t.Fatalf("delivery attempts = %d, want 2", attempts)
 	}
