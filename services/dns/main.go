@@ -508,17 +508,19 @@ func sendLogOnce(payload logPayload) bool {
 	}
 }
 
-var sendLogAttempt = sendLogOnce
-
 func deliverLog(payload logPayload) {
+	deliverLogWithRetry(payload, sendLogOnce, logRetryDelay)
+}
+
+func deliverLogWithRetry(payload logPayload, attempt func(logPayload) bool, retryDelay time.Duration) {
 	if payload.MessageID == "" {
 		payload.MessageID = newLogMessageID()
 	}
-	for !sendLogAttempt(payload) {
+	for !attempt(payload) {
 		if isShuttingDown.Load() {
 			return
 		}
-		time.Sleep(logRetryDelay)
+		time.Sleep(retryDelay)
 	}
 }
 
