@@ -1,6 +1,5 @@
 from pathlib import Path
 
-
 COMPOSE_FILE = Path(__file__).resolve().parents[3] / "docker-compose.yml"
 PROXY_CONFIG = Path(__file__).resolve().parents[2] / "proxy" / "vidi.conf"
 ADMIN_ENTRYPOINT = Path(__file__).resolve().parents[1] / "entrypoint.sh"

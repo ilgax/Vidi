@@ -1,6 +1,5 @@
 import uuid
 from datetime import datetime
-from typing import Optional
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Text, func, text
 from sqlalchemy.dialects.postgresql import UUID
@@ -33,7 +32,7 @@ class Alert(Base):
         server_default=func.now(),
     )
     # NULL = still open; set when the teacher resolves the alert
-    resolved_at: Mapped[Optional[datetime]] = mapped_column(
+    resolved_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     # True once the teacher has viewed/acknowledged the alert

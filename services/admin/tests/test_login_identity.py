@@ -3,7 +3,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException, status
-
 from sqlalchemy.exc import IntegrityError
 
 from app.core.login_identity import (

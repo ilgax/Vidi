@@ -1,18 +1,19 @@
 import logging
 import os
 import time
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
 
 import sentry_sdk
-from sentry_sdk.integrations.logging import LoggingIntegration
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sentry_sdk.integrations.logging import LoggingIntegration
 from slowapi import _rate_limit_exceeded_handler as rate_limit_handler
 from slowapi.errors import RateLimitExceeded
 from sqlalchemy import select, text
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -20,18 +21,18 @@ from app.config import settings
 from app.core.limiter import limiter
 from app.core.security import hash_password, verify_password
 from app.database import async_session_factory, engine
+from app.models.user import User
 from app.routers import (
     auth,
     dev,
     passkey,
-    ws,
+    teacher_dns,
+    teacher_lock_image,
+    teacher_schedules,
     teacher_students,
     teacher_tokens,
-    teacher_dns,
-    teacher_schedules,
-    teacher_lock_image,
+    ws,
 )
-from app.models.user import User
 from app.schemas import DataResponse
 
 # ── Sentry ────────────────────────────────────────────────────────────────────
@@ -246,8 +247,8 @@ async def health() -> DataResponse[dict]:
         async with async_session_factory() as session:
             await session.execute(text("SELECT 1"))
         return DataResponse(data={"status": "ok", "database": "connected"})
-    except Exception:
+    except (OSError, SQLAlchemyError) as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Database unavailable",
-        )
+        ) from exc

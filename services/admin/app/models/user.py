@@ -1,6 +1,5 @@
 import uuid
 from datetime import datetime
-from typing import Optional
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Text, func, text
 from sqlalchemy.dialects.postgresql import UUID
@@ -18,12 +17,12 @@ class User(Base):
         default=uuid.uuid4,
         server_default=text("gen_random_uuid()"),
     )
-    name: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    surname: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    surname: Mapped[str | None] = mapped_column(Text, nullable=True)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     # 'dev' | 'teacher' | 'student'
     role: Mapped[str] = mapped_column(Text, nullable=False)
-    created_by: Mapped[Optional[uuid.UUID]] = mapped_column(
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
@@ -48,4 +47,4 @@ class User(Base):
     )
     # FCM registration token for push notifications — NULL until the teacher's
     # browser grants notification permission and POSTs the token.
-    fcm_token: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    fcm_token: Mapped[str | None] = mapped_column(Text, nullable=True)

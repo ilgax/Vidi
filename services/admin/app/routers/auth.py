@@ -7,12 +7,12 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.limiter import limiter
 from app.core.login_identity import (
     commit_login_identity,
     ensure_login_name_available,
     normalize_login_name,
 )
-from app.core.limiter import limiter
 from app.core.permissions import get_current_user
 from app.core.security import create_access_token, hash_password, verify_password
 from app.database import get_session
@@ -20,7 +20,6 @@ from app.models.user import User
 from app.schemas import DataResponse
 from app.schemas.token import TokenRead
 from app.schemas.user import UserRead
-
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +37,7 @@ async def login(
         select(User).where(
             func.lower(User.name) == form.username.strip().lower(),
             User.role.in_(["dev", "teacher"]),
-            User.is_active == True,  # noqa: E712
+            User.is_active == True,
         )
     )
     user = result.scalar_one_or_none()

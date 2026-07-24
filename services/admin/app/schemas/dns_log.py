@@ -1,8 +1,6 @@
 import uuid
 from datetime import datetime
 
-from typing import Optional
-
 from pydantic import BaseModel, ConfigDict
 
 
@@ -11,7 +9,7 @@ class DNSLogCreate(BaseModel):
     device_id: uuid.UUID
     domain: str
     blocked: bool = False
-    ip: Optional[str] = None
+    ip: str | None = None
 
 
 class DNSLogRead(BaseModel):

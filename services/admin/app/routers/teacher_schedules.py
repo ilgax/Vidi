@@ -6,13 +6,13 @@ from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.core.limiter import limiter
 from app.core.permissions import require_teacher
-from app.config import settings
 from app.database import get_session
 from app.models.schedule import Schedule
 from app.models.user import User
-from app.routers._teacher_helpers import _get_owned_student, _get_owned_schedule
+from app.routers._teacher_helpers import _get_owned_schedule, _get_owned_student
 from app.schemas import DataResponse
 from app.schemas.schedule import ScheduleCreate, ScheduleRead, ScheduleUpdate
 

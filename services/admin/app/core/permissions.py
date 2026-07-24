@@ -40,7 +40,7 @@ async def get_current_user(
         raise _CREDENTIALS_EXCEPTION
 
     result = await session.execute(
-        select(User).where(User.id == user_id, User.is_active == True)  # noqa: E712
+        select(User).where(User.id == user_id, User.is_active == True)
     )
     user = result.scalar_one_or_none()
     if user is None or payload.get("ver") != user.auth_version:
@@ -62,7 +62,7 @@ async def get_current_user(
                 detail="X-Impersonate must be a valid UUID",
             )
         result = await session.execute(
-            select(User).where(User.id == impersonate_id, User.is_active == True)  # noqa: E712
+            select(User).where(User.id == impersonate_id, User.is_active == True)
         )
         target = result.scalar_one_or_none()
         if target is None:

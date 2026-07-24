@@ -1,5 +1,7 @@
-from sqlalchemy import Column, String, JSON, DateTime, func
+from sqlalchemy import JSON, Column, DateTime, String, func
+
 from app.database import Base
+
 
 class SystemSetting(Base):
     __tablename__ = "system_settings"

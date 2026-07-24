@@ -3,7 +3,6 @@ from pydantic import ValidationError
 
 from app.config import Settings
 
-
 VALID_SETTINGS = {
     "DATABASE_URL": "postgresql+asyncpg://vidi:safe-password@postgres:5432/vidi",
     "SECRET_KEY": "safe-secret-key",
