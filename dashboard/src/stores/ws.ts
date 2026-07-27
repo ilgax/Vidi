@@ -36,7 +36,12 @@ export const useWsStore = defineStore('ws', () => {
     ws = new WebSocket(wsUrl)
 
     ws.onopen = () => {
-      ws?.send(JSON.stringify({ type: 'auth', token }))
+      const impersonateId = localStorage.getItem('impersonate_id')
+      ws?.send(JSON.stringify({
+        type: 'auth',
+        token,
+        ...(impersonateId ? { impersonate_id: impersonateId } : {}),
+      }))
     }
 
     ws.onmessage = (event) => {

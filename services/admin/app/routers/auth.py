@@ -24,6 +24,7 @@ from app.schemas.user import UserRead
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+_DUMMY_PASSWORD_HASH = hash_password("invalid-login-password")
 
 
 @router.post("/login", response_model=TokenRead)
@@ -42,7 +43,9 @@ async def login(
     )
     user = result.scalar_one_or_none()
 
-    if user is None or not verify_password(form.password, user.password_hash):
+    candidate_hash = user.password_hash if user is not None else _DUMMY_PASSWORD_HASH
+    password_valid = verify_password(form.password, candidate_hash)
+    if user is None or not password_valid:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid name or password",

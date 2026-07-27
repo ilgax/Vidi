@@ -222,7 +222,8 @@ func HandleTeacherDeleteDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go auditEvent(context.Background(), t.ID.String(), t.Role, "device_delete", "device", deviceID.String())
+	actorID, actorRole := auditActor(t)
+	go auditEvent(context.Background(), actorID.String(), actorRole, "device_delete", "device", deviceID.String())
 	deviceToStudentCache.Delete(deviceID)
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": deviceID.String()})
 }
@@ -284,7 +285,8 @@ func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sendDeviceLockCommand(r.Context(), deviceID, udid, platform, pushToken, lockedUntil, body.Message, body.ImageURL)
-	go auditEvent(context.Background(), t.ID.String(), t.Role, "device_lock", "device", deviceID.String())
+	actorID, actorRole := auditActor(t)
+	go auditEvent(context.Background(), actorID.String(), actorRole, "device_lock", "device", deviceID.String())
 
 	row := db.Pool.QueryRow(r.Context(),
 		`SELECT `+deviceCols+` FROM devices d WHERE d.id = $1`, deviceID)
@@ -335,7 +337,8 @@ func HandleTeacherUnlockDevice(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	go auditEvent(context.Background(), t.ID.String(), t.Role, "device_unlock", "device", deviceID.String())
+	actorID, actorRole := auditActor(t)
+	go auditEvent(context.Background(), actorID.String(), actorRole, "device_unlock", "device", deviceID.String())
 
 	row := db.Pool.QueryRow(r.Context(),
 		`SELECT `+deviceCols+` FROM devices d WHERE d.id = $1`, deviceID)

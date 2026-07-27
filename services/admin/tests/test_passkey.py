@@ -15,8 +15,10 @@ from app.routers.passkey import (
     _AuthCompleteBody,
     _get_rp_params,
     _pop_challenge,
+    _RegisterCompleteRequest,
     _store_challenge,
     auth_complete,
+    delete_credentials,
 )
 
 
@@ -119,6 +121,39 @@ class TestGetRpParams:
         monkeypatch.setattr(settings, "RP_ORIGIN", "https://vidi.example.com")
 
         assert _get_rp_params() == ("vidi.example.com", "https://vidi.example.com")
+
+
+def test_registration_request_accepts_browser_camel_case_fields():
+    request = _RegisterCompleteRequest.model_validate(
+        {
+            "session_key": "registration-session",
+            "credential": {
+                "id": "credential-id",
+                "rawId": "raw-id",
+                "response": {
+                    "clientDataJSON": "client-data",
+                    "attestationObject": "attestation",
+                    "transports": ["internal"],
+                },
+            },
+        }
+    )
+
+    assert request.credential.raw_id == "raw-id"
+    assert request.credential.response.client_data_json == "client-data"
+
+
+@pytest.mark.asyncio
+async def test_delete_credentials_commits_for_current_user():
+    user = MagicMock()
+    user.id = uuid.uuid4()
+    session = AsyncMock()
+
+    response = await delete_credentials(user, session)
+
+    assert response.data is None
+    session.execute.assert_awaited_once()
+    session.commit.assert_awaited_once()
 
 
 @pytest.mark.asyncio

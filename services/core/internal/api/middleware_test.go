@@ -197,6 +197,47 @@ func TestRequireTeacher_DevOK(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code)
 }
 
+func TestRequireTeacher_DevImpersonatesTeacher(t *testing.T) {
+	t.Setenv("SECRET_KEY", "test-secret")
+	devID := uuid.New()
+	teacherID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFns: []func(dest ...any) error{
+			func(dest ...any) error {
+				*dest[0].(*string) = "dev"
+				*dest[1].(*bool) = true
+				*dest[2].(*int) = 0
+				return nil
+			},
+			func(dest ...any) error {
+				*dest[0].(*string) = "teacher"
+				*dest[1].(*bool) = true
+				return nil
+			},
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	var got teacherCtx
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = teacherFromCtx(r.Context())
+		w.WriteHeader(http.StatusOK)
+	})
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Authorization", "Bearer "+makeJWT(t, devID, "test-secret"))
+	req.Header.Set("X-Impersonate", teacherID.String())
+	rec := httptest.NewRecorder()
+
+	RequireTeacher(handler).ServeHTTP(rec, req)
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, teacherID, got.ID)
+	assert.Equal(t, "teacher", got.Role)
+	assert.Equal(t, devID, got.ActorID)
+	assert.Equal(t, "dev", got.ActorRole)
+}
+
 func TestRequireTeacher_StaleTokenVersion(t *testing.T) {
 	t.Setenv("SECRET_KEY", "test-secret")
 	uid := uuid.New()
