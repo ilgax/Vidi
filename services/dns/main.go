@@ -126,11 +126,54 @@ func initializePolicy(initDatabase func() error, loadInitialBlocks func() bool) 
 // ── Deduplication cache ───────────────────────────────────────────────────────
 
 const dedupTTL = 5 * time.Minute
+const deviceAuthTTL = 30 * time.Second
 
 var (
 	dedupMu sync.Mutex
 	dedup   = make(map[string]time.Time)
+
+	deviceAuthMu    sync.Mutex
+	deviceAuthCache = make(map[string]deviceAuthEntry)
 )
+
+type deviceAuthEntry struct {
+	authorized bool
+	expiresAt  time.Time
+}
+
+func deviceAuthorized(ctx context.Context, deviceID string) bool {
+	// Unit tests exercise the handler without initializing PostgreSQL.
+	// Production refuses to start when the pool cannot be initialized.
+	if dbPool == nil {
+		return true
+	}
+
+	now := time.Now()
+	deviceAuthMu.Lock()
+	if cached, ok := deviceAuthCache[deviceID]; ok && now.Before(cached.expiresAt) {
+		deviceAuthMu.Unlock()
+		return cached.authorized
+	}
+	deviceAuthMu.Unlock()
+
+	var authorized bool
+	err := dbPool.QueryRow(ctx,
+		"SELECT EXISTS(SELECT 1 FROM devices WHERE id = $1 AND status <> 'removed')",
+		deviceID,
+	).Scan(&authorized)
+	if err != nil {
+		slog.Error("device authorization lookup failed", "device_id", deviceID, "err", err)
+		return false
+	}
+
+	deviceAuthMu.Lock()
+	deviceAuthCache[deviceID] = deviceAuthEntry{
+		authorized: authorized,
+		expiresAt:  now.Add(deviceAuthTTL),
+	}
+	deviceAuthMu.Unlock()
+	return authorized
+}
 
 func seen(deviceID, domain string) bool {
 	key := deviceID + ":" + domain
@@ -470,22 +513,28 @@ func startLogWorker() {
 type dnsStreamAck struct {
 	MessageID string `json:"message_id"`
 	OK        bool   `json:"ok"`
+	Retryable *bool  `json:"retryable,omitempty"`
+}
+
+type logDeliveryResult struct {
+	ok        bool
+	retryable bool
 }
 
 func newLogMessageID() string {
 	return fmt.Sprintf("%d-%d", time.Now().UnixNano(), logSequence.Add(1))
 }
 
-func sendLogOnce(payload logPayload) bool {
+func sendLogOnce(payload logPayload) logDeliveryResult {
 	wsMu.Lock()
 	conn := wsConn
 	wsMu.Unlock()
 
 	if conn == nil {
-		return false
+		return logDeliveryResult{retryable: true}
 	}
 
-	ackCh := make(chan bool, 1)
+	ackCh := make(chan logDeliveryResult, 1)
 	pendingLogAcks.Store(payload.MessageID, ackCh)
 	defer pendingLogAcks.Delete(payload.MessageID)
 
@@ -495,33 +544,56 @@ func sendLogOnce(payload logPayload) bool {
 	if err != nil {
 		slog.Error("dns stream: write failed", "err", err)
 		_ = conn.Close() // Force reconnect
-		return false
+		return logDeliveryResult{retryable: true}
 	}
 
 	select {
-	case ok := <-ackCh:
-		return ok
+	case result := <-ackCh:
+		return result
 	case <-time.After(logAckTimeout):
 		slog.Warn("dns stream: acknowledgement timeout", "message_id", payload.MessageID)
 		_ = conn.Close()
-		return false
+		return logDeliveryResult{retryable: true}
 	}
 }
 
 func deliverLog(payload logPayload) {
-	deliverLogWithRetry(payload, sendLogOnce, logRetryDelay)
+	deliverLogWithResultRetry(payload, sendLogOnce, logRetryDelay)
 }
 
-func deliverLogWithRetry(payload logPayload, attempt func(logPayload) bool, retryDelay time.Duration) {
+func deliverLogWithResultRetry(
+	payload logPayload,
+	attempt func(logPayload) logDeliveryResult,
+	retryDelay time.Duration,
+) {
 	if payload.MessageID == "" {
 		payload.MessageID = newLogMessageID()
 	}
-	for !attempt(payload) {
+	for {
+		result := attempt(payload)
+		if result.ok {
+			return
+		}
+		if !result.retryable {
+			slog.Warn("log: permanently rejected, dropping", "message_id", payload.MessageID, "device_id", payload.DeviceID)
+			return
+		}
 		if isShuttingDown.Load() {
 			return
 		}
 		time.Sleep(retryDelay)
 	}
+}
+
+func deliverLogWithRetry(payload logPayload, attempt func(logPayload) bool, retryDelay time.Duration) {
+	deliverLogWithResultRetry(
+		payload,
+		func(item logPayload) logDeliveryResult {
+			ok := attempt(item)
+			return logDeliveryResult{ok: ok, retryable: !ok}
+		},
+		retryDelay,
+	)
 }
 
 var sendSingleLog = deliverLog
@@ -533,7 +605,14 @@ func readDnsStreamAcks(conn *websocket.Conn) error {
 			return err
 		}
 		if pending, ok := pendingLogAcks.LoadAndDelete(ack.MessageID); ok {
-			pending.(chan bool) <- ack.OK
+			retryable := true
+			if ack.Retryable != nil {
+				retryable = *ack.Retryable
+			}
+			pending.(chan logDeliveryResult) <- logDeliveryResult{
+				ok:        ack.OK,
+				retryable: retryable,
+			}
 		}
 	}
 }
@@ -541,7 +620,7 @@ func readDnsStreamAcks(conn *websocket.Conn) error {
 func failPendingLogAcks() {
 	pendingLogAcks.Range(func(key, value any) bool {
 		if _, loaded := pendingLogAcks.LoadAndDelete(key); loaded {
-			value.(chan bool) <- false
+			value.(chan logDeliveryResult) <- logDeliveryResult{retryable: true}
 		}
 		return true
 	})
@@ -705,6 +784,10 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 	deviceID, err := verifyDeviceToken(rawHeader, os.Getenv("SECRET_KEY"), os.Getenv("SECRET_KEY_K1"))
 	if err != nil {
 		http.Error(w, "invalid or unauthorized device token", http.StatusUnauthorized)
+		return
+	}
+	if !deviceAuthorized(r.Context(), deviceID) {
+		http.Error(w, "device is no longer authorized", http.StatusUnauthorized)
 		return
 	}
 	clientIP := getClientIP(r)

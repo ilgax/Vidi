@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -19,8 +20,11 @@ import (
 
 var dnsApiKey = os.Getenv("DNS_API_KEY")
 var ipIntelSem = make(chan struct{}, 100)
+var errPermanentDnsLog = errors.New("permanent DNS log rejection")
 
 var deviceToStudentCache sync.Map
+var dnsReceiptCleanupMu sync.Mutex
+var dnsReceiptLastCleanup time.Time
 
 type DnsLogRequest struct {
 	DeviceID string `json:"device_id"`
@@ -38,11 +42,19 @@ type DnsLogResponse struct {
 }
 
 func processDnsLogEntry(ctx context.Context, req DnsLogRequest) (DnsLogResponse, error) {
+	return processDnsLogEntryWithMessageID(ctx, req, "")
+}
+
+func processDnsLogEntryWithMessageID(
+	ctx context.Context,
+	req DnsLogRequest,
+	messageID string,
+) (DnsLogResponse, error) {
 	var resp DnsLogResponse
 
 	deviceID, err := uuid.Parse(req.DeviceID)
 	if err != nil {
-		return resp, fmt.Errorf("invalid device_id: %w", err)
+		return resp, fmt.Errorf("%w: invalid device_id: %v", errPermanentDnsLog, err)
 	}
 
 	now := time.Now()
@@ -60,7 +72,7 @@ func processDnsLogEntry(ctx context.Context, req DnsLogRequest) (DnsLogResponse,
 			// Device not found — attempt auto-enrollment
 			autoStudentID, autoEnrolled := tryAutoEnroll(ctx, deviceID)
 			if !autoEnrolled {
-				return resp, fmt.Errorf("device not found")
+				return resp, fmt.Errorf("%w: device not found", errPermanentDnsLog)
 			}
 			studentID = autoStudentID
 			deviceToStudentCache.Store(deviceID, studentID)
@@ -69,16 +81,33 @@ func processDnsLogEntry(ctx context.Context, req DnsLogRequest) (DnsLogResponse,
 		}
 	}
 
-	// 2. Insert into dns_logs hypertable
-	var logID int
-	err = db.Pool.QueryRow(ctx,
-		"INSERT INTO dns_logs (device_id, domain, blocked, queried_at) VALUES ($1, $2, $3, $4) RETURNING id",
-		deviceID, req.Domain, req.Blocked, now,
-	).Scan(&logID)
+	// 2. Insert once. Stream retries reuse message_id, so the receipt table
+	// returns the original result without repeating broadcasts or scoring.
+	logID, queriedAt, created, err := insertDnsLog(
+		ctx,
+		messageID,
+		deviceID,
+		req.Domain,
+		req.Blocked,
+		now,
+	)
 	if err != nil {
+		if errors.Is(err, errPermanentDnsLog) {
+			return resp, err
+		}
 		slog.Error("failed to insert dns log", "err", err)
 		return resp, fmt.Errorf("internal server error")
 	}
+	if !created {
+		return DnsLogResponse{
+			ID:        logID,
+			DeviceID:  deviceID.String(),
+			Domain:    req.Domain,
+			QueriedAt: queriedAt,
+			Blocked:   req.Blocked,
+		}, nil
+	}
+	maybeCleanDnsLogReceipts()
 
 	// 3. Update device heartbeat and IP info
 	if req.IP != "" {
@@ -125,17 +154,104 @@ func processDnsLogEntry(ctx context.Context, req DnsLogRequest) (DnsLogResponse,
 	}
 
 	// 4. Broadcast DNS log to teacher via WebSocket
-	broadcastDnsLog(ctx, deviceID, studentID, logID, req.Domain, req.Blocked, now)
+	broadcastDnsLog(ctx, deviceID, studentID, logID, req.Domain, req.Blocked, queriedAt)
 
 	resp = DnsLogResponse{
 		ID:        logID,
 		DeviceID:  deviceID.String(),
 		Domain:    req.Domain,
-		QueriedAt: now,
+		QueriedAt: queriedAt,
 		Blocked:   req.Blocked,
 	}
 
 	return resp, nil
+}
+
+func insertDnsLog(
+	ctx context.Context,
+	messageID string,
+	deviceID uuid.UUID,
+	domain string,
+	blocked bool,
+	queriedAt time.Time,
+) (int, time.Time, bool, error) {
+	if messageID == "" {
+		var logID int
+		err := db.Pool.QueryRow(ctx,
+			"INSERT INTO dns_logs (device_id, domain, blocked, queried_at) VALUES ($1, $2, $3, $4) RETURNING id",
+			deviceID, domain, blocked, queriedAt,
+		).Scan(&logID)
+		return logID, queriedAt, true, err
+	}
+
+	var logID int
+	var storedAt time.Time
+	err := db.Pool.QueryRow(ctx,
+		`WITH claimed AS (
+		     INSERT INTO dns_log_receipts
+		         (message_id, log_id, device_id, domain, blocked, queried_at)
+		     VALUES ($1, 0, $2, $3, $4, $5)
+		     ON CONFLICT (message_id) DO NOTHING
+		     RETURNING message_id
+		 ), inserted AS (
+		     INSERT INTO dns_logs (device_id, domain, blocked, queried_at)
+		     SELECT $2, $3, $4, $5 FROM claimed
+		     RETURNING id
+		 ), finalized AS (
+		     UPDATE dns_log_receipts AS receipt
+		     SET log_id = inserted.id
+		     FROM inserted
+		     WHERE receipt.message_id = $1
+		     RETURNING receipt.log_id, receipt.queried_at
+		 )
+		 SELECT log_id, queried_at FROM finalized`,
+		messageID, deviceID, domain, blocked, queriedAt,
+	).Scan(&logID, &storedAt)
+	if err == nil {
+		return logID, storedAt, true, nil
+	}
+
+	// A conflicting insert may have waited for another transaction. Query in
+	// a new statement so Read Committed sees that transaction's receipt.
+	var storedDeviceID uuid.UUID
+	var storedDomain string
+	var storedBlocked bool
+	err = db.Pool.QueryRow(ctx,
+		`SELECT log_id, device_id, domain, blocked, queried_at
+		 FROM dns_log_receipts
+		 WHERE message_id = $1`,
+		messageID,
+	).Scan(&logID, &storedDeviceID, &storedDomain, &storedBlocked, &storedAt)
+	if err != nil {
+		return 0, time.Time{}, false, err
+	}
+	if storedDeviceID != deviceID || storedDomain != domain || storedBlocked != blocked {
+		return 0, time.Time{}, false, fmt.Errorf(
+			"%w: message_id reused with different payload",
+			errPermanentDnsLog,
+		)
+	}
+	return logID, storedAt, false, nil
+}
+
+func maybeCleanDnsLogReceipts() {
+	dnsReceiptCleanupMu.Lock()
+	if time.Since(dnsReceiptLastCleanup) < time.Hour {
+		dnsReceiptCleanupMu.Unlock()
+		return
+	}
+	dnsReceiptLastCleanup = time.Now()
+	dnsReceiptCleanupMu.Unlock()
+
+	SafeGo(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if _, err := db.Pool.Exec(ctx,
+			"DELETE FROM dns_log_receipts WHERE created_at < now() - INTERVAL '7 days'",
+		); err != nil {
+			slog.Error("dns receipt cleanup failed", "err", err)
+		}
+	})
 }
 
 func HandleDnsLog(w http.ResponseWriter, r *http.Request) {

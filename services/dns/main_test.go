@@ -284,6 +284,26 @@ func TestDeliverLogRetriesUntilAcknowledged(t *testing.T) {
 	}
 }
 
+func TestDeliverLogDropsPermanentRejection(t *testing.T) {
+	attempts := 0
+	attempt := func(payload logPayload) logDeliveryResult {
+		attempts++
+		if payload.MessageID == "" {
+			t.Fatal("delivery attempt missing stable message id")
+		}
+		return logDeliveryResult{retryable: false}
+	}
+
+	deliverLogWithResultRetry(
+		logPayload{DeviceID: testDeviceUUID, Domain: "example.com"},
+		attempt,
+		time.Millisecond,
+	)
+	if attempts != 1 {
+		t.Fatalf("delivery attempts = %d, want 1", attempts)
+	}
+}
+
 // ── deduplication cache ───────────────────────────────────────────────────────
 
 func resetDedup() {

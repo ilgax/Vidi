@@ -51,11 +51,7 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now()
-	clientIP := r.Header.Get("X-Forwarded-For")
-	if clientIP == "" {
-		clientIP = r.RemoteAddr
-	}
-	clientIP = normalizedClientIP(clientIP)
+	clientIP := requestClientIP(r)
 
 	// 2. Update device metadata (including push_token if provided)
 	if _, err := db.Pool.Exec(r.Context(),
@@ -63,6 +59,8 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 		now, clientIP, req.OsVersion, req.Model, req.Name, req.PushToken, deviceID,
 	); err != nil {
 		slog.Error("checkin: device update failed", "device_id", deviceID, "err", err)
+		http.Error(w, "device update unavailable", http.StatusServiceUnavailable)
+		return
 	}
 
 	// 3. IP Scoring (Async)

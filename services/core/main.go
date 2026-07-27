@@ -106,7 +106,6 @@ func main() {
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
 	r.Use(middleware.Logger)
 
 	// /internal/dns-stream is a persistent WebSocket — must NOT have a timeout.
@@ -165,8 +164,11 @@ func main() {
 	})
 
 	server := &http.Server{
-		Addr:    ":" + port,
-		Handler: sentryMiddleware.Handle(r),
+		Addr:              ":" + port,
+		Handler:           sentryMiddleware.Handle(r),
+		ReadHeaderTimeout: 10 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       90 * time.Second,
 	}
 
 	go func() {

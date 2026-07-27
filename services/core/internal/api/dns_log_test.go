@@ -3,10 +3,12 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"core/internal/db"
 
@@ -54,6 +56,74 @@ func TestTryAutoEnrollConsumesTokenAndCreatesDeviceAtomically(t *testing.T) {
 	}
 	if queryCalls != 1 || execCalls != 0 {
 		t.Fatalf("expected one atomic query and no separate exec, got queries=%d execs=%d", queryCalls, execCalls)
+	}
+}
+
+func TestInsertDnsLogReturnsMatchingStoredReceipt(t *testing.T) {
+	deviceID := uuid.New()
+	queriedAt := time.Now().UTC()
+	mock := &MockDB{
+		queryRowScanFns: []func(dest ...any) error{
+			func(_ ...any) error { return pgx.ErrNoRows },
+			func(dest ...any) error {
+				*dest[0].(*int) = 42
+				*dest[1].(*uuid.UUID) = deviceID
+				*dest[2].(*string) = "example.com"
+				*dest[3].(*bool) = true
+				*dest[4].(*time.Time) = queriedAt
+				return nil
+			},
+		},
+	}
+	origPool := db.Pool
+	db.Pool = mock
+	defer func() { db.Pool = origPool }()
+
+	logID, storedAt, created, err := insertDnsLog(
+		context.Background(),
+		"message-1",
+		deviceID,
+		"example.com",
+		true,
+		queriedAt.Add(time.Second),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created || logID != 42 || !storedAt.Equal(queriedAt) {
+		t.Fatalf("receipt = (%d, %s, %t), want (42, %s, false)", logID, storedAt, created, queriedAt)
+	}
+}
+
+func TestInsertDnsLogRejectsMessageIDReuseWithDifferentPayload(t *testing.T) {
+	deviceID := uuid.New()
+	mock := &MockDB{
+		queryRowScanFns: []func(dest ...any) error{
+			func(_ ...any) error { return pgx.ErrNoRows },
+			func(dest ...any) error {
+				*dest[0].(*int) = 42
+				*dest[1].(*uuid.UUID) = deviceID
+				*dest[2].(*string) = "other.example"
+				*dest[3].(*bool) = false
+				*dest[4].(*time.Time) = time.Now().UTC()
+				return nil
+			},
+		},
+	}
+	origPool := db.Pool
+	db.Pool = mock
+	defer func() { db.Pool = origPool }()
+
+	_, _, _, err := insertDnsLog(
+		context.Background(),
+		"message-1",
+		deviceID,
+		"example.com",
+		false,
+		time.Now().UTC(),
+	)
+	if !errors.Is(err, errPermanentDnsLog) {
+		t.Fatalf("error = %v, want permanent rejection", err)
 	}
 }
 
