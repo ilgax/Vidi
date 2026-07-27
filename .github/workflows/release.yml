@@ -109,11 +109,15 @@ jobs:
       NANOMDM_READER_PASSWORD: ci-nanomdm-reader-password
       NANOMDM_WEBHOOK_KEY: ci-nanomdm-webhook-key
       NANOMDM_API_KEY: ci-nanomdm-api-key
+      VIDI_IMAGE_TAG: ci
     steps:
       - uses: actions/checkout@v6
 
       - name: Verify shell and Compose contracts
         run: |
+          # Service-level env_file entries must exist even though Compose
+          # interpolation values are provided by the job environment.
+          : > .env
           bash -n services/mdm/init-db.sh
           bash -n scripts/backupctl
           bash -n scripts/backup-entrypoint.sh
@@ -310,7 +314,7 @@ jobs:
           username: ${{ secrets.PRODUCTION_USER }}
           key: ${{ secrets.PRODUCTION_SSH_KEY }}
           fingerprint: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
-          source: "docker-compose.yml,deploy/production/deploy.sh"
+          source: "docker-compose.yml,deploy/production/deploy.sh,deploy/postgres/pg_hba.conf"
           target: /opt/vidi
 
       - name: Deploy the published release

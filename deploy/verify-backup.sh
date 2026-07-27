@@ -8,6 +8,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-docker compose -f "$compose_file" run --rm --build backup-materialize
+docker compose -f "$compose_file" pull backup-materialize backup-verifier verifier-db
+docker compose -f "$compose_file" run --rm --no-deps backup-materialize
 docker compose -f "$compose_file" up --no-deps --detach --wait verifier-db
 docker compose -f "$compose_file" run --rm --no-deps backup-verifier
