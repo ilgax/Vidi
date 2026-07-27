@@ -3,8 +3,10 @@ package api
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
@@ -23,6 +25,7 @@ type dnsStreamMessage struct {
 type dnsStreamAck struct {
 	MessageID string `json:"message_id"`
 	OK        bool   `json:"ok"`
+	Retryable bool   `json:"retryable"`
 }
 
 func HandleDnsStream(w http.ResponseWriter, r *http.Request) {
@@ -36,6 +39,8 @@ func HandleDnsStream(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	// Authenticate first frame
+	conn.SetReadLimit(4096)
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 	_, authMsg, err := conn.ReadMessage()
 	if err != nil {
 		slog.Error("dns stream: auth read failed", "err", err)
@@ -52,6 +57,8 @@ func HandleDnsStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	slog.Info("dns stream: connected and authenticated")
+	conn.SetReadLimit(64 * 1024)
+	_ = conn.SetReadDeadline(time.Time{})
 
 	// Ready to receive logs
 	for {
@@ -70,18 +77,27 @@ func HandleDnsStream(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.MessageID == "" {
 			slog.Warn("dns stream: message missing id")
-			_ = conn.WriteJSON(dnsStreamAck{OK: false})
+			_ = conn.WriteJSON(dnsStreamAck{OK: false, Retryable: false})
 			continue
 		}
 
-		if _, err := processDnsLogEntry(r.Context(), req.DnsLogRequest); err != nil {
+		if _, err := processDnsLogEntryWithMessageID(
+			r.Context(),
+			req.DnsLogRequest,
+			req.MessageID,
+		); err != nil {
 			slog.Error("dns stream: processing failed", "err", err)
-			if writeErr := conn.WriteJSON(dnsStreamAck{MessageID: req.MessageID, OK: false}); writeErr != nil {
+			permanent := errors.Is(err, errPermanentDnsLog)
+			if writeErr := conn.WriteJSON(dnsStreamAck{
+				MessageID: req.MessageID,
+				OK:        false,
+				Retryable: !permanent,
+			}); writeErr != nil {
 				return
 			}
 			continue
 		}
-		if err := conn.WriteJSON(dnsStreamAck{MessageID: req.MessageID, OK: true}); err != nil {
+		if err := conn.WriteJSON(dnsStreamAck{MessageID: req.MessageID, OK: true, Retryable: false}); err != nil {
 			slog.Error("dns stream: acknowledgement failed", "err", err)
 			return
 		}

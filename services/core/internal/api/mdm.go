@@ -130,7 +130,7 @@ func HandleMdmEvent(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "missing acknowledge enrollment_id", http.StatusBadRequest)
 			return
 		}
-		processErr = handleConnect(ctx, udid, r.Header.Get("X-Forwarded-For"))
+		processErr = handleConnect(ctx, udid, requestClientIP(r))
 	case "mdm.CheckOut":
 		if udid == "" {
 			http.Error(w, "missing check-in enrollment_id", http.StatusBadRequest)
