@@ -101,24 +101,24 @@
       <section class="space-y-4">
         <h2 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('student_detail.stats.title') }}</h2>
 
-        <div v-if="!stats || Object.keys(stats).length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('student_detail.stats.empty') }}</div>
+        <div v-if="!stats" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('student_detail.stats.empty') }}</div>
 
         <div v-else class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          <div v-for="(s, deviceId) in stats" :key="deviceId" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 flex flex-col justify-between">
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 flex flex-col justify-between">
             <div class="text-sm font-semibold text-slate-700 dark:text-slate-300 truncate mb-4">
-              {{ devices.find(d => d.id === deviceId)?.name ?? devices.find(d => d.id === deviceId)?.udid ?? $t('student_detail.stats.device_fallback') }}
+              {{ studentName }}
             </div>
             <div class="grid grid-cols-2 gap-3 mb-4">
               <div class="bg-slate-50 dark:bg-slate-800/50 rounded-md p-3 text-center border border-slate-100 dark:border-slate-700/50">
                 <div class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('student_detail.stats.queries') }}</div>
-                <div class="text-xl font-bold text-slate-900 dark:text-white">{{ s.total }}</div>
+                <div class="text-xl font-bold text-slate-900 dark:text-white">{{ stats.total }}</div>
               </div>
               <div class="bg-rose-50 dark:bg-rose-900/10 rounded-md p-3 text-center border border-rose-100 dark:border-rose-800/30">
                 <div class="text-[10px] font-semibold text-rose-500 uppercase tracking-wider mb-1">{{ $t('student_detail.stats.blocked') }}</div>
-                <div class="text-xl font-bold text-rose-600 dark:text-rose-400">{{ s.blocked }}</div>
+                <div class="text-xl font-bold text-rose-600 dark:text-rose-400">{{ stats.blocked }}</div>
               </div>
             </div>
-            <div class="text-xs font-medium text-slate-400 text-center">{{ $t('student_detail.stats.block_rate', { rate: blockRate(s) }) }}</div>
+            <div class="text-xs font-medium text-slate-400 text-center">{{ $t('student_detail.stats.block_rate', { rate: blockRate(stats) }) }}</div>
           </div>
         </div>
 
@@ -297,7 +297,7 @@ const loading = ref(true)
 const student = ref<Student | null>(null)
 const devices = ref<Device[]>([])
 const schedules = ref<Schedule[]>([])
-const stats = ref<Record<string, DNSStats>>({})
+const stats = ref<DNSStats | null>(null)
 const dnsLogs = ref<DNSLog[]>([])
 const alerts = ref<Alert[]>([])
 const actingId = ref<string | null>(null)
@@ -380,7 +380,7 @@ async function load() {
     student.value = sRes.data.data
     devices.value = (dRes.data.data as Device[]).filter(d => d.student_id === id)
     schedules.value = (schRes.data.data as Schedule[]).filter(s => s.student_id === id)
-    stats.value = stRes.data.data || {}
+    stats.value = stRes.data.data ?? null
     dnsLogs.value = lRes.data.data.items || []
     alerts.value = (aRes.data.data as Alert[]).filter(a => devices.value.some(d => d.id === a.device_id))
   } catch (e: any) {
