@@ -25,6 +25,7 @@ async def list_dns_logs(
     teacher: Annotated[User, Depends(require_teacher)],
     session: Annotated[AsyncSession, Depends(get_session)],
     device_id: Annotated[uuid.UUID | None, Query()] = None,
+    student_id: Annotated[uuid.UUID | None, Query()] = None,
     domain: Annotated[str | None, Query()] = None,
     since: Annotated[datetime | None, Query()] = None,
     until: Annotated[datetime | None, Query()] = None,
@@ -45,6 +46,8 @@ async def list_dns_logs(
         query = query.where(DnsLog.id < before)
     if device_id is not None:
         query = query.where(DnsLog.device_id == device_id)
+    if student_id is not None:
+        query = query.where(User.id == student_id)
     if domain is not None:
         escaped = domain.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         query = query.where(DnsLog.domain.ilike(f"%{escaped}%", escape="\\"))
@@ -73,6 +76,7 @@ async def get_dns_stats(
     teacher: Annotated[User, Depends(require_teacher)],
     session: Annotated[AsyncSession, Depends(get_session)],
     device_id: Annotated[uuid.UUID | None, Query()] = None,
+    student_id: Annotated[uuid.UUID | None, Query()] = None,
     since: Annotated[datetime | None, Query()] = None,
     until: Annotated[datetime | None, Query()] = None,
     top_n: Annotated[int, Query(ge=1, le=50)] = 10,
@@ -85,6 +89,8 @@ async def get_dns_stats(
             q = q.where(User.created_by == teacher.id)
         if device_id is not None:
             q = q.where(DnsLog.device_id == device_id)
+        if student_id is not None:
+            q = q.where(User.id == student_id)
         if since is not None:
             q = q.where(DnsLog.queried_at >= since)
         if until is not None:

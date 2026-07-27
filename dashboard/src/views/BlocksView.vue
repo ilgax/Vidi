@@ -14,7 +14,7 @@
         />
         <select v-model="newStudentId" class="input w-48 shadow-sm">
           <option value="">{{ $t('blocks.filter.all_students') }}</option>
-          <option v-for="s in students" :key="s.id" :value="s.id">{{ truncate(s.email, 22) }}</option>
+          <option v-for="s in students" :key="s.id" :value="s.id">{{ truncate(studentName(s), 22) }}</option>
         </select>
         <button @click="addBlock" :disabled="!newDomain || adding" class="btn-primary whitespace-nowrap">
           {{ adding ? $t('blocks.btn.adding') : $t('blocks.btn.block') }}
@@ -44,7 +44,7 @@
             <td class="px-5 py-3 font-medium text-slate-700 dark:text-slate-300">{{ b.domain }}</td>
             <td class="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs">
               <span v-if="!b.student_id" class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700">{{ $t('blocks.scope.all') }}</span>
-              <span v-else>{{ studentEmail(b.student_id) ?? $t('blocks.scope.per_student') }}</span>
+              <span v-else>{{ studentNameById(b.student_id) ?? $t('blocks.scope.per_student') }}</span>
             </td>
             <td class="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs">{{ fmtDate(b.created_at) }}</td>
             <td class="px-5 py-3 text-right">
@@ -95,7 +95,11 @@ interface BlockRule {
   student_id: string | null
   created_at: string
 }
-interface Student { id: string; email: string }
+interface Student {
+  id: string
+  name: string | null
+  surname: string | null
+}
 
 const blocks = ref<BlockRule[]>([])
 const students = ref<Student[]>([])
@@ -132,8 +136,14 @@ async function load() {
   }
 }
 
-function studentEmail(id: string): string | null {
-  return students.value.find(s => s.id === id)?.email ?? null
+function studentName(student: Student): string {
+  const fullName = [student.name, student.surname].filter(Boolean).join(' ')
+  return fullName || student.id
+}
+
+function studentNameById(id: string): string | null {
+  const student = students.value.find(s => s.id === id)
+  return student ? studentName(student) : null
 }
 
 async function addBlock() {
