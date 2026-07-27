@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -40,10 +41,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class LockActivity : ComponentActivity() {
+    private var pinningRequested = false
 
     private val unlockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            finish()
+            releaseLockScreen()
         }
     }
 
@@ -56,8 +58,18 @@ class LockActivity : ComponentActivity() {
         controller.hide(WindowInsetsCompat.Type.systemBars())
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
 
-        // Keep screen on
+        // Keep the best-effort unmanaged lock visible over the keyguard.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
+        }
 
         // Prevent back button
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -73,7 +85,7 @@ class LockActivity : ComponentActivity() {
                 delay(remainingMillis)
                 DeviceStore(this@LockActivity).clearLockState()
                 LockNotification.cancel(this@LockActivity)
-                finish()
+                releaseLockScreen()
             }
         }
 
@@ -173,6 +185,40 @@ class LockActivity : ComponentActivity() {
         }
 
         ContextCompat.registerReceiver(this, unlockReceiver, IntentFilter("com.vidi.android.UNLOCK"), ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        WindowInsetsControllerCompat(window, window.decorView)
+            .hide(WindowInsetsCompat.Type.systemBars())
+
+        // On an unmanaged device this invokes Android's screen-pinning flow.
+        // It is the strongest platform restriction available without device
+        // owner provisioning, but the user can still unpin with the system
+        // gesture/PIN.
+        if (!pinningRequested) {
+            pinningRequested = true
+            try {
+                startLockTask()
+            } catch (_: IllegalStateException) {
+                // The activity was no longer in a state where pinning could start.
+            } catch (_: SecurityException) {
+                // The ongoing full-screen notification remains as fallback.
+            }
+        }
+    }
+
+    private fun releaseLockScreen() {
+        try {
+            stopLockTask()
+        } catch (_: IllegalArgumentException) {
+            // The user may have declined or already exited screen pinning.
+        } catch (_: IllegalStateException) {
+            // The task is no longer pinned.
+        } catch (_: SecurityException) {
+            // The activity was not permitted to manage the lock-task state.
+        }
+        finish()
     }
 
     override fun onDestroy() {

@@ -21,7 +21,7 @@ android {
             useSupportLibrary = true
         }
         
-        buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8000\"")
+        buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8000/\"")
     }
 
     val releaseKeystorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
@@ -64,14 +64,14 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            buildConfigField("String", "API_BASE_URL", "\"https://panel.sayackac.net\"")
+            buildConfigField("String", "API_BASE_URL", "\"https://panel.sayackac.net/\"")
             
             // Disable PNG crunching which can fail in CI
             isCrunchPngs = false
         }
         debug {
             val isCi = System.getenv("CI") == "true"
-            val baseUrl = if (isCi) "\"https://panel.sayackac.net\"" else "\"http://10.0.2.2:8000\""
+            val baseUrl = if (isCi) "\"https://panel.sayackac.net/\"" else "\"http://10.0.2.2:8000/\""
             buildConfigField("String", "API_BASE_URL", baseUrl)
         }
     }
