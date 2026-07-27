@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import logging
 from datetime import UTC, datetime, timedelta
 
@@ -7,14 +9,28 @@ from jose import JWTError, jwt
 from app.config import settings
 
 logger = logging.getLogger(__name__)
+_BCRYPT_SHA256_PREFIX = "bcrypt-sha256$"
+
+
+def _prehash_password(plain: str) -> bytes:
+    digest = hashlib.sha256(plain.encode("utf-8")).digest()
+    return base64.b64encode(digest)
 
 
 def hash_password(plain: str) -> str:
-    return bcrypt.hashpw(plain.encode(), bcrypt.gensalt()).decode()
+    hashed = bcrypt.hashpw(_prehash_password(plain), bcrypt.gensalt()).decode()
+    return _BCRYPT_SHA256_PREFIX + hashed
 
 
 def verify_password(plain: str, hashed: str) -> bool:
-    return bcrypt.checkpw(plain.encode(), hashed.encode())
+    if hashed.startswith(_BCRYPT_SHA256_PREFIX):
+        encoded_hash = hashed.removeprefix(_BCRYPT_SHA256_PREFIX).encode()
+        return bcrypt.checkpw(_prehash_password(plain), encoded_hash)
+
+    encoded = plain.encode("utf-8")
+    if len(encoded) > 72:
+        return False
+    return bcrypt.checkpw(encoded, hashed.encode())
 
 
 def create_access_token(

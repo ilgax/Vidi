@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -68,15 +68,29 @@ router = APIRouter(prefix="/api/auth/passkey", tags=["passkey"])
 
 
 class _AttestationResponse(BaseModel):
-    client_data_json: str
-    attestation_object: str
+    model_config = ConfigDict(populate_by_name=True)
+
+    client_data_json: str = Field(alias="clientDataJSON")
+    attestation_object: str = Field(alias="attestationObject")
     transports: list[str] | None = None
 
 
 class RegisterCompleteBody(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     id: str
-    raw_id: str
+    raw_id: str = Field(alias="rawId")
     response: _AttestationResponse
+
+
+class _RegisterBeginData(BaseModel):
+    options: dict[str, Any]
+    session_key: str
+
+
+class _RegisterCompleteRequest(BaseModel):
+    session_key: str
+    credential: RegisterCompleteBody
 
 
 # ── DB-backed challenge store ────────────────────────────────────────────
@@ -183,13 +197,27 @@ async def list_credentials(
     )
 
 
-@router.post("/register/begin", response_model=DataResponse[dict])
+@router.delete("/credentials", response_model=DataResponse[None])
+async def delete_credentials(
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[None]:
+    """Remove every passkey registered by the current user."""
+    await session.execute(
+        delete(PasskeyCredential).where(PasskeyCredential.user_id == user.id)
+    )
+    await session.commit()
+    logger.info("Passkeys removed for user %s", user.id)
+    return DataResponse(data=None)
+
+
+@router.post("/register/begin", response_model=DataResponse[_RegisterBeginData])
 @limiter.limit("20/minute")
 async def register_begin(
     request: Request,
     user: Annotated[User, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
-) -> DataResponse[dict]:
+) -> DataResponse[_RegisterBeginData]:
     """Generate WebAuthn registration options. Requires an active JWT session."""
     if user.role == "student":
         raise HTTPException(
@@ -222,32 +250,50 @@ async def register_begin(
         exclude_credentials=exclude_credentials,
     )
 
-    await _store_challenge(session, f"reg:{user.id}", options.challenge)
-    return DataResponse(data=json.loads(options_to_json(options)))
+    session_key = str(uuid.uuid4())
+    await _store_challenge(
+        session,
+        f"reg:{user.id}:{session_key}",
+        options.challenge,
+    )
+    return DataResponse(
+        data=_RegisterBeginData(
+            options=json.loads(options_to_json(options)),
+            session_key=session_key,
+        )
+    )
 
 
 @router.post("/register/complete", response_model=DataResponse[dict])
 @limiter.limit("20/minute")
 async def register_complete(
     request: Request,
-    body: RegisterCompleteBody,
+    body: _RegisterCompleteRequest,
     user: Annotated[User, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[dict]:
     """Verify attestation and persist the new passkey credential."""
-    challenge = await _pop_challenge(session, f"reg:{user.id}")
+    challenge = await _pop_challenge(session, f"reg:{user.id}:{body.session_key}")
     rp_id, origin = _get_rp_params()
+    credential = body.credential
 
     try:
         reg_credential = RegistrationCredential(
-            id=body.id,
-            raw_id=base64url_to_bytes(body.raw_id),
+            id=credential.id,
+            raw_id=base64url_to_bytes(credential.raw_id),
             response=AuthenticatorAttestationResponse(
-                client_data_json=base64url_to_bytes(body.response.client_data_json),
-                attestation_object=base64url_to_bytes(body.response.attestation_object),
+                client_data_json=base64url_to_bytes(
+                    credential.response.client_data_json
+                ),
+                attestation_object=base64url_to_bytes(
+                    credential.response.attestation_object
+                ),
                 transports=(
-                    [AuthenticatorTransport(t) for t in body.response.transports]
-                    if body.response.transports
+                    [
+                        AuthenticatorTransport(t)
+                        for t in credential.response.transports
+                    ]
+                    if credential.response.transports
                     else None
                 ),
             ),
@@ -358,7 +404,9 @@ async def auth_complete(
         )
 
     credential_result = await session.execute(
-        select(PasskeyCredential).where(PasskeyCredential.credential_id == raw_id_bytes)
+        select(PasskeyCredential)
+        .where(PasskeyCredential.credential_id == raw_id_bytes)
+        .with_for_update()
     )
     stored = credential_result.scalar_one_or_none()
     if stored is None:

@@ -7,6 +7,17 @@ from fastapi import status
 from tests.conftest import MockScalarResult
 
 
+def test_long_password_round_trip_uses_bcrypt_sha256():
+    from app.core.security import hash_password, verify_password
+
+    password = "p" * 200
+    hashed = hash_password(password)
+
+    assert hashed.startswith("bcrypt-sha256$")
+    assert verify_password(password, hashed)
+    assert not verify_password(password + "x", hashed)
+
+
 class TestLogin:
     def test_login_invalid_credentials(self, client, mock_session):
         mock_session.execute = AsyncMock(return_value=MockScalarResult(None))

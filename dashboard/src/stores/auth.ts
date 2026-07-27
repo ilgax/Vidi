@@ -38,12 +38,14 @@ export const useAuthStore = defineStore('auth', () => {
     impersonateUser.value = target
     localStorage.setItem('impersonate_id', target.id)
     localStorage.setItem('impersonate_user', JSON.stringify(target))
+    if (token.value) useWsStore().connect(token.value)
   }
 
   function stopImpersonating(): void {
     impersonateUser.value = null
     localStorage.removeItem('impersonate_id')
     localStorage.removeItem('impersonate_user')
+    if (token.value) useWsStore().connect(token.value)
   }
 
   async function registerFcmToken(): Promise<void> {
@@ -80,9 +82,9 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function registerPasskey(): Promise<void> {
     const beginResp = await api.post('/auth/passkey/register/begin')
-    const options = beginResp.data.data
+    const { options, session_key } = beginResp.data.data
     const credential = await startRegistration(options)
-    await api.post('/auth/passkey/register/complete', credential)
+    await api.post('/auth/passkey/register/complete', { session_key, credential })
     hasPasskey.value = true
   }
 
@@ -104,7 +106,7 @@ export const useAuthStore = defineStore('auth', () => {
   async function fetchPasskeyStatus(): Promise<void> {
     try {
       const { data } = await api.get('/auth/passkey/credentials')
-      hasPasskey.value = data.data.count > 0
+      hasPasskey.value = Array.isArray(data.data) && data.data.length > 0
     } catch {
       hasPasskey.value = false
     }

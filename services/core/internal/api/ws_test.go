@@ -243,6 +243,65 @@ func TestHandleWebSocketAuthenticatesFromFirstFrame(t *testing.T) {
 	}
 }
 
+func TestHandleWebSocketRegistersDevAsImpersonatedTeacher(t *testing.T) {
+	t.Setenv("SECRET_KEY", "test-secret")
+	devID := uuid.New()
+	teacherID := uuid.New()
+	origPool := db.Pool
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, _ string, args ...any) pgx.Row {
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				switch len(dest) {
+				case 3:
+					*dest[0].(*bool) = true
+					*dest[1].(*string) = "dev"
+					*dest[2].(*int) = 4
+				case 2:
+					if args[0] != teacherID {
+						t.Fatalf("target query used %v, want %v", args[0], teacherID)
+					}
+					*dest[0].(*bool) = true
+					*dest[1].(*string) = "teacher"
+				default:
+					t.Fatalf("unexpected scan destination count: %d", len(dest))
+				}
+				return nil
+			}}
+		},
+	}
+	defer func() { db.Pool = origPool }()
+
+	server := httptest.NewServer(http.HandlerFunc(HandleWebSocket))
+	defer server.Close()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeConn(conn)
+
+	if err := conn.WriteJSON(wsAuthFrame{
+		Type:          "auth",
+		Token:         makeJWTWithVersion(t, devID, "test-secret", 4),
+		ImpersonateID: teacherID.String(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var response map[string]string
+	if err := conn.ReadJSON(&response); err != nil {
+		t.Fatal(err)
+	}
+	if response["type"] != "auth_ok" {
+		t.Fatalf("unexpected auth response: %v", response)
+	}
+
+	GlobalHub.mu.Lock()
+	registered := len(GlobalHub.clients[teacherID.String()])
+	GlobalHub.mu.Unlock()
+	if registered != 1 {
+		t.Fatalf("impersonated teacher has %d registered clients, want 1", registered)
+	}
+}
+
 func TestHandleInternalBroadcast(t *testing.T) {
 	t.Parallel()
 	origKey := internalApiKey

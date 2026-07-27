@@ -45,8 +45,10 @@ type ctxTeacherKey struct{}
 
 // teacherCtx holds the authenticated teacher's identity.
 type teacherCtx struct {
-	ID   uuid.UUID
-	Role string // "teacher" | "dev"
+	ID        uuid.UUID
+	Role      string // effective role: "teacher" | "dev"
+	ActorID   uuid.UUID
+	ActorRole string
 }
 
 // teacherFromCtx retrieves the teacher context injected by RequireTeacher.
@@ -98,9 +100,50 @@ func RequireTeacher(next http.Handler) http.Handler {
 			return
 		}
 
-		ctx := context.WithValue(r.Context(), ctxTeacherKey{}, teacherCtx{ID: identity.UserID, Role: role})
+		effectiveID := identity.UserID
+		effectiveRole := role
+		if rawTarget := strings.TrimSpace(r.Header.Get("X-Impersonate")); rawTarget != "" {
+			if role != "dev" {
+				http.Error(w, "only dev accounts can impersonate", http.StatusForbidden)
+				return
+			}
+			targetID, err := uuid.Parse(rawTarget)
+			if err != nil {
+				http.Error(w, "invalid impersonation target", http.StatusBadRequest)
+				return
+			}
+
+			var targetActive bool
+			var targetRole string
+			if err := db.Pool.QueryRow(r.Context(),
+				"SELECT role, is_active FROM users WHERE id = $1", targetID,
+			).Scan(&targetRole, &targetActive); err != nil || !targetActive {
+				http.Error(w, "impersonation target not found", http.StatusNotFound)
+				return
+			}
+			if targetRole != "teacher" && targetRole != "dev" {
+				http.Error(w, "teacher access required", http.StatusForbidden)
+				return
+			}
+			effectiveID = targetID
+			effectiveRole = targetRole
+		}
+
+		ctx := context.WithValue(r.Context(), ctxTeacherKey{}, teacherCtx{
+			ID:        effectiveID,
+			Role:      effectiveRole,
+			ActorID:   identity.UserID,
+			ActorRole: role,
+		})
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+func auditActor(t teacherCtx) (uuid.UUID, string) {
+	if t.ActorID != uuid.Nil {
+		return t.ActorID, t.ActorRole
+	}
+	return t.ID, t.Role
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────

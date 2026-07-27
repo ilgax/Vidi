@@ -63,8 +63,9 @@ type Client struct {
 }
 
 type wsAuthFrame struct {
-	Type  string `json:"type"`
-	Token string `json:"token"`
+	Type          string `json:"type"`
+	Token         string `json:"token"`
+	ImpersonateID string `json:"impersonate_id,omitempty"`
 }
 
 type validatedJWT struct {
@@ -212,7 +213,43 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = conn.SetReadDeadline(time.Time{})
 
-	teacherID := identity.UserID
+	actorID := identity.UserID
+	teacherID := actorID
+	if auth.ImpersonateID != "" {
+		if role != "dev" {
+			_ = conn.WriteControl(
+				websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "only dev accounts can impersonate"),
+				time.Now().Add(time.Second),
+			)
+			return
+		}
+		targetID, parseErr := uuid.Parse(auth.ImpersonateID)
+		if parseErr != nil {
+			_ = conn.WriteControl(
+				websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "invalid impersonation target"),
+				time.Now().Add(time.Second),
+			)
+			return
+		}
+
+		var targetActive bool
+		var targetRole string
+		if queryErr := db.Pool.QueryRow(r.Context(),
+			"SELECT is_active, role FROM users WHERE id = $1", targetID,
+		).Scan(&targetActive, &targetRole); queryErr != nil ||
+			!targetActive ||
+			(targetRole != "teacher" && targetRole != "dev") {
+			_ = conn.WriteControl(
+				websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "impersonation target unavailable"),
+				time.Now().Add(time.Second),
+			)
+			return
+		}
+		teacherID = targetID
+	}
 
 	client := &Client{Hub: GlobalHub, Conn: conn, TeacherID: teacherID.String(), send: make(chan []byte, 64)}
 	if !GlobalHub.TryRegister(client) {
@@ -248,12 +285,29 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			select {
 			case <-ticker.C:
 				var isActive bool
+				var currentAuthVersion int
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				if err := db.Pool.QueryRow(ctx, "SELECT is_active FROM users WHERE id = $1", teacherID).Scan(&isActive); err != nil || !isActive {
+				if err := db.Pool.QueryRow(ctx,
+					"SELECT is_active, auth_version FROM users WHERE id = $1", actorID,
+				).Scan(&isActive, &currentAuthVersion); err != nil || !isActive || currentAuthVersion != identity.AuthVersion {
 					cancel()
-					slog.Info("ws closing: teacher account deactivated", "teacher_id", teacherID)
+					slog.Info("ws closing: actor account inactive or token stale", "actor_id", actorID)
 					_ = conn.Close()
 					return
+				}
+				if teacherID != actorID {
+					var targetActive bool
+					var targetRole string
+					if err := db.Pool.QueryRow(ctx,
+						"SELECT is_active, role FROM users WHERE id = $1", teacherID,
+					).Scan(&targetActive, &targetRole); err != nil ||
+						!targetActive ||
+						(targetRole != "teacher" && targetRole != "dev") {
+						cancel()
+						slog.Info("ws closing: impersonation target unavailable", "teacher_id", teacherID)
+						_ = conn.Close()
+						return
+					}
 				}
 				cancel()
 				if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)); err != nil {
