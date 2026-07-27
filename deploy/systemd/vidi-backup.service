@@ -9,7 +9,8 @@ StartLimitBurst=3
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/vidi
-ExecStart=/usr/bin/flock --nonblock /run/lock/vidi-backup.lock /usr/bin/docker compose --profile backup run --rm backup backupctl create
+ExecStartPre=/usr/bin/test -s /opt/vidi/.deploy/image-tag.env
+ExecStart=/usr/bin/flock --nonblock /run/lock/vidi-backup.lock /usr/bin/docker compose --env-file /opt/vidi/.env --env-file /opt/vidi/.deploy/image-tag.env --profile backup run --rm backup backupctl create
 TimeoutStartSec=1h
 Restart=on-failure
 RestartSec=5m

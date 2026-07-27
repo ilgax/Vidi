@@ -2,10 +2,7 @@ name: vidi-backup-verifier
 
 services:
   backup-materialize:
-    image: ghcr.io/ilgax/vidi-backup:latest
-    build:
-      context: ../scripts
-      dockerfile: Dockerfile
+    image: ghcr.io/ilgax/vidi-backup:${VIDI_IMAGE_TAG:?VIDI_IMAGE_TAG is required}
     user: "70:70"
     entrypoint: ["backupctl"]
     command: ["restore", "--snapshot", "latest", "--output-dir", "/restore-output"]
@@ -46,7 +43,7 @@ services:
         condition: service_completed_successfully
 
   backup-verifier:
-    image: ghcr.io/ilgax/vidi-backup:latest
+    image: ghcr.io/ilgax/vidi-backup:${VIDI_IMAGE_TAG:?VIDI_IMAGE_TAG is required}
     user: "70:70"
     entrypoint: ["backupctl"]
     command: ["verify-restored", "--output-dir", "/restore-output"]

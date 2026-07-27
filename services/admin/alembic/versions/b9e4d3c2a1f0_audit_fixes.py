@@ -126,5 +126,69 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Too lazy for downgrade script for this fix
-    pass
+    # Restore the default chunk interval used by the initial hypertable.
+    op.execute("SELECT set_chunk_time_interval('dns_logs', INTERVAL '7 days')")
+
+    op.drop_index(
+        op.f("ix_enrollment_tokens_device_id"),
+        table_name="enrollment_tokens",
+    )
+    op.drop_index(
+        op.f("ix_enrollment_tokens_student_id"),
+        table_name="enrollment_tokens",
+    )
+    op.drop_index(op.f("ix_schedules_student_id"), table_name="schedules")
+    op.drop_index(
+        op.f("ix_passkey_credentials_user_id"),
+        table_name="passkey_credentials",
+    )
+
+    fks_to_restore = [
+        ("users", "users_created_by_fkey", "created_by", "users", "id"),
+        ("block_rules", "block_rules_student_id_fkey", "student_id", "users", "id"),
+        ("block_rules", "block_rules_created_by_fkey", "created_by", "users", "id"),
+        ("devices", "devices_student_id_fkey", "student_id", "users", "id"),
+        (
+            "passkey_credentials",
+            "passkey_credentials_user_id_fkey",
+            "user_id",
+            "users",
+            "id",
+        ),
+        ("schedules", "schedules_student_id_fkey", "student_id", "users", "id"),
+        ("alerts", "alerts_device_id_fkey", "device_id", "devices", "id"),
+        ("dns_logs", "dns_logs_device_id_fkey", "device_id", "devices", "id"),
+        (
+            "enrollment_tokens",
+            "enrollment_tokens_student_id_fkey",
+            "student_id",
+            "users",
+            "id",
+        ),
+        (
+            "enrollment_tokens",
+            "enrollment_tokens_created_by_fkey",
+            "created_by",
+            "users",
+            "id",
+        ),
+        (
+            "enrollment_tokens",
+            "enrollment_tokens_device_id_fkey",
+            "device_id",
+            "devices",
+            "id",
+        ),
+    ]
+    for table, fk_name, local_col, ref_table, ref_col in fks_to_restore:
+        op.drop_constraint(fk_name, table, type_="foreignkey")
+        op.create_foreign_key(
+            fk_name,
+            table,
+            ref_table,
+            [local_col],
+            [ref_col],
+        )
+
+    op.drop_table("passkey_challenges")
+    op.drop_table("audit_events")

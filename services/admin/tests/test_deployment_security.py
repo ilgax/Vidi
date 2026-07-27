@@ -279,7 +279,7 @@ def test_tagged_release_requires_signed_production_android_artifact():
     assert "needs: publish-github-release" in workflow
     assert "ANDROID_KEYSTORE_PATH" in gradle
     assert (
-        'buildConfigField("String", "API_BASE_URL", "\\"https://panel.sayackac.net\\"")'
+        'buildConfigField("String", "API_BASE_URL", "\\"https://panel.sayackac.net/\\"")'
         in gradle
     )
 
@@ -425,7 +425,9 @@ def test_backup_verifier_and_recovery_runbook_match_restore_contract():
     assert "PGDATA: /restore/postgres-data" in verifier
     assert "RESTORE_POSTGRES_HOST: verifier-db" in verifier
     assert "read_only: true" in verifier
-    assert "run --rm --build backup-materialize" in verify_script
+    assert "pull backup-materialize backup-verifier verifier-db" in verify_script
+    assert "run --rm --no-deps backup-materialize" in verify_script
+    assert "${VIDI_IMAGE_TAG:?VIDI_IMAGE_TAG is required}" in verifier
     assert "up --no-deps --detach --wait verifier-db" in verify_script
     assert "run --rm --no-deps backup-verifier" in verify_script
     assert "down --volumes --remove-orphans" in service

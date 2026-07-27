@@ -4,7 +4,9 @@ vidi_ca.key
 secrets/
 certs/
 .mypy_cache/
+.pytest_cache/
 .ruff_cache/
+.venv/
 __pycache__/
 *.pyc
 tests/

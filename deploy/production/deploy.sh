@@ -5,10 +5,10 @@
 set -Eeuo pipefail
 
 release="${1:?usage: deploy.sh vX.Y.Z}"
-case "$release" in
-  v[0-9]*) ;;
-  *) echo "Release must be a v-prefixed version tag, got: $release" >&2; exit 64 ;;
-esac
+if [[ ! "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
+  echo "Release must be a v-prefixed semantic version tag, got: $release" >&2
+  exit 64
+fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$repo_root"
@@ -26,8 +26,34 @@ if ! flock -n 9; then
 fi
 
 previous_release="$(<.deploy/active-release 2>/dev/null || true)"
+previous_db_revision="$(<.deploy/db-revision 2>/dev/null || true)"
 compose() {
   docker compose -f docker-compose.yml "$@"
+}
+
+persist_image_tag() {
+  local image_tag=$1
+  local tag_file=.deploy/image-tag.env
+  local temp_file=.deploy/image-tag.env.tmp
+  umask 077
+  printf 'VIDI_IMAGE_TAG=%s\n' "$image_tag" >"$temp_file"
+  mv -f "$temp_file" "$tag_file"
+}
+
+current_db_revision() {
+  compose exec -T postgres sh -c \
+    'psql --tuples-only --no-align --username="$POSTGRES_USER" --dbname="$POSTGRES_DB" --command="SELECT version_num FROM alembic_version"' \
+    | tr -d '[:space:]'
+}
+
+persist_db_revision() {
+  local revision=$1
+  local revision_file=.deploy/db-revision
+  local temp_file=.deploy/db-revision.tmp
+  [[ -n "$revision" ]] || return 0
+  umask 077
+  printf '%s\n' "$revision" >"$temp_file"
+  mv -f "$temp_file" "$revision_file"
 }
 
 rollback() {
@@ -35,27 +61,60 @@ rollback() {
   trap - ERR
 
   if [[ -n "$previous_release" ]]; then
+    if [[ -n "$previous_db_revision" ]]; then
+      local current_revision
+      current_revision="$(current_db_revision || true)"
+      if [[ -z "$current_revision" ]]; then
+        echo "Cannot determine the current database revision; refusing an unsafe application rollback" >&2
+        exit 70
+      fi
+      if [[ "$current_revision" != "$previous_db_revision" ]]; then
+        compose stop admin core dns mdm || true
+        echo "Restoring database schema revision $previous_db_revision" >&2
+        if ! compose run --rm --no-deps admin alembic downgrade "$previous_db_revision"; then
+          echo "Database downgrade failed; refusing to start older application images" >&2
+          exit 70
+        fi
+      fi
+    fi
+
     echo "Deployment failed; restoring $previous_release" >&2
     export VIDI_IMAGE_TAG="${previous_release#v}"
     compose config --quiet
     compose pull admin core dns mdm proxy backup
     compose up -d --remove-orphans --wait --wait-timeout 180
+    persist_image_tag "$VIDI_IMAGE_TAG"
+    persist_db_revision "$previous_db_revision"
   else
     echo "Deployment failed before a tagged release was active; existing containers were left unchanged where possible" >&2
   fi
 
   exit "$failed_status"
 }
-trap rollback ERR
 
 # docker/metadata-action publishes semver tags without the leading v.
 export VIDI_IMAGE_TAG="${release#v}"
 compose config --quiet
 
+if [[ -n "$previous_release" ]]; then
+  # Record the live revision rather than trusting persisted state that may
+  # have been changed by an interrupted or manual migration.
+  previous_db_revision="$(current_db_revision)"
+  if [[ -z "$previous_db_revision" ]]; then
+    echo "Cannot record the current database revision; refusing to deploy without a safe rollback target" >&2
+    exit 70
+  fi
+fi
+
+trap rollback ERR
+
 # Do not pull the database image during an application release.
 compose pull admin core dns mdm proxy backup
 compose up -d --remove-orphans --wait --wait-timeout 180
 
-trap - ERR
+deployed_db_revision="$(current_db_revision)"
+persist_image_tag "$VIDI_IMAGE_TAG"
+persist_db_revision "$deployed_db_revision"
 printf '%s\n' "$release" >.deploy/active-release
+trap - ERR
 echo "Vidi $release is healthy."
