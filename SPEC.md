@@ -100,12 +100,18 @@ V65: CI invokes Trivy through an immutable release commit.
 V66: Core reads NanoMDM webhook enrollment IDs from the nested event envelope and reads identity certificates through a dedicated read-only NanoMDM database role.
 V67: Admin passkey authentication loads the active user through a separately typed ORM result and signs the JWT with that user's auth version.
 V68: Developer mode can be enabled only with a short-lived, one-time proof bound to the authenticated device; disabling remains available with the device token alone.
-V69: Android applies Google Services only with an injected valid `google-services.json` for `com.vidi.android`; tagged verification and signing fail when its secret is missing or malformed.
+V69: Android applies Google Services only with an injected valid `google-services.json` for `dev.ilgax.vidi`; tagged verification and signing fail when its secret is missing or malformed.
 V70: Every encrypted backup object has a detached Ed25519 signature verified before age decryption; the signing private key exists only in production while verifier/recovery use only its public key.
 V71: Backup and restore operate on the whole PostgreSQL 16 cluster as one consistent physical unit, never as sequential per-database logical dumps.
 V72: Restore accepts a signed snapshot only when its manifest snapshot ID and creation month match the immutable R2 object key selected for download.
 V73: Every shell executable copied into a Linux container has LF line endings and a valid Linux shebang regardless of the developer checkout platform.
 V74: The production backup container starts directly as UID/GID 1000 with all capabilities dropped and does not depend on privileged startup ownership changes.
+V75: The proxy runs as UID/GID 101 with all capabilities dropped and receives only validated matching TLS certificate/key copies through a read-only private volume; it never mounts the host Let's Encrypt tree.
+V76: Certificate renewal recreates `cert-init` with the persisted active release image tag and fails closed when that tag is unavailable; it never falls back to `latest`.
+V77: Backup integration binds the MinIO console to a deterministic port distinct from the S3 API port.
+V78: Docker build contexts exclude host dependency and build-output directories so images use only dependencies installed inside their build stages.
+V79: Android's installed-app and permission-dialog label is `Vidi`, and its application ID matches the registered Firebase client `dev.ilgax.vidi`.
+V80: Proxy CI admits only the downloaded `dashboard/dist` build artifact from otherwise excluded host build outputs and scans the same rootless runtime shape as production.
 
 §T
 id|status|task|cites
@@ -128,11 +134,11 @@ T16|x|make Trivy critical findings fail workflow|V17,I.ci
 T17|x|run module + integration verification|V1,V2,V3,V4,V5,V6,V7,V8,V9,V10,V11,V12,V13,V14,V15,V16,V17
 T18|x|provision separate initialized NanoMDM database|V18,I.compose
 T19|x|remove Android public-DNS fallback|V19,I.android
-T20|.|move proxy to unprivileged Nginx runtime|V20,I.proxy,I.compose
+T20|x|move proxy to unprivileged Nginx runtime with isolated certificate delivery|V20,V75,I.proxy,I.compose
 T21|x|default configured timezone + valid weekdays for schedules|V21,I.web
 T23|x|align NanoMDM client URL with Compose service DNS|V22,I.compose,I.admin,I.core
 T24|x|route public monitored DoH to DNS service|V23,I.compose,I.proxy
-T22|.|run final verification for approved decision scope|V18,V19,V20,V21
+T22|x|run final verification for approved decision scope|V18,V19,V20,V21,V75
 T25|x|implement backupctl create/verify/restore|V24,V25,V26,V27,V28,I.backup
 T26|x|wire backup image + Compose recovery mounts/config|V24,V25,V27,V33,I.backup,I.compose
 T27|x|add systemd schedule + failure monitoring|V27,V31,I.ops
@@ -163,6 +169,12 @@ T51|x|enable secret-injected Android Google Services configuration|V69,C15,I.and
 T52|x|authenticate encrypted backups with detached Ed25519 signatures and bind them to their object keys|V27,V70,V72,I.backup,I.ops
 T53|x|replace logical database dumps with whole-cluster physical backup and restore|V24,V28,V29,V71,V73,V74,I.backup,I.compose,I.ops
 T54|x|run full verification for the approved decision scope|V24,V27,V28,V29,V68,V69,V70,V71,I.core,I.android,I.backup,I.compose,I.ops,I.ci
+T55|x|pin certificate synchronization to the active release image|V76,I.compose,I.ops
+T56|x|make the backup integration MinIO ports deterministic|V77,I.backup,I.ci
+T57|x|return service unavailable for PostgreSQL connection failures|V57,I.admin
+T58|x|exclude host dependency trees from Docker builds|V78,I.compose,I.ci
+T59|x|align Android branding and Firebase application identity|V69,V79,I.android,I.ci
+T60|x|restore the proxy CI artifact boundary and rootless runtime parity|V75,V78,V80,I.proxy,I.ci
 
 §B
 id|date|cause|fix
@@ -244,3 +256,12 @@ B75|2026-07-16|a mixed-CRLF backupctl shebang was copied into the Linux backup i
 B76|2026-07-16|production dropped all capabilities while its backup entrypoint still required privileged chown and setuid operations|V74
 B77|2026-07-16|the Firebase workflow regression test counted each env binding and secret reference as a single occurrence|V69
 B78|2026-07-16|the developer portal Android client and new handler test decoded proof fields outside Core's standard `data` envelope|V68
+B79|2026-07-30|the proxy directly mounted the host Let's Encrypt tree, preventing a least-privilege unprivileged runtime and exposing unrelated certificate material|V75
+B80|2026-07-30|certificate initialization changed temporary-file ownership before setting final modes, requiring a deliberately absent FOWNER capability|V75
+B81|2026-07-30|the rootless proxy healthcheck used localhost, which resolved to IPv6 while Nginx listened only on IPv4|V38
+B82|2026-07-30|certificate renewal invoked Compose without the persisted release tag and could select an unpublished mutable `latest` image|V76
+B83|2026-07-30|MinIO auto-selected a console port already occupied on the GitHub runner and aborted backup integration startup|V77
+B84|2026-07-30|asyncpg authentication failures escaped the health endpoint's SQLAlchemy-only database error handling|V57
+B85|2026-07-30|the proxy Docker build copied host `node_modules` over its clean Linux install and mixed incompatible Vite versions|V78
+B86|2026-07-30|the Android app retained the unrelated `Sayaç Kaç Net` label after adopting the Vidi Firebase identity|V79
+B87|2026-07-30|the Docker context excluded the dashboard artifact after CI downloaded it, so the proxy verification image could not copy its required frontend output|V80

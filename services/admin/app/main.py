@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import sentry_sdk
+from asyncpg import PostgresError
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -247,7 +248,7 @@ async def health() -> DataResponse[dict]:
         async with async_session_factory() as session:
             await session.execute(text("SELECT 1"))
         return DataResponse(data={"status": "ok", "database": "connected"})
-    except (OSError, SQLAlchemyError) as exc:
+    except (OSError, PostgresError, SQLAlchemyError) as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Database unavailable",

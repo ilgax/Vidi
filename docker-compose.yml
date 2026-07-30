@@ -223,6 +223,30 @@ services:
         reservations:
           memory: 64M
 
+  cert-init:
+    container_name: cert-init
+    logging: *default-logging
+    image: ghcr.io/ilgax/vidi-proxy:${VIDI_IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: ./services/proxy/Dockerfile
+    restart: "no"
+    user: "0:0"
+    network_mode: none
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_READ_SEARCH
+      - CHOWN
+    entrypoint:
+      - /usr/local/bin/vidi-cert-init
+    volumes:
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+      - proxy_tls:/etc/nginx/tls
+
   proxy:
     container_name: proxy
     logging: *default-logging
@@ -231,23 +255,25 @@ services:
       context: .
       dockerfile: ./services/proxy/Dockerfile
     restart: unless-stopped
+    user: "101:101"
+    read_only: true
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    cap_add:
-      - NET_BIND_SERVICE
-      - SETGID
-      - SETUID
+    tmpfs:
+      - /tmp:size=32m,mode=1777
     ports:
-      - "80:80"
-      - "443:443"
+      - "80:8080"
+      - "443:8443"
     volumes:
       # Dashboard is now baked into the image.
       # NanoMDM client-certificate trust anchor; private CA key stays in Core.
       - ./certs/vidi_ca.crt:/etc/nginx/certs/vidi_ca.crt:ro
-      - /etc/letsencrypt:/etc/letsencrypt:ro
+      - proxy_tls:/etc/nginx/tls:ro
     depends_on:
+      cert-init:
+        condition: service_completed_successfully
       admin:
         condition: service_healthy
       core:
@@ -260,7 +286,7 @@ services:
       - frontend
       - backend
     healthcheck:
-      test: ["CMD-SHELL", "wget --spider -q http://localhost:80/healthz || exit 1"]
+      test: ["CMD-SHELL", "wget --spider -q http://127.0.0.1:8080/healthz || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -330,3 +356,5 @@ volumes:
     name: ${POSTGRES_DATA_VOLUME:-postgres_data}
   backup_state:
     name: vidi-backup-state
+  proxy_tls:
+    name: vidi-proxy-tls

@@ -10,7 +10,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.vidi.android"
+        applicationId = "dev.ilgax.vidi"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
