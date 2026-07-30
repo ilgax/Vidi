@@ -1,7 +1,11 @@
 from pathlib import Path
 
 COMPOSE_FILE = Path(__file__).resolve().parents[3] / "docker-compose.yml"
+DOCKERIGNORE = Path(__file__).resolve().parents[3] / ".dockerignore"
 PROXY_CONFIG = Path(__file__).resolve().parents[2] / "proxy" / "vidi.conf"
+PROXY_DOCKERFILE = Path(__file__).resolve().parents[2] / "proxy" / "Dockerfile"
+PROXY_CI_DOCKERFILE = Path(__file__).resolve().parents[2] / "proxy" / "Dockerfile.ci"
+CERT_INIT_SCRIPT = Path(__file__).resolve().parents[2] / "proxy" / "cert-init.sh"
 ADMIN_ENTRYPOINT = Path(__file__).resolve().parents[1] / "entrypoint.sh"
 BUILD_WORKFLOW = (
     Path(__file__).resolve().parents[3] / ".github" / "workflows" / "build.yml"
@@ -21,6 +25,9 @@ BACKUP_VERIFIER_COMPOSE = (
 BACKUP_RECOVERY_COMPOSE = (
     Path(__file__).resolve().parents[3] / "deploy" / "backup-recovery.compose.yml"
 )
+BACKUP_INTEGRATION_COMPOSE = (
+    Path(__file__).resolve().parents[3] / "scripts" / "tests" / "backup-compose.yml"
+)
 BACKUP_VERIFY_SCRIPT = (
     Path(__file__).resolve().parents[3] / "deploy" / "verify-backup.sh"
 )
@@ -28,6 +35,12 @@ POSTGRES_HBA = (
     Path(__file__).resolve().parents[3] / "deploy" / "postgres" / "pg_hba.conf"
 )
 BACKUP_RUNBOOK = Path(__file__).resolve().parents[3] / "docs" / "backup-recovery.md"
+CERT_SYNC_SCRIPT = (
+    Path(__file__).resolve().parents[3] / "deploy" / "sync-proxy-certificates.sh"
+)
+PRODUCTION_DEPLOY_SCRIPT = (
+    Path(__file__).resolve().parents[3] / "deploy" / "production" / "deploy.sh"
+)
 
 
 def test_ca_private_key_is_mounted_only_into_core_and_encrypted_backup_job():
@@ -73,8 +86,81 @@ def test_proxy_uses_production_domains_and_certificate_paths():
     assert "panel.example.com" not in proxy
     assert "mdm.example.com" not in proxy
     assert "server_name panel.sayackac.net;" in proxy
-    assert "/live/panel.sayackac.net/fullchain.pem" in proxy
-    assert "/live/panel.sayackac.net/privkey.pem" in proxy
+    assert "ssl_certificate /etc/nginx/tls/fullchain.pem;" in proxy
+    assert "ssl_certificate_key /etc/nginx/tls/privkey.pem;" in proxy
+    assert "/etc/letsencrypt" not in proxy
+
+
+def test_proxy_runs_unprivileged_with_isolated_tls_material():
+    compose = COMPOSE_FILE.read_text(encoding="utf-8")
+    dockerfile = PROXY_DOCKERFILE.read_text(encoding="utf-8")
+    ci_dockerfile = PROXY_CI_DOCKERFILE.read_text(encoding="utf-8")
+    dockerignore = DOCKERIGNORE.read_text(encoding="utf-8")
+    cert_init = compose.split("\n  cert-init:\n", 1)[1].split("\n  proxy:\n", 1)[0]
+    proxy_service = compose.split("\n  proxy:\n", 1)[1].split("\n  backup:\n", 1)[0]
+
+    assert "nginxinc/nginx-unprivileged:1.27.5-alpine" in dockerfile
+    assert "**/node_modules/" in dockerignore
+    assert "**/dist/" in dockerignore
+    assert "!dashboard/dist/" in dockerignore
+    assert "!dashboard/dist/**" in dockerignore
+    assert "USER 101:101" in dockerfile
+    assert "EXPOSE 8080 8443" in dockerfile
+    assert "nginxinc/nginx-unprivileged:1.27.5-alpine" in ci_dockerfile
+    assert (
+        "COPY services/proxy/cert-init.sh /usr/local/bin/vidi-cert-init"
+        in ci_dockerfile
+    )
+    assert "USER 101:101" in ci_dockerfile
+    assert "EXPOSE 8080 8443" in ci_dockerfile
+    assert 'user: "101:101"' in proxy_service
+    assert "read_only: true" in proxy_service
+    assert '      - "80:8080"' in proxy_service
+    assert '      - "443:8443"' in proxy_service
+    assert "      - ALL" in proxy_service
+    assert "cap_add:" not in proxy_service
+    assert "proxy_tls:/etc/nginx/tls:ro" in proxy_service
+    assert "/etc/letsencrypt" not in proxy_service
+    assert "condition: service_completed_successfully" in proxy_service
+
+    assert 'user: "0:0"' in cert_init
+    assert "network_mode: none" in cert_init
+    assert "read_only: true" in cert_init
+    assert "      - DAC_READ_SEARCH" in cert_init
+    assert "      - CHOWN" in cert_init
+    assert "/etc/letsencrypt:/etc/letsencrypt:ro" in cert_init
+    assert "proxy_tls:/etc/nginx/tls" in cert_init
+
+
+def test_certificate_sync_validates_key_pair_before_atomic_replacement_and_reload():
+    cert_init = CERT_INIT_SCRIPT.read_text(encoding="utf-8")
+    sync = CERT_SYNC_SCRIPT.read_text(encoding="utf-8")
+    production_deploy = PRODUCTION_DEPLOY_SCRIPT.read_text(encoding="utf-8")
+    release_workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+
+    assert "openssl x509" in cert_init
+    assert "openssl pkey" in cert_init
+    assert "cmp -s" in cert_init
+    assert cert_init.index("cmp -s") < cert_init.index('mv -f "$fullchain_tmp"')
+    assert cert_init.index("chmod 0440") < cert_init.index("chown 101:101")
+    assert "up --no-deps --force-recreate cert-init" in sync
+    assert 'tag_file=".deploy/image-tag.env"' in sync
+    assert '--env-file "$tag_file"' in sync
+    assert sync.index("nginx -t") < sync.index("nginx -s reload")
+    assert (
+        production_deploy.count("compose up --no-deps --force-recreate cert-init") == 2
+    )
+    assert "bash -n services/proxy/cert-init.sh" in release_workflow
+    assert "bash -n deploy/sync-proxy-certificates.sh" in release_workflow
+    assert "deploy/sync-proxy-certificates.sh" in release_workflow
+    assert "deploy/certbot-renewal-hook.sh" in release_workflow
+
+
+def test_backup_integration_uses_a_deterministic_minio_console_port():
+    integration = BACKUP_INTEGRATION_COMPOSE.read_text(encoding="utf-8")
+    minio = integration.split("\n  minio:\n", 1)[1].split("\n  backup-test:\n", 1)[0]
+
+    assert 'command: ["server", "/data", "--console-address", ":9001"]' in minio
 
 
 def test_admin_migration_failure_prevents_server_start():
@@ -243,7 +329,7 @@ def test_proxy_healthcheck_does_not_require_public_tls():
     assert 'return 200 "ok\\n"' in http_server
     assert "location /" in http_server
     assert "return 301 https://$host$request_uri" in http_server
-    assert "http://localhost:80/healthz" in proxy_service
+    assert "http://127.0.0.1:8080/healthz" in proxy_service
 
 
 def test_tagged_release_requires_signed_production_android_artifact():

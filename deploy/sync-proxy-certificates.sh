@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+tag_file=".deploy/image-tag.env"
+if [[ ! -s "$tag_file" ]]; then
+  echo "Missing active release image tag: $repo_root/$tag_file" >&2
+  exit 66
+fi
+
+compose() {
+  docker compose --env-file .env --env-file "$tag_file" -f docker-compose.yml "$@"
+}
+
+compose up --no-deps --force-recreate cert-init
+compose exec -T proxy nginx -t
+compose exec -T proxy nginx -s reload
+
+echo "Proxy TLS certificate material synchronized and Nginx reloaded."

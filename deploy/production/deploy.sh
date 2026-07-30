@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deploy a published Vidi release tag from the production runtime directory.
-# GitHub Actions uploads this script and docker-compose.yml; the server stores only
-# runtime configuration such as .env, certificates, and FCM credentials.
+# GitHub Actions uploads the deployment scripts and docker-compose.yml; the server
+# stores only runtime configuration such as .env, certificates, and FCM credentials.
 set -Eeuo pipefail
 
 release="${1:?usage: deploy.sh vX.Y.Z}"
@@ -82,6 +82,7 @@ rollback() {
     export VIDI_IMAGE_TAG="${previous_release#v}"
     compose config --quiet
     compose pull admin core dns mdm proxy backup
+    compose up --no-deps --force-recreate cert-init
     compose up -d --remove-orphans --wait --wait-timeout 180
     persist_image_tag "$VIDI_IMAGE_TAG"
     persist_db_revision "$previous_db_revision"
@@ -110,6 +111,7 @@ trap rollback ERR
 
 # Do not pull the database image during an application release.
 compose pull admin core dns mdm proxy backup
+compose up --no-deps --force-recreate cert-init
 compose up -d --remove-orphans --wait --wait-timeout 180
 
 deployed_db_revision="$(current_db_revision)"

@@ -17,7 +17,7 @@ from android.ci.prepare_google_services import (
 )
 
 
-def valid_config(package_name: str = "com.vidi.android") -> bytes:
+def valid_config(package_name: str = "dev.ilgax.vidi") -> bytes:
     return json.dumps(
         {
             "project_info": {"project_number": "123", "project_id": "vidi-test"},
@@ -36,6 +36,16 @@ def valid_config(package_name: str = "com.vidi.android") -> bytes:
 
 
 class PrepareGoogleServicesTest(unittest.TestCase):
+    def test_android_identity_matches_firebase_registration(self) -> None:
+        android_dir = Path(__file__).resolve().parents[1]
+        gradle = (android_dir / "app" / "build.gradle.kts").read_text(encoding="utf-8")
+        strings = (
+            android_dir / "app" / "src" / "main" / "res" / "values" / "strings.xml"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn('applicationId = "dev.ilgax.vidi"', gradle)
+        self.assertIn('<string name="app_name">Vidi</string>', strings)
+
     def test_accepts_complete_vidi_client(self) -> None:
         raw = valid_config()
         encoded = base64.b64encode(raw).decode()
@@ -43,7 +53,7 @@ class PrepareGoogleServicesTest(unittest.TestCase):
         validate_config(raw)
 
     def test_rejects_wrong_android_package(self) -> None:
-        with self.assertRaisesRegex(ValueError, "com.vidi.android"):
+        with self.assertRaisesRegex(ValueError, "dev.ilgax.vidi"):
             validate_config(valid_config("com.example.wrong"))
 
     def test_rejects_invalid_base64(self) -> None:

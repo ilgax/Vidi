@@ -122,6 +122,10 @@ jobs:
           bash -n scripts/backupctl
           bash -n scripts/backup-entrypoint.sh
           bash -n deploy/verify-backup.sh
+          bash -n services/proxy/cert-init.sh
+          bash -n deploy/sync-proxy-certificates.sh
+          bash -n deploy/certbot-renewal-hook.sh
+          bash -n deploy/production/deploy.sh
           bash -n scripts/tests/backup-integration.sh
           bash scripts/tests/test_backupctl.sh
           docker compose config --quiet
@@ -314,7 +318,7 @@ jobs:
           username: ${{ secrets.PRODUCTION_USER }}
           key: ${{ secrets.PRODUCTION_SSH_KEY }}
           fingerprint: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
-          source: "docker-compose.yml,deploy/production/deploy.sh,deploy/postgres/pg_hba.conf"
+          source: "docker-compose.yml,deploy/production/deploy.sh,deploy/postgres/pg_hba.conf,deploy/sync-proxy-certificates.sh,deploy/certbot-renewal-hook.sh"
           target: /opt/vidi
 
       - name: Deploy the published release

@@ -11,7 +11,7 @@ from pathlib import Path
 import sys
 
 
-PACKAGE_NAME = "com.vidi.android"
+PACKAGE_NAME = "dev.ilgax.vidi"
 SECRET_NAME = "ANDROID_GOOGLE_SERVICES_JSON_BASE64"
 
 

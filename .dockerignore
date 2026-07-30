@@ -4,3 +4,7 @@
 secrets/
 certs/
 .git/
+**/node_modules/
+**/dist/
+!dashboard/dist/
+!dashboard/dist/**
