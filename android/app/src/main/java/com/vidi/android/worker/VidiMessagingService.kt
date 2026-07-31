@@ -42,8 +42,8 @@ class VidiMessagingService : FirebaseMessagingService() {
         deviceStore.saveLockState(until ?: "indefinite", imageUrl, customMsg)
 
         // On Android 10+ (API 29+), background startActivity() is blocked by the OS.
-        // The approved pattern is to post a high-priority notification with a
-        // fullScreenIntent, which the OS promotes to a foreground activity.
+        // The approved pattern is an urgent notification. Android may launch its
+        // full-screen intent while locked or show a tappable heads-up while in use.
         val lockIntent = Intent(applicationContext, LockActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             putExtra("until", until)
@@ -74,6 +74,7 @@ class VidiMessagingService : FirebaseMessagingService() {
             .setContentText(customMsg ?: "Your device has been locked by your teacher.")
             .setPriority(Notification.PRIORITY_HIGH)
             .setCategory(Notification.CATEGORY_ALARM)
+            .setContentIntent(fullScreenPendingIntent)
             .setFullScreenIntent(fullScreenPendingIntent, true)
             .setAutoCancel(false)
             .setOngoing(true)
@@ -106,5 +107,6 @@ class VidiMessagingService : FirebaseMessagingService() {
         runBlocking(Dispatchers.IO) {
             deviceStore.savePushToken(token)
         }
+        HeartbeatWorker.triggerNow(applicationContext)
     }
 }

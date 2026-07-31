@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Sayaç Kaç Net</string>
+    <string name="app_name">Vidi</string>
 
     <!-- Status Screen -->
     <string name="status_active">Aktif</string>
@@ -8,9 +8,19 @@
     <string name="status_monitoring">İzleniyor</string>
     <string name="device_not_enrolled">Cihaz Kayıtlı Değil</string>
     <string name="enable_monitoring_vpn">İzlemeyi Başlat (VPN)</string>
+    <string name="monitoring_active">İzleme Aktif</string>
     <string name="enroll_device">Cihazı Kaydet</string>
     <string name="monitoring_started">İzleme başladı</string>
+    <string name="monitoring_starting">İzleme başlatılıyor…</string>
+    <string name="status_monitoring_paused">İzleme duraklatıldı</string>
+    <string name="notification_permission_required">İzleme ve öğretmen kilit uyarıları için bildirim izni gereklidir.</string>
+    <string name="notification_permission_title">Bildirimlere izin ver</string>
+    <string name="notification_permission_explanation">Android, izleme durumu ve öğretmen kilit uyarıları için bildirim izni gerektirir.</string>
+    <string name="notification_permission_action">Bildirim ayarlarını aç</string>
     <string name="vpn_start_failed_retry">Kayıt tamamlandı, ancak izleme başlatılamadı. Durum ekranından tekrar deneyin.</string>
+    <string name="full_screen_intent_title">Kilit uyarılarına izin ver</string>
+    <string name="full_screen_intent_explanation">Android, öğretmen kilit uyarılarını diğer uygulamaların üzerinde göstermek için izin gerektirir.</string>
+    <string name="full_screen_intent_action">Tam ekran kilit uyarılarına izin ver</string>
     <string name="device_id_label">Cihaz Kimliği</string>
     <string name="unassigned">Atanmadı</string>
 

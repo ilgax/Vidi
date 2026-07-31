@@ -4,19 +4,17 @@ Open-source DNS-level student device monitoring for coaching and tutoring enviro
 
 ## Quick Start (Dev)
 
-```bash
-# 1. Clone and env
-cp docs/.env.example .env
-# Fill in SECRET_KEY, DNS_API_KEY, DEV_PASSWORD (see docs/.env.example)
-
-# 2. Start services
-docker compose up -d --build
-
-# 3. Dashboard (separate terminal)
-cd dashboard && npm install && npm run dev
+```powershell
+.\scripts\dev.ps1 init
+.\scripts\dev.ps1 up
 ```
 
-**Local Ports:** Dashboard `:5173`, Admin API `:8001`, Core API `:8002`, DNS Proxy `:8054`, NanoMDM `:9000`, Postgres `:5433`
+The isolated Day 2 stack serves the Dashboard on `http://localhost:5173` and
+the development API gateway on `http://localhost:8000`. Android emulators reach
+the gateway through `http://10.0.2.2:8000`. See
+[`docs/android-day2-demo.md`](docs/android-day2-demo.md) for the acceptance flow
+and safe cleanup. Development secrets live only in the ignored `day2.env`;
+these commands do not read or mutate the production `.env`.
 
 ## Architecture
 
@@ -50,6 +48,7 @@ Pushing a release tag (for example `v0.6.0`) builds the six GHCR images and depl
 |-----|-------------|
 | [`docs/vidi_technical_docs.md`](docs/vidi_technical_docs.md) | Full technical documentation |
 | [`docs/android_v1_plan.md`](docs/android_v1_plan.md) | Android app implementation |
+| [`docs/android-day2-demo.md`](docs/android-day2-demo.md) | Repeatable Android emulator demo |
 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | Version changelog |
 | [`docs/.env.example`](docs/.env.example) | Environment variable reference |
 

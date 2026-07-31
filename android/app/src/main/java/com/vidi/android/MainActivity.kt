@@ -1,6 +1,7 @@
 package com.vidi.android
 
 import android.content.Intent
+import android.net.VpnService
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -12,11 +13,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.WindowCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.ui.LockActivity
 import com.vidi.android.ui.navigation.NavGraph
 import com.vidi.android.worker.LockNotification
+import com.vidi.android.worker.HeartbeatWorker
+import com.vidi.android.worker.VidiVpnService
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
@@ -69,6 +73,28 @@ class MainActivity : ComponentActivity() {
                 ) {
                     NavGraph()
                 }
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        resumeMonitoringIfReady()
+    }
+
+    private fun resumeMonitoringIfReady() {
+        lifecycleScope.launch {
+            val deviceId = DeviceStore(this@MainActivity).deviceIdFlow.first()
+            if (deviceId.isNullOrEmpty()) {
+                return@launch
+            }
+
+            HeartbeatWorker.triggerNow(applicationContext)
+            if (VpnService.prepare(this@MainActivity) == null) {
+                ContextCompat.startForegroundService(
+                    this@MainActivity,
+                    Intent(this@MainActivity, VidiVpnService::class.java),
+                )
             }
         }
     }

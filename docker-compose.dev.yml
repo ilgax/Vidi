@@ -1,0 +1,124 @@
+name: vidi-day2
+
+services:
+  postgres:
+    container_name: vidi-day2-postgres
+    cap_add:
+      - CHOWN
+      - DAC_READ_SEARCH
+      - FOWNER
+      - SETGID
+      - SETUID
+
+  admin:
+    container_name: vidi-day2-admin
+    image: vidi-day2-admin:local
+
+  core:
+    container_name: vidi-day2-core
+    image: vidi-day2-core:local
+
+  dns:
+    container_name: vidi-day2-dns
+    image: vidi-day2-dns:local
+
+  mdm-init:
+    container_name: vidi-day2-mdm-init
+    image: vidi-day2-mdm:local
+
+  mdm:
+    container_name: vidi-day2-mdm
+    image: vidi-day2-mdm:local
+
+  cert-init:
+    image: vidi-day2-proxy:local
+    profiles:
+      - day2-excluded
+
+  proxy:
+    image: vidi-day2-proxy:local
+    profiles:
+      - day2-excluded
+
+  backup:
+    image: vidi-day2-backup:local
+    profiles:
+      - day2-excluded
+
+  dev-gateway:
+    container_name: vidi-day2-gateway
+    image: nginxinc/nginx-unprivileged:1.27.5-alpine
+    restart: unless-stopped
+    user: "101:101"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    ports:
+      - "127.0.0.1:8000:8080"
+    volumes:
+      - ./services/proxy/vidi.dev.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      admin:
+        condition: service_healthy
+      core:
+        condition: service_healthy
+      dns:
+        condition: service_healthy
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  dashboard-dev:
+    container_name: vidi-day2-dashboard
+    image: node:24-alpine
+    working_dir: /app
+    command: ["sh", "-c", "npm ci && npm run dev -- --host 0.0.0.0"]
+    restart: unless-stopped
+    environment:
+      VIDI_DEV_GATEWAY_URL: http://dev-gateway:8080
+    ports:
+      - "127.0.0.1:5173:5173"
+    volumes:
+      - ./dashboard:/app
+      - dashboard_node_modules:/app/node_modules
+      - dashboard_npm_cache:/root/.npm
+    depends_on:
+      dev-gateway:
+        condition: service_healthy
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://127.0.0.1:5173/ || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 10s
+
+networks:
+  frontend:
+    name: vidi-day2-frontend
+  backend:
+    name: vidi-day2-backend
+  data:
+    name: vidi-day2-data
+
+volumes:
+  postgres_data:
+    name: vidi-day2-postgres-data
+  dashboard_node_modules:
+    name: vidi-day2-dashboard-node-modules
+  dashboard_npm_cache:
+    name: vidi-day2-dashboard-npm-cache
+  backup_state:
+    name: vidi-day2-backup-state
+  proxy_tls:
+    name: vidi-day2-proxy-tls

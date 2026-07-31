@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import xml.etree.ElementTree as ET
 
 from android.ci.prepare_google_services import (
     ci_placeholder_config,
@@ -39,12 +40,31 @@ class PrepareGoogleServicesTest(unittest.TestCase):
     def test_android_identity_matches_firebase_registration(self) -> None:
         android_dir = Path(__file__).resolve().parents[1]
         gradle = (android_dir / "app" / "build.gradle.kts").read_text(encoding="utf-8")
-        strings = (
-            android_dir / "app" / "src" / "main" / "res" / "values" / "strings.xml"
-        ).read_text(encoding="utf-8")
-
         self.assertIn('applicationId = "dev.ilgax.vidi"', gradle)
-        self.assertIn('<string name="app_name">Vidi</string>', strings)
+
+        manifest = ET.parse(
+            android_dir / "app" / "src" / "main" / "AndroidManifest.xml"
+        )
+        application = manifest.getroot().find("./application")
+        self.assertIsNotNone(application)
+        self.assertEqual(
+            "@string/app_name",
+            application.get("{http://schemas.android.com/apk/res/android}label"),
+        )
+
+        resource_dir = android_dir / "app" / "src" / "main" / "res"
+        default_strings = ET.parse(resource_dir / "values" / "strings.xml").getroot()
+        default_app_name = default_strings.find("./string[@name='app_name']")
+        self.assertIsNotNone(default_app_name)
+        self.assertEqual("Vidi", default_app_name.text)
+
+        localized_strings = sorted(resource_dir.glob("values*/strings.xml"))
+        self.assertTrue(localized_strings)
+        for strings_path in localized_strings:
+            root = ET.parse(strings_path).getroot()
+            app_name = root.find("./string[@name='app_name']")
+            if app_name is not None:
+                self.assertEqual("Vidi", app_name.text, strings_path)
 
     def test_accepts_complete_vidi_client(self) -> None:
         raw = valid_config()

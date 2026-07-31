@@ -79,11 +79,12 @@ class LockActivity : ComponentActivity() {
         val untilStr = intent.getStringExtra("until")
         val customMsg = intent.getStringExtra("message")
         val imageUrl = intent.getStringExtra("image_url")
+        val deviceStore = DeviceStore(this)
 
         LockExpiryPolicy.remainingMillis(untilStr)?.let { remainingMillis ->
             lifecycleScope.launch {
                 delay(remainingMillis)
-                DeviceStore(this@LockActivity).clearLockState()
+                deviceStore.clearLockState()
                 LockNotification.cancel(this@LockActivity)
                 releaseLockScreen()
             }
@@ -180,6 +181,14 @@ class LockActivity : ComponentActivity() {
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                         )
                     }
+                }
+            }
+        }
+
+        lifecycleScope.launch {
+            deviceStore.lockedUntilFlow.collect { lockedUntil ->
+                if (lockedUntil == null) {
+                    releaseLockScreen()
                 }
             }
         }

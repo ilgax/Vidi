@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.VpnService
+import android.os.Build
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -45,6 +46,7 @@ import com.vidi.android.R
 import com.vidi.android.data.api.ApiClient
 import com.vidi.android.data.api.EnrollRequestBody
 import com.vidi.android.data.local.DeviceStore
+import com.vidi.android.ui.LockAlertReadinessPolicy
 import com.vidi.android.util.DeviceInfo
 import com.vidi.android.worker.HeartbeatWorker
 import com.vidi.android.worker.VidiVpnService
@@ -98,9 +100,11 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                 var pushToken = deviceStore.pushTokenFlow.first()
                 if (pushToken.isNullOrEmpty()) {
                     try {
-                        pushToken = com.google.android.gms.tasks.Tasks.await(
-                            com.google.firebase.messaging.FirebaseMessaging.getInstance().token
-                        )
+                        pushToken = withContext(Dispatchers.IO) {
+                            com.google.android.gms.tasks.Tasks.await(
+                                com.google.firebase.messaging.FirebaseMessaging.getInstance().token
+                            )
+                        }
                         if (!pushToken.isNullOrEmpty()) {
                             deviceStore.savePushToken(pushToken)
                         }
@@ -131,6 +135,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                             deviceId = deviceData.id,
                             persistIdentity = {
                                 deviceStore.saveDeviceData(deviceData.id, deviceData.status)
+                                ApiClient.updateDeviceId(deviceData.id)
                             },
                             startVpn = {
                                 val intent = Intent(context, VidiVpnService::class.java)
@@ -140,7 +145,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                         Toast.makeText(
                             context,
                             if (vpnStartError == null) {
-                                context.getString(R.string.monitoring_started)
+                                context.getString(R.string.monitoring_starting)
                             } else {
                                 Log.e("EnrollScreen", "VPN service start failed", vpnStartError)
                                 context.getString(R.string.vpn_start_failed_retry)
@@ -156,6 +161,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                             ExistingPeriodicWorkPolicy.UPDATE,
                             workRequest
                         )
+                        HeartbeatWorker.triggerNow(context)
 
                         withContext(Dispatchers.Main) {
                             onEnrollSuccess()
@@ -176,6 +182,36 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
         }
     }
 
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            performNetworkEnrollment()
+        } else {
+            isProcessing = false
+            Toast.makeText(
+                context,
+                context.getString(R.string.notification_permission_required),
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
+
+    fun checkAndRequestNotificationPermission() {
+        val permissionRequired = LockAlertReadinessPolicy.requiresNotificationPermission(
+            Build.VERSION.SDK_INT,
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED,
+        )
+        if (permissionRequired) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            performNetworkEnrollment()
+        }
+    }
+
     val deviceAdminLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
         onResult = { result ->
@@ -184,7 +220,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                 isProcessing = false
                 return@rememberLauncherForActivityResult
             }
-            performNetworkEnrollment()
+            checkAndRequestNotificationPermission()
         }
     )
 
@@ -199,7 +235,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
             }
             deviceAdminLauncher.launch(intent)
         } else {
-            performNetworkEnrollment()
+            checkAndRequestNotificationPermission()
         }
     }
 

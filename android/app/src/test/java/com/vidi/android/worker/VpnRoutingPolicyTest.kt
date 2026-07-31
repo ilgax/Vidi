@@ -19,6 +19,14 @@ class VpnRoutingPolicyTest {
         val publicResolvers = setOf("1.1.1.1", "8.8.8.8", "9.9.9.9")
         assertFalse(VpnRoutingPolicy.routes.any { it.address in publicResolvers })
     }
+
+    @Test
+    fun endpointJoinsBaseAndPathWithOneSlash() {
+        assertEquals(
+            "http://10.0.2.2:8000/dns-query",
+            VpnRoutingPolicy.endpoint("http://10.0.2.2:8000/", "/dns-query"),
+        )
+    }
 }
 
 class PacketBuilderTest {

@@ -1,8 +1,10 @@
 package com.vidi.android.ui.screens
 
 import android.Manifest
+import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,7 +14,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -23,46 +27,76 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import androidx.work.WorkManager
 import com.vidi.android.R
-import com.vidi.android.data.api.ApiClient
-import com.vidi.android.data.api.CheckinRequestBody
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.ui.DiagnosticActivity
-import com.vidi.android.util.DeviceInfo
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import com.vidi.android.ui.FullScreenIntentPolicy
+import com.vidi.android.ui.LockAlertReadinessPolicy
+import com.vidi.android.ui.LockAlertSettingsPolicy
+import com.vidi.android.worker.VidiVpnService
 
 @Composable
 fun StatusScreen(onNavigateToEnroll: () -> Unit) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
     val deviceStore = remember { DeviceStore(context) }
     
     val deviceId by deviceStore.deviceIdFlow.collectAsState(initial = null)
     val status by deviceStore.statusFlow.collectAsState(initial = "unknown")
+    val vpnConnected by VidiVpnService.connectionState.collectAsState()
     
-    var isCheckingIn by remember { mutableStateOf(false) }
-
     // Easter Egg Logic
     var tapCount by remember { mutableStateOf(0) }
     var lastTapTime by remember { mutableLongStateOf(0L) }
 
     val isEnrolled = !deviceId.isNullOrEmpty()
 
+    fun hasNotificationPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+
+    var notificationPermissionAllowed by remember {
+        mutableStateOf(hasNotificationPermission())
+    }
+    val notificationSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        notificationPermissionAllowed = hasNotificationPermission()
+    }
+
+    fun canUseFullScreenIntent(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            return true
+        }
+        val manager = context.getSystemService(NotificationManager::class.java)
+        return manager.canUseFullScreenIntent()
+    }
+
+    var fullScreenIntentAllowed by remember { mutableStateOf(canUseFullScreenIntent()) }
+    val lockAlertsReady = LockAlertReadinessPolicy.isReady(
+        Build.VERSION.SDK_INT,
+        notificationPermissionAllowed,
+        fullScreenIntentAllowed,
+    )
+    val fullScreenIntentSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        fullScreenIntentAllowed = canUseFullScreenIntent()
+    }
+
     // VPN consent handled via registerForActivityResult
     val vpnConsentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == android.app.Activity.RESULT_OK) {
-            val intent = Intent(context, com.vidi.android.worker.VidiVpnService::class.java)
+            val intent = Intent(context, VidiVpnService::class.java)
             ContextCompat.startForegroundService(context, intent)
-            Toast.makeText(context, context.getString(R.string.monitoring_started), Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.monitoring_starting), Toast.LENGTH_SHORT).show()
         } else {
             Toast.makeText(context, "VPN consent denied", Toast.LENGTH_SHORT).show()
         }
@@ -72,13 +106,26 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        val vpnIntent = android.net.VpnService.prepare(context)
-        if (vpnIntent != null) {
-            vpnConsentLauncher.launch(vpnIntent)
+        notificationPermissionAllowed = granted
+        if (!granted) {
+            Toast.makeText(
+                context,
+                context.getString(R.string.notification_permission_required),
+                Toast.LENGTH_LONG,
+            ).show()
         } else {
-            val intent = Intent(context, com.vidi.android.worker.VidiVpnService::class.java)
-            ContextCompat.startForegroundService(context, intent)
-            Toast.makeText(context, context.getString(R.string.monitoring_started), Toast.LENGTH_SHORT).show()
+            val vpnIntent = android.net.VpnService.prepare(context)
+            if (vpnIntent != null) {
+                vpnConsentLauncher.launch(vpnIntent)
+            } else {
+                val intent = Intent(context, VidiVpnService::class.java)
+                ContextCompat.startForegroundService(context, intent)
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.monitoring_starting),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
         }
     }
 
@@ -86,6 +133,7 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Top
@@ -123,12 +171,17 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
 
             if (isEnrolled) {
                 // Status Badge
-                val (badgeColor, statusText) = when (status) {
-                    "active" -> Color(0xFF4CAF50) to stringResource(R.string.status_active)
-                    "silent" -> Color(0xFFFFC107) to stringResource(R.string.status_silent)
-                    "vpn_suspected" -> Color(0xFFF44336) to stringResource(R.string.status_flagged)
-                    else -> Color.Gray to stringResource(R.string.status_monitoring)
-                }
+                val (badgeColor, statusText) =
+                    if (!vpnConnected) {
+                        Color.Gray to stringResource(R.string.status_monitoring_paused)
+                    } else {
+                        when (status) {
+                            "active" -> Color(0xFF4CAF50) to stringResource(R.string.status_active)
+                            "silent" -> Color(0xFFFFC107) to stringResource(R.string.status_silent)
+                            "vpn_suspected" -> Color(0xFFF44336) to stringResource(R.string.status_flagged)
+                            else -> Color(0xFF4CAF50) to stringResource(R.string.status_monitoring)
+                        }
+                    }
 
                 Box(
                     modifier = Modifier
@@ -146,33 +199,130 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
                 )
             }
 
-            Spacer(modifier = Modifier.weight(1f))
+            if (
+                isEnrolled &&
+                !lockAlertsReady &&
+                LockAlertReadinessPolicy.requiresNotificationPermission(
+                    Build.VERSION.SDK_INT,
+                    notificationPermissionAllowed,
+                )
+            ) {
+                Spacer(modifier = Modifier.height(16.dp))
+                ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            stringResource(R.string.notification_permission_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            stringResource(R.string.notification_permission_explanation),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Button(
+                            onClick = {
+                                val request = LockAlertSettingsPolicy.notification(
+                                    context.packageName,
+                                )
+                                val intent = Intent(request.action)
+                                request.extras.forEach { (key, value) ->
+                                    intent.putExtra(key, value)
+                                }
+                                notificationSettingsLauncher.launch(intent)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.notification_permission_action))
+                        }
+                    }
+                }
+            }
+
+            if (
+                isEnrolled &&
+                !lockAlertsReady &&
+                FullScreenIntentPolicy.requiresSettingsPrompt(
+                    Build.VERSION.SDK_INT,
+                    fullScreenIntentAllowed,
+                )
+            ) {
+                Spacer(modifier = Modifier.height(16.dp))
+                ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            stringResource(R.string.full_screen_intent_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            stringResource(R.string.full_screen_intent_explanation),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Button(
+                            onClick = {
+                                val request = LockAlertSettingsPolicy.fullScreenIntent(
+                                    context.packageName,
+                                )
+                                val intent = Intent(
+                                    request.action,
+                                    Uri.parse(requireNotNull(request.dataUri)),
+                                )
+                                fullScreenIntentSettingsLauncher.launch(intent)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.full_screen_intent_action))
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(32.dp))
 
             if (isEnrolled) {
                 Button(
                     onClick = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            val granted = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.POST_NOTIFICATIONS
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (!granted) {
-                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                return@Button
-                            }
+                        notificationPermissionAllowed = hasNotificationPermission()
+                        if (
+                            LockAlertReadinessPolicy.requiresNotificationPermission(
+                                Build.VERSION.SDK_INT,
+                                notificationPermissionAllowed,
+                            )
+                        ) {
+                            notificationPermissionLauncher.launch(
+                                Manifest.permission.POST_NOTIFICATIONS,
+                            )
+                            return@Button
                         }
                         val vpnIntent = android.net.VpnService.prepare(context)
                         if (vpnIntent != null) {
                             vpnConsentLauncher.launch(vpnIntent)
                         } else {
-                            val intent = Intent(context, com.vidi.android.worker.VidiVpnService::class.java)
+                            val intent = Intent(context, VidiVpnService::class.java)
                             ContextCompat.startForegroundService(context, intent)
-                            Toast.makeText(context, context.getString(R.string.monitoring_started), Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.monitoring_starting),
+                                Toast.LENGTH_SHORT,
+                            ).show()
                         }
                     },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp)
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp),
+                    enabled = !vpnConnected,
                 ) {
-                    Text(stringResource(R.string.enable_monitoring_vpn))
+                    Text(
+                        stringResource(
+                            if (vpnConnected) {
+                                R.string.monitoring_active
+                            } else {
+                                R.string.enable_monitoring_vpn
+                            },
+                        ),
+                    )
                 }
             } else {
                 Button(

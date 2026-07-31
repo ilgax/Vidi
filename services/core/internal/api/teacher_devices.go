@@ -264,16 +264,8 @@ func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 		lockedUntil = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
 	}
 
-	if _, err := db.Pool.Exec(r.Context(),
-		`UPDATE devices SET locked_until = $1 WHERE id = $2`,
-		lockedUntil, deviceID,
-	); err != nil {
-		slog.Error("lock device: update failed", "device_id", deviceID, "err", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
-		return
-	}
-
-	// Read device info to trigger platform-specific lock command.
+	// Read command delivery readiness before mutating lock state so the
+	// dashboard receives a visible readiness error instead of false success.
 	var udid, platform string
 	var pushToken *string
 	if err := db.Pool.QueryRow(r.Context(),
@@ -283,10 +275,30 @@ func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "device not found", http.StatusNotFound)
 		return
 	}
+	if platform == "android" && (pushToken == nil || *pushToken == "") {
+		http.Error(w, "device is not ready for Firebase commands", http.StatusConflict)
+		return
+	}
 
-	sendDeviceLockCommand(r.Context(), deviceID, udid, platform, pushToken, lockedUntil, body.Message, body.ImageURL)
+	if _, err := db.Pool.Exec(r.Context(),
+		`UPDATE devices SET locked_until = $1 WHERE id = $2`,
+		lockedUntil, deviceID,
+	); err != nil {
+		slog.Error("lock device: update failed", "device_id", deviceID, "err", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+
 	actorID, actorRole := auditActor(t)
 	go auditEvent(context.Background(), actorID.String(), actorRole, "device_lock", "device", deviceID.String())
+
+	commandCtx, cancelCommand := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancelCommand()
+	if err := sendDeviceLockCommand(commandCtx, udid, platform, pushToken, lockedUntil, body.Message, body.ImageURL); err != nil {
+		slog.Error("lock device: command delivery failed", "device_id", deviceID, "err", err)
+		http.Error(w, "device command delivery failed", http.StatusBadGateway)
+		return
+	}
 
 	row := db.Pool.QueryRow(r.Context(),
 		`SELECT `+deviceCols+` FROM devices d WHERE d.id = $1`, deviceID)
@@ -318,6 +330,20 @@ func HandleTeacherUnlockDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var platform string
+	var pushToken *string
+	if err := db.Pool.QueryRow(r.Context(),
+		`SELECT platform, push_token FROM devices WHERE id = $1`, deviceID,
+	).Scan(&platform, &pushToken); err != nil {
+		slog.Error("unlock device: read device failed", "device_id", deviceID, "err", err)
+		http.Error(w, "device not found", http.StatusNotFound)
+		return
+	}
+	if platform == "android" && (pushToken == nil || *pushToken == "") {
+		http.Error(w, "device is not ready for Firebase commands", http.StatusConflict)
+		return
+	}
+
 	if _, err := db.Pool.Exec(r.Context(),
 		`UPDATE devices SET locked_until = NULL WHERE id = $1`, deviceID,
 	); err != nil {
@@ -326,19 +352,18 @@ func HandleTeacherUnlockDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var pushToken *string
-	if err := db.Pool.QueryRow(r.Context(),
-		`SELECT push_token FROM devices WHERE id = $1`, deviceID,
-	).Scan(&pushToken); err == nil && pushToken != nil && *pushToken != "" {
-		SafeGo(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			fcm.SendSilent(ctx, *pushToken, map[string]string{"action": "unlock"})
-		})
-	}
-
 	actorID, actorRole := auditActor(t)
 	go auditEvent(context.Background(), actorID.String(), actorRole, "device_unlock", "device", deviceID.String())
+
+	if platform == "android" {
+		commandCtx, cancelCommand := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancelCommand()
+		if err := sendAndroidCommand(commandCtx, *pushToken, map[string]string{"action": "unlock"}); err != nil {
+			slog.Error("unlock device: command delivery failed", "device_id", deviceID, "err", err)
+			http.Error(w, "device command delivery failed", http.StatusBadGateway)
+			return
+		}
+	}
 
 	row := db.Pool.QueryRow(r.Context(),
 		`SELECT `+deviceCols+` FROM devices d WHERE d.id = $1`, deviceID)
@@ -358,15 +383,16 @@ func HandleTeacherUnlockDevice(w http.ResponseWriter, r *http.Request) {
 var newHTTPRequest = http.NewRequestWithContext
 
 var mdmHTTPClient = &http.Client{Timeout: 10 * time.Second}
+var sendAndroidCommand = fcm.SendCommand
 
-func sendDeviceLockCommand(ctx context.Context, deviceID uuid.UUID, udid, platform string, pushToken *string, lockedUntil time.Time, message, imageURL *string) {
+func sendDeviceLockCommand(ctx context.Context, udid, platform string, pushToken *string, lockedUntil time.Time, message, imageURL *string) error {
 	switch platform {
 	case "ios":
 		url := fmt.Sprintf("%s/v1/enqueue/%s/DeviceLock", nanomdmApiUrl, udid)
 		req, err := newHTTPRequest(ctx, http.MethodPost, url, nil)
 		if err != nil {
 			slog.Error("lock: build MDM request failed", "err", err)
-			return
+			return nil
 		}
 		if nanomdmApiKey != "" {
 			req.SetBasicAuth("nanomdm", nanomdmApiKey)
@@ -374,29 +400,26 @@ func sendDeviceLockCommand(ctx context.Context, deviceID uuid.UUID, udid, platfo
 		resp, err := mdmHTTPClient.Do(req)
 		if err != nil {
 			slog.Error("lock: MDM enqueue failed", "udid", udid, "err", err)
-			return
+			return nil
 		}
 		_ = resp.Body.Close()
 		slog.Info("lock: MDM DeviceLock enqueued", "udid", udid)
 
 	case "android":
-		if pushToken != nil && *pushToken != "" {
-			payload := map[string]string{
-				"action": "lock",
-				"until":  lockedUntil.Format(time.RFC3339),
-			}
-			if message != nil && *message != "" {
-				payload["message"] = *message
-			}
-			if imageURL != nil && *imageURL != "" {
-				payload["image_url"] = *imageURL
-			}
-			SafeGo(func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				defer cancel()
-				fcm.SendSilent(ctx, *pushToken, payload)
-			})
-			slog.Info("lock: FCM push sent", "device_id", deviceID)
+		if pushToken == nil || *pushToken == "" {
+			return fcm.ErrCommandTokenMissing
 		}
+		payload := map[string]string{
+			"action": "lock",
+			"until":  lockedUntil.Format(time.RFC3339),
+		}
+		if message != nil && *message != "" {
+			payload["message"] = *message
+		}
+		if imageURL != nil && *imageURL != "" {
+			payload["image_url"] = *imageURL
+		}
+		return sendAndroidCommand(ctx, *pushToken, payload)
 	}
+	return nil
 }

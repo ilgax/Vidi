@@ -41,6 +41,7 @@ class HeartbeatWorker(
             Log.w("HeartbeatWorker", "No device ID, skipping checkin")
             return Result.failure()
         }
+        ApiClient.updateDeviceId(deviceId)
 
         return try {
             val pushToken = deviceStore.pushTokenFlow.first()
