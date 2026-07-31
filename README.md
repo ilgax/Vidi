@@ -12,8 +12,10 @@ Open-source DNS-level student device monitoring for coaching and tutoring enviro
 The isolated Day 2 stack serves the Dashboard on `http://localhost:5173` and
 the development API gateway on `http://localhost:8000`. Android emulators reach
 the gateway through `http://10.0.2.2:8000`. See
-[`docs/android-day2-demo.md`](docs/android-day2-demo.md) for the acceptance flow
-and safe cleanup. Development secrets live only in the ignored `day2.env`;
+ [`docs/android-day2-demo.md`](docs/android-day2-demo.md) for the acceptance flow
+ and safe cleanup, then
+ [`docs/android-day3-hardening.md`](docs/android-day3-hardening.md) for permission
+ and offline-command recovery. Development secrets live only in the ignored `day2.env`;
 these commands do not read or mutate the production `.env`.
 
 ## Architecture
@@ -49,6 +51,7 @@ Pushing a release tag (for example `v0.6.0`) builds the six GHCR images and depl
 | [`docs/vidi_technical_docs.md`](docs/vidi_technical_docs.md) | Full technical documentation |
 | [`docs/android_v1_plan.md`](docs/android_v1_plan.md) | Android app implementation |
 | [`docs/android-day2-demo.md`](docs/android-day2-demo.md) | Repeatable Android emulator demo |
+| [`docs/android-day3-hardening.md`](docs/android-day3-hardening.md) | Android protection health and command recovery |
 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | Version changelog |
 | [`docs/.env.example`](docs/.env.example) | Environment variable reference |
 

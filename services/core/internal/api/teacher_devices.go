@@ -19,38 +19,55 @@ import (
 // ── Shared device response type ───────────────────────────────────────────────
 
 type deviceResponse struct {
-	ID              string     `json:"id"`
-	StudentID       string     `json:"student_id"`
-	UDID            string     `json:"udid"`
-	Platform        string     `json:"platform"`
-	Name            *string    `json:"name"`
-	Model           *string    `json:"model"`
-	OsVersion       *string    `json:"os_version"`
-	LastCheckin     *time.Time `json:"last_checkin"`
-	LastIP          *string    `json:"last_ip"`
-	LastASN         *string    `json:"last_asn"`
-	LastIPType      *string    `json:"last_ip_type"`
-	GracePeriodMins int        `json:"grace_period_mins"`
-	Status          string     `json:"status"`
-	PushToken       *string    `json:"push_token,omitempty"`
-	LockedUntil     *time.Time `json:"locked_until"`
-	EnrolledAt      time.Time  `json:"enrolled_at"`
+	ID                         string            `json:"id"`
+	StudentID                  string            `json:"student_id"`
+	UDID                       string            `json:"udid"`
+	Platform                   string            `json:"platform"`
+	Name                       *string           `json:"name"`
+	Model                      *string           `json:"model"`
+	OsVersion                  *string           `json:"os_version"`
+	LastCheckin                *time.Time        `json:"last_checkin"`
+	LastIP                     *string           `json:"last_ip"`
+	LastASN                    *string           `json:"last_asn"`
+	LastIPType                 *string           `json:"last_ip_type"`
+	GracePeriodMins            int               `json:"grace_period_mins"`
+	Status                     string            `json:"status"`
+	PushToken                  *string           `json:"push_token,omitempty"`
+	LockedUntil                *time.Time        `json:"locked_until"`
+	LockMessage                *string           `json:"lock_message"`
+	LockImageURL               *string           `json:"lock_image_url"`
+	LockRevision               int64             `json:"lock_revision"`
+	CommandDelivery            string            `json:"command_delivery,omitempty"`
+	ProtectionHealth           *ProtectionHealth `json:"protection_health"`
+	ProtectionHealthReportedAt *time.Time        `json:"protection_health_reported_at"`
+	EnrolledAt                 time.Time         `json:"enrolled_at"`
 }
 
 const deviceCols = `d.id, d.student_id, d.udid, d.platform, d.name, d.model, d.os_version,
 	d.last_checkin, d.last_ip, d.last_asn, d.last_ip_type, d.grace_period_mins,
-	d.status, d.push_token, d.locked_until, d.enrolled_at`
+	d.status, d.push_token, d.locked_until, d.lock_message, d.lock_image_url,
+	d.lock_revision, d.protection_health, d.protection_health_reported_at, d.enrolled_at`
 
 func scanDevice(s scanner) (*deviceResponse, error) {
 	var d deviceResponse
 	var id, studentID uuid.UUID
+	var protectionHealthJSON []byte
 	if err := s.Scan(
 		&id, &studentID, &d.UDID, &d.Platform,
 		&d.Name, &d.Model, &d.OsVersion,
 		&d.LastCheckin, &d.LastIP, &d.LastASN, &d.LastIPType,
-		&d.GracePeriodMins, &d.Status, &d.PushToken, &d.LockedUntil, &d.EnrolledAt,
+		&d.GracePeriodMins, &d.Status, &d.PushToken, &d.LockedUntil,
+		&d.LockMessage, &d.LockImageURL, &d.LockRevision,
+		&protectionHealthJSON, &d.ProtectionHealthReportedAt, &d.EnrolledAt,
 	); err != nil {
 		return nil, err
+	}
+	if len(protectionHealthJSON) > 0 {
+		var health ProtectionHealth
+		if err := json.Unmarshal(protectionHealthJSON, &health); err != nil {
+			return nil, err
+		}
+		d.ProtectionHealth = &health
 	}
 	d.ID = id.String()
 	d.StudentID = studentID.String()
@@ -223,7 +240,11 @@ func HandleTeacherDeleteDevice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	actorID, actorRole := auditActor(t)
-	go auditEvent(context.Background(), actorID.String(), actorRole, "device_delete", "device", deviceID.String())
+	auditDB := db.Pool
+	go auditEventWithDB(
+		context.Background(), auditDB,
+		actorID.String(), actorRole, "device_delete", "device", deviceID.String(),
+	)
 	deviceToStudentCache.Delete(deviceID)
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": deviceID.String()})
 }
@@ -275,29 +296,46 @@ func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "device not found", http.StatusNotFound)
 		return
 	}
-	if platform == "android" && (pushToken == nil || *pushToken == "") {
+	if platform == "android" &&
+		(pushToken == nil || *pushToken == "" || !firebaseCommandReady()) {
 		http.Error(w, "device is not ready for Firebase commands", http.StatusConflict)
 		return
 	}
 
-	if _, err := db.Pool.Exec(r.Context(),
-		`UPDATE devices SET locked_until = $1 WHERE id = $2`,
-		lockedUntil, deviceID,
-	); err != nil {
+	var lockRevision int64
+	if err := db.Pool.QueryRow(r.Context(),
+		`UPDATE devices
+		 SET locked_until = $1,
+		     lock_message = $2,
+		     lock_image_url = $3,
+		     lock_revision = lock_revision + 1
+		 WHERE id = $4
+		 RETURNING lock_revision`,
+		lockedUntil, body.Message, body.ImageURL, deviceID,
+	).Scan(&lockRevision); err != nil {
 		slog.Error("lock device: update failed", "device_id", deviceID, "err", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
 
 	actorID, actorRole := auditActor(t)
-	go auditEvent(context.Background(), actorID.String(), actorRole, "device_lock", "device", deviceID.String())
+	auditDB := db.Pool
+	go auditEventWithDB(
+		context.Background(), auditDB,
+		actorID.String(), actorRole, "device_lock", "device", deviceID.String(),
+	)
 
 	commandCtx, cancelCommand := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancelCommand()
-	if err := sendDeviceLockCommand(commandCtx, udid, platform, pushToken, lockedUntil, body.Message, body.ImageURL); err != nil {
+	deliveryStatus := "sent"
+	responseStatus := http.StatusOK
+	if err := sendDeviceLockCommand(
+		commandCtx, udid, platform, pushToken, lockedUntil,
+		body.Message, body.ImageURL, lockRevision,
+	); err != nil {
 		slog.Error("lock device: command delivery failed", "device_id", deviceID, "err", err)
-		http.Error(w, "device command delivery failed", http.StatusBadGateway)
-		return
+		deliveryStatus = "pending_reconciliation"
+		responseStatus = http.StatusAccepted
 	}
 
 	row := db.Pool.QueryRow(r.Context(),
@@ -307,7 +345,8 @@ func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, d)
+	d.CommandDelivery = deliveryStatus
+	writeJSON(w, responseStatus, d)
 }
 
 // ── POST /api/teacher/devices/{id}/unlock ────────────────────────────────────
@@ -339,29 +378,47 @@ func HandleTeacherUnlockDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "device not found", http.StatusNotFound)
 		return
 	}
-	if platform == "android" && (pushToken == nil || *pushToken == "") {
+	if platform == "android" &&
+		(pushToken == nil || *pushToken == "" || !firebaseCommandReady()) {
 		http.Error(w, "device is not ready for Firebase commands", http.StatusConflict)
 		return
 	}
 
-	if _, err := db.Pool.Exec(r.Context(),
-		`UPDATE devices SET locked_until = NULL WHERE id = $1`, deviceID,
-	); err != nil {
+	var lockRevision int64
+	if err := db.Pool.QueryRow(r.Context(),
+		`UPDATE devices
+		 SET locked_until = NULL,
+		     lock_message = NULL,
+		     lock_image_url = NULL,
+		     lock_revision = lock_revision + 1
+		 WHERE id = $1
+		 RETURNING lock_revision`,
+		deviceID,
+	).Scan(&lockRevision); err != nil {
 		slog.Error("unlock device: update failed", "device_id", deviceID, "err", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
 
 	actorID, actorRole := auditActor(t)
-	go auditEvent(context.Background(), actorID.String(), actorRole, "device_unlock", "device", deviceID.String())
+	auditDB := db.Pool
+	go auditEventWithDB(
+		context.Background(), auditDB,
+		actorID.String(), actorRole, "device_unlock", "device", deviceID.String(),
+	)
 
+	deliveryStatus := "sent"
+	responseStatus := http.StatusOK
 	if platform == "android" {
 		commandCtx, cancelCommand := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancelCommand()
-		if err := sendAndroidCommand(commandCtx, *pushToken, map[string]string{"action": "unlock"}); err != nil {
+		if err := sendAndroidCommand(commandCtx, *pushToken, map[string]string{
+			"action":   "unlock",
+			"revision": fmt.Sprintf("%d", lockRevision),
+		}); err != nil {
 			slog.Error("unlock device: command delivery failed", "device_id", deviceID, "err", err)
-			http.Error(w, "device command delivery failed", http.StatusBadGateway)
-			return
+			deliveryStatus = "pending_reconciliation"
+			responseStatus = http.StatusAccepted
 		}
 	}
 
@@ -372,7 +429,8 @@ func HandleTeacherUnlockDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, d)
+	d.CommandDelivery = deliveryStatus
+	writeJSON(w, responseStatus, d)
 }
 
 // ── sendDeviceLockCommand ─────────────────────────────────────────────────────
@@ -384,8 +442,16 @@ var newHTTPRequest = http.NewRequestWithContext
 
 var mdmHTTPClient = &http.Client{Timeout: 10 * time.Second}
 var sendAndroidCommand = fcm.SendCommand
+var firebaseCommandReady = fcm.Ready
 
-func sendDeviceLockCommand(ctx context.Context, udid, platform string, pushToken *string, lockedUntil time.Time, message, imageURL *string) error {
+func sendDeviceLockCommand(
+	ctx context.Context,
+	udid, platform string,
+	pushToken *string,
+	lockedUntil time.Time,
+	message, imageURL *string,
+	revision int64,
+) error {
 	switch platform {
 	case "ios":
 		url := fmt.Sprintf("%s/v1/enqueue/%s/DeviceLock", nanomdmApiUrl, udid)
@@ -410,8 +476,9 @@ func sendDeviceLockCommand(ctx context.Context, udid, platform string, pushToken
 			return fcm.ErrCommandTokenMissing
 		}
 		payload := map[string]string{
-			"action": "lock",
-			"until":  lockedUntil.Format(time.RFC3339),
+			"action":   "lock",
+			"until":    lockedUntil.Format(time.RFC3339),
+			"revision": fmt.Sprintf("%d", revision),
 		}
 		if message != nil && *message != "" {
 			payload["message"] = *message

@@ -23,6 +23,11 @@ class HeartbeatWorker(
 
         fun triggerNow(context: Context) {
             val request = OneTimeWorkRequestBuilder<HeartbeatWorker>()
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build(),
+                )
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(
@@ -49,13 +54,39 @@ class HeartbeatWorker(
                 os_version = DeviceInfo.osVersion,
                 model = DeviceInfo.model,
                 name = DeviceInfo.deviceName,
-                push_token = pushToken
+                push_token = pushToken,
+                protection_health = ProtectionHealthCollector(applicationContext).collect(),
             )
             val response = ApiClient.api.checkin(body)
             if (response.isSuccessful) {
-                val status = response.body()?.data?.status
+                val data = response.body()?.data
+                val status = data?.status
                 if (status != null) {
                     deviceStore.saveStatus(status)
+                }
+                data?.lock?.let { desiredLock ->
+                    val result =
+                        LockStateReconciler(deviceStore).applyAuthoritative(desiredLock)
+                    if (!result.applied) {
+                        Log.w(
+                            "HeartbeatWorker",
+                            "Ignored stale authoritative lock revision ${desiredLock.revision}",
+                        )
+                    } else if (result.locked) {
+                        LockNotification.show(
+                            applicationContext,
+                            result.until,
+                            result.message,
+                            result.imageUrl,
+                        )
+                    } else {
+                        LockNotification.cancel(applicationContext)
+                        applicationContext.sendBroadcast(
+                            Intent("com.vidi.android.UNLOCK").setPackage(
+                                applicationContext.packageName,
+                            ),
+                        )
+                    }
                 }
                 Result.success()
             } else if (response.code() == 404) {

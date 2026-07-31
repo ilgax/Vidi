@@ -36,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.Constraints
+import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
@@ -155,6 +157,10 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
 
                         val workRequest = PeriodicWorkRequestBuilder<HeartbeatWorker>(
                             15, TimeUnit.MINUTES, 5, TimeUnit.MINUTES
+                        ).setConstraints(
+                            Constraints.Builder()
+                                .setRequiredNetworkType(NetworkType.CONNECTED)
+                                .build(),
                         ).build()
                         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                             HeartbeatWorker.PERIODIC_WORK_NAME,
@@ -212,10 +218,16 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
         }
     }
 
+    fun isDeviceAdminActive(): Boolean {
+        val dpm = context.getSystemService(android.content.Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
+        val componentName = android.content.ComponentName(context, com.vidi.android.worker.VidiAdminReceiver::class.java)
+        return dpm.isAdminActive(componentName)
+    }
+
     val deviceAdminLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
-        onResult = { result ->
-            if (result.resultCode != android.app.Activity.RESULT_OK) {
+        onResult = {
+            if (!shouldContinueAfterDeviceAdminResult(isDeviceAdminActive())) {
                 Toast.makeText(context, context.getString(R.string.device_admin_declined), Toast.LENGTH_SHORT).show()
                 isProcessing = false
                 return@rememberLauncherForActivityResult
@@ -225,10 +237,9 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
     )
 
     fun checkAndRequestDeviceAdmin() {
-        val dpm = context.getSystemService(android.content.Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
         val componentName = android.content.ComponentName(context, com.vidi.android.worker.VidiAdminReceiver::class.java)
-        
-        if (!dpm.isAdminActive(componentName)) {
+
+        if (!isDeviceAdminActive()) {
             val intent = Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
                 putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, componentName)
                 putExtra(android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION, context.getString(R.string.device_admin_explanation))

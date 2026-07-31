@@ -2,10 +2,13 @@ package com.vidi.android.ui.screens
 
 import android.Manifest
 import android.app.NotificationManager
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,6 +33,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import com.vidi.android.R
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.ui.DiagnosticActivity
@@ -37,10 +43,14 @@ import com.vidi.android.ui.FullScreenIntentPolicy
 import com.vidi.android.ui.LockAlertReadinessPolicy
 import com.vidi.android.ui.LockAlertSettingsPolicy
 import com.vidi.android.worker.VidiVpnService
+import com.vidi.android.worker.VidiAdminReceiver
+import com.vidi.android.worker.HeartbeatWorker
+import com.vidi.android.worker.ProtectionHealthCollector
 
 @Composable
 fun StatusScreen(onNavigateToEnroll: () -> Unit) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val deviceStore = remember { DeviceStore(context) }
     
     val deviceId by deviceStore.deviceIdFlow.collectAsState(initial = null)
@@ -52,6 +62,21 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
     var lastTapTime by remember { mutableLongStateOf(0L) }
 
     val isEnrolled = !deviceId.isNullOrEmpty()
+
+    fun isDeviceAdminActive(): Boolean {
+        val manager =
+            context.getSystemService(android.content.Context.DEVICE_POLICY_SERVICE) as
+                DevicePolicyManager
+        return manager.isAdminActive(ComponentName(context, VidiAdminReceiver::class.java))
+    }
+
+    fun currentPrivateDnsMode(): String =
+        ProtectionHealthCollector.privateDnsState(
+            Settings.Global.getString(context.contentResolver, "private_dns_mode"),
+        )
+
+    var deviceAdminActive by remember { mutableStateOf(isDeviceAdminActive()) }
+    var privateDnsMode by remember { mutableStateOf(currentPrivateDnsMode()) }
 
     fun hasNotificationPermission(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
@@ -87,6 +112,33 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
         fullScreenIntentAllowed = canUseFullScreenIntent()
+    }
+
+    val deviceAdminSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) {
+        deviceAdminActive = isDeviceAdminActive()
+    }
+    val privateDnsSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) {
+        privateDnsMode = currentPrivateDnsMode()
+    }
+
+    DisposableEffect(lifecycleOwner, isEnrolled) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notificationPermissionAllowed = hasNotificationPermission()
+                fullScreenIntentAllowed = canUseFullScreenIntent()
+                deviceAdminActive = isDeviceAdminActive()
+                privateDnsMode = currentPrivateDnsMode()
+                if (isEnrolled) {
+                    HeartbeatWorker.triggerNow(context.applicationContext)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // VPN consent handled via registerForActivityResult
@@ -189,6 +241,71 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
                         .padding(horizontal = 20.dp, vertical = 8.dp)
                 ) {
                     Text(statusText, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            stringResource(R.string.protection_health_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        ProtectionCheckRow(
+                            label = stringResource(R.string.protection_vpn),
+                            healthy = vpnConnected,
+                        )
+                        ProtectionCheckRow(
+                            label = stringResource(R.string.protection_device_admin),
+                            healthy = deviceAdminActive,
+                            onRepair = if (!deviceAdminActive) {
+                                {
+                                    val component =
+                                        ComponentName(context, VidiAdminReceiver::class.java)
+                                    deviceAdminSettingsLauncher.launch(
+                                        Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                                            putExtra(
+                                                DevicePolicyManager.EXTRA_DEVICE_ADMIN,
+                                                component,
+                                            )
+                                            putExtra(
+                                                DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                                                context.getString(R.string.device_admin_explanation),
+                                            )
+                                        },
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                        )
+                        ProtectionCheckRow(
+                            label = stringResource(R.string.protection_notifications),
+                            healthy = notificationPermissionAllowed,
+                        )
+                        ProtectionCheckRow(
+                            label = stringResource(R.string.protection_full_screen),
+                            healthy = fullScreenIntentAllowed,
+                        )
+                        ProtectionCheckRow(
+                            label = stringResource(R.string.protection_private_dns),
+                            healthy = privateDnsMode == "off",
+                            detail = if (privateDnsMode == "off") {
+                                null
+                            } else {
+                                stringResource(R.string.private_dns_off_required)
+                            },
+                            onRepair = if (privateDnsMode != "off") {
+                                {
+                                    privateDnsSettingsLauncher.launch(
+                                        Intent("android.settings.PRIVATE_DNS_SETTINGS"),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                        )
+                    }
                 }
             } else {
                 Text(
@@ -349,6 +466,41 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
                     fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                     fontSize = 10.sp
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProtectionCheckRow(
+    label: String,
+    healthy: Boolean,
+    detail: String? = null,
+    onRepair: (() -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = if (healthy) "✓" else "!",
+            color = if (healthy) Color(0xFF2E7D32) else MaterialTheme.colorScheme.error,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.width(24.dp),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyMedium)
+            if (detail != null) {
+                Text(
+                    detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (!healthy && onRepair != null) {
+            TextButton(onClick = onRepair) {
+                Text(stringResource(R.string.protection_repair))
             }
         }
     }

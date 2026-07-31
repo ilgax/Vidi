@@ -95,7 +95,14 @@
       "vpn": "VPN Şüphesi",
       "silent": "Sessiz",
       "removed": "Kaldırıldı",
+      "protection": "Koruma zayıfladı",
       "search_placeholder": "Öğrenci veya cihaz ara…"
+    },
+    "types": {
+      "vpn_suspected": "VPN şüphesi",
+      "silent": "DNS sessiz",
+      "removed": "Cihaz kaldırıldı",
+      "protection_degraded": "Koruma zayıfladı"
     },
     "empty": {
       "no_unresolved": "Çözülmemiş uyarı yok.",
@@ -283,6 +290,35 @@
       "locking": "Kilitleniyor…",
       "lock_device": "Cihazı Kilitle"
     },
+    "protection": {
+      "title": "Koruma Durumu",
+      "reported": "Son bildirim {time}",
+      "not_reported": "Bildirilmedi",
+      "compatibility": "Bu Android aracısı henüz koruma durumu bildirmedi.",
+      "browser_dns_boundary": "Yönetilmeyen cihazda Chrome Güvenli DNS görülemez ve elle kapalı tutulmalıdır.",
+      "overall": {
+        "healthy": "Sağlıklı",
+        "degraded": "Zayıfladı"
+      },
+      "checks": {
+        "vpn": "İzleme VPN’i",
+        "device_admin": "Cihaz Yöneticisi",
+        "notifications": "Bildirimler",
+        "full_screen_intent": "Tam ekran kilit uyarıları",
+        "private_dns": "Sistem Özel DNS’i"
+      },
+      "states": {
+        "active": "Aktif",
+        "inactive": "Pasif",
+        "allowed": "İzin verildi",
+        "denied": "Reddedildi",
+        "not_required": "Gerekli değil",
+        "off": "Kapalı",
+        "opportunistic": "Otomatik",
+        "hostname": "Sağlayıcı ana bilgisayarı",
+        "unknown": "Bilinmiyor"
+      }
+    },
     "alerts": {
       "title": "Çözülmemiş Uyarılar",
       "score": "Skor {score}",
@@ -309,10 +345,12 @@
     "script": {
       "confirm_lock": "Cihaz kilitlensin mi?",
       "locked": "Cihaz kilitlendi.",
+      "lock_pending": "Kilit kaydedildi; cihazın yeniden bağlanması bekleniyor.",
       "err_lock": "Cihaz kilitlenemedi.",
       "err_upload": "Görsel yüklenemedi.",
       "confirm_unlock": "Cihaz kilidi açılsın mı?",
       "unlocked": "Cihaz kilidi açıldı.",
+      "unlock_pending": "Kilit açma kaydedildi; cihazın yeniden bağlanması bekleniyor.",
       "err_unlock": "Cihaz kilidi açılamadı.",
       "err_load": "Cihaz verileri yüklenemedi.",
       "err_grace": "Tolerans süresi güncellenemedi.",

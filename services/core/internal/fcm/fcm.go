@@ -105,6 +105,11 @@ func ensureClient() *messaging.Client {
 	return msgClient
 }
 
+// Ready reports whether Firebase messaging can accept Android commands.
+func Ready() bool {
+	return ensureClient() != nil
+}
+
 func SendPush(ctx context.Context, token, title, body string) {
 	c := ensureClient()
 	if c == nil {

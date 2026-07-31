@@ -207,6 +207,9 @@ def test_android_day2_readiness_is_immediate_and_resumable():
     messaging = (android_root / "worker" / "VidiMessagingService.kt").read_text(
         encoding="utf-8"
     )
+    lock_notification = (android_root / "worker" / "LockNotification.kt").read_text(
+        encoding="utf-8"
+    )
     lock_activity = (android_root / "ui" / "LockActivity.kt").read_text(
         encoding="utf-8"
     )
@@ -230,7 +233,7 @@ def test_android_day2_readiness_is_immediate_and_resumable():
     assert "LockAlertSettingsPolicy.notification" in status
     assert "LockAlertSettingsPolicy.fullScreenIntent" in status
     assert ".verticalScroll(rememberScrollState())" in status
-    assert ".setContentIntent(fullScreenPendingIntent)" in messaging
+    assert ".setContentIntent(fullScreenPendingIntent)" in lock_notification
     assert "HeartbeatWorker.triggerNow(applicationContext)" in messaging
     assert "deviceStore.lockedUntilFlow.collect" in lock_activity
     assert "if (lockedUntil == null)" in lock_activity

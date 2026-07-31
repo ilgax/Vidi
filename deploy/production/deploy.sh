@@ -25,8 +25,14 @@ if ! flock -n 9; then
   exit 75
 fi
 
-previous_release="$(<.deploy/active-release 2>/dev/null || true)"
-previous_db_revision="$(<.deploy/db-revision 2>/dev/null || true)"
+previous_release=""
+previous_db_revision=""
+if [[ -f .deploy/active-release ]]; then
+  previous_release="$(<.deploy/active-release)"
+fi
+if [[ -f .deploy/db-revision ]]; then
+  previous_db_revision="$(<.deploy/db-revision)"
+fi
 compose() {
   docker compose -f docker-compose.yml "$@"
 }

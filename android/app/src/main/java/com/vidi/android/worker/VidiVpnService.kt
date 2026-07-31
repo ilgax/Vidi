@@ -7,8 +7,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.VpnService
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.vidi.android.BuildConfig
@@ -34,11 +38,29 @@ class VidiVpnService : VpnService() {
     companion object {
         private val _connectionState = MutableStateFlow(false)
         val connectionState: StateFlow<Boolean> = _connectionState.asStateFlow()
+        private const val NETWORK_CHECKIN_DEBOUNCE_MS = 30_000L
     }
 
     private var vpnInterface: ParcelFileDescriptor? = null
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var packetLoopRunning = false
+    private lateinit var connectivityManager: ConnectivityManager
+    @Volatile
+    private var lastRecoveryCheckinAt = 0L
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+                !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            ) {
+                return
+            }
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastRecoveryCheckinAt < NETWORK_CHECKIN_DEBOUNCE_MS) return
+            lastRecoveryCheckinAt = now
+            HeartbeatWorker.triggerNow(applicationContext)
+        }
+    }
 
     @Volatile
     private var cachedDevMode: Boolean = false
@@ -46,6 +68,8 @@ class VidiVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        connectivityManager = getSystemService(ConnectivityManager::class.java)
+        connectivityManager.registerDefaultNetworkCallback(networkCallback)
         scope.launch {
             DeviceStore(this@VidiVpnService).devModeFlow.collect { cachedDevMode = it }
         }
@@ -297,6 +321,7 @@ class VidiVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
         super.onDestroy()
         stopVpn()
     }
@@ -321,4 +346,5 @@ class VidiVpnService : VpnService() {
             .setOngoing(true)
             .build()
     }
+
 }

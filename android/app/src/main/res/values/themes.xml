@@ -6,4 +6,8 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
+    <style name="Theme.Vidi.Lock" parent="Theme.Vidi">
+        <item name="android:windowBackground">#FFF1F2</item>
+        <item name="android:windowDisablePreview">false</item>
+    </style>
 </resources>

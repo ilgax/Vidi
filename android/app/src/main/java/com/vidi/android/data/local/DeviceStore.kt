@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -20,6 +21,7 @@ class DeviceStore(private val context: Context) {
         val LOCKED_UNTIL = stringPreferencesKey("locked_until")
         val LOCK_IMAGE_URL = stringPreferencesKey("lock_image_url")
         val LOCK_MESSAGE = stringPreferencesKey("lock_message")
+        val LOCK_REVISION = longPreferencesKey("lock_revision")
         val DEV_MODE = booleanPreferencesKey("dev_mode")
     }
 
@@ -29,6 +31,7 @@ class DeviceStore(private val context: Context) {
     val lockedUntilFlow: Flow<String?> = context.dataStore.data.map { it[LOCKED_UNTIL] }
     val lockImageUrlFlow: Flow<String?> = context.dataStore.data.map { it[LOCK_IMAGE_URL] }
     val lockMessageFlow: Flow<String?> = context.dataStore.data.map { it[LOCK_MESSAGE] }
+    val lockRevisionFlow: Flow<Long> = context.dataStore.data.map { it[LOCK_REVISION] ?: 0L }
     val devModeFlow: Flow<Boolean> = context.dataStore.data.map { it[DEV_MODE] ?: false }
 
     suspend fun saveDeviceData(deviceId: String, status: String) {
@@ -50,9 +53,15 @@ class DeviceStore(private val context: Context) {
         }
     }
 
-    suspend fun saveLockState(until: String, imageUrl: String? = null, message: String? = null) {
+    suspend fun saveLockState(
+        until: String,
+        imageUrl: String? = null,
+        message: String? = null,
+        revision: Long = 0L,
+    ) {
         context.dataStore.edit { prefs ->
             prefs[LOCKED_UNTIL] = until
+            prefs[LOCK_REVISION] = revision
             if (imageUrl != null) {
                 prefs[LOCK_IMAGE_URL] = imageUrl
             } else {
@@ -77,6 +86,15 @@ class DeviceStore(private val context: Context) {
             prefs.remove(LOCKED_UNTIL)
             prefs.remove(LOCK_IMAGE_URL)
             prefs.remove(LOCK_MESSAGE)
+        }
+    }
+
+    suspend fun clearLockStateAtRevision(revision: Long) {
+        context.dataStore.edit { prefs ->
+            prefs.remove(LOCKED_UNTIL)
+            prefs.remove(LOCK_IMAGE_URL)
+            prefs.remove(LOCK_MESSAGE)
+            prefs[LOCK_REVISION] = revision
         }
     }
 
