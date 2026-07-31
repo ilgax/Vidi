@@ -37,7 +37,19 @@ func deviceScanFn(id, studentID uuid.UUID) func(...any) error {
 		*dest[12].(*string) = "active"
 		*dest[13].(**string) = nil    // push_token
 		*dest[14].(**time.Time) = nil // locked_until
-		*dest[15].(*time.Time) = time.Now()
+		*dest[15].(**string) = nil    // lock_message
+		*dest[16].(**string) = nil    // lock_image_url
+		*dest[17].(*int64) = 0        // lock_revision
+		*dest[18].(*[]byte) = nil     // protection_health
+		*dest[19].(**time.Time) = nil // protection_health_reported_at
+		*dest[20].(*time.Time) = time.Now()
+		return nil
+	}
+}
+
+func lockRevisionScanFn(revision int64) func(...any) error {
+	return func(dest ...any) error {
+		*dest[0].(*int64) = revision
 		return nil
 	}
 }
@@ -45,10 +57,15 @@ func deviceScanFn(id, studentID uuid.UUID) func(...any) error {
 func allowAndroidCommands(t *testing.T) {
 	t.Helper()
 	oldSend := sendAndroidCommand
+	oldReady := firebaseCommandReady
 	sendAndroidCommand = func(context.Context, string, map[string]string) error {
 		return nil
 	}
-	t.Cleanup(func() { sendAndroidCommand = oldSend })
+	firebaseCommandReady = func() bool { return true }
+	t.Cleanup(func() {
+		sendAndroidCommand = oldSend
+		firebaseCommandReady = oldReady
+	})
 }
 
 func chiCtxWithID(r *http.Request, key, val string) *http.Request {
@@ -470,8 +487,14 @@ func TestLockDevice_ExecError(t *testing.T) {
 	devID := uuid.New()
 	old := db.Pool
 	db.Pool = &MockDB{
-		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-			return pgconn.CommandTag{}, &SimpleError{msg: "exec fail"}
+		queryRowScanFns: []func(...any) error{
+			func(dest ...any) error {
+				*dest[0].(*string) = "udid"
+				*dest[1].(*string) = "ios"
+				*dest[2].(**string) = nil
+				return nil
+			},
+			func(_ ...any) error { return &SimpleError{msg: "exec fail"} },
 		},
 	}
 	defer func() { db.Pool = old }()
@@ -527,6 +550,7 @@ func TestLockDevice_OK_Indefinite(t *testing.T) {
 				*dest[2].(**string) = &token
 				return nil
 			},
+			lockRevisionScanFn(1),
 			// SELECT final device
 			deviceScanFn(devID, stuID),
 		},
@@ -556,6 +580,7 @@ func TestLockDevice_OK_WithDuration(t *testing.T) {
 				*dest[2].(**string) = nil
 				return nil
 			},
+			lockRevisionScanFn(1),
 			deviceScanFn(devID, stuID),
 		},
 	}
@@ -597,21 +622,21 @@ func TestLockDevice_AndroidWithoutPushToken(t *testing.T) {
 	assert.False(t, execCalled)
 }
 
-func TestLockDevice_FirebaseDeliveryErrorIsVisible(t *testing.T) {
+func TestLockDevice_V120FirebaseUnavailableDoesNotMutateState(t *testing.T) {
 	devID := uuid.New()
 	token := "android-token"
-	oldSend := sendAndroidCommand
-	sendAndroidCommand = func(context.Context, string, map[string]string) error {
-		return &SimpleError{msg: "firebase rejected command"}
-	}
-	t.Cleanup(func() { sendAndroidCommand = oldSend })
+	queryCalls := 0
+	oldReady := firebaseCommandReady
+	firebaseCommandReady = func() bool { return false }
+	t.Cleanup(func() { firebaseCommandReady = oldReady })
 
 	old := db.Pool
 	db.Pool = &MockDB{
-		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-			return pgconn.NewCommandTag("UPDATE 1"), nil
-		},
 		queryRowScanFn: func(dest ...any) error {
+			queryCalls++
+			if queryCalls > 1 {
+				t.Fatal("lock state mutated while Firebase was unavailable")
+			}
 			*dest[0].(*string) = "android-udid"
 			*dest[1].(*string) = "android"
 			*dest[2].(**string) = &token
@@ -626,7 +651,47 @@ func TestLockDevice_FirebaseDeliveryErrorIsVisible(t *testing.T) {
 	rec := httptest.NewRecorder()
 	HandleTeacherLockDevice(rec, req)
 
-	assert.Equal(t, http.StatusBadGateway, rec.Code)
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Equal(t, 1, queryCalls)
+}
+
+func TestLockDevice_FirebaseDeliveryErrorIsVisible(t *testing.T) {
+	devID := uuid.New()
+	stuID := uuid.New()
+	token := "android-token"
+	oldSend := sendAndroidCommand
+	oldReady := firebaseCommandReady
+	sendAndroidCommand = func(context.Context, string, map[string]string) error {
+		return &SimpleError{msg: "firebase rejected command"}
+	}
+	firebaseCommandReady = func() bool { return true }
+	t.Cleanup(func() {
+		sendAndroidCommand = oldSend
+		firebaseCommandReady = oldReady
+	})
+
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFns: []func(...any) error{
+			func(dest ...any) error {
+				*dest[0].(*string) = "android-udid"
+				*dest[1].(*string) = "android"
+				*dest[2].(**string) = &token
+				return nil
+			},
+			lockRevisionScanFn(1),
+			deviceScanFn(devID, stuID),
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{}`)), "id", devID.String()),
+		teacherCtx{Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherLockDevice(rec, req)
+
+	assert.Equal(t, http.StatusAccepted, rec.Code)
 }
 
 func TestLockDevice_RefetchError(t *testing.T) {
@@ -645,6 +710,7 @@ func TestLockDevice_RefetchError(t *testing.T) {
 				*dest[2].(**string) = &token
 				return nil
 			},
+			lockRevisionScanFn(1),
 			func(_ ...any) error { return &SimpleError{msg: "refetch fail"} },
 		},
 	}
@@ -705,8 +771,13 @@ func TestUnlockDevice_ExecError(t *testing.T) {
 	devID := uuid.New()
 	old := db.Pool
 	db.Pool = &MockDB{
-		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-			return pgconn.CommandTag{}, &SimpleError{msg: "exec fail"}
+		queryRowScanFns: []func(...any) error{
+			func(dest ...any) error {
+				*dest[0].(*string) = "ios"
+				*dest[1].(**string) = nil
+				return nil
+			},
+			func(_ ...any) error { return &SimpleError{msg: "exec fail"} },
 		},
 	}
 	defer func() { db.Pool = old }()
@@ -734,6 +805,7 @@ func TestUnlockDevice_OK(t *testing.T) {
 				*dest[1].(**string) = nil
 				return nil
 			},
+			lockRevisionScanFn(1),
 			// final device fetch
 			deviceScanFn(devID, stuID),
 		},
@@ -775,21 +847,21 @@ func TestUnlockDevice_AndroidWithoutPushToken(t *testing.T) {
 	assert.False(t, execCalled)
 }
 
-func TestUnlockDevice_FirebaseDeliveryErrorIsVisible(t *testing.T) {
+func TestUnlockDevice_V120FirebaseUnavailableDoesNotMutateState(t *testing.T) {
 	devID := uuid.New()
 	token := "android-token"
-	oldSend := sendAndroidCommand
-	sendAndroidCommand = func(context.Context, string, map[string]string) error {
-		return &SimpleError{msg: "firebase rejected command"}
-	}
-	t.Cleanup(func() { sendAndroidCommand = oldSend })
+	queryCalls := 0
+	oldReady := firebaseCommandReady
+	firebaseCommandReady = func() bool { return false }
+	t.Cleanup(func() { firebaseCommandReady = oldReady })
 
 	old := db.Pool
 	db.Pool = &MockDB{
-		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-			return pgconn.NewCommandTag("UPDATE 1"), nil
-		},
 		queryRowScanFn: func(dest ...any) error {
+			queryCalls++
+			if queryCalls > 1 {
+				t.Fatal("unlock state mutated while Firebase was unavailable")
+			}
 			*dest[0].(*string) = "android"
 			*dest[1].(**string) = &token
 			return nil
@@ -803,7 +875,46 @@ func TestUnlockDevice_FirebaseDeliveryErrorIsVisible(t *testing.T) {
 	rec := httptest.NewRecorder()
 	HandleTeacherUnlockDevice(rec, req)
 
-	assert.Equal(t, http.StatusBadGateway, rec.Code)
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Equal(t, 1, queryCalls)
+}
+
+func TestUnlockDevice_FirebaseDeliveryErrorIsVisible(t *testing.T) {
+	devID := uuid.New()
+	stuID := uuid.New()
+	token := "android-token"
+	oldSend := sendAndroidCommand
+	oldReady := firebaseCommandReady
+	sendAndroidCommand = func(context.Context, string, map[string]string) error {
+		return &SimpleError{msg: "firebase rejected command"}
+	}
+	firebaseCommandReady = func() bool { return true }
+	t.Cleanup(func() {
+		sendAndroidCommand = oldSend
+		firebaseCommandReady = oldReady
+	})
+
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFns: []func(...any) error{
+			func(dest ...any) error {
+				*dest[0].(*string) = "android"
+				*dest[1].(**string) = &token
+				return nil
+			},
+			lockRevisionScanFn(2),
+			deviceScanFn(devID, stuID),
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPost, "/", nil), "id", devID.String()),
+		teacherCtx{Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherUnlockDevice(rec, req)
+
+	assert.Equal(t, http.StatusAccepted, rec.Code)
 }
 
 func TestUnlockDevice_RefetchError(t *testing.T) {
@@ -819,6 +930,7 @@ func TestUnlockDevice_RefetchError(t *testing.T) {
 				*dest[1].(**string) = nil
 				return nil
 			},
+			lockRevisionScanFn(1),
 			func(_ ...any) error { return &SimpleError{msg: "refetch fail"} },
 		},
 	}
@@ -837,12 +949,12 @@ func TestUnlockDevice_RefetchError(t *testing.T) {
 func TestSendDeviceLockCommand_UnknownPlatform(t *testing.T) {
 	t.Parallel()
 	// Should not panic for unknown platform.
-	assert.NoError(t, sendDeviceLockCommand(context.Background(), "udid", "unknown", nil, time.Now(), nil, nil))
+	assert.NoError(t, sendDeviceLockCommand(context.Background(), "udid", "unknown", nil, time.Now(), nil, nil, 1))
 }
 
 func TestSendDeviceLockCommand_Android_NilToken(t *testing.T) {
 	t.Parallel()
-	assert.Error(t, sendDeviceLockCommand(context.Background(), "udid", "android", nil, time.Now(), nil, nil))
+	assert.Error(t, sendDeviceLockCommand(context.Background(), "udid", "android", nil, time.Now(), nil, nil, 1))
 }
 
 func TestSendDeviceLockCommand_Android_WithToken(t *testing.T) {
@@ -855,6 +967,7 @@ func TestSendDeviceLockCommand_Android_WithToken(t *testing.T) {
 		assert.Equal(t, token, gotToken)
 		assert.Equal(t, "lock", payload["action"])
 		assert.Equal(t, lockedUntil.Format(time.RFC3339), payload["until"])
+		assert.Equal(t, "7", payload["revision"])
 		assert.Equal(t, message, payload["message"])
 		assert.Equal(t, imageURL, payload["image_url"])
 		return nil
@@ -871,6 +984,7 @@ func TestSendDeviceLockCommand_Android_WithToken(t *testing.T) {
 			lockedUntil,
 			&message,
 			&imageURL,
+			7,
 		),
 	)
 }
@@ -887,7 +1001,7 @@ func TestSendDeviceLockCommand_iOS_OK(t *testing.T) {
 	nanomdmApiUrl = srv.URL
 	defer func() { nanomdmApiUrl = old }()
 
-	_ = sendDeviceLockCommand(context.Background(), "udid-ios", "ios", nil, time.Now(), nil, nil)
+	_ = sendDeviceLockCommand(context.Background(), "udid-ios", "ios", nil, time.Now(), nil, nil, 1)
 }
 
 func TestSendDeviceLockCommand_iOS_RequestBuildError(t *testing.T) {
@@ -899,7 +1013,7 @@ func TestSendDeviceLockCommand_iOS_RequestBuildError(t *testing.T) {
 	defer func() { newHTTPRequest = old }()
 
 	// Must not panic.
-	_ = sendDeviceLockCommand(context.Background(), "udid", "ios", nil, time.Now(), nil, nil)
+	_ = sendDeviceLockCommand(context.Background(), "udid", "ios", nil, time.Now(), nil, nil, 1)
 }
 
 func TestSendDeviceLockCommand_iOS_HTTPError(t *testing.T) {
@@ -913,7 +1027,7 @@ func TestSendDeviceLockCommand_iOS_HTTPError(t *testing.T) {
 	defer func() { nanomdmApiUrl = old }()
 
 	// Should log the error and return without panicking.
-	_ = sendDeviceLockCommand(context.Background(), "udid-ios", "ios", nil, time.Now(), nil, nil)
+	_ = sendDeviceLockCommand(context.Background(), "udid-ios", "ios", nil, time.Now(), nil, nil, 1)
 }
 
 func TestSendDeviceLockCommand_iOS_WithAPIKey(t *testing.T) {
@@ -937,7 +1051,7 @@ func TestSendDeviceLockCommand_iOS_WithAPIKey(t *testing.T) {
 		nanomdmApiKey = oldKey
 	}()
 
-	_ = sendDeviceLockCommand(context.Background(), "udid-ios-key", "ios", nil, time.Now(), nil, nil)
+	_ = sendDeviceLockCommand(context.Background(), "udid-ios-key", "ios", nil, time.Now(), nil, nil, 1)
 }
 
 func TestUnlockDevice_WithPushToken(t *testing.T) {
@@ -958,6 +1072,7 @@ func TestUnlockDevice_WithPushToken(t *testing.T) {
 				*dest[1].(**string) = &token
 				return nil
 			},
+			lockRevisionScanFn(1),
 			// final device fetch
 			deviceScanFn(devID, stuID),
 		},

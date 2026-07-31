@@ -161,6 +161,46 @@
         </dl>
       </section>
 
+      <!-- Android protection health -->
+      <section
+        v-if="device.platform === 'android'"
+        class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 md:p-6 space-y-4"
+      >
+        <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+          <div>
+            <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+              {{ $t('device_detail.protection.title') }}
+            </h3>
+            <p class="mt-1 text-xs text-slate-400">
+              {{ device.protection_health_reported_at ? $t('device_detail.protection.reported', { time: fmtDate(device.protection_health_reported_at) }) : $t('device_detail.protection.not_reported') }}
+            </p>
+          </div>
+          <span
+            v-if="device.protection_health"
+            :class="device.protection_health.overall === 'healthy' ? 'badge-green' : 'badge-red'"
+          >
+            {{ $t(`device_detail.protection.overall.${device.protection_health.overall}`) }}
+          </span>
+        </div>
+        <div v-if="!device.protection_health" class="text-sm text-slate-500 dark:text-slate-400 italic">
+          {{ $t('device_detail.protection.compatibility') }}
+        </div>
+        <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div
+            v-for="check in protectionChecks"
+            :key="check.key"
+            class="rounded-md border px-4 py-3"
+            :class="check.healthy ? 'border-emerald-200 bg-emerald-50 dark:border-emerald-800/40 dark:bg-emerald-900/10' : 'border-rose-200 bg-rose-50 dark:border-rose-800/40 dark:bg-rose-900/10'"
+          >
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ check.label }}</p>
+            <p class="mt-1 text-sm font-bold" :class="check.healthy ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'">
+              {{ check.value }}
+            </p>
+          </div>
+        </div>
+        <p class="text-xs text-slate-400">{{ $t('device_detail.protection.browser_dns_boundary') }}</p>
+      </section>
+
       <!-- Alerts -->
       <section v-if="alerts.length" class="space-y-3">
         <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('device_detail.alerts.title') }}</h3>
@@ -171,7 +211,7 @@
             class="flex items-center justify-between bg-rose-50 dark:bg-rose-900/10 border border-rose-200 dark:border-rose-800/30 shadow-sm rounded-md px-5 py-3 text-sm"
           >
             <div class="flex items-center gap-3">
-              <span class="text-rose-700 dark:text-rose-400 font-bold tracking-tight capitalize">{{ a.type.replace('_', ' ') }}</span>
+              <span class="text-rose-700 dark:text-rose-400 font-bold tracking-tight">{{ alertTypeLabel(a.type) }}</span>
               <span class="text-rose-500/80 dark:text-rose-400/70 text-xs font-medium bg-white dark:bg-slate-800 border border-rose-100 dark:border-rose-800/50 px-2 py-0.5 rounded-full">{{ $t('device_detail.alerts.score', { score: a.score }) }}</span>
             </div>
             <button
@@ -276,6 +316,17 @@ interface Device {
   last_checkin: string | null; last_ip: string | null; last_asn: string | null
   last_ip_type: string | null; grace_period_mins: number; status: string; enrolled_at: string
   locked_until: string | null
+  command_delivery?: 'sent' | 'pending_reconciliation'
+  protection_health: ProtectionHealth | null
+  protection_health_reported_at: string | null
+}
+interface ProtectionHealth {
+  vpn: 'active' | 'inactive' | 'unknown'
+  device_admin: 'active' | 'inactive'
+  notifications: 'allowed' | 'denied' | 'not_required'
+  full_screen_intent: 'allowed' | 'denied' | 'not_required'
+  private_dns: 'off' | 'opportunistic' | 'hostname' | 'unknown'
+  overall: 'healthy' | 'degraded'
 }
 interface Alert { id: string; device_id: string; type: string; score: number }
 interface DNSLog { id: number; domain: string; blocked: boolean; queried_at: string }
@@ -348,11 +399,34 @@ function handleWsAlert(data: unknown) {
   }
 }
 
+function handleWsDeviceHealth(data: unknown) {
+  const update = data as {
+    device_id: string
+    protection_health: ProtectionHealth
+    protection_health_reported_at: string
+  }
+  if (device.value && update.device_id === id) {
+    device.value.protection_health = update.protection_health
+    device.value.protection_health_reported_at = update.protection_health_reported_at
+  }
+}
+
+function handleWsAlertResolved(data: unknown) {
+  const resolved = data as { id: string; device_id: string }
+  if (resolved.device_id === id) {
+    alerts.value = alerts.value.filter(a => a.id !== resolved.id)
+  }
+}
+
 wsStore.on('dns_log', handleWsDns)
 wsStore.on('alert', handleWsAlert)
+wsStore.on('device_health', handleWsDeviceHealth)
+wsStore.on('alert_resolved', handleWsAlertResolved)
 onUnmounted(() => {
   wsStore.off('dns_log', handleWsDns)
   wsStore.off('alert', handleWsAlert)
+  wsStore.off('device_health', handleWsDeviceHealth)
+  wsStore.off('alert_resolved', handleWsAlertResolved)
   if (dnsRaf !== null) {
     cancelAnimationFrame(dnsRaf)
     dnsRaf = null
@@ -363,6 +437,22 @@ const isCurrentlyLocked = (iso: string | null) => {
   if (!iso) return false
   const dt = new Date(iso)
   return dt > new Date()
+}
+
+const protectionChecks = computed(() => {
+  const health = device.value?.protection_health
+  if (!health) return []
+  return [
+    { key: 'vpn', label: t('device_detail.protection.checks.vpn'), value: t(`device_detail.protection.states.${health.vpn}`), healthy: health.vpn === 'active' },
+    { key: 'device_admin', label: t('device_detail.protection.checks.device_admin'), value: t(`device_detail.protection.states.${health.device_admin}`), healthy: health.device_admin === 'active' },
+    { key: 'notifications', label: t('device_detail.protection.checks.notifications'), value: t(`device_detail.protection.states.${health.notifications}`), healthy: health.notifications !== 'denied' },
+    { key: 'full_screen_intent', label: t('device_detail.protection.checks.full_screen_intent'), value: t(`device_detail.protection.states.${health.full_screen_intent}`), healthy: health.full_screen_intent !== 'denied' },
+    { key: 'private_dns', label: t('device_detail.protection.checks.private_dns'), value: t(`device_detail.protection.states.${health.private_dns}`), healthy: health.private_dns === 'off' },
+  ]
+})
+
+function alertTypeLabel(type: string): string {
+  return t(`alerts.types.${type}`, type.replaceAll('_', ' '))
 }
 
 async function lockDevice() {
@@ -378,7 +468,12 @@ async function lockDevice() {
     device.value.locked_until = data.data.locked_until
     lockMessage.value = ''
     lockImageUrl.value = ''
-    toast.add(t('device_detail.script.locked'), 'success')
+    toast.add(
+      data.data.command_delivery === 'pending_reconciliation'
+        ? t('device_detail.script.lock_pending')
+        : t('device_detail.script.locked'),
+      data.data.command_delivery === 'pending_reconciliation' ? 'info' : 'success',
+    )
   } catch (e: any) {
     toast.add(e.response?.data?.detail ?? t('device_detail.script.err_lock'))
   } finally {
@@ -417,7 +512,12 @@ async function unlockDevice() {
   try {
     const { data } = await api.post(`/teacher/devices/${id}/unlock`)
     device.value.locked_until = data.data.locked_until
-    toast.add(t('device_detail.script.unlocked'), 'success')
+    toast.add(
+      data.data.command_delivery === 'pending_reconciliation'
+        ? t('device_detail.script.unlock_pending')
+        : t('device_detail.script.unlocked'),
+      data.data.command_delivery === 'pending_reconciliation' ? 'info' : 'success',
+    )
   } catch (e: any) {
     toast.add(e.response?.data?.detail ?? t('device_detail.script.err_unlock'))
   } finally {

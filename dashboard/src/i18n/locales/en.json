@@ -95,7 +95,14 @@
       "vpn": "VPN Suspected",
       "silent": "Silent",
       "removed": "Removed",
+      "protection": "Protection degraded",
       "search_placeholder": "Search student or device…"
+    },
+    "types": {
+      "vpn_suspected": "VPN suspected",
+      "silent": "DNS silent",
+      "removed": "Device removed",
+      "protection_degraded": "Protection degraded"
     },
     "empty": {
       "no_unresolved": "No unresolved alerts.",
@@ -283,6 +290,35 @@
       "locking": "Locking…",
       "lock_device": "Lock Device"
     },
+    "protection": {
+      "title": "Protection Health",
+      "reported": "Last reported {time}",
+      "not_reported": "Not reported",
+      "compatibility": "This Android agent has not reported protection health yet.",
+      "browser_dns_boundary": "Chrome Secure DNS is not observable on an unmanaged device and must remain disabled manually.",
+      "overall": {
+        "healthy": "Healthy",
+        "degraded": "Degraded"
+      },
+      "checks": {
+        "vpn": "Monitoring VPN",
+        "device_admin": "Device Admin",
+        "notifications": "Notifications",
+        "full_screen_intent": "Full-screen lock alerts",
+        "private_dns": "System Private DNS"
+      },
+      "states": {
+        "active": "Active",
+        "inactive": "Inactive",
+        "allowed": "Allowed",
+        "denied": "Denied",
+        "not_required": "Not required",
+        "off": "Off",
+        "opportunistic": "Automatic",
+        "hostname": "Provider hostname",
+        "unknown": "Unknown"
+      }
+    },
     "alerts": {
       "title": "Unresolved Alerts",
       "score": "Score {score}",
@@ -309,10 +345,12 @@
     "script": {
       "confirm_lock": "Lock this device?",
       "locked": "Device locked.",
+      "lock_pending": "Lock saved; waiting for the device to reconnect.",
       "err_lock": "Failed to lock device.",
       "err_upload": "Failed to upload image.",
       "confirm_unlock": "Unlock this device?",
       "unlocked": "Device unlocked.",
+      "unlock_pending": "Unlock saved; waiting for the device to reconnect.",
       "err_unlock": "Failed to unlock device.",
       "err_load": "Failed to load device data.",
       "err_grace": "Failed to update grace period.",

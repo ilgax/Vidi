@@ -332,6 +332,31 @@ func TestAuditEvent_TableMissing(t *testing.T) {
 	auditEvent(context.Background(), "actor-id", "teacher", "device_lock", "device", "device-id")
 }
 
+func TestAuditEventWithDB_V121UsesCapturedPool(t *testing.T) {
+	capturedCalled := false
+	globalCalled := false
+	captured := &MockDB{
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			capturedCalled = true
+			return pgconn.NewCommandTag("INSERT 0 1"), nil
+		},
+	}
+
+	old := db.Pool
+	db.Pool = &MockDB{
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			globalCalled = true
+			return pgconn.NewCommandTag("INSERT 0 1"), nil
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	auditEventWithDB(context.Background(), captured, "actor-id", "teacher", "device_lock", "device", "device-id")
+
+	assert.True(t, capturedCalled)
+	assert.False(t, globalCalled)
+}
+
 // ── writeJSON tests ───────────────────────────────────────────────────────────
 
 func TestWriteJSON(t *testing.T) {

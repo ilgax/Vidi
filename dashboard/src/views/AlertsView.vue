@@ -9,6 +9,7 @@
         <option value="vpn_suspected">{{ $t('alerts.filter.vpn') }}</option>
         <option value="silent">{{ $t('alerts.filter.silent') }}</option>
         <option value="removed">{{ $t('alerts.filter.removed') }}</option>
+        <option value="protection_degraded">{{ $t('alerts.filter.protection') }}</option>
       </select>
       <input v-model="search" type="search" :placeholder="$t('alerts.filter.search_placeholder')" class="input w-64 shadow-sm" />
     </div>
@@ -43,7 +44,7 @@
             </td>
             <td class="px-5 py-3 text-slate-600 dark:text-slate-300">{{ a.device_name }}</td>
             <td class="px-5 py-3">
-              <span :class="typeBadge(a.type)">{{ a.type }}</span>
+              <span :class="typeBadge(a.type)">{{ alertTypeLabel(a.type) }}</span>
             </td>
             <td class="px-5 py-3 font-semibold text-slate-900 dark:text-slate-100">{{ a.score }}</td>
             <td class="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs">{{ fmtDate(a.triggered_at) }}</td>
@@ -147,8 +148,17 @@ function handleWsAlert(data: unknown) {
   }
 }
 
+function handleWsAlertResolved(data: unknown) {
+  const resolved = data as { id: string }
+  alerts.value = alerts.value.filter(a => a.id !== resolved.id)
+}
+
 wsStore.on('alert', handleWsAlert)
-onUnmounted(() => wsStore.off('alert', handleWsAlert))
+wsStore.on('alert_resolved', handleWsAlertResolved)
+onUnmounted(() => {
+  wsStore.off('alert', handleWsAlert)
+  wsStore.off('alert_resolved', handleWsAlertResolved)
+})
 
 const enriched = computed(() =>
   alerts.value.map((a) => {
@@ -244,8 +254,13 @@ function typeBadge(type: string): string {
     vpn_suspected: 'badge-red',
     silent: 'badge-yellow',
     removed: 'badge-gray',
+    protection_degraded: 'badge-red',
   }
   return map[type] ?? 'badge-gray'
+}
+
+function alertTypeLabel(type: string): string {
+  return t(`alerts.types.${type}`, type.replaceAll('_', ' '))
 }
 
 onMounted(() => {

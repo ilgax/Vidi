@@ -57,7 +57,10 @@ INSERT INTO alerts (id, device_id, type, score, triggered_at, acknowledged)
 SELECT $1::uuid, $2::uuid, $3, $4, $5, false
 FROM device_lock
 WHERE NOT EXISTS (
-    SELECT 1 FROM alerts WHERE device_id = $2::uuid AND resolved_at IS NULL
+    SELECT 1 FROM alerts
+    WHERE device_id = $2::uuid
+      AND resolved_at IS NULL
+      AND type IN ('vpn_suspected', 'silent', 'removed')
 )
 RETURNING id`
 
@@ -268,7 +271,10 @@ func isDeviceSilent(ctx context.Context, deviceID uuid.UUID, graceMins *int) (bo
 func hasUnresolvedAlert(ctx context.Context, deviceID uuid.UUID) (bool, error) {
 	var count int
 	err := db.Pool.QueryRow(ctx,
-		"SELECT count(*) FROM alerts WHERE device_id = $1 AND resolved_at IS NULL",
+		`SELECT count(*) FROM alerts
+		 WHERE device_id = $1
+		   AND resolved_at IS NULL
+		   AND type IN ('vpn_suspected', 'silent', 'removed')`,
 		deviceID,
 	).Scan(&count)
 	return count > 0, err

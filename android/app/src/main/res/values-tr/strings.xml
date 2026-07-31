@@ -61,4 +61,12 @@
     <string name="content_desc_focus">Odak</string>
     <string name="content_desc_toggle_manual">Manuel girişi değiştir</string>
     <string name="vpn_required">İzleme için VPN onayı gereklidir.</string>
+    <string name="protection_health_title">Koruma durumu</string>
+    <string name="protection_vpn">İzleme VPN’i</string>
+    <string name="protection_device_admin">Cihaz Yöneticisi</string>
+    <string name="protection_notifications">Bildirimler</string>
+    <string name="protection_full_screen">Tam ekran kilit uyarıları</string>
+    <string name="protection_private_dns">Sistem Özel DNS’i</string>
+    <string name="private_dns_off_required">Vidi’nin DNS’i görebilmesi için Özel DNS Kapalı olmalıdır.</string>
+    <string name="protection_repair">Düzelt</string>
 </resources>

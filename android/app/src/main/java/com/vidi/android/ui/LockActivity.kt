@@ -107,6 +107,8 @@ class LockActivity : ComponentActivity() {
                             AsyncImage(
                                 model = imageUrl,
                                 contentDescription = stringResource(R.string.content_desc_lock_image),
+                                placeholder = painterResource(id = R.drawable.focus_image),
+                                error = painterResource(id = R.drawable.focus_image),
                                 modifier = Modifier
                                     .size(250.dp)
                                     .padding(bottom = 16.dp),

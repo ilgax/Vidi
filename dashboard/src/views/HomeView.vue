@@ -102,7 +102,7 @@
                   </RouterLink>
                 </td>
                 <td class="py-3 px-5 text-slate-500 dark:text-slate-400">{{ deviceMap.get(a.device_id)?.name ?? $t('home.script.unknown_device') }}</td>
-                <td class="py-3 px-5"><span :class="typeBadge(a.type)">{{ a.type }}</span></td>
+            <td class="py-3 px-5"><span :class="typeBadge(a.type)">{{ alertTypeLabel(a.type) }}</span></td>
                 <td class="py-3 px-5 text-xs text-slate-400 dark:text-slate-500 text-right">{{ fmtDate(a.triggered_at) }}</td>
               </tr>
             </tbody>
@@ -275,9 +275,27 @@ function handleWsMessage(data: unknown) {
   }
 }
 
+function handleWsAlert(data: unknown) {
+  const alert = data as Alert
+  if (!alerts.value.find(item => item.id === alert.id)) {
+    alerts.value.unshift(alert)
+    alertCount.value = alerts.value.length
+  }
+}
+
+function handleWsAlertResolved(data: unknown) {
+  const resolved = data as { id: string }
+  alerts.value = alerts.value.filter(alert => alert.id !== resolved.id)
+  alertCount.value = alerts.value.length
+}
+
 wsStore.on('dns_log', handleWsMessage)
+wsStore.on('alert', handleWsAlert)
+wsStore.on('alert_resolved', handleWsAlertResolved)
 onUnmounted(() => {
   wsStore.off('dns_log', handleWsMessage)
+  wsStore.off('alert', handleWsAlert)
+  wsStore.off('alert_resolved', handleWsAlertResolved)
   if (dnsRaf !== null) {
     cancelAnimationFrame(dnsRaf)
     dnsRaf = null
@@ -413,8 +431,13 @@ function typeBadge(type: string): string {
     vpn_suspected: 'badge-red',
     silent: 'badge-yellow',
     removed: 'badge-gray',
+    protection_degraded: 'badge-red',
   }
   return map[type] ?? 'badge-gray'
+}
+
+function alertTypeLabel(type: string): string {
+  return t(`alerts.types.${type}`, type.replaceAll('_', ' '))
 }
 
 function toggleDnsPause() {

@@ -302,8 +302,7 @@ func TestHandleWebSocketRegistersDevAsImpersonatedTeacher(t *testing.T) {
 	}
 }
 
-func TestHandleInternalBroadcast(t *testing.T) {
-	t.Parallel()
+func TestHandleInternalBroadcast_V122OK(t *testing.T) {
 	origKey := internalApiKey
 	internalApiKey = "test-internal-key"
 	defer func() { internalApiKey = origKey }()
@@ -320,8 +319,7 @@ func TestHandleInternalBroadcast(t *testing.T) {
 	}
 }
 
-func TestHandleInternalBroadcastBadJSON(t *testing.T) {
-	t.Parallel()
+func TestHandleInternalBroadcast_V122BadJSON(t *testing.T) {
 	origKey := internalApiKey
 	internalApiKey = "test-internal-key"
 	defer func() { internalApiKey = origKey }()

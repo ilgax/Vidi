@@ -16,10 +16,35 @@ import (
 )
 
 type CheckinRequest struct {
-	OsVersion string `json:"os_version"`
-	Model     string `json:"model"`
-	Name      string `json:"name"`
-	PushToken string `json:"push_token"`
+	OsVersion        string            `json:"os_version"`
+	Model            string            `json:"model"`
+	Name             string            `json:"name"`
+	PushToken        string            `json:"push_token"`
+	ProtectionHealth *ProtectionHealth `json:"protection_health"`
+}
+
+type DesiredLockState struct {
+	Revision    int64      `json:"revision"`
+	LockedUntil *time.Time `json:"locked_until"`
+	Message     *string    `json:"message"`
+	ImageURL    *string    `json:"image_url"`
+}
+
+func normalizeDesiredLock(
+	now time.Time,
+	lockedUntil *time.Time,
+	message *string,
+	imageURL *string,
+	revision int64,
+) DesiredLockState {
+	lock := DesiredLockState{Revision: revision}
+	if lockedUntil != nil && lockedUntil.After(now) {
+		utcLockedUntil := lockedUntil.UTC()
+		lock.LockedUntil = &utcLockedUntil
+		lock.Message = message
+		lock.ImageURL = imageURL
+	}
+	return lock
 }
 
 func HandleCheckin(w http.ResponseWriter, r *http.Request) {
@@ -41,6 +66,10 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		slog.Warn("checkin: invalid JSON body", "device_id", deviceID, "err", err)
 	}
+	if err := req.ProtectionHealth.normalize(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	// 1. Resolve device
 	var studentID uuid.UUID
@@ -61,6 +90,28 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 		slog.Error("checkin: device update failed", "device_id", deviceID, "err", err)
 		http.Error(w, "device update unavailable", http.StatusServiceUnavailable)
 		return
+	}
+	if req.ProtectionHealth != nil {
+		change, err := persistProtectionHealth(
+			r.Context(), deviceID, *req.ProtectionHealth, now,
+		)
+		if err != nil {
+			slog.Error("checkin: protection health update failed", "device_id", deviceID, "err", err)
+			http.Error(w, "protection health update unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		broadcastDeviceHealth(r.Context(), studentID, deviceID, *req.ProtectionHealth, now)
+		if change.createdAlertID != nil {
+			BroadcastAlert(
+				r.Context(), studentID, *change.createdAlertID, deviceID,
+				protectionAlertType, protectionAlertScore, now,
+			)
+		}
+		if change.resolvedAlertID != nil {
+			broadcastAlertResolved(
+				r.Context(), studentID, deviceID, *change.resolvedAlertID, now,
+			)
+		}
 	}
 
 	// 3. IP Scoring (Async)
@@ -93,14 +144,25 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	})
 
 	// 4. Return status
-	var status string
-	if err := db.Pool.QueryRow(r.Context(), "SELECT status FROM devices WHERE id = $1", deviceID).Scan(&status); err != nil {
+	var (
+		status       string
+		lockedUntil  *time.Time
+		lockMessage  *string
+		lockImageURL *string
+		lockRevision int64
+	)
+	if err := db.Pool.QueryRow(r.Context(),
+		`SELECT status, locked_until, lock_message, lock_image_url, lock_revision
+		 FROM devices WHERE id = $1`,
+		deviceID,
+	).Scan(&status, &lockedUntil, &lockMessage, &lockImageURL, &lockRevision); err != nil {
 		slog.Error("checkin: failed to read status", "device_id", deviceID, "err", err)
 		status = "unknown"
 	}
+	lock := normalizeDesiredLock(now, lockedUntil, lockMessage, lockImageURL, lockRevision)
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"data": map[string]string{"status": status},
+		"data": map[string]interface{}{"status": status, "lock": lock},
 	})
 }

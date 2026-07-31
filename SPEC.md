@@ -2,6 +2,7 @@
 G1: Fix confirmed audit defects with obvious intended behavior; no product-policy guesses.
 G2: Production backup supports 6h RPO, 4h RTO, 30d rolling, 12 monthly.
 G3: Provide a repeatable local Android teacher-to-device demo with real Firebase delivery.
+G4: Harden the Android demo with observable protection health and server-authoritative lock recovery.
 
 §C
 C1: Current working tree only; preserve unrelated `.serena/`.
@@ -20,6 +21,7 @@ C13: Windows shell verification uses Git Bash when WSL bash unavailable.
 C14: Module verification runs from module test root.
 C15: Android Firebase configuration is injected at build time and never committed or printed.
 C16: Day 2 uses isolated disposable data, manual-token enrollment, and development-only routing without changing production behavior.
+C17: Day 3 remains best-effort on unmanaged Android; it does not claim uninstall resistance, inspect browser Secure DNS, auto-lock on degraded health, or contact production.
 
 §I
 I.compose: `docker-compose.yml` service networks, commands, health dependencies.
@@ -141,6 +143,22 @@ V103: Alert insertion keeps device parameters typed as UUID while deriving advis
 V104: Compose selects Day 2 environment files through a base-file parameter that defaults production to `.env`, keeping the development overlay standard YAML and clean-checkout renderable.
 V105: Day 2 Admin regression tests remain clean under both Ruff import sorting and Ruff formatting.
 V106: Core Firebase initialization errors follow Go Staticcheck error-string conventions.
+V107: Authenticated Android check-ins may report normalized VPN, Device Admin, notification, full-screen-intent, and system Private DNS health; absent health remains backward compatible and never clears prior state.
+V108: Core timestamps health server-side, exposes it to the owning teacher, creates at most one unresolved `protection_degraded` alert per device, and automatically resolves only that alert when all required checks recover.
+V109: Protection alerts coexist with the existing single unresolved scoring alert and never influence prior-alert scoring or the device scoring status.
+V110: Lock and unlock persist the complete desired state with a monotonic revision before Firebase delivery; missing Firebase readiness changes no state, while a delivery failure returns pending reconciliation.
+V111: Every Android heartbeat returns normalized server-authoritative lock state; heartbeat reconciliation wins, stale or duplicate Firebase revisions are ignored, and expiry is represented as unlocked without reducing the revision.
+V112: Android refreshes and reports health after settings/network recovery, provides repair actions for every observable requirement, and treats only system Private DNS `off` as healthy.
+V113: The lock activity paints a local non-black frame without waiting for remote imagery and remains best-effort screen pinning on unmanaged devices.
+V114: Dashboard device and alert views localize protection health, command-delivery state, and live health/automatic-resolution events without exposing Firebase credentials.
+V115: Day 3 operations exercise Compose rendering, encrypted backup recovery, and hermetic deployment rollback without tags, image publication, production credentials, or production contact.
+V116: Revoking any Android protection permission, including Device Admin, never clears the enrolled device identity; it reports degradation and remains repairable in place.
+V117: Android enrollment continues after the Device Admin settings activity whenever Device Admin is actually active, regardless of the activity result code returned by the platform.
+V118: The Day 3 operator runbook explicitly requires Chrome Secure DNS to be disabled because unmanaged Android apps cannot inspect or enforce that browser setting.
+V119: Day 3 Admin migration, model, and regression files remain clean under both Ruff checking and Ruff formatting.
+V120: Android lock and unlock reject missing Firebase client readiness with `409` before mutating desired state, even when a device push token is present.
+V121: Asynchronous device audit writes capture the database handle before dispatch so request completion or test cleanup cannot redirect the goroutine to a different pool.
+V122: Core tests that replace process-global authentication state execute serially so parallel cleanup cannot cause nondeterministic authorization failures.
 
 §T
 id|status|task|cites
@@ -205,6 +223,7 @@ T58|x|exclude host dependency trees from Docker builds|V78,I.compose,I.ci
 T59|x|align Android branding and Firebase application identity|V69,V79,I.android,I.ci
 T60|x|restore the proxy CI artifact boundary and rootless runtime parity|V75,V78,V80,I.proxy,I.ci
 T61|x|build repeatable Android emulator demo workflow|V69,V73,V81,V82,V83,V84,V85,V86,V87,V88,V89,V90,V91,V92,V93,V94,V95,V96,V97,V98,V99,V100,V101,V102,V103,V104,V105,V106,I.dev,I.android,I.web,I.core,I.dns
+T62|x|harden Android protection health and command recovery|V107,V108,V109,V110,V111,V112,V113,V114,V115,V116,V117,V118,V119,V120,V121,V122,C17,I.admin,I.core,I.android,I.web,I.dev,I.backup,I.ops
 
 §B
 id|date|cause|fix
@@ -332,3 +351,9 @@ B121|2026-07-31|the new Firebase missing-project error began with a capital lett
 B122|2026-07-31|the Day 2 regression still required the Docker-specific Compose tags after the overlay was converted to standard YAML|V104
 B123|2026-07-31|list-form development env files merged production .env back into the Compose model and failed on a clean CI checkout|V104
 B124|2026-07-31|scalar env_file values also merged across Compose layers, so the clean checkout still tried to load production .env|V104
+B125|2026-07-31|Android 15 activated Device Admin but returned a non-OK activity result, so enrollment stopped before the network request|V117
+B126|2026-07-31|the Day 3 runbook split the Chrome Secure DNS prerequisite across Markdown formatting and line wrapping, so the required operator check was not explicit|V118
+B127|2026-07-31|new Day 3 Admin files were lint-clean but had not been normalized by the repository Ruff formatting hook|V119
+B128|2026-07-31|Android command readiness checked only the push token, so a missing Firebase client could mutate desired state before returning a delivery failure|V120
+B129|2026-07-31|asynchronous device audit goroutines dereferenced the mutable global database pool after handler tests restored it|V121
+B130|2026-07-31|parallel WebSocket broadcast tests replaced and restored the same process-global internal API key, causing nondeterministic 401 responses|V122

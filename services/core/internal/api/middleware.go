@@ -158,7 +158,15 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 // auditEvent inserts a row into audit_events. Errors are only logged so that a
 // missing or misconfigured audit table never breaks the happy path.
 func auditEvent(ctx context.Context, actorID, actorRole, action, targetType, targetID string) {
-	_, err := db.Pool.Exec(ctx,
+	auditEventWithDB(ctx, db.Pool, actorID, actorRole, action, targetType, targetID)
+}
+
+func auditEventWithDB(
+	ctx context.Context,
+	pool db.DB,
+	actorID, actorRole, action, targetType, targetID string,
+) {
+	_, err := pool.Exec(ctx,
 		`INSERT INTO audit_events (actor_id, actor_role, action, target_type, target_id, created_at)
 		 VALUES ($1, $2, $3, $4, $5, $6)`,
 		actorID, actorRole, action, targetType, targetID, time.Now(),

@@ -29,8 +29,8 @@ jobs:
 
       - name: Shell syntax and lint
         run: |
-          bash -n scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh
-          shellcheck scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh
+          bash -n scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/deploy-rollback-rehearsal.sh scripts/tests/test_backupctl.sh
+          shellcheck scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/deploy-rollback-rehearsal.sh scripts/tests/test_backupctl.sh
 
       - name: Verify systemd units
         run: systemd-analyze verify deploy/systemd/*.service deploy/systemd/*.timer

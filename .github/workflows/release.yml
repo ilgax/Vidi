@@ -127,7 +127,9 @@ jobs:
           bash -n deploy/certbot-renewal-hook.sh
           bash -n deploy/production/deploy.sh
           bash -n scripts/tests/backup-integration.sh
+          bash -n scripts/tests/deploy-rollback-rehearsal.sh
           bash scripts/tests/test_backupctl.sh
+          bash scripts/tests/deploy-rollback-rehearsal.sh
           docker compose config --quiet
           docker compose -f deploy/backup-verifier.compose.yml config --quiet
           docker compose -f deploy/backup-recovery.compose.yml config --quiet
