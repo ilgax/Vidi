@@ -1,4 +1,7 @@
 .env
+*.env
+/fcm_credentials.json
+/android/app/google-services.json
 *.key
 *.crt
 secrets/

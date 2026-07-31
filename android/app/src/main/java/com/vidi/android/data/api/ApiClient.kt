@@ -1,6 +1,5 @@
 package com.vidi.android.data.api
 
-import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import com.vidi.android.BuildConfig
 import com.vidi.android.data.local.DeviceStore
 import kotlinx.coroutines.CoroutineScope
@@ -11,8 +10,10 @@ import kotlinx.serialization.json.Json
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
 object ApiClient {
     private lateinit var deviceStore: DeviceStore
@@ -30,18 +31,26 @@ object ApiClient {
         }
     }
 
+    fun updateDeviceId(deviceId: String?) {
+        cachedDeviceId = deviceId
+    }
+
+    internal fun applyDeviceAuthentication(request: Request): Request {
+        val requestBuilder = request.newBuilder()
+        val deviceId = cachedDeviceId
+        if (!deviceId.isNullOrEmpty()) {
+            requestBuilder.header("X-Device-ID", deviceId)
+        }
+        return requestBuilder.build()
+    }
+
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
 
     private val authInterceptor = Interceptor { chain ->
-        val requestBuilder = chain.request().newBuilder()
-        val deviceId = cachedDeviceId
-        if (!deviceId.isNullOrEmpty()) {
-            requestBuilder.addHeader("X-Device-ID", deviceId)
-        }
-        chain.proceed(requestBuilder.build())
+        chain.proceed(applyDeviceAuthentication(chain.request()))
     }
 
     private val loggingInterceptor = HttpLoggingInterceptor().apply {

@@ -51,13 +51,13 @@ var (
 )
 
 const insertAlertSQL = `WITH device_lock AS (
-    SELECT pg_advisory_xact_lock(hashtextextended($2::text, 0))
+    SELECT pg_advisory_xact_lock(hashtextextended($2::uuid::text, 0))
 )
 INSERT INTO alerts (id, device_id, type, score, triggered_at, acknowledged)
-SELECT $1, $2, $3, $4, $5, false
+SELECT $1::uuid, $2::uuid, $3, $4, $5, false
 FROM device_lock
 WHERE NOT EXISTS (
-    SELECT 1 FROM alerts WHERE device_id = $2 AND resolved_at IS NULL
+    SELECT 1 FROM alerts WHERE device_id = $2::uuid AND resolved_at IS NULL
 )
 RETURNING id`
 

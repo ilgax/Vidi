@@ -19,6 +19,9 @@ import com.vidi.android.ui.LockActivity
 import android.app.PendingIntent
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -28,10 +31,14 @@ import java.io.FileOutputStream
 import java.nio.ByteBuffer
 
 class VidiVpnService : VpnService() {
+    companion object {
+        private val _connectionState = MutableStateFlow(false)
+        val connectionState: StateFlow<Boolean> = _connectionState.asStateFlow()
+    }
 
     private var vpnInterface: ParcelFileDescriptor? = null
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private var isRunning = false
+    private var packetLoopRunning = false
 
     @Volatile
     private var cachedDevMode: Boolean = false
@@ -78,8 +85,15 @@ class VidiVpnService : VpnService() {
             val ourPackage = packageName
             builder.addDisallowedApplication(ourPackage)
 
-            vpnInterface = builder.establish()
-            isRunning = true
+            vpnInterface = builder.establish() ?: run {
+                Log.e("VidiVpn", "VPN interface establishment returned null")
+                _connectionState.value = false
+                stopForeground(true)
+                stopSelf()
+                return
+            }
+            packetLoopRunning = true
+            _connectionState.value = true
 
             scope.launch {
                 processPackets()
@@ -96,7 +110,7 @@ class VidiVpnService : VpnService() {
         val outputStream = FileOutputStream(fd)
         val buffer = ByteBuffer.allocate(32767)
 
-        while (isRunning && isActive) {
+        while (packetLoopRunning && isActive) {
             try {
                 val length = inputStream.read(buffer.array())
                 if (length > 0) {
@@ -105,7 +119,7 @@ class VidiVpnService : VpnService() {
                     buffer.clear()
                 }
             } catch (e: Exception) {
-                if (isRunning) {
+                if (packetLoopRunning) {
                     Log.e("VidiVpn", "Error reading packet", e)
                 }
             }
@@ -195,7 +209,7 @@ class VidiVpnService : VpnService() {
         val reqBody = dnsPayload.toRequestBody("application/dns-message".toMediaType())
 
         val request = Request.Builder()
-            .url("$baseUrl/dns-query")
+            .url(VpnRoutingPolicy.endpoint(baseUrl, "dns-query"))
             .post(reqBody)
             .addHeader("X-Device-ID", deviceId)
             .addHeader("Accept", "application/dns-message")
@@ -258,6 +272,7 @@ class VidiVpnService : VpnService() {
                 .setContentTitle(getString(R.string.focus_mode_active))
                 .setSmallIcon(android.R.drawable.ic_secure)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setContentIntent(pendingIntent)
                 .setFullScreenIntent(pendingIntent, true)
                 .setAutoCancel(false)
                 .build()
@@ -268,7 +283,8 @@ class VidiVpnService : VpnService() {
     }
 
     private fun stopVpn() {
-        isRunning = false
+        packetLoopRunning = false
+        _connectionState.value = false
         scope.cancel()
         try {
             vpnInterface?.close()

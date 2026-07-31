@@ -2,9 +2,12 @@ package fcm
 
 import (
 	"context"
+	"errors"
 	"os"
 	"sync"
 	"testing"
+
+	"firebase.google.com/go/messaging"
 )
 
 // resetOnce resets the package-level initOnce and msgClient so each test that
@@ -94,6 +97,25 @@ func TestLoadCredentials_BadPath(t *testing.T) {
 	}
 }
 
+func TestFirebaseConfigFromCredentialsUsesServiceAccountProject(t *testing.T) {
+	config, err := firebaseConfigFromCredentials(
+		[]byte(`{"type":"service_account","project_id":" vidi-day2 "}`),
+	)
+	if err != nil {
+		t.Fatalf("firebaseConfigFromCredentials returned error: %v", err)
+	}
+	if config.ProjectID != "vidi-day2" {
+		t.Fatalf("unexpected Firebase project ID %q", config.ProjectID)
+	}
+}
+
+func TestFirebaseConfigFromCredentialsRejectsMissingProject(t *testing.T) {
+	_, err := firebaseConfigFromCredentials([]byte(`{"type":"service_account"}`))
+	if err == nil {
+		t.Fatal("expected credentials without project_id to fail")
+	}
+}
+
 // TestSendPush_NoClient ensures SendPush returns gracefully (no panic)
 // when no credentials are configured and the messaging client is nil.
 func TestSendPush_NoClient(t *testing.T) {
@@ -121,4 +143,44 @@ func TestSendSilent_NoClient(t *testing.T) {
 	data := map[string]string{"key": "value"}
 	// Should not panic; client is nil → early return.
 	SendSilent(context.Background(), "device-token-456", data)
+}
+
+func TestCommandMessageUsesHighPriorityAndroidDelivery(t *testing.T) {
+	data := map[string]string{"action": "lock"}
+	msg := commandMessage("device-token", data)
+	data["action"] = "unlock"
+
+	if msg.Token != "device-token" {
+		t.Fatalf("unexpected token %q", msg.Token)
+	}
+	if msg.Android == nil || msg.Android.Priority != "high" {
+		t.Fatalf("expected high-priority Android config, got %#v", msg.Android)
+	}
+	if msg.Data["action"] != "lock" {
+		t.Fatalf("command payload was not copied: %#v", msg.Data)
+	}
+}
+
+func TestSendCommandPropagatesFirebaseError(t *testing.T) {
+	sentErr := errors.New("firebase rejected command")
+	oldSend := sendCommandMessage
+	sendCommandMessage = func(_ context.Context, msg *messaging.Message) (string, error) {
+		if msg.Android == nil || msg.Android.Priority != "high" {
+			t.Fatalf("command was not high priority: %#v", msg.Android)
+		}
+		return "", sentErr
+	}
+	t.Cleanup(func() { sendCommandMessage = oldSend })
+
+	err := SendCommand(context.Background(), "device-token", map[string]string{"action": "lock"})
+	if !errors.Is(err, sentErr) {
+		t.Fatalf("expected Firebase error, got %v", err)
+	}
+}
+
+func TestSendCommandRejectsMissingToken(t *testing.T) {
+	err := SendCommand(context.Background(), "", map[string]string{"action": "unlock"})
+	if !errors.Is(err, ErrCommandTokenMissing) {
+		t.Fatalf("expected missing-token error, got %v", err)
+	}
 }

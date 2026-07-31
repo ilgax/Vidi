@@ -10,6 +10,7 @@ on:
     branches: [master]
     paths:
       - 'android/**'
+      - '.github/workflows/android.yml'
   workflow_dispatch: {}
 
 permissions:
@@ -46,6 +47,9 @@ jobs:
 
       - name: Unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Android lint
+        run: ./gradlew lintDebug --stacktrace
 
       - name: Build with Gradle
         run: ./gradlew assembleDebug --stacktrace

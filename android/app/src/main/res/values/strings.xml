@@ -8,9 +8,19 @@
     <string name="status_monitoring">Monitoring</string>
     <string name="device_not_enrolled">Device Not Enrolled</string>
     <string name="enable_monitoring_vpn">Enable Monitoring (VPN)</string>
+    <string name="monitoring_active">Monitoring Active</string>
     <string name="enroll_device">Enroll Device</string>
     <string name="monitoring_started">Monitoring started</string>
+    <string name="monitoring_starting">Monitoring is starting…</string>
+    <string name="status_monitoring_paused">Monitoring paused</string>
+    <string name="notification_permission_required">Notification permission is required for monitoring and teacher lock alerts.</string>
+    <string name="notification_permission_title">Allow notifications</string>
+    <string name="notification_permission_explanation">Android needs notification permission for monitoring status and teacher lock alerts.</string>
+    <string name="notification_permission_action">Open notification settings</string>
     <string name="vpn_start_failed_retry">Enrolled, but monitoring could not start. Retry from the status screen.</string>
+    <string name="full_screen_intent_title">Allow lock alerts</string>
+    <string name="full_screen_intent_explanation">Android needs permission to show teacher lock alerts over other apps.</string>
+    <string name="full_screen_intent_action">Allow full-screen lock alerts</string>
     <string name="device_id_label">Device ID</string>
     <string name="unassigned">Unassigned</string>
 

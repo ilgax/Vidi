@@ -321,4 +321,11 @@ func TestAlertInsertSerializesPerDevice(t *testing.T) {
 	if strings.Index(insertAlertSQL, "pg_advisory_xact_lock") > strings.Index(insertAlertSQL, "WHERE NOT EXISTS") {
 		t.Fatal("device lock must be acquired before checking unresolved alerts")
 	}
+	if !strings.Contains(insertAlertSQL, "$2::uuid::text") ||
+		!strings.Contains(insertAlertSQL, "device_id = $2::uuid") {
+		t.Fatal("alert insertion must preserve the device parameter's UUID type")
+	}
+	if strings.Contains(insertAlertSQL, "$2::text") {
+		t.Fatal("device parameter must not be inferred as text")
+	}
 }

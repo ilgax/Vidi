@@ -1,6 +1,7 @@
 §G
 G1: Fix confirmed audit defects with obvious intended behavior; no product-policy guesses.
 G2: Production backup supports 6h RPO, 4h RTO, 30d rolling, 12 monthly.
+G3: Provide a repeatable local Android teacher-to-device demo with real Firebase delivery.
 
 §C
 C1: Current working tree only; preserve unrelated `.serena/`.
@@ -18,6 +19,7 @@ C12: R2 retention server-side; runtime backup job never prunes objects.
 C13: Windows shell verification uses Git Bash when WSL bash unavailable.
 C14: Module verification runs from module test root.
 C15: Android Firebase configuration is injected at build time and never committed or printed.
+C16: Day 2 uses isolated disposable data, manual-token enrollment, and development-only routing without changing production behavior.
 
 §I
 I.compose: `docker-compose.yml` service networks, commands, health dependencies.
@@ -30,6 +32,7 @@ I.android: `android` DNS forwarding and timed lock lifecycle.
 I.ci: `.github/workflows` verification gates.
 I.backup: `scripts/backupctl` create/verify/restore CLI + backup image.
 I.ops: systemd timers, R2 lock/lifecycle config, recovery runbook.
+I.dev: local Compose gateway, PowerShell lifecycle CLI, Dashboard proxy, and Android emulator workflow.
 
 §V
 V1: `admin` and `postgres` share a Compose network.
@@ -112,6 +115,32 @@ V77: Backup integration binds the MinIO console to a deterministic port distinct
 V78: Docker build contexts exclude host dependency and build-output directories so images use only dependencies installed inside their build stages.
 V79: Android's installed-app and permission-dialog label is `Vidi`, and its application ID matches the registered Firebase client `dev.ilgax.vidi`.
 V80: Proxy CI admits only the downloaded `dashboard/dist` build artifact from otherwise excluded host build outputs and scans the same rootless runtime shape as production.
+V81: The development gateway exposes the production route-ownership contract at host port 8000 without TLS or production certificate dependencies.
+V82: Development initialization fills only missing values, never prints or rotates existing secrets, generates the development CA only when absent, and reset removes only the named Day 2 data volume.
+V83: Android 14+ explicitly guides users to grant full-screen-intent access when remote lock presentation requires it.
+V84: Day 2 completion requires real dashboard enrollment, monitored DNS and heartbeat visibility, real Firebase lock/unlock, and persisted enrollment after app restart.
+V85: Every Android locale uses `Vidi` as the installed-app and permission-dialog label.
+V86: Day 2 PostgreSQL initializes and restarts its named volume with only `CHOWN`, `DAC_READ_SEARCH`, `FOWNER`, `SETGID`, and `SETUID` added after dropping all other capabilities.
+V87: The default Day 2 Compose graph contains only its eight demo services, binds host ports to loopback, and uses Day 2-only built Vidi image tags, container names, networks, and volumes without mutating caller environment state.
+V88: Day 2 initialization uses only an ignored dedicated environment file, preserves existing Day 2 secrets byte-for-byte, rejects non-local topology, and never reads or changes the production `.env`.
+V89: Root Docker build contexts exclude local Firebase client and Admin credential files.
+V90: CI executes the rendered Day 2 contract whenever any Compose, gateway, dashboard, Android, runbook, script, or Docker-context input to that contract changes.
+V91: Fresh Android enrollment requests notification permission, keeps notification and full-screen-intent readiness separate, and gives every urgent lock notification a tappable activity fallback.
+V92: Enrollment and Firebase token refresh update device authentication immediately and trigger a one-time heartbeat; Android lock and unlock reject missing push readiness and use high-priority FCM with the real send result.
+V93: Foreground reopen resumes monitoring when enrollment and VPN consent persist, treats a null VPN interface as failure, and exposes live VPN state instead of equating server status with monitoring.
+V94: Day 2 full-screen-lock acceptance is exercised while the emulator screen is locked; while the device is in use Android may use the tappable heads-up fallback.
+V95: The Android demo disables Android Private DNS and browser Secure DNS before asserting Vidi DNS visibility.
+V96: The repeatable Android build and emulator workflow uses JDK 17 rather than the incompatible machine-default JDK 25.
+V97: Day 2 reset remains server-storage-only and documents explicit optional Android app-data cleanup for a fresh enrollment.
+V98: Android CI runs lint for the debug SDK and permission surface before publishing the Day 2 emulator artifact.
+V99: The development gateway exposes an unauthenticated `/health` probe for host-side Day 2 verification without forwarding it to an application owner.
+V100: The development gateway re-resolves Docker service names after backend container replacement so enrollment, WebSocket, DoH, and teacher routes do not retain stale container addresses.
+V101: Firebase Admin initialization derives and supplies the messaging project ID from the validated service-account credentials and fails closed when `project_id` is absent.
+V102: The Android full-screen lock observes persisted lock state and exits when an unlock clears that state, without depending solely on a transient in-process broadcast.
+V103: Alert insertion keeps device parameters typed as UUID while deriving advisory-lock keys, so live scoring never compares UUID columns with text parameters.
+V104: Compose selects Day 2 environment files through a base-file parameter that defaults production to `.env`, keeping the development overlay standard YAML and clean-checkout renderable.
+V105: Day 2 Admin regression tests remain clean under both Ruff import sorting and Ruff formatting.
+V106: Core Firebase initialization errors follow Go Staticcheck error-string conventions.
 
 §T
 id|status|task|cites
@@ -175,6 +204,7 @@ T57|x|return service unavailable for PostgreSQL connection failures|V57,I.admin
 T58|x|exclude host dependency trees from Docker builds|V78,I.compose,I.ci
 T59|x|align Android branding and Firebase application identity|V69,V79,I.android,I.ci
 T60|x|restore the proxy CI artifact boundary and rootless runtime parity|V75,V78,V80,I.proxy,I.ci
+T61|x|build repeatable Android emulator demo workflow|V69,V73,V81,V82,V83,V84,V85,V86,V87,V88,V89,V90,V91,V92,V93,V94,V95,V96,V97,V98,V99,V100,V101,V102,V103,V104,V105,V106,I.dev,I.android,I.web,I.core,I.dns
 
 §B
 id|date|cause|fix
@@ -265,3 +295,40 @@ B84|2026-07-30|asyncpg authentication failures escaped the health endpoint's SQL
 B85|2026-07-30|the proxy Docker build copied host `node_modules` over its clean Linux install and mixed incompatible Vite versions|V78
 B86|2026-07-30|the Android app retained the unrelated `Sayaç Kaç Net` label after adopting the Vidi Firebase identity|V79
 B87|2026-07-30|the Docker context excluded the dashboard artifact after CI downloaded it, so the proxy verification image could not copy its required frontend output|V80
+B88|2026-07-30|the branding regression test checked only the default Android resources and missed the stale Turkish installed-app label|V85
+B89|2026-07-31|the isolated PostgreSQL container dropped the ownership and identity-switch capabilities required to initialize a fresh named volume|V86
+B90|2026-07-31|the Admin image copied a CRLF entrypoint from a Windows checkout and Dash rejected its shell options before migrations ran|V73
+B91|2026-07-31|PostgreSQL initialized with a minimal capability set but could not traverse or chmod its postgres-owned volume on the next start|V86
+B92|2026-07-31|Day 2 builds reused production GHCR image tags and could replace the developer's local production images|V87
+B93|2026-07-31|the development script leaked its PostgreSQL volume override into the caller's PowerShell environment|V87
+B94|2026-07-31|the merged development model left production proxy and certificate services enabled and retained production-only volume names|V87
+B95|2026-07-31|development initialization reused the production environment file and could connect the demo to non-local endpoints or databases|V88
+B96|2026-07-31|the root proxy build context admitted uncommitted Firebase client and Admin credential files|V89
+B97|2026-07-31|the rendered-Compose regression kept its temporary env file open and Docker could not read it on Windows|V87
+B98|2026-07-31|PowerShell native argument marshalling corrupted a multi-line shell command used to validate the development CA pair|V82
+B99|2026-07-31|PowerShell's culture-sensitive env-key regex rejected capital `I` under Turkish locale and appended duplicate Day 2 settings on every initialization|V88
+B100|2026-07-31|CI path filters omitted several Day 2 contract inputs and allowed direct master regressions to bypass its cross-file test|V90
+B101|2026-07-31|an inherited `COMPOSE_PROFILES` value could activate services deliberately excluded from the Day 2 model|V87
+B102|2026-07-31|the rendered-Compose regression required a newer Compose option than the development script's declared compatibility floor|V90
+B103|2026-07-31|a caller-provided `DAY2_ENV_FILE` could override the dedicated local env path despite the script's `--env-file` argument|V88
+B104|2026-07-31|fresh Android enrollment never requested notification permission and later monitoring startup ignored permission denial|V91
+B105|2026-07-31|urgent lock notifications lacked a content-intent fallback and the demo overclaimed full-screen behavior while the device was in use|V91,V94
+B106|2026-07-31|enrollment and Firebase token refresh could wait up to the periodic-work interval before registering heartbeat and push readiness|V92
+B107|2026-07-31|Android lock commands used normal-priority data delivery and reported success before the asynchronous Firebase send completed|V92
+B108|2026-07-31|app reopen did not resume a consented VPN and a null VPN interface was reported as running|V93
+B109|2026-07-31|Android Private DNS or browser Secure DNS could bypass the scoped VPN and make the DNS acceptance step nondeterministic|V95
+B110|2026-07-31|the machine-default JDK 25 failed before Android compilation while the project verification toolchain required JDK 17|V96
+B111|2026-07-31|server reset left a persisted emulator identity pointing at a fresh database without documenting explicit client cleanup|V97
+B112|2026-07-31|cold-start heartbeat work could race the asynchronous API identity cache and omit the persisted device authentication header|V92
+B113|2026-07-31|Android CI built SDK-gated Day 2 permission and notification changes without running Android lint|V98
+B114|2026-07-31|the live Day 2 smoke documented a public gateway health probe that the development gateway did not expose|V99
+B115|2026-07-31|rebuilding Core assigned it a new Docker address while the long-running development gateway retained the old address and returned 502 for WebSocket upgrades|V100
+B116|2026-07-31|Firebase Admin used a credential token source without supplying its project ID, so the real messaging client could not initialize|V101
+B117|2026-07-31|Android received and persisted the real unlock command but the full-screen lock remained visible because dismissal depended only on a transient broadcast|V102
+B118|2026-07-31|the scoring advisory-lock cast forced a reused device parameter to text and live PostgreSQL rejected the UUID comparison|V103
+B119|2026-07-31|the development Compose overlay used Docker-specific YAML tags that the repository YAML hook could not parse|V104
+B120|2026-07-31|the Day 2 Admin regression module left Ruff import sorting and Ruff formatting in conflict around a module-level path constant|V105
+B121|2026-07-31|the new Firebase missing-project error began with a capital letter and failed Core Staticcheck in CI|V106
+B122|2026-07-31|the Day 2 regression still required the Docker-specific Compose tags after the overlay was converted to standard YAML|V104
+B123|2026-07-31|list-form development env files merged production .env back into the Compose model and failed on a clean CI checkout|V104
+B124|2026-07-31|scalar env_file values also merged across Compose layers, so the clean checkout still tried to load production .env|V104

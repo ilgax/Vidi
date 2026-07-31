@@ -1,20 +1,21 @@
-import {defineConfig} from 'vite'
+import {defineConfig, loadEnv} from 'vite'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 
-export default defineConfig({
-  plugins: [vue(), tailwindcss()],
-  server: {
-    proxy: {
-      '/api/teacher/devices': 'http://localhost:8002',
-      '/api/teacher/blocks': 'http://localhost:8002',
-      '/api/teacher/alerts': 'http://localhost:8002',
-      '/api/teacher/maintenance': 'http://localhost:8002',
-      '/api/ws': {
-        target: 'http://localhost:8002',
-        ws: true,
+export default defineConfig(({mode}) => {
+  const env = loadEnv(mode, process.cwd(), '')
+  const gateway = env.VIDI_DEV_GATEWAY_URL || 'http://localhost:8000'
+
+  return {
+    plugins: [vue(), tailwindcss()],
+    server: {
+      proxy: {
+        '/api/ws': {
+          target: gateway,
+          ws: true,
+        },
+        '/api': gateway,
       },
-      '/api': 'http://localhost:8001',
     },
-  },
+  }
 })

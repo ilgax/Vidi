@@ -2,8 +2,12 @@ package fcm
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"sync"
 
 	firebase "firebase.google.com/go"
@@ -17,6 +21,19 @@ var (
 	initOnce  sync.Once
 )
 
+var (
+	ErrCommandTokenMissing  = errors.New("fcm command token is missing")
+	ErrMessagingUnavailable = errors.New("firebase messaging is unavailable")
+)
+
+var sendCommandMessage = func(ctx context.Context, msg *messaging.Message) (string, error) {
+	c := ensureClient()
+	if c == nil {
+		return "", ErrMessagingUnavailable
+	}
+	return c.Send(ctx, msg)
+}
+
 func loadCredentials() ([]byte, bool) {
 	if jsonStr := os.Getenv("FCM_CREDENTIALS_JSON"); jsonStr != "" {
 		return []byte(jsonStr), true
@@ -29,6 +46,20 @@ func loadCredentials() ([]byte, bool) {
 		slog.Warn("fcm: failed to read credentials file", "path", path, "err", err)
 	}
 	return nil, false
+}
+
+func firebaseConfigFromCredentials(credBytes []byte) (*firebase.Config, error) {
+	var metadata struct {
+		ProjectID string `json:"project_id"`
+	}
+	if err := json.Unmarshal(credBytes, &metadata); err != nil {
+		return nil, fmt.Errorf("parse Firebase credentials metadata: %w", err)
+	}
+	projectID := strings.TrimSpace(metadata.ProjectID)
+	if projectID == "" {
+		return nil, errors.New("firebase credentials are missing project_id")
+	}
+	return &firebase.Config{ProjectID: projectID}, nil
 }
 
 func ensureClient() *messaging.Client {
@@ -47,7 +78,16 @@ func ensureClient() *messaging.Client {
 			slog.Error("fcm: failed to parse credentials", "err", err)
 			return
 		}
-		app, err := firebase.NewApp(ctx, nil, option.WithTokenSource(config.TokenSource(ctx)))
+		firebaseConfig, err := firebaseConfigFromCredentials(credBytes)
+		if err != nil {
+			slog.Error("fcm: failed to configure Firebase project", "err", err)
+			return
+		}
+		app, err := firebase.NewApp(
+			ctx,
+			firebaseConfig,
+			option.WithTokenSource(config.TokenSource(ctx)),
+		)
 		if err != nil {
 			slog.Error("fcm: failed to create Firebase app", "err", err)
 			return
@@ -104,6 +144,34 @@ func SendSilent(ctx context.Context, token string, data map[string]string) {
 		return
 	}
 	slog.Debug("fcm: silent push sent", "message_id", resp)
+}
+
+func commandMessage(token string, data map[string]string) *messaging.Message {
+	commandData := make(map[string]string, len(data))
+	for key, value := range data {
+		commandData[key] = value
+	}
+	return &messaging.Message{
+		Data:  commandData,
+		Token: token,
+		Android: &messaging.AndroidConfig{
+			Priority: "high",
+		},
+	}
+}
+
+// SendCommand synchronously delivers a high-priority Android command and
+// reports Firebase's real result to the caller.
+func SendCommand(ctx context.Context, token string, data map[string]string) error {
+	if token == "" {
+		return ErrCommandTokenMissing
+	}
+	resp, err := sendCommandMessage(ctx, commandMessage(token, data))
+	if err != nil {
+		return fmt.Errorf("send Firebase command: %w", err)
+	}
+	slog.Info("fcm: command sent", "message_id", resp)
+	return nil
 }
 
 // tokenSuffix returns the last 6 chars of a token for logging, or a safe

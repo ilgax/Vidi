@@ -49,7 +49,7 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    env_file: .env
+    env_file: ${DAY2_ENV_FILE:-.env}
     volumes:
       - ./fcm_credentials.json:/app/secrets/fcm_credentials.json:ro
     depends_on:
@@ -82,7 +82,7 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    env_file: .env
+    env_file: ${DAY2_ENV_FILE:-.env}
     environment:
       CA_CERT_PATH: /app/certs/vidi_ca.crt
       CA_KEY_PATH: /app/certs/vidi_ca.key
@@ -124,7 +124,7 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    env_file: .env
+    env_file: ${DAY2_ENV_FILE:-.env}
     environment:
       BACKEND_URL: http://core:8002
     depends_on:
@@ -154,7 +154,7 @@ services:
     image: ghcr.io/ilgax/vidi-mdm:${VIDI_IMAGE_TAG:-latest}
     build: ./services/mdm
     entrypoint: ["/bin/sh", "/init-db.sh"]
-    env_file: .env
+    env_file: ${DAY2_ENV_FILE:-.env}
     environment:
       PGHOST: postgres
       PGUSER: ${POSTGRES_USER}
@@ -191,7 +191,7 @@ services:
       -ca /app/certs/vidi_ca.crt
       -cert-header X-Ssl-Client-Cert
       -retro
-    env_file: .env
+    env_file: ${DAY2_ENV_FILE:-.env}
     environment:
       NANOMDM_WEBHOOK_KEY: ${NANOMDM_WEBHOOK_KEY}
       NANOMDM_API_KEY: ${NANOMDM_API_KEY}
@@ -313,7 +313,7 @@ services:
     read_only: true
     profiles:
       - backup
-    env_file: .env
+    env_file: ${DAY2_ENV_FILE:-.env}
     environment:
       POSTGRES_HOST: postgres
       BACKUP_SIGNING_KEY_FILE: /secrets/backup-signing.key
