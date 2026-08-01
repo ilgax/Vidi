@@ -54,6 +54,32 @@
       "blocked": "blocked",
       "empty": "No queries recorded today."
     },
+    "analytics": {
+      "title": "DNS activity",
+      "description": "A timezone-aware view of allowed and blocked DNS queries, refreshed as new logs arrive.",
+      "range_today": "Today",
+      "range_7d": "7 Days",
+      "range_label": "Range",
+      "queries": "queries",
+      "allowed": "Allowed",
+      "blocked": "Blocked",
+      "all": "All",
+      "breakdown": "Block breakdown",
+      "breakdown_description": "Every blocked query is counted once by its primary category, manual rule, or other metadata.",
+      "breakdown_chart_label": "Blocked DNS queries by category",
+      "top_domains": "Top domains",
+      "top_domains_description": "Most queried domains in the selected range.",
+      "manual": "Manual rule",
+      "other": "Other",
+      "active_filter": "Filtering live rows",
+      "clear": "Clear",
+      "selected": "Selected",
+      "chart_label": "DNS activity over time",
+      "empty": "No DNS activity in this window.",
+      "other_apps": "Other apps",
+      "all_apps": "All apps",
+      "percent": "Percent"
+    },
     "alerts": {
       "title": "Recent Alerts",
       "view_all": "View all →"
@@ -309,6 +335,9 @@
     }
   },
   "device_detail": {
+    "breadcrumbs": {
+      "students": "Students"
+    },
     "title": "Device Details",
     "info": {
       "name": "Name",
@@ -387,6 +416,18 @@
       "foreground": "Foreground time",
       "no_usage": "No foreground app usage was reported for this school day.",
       "empty": "No recent screen-time snapshot. Nothing is collected until you request one.",
+      "analytics": {
+        "title": "Screen-time analytics",
+        "description": "The latest requested snapshot, showing the eight longest entries and the remaining usage as other apps.",
+        "other_apps": "Other apps",
+        "all_apps": "All apps",
+        "percent": "Percent",
+        "selected": "Selected",
+        "clear": "Clear",
+        "chart_label": "Screen-time usage by app",
+        "empty": "No app usage is available in this snapshot."
+      },
+      "duration_less_than_minute": "<1m",
       "duration_hours": "{hours}h {minutes}m",
       "duration_minutes": "{minutes}m",
       "err_load": "Failed to load screen time.",

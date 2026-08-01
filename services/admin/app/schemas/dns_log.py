@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -36,7 +37,33 @@ class DomainStat(BaseModel):
     blocked_count: int
 
 
+class DNSActivityBucket(BaseModel):
+    start: datetime
+    total: int
+    allowed: int
+    blocked: int
+
+
+class DNSBlockBreakdown(BaseModel):
+    kind: Literal["category", "manual", "other"]
+    category_id: str | None
+    count: int
+
+
+class DNSChart(BaseModel):
+    window: Literal["today", "7d"]
+    timezone: str
+    range_start: datetime
+    range_end: datetime
+    generated_at: datetime
+    granularity: Literal["hour", "day"]
+    through_log_id: int | None
+    activity: list[DNSActivityBucket]
+    breakdown: list[DNSBlockBreakdown]
+
+
 class DNSStats(BaseModel):
     total: int
     blocked: int
     top_domains: list[DomainStat]
+    chart: DNSChart | None = None

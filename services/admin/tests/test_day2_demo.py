@@ -176,6 +176,7 @@ def test_day2_cli_never_rotates_existing_values_and_resets_only_day2_data():
 
 def test_dashboard_and_android_debug_use_the_day2_gateway_only_in_development():
     vite = (_root() / "dashboard" / "vite.config.ts").read_text(encoding="utf-8")
+    compose = (_root() / "docker-compose.dev.yml").read_text(encoding="utf-8")
     gradle = (_root() / "android" / "app" / "build.gradle.kts").read_text(
         encoding="utf-8"
     )
@@ -183,8 +184,66 @@ def test_dashboard_and_android_debug_use_the_day2_gateway_only_in_development():
     assert "VIDI_DEV_GATEWAY_URL" in vite
     assert "http://localhost:8000" in vite
     assert "'/api': gateway" in vite
+    assert "usePolling: env.VIDI_DEV_POLLING === 'true'" in vite
+    assert 'VIDI_DEV_POLLING: "true"' in compose
     assert "http://10.0.2.2:8000/" in gradle
     assert "https://panel.sayackac.net/" in gradle
+
+
+def test_day45_dns_labels_and_status_badges_are_human_readable_and_spaced():
+    locales = _root() / "dashboard" / "src" / "i18n" / "locales"
+    category_ids = {
+        "abuse",
+        "ads",
+        "crypto",
+        "drugs",
+        "facebook",
+        "fraud",
+        "gambling",
+        "malware",
+        "phishing",
+        "piracy",
+        "porn",
+        "ransomware",
+        "redirect",
+        "scam",
+        "tiktok",
+        "torrent",
+        "tracking",
+        "twitter",
+    }
+    for locale_name in ("en", "tr"):
+        messages = json.loads(
+            (locales / f"{locale_name}.json").read_text(encoding="utf-8")
+        )
+        categories = messages["blocks"]["categories"]
+        assert set(categories["names"]) == category_ids
+        assert set(categories["modes"]) == {"inherit", "on", "off"}
+        assert all(value.strip() for value in categories["names"].values())
+        assert all(value.strip() for value in categories["modes"].values())
+
+    views = _root() / "dashboard" / "src" / "views"
+    for view_name in ("HomeView.vue", "StudentDetailView.vue", "DeviceDetailView.vue"):
+        source = (views / view_name).read_text(encoding="utf-8")
+        assert "l.block_categories?.length" in source
+        assert 'items-center gap-2"' in source
+
+
+def test_device_breadcrumb_is_localized_in_every_supported_locale():
+    locales = _root() / "dashboard" / "src" / "i18n" / "locales"
+
+    for locale_name in ("en", "tr"):
+        messages = json.loads(
+            (locales / f"{locale_name}.json").read_text(encoding="utf-8")
+        )
+        assert messages["device_detail"]["breadcrumbs"]["students"].strip()
+
+    device_view = (
+        _root() / "dashboard" / "src" / "views" / "DeviceDetailView.vue"
+    ).read_text(encoding="utf-8")
+    assert "{{ studentName }}" in device_view
+    assert "[student.name, student.surname]" in device_view
+    assert "sRes.data.data.email" not in device_view
 
 
 def test_android_day2_readiness_is_immediate_and_resumable():

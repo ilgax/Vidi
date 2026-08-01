@@ -202,6 +202,18 @@ V158: The headless Day 4-5 emulator smoke completes its denial, repair, offline 
 V159: Android derives foreground duration from `UsageEvents` bounded to the server-provided range, carries pre-range foreground state into the boundary, closes open sessions at the range end or shutdown, and tests real API 26-28 and API 29-35 event constants rather than asserting a numeric SDK range tautology.
 V160: The final staged Day 4-5 scope is canonical under repository pre-commit formatters; hook rewrites are reviewed, restaged, and reverified before the signed commit is created.
 V161: Every intentional Go blank import carries an inline purpose comment accepted by the repository's `revive` CI configuration.
+V162: The Docker-hosted development dashboard polls its bind-mounted source so committed locale and UI changes cannot remain hidden behind stale Vite modules; English and Turkish expose every category name and mode used by DNS views.
+V163: Every live DNS category badge is separated from its allowed/blocked status badge by at least Tailwind `gap-2` in Home, student, and device views.
+V164: Every supported dashboard locale defines the device-detail student breadcrumb so the enrolled-device drill-down renders a visible localized return link without an i18n warning.
+V165: Device-detail breadcrumbs label the owning student from the API's `name` and `surname` fields, falling back to the student ID instead of rendering an empty link.
+V166: DNS chart windows are bounded by the configured school timezone: `today` returns the complete zero-filled local-calendar day in hourly buckets, while `7d` returns zero-filled local-calendar-day buckets for the current day plus the prior six days; query counts remain cut off at `generated_at`.
+V167: Every chart aggregate and top-domain row uses one captured `through_log_id` cutoff; `range_end` is the exclusive school-calendar period boundary while `generated_at` is the query cutoff, so dashboard WebSocket events above the ID cutoff but inside the active period are reapplied immediately after fetches and a one-minute refresh reconciles drift.
+V168: DNS block breakdown counts every blocked query exactly once: an explicit manual rule wins even when category metadata is present, otherwise the first stored known category is primary, and missing or unknown metadata is `other`; breakdown counts equal the blocked total.
+V169: Optional chart aggregation preserves the existing DNS statistics response, device/student filters, teacher ownership, dev visibility, rate limit, and non-chart callers; `window` rejects simultaneous `since` or `until` values.
+V170: Device screen-time graphs use only the latest teacher-requested aggregate snapshot, show the eight longest entries plus an `other_apps` remainder, retain the exact application table, render positive sub-minute usage as less than one minute instead of zero, and never imply history or continuous collection.
+V171: Dashboard charts are native responsive SVG with English/Turkish labels, light/dark styling, keyboard-accessible exact-value tooltips, text/table equivalents, visible focus, empty states, and reduced-motion behavior without a production chart dependency.
+V172: Overview range changes update totals, activity, breakdown, and top domains together; chart legend and segment selections filter the bounded live DNS buffer while paused-table state never pauses aggregate updates.
+V173: DNS activity lines and stacked fills use shape-preserving cubic interpolation that passes through every exact bucket value without overshoot, crossing the baseline, or changing tooltip hit targets.
 
 §T
 id|status|task|cites
@@ -268,6 +280,10 @@ T60|x|restore the proxy CI artifact boundary and rootless runtime parity|V75,V78
 T61|x|build repeatable Android emulator demo workflow|V69,V73,V81,V82,V83,V84,V85,V86,V87,V88,V89,V90,V91,V92,V93,V94,V95,V96,V97,V98,V99,V100,V101,V102,V103,V104,V105,V106,I.dev,I.android,I.web,I.core,I.dns
 T62|x|harden Android protection health and command recovery|V107,V108,V109,V110,V111,V112,V113,V114,V115,V116,V117,V118,V119,V120,V121,V122,C17,I.admin,I.core,I.android,I.web,I.dev,I.backup,I.ops
 T63|x|add on-demand screen time and category filtering|V123,V124,V125,V126,V127,V128,V129,V130,V131,V132,V133,V134,V135,V136,V137,V138,V139,V140,V141,V142,V143,V144,V145,V146,V147,V148,V149,V150,V151,V152,V153,V154,V155,V156,V157,V158,V159,V160,V161,C18,C19,C20,I.admin,I.core,I.android,I.dns,I.web,I.compose,I.ci,I.backup,I.ops
+T64|x|repair development locale reload and DNS status badge spacing|V162,V163,I.web,I.dev
+T65|x|restore localized and named device-detail breadcrumbs found by live browser audit|V164,V165,I.web,I.dev
+T66|x|add premium DNS and screen-time analytics graphs|V166,V167,V168,V169,V170,V171,V172,I.admin,I.web,I.dev
+T67|x|smooth DNS activity graph interpolation|V171,V173,I.web
 
 §B
 id|date|cause|fix
@@ -445,3 +461,9 @@ B171|2026-08-01|the Android collector used interval-expanded `queryUsageStats` b
 B172|2026-08-01|the first signed-commit attempt reached the repository hooks and Ruff reformatted three staged Python files, so the commit stopped before the canonical formatter output was restaged|V160
 B173|2026-08-01|running pre-commit across every repository file surfaced unrelated legacy Ruff violations and broadly reformatted eleven out-of-scope Admin files; those hook-created edits were discarded and final hooks were scoped to the staged change|V160
 B174|2026-08-01|GitHub's Core golangci-lint rejected the intentional timezone-data blank import because `revive` requires an inline purpose comment|V161
+B175|2026-08-01|Docker Desktop bind-mount changes were visible inside the dashboard container but Vite kept serving its pre-Day-4 locale module, while live DNS category and status badges used only `gap-1`|V162,V163
+B176|2026-08-01|the device-detail view requested an undefined breadcrumb key, leaving its student return link blank and emitting an i18n warning|V164
+B177|2026-08-01|the device-detail breadcrumb read a nonexistent student `email` field even though the API returns `name` and `surname`, producing an empty owner link|V165
+B178|2026-08-01|DNS chart `range_end` equaled snapshot generation time, so WebSocket queries arriving seconds later appeared in the live table but not the graph until periodic reconciliation|V167
+B179|2026-08-01|live DNS reconciliation classified a manual block with category metadata as a category even though the authoritative aggregate gives explicit manual rules precedence|V168
+B180|2026-08-01|positive sub-minute screen-time data rendered as `0m` beside a nonzero percentage, making the chart look internally contradictory|V170
