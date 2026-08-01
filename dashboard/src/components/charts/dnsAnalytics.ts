@@ -1,6 +1,8 @@
 import en from '../../i18n/locales/en.json'
 import {sameBreakdownSelection} from './dnsChartMath'
 import type {
+  DnsActivityPoint,
+  DnsChartData,
   DnsBreakdownItem,
   DnsBreakdownSelection,
   DnsLogEntry,
@@ -14,6 +16,24 @@ export const DNS_SEEN_ID_LIMIT = 400
 
 const categoryNames = en.blocks.categories.names as Record<string, string>
 export const KNOWN_DNS_CATEGORY_IDS: ReadonlySet<string> = new Set(Object.keys(categoryNames))
+
+export function visibleDnsActivity(
+  chart: Pick<DnsChartData, 'window' | 'generated_at' | 'activity'>,
+): readonly DnsActivityPoint[] {
+  if (chart.window !== 'today') return chart.activity
+
+  const cutoff = Date.parse(chart.generated_at)
+  if (!Number.isFinite(cutoff)) return chart.activity
+
+  let visibleCount = 0
+  for (const point of chart.activity) {
+    const bucketStart = Date.parse(point.start)
+    if (!Number.isFinite(bucketStart)) return chart.activity
+    if (bucketStart > cutoff) break
+    visibleCount += 1
+  }
+  return chart.activity.slice(0, visibleCount)
+}
 
 function finiteCount(value: number | null | undefined): number {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0
@@ -167,6 +187,7 @@ export function applyLiveDnsLog(
   if (bucketIndex === -1) return stats
 
   const selection = classifyDnsLog(log, knownCategories)
+  const generatedAt = Date.parse(stats.chart.generated_at)
   const activity = stats.chart.activity.map((bucket, index) => index === bucketIndex
     ? {
         ...bucket,
@@ -183,6 +204,7 @@ export function applyLiveDnsLog(
     top_domains: updateTopDomains(stats.top_domains, log),
     chart: {
       ...stats.chart,
+      generated_at: !Number.isFinite(generatedAt) || timestamp > generatedAt ? log.queried_at : stats.chart.generated_at,
       through_log_id: Math.max(finiteCount(stats.chart.through_log_id), log.id),
       activity,
       breakdown: selection ? updateBreakdown(stats.chart.breakdown, selection) : stats.chart.breakdown,

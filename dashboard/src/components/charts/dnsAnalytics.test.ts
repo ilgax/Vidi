@@ -6,6 +6,7 @@ import {
   filterDnsLogs,
   mergeRecentDnsLogs,
   rememberDnsLogId,
+  visibleDnsActivity,
 } from './dnsAnalytics'
 import type {DnsLogEntry, DnsStatsSnapshot} from './types'
 
@@ -38,6 +39,8 @@ function snapshot(): DnsStatsSnapshot {
       activity: [
         {start: '2026-08-01T00:00:00Z', total: 4, allowed: 3, blocked: 1},
         {start: '2026-08-01T01:00:00Z', total: 0, allowed: 0, blocked: 0},
+        {start: '2026-08-01T02:00:00Z', total: 0, allowed: 0, blocked: 0},
+        {start: '2026-08-01T23:00:00Z', total: 0, allowed: 0, blocked: 0},
       ],
       breakdown: [{kind: 'category', category_id: 'adult', count: 1}],
     },
@@ -89,5 +92,26 @@ describe('DNS analytics reconciliation', () => {
     expect(rememberDnsLogId(seen, order, 6, 2)).toBe(true)
     expect([...seen]).toEqual([5, 6])
     expect(eventsAfterCutoff([log({id: 13}), log({id: 11}), log({id: 13, domain: 'latest.test'}), log({id: 10})], 10).map((item) => [item.id, item.domain])).toEqual([[11, 'example.test'], [13, 'latest.test']])
+  })
+
+  it('V178 hides future today buckets while retaining the full seven-day series', () => {
+    const today = snapshot()
+    expect(visibleDnsActivity(today.chart).map((point) => point.start)).toEqual([
+      '2026-08-01T00:00:00Z',
+      '2026-08-01T01:00:00Z',
+    ])
+
+    const sevenDays = {...today.chart, window: '7d' as const}
+    expect(visibleDnsActivity(sevenDays)).toHaveLength(today.chart.activity.length)
+  })
+
+  it('V178 advances the visible today cutoff when a newer live event is accepted', () => {
+    const updated = applyLiveDnsLog(snapshot(), log({
+      id: 12,
+      queried_at: '2026-08-01T02:30:00Z',
+    }), knownCategories)
+
+    expect(updated.chart.generated_at).toBe('2026-08-01T02:30:00Z')
+    expect(visibleDnsActivity(updated.chart).at(-1)?.start).toBe('2026-08-01T02:00:00Z')
   })
 })
