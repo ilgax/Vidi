@@ -119,7 +119,7 @@ async function fetchMetrics() {
       data.value = res.data.data
     }
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('metrics.script.err_load'))
+    toast.add(t('metrics.script.err_load'))
   } finally {
     loading.value = false
   }

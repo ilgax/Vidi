@@ -46,13 +46,13 @@
                 >
                   {{ d.name ?? d.udid }}
                 </RouterLink>
-                <span :class="statusBadge(d.status)">{{ d.status }}</span>
+                  <span :class="statusBadge(d.status)">{{ deviceStatusLabel(d.status) }}</span>
               </div>
               <div class="grid grid-cols-2 gap-y-3 gap-x-2 text-xs">
                 <div class="text-slate-500 dark:text-slate-400">{{ $t('student_detail.devices.platform') }} <span class="font-medium text-slate-900 dark:text-slate-100 capitalize">{{ d.platform }}</span></div>
                 <div class="text-slate-500 dark:text-slate-400">{{ $t('student_detail.devices.last_checkin') }} <span class="font-medium text-slate-900 dark:text-slate-100">{{ d.last_checkin ? fmtDate(d.last_checkin) : $t('student_detail.devices.never') }}</span></div>
-                <div class="text-slate-500 dark:text-slate-400">{{ $t('student_detail.devices.asn') }} <span class="font-medium text-slate-900 dark:text-slate-100">{{ d.last_asn ?? 'N/A' }}</span></div>
-                <div class="text-slate-500 dark:text-slate-400">{{ $t('student_detail.devices.ip_type') }} <span class="font-medium text-slate-900 dark:text-slate-100">{{ d.last_ip_type ?? 'N/A' }}</span></div>
+              <div class="text-slate-500 dark:text-slate-400">{{ $t('student_detail.devices.asn') }} <span class="font-medium text-slate-900 dark:text-slate-100">{{ d.last_asn ?? $t('app.not_available') }}</span></div>
+              <div class="text-slate-500 dark:text-slate-400">{{ $t('student_detail.devices.ip_type') }} <span class="font-medium text-slate-900 dark:text-slate-100">{{ ipTypeLabel(d.last_ip_type) }}</span></div>
               </div>
               <div class="flex items-center gap-3 pt-1">
                 <span v-if="d.blocked_count > 0" class="badge-red">{{ d.blocked_count }} {{ $t('student_detail.devices.blocked') }}</span>
@@ -87,7 +87,7 @@
                 </div>
                 <div class="text-xs font-medium text-slate-500 dark:text-slate-400">{{ fmtDays(s.days_of_week) }}</div>
               </div>
-              <button @click="deleteSchedule(s.id)" class="text-slate-400 hover:text-rose-500 transition-colors p-2" title="Delete Schedule">
+              <button @click="deleteSchedule(s.id)" class="text-slate-400 hover:text-rose-500 transition-colors p-2" :title="$t('student_detail.schedules.delete')" :aria-label="$t('student_detail.schedules.delete')">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                 </svg>
@@ -209,15 +209,16 @@
             <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-3">{{ $t('student_detail.schedules.modal.days') }}</label>
             <div class="flex flex-wrap justify-between gap-2">
               <button
-                v-for="[val, label] in DAY_LABELS"
+                v-for="val in DAY_ORDER"
                 :key="val"
                 @click="toggleDay(val)"
+                :aria-label="fullDayLabel(val)"
                 class="w-10 h-10 text-xs font-semibold rounded-full border transition-all shadow-sm"
                 :class="newDays.includes(val)
                   ? 'bg-blue-600 dark:bg-blue-500 text-white border-blue-600 dark:border-blue-500 ring-2 ring-blue-600/20 ring-offset-1 dark:ring-offset-slate-900'
                   : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-600'"
               >
-                {{ label }}
+                {{ dayLabel(val) }}
               </button>
             </div>
           </div>
@@ -293,8 +294,8 @@ interface Alert {
   triggered_at: string
 }
 
-const DAY_LABELS = [[1,'M'],[2,'T'],[3,'W'],[4,'T'],[5,'F'],[6,'S'],[0,'S']] as const
-const DAY_NAME: Record<number, string> = {0:'Sun',1:'Mon',2:'Tue',3:'Wed',4:'Thu',5:'Fri',6:'Sat'}
+const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const
+const DAY_KEYS: Record<number, string> = {0: 'sun', 1: 'mon', 2: 'tue', 3: 'wed', 4: 'thu', 5: 'fri', 6: 'sat'}
 
 const route = useRoute()
 const id = route.params.id as string
@@ -393,7 +394,7 @@ async function load() {
     dnsLogs.value = lRes.data.data.items || []
     alerts.value = (aRes.data.data as Alert[]).filter(a => devices.value.some(d => d.id === a.device_id))
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('student_detail.script.err_load'))
+    toast.add(t('student_detail.script.err_load'))
   } finally {
     loading.value = false
   }
@@ -406,7 +407,7 @@ async function unenroll(deviceId: string) {
     await api.delete(`/teacher/devices/${deviceId}`)
     devices.value = devices.value.filter(d => d.id !== deviceId)
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('student_detail.script.err_unenroll'))
+    toast.add(t('student_detail.script.err_unenroll'))
   } finally {
     actingId.value = null
   }
@@ -445,7 +446,7 @@ async function saveSchedule() {
     const { data } = await api.get('/teacher/schedules')
     schedules.value = (data.data as Schedule[]).filter(s => s.student_id === id)
   } catch (e: any) {
-    scheduleError.value = e.response?.data?.detail ?? t('student_detail.script.err_save_sch')
+    scheduleError.value = t('student_detail.script.err_save_sch')
   } finally {
     addingSchedule.value = false
   }
@@ -456,16 +457,23 @@ async function deleteSchedule(scheduleId: string) {
     await api.delete(`/teacher/schedules/${scheduleId}`)
     schedules.value = schedules.value.filter(s => s.id !== scheduleId)
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('student_detail.script.err_del_sch'))
+    toast.add(t('student_detail.script.err_del_sch'))
   }
 }
 
 function fmtDays(days: number[]): string {
-  const order = DAY_LABELS.map(([v]) => v)
   return [...days]
-    .sort((a, b) => order.indexOf(a as 0 | 1 | 2 | 3 | 4 | 5 | 6) - order.indexOf(b as 0 | 1 | 2 | 3 | 4 | 5 | 6))
-    .map(d => DAY_NAME[d])
+    .sort((a, b) => DAY_ORDER.indexOf(a as 0 | 1 | 2 | 3 | 4 | 5 | 6) - DAY_ORDER.indexOf(b as 0 | 1 | 2 | 3 | 4 | 5 | 6))
+    .map(dayLabel)
     .join(', ')
+}
+
+function dayLabel(day: number): string {
+  return t(`days.short.${DAY_KEYS[day]}`)
+}
+
+function fullDayLabel(day: number): string {
+  return t(`days.full.${DAY_KEYS[day]}`)
 }
 
 function blockRate(stats: DNSStats): string {
@@ -479,7 +487,7 @@ async function acknowledgeAlert(alertId: string) {
     await api.put(`/teacher/alerts/${alertId}`, { acknowledged: true })
     alerts.value = alerts.value.filter(a => a.id !== alertId)
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('student_detail.script.err_ack'))
+    toast.add(t('student_detail.script.err_ack'))
   } finally {
     actingId.value = null
   }
@@ -497,6 +505,14 @@ function statusBadge(status: string): string {
     removed: 'badge-gray',
   }
   return map[status] ?? 'badge-gray'
+}
+
+function deviceStatusLabel(status: string): string {
+  return t(`app.device_status.${status}`, status)
+}
+
+function ipTypeLabel(ipType: string | null): string {
+  return ipType ? t(`app.ip_types.${ipType}`, ipType) : t('app.not_available')
 }
 
 onMounted(() => {

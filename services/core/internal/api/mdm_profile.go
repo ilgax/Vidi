@@ -172,7 +172,7 @@ func HandleMdmProfile(w http.ResponseWriter, r *http.Request) {
 	slog.Info("profile downloaded", "token_id", tokenID, "student_id", studentID, "pre_device_id", preDeviceID)
 
 	w.Header().Set("Content-Type", "application/x-apple-aspen-config")
-	w.Header().Set("Content-Disposition", `attachment; filename="sayackacnet.mobileconfig"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="vidi.mobileconfig"`)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(profileXML))
 }
@@ -277,7 +277,7 @@ func getProfileStrings(lang string) profileStrings {
 		return profileStrings{
 			mdmDisplayName:      "Cihaz Yönetimi",
 			mdmDescription:      "Cihazı uzaktan izleme için kaydeder.",
-			profileDisplayName:  "Sayaç Kaç Net — %s",
+			profileDisplayName:  "Vidi — %s",
 			profileDescription:  "Öğrenci cihazı izleme servisi. Bu profilin kaldırılması eğitmeninize anında bildirim gönderir.",
 			dnsDisplayName:      "İzleme DNS",
 			dnsDescription:      "Cihaz DNS trafiğini izleme sunucusu üzerinden yönlendirir.",
@@ -288,7 +288,7 @@ func getProfileStrings(lang string) profileStrings {
 	return profileStrings{
 		mdmDisplayName:      "Device Management",
 		mdmDescription:      "Enrolls the device for remote monitoring.",
-		profileDisplayName:  "Sayaç Kaç Net — %s",
+		profileDisplayName:  "Vidi — %s",
 		profileDescription:  "Student device monitoring service. Removing this profile immediately alerts your teacher.",
 		dnsDisplayName:      "Monitoring DNS",
 		dnsDescription:      "Routes device DNS through the monitoring server.",

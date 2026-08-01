@@ -70,11 +70,11 @@
         <div class="grid grid-cols-2 gap-4">
           <div>
             <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('students.modal.first_name') }}</label>
-            <input v-model="newName" type="text" class="input shadow-sm" placeholder="John" />
+            <input v-model="newName" type="text" class="input shadow-sm" :placeholder="$t('students.modal.first_name_placeholder')" />
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('students.modal.last_name') }}</label>
-            <input v-model="newSurname" type="text" class="input shadow-sm" placeholder="Doe" />
+            <input v-model="newSurname" type="text" class="input shadow-sm" :placeholder="$t('students.modal.last_name_placeholder')" />
           </div>
         </div>
         <p v-if="createError" class="text-sm font-medium text-rose-600 dark:text-rose-400">{{ createError }}</p>
@@ -144,7 +144,7 @@ async function load() {
     const { data } = await api.get('/teacher/students')
     students.value = data.data
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('students.script.err_load'))
+    toast.add(t('students.script.err_load'))
   } finally {
     loading.value = false
   }
@@ -164,7 +164,7 @@ async function createStudent() {
     newSurname.value = ''
     await load()
   } catch (e: any) {
-    createError.value = e.response?.data?.detail ?? t('students.script.err_create')
+    createError.value = t('students.script.err_create')
   } finally {
     creating.value = false
   }
@@ -177,7 +177,7 @@ async function deleteStudent(id: string) {
     await api.delete(`/teacher/students/${id}`)
     await load()
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('students.script.err_delete'))
+    toast.add(t('students.script.err_delete'))
   } finally {
     deleting.value = null
   }

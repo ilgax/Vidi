@@ -31,7 +31,7 @@
       <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 md:p-6 space-y-4">
         <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
           <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('device_detail.title') }}</h3>
-          <span :class="statusBadge(device.status)">{{ device.status }}</span>
+            <span :class="statusBadge(device.status)">{{ deviceStatusLabel(device.status) }}</span>
         </div>
         <dl class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-5 text-sm pt-2">
           <div>
@@ -91,7 +91,7 @@
           </div>
           <div>
             <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.ip_type') }}</dt>
-            <dd class="font-medium text-slate-900 dark:text-slate-100">{{ device.last_ip_type ?? $t('device_detail.info.none') }}</dd>
+            <dd class="font-medium text-slate-900 dark:text-slate-100">{{ ipTypeLabel(device.last_ip_type) }}</dd>
           </div>
           <div>
             <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.asn') }}</dt>
@@ -141,7 +141,8 @@
                     <button
                       @click="triggerFileUpload"
                       class="absolute right-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition-colors p-1"
-                      title="Upload image"
+                      :title="$t('device_detail.remote.upload_image')"
+                      :aria-label="$t('device_detail.remote.upload_image')"
                     >
                       <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
@@ -652,7 +653,7 @@ async function lockDevice() {
       data.data.command_delivery === 'pending_reconciliation' ? 'info' : 'success',
     )
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('device_detail.script.err_lock'))
+    toast.add(t('device_detail.script.err_lock'))
   } finally {
     locking.value = false
   }
@@ -672,7 +673,7 @@ async function handleFileUpload(event: Event) {
     })
     lockImageUrl.value = data.data
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('device_detail.script.err_upload'))
+    toast.add(t('device_detail.script.err_upload'))
   } finally {
     locking.value = false
   }
@@ -696,7 +697,7 @@ async function unlockDevice() {
       data.data.command_delivery === 'pending_reconciliation' ? 'info' : 'success',
     )
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('device_detail.script.err_unlock'))
+    toast.add(t('device_detail.script.err_unlock'))
   } finally {
     locking.value = false
   }
@@ -733,7 +734,7 @@ async function fetchScreenTime(showError = true) {
     screenTimeDisconnected.value = false
   } catch (error: any) {
     if (screenTime.value?.pending_request) screenTimeDisconnected.value = true
-    if (showError) toast.add(error.response?.data?.detail ?? t('device_detail.screen_time.err_load'))
+    if (showError) toast.add(t('device_detail.screen_time.err_load'))
   } finally {
     screenTimeLoading.value = false
     syncScreenTimePolling()
@@ -755,7 +756,7 @@ async function requestScreenTime() {
     )
     await fetchScreenTime(false)
   } catch (error: any) {
-    toast.add(error.response?.data?.detail ?? t('device_detail.screen_time.err_request'))
+    toast.add(t('device_detail.screen_time.err_request'))
   } finally {
     requestingScreenTime.value = false
   }
@@ -791,7 +792,7 @@ async function load() {
     dnsLogs.value = items
     dnsCursor.value = next_cursor
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('device_detail.script.err_load'))
+    toast.add(t('device_detail.script.err_load'))
   } finally {
     loading.value = false
   }
@@ -818,7 +819,7 @@ async function saveGrace() {
     device.value.grace_period_mins = data.data.grace_period_mins
     editingGrace.value = false
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('device_detail.script.err_grace'))
+    toast.add(t('device_detail.script.err_grace'))
   } finally {
     savingGrace.value = false
   }
@@ -840,7 +841,7 @@ async function acknowledgeAlert(alertId: string) {
     await api.put(`/teacher/alerts/${alertId}`, { acknowledged: true })
     alerts.value = alerts.value.filter(a => a.id !== alertId)
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('device_detail.script.err_ack'))
+    toast.add(t('device_detail.script.err_ack'))
   }
 }
 
@@ -856,6 +857,14 @@ function statusBadge(status: string): string {
     removed: 'badge-gray',
   }
   return map[status] ?? 'badge-gray'
+}
+
+function deviceStatusLabel(status: string): string {
+  return t(`app.device_status.${status}`, status)
+}
+
+function ipTypeLabel(ipType: string | null): string {
+  return ipType ? t(`app.ip_types.${ipType}`, ipType) : t('device_detail.info.none')
 }
 
 onMounted(() => {

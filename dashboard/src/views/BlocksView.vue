@@ -120,10 +120,10 @@
       </div>
 
       <div v-if="blocks.length > pageSize" class="flex items-center justify-between">
-        <p class="text-sm text-slate-500 dark:text-slate-400">{{ $t('pagination.showing') }} {{ (page - 1) * pageSize + 1 }} {{ $t('pagination.to') }} {{ Math.min(page * pageSize, blocks.length) }} {{ $t('pagination.of') }} {{ blocks.length }}</p>
+          <p class="text-sm text-slate-500 dark:text-slate-400">{{ $t('pagination.range', {start: (page - 1) * pageSize + 1, end: Math.min(page * pageSize, blocks.length), total: blocks.length}) }}</p>
         <div class="flex space-x-2">
-          <button @click="page--" :disabled="page === 1" class="btn-secondary px-3 py-1 text-sm disabled:opacity-50">{{ $t('pagination.prev') }}</button>
-          <button @click="page++" :disabled="page * pageSize >= blocks.length" class="btn-secondary px-3 py-1 text-sm disabled:opacity-50">{{ $t('pagination.next') }}</button>
+            <button @click="page--" :disabled="page === 1" class="btn-secondary px-3 py-1 text-sm disabled:opacity-50">{{ $t('btn.prev') }}</button>
+            <button @click="page++" :disabled="page * pageSize >= blocks.length" class="btn-secondary px-3 py-1 text-sm disabled:opacity-50">{{ $t('btn.next') }}</button>
         </div>
       </div>
     </template>
@@ -177,7 +177,7 @@ async function load() {
     blocks.value = blockResponse.data.data
     students.value = studentResponse.data.data
   } catch (error: any) {
-    toast.add(error.response?.data?.detail ?? t('blocks.script.err_load'))
+    toast.add(t('blocks.script.err_load'))
   } finally {
     loading.value = false
   }
@@ -190,7 +190,7 @@ async function loadCategories() {
     const response = await api.get(`/teacher/categories${params}`)
     categories.value = response.data.data
   } catch (error: any) {
-    toast.add(error.response?.data?.detail ?? t('blocks.categories.err_load'))
+    toast.add(t('blocks.categories.err_load'))
   } finally {
     categoryLoading.value = false
   }
@@ -208,7 +208,7 @@ async function updateCategory(category: CategoryPolicy, mode: PolicyMode) {
     await api.put(`/teacher/categories/${category.id}`, payload)
     await loadCategories()
   } catch (error: any) {
-    toast.add(error.response?.data?.detail ?? t('blocks.categories.err_update'))
+    toast.add(t('blocks.categories.err_update'))
   } finally {
     categoryUpdating.value = ''
   }
@@ -233,7 +233,7 @@ async function addRule() {
     newDomain.value = ''
     await load()
   } catch (error: any) {
-    addError.value = error.response?.data?.detail ?? t('blocks.script.err_add')
+    addError.value = t('blocks.script.err_add')
   } finally {
     adding.value = false
   }
@@ -245,7 +245,7 @@ async function deleteRule(id: string) {
     await api.delete(`/teacher/blocks/${id}`)
     await load()
   } catch (error: any) {
-    toast.add(error.response?.data?.detail ?? t('blocks.script.err_remove'))
+    toast.add(t('blocks.script.err_remove'))
   }
 }
 

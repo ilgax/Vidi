@@ -20,9 +20,9 @@
               <circle cx="12" cy="12" r="3"/>
             </svg>
           </div>
-          <span class="font-bold text-slate-800 dark:text-slate-100 tracking-tight text-sm">Vidi Monitor</span>
+          <span class="font-bold text-slate-800 dark:text-slate-100 tracking-tight text-sm">Vidi</span>
         </div>
-        <button @click="sidebarOpen = false" class="lg:hidden text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
+        <button @click="sidebarOpen = false" class="lg:hidden text-slate-400 hover:text-slate-600 dark:hover:text-slate-200" :aria-label="$t('app.close_navigation')">
           <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
           </svg>
@@ -46,19 +46,20 @@
         </button>
         <div class="flex items-center justify-between mt-4">
           <div class="flex items-center gap-2">
-            <span v-if="wsStore.status === 'connected'" class="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" title="Connected"></span>
-            <svg v-else-if="wsStore.status === 'connecting'" class="animate-spin h-3 w-3 text-amber-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" title="Connecting">
+            <span v-if="wsStore.status === 'connected'" class="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" :title="$t('app.connected')"></span>
+            <svg v-else-if="wsStore.status === 'connecting'" class="animate-spin h-3 w-3 text-amber-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" :title="$t('app.connecting')">
               <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
               <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
             </svg>
-            <span v-else class="h-2 w-2 rounded-full bg-rose-500" title="Disconnected"></span>
+            <span v-else class="h-2 w-2 rounded-full bg-rose-500" :title="$t('app.disconnected')"></span>
             <span class="text-xs text-slate-500 dark:text-slate-400 capitalize font-medium">{{ $t('app.' + wsStore.status) }}</span>
             <button v-if="wsStore.status === 'disconnected'" @click="auth.token && wsStore.connect(auth.token)" class="text-[10px] uppercase tracking-wider font-bold text-blue-600 hover:underline">{{ $t('app.reconnect') }}</button>
           </div>
           <button
             @click="toggle"
             class="flex items-center justify-center h-6 w-6 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
-            :title="isDark ? 'Switch to light mode' : 'Switch to dark mode'"
+            :title="$t(isDark ? 'app.switch_to_light' : 'app.switch_to_dark')"
+            :aria-label="$t(isDark ? 'app.switch_to_light' : 'app.switch_to_dark')"
           >
             <svg v-if="isDark" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="12" r="4"/>
@@ -78,7 +79,7 @@
       <div v-if="auth.impersonateUser" class="bg-amber-50 dark:bg-amber-900/30 border-b border-amber-200 dark:border-amber-800 px-6 py-3 flex flex-wrap gap-2 items-center justify-between text-sm shadow-sm">
         <span class="text-amber-800 dark:text-amber-300">
           <span class="font-bold uppercase tracking-wider text-[10px] mr-2 bg-amber-200 dark:bg-amber-800 px-1.5 py-0.5 rounded">{{ $t('app.impersonating') }}</span>
-          <strong>{{ impersonateName }}</strong> ({{ auth.impersonateUser.role }})
+          <strong>{{ impersonateName }}</strong> ({{ $t('app.roles.' + auth.impersonateUser.role) }})
         </span>
         <button @click="auth.stopImpersonating()" class="text-amber-700 dark:text-amber-400 font-medium hover:text-amber-900 dark:hover:text-amber-200 text-xs transition-colors">
           {{ $t('app.stop_impersonating') }} &times;
@@ -87,8 +88,8 @@
 
       <!-- Mobile header -->
       <div class="lg:hidden flex items-center justify-between px-5 py-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm sticky top-0 z-30">
-        <span class="font-bold text-slate-800 dark:text-slate-100 text-sm tracking-tight">Vidi Monitor</span>
-        <button @click="sidebarOpen = true" class="text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1">
+        <span class="font-bold text-slate-800 dark:text-slate-100 text-sm tracking-tight">Vidi</span>
+        <button @click="sidebarOpen = true" class="text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1" :aria-label="$t('app.open_navigation')">
           <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
           </svg>
@@ -125,6 +126,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter, RouterLink, RouterView } from 'vue-router'
+import {useI18n} from 'vue-i18n'
 import { useAuthStore } from './stores/auth'
 import { useWsStore } from './stores/ws'
 import { TOKEN_REFRESHED_EVENT } from './api'
@@ -137,6 +139,7 @@ const auth = useAuthStore()
 const wsStore = useWsStore()
 const route = useRoute()
 const router = useRouter()
+const {t} = useI18n()
 const { isDark, toggle } = useTheme()
 
 function handleTokenRefreshed(event: Event): void {
@@ -163,7 +166,7 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null
 onForegroundMessage((payload) => {
   if (toastTimer) clearTimeout(toastTimer)
   fcmToast.value = {
-    title: payload.notification?.title ?? 'Sayaç Kaç Net Alert',
+    title: payload.notification?.title ?? t('app.notification_title'),
     body: payload.notification?.body ?? '',
   }
   toastTimer = setTimeout(() => { fcmToast.value = null }, 6000)

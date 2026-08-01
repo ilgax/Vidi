@@ -233,7 +233,7 @@ async function load() {
     tokens.value = tRes.data.data
     students.value = sRes.data.data
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('tokens.script.err_load'))
+    toast.add(t('tokens.script.err_load'))
   } finally {
     loading.value = false
   }
@@ -252,7 +252,7 @@ async function issueToken() {
     issueExpiresIn.value = 15
     await load()
   } catch (e: any) {
-    issueError.value = e.response?.data?.detail ?? t('tokens.script.err_issue')
+    issueError.value = t('tokens.script.err_issue')
   } finally {
     issuing.value = false
   }
@@ -264,7 +264,7 @@ async function deleteToken(token: Token) {
     await api.delete(`/teacher/tokens/${token.id}`)
     await load()
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('tokens.script.err_delete'))
+    toast.add(t('tokens.script.err_delete'))
   }
 }
 

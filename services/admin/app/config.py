@@ -53,7 +53,7 @@ class Settings(BaseSettings):
     # WebAuthn / Passkey settings
     # RP_ID must match the domain the dashboard is served from (no port, no protocol)
     RP_ID: str = "localhost"
-    RP_NAME: str = "Sayaç Kaç Net"
+    RP_NAME: str = "Vidi"
     # RP_ORIGIN must match the exact origin the dashboard runs on (including port in dev)
     RP_ORIGIN: str = "http://localhost:5173"
 

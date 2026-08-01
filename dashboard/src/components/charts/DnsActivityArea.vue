@@ -14,7 +14,7 @@
         data-testid="dns-activity-allowed"
         @click="emit('select-status', 'allowed')"
       >
-        <span class="h-2.5 w-2.5 rounded-full bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.65)]"></span>
+        <span class="h-2.5 w-2.5 rounded-full bg-emerald-500"></span>
         {{ labels.allowed }}
       </button>
       <button
@@ -27,7 +27,7 @@
         data-testid="dns-activity-blocked"
         @click="emit('select-status', 'blocked')"
       >
-        <span class="h-2.5 w-2.5 rounded-full bg-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.6)]"></span>
+        <span class="h-2.5 w-2.5 rounded-full bg-rose-500"></span>
         {{ labels.blocked }}
       </button>
     </div>
@@ -40,73 +40,46 @@
     >
       <title :id="titleId">{{ labels.title }}</title>
       <desc :id="descriptionId">{{ labels.description }}</desc>
-      <defs>
-        <linearGradient :id="allowedGradientId" x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0%" stop-color="#0ea5e9" stop-opacity="0.9" />
-          <stop offset="100%" stop-color="#10b981" stop-opacity="0.22" />
-        </linearGradient>
-        <linearGradient :id="blockedGradientId" x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0%" stop-color="#fb7185" stop-opacity="0.9" />
-          <stop offset="100%" stop-color="#e11d48" stop-opacity="0.24" />
-        </linearGradient>
-        <filter :id="glowId" x="-30%" y="-30%" width="160%" height="160%">
-          <feGaussianBlur stdDeviation="3" result="blur" />
-          <feMerge>
-            <feMergeNode in="blur" />
-            <feMergeNode in="SourceGraphic" />
-          </feMerge>
-        </filter>
-      </defs>
-
       <g v-if="hasActivity">
         <line
-          v-for="line in gridLines"
-          :key="line"
+          v-for="tick in geometry.ticks"
+          :key="`grid-${tick.value}`"
           x1="36"
           x2="742"
-          :y1="line"
-          :y2="line"
+          :y1="tick.y"
+          :y2="tick.y"
           class="stroke-slate-200 dark:stroke-slate-700/70"
           stroke-dasharray="3 5"
         />
+        <text
+          v-for="tick in geometry.ticks"
+          :key="`label-${tick.value}`"
+          x="30"
+          :y="tick.y + 3"
+          text-anchor="end"
+          class="fill-slate-500 text-[10px] dark:fill-slate-400"
+        >{{ formatAxisValue(tick.value) }}</text>
 
         <path
-          :d="geometry.allowedArea"
-          :fill="`url(#${allowedGradientId})`"
-          :class="reducedMotion ? '' : 'transition-opacity duration-200'"
-        />
-        <path
-          :d="geometry.blockedArea"
-          :fill="`url(#${blockedGradientId})`"
-          :class="reducedMotion ? '' : 'transition-opacity duration-200'"
-        />
-        <path
-          :d="allowedLine"
+          :d="geometry.allowedLine"
           fill="none"
-          stroke="#0f9f75"
+          stroke="#10b981"
           stroke-linecap="round"
           stroke-linejoin="round"
           stroke-width="2"
-          :filter="`url(#${glowId})`"
+          :class="reducedMotion ? '' : 'transition-opacity duration-200'"
         />
         <path
-          :d="totalLine"
+          :d="geometry.blockedLine"
           fill="none"
-          stroke="#e11d48"
+          stroke="#f43f5e"
           stroke-linecap="round"
           stroke-linejoin="round"
           stroke-width="2"
-          :filter="`url(#${glowId})`"
+          :class="reducedMotion ? '' : 'transition-opacity duration-200'"
         />
 
         <g v-for="point in geometry.points" :key="point.index">
-          <circle
-            :cx="point.x"
-            :cy="point.totalY"
-            r="3"
-            class="fill-rose-500 stroke-white dark:stroke-slate-900"
-            stroke-width="1.5"
-          />
           <rect
             :x="bucketHitX(point.index)"
             y="18"
@@ -127,6 +100,25 @@
           />
         </g>
 
+        <g v-if="tooltipPoint" data-testid="dns-activity-active-point" pointer-events="none">
+          <line
+            :x1="tooltipPoint.x"
+            :x2="tooltipPoint.x"
+            y1="18"
+            y2="204"
+            class="stroke-slate-400/70 dark:stroke-slate-500/70"
+            stroke-dasharray="2 4"
+          />
+          <circle
+            :cx="tooltipPoint.x"
+            :cy="activePointY"
+            r="4"
+            :class="activeSeries === 'blocked' ? 'fill-rose-500' : 'fill-emerald-500'"
+            class="stroke-white dark:stroke-slate-900"
+            stroke-width="2"
+          />
+        </g>
+
         <text
           v-for="index in tickIndexes"
           :key="index"
@@ -142,7 +134,7 @@
         <text x="389" y="115" text-anchor="middle" class="fill-slate-500 text-sm dark:fill-slate-400">{{ labels.empty }}</text>
       </g>
 
-      <g v-if="tooltipPoint" role="tooltip" data-testid="dns-activity-tooltip">
+      <g v-if="hasActivity && tooltipPoint" role="tooltip" data-testid="dns-activity-tooltip">
         <rect
           :x="tooltipX"
           :y="tooltipY"
@@ -158,7 +150,7 @@
 
     <ul class="sr-only" :aria-label="labels.chartLabel">
       <li v-for="point in activity" :key="point.start">
-        {{ formatTick(point.start) }}: {{ formatTooltip(point) }}
+        {{ formatTick(point.start) }}: {{ labels.allowed }} {{ formatSeriesValue(point.allowed) }}; {{ labels.blocked }} {{ formatSeriesValue(point.blocked) }}
       </li>
     </ul>
   </div>
@@ -166,7 +158,7 @@
 
 <script setup lang="ts">
 import {computed, ref} from 'vue'
-import {buildActivityGeometry, smoothActivityLinePath} from './dnsChartMath'
+import {buildActivityGeometry} from './dnsChartMath'
 import type {DnsActivityPoint, DnsStatusFilter} from './types'
 import {useReducedMotion} from './useReducedMotion'
 
@@ -195,9 +187,6 @@ let instanceCount = 0
 const instanceId = ++instanceCount
 const titleId = `dns-activity-title-${instanceId}`
 const descriptionId = `dns-activity-description-${instanceId}`
-const allowedGradientId = `dns-activity-allowed-${instanceId}`
-const blockedGradientId = `dns-activity-blocked-${instanceId}`
-const glowId = `dns-activity-glow-${instanceId}`
 const reducedMotion = useReducedMotion()
 const tooltipIndex = ref<number | null>(null)
 
@@ -209,21 +198,34 @@ const geometry = computed(() => buildActivityGeometry(props.activity, {
   top: 18,
   bottom: 32,
 }))
-const hasActivity = computed(() => props.activity.some((point) => point.total > 0 || point.allowed > 0 || point.blocked > 0))
-const gridLines = [18, 80, 142, 204]
+const hasActivity = computed(() => props.activity.some((point) => (
+  (Number.isFinite(point.allowed) && point.allowed > 0)
+  || (Number.isFinite(point.blocked) && point.blocked > 0)
+)))
 const tooltipPoint = computed(() => tooltipIndex.value === null ? null : geometry.value.points[tooltipIndex.value] ?? null)
+const activeSeries = computed(() => props.activeStatus === 'blocked' ? 'blocked' : 'allowed')
+const activePointY = computed(() => {
+  if (!tooltipPoint.value) return 0
+  return activeSeries.value === 'blocked' ? tooltipPoint.value.blockedY : tooltipPoint.value.allowedY
+})
 const tooltipX = computed(() => {
   if (!tooltipPoint.value) return 0
   return Math.min(522, Math.max(40, tooltipPoint.value.x - 110))
 })
-const tooltipY = computed(() => tooltipPoint.value ? Math.max(22, tooltipPoint.value.totalY - 52) : 0)
+const tooltipY = computed(() => tooltipPoint.value ? Math.max(22, activePointY.value - 52) : 0)
 const tickIndexes = computed(() => {
   const count = geometry.value.points.length
   if (count <= 7) return Array.from({length: count}, (_, index) => index)
   return [...new Set([0, Math.floor((count - 1) / 2), count - 1])]
 })
-const allowedLine = computed(() => smoothActivityLinePath(geometry.value.points, (point) => point.allowedY))
-const totalLine = computed(() => smoothActivityLinePath(geometry.value.points, (point) => point.totalY))
+
+function formatAxisValue(value: number): string {
+  return value.toLocaleString()
+}
+
+function formatSeriesValue(value: number): string {
+  return Number.isFinite(value) ? Math.max(0, value).toLocaleString() : '0'
+}
 
 function bucketHitWidth(index: number): number {
   const points = geometry.value.points
