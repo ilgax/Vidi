@@ -29,6 +29,7 @@ data class ProtectionHealthBody(
     val notifications: String,
     val full_screen_intent: String,
     val private_dns: String,
+    val usage_access: String = "unknown",
 )
 
 @Serializable
@@ -50,6 +51,32 @@ data class DeviceRead(
 data class CheckinResponseData(
     val status: String,
     val lock: DesiredLockState? = null,
+    val screen_time_request: ScreenTimeRequest? = null,
+)
+
+@Serializable
+data class ScreenTimeRequest(
+    val id: String,
+    val range_start: String,
+    val range_end: String,
+    val expires_at: String,
+)
+
+@Serializable
+data class ScreenTimeEntryBody(
+    val package_name: String,
+    val app_label: String? = null,
+    val foreground_ms: Long,
+)
+
+@Serializable
+data class ScreenTimeCheckinBody(
+    val status: String,
+    val request_id: String,
+    val captured_at: String? = null,
+    val device_timezone: String? = null,
+    val failure_code: String? = null,
+    val apps: List<ScreenTimeEntryBody> = emptyList(),
 )
 
 @Serializable

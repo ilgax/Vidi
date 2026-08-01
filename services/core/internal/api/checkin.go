@@ -160,9 +160,19 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 		status = "unknown"
 	}
 	lock := normalizeDesiredLock(now, lockedUntil, lockMessage, lockImageURL, lockRevision)
+	pendingScreenTime, pendingErr := PendingScreenTimeRequest(r.Context(), deviceID, now)
+	if pendingErr != nil {
+		// A heartbeat remains usable for old clients if the optional screen-time
+		// tables are temporarily unavailable.
+		slog.Warn("checkin: pending screen-time lookup failed", "device_id", deviceID, "err", pendingErr)
+	}
 
 	w.Header().Set("Content-Type", "application/json")
+	data := map[string]interface{}{"status": status, "lock": lock}
+	if pendingScreenTime != nil {
+		data["screen_time_request"] = pendingScreenTime
+	}
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"data": map[string]interface{}{"status": status, "lock": lock},
+		"data": data,
 	})
 }

@@ -30,14 +30,20 @@ func envOr(key, def string) string {
 }
 
 func Start(ctx context.Context) {
-	slog.Info("monitor service starting (1-min scan)")
+	slog.Info("monitor service starting (1-min scan, hourly cleanup)")
 	api.SafeGo(func() {
-		ticker := time.NewTicker(1 * time.Minute)
-		defer ticker.Stop()
+		monitorTicker := time.NewTicker(1 * time.Minute)
+		cleanupTicker := time.NewTicker(1 * time.Hour)
+		defer monitorTicker.Stop()
+		defer cleanupTicker.Stop()
 		for {
 			select {
-			case <-ticker.C:
+			case <-monitorTicker.C:
 				runMonitorTask(ctx)
+			case now := <-cleanupTicker.C:
+				if err := api.CleanupScreenTime(ctx, now.UTC()); err != nil {
+					slog.Error("monitor: screen-time cleanup failed", "err", err)
+				}
 			case <-ctx.Done():
 				slog.Info("monitor service stopping")
 				return

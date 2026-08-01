@@ -9,9 +9,29 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "device_prefs")
+
+internal object ScreenTimeCompletionLedger {
+    const val MAX_IDS = 64
+
+    fun decode(value: String?): List<String> = value
+        .orEmpty()
+        .lineSequence()
+        .filter(String::isNotBlank)
+        .distinct()
+        .toList()
+        .takeLast(MAX_IDS)
+
+    fun contains(completedIds: List<String>, requestId: String): Boolean = requestId in completedIds
+
+    fun mark(completedIds: List<String>, requestId: String): List<String> =
+        (completedIds.filterNot { it == requestId } + requestId).takeLast(MAX_IDS)
+
+    fun encode(completedIds: List<String>): String = completedIds.joinToString("\n")
+}
 
 class DeviceStore(private val context: Context) {
     companion object {
@@ -23,6 +43,8 @@ class DeviceStore(private val context: Context) {
         val LOCK_MESSAGE = stringPreferencesKey("lock_message")
         val LOCK_REVISION = longPreferencesKey("lock_revision")
         val DEV_MODE = booleanPreferencesKey("dev_mode")
+        val COMPLETED_SCREEN_TIME_REQUESTS =
+            stringPreferencesKey("completed_screen_time_requests")
     }
 
     val deviceIdFlow: Flow<String?> = context.dataStore.data.map { it[DEVICE_ID] }
@@ -33,6 +55,10 @@ class DeviceStore(private val context: Context) {
     val lockMessageFlow: Flow<String?> = context.dataStore.data.map { it[LOCK_MESSAGE] }
     val lockRevisionFlow: Flow<Long> = context.dataStore.data.map { it[LOCK_REVISION] ?: 0L }
     val devModeFlow: Flow<Boolean> = context.dataStore.data.map { it[DEV_MODE] ?: false }
+    val completedScreenTimeRequestsFlow: Flow<List<String>> =
+        context.dataStore.data.map { preferences ->
+            ScreenTimeCompletionLedger.decode(preferences[COMPLETED_SCREEN_TIME_REQUESTS])
+        }
 
     suspend fun saveDeviceData(deviceId: String, status: String) {
         context.dataStore.edit { prefs ->
@@ -86,6 +112,19 @@ class DeviceStore(private val context: Context) {
             prefs.remove(LOCKED_UNTIL)
             prefs.remove(LOCK_IMAGE_URL)
             prefs.remove(LOCK_MESSAGE)
+        }
+    }
+
+    suspend fun hasCompletedScreenTimeRequest(requestId: String): Boolean =
+        ScreenTimeCompletionLedger.contains(completedScreenTimeRequestsFlow.first(), requestId)
+
+    suspend fun markScreenTimeRequestCompleted(requestId: String) {
+        context.dataStore.edit { prefs ->
+            val updated = ScreenTimeCompletionLedger.mark(
+                ScreenTimeCompletionLedger.decode(prefs[COMPLETED_SCREEN_TIME_REQUESTS]),
+                requestId,
+            )
+            prefs[COMPLETED_SCREEN_TIME_REQUESTS] = ScreenTimeCompletionLedger.encode(updated)
         }
     }
 

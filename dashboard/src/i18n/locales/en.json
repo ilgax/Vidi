@@ -130,17 +130,70 @@
   },
   "blocks": {
     "title": "Block rules",
+    "tabs": {
+      "categories": "Categories",
+      "domains": "Domain rules"
+    },
+    "domain_help": "The longest matching explicit allow or block rule overrides category filtering. Student rules win at equal specificity.",
+    "actions": {
+      "block": "Block",
+      "allow": "Allow"
+    },
+    "categories": {
+      "scope": "Policy scope",
+      "global": "All students (global)",
+      "global_setting": "Teacher-wide setting",
+      "global_value": "Global",
+      "help": "Categories are DNS-based and apply only while Vidi DNS protection is active. Every category defaults off.",
+      "dataset": "Dataset {version} · revision {revision}",
+      "domains": "domains",
+      "err_load": "Failed to load category policies.",
+      "err_update": "Failed to update category policy.",
+      "modes": {
+        "inherit": "Inherit",
+        "on": "On",
+        "off": "Off"
+      },
+      "groups": {
+        "security": "Security",
+        "content": "Content",
+        "social": "Social",
+        "privacy": "Privacy"
+      },
+      "names": {
+        "abuse": "Abuse",
+        "crypto": "Cryptomining",
+        "fraud": "Fraud",
+        "malware": "Malware",
+        "phishing": "Phishing",
+        "ransomware": "Ransomware",
+        "redirect": "Malicious redirects",
+        "scam": "Scams",
+        "drugs": "Drugs",
+        "gambling": "Gambling",
+        "piracy": "Piracy",
+        "porn": "Adult content",
+        "torrent": "Torrents",
+        "facebook": "Facebook",
+        "tiktok": "TikTok",
+        "twitter": "X / Twitter",
+        "ads": "Advertising",
+        "tracking": "Tracking"
+      }
+    },
     "filter": {
       "all_students": "All students",
       "domain_placeholder": "instagram.com"
     },
     "btn": {
       "block": "Block domain",
+      "allow": "Allow domain",
       "adding": "Adding…"
     },
     "empty": "No block rules configured.",
     "columns": {
       "domain": "Domain",
+      "action": "Action",
       "scope": "Scope",
       "created": "Created",
       "actions": "Actions"
@@ -305,7 +358,8 @@
         "device_admin": "Device Admin",
         "notifications": "Notifications",
         "full_screen_intent": "Full-screen lock alerts",
-        "private_dns": "System Private DNS"
+        "private_dns": "System Private DNS",
+        "usage_access": "Usage Access"
       },
       "states": {
         "active": "Active",
@@ -317,6 +371,34 @@
         "opportunistic": "Automatic",
         "hostname": "Provider hostname",
         "unknown": "Unknown"
+      }
+    },
+    "screen_time": {
+      "title": "Screen Time",
+      "privacy": "Collected only when you request it; Vidi uploads aggregate foreground duration, never raw usage events.",
+      "request": "Request Screen Time",
+      "refresh": "Refresh Screen Time",
+      "requesting": "Requesting…",
+      "sent": "Screen-time request delivered to the device.",
+      "pending_reconciliation": "Request saved; waiting for the device to reconnect.",
+      "expires": "Expires {time}",
+      "captured": "Captured {time}",
+      "app": "App",
+      "foreground": "Foreground time",
+      "no_usage": "No foreground app usage was reported for this school day.",
+      "empty": "No recent screen-time snapshot. Nothing is collected until you request one.",
+      "duration_hours": "{hours}h {minutes}m",
+      "duration_minutes": "{minutes}m",
+      "err_load": "Failed to load screen time.",
+      "err_request": "Failed to request screen time.",
+      "states": {
+        "idle": "Not requested",
+        "waiting": "Waiting for the device",
+        "reconnecting": "Waiting for device reconciliation",
+        "permission_denied": "Usage Access is denied on the device",
+        "expired": "The request expired before the device responded",
+        "failed": "The device could not collect this snapshot",
+        "completed": "Latest snapshot received"
       }
     },
     "alerts": {
@@ -335,6 +417,8 @@
     "logs": {
       "title": "DNS Logs",
       "empty": "No DNS logs available.",
+      "blocked": "Blocked",
+      "manual": "Domain rule",
       "columns": {
         "domain": "Domain",
         "status": "Status",

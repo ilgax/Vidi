@@ -1,0 +1,207 @@
+{
+  "schema_version": 1,
+  "dataset_version": "blocklistproject-ee3bdbaddf49",
+  "upstream_repository": "https://github.com/blocklistproject/Lists",
+  "upstream_revision": "ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6",
+  "license_url": "https://github.com/blocklistproject/Lists/blob/ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6/LICENSE",
+  "categories": [
+    {
+      "id": "abuse",
+      "group": "Security",
+      "dataset_version": "blocklistproject-ee3bdbaddf49",
+      "revision": "ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6",
+      "source_url": "https://raw.githubusercontent.com/blocklistproject/Lists/ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6/alt-version/abuse-nl.txt",
+      "format": "domains",
+      "sha256": "3c9e9dd917b901fb91efaa3b1b4830e4860b0a70721aa93edf78be03b086ddd7",
+      "domain_count": 435045,
+      "license": "Unlicense"
+    },
+    {
+      "id": "crypto",
+      "group": "Security",
+      "dataset_version": "blocklistproject-ee3bdbaddf49",
+      "revision": "ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6",
+      "source_url": "https://raw.githubusercontent.com/blocklistproject/Lists/ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6/alt-version/crypto-nl.txt",
+      "format": "domains",
+      "sha256": "ff6cd51fbc60d558aa242e2a38ac4be1219a06bd1641b8f9322440c009b647fc",
+      "domain_count": 1272,
+      "license": "Unlicense"
+    },
+    {
+      "id": "fraud",
+      "group": "Security",
+      "dataset_version": "blocklistproject-ee3bdbaddf49",
+      "revision": "ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6",
+      "source_url": "https://raw.githubusercontent.com/blocklistproject/Lists/ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6/alt-version/fraud-nl.txt",
+      "format": "domains",
+      "sha256": "1021fd496db5d89650089e430d3d8fb9c5b2abf69a6245f65a33b217c41c503f",
+      "domain_count": 256184,
+      "license": "Unlicense"
+    },
+    {
+      "id": "malware",
+      "group": "Security",
+      "dataset_version": "blocklistproject-ee3bdbaddf49",
+      "revision": "ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6",
+      "source_url": "https://raw.githubusercontent.com/blocklistproject/Lists/ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6/alt-version/malware-nl.txt",
+      "format": "domains",
+      "sha256": "58e8dfc48ef78cff61c925f6e49f9989a7b609afd9d2330d86b4cba90641b90b",
+      "domain_count": 2655495,
+      "license": "Unlicense"
+    },
+    {
+      "id": "phishing",
+      "group": "Security",
+      "dataset_version": "blocklistproject-ee3bdbaddf49",
+      "revision": "ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6",
+      "source_url": "https://raw.githubusercontent.com/blocklistproject/Lists/ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6/alt-version/phishing-nl.txt",
+      "format": "domains",
+      "sha256": "fe48504cad11b592353e4f4412826967e109e28a4de1266202543481e4c7e967",
+      "domain_count": 190191,
+      "license": "Unlicense"
+    },
+    {
+      "id": "ransomware",
+      "group": "Security",
+      "dataset_version": "blocklistproject-ee3bdbaddf49",
+      "revision": "ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6",
+      "source_url": "https://raw.githubusercontent.com/blocklistproject/Lists/ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6/alt-version/ransomware-nl.txt",
+      "format": "domains",
+      "sha256": "6de3fb46da3bba95f8d7eb4149ea7ceeeb06891b7b7035fe74fc24e716aa2a48",
+      "domain_count": 1904,
+      "license": "Unlicense"
+    },
+    {
+      "id": "redirect",
+      "group": "Security",
+      "dataset_version": "blocklistproject-ee3bdbaddf49",
+      "revision": "ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6",
+      "source_url": "https://raw.githubusercontent.com/blocklistproject/Lists/ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6/alt-version/redirect-nl.txt",
+      "format": "domains",
+      "sha256": "39097e6664ae9a6b5cfaae3132242b9bb9ef04a83ad0a4fdf19c12ec4e50c423",
+      "domain_count": 108674,
+      "license": "Unlicense"
+    },
+    {
+      "id": "scam",
+      "group": "Security",
+      "dataset_version": "blocklistproject-ee3bdbaddf49",
+      "revision": "ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6",
+      "source_url": "https://raw.githubusercontent.com/blocklistproject/Lists/ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6/alt-version/scam-nl.txt",
+      "format": "domains",
+      "sha256": "3afe134239341c6fd68d62f8656f744f6a02e9f35c935a1cec9bc46c4690fade",
+      "domain_count": 8527,
+      "license": "Unlicense"
+    },
+    {
+      "id": "drugs",
+      "group": "Content",
+      "dataset_version": "blocklistproject-ee3bdbaddf49",
+      "revision": "ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6",
+      "source_url": "https://raw.githubusercontent.com/blocklistproject/Lists/ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6/alt-version/drugs-nl.txt",
+      "format": "domains",
+      "sha256": "5d129e455d107da1cefb899bcd6601ec96ac31fd7bdc58175f235799fb0fa462",
+      "domain_count": 26023,
+      "license": "Unlicense"
+    },
+    {
+      "id": "gambling",
+      "group": "Content",
+      "dataset_version": "blocklistproject-ee3bdbaddf49",
+      "revision": "ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6",
+      "source_url": "https://raw.githubusercontent.com/blocklistproject/Lists/ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6/alt-version/gambling-nl.txt",
+      "format": "domains",
+      "sha256": "25a78dfe5f68dded2f52e8c6eb711a6693750d8bc7bde750ecc6044b04c66888",
+      "domain_count": 278856,
+      "license": "Unlicense"
+    },
+    {
+      "id": "piracy",
+      "group": "Content",
+      "dataset_version": "blocklistproject-ee3bdbaddf49",
+      "revision": "ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6",
+      "source_url": "https://raw.githubusercontent.com/blocklistproject/Lists/ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6/alt-version/piracy-nl.txt",
+      "format": "domains",
+      "sha256": "9091fe2043f0320014853f3a6bf2caca03123ff8b534f24adfe6bdb131e3efed",
+      "domain_count": 2154,
+      "license": "Unlicense"
+    },
+    {
+      "id": "porn",
+      "group": "Content",
+      "dataset_version": "blocklistproject-ee3bdbaddf49",
+      "revision": "ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6",
+      "source_url": "https://raw.githubusercontent.com/blocklistproject/Lists/ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6/alt-version/porn-nl.txt",
+      "format": "domains",
+      "sha256": "5e876678921406025032ac6fa9908cfce98216f6af0f7c0cd8e74a334b232dd4",
+      "domain_count": 953166,
+      "license": "Unlicense"
+    },
+    {
+      "id": "torrent",
+      "group": "Content",
+      "dataset_version": "blocklistproject-ee3bdbaddf49",
+      "revision": "ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6",
+      "source_url": "https://raw.githubusercontent.com/blocklistproject/Lists/ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6/alt-version/torrent-nl.txt",
+      "format": "domains",
+      "sha256": "0a0ea33604093acb155e8bd07c2ca99e79c0c86a75d225908fabc104990adfd3",
+      "domain_count": 2620,
+      "license": "Unlicense"
+    },
+    {
+      "id": "facebook",
+      "group": "Social",
+      "dataset_version": "blocklistproject-ee3bdbaddf49",
+      "revision": "ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6",
+      "source_url": "https://raw.githubusercontent.com/blocklistproject/Lists/ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6/alt-version/facebook-nl.txt",
+      "format": "domains",
+      "sha256": "857de7e7d9a38a25387352e8a1c85f3db0aa239ce52f5e95ac841d563f1996ac",
+      "domain_count": 22361,
+      "license": "Unlicense"
+    },
+    {
+      "id": "tiktok",
+      "group": "Social",
+      "dataset_version": "blocklistproject-ee3bdbaddf49",
+      "revision": "ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6",
+      "source_url": "https://raw.githubusercontent.com/blocklistproject/Lists/ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6/alt-version/tiktok-nl.txt",
+      "format": "domains",
+      "sha256": "534e65af8933d6605272ba395df6e44f52c4e54158f34bdbf55c3f08734105ce",
+      "domain_count": 3722,
+      "license": "Unlicense"
+    },
+    {
+      "id": "twitter",
+      "group": "Social",
+      "dataset_version": "blocklistproject-ee3bdbaddf49",
+      "revision": "ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6",
+      "source_url": "https://raw.githubusercontent.com/blocklistproject/Lists/ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6/alt-version/twitter-nl.txt",
+      "format": "domains",
+      "sha256": "50f1dd1f38d0584c0e90877220dba8d7b4dde22e11d42a88c5c674bdc73f77b4",
+      "domain_count": 1193,
+      "license": "Unlicense"
+    },
+    {
+      "id": "ads",
+      "group": "Privacy",
+      "dataset_version": "blocklistproject-ee3bdbaddf49",
+      "revision": "ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6",
+      "source_url": "https://raw.githubusercontent.com/blocklistproject/Lists/ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6/alt-version/ads-nl.txt",
+      "format": "domains",
+      "sha256": "a35dc2d15d13104f26f8d7b3be19d1205b2c7977071f5ddc6794bdceca53feac",
+      "domain_count": 233990,
+      "license": "Unlicense"
+    },
+    {
+      "id": "tracking",
+      "group": "Privacy",
+      "dataset_version": "blocklistproject-ee3bdbaddf49",
+      "revision": "ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6",
+      "source_url": "https://raw.githubusercontent.com/blocklistproject/Lists/ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6/alt-version/tracking-nl.txt",
+      "format": "domains",
+      "sha256": "09249af65f6ead4bfa04987b23fafaa0ebdbb922eec9eeba8f043074674fe011",
+      "domain_count": 143866,
+      "license": "Unlicense"
+    }
+  ]
+}

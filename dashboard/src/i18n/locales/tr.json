@@ -130,17 +130,70 @@
   },
   "blocks": {
     "title": "Engelleme Kuralları",
+    "tabs": {
+      "categories": "Kategoriler",
+      "domains": "Alan adı kuralları"
+    },
+    "domain_help": "En uzun eşleşen açık izin veya engelleme kuralı kategori filtresini geçersiz kılar. Aynı özgüllükte öğrenci kuralı önceliklidir.",
+    "actions": {
+      "block": "Engelle",
+      "allow": "İzin ver"
+    },
+    "categories": {
+      "scope": "Politika kapsamı",
+      "global": "Tüm öğrenciler (genel)",
+      "global_setting": "Öğretmen geneli ayarı",
+      "global_value": "Genel",
+      "help": "Kategoriler DNS tabanlıdır ve yalnızca Vidi DNS koruması etkinken uygulanır. Tüm kategoriler varsayılan olarak kapalıdır.",
+      "dataset": "Veri kümesi {version} · revizyon {revision}",
+      "domains": "alan adı",
+      "err_load": "Kategori politikaları yüklenemedi.",
+      "err_update": "Kategori politikası güncellenemedi.",
+      "modes": {
+        "inherit": "Devral",
+        "on": "Açık",
+        "off": "Kapalı"
+      },
+      "groups": {
+        "security": "Güvenlik",
+        "content": "İçerik",
+        "social": "Sosyal",
+        "privacy": "Gizlilik"
+      },
+      "names": {
+        "abuse": "Kötüye kullanım",
+        "crypto": "Kripto madenciliği",
+        "fraud": "Dolandırıcılık",
+        "malware": "Kötü amaçlı yazılım",
+        "phishing": "Kimlik avı",
+        "ransomware": "Fidye yazılımı",
+        "redirect": "Zararlı yönlendirmeler",
+        "scam": "Sahtekarlık",
+        "drugs": "Uyuşturucu",
+        "gambling": "Kumar",
+        "piracy": "Korsan içerik",
+        "porn": "Yetişkin içerik",
+        "torrent": "Torrent",
+        "facebook": "Facebook",
+        "tiktok": "TikTok",
+        "twitter": "X / Twitter",
+        "ads": "Reklam",
+        "tracking": "Takip"
+      }
+    },
     "filter": {
       "all_students": "Tüm öğrenciler",
       "domain_placeholder": "instagram.com"
     },
     "btn": {
       "block": "Alan Adını Engelle",
+      "allow": "Alan Adına İzin Ver",
       "adding": "Ekleniyor…"
     },
     "empty": "Yapılandırılmış engelleme kuralı yok.",
     "columns": {
       "domain": "Alan Adı",
+      "action": "İşlem",
       "scope": "Kapsam",
       "created": "Oluşturulma",
       "actions": "İşlemler"
@@ -305,7 +358,8 @@
         "device_admin": "Cihaz Yöneticisi",
         "notifications": "Bildirimler",
         "full_screen_intent": "Tam ekran kilit uyarıları",
-        "private_dns": "Sistem Özel DNS’i"
+        "private_dns": "Sistem Özel DNS’i",
+        "usage_access": "Kullanım Erişimi"
       },
       "states": {
         "active": "Aktif",
@@ -317,6 +371,34 @@
         "opportunistic": "Otomatik",
         "hostname": "Sağlayıcı ana bilgisayarı",
         "unknown": "Bilinmiyor"
+      }
+    },
+    "screen_time": {
+      "title": "Ekran Süresi",
+      "privacy": "Yalnızca siz istediğinizde toplanır; Vidi ham kullanım olaylarını değil, toplu ön plan süresini yükler.",
+      "request": "Ekran Süresi İste",
+      "refresh": "Ekran Süresini Yenile",
+      "requesting": "İsteniyor…",
+      "sent": "Ekran süresi isteği cihaza iletildi.",
+      "pending_reconciliation": "İstek kaydedildi; cihazın yeniden bağlanması bekleniyor.",
+      "expires": "Son geçerlilik {time}",
+      "captured": "{time} tarihinde alındı",
+      "app": "Uygulama",
+      "foreground": "Ön plan süresi",
+      "no_usage": "Bu okul günü için ön plan uygulama kullanımı bildirilmedi.",
+      "empty": "Yakın tarihli ekran süresi görüntüsü yok. Siz istemeden hiçbir şey toplanmaz.",
+      "duration_hours": "{hours} sa {minutes} dk",
+      "duration_minutes": "{minutes} dk",
+      "err_load": "Ekran süresi yüklenemedi.",
+      "err_request": "Ekran süresi istenemedi.",
+      "states": {
+        "idle": "İstenmedi",
+        "waiting": "Cihaz bekleniyor",
+        "reconnecting": "Cihaz uzlaştırması bekleniyor",
+        "permission_denied": "Cihazda Kullanım Erişimi reddedildi",
+        "expired": "Cihaz yanıt vermeden isteğin süresi doldu",
+        "failed": "Cihaz bu görüntüyü toplayamadı",
+        "completed": "Son görüntü alındı"
       }
     },
     "alerts": {
@@ -335,6 +417,8 @@
     "logs": {
       "title": "DNS Kayıtları",
       "empty": "Mevcut DNS kaydı yok.",
+      "blocked": "Engellendi",
+      "manual": "Alan adı kuralı",
       "columns": {
         "domain": "Alan Adı",
         "status": "Durum",

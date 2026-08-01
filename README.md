@@ -15,7 +15,9 @@ the gateway through `http://10.0.2.2:8000`. See
  [`docs/android-day2-demo.md`](docs/android-day2-demo.md) for the acceptance flow
  and safe cleanup, then
  [`docs/android-day3-hardening.md`](docs/android-day3-hardening.md) for permission
- and offline-command recovery. Development secrets live only in the ignored `day2.env`;
+ and offline-command recovery, then
+ [`docs/android-day4-5-screen-time-categories.md`](docs/android-day4-5-screen-time-categories.md)
+ for on-demand screen time and category policy. Development secrets live only in the ignored `day2.env`;
 these commands do not read or mutate the production `.env`.
 
 ## Architecture
@@ -52,6 +54,7 @@ Pushing a release tag (for example `v0.6.0`) builds the six GHCR images and depl
 | [`docs/android_v1_plan.md`](docs/android_v1_plan.md) | Android app implementation |
 | [`docs/android-day2-demo.md`](docs/android-day2-demo.md) | Repeatable Android emulator demo |
 | [`docs/android-day3-hardening.md`](docs/android-day3-hardening.md) | Android protection health and command recovery |
+| [`docs/android-day4-5-screen-time-categories.md`](docs/android-day4-5-screen-time-categories.md) | On-demand Android screen time and DNS category filtering |
 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | Version changelog |
 | [`docs/.env.example`](docs/.env.example) | Environment variable reference |
 

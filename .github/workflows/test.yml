@@ -17,6 +17,7 @@ on:
       - '.dockerignore'
       - 'docs/android-day2-demo.md'
       - 'docs/android-day3-hardening.md'
+      - 'docs/android-day4-5-screen-time-categories.md'
       - 'docs/backup-*.md'
       - 'docs/backup-*.env.example'
       - '.github/workflows/test.yml'

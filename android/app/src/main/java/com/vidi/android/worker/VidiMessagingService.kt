@@ -1,7 +1,6 @@
 package com.vidi.android.worker
 
 import android.content.Intent
-import android.util.Log
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.vidi.android.data.api.DesiredLockState
@@ -13,8 +12,6 @@ class VidiMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
-        Log.d("VidiFCM", "Message received: ${message.data}")
-
         val action = message.data["action"]
         val until = message.data["until"]
         val customMsg = message.data["message"]
@@ -29,6 +26,11 @@ class VidiMessagingService : FirebaseMessagingService() {
                 handleUnlock(revision)
             }
             "checkin" -> triggerImmediateCheckin()
+            "screen_time_request" -> runBlocking(Dispatchers.IO) {
+                ScreenTimeRequestParser.fromFirebase(message.data)?.let { request ->
+                    ScreenTimeRequestScheduler.enqueue(applicationContext, request)
+                }
+            }
         }
     }
 

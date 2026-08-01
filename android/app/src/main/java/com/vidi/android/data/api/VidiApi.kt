@@ -25,6 +25,9 @@ interface VidiApi {
     @POST("/api/mdm/checkin")
     suspend fun checkin(@Body body: CheckinRequestBody): Response<DataResponse<CheckinResponseData>>
 
+    @POST("/api/mdm/checkin/screen-time")
+    suspend fun submitScreenTime(@Body body: ScreenTimeCheckinBody): Response<ScreenTimeRequest>
+
     @POST("/api/mdm/checkin/devmode")
     suspend fun setDevMode(@Body body: DevModeRequest): Response<Unit>
 

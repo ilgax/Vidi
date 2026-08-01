@@ -88,6 +88,9 @@ class HeartbeatWorker(
                         )
                     }
                 }
+                data?.screen_time_request?.let { request ->
+                    ScreenTimeRequestScheduler.enqueue(applicationContext, request)
+                }
                 Result.success()
             } else if (response.code() == 404) {
                 // Device removed server-side

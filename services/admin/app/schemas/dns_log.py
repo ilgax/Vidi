@@ -20,6 +20,8 @@ class DNSLogRead(BaseModel):
     domain: str
     queried_at: datetime
     blocked: bool
+    block_reason: str | None = None
+    block_categories: list[str] | None = None
 
 
 class DNSLogPage(BaseModel):

@@ -1,5 +1,6 @@
 package com.vidi.android.worker
 
+import android.app.AppOpsManager
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -46,5 +47,15 @@ class ProtectionHealthCollectorTest {
         assertEquals("hostname", ProtectionHealthCollector.privateDnsState("hostname"))
         assertEquals("unknown", ProtectionHealthCollector.privateDnsState(null))
         assertEquals("unknown", ProtectionHealthCollector.privateDnsState("unexpected"))
+    }
+
+    @Test
+    fun usageAccessReportsAllowedDeniedAndUnknownWithoutRuntimePermissionSemantics() {
+        assertEquals("allowed", UsageAccessPolicy.state(AppOpsManager.MODE_ALLOWED))
+        assertEquals("denied", UsageAccessPolicy.state(AppOpsManager.MODE_DEFAULT))
+        assertEquals("denied", UsageAccessPolicy.state(AppOpsManager.MODE_IGNORED))
+        assertEquals("denied", UsageAccessPolicy.state(AppOpsManager.MODE_ERRORED))
+        assertEquals("unknown", UsageAccessPolicy.state(null))
+        assertEquals("unknown", UsageAccessPolicy.state(Int.MIN_VALUE))
     }
 }
