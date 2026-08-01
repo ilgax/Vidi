@@ -2,7 +2,7 @@ import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -153,10 +153,15 @@ def _zero_filled_activity(
 ) -> list[DNSActivityBucket]:
     counts = {start: (0, 0) for start in _chart_bucket_starts(chart_range)}
     for row in rows:
-        start = _normalize_activity_start(row.bucket_start, chart_range)
+        bucket_start = _row_value(row, "bucket_start")
+        if not isinstance(bucket_start, (datetime, date)):
+            raise TypeError("DNS activity bucket start must be a date or datetime")
+        start = _normalize_activity_start(bucket_start, chart_range)
         if start not in counts:
             continue
-        counts[start] = (int(row.total or 0), int(row.blocked or 0))
+        total = cast(int | None, _row_value(row, "total"))
+        blocked = cast(int | None, _row_value(row, "blocked"))
+        counts[start] = (int(total or 0), int(blocked or 0))
 
     return [
         DNSActivityBucket(
@@ -167,6 +172,13 @@ def _zero_filled_activity(
         )
         for start, (total, blocked) in counts.items()
     ]
+
+
+def _row_value(row: object, name: str) -> object:
+    mapping = getattr(row, "_mapping", None)
+    if mapping is not None:
+        return mapping[name]
+    return getattr(row, name)
 
 
 @router.get("/dns-logs", response_model=DataResponse[DNSLogPage])
@@ -377,9 +389,12 @@ async def get_dns_stats(
             activity=_zero_filled_activity(chart_range, activity_rows),
             breakdown=[
                 DNSBlockBreakdown(
-                    kind=row.kind,
-                    category_id=row.category_id,
-                    count=row.count,
+                    kind=cast(
+                        Literal["category", "manual", "other"],
+                        _row_value(row, "kind"),
+                    ),
+                    category_id=cast(str | None, _row_value(row, "category_id")),
+                    count=int(cast(int, _row_value(row, "count"))),
                 )
                 for row in breakdown_rows
             ],
