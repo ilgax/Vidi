@@ -4,7 +4,7 @@ import tr from './locales/tr.json'
 
 export const i18n = createI18n({
   legacy: false, // use Composition API
-  locale: 'en', // default locale
+  locale: 'tr', // primary users are Turkish-speaking teachers and students
   fallbackLocale: 'en',
   messages: {
     en,

@@ -163,7 +163,7 @@ async function addPasskey() {
     if (e?.name === 'NotAllowedError') {
       passkeyError.value = t('account.script.err_cancelled')
     } else {
-      passkeyError.value = e?.message ?? t('account.script.err_reg_fail')
+      passkeyError.value = t('account.script.err_reg_fail')
     }
   } finally {
     passkeyLoading.value = false

@@ -213,12 +213,17 @@ V169: Optional chart aggregation preserves the existing DNS statistics response,
 V170: Device screen-time graphs use only the latest teacher-requested aggregate snapshot, show the eight longest entries plus an `other_apps` remainder, retain the exact application table, render positive sub-minute usage as less than one minute instead of zero, and never imply history or continuous collection.
 V171: Dashboard charts are native responsive SVG with English/Turkish labels, light/dark styling, keyboard-accessible exact-value tooltips, text/table equivalents, visible focus, empty states, and reduced-motion behavior without a production chart dependency.
 V172: Overview range changes update totals, activity, breakdown, and top domains together; chart legend and segment selections filter the bounded live DNS buffer while paused-table state never pauses aggregate updates.
-V173: DNS activity lines and stacked fills use shape-preserving cubic interpolation that passes through every exact bucket value without overshoot, crossing the baseline, or changing tooltip hit targets.
+V173: DNS activity lines use shape-preserving cubic interpolation that passes through every exact bucket value without overshoot, crossing the baseline, or changing tooltip hit targets.
 V174: The local pre-commit Ruff hook and GitHub Admin lint workflow pin the same Ruff release so staged Python verification enforces the exact CI rule set.
 V175: DNS chart tests that assert fixed school-calendar buckets freeze the chart clock explicitly and cannot depend on the host's current date or midnight rollover.
 V176: Admin analytics extract dynamically labelled SQLAlchemy row values through an explicitly typed boundary, and publication verification runs `mypy app/` before push.
 V177: Cross-file dashboard contract tests assert rendered behavior markers without coupling to a Vue template's local loop-variable name.
 V178: The `today` DNS activity visualization exposes only buckets whose start is at or before the latest authoritative query cutoff; accepted live events may advance that cutoff, future zero-filled buckets remain in the API contract but not in chart geometry, tooltips, ticks, or the screen-reader series, and `7d` remains unchanged.
+V179: DNS activity renders `allowed` and `blocked` as independent exact series on one deterministic finite scale; each legend label, line, tooltip, focus target, and screen-reader value maps to its named field, never to a stacked total boundary.
+V180: Home uses the shared flat dashboard surface system with semantic state color only; Home analytics contain no gradient backgrounds, SVG glow filters, decorative chart shadows, or persistent point markers, while light/dark contrast, visible focus, reduced motion, and 390/768/1280 responsive layouts remain usable.
+V181: DNS block breakdown renders one proportional flat-color bar plus a ranked list whose count and percentage derive from the same normalized items; each row preserves the existing exact breakdown-selection filter contract and keyboard behavior.
+V182: Every dashboard user-facing label, tooltip, placeholder, accessibility name, confirmation, and status is sourced through i18n with matching English and natural Turkish values; brand names, user data, domains, platform identifiers, and protocol acronyms remain literal.
+V183: Every live product-name surface across Dashboard, passkey authentication, Android, MDM profiles, and Core notifications uses exactly `Vidi`; the legacy `Sayaç Kaç Net` name and `sayackacnet` filename stem remain only in immutable specification history.
 
 §T
 id|status|task|cites
@@ -292,6 +297,9 @@ T67|x|smooth DNS activity graph interpolation|V171,V173,I.web
 T68|x|align local and CI Python verification|V174,V175,V176,I.admin,I.ci
 T69|x|remove variable-name coupling from DNS badge regression|V177,I.web,I.ci
 T70|x|hide future zero buckets in today's DNS activity graph|V166,V167,V171,V178,I.web
+T71|x|redesign Home as a quiet data-first dashboard|V162,V163,V166,V167,V168,V169,V171,V172,V173,V178,V179,V180,V181,I.web,I.dev
+T72|x|complete and normalize Turkish dashboard localization|V162,V164,V171,V182,I.web,I.dev
+T73|x|replace legacy product branding with Vidi|V79,V85,V182,V183,I.web,I.admin,I.core,I.android,I.dev
 
 §B
 id|date|cause|fix
@@ -480,3 +488,7 @@ B182|2026-08-02|the timezone-grouping regression hard-coded an August 1 bucket w
 B183|2026-08-02|focused Admin verification omitted GitHub's Mypy stage, leaving dynamically labelled SQLAlchemy analytics rows inferred as generic objects or method names|V176
 B184|2026-08-02|the DNS badge regression required the old Vue loop variable `l`, so a behavior-preserving refactor to `log` failed the full Admin suite|V177
 B185|2026-08-02|the dashboard plotted the backend's complete zero-filled 24-hour contract, presenting future `today` buckets as elapsed empty activity|V178
+B186|2026-08-02|Home analytics layered gradients, glow filters, decorative shadows, permanent dots, and pill-heavy controls over the data hierarchy, making the page visually generic and noisy|V180
+B187|2026-08-02|the activity legend labelled the red series `Blocked` while its stroke followed the stacked total boundary instead of the blocked count|V179
+B188|2026-08-02|dashboard templates retained hard-coded English tooltips, action titles, sample placeholders, and inconsistent Turkish terminology outside the locale contract|V182
+B189|2026-08-02|browser, PWA, passkey, MDM, and notification surfaces retained the unrelated `Sayaç Kaç Net` brand after Android adopted `Vidi`|V183

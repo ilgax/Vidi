@@ -131,7 +131,7 @@ onMounted(async () => {
     const { data } = await api.get('/dev/users')
     users.value = data.data
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('impersonate.script.err_load'))
+    toast.add(t('impersonate.script.err_load'))
   } finally {
     loading.value = false
   }

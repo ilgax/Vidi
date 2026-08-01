@@ -1,88 +1,88 @@
 <template>
   <div class="space-y-6">
-    <div class="flex items-center justify-between">
-      <h2 class="text-xl font-semibold tracking-tight text-slate-900 dark:text-white">{{ $t('home.title') }}</h2>
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <h2 class="text-xl font-semibold text-slate-900 dark:text-white">{{ $t('home.title') }}</h2>
 
-      <div v-if="isDev" class="flex items-center space-x-3">
-        <span class="text-sm font-medium text-slate-600 dark:text-slate-400">{{ $t('home.maintenance.title') }}</span>
+      <div v-if="isDev" class="flex items-center gap-3 text-xs">
+        <span class="font-medium text-slate-600 dark:text-slate-400">{{ $t('home.maintenance.title') }}</span>
+        <span :class="maintenanceOn ? 'text-amber-700 dark:text-amber-300' : 'text-slate-500 dark:text-slate-400'">
+          {{ maintenanceOn ? $t('home.maintenance.status_on') : $t('home.maintenance.status_off') }}
+        </span>
         <button
           @click="toggleMaintenance"
           :disabled="maintenanceLoading"
-          class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent shadow-inner transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:opacity-50"
+          type="button"
+          role="switch"
+          :aria-checked="maintenanceOn"
+          :aria-label="$t('home.maintenance.title')"
+          class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border border-slate-300 p-0.5 transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-600 motion-reduce:transition-none"
           :class="maintenanceOn ? 'bg-amber-500' : 'bg-slate-200 dark:bg-slate-700'"
         >
           <span
             aria-hidden="true"
-            class="pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out"
-            :class="maintenanceOn ? 'translate-x-5' : 'translate-x-0'"
+            class="pointer-events-none inline-block h-4 w-4 rounded-full bg-white ring-0 transition duration-200 ease-in-out"
+            :class="maintenanceOn ? 'translate-x-5' : 'translate-x-0 dark:bg-slate-200'"
           ></span>
         </button>
       </div>
     </div>
 
-    <div v-if="maintenanceOn" class="rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800 shadow-sm dark:border-amber-800/50 dark:bg-amber-900/20 dark:text-amber-300">
-      <span class="font-semibold">{{ $t('home.maintenance.title') }} is Active.</span> {{ $t('home.maintenance.active_desc') }}
+    <div v-if="maintenanceOn" class="border-l-2 border-amber-500 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+      <span class="font-semibold">{{ $t('home.maintenance.title') }} · {{ $t('home.maintenance.active') }}</span>
+      <span class="ml-1">{{ $t('home.maintenance.active_desc') }}</span>
     </div>
 
     <template v-if="loading">
-      <div class="grid grid-cols-1 gap-6 md:grid-cols-3">
-        <div v-for="i in 3" :key="i" class="space-y-3 rounded-md border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+        <div v-for="i in 3" :key="i" class="space-y-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
           <div class="skeleton h-3 w-16"></div>
           <div class="skeleton h-8 w-12"></div>
         </div>
       </div>
-      <div class="space-y-4 rounded-md border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      <div class="space-y-4 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
         <div class="skeleton h-4 w-32"></div>
         <div class="skeleton h-10 w-full"></div>
       </div>
     </template>
 
     <template v-else>
-      <div class="grid grid-cols-1 gap-6 md:grid-cols-3">
-        <div class="stat-card">
-          <div class="mb-2 text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">{{ $t('home.summary.students') }}</div>
-          <div class="text-3xl font-bold text-slate-900 dark:text-white">{{ studentCount }}</div>
+      <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+        <div class="card min-w-0 p-4">
+          <div class="mb-1 text-xs font-medium text-slate-500 dark:text-slate-400">{{ $t('home.summary.students') }}</div>
+          <div class="text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">{{ studentCount }}</div>
         </div>
-        <div class="stat-card">
-          <div class="mb-2 text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">{{ $t('home.summary.devices') }}</div>
-          <div class="text-3xl font-bold text-slate-900 dark:text-white">{{ deviceCount }}</div>
+        <div class="card min-w-0 p-4">
+          <div class="mb-1 text-xs font-medium text-slate-500 dark:text-slate-400">{{ $t('home.summary.devices') }}</div>
+          <div class="text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">{{ deviceCount }}</div>
         </div>
-        <div
-          class="flex flex-col justify-center rounded-md border p-5 shadow-sm transition-colors"
-          :class="alertCount > 0
-            ? 'border-rose-200 bg-rose-50 dark:border-rose-800/50 dark:bg-rose-900/10'
-            : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'"
-        >
-          <div
-            class="mb-2 text-xs font-medium uppercase tracking-wider"
-            :class="alertCount > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'"
-          >{{ $t('home.summary.alerts') }}</div>
-          <div
-            class="text-3xl font-bold"
-            :class="alertCount > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'"
-          >{{ alertCount }}</div>
+        <div class="card min-w-0 p-4">
+          <div class="mb-1 flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+            <span class="h-2 w-2 rounded-full" :class="alertCount > 0 ? 'bg-rose-500' : 'bg-slate-300 dark:bg-slate-600'" aria-hidden="true"></span>
+            {{ $t('home.summary.alerts') }}
+          </div>
+          <div class="text-2xl font-semibold tabular-nums" :class="alertCount > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'">{{ alertCount }}</div>
         </div>
       </div>
 
-      <section class="overflow-hidden rounded-2xl border border-sky-200/70 bg-gradient-to-br from-white via-sky-50/60 to-violet-50/70 shadow-[0_18px_55px_-32px_rgba(37,99,235,0.65)] dark:border-slate-700/80 dark:from-slate-900 dark:via-slate-900 dark:to-indigo-950/50" :aria-busy="dnsRefreshing">
-        <div class="flex flex-col gap-4 border-b border-slate-200/80 px-5 py-5 dark:border-slate-700/80 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <div class="flex flex-wrap items-center gap-3">
+      <section class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900" :aria-busy="dnsRefreshing">
+        <div class="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1">
               <h3 class="text-base font-semibold text-slate-900 dark:text-white">{{ $t('home.analytics.title') }}</h3>
-              <span class="rounded-full bg-slate-900 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-white shadow-sm dark:bg-white dark:text-slate-900">{{ dnsTotal.toLocaleString() }} {{ $t('home.analytics.queries') }}</span>
-              <span class="rounded-full bg-rose-100 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-rose-700 dark:bg-rose-500/15 dark:text-rose-200">{{ dnsBlocked.toLocaleString() }} {{ $t('home.analytics.blocked') }}</span>
+              <span class="text-xs tabular-nums text-slate-500 dark:text-slate-400"><span class="font-semibold text-slate-900 dark:text-slate-100">{{ dnsTotal.toLocaleString() }}</span> {{ $t('home.analytics.queries') }}</span>
+              <span class="text-xs tabular-nums text-slate-500 dark:text-slate-400"><span class="font-semibold text-rose-600 dark:text-rose-400">{{ dnsBlocked.toLocaleString() }}</span> {{ $t('home.analytics.blocked') }}</span>
             </div>
             <p class="mt-1 max-w-2xl text-xs leading-5 text-slate-500 dark:text-slate-400">{{ $t('home.analytics.description') }}</p>
           </div>
-          <div class="inline-flex shrink-0 rounded-xl border border-slate-200 bg-white/80 p-1 shadow-sm dark:border-slate-700 dark:bg-slate-950/60" role="tablist" :aria-label="$t('home.analytics.title')">
+          <div class="inline-flex shrink-0 rounded-lg border border-slate-200 p-0.5 dark:border-slate-700" role="tablist" :aria-label="$t('home.analytics.title')">
             <button
               v-for="option in dnsWindowOptions"
               :key="option.value"
               type="button"
               role="tab"
               :aria-selected="dnsWindow === option.value"
-              class="rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900 motion-reduce:transition-none"
-              :class="dnsWindow === option.value ? 'bg-slate-900 text-white shadow-sm dark:bg-white dark:text-slate-900' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white'"
+              class="rounded-md px-3 py-1.5 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900 motion-reduce:transition-none"
+              :class="dnsWindow === option.value ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white'"
               @click="setDnsWindow(option.value)"
             >{{ $t(option.labelKey) }}</button>
           </div>
@@ -99,16 +99,16 @@
         </div>
       </section>
 
-      <section class="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,0.82fr)_minmax(0,1.18fr)]">
+      <section class="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
         <div class="card min-w-0">
-          <div class="mb-3 flex items-center justify-between gap-3">
+          <div class="mb-4 flex items-center justify-between gap-3">
             <div>
               <h3 class="text-sm font-semibold text-slate-900 dark:text-white">{{ $t('home.analytics.breakdown') }}</h3>
               <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ $t('home.analytics.breakdown_description') }}</p>
             </div>
             <span class="text-xs font-medium tabular-nums text-slate-500 dark:text-slate-400">{{ dnsBlocked.toLocaleString() }}</span>
           </div>
-          <DnsCategoryDonut
+          <DnsBreakdownBarList
             :breakdown="dnsSnapshot?.chart.breakdown ?? []"
             :active-segment="dnsBreakdownFilter"
             :labels="breakdownLabels"
@@ -119,28 +119,46 @@
         </div>
 
         <div class="card min-w-0">
-          <div class="mb-4 flex items-center justify-between gap-3">
+          <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
             <div>
               <h3 class="text-sm font-semibold text-slate-900 dark:text-white">{{ $t('home.analytics.top_domains') }}</h3>
               <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ $t('home.analytics.top_domains_description') }}</p>
             </div>
             <span class="text-xs font-medium text-slate-500 dark:text-slate-400">{{ $t('home.analytics.range_label') }}: {{ $t(dnsWindow === 'today' ? 'home.analytics.range_today' : 'home.analytics.range_7d') }}</span>
           </div>
-          <div v-if="topDomains.length === 0" class="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-4 py-8 text-sm italic text-slate-500 dark:border-slate-700 dark:bg-slate-800/40 dark:text-slate-400">{{ $t('home.dns.empty') }}</div>
+          <div v-if="topDomains.length === 0" class="rounded-lg border border-dashed border-slate-200 px-3 py-5 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">{{ $t('home.dns.empty') }}</div>
           <div v-else class="overflow-x-auto">
-            <table class="w-full min-w-[26rem] text-sm">
-              <thead class="border-b border-slate-200 text-left text-[10px] uppercase tracking-wider text-slate-500 dark:border-slate-700 dark:text-slate-400">
+            <table class="w-full min-w-[34rem] text-sm">
+              <thead class="border-b border-slate-200 text-left text-[11px] font-medium text-slate-500 dark:border-slate-700 dark:text-slate-400">
                 <tr>
+                  <th class="w-10 pb-2 font-medium">{{ $t('home.analytics.rank') }}</th>
                   <th class="pb-2 font-semibold">{{ $t('home.live.domain') }}</th>
                   <th class="pb-2 text-right font-semibold">{{ $t('home.analytics.queries') }}</th>
                   <th class="pb-2 text-right font-semibold">{{ $t('home.analytics.blocked') }}</th>
+                  <th class="w-36 pb-2 pl-4 text-right font-medium">{{ $t('home.analytics.relative_volume') }}</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100 dark:divide-slate-800/60">
-                <tr v-for="domain in topDomains" :key="domain.domain">
+                <tr v-for="(domain, index) in topDomains" :key="domain.domain" class="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                  <td class="py-2.5 pr-2 text-xs tabular-nums text-slate-400 dark:text-slate-500">{{ index + 1 }}</td>
                   <td class="max-w-[18rem] truncate py-2.5 pr-4 font-medium text-slate-700 dark:text-slate-200" :title="domain.domain">{{ domain.domain }}</td>
                   <td class="py-2.5 text-right tabular-nums text-slate-600 dark:text-slate-300">{{ domain.count.toLocaleString() }}</td>
                   <td class="py-2.5 text-right tabular-nums text-rose-600 dark:text-rose-300">{{ domain.blocked_count.toLocaleString() }}</td>
+                  <td class="py-2.5 pl-4">
+                    <div
+                      class="flex min-w-32 items-center justify-end gap-2"
+                      role="meter"
+                      aria-valuemin="0"
+                      aria-valuemax="100"
+                      :aria-valuenow="topDomainPercent(domain)"
+                      :aria-label="`${$t('home.analytics.relative_volume')}: ${topDomainPercent(domain)}%`"
+                    >
+                      <span class="h-1.5 min-w-12 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                        <span class="block h-full rounded-full bg-blue-500" :style="{width: `${topDomainPercent(domain)}%`}"></span>
+                      </span>
+                      <span class="w-9 text-right text-[11px] tabular-nums text-slate-500 dark:text-slate-400">{{ topDomainPercent(domain) }}%</span>
+                    </div>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -149,14 +167,14 @@
       </section>
 
       <div v-if="alerts.length > 0" class="table-wrapper">
-        <div class="card-header">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
           <h3 class="text-sm font-semibold text-slate-800 dark:text-slate-200">{{ $t('home.alerts.title') }}</h3>
           <RouterLink to="/alerts" class="text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300">{{ $t('home.alerts.view_all') }}</RouterLink>
         </div>
-        <div class="p-0">
-          <table class="w-full text-sm">
+        <div class="overflow-x-auto">
+          <table class="w-full min-w-[36rem] text-sm">
             <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
-              <tr v-for="alert in alerts.slice(0, 5)" :key="alert.id" class="transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/30">
+              <tr v-for="alert in alerts.slice(0, 5)" :key="alert.id" class="hover:bg-slate-50 dark:hover:bg-slate-800/30">
                 <td class="px-5 py-3">
                   <RouterLink :to="`/students/${deviceMap.get(alert.device_id)?.student_id}`" class="font-medium text-slate-900 hover:text-blue-600 dark:text-slate-100 dark:hover:text-blue-400">{{ studentNameForDevice(alert.device_id) }}</RouterLink>
                 </td>
@@ -170,21 +188,21 @@
       </div>
 
       <div class="table-wrapper flex flex-col">
-        <div class="card-header flex-wrap gap-4">
+        <div class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
           <div class="flex items-center gap-3">
             <h3 class="text-sm font-semibold text-slate-800 dark:text-slate-200">{{ $t('home.live.title') }}</h3>
-            <span v-if="!dnsPaused" class="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-600 dark:border-emerald-800/50 dark:bg-emerald-900/30 dark:text-emerald-400"><span class="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500"></span> {{ $t('home.live.streaming') }}</span>
-            <span v-else class="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-600 dark:border-amber-800/50 dark:bg-amber-900/30 dark:text-amber-400"><span class="h-1.5 w-1.5 rounded-full bg-amber-500"></span> {{ $t('home.live.paused') }}</span>
+            <span v-if="!dnsPaused" class="inline-flex items-center gap-2 text-xs font-medium text-emerald-700 dark:text-emerald-300"><span class="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500"></span> {{ $t('home.live.streaming') }}</span>
+            <span v-else class="inline-flex items-center gap-2 text-xs font-medium text-amber-700 dark:text-amber-300"><span class="h-1.5 w-1.5 rounded-full bg-amber-500"></span> {{ $t('home.live.paused') }}</span>
           </div>
 
           <div class="flex flex-wrap items-center gap-3">
-            <div class="flex rounded-md border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-slate-800" role="group" :aria-label="$t('home.live.status')">
+            <div class="flex rounded-lg border border-slate-200 p-0.5 dark:border-slate-700" role="group" :aria-label="$t('home.live.status')">
               <button
                 v-for="filter in dnsFilters"
                 :key="filter.value ?? 'all'"
                 type="button"
-                class="rounded-sm px-3 py-1 text-[11px] font-medium transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 motion-reduce:transition-none"
-                :class="dnsStatusFilter === filter.value ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-600 dark:text-white' : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'"
+                class="rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 motion-reduce:transition-none"
+                :class="dnsStatusFilter === filter.value ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200'"
                 :aria-pressed="dnsStatusFilter === filter.value"
                 @click="setStatusFilter(filter.value)"
               >{{ $t(filter.labelKey) }}</button>
@@ -199,12 +217,12 @@
           </div>
         </div>
 
-        <div v-if="dnsStatusFilter || dnsBreakdownFilter" class="flex flex-wrap items-center gap-2 border-b border-slate-100 bg-slate-50/60 px-5 py-2.5 text-xs dark:border-slate-800/60 dark:bg-slate-800/20">
+        <div v-if="dnsStatusFilter || dnsBreakdownFilter" class="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-2.5 text-xs dark:border-slate-800/60">
           <span class="font-medium text-slate-500 dark:text-slate-400">{{ $t('home.analytics.active_filter') }}</span>
-          <button v-if="dnsStatusFilter" type="button" class="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 font-medium text-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-blue-800/70 dark:bg-blue-500/15 dark:text-blue-200" @click="setStatusFilter(null)">
+          <button v-if="dnsStatusFilter" type="button" class="inline-flex items-center gap-1 border-b border-blue-300 px-1 py-0.5 font-medium text-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-blue-700 dark:text-blue-300" @click="setStatusFilter(null)">
             {{ $t(dnsStatusFilter === 'allowed' ? 'home.analytics.allowed' : 'home.analytics.blocked') }} <span aria-hidden="true">×</span>
           </button>
-          <button v-if="dnsBreakdownFilter" type="button" class="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-1 font-medium text-violet-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 dark:border-violet-800/70 dark:bg-violet-500/15 dark:text-violet-200" @click="clearBreakdownFilter">
+          <button v-if="dnsBreakdownFilter" type="button" class="inline-flex items-center gap-1 border-b border-violet-300 px-1 py-0.5 font-medium text-violet-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 dark:border-violet-700 dark:text-violet-300" @click="clearBreakdownFilter">
             {{ breakdownLabel(dnsBreakdownFilter) }} <span aria-hidden="true">×</span>
           </button>
           <button type="button" class="font-semibold text-slate-600 underline decoration-dotted underline-offset-2 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white" @click="clearAnalyticsFilters">{{ $t('home.analytics.clear') }}</button>
@@ -212,7 +230,7 @@
 
         <div class="overflow-x-auto">
           <table class="w-full text-left text-sm">
-            <thead class="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-700/50 dark:bg-slate-800/50 dark:text-slate-400">
+            <thead class="border-b border-slate-200 text-xs font-medium text-slate-500 dark:border-slate-700/50 dark:text-slate-400">
               <tr>
                 <th class="w-24 px-5 py-3">{{ $t('home.live.time') }}</th>
                 <th class="px-5 py-3">{{ $t('home.live.domain') }}</th>
@@ -221,16 +239,16 @@
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
-              <tr v-for="log in filteredPage" :key="log.id" class="transition-colors even:bg-slate-50/50 hover:bg-slate-50 dark:even:bg-slate-800/20 dark:hover:bg-slate-800/40">
+              <tr v-for="log in filteredPage" :key="log.id" class="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                 <td class="whitespace-nowrap px-5 py-2.5 text-xs text-slate-400 dark:text-slate-500">{{ fmtTime(log.queried_at) }}</td>
                 <td class="break-all px-5 py-2.5 text-slate-700 dark:text-slate-300">{{ log.domain }}</td>
                 <td class="whitespace-nowrap px-5 py-2.5 font-medium text-slate-600 dark:text-slate-400">{{ studentNameForDevice(log.device_id) }}</td>
                 <td class="whitespace-nowrap px-5 py-2.5 text-right">
                   <div v-if="log.blocked" class="flex items-center justify-end gap-2">
-                    <span v-if="log.block_categories?.length" class="badge-yellow" :title="log.block_categories.map(category => $t(`blocks.categories.names.${category}`)).join(', ')">{{ $t(`blocks.categories.names.${log.block_categories[0]}`) }}</span>
-                    <span class="badge-red">{{ $t('home.live.blocked') }}</span>
+                    <span v-if="log.block_categories?.length" class="inline-flex items-center rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 dark:border-amber-800/50 dark:bg-amber-900/30 dark:text-amber-300" :title="log.block_categories.map(category => $t(`blocks.categories.names.${category}`)).join(', ')">{{ $t(`blocks.categories.names.${log.block_categories[0]}`) }}</span>
+                    <span class="inline-flex items-center rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-800 dark:border-rose-800/50 dark:bg-rose-900/30 dark:text-rose-300">{{ $t('home.live.blocked') }}</span>
                   </div>
-                  <span v-else class="badge-green">{{ $t('home.live.allowed') }}</span>
+                  <span v-else class="inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:border-emerald-800/50 dark:bg-emerald-900/30 dark:text-emerald-300">{{ $t('home.live.allowed') }}</span>
                 </td>
               </tr>
               <tr v-if="filteredDnsLogs.length === 0">
@@ -240,7 +258,7 @@
           </table>
         </div>
 
-        <div v-if="filteredDnsLogs.length > DNS_PAGE" class="flex items-center justify-between border-t border-slate-100 bg-slate-50/50 px-5 py-3 text-xs text-slate-500 dark:border-slate-800/50 dark:bg-slate-800/20 dark:text-slate-400">
+        <div v-if="filteredDnsLogs.length > DNS_PAGE" class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-5 py-3 text-xs text-slate-500 dark:border-slate-800/50 dark:text-slate-400">
           <span class="font-medium">{{ $t('home.live.showing', { start: dnsPage * DNS_PAGE + 1, end: Math.min((dnsPage + 1) * DNS_PAGE, filteredDnsLogs.length), total: filteredDnsLogs.length }) }}</span>
           <div class="flex gap-2">
             <button type="button" class="btn-secondary px-3 py-1 text-xs" :disabled="dnsPage === 0" @click="dnsPage--">{{ $t('btn.prev') }}</button>
@@ -261,7 +279,7 @@ import {useAuthStore} from '../stores/auth'
 import {useToast} from '../composables/useToast'
 import {useConfirm} from '../composables/useConfirm'
 import DnsActivityArea from '../components/charts/DnsActivityArea.vue'
-import DnsCategoryDonut from '../components/charts/DnsCategoryDonut.vue'
+import DnsBreakdownBarList from '../components/charts/DnsBreakdownBarList.vue'
 import {
   applyLiveDnsLog,
   DNS_LIVE_BUFFER_LIMIT,
@@ -345,6 +363,7 @@ const dnsFilters: ReadonlyArray<{value: DnsStatusFilter; labelKey: string}> = [
 const dnsTotal = computed(() => dnsSnapshot.value?.total ?? 0)
 const dnsBlocked = computed(() => dnsSnapshot.value?.blocked ?? 0)
 const topDomains = computed(() => dnsSnapshot.value?.top_domains ?? [])
+const maxTopDomainCount = computed(() => topDomains.value.reduce((max, domain) => Math.max(max, domain.count), 0))
 const displayedDnsActivity = computed(() => {
   const chart = dnsSnapshot.value?.chart
   return chart ? visibleDnsActivity(chart) : []
@@ -518,7 +537,7 @@ async function refreshDnsAnalytics(windowName: DnsWindow = dnsWindow.value) {
     if (serial !== dnsRequestSerial) return
     dnsSnapshot.value = reconcileDnsSnapshot(normalizeDnsStats(response.data?.data, windowName))
   } catch (error: any) {
-    if (serial === dnsRequestSerial) toast.add(error.response?.data?.detail ?? t('home.script.err_load'))
+    if (serial === dnsRequestSerial) toast.add(t('home.script.err_load'))
   } finally {
     if (serial === dnsRequestSerial) dnsRefreshing.value = false
   }
@@ -578,6 +597,11 @@ function formatBreakdownTooltip(item: DnsBreakdownItem, total: number): string {
   return `${breakdownLabel(item)}: ${item.count.toLocaleString()} (${percentage}%)`
 }
 
+function topDomainPercent(domain: {count: number}): number {
+  const largest = maxTopDomainCount.value
+  return largest > 0 ? Math.round((domain.count / largest) * 100) : 0
+}
+
 async function toggleMaintenance() {
   if (!isDev.value) return
   const action = maintenanceOn.value ? t('home.script.action_disable') : t('home.script.action_enable')
@@ -589,7 +613,7 @@ async function toggleMaintenance() {
     const data = response.data.data as any
     maintenanceOn.value = data.enabled !== undefined ? data.enabled : Boolean(data)
   } catch (error: any) {
-    toast.add(error.response?.data?.detail ?? t('home.script.err_toggle_maint'))
+    toast.add(t('home.script.err_toggle_maint'))
   } finally {
     maintenanceLoading.value = false
   }
@@ -619,13 +643,14 @@ function fmtTime(iso: string): string {
 }
 
 function typeBadge(type: string): string {
+  const base = 'inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium'
   const map: Record<string, string> = {
-    vpn_suspected: 'badge-red',
-    silent: 'badge-yellow',
-    removed: 'badge-gray',
-    protection_degraded: 'badge-red',
+    vpn_suspected: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/30 dark:text-rose-300',
+    silent: 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-300',
+    removed: 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300',
+    protection_degraded: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/30 dark:text-rose-300',
   }
-  return map[type] ?? 'badge-gray'
+  return `${base} ${map[type] ?? map.removed}`
 }
 
 function alertTypeLabel(type: string): string {
@@ -681,7 +706,7 @@ onMounted(async () => {
     }
     liveDnsLogs.value = mergeRecentDnsLogs([], initialLogs, DNS_LIVE_BUFFER_LIMIT)
   } catch (error: any) {
-    toast.add(error.response?.data?.detail ?? t('home.script.err_load'))
+    toast.add(t('home.script.err_load'))
   } finally {
     loading.value = false
   }

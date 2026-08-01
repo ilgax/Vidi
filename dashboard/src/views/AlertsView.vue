@@ -73,7 +73,7 @@
     <!-- Pagination -->
     <div v-if="filtered.length > pageSize" class="flex items-center justify-between">
       <p class="text-sm text-slate-500 dark:text-slate-400">
-        {{ $t('pagination.showing') }} {{ (page - 1) * pageSize + 1 }} {{ $t('pagination.to') }} {{ Math.min(page * pageSize, filtered.length) }} {{ $t('pagination.of') }} {{ filtered.length }}
+          {{ $t('pagination.range', {start: (page - 1) * pageSize + 1, end: Math.min(page * pageSize, filtered.length), total: filtered.length}) }}
       </p>
       <div class="flex space-x-2">
         <button
@@ -81,14 +81,14 @@
           :disabled="page === 1"
           class="btn-secondary px-3 py-1 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          {{ $t('pagination.prev') }}
+          {{ $t('btn.prev') }}
         </button>
         <button
           @click="page++"
           :disabled="page * pageSize >= filtered.length"
           class="btn-secondary px-3 py-1 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          {{ $t('pagination.next') }}
+          {{ $t('btn.next') }}
         </button>
       </div>
     </div>
@@ -213,7 +213,7 @@ async function load() {
     for (const s of sRes.data.data as Student[]) sm.set(s.id, s)
     studentMap.value = sm
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('alerts.script.err_load'))
+    toast.add(t('alerts.script.err_load'))
   } finally {
     loading.value = false
   }
@@ -226,7 +226,7 @@ async function acknowledge(id: string) {
     const a = alerts.value.find(a => a.id === id)
     if (a) a.acknowledged = true
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('alerts.script.err_ack'))
+    toast.add(t('alerts.script.err_ack'))
   } finally {
     actingId.value = null
   }
@@ -239,7 +239,7 @@ async function resolve(id: string) {
     await api.put(`/teacher/alerts/${id}`, { resolved_at: new Date().toISOString() })
     alerts.value = alerts.value.filter(a => a.id !== id)
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('alerts.script.err_resolve'))
+    toast.add(t('alerts.script.err_resolve'))
   } finally {
     actingId.value = null
   }

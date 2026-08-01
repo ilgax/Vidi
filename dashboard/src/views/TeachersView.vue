@@ -63,11 +63,11 @@
         <div class="grid grid-cols-2 gap-4">
           <div>
             <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('teachers.modal.first_name') }} <span class="text-rose-500">*</span></label>
-            <input v-model="form.name" type="text" maxlength="100" class="input shadow-sm" placeholder="Jane" />
+            <input v-model="form.name" type="text" maxlength="100" class="input shadow-sm" :placeholder="$t('teachers.modal.first_name_placeholder')" />
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('teachers.modal.last_name') }}</label>
-            <input v-model="form.surname" type="text" maxlength="100" class="input shadow-sm" placeholder="Smith" />
+            <input v-model="form.surname" type="text" maxlength="100" class="input shadow-sm" :placeholder="$t('teachers.modal.last_name_placeholder')" />
           </div>
         </div>
         <div>
@@ -125,7 +125,7 @@
           <div v-for="(item, i) in activity" :key="i" class="py-3 flex items-start gap-3">
             <span :class="typeDot(item.type)" class="mt-1.5 shrink-0 w-2 h-2 rounded-full ring-2 ring-white dark:ring-slate-900"></span>
             <div class="flex-1 min-w-0">
-              <p class="text-sm font-medium text-slate-800 dark:text-slate-200">{{ item.description }}</p>
+              <p class="text-sm font-medium text-slate-800 dark:text-slate-200">{{ activityDescription(item) }}</p>
               <p class="text-[10px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider mt-1">{{ fmtDate(item.at) }}</p>
             </div>
           </div>
@@ -191,6 +191,28 @@ function fmtDate(iso: string): string {
   return new Date(iso).toLocaleString()
 }
 
+function activityDescription(item: ActivityItem): string {
+  if (item.type === 'student_created') {
+    return t('teachers.activity.student_created', {name: activitySubject(item.description.replace(/^Created student /, ''))})
+  }
+  if (item.type === 'token_issued') {
+    return t('teachers.activity.token_issued', {name: activitySubject(item.description.replace(/^Issued enrollment token for /, ''))})
+  }
+  if (item.type === 'block_added') {
+    const studentMatch = item.description.match(/^Blocked (.+) for (.+)$/)
+    if (studentMatch) {
+      return t('teachers.activity.block_added_student', {domain: studentMatch[1], name: activitySubject(studentMatch[2])})
+    }
+    const globalMatch = item.description.match(/^Blocked (.+) globally$/)
+    if (globalMatch) return t('teachers.activity.block_added_global', {domain: globalMatch[1]})
+  }
+  return t('teachers.activity.recorded')
+}
+
+function activitySubject(value: string): string {
+  return value === '(unnamed)' ? t('teachers.script.unnamed') : value
+}
+
 function typeDot(type: string): string {
   const map: Record<string, string> = {
     student_created: 'bg-blue-400',
@@ -206,7 +228,7 @@ async function load() {
     const { data } = await api.get('/dev/teachers')
     teachers.value = data.data
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('teachers.script.err_load'))
+    toast.add(t('teachers.script.err_load'))
   } finally {
     loading.value = false
   }
@@ -234,7 +256,7 @@ async function openActivity(teacher: Teacher) {
     const { data } = await api.get(`/dev/teachers/${teacher.id}/activity`)
     activity.value = data.data
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('teachers.script.err_activity'))
+    toast.add(t('teachers.script.err_activity'))
   } finally {
     activityLoading.value = false
   }
@@ -262,7 +284,7 @@ async function submitCreate() {
     closeModals()
     await load()
   } catch (e: any) {
-    formError.value = e.response?.data?.detail ?? t('teachers.script.err_create')
+    formError.value = t('teachers.script.err_create')
   } finally {
     saving.value = false
   }
@@ -281,7 +303,7 @@ async function submitEdit() {
     closeModals()
     await load()
   } catch (e: any) {
-    formError.value = e.response?.data?.detail ?? t('teachers.script.err_save')
+    formError.value = t('teachers.script.err_save')
   } finally {
     saving.value = false
   }
@@ -294,7 +316,7 @@ async function toggleActive(teacher: Teacher) {
     await api.put(`/dev/teachers/${teacher.id}`, { is_active: !teacher.is_active })
     await load()
   } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('teachers.script.err_toggle'))
+    toast.add(t('teachers.script.err_toggle'))
   }
 }
 

@@ -334,7 +334,7 @@ func BroadcastAlert(ctx context.Context, studentID, alertID, deviceID uuid.UUID,
 			defer cancel()
 			fcm.SendPush(ctx,
 				*teacherFcmToken,
-				"Sayaç Kaç Net — Yüksek Risk Uyarısı",
+				"Vidi — Yüksek Risk Uyarısı",
 				fmt.Sprintf("%s isimli cihaz %d puan aldı (%s)", deviceName, score, alertName),
 			)
 		})

@@ -19,7 +19,32 @@
     "stop_impersonating": "Stop impersonating",
     "connected": "Connected",
     "connecting": "Connecting",
-    "disconnected": "Disconnected"
+    "disconnected": "Disconnected",
+    "close_navigation": "Close navigation",
+    "open_navigation": "Open navigation",
+    "switch_to_light": "Switch to light mode",
+    "switch_to_dark": "Switch to dark mode",
+    "notification_title": "Vidi",
+    "not_available": "N/A",
+    "request_failed": "Request failed.",
+    "device_status": {
+      "active": "Active",
+      "silent": "Silent",
+      "vpn_suspected": "VPN suspected",
+      "removed": "Removed"
+    },
+    "ip_types": {
+      "residential": "Residential",
+      "datacenter": "Data center",
+      "vpn": "VPN",
+      "tor": "Tor",
+      "unknown": "Unknown"
+    },
+    "roles": {
+      "dev": "Developer",
+      "teacher": "Teacher",
+      "student": "Student"
+    }
   },
   "btn": {
     "prev": "Previous",
@@ -37,10 +62,36 @@
     "close": "Close",
     "qr_link": "QR / Link"
   },
+  "pagination": {
+    "range": "Showing {start} to {end} of {total}"
+  },
+  "days": {
+    "short": {
+      "mon": "Mon",
+      "tue": "Tue",
+      "wed": "Wed",
+      "thu": "Thu",
+      "fri": "Fri",
+      "sat": "Sat",
+      "sun": "Sun"
+    },
+    "full": {
+      "mon": "Monday",
+      "tue": "Tuesday",
+      "wed": "Wednesday",
+      "thu": "Thursday",
+      "fri": "Friday",
+      "sat": "Saturday",
+      "sun": "Sunday"
+    }
+  },
   "home": {
     "title": "Overview",
     "maintenance": {
       "title": "Maintenance Mode",
+      "active": "Active",
+      "status_on": "On",
+      "status_off": "Off",
       "active_desc": "Monitoring alerts are currently paused."
     },
     "summary": {
@@ -78,7 +129,9 @@
       "empty": "No DNS activity in this window.",
       "other_apps": "Other apps",
       "all_apps": "All apps",
-      "percent": "Percent"
+      "percent": "Percent",
+      "rank": "Rank",
+      "relative_volume": "Relative volume"
     },
     "alerts": {
       "title": "Recent Alerts",
@@ -260,6 +313,8 @@
       "title": "New Student",
       "first_name": "First Name",
       "last_name": "Last Name",
+      "first_name_placeholder": "John",
+      "last_name_placeholder": "Doe",
       "btn_create": "Create Student",
       "btn_creating": "Creating…"
     },
@@ -290,6 +345,7 @@
       "title": "Monitoring Schedules",
       "add": "+ Add Schedule",
       "empty": "No schedules set. Monitoring is always active.",
+      "delete": "Delete schedule",
       "modal": {
         "title": "Add Schedule",
         "start_time": "Start Time",
@@ -369,6 +425,7 @@
       },
       "msg_placeholder": "Lock message...",
       "img_placeholder": "Image URL...",
+      "upload_image": "Upload image",
       "locking": "Locking…",
       "lock_device": "Lock Device"
     },
@@ -502,6 +559,8 @@
     "modal": {
       "first_name": "First Name",
       "last_name": "Last Name",
+      "first_name_placeholder": "Jane",
+      "last_name_placeholder": "Smith",
       "password": "Password",
       "new": {
         "title": "New Teacher",
@@ -516,7 +575,12 @@
     },
     "activity": {
       "title": "Activity · {name}",
-      "empty": "No activity recorded yet."
+      "empty": "No activity recorded yet.",
+      "student_created": "Created student {name}",
+      "token_issued": "Issued enrollment token for {name}",
+      "block_added_student": "Blocked {domain} for {name}",
+      "block_added_global": "Blocked {domain} globally",
+      "recorded": "Activity recorded"
     },
     "script": {
       "unnamed": "(unnamed)",
@@ -576,7 +640,7 @@
     }
   },
   "login": {
-    "title": "Sayaç Kaç Net",
+    "title": "Vidi",
     "subtitle": "Teacher Dashboard",
     "name_label": "Name",
     "name_placeholder": "Your name",
