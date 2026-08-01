@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -8,6 +9,21 @@ from pathlib import Path
 
 def _root() -> Path:
     return Path(__file__).resolve().parents[3]
+
+
+def test_local_and_ci_ruff_versions_match():
+    pre_commit = (_root() / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+    lint_workflow = (_root() / ".github" / "workflows" / "lint.yml").read_text(
+        encoding="utf-8"
+    )
+    local_match = re.search(
+        r"ruff-pre-commit\s+rev:\s+v([0-9.]+)", pre_commit, re.DOTALL
+    )
+    ci_match = re.search(r"ruff==([0-9.]+)", lint_workflow)
+
+    assert local_match is not None
+    assert ci_match is not None
+    assert local_match.group(1) == ci_match.group(1)
 
 
 def _render_day2_compose() -> dict:

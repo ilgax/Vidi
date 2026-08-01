@@ -214,6 +214,8 @@ V170: Device screen-time graphs use only the latest teacher-requested aggregate 
 V171: Dashboard charts are native responsive SVG with English/Turkish labels, light/dark styling, keyboard-accessible exact-value tooltips, text/table equivalents, visible focus, empty states, and reduced-motion behavior without a production chart dependency.
 V172: Overview range changes update totals, activity, breakdown, and top domains together; chart legend and segment selections filter the bounded live DNS buffer while paused-table state never pauses aggregate updates.
 V173: DNS activity lines and stacked fills use shape-preserving cubic interpolation that passes through every exact bucket value without overshoot, crossing the baseline, or changing tooltip hit targets.
+V174: The local pre-commit Ruff hook and GitHub Admin lint workflow pin the same Ruff release so staged Python verification enforces the exact CI rule set.
+V175: DNS chart tests that assert fixed school-calendar buckets freeze the chart clock explicitly and cannot depend on the host's current date or midnight rollover.
 
 §T
 id|status|task|cites
@@ -284,6 +286,7 @@ T64|x|repair development locale reload and DNS status badge spacing|V162,V163,I.
 T65|x|restore localized and named device-detail breadcrumbs found by live browser audit|V164,V165,I.web,I.dev
 T66|x|add premium DNS and screen-time analytics graphs|V166,V167,V168,V169,V170,V171,V172,I.admin,I.web,I.dev
 T67|x|smooth DNS activity graph interpolation|V171,V173,I.web
+T68|x|align local and CI Ruff verification|V174,V175,I.admin,I.ci
 
 §B
 id|date|cause|fix
@@ -467,3 +470,5 @@ B177|2026-08-01|the device-detail breadcrumb read a nonexistent student `email` 
 B178|2026-08-01|DNS chart `range_end` equaled snapshot generation time, so WebSocket queries arriving seconds later appeared in the live table but not the graph until periodic reconciliation|V167
 B179|2026-08-01|live DNS reconciliation classified a manual block with category metadata as a category even though the authoritative aggregate gives explicit manual rules precedence|V168
 B180|2026-08-01|positive sub-minute screen-time data rendered as `0m` beside a nonzero percentage, making the chart look internally contradictory|V170
+B181|2026-08-02|local pre-commit pinned Ruff 0.11 while GitHub pinned 0.16, allowing four Admin lint violations into the signed analytics commit|V174
+B182|2026-08-02|the timezone-grouping regression hard-coded an August 1 bucket while the endpoint used the real current day, so it failed after local midnight|V175

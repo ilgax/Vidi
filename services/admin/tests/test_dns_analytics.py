@@ -129,7 +129,7 @@ class TestDNSAnalytics:
             chart_range,
             [
                 SimpleNamespace(
-                    bucket_start=datetime(2026, 7, 28, 0, 0),
+                    bucket_start=datetime(2026, 7, 28, 0, 0, tzinfo=timezone),
                     total=4,
                     blocked=1,
                 )
@@ -137,14 +137,23 @@ class TestDNSAnalytics:
         )
 
         assert [bucket.start.date() for bucket in activity] == [
-            datetime(2026, 7, 26).date() + timedelta(days=day) for day in range(7)
+            datetime(2026, 7, 26, tzinfo=timezone).date() + timedelta(days=day)
+            for day in range(7)
         ]
         assert [bucket.total for bucket in activity] == [0, 0, 4, 0, 0, 0, 0]
         assert activity[2].allowed == 3
 
     def test_activity_query_groups_in_school_local_timezone(
-        self, client, mock_session, teacher_id
+        self, client, mock_session, teacher_id, monkeypatch
     ):
+        timezone = ZoneInfo("Europe/Istanbul")
+        fixed_now = datetime(2026, 8, 1, 2, 15, tzinfo=timezone)
+        monkeypatch.setattr(
+            "app.routers.teacher_dns._build_chart_range",
+            lambda window, timezone_name: _build_chart_range(
+                window, timezone_name, now=fixed_now
+            ),
+        )
         teacher = make_user(teacher_id, "teacher")
         set_auth_override(client, mock_session, teacher)
         mock_session.execute = AsyncMock(
@@ -155,7 +164,14 @@ class TestDNSAnalytics:
                 _rows_result(
                     [
                         SimpleNamespace(
-                            bucket_start=datetime(2026, 8, 1, 1, 0),
+                            bucket_start=datetime(
+                                2026,
+                                8,
+                                1,
+                                1,
+                                0,
+                                tzinfo=timezone,
+                            ),
                             total=1,
                             blocked=0,
                         )
