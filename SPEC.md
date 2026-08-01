@@ -218,6 +218,7 @@ V174: The local pre-commit Ruff hook and GitHub Admin lint workflow pin the same
 V175: DNS chart tests that assert fixed school-calendar buckets freeze the chart clock explicitly and cannot depend on the host's current date or midnight rollover.
 V176: Admin analytics extract dynamically labelled SQLAlchemy row values through an explicitly typed boundary, and publication verification runs `mypy app/` before push.
 V177: Cross-file dashboard contract tests assert rendered behavior markers without coupling to a Vue template's local loop-variable name.
+V178: The `today` DNS activity visualization exposes only buckets whose start is at or before the latest authoritative query cutoff; accepted live events may advance that cutoff, future zero-filled buckets remain in the API contract but not in chart geometry, tooltips, ticks, or the screen-reader series, and `7d` remains unchanged.
 
 §T
 id|status|task|cites
@@ -290,6 +291,7 @@ T66|x|add premium DNS and screen-time analytics graphs|V166,V167,V168,V169,V170,
 T67|x|smooth DNS activity graph interpolation|V171,V173,I.web
 T68|x|align local and CI Python verification|V174,V175,V176,I.admin,I.ci
 T69|x|remove variable-name coupling from DNS badge regression|V177,I.web,I.ci
+T70|x|hide future zero buckets in today's DNS activity graph|V166,V167,V171,V178,I.web
 
 §B
 id|date|cause|fix
@@ -477,3 +479,4 @@ B181|2026-08-02|local pre-commit pinned Ruff 0.11 while GitHub pinned 0.16, allo
 B182|2026-08-02|the timezone-grouping regression hard-coded an August 1 bucket while the endpoint used the real current day, so it failed after local midnight|V175
 B183|2026-08-02|focused Admin verification omitted GitHub's Mypy stage, leaving dynamically labelled SQLAlchemy analytics rows inferred as generic objects or method names|V176
 B184|2026-08-02|the DNS badge regression required the old Vue loop variable `l`, so a behavior-preserving refactor to `log` failed the full Admin suite|V177
+B185|2026-08-02|the dashboard plotted the backend's complete zero-filled 24-hour contract, presenting future `today` buckets as elapsed empty activity|V178

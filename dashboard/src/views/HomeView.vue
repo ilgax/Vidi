@@ -89,7 +89,7 @@
         </div>
         <div class="px-5 pb-5 pt-4">
           <DnsActivityArea
-            :activity="dnsSnapshot?.chart.activity ?? []"
+            :activity="displayedDnsActivity"
             :active-status="dnsStatusFilter"
             :labels="activityLabels"
             :format-tick="formatActivityTick"
@@ -270,6 +270,7 @@ import {
   filterDnsLogs,
   mergeRecentDnsLogs,
   rememberDnsLogId,
+  visibleDnsActivity,
 } from '../components/charts/dnsAnalytics'
 import {sameBreakdownSelection} from '../components/charts/dnsChartMath'
 import type {
@@ -344,6 +345,10 @@ const dnsFilters: ReadonlyArray<{value: DnsStatusFilter; labelKey: string}> = [
 const dnsTotal = computed(() => dnsSnapshot.value?.total ?? 0)
 const dnsBlocked = computed(() => dnsSnapshot.value?.blocked ?? 0)
 const topDomains = computed(() => dnsSnapshot.value?.top_domains ?? [])
+const displayedDnsActivity = computed(() => {
+  const chart = dnsSnapshot.value?.chart
+  return chart ? visibleDnsActivity(chart) : []
+})
 const filteredDnsLogs = computed(() => filterDnsLogs(liveDnsLogs.value, dnsStatusFilter.value, dnsBreakdownFilter.value))
 const filteredPage = computed(() => {
   const start = dnsPage.value * DNS_PAGE
