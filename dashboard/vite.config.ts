@@ -9,6 +9,10 @@ export default defineConfig(({mode}) => {
   return {
     plugins: [vue(), tailwindcss()],
     server: {
+      watch: {
+        usePolling: env.VIDI_DEV_POLLING === 'true',
+        interval: 250,
+      },
       proxy: {
         '/api/ws': {
           target: gateway,

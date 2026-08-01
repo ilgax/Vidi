@@ -1,11 +1,14 @@
 import uuid
-from datetime import datetime
-from typing import Annotated
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Annotated, Iterable, Literal
+from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy import func, select
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy import case, func, literal, null, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.core.limiter import limiter
 from app.core.permissions import require_teacher
 from app.database import get_session
@@ -13,9 +16,156 @@ from app.models.device import Device
 from app.models.dns_log import DnsLog
 from app.models.user import User
 from app.schemas import DataResponse
-from app.schemas.dns_log import DNSLogPage, DNSLogRead, DNSStats, DomainStat
+from app.schemas.dns_log import (
+    DNSActivityBucket,
+    DNSBlockBreakdown,
+    DNSChart,
+    DNSLogPage,
+    DNSLogRead,
+    DNSStats,
+    DomainStat,
+)
 
 router = APIRouter(prefix="/api/teacher", tags=["teacher-dns"])
+
+DNSChartWindow = Literal["today", "7d"]
+DNSChartGranularity = Literal["hour", "day"]
+
+KNOWN_BLOCK_CATEGORIES = frozenset(
+    {
+        "abuse",
+        "ads",
+        "crypto",
+        "drugs",
+        "facebook",
+        "fraud",
+        "gambling",
+        "malware",
+        "phishing",
+        "piracy",
+        "porn",
+        "ransomware",
+        "redirect",
+        "scam",
+        "tiktok",
+        "torrent",
+        "tracking",
+        "twitter",
+    }
+)
+
+
+@dataclass(frozen=True)
+class DNSChartRange:
+    window: DNSChartWindow
+    timezone: str
+    range_start: datetime
+    range_end: datetime
+    generated_at: datetime
+    granularity: DNSChartGranularity
+
+
+def _build_chart_range(
+    window: DNSChartWindow,
+    timezone_name: str,
+    *,
+    now: datetime | None = None,
+) -> DNSChartRange:
+    """Return the school-local range and aggregation granularity for a chart."""
+    timezone = ZoneInfo(timezone_name)
+    if now is None:
+        local_now = datetime.now(timezone)
+    elif now.tzinfo is None:
+        local_now = now.replace(tzinfo=timezone)
+    else:
+        local_now = now.astimezone(timezone)
+
+    day_start = datetime.combine(local_now.date(), time.min, tzinfo=timezone)
+    next_day_start = datetime.combine(
+        local_now.date() + timedelta(days=1), time.min, tzinfo=timezone
+    )
+    if window == "today":
+        return DNSChartRange(
+            window=window,
+            timezone=timezone_name,
+            range_start=day_start,
+            range_end=next_day_start,
+            generated_at=local_now,
+            granularity="hour",
+        )
+
+    return DNSChartRange(
+        window=window,
+        timezone=timezone_name,
+        range_start=datetime.combine(
+            local_now.date() - timedelta(days=6), time.min, tzinfo=timezone
+        ),
+        range_end=next_day_start,
+        generated_at=local_now,
+        granularity="day",
+    )
+
+
+def _chart_bucket_starts(chart_range: DNSChartRange) -> list[datetime]:
+    """Generate local bucket instants, including DST transitions for hourly charts."""
+    timezone = ZoneInfo(chart_range.timezone)
+    if chart_range.granularity == "day":
+        start_date = chart_range.range_start.astimezone(timezone).date()
+        return [
+            datetime.combine(
+                start_date + timedelta(days=index), time.min, tzinfo=timezone
+            )
+            for index in range(7)
+        ]
+
+    starts: list[datetime] = []
+    current = chart_range.range_start
+    while current < chart_range.range_end:
+        starts.append(current)
+        current = (current.astimezone(UTC) + timedelta(hours=1)).astimezone(timezone)
+    return starts
+
+
+def _normalize_activity_start(
+    value: datetime | date, chart_range: DNSChartRange
+) -> datetime:
+    timezone = ZoneInfo(chart_range.timezone)
+    if chart_range.granularity == "day":
+        if isinstance(value, datetime):
+            local_value = (
+                value.replace(tzinfo=timezone)
+                if value.tzinfo is None
+                else value.astimezone(timezone)
+            )
+            return datetime.combine(local_value.date(), time.min, tzinfo=timezone)
+        return datetime.combine(value, time.min, tzinfo=timezone)
+
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone, minute=0, second=0, microsecond=0)
+        return value.astimezone(timezone).replace(minute=0, second=0, microsecond=0)
+    return datetime.combine(value, time.min, tzinfo=timezone)
+
+
+def _zero_filled_activity(
+    chart_range: DNSChartRange, rows: Iterable[object]
+) -> list[DNSActivityBucket]:
+    counts = {start: (0, 0) for start in _chart_bucket_starts(chart_range)}
+    for row in rows:
+        start = _normalize_activity_start(row.bucket_start, chart_range)
+        if start not in counts:
+            continue
+        counts[start] = (int(row.total or 0), int(row.blocked or 0))
+
+    return [
+        DNSActivityBucket(
+            start=start,
+            total=total,
+            allowed=total - blocked,
+            blocked=blocked,
+        )
+        for start, (total, blocked) in counts.items()
+    ]
 
 
 @router.get("/dns-logs", response_model=DataResponse[DNSLogPage])
@@ -79,9 +229,24 @@ async def get_dns_stats(
     student_id: Annotated[uuid.UUID | None, Query()] = None,
     since: Annotated[datetime | None, Query()] = None,
     until: Annotated[datetime | None, Query()] = None,
+    window: Annotated[DNSChartWindow | None, Query()] = None,
     top_n: Annotated[int, Query(ge=1, le=50)] = 10,
 ) -> DataResponse[DNSStats]:
-    def _apply_filters(q):
+    if window is not None and (since is not None or until is not None):
+        raise HTTPException(
+            status_code=422,
+            detail="window cannot be combined with since or until",
+        )
+
+    chart_range = (
+        _build_chart_range(window, settings.SCHOOL_TIMEZONE)
+        if window is not None
+        else None
+    )
+    effective_since = chart_range.range_start if chart_range is not None else since
+    effective_until = chart_range.generated_at if chart_range is not None else until
+
+    def _apply_filters(q, *, cutoff: int | None = None):
         q = q.join(Device, Device.id == DnsLog.device_id).join(
             User, User.id == Device.student_id
         )
@@ -91,17 +256,44 @@ async def get_dns_stats(
             q = q.where(DnsLog.device_id == device_id)
         if student_id is not None:
             q = q.where(User.id == student_id)
-        if since is not None:
-            q = q.where(DnsLog.queried_at >= since)
-        if until is not None:
-            q = q.where(DnsLog.queried_at <= until)
+        if effective_since is not None:
+            q = q.where(DnsLog.queried_at >= effective_since)
+        if effective_until is not None:
+            q = q.where(DnsLog.queried_at <= effective_until)
+        if cutoff is not None:
+            q = q.where(DnsLog.id <= cutoff)
         return q
+
+    cutoff: int | None = None
+    if chart_range is not None:
+        cutoff_q = _apply_filters(select(func.max(DnsLog.id).label("through_log_id")))
+        cutoff = (await session.execute(cutoff_q)).scalar_one_or_none()
+        if cutoff is None:
+            return DataResponse(
+                data=DNSStats(
+                    total=0,
+                    blocked=0,
+                    top_domains=[],
+                    chart=DNSChart(
+                        window=chart_range.window,
+                        timezone=chart_range.timezone,
+                        range_start=chart_range.range_start,
+                        range_end=chart_range.range_end,
+                        generated_at=chart_range.generated_at,
+                        granularity=chart_range.granularity,
+                        through_log_id=None,
+                        activity=_zero_filled_activity(chart_range, []),
+                        breakdown=[],
+                    ),
+                )
+            )
 
     counts_q = _apply_filters(
         select(
             func.count().label("total"),
             func.count().filter(DnsLog.blocked.is_(True)).label("blocked"),
-        )
+        ),
+        cutoff=cutoff,
     )
     counts_row = (await session.execute(counts_q)).one()
 
@@ -111,7 +303,8 @@ async def get_dns_stats(
                 DnsLog.domain,
                 func.count().label("query_count"),
                 func.count().filter(DnsLog.blocked.is_(True)).label("blocked_count"),
-            )
+            ),
+            cutoff=cutoff,
         )
         .group_by(DnsLog.domain)
         .order_by(func.count().desc())
@@ -125,8 +318,77 @@ async def get_dns_stats(
         for row in top_rows
     ]
 
+    chart: DNSChart | None = None
+    if chart_range is not None:
+        local_queried_at = func.timezone(chart_range.timezone, DnsLog.queried_at)
+        activity_bucket = func.date_trunc(chart_range.granularity, local_queried_at)
+
+        activity_q = (
+            _apply_filters(
+                select(
+                    activity_bucket.label("bucket_start"),
+                    func.count().label("total"),
+                    func.count().filter(DnsLog.blocked.is_(True)).label("blocked"),
+                ),
+                cutoff=cutoff,
+            )
+            .group_by(activity_bucket)
+            .order_by(activity_bucket)
+        )
+        activity_rows = (await session.execute(activity_q)).all()
+
+        primary_category = DnsLog.block_categories[0].as_string()
+        is_manual = DnsLog.block_reason == "manual"
+        is_known_category = primary_category.in_(KNOWN_BLOCK_CATEGORIES)
+        kind = case(
+            (is_manual, literal("manual")),
+            (is_known_category, literal("category")),
+            else_=literal("other"),
+        )
+        category_id = case(
+            (is_manual, null()),
+            (is_known_category, primary_category),
+            else_=null(),
+        )
+        breakdown_q = (
+            _apply_filters(
+                select(
+                    kind.label("kind"),
+                    category_id.label("category_id"),
+                    func.count().label("count"),
+                ),
+                cutoff=cutoff,
+            )
+            .where(DnsLog.blocked.is_(True))
+            .group_by(kind, category_id)
+            .order_by(kind, category_id)
+        )
+        breakdown_rows = (await session.execute(breakdown_q)).all()
+
+        chart = DNSChart(
+            window=chart_range.window,
+            timezone=chart_range.timezone,
+            range_start=chart_range.range_start,
+            range_end=chart_range.range_end,
+            generated_at=chart_range.generated_at,
+            granularity=chart_range.granularity,
+            through_log_id=cutoff,
+            activity=_zero_filled_activity(chart_range, activity_rows),
+            breakdown=[
+                DNSBlockBreakdown(
+                    kind=row.kind,
+                    category_id=row.category_id,
+                    count=row.count,
+                )
+                for row in breakdown_rows
+            ],
+        )
+
     return DataResponse(
         data=DNSStats(
-            total=counts_row.total, blocked=counts_row.blocked, top_domains=top_domains
+            total=counts_row.total,
+            blocked=counts_row.blocked,
+            top_domains=top_domains,
+            chart=chart,
         )
     )

@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "npm run check:service-worker && vue-tsc -b && vite build",
+    "build": "npm run test:unit && npm run check:service-worker && vue-tsc -b && vite build",
     "check:service-worker": "node --check public/firebase-messaging-sw.js",
+    "test:unit": "vitest run",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -30,6 +31,7 @@
     "tailwindcss": "^4.2.2",
     "typescript": "~5.9.3",
     "vite": "8.1.5",
-    "vue-tsc": "^3.2.5"
+    "vue-tsc": "^3.2.5",
+    "vitest": "^4.1.6"
   }
 }

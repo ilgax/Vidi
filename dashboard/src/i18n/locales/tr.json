@@ -54,6 +54,32 @@
       "blocked": "engellendi",
       "empty": "Bugün hiçbir sorgu kaydedilmedi."
     },
+    "analytics": {
+      "title": "DNS aktivitesi",
+      "description": "Yeni kayıtlar geldikçe yenilenen, saat dilimine duyarlı izin verilen ve engellenen DNS sorguları görünümü.",
+      "range_today": "Bugün",
+      "range_7d": "7 Gün",
+      "range_label": "Aralık",
+      "queries": "sorgu",
+      "allowed": "İzin Verildi",
+      "blocked": "Engellendi",
+      "all": "Tümü",
+      "breakdown": "Engel dağılımı",
+      "breakdown_description": "Her engellenen sorgu bir kez; birincil kategori, manuel kural veya diğer meta veriler olarak sayılır.",
+      "breakdown_chart_label": "Kategoriye göre engellenen DNS sorguları",
+      "top_domains": "En çok sorgulanan alan adları",
+      "top_domains_description": "Seçili aralıktaki en çok sorgulanan alan adları.",
+      "manual": "Manuel kural",
+      "other": "Diğer",
+      "active_filter": "Canlı kayıtlar filtreleniyor",
+      "clear": "Temizle",
+      "selected": "Seçili",
+      "chart_label": "Zamana göre DNS aktivitesi",
+      "empty": "Bu aralıkta DNS aktivitesi yok.",
+      "other_apps": "Diğer uygulamalar",
+      "all_apps": "Tüm uygulamalar",
+      "percent": "Yüzde"
+    },
     "alerts": {
       "title": "Son Uyarılar",
       "view_all": "Tümünü görüntüle →"
@@ -309,6 +335,9 @@
     }
   },
   "device_detail": {
+    "breadcrumbs": {
+      "students": "Öğrenciler"
+    },
     "title": "Cihaz Detayları",
     "info": {
       "name": "İsim",
@@ -387,6 +416,18 @@
       "foreground": "Ön plan süresi",
       "no_usage": "Bu okul günü için ön plan uygulama kullanımı bildirilmedi.",
       "empty": "Yakın tarihli ekran süresi görüntüsü yok. Siz istemeden hiçbir şey toplanmaz.",
+      "analytics": {
+        "title": "Ekran süresi analizi",
+        "description": "Son istenen görüntüyü gösterir; en uzun sekiz kayıt ve kalan kullanım diğer uygulamalar olarak gruplanır.",
+        "other_apps": "Diğer uygulamalar",
+        "all_apps": "Tüm uygulamalar",
+        "percent": "Yüzde",
+        "selected": "Seçili",
+        "clear": "Temizle",
+        "chart_label": "Uygulamaya göre ekran süresi kullanımı",
+        "empty": "Bu görüntüde uygulama kullanımı yok."
+      },
+      "duration_less_than_minute": "<1 dk",
       "duration_hours": "{hours} sa {minutes} dk",
       "duration_minutes": "{minutes} dk",
       "err_load": "Ekran süresi yüklenemedi.",

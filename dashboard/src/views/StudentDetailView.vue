@@ -144,7 +144,7 @@
                   <td class="px-5 py-2.5 text-slate-700 dark:text-slate-300 font-medium break-all">{{ l.domain }}</td>
                   <td class="px-5 py-2.5 text-slate-500 dark:text-slate-400 whitespace-nowrap">{{ devices.find(d => d.id === l.device_id)?.name ?? $t('student_detail.stats.device_fallback') }}</td>
                   <td class="px-5 py-2.5 text-right whitespace-nowrap">
-                    <div v-if="l.blocked" class="flex justify-end items-center gap-1">
+                  <div v-if="l.blocked" class="flex justify-end items-center gap-2">
                       <span
                         v-if="l.block_categories?.length"
                         class="badge-yellow"

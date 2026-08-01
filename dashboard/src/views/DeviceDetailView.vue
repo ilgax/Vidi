@@ -2,13 +2,13 @@
   <div class="space-y-6">
     <!-- Breadcrumbs -->
     <div class="flex items-center gap-2">
-      <RouterLink to="/students" class="text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition-colors">&larr; {{ $t('device_detail.breadcrumbs.students', 'Students') }}</RouterLink>
+      <RouterLink to="/students" class="text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition-colors">&larr; {{ $t('device_detail.breadcrumbs.students') }}</RouterLink>
       <span class="text-slate-300 dark:text-slate-600">/</span>
       <RouterLink
         v-if="device"
         :to="`/students/${device.student_id}`"
         class="text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
-      >{{ studentEmail }}</RouterLink>
+      >{{ studentName }}</RouterLink>
       <span class="text-slate-300 dark:text-slate-600">/</span>
       <span class="text-sm font-semibold text-slate-900 dark:text-slate-100">{{ device?.name ?? id }}</span>
     </div>
@@ -231,18 +231,50 @@
               </div>
               <span v-if="screenTime.snapshot.device_timezone" class="badge-gray">{{ screenTime.snapshot.device_timezone }}</span>
             </div>
-            <div v-if="screenTime.snapshot.entries.length" class="overflow-x-auto rounded-md border border-slate-200 dark:border-slate-800">
-              <table class="w-full text-sm text-left">
-                <thead class="bg-slate-50 dark:bg-slate-800/50 text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  <tr><th class="px-4 py-2">{{ $t('device_detail.screen_time.app') }}</th><th class="px-4 py-2 text-right">{{ $t('device_detail.screen_time.foreground') }}</th></tr>
-                </thead>
-                <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
-                  <tr v-for="entry in screenTime.snapshot.entries" :key="entry.package_name">
-                    <td class="px-4 py-2"><p class="font-medium text-slate-800 dark:text-slate-200">{{ entry.app_label || entry.package_name }}</p><p v-if="entry.app_label" class="text-xs text-slate-400">{{ entry.package_name }}</p></td>
-                    <td class="px-4 py-2 text-right font-semibold text-slate-700 dark:text-slate-300">{{ fmtDuration(entry.foreground_ms) }}</td>
-                  </tr>
-                </tbody>
-              </table>
+            <div v-if="sortedScreenTimeEntries.length" class="space-y-4">
+              <div class="rounded-lg border border-slate-200 bg-slate-50/70 p-4 shadow-sm dark:border-slate-800 dark:bg-slate-800/30 sm:p-5">
+                <div class="mb-4">
+                  <h4 class="text-sm font-semibold text-slate-800 dark:text-slate-100">{{ $t('device_detail.screen_time.analytics.title') }}</h4>
+                  <p class="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">{{ $t('device_detail.screen_time.analytics.description') }}</p>
+                </div>
+                <HorizontalBarChart
+                  :items="screenTimeChartItems"
+                  :labels="screenTimeChartLabels"
+                  :selected-id="selectedScreenTimeChartId"
+                  :format-duration="fmtDuration"
+                  @select="selectScreenTimeChartItem"
+                />
+                <div class="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 text-xs dark:border-slate-700">
+                  <p aria-live="polite" class="font-medium text-slate-600 dark:text-slate-300">
+                    <template v-if="selectedScreenTimeChartItem">
+                      {{ $t('device_detail.screen_time.analytics.selected') }}: {{ selectedScreenTimeChartItem.label }}
+                    </template>
+                    <template v-else>{{ $t('device_detail.screen_time.analytics.all_apps') }}</template>
+                  </p>
+                  <button
+                    v-if="selectedScreenTimeChartItem"
+                    type="button"
+                    class="btn-secondary px-3 py-1.5 text-xs"
+                    @click="clearScreenTimeChartSelection"
+                  >
+                    {{ $t('device_detail.screen_time.analytics.clear') }} · {{ $t('device_detail.screen_time.analytics.all_apps') }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="overflow-x-auto rounded-md border border-slate-200 dark:border-slate-800">
+                <table class="w-full text-sm text-left">
+                  <thead class="bg-slate-50 dark:bg-slate-800/50 text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <tr><th class="px-4 py-2">{{ $t('device_detail.screen_time.app') }}</th><th class="px-4 py-2 text-right">{{ $t('device_detail.screen_time.foreground') }}</th></tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
+                    <tr v-for="entry in visibleScreenTimeEntries" :key="entry.package_name">
+                      <td class="px-4 py-2"><p class="font-medium text-slate-800 dark:text-slate-200">{{ screenTimeEntryLabel(entry) }}</p><p v-if="screenTimeEntryLabel(entry) !== entry.package_name" class="text-xs text-slate-400">{{ entry.package_name }}</p></td>
+                      <td class="px-4 py-2 text-right font-semibold text-slate-700 dark:text-slate-300">{{ fmtDuration(entry.foreground_ms) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
             </div>
             <p v-else class="text-sm italic text-slate-500 dark:text-slate-400">{{ $t('device_detail.screen_time.no_usage') }}</p>
           </div>
@@ -325,7 +357,7 @@
                 <tr v-for="l in dnsLogs" :key="l.id" class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
                   <td class="px-5 py-2.5 font-medium text-slate-700 dark:text-slate-300 break-all">{{ l.domain }}</td>
                   <td class="px-5 py-2.5">
-                    <div v-if="l.blocked" class="flex flex-wrap items-center gap-1">
+                    <div v-if="l.blocked" class="flex flex-wrap items-center gap-2">
                       <span class="badge-red">{{ $t('device_detail.logs.blocked') }}</span>
                       <span
                         v-if="l.block_categories?.length"
@@ -353,10 +385,19 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
+import HorizontalBarChart from '../components/charts/HorizontalBarChart.vue'
+import {
+  buildScreenTimeChartItems,
+  screenTimeDurationParts,
+  screenTimeEntriesForSelection,
+  screenTimeEntryLabel,
+  sortScreenTimeEntries,
+  type ScreenTimeEntry,
+} from '../components/charts/screenTimeChartMath'
 import { useWsStore } from '../stores/ws'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
@@ -391,7 +432,6 @@ interface DNSLog { id: number; domain: string; blocked: boolean; queried_at: str
 interface DomainStat { domain: string; count: number; blocked_count: number }
 interface DNSStats { total: number; blocked: number; top_domains: DomainStat[] }
 interface ScreenTimeRequest { id: string; status: string; expires_at: string; requested_at: string }
-interface ScreenTimeEntry { package_name: string; app_label?: string; foreground_ms: number }
 interface ScreenTimeSnapshot { request_id: string; captured_at: string; device_timezone?: string; total_foreground_ms: number; entries: ScreenTimeEntry[] }
 interface ScreenTimeResult { request_id: string; device_id: string; status: 'completed' | 'permission_denied' | 'failed' | 'expired'; failure_code?: string; completed_at?: string }
 interface ScreenTimeRead { pending_request: ScreenTimeRequest | null; snapshot: ScreenTimeSnapshot | null; latest_result: ScreenTimeResult | null }
@@ -404,7 +444,7 @@ const dnsStats = ref<DNSStats | null>(null)
 const editingGrace = ref(false)
 const graceDraft = ref(0)
 const savingGrace = ref(false)
-const studentEmail = ref('')
+const studentName = ref('')
 const alerts = ref<Alert[]>([])
 const dnsLogs = ref<DNSLog[]>([])
 const dnsCursor = ref<number | null>(null)
@@ -413,6 +453,7 @@ const screenTimeLoading = ref(false)
 const requestingScreenTime = ref(false)
 const screenTimeDelivery = ref<'immediate' | 'pending_reconciliation' | null>(null)
 const screenTimeDisconnected = ref(false)
+const selectedScreenTimeChartId = ref<string | null>(null)
 
 const locking = ref(false)
 const lockDuration = ref(0)
@@ -544,6 +585,48 @@ const screenTimeStateClass = computed(() => {
   if (screenTimeState.value === 'waiting' || screenTimeState.value === 'reconnecting') return 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800/40 dark:bg-blue-900/10 dark:text-blue-400'
   return 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800/40 dark:bg-amber-900/10 dark:text-amber-400'
 })
+
+const sortedScreenTimeEntries = computed(() => sortScreenTimeEntries(screenTime.value?.snapshot?.entries ?? []))
+const screenTimeChartItems = computed(() => {
+  const snapshot = screenTime.value?.snapshot
+  if (!snapshot) return []
+  return buildScreenTimeChartItems(
+    sortedScreenTimeEntries.value,
+    snapshot.total_foreground_ms,
+    t('device_detail.screen_time.analytics.other_apps'),
+  )
+})
+const screenTimeChartLabels = computed(() => ({
+  title: t('device_detail.screen_time.analytics.chart_label'),
+  description: t('device_detail.screen_time.analytics.description'),
+  empty: t('device_detail.screen_time.analytics.empty'),
+  percent: t('device_detail.screen_time.analytics.percent'),
+  selected: t('device_detail.screen_time.analytics.selected'),
+}))
+const selectedScreenTimeChartItem = computed(() => (
+  screenTimeChartItems.value.find((item) => item.id === selectedScreenTimeChartId.value) ?? null
+))
+const visibleScreenTimeEntries = computed(() => screenTimeEntriesForSelection(
+  sortedScreenTimeEntries.value,
+  screenTimeChartItems.value,
+  selectedScreenTimeChartId.value,
+))
+const screenTimeSnapshotKey = computed(() => {
+  const snapshot = screenTime.value?.snapshot
+  return snapshot ? `${snapshot.request_id}:${snapshot.captured_at}` : null
+})
+
+watch(screenTimeSnapshotKey, (nextSnapshotKey, previousSnapshotKey) => {
+  if (nextSnapshotKey !== previousSnapshotKey) selectedScreenTimeChartId.value = null
+})
+
+function selectScreenTimeChartItem(id: string): void {
+  if (screenTimeChartItems.value.some((item) => item.id === id)) selectedScreenTimeChartId.value = id
+}
+
+function clearScreenTimeChartSelection(): void {
+  selectedScreenTimeChartId.value = null
+}
 
 function alertTypeLabel(type: string): string {
   return t(`alerts.types.${type}`, type.replaceAll('_', ' '))
@@ -679,9 +762,8 @@ async function requestScreenTime() {
 }
 
 function fmtDuration(milliseconds: number): string {
-  const totalMinutes = Math.floor(Math.max(0, milliseconds) / 60000)
-  const hours = Math.floor(totalMinutes / 60)
-  const minutes = totalMinutes % 60
+  const {hours, minutes, lessThanMinute} = screenTimeDurationParts(milliseconds)
+  if (lessThanMinute) return t('device_detail.screen_time.duration_less_than_minute')
   if (hours > 0) return t('device_detail.screen_time.duration_hours', { hours, minutes })
   return t('device_detail.screen_time.duration_minutes', { minutes })
 }
@@ -700,7 +782,8 @@ async function load() {
     if (device.value.platform === 'android') await fetchScreenTime(false)
 
     const sRes = await api.get(`/teacher/students/${device.value.student_id}`)
-    studentEmail.value = sRes.data.data.email
+    const student = sRes.data.data as { name?: string | null; surname?: string | null }
+    studentName.value = [student.name, student.surname].filter(Boolean).join(' ') || device.value.student_id
 
     alerts.value = (alertRes.data.data as Alert[]).filter(a => a.device_id === id)
 
