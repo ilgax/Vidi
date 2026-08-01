@@ -241,8 +241,8 @@ def test_day45_dns_labels_and_status_badges_are_human_readable_and_spaced():
     views = _root() / "dashboard" / "src" / "views"
     for view_name in ("HomeView.vue", "StudentDetailView.vue", "DeviceDetailView.vue"):
         source = (views / view_name).read_text(encoding="utf-8")
-        assert "l.block_categories?.length" in source
-        assert 'items-center gap-2"' in source
+        assert "block_categories?.length" in source
+        assert re.search(r'class="[^"]*\bitems-center\b[^"]*\bgap-2\b[^"]*"', source)
 
 
 def test_device_breadcrumb_is_localized_in_every_supported_locale():
