@@ -24,6 +24,7 @@ type ProtectionHealth struct {
 	Notifications    string `json:"notifications"`
 	FullScreenIntent string `json:"full_screen_intent"`
 	PrivateDNS       string `json:"private_dns"`
+	UsageAccess      string `json:"usage_access,omitempty"`
 	Overall          string `json:"overall"`
 }
 
@@ -46,11 +47,15 @@ func (h *ProtectionHealth) normalize() error {
 	if !oneOf(h.PrivateDNS, "off", "opportunistic", "hostname", "unknown") {
 		return fmt.Errorf("invalid private DNS health")
 	}
+	if h.UsageAccess != "" && !oneOf(h.UsageAccess, "allowed", "denied", "unknown") {
+		return fmt.Errorf("invalid usage access health")
+	}
 	if h.VPN == "active" &&
 		h.DeviceAdmin == "active" &&
 		h.Notifications != "denied" &&
 		h.FullScreenIntent != "denied" &&
-		h.PrivateDNS == "off" {
+		h.PrivateDNS == "off" &&
+		(h.UsageAccess == "" || h.UsageAccess == "allowed") {
 		h.Overall = "healthy"
 	} else {
 		h.Overall = "degraded"

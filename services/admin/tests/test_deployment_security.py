@@ -307,7 +307,8 @@ def test_proxy_routes_teacher_apis_to_their_owning_services():
     proxy = PROXY_CONFIG.read_text(encoding="utf-8")
 
     core_routes = proxy.split(
-        "location ~ ^/api/teacher/(devices|blocks|alerts|maintenance)(?:/|$)", 1
+        "location ~ ^/api/teacher/(devices|blocks|categories|alerts|maintenance)(?:/|$)",
+        1,
     )[1].split("}", 1)[0]
     admin_routes = proxy.split("location /api/teacher", 1)[1].split("}", 1)[0]
     lock_image = proxy.split("location = /api/teacher/lock-image", 1)[1].split("}", 1)[

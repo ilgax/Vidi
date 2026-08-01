@@ -144,7 +144,14 @@
                   <td class="px-5 py-2.5 text-slate-700 dark:text-slate-300 font-medium break-all">{{ l.domain }}</td>
                   <td class="px-5 py-2.5 text-slate-500 dark:text-slate-400 whitespace-nowrap">{{ devices.find(d => d.id === l.device_id)?.name ?? $t('student_detail.stats.device_fallback') }}</td>
                   <td class="px-5 py-2.5 text-right whitespace-nowrap">
-                    <span v-if="l.blocked" class="badge-red">{{ $t('student_detail.live.status_blocked') }}</span>
+                    <div v-if="l.blocked" class="flex justify-end items-center gap-1">
+                      <span
+                        v-if="l.block_categories?.length"
+                        class="badge-yellow"
+                        :title="l.block_categories.map(category => $t(`blocks.categories.names.${category}`)).join(', ')"
+                      >{{ $t(`blocks.categories.names.${l.block_categories[0]}`) }}</span>
+                      <span class="badge-red">{{ $t('student_detail.live.status_blocked') }}</span>
+                    </div>
                   </td>
                 </tr>
                 <tr v-if="dnsLogs.length === 0">
@@ -274,6 +281,8 @@ interface DNSLog {
   blocked: boolean
   queried_at: string
   device_id: string
+  block_reason?: 'manual' | 'category'
+  block_categories?: string[]
 }
 
 interface Alert {

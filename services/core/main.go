@@ -119,6 +119,7 @@ func main() {
 		r.Post("/api/dns/log", api.HandleDnsLog)
 		r.Post("/api/mdm/event", api.HandleMdmEvent)
 		r.Post("/api/mdm/checkin", api.HandleCheckin)
+		r.Post("/api/mdm/checkin/screen-time", api.HandleScreenTimeCheckin)
 		r.Post("/api/mdm/checkin/devmode", api.HandleDevMode)
 		r.Post("/api/mdm/devportal/auth", api.HandleDevPortalAuth)
 		r.Get("/api/mdm/profile/{token}", api.HandleMdmProfile)
@@ -139,11 +140,17 @@ func main() {
 		r.Delete("/api/teacher/devices/{id}", api.HandleTeacherDeleteDevice)
 		r.Post("/api/teacher/devices/{id}/lock", api.HandleTeacherLockDevice)
 		r.Post("/api/teacher/devices/{id}/unlock", api.HandleTeacherUnlockDevice)
+		r.Get("/api/teacher/devices/{id}/screen-time", api.HandleTeacherGetScreenTime)
+		r.Post("/api/teacher/devices/{id}/screen-time/requests", api.HandleTeacherCreateScreenTimeRequest)
 
 		// Block rules
 		r.Get("/api/teacher/blocks", api.HandleTeacherListBlocks)
 		r.Post("/api/teacher/blocks", api.HandleTeacherCreateBlock)
 		r.Delete("/api/teacher/blocks/{id}", api.HandleTeacherDeleteBlock)
+
+		// Category filtering
+		r.Get("/api/teacher/categories", api.HandleTeacherListCategories)
+		r.Put("/api/teacher/categories/{category}", api.HandleTeacherUpdateCategory)
 
 		// Alerts
 		r.Get("/api/teacher/alerts", api.HandleTeacherListAlerts)

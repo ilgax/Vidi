@@ -46,6 +46,8 @@ import com.vidi.android.worker.VidiVpnService
 import com.vidi.android.worker.VidiAdminReceiver
 import com.vidi.android.worker.HeartbeatWorker
 import com.vidi.android.worker.ProtectionHealthCollector
+import com.vidi.android.worker.UsageAccessChecker
+import com.vidi.android.worker.UsageAccessPolicy
 
 @Composable
 fun StatusScreen(onNavigateToEnroll: () -> Unit) {
@@ -77,6 +79,9 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
 
     var deviceAdminActive by remember { mutableStateOf(isDeviceAdminActive()) }
     var privateDnsMode by remember { mutableStateOf(currentPrivateDnsMode()) }
+    var usageAccessAllowed by remember {
+        mutableStateOf(UsageAccessChecker(context).state() == "allowed")
+    }
 
     fun hasNotificationPermission(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
@@ -124,6 +129,12 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
     ) {
         privateDnsMode = currentPrivateDnsMode()
     }
+    val usageAccessSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) {
+        usageAccessAllowed = UsageAccessChecker(context).state() == "allowed"
+        if (isEnrolled) HeartbeatWorker.triggerNow(context.applicationContext)
+    }
 
     DisposableEffect(lifecycleOwner, isEnrolled) {
         val observer = LifecycleEventObserver { _, event ->
@@ -132,6 +143,7 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
                 fullScreenIntentAllowed = canUseFullScreenIntent()
                 deviceAdminActive = isDeviceAdminActive()
                 privateDnsMode = currentPrivateDnsMode()
+                usageAccessAllowed = UsageAccessChecker(context).state() == "allowed"
                 if (isEnrolled) {
                     HeartbeatWorker.triggerNow(context.applicationContext)
                 }
@@ -299,6 +311,24 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
                                 {
                                     privateDnsSettingsLauncher.launch(
                                         Intent("android.settings.PRIVATE_DNS_SETTINGS"),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                        )
+                        ProtectionCheckRow(
+                            label = stringResource(R.string.protection_usage_access),
+                            healthy = usageAccessAllowed,
+                            detail = if (usageAccessAllowed) {
+                                null
+                            } else {
+                                stringResource(R.string.usage_access_required)
+                            },
+                            onRepair = if (!usageAccessAllowed) {
+                                {
+                                    usageAccessSettingsLauncher.launch(
+                                        UsageAccessPolicy.settingsIntent(context),
                                     )
                                 }
                             } else {

@@ -3,6 +3,7 @@ G1: Fix confirmed audit defects with obvious intended behavior; no product-polic
 G2: Production backup supports 6h RPO, 4h RTO, 30d rolling, 12 monthly.
 G3: Provide a repeatable local Android teacher-to-device demo with real Firebase delivery.
 G4: Harden the Android demo with observable protection health and server-authoritative lock recovery.
+G5: Add teacher-pulled Android foreground-usage snapshots and scoped category DNS filtering without continuous surveillance.
 
 §C
 C1: Current working tree only; preserve unrelated `.serena/`.
@@ -22,6 +23,9 @@ C14: Module verification runs from module test root.
 C15: Android Firebase configuration is injected at build time and never committed or printed.
 C16: Day 2 uses isolated disposable data, manual-token enrollment, and development-only routing without changing production behavior.
 C17: Day 3 remains best-effort on unmanaged Android; it does not claim uninstall resistance, inspect browser Secure DNS, auto-lock on degraded health, or contact production.
+C18: Screen time is Android-only, today-only in the configured school timezone, teacher-triggered, aggregate-only, limited to 200 packages/256 KiB, and retained as one latest snapshot for 24h.
+C19: Category filtering uses all 18 stable Block List Project feeds, defaults every category off, embeds a pinned reviewed dataset, and never downloads policy data in production runtime.
+C20: Day 4-5 excludes iOS usage APIs, app limits, usage-history charts, category schedules, automatic locks, automatic feed merges, tags, publication, deployment, and production contact.
 
 §I
 I.compose: `docker-compose.yml` service networks, commands, health dependencies.
@@ -159,6 +163,45 @@ V119: Day 3 Admin migration, model, and regression files remain clean under both
 V120: Android lock and unlock reject missing Firebase client readiness with `409` before mutating desired state, even when a device push token is present.
 V121: Asynchronous device audit writes capture the database handle before dispatch so request completion or test cleanup cannot redirect the goroutine to a different pool.
 V122: Core tests that replace process-global authentication state execute serially so parallel cleanup cannot cause nondeterministic authorization failures.
+V123: Android reports optional Usage Access health as `allowed|denied|unknown`; omission remains backward compatible, denial degrades protection, and returning from Settings triggers health refresh.
+V124: A teacher may create at most one unexpired screen-time request for an owned device; it persists before delivery, expires after 10m, and missing/failed Firebase remains `202 pending_reconciliation` for heartbeat recovery.
+V125: Firebase and every heartbeat carry the complete pending request; Android schedules unique work by request ID and device completion is idempotent across duplicate delivery, restart, and reconnect.
+V126: Android uploads only positive per-package foreground aggregates for the server-provided school-day range, excludes Vidi/system-controller packages, never uploads raw events, and enforces 200-package/256 KiB bounds.
+V127: Locked/offline collection retries only until request expiry, denied Usage Access reports `permission_denied`, and no app usage is collected without a pending teacher request.
+V128: Screen-time reads enforce teacher ownership, retain only the latest completed snapshot for 24h, and WebSockets broadcast summary/status only while app rows remain behind the authenticated API.
+V129: The category catalog exposes all 18 stable categories grouped as Security, Content, Social, and Privacy; teacher-wide policy is `on|off`, student policy is `inherit|on|off`, and every default is off.
+V130: Explicit domain rules support `block|allow`; the longest suffix wins, equal suffix prefers student scope, explicit action wins over category matching, and same-scope domain conflicts are impossible.
+V131: DNS policy matches normalized full query names and parent suffixes; a listed subdomain blocks itself and descendants but never its registrable parent.
+V132: The DNS image contains a compact read-only BoltDB index generated from a manifest with pinned upstream revision, URL, SHA-256, domain count, and Unlicense attribution for every category.
+V133: Production DNS performs no runtime category downloads, starts unhealthy when the embedded index is missing/corrupt, and runs within an explicit 256 MiB memory limit without silently bypassing enabled policy.
+V134: Policy writes notify DNS through PostgreSQL `LISTEN/NOTIFY`; DNS atomically replaces only complete valid policy maps and retains the 1m database refresh as lost-notification recovery.
+V135: Blocked DNS records preserve `manual` or every matching category ID through persistence, live events, history, and localized dashboard badges without changing unblocked-query behavior.
+V136: A weekly workflow may propose a manifest-only feed update PR, never auto-merges, and requires explicit review override when any category count changes by more than 20%.
+V137: Dashboard screen-time refresh uses WebSocket summary plus 3s authenticated polling fallback and represents waiting, reconnecting, denied, expired, failed, completed, and stale-prior-snapshot states.
+V138: Day 4-5 verification covers migration downgrade, Android API 26-35, Core/Admin/DNS/Dashboard, both Compose models, encrypted recovery, rollback, DNS resources, proxy regression, and real API 35 emulator acceptance without production contact.
+V139: Boundary regressions use otherwise valid payloads so the asserted size, count, or expiry limit is the first failing condition and cannot be masked by unrelated syntax validation.
+V140: Every T63 Alembic constraint and index is mirrored in SQLAlchemy model metadata, and regression coverage rejects migration/autogeneration drift.
+V141: Android verification pins a supported JDK 17 runtime explicitly when the host default is newer than the repository AGP/Gradle toolchain; an unsupported host JDK must fail before application compilation and must not drive source compatibility changes.
+V142: Every T63 Android policy helper and worker compiles against API 26-35 with platform constants referenced from their declaring Android type, and any early-return control flow uses a block body covered by the Android compile gate.
+V143: T63 Android platform calls above minSdk 26 are guarded by the real runtime `Build.VERSION.SDK_INT` so lint can prove reachability and injected test values cannot enable an unavailable API on API 26-28.
+V144: Android excludes only actual `CATEGORY_HOME` launcher packages from screen-time aggregates; ordinary apps with `CATEGORY_LAUNCHER` icons remain reportable and no broad launcher visibility query is declared.
+V145: Usage Access `unknown` is never reported to Core as `permission_denied`; a runnable request retries until the state becomes readable or the request expires, while only a confirmed denial reports immediately.
+V146: Android persists a bounded recency-ordered ledger of completed screen-time request IDs so duplicate delivery is suppressed without unbounded local metadata growth.
+V147: A confirmed Usage Access denial is uploaded as soon as the request has network connectivity even when the device is locked; lock state prevents collection, not the permission-only result.
+V148: The pinned category feed parser deterministically skips individual invalid, IP, wildcard, URL, underscore, and single-label candidates while a source hash/count mismatch still fails the dataset build.
+V149: Category feed normalization and index construction use O(n log n) sorting or better per feed; verification of the pinned multi-million-domain dataset must not contain quadratic list operations.
+V150: The verified compact category index artifact is at most 256 MiB after deterministic Bolt compaction, and image construction fails before publication when the pinned dataset exceeds that ceiling.
+V151: DNS builds a complete policy snapshot from sequentially consumed result sets inside one read-only repeatable-read transaction; no second pgx query starts while prior rows are open, and the last valid snapshot remains installed if either query, scan, or commit fails.
+V152: Category index construction is bounded-memory inside the production Docker builder and does not retain the multi-million-domain union or per-suffix category maps in Go heap; the image build must complete under the normal local/CI builder limit.
+V153: Core category responses expose the exact pinned DNS dataset version, upstream revision, immutable feed URL, SHA-256, count, and license for each catalog entry from compile-time generated metadata, with a repository drift test against the canonical DNS manifest.
+V154: DNS applies student-scoped domain and category policies by the selected student even when a dev created the override, applies teacher-wide policy only to that teacher's students, and no legacy block cache may interpret an explicit `allow` rule as a block.
+V155: The authenticated Admin DNS history schema exposes nullable `block_reason` and `block_categories` from persisted records so category attribution survives beyond the live WebSocket event while legacy rows remain compatible.
+V156: Production and Day 2 gateways route `/api/teacher/categories` to Core alongside the other Core-owned teacher policy endpoints; the broader Admin teacher route must never capture it.
+V157: Core embeds the IANA timezone database so the configured school timezone defines the immutable screen-time day range even in the minimal runtime image; it may not silently fall back to UTC for a valid zone.
+V158: The headless Day 4-5 emulator smoke completes its denial, repair, offline reconciliation, and pull-only checks within the standard two-minute command budget and restores Usage Access plus per-app networking in a `finally` path.
+V159: Android derives foreground duration from `UsageEvents` bounded to the server-provided range, carries pre-range foreground state into the boundary, closes open sessions at the range end or shutdown, and tests real API 26-28 and API 29-35 event constants rather than asserting a numeric SDK range tautology.
+V160: The final staged Day 4-5 scope is canonical under repository pre-commit formatters; hook rewrites are reviewed, restaged, and reverified before the signed commit is created.
+V161: Every intentional Go blank import carries an inline purpose comment accepted by the repository's `revive` CI configuration.
 
 §T
 id|status|task|cites
@@ -224,6 +267,7 @@ T59|x|align Android branding and Firebase application identity|V69,V79,I.android
 T60|x|restore the proxy CI artifact boundary and rootless runtime parity|V75,V78,V80,I.proxy,I.ci
 T61|x|build repeatable Android emulator demo workflow|V69,V73,V81,V82,V83,V84,V85,V86,V87,V88,V89,V90,V91,V92,V93,V94,V95,V96,V97,V98,V99,V100,V101,V102,V103,V104,V105,V106,I.dev,I.android,I.web,I.core,I.dns
 T62|x|harden Android protection health and command recovery|V107,V108,V109,V110,V111,V112,V113,V114,V115,V116,V117,V118,V119,V120,V121,V122,C17,I.admin,I.core,I.android,I.web,I.dev,I.backup,I.ops
+T63|x|add on-demand screen time and category filtering|V123,V124,V125,V126,V127,V128,V129,V130,V131,V132,V133,V134,V135,V136,V137,V138,V139,V140,V141,V142,V143,V144,V145,V146,V147,V148,V149,V150,V151,V152,V153,V154,V155,V156,V157,V158,V159,V160,V161,C18,C19,C20,I.admin,I.core,I.android,I.dns,I.web,I.compose,I.ci,I.backup,I.ops
 
 §B
 id|date|cause|fix
@@ -357,3 +401,47 @@ B127|2026-07-31|new Day 3 Admin files were lint-clean but had not been normalize
 B128|2026-07-31|Android command readiness checked only the push token, so a missing Firebase client could mutate desired state before returning a delivery failure|V120
 B129|2026-07-31|asynchronous device audit goroutines dereferenced the mutable global database pool after handler tests restored it|V121
 B130|2026-07-31|parallel WebSocket broadcast tests replaced and restored the same process-global internal API key, causing nondeterministic 401 responses|V122
+B131|2026-08-01|the screen-time body-limit regression used malformed JSON and exercised syntax rejection before the intended size boundary|V139
+B132|2026-08-01|DNS receipt cleanup dereferenced the mutable global database pool after its asynchronous launch|V121
+B133|2026-08-01|T63 Alembic constraints and indexes were absent from SQLAlchemy metadata and could be dropped by future autogeneration|V140
+B134|2026-08-01|the captured DNS cleanup helper omitted its explicit pgconn result-type import and failed Core compilation|V138
+B135|2026-08-01|Android verification inherited host JDK 25, which AGP 8.3/Gradle 8.4 rejects before compilation|V141
+B136|2026-08-01|new screen-time helpers used early returns in expression bodies and referenced a network capability through the wrong Android class, preventing Kotlin compilation|V142
+B137|2026-08-01|the Usage Access checker guarded an API 29 call with an injected value rather than the runtime SDK, so lint could not prove API 26 safety|V143
+B138|2026-08-01|screen-time exclusions queried `CATEGORY_LAUNCHER`, classifying ordinary launchable apps as launcher infrastructure and hiding their usage|V144
+B139|2026-08-01|an unreadable Usage Access state was reported as a confirmed permission denial instead of retrying to expiry|V145
+B140|2026-08-01|the Android completed-request ID set had no bound and would grow for the lifetime of an enrollment|V146
+B141|2026-08-01|device-lock retry took precedence over a confirmed Usage Access denial even though reporting denial requires no usage collection|V147
+B142|2026-08-01|the category-index builder retained an unused Bolt bucket handle and failed DNS compilation before feed verification|V138
+B143|2026-08-01|one invalid underscore hostname in a pinned upstream feed aborted the entire dataset instead of being rejected as an individual candidate|V148
+B144|2026-08-01|the feed parser used insertion sort on multi-million-domain lists and timed out with quadratic build-time work|V149
+B145|2026-08-01|the Windows DNS formatting command passed an unexpanded Go wildcard and failed before formatting source files|V138
+B146|2026-08-01|the first real Bolt build retained 512 MiB of growth slack and exceeded the DNS container memory limit before compaction|V150
+B147|2026-08-01|DNS opened the category query on a pgx transaction before consuming the domain-rule rows, leaving the single transaction connection busy and preventing a real policy refresh|V151
+B148|2026-08-01|the production DNS image/resource exercise could not reach the Docker Linux engine because no local daemon was running|V138
+B149|2026-08-01|the category-index builder retained the full multi-million-domain union and nested category maps in Go heap and was killed for memory exhaustion during the production Docker build|V152
+B150|2026-08-01|Core returned placeholder category dataset metadata instead of the exact revision, immutable URL, hash, and count embedded in the DNS image|V153
+B151|2026-08-01|the existing Core category contract test still called the removed zero-argument placeholder metadata helper and failed compilation after the pinned metadata API was introduced|V153
+B152|2026-08-01|the generated Core metadata copied the redirect feed SHA-256 with an extra trailing character and drifted from the canonical DNS manifest|V153
+B153|2026-08-01|host Admin verification could not import the app because the host Python environment lacked the declared bcrypt dependency|V138
+B154|2026-08-01|the Admin runtime image excluded test sources, so in-container pytest targeted a directory that was intentionally absent|V138
+B155|2026-08-01|a Docker Desktop bind mount reused host Python cache filenames, making a repository-layout test see a Windows path inside the Linux verification container|V138
+B156|2026-08-01|the disposable Admin test container copy targeted a parent directory that had not yet been created inside the container|V138
+B157|2026-08-01|the Admin runtime image correctly denied creation of a root-level test workspace to its unprivileged user|V138
+B158|2026-08-01|the disposable Admin container contained only the Admin subtree and no Docker CLI, so repository-wide deployment and Day 2 tests could not resolve their required checkout files or Compose renderer|V138
+B159|2026-08-01|the first temporary Admin environment inherited host Python 3.11 and could not parse the repository's required Python 3.12 generic syntax|V138
+B160|2026-08-01|Admin verification launched from the repository root loaded unrelated Day 2 environment keys and Pydantic rejected them before test collection|V138
+B161|2026-08-01|DNS policy joins ignored dev-created student overrides and the legacy block cache loaded explicit allow rows as blocks when the new snapshot did not mask them|V154
+B162|2026-08-01|the Day 2 Compose override was rendered alone even though it intentionally inherits service images and build contexts from the production base file|V138
+B163|2026-08-01|Admin persisted DNS block metadata but its authenticated history response schema discarded both the reason and category IDs|V155
+B164|2026-08-01|the dashboard showed category attribution only on device history while Home and student live DNS rows still reduced categorized blocks to a generic blocked badge|V135
+B165|2026-08-01|both gateway configurations omitted the new Core-owned categories path from the teacher route matcher, so the broader Admin route would return 404|V156
+B166|2026-08-01|the Day 4-5 live smoke assumed the login token used the standard data envelope even though the OAuth-compatible login response is top-level|V138
+B167|2026-08-01|the first Day 4-5 smoke used a nonexistent nested enrollment-token path and could leak a disposable student when setup failed before returning its ID to the outer cleanup|V138
+B168|2026-08-01|the minimal Core image lacked IANA timezone data, so valid Europe/Istanbul school-day requests silently fell back to UTC|V157
+B169|2026-08-01|the first headless emulator acceptance run completed every assertion but exceeded the two-minute command wrapper before its final cleanup could exit|V158
+B170|2026-08-01|setting only Gradle's daemon Java home still launched the wrapper with unsupported host JDK 25, so Android verification failed before application compilation|V141
+B171|2026-08-01|the Android collector used interval-expanded `queryUsageStats` buckets and its claimed API 26-35 event test was a tautology, so school-day boundaries were not exact and no event path was exercised|V159
+B172|2026-08-01|the first signed-commit attempt reached the repository hooks and Ruff reformatted three staged Python files, so the commit stopped before the canonical formatter output was restaged|V160
+B173|2026-08-01|running pre-commit across every repository file surfaced unrelated legacy Ruff violations and broadly reformatted eleven out-of-scope Admin files; those hook-created edits were discarded and final hooks were scoped to the staged change|V160
+B174|2026-08-01|GitHub's Core golangci-lint rejected the intentional timezone-data blank import because `revive` requires an inline purpose comment|V161

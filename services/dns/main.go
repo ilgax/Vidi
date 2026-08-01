@@ -364,6 +364,17 @@ var (
 	deviceBlocks = make(map[string]map[string]struct{})
 )
 
+const blockRefreshPolicyQuery = `SELECT br.domain, d.id::text AS device_id
+	 FROM block_rules br
+	 JOIN devices d ON d.student_id = br.student_id
+	 WHERE br.active = true AND br.action = 'block' AND br.student_id IS NOT NULL
+	 UNION
+	 SELECT br.domain, d.id::text AS device_id
+	 FROM block_rules br
+	 JOIN users u ON u.created_by = br.created_by AND u.role = 'student'
+	 JOIN devices d ON d.student_id = u.id
+	 WHERE br.active = true AND br.action = 'block' AND br.student_id IS NULL`
+
 func refreshBlocks() bool {
 	if dbPool == nil {
 		slog.Error("blocks: no database pool")
@@ -373,18 +384,7 @@ func refreshBlocks() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	rows, err := dbPool.Query(ctx,
-		`SELECT br.domain, d.id::text AS device_id
-		 FROM block_rules br
-		 JOIN devices d ON d.student_id = br.student_id
-		 WHERE br.active = true AND br.student_id IS NOT NULL
-		 UNION
-		 SELECT br.domain, d.id::text AS device_id
-		 FROM block_rules br
-		 JOIN users u ON u.created_by = br.created_by AND u.role = 'student'
-		 JOIN devices d ON d.student_id = u.id
-		 WHERE br.active = true AND br.student_id IS NULL`,
-	)
+	rows, err := dbPool.Query(ctx, blockRefreshPolicyQuery)
 	if err != nil {
 		slog.Error("blocks: query failed", "err", err)
 		return false
@@ -485,11 +485,13 @@ func forwardUpstream(msg *dns.Msg) (*dns.Msg, error) {
 // ── Backend logging ───────────────────────────────────────────────────────────
 
 type logPayload struct {
-	MessageID string `json:"message_id"`
-	DeviceID  string `json:"device_id"`
-	Domain    string `json:"domain"`
-	Blocked   bool   `json:"blocked"`
-	IP        string `json:"ip,omitempty"`
+	MessageID       string   `json:"message_id"`
+	DeviceID        string   `json:"device_id"`
+	Domain          string   `json:"domain"`
+	Blocked         bool     `json:"blocked"`
+	IP              string   `json:"ip,omitempty"`
+	BlockReason     string   `json:"block_reason,omitempty"`
+	BlockCategories []string `json:"block_categories,omitempty"`
 }
 
 var (
@@ -695,11 +697,18 @@ func startDnsLogStream() {
 }
 
 func queueLog(deviceID, domain, ip string, blocked bool) {
+	queuePolicyLog(deviceID, domain, ip, policyDecision{blocked: blocked})
+}
+
+func queuePolicyLog(deviceID, domain, ip string, decision policyDecision) {
 	if isShuttingDown.Load() {
 		return
 	}
 	select {
-	case logChan <- logPayload{MessageID: newLogMessageID(), DeviceID: deviceID, Domain: domain, IP: ip, Blocked: blocked}:
+	case logChan <- logPayload{
+		MessageID: newLogMessageID(), DeviceID: deviceID, Domain: domain, IP: ip,
+		Blocked: decision.blocked, BlockReason: decision.reason, BlockCategories: decision.categories,
+	}:
 	default:
 		slog.Warn("log: buffer full, dropping log", "domain", domain)
 	}
@@ -809,7 +818,11 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	domain := rootDomain(msg.Question[0].Header().Name)
+	domain, ok := normalizeDNSName(msg.Question[0].Header().Name)
+	if !ok {
+		http.Error(w, "invalid dns question name", http.StatusBadRequest)
+		return
+	}
 
 	if domain == "use-application-dns.net" {
 		w.Header().Set("Content-Type", "application/dns-message")
@@ -817,11 +830,16 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	blocked := isBlocked(deviceID, domain)
+	decision, err := evaluatePolicy(deviceID, domain)
+	if err != nil || validatePolicyDecision(decision) != nil {
+		slog.Error("DNS policy evaluation failed closed", "domain", domain, "err", err)
+		http.Error(w, "DNS policy unavailable", http.StatusServiceUnavailable)
+		return
+	}
 
-	if blocked {
+	if decision.blocked {
 		if !seen(deviceID, domain) {
-			queueLog(deviceID, domain, clientIP, true)
+			queuePolicyLog(deviceID, domain, clientIP, decision)
 		}
 		w.Header().Set("Content-Type", "application/dns-message")
 		_, _ = w.Write(nxdomain(msg))
@@ -839,7 +857,7 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 				cacheMu.Unlock()
 			} else {
 				if !seen(deviceID, domain) {
-					queueLog(deviceID, domain, clientIP, false)
+					queuePolicyLog(deviceID, domain, clientIP, policyDecision{})
 				}
 				w.Header().Set("Content-Type", "application/dns-message")
 				_, _ = w.Write(prepared)
@@ -860,7 +878,7 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !seen(deviceID, domain) {
-		queueLog(deviceID, domain, clientIP, false)
+		queuePolicyLog(deviceID, domain, clientIP, policyDecision{})
 	}
 
 	if err := reply.Pack(); err != nil {
@@ -905,7 +923,19 @@ func main() {
 		}
 	}
 
-	if err := initializePolicy(initDB, refreshBlocks); err != nil {
+	var err error
+	categoryDB, err = openCategoryIndex(envOr("CATEGORY_INDEX_PATH", "/app/data/categories.db"))
+	if err != nil {
+		slog.Error("failed to initialize category index", "err", err)
+		os.Exit(1)
+	}
+	defer func() {
+		if err := categoryDB.close(); err != nil {
+			slog.Error("category index close failed", "err", err)
+		}
+	}()
+
+	if err := initializePolicy(initDB, refreshPolicy); err != nil {
 		slog.Error("failed to initialize DNS policy", "err", err)
 		os.Exit(1)
 	}
@@ -920,7 +950,9 @@ func main() {
 	startCacheCleaner(stopCleaners)
 
 	// The initial policy is loaded synchronously above. Later refresh failures
-	// preserve the last valid maps through refreshBlocks' atomic swap behavior.
+	// preserve the last valid maps through refreshPolicy's atomic swap behavior.
+	policyCtx, cancelPolicy := context.WithCancel(context.Background())
+	startPolicyListener(policyCtx)
 	stopBlocks := make(chan struct{})
 	go func() {
 		ticker := time.NewTicker(time.Minute)
@@ -928,7 +960,7 @@ func main() {
 		for {
 			select {
 			case <-ticker.C:
-				_ = refreshBlocks()
+				_ = refreshPolicy()
 			case <-stopBlocks:
 				return
 			}
@@ -938,6 +970,10 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/dns-query", handleDoH)
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
+		if categoryDB == nil || categoryDB.validate() != nil {
+			http.Error(w, `{"status":"unhealthy","service":"dns-proxy","reason":"category_index"}`, http.StatusServiceUnavailable)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok","service":"dns-proxy"}`))
 	})
@@ -1002,6 +1038,7 @@ func main() {
 	isShuttingDown.Store(true)
 
 	close(stopBlocks)
+	cancelPolicy()
 	close(stopCleaners)
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

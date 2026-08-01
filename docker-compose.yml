@@ -127,6 +127,7 @@ services:
     env_file: ${DAY2_ENV_FILE:-.env}
     environment:
       BACKEND_URL: http://core:8002
+      CATEGORY_INDEX_PATH: /app/data/categories.db
     depends_on:
       postgres:
         condition: service_healthy
@@ -144,7 +145,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 64M
+          memory: 256M
           cpus: "0.25"
         reservations:
           memory: 16M

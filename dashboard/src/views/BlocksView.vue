@@ -1,186 +1,256 @@
 <template>
   <div class="space-y-6">
-    <h2 class="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">{{ $t('blocks.title') }}</h2>
-
-    <div class="space-y-3 bg-white dark:bg-slate-900 p-5 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm">
-      <div class="flex flex-wrap gap-3">
-        <input
-          v-model="newDomain"
-          type="text"
-          maxlength="255"
-          :placeholder="$t('blocks.filter.domain_placeholder')"
-          class="input flex-1 shadow-sm"
-          @keydown.enter="addBlock"
-        />
-        <select v-model="newStudentId" class="input w-48 shadow-sm">
-          <option value="">{{ $t('blocks.filter.all_students') }}</option>
-          <option v-for="s in students" :key="s.id" :value="s.id">{{ truncate(studentName(s), 22) }}</option>
-        </select>
-        <button @click="addBlock" :disabled="!newDomain || adding" class="btn-primary whitespace-nowrap">
-          {{ adding ? $t('blocks.btn.adding') : $t('blocks.btn.block') }}
-        </button>
-      </div>
-      <p v-if="addError" class="text-sm font-medium text-rose-600 dark:text-rose-400">{{ addError }}</p>
-    </div>
-
-    <div v-if="loading" class="space-y-3">
-      <div class="skeleton h-12 w-64 rounded-md"></div>
-      <div v-for="i in 3" :key="i" class="skeleton h-12 w-full rounded-md shadow-sm"></div>
-    </div>
-    <div v-else-if="blocks.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('blocks.empty') }}</div>
-
-    <div v-else class="overflow-x-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md shadow-sm">
-      <table class="w-full text-sm text-left">
-        <thead class="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-slate-700/50">
-          <tr>
-            <th class="px-5 py-3">{{ $t('blocks.columns.domain') }}</th>
-            <th class="px-5 py-3">{{ $t('blocks.columns.scope') }}</th>
-            <th class="px-5 py-3">{{ $t('blocks.columns.created') }}</th>
-            <th class="px-5 py-3 text-right">{{ $t('blocks.columns.actions') }}</th>
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
-          <tr v-for="b in paged" :key="b.id" class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-            <td class="px-5 py-3 font-medium text-slate-700 dark:text-slate-300">{{ b.domain }}</td>
-            <td class="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs">
-              <span v-if="!b.student_id" class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700">{{ $t('blocks.scope.all') }}</span>
-              <span v-else>{{ studentNameById(b.student_id) ?? $t('blocks.scope.per_student') }}</span>
-            </td>
-            <td class="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs">{{ fmtDate(b.created_at) }}</td>
-            <td class="px-5 py-3 text-right">
-              <button @click="deleteBlock(b.id)" class="text-xs font-medium text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 transition-colors">
-                {{ $t('btn.delete') }}
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <!-- Pagination -->
-    <div v-if="blocks.length > pageSize" class="flex items-center justify-between">
-      <p class="text-sm text-slate-500 dark:text-slate-400">
-        {{ $t('pagination.showing') }} {{ (page - 1) * pageSize + 1 }} {{ $t('pagination.to') }} {{ Math.min(page * pageSize, blocks.length) }} {{ $t('pagination.of') }} {{ blocks.length }}
-      </p>
-      <div class="flex space-x-2">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h2 class="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">{{ $t('blocks.title') }}</h2>
+      <div class="inline-flex rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1">
         <button
-          @click="page--"
-          :disabled="page === 1"
-          class="btn-secondary px-3 py-1 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {{ $t('pagination.prev') }}
-        </button>
-        <button
-          @click="page++"
-          :disabled="page * pageSize >= blocks.length"
-          class="btn-secondary px-3 py-1 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {{ $t('pagination.next') }}
-        </button>
+          v-for="value in (['categories', 'domains'] as const)"
+          :key="value"
+          class="rounded px-3 py-1.5 text-sm font-semibold transition-colors"
+          :class="tab === value ? 'bg-blue-600 text-white' : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'"
+          @click="tab = value"
+        >{{ $t(`blocks.tabs.${value}`) }}</button>
       </div>
     </div>
+
+    <template v-if="tab === 'categories'">
+      <section class="space-y-4 bg-white dark:bg-slate-900 p-5 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm">
+        <div class="flex flex-wrap items-end justify-between gap-4">
+          <div class="space-y-1">
+            <label class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{{ $t('blocks.categories.scope') }}</label>
+            <select v-model="categoryStudentId" class="input min-w-64" @change="loadCategories">
+              <option value="">{{ $t('blocks.categories.global') }}</option>
+              <option v-for="student in students" :key="student.id" :value="student.id">{{ studentName(student) }}</option>
+            </select>
+          </div>
+          <p v-if="categories.length" class="text-xs text-slate-400">
+            {{ $t('blocks.categories.dataset', { version: categories[0].dataset.version, revision: categories[0].dataset.revision.slice(0, 12) }) }}
+          </p>
+        </div>
+        <p class="text-sm text-slate-500 dark:text-slate-400">{{ $t('blocks.categories.help') }}</p>
+      </section>
+
+      <div v-if="categoryLoading" class="space-y-3">
+        <div v-for="i in 4" :key="i" class="skeleton h-28 w-full rounded-md"></div>
+      </div>
+      <div v-else class="space-y-6">
+        <section v-for="group in categoryGroups" :key="group" class="space-y-3">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{{ $t(`blocks.categories.groups.${group.toLowerCase()}`) }}</h3>
+          <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+            <article v-for="category in categoriesByGroup[group]" :key="category.id" class="rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm space-y-3">
+              <div class="flex items-start justify-between gap-3">
+                <div>
+                  <p class="font-semibold text-slate-900 dark:text-white">{{ $t(`blocks.categories.names.${category.id}`) }}</p>
+                  <p class="text-xs text-slate-400">{{ category.dataset.domain_count.toLocaleString() }} {{ $t('blocks.categories.domains') }}</p>
+                </div>
+                <span :class="category.effective_mode === 'on' ? 'badge-red' : 'badge-gray'">{{ $t(`blocks.categories.modes.${category.effective_mode}`) }}</span>
+              </div>
+              <div class="flex items-center justify-between gap-3">
+                <div class="text-xs text-slate-500 dark:text-slate-400">
+                  <template v-if="categoryStudentId">
+                    {{ $t('blocks.categories.global_value') }}: {{ $t(`blocks.categories.modes.${category.global_mode}`) }}
+                  </template>
+                  <template v-else>{{ $t('blocks.categories.global_setting') }}</template>
+                </div>
+                <select
+                  :value="categoryStudentId ? category.student_mode : category.global_mode"
+                  class="input w-32 py-1.5 text-sm"
+                  :disabled="categoryUpdating === category.id"
+                  @change="onCategoryChange(category, $event)"
+                >
+                  <option v-if="categoryStudentId" value="inherit">{{ $t('blocks.categories.modes.inherit') }}</option>
+                  <option value="on">{{ $t('blocks.categories.modes.on') }}</option>
+                  <option value="off">{{ $t('blocks.categories.modes.off') }}</option>
+                </select>
+              </div>
+            </article>
+          </div>
+        </section>
+      </div>
+    </template>
+
+    <template v-else>
+      <div class="space-y-3 bg-white dark:bg-slate-900 p-5 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm">
+        <div class="flex flex-wrap gap-3">
+          <input v-model="newDomain" type="text" maxlength="255" :placeholder="$t('blocks.filter.domain_placeholder')" class="input flex-1 shadow-sm" @keydown.enter="addRule" />
+          <select v-model="newAction" class="input w-36 shadow-sm">
+            <option value="block">{{ $t('blocks.actions.block') }}</option>
+            <option value="allow">{{ $t('blocks.actions.allow') }}</option>
+          </select>
+          <select v-model="newStudentId" class="input w-48 shadow-sm">
+            <option value="">{{ $t('blocks.filter.all_students') }}</option>
+            <option v-for="student in students" :key="student.id" :value="student.id">{{ truncate(studentName(student), 22) }}</option>
+          </select>
+          <button @click="addRule" :disabled="!newDomain || adding" class="btn-primary whitespace-nowrap">
+            {{ adding ? $t('blocks.btn.adding') : $t(`blocks.btn.${newAction}`) }}
+          </button>
+        </div>
+        <p class="text-xs text-slate-400">{{ $t('blocks.domain_help') }}</p>
+        <p v-if="addError" class="text-sm font-medium text-rose-600 dark:text-rose-400">{{ addError }}</p>
+      </div>
+
+      <div v-if="loading" class="space-y-3">
+        <div v-for="i in 3" :key="i" class="skeleton h-12 w-full rounded-md shadow-sm"></div>
+      </div>
+      <div v-else-if="blocks.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('blocks.empty') }}</div>
+      <div v-else class="overflow-x-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md shadow-sm">
+        <table class="w-full text-sm text-left">
+          <thead class="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-slate-700/50">
+            <tr>
+              <th class="px-5 py-3">{{ $t('blocks.columns.domain') }}</th>
+              <th class="px-5 py-3">{{ $t('blocks.columns.action') }}</th>
+              <th class="px-5 py-3">{{ $t('blocks.columns.scope') }}</th>
+              <th class="px-5 py-3">{{ $t('blocks.columns.created') }}</th>
+              <th class="px-5 py-3 text-right">{{ $t('blocks.columns.actions') }}</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
+            <tr v-for="rule in paged" :key="rule.id" class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+              <td class="px-5 py-3 font-medium text-slate-700 dark:text-slate-300">{{ rule.domain }}</td>
+              <td class="px-5 py-3"><span :class="rule.action === 'allow' ? 'badge-green' : 'badge-red'">{{ $t(`blocks.actions.${rule.action}`) }}</span></td>
+              <td class="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs">
+                <span v-if="!rule.student_id" class="badge-gray">{{ $t('blocks.scope.all') }}</span>
+                <span v-else>{{ studentNameById(rule.student_id) ?? $t('blocks.scope.per_student') }}</span>
+              </td>
+              <td class="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs">{{ fmtDate(rule.created_at) }}</td>
+              <td class="px-5 py-3 text-right"><button @click="deleteRule(rule.id)" class="text-xs font-medium text-rose-500 hover:text-rose-700 dark:hover:text-rose-400">{{ $t('btn.delete') }}</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div v-if="blocks.length > pageSize" class="flex items-center justify-between">
+        <p class="text-sm text-slate-500 dark:text-slate-400">{{ $t('pagination.showing') }} {{ (page - 1) * pageSize + 1 }} {{ $t('pagination.to') }} {{ Math.min(page * pageSize, blocks.length) }} {{ $t('pagination.of') }} {{ blocks.length }}</p>
+        <div class="flex space-x-2">
+          <button @click="page--" :disabled="page === 1" class="btn-secondary px-3 py-1 text-sm disabled:opacity-50">{{ $t('pagination.prev') }}</button>
+          <button @click="page++" :disabled="page * pageSize >= blocks.length" class="btn-secondary px-3 py-1 text-sm disabled:opacity-50">{{ $t('pagination.next') }}</button>
+        </div>
+      </div>
+    </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
 
-interface BlockRule {
-  id: string
-  domain: string
-  student_id: string | null
-  created_at: string
-}
-interface Student {
-  id: string
-  name: string | null
-  surname: string | null
-}
+type PolicyMode = 'inherit' | 'on' | 'off'
+interface BlockRule { id: string; domain: string; student_id: string | null; created_at: string; action: 'block' | 'allow' }
+interface Student { id: string; name: string | null; surname: string | null }
+interface CategoryDataset { version: string; revision: string; url: string; sha256: string; domain_count: number; license: string }
+interface CategoryPolicy { id: string; group: string; global_mode: 'on' | 'off'; student_mode: PolicyMode; effective_mode: 'on' | 'off'; dataset: CategoryDataset }
 
+const tab = ref<'categories' | 'domains'>('categories')
 const blocks = ref<BlockRule[]>([])
 const students = ref<Student[]>([])
+const categories = ref<CategoryPolicy[]>([])
 const loading = ref(true)
+const categoryLoading = ref(true)
+const categoryUpdating = ref('')
+const categoryStudentId = ref('')
 const newDomain = ref('')
 const newStudentId = ref('')
+const newAction = ref<'block' | 'allow'>('block')
 const adding = ref(false)
 const addError = ref('')
+const page = ref(1)
+const pageSize = 50
 const toast = useToast()
 const confirm = useConfirm()
 const { t } = useI18n()
 
-const page = ref(1)
-const pageSize = 50
-
-const paged = computed(() => {
-  const start = (page.value - 1) * pageSize
-  return blocks.value.slice(start, start + pageSize)
+const paged = computed(() => blocks.value.slice((page.value - 1) * pageSize, page.value * pageSize))
+const categoriesByGroup = computed<Record<string, CategoryPolicy[]>>(() => {
+  const grouped: Record<string, CategoryPolicy[]> = {}
+  for (const category of categories.value) (grouped[category.group] ??= []).push(category)
+  return grouped
 })
+const categoryGroups = computed(() => ['Security', 'Content', 'Social', 'Privacy'].filter(group => categoriesByGroup.value[group]?.length))
 
 async function load() {
   loading.value = true
   try {
-    const [bRes, sRes] = await Promise.all([
-      api.get('/teacher/blocks'),
-      api.get('/teacher/students'),
-    ])
-    blocks.value = bRes.data.data
-    students.value = sRes.data.data
-  } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('blocks.script.err_load'))
+    const [blockResponse, studentResponse] = await Promise.all([api.get('/teacher/blocks'), api.get('/teacher/students')])
+    blocks.value = blockResponse.data.data
+    students.value = studentResponse.data.data
+  } catch (error: any) {
+    toast.add(error.response?.data?.detail ?? t('blocks.script.err_load'))
   } finally {
     loading.value = false
   }
 }
 
-function studentName(student: Student): string {
-  const fullName = [student.name, student.surname].filter(Boolean).join(' ')
-  return fullName || student.id
+async function loadCategories() {
+  categoryLoading.value = true
+  try {
+    const params = categoryStudentId.value ? `?student_id=${encodeURIComponent(categoryStudentId.value)}` : ''
+    const response = await api.get(`/teacher/categories${params}`)
+    categories.value = response.data.data
+  } catch (error: any) {
+    toast.add(error.response?.data?.detail ?? t('blocks.categories.err_load'))
+  } finally {
+    categoryLoading.value = false
+  }
 }
 
+function onCategoryChange(category: CategoryPolicy, event: Event) {
+  void updateCategory(category, (event.target as HTMLSelectElement).value as PolicyMode)
+}
+
+async function updateCategory(category: CategoryPolicy, mode: PolicyMode) {
+  categoryUpdating.value = category.id
+  try {
+    const payload: { mode: PolicyMode; student_id?: string } = { mode }
+    if (categoryStudentId.value) payload.student_id = categoryStudentId.value
+    await api.put(`/teacher/categories/${category.id}`, payload)
+    await loadCategories()
+  } catch (error: any) {
+    toast.add(error.response?.data?.detail ?? t('blocks.categories.err_update'))
+  } finally {
+    categoryUpdating.value = ''
+  }
+}
+
+function studentName(student: Student): string {
+  return [student.name, student.surname].filter(Boolean).join(' ') || student.id
+}
 function studentNameById(id: string): string | null {
-  const student = students.value.find(s => s.id === id)
+  const student = students.value.find(value => value.id === id)
   return student ? studentName(student) : null
 }
 
-async function addBlock() {
+async function addRule() {
   if (!newDomain.value) return
   adding.value = true
   addError.value = ''
   try {
-    const payload: { domain: string; student_id?: string } = { domain: newDomain.value }
+    const payload: { domain: string; action: 'block' | 'allow'; student_id?: string } = { domain: newDomain.value, action: newAction.value }
     if (newStudentId.value) payload.student_id = newStudentId.value
     await api.post('/teacher/blocks', payload)
     newDomain.value = ''
-    newStudentId.value = ''
     await load()
-  } catch (e: any) {
-    addError.value = e.response?.data?.detail ?? t('blocks.script.err_add')
+  } catch (error: any) {
+    addError.value = error.response?.data?.detail ?? t('blocks.script.err_add')
   } finally {
     adding.value = false
   }
 }
 
-async function deleteBlock(id: string) {
+async function deleteRule(id: string) {
   if (!(await confirm.show(t('blocks.script.confirm_remove')))) return
   try {
     await api.delete(`/teacher/blocks/${id}`)
     await load()
-  } catch (e: any) {
-    toast.add(e.response?.data?.detail ?? t('blocks.script.err_remove'))
+  } catch (error: any) {
+    toast.add(error.response?.data?.detail ?? t('blocks.script.err_remove'))
   }
 }
 
-function fmtDate(iso: string): string {
-  return new Date(iso).toLocaleString()
-}
+function fmtDate(iso: string): string { return new Date(iso).toLocaleString() }
+function truncate(value: string, max: number): string { return value.length > max ? `${value.substring(0, max)}\u2026` : value }
 
-function truncate(s: string, max: number): string {
-  return s.length > max ? s.substring(0, max) + '\u2026' : s
-}
-
-onMounted(load)
+onMounted(() => { void Promise.all([load(), loadCategories()]) })
 </script>

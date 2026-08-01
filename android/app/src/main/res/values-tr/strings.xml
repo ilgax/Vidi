@@ -67,6 +67,8 @@
     <string name="protection_notifications">Bildirimler</string>
     <string name="protection_full_screen">Tam ekran kilit uyarıları</string>
     <string name="protection_private_dns">Sistem Özel DNS’i</string>
+    <string name="protection_usage_access">Kullanım Erişimi</string>
+    <string name="usage_access_required">Öğretmenin istediği ekran süresi anlık görüntüsünün alınabilmesi için Kullanım Erişimine izin verin.</string>
     <string name="private_dns_off_required">Vidi’nin DNS’i görebilmesi için Özel DNS Kapalı olmalıdır.</string>
     <string name="protection_repair">Düzelt</string>
 </resources>

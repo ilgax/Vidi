@@ -21,6 +21,10 @@ services:
   dns:
     container_name: vidi-day2-dns
     image: vidi-day2-dns:local
+    deploy:
+      resources:
+        limits:
+          memory: 256M
 
   mdm-init:
     container_name: vidi-day2-mdm-init

@@ -2,9 +2,9 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"core/internal/db"
@@ -21,11 +21,13 @@ type blockResponse struct {
 	CreatedBy string    `json:"created_by"`
 	Active    bool      `json:"active"`
 	CreatedAt time.Time `json:"created_at"`
+	Action    string    `json:"action"`
 }
 
 type blockCreateRequest struct {
 	Domain    string     `json:"domain"`
 	StudentID *uuid.UUID `json:"student_id"`
+	Action    string     `json:"action"`
 }
 
 // ── GET /api/teacher/blocks ───────────────────────────────────────────────────
@@ -37,12 +39,12 @@ func HandleTeacherListBlocks(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if t.Role == "dev" {
 		rows, err = db.Pool.Query(r.Context(),
-			`SELECT id, domain, student_id, created_by, active, created_at
+			`SELECT id, domain, student_id, created_by, active, created_at, action
 			 FROM   block_rules
 			 WHERE  active = true`)
 	} else {
 		rows, err = db.Pool.Query(r.Context(),
-			`SELECT id, domain, student_id, created_by, active, created_at
+			`SELECT id, domain, student_id, created_by, active, created_at, action
 			 FROM   block_rules
 			 WHERE  active = true AND created_by = $1`,
 			t.ID)
@@ -59,7 +61,7 @@ func HandleTeacherListBlocks(w http.ResponseWriter, r *http.Request) {
 		var b blockResponse
 		var id, createdBy uuid.UUID
 		var studentID *uuid.UUID
-		if err := rows.Scan(&id, &b.Domain, &studentID, &createdBy, &b.Active, &b.CreatedAt); err != nil {
+		if err := rows.Scan(&id, &b.Domain, &studentID, &createdBy, &b.Active, &b.CreatedAt, &b.Action); err != nil {
 			slog.Error("list blocks: scan failed", "err", err)
 			http.Error(w, "internal server error", http.StatusInternalServerError)
 			return
@@ -79,10 +81,24 @@ func HandleTeacherListBlocks(w http.ResponseWriter, r *http.Request) {
 
 func HandleTeacherCreateBlock(w http.ResponseWriter, r *http.Request) {
 	t := teacherFromCtx(r.Context())
+	limitBody(w, r, policyBodyLimit)
 
 	var body blockCreateRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Domain == "" {
+	if err := decodeSingleJSON(r, &body); err != nil || body.Domain == "" {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	domain, err := normalizeDomain(body.Domain)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	body.Action = strings.ToLower(strings.TrimSpace(body.Action))
+	if body.Action == "" {
+		body.Action = "block"
+	}
+	if body.Action != "block" && body.Action != "allow" {
+		http.Error(w, "action must be block or allow", http.StatusBadRequest)
 		return
 	}
 
@@ -95,24 +111,56 @@ func HandleTeacherCreateBlock(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	blockID := uuid.New()
 	now := time.Now().UTC()
-	if _, err := db.Pool.Exec(r.Context(),
-		`INSERT INTO block_rules (id, domain, student_id, created_by, active, created_at)
-		 VALUES ($1, $2, $3, $4, true, $5)`,
-		blockID, body.Domain, body.StudentID, t.ID, now,
-	); err != nil {
+	blockID := uuid.New()
+	createdAt := now
+	err = withDBTransaction(r.Context(), func(executor sqlExecutor) error {
+		upsertSQL := `INSERT INTO block_rules (id, domain, student_id, created_by, active, action, created_at)
+			VALUES ($1, $2, $3, $4, true, $5, $6)
+			ON CONFLICT (created_by, domain) WHERE student_id IS NULL
+			DO UPDATE SET active = true, action = EXCLUDED.action`
+		if body.StudentID != nil {
+			upsertSQL = `INSERT INTO block_rules (id, domain, student_id, created_by, active, action, created_at)
+				VALUES ($1, $2, $3, $4, true, $5, $6)
+				ON CONFLICT (created_by, student_id, domain) WHERE student_id IS NOT NULL
+				DO UPDATE SET active = true, action = EXCLUDED.action`
+		}
+		if _, err := executor.Exec(r.Context(),
+			upsertSQL,
+			blockID, domain, body.StudentID, t.ID, body.Action, now,
+		); err != nil {
+			return err
+		}
+		var persistedID uuid.UUID
+		var persistedCreatedAt time.Time
+		if err := executor.QueryRow(r.Context(),
+			`SELECT id, created_at FROM block_rules
+			 WHERE created_by = $1 AND domain = $2 AND student_id IS NOT DISTINCT FROM $3`,
+			t.ID, domain, body.StudentID,
+		).Scan(&persistedID, &persistedCreatedAt); err == nil {
+			if persistedID != uuid.Nil {
+				blockID = persistedID
+			}
+			if !persistedCreatedAt.IsZero() {
+				createdAt = persistedCreatedAt
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		slog.Error("create block: insert failed", "err", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
+	notifyDNSPolicyChanged(r.Context())
 
 	resp := blockResponse{
 		ID:        blockID.String(),
-		Domain:    body.Domain,
+		Domain:    domain,
 		CreatedBy: t.ID.String(),
 		Active:    true,
-		CreatedAt: now,
+		CreatedAt: createdAt,
+		Action:    body.Action,
 	}
 	if body.StudentID != nil {
 		s := body.StudentID.String()
@@ -151,6 +199,7 @@ func HandleTeacherDeleteBlock(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
+	notifyDNSPolicyChanged(r.Context())
 
 	writeJSON(w, http.StatusOK, map[string]any{})
 }

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"core/internal/intel"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 var dnsApiKey = os.Getenv("DNS_API_KEY")
@@ -26,19 +28,60 @@ var deviceToStudentCache sync.Map
 var dnsReceiptCleanupMu sync.Mutex
 var dnsReceiptLastCleanup time.Time
 
+func nullableBlockReason(reason string) *string {
+	if reason == "" {
+		return nil
+	}
+	return &reason
+}
+
+func validateDnsBlockMetadata(req DnsLogRequest) error {
+	if req.BlockReason != "" && req.BlockReason != "manual" && req.BlockReason != "category" {
+		return fmt.Errorf("invalid block_reason")
+	}
+	seen := make(map[string]struct{}, len(req.BlockCategories))
+	for _, category := range req.BlockCategories {
+		if category == "" || len(category) > 64 || strings.TrimSpace(category) != category ||
+			strings.ContainsAny(category, "\x00\r\n") {
+			return fmt.Errorf("invalid block category")
+		}
+		if _, ok := seen[category]; ok {
+			return fmt.Errorf("duplicate block category")
+		}
+		if _, ok := categoryExists(category); !ok {
+			return fmt.Errorf("unknown block category")
+		}
+		seen[category] = struct{}{}
+	}
+	if !req.Blocked && (req.BlockReason != "" || len(req.BlockCategories) > 0) {
+		return fmt.Errorf("unblocked DNS logs cannot carry block metadata")
+	}
+	if req.BlockReason == "category" && len(req.BlockCategories) == 0 {
+		return fmt.Errorf("category block reason requires categories")
+	}
+	if req.BlockReason == "" && len(req.BlockCategories) > 0 {
+		return fmt.Errorf("block categories require a block reason")
+	}
+	return nil
+}
+
 type DnsLogRequest struct {
-	DeviceID string `json:"device_id"`
-	Domain   string `json:"domain"`
-	Blocked  bool   `json:"blocked"`
-	IP       string `json:"ip"`
+	DeviceID        string   `json:"device_id"`
+	Domain          string   `json:"domain"`
+	Blocked         bool     `json:"blocked"`
+	IP              string   `json:"ip"`
+	BlockReason     string   `json:"block_reason,omitempty"`
+	BlockCategories []string `json:"block_categories,omitempty"`
 }
 
 type DnsLogResponse struct {
-	ID        int       `json:"id"`
-	DeviceID  string    `json:"device_id"`
-	Domain    string    `json:"domain"`
-	QueriedAt time.Time `json:"queried_at"`
-	Blocked   bool      `json:"blocked"`
+	ID              int       `json:"id"`
+	DeviceID        string    `json:"device_id"`
+	Domain          string    `json:"domain"`
+	QueriedAt       time.Time `json:"queried_at"`
+	Blocked         bool      `json:"blocked"`
+	BlockReason     string    `json:"block_reason,omitempty"`
+	BlockCategories []string  `json:"block_categories,omitempty"`
 }
 
 func processDnsLogEntry(ctx context.Context, req DnsLogRequest) (DnsLogResponse, error) {
@@ -58,6 +101,9 @@ func processDnsLogEntryWithMessageID(
 	}
 
 	now := time.Now()
+	if err := validateDnsBlockMetadata(req); err != nil {
+		return resp, fmt.Errorf("%w: %v", errPermanentDnsLog, err)
+	}
 
 	// 1. Resolve device
 	var studentID uuid.UUID
@@ -83,13 +129,15 @@ func processDnsLogEntryWithMessageID(
 
 	// 2. Insert once. Stream retries reuse message_id, so the receipt table
 	// returns the original result without repeating broadcasts or scoring.
-	logID, queriedAt, created, err := insertDnsLog(
+	logID, queriedAt, created, err := insertDnsLogWithMetadata(
 		ctx,
 		messageID,
 		deviceID,
 		req.Domain,
 		req.Blocked,
 		now,
+		req.BlockReason,
+		req.BlockCategories,
 	)
 	if err != nil {
 		if errors.Is(err, errPermanentDnsLog) {
@@ -100,11 +148,13 @@ func processDnsLogEntryWithMessageID(
 	}
 	if !created {
 		return DnsLogResponse{
-			ID:        logID,
-			DeviceID:  deviceID.String(),
-			Domain:    req.Domain,
-			QueriedAt: queriedAt,
-			Blocked:   req.Blocked,
+			ID:              logID,
+			DeviceID:        deviceID.String(),
+			Domain:          req.Domain,
+			QueriedAt:       queriedAt,
+			Blocked:         req.Blocked,
+			BlockReason:     req.BlockReason,
+			BlockCategories: req.BlockCategories,
 		}, nil
 	}
 	maybeCleanDnsLogReceipts()
@@ -154,14 +204,16 @@ func processDnsLogEntryWithMessageID(
 	}
 
 	// 4. Broadcast DNS log to teacher via WebSocket
-	broadcastDnsLog(ctx, deviceID, studentID, logID, req.Domain, req.Blocked, queriedAt)
+	broadcastDnsLog(ctx, deviceID, studentID, logID, req.Domain, req.Blocked, req.BlockReason, req.BlockCategories, queriedAt)
 
 	resp = DnsLogResponse{
-		ID:        logID,
-		DeviceID:  deviceID.String(),
-		Domain:    req.Domain,
-		QueriedAt: queriedAt,
-		Blocked:   req.Blocked,
+		ID:              logID,
+		DeviceID:        deviceID.String(),
+		Domain:          req.Domain,
+		QueriedAt:       queriedAt,
+		Blocked:         req.Blocked,
+		BlockReason:     req.BlockReason,
+		BlockCategories: req.BlockCategories,
 	}
 
 	return resp, nil
@@ -175,11 +227,34 @@ func insertDnsLog(
 	blocked bool,
 	queriedAt time.Time,
 ) (int, time.Time, bool, error) {
+	return insertDnsLogWithMetadata(ctx, messageID, deviceID, domain, blocked, queriedAt, "", nil)
+}
+
+func insertDnsLogWithMetadata(
+	ctx context.Context,
+	messageID string,
+	deviceID uuid.UUID,
+	domain string,
+	blocked bool,
+	queriedAt time.Time,
+	blockReason string,
+	blockCategories []string,
+) (int, time.Time, bool, error) {
+	var categoriesJSON []byte
+	if blockCategories != nil {
+		var err error
+		categoriesJSON, err = json.Marshal(blockCategories)
+		if err != nil {
+			return 0, time.Time{}, false, err
+		}
+	}
 	if messageID == "" {
 		var logID int
 		err := db.Pool.QueryRow(ctx,
-			"INSERT INTO dns_logs (device_id, domain, blocked, queried_at) VALUES ($1, $2, $3, $4) RETURNING id",
-			deviceID, domain, blocked, queriedAt,
+			`INSERT INTO dns_logs
+			 (device_id, domain, blocked, queried_at, block_reason, block_categories)
+			 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+			deviceID, domain, blocked, queriedAt, nullableBlockReason(blockReason), categoriesJSON,
 		).Scan(&logID)
 		return logID, queriedAt, true, err
 	}
@@ -189,13 +264,13 @@ func insertDnsLog(
 	err := db.Pool.QueryRow(ctx,
 		`WITH claimed AS (
 		     INSERT INTO dns_log_receipts
-		         (message_id, log_id, device_id, domain, blocked, queried_at)
-		     VALUES ($1, 0, $2, $3, $4, $5)
+			 (message_id, log_id, device_id, domain, blocked, queried_at, block_reason, block_categories)
+		     VALUES ($1, 0, $2, $3, $4, $5, $6, $7)
 		     ON CONFLICT (message_id) DO NOTHING
 		     RETURNING message_id
 		 ), inserted AS (
-		     INSERT INTO dns_logs (device_id, domain, blocked, queried_at)
-		     SELECT $2, $3, $4, $5 FROM claimed
+			     INSERT INTO dns_logs (device_id, domain, blocked, queried_at, block_reason, block_categories)
+			     SELECT $2, $3, $4, $5, $6, $7 FROM claimed
 		     RETURNING id
 		 ), finalized AS (
 		     UPDATE dns_log_receipts AS receipt
@@ -205,7 +280,7 @@ func insertDnsLog(
 		     RETURNING receipt.log_id, receipt.queried_at
 		 )
 		 SELECT log_id, queried_at FROM finalized`,
-		messageID, deviceID, domain, blocked, queriedAt,
+		messageID, deviceID, domain, blocked, queriedAt, nullableBlockReason(blockReason), categoriesJSON,
 	).Scan(&logID, &storedAt)
 	if err == nil {
 		return logID, storedAt, true, nil
@@ -216,16 +291,23 @@ func insertDnsLog(
 	var storedDeviceID uuid.UUID
 	var storedDomain string
 	var storedBlocked bool
+	var storedReason *string
+	var storedCategories []byte
 	err = db.Pool.QueryRow(ctx,
-		`SELECT log_id, device_id, domain, blocked, queried_at
+		`SELECT log_id, device_id, domain, blocked, queried_at, block_reason, block_categories
 		 FROM dns_log_receipts
 		 WHERE message_id = $1`,
 		messageID,
-	).Scan(&logID, &storedDeviceID, &storedDomain, &storedBlocked, &storedAt)
+	).Scan(&logID, &storedDeviceID, &storedDomain, &storedBlocked, &storedAt, &storedReason, &storedCategories)
 	if err != nil {
 		return 0, time.Time{}, false, err
 	}
-	if storedDeviceID != deviceID || storedDomain != domain || storedBlocked != blocked {
+	requestedReason := nullableBlockReason(blockReason)
+	if storedDeviceID != deviceID || storedDomain != domain || storedBlocked != blocked ||
+		(storedReason == nil && requestedReason != nil) ||
+		(storedReason != nil && requestedReason == nil) ||
+		(storedReason != nil && requestedReason != nil && *storedReason != *requestedReason) ||
+		!bytes.Equal(storedCategories, categoriesJSON) {
 		return 0, time.Time{}, false, fmt.Errorf(
 			"%w: message_id reused with different payload",
 			errPermanentDnsLog,
@@ -243,15 +325,20 @@ func maybeCleanDnsLogReceipts() {
 	dnsReceiptLastCleanup = time.Now()
 	dnsReceiptCleanupMu.Unlock()
 
+	pool := db.Pool
 	SafeGo(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if _, err := db.Pool.Exec(ctx,
-			"DELETE FROM dns_log_receipts WHERE created_at < now() - INTERVAL '7 days'",
-		); err != nil {
+		if _, err := cleanDnsLogReceipts(ctx, pool); err != nil {
 			slog.Error("dns receipt cleanup failed", "err", err)
 		}
 	})
+}
+
+func cleanDnsLogReceipts(ctx context.Context, pool db.DB) (pgconn.CommandTag, error) {
+	return pool.Exec(ctx,
+		"DELETE FROM dns_log_receipts WHERE created_at < now() - INTERVAL '7 days'",
+	)
 }
 
 func HandleDnsLog(w http.ResponseWriter, r *http.Request) {
@@ -269,10 +356,10 @@ func HandleDnsLog(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := processDnsLogEntry(r.Context(), req)
 	if err != nil {
-		if strings.Contains(err.Error(), "invalid device_id") {
-			http.Error(w, "invalid device_id", http.StatusBadRequest)
-		} else if strings.Contains(err.Error(), "device not found") {
+		if strings.Contains(err.Error(), "device not found") {
 			http.Error(w, "device not found", http.StatusNotFound)
+		} else if errors.Is(err, errPermanentDnsLog) {
+			http.Error(w, "invalid DNS log metadata", http.StatusBadRequest)
 		} else {
 			http.Error(w, "internal server error", http.StatusInternalServerError)
 		}
@@ -324,7 +411,16 @@ func tryAutoEnroll(ctx context.Context, deviceID uuid.UUID) (uuid.UUID, bool) {
 	return studentID, true
 }
 
-func broadcastDnsLog(ctx context.Context, deviceID, studentID uuid.UUID, logID int, domain string, blocked bool, ts time.Time) {
+func broadcastDnsLog(
+	ctx context.Context,
+	deviceID, studentID uuid.UUID,
+	logID int,
+	domain string,
+	blocked bool,
+	blockReason string,
+	blockCategories []string,
+	ts time.Time,
+) {
 	// Find the teacher (created_by of the student)
 	var teacherID uuid.UUID
 	err := db.Pool.QueryRow(ctx,
@@ -335,15 +431,22 @@ func broadcastDnsLog(ctx context.Context, deviceID, studentID uuid.UUID, logID i
 		return
 	}
 
+	data := map[string]interface{}{
+		"id":         logID,
+		"device_id":  deviceID.String(),
+		"domain":     domain,
+		"queried_at": ts.Format(time.RFC3339),
+		"blocked":    blocked,
+	}
+	if blockReason != "" {
+		data["block_reason"] = blockReason
+	}
+	if blockCategories != nil {
+		data["block_categories"] = blockCategories
+	}
 	payload := map[string]interface{}{
 		"type": "dns_log",
-		"data": map[string]interface{}{
-			"id":         logID,
-			"device_id":  deviceID.String(),
-			"domain":     domain,
-			"queried_at": ts.Format(time.RFC3339),
-			"blocked":    blocked,
-		},
+		"data": data,
 	}
 
 	GlobalHub.Broadcast(teacherID.String(), MustMarshal(payload))

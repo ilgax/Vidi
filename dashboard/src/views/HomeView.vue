@@ -159,7 +159,14 @@
                 <td class="px-5 py-2.5 text-slate-700 dark:text-slate-300 break-all">{{ l.domain }}</td>
                 <td class="px-5 py-2.5 text-slate-600 dark:text-slate-400 whitespace-nowrap font-medium">{{ studentNameForDevice(l.device_id) }}</td>
                 <td class="px-5 py-2.5 text-right whitespace-nowrap">
-                  <span v-if="l.blocked" class="badge-red">{{ $t('home.live.blocked') }}</span>
+                  <div v-if="l.blocked" class="flex justify-end items-center gap-1">
+                    <span
+                      v-if="l.block_categories?.length"
+                      class="badge-yellow"
+                      :title="l.block_categories.map(category => $t(`blocks.categories.names.${category}`)).join(', ')"
+                    >{{ $t(`blocks.categories.names.${l.block_categories[0]}`) }}</span>
+                    <span class="badge-red">{{ $t('home.live.blocked') }}</span>
+                  </div>
                   <span v-else class="badge-green">{{ $t('home.live.allowed') }}</span>
                 </td>
               </tr>
@@ -226,6 +233,8 @@ interface DnsLogEntry {
   domain: string
   queried_at: string
   blocked: boolean
+  block_reason?: 'manual' | 'category'
+  block_categories?: string[]
 }
 
 const DNS_PAGE = 15

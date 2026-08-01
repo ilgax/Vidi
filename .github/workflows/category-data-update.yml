@@ -1,0 +1,79 @@
+name: category-data-update
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      allow_large_change:
+        description: Allow a category count delta above 20% for manual review
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  propose-manifest-update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/dns/go.mod
+          cache-dependency-path: services/dns/go.sum
+
+      - name: Update pinned manifest
+        id: update
+        working-directory: services/dns
+        env:
+          ALLOW_LARGE_CHANGE: ${{ inputs.allow_large_change || false }}
+        run: |
+          set -euo pipefail
+          revision="$(git ls-remote https://github.com/blocklistproject/Lists.git refs/heads/main | cut -f1)"
+          test "${#revision}" -eq 40
+          args=(
+            -manifest data/manifest.json
+            -update-manifest
+            -revision "$revision"
+            -dataset-version "blocklistproject-${revision:0:12}"
+            -fetch
+          )
+          if [[ "$ALLOW_LARGE_CHANGE" == "true" ]]; then
+            args+=(-allow-large-change)
+          fi
+          go run ./cmd/category-index "${args[@]}"
+          unexpected="$(git diff --name-only | grep -v '^services/dns/data/manifest.json$' || true)"
+          if [[ -n "$unexpected" ]]; then
+            echo "Updater changed files outside the manifest:" >&2
+            echo "$unexpected" >&2
+            exit 1
+          fi
+          if git diff --quiet -- data/manifest.json; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify proposed index
+        if: steps.update.outputs.changed == 'true'
+        working-directory: services/dns
+        run: go run ./cmd/category-index -manifest data/manifest.json -output "${RUNNER_TEMP}/categories.db" -fetch
+
+      - name: Propose manifest-only update
+        if: steps.update.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: automation/category-data-update
+          delete-branch: true
+          commit-message: "chore: update pinned category dataset"
+          title: "chore: update pinned category dataset"
+          body: |
+            Updates only the pinned Block List Project manifest to `${{ steps.update.outputs.revision }}`.
+
+            The workflow rebuilt and verified the compact index. This pull request never auto-merges. Count changes above 20% require a manually dispatched override and reviewer approval.
+          labels: dependencies,category-data

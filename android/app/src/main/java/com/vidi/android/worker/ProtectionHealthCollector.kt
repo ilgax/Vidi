@@ -15,6 +15,7 @@ internal class ProtectionHealthCollector(
     private val context: Context,
     private val sdkInt: Int = Build.VERSION.SDK_INT,
     private val vpnActive: () -> Boolean = { VidiVpnService.connectionState.value },
+    private val usageAccess: () -> String = { UsageAccessChecker(context).state() },
 ) {
     fun collect(): ProtectionHealthBody {
         val devicePolicyManager =
@@ -42,6 +43,7 @@ internal class ProtectionHealthCollector(
             private_dns = privateDnsState(
                 Settings.Global.getString(context.contentResolver, PRIVATE_DNS_MODE_KEY),
             ),
+            usage_access = usageAccess(),
         )
     }
 

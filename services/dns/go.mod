@@ -7,6 +7,7 @@ require (
 	github.com/getsentry/sentry-go v0.46.2
 	github.com/gorilla/websocket v1.5.3
 	github.com/jackc/pgx/v5 v5.9.2
+	go.etcd.io/bbolt v1.4.3
 	golang.org/x/net v0.53.0
 )
 

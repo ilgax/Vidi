@@ -11,7 +11,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -41,6 +41,8 @@ class DnsLog(Base):
         default=False,
         server_default=text("false"),
     )
+    block_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    block_categories: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
 
     __table_args__ = (
         # Optimises per-device time-range queries used by the dashboard and alert service

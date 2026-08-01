@@ -201,6 +201,55 @@
         <p class="text-xs text-slate-400">{{ $t('device_detail.protection.browser_dns_boundary') }}</p>
       </section>
 
+      <!-- On-demand Android screen time -->
+      <section
+        v-if="device.platform === 'android'"
+        class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 md:p-6 space-y-4"
+      >
+        <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+          <div>
+            <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('device_detail.screen_time.title') }}</h3>
+            <p class="mt-1 text-xs text-slate-400">{{ $t('device_detail.screen_time.privacy') }}</p>
+          </div>
+          <button class="btn-primary" :disabled="requestingScreenTime || !!screenTime?.pending_request" @click="requestScreenTime">
+            {{ requestingScreenTime ? $t('device_detail.screen_time.requesting') : $t(screenTime?.snapshot ? 'device_detail.screen_time.refresh' : 'device_detail.screen_time.request') }}
+          </button>
+        </div>
+
+        <div v-if="screenTimeLoading && !screenTime" class="skeleton h-20 w-full rounded-md"></div>
+        <div v-else class="space-y-4">
+          <div v-if="screenTimeState !== 'idle'" class="flex items-center gap-2 rounded-md border px-4 py-3 text-sm" :class="screenTimeStateClass">
+            <span class="font-semibold">{{ $t(`device_detail.screen_time.states.${screenTimeState}`) }}</span>
+            <span v-if="screenTime?.pending_request" class="text-xs opacity-75">{{ $t('device_detail.screen_time.expires', { time: fmtDate(screenTime.pending_request.expires_at) }) }}</span>
+          </div>
+
+          <div v-if="screenTime?.snapshot" class="space-y-3">
+            <div class="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <p class="text-3xl font-bold text-slate-900 dark:text-white">{{ fmtDuration(screenTime.snapshot.total_foreground_ms) }}</p>
+                <p class="text-xs text-slate-400">{{ $t('device_detail.screen_time.captured', { time: fmtDate(screenTime.snapshot.captured_at) }) }}</p>
+              </div>
+              <span v-if="screenTime.snapshot.device_timezone" class="badge-gray">{{ screenTime.snapshot.device_timezone }}</span>
+            </div>
+            <div v-if="screenTime.snapshot.entries.length" class="overflow-x-auto rounded-md border border-slate-200 dark:border-slate-800">
+              <table class="w-full text-sm text-left">
+                <thead class="bg-slate-50 dark:bg-slate-800/50 text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <tr><th class="px-4 py-2">{{ $t('device_detail.screen_time.app') }}</th><th class="px-4 py-2 text-right">{{ $t('device_detail.screen_time.foreground') }}</th></tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
+                  <tr v-for="entry in screenTime.snapshot.entries" :key="entry.package_name">
+                    <td class="px-4 py-2"><p class="font-medium text-slate-800 dark:text-slate-200">{{ entry.app_label || entry.package_name }}</p><p v-if="entry.app_label" class="text-xs text-slate-400">{{ entry.package_name }}</p></td>
+                    <td class="px-4 py-2 text-right font-semibold text-slate-700 dark:text-slate-300">{{ fmtDuration(entry.foreground_ms) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p v-else class="text-sm italic text-slate-500 dark:text-slate-400">{{ $t('device_detail.screen_time.no_usage') }}</p>
+          </div>
+          <p v-else-if="!screenTime?.pending_request" class="text-sm italic text-slate-500 dark:text-slate-400">{{ $t('device_detail.screen_time.empty') }}</p>
+        </div>
+      </section>
+
       <!-- Alerts -->
       <section v-if="alerts.length" class="space-y-3">
         <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('device_detail.alerts.title') }}</h3>
@@ -276,7 +325,15 @@
                 <tr v-for="l in dnsLogs" :key="l.id" class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
                   <td class="px-5 py-2.5 font-medium text-slate-700 dark:text-slate-300 break-all">{{ l.domain }}</td>
                   <td class="px-5 py-2.5">
-                    <span v-if="l.blocked" class="badge-red">Blocked</span>
+                    <div v-if="l.blocked" class="flex flex-wrap items-center gap-1">
+                      <span class="badge-red">{{ $t('device_detail.logs.blocked') }}</span>
+                      <span
+                        v-if="l.block_categories?.length"
+                        class="badge-yellow"
+                        :title="l.block_categories.map(category => $t(`blocks.categories.names.${category}`)).join(', ')"
+                      >{{ $t(`blocks.categories.names.${l.block_categories[0]}`) }}</span>
+                      <span v-else-if="l.block_reason === 'manual'" class="badge-gray">{{ $t('device_detail.logs.manual') }}</span>
+                    </div>
                   </td>
                   <td class="px-5 py-2.5 text-slate-500 dark:text-slate-400 text-xs whitespace-nowrap">{{ fmtDate(l.queried_at) }}</td>
                 </tr>
@@ -326,12 +383,18 @@ interface ProtectionHealth {
   notifications: 'allowed' | 'denied' | 'not_required'
   full_screen_intent: 'allowed' | 'denied' | 'not_required'
   private_dns: 'off' | 'opportunistic' | 'hostname' | 'unknown'
+  usage_access?: 'allowed' | 'denied' | 'unknown'
   overall: 'healthy' | 'degraded'
 }
 interface Alert { id: string; device_id: string; type: string; score: number }
-interface DNSLog { id: number; domain: string; blocked: boolean; queried_at: string }
+interface DNSLog { id: number; domain: string; blocked: boolean; queried_at: string; block_reason?: 'manual' | 'category'; block_categories?: string[] }
 interface DomainStat { domain: string; count: number; blocked_count: number }
 interface DNSStats { total: number; blocked: number; top_domains: DomainStat[] }
+interface ScreenTimeRequest { id: string; status: string; expires_at: string; requested_at: string }
+interface ScreenTimeEntry { package_name: string; app_label?: string; foreground_ms: number }
+interface ScreenTimeSnapshot { request_id: string; captured_at: string; device_timezone?: string; total_foreground_ms: number; entries: ScreenTimeEntry[] }
+interface ScreenTimeResult { request_id: string; device_id: string; status: 'completed' | 'permission_denied' | 'failed' | 'expired'; failure_code?: string; completed_at?: string }
+interface ScreenTimeRead { pending_request: ScreenTimeRequest | null; snapshot: ScreenTimeSnapshot | null; latest_result: ScreenTimeResult | null }
 
 const DNS_PAGE = 100
 
@@ -345,6 +408,11 @@ const studentEmail = ref('')
 const alerts = ref<Alert[]>([])
 const dnsLogs = ref<DNSLog[]>([])
 const dnsCursor = ref<number | null>(null)
+const screenTime = ref<ScreenTimeRead | null>(null)
+const screenTimeLoading = ref(false)
+const requestingScreenTime = ref(false)
+const screenTimeDelivery = ref<'immediate' | 'pending_reconciliation' | null>(null)
+const screenTimeDisconnected = ref(false)
 
 const locking = ref(false)
 const lockDuration = ref(0)
@@ -355,6 +423,7 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const wsStore = useWsStore()
 
 let dnsRaf: number | null = null
+let screenTimePoll: ReturnType<typeof setInterval> | null = null
 let lastFlush = performance.now()
 const dnsBuffer: (DNSLog & { device_id: string })[] = []
 
@@ -418,19 +487,27 @@ function handleWsAlertResolved(data: unknown) {
   }
 }
 
+function handleWsScreenTime(data: unknown) {
+  const result = data as { device_id?: string }
+  if (result.device_id === id) void fetchScreenTime(false)
+}
+
 wsStore.on('dns_log', handleWsDns)
 wsStore.on('alert', handleWsAlert)
 wsStore.on('device_health', handleWsDeviceHealth)
 wsStore.on('alert_resolved', handleWsAlertResolved)
+wsStore.on('screen_time_result', handleWsScreenTime)
 onUnmounted(() => {
   wsStore.off('dns_log', handleWsDns)
   wsStore.off('alert', handleWsAlert)
   wsStore.off('device_health', handleWsDeviceHealth)
   wsStore.off('alert_resolved', handleWsAlertResolved)
+  wsStore.off('screen_time_result', handleWsScreenTime)
   if (dnsRaf !== null) {
     cancelAnimationFrame(dnsRaf)
     dnsRaf = null
   }
+  stopScreenTimePolling()
 })
 
 const isCurrentlyLocked = (iso: string | null) => {
@@ -448,7 +525,24 @@ const protectionChecks = computed(() => {
     { key: 'notifications', label: t('device_detail.protection.checks.notifications'), value: t(`device_detail.protection.states.${health.notifications}`), healthy: health.notifications !== 'denied' },
     { key: 'full_screen_intent', label: t('device_detail.protection.checks.full_screen_intent'), value: t(`device_detail.protection.states.${health.full_screen_intent}`), healthy: health.full_screen_intent !== 'denied' },
     { key: 'private_dns', label: t('device_detail.protection.checks.private_dns'), value: t(`device_detail.protection.states.${health.private_dns}`), healthy: health.private_dns === 'off' },
+    { key: 'usage_access', label: t('device_detail.protection.checks.usage_access'), value: health.usage_access ? t(`device_detail.protection.states.${health.usage_access}`) : t('device_detail.protection.not_reported'), healthy: health.usage_access === undefined || health.usage_access === 'allowed' },
   ]
+})
+
+const screenTimeState = computed(() => {
+  if (screenTime.value?.pending_request) {
+    if (screenTimeDisconnected.value || screenTimeDelivery.value === 'pending_reconciliation') return 'reconnecting'
+    return 'waiting'
+  }
+  const status = screenTime.value?.latest_result?.status
+  if (status === 'permission_denied' || status === 'failed' || status === 'expired' || status === 'completed') return status
+  return 'idle'
+})
+
+const screenTimeStateClass = computed(() => {
+  if (screenTimeState.value === 'completed') return 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/40 dark:bg-emerald-900/10 dark:text-emerald-400'
+  if (screenTimeState.value === 'waiting' || screenTimeState.value === 'reconnecting') return 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800/40 dark:bg-blue-900/10 dark:text-blue-400'
+  return 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800/40 dark:bg-amber-900/10 dark:text-amber-400'
 })
 
 function alertTypeLabel(type: string): string {
@@ -530,6 +624,68 @@ const blockRate = computed(() => {
   return ((dnsStats.value.blocked / dnsStats.value.total) * 100).toFixed(1)
 })
 
+function stopScreenTimePolling() {
+  if (screenTimePoll !== null) {
+    clearInterval(screenTimePoll)
+    screenTimePoll = null
+  }
+}
+
+function syncScreenTimePolling() {
+  if (screenTime.value?.pending_request) {
+    if (screenTimePoll === null) {
+      screenTimePoll = setInterval(() => { void fetchScreenTime(false) }, 3000)
+    }
+  } else {
+    stopScreenTimePolling()
+    screenTimeDelivery.value = null
+  }
+}
+
+async function fetchScreenTime(showError = true) {
+  screenTimeLoading.value = true
+  try {
+    const response = await api.get(`/teacher/devices/${id}/screen-time`)
+    screenTime.value = response.data.data as ScreenTimeRead
+    screenTimeDisconnected.value = false
+  } catch (error: any) {
+    if (screenTime.value?.pending_request) screenTimeDisconnected.value = true
+    if (showError) toast.add(error.response?.data?.detail ?? t('device_detail.screen_time.err_load'))
+  } finally {
+    screenTimeLoading.value = false
+    syncScreenTimePolling()
+  }
+}
+
+async function requestScreenTime() {
+  if (requestingScreenTime.value || screenTime.value?.pending_request) return
+  requestingScreenTime.value = true
+  try {
+    const response = await api.post(`/teacher/devices/${id}/screen-time/requests`)
+    screenTimeDelivery.value = response.data.data.delivery
+    screenTimeDisconnected.value = false
+    toast.add(
+      screenTimeDelivery.value === 'immediate'
+        ? t('device_detail.screen_time.sent')
+        : t('device_detail.screen_time.pending_reconciliation'),
+      screenTimeDelivery.value === 'immediate' ? 'success' : 'info',
+    )
+    await fetchScreenTime(false)
+  } catch (error: any) {
+    toast.add(error.response?.data?.detail ?? t('device_detail.screen_time.err_request'))
+  } finally {
+    requestingScreenTime.value = false
+  }
+}
+
+function fmtDuration(milliseconds: number): string {
+  const totalMinutes = Math.floor(Math.max(0, milliseconds) / 60000)
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  if (hours > 0) return t('device_detail.screen_time.duration_hours', { hours, minutes })
+  return t('device_detail.screen_time.duration_minutes', { minutes })
+}
+
 async function load() {
   loading.value = true
   try {
@@ -541,6 +697,7 @@ async function load() {
 
     device.value = devRes.data.data as Device
     dnsStats.value = statsRes.data.data as DNSStats
+    if (device.value.platform === 'android') await fetchScreenTime(false)
 
     const sRes = await api.get(`/teacher/students/${device.value.student_id}`)
     studentEmail.value = sRes.data.data.email
