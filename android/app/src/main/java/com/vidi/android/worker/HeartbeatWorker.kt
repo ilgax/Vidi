@@ -2,6 +2,8 @@ package com.vidi.android.worker
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.os.UserManager
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.vidi.android.data.api.ApiClient
@@ -40,6 +42,15 @@ class HeartbeatWorker(
 
     override suspend fun doWork(): Result {
         val deviceStore = DeviceStore(context)
+        val userSwitchRecorder = deviceStore.userSwitchRecorder()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            VidiVpnService.connectionState.value
+        ) {
+            (applicationContext.getSystemService(Context.USER_SERVICE) as? UserManager)?.let {
+                userSwitchRecorder.reconcile(it.isUserForeground)
+            }
+        }
+        val userSwitchUpload = userSwitchRecorder.snapshotForUpload()
         val deviceId = deviceStore.deviceIdFlow.first()
         
         if (deviceId.isNullOrEmpty()) {
@@ -56,6 +67,9 @@ class HeartbeatWorker(
                 name = DeviceInfo.deviceName,
                 push_token = pushToken,
                 protection_health = ProtectionHealthCollector(applicationContext).collect(),
+                android_user_state = userSwitchUpload.androidUserState,
+                user_switch_events = userSwitchUpload.wireEvents,
+                user_switch_dropped_count = userSwitchUpload.droppedCount,
             )
             val response = ApiClient.api.checkin(body)
             if (response.isSuccessful) {
@@ -90,6 +104,9 @@ class HeartbeatWorker(
                 }
                 data?.screen_time_request?.let { request ->
                     ScreenTimeRequestScheduler.enqueue(applicationContext, request)
+                }
+                data?.user_switch_ack?.let { ack ->
+                    userSwitchRecorder.acknowledge(userSwitchUpload, ack)
                 }
                 Result.success()
             } else if (response.code() == 404) {

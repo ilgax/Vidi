@@ -175,13 +175,15 @@
       "silent": "Sessiz",
       "removed": "Kaldırıldı",
       "protection": "Koruma zayıfladı",
+      "user_switch": "Kullanıcı geçişi algılandı",
       "search_placeholder": "Öğrenci veya cihaz ara…"
     },
     "types": {
       "vpn_suspected": "VPN şüphesi",
       "silent": "DNS sessiz",
       "removed": "Cihaz kaldırıldı",
-      "protection_degraded": "Koruma zayıfladı"
+      "protection_degraded": "Koruma zayıfladı",
+      "android_user_switch": "Kullanıcı geçişi algılandı"
     },
     "empty": {
       "no_unresolved": "Çözülmemiş uyarı yok.",
@@ -193,6 +195,7 @@
       "type": "Tür",
       "score": "Puan",
       "triggered": "Tetiklenme Zamanı",
+      "status": "Kullanıcı geçişi durumu",
       "actions": "İşlemler"
     },
     "actions": {
@@ -706,6 +709,58 @@
       "unnamed": "(isimsiz)",
       "err_load": "Kullanıcılar yüklenemedi."
     }
+  },
+  "user_switch": {
+    "title": "Kullanıcı geçişi izleme",
+    "scope": "Vidi etkin izlemesi çalışırken en iyi çabayla algılanır. Kullanıcı kimliği veya hesap sayısı toplanmaz.",
+    "states": {
+      "active": "Başka bir kullanıcı etkin",
+      "returned": "İzlenen kullanıcı geri döndü",
+      "not_reported": "Bildirilmedi"
+    },
+    "descriptions": {
+      "active": "Cihaz başka bir kullanıcının etkin olduğunu bildiriyor; Vidi bu kullanıcıyı tanımlamaz.",
+      "returned": "Cihaz, izlenen kullanıcının geri döndüğünü bildiriyor.",
+      "not_reported": "Güncel kullanıcı geçişi durumu bildirilmedi."
+    },
+    "status_aria": "Kullanıcı geçişi durumu: {status}",
+    "loading_short": "Yükleniyor…",
+    "loading": "Kullanıcı geçişi geçmişi yükleniyor…",
+    "error": "Kullanıcı geçişi geçmişi yüklenemedi.",
+    "retry": "Yeniden dene",
+    "not_available": "Mevcut değil",
+    "fields": {
+      "last_switch": "Son geçiş",
+      "last_return": "Son dönüş",
+      "duration": "Süre",
+      "last_report": "Son bildirim",
+      "report_age": "Bildirim yaşı",
+      "count_30d": "Son 30 gün"
+    },
+    "duration_less_than_minute": "<1 dk",
+    "duration_hours": "{hours} sa {minutes} dk",
+    "duration_minutes": "{minutes} dk",
+    "report_age_now": "Az önce",
+    "report_age_minutes": "{minutes} dk önce",
+    "report_age_hours": "{hours} sa önce",
+    "report_age_days": "{days} gün önce",
+    "dropped_warning": "Bazı aralıklar eksik olabilir: cihaz çevrimdışıyken veya yerel arabellek doluyken {count} olay atlandı.",
+    "recent_intervals": "Son aralıklar",
+    "event_count": "{count} aralık",
+    "empty": "Yakın tarihli aralık bildirilmedi.",
+    "columns": {
+      "id": "Olay kimliği",
+      "switched": "Geçiş",
+      "returned": "Dönüş",
+      "duration": "Süre",
+      "source": "Kaynak"
+    },
+    "sources": {
+      "broadcast": "Android bildirimi",
+      "state_check": "Cihaz durum kontrolü",
+      "unknown": "Bilinmeyen kaynak"
+    },
+    "alert_note": "Geri dönüş uyarıyı çözmez; uyarıyı elle çözün. Algılama yalnızca Vidi etkin izlemesiyle sınırlıdır ve diğer kullanıcıyı tanımlamaz."
   },
   "metrics": {
     "title": "Sistem Metrikleri",

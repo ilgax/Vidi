@@ -10,6 +10,7 @@
         <option value="silent">{{ $t('alerts.filter.silent') }}</option>
         <option value="removed">{{ $t('alerts.filter.removed') }}</option>
         <option value="protection_degraded">{{ $t('alerts.filter.protection') }}</option>
+        <option value="android_user_switch">{{ $t('alerts.filter.user_switch') }}</option>
       </select>
       <input v-model="search" type="search" :placeholder="$t('alerts.filter.search_placeholder')" class="input w-64 shadow-sm" />
     </div>
@@ -28,6 +29,7 @@
             <th class="px-5 py-3">{{ $t('alerts.columns.student') }}</th>
             <th class="px-5 py-3">{{ $t('alerts.columns.device') }}</th>
             <th class="px-5 py-3">{{ $t('alerts.columns.type') }}</th>
+            <th class="px-5 py-3">{{ $t('alerts.columns.status') }}</th>
             <th class="px-5 py-3">{{ $t('alerts.columns.score') }}</th>
             <th class="px-5 py-3">{{ $t('alerts.columns.triggered') }}</th>
             <th class="px-5 py-3 text-right">{{ $t('alerts.columns.actions') }}</th>
@@ -45,6 +47,14 @@
             <td class="px-5 py-3 text-slate-600 dark:text-slate-300">{{ a.device_name }}</td>
             <td class="px-5 py-3">
               <span :class="typeBadge(a.type)">{{ alertTypeLabel(a.type) }}</span>
+            </td>
+            <td class="px-5 py-3">
+              <UserSwitchStatusBadge
+                v-if="a.type === 'android_user_switch'"
+                :summary="userSwitchSummaries[a.device_id] ?? null"
+                :loading="userSwitchLoading[a.device_id] ?? false"
+              />
+              <span v-else class="text-xs text-slate-400 dark:text-slate-500">{{ $t('user_switch.not_available') }}</span>
             </td>
             <td class="px-5 py-3 font-semibold text-slate-900 dark:text-slate-100">{{ a.score }}</td>
             <td class="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs">{{ fmtDate(a.triggered_at) }}</td>
@@ -102,6 +112,8 @@ import api from '../api'
 import { useWsStore } from '../stores/ws'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
+import UserSwitchStatusBadge from '../components/UserSwitchStatusBadge.vue'
+import { mergeUserSwitchLiveSummary, normalizeUserSwitchHistory, type UserSwitchHistory, type UserSwitchLiveSummary } from '../userSwitches'
 
 interface Alert {
   id: string
@@ -129,6 +141,8 @@ const loading = ref(true)
 const alerts = ref<Alert[]>([])
 const deviceMap = ref<Map<string, Device>>(new Map())
 const studentMap = ref<Map<string, Student>>(new Map())
+const userSwitchSummaries = ref<Record<string, UserSwitchHistory>>({})
+const userSwitchLoading = ref<Record<string, boolean>>({})
 const search = ref('')
 const filterType = ref('')
 const toast = useToast()
@@ -145,6 +159,7 @@ function handleWsAlert(data: unknown) {
     if (alerts.value.length > 500) {
       alerts.value = alerts.value.slice(0, 500)
     }
+    if (a.type === 'android_user_switch') void fetchUserSwitchSummary(a.device_id, true)
   }
 }
 
@@ -153,11 +168,21 @@ function handleWsAlertResolved(data: unknown) {
   alerts.value = alerts.value.filter(a => a.id !== resolved.id)
 }
 
+function handleWsUserSwitch(data: unknown) {
+  const update = data as Partial<UserSwitchLiveSummary>
+  if (typeof update.device_id !== 'string') return
+  const merged = mergeUserSwitchLiveSummary(userSwitchSummaries.value[update.device_id], update)
+  if (merged) userSwitchSummaries.value = {...userSwitchSummaries.value, [update.device_id]: merged}
+  void fetchUserSwitchSummary(update.device_id, true)
+}
+
 wsStore.on('alert', handleWsAlert)
 wsStore.on('alert_resolved', handleWsAlertResolved)
+wsStore.on('android_user_switch', handleWsUserSwitch)
 onUnmounted(() => {
   wsStore.off('alert', handleWsAlert)
   wsStore.off('alert_resolved', handleWsAlertResolved)
+  wsStore.off('android_user_switch', handleWsUserSwitch)
 })
 
 const enriched = computed(() =>
@@ -194,6 +219,10 @@ const paged = computed(() => {
   return filtered.value.slice(start, start + pageSize)
 })
 
+watch(paged, (visibleAlerts) => {
+  loadVisibleUserSwitchSummaries(visibleAlerts)
+})
+
 async function load() {
   loading.value = true
   try {
@@ -212,10 +241,36 @@ async function load() {
     const sm = new Map<string, Student>()
     for (const s of sRes.data.data as Student[]) sm.set(s.id, s)
     studentMap.value = sm
+    loadVisibleUserSwitchSummaries(paged.value)
   } catch (e: any) {
     toast.add(t('alerts.script.err_load'))
   } finally {
     loading.value = false
+  }
+}
+
+function loadVisibleUserSwitchSummaries(alertsToCheck: Alert[]): void {
+  const deviceIds = [...new Set(
+    alertsToCheck
+      .filter((alert) => alert.type === 'android_user_switch')
+      .map((alert) => alert.device_id),
+  )]
+  void Promise.all(deviceIds.map((deviceId) => fetchUserSwitchSummary(deviceId)))
+}
+
+async function fetchUserSwitchSummary(deviceId: string, force = false): Promise<void> {
+  if (!force && (userSwitchSummaries.value[deviceId] || userSwitchLoading.value[deviceId])) return
+  userSwitchLoading.value = {...userSwitchLoading.value, [deviceId]: true}
+  try {
+    const response = await api.get(`/teacher/devices/${encodeURIComponent(deviceId)}/user-switches`, {params: {limit: 1}})
+    userSwitchSummaries.value = {
+      ...userSwitchSummaries.value,
+      [deviceId]: normalizeUserSwitchHistory(response.data?.data),
+    }
+  } catch {
+    // Keep the alert list usable when an older Core has not deployed T85 yet.
+  } finally {
+    userSwitchLoading.value = {...userSwitchLoading.value, [deviceId]: false}
   }
 }
 
@@ -255,6 +310,7 @@ function typeBadge(type: string): string {
     silent: 'badge-yellow',
     removed: 'badge-gray',
     protection_degraded: 'badge-red',
+    android_user_switch: 'badge-yellow',
   }
   return map[type] ?? 'badge-gray'
 }

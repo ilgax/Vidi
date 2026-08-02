@@ -283,6 +283,14 @@
         </div>
       </section>
 
+      <UserSwitchPanel
+        v-if="device.platform === 'android'"
+        :summary="userSwitchHistory"
+        :loading="userSwitchLoading"
+        :error="userSwitchError"
+        @retry="fetchUserSwitchHistory"
+      />
+
       <!-- Alerts -->
       <section v-if="alerts.length" class="space-y-3">
         <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('device_detail.alerts.title') }}</h3>
@@ -293,13 +301,20 @@
             class="flex items-center justify-between bg-rose-50 dark:bg-rose-900/10 border border-rose-200 dark:border-rose-800/30 shadow-sm rounded-md px-5 py-3 text-sm"
           >
             <div class="flex items-center gap-3">
-              <span class="text-rose-700 dark:text-rose-400 font-bold tracking-tight">{{ alertTypeLabel(a.type) }}</span>
+              <span :class="alertTypeBadge(a.type)">{{ alertTypeLabel(a.type) }}</span>
               <span class="text-rose-500/80 dark:text-rose-400/70 text-xs font-medium bg-white dark:bg-slate-800 border border-rose-100 dark:border-rose-800/50 px-2 py-0.5 rounded-full">{{ $t('device_detail.alerts.score', { score: a.score }) }}</span>
             </div>
-            <button
-              @click="acknowledgeAlert(a.id)"
-              class="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-300 transition-colors bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-800/50 px-3 py-1.5 rounded shadow-sm"
-            >{{ $t('device_detail.alerts.acknowledge') }}</button>
+            <div class="flex flex-wrap justify-end gap-2">
+              <button
+                @click="acknowledgeAlert(a.id)"
+                class="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-300 transition-colors bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-800/50 px-3 py-1.5 rounded shadow-sm"
+              >{{ $t('device_detail.alerts.acknowledge') }}</button>
+              <button
+                @click="resolveAlert(a.id)"
+                :disabled="actingAlertId === a.id"
+                class="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-300 transition-colors bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-800/50 px-3 py-1.5 rounded shadow-sm disabled:cursor-not-allowed disabled:opacity-50"
+              >{{ $t('alerts.actions.resolve') }}</button>
+            </div>
           </div>
         </div>
       </section>
@@ -391,6 +406,7 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import HorizontalBarChart from '../components/charts/HorizontalBarChart.vue'
+import UserSwitchPanel from '../components/UserSwitchPanel.vue'
 import {
   buildScreenTimeChartItems,
   screenTimeDurationParts,
@@ -402,6 +418,12 @@ import {
 import { useWsStore } from '../stores/ws'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
+import {
+  isUserSwitchSummaryForDevice,
+  mergeUserSwitchLiveSummary,
+  normalizeUserSwitchHistory,
+  type UserSwitchHistory,
+} from '../userSwitches'
 
 const route = useRoute()
 const id = route.params.id as string
@@ -447,6 +469,10 @@ const graceDraft = ref(0)
 const savingGrace = ref(false)
 const studentName = ref('')
 const alerts = ref<Alert[]>([])
+const userSwitchHistory = ref<UserSwitchHistory | null>(null)
+const userSwitchLoading = ref(false)
+const userSwitchError = ref(false)
+const actingAlertId = ref<string | null>(null)
 const dnsLogs = ref<DNSLog[]>([])
 const dnsCursor = ref<number | null>(null)
 const screenTime = ref<ScreenTimeRead | null>(null)
@@ -529,6 +555,13 @@ function handleWsAlertResolved(data: unknown) {
   }
 }
 
+function handleWsUserSwitch(data: unknown) {
+  if (!isUserSwitchSummaryForDevice(data, id)) return
+  const merged = mergeUserSwitchLiveSummary(userSwitchHistory.value, data)
+  if (merged) userSwitchHistory.value = merged
+  void fetchUserSwitchHistory(false)
+}
+
 function handleWsScreenTime(data: unknown) {
   const result = data as { device_id?: string }
   if (result.device_id === id) void fetchScreenTime(false)
@@ -539,12 +572,14 @@ wsStore.on('alert', handleWsAlert)
 wsStore.on('device_health', handleWsDeviceHealth)
 wsStore.on('alert_resolved', handleWsAlertResolved)
 wsStore.on('screen_time_result', handleWsScreenTime)
+wsStore.on('android_user_switch', handleWsUserSwitch)
 onUnmounted(() => {
   wsStore.off('dns_log', handleWsDns)
   wsStore.off('alert', handleWsAlert)
   wsStore.off('device_health', handleWsDeviceHealth)
   wsStore.off('alert_resolved', handleWsAlertResolved)
   wsStore.off('screen_time_result', handleWsScreenTime)
+  wsStore.off('android_user_switch', handleWsUserSwitch)
   if (dnsRaf !== null) {
     cancelAnimationFrame(dnsRaf)
     dnsRaf = null
@@ -769,6 +804,21 @@ function fmtDuration(milliseconds: number): string {
   return t('device_detail.screen_time.duration_minutes', { minutes })
 }
 
+async function fetchUserSwitchHistory(showError = true): Promise<void> {
+  if (device.value && device.value.platform !== 'android') return
+  userSwitchLoading.value = true
+  userSwitchError.value = false
+  try {
+    const response = await api.get(`/teacher/devices/${encodeURIComponent(id)}/user-switches`, {params: {limit: 20}})
+    userSwitchHistory.value = normalizeUserSwitchHistory(response.data?.data)
+  } catch {
+    userSwitchError.value = true
+    if (showError) toast.add(t('user_switch.error'))
+  } finally {
+    userSwitchLoading.value = false
+  }
+}
+
 async function load() {
   loading.value = true
   try {
@@ -780,7 +830,9 @@ async function load() {
 
     device.value = devRes.data.data as Device
     dnsStats.value = statsRes.data.data as DNSStats
-    if (device.value.platform === 'android') await fetchScreenTime(false)
+    if (device.value.platform === 'android') {
+      await Promise.all([fetchScreenTime(false), fetchUserSwitchHistory(false)])
+    }
 
     const sRes = await api.get(`/teacher/students/${device.value.student_id}`)
     const student = sRes.data.data as { name?: string | null; surname?: string | null }
@@ -845,6 +897,19 @@ async function acknowledgeAlert(alertId: string) {
   }
 }
 
+async function resolveAlert(alertId: string) {
+  if (!(await confirm.show(t('alerts.script.confirm_resolve')))) return
+  actingAlertId.value = alertId
+  try {
+    await api.put(`/teacher/alerts/${alertId}`, { resolved_at: new Date().toISOString() })
+    alerts.value = alerts.value.filter(a => a.id !== alertId)
+  } catch {
+    toast.add(t('alerts.script.err_resolve'))
+  } finally {
+    actingAlertId.value = null
+  }
+}
+
 function fmtDate(iso: string): string {
   return new Date(iso).toLocaleString()
 }
@@ -861,6 +926,17 @@ function statusBadge(status: string): string {
 
 function deviceStatusLabel(status: string): string {
   return t(`app.device_status.${status}`, status)
+}
+
+function alertTypeBadge(type: string): string {
+  const map: Record<string, string> = {
+    vpn_suspected: 'badge-red',
+    silent: 'badge-yellow',
+    removed: 'badge-gray',
+    protection_degraded: 'badge-red',
+    android_user_switch: 'badge-yellow',
+  }
+  return map[type] ?? 'badge-gray'
 }
 
 function ipTypeLabel(ipType: string | null): string {

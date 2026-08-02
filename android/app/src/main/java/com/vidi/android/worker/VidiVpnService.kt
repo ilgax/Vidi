@@ -21,7 +21,13 @@ import com.vidi.android.MainActivity
 import com.vidi.android.data.api.ApiClient
 import com.vidi.android.data.local.DeviceStore
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import androidx.annotation.StringRes
+import androidx.core.content.ContextCompat
+import android.os.UserManager
+import com.vidi.android.data.local.USER_SWITCH_SOURCE_BROADCAST
+import com.vidi.android.data.local.UserSwitchRecorder
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,6 +47,15 @@ internal fun runVpnRevokeActions(
     stopVpn()
     scheduleHeartbeat()
     showRepairNotification()
+}
+
+internal fun userSwitchIntentActions(): Set<String> = setOf(
+    Intent.ACTION_USER_BACKGROUND,
+    Intent.ACTION_USER_FOREGROUND,
+)
+
+internal fun userSwitchIntentFilter(): IntentFilter = IntentFilter().apply {
+    userSwitchIntentActions().forEach(::addAction)
 }
 
 class VidiVpnService : VpnService() {
@@ -103,6 +118,7 @@ class VidiVpnService : VpnService() {
     private lateinit var connectivityManager: ConnectivityManager
     @Volatile
     private var lastRecoveryCheckinAt = 0L
+    private var userSwitchReceiver: BroadcastReceiver? = null
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return
@@ -171,8 +187,19 @@ class VidiVpnService : VpnService() {
             }
             packetLoopRunning = true
             _connectionState.value = true
+            registerUserSwitchReceiver()
             (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
                 .cancel(VPN_REPAIR_NOTIFICATION_ID)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                scope.launch(Dispatchers.IO) {
+                    val userManager = getSystemService(UserManager::class.java)
+                    val changed = userManager?.let {
+                        deviceStore.userSwitchRecorder().reconcile(it.isUserForeground)
+                    } ?: false
+                    if (changed) HeartbeatWorker.triggerNow(applicationContext)
+                }
+            }
 
             scope.launch {
                 processPackets()
@@ -330,6 +357,7 @@ class VidiVpnService : VpnService() {
     }
 
     private fun stopVpn() {
+        unregisterUserSwitchReceiver()
         packetLoopRunning = false
         _connectionState.value = false
         scope.cancel()
@@ -341,6 +369,52 @@ class VidiVpnService : VpnService() {
         vpnInterface = null
         stopForeground(true)
         stopSelf()
+    }
+
+    private fun registerUserSwitchReceiver() {
+        if (userSwitchReceiver != null) return
+
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val action = intent.action ?: return
+                if (
+                    action != Intent.ACTION_USER_BACKGROUND &&
+                    action != Intent.ACTION_USER_FOREGROUND
+                ) {
+                    return
+                }
+
+                val pendingResult = goAsync()
+                val job = scope.launch(Dispatchers.IO) {
+                    try {
+                        val recorder: UserSwitchRecorder = deviceStore.userSwitchRecorder()
+                        val changed = if (action == Intent.ACTION_USER_BACKGROUND) {
+                            recorder.recordBackground(USER_SWITCH_SOURCE_BROADCAST)
+                        } else {
+                            recorder.recordForeground(USER_SWITCH_SOURCE_BROADCAST)
+                        }
+                        if (changed) HeartbeatWorker.triggerNow(applicationContext)
+                    } catch (e: Exception) {
+                        Log.e("VidiVpn", "Failed to persist user switch", e)
+                    }
+                }
+                job.invokeOnCompletion { pendingResult.finish() }
+            }
+        }
+
+        ContextCompat.registerReceiver(
+            this,
+            receiver,
+            userSwitchIntentFilter(),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        userSwitchReceiver = receiver
+    }
+
+    private fun unregisterUserSwitchReceiver() {
+        val receiver = userSwitchReceiver ?: return
+        userSwitchReceiver = null
+        runCatching { unregisterReceiver(receiver) }
     }
 
     override fun onDestroy() {

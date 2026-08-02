@@ -175,13 +175,15 @@
       "silent": "Silent",
       "removed": "Removed",
       "protection": "Protection degraded",
+      "user_switch": "User-switch detected",
       "search_placeholder": "Search student or device…"
     },
     "types": {
       "vpn_suspected": "VPN suspected",
       "silent": "DNS silent",
       "removed": "Device removed",
-      "protection_degraded": "Protection degraded"
+      "protection_degraded": "Protection degraded",
+      "android_user_switch": "User switch detected"
     },
     "empty": {
       "no_unresolved": "No unresolved alerts.",
@@ -193,6 +195,7 @@
       "type": "Type",
       "score": "Score",
       "triggered": "Triggered",
+      "status": "User-switch status",
       "actions": "Actions"
     },
     "actions": {
@@ -706,6 +709,58 @@
       "unnamed": "(unnamed)",
       "err_load": "Failed to load users."
     }
+  },
+  "user_switch": {
+    "title": "User-switch monitoring",
+    "scope": "Best-effort detection while Vidi active monitoring is running. No user identity or account count is collected.",
+    "states": {
+      "active": "Another user is active",
+      "returned": "Monitored user returned",
+      "not_reported": "Not reported"
+    },
+    "descriptions": {
+      "active": "The device reports another user active; Vidi does not identify that user.",
+      "returned": "The device reports that the monitored user returned.",
+      "not_reported": "No current user-switch state has been reported."
+    },
+    "status_aria": "User-switch status: {status}",
+    "loading_short": "Loading…",
+    "loading": "Loading user-switch history…",
+    "error": "Failed to load user-switch history.",
+    "retry": "Retry",
+    "not_available": "Not available",
+    "fields": {
+      "last_switch": "Last switch",
+      "last_return": "Last return",
+      "duration": "Duration",
+      "last_report": "Last report",
+      "report_age": "Report age",
+      "count_30d": "Last 30 days"
+    },
+    "duration_less_than_minute": "<1m",
+    "duration_hours": "{hours}h {minutes}m",
+    "duration_minutes": "{minutes}m",
+    "report_age_now": "Just now",
+    "report_age_minutes": "{minutes}m ago",
+    "report_age_hours": "{hours}h ago",
+    "report_age_days": "{days}d ago",
+    "dropped_warning": "Some intervals may be missing: {count} event(s) were dropped while the device was offline or its local buffer was full.",
+    "recent_intervals": "Recent intervals",
+    "event_count": "{count} interval(s)",
+    "empty": "No recent intervals were reported.",
+    "columns": {
+      "id": "Event ID",
+      "switched": "Switched away",
+      "returned": "Returned",
+      "duration": "Duration",
+      "source": "Source"
+    },
+    "sources": {
+      "broadcast": "Android broadcast",
+      "state_check": "Device state check",
+      "unknown": "Unknown source"
+    },
+    "alert_note": "A return does not resolve the alert; resolve it manually. Detection is limited to active Vidi monitoring and does not identify the other user."
   },
   "metrics": {
     "title": "System Metrics",

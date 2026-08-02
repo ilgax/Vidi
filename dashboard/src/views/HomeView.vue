@@ -180,6 +180,14 @@
                 </td>
                 <td class="px-5 py-3 text-slate-500 dark:text-slate-400">{{ deviceMap.get(alert.device_id)?.name ?? $t('home.script.unknown_device') }}</td>
                 <td class="px-5 py-3"><span :class="typeBadge(alert.type)">{{ alertTypeLabel(alert.type) }}</span></td>
+                <td class="px-5 py-3">
+                  <UserSwitchStatusBadge
+                    v-if="alert.type === 'android_user_switch'"
+                    :summary="userSwitchSummaries[alert.device_id] ?? null"
+                    :loading="userSwitchLoading[alert.device_id] ?? false"
+                  />
+                  <span v-else class="text-xs text-slate-400 dark:text-slate-500">{{ $t('user_switch.not_available') }}</span>
+                </td>
                 <td class="px-5 py-3 text-right text-xs text-slate-400 dark:text-slate-500">{{ fmtDate(alert.triggered_at) }}</td>
               </tr>
             </tbody>
@@ -280,6 +288,7 @@ import {useToast} from '../composables/useToast'
 import {useConfirm} from '../composables/useConfirm'
 import DnsActivityArea from '../components/charts/DnsActivityArea.vue'
 import DnsBreakdownBarList from '../components/charts/DnsBreakdownBarList.vue'
+import UserSwitchStatusBadge from '../components/UserSwitchStatusBadge.vue'
 import {
   applyLiveDnsLog,
   DNS_LIVE_BUFFER_LIMIT,
@@ -300,6 +309,7 @@ import type {
   DnsStatusFilter,
   DnsWindow,
 } from '../components/charts/types'
+import {mergeUserSwitchLiveSummary, normalizeUserSwitchHistory, type UserSwitchHistory, type UserSwitchLiveSummary} from '../userSwitches'
 
 interface Alert {
   id: string
@@ -338,6 +348,8 @@ const alertCount = ref(0)
 const alerts = ref<Alert[]>([])
 const deviceMap = ref<Map<string, Device>>(new Map())
 const studentMap = ref<Map<string, Student>>(new Map())
+const userSwitchSummaries = ref<Record<string, UserSwitchHistory>>({})
+const userSwitchLoading = ref<Record<string, boolean>>({})
 const dnsSnapshot = ref<DnsStatsSnapshot | null>(null)
 const dnsWindow = ref<DnsWindow>('today')
 const dnsRefreshing = ref(false)
@@ -520,6 +532,7 @@ function handleWsAlert(data: unknown) {
   if (!alerts.value.find((item) => item.id === alert.id)) {
     alerts.value.unshift(alert)
     alertCount.value = alerts.value.length
+    if (alert.type === 'android_user_switch') void fetchUserSwitchSummary(alert.device_id, true)
   }
 }
 
@@ -527,6 +540,14 @@ function handleWsAlertResolved(data: unknown) {
   const resolved = data as {id: string}
   alerts.value = alerts.value.filter((alert) => alert.id !== resolved.id)
   alertCount.value = alerts.value.length
+}
+
+function handleWsUserSwitch(data: unknown) {
+  const update = data as Partial<UserSwitchLiveSummary>
+  if (typeof update.device_id !== 'string') return
+  const merged = mergeUserSwitchLiveSummary(userSwitchSummaries.value[update.device_id], update)
+  if (merged) userSwitchSummaries.value = {...userSwitchSummaries.value, [update.device_id]: merged}
+  void fetchUserSwitchSummary(update.device_id, true)
 }
 
 async function refreshDnsAnalytics(windowName: DnsWindow = dnsWindow.value) {
@@ -649,12 +670,38 @@ function typeBadge(type: string): string {
     silent: 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-300',
     removed: 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300',
     protection_degraded: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/30 dark:text-rose-300',
+    android_user_switch: 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-300',
   }
   return `${base} ${map[type] ?? map.removed}`
 }
 
 function alertTypeLabel(type: string): string {
   return t(`alerts.types.${type}`, type.replaceAll('_', ' '))
+}
+
+function loadVisibleUserSwitchSummaries(alertsToCheck: Alert[]): void {
+  const deviceIds = [...new Set(
+    alertsToCheck
+      .filter((alert) => alert.type === 'android_user_switch')
+      .map((alert) => alert.device_id),
+  )]
+  void Promise.all(deviceIds.map((deviceId) => fetchUserSwitchSummary(deviceId)))
+}
+
+async function fetchUserSwitchSummary(deviceId: string, force = false): Promise<void> {
+  if (!force && (userSwitchSummaries.value[deviceId] || userSwitchLoading.value[deviceId])) return
+  userSwitchLoading.value = {...userSwitchLoading.value, [deviceId]: true}
+  try {
+    const response = await api.get(`/teacher/devices/${encodeURIComponent(deviceId)}/user-switches`, {params: {limit: 1}})
+    userSwitchSummaries.value = {
+      ...userSwitchSummaries.value,
+      [deviceId]: normalizeUserSwitchHistory(response.data?.data),
+    }
+  } catch {
+    // Keep the home view usable when an older Core has not deployed T85 yet.
+  } finally {
+    userSwitchLoading.value = {...userSwitchLoading.value, [deviceId]: false}
+  }
 }
 
 function toggleDnsPause() {
@@ -673,6 +720,7 @@ watch(dnsWindow, (windowName) => {
 wsStore.on('dns_log', handleWsMessage)
 wsStore.on('alert', handleWsAlert)
 wsStore.on('alert_resolved', handleWsAlertResolved)
+wsStore.on('android_user_switch', handleWsUserSwitch)
 
 onMounted(async () => {
   dnsRefreshTimer = setInterval(() => void refreshDnsAnalytics(), 60_000)
@@ -695,6 +743,7 @@ onMounted(async () => {
 
     alerts.value = alertsResponse.data.data as Alert[]
     alertCount.value = alerts.value.length
+    loadVisibleUserSwitchSummaries(alerts.value.slice(0, 5))
     dnsSnapshot.value = reconcileDnsSnapshot(normalizeDnsStats(statsResponse.data?.data, dnsWindow.value))
 
     const maintenanceData = maintenanceResponse.data.data as any
@@ -716,6 +765,7 @@ onUnmounted(() => {
   wsStore.off('dns_log', handleWsMessage)
   wsStore.off('alert', handleWsAlert)
   wsStore.off('alert_resolved', handleWsAlertResolved)
+  wsStore.off('android_user_switch', handleWsUserSwitch)
   if (dnsRaf !== null) {
     cancelAnimationFrame(dnsRaf)
     dnsRaf = null
