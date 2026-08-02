@@ -203,7 +203,7 @@ def test_dashboard_and_android_debug_use_the_day2_gateway_only_in_development():
     assert "usePolling: env.VIDI_DEV_POLLING === 'true'" in vite
     assert 'VIDI_DEV_POLLING: "true"' in compose
     assert "http://10.0.2.2:8000/" in gradle
-    assert "https://panel.sayackac.net/" in gradle
+    assert "https://panel.umitylmz.com/" in gradle
 
 
 def test_day45_dns_labels_and_status_badges_are_human_readable_and_spaced():
@@ -311,12 +311,13 @@ def test_android_day2_readiness_is_immediate_and_resumable():
     assert ".verticalScroll(rememberScrollState())" in status
     assert ".setContentIntent(fullScreenPendingIntent)" in lock_notification
     assert "HeartbeatWorker.triggerNow(applicationContext)" in messaging
-    assert "deviceStore.lockedUntilFlow.collect" in lock_activity
-    assert "if (lockedUntil == null)" in lock_activity
+    assert "deviceStore.lockStateFlow.collect" in lock_activity
+    assert "if (lockState.lockedUntil == null)" in lock_activity
+    assert "clearLockStateAtRevision(revision)" in lock_activity
     assert "releaseLockScreen()" in lock_activity
     assert "establish() ?: run" in vpn
     assert "connectionState" in vpn
-    assert ".setContentIntent(pendingIntent)" in vpn
+    assert ".setContentIntent(repairPendingIntent)" in vpn
     assert heartbeat.index("ApiClient.updateDeviceId(deviceId)") < heartbeat.index(
         "ApiClient.api.checkin(body)"
     )

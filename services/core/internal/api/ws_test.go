@@ -25,6 +25,43 @@ func TestNewHub(t *testing.T) {
 	}
 }
 
+func TestV193CheckWSOriginUsesConfiguredProductionOrigin(t *testing.T) {
+	t.Setenv("WS_ALLOWED_ORIGINS", "https://panel.umitylmz.com")
+
+	tests := []struct {
+		name   string
+		origin string
+		want   bool
+	}{
+		{name: "production panel", origin: "https://panel.umitylmz.com", want: true},
+		{name: "localhost is not production", origin: "http://localhost:5173", want: false},
+		{name: "legacy panel is not production", origin: "https://legacy.invalid", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/ws", nil)
+			req.Header.Set("Origin", tt.origin)
+			if got := checkWSOrigin(req); got != tt.want {
+				t.Fatalf("checkWSOrigin(%q) = %v, want %v", tt.origin, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestV193CheckWSOriginRequiresExplicitDevelopmentOverride(t *testing.T) {
+	t.Setenv("WS_ALLOWED_ORIGINS", "")
+	req := httptest.NewRequest(http.MethodGet, "/api/ws", nil)
+	req.Header.Set("Origin", "http://localhost:5173")
+	if checkWSOrigin(req) {
+		t.Fatal("checkWSOrigin accepted localhost without an explicit allow-list")
+	}
+
+	t.Setenv("WS_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+	if !checkWSOrigin(req) {
+		t.Fatal("checkWSOrigin rejected the explicit development allow-list")
+	}
+}
+
 func TestHubRegister(t *testing.T) {
 	t.Parallel()
 	server, wsURL := newTestWSServer()

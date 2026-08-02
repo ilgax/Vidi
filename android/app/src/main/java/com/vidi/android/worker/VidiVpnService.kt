@@ -17,10 +17,11 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.vidi.android.BuildConfig
 import com.vidi.android.R
+import com.vidi.android.MainActivity
 import com.vidi.android.data.api.ApiClient
 import com.vidi.android.data.local.DeviceStore
-import com.vidi.android.ui.LockActivity
 import android.app.PendingIntent
+import androidx.annotation.StringRes
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,11 +35,65 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 
+internal fun runVpnRevokeActions(
+    stopVpn: () -> Unit,
+    scheduleHeartbeat: () -> Unit,
+    showRepairNotification: () -> Unit,
+) {
+    stopVpn()
+    scheduleHeartbeat()
+    showRepairNotification()
+}
+
 class VidiVpnService : VpnService() {
     companion object {
         private val _connectionState = MutableStateFlow(false)
         val connectionState: StateFlow<Boolean> = _connectionState.asStateFlow()
         private const val NETWORK_CHECKIN_DEBOUNCE_MS = 30_000L
+        const val VPN_REPAIR_CHANNEL_ID = "vidi_vpn_repair"
+        const val VPN_REPAIR_NOTIFICATION_ID = 99
+
+        fun showRepairNotification(context: Context, @StringRes messageRes: Int) {
+            val manager =
+                context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                manager.getNotificationChannel(VPN_REPAIR_CHANNEL_ID) == null
+            ) {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        VPN_REPAIR_CHANNEL_ID,
+                        context.getString(R.string.vpn_repair_notification_channel_name),
+                        NotificationManager.IMPORTANCE_HIGH,
+                    ).apply {
+                        description = context.getString(
+                            R.string.vpn_repair_notification_channel_description,
+                        )
+                    },
+                )
+            }
+
+            val repairIntent = Intent(context, MainActivity::class.java).apply {
+                putExtra(MainActivity.EXTRA_REPAIR_VPN, true)
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            val repairPendingIntent = PendingIntent.getActivity(
+                context,
+                VPN_REPAIR_NOTIFICATION_ID,
+                repairIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notification = NotificationCompat.Builder(context, VPN_REPAIR_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_vidi)
+                .setContentTitle(context.getString(R.string.vpn_repair_notification_title))
+                .setContentText(context.getString(messageRes))
+                .setContentIntent(repairPendingIntent)
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .build()
+            manager.notify(VPN_REPAIR_NOTIFICATION_ID, notification)
+        }
     }
 
     private var vpnInterface: ParcelFileDescriptor? = null
@@ -62,17 +117,11 @@ class VidiVpnService : VpnService() {
         }
     }
 
-    @Volatile
-    private var cachedDevMode: Boolean = false
-
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
         connectivityManager = getSystemService(ConnectivityManager::class.java)
         connectivityManager.registerDefaultNetworkCallback(networkCallback)
-        scope.launch {
-            DeviceStore(this@VidiVpnService).devModeFlow.collect { cachedDevMode = it }
-        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -118,6 +167,8 @@ class VidiVpnService : VpnService() {
             }
             packetLoopRunning = true
             _connectionState.value = true
+            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                .cancel(VPN_REPAIR_NOTIFICATION_ID)
 
             scope.launch {
                 processPackets()
@@ -265,45 +316,16 @@ class VidiVpnService : VpnService() {
 
     override fun onRevoke() {
         super.onRevoke()
-        // Read cached dev-mode state instead of runBlocking on the main thread.
-        val isDevMode = cachedDevMode
-        if (!isDevMode) {
-            val intent = Intent(this, LockActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                putExtra("until", "indefinite")
-                putExtra("message", getString(R.string.vpn_revoke_message))
-            }
-            
-            val pendingIntent = PendingIntent.getActivity(
-                this,
-                0,
-                intent,
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
-
-            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val channel = NotificationChannel(
-                    "vidi_lock_channel",
-                    "Lock Screen",
-                    NotificationManager.IMPORTANCE_HIGH
+        runVpnRevokeActions(
+            stopVpn = ::stopVpn,
+            scheduleHeartbeat = { HeartbeatWorker.triggerNow(applicationContext) },
+            showRepairNotification = {
+                showRepairNotification(
+                    applicationContext,
+                    R.string.vpn_repair_notification_revoke_text,
                 )
-                manager.createNotificationChannel(channel)
-            }
-
-            val notification = NotificationCompat.Builder(this, "vidi_lock_channel")
-                .setContentTitle(getString(R.string.focus_mode_active))
-                .setSmallIcon(android.R.drawable.ic_secure)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setContentIntent(pendingIntent)
-                .setFullScreenIntent(pendingIntent, true)
-                .setAutoCancel(false)
-                .build()
-
-            manager.notify(LockNotification.VPN_REVOKE_LOCK_ID, notification)
-        }
-        stopVpn()
+            },
+        )
     }
 
     private fun stopVpn() {
@@ -330,9 +352,11 @@ class VidiVpnService : VpnService() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 "vidi_vpn",
-                "Monitoring Service",
+                getString(R.string.vpn_notification_channel_name),
                 NotificationManager.IMPORTANCE_LOW
-            )
+            ).apply {
+                description = getString(R.string.vpn_notification_channel_description)
+            }
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.createNotificationChannel(channel)
         }
@@ -342,7 +366,7 @@ class VidiVpnService : VpnService() {
         return NotificationCompat.Builder(this, "vidi_vpn")
             .setContentTitle(getString(R.string.vpn_notification_title))
             .setContentText(getString(R.string.vpn_notification_text))
-            .setSmallIcon(android.R.drawable.ic_secure)
+            .setSmallIcon(R.drawable.ic_stat_vidi)
             .setOngoing(true)
             .build()
     }

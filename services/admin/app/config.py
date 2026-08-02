@@ -52,13 +52,13 @@ class Settings(BaseSettings):
 
     # WebAuthn / Passkey settings
     # RP_ID must match the domain the dashboard is served from (no port, no protocol)
-    RP_ID: str = "localhost"
+    RP_ID: str = "panel.umitylmz.com"
     RP_NAME: str = "Vidi"
     # RP_ORIGIN must match the exact origin the dashboard runs on (including port in dev)
-    RP_ORIGIN: str = "http://localhost:5173"
+    RP_ORIGIN: str = "https://panel.umitylmz.com"
 
     # CORS allowed origins — comma-separated. Falls back to hardcoded defaults if empty.
-    CORS_ORIGINS: str = ""
+    CORS_ORIGINS: str = "https://panel.umitylmz.com"
 
     # ── Suspicion scoring ─────────────────────────────────────────────────────
     # Each constant maps to one detection signal. Adjust in .env without touching code.
@@ -88,7 +88,7 @@ class Settings(BaseSettings):
     # ── NanoMDM / Apple MDM ───────────────────────────────────────────────────
     # Public URL of the NanoMDM server — embedded into .mobileconfig profiles.
     # Must be reachable by student iPads (i.e. the production domain).
-    MDM_SERVER_URL: str = "https://mdm.sayackac.net"
+    MDM_SERVER_URL: str = "https://mdm.umitylmz.com"
 
     # Shared secret used to authenticate NanoMDM webhook calls.
     # Pass as ?key=<value> on the webhook URL:

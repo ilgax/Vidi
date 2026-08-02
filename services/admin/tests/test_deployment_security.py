@@ -41,6 +41,16 @@ CERT_SYNC_SCRIPT = (
 PRODUCTION_DEPLOY_SCRIPT = (
     Path(__file__).resolve().parents[3] / "deploy" / "production" / "deploy.sh"
 )
+ADMIN_CONFIG = Path(__file__).resolve().parents[1] / "app" / "config.py"
+ADMIN_MAIN = Path(__file__).resolve().parents[1] / "app" / "main.py"
+WS_ROUTER = Path(__file__).resolve().parents[1] / "app" / "routers" / "ws.py"
+DEV_SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "dev.ps1"
+PRODUCTION_RUNBOOK = (
+    Path(__file__).resolve().parents[3] / "docs" / "production-deployment.md"
+)
+PROXY_CERT_RUNBOOK = (
+    Path(__file__).resolve().parents[3] / "docs" / "proxy-certificates.md"
+)
 
 
 def test_ca_private_key_is_mounted_only_into_core_and_encrypted_backup_job():
@@ -85,10 +95,37 @@ def test_proxy_uses_production_domains_and_certificate_paths():
 
     assert "panel.example.com" not in proxy
     assert "mdm.example.com" not in proxy
-    assert "server_name panel.sayackac.net;" in proxy
+    assert "server_name panel.umitylmz.com;" in proxy
+    assert "server_name mdm.umitylmz.com;" in proxy
+    assert "wss://panel.umitylmz.com" in proxy
+    assert "proxy_cache off;" in proxy
+    assert "map $request_uri $cache_control" in proxy
+    assert 'default "";' in proxy
+    assert "~^/api(?:/|\\?|$)" in proxy
+    assert "~^/dns-query(?:\\?|$)" in proxy
+    assert "~^/health(?:/|\\?|$)" in proxy
+    assert "~^/healthz(?:/|\\?|$)" in proxy
+    assert proxy.count("add_header Cache-Control $cache_control always;") == 2
+    assert "add_header Cache-Control 'no-store" not in proxy
     assert "ssl_certificate /etc/nginx/tls/fullchain.pem;" in proxy
     assert "ssl_certificate_key /etc/nginx/tls/privkey.pem;" in proxy
     assert "/etc/letsencrypt" not in proxy
+
+
+def test_core_websocket_origin_contract_has_production_default_and_dev_override():
+    compose = COMPOSE_FILE.read_text(encoding="utf-8")
+    dev_script = (COMPOSE_FILE.parent / "scripts" / "dev.ps1").read_text(
+        encoding="utf-8"
+    )
+    core = compose.split("\n  core:\n", 1)[1].split("\n  dns:\n", 1)[0]
+
+    assert (
+        "WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-https://panel.umitylmz.com}" in core
+    )
+    assert (
+        'WS_ALLOWED_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"'
+        in dev_script
+    )
 
 
 def test_proxy_runs_unprivileged_with_isolated_tls_material():
@@ -154,6 +191,11 @@ def test_certificate_sync_validates_key_pair_before_atomic_replacement_and_reloa
     assert "bash -n deploy/sync-proxy-certificates.sh" in release_workflow
     assert "deploy/sync-proxy-certificates.sh" in release_workflow
     assert "deploy/certbot-renewal-hook.sh" in release_workflow
+    assert "/etc/letsencrypt/live/panel.umitylmz.com" in cert_init
+    assert "/etc/letsencrypt/live/panel.umitylmz.com" in sync
+    assert "MDM_SERVER_URL: ${MDM_SERVER_URL:-https://mdm.umitylmz.com}" in (
+        COMPOSE_FILE.read_text(encoding="utf-8")
+    )
 
 
 def test_backup_integration_uses_a_deterministic_minio_console_port():
@@ -335,6 +377,9 @@ def test_proxy_healthcheck_does_not_require_public_tls():
 
 def test_tagged_release_requires_signed_production_android_artifact():
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    smoke = workflow.split("production-smoke:", 1)[1].split(
+        "signed-apk-acceptance:", 1
+    )[0]
     gradle = (COMPOSE_FILE.parent / "android" / "app" / "build.gradle.kts").read_text(
         encoding="utf-8"
     )
@@ -363,12 +408,58 @@ def test_tagged_release_requires_signed_production_android_artifact():
     assert "needs: android-build" in workflow
     assert "android-build:\n    needs: verification" in workflow
     assert "needs: [android-build, release]" in workflow
-    assert "needs: publish-github-release" in workflow
+    assert "needs: [android-build, release, signed-apk-acceptance]" in workflow
+    assert "environment: production" in workflow
+    assert "environment: release-publication" in workflow
     assert "ANDROID_KEYSTORE_PATH" in gradle
     assert (
-        'buildConfigField("String", "API_BASE_URL", "\\"https://panel.sayackac.net/\\"")'
+        'buildConfigField("String", "API_BASE_URL", "\\"https://panel.umitylmz.com/\\"")'
         in gradle
     )
+    assert "versionCode = 700" in gradle
+    assert 'versionName = "0.7.0"' in gradle
+    assert "ANDROID_RELEASE_CERT_SHA256" in workflow
+    assert workflow.count("java-version: '17'") >= 2
+    assert "apksigner" in workflow
+    assert "apkanalyzer" in workflow
+    assert '(cd android/dist && sha256sum "vidi-${GITHUB_REF_NAME}.apk"' in workflow
+    assert 'if [[ "${GITHUB_REF_TYPE:-branch}" == "tag" ]]; then' in workflow
+    assert 'grep -Fq "versionCode = ${ANDROID_RELEASE_VERSION_CODE}"' in workflow
+    assert 'grep -Fq "versionName = \\"${ANDROID_RELEASE_VERSION}\\""' in workflow
+    assert "unzip -q \"$apk\" 'classes*.dex'" in workflow
+    assert 'strings "$dex_dir"/classes*.dex' in workflow
+    assert 'strings "$apk"' not in workflow
+    assert "Upgrade: websocket" in workflow
+    assert "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" in workflow
+    assert "${PRODUCTION_PANEL_URL}/api/ws?" not in workflow
+    assert "mdm_status" in smoke
+    assert "2*|4*)" in smoke
+    assert "1*|2*|3*|4*)" not in smoke
+    assert "GITHUB_STEP_SUMMARY" in workflow
+    assert "prior android-release-apk artifact" in workflow
+    assert "sayackac|sayackacnet" in workflow
+    assert "\n            latest\n" not in workflow
+
+
+def test_release_operator_docs_scope_certificate_secret_and_acceptance_order():
+    docs = (COMPOSE_FILE.parent / "docs" / "production-deployment.md").read_text(
+        encoding="utf-8"
+    )
+
+    assert "repository Actions secrets" in docs
+    assert "not production environment secrets" in docs
+    for secret in (
+        "ANDROID_GOOGLE_SERVICES_JSON_BASE64",
+        "ANDROID_KEYSTORE_BASE64",
+        "ANDROID_KEYSTORE_PASSWORD",
+        "ANDROID_KEY_ALIAS",
+        "ANDROID_KEY_PASSWORD",
+        "ANDROID_RELEASE_CERT_SHA256",
+    ):
+        assert f"`{secret}`" in docs
+    assert "android-build` consumes them before any environment job or approval" in docs
+    assert "prior `android-release-apk` artifact" in docs
+    assert "post-approval job records that assertion" in docs
 
 
 def test_android_ci_injects_firebase_config_without_committing_it():
@@ -409,12 +500,77 @@ def test_tagged_release_verifies_every_module_before_signing_or_publication():
     assert "deploy/backup-verifier.compose.yml config --quiet" in workflow
     assert "deploy/backup-recovery.compose.yml config --quiet" in workflow
 
-    verification = workflow.index("  verification:")
-    signing = workflow.index("  android-build:")
-    images = workflow.index("  release:")
-    publication = workflow.index("  publish-github-release:")
-    deployment = workflow.index("  deploy-production:")
-    assert verification < signing < images < publication < deployment
+    assert "  android-build:\n    needs: verification" in workflow
+    assert "  release:\n    needs: android-build" in workflow
+    assert (
+        "  deploy-production:\n    name: Deploy production\n    needs: [android-build, release]"
+        in workflow
+    )
+    assert (
+        "  production-smoke:\n    name: Public production smoke checks\n    needs: deploy-production"
+        in workflow
+    )
+    assert (
+        "  signed-apk-acceptance:\n    name: Manual signed APK acceptance\n    needs: production-smoke"
+        in workflow
+    )
+    assert (
+        "  publish-github-release:\n    name: Publish GitHub release\n    needs: [android-build, release, signed-apk-acceptance]"
+        in workflow
+    )
+    assert "needs: publish-github-release" not in workflow
+
+
+def test_production_domain_defaults_and_development_overrides_are_explicit():
+    config = ADMIN_CONFIG.read_text(encoding="utf-8")
+    main = ADMIN_MAIN.read_text(encoding="utf-8")
+    ws = WS_ROUTER.read_text(encoding="utf-8")
+    dev_script = DEV_SCRIPT.read_text(encoding="utf-8")
+
+    assert 'RP_ID: str = "panel.umitylmz.com"' in config
+    assert 'RP_ORIGIN: str = "https://panel.umitylmz.com"' in config
+    assert 'CORS_ORIGINS: str = "https://panel.umitylmz.com"' in config
+    assert 'MDM_SERVER_URL: str = "https://mdm.umitylmz.com"' in config
+    assert "or [settings.RP_ORIGIN]" in main
+    assert 'settings.CORS_ORIGINS.split(",")' in ws
+    assert '"http://localhost:5173"' not in ws
+    assert 'RP_ID = "localhost"' in dev_script
+    assert 'RP_ORIGIN = "http://localhost:5173"' in dev_script
+    assert 'CORS_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"' in dev_script
+    assert 'MDM_SERVER_URL = "http://localhost:8000"' in dev_script
+
+
+def test_release_toolchain_and_operator_contract_are_pinned():
+    root = COMPOSE_FILE.parent
+    versions = (root / "android" / "gradle" / "libs.versions.toml").read_text(
+        encoding="utf-8"
+    )
+    wrapper = (
+        root / "android" / "gradle" / "wrapper" / "gradle-wrapper.properties"
+    ).read_text(encoding="utf-8")
+    properties = (root / "android" / "gradle.properties").read_text(encoding="utf-8")
+    runbook = PRODUCTION_RUNBOOK.read_text(encoding="utf-8")
+    proxy_runbook = PROXY_CERT_RUNBOOK.read_text(encoding="utf-8")
+
+    assert 'agp = "8.6.1"' in versions
+    assert "gradle-8.7-bin.zip" in wrapper
+    assert "android.suppressUnsupportedCompileSdk" not in properties
+    for marker in (
+        "panel.umitylmz.com",
+        "mdm.umitylmz.com",
+        "RP_ID",
+        "RP_ORIGIN",
+        "CORS_ORIGINS",
+        "wss://panel.umitylmz.com/api/ws",
+        "Cloudflare",
+        "Full (strict)",
+        "passkey",
+        "pre-deploy",
+        "forward-only",
+        "Android Developer Console",
+    ):
+        assert marker in runbook
+    assert "/etc/letsencrypt/live/panel.umitylmz.com" in proxy_runbook
 
 
 def test_backup_job_has_full_recovery_inputs_and_no_private_age_identity():

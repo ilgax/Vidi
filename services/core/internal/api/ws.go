@@ -27,8 +27,9 @@ var upgrader = websocket.Upgrader{
 	WriteBufferSize: 1024,
 }
 
-// checkWSOrigin validates the WebSocket Origin header against configured
-// allowed origins. Falls back to allowing localhost for development.
+// checkWSOrigin validates the WebSocket Origin header against explicitly
+// configured allowed origins. Development scripts must provide their own
+// localhost override; an unset allow-list rejects browser origins.
 func checkWSOrigin(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
@@ -40,13 +41,6 @@ func checkWSOrigin(r *http.Request) bool {
 	for _, a := range allowed {
 		a = strings.TrimSpace(a)
 		if a != "" && strings.TrimRight(a, "/") == origin {
-			return true
-		}
-	}
-
-	// Allow localhost for development
-	for _, dev := range []string{"http://localhost:5173", "http://127.0.0.1:5173"} {
-		if origin == dev {
 			return true
 		}
 	}

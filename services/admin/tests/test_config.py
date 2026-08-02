@@ -69,6 +69,19 @@ def test_school_timezone_requires_valid_iana_timezone():
         )
 
 
+def test_production_public_defaults_are_exact():
+    settings = Settings(
+        **REQUIRED_SETTINGS,
+        _env_file=None,
+        _secrets_dir=None,
+    )
+
+    assert settings.RP_ID == "panel.umitylmz.com"
+    assert settings.RP_ORIGIN == "https://panel.umitylmz.com"
+    assert settings.CORS_ORIGINS == "https://panel.umitylmz.com"
+    assert settings.MDM_SERVER_URL == "https://mdm.umitylmz.com"
+
+
 def test_school_timezone_required_when_country_has_no_safe_default():
     with pytest.raises(ValidationError):
         Settings(

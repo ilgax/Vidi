@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -33,7 +34,32 @@ internal object ScreenTimeCompletionLedger {
     fun encode(completedIds: List<String>): String = completedIds.joinToString("\n")
 }
 
-class DeviceStore(private val context: Context) {
+internal data class StoredLockState(
+    val revision: Long = 0L,
+    val lockedUntil: String? = null,
+    val message: String? = null,
+    val imageUrl: String? = null,
+)
+
+internal enum class LockStateUpdateStatus {
+    APPLIED,
+    STALE,
+    UNCHANGED,
+}
+
+internal data class LockStateUpdateResult(
+    val status: LockStateUpdateStatus,
+    val state: StoredLockState,
+) {
+    val applied: Boolean
+        get() = status == LockStateUpdateStatus.APPLIED
+}
+
+class DeviceStore internal constructor(
+    private val dataStore: DataStore<Preferences>,
+) {
+    constructor(context: Context) : this(context.dataStore)
+
     companion object {
         val DEVICE_ID = stringPreferencesKey("device_id")
         val STATUS = stringPreferencesKey("status")
@@ -47,36 +73,63 @@ class DeviceStore(private val context: Context) {
             stringPreferencesKey("completed_screen_time_requests")
     }
 
-    val deviceIdFlow: Flow<String?> = context.dataStore.data.map { it[DEVICE_ID] }
-    val statusFlow: Flow<String?> = context.dataStore.data.map { it[STATUS] }
-    val pushTokenFlow: Flow<String?> = context.dataStore.data.map { it[PUSH_TOKEN] }
-    val lockedUntilFlow: Flow<String?> = context.dataStore.data.map { it[LOCKED_UNTIL] }
-    val lockImageUrlFlow: Flow<String?> = context.dataStore.data.map { it[LOCK_IMAGE_URL] }
-    val lockMessageFlow: Flow<String?> = context.dataStore.data.map { it[LOCK_MESSAGE] }
-    val lockRevisionFlow: Flow<Long> = context.dataStore.data.map { it[LOCK_REVISION] ?: 0L }
-    val devModeFlow: Flow<Boolean> = context.dataStore.data.map { it[DEV_MODE] ?: false }
+    val deviceIdFlow: Flow<String?> = dataStore.data.map { it[DEVICE_ID] }
+    val statusFlow: Flow<String?> = dataStore.data.map { it[STATUS] }
+    val pushTokenFlow: Flow<String?> = dataStore.data.map { it[PUSH_TOKEN] }
+    val lockedUntilFlow: Flow<String?> = dataStore.data.map { it[LOCKED_UNTIL] }
+    val lockImageUrlFlow: Flow<String?> = dataStore.data.map { it[LOCK_IMAGE_URL] }
+    val lockMessageFlow: Flow<String?> = dataStore.data.map { it[LOCK_MESSAGE] }
+    val lockRevisionFlow: Flow<Long> = dataStore.data.map { it[LOCK_REVISION] ?: 0L }
+    internal val lockStateFlow: Flow<StoredLockState> = dataStore.data.map(::readLockState)
+    val devModeFlow: Flow<Boolean> = dataStore.data.map { it[DEV_MODE] ?: false }
     val completedScreenTimeRequestsFlow: Flow<List<String>> =
-        context.dataStore.data.map { preferences ->
+        dataStore.data.map { preferences ->
             ScreenTimeCompletionLedger.decode(preferences[COMPLETED_SCREEN_TIME_REQUESTS])
         }
 
     suspend fun saveDeviceData(deviceId: String, status: String) {
-        context.dataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[DEVICE_ID] = deviceId
             prefs[STATUS] = status
         }
     }
 
     suspend fun saveStatus(status: String) {
-        context.dataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[STATUS] = status
         }
     }
 
     suspend fun savePushToken(token: String) {
-        context.dataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[PUSH_TOKEN] = token
         }
+    }
+
+    internal suspend fun applyLockState(
+        state: StoredLockState,
+        allowEqualRevision: Boolean,
+    ): LockStateUpdateResult {
+        var result: LockStateUpdateResult? = null
+        dataStore.edit { prefs ->
+            val current = readLockState(prefs)
+            when {
+                state.revision < current.revision -> {
+                    result = LockStateUpdateResult(LockStateUpdateStatus.STALE, current)
+                }
+                state.revision == current.revision && !allowEqualRevision -> {
+                    result = LockStateUpdateResult(LockStateUpdateStatus.UNCHANGED, current)
+                }
+                state.revision == current.revision && state == current -> {
+                    result = LockStateUpdateResult(LockStateUpdateStatus.UNCHANGED, current)
+                }
+                else -> {
+                    writeLockState(prefs, state)
+                    result = LockStateUpdateResult(LockStateUpdateStatus.APPLIED, state)
+                }
+            }
+        }
+        return requireNotNull(result)
     }
 
     suspend fun saveLockState(
@@ -85,30 +138,25 @@ class DeviceStore(private val context: Context) {
         message: String? = null,
         revision: Long = 0L,
     ) {
-        context.dataStore.edit { prefs ->
-            prefs[LOCKED_UNTIL] = until
-            prefs[LOCK_REVISION] = revision
-            if (imageUrl != null) {
-                prefs[LOCK_IMAGE_URL] = imageUrl
-            } else {
-                prefs.remove(LOCK_IMAGE_URL)
-            }
-            if (message != null) {
-                prefs[LOCK_MESSAGE] = message
-            } else {
-                prefs.remove(LOCK_MESSAGE)
-            }
-        }
+        applyLockState(
+            state = StoredLockState(
+                revision = revision,
+                lockedUntil = until,
+                message = message,
+                imageUrl = imageUrl,
+            ),
+            allowEqualRevision = true,
+        )
     }
 
     suspend fun saveDevMode(enabled: Boolean) {
-        context.dataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[DEV_MODE] = enabled
         }
     }
 
     suspend fun clearLockState() {
-        context.dataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs.remove(LOCKED_UNTIL)
             prefs.remove(LOCK_IMAGE_URL)
             prefs.remove(LOCK_MESSAGE)
@@ -119,7 +167,7 @@ class DeviceStore(private val context: Context) {
         ScreenTimeCompletionLedger.contains(completedScreenTimeRequestsFlow.first(), requestId)
 
     suspend fun markScreenTimeRequestCompleted(requestId: String) {
-        context.dataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             val updated = ScreenTimeCompletionLedger.mark(
                 ScreenTimeCompletionLedger.decode(prefs[COMPLETED_SCREEN_TIME_REQUESTS]),
                 requestId,
@@ -128,16 +176,49 @@ class DeviceStore(private val context: Context) {
         }
     }
 
-    suspend fun clearLockStateAtRevision(revision: Long) {
-        context.dataStore.edit { prefs ->
-            prefs.remove(LOCKED_UNTIL)
-            prefs.remove(LOCK_IMAGE_URL)
-            prefs.remove(LOCK_MESSAGE)
-            prefs[LOCK_REVISION] = revision
+    suspend fun clearLockStateAtRevision(revision: Long): Boolean {
+        var cleared = false
+        dataStore.edit { prefs ->
+            if ((prefs[LOCK_REVISION] ?: 0L) == revision) {
+                prefs.remove(LOCKED_UNTIL)
+                prefs.remove(LOCK_IMAGE_URL)
+                prefs.remove(LOCK_MESSAGE)
+                cleared = true
+            }
         }
+        return cleared
     }
 
     suspend fun clear() {
-        context.dataStore.edit { it.clear() }
+        dataStore.edit { it.clear() }
+    }
+
+    private fun readLockState(prefs: Preferences): StoredLockState = StoredLockState(
+        revision = prefs[LOCK_REVISION] ?: 0L,
+        lockedUntil = prefs[LOCKED_UNTIL],
+        message = prefs[LOCK_MESSAGE],
+        imageUrl = prefs[LOCK_IMAGE_URL],
+    )
+
+    private fun writeLockState(prefs: MutablePreferences, state: StoredLockState) {
+        prefs[LOCK_REVISION] = state.revision
+        val lockedUntil = state.lockedUntil
+        if (lockedUntil == null) {
+            prefs.remove(LOCKED_UNTIL)
+        } else {
+            prefs[LOCKED_UNTIL] = lockedUntil
+        }
+        val message = state.message
+        if (message == null) {
+            prefs.remove(LOCK_MESSAGE)
+        } else {
+            prefs[LOCK_MESSAGE] = message
+        }
+        val imageUrl = state.imageUrl
+        if (imageUrl == null) {
+            prefs.remove(LOCK_IMAGE_URL)
+        } else {
+            prefs[LOCK_IMAGE_URL] = imageUrl
+        }
     }
 }

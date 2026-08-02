@@ -86,6 +86,8 @@ services:
     environment:
       CA_CERT_PATH: /app/certs/vidi_ca.crt
       CA_KEY_PATH: /app/certs/vidi_ca.key
+      WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-https://panel.umitylmz.com}
+      MDM_SERVER_URL: ${MDM_SERVER_URL:-https://mdm.umitylmz.com}
       NANOMDM_API_URL: http://mdm:9000
       NANOMDM_DATABASE_URL: "postgresql://${NANOMDM_READER_USER:-vidi_core_nanomdm}:${NANOMDM_READER_PASSWORD:?NANOMDM_READER_PASSWORD is required}@postgres:5432/${NANOMDM_POSTGRES_DB:-nanomdm}?sslmode=disable"
     volumes:
@@ -244,6 +246,8 @@ services:
       - CHOWN
     entrypoint:
       - /usr/local/bin/vidi-cert-init
+    environment:
+      LETSENCRYPT_LIVE_DIR: ${LETSENCRYPT_LIVE_DIR:-/etc/letsencrypt/live/panel.umitylmz.com}
     volumes:
       - /etc/letsencrypt:/etc/letsencrypt:ro
       - proxy_tls:/etc/nginx/tls

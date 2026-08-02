@@ -13,8 +13,8 @@ android {
         applicationId = "dev.ilgax.vidi"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 700
+        versionName = "0.7.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -64,14 +64,14 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            buildConfigField("String", "API_BASE_URL", "\"https://panel.sayackac.net/\"")
+            buildConfigField("String", "API_BASE_URL", "\"https://panel.umitylmz.com/\"")
             
             // Disable PNG crunching which can fail in CI
             isCrunchPngs = false
         }
         debug {
             val isCi = System.getenv("CI") == "true"
-            val baseUrl = if (isCi) "\"https://panel.sayackac.net/\"" else "\"http://10.0.2.2:8000/\""
+            val baseUrl = if (isCi) "\"https://panel.umitylmz.com/\"" else "\"http://10.0.2.2:8000/\""
             buildConfigField("String", "API_BASE_URL", baseUrl)
         }
     }

@@ -33,15 +33,20 @@ import androidx.lifecycle.lifecycleScope
 import coil.compose.AsyncImage
 import com.vidi.android.R
 import com.vidi.android.data.local.DeviceStore
+import com.vidi.android.data.local.StoredLockState
 import com.vidi.android.worker.LockNotification
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
 
 class LockActivity : ComponentActivity() {
     private var pinningRequested = false
+    private var expiryJob: Job? = null
+    private val renderedLockState = MutableStateFlow(StoredLockState())
 
     private val unlockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -76,21 +81,32 @@ class LockActivity : ComponentActivity() {
             override fun handleOnBackPressed() {}
         })
 
-        val untilStr = intent.getStringExtra("until")
-        val customMsg = intent.getStringExtra("message")
-        val imageUrl = intent.getStringExtra("image_url")
         val deviceStore = DeviceStore(this)
 
-        LockExpiryPolicy.remainingMillis(untilStr)?.let { remainingMillis ->
-            lifecycleScope.launch {
-                delay(remainingMillis)
-                deviceStore.clearLockState()
-                LockNotification.cancel(this@LockActivity)
-                releaseLockScreen()
+        lifecycleScope.launch {
+            deviceStore.lockStateFlow.collect { lockState ->
+                renderedLockState.value = lockState
+                expiryJob?.cancel()
+                expiryJob = null
+
+                if (lockState.lockedUntil == null) {
+                    LockNotification.cancel(this@LockActivity)
+                    releaseLockScreen()
+                    return@collect
+                }
+
+                LockExpiryPolicy.remainingMillis(lockState.lockedUntil)?.let { remainingMillis ->
+                    val revision = lockState.revision
+                    expiryJob = launch {
+                        delay(remainingMillis)
+                        deviceStore.clearLockStateAtRevision(revision)
+                    }
+                }
             }
         }
 
         setContent {
+            val lockState by renderedLockState.collectAsState()
             MaterialTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -103,9 +119,9 @@ class LockActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        if (!imageUrl.isNullOrBlank()) {
+                        if (!lockState.imageUrl.isNullOrBlank()) {
                             AsyncImage(
-                                model = imageUrl,
+                                model = lockState.imageUrl,
                                 contentDescription = stringResource(R.string.content_desc_lock_image),
                                 placeholder = painterResource(id = R.drawable.focus_image),
                                 error = painterResource(id = R.drawable.focus_image),
@@ -136,9 +152,10 @@ class LockActivity : ComponentActivity() {
                         
                         Spacer(modifier = Modifier.height(24.dp))
 
-                        if (!customMsg.isNullOrBlank()) {
+                        val message = lockState.message
+                        if (!message.isNullOrBlank()) {
                             Text(
-                                text = customMsg,
+                                text = message,
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Medium,
                                 textAlign = TextAlign.Center,
@@ -147,10 +164,14 @@ class LockActivity : ComponentActivity() {
                             )
                         }
                         
-                        val timeMessage = if (untilStr != null && untilStr != "none" && untilStr != "indefinite") {
+                        val timeMessage = if (
+                            lockState.lockedUntil != null &&
+                            lockState.lockedUntil != "none" &&
+                            lockState.lockedUntil != "indefinite"
+                        ) {
                             var formattedDate: String? = null
                             try {
-                                val dt = ZonedDateTime.parse(untilStr)
+                                val dt = ZonedDateTime.parse(lockState.lockedUntil)
                                 val formatter = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
                                 formattedDate = dt.format(formatter)
                             } catch (e: Exception) {
@@ -187,15 +208,12 @@ class LockActivity : ComponentActivity() {
             }
         }
 
-        lifecycleScope.launch {
-            deviceStore.lockedUntilFlow.collect { lockedUntil ->
-                if (lockedUntil == null) {
-                    releaseLockScreen()
-                }
-            }
-        }
-
         ContextCompat.registerReceiver(this, unlockReceiver, IntentFilter("com.vidi.android.UNLOCK"), ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // Lock content and expiry come from the persisted authoritative snapshot.
     }
 
     override fun onResume() {
@@ -233,6 +251,7 @@ class LockActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        expiryJob?.cancel()
         super.onDestroy()
         unregisterReceiver(unlockReceiver)
     }

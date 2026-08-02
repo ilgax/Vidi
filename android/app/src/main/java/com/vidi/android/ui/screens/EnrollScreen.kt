@@ -35,12 +35,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.Constraints
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
+import com.google.mlkit.vision.barcode.BarcodeScanner
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
@@ -57,7 +59,105 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
+
+internal class CameraLifecycleGate {
+    private val lock = Any()
+    private var disposed = false
+
+    fun isActive(): Boolean = synchronized(lock) { !disposed }
+
+    fun runIfActive(action: () -> Unit): Boolean = synchronized(lock) {
+        if (disposed) {
+            false
+        } else {
+            action()
+            true
+        }
+    }
+
+    fun disposeOnce(action: () -> Unit) {
+        synchronized(lock) {
+            if (disposed) {
+                return
+            }
+            disposed = true
+            action()
+        }
+    }
+}
+
+private class CameraEnrollmentController(
+    private val lifecycleOwner: LifecycleOwner,
+    private val onQrFound: (String) -> Unit,
+) {
+    private val gate = CameraLifecycleGate()
+    private var cameraProvider: ProcessCameraProvider? = null
+    private var imageAnalysis: ImageAnalysis? = null
+    private var scanner: BarcodeScanner? = null
+    private var executor: ExecutorService? = null
+
+    fun isActive(): Boolean = gate.isActive()
+
+    fun bind(previewView: PreviewView, provider: ProcessCameraProvider) {
+        gate.runIfActive {
+            try {
+                cameraProvider = provider
+                val preview = Preview.Builder().build().also {
+                    it.setSurfaceProvider(previewView.surfaceProvider)
+                }
+                val options = BarcodeScannerOptions.Builder()
+                    .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                    .build()
+                val currentScanner = BarcodeScanning.getClient(options)
+                val currentExecutor = Executors.newSingleThreadExecutor()
+                scanner = currentScanner
+                executor = currentExecutor
+                val currentAnalysis = ImageAnalysis.Builder()
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .build()
+                    .also {
+                        it.setAnalyzer(currentExecutor) { imageProxy ->
+                            processImageProxy(currentScanner, imageProxy) { qrText ->
+                                if (gate.isActive()) {
+                                    previewView.post {
+                                        if (gate.isActive()) {
+                                            onQrFound(qrText)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                imageAnalysis = currentAnalysis
+                provider.unbindAll()
+                provider.bindToLifecycle(
+                    lifecycleOwner,
+                    CameraSelector.DEFAULT_BACK_CAMERA,
+                    preview,
+                    currentAnalysis,
+                )
+            } catch (exception: Exception) {
+                Log.e("EnrollScreen", "Camera binding failed", exception)
+                dispose()
+            }
+        }
+    }
+
+    fun dispose() {
+        gate.disposeOnce {
+            runCatching { imageAnalysis?.clearAnalyzer() }
+            runCatching { cameraProvider?.unbindAll() }
+            runCatching { scanner?.close() }
+            runCatching { executor?.shutdownNow() }
+            imageAnalysis = null
+            cameraProvider = null
+            scanner = null
+            executor = null
+        }
+    }
+}
 
 @Composable
 fun EnrollScreen(onEnrollSuccess: () -> Unit) {
@@ -284,6 +384,18 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (hasCameraPermission) {
+            val currentHandleToken = rememberUpdatedState(newValue = { token: String ->
+                handleToken(token)
+            })
+            val cameraController = remember(lifecycleOwner) {
+                CameraEnrollmentController(lifecycleOwner) { token ->
+                    currentHandleToken.value(token)
+                }
+            }
+            DisposableEffect(cameraController) {
+                onDispose { cameraController.dispose() }
+            }
+
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
@@ -291,39 +403,12 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                     val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
 
                     cameraProviderFuture.addListener({
-                        val cameraProvider = cameraProviderFuture.get()
-
-                        val preview = Preview.Builder().build().also {
-                            it.setSurfaceProvider(previewView.surfaceProvider)
-                        }
-
-                        val options = BarcodeScannerOptions.Builder()
-                            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-                            .build()
-                        val scanner = BarcodeScanning.getClient(options)
-                        val executor = Executors.newSingleThreadExecutor()
-
-                        val imageAnalysis = ImageAnalysis.Builder()
-                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                            .build()
-                            .also {
-                                it.setAnalyzer(executor) { imageProxy ->
-                                    processImageProxy(scanner, imageProxy) { qrText ->
-                                        previewView.post { handleToken(qrText) }
-                                    }
-                                }
+                        if (cameraController.isActive()) {
+                            runCatching {
+                                cameraController.bind(previewView, cameraProviderFuture.get())
+                            }.onFailure { exception ->
+                                Log.e("EnrollScreen", "Camera provider failed", exception)
                             }
-
-                        try {
-                            cameraProvider.unbindAll()
-                            cameraProvider.bindToLifecycle(
-                                lifecycleOwner,
-                                CameraSelector.DEFAULT_BACK_CAMERA,
-                                preview,
-                                imageAnalysis
-                            )
-                        } catch (e: Exception) {
-                            Log.e("EnrollScreen", "Camera binding failed", e)
                         }
                     }, ContextCompat.getMainExecutor(ctx))
 

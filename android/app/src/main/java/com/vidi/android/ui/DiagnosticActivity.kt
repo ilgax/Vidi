@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -38,6 +39,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.vidi.android.BuildConfig
+import com.vidi.android.R
 import com.vidi.android.data.api.ApiClient
 import com.vidi.android.data.api.DevModeRequest
 import com.vidi.android.data.local.DeviceStore
@@ -125,7 +127,7 @@ class DiagnosticActivity : ComponentActivity() {
         val scope = rememberCoroutineScope()
         val context = LocalContext.current
 
-        val fullPrompt = "> whatever you do at the crossroads "
+        val fullPrompt = stringResource(R.string.diagnostic_password_prompt)
         var animatedPrompt by remember { mutableStateOf("") }
         var isPromptReady by remember { mutableStateOf(false) }
 
@@ -140,9 +142,9 @@ class DiagnosticActivity : ComponentActivity() {
 
         BlackTerminal {
             Column {
-                Text("[SYSTEM] Unauthorized access detected...", color = TermGreen.copy(alpha = 0.4f), fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                Text(stringResource(R.string.diagnostic_terminal_unauthorized), color = TermGreen.copy(alpha = 0.4f), fontFamily = FontFamily.Monospace, fontSize = 13.sp)
                 Spacer(Modifier.height(12.dp))
-                Text("[VIDI]   Developer passphrase required:", color = TermGreen, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                Text(stringResource(R.string.diagnostic_passphrase_required), color = TermGreen, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(animatedPrompt, color = TermGreen, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
@@ -175,7 +177,7 @@ class DiagnosticActivity : ComponentActivity() {
     fun DeniedScreen() {
         LaunchedEffect(Unit) { delay(2000); finish() }
         BlackTerminal {
-            Text("[SYSTEM] ACCESS DENIED. TERMINATING...", color = AccentRed, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+            Text(stringResource(R.string.diagnostic_access_denied), color = AccentRed, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
         }
     }
 
@@ -196,8 +198,8 @@ class DiagnosticActivity : ComponentActivity() {
 
         BlackTerminal {
             Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                Text("[VIDI]   Second factor required:", color = TermGreen, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-                Text("[VIDI]   Enter 5-digit developer PIN", color = TermGreen.copy(alpha = 0.6f), fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                Text(stringResource(R.string.diagnostic_second_factor_required), color = TermGreen, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                Text(stringResource(R.string.diagnostic_pin_prompt), color = TermGreen.copy(alpha = 0.6f), fontFamily = FontFamily.Monospace, fontSize = 12.sp)
 
                 // PIN dots display
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -280,7 +282,7 @@ class DiagnosticActivity : ComponentActivity() {
 
                 if (attempts > 0) {
                     Text(
-                        "[WARN]   ${3 - attempts} attempt(s) remaining",
+                        stringResource(R.string.diagnostic_attempts_remaining, 3 - attempts),
                         color = AccentRed,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp
@@ -300,6 +302,7 @@ class DiagnosticActivity : ComponentActivity() {
     ) {
         val scope = rememberCoroutineScope()
         val deviceStore = remember { DeviceStore(this@DiagnosticActivity) }
+        val context = LocalContext.current
 
         // Read persisted state
         val storedDevMode by deviceStore.devModeFlow.collectAsState(initial = false)
@@ -336,20 +339,20 @@ class DiagnosticActivity : ComponentActivity() {
                 // Header
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "// DEV PORTAL",
+                    stringResource(R.string.diagnostic_dev_portal_label),
                     color = AccentBlue,
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
                     letterSpacing = 3.sp
                 )
                 Text(
-                    "Vidi Developer Console",
+                    stringResource(R.string.diagnostic_developer_console_title),
                     color = TextPrim,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    "v${BuildConfig.VERSION_NAME} · ${BuildConfig.BUILD_TYPE}",
+                    stringResource(R.string.diagnostic_version, BuildConfig.VERSION_NAME, BuildConfig.BUILD_TYPE),
                     color = TextMuted,
                     fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace
@@ -358,7 +361,10 @@ class DiagnosticActivity : ComponentActivity() {
                 HorizontalDivider(color = Color(0xFF1F2937), thickness = 1.dp)
 
                 // Dev Mode card
-                DevCard(title = "Dev Mode", subtitle = "Bypass Vidi VPN & suppress all scoring alerts") {
+                DevCard(
+                    title = stringResource(R.string.diagnostic_dev_mode_title),
+                    subtitle = stringResource(R.string.diagnostic_dev_mode_subtitle),
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -366,7 +372,13 @@ class DiagnosticActivity : ComponentActivity() {
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(
-                                if (devMode) "● ACTIVE — scoring suppressed" else "○ INACTIVE",
+                                stringResource(
+                                    if (devMode) {
+                                        R.string.diagnostic_dev_mode_active
+                                    } else {
+                                        R.string.diagnostic_dev_mode_inactive
+                                    },
+                                ),
                                 color = if (devMode) AccentGreen else TextMuted,
                                 fontSize = 12.sp,
                                 fontFamily = FontFamily.Monospace
@@ -398,17 +410,23 @@ class DiagnosticActivity : ComponentActivity() {
                                                     val stopIntent = Intent(this@DiagnosticActivity, VidiVpnService::class.java)
                                                         .apply { action = "STOP" }
                                                     startService(stopIntent)
-                                                    statusMessage = "✓ Dev mode enabled. Vidi VPN stopped."
+                                                    statusMessage = context.getString(R.string.diagnostic_dev_mode_enabled)
                                                 } else {
                                                     val startIntent = Intent(this@DiagnosticActivity, VidiVpnService::class.java)
                                                     startForegroundService(startIntent)
-                                                    statusMessage = "✓ Dev mode disabled."
+                                                    statusMessage = context.getString(R.string.diagnostic_dev_mode_disabled)
                                                 }
                                             } else {
-                                                statusMessage = "✗ Backend error ${resp.code()}"
+                                                statusMessage = context.getString(
+                                                    R.string.diagnostic_backend_error,
+                                                    resp.code(),
+                                                )
                                             }
                                         } catch (e: Exception) {
-                                            statusMessage = "✗ Network error: ${e.message}"
+                                            statusMessage = context.getString(
+                                                R.string.diagnostic_network_error,
+                                                e.message ?: context.getString(R.string.error_unknown),
+                                            )
                                         } finally {
                                             if (newValue) onProofConsumed()
                                             isLoading = false
@@ -443,12 +461,22 @@ class DiagnosticActivity : ComponentActivity() {
                 }
 
                 // Info card
-                DevCard(title = "Device Info", subtitle = null) {
+                DevCard(title = stringResource(R.string.diagnostic_device_info_title), subtitle = null) {
                     val deviceStore2 = remember { DeviceStore(this@DiagnosticActivity) }
-                    val deviceId by deviceStore2.deviceIdFlow.collectAsState(initial = "—")
-                    InfoRow("Device ID", deviceId ?: "—")
-                    InfoRow("API Base", BuildConfig.API_BASE_URL)
-                    InfoRow("Backend scoring", if (devMode) "SUPPRESSED" else "ACTIVE")
+                    val unassigned = stringResource(R.string.diagnostic_unassigned)
+                    val deviceId by deviceStore2.deviceIdFlow.collectAsState(initial = unassigned)
+                    InfoRow(stringResource(R.string.diagnostic_device_id_label), deviceId ?: unassigned)
+                    InfoRow(stringResource(R.string.diagnostic_api_base_label), BuildConfig.API_BASE_URL)
+                    InfoRow(
+                        stringResource(R.string.diagnostic_backend_scoring_label),
+                        stringResource(
+                            if (devMode) {
+                                R.string.diagnostic_backend_scoring_suppressed
+                            } else {
+                                R.string.diagnostic_backend_scoring_active
+                            },
+                        ),
+                    )
                 }
             }
         }

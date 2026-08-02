@@ -6,12 +6,12 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import com.vidi.android.R
 import com.vidi.android.ui.LockActivity
 import com.vidi.android.ui.LockExpiryPolicy
 
 internal object LockNotification {
     const val REMOTE_LOCK_ID = 1001
-    const val VPN_REVOKE_LOCK_ID = 99
 
     fun show(
         context: Context,
@@ -38,15 +38,17 @@ internal object LockNotification {
             manager.createNotificationChannel(
                 NotificationChannel(
                     channelId,
-                    "Device Lock",
+                    context.getString(R.string.device_lock_channel_name),
                     NotificationManager.IMPORTANCE_HIGH,
-                ).apply { description = "Remote device lock notifications" },
+                ).apply {
+                    description = context.getString(R.string.device_lock_channel_description)
+                },
             )
         }
         val builder = Notification.Builder(context, channelId)
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setContentTitle("Device Locked")
-            .setContentText(message ?: "Your device has been locked by your teacher.")
+            .setSmallIcon(R.drawable.ic_stat_vidi)
+            .setContentTitle(context.getString(R.string.device_locked_title))
+            .setContentText(message ?: context.getString(R.string.device_locked_fallback))
             .setPriority(Notification.PRIORITY_HIGH)
             .setCategory(Notification.CATEGORY_ALARM)
             .setContentIntent(fullScreenPendingIntent)
@@ -60,6 +62,5 @@ internal object LockNotification {
     fun cancel(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.cancel(REMOTE_LOCK_ID)
-        manager.cancel(VPN_REVOKE_LOCK_ID)
     }
 }
