@@ -74,6 +74,16 @@ def test_admin_shares_database_network_with_postgres():
     assert "      - backend\n      - data\n" in admin_block
 
 
+def test_postgres_retains_only_the_entrypoint_capabilities_proven_by_day2():
+    compose = COMPOSE_FILE.read_text(encoding="utf-8")
+    postgres_block = compose.split("\n  postgres:\n", 1)[1].split("\n  admin:\n", 1)[0]
+
+    assert "    cap_drop:\n      - ALL\n" in postgres_block
+    for capability in ("CHOWN", "DAC_READ_SEARCH", "FOWNER", "SETGID", "SETUID"):
+        assert f"      - {capability}\n" in postgres_block
+    assert "DAC_OVERRIDE" not in postgres_block
+
+
 def test_nanomdm_command_values_are_expanded_by_compose():
     compose = COMPOSE_FILE.read_text(encoding="utf-8")
     mdm_block = compose.split("\n  mdm:\n", 1)[1].split("\n  proxy:\n", 1)[0]
@@ -416,8 +426,8 @@ def test_tagged_release_requires_signed_production_android_artifact():
         'buildConfigField("String", "API_BASE_URL", "\\"https://panel.umitylmz.com/\\"")'
         in gradle
     )
-    assert "versionCode = 1004" in gradle
-    assert 'versionName = "1.0.4"' in gradle
+    assert "versionCode = 1005" in gradle
+    assert 'versionName = "1.0.5"' in gradle
     assert "ANDROID_RELEASE_CERT_SHA256" in workflow
     assert "Actual APK signing certificate SHA-256: $actual_cert" in workflow
     assert workflow.count("java-version: '17'") >= 2
