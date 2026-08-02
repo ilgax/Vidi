@@ -8,8 +8,8 @@ on:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME_PREFIX: ghcr.io/${{ github.repository_owner }}/vidi
-  ANDROID_RELEASE_VERSION: "1.0.0"
-  ANDROID_RELEASE_VERSION_CODE: "1000"
+  ANDROID_RELEASE_VERSION: "1.0.1"
+  ANDROID_RELEASE_VERSION_CODE: "1001"
   PRODUCTION_PANEL_URL: https://panel.umitylmz.com
   PRODUCTION_MDM_URL: https://mdm.umitylmz.com
 
@@ -236,12 +236,18 @@ jobs:
           expected_cert="$(printf '%s' "${EXPECTED_ANDROID_CERT_SHA256:?ANDROID_RELEASE_CERT_SHA256 is required}" | tr -d '[:space:]:-' | tr '[:lower:]' '[:upper:]')"
           actual_cert="$("$apksigner_bin" verify --print-certs "$apk" 2>&1 | awk -F': ' '/certificate SHA-256 digest:/ {print $2; exit}' | tr -d '[:space:]:-' | tr '[:lower:]' '[:upper:]')"
           test -n "$actual_cert"
-          test "$actual_cert" = "$expected_cert"
+          if [[ "$actual_cert" != "$expected_cert" ]]; then
+            echo "APK signing certificate does not match ANDROID_RELEASE_CERT_SHA256" >&2
+            exit 1
+          fi
           dex_dir="$(mktemp -d)"
           unzip -q "$apk" 'classes*.dex' -d "$dex_dir"
           test -n "$(find "$dex_dir" -type f -name 'classes*.dex' -print -quit)"
-          strings "$dex_dir"/classes*.dex | grep -F 'https://panel.umitylmz.com/' > /dev/null
-          if strings "$dex_dir"/classes*.dex | grep -Ei 'sayackac|sayackacnet|panel\.example\.com|mdm\.example\.com|https?://(localhost|127\.0\.0\.1|10\.0\.2\.2)(:[0-9]+)?' > /dev/null; then
+          if ! grep -aFq -- 'https://panel.umitylmz.com/' "$dex_dir"/classes*.dex; then
+            echo "APK does not contain the production panel endpoint" >&2
+            exit 1
+          fi
+          if grep -aEiq -- 'sayackac|sayackacnet|panel\.example\.com|mdm\.example\.com|https?://(localhost|127\.0\.0\.1|10\.0\.2\.2)(:[0-9]+)?' "$dex_dir"/classes*.dex; then
             echo "APK contains a debug, placeholder, or legacy public endpoint" >&2
             exit 1
           fi
@@ -322,7 +328,10 @@ jobs:
   publish-github-release:
     name: Publish GitHub release
     needs: [android-build, release, signed-apk-acceptance]
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Private-repository plans cannot enforce the required-reviewer gate used by
+    # the former acceptance job. Publish manually only after API 33 and API 35
+    # signed-device acceptance has actually been completed.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     environment: release-publication
     permissions:
@@ -439,13 +448,13 @@ jobs:
           name: android-release-apk
           path: dist
 
-      - name: Record manual signed APK acceptance assertion
+      - name: Verify signed APK artifact integrity
         run: |
           cd dist
           sha256sum --check "vidi-${GITHUB_REF_NAME}.apk.sha256"
           test -s "vidi-${GITHUB_REF_NAME}.apk"
           {
-            echo "## Signed APK acceptance recorded"
+            echo "## Signed APK artifact verified"
             echo "- Downloaded and checksum-verified from the prior android-release-apk artifact."
-            echo "- The signed-apk-acceptance approval records that the operator already installed and tested this APK on the API-26 phone and API-35 tablet."
+            echo "- API-33 and API-35 device acceptance remains an external publication prerequisite."
           } >> "$GITHUB_STEP_SUMMARY"
