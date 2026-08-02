@@ -429,8 +429,8 @@ def test_tagged_release_requires_signed_production_android_artifact():
         'buildConfigField("String", "API_BASE_URL", "\\"https://panel.umitylmz.com/\\"")'
         in gradle
     )
-    assert "versionCode = 1006" in gradle
-    assert 'versionName = "1.0.6"' in gradle
+    assert "versionCode = 1007" in gradle
+    assert 'versionName = "1.0.7"' in gradle
     assert "ANDROID_RELEASE_CERT_SHA256" in workflow
     assert "Actual APK signing certificate SHA-256: $actual_cert" in workflow
     assert workflow.count("java-version: '17'") >= 2
@@ -537,6 +537,7 @@ def test_tagged_release_verifies_every_module_before_signing_or_publication():
         in workflow
     )
     assert "needs: publish-github-release" not in workflow
+    assert "script_stop:" not in workflow
 
 
 def test_production_domain_defaults_and_development_overrides_are_explicit():

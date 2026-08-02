@@ -4,7 +4,7 @@ G2: Production backup supports 6h RPO, 4h RTO, 30d rolling, 12 monthly.
 G3: Provide a repeatable local Android teacher-to-device demo with real Firebase delivery.
 G4: Harden the Android demo with observable protection health and server-authoritative lock recovery.
 G5: Add teacher-pulled Android foreground-usage snapshots and scoped category DNS filtering without continuous surveillance.
-G6: Ship Vidi Android v1.0.6 as a production-ready signed APK backed by healthy public services and truthful best-effort protection.
+G6: Ship Vidi Android v1.0.7 as a production-ready signed APK backed by healthy public services and truthful best-effort protection.
 G7: Detect full Android user switches during active Vidi monitoring and give teachers durable, reviewable evidence without privileged user enumeration or switch prevention.
 
 §C
@@ -28,7 +28,7 @@ C17: Day 3 remains best-effort on unmanaged Android; it does not claim uninstall
 C18: Screen time is Android-only, today-only in the configured school timezone, teacher-triggered, aggregate-only, limited to 200 packages/256 KiB, and retained as one latest snapshot for 24h.
 C19: Category filtering uses all 18 stable Block List Project feeds, defaults every category off, embeds a pinned reviewed dataset, and never downloads policy data in production runtime.
 C20: Day 4-5 excludes iOS usage APIs, app limits, usage-history charts, category schedules, automatic locks, automatic feed merges, tags, publication, deployment, and production contact.
-C21: Vidi v1.0.6 uses direct signed-APK distribution and Android Developer Console full distribution; Play Store/AAB and Device Owner provisioning remain excluded.
+C21: Vidi v1.0.7 uses direct signed-APK distribution and Android Developer Console full distribution; Play Store/AAB and Device Owner provisioning remain excluded.
 C22: Production readiness changes no existing Android/Core/DNS API wire shape and supports the declared Android 13/API 33 through API 35 fleet.
 C23: The user explicitly selected the legacy focus artwork, including its visible stock watermark, for the Android focus and lock screens in every build; the Android-required small notification icon remains a monochrome glyph.
 C24: The user selected `<repo>\Downloads\file.enc`, a JPEG containing the black-and-gold Ümit YILMAZ crest, as the Android adaptive, round, and legacy launcher icon in every build.
@@ -237,7 +237,7 @@ V186: A running lock activity observes the complete authoritative stored snapsho
 V187: VPN revocation preserves enrollment, never auto-locks, immediately schedules one heartbeat, and presents one localized repair notification consistent with unmanaged best-effort protection.
 V188: Leaving enrollment prevents late CameraX binding and releases every camera use case, barcode scanner, and executor exactly once; manual-token enrollment keeps camera hardware optional.
 V189: After boot and user unlock, an enrolled consented device resumes the DNS-only VPN and reports health; missing consent or an OS start restriction produces a repair notification without claiming monitoring is active.
-V190: The v1.0.6 release has complete Vidi launcher assets, Turkish fallback plus English resources, no hard-coded user-facing Android text, supported API-35 build tooling on JDK 17, and no release cleartext exception.
+V190: The v1.0.7 release has complete Vidi launcher assets, Turkish fallback plus English resources, no hard-coded user-facing Android text, supported API-35 build tooling on JDK 17, and no release cleartext exception.
 V191: Every release artifact has validated tag/version/code, Firebase package, non-debuggable manifest, production URL, signature certificate, and SHA-256; debug URLs, placeholder Firebase data, legacy public domains, or an invalid signature fail publication.
 V192: A tagged release completes verification, immutable image publication, approved production deployment, public smoke checks, and manual signed-APK acceptance before GitHub Release publication.
 V193: Production WebAuthn and browser trust use `RP_ID=panel.umitylmz.com` with exact HTTPS RP/CORS/WebSocket origins; hostname migration documents password re-login and passkey re-registration.
@@ -269,6 +269,7 @@ V218: Release endpoint inspection rejects Vidi-owned debug, placeholder, and leg
 V219: Dashboard source-contract tests require dashboard-owned files in both a full checkout and the proxy's dashboard-only build context, while repository-wide surfaces are checked whenever those files are present.
 V220: Production PostgreSQL drops all capabilities and adds back only the Day 2-proven entrypoint set required to own its data directory and switch to the unprivileged `postgres` user.
 V221: NanoMDM database initialization independently waits up to 120 seconds for PostgreSQL readiness, then fails closed with a credential-free diagnostic instead of racing a recreated healthy dependency.
+V222: Production DNS keeps its fail-closed category-index health probe but grants at least 60 seconds of startup grace so the pinned index can be validated on the 4 GB production host before Compose counts probe failures.
 
 §T
 id|status|task|cites
@@ -347,7 +348,7 @@ T72|x|complete and normalize Turkish dashboard localization|V162,V164,V171,V182,
 T73|x|replace legacy product branding with Vidi|V79,V85,V182,V183,I.web,I.admin,I.core,I.android,I.dev
 T74|x|make Android lock persistence and active presentation monotonic|V185,V186,I.android
 T75|x|harden Android camera, VPN-revocation, and boot lifecycle|V187,V188,V189,I.android
-T76|x|prepare Android v1.0.6 packaging, localization, toolchain, and strict release networking|V190,V191,C21,C22,I.android,I.ci
+T76|x|prepare Android v1.0.7 packaging, localization, toolchain, and strict release networking|V190,V191,C21,C22,I.android,I.ci
 T77|-|migrate production domains, WebAuthn, TLS, and release ordering|V184,V192,V193,V194,I.proxy,I.admin,I.core,I.ci,I.ops
 T78|-|complete signed production Android acceptance without premature publication|V191,V192,V195,I.android,I.ci,I.ops
 T79|x|hide the redundant active-monitoring action on Android|V197,I.android
@@ -359,6 +360,7 @@ T84|x|persist and reconcile Android full-user switch intervals during active mon
 T85|x|store, acknowledge, retain, and authorize user-switch history and alerts|V205,V206,V207,V208,V209,V211,V214,I.core
 T86|x|add localized teacher user-switch status, history, alerts, and live updates|V207,V209,V210,I.web
 T87|.|verify Android user-switch recovery, privacy, compatibility, and emulator acceptance|V201,V202,V203,V204,V205,V206,V207,V208,V209,V210,V211,V212,V213,V214,I.android,I.core,I.web,I.compose,I.dev
+T88|x|allow production DNS category-index validation to finish before health failures count|V133,V222,I.compose,I.dns,I.ops
 
 §B
 id|date|cause|fix
@@ -595,3 +597,5 @@ B230|2026-08-03|release DEX verification rejected dnsjava's dependency-owned `ht
 B231|2026-08-03|the dashboard branding contract resolved full-repository paths from `import.meta.url`, so the proxy's intentional dashboard-only build context looked for `/dashboard/index.html` and canceled image publication|V183,V219
 B232|2026-08-03|production PostgreSQL dropped every capability, preventing its official entrypoint from owning the fresh volume or switching to the `postgres` user even though Day 2 already carried the proven minimal capability set|V1,V220
 B233|2026-08-03|during the first healthy PostgreSQL recreation, Compose launched the one-shot NanoMDM initializer inside a brief connection-refused window despite its health dependency, leaving every downstream service unstarted|V2,V221
+B234|2026-08-03|the production DNS healthcheck allowed only five seconds of startup grace while the pinned category index took about 38 seconds to open on the production VPS, so Compose aborted an otherwise healthy deployment|V133,V222
+B235|2026-08-03|a focused Windows Android verification used CMD-style `JAVA_HOME` assignment through a PowerShell-backed runner and silently selected unsupported JDK 25|V141
