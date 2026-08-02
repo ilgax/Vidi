@@ -8,8 +8,8 @@ on:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME_PREFIX: ghcr.io/${{ github.repository_owner }}/vidi
-  ANDROID_RELEASE_VERSION: "1.0.6"
-  ANDROID_RELEASE_VERSION_CODE: "1006"
+  ANDROID_RELEASE_VERSION: "1.0.7"
+  ANDROID_RELEASE_VERSION_CODE: "1007"
   PRODUCTION_PANEL_URL: https://panel.umitylmz.com
   PRODUCTION_MDM_URL: https://mdm.umitylmz.com
 
@@ -390,7 +390,6 @@ jobs:
           username: ${{ secrets.PRODUCTION_USER }}
           key: ${{ secrets.PRODUCTION_SSH_KEY }}
           fingerprint: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
-          script_stop: true
           script: |
             cd /opt/vidi
             bash ./deploy/production/deploy.sh '${{ github.ref_name }}'

@@ -28,6 +28,7 @@ func TestDNSResourceContract(t *testing.T) {
 	for _, required := range []string{
 		"CATEGORY_INDEX_PATH: /app/data/categories.db",
 		"wget --spider -q http://localhost:8053/health || exit 1",
+		"start_period: 60s",
 		"memory: 256M",
 	} {
 		if !strings.Contains(dnsProduction, required) {

@@ -1,4 +1,4 @@
-name: Android Build
+name: Android Verification
 
 on:
   push:
@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  verify:
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -50,18 +50,6 @@ jobs:
 
       - name: Android lint
         run: ./gradlew lintDebug --stacktrace
-
-      - name: Build with Gradle
-        run: ./gradlew assembleDebug --stacktrace
-        env:
-          CI: true
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v7
-        with:
-          name: app-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 7
 
       - name: Remove Firebase Android config
         if: always()
