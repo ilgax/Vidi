@@ -4,7 +4,8 @@ G2: Production backup supports 6h RPO, 4h RTO, 30d rolling, 12 monthly.
 G3: Provide a repeatable local Android teacher-to-device demo with real Firebase delivery.
 G4: Harden the Android demo with observable protection health and server-authoritative lock recovery.
 G5: Add teacher-pulled Android foreground-usage snapshots and scoped category DNS filtering without continuous surveillance.
-G6: Ship Vidi Android v0.7.0 as a production-ready signed APK backed by healthy public services and truthful best-effort protection.
+G6: Ship Vidi Android v1.0.0 as a production-ready signed APK backed by healthy public services and truthful best-effort protection.
+G7: Detect full Android user switches during active Vidi monitoring and give teachers durable, reviewable evidence without privileged user enumeration or switch prevention.
 
 §C
 C1: Current working tree only; preserve unrelated `.serena/`.
@@ -27,10 +28,11 @@ C17: Day 3 remains best-effort on unmanaged Android; it does not claim uninstall
 C18: Screen time is Android-only, today-only in the configured school timezone, teacher-triggered, aggregate-only, limited to 200 packages/256 KiB, and retained as one latest snapshot for 24h.
 C19: Category filtering uses all 18 stable Block List Project feeds, defaults every category off, embeds a pinned reviewed dataset, and never downloads policy data in production runtime.
 C20: Day 4-5 excludes iOS usage APIs, app limits, usage-history charts, category schedules, automatic locks, automatic feed merges, tags, publication, deployment, and production contact.
-C21: Vidi v0.7.0 uses direct signed-APK distribution and Android Developer Console full distribution; Play Store/AAB and Device Owner provisioning remain excluded.
+C21: Vidi v1.0.0 uses direct signed-APK distribution and Android Developer Console full distribution; Play Store/AAB and Device Owner provisioning remain excluded.
 C22: Production readiness changes no existing Android/Core/DNS API wire shape and preserves API 26-35 compatibility.
 C23: The user explicitly selected the legacy focus artwork, including its visible stock watermark, for the Android focus and lock screens in every build; the Android-required small notification icon remains a monochrome glyph.
 C24: The user selected `C:\Users\ilgax\Downloads\file.enc`, a JPEG containing the black-and-gold Ümit YILMAZ crest, as the Android adaptive, round, and legacy launcher icon in every build.
+C25: Android user-switch monitoring is detection-only on an unmanaged device; Device Owner, `MANAGE_USERS`, `CREATE_USERS`, accessibility, root, ADB helpers, user enumeration, switch prevention, and guaranteed detection while Vidi monitoring is absent remain excluded.
 
 §I
 I.compose: `docker-compose.yml` service networks, commands, health dependencies.
@@ -235,7 +237,7 @@ V186: A running lock activity observes the complete authoritative stored snapsho
 V187: VPN revocation preserves enrollment, never auto-locks, immediately schedules one heartbeat, and presents one localized repair notification consistent with unmanaged best-effort protection.
 V188: Leaving enrollment prevents late CameraX binding and releases every camera use case, barcode scanner, and executor exactly once; manual-token enrollment keeps camera hardware optional.
 V189: After boot and user unlock, an enrolled consented device resumes the DNS-only VPN and reports health; missing consent or an OS start restriction produces a repair notification without claiming monitoring is active.
-V190: The v0.7.0 release has complete Vidi launcher assets, Turkish fallback plus English resources, no hard-coded user-facing Android text, supported API-35 build tooling on JDK 17, and no release cleartext exception.
+V190: The v1.0.0 release has complete Vidi launcher assets, Turkish fallback plus English resources, no hard-coded user-facing Android text, supported API-35 build tooling on JDK 17, and no release cleartext exception.
 V191: Every release artifact has validated tag/version/code, Firebase package, non-debuggable manifest, production URL, signature certificate, and SHA-256; debug URLs, placeholder Firebase data, legacy public domains, or an invalid signature fail publication.
 V192: A tagged release completes verification, immutable image publication, approved production deployment, public smoke checks, and manual signed-APK acceptance before GitHub Release publication.
 V193: Production WebAuthn and browser trust use `RP_ID=panel.umitylmz.com` with exact HTTPS RP/CORS/WebSocket origins; hostname migration documents password re-login and passkey re-registration.
@@ -246,6 +248,20 @@ V197: The Android status screen shows the monitoring-start action only for an en
 V198: Every Android build uses the explicitly selected legacy focus artwork for status/lock visuals and the selected black-and-gold crest for adaptive, round, and legacy launcher icons; notification small icons retain the Android-compatible monochrome Vidi glyph.
 V199: The selected launcher artwork keeps a 14dp horizontal safe-zone inset and equal 28dp total vertical inset, shifted 4dp upward with 10dp top and 18dp bottom, so Android icon masks do not over-crop the crest and name.
 V200: Android's DNS-only VPN blocks while its TUN interface is idle instead of polling, caches the enrolled device ID for DoH forwarding, and performs no unused DNS decode or per-query DataStore construction.
+V201: While the DNS-only VPN service is active, Android dynamically registers one non-exported receiver for `ACTION_USER_BACKGROUND` and `ACTION_USER_FOREGROUND`; it unregisters with the service and no manifest receiver observes user switches outside active monitoring.
+V202: Android persists each full-user background transition before delivery as a UUID-keyed open interval and closes it on foreground return; duplicate, reversed, or restarted delivery cannot duplicate or corrupt an interval, and same-boot duration uses monotonic time while reboot falls back to nullable duration.
+V203: On API 31+, VPN startup and every heartbeat reconcile persisted state with `UserManager.isUserForeground()` and synthesize a `state_check` transition only when the authoritative state differs; older APIs report `unknown` when no broadcast establishes state.
+V204: Android retains at most 64 local user-switch events, uploads the oldest 10 with every check-in, never discards an open interval, reports overflow through `user_switch_dropped_count`, and clears only server-acknowledged closed events while retaining an acknowledged open event until its close is acknowledged.
+V205: Check-ins accept optional `android_user_state`, up to 10 strictly validated `user_switch_events`, and a nonnegative `user_switch_dropped_count` within an 8 KiB body; old clients and servers remain compatible, and responses optionally return `user_switch_ack` with `committed_event_ids` plus `accepted_dropped_count`.
+V206: Core commits each device-owned event, device summary, overflow total, and at most one unresolved `android_user_switch` alert in one transaction; `(device_id, client_event_id)` is idempotent under retries and concurrency, and acknowledgements are emitted only after commit.
+V207: A closed-first report still creates history and one unresolved score-4 `android_user_switch` alert; return reports never auto-resolve it, the teacher resolves it manually, and the first later switch creates a new alert while user-switch alerts affect neither VPN/silence scoring nor teacher Firebase delivery.
+V208: Core retains open user-switch intervals and deletes closed intervals 30 days after their last server report; hourly cleanup clears stale summary timestamps only when no retained event supports them.
+V209: `GET /api/teacher/devices/{id}/user-switches` enforces teacher ownership, defaults to 20 and caps at 100 records, and returns `android_user_state`, `last_switch_at`, `last_return_at`, `last_reported_at`, `dropped_count`, `switch_count_30d`, and recent `events` without exposing another Android user identity or device user count.
+V210: WebSocket `android_user_switch` events contain summary only; device, Home, and Alerts views fetch owned history as needed, expose another-user-active/returned/not-reported states and manual alert resolution, and provide complete natural Turkish text with English parity.
+V211: User-switch detection records only full-user foreground/background transitions, client event IDs, timestamps, optional duration, source, and overflow count; it does not infer target identity, enumerate accounts, inspect profiles, or claim detection when the VPN service was not running.
+V212: API-35 Google Play emulator acceptance covers a real secondary-user switch and return, manual alert resolution followed by a new alert, offline and rapid-switch replay, app/Core/gateway restart recovery, and no false event for screen off, app backgrounding, or work-profile state changes.
+V213: Android derives same-boot user-switch duration only from one stable OS boot identifier plus monotonic timestamps; wall-clock adjustment cannot change the identifier, and an unavailable or changed identifier yields nullable duration instead of a manufactured value.
+V214: Replaying one committed user-switch check-in may refresh `last_reported_at` but cannot increment dropped count, create or recreate an alert, change retained history, or rebroadcast `alert`/`android_user_switch`; a return update never counts as a new interval.
 
 §T
 id|status|task|cites
@@ -324,7 +340,7 @@ T72|x|complete and normalize Turkish dashboard localization|V162,V164,V171,V182,
 T73|x|replace legacy product branding with Vidi|V79,V85,V182,V183,I.web,I.admin,I.core,I.android,I.dev
 T74|x|make Android lock persistence and active presentation monotonic|V185,V186,I.android
 T75|x|harden Android camera, VPN-revocation, and boot lifecycle|V187,V188,V189,I.android
-T76|x|prepare Android v0.7.0 packaging, localization, toolchain, and strict release networking|V190,V191,C21,C22,I.android,I.ci
+T76|x|prepare Android v1.0.0 packaging, localization, toolchain, and strict release networking|V190,V191,C21,C22,I.android,I.ci
 T77|-|migrate production domains, WebAuthn, TLS, and release ordering|V184,V192,V193,V194,I.proxy,I.admin,I.core,I.ci,I.ops
 T78|-|complete signed production Android acceptance without premature publication|V191,V192,V195,I.android,I.ci,I.ops
 T79|x|hide the redundant active-monitoring action on Android|V197,I.android
@@ -332,6 +348,10 @@ T80|x|use the user-selected legacy focus artwork throughout Android focus and lo
 T81|x|use the user-selected black-and-gold crest for every Android launcher icon|C24,V196,V198,I.android
 T82|x|fit the selected launcher artwork inside Android icon masks|V199,I.android
 T83|x|minimize Android monitoring CPU, allocation, and storage-read overhead|V200,I.android
+T84|x|persist and reconcile Android full-user switch intervals during active monitoring|V201,V202,V203,V204,V211,V213,I.android
+T85|x|store, acknowledge, retain, and authorize user-switch history and alerts|V205,V206,V207,V208,V209,V211,V214,I.core
+T86|x|add localized teacher user-switch status, history, alerts, and live updates|V207,V209,V210,I.web
+T87|.|verify Android user-switch recovery, privacy, compatibility, and emulator acceptance|V201,V202,V203,V204,V205,V206,V207,V208,V209,V210,V211,V212,V213,V214,I.android,I.core,I.web,I.compose,I.dev
 
 §B
 id|date|cause|fix
@@ -552,3 +572,12 @@ B214|2026-08-02|the Day 2 Android source contract required the removed single-fi
 B215|2026-08-02|the Day 2 VPN repair-notification source contract asserted an obsolete local variable name instead of the repair content-intent behavior, producing a false regression after intent ownership was clarified|V187
 B216|2026-08-02|the lock first-frame placeholder was a 1.35 MB visibly watermarked stock image, blocking repository hooks and creating an unacceptable production licensing risk|V190,V191,V196
 B217|2026-08-02|the DNS-only VPN configured a non-blocking TUN fd but polled `FileInputStream.read` without backoff, consuming about 92% dispatcher CPU while idle and making monitoring battery-unsafe|V200
+B218|2026-08-02|the user-switch boot marker recomputed wall time minus uptime on every observation, so clock adjustment or millisecond drift could discard a valid same-boot monotonic duration|V213
+B219|2026-08-02|the first user-switch recorder implementation relied on an ambiguous generic serialization overload and failed Kotlin compilation before persistence tests could run|V202
+B220|2026-08-02|the Android wire regression used the default JSON serializer instead of Retrofit's `encodeDefaults` configuration, so nullable frozen fields disappeared only in the test|V205
+B221|2026-08-02|a local JVM test executed Android's stubbed `IntentFilter.addAction` instead of testing the pure action contract, producing a false receiver-lifetime failure|V201
+B222|2026-08-02|the first Core user-switch module retained an unused logging import and failed compilation before persistence regressions ran|V205
+B223|2026-08-02|the first dashboard user-switch integration retained an unused live-summary type import and failed the production type gate|V210
+B224|2026-08-02|Core treated every valid report as a material switch change, so a lost-response retry could double-count overflow, rebroadcast summaries, or recreate an alert on return|V214
+B225|2026-08-02|the first dashboard panel exposed raw event-source enums and fetched history for every Android device instead of only relevant user-switch alerts|V182,V210
+B226|2026-08-02|the first Core user-switch regression harness modelled row errors and nullable scan targets with the wrong test-double shapes, so lifecycle tests failed before exercising production behavior|V205,V206

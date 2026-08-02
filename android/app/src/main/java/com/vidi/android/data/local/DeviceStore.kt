@@ -57,8 +57,17 @@ internal data class LockStateUpdateResult(
 
 class DeviceStore internal constructor(
     private val dataStore: DataStore<Preferences>,
+    private val appContext: Context? = null,
 ) {
-    constructor(context: Context) : this(context.dataStore)
+    constructor(context: Context) : this(context.dataStore, context.applicationContext)
+
+    private val defaultUserSwitchClock: UserSwitchClock by lazy {
+        appContext?.let(::AndroidUserSwitchClock) ?: ProcessStableUserSwitchClock
+    }
+
+    internal fun userSwitchRecorder(
+        clock: UserSwitchClock = defaultUserSwitchClock,
+    ): UserSwitchRecorder = UserSwitchRecorder(dataStore, clock)
 
     companion object {
         val DEVICE_ID = stringPreferencesKey("device_id")

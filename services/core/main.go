@@ -142,6 +142,7 @@ func main() {
 		r.Post("/api/teacher/devices/{id}/unlock", api.HandleTeacherUnlockDevice)
 		r.Get("/api/teacher/devices/{id}/screen-time", api.HandleTeacherGetScreenTime)
 		r.Post("/api/teacher/devices/{id}/screen-time/requests", api.HandleTeacherCreateScreenTimeRequest)
+		r.Get("/api/teacher/devices/{id}/user-switches", api.HandleTeacherGetUserSwitches)
 
 		// Block rules
 		r.Get("/api/teacher/blocks", api.HandleTeacherListBlocks)

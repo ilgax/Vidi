@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -16,11 +17,14 @@ import (
 )
 
 type CheckinRequest struct {
-	OsVersion        string            `json:"os_version"`
-	Model            string            `json:"model"`
-	Name             string            `json:"name"`
-	PushToken        string            `json:"push_token"`
-	ProtectionHealth *ProtectionHealth `json:"protection_health"`
+	OsVersion              string            `json:"os_version"`
+	Model                  string            `json:"model"`
+	Name                   string            `json:"name"`
+	PushToken              string            `json:"push_token"`
+	ProtectionHealth       *ProtectionHealth `json:"protection_health"`
+	AndroidUserState       *string           `json:"android_user_state"`
+	UserSwitchEvents       []UserSwitchEvent `json:"user_switch_events"`
+	UserSwitchDroppedCount *int64            `json:"user_switch_dropped_count"`
 }
 
 type DesiredLockState struct {
@@ -48,7 +52,7 @@ func normalizeDesiredLock(
 }
 
 func HandleCheckin(w http.ResponseWriter, r *http.Request) {
-	limitBody(w, r, 2048)
+	limitBody(w, r, 8*1024)
 
 	rawHeader := r.Header.Get("X-Device-ID")
 	if rawHeader == "" {
@@ -62,9 +66,15 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req CheckinRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		slog.Warn("checkin: invalid JSON body", "device_id", deviceID, "err", err)
+	req, err := decodeCheckinRequest(r)
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			http.Error(w, "checkin body too large", http.StatusRequestEntityTooLarge)
+		} else {
+			http.Error(w, "invalid checkin body", http.StatusBadRequest)
+		}
+		return
 	}
 	if err := req.ProtectionHealth.normalize(); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -112,6 +122,21 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 				r.Context(), studentID, deviceID, *change.resolvedAlertID, now,
 			)
 		}
+	}
+
+	var userSwitchResult *userSwitchPersistenceResult
+	if hasUserSwitchPayload(req) {
+		result, err := persistUserSwitchData(r.Context(), deviceID, studentID, req, now)
+		if err != nil {
+			if isUserSwitchValidationError(err) {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			} else {
+				slog.Error("checkin: user-switch persistence failed", "device_id", deviceID, "err", err)
+				http.Error(w, "user-switch persistence unavailable", http.StatusServiceUnavailable)
+			}
+			return
+		}
+		userSwitchResult = &result
 	}
 
 	// 3. IP Scoring (Async)
@@ -172,7 +197,12 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	if pendingScreenTime != nil {
 		data["screen_time_request"] = pendingScreenTime
 	}
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"data": data,
-	})
+	response := map[string]interface{}{"data": data}
+	if userSwitchResult != nil {
+		// The persistence path has already committed before this response is
+		// written; the acknowledgement therefore never represents an uncommitted
+		// event.
+		data["user_switch_ack"] = userSwitchResult.Ack
+	}
+	_ = json.NewEncoder(w).Encode(response)
 }

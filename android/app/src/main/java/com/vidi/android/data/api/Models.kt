@@ -20,6 +20,9 @@ data class CheckinRequestBody(
     val name: String? = null,
     val push_token: String? = null,
     val protection_health: ProtectionHealthBody? = null,
+    val android_user_state: String? = null,
+    val user_switch_events: List<UserSwitchEvent>? = null,
+    val user_switch_dropped_count: Long? = null,
 )
 
 @Serializable
@@ -52,6 +55,22 @@ data class CheckinResponseData(
     val status: String,
     val lock: DesiredLockState? = null,
     val screen_time_request: ScreenTimeRequest? = null,
+    val user_switch_ack: UserSwitchAck? = null,
+)
+
+@Serializable
+data class UserSwitchEvent(
+    val client_event_id: String,
+    val background_at: String,
+    val returned_at: String? = null,
+    val duration_ms: Long? = null,
+    val source: String,
+)
+
+@Serializable
+data class UserSwitchAck(
+    val committed_event_ids: List<String>,
+    val accepted_dropped_count: Long,
 )
 
 @Serializable
