@@ -416,8 +416,8 @@ def test_tagged_release_requires_signed_production_android_artifact():
         'buildConfigField("String", "API_BASE_URL", "\\"https://panel.umitylmz.com/\\"")'
         in gradle
     )
-    assert "versionCode = 1002" in gradle
-    assert 'versionName = "1.0.2"' in gradle
+    assert "versionCode = 1003" in gradle
+    assert 'versionName = "1.0.3"' in gradle
     assert "ANDROID_RELEASE_CERT_SHA256" in workflow
     assert "Actual APK signing certificate SHA-256: $actual_cert" in workflow
     assert workflow.count("java-version: '17'") >= 2
@@ -429,6 +429,8 @@ def test_tagged_release_requires_signed_production_android_artifact():
     assert 'grep -Fq "versionName = \\"${ANDROID_RELEASE_VERSION}\\""' in workflow
     assert "unzip -q \"$apk\" 'classes*.dex'" in workflow
     assert "grep -aFq -- 'https://panel.umitylmz.com/'" in workflow
+    assert "http://10\\.0\\.2\\.2:8000/" in workflow
+    assert "https?://(localhost|" not in workflow
     assert 'strings "$dex_dir"/classes*.dex | grep' not in workflow
     assert 'strings "$apk"' not in workflow
     assert "Upgrade: websocket" in workflow
