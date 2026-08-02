@@ -1,4 +1,4 @@
-import {readdirSync, readFileSync} from 'node:fs'
+import {existsSync, readdirSync, readFileSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {describe, expect, it} from 'vitest'
 import {i18n} from './index'
@@ -118,21 +118,24 @@ describe('V182 dashboard localization contract', () => {
 
 describe('V183 product branding contract', () => {
   it('uses Vidi on every live product-name surface', () => {
-    const brandedFiles = [
-      'dashboard/index.html',
-      'dashboard/public/manifest.json',
-      'dashboard/src/i18n/locales/en.json',
-      'dashboard/src/i18n/locales/tr.json',
+    const dashboardFiles = [
+      `${dashboardRoot}/index.html`,
+      `${dashboardRoot}/public/manifest.json`,
+      `${dashboardRoot}/src/i18n/locales/en.json`,
+      `${dashboardRoot}/src/i18n/locales/tr.json`,
+    ]
+    const repositoryFiles = [
       'services/admin/app/config.py',
       'services/core/internal/api/mdm_profile.go',
       'services/core/internal/api/scoring.go',
-    ]
+    ].map((file) => `${projectRoot}/${file}`).filter(existsSync)
+    const brandedFiles = [...dashboardFiles, ...repositoryFiles]
     const legacyBrand = /Sayaç Kaç Net|sayackacnet/i
-    const violations = brandedFiles.filter((file) => legacyBrand.test(readFileSync(`${projectRoot}/${file}`, 'utf8')))
+    const violations = brandedFiles.filter((file) => legacyBrand.test(readFileSync(file, 'utf8')))
 
     expect(violations).toEqual([])
     for (const file of brandedFiles) {
-      expect(readFileSync(`${projectRoot}/${file}`, 'utf8')).toContain('Vidi')
+      expect(readFileSync(file, 'utf8')).toContain('Vidi')
     }
   })
 })

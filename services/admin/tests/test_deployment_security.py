@@ -416,8 +416,8 @@ def test_tagged_release_requires_signed_production_android_artifact():
         'buildConfigField("String", "API_BASE_URL", "\\"https://panel.umitylmz.com/\\"")'
         in gradle
     )
-    assert "versionCode = 1003" in gradle
-    assert 'versionName = "1.0.3"' in gradle
+    assert "versionCode = 1004" in gradle
+    assert 'versionName = "1.0.4"' in gradle
     assert "ANDROID_RELEASE_CERT_SHA256" in workflow
     assert "Actual APK signing certificate SHA-256: $actual_cert" in workflow
     assert workflow.count("java-version: '17'") >= 2
