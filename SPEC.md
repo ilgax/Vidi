@@ -4,7 +4,7 @@ G2: Production backup supports 6h RPO, 4h RTO, 30d rolling, 12 monthly.
 G3: Provide a repeatable local Android teacher-to-device demo with real Firebase delivery.
 G4: Harden the Android demo with observable protection health and server-authoritative lock recovery.
 G5: Add teacher-pulled Android foreground-usage snapshots and scoped category DNS filtering without continuous surveillance.
-G6: Ship Vidi Android v1.0.0 as a production-ready signed APK backed by healthy public services and truthful best-effort protection.
+G6: Ship Vidi Android v1.0.1 as a production-ready signed APK backed by healthy public services and truthful best-effort protection.
 G7: Detect full Android user switches during active Vidi monitoring and give teachers durable, reviewable evidence without privileged user enumeration or switch prevention.
 
 §C
@@ -28,8 +28,8 @@ C17: Day 3 remains best-effort on unmanaged Android; it does not claim uninstall
 C18: Screen time is Android-only, today-only in the configured school timezone, teacher-triggered, aggregate-only, limited to 200 packages/256 KiB, and retained as one latest snapshot for 24h.
 C19: Category filtering uses all 18 stable Block List Project feeds, defaults every category off, embeds a pinned reviewed dataset, and never downloads policy data in production runtime.
 C20: Day 4-5 excludes iOS usage APIs, app limits, usage-history charts, category schedules, automatic locks, automatic feed merges, tags, publication, deployment, and production contact.
-C21: Vidi v1.0.0 uses direct signed-APK distribution and Android Developer Console full distribution; Play Store/AAB and Device Owner provisioning remain excluded.
-C22: Production readiness changes no existing Android/Core/DNS API wire shape and preserves API 26-35 compatibility.
+C21: Vidi v1.0.1 uses direct signed-APK distribution and Android Developer Console full distribution; Play Store/AAB and Device Owner provisioning remain excluded.
+C22: Production readiness changes no existing Android/Core/DNS API wire shape and supports the declared Android 13/API 33 through API 35 fleet.
 C23: The user explicitly selected the legacy focus artwork, including its visible stock watermark, for the Android focus and lock screens in every build; the Android-required small notification icon remains a monochrome glyph.
 C24: The user selected `C:\Users\ilgax\Downloads\file.enc`, a JPEG containing the black-and-gold Ümit YILMAZ crest, as the Android adaptive, round, and legacy launcher icon in every build.
 C25: Android user-switch monitoring is detection-only on an unmanaged device; Device Owner, `MANAGE_USERS`, `CREATE_USERS`, accessibility, root, ADB helpers, user enumeration, switch prevention, and guaranteed detection while Vidi monitoring is absent remain excluded.
@@ -185,12 +185,12 @@ V134: Policy writes notify DNS through PostgreSQL `LISTEN/NOTIFY`; DNS atomicall
 V135: Blocked DNS records preserve `manual` or every matching category ID through persistence, live events, history, and localized dashboard badges without changing unblocked-query behavior.
 V136: A weekly workflow may propose a manifest-only feed update PR, never auto-merges, and requires explicit review override when any category count changes by more than 20%.
 V137: Dashboard screen-time refresh uses WebSocket summary plus 3s authenticated polling fallback and represents waiting, reconnecting, denied, expired, failed, completed, and stale-prior-snapshot states.
-V138: Day 4-5 verification covers migration downgrade, Android API 26-35, Core/Admin/DNS/Dashboard, both Compose models, encrypted recovery, rollback, DNS resources, proxy regression, and real API 35 emulator acceptance without production contact.
+V138: Day 4-5 verification covers migration downgrade, Android API 33-35, Core/Admin/DNS/Dashboard, both Compose models, encrypted recovery, rollback, DNS resources, proxy regression, and real API 35 emulator acceptance without production contact.
 V139: Boundary regressions use otherwise valid payloads so the asserted size, count, or expiry limit is the first failing condition and cannot be masked by unrelated syntax validation.
 V140: Every T63 Alembic constraint and index is mirrored in SQLAlchemy model metadata, and regression coverage rejects migration/autogeneration drift.
 V141: Android verification pins a supported JDK 17 runtime explicitly when the host default is newer than the repository AGP/Gradle toolchain; an unsupported host JDK must fail before application compilation and must not drive source compatibility changes.
-V142: Every T63 Android policy helper and worker compiles against API 26-35 with platform constants referenced from their declaring Android type, and any early-return control flow uses a block body covered by the Android compile gate.
-V143: T63 Android platform calls above minSdk 26 are guarded by the real runtime `Build.VERSION.SDK_INT` so lint can prove reachability and injected test values cannot enable an unavailable API on API 26-28.
+V142: Every T63 Android policy helper and worker compiles against API 33-35 with platform constants referenced from their declaring Android type, and any early-return control flow uses a block body covered by the Android compile gate.
+V143: Android platform calls above minSdk 33 are guarded by the real runtime `Build.VERSION.SDK_INT` so lint can prove reachability and injected test values cannot enable an unavailable API.
 V144: Android excludes only actual `CATEGORY_HOME` launcher packages from screen-time aggregates; ordinary apps with `CATEGORY_LAUNCHER` icons remain reportable and no broad launcher visibility query is declared.
 V145: Usage Access `unknown` is never reported to Core as `permission_denied`; a runnable request retries until the state becomes readable or the request expires, while only a confirmed denial reports immediately.
 V146: Android persists a bounded recency-ordered ledger of completed screen-time request IDs so duplicate delivery is suppressed without unbounded local metadata growth.
@@ -206,7 +206,7 @@ V155: The authenticated Admin DNS history schema exposes nullable `block_reason`
 V156: Production and Day 2 gateways route `/api/teacher/categories` to Core alongside the other Core-owned teacher policy endpoints; the broader Admin teacher route must never capture it.
 V157: Core embeds the IANA timezone database so the configured school timezone defines the immutable screen-time day range even in the minimal runtime image; it may not silently fall back to UTC for a valid zone.
 V158: The headless Day 4-5 emulator smoke completes its denial, repair, offline reconciliation, and pull-only checks within the standard two-minute command budget and restores Usage Access plus per-app networking in a `finally` path.
-V159: Android derives foreground duration from `UsageEvents` bounded to the server-provided range, carries pre-range foreground state into the boundary, closes open sessions at the range end or shutdown, and tests real API 26-28 and API 29-35 event constants rather than asserting a numeric SDK range tautology.
+V159: Android derives foreground duration from `UsageEvents` bounded to the server-provided range, carries pre-range foreground state into the boundary, closes open sessions at the range end or shutdown, and tests real API 33-35 event constants rather than asserting a numeric SDK range tautology.
 V160: The final staged Day 4-5 scope is canonical under repository pre-commit formatters; hook rewrites are reviewed, restaged, and reverified before the signed commit is created.
 V161: Every intentional Go blank import carries an inline purpose comment accepted by the repository's `revive` CI configuration.
 V162: The Docker-hosted development dashboard polls its bind-mounted source so committed locale and UI changes cannot remain hidden behind stale Vite modules; English and Turkish expose every category name and mode used by DNS views.
@@ -237,12 +237,12 @@ V186: A running lock activity observes the complete authoritative stored snapsho
 V187: VPN revocation preserves enrollment, never auto-locks, immediately schedules one heartbeat, and presents one localized repair notification consistent with unmanaged best-effort protection.
 V188: Leaving enrollment prevents late CameraX binding and releases every camera use case, barcode scanner, and executor exactly once; manual-token enrollment keeps camera hardware optional.
 V189: After boot and user unlock, an enrolled consented device resumes the DNS-only VPN and reports health; missing consent or an OS start restriction produces a repair notification without claiming monitoring is active.
-V190: The v1.0.0 release has complete Vidi launcher assets, Turkish fallback plus English resources, no hard-coded user-facing Android text, supported API-35 build tooling on JDK 17, and no release cleartext exception.
+V190: The v1.0.1 release has complete Vidi launcher assets, Turkish fallback plus English resources, no hard-coded user-facing Android text, supported API-35 build tooling on JDK 17, and no release cleartext exception.
 V191: Every release artifact has validated tag/version/code, Firebase package, non-debuggable manifest, production URL, signature certificate, and SHA-256; debug URLs, placeholder Firebase data, legacy public domains, or an invalid signature fail publication.
 V192: A tagged release completes verification, immutable image publication, approved production deployment, public smoke checks, and manual signed-APK acceptance before GitHub Release publication.
 V193: Production WebAuthn and browser trust use `RP_ID=panel.umitylmz.com` with exact HTTPS RP/CORS/WebSocket origins; hostname migration documents password re-login and passkey re-registration.
 V194: The production signing certificate is backed up, valid beyond 2033-10-22, and registered with `dev.ilgax.vidi` for Android Developer Console full distribution before public APK publication.
-V195: Signed-release acceptance covers API 26 phone and API 35 Google Play tablet install, enrollment, monitored DNS, protection repair, Firebase lock replacement/unlock, offline reconciliation, screen-time pull, category policy, process death, and reboot recovery against the public gateway.
+V195: Signed-release acceptance covers the Android 13/API 33 minimum and API 35 Google Play tablet install, enrollment, monitored DNS, protection repair, Firebase lock replacement/unlock, offline reconciliation, screen-time pull, category policy, process death, and reboot recovery against the public gateway.
 V196: Every bundled Android visual remains below the repository's 500 KiB per-file limit; the explicitly user-selected focus artwork is the documented exception to the prior originality and visible-watermark release requirement.
 V197: The Android status screen shows the monitoring-start action only for an enrolled device whose VPN is disconnected; while monitoring is active, the green status badge is the sole monitoring-active indicator.
 V198: Every Android build uses the explicitly selected legacy focus artwork for status/lock visuals and the selected black-and-gold crest for adaptive, round, and legacy launcher icons; notification small icons retain the Android-compatible monochrome Vidi glyph.
@@ -262,6 +262,8 @@ V211: User-switch detection records only full-user foreground/background transit
 V212: API-35 Google Play emulator acceptance covers a real secondary-user switch and return, manual alert resolution followed by a new alert, offline and rapid-switch replay, app/Core/gateway restart recovery, and no false event for screen off, app backgrounding, or work-profile state changes.
 V213: Android derives same-boot user-switch duration only from one stable OS boot identifier plus monotonic timestamps; wall-clock adjustment cannot change the identifier, and an unavailable or changed identifier yields nullable duration instead of a manufactured value.
 V214: Replaying one committed user-switch check-in may refresh `last_reported_at` but cannot increment dropped count, create or recreate an alert, change retained history, or rebroadcast `alert`/`android_user_switch`; a return update never counts as a new interval.
+V215: Release DEX endpoint inspection is binary-safe, emits a distinct failure reason for each contract, and cannot fail a valid match because an upstream pipeline process receives SIGPIPE.
+V216: A workflow may record only checksum integrity unless API-33 and API-35 installation acceptance actually occurred; private-repository plan limitations cannot silently convert an automatic environment job into manual acceptance.
 
 §T
 id|status|task|cites
@@ -340,7 +342,7 @@ T72|x|complete and normalize Turkish dashboard localization|V162,V164,V171,V182,
 T73|x|replace legacy product branding with Vidi|V79,V85,V182,V183,I.web,I.admin,I.core,I.android,I.dev
 T74|x|make Android lock persistence and active presentation monotonic|V185,V186,I.android
 T75|x|harden Android camera, VPN-revocation, and boot lifecycle|V187,V188,V189,I.android
-T76|x|prepare Android v1.0.0 packaging, localization, toolchain, and strict release networking|V190,V191,C21,C22,I.android,I.ci
+T76|x|prepare Android v1.0.1 packaging, localization, toolchain, and strict release networking|V190,V191,C21,C22,I.android,I.ci
 T77|-|migrate production domains, WebAuthn, TLS, and release ordering|V184,V192,V193,V194,I.proxy,I.admin,I.core,I.ci,I.ops
 T78|-|complete signed production Android acceptance without premature publication|V191,V192,V195,I.android,I.ci,I.ops
 T79|x|hide the redundant active-monitoring action on Android|V197,I.android
@@ -581,3 +583,5 @@ B223|2026-08-02|the first dashboard user-switch integration retained an unused l
 B224|2026-08-02|Core treated every valid report as a material switch change, so a lost-response retry could double-count overflow, rebroadcast summaries, or recreate an alert on return|V214
 B225|2026-08-02|the first dashboard panel exposed raw event-source enums and fetched history for every Android device instead of only relevant user-switch alerts|V182,V210
 B226|2026-08-02|the first Core user-switch regression harness modelled row errors and nullable scan targets with the wrong test-double shapes, so lifecycle tests failed before exercising production behavior|V205,V206
+B227|2026-08-02|release DEX verification piped `strings` into an early-exiting `grep` under `pipefail`, so a valid production endpoint could fail publication with SIGPIPE and no diagnostic|V191,V215
+B228|2026-08-02|a private-repository plan exposed no required-reviewer protection, allowing an automatic environment job to claim manual API-26/API-35 acceptance that had not occurred|V192,V195,V216

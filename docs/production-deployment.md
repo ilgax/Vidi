@@ -57,11 +57,11 @@ git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
 
-For v1.0.0, the only publishable tag is `v1.0.0`; the APK carries version name `1.0.0` and version code `1000`. The workflow verifies the signed APK and Firebase package, publishes immutable semver/SHA image tags, waits for the protected `production` approval, deploys, and runs public smoke checks. Before approving `signed-apk-acceptance`, the reviewer must download the APK and checksum from the prior `android-release-apk` artifact, install and test that APK on the API-26 phone and API-35 tablet, and complete the signed-release acceptance checklist; the post-approval job records that assertion. GitHub Release publication remains behind the separate `release-publication` approval and never precedes deployment or manual signed-APK acceptance.
+For v1.0.1, the only publishable tag is `v1.0.1`; the APK carries version name `1.0.1`, version code `1001`, and Android 13/API 33 minimum. The workflow verifies the signed APK and Firebase package, publishes immutable semver/SHA image tags, deploys, and runs public smoke checks. On private-repository plans without required-reviewer protection, the workflow checksum-verifies the APK but does not publish a GitHub Release. After installing and testing that exact artifact on API 33 and API 35 devices, publish it manually with its recorded checksum; deployment never counts as device acceptance.
 
 pre-deploy backup: before approving `production`, create and verify a fresh encrypted database backup and record its snapshot ID. Do not approve a deployment without a recoverable backup, a matching release tag, and a registered signing certificate.
 
-If health checks fail, the deployment script returns containers to the preceding tagged release and restores the database revision only when it can prove the target is safe. To intentionally roll back server code, re-run deployment for the older tag. APK rollback is forward-only: Android does not accept a lower version code, so ship and distribute a newer repair APK; do not attempt to downgrade an installed `1.0.0` APK.
+If health checks fail, the deployment script returns containers to the preceding tagged release and restores the database revision only when it can prove the target is safe. To intentionally roll back server code, re-run deployment for the older tag. APK rollback is forward-only: Android does not accept a lower version code, so ship and distribute a newer repair APK; do not attempt to downgrade an installed `1.0.1` APK.
 
 ## Public domains, WebAuthn, and edge settings
 

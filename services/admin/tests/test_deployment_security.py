@@ -416,8 +416,8 @@ def test_tagged_release_requires_signed_production_android_artifact():
         'buildConfigField("String", "API_BASE_URL", "\\"https://panel.umitylmz.com/\\"")'
         in gradle
     )
-    assert "versionCode = 1000" in gradle
-    assert 'versionName = "1.0.0"' in gradle
+    assert "versionCode = 1001" in gradle
+    assert 'versionName = "1.0.1"' in gradle
     assert "ANDROID_RELEASE_CERT_SHA256" in workflow
     assert workflow.count("java-version: '17'") >= 2
     assert "apksigner" in workflow
@@ -427,7 +427,8 @@ def test_tagged_release_requires_signed_production_android_artifact():
     assert 'grep -Fq "versionCode = ${ANDROID_RELEASE_VERSION_CODE}"' in workflow
     assert 'grep -Fq "versionName = \\"${ANDROID_RELEASE_VERSION}\\""' in workflow
     assert "unzip -q \"$apk\" 'classes*.dex'" in workflow
-    assert 'strings "$dex_dir"/classes*.dex' in workflow
+    assert "grep -aFq -- 'https://panel.umitylmz.com/'" in workflow
+    assert 'strings "$dex_dir"/classes*.dex | grep' not in workflow
     assert 'strings "$apk"' not in workflow
     assert "Upgrade: websocket" in workflow
     assert "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" in workflow
@@ -458,8 +459,9 @@ def test_release_operator_docs_scope_certificate_secret_and_acceptance_order():
     ):
         assert f"`{secret}`" in docs
     assert "android-build` consumes them before any environment job or approval" in docs
-    assert "prior `android-release-apk` artifact" in docs
-    assert "post-approval job records that assertion" in docs
+    assert "exact artifact on API 33 and API 35 devices" in docs
+    assert "does not publish a GitHub Release" in docs
+    assert "deployment never counts as device acceptance" in docs
 
 
 def test_android_ci_injects_firebase_config_without_committing_it():
