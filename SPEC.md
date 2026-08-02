@@ -4,7 +4,7 @@ G2: Production backup supports 6h RPO, 4h RTO, 30d rolling, 12 monthly.
 G3: Provide a repeatable local Android teacher-to-device demo with real Firebase delivery.
 G4: Harden the Android demo with observable protection health and server-authoritative lock recovery.
 G5: Add teacher-pulled Android foreground-usage snapshots and scoped category DNS filtering without continuous surveillance.
-G6: Ship Vidi Android v1.0.2 as a production-ready signed APK backed by healthy public services and truthful best-effort protection.
+G6: Ship Vidi Android v1.0.3 as a production-ready signed APK backed by healthy public services and truthful best-effort protection.
 G7: Detect full Android user switches during active Vidi monitoring and give teachers durable, reviewable evidence without privileged user enumeration or switch prevention.
 
 §C
@@ -28,7 +28,7 @@ C17: Day 3 remains best-effort on unmanaged Android; it does not claim uninstall
 C18: Screen time is Android-only, today-only in the configured school timezone, teacher-triggered, aggregate-only, limited to 200 packages/256 KiB, and retained as one latest snapshot for 24h.
 C19: Category filtering uses all 18 stable Block List Project feeds, defaults every category off, embeds a pinned reviewed dataset, and never downloads policy data in production runtime.
 C20: Day 4-5 excludes iOS usage APIs, app limits, usage-history charts, category schedules, automatic locks, automatic feed merges, tags, publication, deployment, and production contact.
-C21: Vidi v1.0.2 uses direct signed-APK distribution and Android Developer Console full distribution; Play Store/AAB and Device Owner provisioning remain excluded.
+C21: Vidi v1.0.3 uses direct signed-APK distribution and Android Developer Console full distribution; Play Store/AAB and Device Owner provisioning remain excluded.
 C22: Production readiness changes no existing Android/Core/DNS API wire shape and supports the declared Android 13/API 33 through API 35 fleet.
 C23: The user explicitly selected the legacy focus artwork, including its visible stock watermark, for the Android focus and lock screens in every build; the Android-required small notification icon remains a monochrome glyph.
 C24: The user selected `C:\Users\ilgax\Downloads\file.enc`, a JPEG containing the black-and-gold Ümit YILMAZ crest, as the Android adaptive, round, and legacy launcher icon in every build.
@@ -237,7 +237,7 @@ V186: A running lock activity observes the complete authoritative stored snapsho
 V187: VPN revocation preserves enrollment, never auto-locks, immediately schedules one heartbeat, and presents one localized repair notification consistent with unmanaged best-effort protection.
 V188: Leaving enrollment prevents late CameraX binding and releases every camera use case, barcode scanner, and executor exactly once; manual-token enrollment keeps camera hardware optional.
 V189: After boot and user unlock, an enrolled consented device resumes the DNS-only VPN and reports health; missing consent or an OS start restriction produces a repair notification without claiming monitoring is active.
-V190: The v1.0.2 release has complete Vidi launcher assets, Turkish fallback plus English resources, no hard-coded user-facing Android text, supported API-35 build tooling on JDK 17, and no release cleartext exception.
+V190: The v1.0.3 release has complete Vidi launcher assets, Turkish fallback plus English resources, no hard-coded user-facing Android text, supported API-35 build tooling on JDK 17, and no release cleartext exception.
 V191: Every release artifact has validated tag/version/code, Firebase package, non-debuggable manifest, production URL, signature certificate, and SHA-256; debug URLs, placeholder Firebase data, legacy public domains, or an invalid signature fail publication.
 V192: A tagged release completes verification, immutable image publication, approved production deployment, public smoke checks, and manual signed-APK acceptance before GitHub Release publication.
 V193: Production WebAuthn and browser trust use `RP_ID=panel.umitylmz.com` with exact HTTPS RP/CORS/WebSocket origins; hostname migration documents password re-login and passkey re-registration.
@@ -265,6 +265,7 @@ V214: Replaying one committed user-switch check-in may refresh `last_reported_at
 V215: Release DEX endpoint inspection is binary-safe, emits a distinct failure reason for each contract, and cannot fail a valid match because an upstream pipeline process receives SIGPIPE.
 V216: A workflow may record only checksum integrity unless API-33 and API-35 installation acceptance actually occurred; private-repository plan limitations cannot silently convert an automatic environment job into manual acceptance.
 V217: A release-certificate mismatch reports the actual APK certificate SHA-256 because certificates are public, but never prints, decodes, or weakens the keystore, passwords, or expected secret value.
+V218: Release endpoint inspection rejects Vidi-owned debug, placeholder, and legacy endpoints but does not reject dependency-owned loopback strings that cannot configure Vidi networking.
 
 §T
 id|status|task|cites
@@ -343,7 +344,7 @@ T72|x|complete and normalize Turkish dashboard localization|V162,V164,V171,V182,
 T73|x|replace legacy product branding with Vidi|V79,V85,V182,V183,I.web,I.admin,I.core,I.android,I.dev
 T74|x|make Android lock persistence and active presentation monotonic|V185,V186,I.android
 T75|x|harden Android camera, VPN-revocation, and boot lifecycle|V187,V188,V189,I.android
-T76|x|prepare Android v1.0.2 packaging, localization, toolchain, and strict release networking|V190,V191,C21,C22,I.android,I.ci
+T76|x|prepare Android v1.0.3 packaging, localization, toolchain, and strict release networking|V190,V191,C21,C22,I.android,I.ci
 T77|-|migrate production domains, WebAuthn, TLS, and release ordering|V184,V192,V193,V194,I.proxy,I.admin,I.core,I.ci,I.ops
 T78|-|complete signed production Android acceptance without premature publication|V191,V192,V195,I.android,I.ci,I.ops
 T79|x|hide the redundant active-monitoring action on Android|V197,I.android
@@ -587,3 +588,4 @@ B226|2026-08-02|the first Core user-switch regression harness modelled row error
 B227|2026-08-02|release DEX verification piped `strings` into an early-exiting `grep` under `pipefail`, so a valid production endpoint could fail publication with SIGPIPE and no diagnostic|V191,V215
 B228|2026-08-02|a private-repository plan exposed no required-reviewer protection, allowing an automatic environment job to claim manual API-26/API-35 acceptance that had not occurred|V192,V195,V216
 B229|2026-08-02|the repository certificate fingerprint came from a different local APK than the keystore stored in GitHub, while the release gate hid the public actual digest and could not be corrected safely|V191,V194,V217
+B230|2026-08-03|release DEX verification rejected dnsjava's dependency-owned `http://localhost/` constant even though Vidi's production BuildConfig contained only the production endpoint|V191,V215,V218
