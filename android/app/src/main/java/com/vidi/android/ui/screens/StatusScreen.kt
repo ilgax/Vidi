@@ -162,7 +162,11 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
             ContextCompat.startForegroundService(context, intent)
             Toast.makeText(context, context.getString(R.string.monitoring_starting), Toast.LENGTH_SHORT).show()
         } else {
-            Toast.makeText(context, "VPN consent denied", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                context,
+                context.getString(R.string.vpn_consent_denied),
+                Toast.LENGTH_SHORT,
+            ).show()
         }
     }
 

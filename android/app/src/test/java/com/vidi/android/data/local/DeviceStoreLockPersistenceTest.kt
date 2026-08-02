@@ -1,0 +1,146 @@
+package com.vidi.android.data.local
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DeviceStoreLockPersistenceTest {
+    @Test
+    fun newerRevisionWinsConcurrentOutOfOrderCommands() = runBlocking {
+        val backingStore = InMemoryPreferencesDataStore()
+        val store = DeviceStore(backingStore)
+
+        assertTrue(store.applyLockState(lock(20, message = "new"), allowEqualRevision = false).applied)
+        val results = coroutineScope {
+            listOf(18L, 19L, 20L).map { revision ->
+                async(Dispatchers.Default) {
+                    store.applyLockState(
+                        lock(revision, message = "revision-$revision"),
+                        allowEqualRevision = false,
+                    )
+                }
+            }.awaitAll()
+        }
+
+        assertTrue(results.all { it.status != LockStateUpdateStatus.APPLIED })
+        assertEquals(lock(20, message = "new"), store.lockStateFlow.first())
+    }
+
+    @Test
+    fun duplicateCommandIsUnchangedAndCannotReplaceCompleteSnapshot() = runBlocking {
+        val backingStore = InMemoryPreferencesDataStore()
+        val store = DeviceStore(backingStore)
+        val original = lock(7, message = "original", imageUrl = "https://example.test/one")
+
+        assertEquals(
+            LockStateUpdateStatus.APPLIED,
+            store.applyLockState(original, allowEqualRevision = false).status,
+        )
+        assertEquals(
+            LockStateUpdateStatus.UNCHANGED,
+            store.applyLockState(
+                original.copy(message = "transient duplicate"),
+                allowEqualRevision = false,
+            ).status,
+        )
+        assertEquals(original, store.lockStateFlow.first())
+    }
+
+    @Test
+    fun legacySaveCannotReduceTheLastAppliedRevision() = runBlocking {
+        val backingStore = InMemoryPreferencesDataStore()
+        val store = DeviceStore(backingStore)
+
+        store.applyLockState(lock(9, message = "new"), allowEqualRevision = false)
+        store.saveLockState(until = "indefinite", message = "old", revision = 8)
+
+        assertEquals(lock(9, message = "new"), store.lockStateFlow.first())
+    }
+
+    @Test
+    fun unlockClearsContentButRetainsRevisionAndRejectsOlderLock() = runBlocking {
+        val backingStore = InMemoryPreferencesDataStore()
+        val store = DeviceStore(backingStore)
+
+        store.applyLockState(lock(11, message = "locked"), allowEqualRevision = false)
+        assertEquals(
+            LockStateUpdateStatus.APPLIED,
+            store.applyLockState(
+                StoredLockState(revision = 12),
+                allowEqualRevision = false,
+            ).status,
+        )
+
+        assertEquals(StoredLockState(revision = 12), store.lockStateFlow.first())
+        assertEquals(
+            LockStateUpdateStatus.STALE,
+            store.applyLockState(lock(11, message = "old lock"), allowEqualRevision = false).status,
+        )
+        assertEquals(StoredLockState(revision = 12), store.lockStateFlow.first())
+    }
+
+    @Test
+    fun expiryOnlyClearsItsOwnRevision() = runBlocking {
+        val backingStore = InMemoryPreferencesDataStore()
+        val store = DeviceStore(backingStore)
+
+        store.applyLockState(lock(4, message = "old"), allowEqualRevision = false)
+        store.applyLockState(lock(5, message = "new"), allowEqualRevision = false)
+
+        assertFalse(store.clearLockStateAtRevision(4))
+        assertEquals(lock(5, message = "new"), store.lockStateFlow.first())
+        assertTrue(store.clearLockStateAtRevision(5))
+        assertEquals(StoredLockState(revision = 5), store.lockStateFlow.first())
+    }
+
+    @Test
+    fun recreatedStoreReadsTheCompletePersistedSnapshot() = runBlocking {
+        val backingStore = InMemoryPreferencesDataStore()
+        val firstStore = DeviceStore(backingStore)
+        val expected = lock(31, message = "survives restart", imageUrl = "https://example.test/image")
+
+        firstStore.applyLockState(expected, allowEqualRevision = false)
+
+        val recreatedStore = DeviceStore(backingStore)
+        assertEquals(expected, recreatedStore.lockStateFlow.first())
+    }
+
+    private fun lock(
+        revision: Long,
+        message: String? = null,
+        imageUrl: String? = null,
+    ) = StoredLockState(
+        revision = revision,
+        lockedUntil = "indefinite",
+        message = message,
+        imageUrl = imageUrl,
+    )
+}
+
+private class InMemoryPreferencesDataStore : DataStore<Preferences> {
+    private val mutex = Mutex()
+    private val state = MutableStateFlow<Preferences>(emptyPreferences())
+
+    override val data: Flow<Preferences> = state
+
+    override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
+        mutex.withLock {
+            val updated = transform(state.value)
+            state.value = updated
+            updated
+        }
+}

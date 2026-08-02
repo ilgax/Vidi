@@ -1,0 +1,195 @@
+package com.vidi.android
+
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AndroidPackagingContractTest {
+    @Test
+    fun manifestKeepsCameraOptionalAndDeclaresRecoveryAndLauncherAssets() {
+        val manifest = appFile("src/main/AndroidManifest.xml").readText()
+
+        assertTrue(manifest.contains("android.hardware.camera"))
+        assertTrue(manifest.contains("android:required=\"false\""))
+        assertTrue(manifest.contains("android.permission.RECEIVE_BOOT_COMPLETED"))
+        assertTrue(manifest.contains("android.intent.action.BOOT_COMPLETED"))
+        assertTrue(manifest.contains("android.intent.action.USER_UNLOCKED"))
+        assertTrue(manifest.contains("android:icon=\"@mipmap/ic_launcher\""))
+        assertTrue(manifest.contains("android:roundIcon=\"@mipmap/ic_launcher_round\""))
+        assertTrue(manifest.contains("android:label=\"@string/app_name\""))
+    }
+
+    @Test
+    fun localizationUsesTurkishFallbackAndMatchingEnglishKeys() {
+        val fallback = appFile("src/main/res/values/strings.xml")
+        val english = appFile("src/main/res/values-en/strings.xml")
+        val turkish = appFile("src/main/res/values-tr/strings.xml")
+
+        assertTrue(fallback.readText().contains("<string name=\"status_active\">Aktif</string>"))
+        assertTrue(english.readText().contains("<string name=\"status_active\">Active</string>"))
+        assertEquals(stringKeys(fallback), stringKeys(english))
+        assertEquals(stringKeys(fallback), stringKeys(turkish))
+        assertTrue(english.readText().contains("<string name=\"app_name\">Vidi</string>"))
+        assertTrue(turkish.readText().contains("<string name=\"app_name\">Vidi</string>"))
+        assertTrue(fallback.readText().contains("device_lock_channel_name"))
+        assertTrue(fallback.readText().contains("device_lock_channel_description"))
+        assertTrue(fallback.readText().contains("device_locked_title"))
+        assertTrue(fallback.readText().contains("device_locked_fallback"))
+        assertTrue(fallback.readText().contains("vpn_consent_denied"))
+    }
+
+    @Test
+    fun cleartextExceptionExistsOnlyInDebugNetworkResources() {
+        val main = appFile("src/main/res/xml/network_security_config.xml").readText()
+        val debug = appFile("src/debug/res/xml/network_security_config.xml").readText()
+        val release = appFile("src/release/res/xml/network_security_config.xml").readText()
+
+        assertFalse(main.contains("10.0.2.2"))
+        assertTrue(debug.contains("10.0.2.2"))
+        assertFalse(release.contains("10.0.2.2"))
+        assertFalse(release.contains("cleartextTrafficPermitted=\"true\""))
+    }
+
+    @Test
+    fun launcherAssetsIncludeAdaptiveRoundAndMonochromeDefinitions() {
+        val adaptive = appFile("src/main/res/mipmap-anydpi-v26/ic_launcher.xml")
+        val round = appFile("src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml")
+
+        assertTrue(adaptive.isFile)
+        assertTrue(round.isFile)
+        assertTrue(adaptive.readText().contains("monochrome"))
+        assertTrue(round.readText().contains("monochrome"))
+        assertTrue(appFile("src/main/res/drawable/ic_launcher_foreground.xml").isFile)
+        assertTrue(appFile("src/main/res/drawable/ic_launcher_monochrome.xml").isFile)
+        assertTrue(appFile("src/main/res/drawable/ic_stat_vidi.xml").isFile)
+    }
+
+    @Test
+    fun bundledFocusPlaceholderIsCodeNativeAndRepositorySized() {
+        val placeholder = appFile("src/main/res/drawable/focus_image.xml")
+
+        assertTrue(placeholder.isFile)
+        assertTrue(placeholder.length() <= 500 * 1024)
+        assertTrue(placeholder.readText().contains("<vector"))
+        assertFalse(appFile("src/main/res/drawable-nodpi/focus_image.png").exists())
+    }
+
+    @Test
+    fun lifecycleSourcesKeepRevokeAsRepairAndGateCameraCompletion() {
+        val vpn = appFile("src/main/java/com/vidi/android/worker/VidiVpnService.kt").readText()
+        val enroll = appFile("src/main/java/com/vidi/android/ui/screens/EnrollScreen.kt").readText()
+        val status = appFile("src/main/java/com/vidi/android/ui/screens/StatusScreen.kt").readText()
+        val lockNotification = appFile("src/main/java/com/vidi/android/worker/LockNotification.kt").readText()
+        val main = appFile("src/main/java/com/vidi/android/MainActivity.kt").readText()
+        val boot = appFile("src/main/java/com/vidi/android/worker/BootCompletedReceiver.kt").readText()
+
+        assertTrue(vpn.contains("HeartbeatWorker.triggerNow(applicationContext)"))
+        assertTrue(vpn.contains("vpn_repair_notification_revoke_text"))
+        assertTrue(vpn.contains("cancel(VPN_REPAIR_NOTIFICATION_ID)"))
+        assertFalse(vpn.contains("LockActivity"))
+        assertFalse(vpn.contains("putExtra(\"until\", \"indefinite\")"))
+        assertTrue(enroll.contains("DisposableEffect(cameraController)"))
+        assertTrue(enroll.contains("cameraController.isActive()"))
+        assertTrue(enroll.contains("cameraController.dispose()"))
+        assertFalse(status.contains("VPN consent denied"))
+        assertFalse(lockNotification.contains("Device Lock"))
+        assertFalse(lockNotification.contains("Device Locked"))
+        assertFalse(lockNotification.contains("Your device has been locked by your teacher."))
+        assertTrue(lockNotification.contains("setSmallIcon(R.drawable.ic_stat_vidi)"))
+        assertFalse(lockNotification.contains("android.R.drawable.ic_lock_lock"))
+        assertFalse(lockNotification.contains("VPN_REVOKE_LOCK_ID"))
+        assertTrue(main.contains("deviceStore.lockStateFlow.first()"))
+        assertTrue(main.contains("clearLockStateAtRevision(lockState.revision)"))
+        assertFalse(main.contains("deviceStore.clearLockState()"))
+        assertTrue(boot.contains("deviceStore.lockStateFlow.first()"))
+        assertTrue(boot.contains("LockNotification.show"))
+        assertTrue(boot.contains("clearLockStateAtRevision(cleanupRevision)"))
+        assertFalse(boot.contains("startActivity"))
+    }
+
+    @Test
+    fun diagnosticUiTextIsResourceBackedAndLocalized() {
+        val diagnostic = appFile("src/main/java/com/vidi/android/ui/DiagnosticActivity.kt").readText()
+        val fallback = stringKeys(appFile("src/main/res/values/strings.xml"))
+        val english = stringKeys(appFile("src/main/res/values-en/strings.xml"))
+        val turkish = stringKeys(appFile("src/main/res/values-tr/strings.xml"))
+        val diagnosticKeys = setOf(
+            "diagnostic_password_prompt",
+            "diagnostic_terminal_unauthorized",
+            "diagnostic_passphrase_required",
+            "diagnostic_access_denied",
+            "diagnostic_second_factor_required",
+            "diagnostic_pin_prompt",
+            "diagnostic_attempts_remaining",
+            "diagnostic_dev_portal_label",
+            "diagnostic_developer_console_title",
+            "diagnostic_version",
+            "diagnostic_dev_mode_title",
+            "diagnostic_dev_mode_subtitle",
+            "diagnostic_dev_mode_active",
+            "diagnostic_dev_mode_inactive",
+            "diagnostic_dev_mode_enabled",
+            "diagnostic_dev_mode_disabled",
+            "diagnostic_backend_error",
+            "diagnostic_network_error",
+            "diagnostic_device_info_title",
+            "diagnostic_device_id_label",
+            "diagnostic_api_base_label",
+            "diagnostic_backend_scoring_label",
+            "diagnostic_backend_scoring_suppressed",
+            "diagnostic_backend_scoring_active",
+            "diagnostic_unassigned",
+        )
+        assertTrue(fallback.containsAll(diagnosticKeys))
+        assertTrue(english.containsAll(diagnosticKeys))
+        assertTrue(turkish.containsAll(diagnosticKeys))
+
+        listOf(
+            "whatever you do at the crossroads",
+            "Unauthorized access detected",
+            "Developer passphrase required",
+            "ACCESS DENIED. TERMINATING",
+            "Second factor required",
+            "Enter 5-digit developer PIN",
+            "attempt(s) remaining",
+            "// DEV PORTAL",
+            "Vidi Developer Console",
+            "Bypass Vidi VPN & suppress all scoring alerts",
+            "scoring suppressed",
+            "Dev mode enabled. Vidi VPN stopped.",
+            "Dev mode disabled.",
+            "Backend error",
+            "Network error:",
+            "Device Info",
+            "Device ID",
+            "API Base",
+            "Backend scoring",
+            "SUPPRESSED",
+        ).forEach { literal ->
+            assertFalse("Diagnostic literal remains: $literal", diagnostic.contains(literal))
+        }
+    }
+
+    private fun stringKeys(file: File): Set<String> =
+        Regex("<string\\s+name=\"([^\"]+)\"").findAll(file.readText())
+            .map { it.groupValues[1] }
+            .toSet()
+
+    private fun appFile(relativePath: String): File = File(androidRoot(), "app/$relativePath")
+
+    private fun androidRoot(): File {
+        var current = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(10) {
+            if (File(current, "app/src/main/AndroidManifest.xml").isFile) {
+                return current
+            }
+            if (File(current, "android/app/src/main/AndroidManifest.xml").isFile) {
+                return File(current, "android")
+            }
+            current = current.parentFile ?: return@repeat
+        }
+        error("Android module root not found from ${System.getProperty("user.dir")}")
+    }
+}

@@ -26,6 +26,11 @@ import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_REPAIR_VPN = "com.vidi.android.extra.REPAIR_VPN"
+        private const val VPN_REPAIR_REQUEST_CODE = 4101
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         
@@ -34,26 +39,16 @@ class MainActivity : ComponentActivity() {
 
         val deviceStore = DeviceStore(this)
         lifecycleScope.launch {
-            val lockedUntil = deviceStore.lockedUntilFlow.first()
-            if (lockedUntil != null) {
-                val lockMessage = deviceStore.lockMessageFlow.first()
-                val lockImageUrl = deviceStore.lockImageUrlFlow.first()
-                if (lockedUntil == "indefinite") {
-                    startLockActivity(lockedUntil, lockMessage, lockImageUrl)
-                } else {
-                    try {
-                        val until = ZonedDateTime.parse(lockedUntil)
-                        if (until.isAfter(ZonedDateTime.now())) {
-                            startLockActivity(lockedUntil, lockMessage, lockImageUrl)
-                        } else {
-                            deviceStore.clearLockState()
-                            LockNotification.cancel(this@MainActivity)
-                        }
-                    } catch (e: Exception) {
-                        deviceStore.clearLockState()
+            val lockState = deviceStore.lockStateFlow.first()
+            val startupNow = ZonedDateTime.now()
+            when (startupLockAction(lockState, startupNow)) {
+                StartupLockAction.SHOW -> startLockActivity()
+                StartupLockAction.CLEAR -> {
+                    if (deviceStore.clearLockStateAtRevision(lockState.revision)) {
                         LockNotification.cancel(this@MainActivity)
                     }
                 }
+                StartupLockAction.NONE -> Unit
             }
         }
         
@@ -97,13 +92,39 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+
+        handleVpnRepairIntent(intent)
     }
 
-    private fun startLockActivity(until: String, message: String? = null, imageUrl: String? = null) {
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleVpnRepairIntent(intent)
+    }
+
+    @Deprecated("Use the Activity Result API for new flows")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == VPN_REPAIR_REQUEST_CODE && resultCode == RESULT_OK) {
+            resumeMonitoringIfReady()
+        }
+    }
+
+    private fun handleVpnRepairIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_REPAIR_VPN, false) != true) {
+            return
+        }
+        intent.removeExtra(EXTRA_REPAIR_VPN)
+        val vpnIntent = VpnService.prepare(this)
+        if (vpnIntent != null) {
+            startActivityForResult(vpnIntent, VPN_REPAIR_REQUEST_CODE)
+        } else {
+            resumeMonitoringIfReady()
+        }
+    }
+
+    private fun startLockActivity() {
         val intent = Intent(this, LockActivity::class.java).apply {
-            putExtra("until", until)
-            if (message != null) putExtra("message", message)
-            if (imageUrl != null) putExtra("image_url", imageUrl)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         startActivity(intent)

@@ -43,8 +43,17 @@
     <!-- VPN Service -->
     <string name="vpn_notification_title">İzleme Aktif</string>
     <string name="vpn_notification_text">DNS koruması çalışıyor.</string>
+    <string name="vpn_notification_channel_name">İzleme Hizmeti</string>
+    <string name="vpn_notification_channel_description">Vidi DNS izleme durumu.</string>
     <string name="vpn_revoke_message">VPN İzleme Devre Dışı Bırakıldı.</string>
     <string name="vpn_session_name">Güvenli İzleme</string>
+    <string name="vpn_repair_notification_channel_name">İzleme onarımı</string>
+    <string name="vpn_repair_notification_channel_description">Vidi izlemeyi geri yükleme bildirimleri.</string>
+    <string name="vpn_repair_notification_title">İzleme onarılmalı</string>
+    <string name="vpn_repair_notification_revoke_text">VPN izleme devre dışı bırakıldı. İzlemeyi geri yüklemek için dokunun.</string>
+    <string name="vpn_repair_notification_consent_text">İzlemeyi geri yüklemek için VPN izni gereklidir. Onarmak için dokunun.</string>
+    <string name="vpn_repair_notification_restricted_text">Android otomatik izleme yeniden başlatmayı engelledi. Onarmak için dokunun.</string>
+    <string name="vpn_consent_denied">VPN izni reddedildi.</string>
 
     <!-- Manual Enrollment -->
     <string name="manual_enrollment">Manuel Kayıt</string>
@@ -71,4 +80,35 @@
     <string name="usage_access_required">Öğretmenin istediği ekran süresi anlık görüntüsünün alınabilmesi için Kullanım Erişimine izin verin.</string>
     <string name="private_dns_off_required">Vidi’nin DNS’i görebilmesi için Özel DNS Kapalı olmalıdır.</string>
     <string name="protection_repair">Düzelt</string>
+
+    <!-- Remote lock notification -->
+    <string name="device_lock_channel_name">Cihaz kilidi</string>
+    <string name="device_lock_channel_description">Uzaktan cihaz kilidi bildirimleri.</string>
+    <string name="device_locked_title">Cihaz kilitlendi</string>
+    <string name="device_locked_fallback">Cihazınız öğretmeniniz tarafından kilitlendi.</string>
+    <string name="diagnostic_password_prompt">&gt; dönüm noktasında ne yaparsan yap&#160;</string>
+    <string name="diagnostic_terminal_unauthorized">[SİSTEM] Yetkisiz erişim tespit edildi...</string>
+    <string name="diagnostic_passphrase_required">[VIDI]   Geliştirici parolası gerekli:</string>
+    <string name="diagnostic_access_denied">[SİSTEM] ERİŞİM REDDEDİLDİ. SONLANDIRILIYOR...</string>
+    <string name="diagnostic_second_factor_required">[VIDI]   İkinci doğrulama gerekli:</string>
+    <string name="diagnostic_pin_prompt">[VIDI]   5 haneli geliştirici PIN numarasını girin</string>
+    <string name="diagnostic_attempts_remaining">[UYARI]   %1$d deneme kaldı</string>
+    <string name="diagnostic_dev_portal_label">// GELİŞTİRİCİ PORTALI</string>
+    <string name="diagnostic_developer_console_title">Vidi Geliştirici Konsolu</string>
+    <string name="diagnostic_version">v%1$s · %2$s</string>
+    <string name="diagnostic_dev_mode_title">Geliştirici modu</string>
+    <string name="diagnostic_dev_mode_subtitle">Vidi VPN bağlantısını atla ve tüm puanlama uyarılarını sustur</string>
+    <string name="diagnostic_dev_mode_active">● AKTİF — puanlama susturuldu</string>
+    <string name="diagnostic_dev_mode_inactive">○ PASİF</string>
+    <string name="diagnostic_dev_mode_enabled">✓ Geliştirici modu etkinleştirildi. Vidi VPN durduruldu.</string>
+    <string name="diagnostic_dev_mode_disabled">✓ Geliştirici modu devre dışı bırakıldı.</string>
+    <string name="diagnostic_backend_error">✗ Sunucu hatası %1$d</string>
+    <string name="diagnostic_network_error">✗ Ağ hatası: %1$s</string>
+    <string name="diagnostic_device_info_title">Cihaz bilgileri</string>
+    <string name="diagnostic_device_id_label">Cihaz kimliği</string>
+    <string name="diagnostic_api_base_label">API adresi</string>
+    <string name="diagnostic_backend_scoring_label">Sunucu puanlaması</string>
+    <string name="diagnostic_backend_scoring_suppressed">SUSTURULDU</string>
+    <string name="diagnostic_backend_scoring_active">AKTİF</string>
+    <string name="diagnostic_unassigned">—</string>
 </resources>

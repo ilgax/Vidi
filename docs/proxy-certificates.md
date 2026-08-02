@@ -40,3 +40,17 @@ To synchronize certificates manually:
 cd /opt/vidi
 bash deploy/sync-proxy-certificates.sh
 ```
+
+## v0.7.0 public certificate contract
+
+The active certificate must cover both `panel.umitylmz.com` and
+`mdm.umitylmz.com`. Certbot's live directory is
+`/etc/letsencrypt/live/panel.umitylmz.com`; `cert-init` reads only that
+directory and copies the matching pair to `proxy_tls`.
+
+Cloudflare must use explicit records to the origin for both hosts, exclude
+both hosts from any wildcard redirect, use **Full (strict)** TLS, and allow
+WebSockets. API, WebSocket, DoH, and health responses must bypass edge caching;
+the proxy's request-URI map emits `Cache-Control: no-store` for those paths while
+dashboard static assets retain normal browser caching. Proxy caching is disabled
+for the protected upstream locations.

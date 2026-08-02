@@ -5,7 +5,7 @@ Simulates the full Android enrollment + heartbeat flow against the
 production server (or any base URL you specify).
 
 Usage:
-    python test_enrollment.py                          # uses https://panel.sayackac.net
+    python test_enrollment.py                          # uses https://panel.umitylmz.com
     python test_enrollment.py http://localhost:8001    # local dev
 
 Steps:
@@ -24,7 +24,7 @@ import sys
 import uuid
 import httpx
 
-BASE = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else "https://panel.sayackac.net"
+BASE = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else "https://panel.umitylmz.com"
 
 # ── Credentials ───────────────────────────────────────────────────────────────
 DEV_NAME = "dev"

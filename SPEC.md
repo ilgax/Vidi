@@ -4,10 +4,11 @@ G2: Production backup supports 6h RPO, 4h RTO, 30d rolling, 12 monthly.
 G3: Provide a repeatable local Android teacher-to-device demo with real Firebase delivery.
 G4: Harden the Android demo with observable protection health and server-authoritative lock recovery.
 G5: Add teacher-pulled Android foreground-usage snapshots and scoped category DNS filtering without continuous surveillance.
+G6: Ship Vidi Android v0.7.0 as a production-ready signed APK backed by healthy public services and truthful best-effort protection.
 
 §C
 C1: Current working tree only; preserve unrelated `.serena/`.
-C2: No commits.
+C2: Only the primary agent may create signed conventional commits, push, tag, publish, or deploy; implementation threads do none of those actions.
 C3: Keep Android DNS-only architecture.
 C4: Decision-required findings stay out of implementation until user selects behavior.
 C5: Every code fix gets regression coverage where practical.
@@ -26,6 +27,8 @@ C17: Day 3 remains best-effort on unmanaged Android; it does not claim uninstall
 C18: Screen time is Android-only, today-only in the configured school timezone, teacher-triggered, aggregate-only, limited to 200 packages/256 KiB, and retained as one latest snapshot for 24h.
 C19: Category filtering uses all 18 stable Block List Project feeds, defaults every category off, embeds a pinned reviewed dataset, and never downloads policy data in production runtime.
 C20: Day 4-5 excludes iOS usage APIs, app limits, usage-history charts, category schedules, automatic locks, automatic feed merges, tags, publication, deployment, and production contact.
+C21: Vidi v0.7.0 uses direct signed-APK distribution and Android Developer Console full distribution; Play Store/AAB and Device Owner provisioning remain excluded.
+C22: Production readiness changes no existing Android/Core/DNS API wire shape and preserves API 26-35 compatibility.
 
 §I
 I.compose: `docker-compose.yml` service networks, commands, health dependencies.
@@ -44,7 +47,7 @@ I.dev: local Compose gateway, PowerShell lifecycle CLI, Dashboard proxy, and And
 V1: `admin` and `postgres` share a Compose network.
 V2: NanoMDM receives expanded secrets; webhook verification accepts upstream Base64 HMAC.
 V3: NanoMDM proxy certificate header uses URL-escaped PEM.
-V4: Production proxy names/certificate paths match `panel.sayackac.net` and `mdm.sayackac.net`.
+V4: Production proxy names/certificate paths match `panel.umitylmz.com` and `mdm.umitylmz.com`.
 V5: Failed Admin migrations prevent Uvicorn startup.
 V6: Repeated passkey registration start replaces the prior challenge without unique-key failure.
 V7: Enrollment token consumption succeeds iff a device row is inserted.
@@ -224,6 +227,19 @@ V180: Home uses the shared flat dashboard surface system with semantic state col
 V181: DNS block breakdown renders one proportional flat-color bar plus a ranked list whose count and percentage derive from the same normalized items; each row preserves the existing exact breakdown-selection filter contract and keyboard behavior.
 V182: Every dashboard user-facing label, tooltip, placeholder, accessibility name, confirmation, and status is sourced through i18n with matching English and natural Turkish values; brand names, user data, domains, platform identifiers, and protocol acronyms remain literal.
 V183: Every live product-name surface across Dashboard, passkey authentication, Android, MDM profiles, and Core notifications uses exactly `Vidi`; the legacy `Sayaç Kaç Net` name and `sayackacnet` filename stem remain only in immutable specification history.
+V184: Production serves the dashboard and Android API at `https://panel.umitylmz.com` and MDM at `https://mdm.umitylmz.com`; proxy names, certificate paths, CSP, WebAuthn, CORS, WebSocket origins, Android release URL, tests, and operations contain no live legacy public hostname.
+V185: Android compares and persists lock content, locked-until, and last-applied monotonic revision in one serialized DataStore transaction; concurrent heartbeat and Firebase delivery cannot regress or partially apply desired state.
+V186: A running lock activity observes the complete authoritative stored snapshot, replaces its content and expiry job on newer revisions, and an old expiry callback cannot clear a newer lock.
+V187: VPN revocation preserves enrollment, never auto-locks, immediately schedules one heartbeat, and presents one localized repair notification consistent with unmanaged best-effort protection.
+V188: Leaving enrollment prevents late CameraX binding and releases every camera use case, barcode scanner, and executor exactly once; manual-token enrollment keeps camera hardware optional.
+V189: After boot and user unlock, an enrolled consented device resumes the DNS-only VPN and reports health; missing consent or an OS start restriction produces a repair notification without claiming monitoring is active.
+V190: The v0.7.0 release has complete Vidi launcher assets, Turkish fallback plus English resources, no hard-coded user-facing Android text, supported API-35 build tooling on JDK 17, and no release cleartext exception.
+V191: Every release artifact has validated tag/version/code, Firebase package, non-debuggable manifest, production URL, signature certificate, and SHA-256; debug URLs, placeholder Firebase data, legacy public domains, or an invalid signature fail publication.
+V192: A tagged release completes verification, immutable image publication, approved production deployment, public smoke checks, and manual signed-APK acceptance before GitHub Release publication.
+V193: Production WebAuthn and browser trust use `RP_ID=panel.umitylmz.com` with exact HTTPS RP/CORS/WebSocket origins; hostname migration documents password re-login and passkey re-registration.
+V194: The production signing certificate is backed up, valid beyond 2033-10-22, and registered with `dev.ilgax.vidi` for Android Developer Console full distribution before public APK publication.
+V195: Signed-release acceptance covers API 26 phone and API 35 Google Play tablet install, enrollment, monitored DNS, protection repair, Firebase lock replacement/unlock, offline reconciliation, screen-time pull, category policy, process death, and reboot recovery against the public gateway.
+V196: Every bundled Android visual is original or demonstrably licensed, contains no visible stock watermark, and remains below the repository's 500 KiB per-file limit; the local lock first frame uses a code-native Vidi placeholder.
 
 §T
 id|status|task|cites
@@ -300,6 +316,11 @@ T70|x|hide future zero buckets in today's DNS activity graph|V166,V167,V171,V178
 T71|x|redesign Home as a quiet data-first dashboard|V162,V163,V166,V167,V168,V169,V171,V172,V173,V178,V179,V180,V181,I.web,I.dev
 T72|x|complete and normalize Turkish dashboard localization|V162,V164,V171,V182,I.web,I.dev
 T73|x|replace legacy product branding with Vidi|V79,V85,V182,V183,I.web,I.admin,I.core,I.android,I.dev
+T74|x|make Android lock persistence and active presentation monotonic|V185,V186,I.android
+T75|x|harden Android camera, VPN-revocation, and boot lifecycle|V187,V188,V189,I.android
+T76|x|prepare Android v0.7.0 packaging, localization, toolchain, and strict release networking|V190,V191,C21,C22,I.android,I.ci
+T77|-|migrate production domains, WebAuthn, TLS, and release ordering|V184,V192,V193,V194,I.proxy,I.admin,I.core,I.ci,I.ops
+T78|-|complete signed production Android acceptance without premature publication|V191,V192,V195,I.android,I.ci,I.ops
 
 §B
 id|date|cause|fix
@@ -492,3 +513,30 @@ B186|2026-08-02|Home analytics layered gradients, glow filters, decorative shado
 B187|2026-08-02|the activity legend labelled the red series `Blocked` while its stroke followed the stacked total boundary instead of the blocked count|V179
 B188|2026-08-02|dashboard templates retained hard-coded English tooltips, action titles, sample placeholders, and inconsistent Turkish terminology outside the locale contract|V182
 B189|2026-08-02|browser, PWA, passkey, MDM, and notification surfaces retained the unrelated `Sayaç Kaç Net` brand after Android adopted `Vidi`|V183
+B190|2026-08-02|heartbeat and Firebase paths compared lock revisions before separate DataStore writes, allowing an older concurrent command to overwrite newer desired state|V185
+B191|2026-08-02|the single-instance lock activity captured content and expiry only in `onCreate`, so replacement locks retained stale UI and expiry jobs|V186
+B192|2026-08-02|VPN revocation launched a lock activity without authoritative lock state and waited for periodic health reporting|V187
+B193|2026-08-02|the enrollment scanner bound CameraX to the activity lifecycle without disposing the scanner executor or preventing post-navigation binding|V188
+B194|2026-08-02|the release APK targeted an unavailable legacy production origin while the selected public hostnames still followed a wildcard redirect|V184
+B195|2026-08-02|Android release metadata, launcher assets, localized notification text, camera filtering, and cleartext separation remained demo-grade|V190,V191
+B196|2026-08-02|API 35 compilation used AGP 8.3 behind an unsupported-SDK suppression instead of a supported JDK-17 toolchain|V190
+B197|2026-08-02|enrollment and VPN consent survived reboot but no boot receiver resumed monitoring before the app was reopened|V189
+B198|2026-08-02|an equal-revision authoritative heartbeat was classified as unchanged without exposing the effective stored lock, so restart reconciliation could fail to re-present it|V185,V186
+B199|2026-08-02|VPN revocation scheduled health reporting before clearing the active VPN state, allowing the recovery check-in to race with a stale healthy snapshot|V187
+B200|2026-08-02|Android startup read persisted lock fields from separate flows and cleared expiry without a revision guard, allowing mixed snapshots or a newer lock to be cleared|V185,V186
+B201|2026-08-02|the v0.7.0 source-tag assertion ran for manual workflow dispatch and prevented non-publishing release-candidate verification|V191,V192
+B202|2026-08-02|the public WebSocket smoke placed a credential in the URL even though browser authentication is frame-based|V49,V192
+B203|2026-08-02|a server-wide no-store header disabled dashboard static-asset caching instead of limiting the policy to API, WebSocket, DoH, MDM, and health paths|V192
+B204|2026-08-02|release endpoint verification searched the compressed APK container instead of the contained DEX strings, making the production/debug URL assertion unreliable|V191
+B205|2026-08-02|the signed-APK job told reviewers to perform device acceptance only after its protected-environment approval had already recorded acceptance|V192,V195
+B206|2026-08-02|the MDM public smoke assumed a dedicated health route and then accepted redirects, allowing the forbidden wildcard redirect to satisfy production verification|V184,V192
+B207|2026-08-02|the release certificate fingerprint was documented only as an environment secret even though APK verification runs before any protected environment is entered|V191,V194
+B208|2026-08-02|the hidden Android developer portal retained hard-coded English prompts, status text, errors, and labels despite the Turkish-fallback localization contract|V190
+B209|2026-08-02|production migrated Admin browser origins but omitted Core's `WS_ALLOWED_ORIGINS`, so the publicly routed WebSocket rejected the new panel while implicitly allowing localhost|V193
+B210|2026-08-02|boot recovery restored monitoring but did not reissue a still-valid persisted lock notification, leaving an offline reboot unlocked until remote reconciliation or app launch|V189,V195
+B211|2026-08-02|the first diagnostic localization pass used unsupported Android string whitespace/escape syntax and failed AAPT resource compilation|V190
+B212|2026-08-02|remote-lock cancellation shared notification ID 99 with VPN repair and successful VPN recovery did not clear that repair alert, allowing unrelated unlocks or repair paths to hide or strand protection guidance|V187
+B213|2026-08-02|the production runbook omitted five repository-level Firebase and signing secrets required before protected-environment jobs, leaving a correctly gated release impossible to configure from the documented procedure|V191,V192,V194
+B214|2026-08-02|the Day 2 Android source contract required the removed single-field lock observer, so it rejected the complete revisioned snapshot implementation and did not guard the new expiry invariant|V185,V186
+B215|2026-08-02|the Day 2 VPN repair-notification source contract asserted an obsolete local variable name instead of the repair content-intent behavior, producing a false regression after intent ownership was clarified|V187
+B216|2026-08-02|the lock first-frame placeholder was a 1.35 MB visibly watermarked stock image, blocking repository hooks and creating an unacceptable production licensing risk|V190,V191,V196

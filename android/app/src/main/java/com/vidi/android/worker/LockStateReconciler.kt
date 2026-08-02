@@ -2,16 +2,25 @@ package com.vidi.android.worker
 
 import com.vidi.android.data.api.DesiredLockState
 import com.vidi.android.data.local.DeviceStore
+import com.vidi.android.data.local.LockStateUpdateStatus
+import com.vidi.android.data.local.StoredLockState
 import com.vidi.android.ui.LockExpiryPolicy
 import kotlinx.coroutines.flow.first
 
 internal data class LockReconcileResult(
+    val status: LockReconcileStatus,
     val applied: Boolean,
     val locked: Boolean,
     val until: String? = null,
     val message: String? = null,
     val imageUrl: String? = null,
 )
+
+internal enum class LockReconcileStatus {
+    APPLIED,
+    STALE,
+    UNCHANGED,
+}
 
 internal object LockRevisionPolicy {
     fun shouldApplyFirebase(incoming: Long, current: Long): Boolean = incoming > current
@@ -32,34 +41,41 @@ internal class LockStateReconciler(private val store: DeviceStore) {
         state: DesiredLockState,
         authoritative: Boolean,
     ): LockReconcileResult {
-        val currentRevision = store.lockRevisionFlow.first()
-        val shouldApply =
-            if (authoritative) {
-                LockRevisionPolicy.shouldApplyAuthoritative(state.revision, currentRevision)
-            } else {
-                LockRevisionPolicy.shouldApplyFirebase(state.revision, currentRevision)
-            }
-        if (!shouldApply) {
-            return LockReconcileResult(applied = false, locked = false)
-        }
         val remaining = LockExpiryPolicy.remainingMillis(state.locked_until)
         val locked = state.locked_until != null && (remaining == null || remaining > 0L)
-        if (locked) {
-            store.saveLockState(
-                until = requireNotNull(state.locked_until),
-                imageUrl = state.image_url,
-                message = state.message,
+        val update = store.applyLockState(
+            state = StoredLockState(
                 revision = state.revision,
-            )
+                lockedUntil = if (locked) state.locked_until else null,
+                message = if (locked) state.message else null,
+                imageUrl = if (locked) state.image_url else null,
+            ),
+            allowEqualRevision = authoritative,
+        )
+        // Heartbeat must re-present an equal persisted state after restart even
+        // though the DataStore edit correctly reports that no write was needed.
+        val effectiveState = if (
+            update.status == LockStateUpdateStatus.APPLIED ||
+            (authoritative && update.status == LockStateUpdateStatus.UNCHANGED)
+        ) {
+            update.state
         } else {
-            store.clearLockStateAtRevision(state.revision)
+            null
         }
         return LockReconcileResult(
-            applied = true,
-            locked = locked,
-            until = state.locked_until,
-            message = state.message,
-            imageUrl = state.image_url,
+            status = when (update.status) {
+                LockStateUpdateStatus.APPLIED ->
+                    LockReconcileStatus.APPLIED
+                LockStateUpdateStatus.STALE ->
+                    LockReconcileStatus.STALE
+                LockStateUpdateStatus.UNCHANGED ->
+                    LockReconcileStatus.UNCHANGED
+            },
+            applied = effectiveState != null,
+            locked = effectiveState?.lockedUntil != null,
+            until = effectiveState?.lockedUntil,
+            message = effectiveState?.message,
+            imageUrl = effectiveState?.imageUrl,
         )
     }
 }
