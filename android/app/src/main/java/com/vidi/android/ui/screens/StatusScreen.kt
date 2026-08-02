@@ -49,6 +49,11 @@ import com.vidi.android.worker.ProtectionHealthCollector
 import com.vidi.android.worker.UsageAccessChecker
 import com.vidi.android.worker.UsageAccessPolicy
 
+internal fun shouldShowMonitoringAction(
+    isEnrolled: Boolean,
+    vpnConnected: Boolean,
+): Boolean = isEnrolled && !vpnConnected
+
 @Composable
 fun StatusScreen(onNavigateToEnroll: () -> Unit) {
     val context = LocalContext.current
@@ -434,7 +439,7 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
 
             Spacer(modifier = Modifier.height(32.dp))
 
-            if (isEnrolled) {
+            if (shouldShowMonitoringAction(isEnrolled, vpnConnected)) {
                 Button(
                     onClick = {
                         notificationPermissionAllowed = hasNotificationPermission()
@@ -463,19 +468,10 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
                         }
                     },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp),
-                    enabled = !vpnConnected,
                 ) {
-                    Text(
-                        stringResource(
-                            if (vpnConnected) {
-                                R.string.monitoring_active
-                            } else {
-                                R.string.enable_monitoring_vpn
-                            },
-                        ),
-                    )
+                    Text(stringResource(R.string.enable_monitoring_vpn))
                 }
-            } else {
+            } else if (!isEnrolled) {
                 Button(
                     onClick = onNavigateToEnroll,
                     modifier = Modifier.fillMaxWidth()
