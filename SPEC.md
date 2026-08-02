@@ -29,6 +29,8 @@ C19: Category filtering uses all 18 stable Block List Project feeds, defaults ev
 C20: Day 4-5 excludes iOS usage APIs, app limits, usage-history charts, category schedules, automatic locks, automatic feed merges, tags, publication, deployment, and production contact.
 C21: Vidi v0.7.0 uses direct signed-APK distribution and Android Developer Console full distribution; Play Store/AAB and Device Owner provisioning remain excluded.
 C22: Production readiness changes no existing Android/Core/DNS API wire shape and preserves API 26-35 compatibility.
+C23: The user explicitly selected the legacy focus artwork, including its visible stock watermark, for the Android focus and lock screens in every build; the Android-required small notification icon remains a monochrome glyph.
+C24: The user selected `<repo>\Downloads\file.enc`, a JPEG containing the black-and-gold Ümit YILMAZ crest, as the Android adaptive, round, and legacy launcher icon in every build.
 
 §I
 I.compose: `docker-compose.yml` service networks, commands, health dependencies.
@@ -239,7 +241,11 @@ V192: A tagged release completes verification, immutable image publication, appr
 V193: Production WebAuthn and browser trust use `RP_ID=panel.umitylmz.com` with exact HTTPS RP/CORS/WebSocket origins; hostname migration documents password re-login and passkey re-registration.
 V194: The production signing certificate is backed up, valid beyond 2033-10-22, and registered with `dev.ilgax.vidi` for Android Developer Console full distribution before public APK publication.
 V195: Signed-release acceptance covers API 26 phone and API 35 Google Play tablet install, enrollment, monitored DNS, protection repair, Firebase lock replacement/unlock, offline reconciliation, screen-time pull, category policy, process death, and reboot recovery against the public gateway.
-V196: Every bundled Android visual is original or demonstrably licensed, contains no visible stock watermark, and remains below the repository's 500 KiB per-file limit; the local lock first frame uses a code-native Vidi placeholder.
+V196: Every bundled Android visual remains below the repository's 500 KiB per-file limit; the explicitly user-selected focus artwork is the documented exception to the prior originality and visible-watermark release requirement.
+V197: The Android status screen shows the monitoring-start action only for an enrolled device whose VPN is disconnected; while monitoring is active, the green status badge is the sole monitoring-active indicator.
+V198: Every Android build uses the explicitly selected legacy focus artwork for status/lock visuals and the selected black-and-gold crest for adaptive, round, and legacy launcher icons; notification small icons retain the Android-compatible monochrome Vidi glyph.
+V199: The selected launcher artwork keeps a 14dp horizontal safe-zone inset and equal 28dp total vertical inset, shifted 4dp upward with 10dp top and 18dp bottom, so Android icon masks do not over-crop the crest and name.
+V200: Android's DNS-only VPN blocks while its TUN interface is idle instead of polling, caches the enrolled device ID for DoH forwarding, and performs no unused DNS decode or per-query DataStore construction.
 
 §T
 id|status|task|cites
@@ -321,6 +327,11 @@ T75|x|harden Android camera, VPN-revocation, and boot lifecycle|V187,V188,V189,I
 T76|x|prepare Android v0.7.0 packaging, localization, toolchain, and strict release networking|V190,V191,C21,C22,I.android,I.ci
 T77|-|migrate production domains, WebAuthn, TLS, and release ordering|V184,V192,V193,V194,I.proxy,I.admin,I.core,I.ci,I.ops
 T78|-|complete signed production Android acceptance without premature publication|V191,V192,V195,I.android,I.ci,I.ops
+T79|x|hide the redundant active-monitoring action on Android|V197,I.android
+T80|x|use the user-selected legacy focus artwork throughout Android focus and lock screens|C23,V196,V198,I.android
+T81|x|use the user-selected black-and-gold crest for every Android launcher icon|C24,V196,V198,I.android
+T82|x|fit the selected launcher artwork inside Android icon masks|V199,I.android
+T83|x|minimize Android monitoring CPU, allocation, and storage-read overhead|V200,I.android
 
 §B
 id|date|cause|fix
@@ -540,3 +551,4 @@ B213|2026-08-02|the production runbook omitted five repository-level Firebase an
 B214|2026-08-02|the Day 2 Android source contract required the removed single-field lock observer, so it rejected the complete revisioned snapshot implementation and did not guard the new expiry invariant|V185,V186
 B215|2026-08-02|the Day 2 VPN repair-notification source contract asserted an obsolete local variable name instead of the repair content-intent behavior, producing a false regression after intent ownership was clarified|V187
 B216|2026-08-02|the lock first-frame placeholder was a 1.35 MB visibly watermarked stock image, blocking repository hooks and creating an unacceptable production licensing risk|V190,V191,V196
+B217|2026-08-02|the DNS-only VPN configured a non-blocking TUN fd but polled `FileInputStream.read` without backoff, consuming about 92% dispatcher CPU while idle and making monitoring battery-unsafe|V200

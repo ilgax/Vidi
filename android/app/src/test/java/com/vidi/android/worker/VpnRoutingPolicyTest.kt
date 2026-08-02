@@ -2,9 +2,15 @@ package com.vidi.android.worker
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VpnRoutingPolicyTest {
+    @Test
+    fun packetIoBlocksWhileTheDnsTunnelIsIdle() {
+        assertTrue(VpnRoutingPolicy.BLOCKING_IO)
+    }
+
     @Test
     fun routesOnlyVirtualDnsResolver() {
         assertEquals(

@@ -30,10 +30,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.xbill.DNS.Message
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.nio.ByteBuffer
 
 internal fun runVpnRevokeActions(
     stopVpn: () -> Unit,
@@ -98,6 +96,9 @@ class VidiVpnService : VpnService() {
 
     private var vpnInterface: ParcelFileDescriptor? = null
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val deviceStore by lazy { DeviceStore(this) }
+    @Volatile
+    private var cachedDeviceId: String? = null
     private var packetLoopRunning = false
     private lateinit var connectivityManager: ConnectivityManager
     @Volatile
@@ -120,6 +121,9 @@ class VidiVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        scope.launch {
+            deviceStore.deviceIdFlow.collect { cachedDeviceId = it }
+        }
         connectivityManager = getSystemService(ConnectivityManager::class.java)
         connectivityManager.registerDefaultNetworkCallback(networkCallback)
     }
@@ -148,7 +152,7 @@ class VidiVpnService : VpnService() {
                 .setSession(getString(R.string.vpn_session_name))
                 .addAddress(VpnRoutingPolicy.CLIENT_ADDRESS, 32)
                 .addDnsServer(VpnRoutingPolicy.DNS_ADDRESS)
-                .setBlocking(false)
+                .setBlocking(VpnRoutingPolicy.BLOCKING_IO)
                 .setMtu(1500)
 
             VpnRoutingPolicy.routes.forEach { route ->
@@ -183,15 +187,13 @@ class VidiVpnService : VpnService() {
         val fd = vpnInterface?.fileDescriptor ?: return@withContext
         val inputStream = FileInputStream(fd)
         val outputStream = FileOutputStream(fd)
-        val buffer = ByteBuffer.allocate(32767)
+        val buffer = ByteArray(32767)
 
         while (packetLoopRunning && isActive) {
             try {
-                val length = inputStream.read(buffer.array())
+                val length = inputStream.read(buffer)
                 if (length > 0) {
-                    buffer.limit(length)
-                    handlePacket(buffer.array().copyOf(length), outputStream)
-                    buffer.clear()
+                    handlePacket(buffer.copyOf(length), outputStream)
                 }
             } catch (e: Exception) {
                 if (packetLoopRunning) {
@@ -232,8 +234,6 @@ class VidiVpnService : VpnService() {
                     }
                     val payloadOffset = ihl + 8
                     val dnsPayload = packet.copyOfRange(payloadOffset, packet.size)
-                    val dnsMsg = Message(dnsPayload)
-
                     val responsePayload = forwardDoH(dnsPayload)
                     if (responsePayload != null) {
                         val responsePacket = buildDnsResponse(packet, ihl, srcPort, dstPort, responsePayload)
@@ -277,8 +277,9 @@ class VidiVpnService : VpnService() {
     // ── DNS Forwarding ──────────────────────────────────────────────────────
 
     private suspend fun forwardDoH(dnsPayload: ByteArray): ByteArray? {
-        val deviceStore = DeviceStore(this)
-        val deviceId = deviceStore.deviceIdFlow.first() ?: return null
+        val deviceId = cachedDeviceId
+            ?: deviceStore.deviceIdFlow.first()?.also { cachedDeviceId = it }
+            ?: return null
         val baseUrl = com.vidi.android.BuildConfig.API_BASE_URL
 
         val reqBody = dnsPayload.toRequestBody("application/dns-message".toMediaType())

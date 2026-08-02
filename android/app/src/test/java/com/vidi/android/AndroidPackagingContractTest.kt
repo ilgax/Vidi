@@ -53,27 +53,37 @@ class AndroidPackagingContractTest {
     }
 
     @Test
-    fun launcherAssetsIncludeAdaptiveRoundAndMonochromeDefinitions() {
+    fun launcherAssetsUseTheSelectedAppIconAcrossApiLevels() {
         val adaptive = appFile("src/main/res/mipmap-anydpi-v26/ic_launcher.xml")
         val round = appFile("src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml")
+        val legacy = appFile("src/main/res/mipmap-anydpi/ic_launcher.xml")
+        val legacyRound = appFile("src/main/res/mipmap-anydpi/ic_launcher_round.xml")
+        val artwork = appFile("src/main/res/drawable/ic_launcher_artwork.xml")
+        val appIcon = appFile("src/main/res/drawable-nodpi/app_icon.jpg")
 
         assertTrue(adaptive.isFile)
         assertTrue(round.isFile)
-        assertTrue(adaptive.readText().contains("monochrome"))
-        assertTrue(round.readText().contains("monochrome"))
-        assertTrue(appFile("src/main/res/drawable/ic_launcher_foreground.xml").isFile)
-        assertTrue(appFile("src/main/res/drawable/ic_launcher_monochrome.xml").isFile)
+        assertTrue(legacy.isFile)
+        assertTrue(legacyRound.isFile)
+        assertTrue(adaptive.readText().contains("@drawable/ic_launcher_artwork"))
+        assertTrue(round.readText().contains("@drawable/ic_launcher_artwork"))
+        assertTrue(artwork.readText().contains("@drawable/app_icon"))
+        assertTrue(artwork.readText().contains("android:top=\"10dp\""))
+        assertTrue(artwork.readText().contains("android:bottom=\"18dp\""))
+        assertTrue(artwork.readText().contains("android:left=\"14dp\""))
+        assertTrue(artwork.readText().contains("android:right=\"14dp\""))
+        assertTrue(appIcon.isFile)
+        assertTrue(appIcon.length() <= 500 * 1024)
         assertTrue(appFile("src/main/res/drawable/ic_stat_vidi.xml").isFile)
     }
 
     @Test
-    fun bundledFocusPlaceholderIsCodeNativeAndRepositorySized() {
-        val placeholder = appFile("src/main/res/drawable/focus_image.xml")
+    fun bundledFocusArtworkIsRepositorySizedAndSharedByEveryBuild() {
+        val artwork = appFile("src/main/res/drawable-nodpi/focus_image.jpg")
 
-        assertTrue(placeholder.isFile)
-        assertTrue(placeholder.length() <= 500 * 1024)
-        assertTrue(placeholder.readText().contains("<vector"))
-        assertFalse(appFile("src/main/res/drawable-nodpi/focus_image.png").exists())
+        assertTrue(artwork.isFile)
+        assertTrue(artwork.length() <= 500 * 1024)
+        assertFalse(appFile("src/debug/res/drawable-nodpi/focus_image.jpg").exists())
     }
 
     @Test
@@ -86,6 +96,10 @@ class AndroidPackagingContractTest {
         val boot = appFile("src/main/java/com/vidi/android/worker/BootCompletedReceiver.kt").readText()
 
         assertTrue(vpn.contains("HeartbeatWorker.triggerNow(applicationContext)"))
+        assertTrue(vpn.contains(".setBlocking(VpnRoutingPolicy.BLOCKING_IO)"))
+        assertFalse(vpn.contains(".setBlocking(false)"))
+        assertTrue(vpn.contains("private var cachedDeviceId: String? = null"))
+        assertFalse(vpn.contains("val dnsMsg = Message(dnsPayload)"))
         assertTrue(vpn.contains("vpn_repair_notification_revoke_text"))
         assertTrue(vpn.contains("cancel(VPN_REPAIR_NOTIFICATION_ID)"))
         assertFalse(vpn.contains("LockActivity"))
