@@ -8,8 +8,8 @@ on:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME_PREFIX: ghcr.io/${{ github.repository_owner }}/vidi
-  ANDROID_RELEASE_VERSION: "1.0.1"
-  ANDROID_RELEASE_VERSION_CODE: "1001"
+  ANDROID_RELEASE_VERSION: "1.0.2"
+  ANDROID_RELEASE_VERSION_CODE: "1002"
   PRODUCTION_PANEL_URL: https://panel.umitylmz.com
   PRODUCTION_MDM_URL: https://mdm.umitylmz.com
 
@@ -238,6 +238,7 @@ jobs:
           test -n "$actual_cert"
           if [[ "$actual_cert" != "$expected_cert" ]]; then
             echo "APK signing certificate does not match ANDROID_RELEASE_CERT_SHA256" >&2
+            echo "Actual APK signing certificate SHA-256: $actual_cert" >&2
             exit 1
           fi
           dex_dir="$(mktemp -d)"
