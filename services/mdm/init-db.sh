@@ -34,6 +34,16 @@ validate_identifier NANOMDM_READER_USER "$reader_role"
 require_secret NANOMDM_POSTGRES_PASSWORD "$runtime_password"
 require_secret NANOMDM_READER_PASSWORD "$reader_password"
 
+ready_attempt=0
+until pg_isready --dbname=postgres --quiet; do
+    ready_attempt=$((ready_attempt + 1))
+    if [ "$ready_attempt" -ge 60 ]; then
+        echo "PostgreSQL did not become ready for NanoMDM initialization within 120 seconds" >&2
+        exit 1
+    fi
+    sleep 2
+done
+
 psql --dbname=postgres --set=ON_ERROR_STOP=1 \
     --set=runtime_role="$runtime_role" \
     --set=runtime_password="$runtime_password" \
