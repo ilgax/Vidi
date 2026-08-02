@@ -278,6 +278,9 @@ def test_nanomdm_uses_separate_initialized_database():
     assert "NANOMDM_READER_USER" in core
     assert "NANOMDM_READER_PASSWORD" in core
     assert "/build/storage/pgsql/schema.sql" in dockerfile
+    assert "until pg_isready --dbname=postgres --quiet" in init_script
+    assert 'ready_attempt" -ge 60' in init_script
+    assert "within 120 seconds" in init_script
     assert "--single-transaction" in init_script
     assert "nanomdm_schema_meta" in init_script
     assert (
@@ -426,8 +429,8 @@ def test_tagged_release_requires_signed_production_android_artifact():
         'buildConfigField("String", "API_BASE_URL", "\\"https://panel.umitylmz.com/\\"")'
         in gradle
     )
-    assert "versionCode = 1005" in gradle
-    assert 'versionName = "1.0.5"' in gradle
+    assert "versionCode = 1006" in gradle
+    assert 'versionName = "1.0.6"' in gradle
     assert "ANDROID_RELEASE_CERT_SHA256" in workflow
     assert "Actual APK signing certificate SHA-256: $actual_cert" in workflow
     assert workflow.count("java-version: '17'") >= 2
