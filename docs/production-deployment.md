@@ -77,11 +77,11 @@ git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
 
-For v1.0.10, the only publishable tag is `v1.0.10`; the APK carries version name `1.0.10`, version code `1010`, and Android 13/API 33 minimum. The workflow verifies the signed APK and Firebase package, publishes immutable semver/SHA image tags, deploys, and runs public smoke checks. On private-repository plans without required-reviewer protection, the workflow checksum-verifies the APK but does not publish a GitHub Release. After installing and testing that exact artifact on API 33 and API 35 devices, publish it manually with its recorded checksum; deployment never counts as device acceptance.
+For v1.0.11, the only publishable tag is `v1.0.11`; the APK carries version name `1.0.11`, version code `1011`, and Android 13/API 33 minimum. The workflow verifies the signed APK and Firebase package, publishes immutable semver/SHA image tags, deploys, and runs public smoke checks. On private-repository plans without required-reviewer protection, the workflow checksum-verifies the APK but does not publish a GitHub Release. After installing and testing that exact artifact on API 33 and API 35 devices, publish it manually with its recorded checksum; deployment never counts as device acceptance.
 
 pre-deploy backup: before approving `production`, create and verify a fresh encrypted database backup and record its snapshot ID. Do not approve a deployment without a recoverable backup, a matching release tag, and a registered signing certificate.
 
-If health checks fail, the deployment script returns containers to the preceding tagged release and restores the database revision only when it can prove the target is safe. To intentionally roll back server code, re-run deployment for the older tag. APK rollback is forward-only: Android does not accept a lower version code, so ship and distribute a newer repair APK; do not attempt to downgrade an installed `1.0.10` APK.
+If health checks fail, the deployment script returns containers to the preceding tagged release and restores the database revision only when it can prove the target is safe. To intentionally roll back server code, re-run deployment for the older tag. APK rollback is forward-only: Android does not accept a lower version code, so ship and distribute a newer repair APK; do not attempt to downgrade an installed `1.0.11` APK.
 
 ## Public domains, WebAuthn, and edge settings
 
@@ -102,6 +102,8 @@ Production uses these exact public contracts:
 Compose supplies the production Core default `WS_ALLOWED_ORIGINS=https://panel.umitylmz.com`. Core rejects browser origins when the allow-list is unset; `scripts/dev.ps1` explicitly supplies the two localhost origins for development.
 
 Create explicit DNS records for both hosts pointing to the production origin. The Cloudflare wildcard redirect must exclude both `panel.umitylmz.com` and `mdm.umitylmz.com`; do not rely on the wildcard redirect for either host. Use TLS mode **Full (strict)**, enable WebSockets, and configure the API, WebSocket, DoH (`/dns-query`), and health routes as uncached. The Nginx configuration emits `Cache-Control: no-store` and disables proxy caching for these production paths.
+
+`panel.umitylmz.com` may use Cloudflare proxying. Nginx restores `CF-Connecting-IP` only from Cloudflare's published proxy ranges before applying rate limits or forwarding requests to Core, so device VPN scoring uses the visitor address rather than a Cloudflare ASN. Keep `mdm.umitylmz.com` DNS-only because its MDM client-certificate flow must terminate at the origin. When Cloudflare publishes changed ranges, update `services/proxy/vidi.conf` from <https://www.cloudflare.com/ips/> before deployment.
 
 The hostname migration invalidates the old browser origin for WebAuthn. Operators must ask every teacher to sign in with their password at the new panel, register a new passkey, and only then remove the old passkey; existing passkeys are not silently portable across origins.
 

@@ -597,6 +597,23 @@ def test_release_toolchain_and_operator_contract_are_pinned():
     assert "/etc/letsencrypt/live/panel.umitylmz.com" in proxy_runbook
 
 
+def test_proxy_restores_cloudflare_visitor_ip_only_from_trusted_ranges():
+    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+
+    assert "real_ip_header CF-Connecting-IP;" in proxy
+    assert "real_ip_recursive on;" in proxy
+    for cidr in (
+        "173.245.48.0/20",
+        "131.0.72.0/22",
+        "2400:cb00::/32",
+        "2c0f:f248::/32",
+    ):
+        assert f"set_real_ip_from {cidr};" in proxy
+    assert proxy.index("real_ip_header CF-Connecting-IP;") < proxy.index(
+        "limit_req_zone $binary_remote_addr"
+    )
+
+
 def test_backup_job_has_full_recovery_inputs_and_no_private_age_identity():
     compose = COMPOSE_FILE.read_text(encoding="utf-8")
     backup = compose.split("\n  backup:\n", 1)[1].split("\nnetworks:\n", 1)[0]
