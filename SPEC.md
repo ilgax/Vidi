@@ -271,6 +271,7 @@ V220: Production PostgreSQL drops all capabilities and adds back only the Day 2-
 V221: NanoMDM database initialization independently waits up to 120 seconds for PostgreSQL readiness, then fails closed with a credential-free diagnostic instead of racing a recreated healthy dependency.
 V222: Production DNS keeps its fail-closed category-index health probe but grants at least 60 seconds of startup grace so the pinned index can be validated on the 4 GB production host before Compose counts probe failures.
 V223: A device with fresh DNS activity clears its derived `silent` status and resolves its open silent alert; failed iOS MDM lock construction, transport, or non-2xx enqueue is reported as pending reconciliation rather than success.
+V224: The hidden Android developer panel uses only developer-local static text, has no `diagnostic_*` Android resources, and never closes automatically after denied authentication.
 
 §T
 id|status|task|cites
@@ -603,3 +604,4 @@ B235|2026-08-03|a focused Windows Android verification used CMD-style `JAVA_HOME
 B236|2026-08-03|silent scoring never recovered device status after DNS activity resumed, while iOS MDM lock failures were swallowed and shown as successful locks|V223
 B237|2026-08-03|the Android command-readiness toast change omitted its closing call delimiter, so the dashboard type gate failed before build output|none
 B238|2026-08-03|the dashboard represented Firebase acceptance as a completed Android lock even though unmanaged Android applies the persisted command asynchronously and may need device-side repair|V110,V114
+B239|2026-08-03|the hidden developer panel stored developer-only copy in every Android locale and auto-finished two seconds after denied authentication, making the panel appear to close immediately|V224

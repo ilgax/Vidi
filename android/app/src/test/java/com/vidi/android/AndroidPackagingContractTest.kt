@@ -124,66 +124,16 @@ class AndroidPackagingContractTest {
     }
 
     @Test
-    fun diagnosticUiTextIsResourceBackedAndLocalized() {
+    fun diagnosticUiTextIsDeveloperOnlyAndDoesNotAutoClose() {
         val diagnostic = appFile("src/main/java/com/vidi/android/ui/DiagnosticActivity.kt").readText()
         val fallback = stringKeys(appFile("src/main/res/values/strings.xml"))
         val english = stringKeys(appFile("src/main/res/values-en/strings.xml"))
         val turkish = stringKeys(appFile("src/main/res/values-tr/strings.xml"))
-        val diagnosticKeys = setOf(
-            "diagnostic_password_prompt",
-            "diagnostic_terminal_unauthorized",
-            "diagnostic_passphrase_required",
-            "diagnostic_access_denied",
-            "diagnostic_second_factor_required",
-            "diagnostic_pin_prompt",
-            "diagnostic_attempts_remaining",
-            "diagnostic_dev_portal_label",
-            "diagnostic_developer_console_title",
-            "diagnostic_version",
-            "diagnostic_dev_mode_title",
-            "diagnostic_dev_mode_subtitle",
-            "diagnostic_dev_mode_active",
-            "diagnostic_dev_mode_inactive",
-            "diagnostic_dev_mode_enabled",
-            "diagnostic_dev_mode_disabled",
-            "diagnostic_backend_error",
-            "diagnostic_network_error",
-            "diagnostic_device_info_title",
-            "diagnostic_device_id_label",
-            "diagnostic_api_base_label",
-            "diagnostic_backend_scoring_label",
-            "diagnostic_backend_scoring_suppressed",
-            "diagnostic_backend_scoring_active",
-            "diagnostic_unassigned",
-        )
-        assertTrue(fallback.containsAll(diagnosticKeys))
-        assertTrue(english.containsAll(diagnosticKeys))
-        assertTrue(turkish.containsAll(diagnosticKeys))
-
-        listOf(
-            "whatever you do at the crossroads",
-            "Unauthorized access detected",
-            "Developer passphrase required",
-            "ACCESS DENIED. TERMINATING",
-            "Second factor required",
-            "Enter 5-digit developer PIN",
-            "attempt(s) remaining",
-            "// DEV PORTAL",
-            "Vidi Developer Console",
-            "Bypass Vidi VPN & suppress all scoring alerts",
-            "scoring suppressed",
-            "Dev mode enabled. Vidi VPN stopped.",
-            "Dev mode disabled.",
-            "Backend error",
-            "Network error:",
-            "Device Info",
-            "Device ID",
-            "API Base",
-            "Backend scoring",
-            "SUPPRESSED",
-        ).forEach { literal ->
-            assertFalse("Diagnostic literal remains: $literal", diagnostic.contains(literal))
-        }
+        assertFalse(diagnostic.contains("R.string.diagnostic_"))
+        assertFalse(diagnostic.contains("delay(2000); finish()"))
+        assertFalse(fallback.any { it.startsWith("diagnostic_") })
+        assertFalse(english.any { it.startsWith("diagnostic_") })
+        assertFalse(turkish.any { it.startsWith("diagnostic_") })
     }
 
     private fun stringKeys(file: File): Set<String> =
