@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 COMPOSE_FILE = Path(__file__).resolve().parents[3] / "docker-compose.yml"
@@ -429,8 +430,12 @@ def test_tagged_release_requires_signed_production_android_artifact():
         'buildConfigField("String", "API_BASE_URL", "\\"https://panel.umitylmz.com/\\"")'
         in gradle
     )
-    assert "versionCode = 1009" in gradle
-    assert 'versionName = "1.0.9"' in gradle
+    release_version = re.search(r'ANDROID_RELEASE_VERSION: "([^"]+)"', workflow)
+    release_code = re.search(r'ANDROID_RELEASE_VERSION_CODE: "(\d+)"', workflow)
+    assert release_version is not None
+    assert release_code is not None
+    assert f"versionCode = {release_code.group(1)}" in gradle
+    assert f'versionName = "{release_version.group(1)}"' in gradle
     assert "ANDROID_RELEASE_CERT_SHA256" in workflow
     assert "Actual APK signing certificate SHA-256: $actual_cert" in workflow
     assert workflow.count("java-version: '17'") >= 2
