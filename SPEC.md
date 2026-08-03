@@ -270,6 +270,7 @@ V219: Dashboard source-contract tests require dashboard-owned files in both a fu
 V220: Production PostgreSQL drops all capabilities and adds back only the Day 2-proven entrypoint set required to own its data directory and switch to the unprivileged `postgres` user.
 V221: NanoMDM database initialization independently waits up to 120 seconds for PostgreSQL readiness, then fails closed with a credential-free diagnostic instead of racing a recreated healthy dependency.
 V222: Production DNS keeps its fail-closed category-index health probe but grants at least 60 seconds of startup grace so the pinned index can be validated on the 4 GB production host before Compose counts probe failures.
+V223: A device with fresh DNS activity clears its derived `silent` status and resolves its open silent alert; failed iOS MDM lock construction, transport, or non-2xx enqueue is reported as pending reconciliation rather than success.
 
 §T
 id|status|task|cites
@@ -599,3 +600,6 @@ B232|2026-08-03|production PostgreSQL dropped every capability, preventing its o
 B233|2026-08-03|during the first healthy PostgreSQL recreation, Compose launched the one-shot NanoMDM initializer inside a brief connection-refused window despite its health dependency, leaving every downstream service unstarted|V2,V221
 B234|2026-08-03|the production DNS healthcheck allowed only five seconds of startup grace while the pinned category index took about 38 seconds to open on the production VPS, so Compose aborted an otherwise healthy deployment|V133,V222
 B235|2026-08-03|a focused Windows Android verification used CMD-style `JAVA_HOME` assignment through a PowerShell-backed runner and silently selected unsupported JDK 25|V141
+B236|2026-08-03|silent scoring never recovered device status after DNS activity resumed, while iOS MDM lock failures were swallowed and shown as successful locks|V223
+B237|2026-08-03|the Android command-readiness toast change omitted its closing call delimiter, so the dashboard type gate failed before build output|none
+B238|2026-08-03|the dashboard represented Firebase acceptance as a completed Android lock even though unmanaged Android applies the persisted command asynchronously and may need device-side repair|V110,V114

@@ -684,11 +684,18 @@ async function lockDevice() {
     toast.add(
       data.data.command_delivery === 'pending_reconciliation'
         ? t('device_detail.script.lock_pending')
-        : t('device_detail.script.locked'),
+        : t('device_detail.script.lock_sent'),
       data.data.command_delivery === 'pending_reconciliation' ? 'info' : 'success',
     )
   } catch (e: any) {
-    toast.add(t('device_detail.script.err_lock'))
+    const reason = typeof e?.response?.data === 'string' ? e.response.data : ''
+    toast.add(
+      reason.includes('has not registered a Firebase push token')
+        ? t('device_detail.script.err_lock_push_token')
+        : reason.includes('Firebase messaging is unavailable')
+          ? t('device_detail.script.err_lock_firebase')
+          : t('device_detail.script.err_lock'),
+    )
   } finally {
     locking.value = false
   }
@@ -728,11 +735,18 @@ async function unlockDevice() {
     toast.add(
       data.data.command_delivery === 'pending_reconciliation'
         ? t('device_detail.script.unlock_pending')
-        : t('device_detail.script.unlocked'),
+        : t('device_detail.script.unlock_sent'),
       data.data.command_delivery === 'pending_reconciliation' ? 'info' : 'success',
     )
   } catch (e: any) {
-    toast.add(t('device_detail.script.err_unlock'))
+    const reason = typeof e?.response?.data === 'string' ? e.response.data : ''
+    toast.add(
+      reason.includes('has not registered a Firebase push token')
+        ? t('device_detail.script.err_lock_push_token')
+        : reason.includes('Firebase messaging is unavailable')
+          ? t('device_detail.script.err_lock_firebase')
+          : t('device_detail.script.err_unlock'),
+    )
   } finally {
     locking.value = false
   }

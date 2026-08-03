@@ -113,10 +113,12 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 	// 4. DNS silence — use per-device grace_period_mins from DB
 	isInActive, err := isStudentInActiveHours(ctx, studentID)
 	if err == nil && isInActive {
-		isSilent, _ := isDeviceSilent(ctx, deviceID, graceMins)
+		isSilent, silenceErr := isDeviceSilent(ctx, deviceID, graceMins)
 		if isSilent {
 			score += scoreDnsSilence
 			alertType = "silent"
+		} else if silenceErr == nil {
+			recoverSilentDevice(ctx, deviceID, studentID)
 		}
 	}
 
@@ -162,6 +164,30 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 	BroadcastAlert(ctx, studentID, alertID, deviceID, alertType, score, now)
 
 	return score, nil
+}
+
+// recoverSilentDevice clears the derived silent state as soon as DNS activity
+// returns, allowing a later silence period to create a new alert.
+func recoverSilentDevice(ctx context.Context, deviceID, studentID uuid.UUID) {
+	if _, err := db.Pool.Exec(ctx,
+		"UPDATE devices SET status = 'active' WHERE id = $1 AND status = 'silent'", deviceID,
+	); err != nil {
+		slog.Error("scoring: recover silent device status failed", "device_id", deviceID, "err", err)
+		return
+	}
+
+	var alertID uuid.UUID
+	now := time.Now()
+	err := db.Pool.QueryRow(ctx,
+		`UPDATE alerts SET resolved_at = $2
+		 WHERE device_id = $1 AND type = 'silent' AND resolved_at IS NULL
+		 RETURNING id`, deviceID, now,
+	).Scan(&alertID)
+	if err == nil {
+		broadcastAlertResolved(ctx, studentID, deviceID, alertID, now)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		slog.Error("scoring: resolve silent alert failed", "device_id", deviceID, "err", err)
+	}
 }
 
 func isStudentInActiveHours(ctx context.Context, studentID uuid.UUID) (bool, error) {

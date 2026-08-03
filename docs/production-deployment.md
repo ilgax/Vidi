@@ -12,6 +12,15 @@ On the production server, create a dedicated non-root deploy user with access to
 - `certs/vidi_ca.key`
 - the Let's Encrypt directory mounted by Compose
 
+Core runs as UID/GID `65534` and reads `fcm_credentials.json` through a
+read-only bind mount. Keep the credential owned by root, readable by that
+group, and inaccessible to other users:
+
+```bash
+sudo chown root:65534 /opt/vidi/fcm_credentials.json
+sudo chmod 640 /opt/vidi/fcm_credentials.json
+```
+
 The deploy user needs permission to pull the private GHCR packages. Log in once as that user with a GitHub fine-grained personal access token limited to read-only `Packages` access:
 
 ```bash
@@ -52,16 +61,27 @@ Do not omit the fingerprint: it prevents the CI job from accepting an unexpected
 
 ## Release and rollback
 
+Use the deployment script for every production service recreation. Plain
+`docker compose up` does not load `.deploy/image-tag.env`; it falls back to
+`VIDI_IMAGE_TAG=latest` and can combine an old image with the release Compose
+file. For diagnostics that require Compose, export the active release tag
+first:
+
+```bash
+export VIDI_IMAGE_TAG="$(sed -n 's/^VIDI_IMAGE_TAG=//p' .deploy/image-tag.env)"
+docker compose ps
+```
+
 ```bash
 git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
 
-For v1.0.7, the only publishable tag is `v1.0.7`; the APK carries version name `1.0.7`, version code `1007`, and Android 13/API 33 minimum. The workflow verifies the signed APK and Firebase package, publishes immutable semver/SHA image tags, deploys, and runs public smoke checks. On private-repository plans without required-reviewer protection, the workflow checksum-verifies the APK but does not publish a GitHub Release. After installing and testing that exact artifact on API 33 and API 35 devices, publish it manually with its recorded checksum; deployment never counts as device acceptance.
+For v1.0.8, the only publishable tag is `v1.0.8`; the APK carries version name `1.0.8`, version code `1008`, and Android 13/API 33 minimum. The workflow verifies the signed APK and Firebase package, publishes immutable semver/SHA image tags, deploys, and runs public smoke checks. On private-repository plans without required-reviewer protection, the workflow checksum-verifies the APK but does not publish a GitHub Release. After installing and testing that exact artifact on API 33 and API 35 devices, publish it manually with its recorded checksum; deployment never counts as device acceptance.
 
 pre-deploy backup: before approving `production`, create and verify a fresh encrypted database backup and record its snapshot ID. Do not approve a deployment without a recoverable backup, a matching release tag, and a registered signing certificate.
 
-If health checks fail, the deployment script returns containers to the preceding tagged release and restores the database revision only when it can prove the target is safe. To intentionally roll back server code, re-run deployment for the older tag. APK rollback is forward-only: Android does not accept a lower version code, so ship and distribute a newer repair APK; do not attempt to downgrade an installed `1.0.7` APK.
+If health checks fail, the deployment script returns containers to the preceding tagged release and restores the database revision only when it can prove the target is safe. To intentionally roll back server code, re-run deployment for the older tag. APK rollback is forward-only: Android does not accept a lower version code, so ship and distribute a newer repair APK; do not attempt to downgrade an installed `1.0.8` APK.
 
 ## Public domains, WebAuthn, and edge settings
 
