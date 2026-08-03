@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestEnvIntDefault(t *testing.T) {
@@ -257,6 +258,25 @@ func TestScoreCheckinNilIPInfo(t *testing.T) {
 	}
 	if score != 0 {
 		t.Errorf("expected score 0 with nil IP info, got %d", score)
+	}
+}
+
+func TestRecoverSilentDeviceRestoresActiveStatus(t *testing.T) {
+	origPool := db.Pool
+	defer func() { db.Pool = origPool }()
+
+	var statusUpdate string
+	db.Pool = &MockDB{
+		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+			statusUpdate = sql
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+		queryRowScanFn: func(_ ...any) error { return pgx.ErrNoRows },
+	}
+
+	recoverSilentDevice(context.Background(), uuid.New(), uuid.New())
+	if !strings.Contains(statusUpdate, "status = 'active'") {
+		t.Fatalf("expected silent recovery to restore active status, query: %s", statusUpdate)
 	}
 }
 

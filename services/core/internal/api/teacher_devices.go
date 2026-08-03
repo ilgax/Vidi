@@ -296,10 +296,15 @@ func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "device not found", http.StatusNotFound)
 		return
 	}
-	if platform == "android" &&
-		(pushToken == nil || *pushToken == "" || !firebaseCommandReady()) {
-		http.Error(w, "device is not ready for Firebase commands", http.StatusConflict)
-		return
+	if platform == "android" {
+		if pushToken == nil || *pushToken == "" {
+			http.Error(w, "android device has not registered a Firebase push token", http.StatusConflict)
+			return
+		}
+		if !firebaseCommandReady() {
+			http.Error(w, "Firebase messaging is unavailable", http.StatusConflict)
+			return
+		}
 	}
 
 	var lockRevision int64
@@ -378,10 +383,15 @@ func HandleTeacherUnlockDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "device not found", http.StatusNotFound)
 		return
 	}
-	if platform == "android" &&
-		(pushToken == nil || *pushToken == "" || !firebaseCommandReady()) {
-		http.Error(w, "device is not ready for Firebase commands", http.StatusConflict)
-		return
+	if platform == "android" {
+		if pushToken == nil || *pushToken == "" {
+			http.Error(w, "android device has not registered a Firebase push token", http.StatusConflict)
+			return
+		}
+		if !firebaseCommandReady() {
+			http.Error(w, "Firebase messaging is unavailable", http.StatusConflict)
+			return
+		}
 	}
 
 	var lockRevision int64
@@ -458,7 +468,7 @@ func sendDeviceLockCommand(
 		req, err := newHTTPRequest(ctx, http.MethodPost, url, nil)
 		if err != nil {
 			slog.Error("lock: build MDM request failed", "err", err)
-			return nil
+			return fmt.Errorf("build MDM lock request: %w", err)
 		}
 		if nanomdmApiKey != "" {
 			req.SetBasicAuth("nanomdm", nanomdmApiKey)
@@ -466,9 +476,12 @@ func sendDeviceLockCommand(
 		resp, err := mdmHTTPClient.Do(req)
 		if err != nil {
 			slog.Error("lock: MDM enqueue failed", "udid", udid, "err", err)
-			return nil
+			return fmt.Errorf("enqueue MDM lock: %w", err)
 		}
 		_ = resp.Body.Close()
+		if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+			return fmt.Errorf("enqueue MDM lock: unexpected status %s", resp.Status)
+		}
 		slog.Info("lock: MDM DeviceLock enqueued", "udid", udid)
 
 	case "android":

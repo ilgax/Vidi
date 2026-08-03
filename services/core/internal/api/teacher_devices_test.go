@@ -568,6 +568,13 @@ func TestLockDevice_OK_Indefinite(t *testing.T) {
 func TestLockDevice_OK_WithDuration(t *testing.T) {
 	devID := uuid.New()
 	stuID := uuid.New()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	oldMDMURL := nanomdmApiUrl
+	nanomdmApiUrl = srv.URL
+	t.Cleanup(func() { nanomdmApiUrl = oldMDMURL })
 	old := db.Pool
 	db.Pool = &MockDB{
 		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
@@ -619,6 +626,7 @@ func TestLockDevice_AndroidWithoutPushToken(t *testing.T) {
 	HandleTeacherLockDevice(rec, req)
 
 	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Contains(t, rec.Body.String(), "has not registered a Firebase push token")
 	assert.False(t, execCalled)
 }
 
@@ -652,6 +660,7 @@ func TestLockDevice_V120FirebaseUnavailableDoesNotMutateState(t *testing.T) {
 	HandleTeacherLockDevice(rec, req)
 
 	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Contains(t, rec.Body.String(), "Firebase messaging is unavailable")
 	assert.Equal(t, 1, queryCalls)
 }
 
@@ -1012,8 +1021,7 @@ func TestSendDeviceLockCommand_iOS_RequestBuildError(t *testing.T) {
 	}
 	defer func() { newHTTPRequest = old }()
 
-	// Must not panic.
-	_ = sendDeviceLockCommand(context.Background(), "udid", "ios", nil, time.Now(), nil, nil, 1)
+	assert.Error(t, sendDeviceLockCommand(context.Background(), "udid", "ios", nil, time.Now(), nil, nil, 1))
 }
 
 func TestSendDeviceLockCommand_iOS_HTTPError(t *testing.T) {
@@ -1026,8 +1034,20 @@ func TestSendDeviceLockCommand_iOS_HTTPError(t *testing.T) {
 	nanomdmApiUrl = url
 	defer func() { nanomdmApiUrl = old }()
 
-	// Should log the error and return without panicking.
-	_ = sendDeviceLockCommand(context.Background(), "udid-ios", "ios", nil, time.Now(), nil, nil, 1)
+	assert.Error(t, sendDeviceLockCommand(context.Background(), "udid-ios", "ios", nil, time.Now(), nil, nil, 1))
+}
+
+func TestSendDeviceLockCommand_iOS_HTTPStatusError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	old := nanomdmApiUrl
+	nanomdmApiUrl = srv.URL
+	t.Cleanup(func() { nanomdmApiUrl = old })
+
+	assert.Error(t, sendDeviceLockCommand(context.Background(), "udid-ios", "ios", nil, time.Now(), nil, nil, 1))
 }
 
 func TestSendDeviceLockCommand_iOS_WithAPIKey(t *testing.T) {
