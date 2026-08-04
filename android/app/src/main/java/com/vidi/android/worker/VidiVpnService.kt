@@ -29,6 +29,7 @@ import android.os.UserManager
 import com.vidi.android.data.local.USER_SWITCH_SOURCE_BROADCAST
 import com.vidi.android.data.local.UserSwitchRecorder
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -38,6 +39,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal fun runVpnRevokeActions(
     stopVpn: () -> Unit,
@@ -110,6 +112,7 @@ class VidiVpnService : VpnService() {
     }
 
     private var vpnInterface: ParcelFileDescriptor? = null
+    private var tunWriter: FileOutputStream? = null
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val deviceStore by lazy { DeviceStore(this) }
     @Volatile
@@ -119,6 +122,14 @@ class VidiVpnService : VpnService() {
     @Volatile
     private var lastRecoveryCheckinAt = 0L
     private var userSwitchReceiver: BroadcastReceiver? = null
+    private val dohWorkers = mutableListOf<Job>()
+    private val tunWriteLock = Any()
+    private val stopping = AtomicBoolean(false)
+    // Bounded channel between the TUN reader and the DoH worker pool. A full
+    // channel drops the newest query (caller resolver retries) rather than
+    // blocking the reader loop.
+    private val dohChannel: Channel<DnsPacketAction.ForwardDns> =
+        Channel(capacity = VpnWorkerPolicy.DOH_QUEUE_CAPACITY)
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return
@@ -201,8 +212,9 @@ class VidiVpnService : VpnService() {
                 }
             }
 
+            startWorkerPool()
             scope.launch {
-                processPackets()
+                readPackets()
             }
         } catch (e: Exception) {
             Log.e("VidiVpn", "Failed to start VPN", e)
@@ -210,69 +222,125 @@ class VidiVpnService : VpnService() {
         }
     }
 
-    private suspend fun processPackets() = withContext(Dispatchers.IO) {
-        val fd = vpnInterface?.fileDescriptor ?: return@withContext
-        val inputStream = FileInputStream(fd)
-        val outputStream = FileOutputStream(fd)
-        val buffer = ByteArray(32767)
-
-        while (packetLoopRunning && isActive) {
-            try {
-                val length = inputStream.read(buffer)
-                if (length > 0) {
-                    handlePacket(buffer.copyOf(length), outputStream)
-                }
-            } catch (e: Exception) {
-                if (packetLoopRunning) {
-                    Log.e("VidiVpn", "Error reading packet", e)
-                }
+    private fun startWorkerPool() {
+        dohWorkers.clear()
+        repeat(VpnWorkerPolicy.DOH_WORKER_COUNT) {
+            dohWorkers += scope.launch(Dispatchers.IO) {
+                dohWorkerLoop()
             }
         }
     }
 
-    // IPv4-only packet handler. IPv6 is intentionally not configured on the
-    // VPN interface (no IPv6 address, DNS, or routes) so the OS keeps IPv6
-    // traffic on the physical interface. Any IPv6 packets that still arrive
-    // on the TUN fd are silently dropped here.
-    // Rationale: Turkish mobile/school networks are overwhelmingly IPv4.
-    // Adding IPv6 parsing would require ICMPv6 NDP, different header layout,
-    // and a separate test matrix — high risk for near-zero benefit.
-    private suspend fun handlePacket(packet: ByteArray, outputStream: FileOutputStream) {
-        try {
-            val version = (packet[0].toInt() and 0xF0) shr 4
-            if (version != 4) {
-                if (BuildConfig.DEBUG) Log.d("VidiVpn", "Dropping non-IPv4 packet (version=$version) — IPv6 not supported")
-                return
-            }
+    /**
+     * Blocks reading the TUN fd, classifying every packet without doing
+     * network I/O, and hands DNS queries to the bounded worker-pool channel.
+     * A full channel drops the newest query (resolver retransmits) instead of
+     * blocking the reader, so one slow DoH call can never stall all DNS.
+     * Non-DNS packets are answered inline; writes to the TUN fd are serialized
+     * by tunWriteLock against the worker pool.
+     */
+    private fun readPackets() {
+        val fd = vpnInterface?.fileDescriptor ?: return
+        val inputStream = FileInputStream(fd)
+        tunWriter = FileOutputStream(fd)
+        val buffer = ByteArray(VpnWorkerPolicy.READ_BUFFER_SIZE)
 
-            val ihl = (packet[0].toInt() and 0x0F) * 4
-            if (ihl < 20 || ihl > packet.size) return
-            val totalLen = ((packet[2].toInt() and 0xFF) shl 8) or (packet[3].toInt() and 0xFF)
-            if (totalLen in 1..<ihl) return
-            val protocol = packet[9].toInt()
-            val srcPort = ((packet[ihl].toInt() and 0xFF) shl 8) or (packet[ihl + 1].toInt() and 0xFF)
-            val dstPort = ((packet[ihl + 2].toInt() and 0xFF) shl 8) or (packet[ihl + 3].toInt() and 0xFF)
-
-            when (protocol) {
-                17 -> {
-                    if (dstPort != 53) {
-                        outputStream.write(buildIcmpPortUnreachable(packet, ihl))
-                        return
+        while (packetLoopRunning && !stopping.get()) {
+            try {
+                val length = inputStream.read(buffer)
+                if (length <= 0) continue
+                val packet = buffer.copyOf(length)
+                when (val action = DnsPacketClassifier.classify(packet)) {
+                    is DnsPacketAction.ForwardDns -> {
+                        if (!dohChannel.trySend(action).isSuccess && BuildConfig.DEBUG) {
+                            Log.d("VidiVpn", "DNS queue full; dropping newest query")
+                        }
                     }
-                    val payloadOffset = ihl + 8
-                    val dnsPayload = packet.copyOfRange(payloadOffset, packet.size)
-                    val responsePayload = forwardDoH(dnsPayload)
-                    if (responsePayload != null) {
-                        val responsePacket = buildDnsResponse(packet, ihl, srcPort, dstPort, responsePayload)
-                        outputStream.write(responsePacket)
-                    } else {
-                        Log.w("VidiVpn", "Monitored DNS unavailable; failing closed")
+                    is DnsPacketAction.RejectTcp -> {
+                        if (!stopping.get()) {
+                            val ihl = ipHeaderLen(packet)
+                            synchronized(tunWriteLock) {
+                                tunWriter?.write(buildTcpReset(packet, ihl, srcPort(packet, ihl), dstPort(packet, ihl)))
+                            }
+                        }
                     }
+                    is DnsPacketAction.RejectUdp -> {
+                        if (!stopping.get()) {
+                            val ihl = ipHeaderLen(packet)
+                            synchronized(tunWriteLock) {
+                                tunWriter?.write(buildIcmpPortUnreachable(packet, ihl))
+                            }
+                        }
+                    }
+                    is DnsPacketAction.DropNonIpv4 -> {
+                        if (BuildConfig.DEBUG) {
+                            Log.d("VidiVpn", "Dropping non-IPv4 packet — IPv6 not supported")
+                        }
+                    }
+                    DnsPacketAction.DropMalformed -> Unit
                 }
-                6 -> outputStream.write(buildTcpReset(packet, ihl, srcPort, dstPort))
+            } catch (e: Exception) {
+                if (packetLoopRunning && !stopping.get()) {
+                    Log.e("VidiVpn", "Error reading packet", e)
+                }
             }
-        } catch (e: Exception) {
-            Log.e("VidiVpn", "Error parsing packet", e)
+        }
+        runCatching { inputStream.close() }
+        synchronized(tunWriteLock) { runCatching { tunWriter?.close() } }
+        tunWriter = null
+    }
+
+    private fun ipHeaderLen(packet: ByteArray): Int = (packet[0].toInt() and 0x0F) * 4
+
+    private fun srcPort(packet: ByteArray, ihl: Int): Int =
+        ((packet[ihl].toInt() and 0xFF) shl 8) or (packet[ihl + 1].toInt() and 0xFF)
+
+    private fun dstPort(packet: ByteArray, ihl: Int): Int =
+        ((packet[ihl + 2].toInt() and 0xFF) shl 8) or (packet[ihl + 3].toInt() and 0xFF)
+
+    private fun dnsPayloadOf(packet: ByteArray, ihl: Int): ByteArray =
+        packet.copyOfRange(ihl + 8, packet.size)
+
+    /**
+     * Worker pool loop: consume DNS queries from the bounded channel, run the
+     * DoH round-trip concurrently, and write either the resolved response or a
+     * SERVFAIL (fail-closed) back to the TUN fd. One slow query can never block
+     * the reader or other queries.
+     */
+    private suspend fun dohWorkerLoop() {
+        for (forward in dohChannel) {
+            if (stopping.get()) return
+            try {
+                val packet = forward.packet
+                val ihl = ipHeaderLen(packet)
+                val dnsPayload = dnsPayloadOf(packet, ihl)
+                val responsePayload = forwardDoH(dnsPayload)
+                val responsePacket = if (responsePayload != null) {
+                    buildDnsResponse(
+                        original = packet,
+                        ihl = ihl,
+                        srcPort = srcPort(packet, ihl),
+                        dstPort = dstPort(packet, ihl),
+                        dnsResponse = responsePayload,
+                    )
+                } else {
+                    if (!stopping.get()) {
+                        Log.w("VidiVpn", "Monitored DNS unavailable; responding SERVFAIL (fail closed)")
+                    }
+                    buildDnsResponse(
+                        original = packet,
+                        ihl = ihl,
+                        srcPort = srcPort(packet, ihl),
+                        dstPort = dstPort(packet, ihl),
+                        dnsResponse = PacketBuilder.buildServFail(dnsPayload),
+                    )
+                }
+                synchronized(tunWriteLock) {
+                    tunWriter?.write(responsePacket)
+                }
+            } catch (e: Exception) {
+                Log.e("VidiVpn", "Error forwarding DNS", e)
+            }
         }
     }
 
@@ -285,17 +353,11 @@ class VidiVpnService : VpnService() {
         dnsResponse: ByteArray
     ): ByteArray = PacketBuilder.buildDnsResponse(original, ihl, srcPort, dstPort, dnsResponse)
 
-    private fun swapIpHeader(original: ByteArray, ihl: Int, resp: ByteArray, protocol: Int, totalLen: Int) =
-        PacketBuilder.swapIpHeader(original, ihl, resp, protocol, totalLen)
-
     // Reject TCP queries to the virtual resolver so the caller fails fast
     // instead of waiting for a response that will never arrive.
     private fun buildTcpReset(
         original: ByteArray, ihl: Int, srcPort: Int, dstPort: Int
     ): ByteArray = PacketBuilder.buildTcpReset(original, ihl, srcPort, dstPort)
-
-    private fun tcpChecksum(srcIp: ByteArray, dstIp: ByteArray, tcpHeader: ByteArray): Int =
-        PacketBuilder.tcpChecksum(srcIp, dstIp, tcpHeader)
 
     // Reject non-DNS UDP queries to the virtual resolver with ICMP port unreachable.
     private fun buildIcmpPortUnreachable(original: ByteArray, ihl: Int): ByteArray =
@@ -319,7 +381,7 @@ class VidiVpnService : VpnService() {
             .build()
 
         return try {
-            ApiClient.okHttpClient.newCall(request).execute().use { response ->
+            ApiClient.dnsDoHClient.newCall(request).execute().use { response ->
                 val contentLength = response.body?.contentLength() ?: -1L
                 if (contentLength in 1..Long.MAX_VALUE && contentLength > 65535) {
                     Log.w("VidiVpn", "DoH response too large (content-length=$contentLength)")
@@ -359,14 +421,21 @@ class VidiVpnService : VpnService() {
     private fun stopVpn() {
         unregisterUserSwitchReceiver()
         packetLoopRunning = false
+        stopping.set(true)
         _connectionState.value = false
-        scope.cancel()
+        // Close the interface first so any blocked FileInputStream.read() in
+        // readPackets() returns immediately instead of hanging stop().
         try {
             vpnInterface?.close()
         } catch (e: Exception) {
             Log.e("VidiVpn", "Error closing VPN interface", e)
         }
         vpnInterface = null
+        synchronized(tunWriteLock) { runCatching { tunWriter?.close() } }
+        tunWriter = null
+        // Cancel the workers (aborts in-flight DoH calls) and the reader loop.
+        scope.cancel()
+        dohChannel.close()
         stopForeground(true)
         stopSelf()
     }

@@ -59,7 +59,7 @@ func envFloat(key string, def float64) float64 {
 }
 
 var (
-	httpClient = &http.Client{Timeout: 5 * time.Second}
+	httpClient = &http.Client{Timeout: 3 * time.Second}
 	dbPool     *pgxpool.Pool
 
 	wsConn  *websocket.Conn

@@ -123,4 +123,28 @@ internal object PacketBuilder {
         resp[ihl + 3] = (icmpCsum and 0xFF).toByte()
         return resp
     }
+
+    /**
+     * Builds a compact DNS SERVFAIL response (matching the incoming query
+     * header, no question echo) so a failed DoH round-trip makes the caller's
+     * resolver fail fast instead of stalling on the tunnel. Must not include
+     * the question: DNS over UDP truncates at 512 bytes, an echoed question can
+     * push a large query over the wire budget.
+     */
+    fun buildServFail(query: ByteArray): ByteArray {
+        val qid = ((query[0].toInt() and 0xFF) shl 8) or (query[1].toInt() and 0xFF)
+        val flags = query[2].toInt() and 0xFF
+        val rd = if ((flags and 0x01) != 0) 0x01 else 0x00
+        return byteArrayOf(
+            ((qid shr 8) and 0xFF).toByte(),
+            (qid and 0xFF).toByte(),
+            // QR=1, RD copied from query; RCODE=SERVFAIL(2) in byte 3.
+            (0x80 or rd).toByte(),
+            0x02.toByte(),
+            0x00, 0x00, // QDCOUNT
+            0x00, 0x00, // ANCOUNT
+            0x00, 0x00, // NSCOUNT
+            0x00, 0x00, // ARCOUNT
+        )
+    }
 }
