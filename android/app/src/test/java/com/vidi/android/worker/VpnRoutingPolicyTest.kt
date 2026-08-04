@@ -189,6 +189,41 @@ class PacketBuilderTest {
         assertEquals(0, PacketBuilder.ipChecksum(icmpData))
     }
 
+    // ── buildServFail ─────────────────────────────────────────────────────────
+
+    @Test
+    fun buildServFail_preservesQueryIdAndSetsQrWithRcode() {
+        // Standard DNS header: qid=0x1234, flags=0x0100 (RD set)
+        val query = byteArrayOf(0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)
+        val servfail = PacketBuilder.buildServFail(query)
+        // 12-byte header
+        assertEquals(12, servfail.size)
+        // qid preserved
+        assertEquals(0x12, servfail[0].toInt() and 0xFF)
+        assertEquals(0x34, servfail[1].toInt() and 0xFF)
+        // flags: QR=1, RD copied from query flag bit 0x0100 -> RD bit (0x01)
+        assertEquals(0x81, servfail[2].toInt() and 0xFF)
+        // RCODE=SERVFAIL(2)
+        assertEquals(0x02, servfail[3].toInt() and 0xFF)
+        // zero counts
+        assertEquals(0, servfail[4].toInt())
+        assertEquals(0, servfail[5].toInt())
+        assertEquals(0, servfail[6].toInt())
+        assertEquals(0, servfail[7].toInt())
+        assertEquals(0, servfail[8].toInt())
+        assertEquals(0, servfail[9].toInt())
+        assertEquals(0, servfail[10].toInt())
+        assertEquals(0, servfail[11].toInt())
+    }
+
+    @Test
+    fun buildServFail_clearsRdWhenQueryHasNoRd() {
+        val query = byteArrayOf(0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)
+        val servfail = PacketBuilder.buildServFail(query)
+        assertEquals(0x80, servfail[2].toInt() and 0xFF)
+        assertEquals(0x02, servfail[3].toInt() and 0xFF)
+    }
+
     // ── tcpChecksum ───────────────────────────────────────────────────────────
 
     @Test

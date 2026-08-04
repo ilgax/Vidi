@@ -63,6 +63,16 @@ object ApiClient {
         .addInterceptor(loggingInterceptor)
         .build()
 
+    // Dedicated client for the DNS-over-HTTPS tunnel path. Tight timeouts keep
+    // DNS resolution fast while the shared client keeps permissive defaults for
+    // checkins/uploads. A new connection is reused by OkHttp's pool.
+    val dnsDoHClient = OkHttpClient.Builder()
+        .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+        .callTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
     val api: VidiApi by lazy {
         Retrofit.Builder()
             .baseUrl(BuildConfig.API_BASE_URL)
