@@ -78,6 +78,7 @@ class HeartbeatWorker(
                 if (status != null) {
                     deviceStore.saveStatus(status)
                 }
+                data?.let { deviceStore.saveDevPortalBlocked(it.dev_portal_blocked) }
                 data?.lock?.let { desiredLock ->
                     val result =
                         LockStateReconciler(deviceStore).applyAuthoritative(desiredLock)

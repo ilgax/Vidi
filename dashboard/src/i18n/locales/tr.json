@@ -432,6 +432,20 @@
       "locking": "Kilitleniyor…",
       "lock_device": "Cihazı Kilitle"
     },
+    "dev_portal": {
+      "title": "Geliştirici Portalı Erişimi",
+      "description": "Bu Android cihazda geliştirici portalına erişimin açık olup olmadığını kontrol edin.",
+      "block": "Erişimi engelle",
+      "unblock": "Erişimi geri ver",
+      "saving": "Kaydediliyor…",
+      "blocked_status": "Cihaz geliştirici portalı ENGELLENDİ. Geliştirici modu açamaz.",
+      "allowed_status": "Cihaz geliştirici portalı açık.",
+      "confirm_block": "Bu cihazın geliştirici portalına erişimi engellensin mi? Cihazdaki geliştirici portalı hemen devre dışı kalır.",
+      "confirm_block_btn": "Erişimi engelle",
+      "blocked": "Bu cihaz için geliştirici portalı engellendi.",
+      "unblocked": "Geliştirici portalı erişimi geri verildi.",
+      "err": "Geliştirici portalı erişimi güncellenemedi."
+    },
     "protection": {
       "title": "Koruma Durumu",
       "reported": "Son bildirim {time}",

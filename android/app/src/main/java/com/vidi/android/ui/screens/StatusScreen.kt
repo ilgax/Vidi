@@ -63,6 +63,7 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
     
     val deviceId by deviceStore.deviceIdFlow.collectAsState(initial = null)
     val status by deviceStore.statusFlow.collectAsState(initial = "unknown")
+    val devPortalBlocked by deviceStore.devPortalBlockedFlow.collectAsState(initial = false)
     val vpnConnected by VidiVpnService.connectionState.collectAsState()
     
     // Easter Egg Logic
@@ -225,17 +226,22 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null 
                     ) {
-                        val currentTime = System.currentTimeMillis()
-                        if (currentTime - lastTapTime < 500) {
-                            tapCount++
-                        } else {
-                            tapCount = 1
-                        }
-                        lastTapTime = currentTime
-                        
-                        if (tapCount >= 10) {
-                            tapCount = 0
-                            context.startActivity(Intent(context, DiagnosticActivity::class.java))
+                        // The dev portal is server-authorized; when a dev-role
+                        // account blocks it for this device, the entry point is
+                        // hidden and the server also rejects the auth calls.
+                        if (!devPortalBlocked) {
+                            val currentTime = System.currentTimeMillis()
+                            if (currentTime - lastTapTime < 500) {
+                                tapCount++
+                            } else {
+                                tapCount = 1
+                            }
+                            lastTapTime = currentTime
+
+                            if (tapCount >= 10) {
+                                tapCount = 0
+                                context.startActivity(Intent(context, DiagnosticActivity::class.java))
+                            }
                         }
                     },
                 contentScale = ContentScale.Fit

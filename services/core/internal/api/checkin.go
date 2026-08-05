@@ -170,17 +170,18 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 
 	// 4. Return status
 	var (
-		status       string
-		lockedUntil  *time.Time
-		lockMessage  *string
-		lockImageURL *string
-		lockRevision int64
+		status           string
+		lockedUntil      *time.Time
+		lockMessage      *string
+		lockImageURL     *string
+		lockRevision     int64
+		devPortalBlocked bool
 	)
 	if err := db.Pool.QueryRow(r.Context(),
-		`SELECT status, locked_until, lock_message, lock_image_url, lock_revision
+		`SELECT status, locked_until, lock_message, lock_image_url, lock_revision, dev_portal_blocked
 		 FROM devices WHERE id = $1`,
 		deviceID,
-	).Scan(&status, &lockedUntil, &lockMessage, &lockImageURL, &lockRevision); err != nil {
+	).Scan(&status, &lockedUntil, &lockMessage, &lockImageURL, &lockRevision, &devPortalBlocked); err != nil {
 		slog.Error("checkin: failed to read status", "device_id", deviceID, "err", err)
 		status = "unknown"
 	}
@@ -193,7 +194,11 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	data := map[string]interface{}{"status": status, "lock": lock}
+	data := map[string]interface{}{
+		"status":             status,
+		"lock":               lock,
+		"dev_portal_blocked": devPortalBlocked,
+	}
 	if pendingScreenTime != nil {
 		data["screen_time_request"] = pendingScreenTime
 	}
