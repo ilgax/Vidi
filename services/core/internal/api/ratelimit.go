@@ -6,6 +6,15 @@ import (
 	"time"
 )
 
+// Limiter is a token-bucket rate limiter keyed by arbitrary strings.
+type Limiter interface {
+	// Allow consumes one token for key, reporting false when the bucket is
+	// empty; a nil limiter always allows.
+	Allow(key string) bool
+	// Prune evicts idle buckets so spoofed-key floods cannot grow memory.
+	Prune()
+}
+
 // tokenBucket is a simple in-memory token bucket for one key.
 type tokenBucket struct {
 	tokens     float64
@@ -31,8 +40,8 @@ func newRateLimiter(rate, burst float64) *rateLimiter {
 	}
 }
 
-// allow consumes one token for key, returning false when the bucket is empty.
-func (l *rateLimiter) allow(key string) bool {
+// Allow consumes one token for key, returning false when the bucket is empty.
+func (l *rateLimiter) Allow(key string) bool {
 	if l == nil {
 		return true
 	}
@@ -63,9 +72,9 @@ func (l *rateLimiter) allow(key string) bool {
 	return true
 }
 
-// prune removes buckets that have not been used for olderThan, so a
+// Prune removes buckets that have not been used for 30 days, so a
 // firehose of distinct keys (e.g. spoofed IPs) cannot grow memory forever.
-func (l *rateLimiter) prune(olderThan time.Duration) {
+func (l *rateLimiter) Prune() {
 	if l == nil {
 		return
 	}
@@ -73,7 +82,7 @@ func (l *rateLimiter) prune(olderThan time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	cutoff := time.Now().Add(-olderThan)
+	cutoff := time.Now().Add(-30 * 24 * time.Hour)
 	for key, b := range l.buckets {
 		if b.lastRefill.Before(cutoff) {
 			delete(l.buckets, key)
@@ -82,22 +91,22 @@ func (l *rateLimiter) prune(olderThan time.Duration) {
 }
 
 // NewIPRateLimiter limits requests per source IP (uses normalized client IP).
-func NewIPRateLimiter(rate, burst float64) *rateLimiter {
+func NewIPRateLimiter(rate, burst float64) Limiter {
 	return newRateLimiter(rate, burst)
 }
 
 // NewDeviceRateLimiter limits requests per device ID from X-Device-ID header.
-func NewDeviceRateLimiter(rate, burst float64) *rateLimiter {
+func NewDeviceRateLimiter(rate, burst float64) Limiter {
 	return newRateLimiter(rate, burst)
 }
 
 // RateLimitIP returns middleware that limits by client IP.
-func RateLimitIP(l *rateLimiter) func(http.Handler) http.Handler {
+func RateLimitIP(l Limiter) func(http.Handler) http.Handler {
 	return rateLimitMiddleware(l, clientIPKey)
 }
 
 // RateLimitDevice returns middleware that limits by X-Device-ID.
-func RateLimitDevice(l *rateLimiter) func(http.Handler) http.Handler {
+func RateLimitDevice(l Limiter) func(http.Handler) http.Handler {
 	return rateLimitMiddleware(l, deviceIDKey)
 }
 
@@ -120,7 +129,7 @@ func deviceIDKey(r *http.Request) string {
 // rateLimitMiddleware wraps a handler with per-key rate limiting.
 // It derives the key from request attributes (e.g. device ID or client IP)
 // and responds 429 when the quota is exceeded.
-func rateLimitMiddleware(l *rateLimiter, keyFn func(*http.Request) string) func(http.Handler) http.Handler {
+func rateLimitMiddleware(l Limiter, keyFn func(*http.Request) string) func(http.Handler) http.Handler {
 	if l == nil || keyFn == nil {
 		return func(next http.Handler) http.Handler { return next }
 	}
@@ -128,7 +137,7 @@ func rateLimitMiddleware(l *rateLimiter, keyFn func(*http.Request) string) func(
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			key := keyFn(r)
-			if key != "" && !l.allow(key) {
+			if key != "" && !l.Allow(key) {
 				http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
 				return
 			}
@@ -137,27 +146,23 @@ func rateLimitMiddleware(l *rateLimiter, keyFn func(*http.Request) string) func(
 	}
 }
 
-// startBucketPruner periodically evicts idle rate-limit keys.
-func startBucketPruner(l *rateLimiter, interval, olderThan time.Duration, stop <-chan struct{}) {
+// StartRateLimitPruning kicks off periodic pruning of idle limiter keys so
+// spoofed-IP floods cannot grow the limiter map without bound. The limiter
+// must be one created by NewIPRateLimiter or NewDeviceRateLimiter.
+func StartRateLimitPruning(l Limiter, interval time.Duration, stop <-chan struct{}) {
+	if l == nil {
+		return
+	}
 	go func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ticker.C:
-				l.prune(olderThan)
+				l.Prune()
 			case <-stop:
 				return
 			}
 		}
 	}()
-}
-
-// StartRateLimitPruning kicks off periodic pruning of idle limiter keys so
-// spoofed-IP floods cannot grow the limiter map without bound.
-func StartRateLimitPruning(l *rateLimiter, interval time.Duration, stop <-chan struct{}) {
-	if l == nil {
-		return
-	}
-	startBucketPruner(l, interval, 24*time.Hour*30, stop)
 }
