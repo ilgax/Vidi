@@ -56,7 +56,7 @@ def test_day3_operations_are_hermetic_and_wired_into_ci():
     release = (root / ".github" / "workflows" / "release.yml").read_text(
         encoding="utf-8"
     )
-    tests = (root / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
+    ci_workflow = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     runbook = (root / "docs" / "android-day3-hardening.md").read_text(encoding="utf-8")
 
     assert "mktemp -d" in rehearsal
@@ -65,6 +65,6 @@ def test_day3_operations_are_hermetic_and_wired_into_ci():
         in rehearsal
     )
     assert "deploy-rollback-rehearsal.sh" in release
-    assert "deploy-rollback-rehearsal.sh" in tests
+    assert "deploy-rollback-rehearsal.sh" in ci_workflow
     assert "Chrome Secure DNS" in runbook
     assert "does not contact production" in runbook
