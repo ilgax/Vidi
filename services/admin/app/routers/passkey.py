@@ -17,6 +17,7 @@ for this RP without needing to type an email first.
 import json
 import logging
 import uuid
+from base64 import urlsafe_b64encode
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
@@ -188,6 +189,11 @@ async def list_credentials(
         data=[
             {
                 "id": str(c.id),
+                "raw_id": (
+                    urlsafe_b64encode(c.credential_id).rstrip(b"=").decode("ascii")
+                    if isinstance(c.credential_id, bytes)
+                    else str(c.credential_id)
+                ),
                 "aaguid": c.aaguid,
                 "created_at": c.created_at.isoformat(),
                 "sign_count": c.sign_count,
@@ -197,17 +203,47 @@ async def list_credentials(
     )
 
 
+@router.delete("/credentials/{credential_id}", response_model=DataResponse[None])
 @router.delete("/credentials", response_model=DataResponse[None])
 async def delete_credentials(
     user: Annotated[User, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
+    credential_id: str | None = None,
 ) -> DataResponse[None]:
-    """Remove every passkey registered by the current user."""
+    """
+    Remove one passkey from the current user (by rawId) — or all when no
+    credential is specified (legacy behavior).
+
+    DELETE /credentials/{credential_id}  → delete one (rawId, base64url)
+    DELETE /credentials                  → delete all (legacy bulk removal)
+    """
+    if credential_id is not None:
+        try:
+            target_raw = base64url_to_bytes(credential_id)
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid credential id",
+            )
+        result = await session.execute(
+            delete(PasskeyCredential).where(
+                PasskeyCredential.user_id == user.id,
+                PasskeyCredential.credential_id == target_raw,
+            )
+        )
+        await session.commit()
+        if result.rowcount == 0:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Passkey not found"
+            )
+        logger.info("Passkey removed for user %s", user.id)
+        return DataResponse(data=None)
+
     await session.execute(
         delete(PasskeyCredential).where(PasskeyCredential.user_id == user.id)
     )
     await session.commit()
-    logger.info("Passkeys removed for user %s", user.id)
+    logger.info("All passkeys removed for user %s", user.id)
     return DataResponse(data=None)
 
 
@@ -289,10 +325,7 @@ async def register_complete(
                     credential.response.attestation_object
                 ),
                 transports=(
-                    [
-                        AuthenticatorTransport(t)
-                        for t in credential.response.transports
-                    ]
+                    [AuthenticatorTransport(t) for t in credential.response.transports]
                     if credential.response.transports
                     else None
                 ),
@@ -412,6 +445,31 @@ async def auth_complete(
     if stored is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Passkey not recognised"
+        )
+
+    if user_handle_raw:
+        try:
+            user_handle_bytes = base64url_to_bytes(user_handle_raw)
+        except ValueError:
+            user_handle_bytes = b""
+        if user_handle_bytes != str(stored.user_id).encode():
+            logger.warning(
+                "Passkey authentication rejected: userHandle %s does not match credential owner %s",
+                user_handle_raw,
+                stored.user_id,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Passkey does not belong to this account",
+            )
+    else:
+        logger.warning(
+            "Passkey authentication missing userHandle (credential_id=%s)",
+            raw_id_bytes.hex(),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Passkey verification failed",
         )
 
     try:
