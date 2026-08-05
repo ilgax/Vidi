@@ -8,8 +8,8 @@ PROXY_DOCKERFILE = Path(__file__).resolve().parents[2] / "proxy" / "Dockerfile"
 PROXY_CI_DOCKERFILE = Path(__file__).resolve().parents[2] / "proxy" / "Dockerfile.ci"
 CERT_INIT_SCRIPT = Path(__file__).resolve().parents[2] / "proxy" / "cert-init.sh"
 ADMIN_ENTRYPOINT = Path(__file__).resolve().parents[1] / "entrypoint.sh"
-BUILD_WORKFLOW = (
-    Path(__file__).resolve().parents[3] / ".github" / "workflows" / "build.yml"
+CI_WORKFLOW = (
+    Path(__file__).resolve().parents[3] / ".github" / "workflows" / "ci.yml"
 )
 RELEASE_WORKFLOW = (
     Path(__file__).resolve().parents[3] / ".github" / "workflows" / "release.yml"
@@ -246,7 +246,7 @@ def test_proxy_limits_lock_image_uploads_before_admin_parses_them():
 
 
 def test_critical_container_vulnerabilities_fail_build_workflow():
-    workflow = BUILD_WORKFLOW.read_text(encoding="utf-8")
+    workflow = CI_WORKFLOW.read_text(encoding="utf-8")
 
     assert "exit-code: '1'" in workflow
     assert "severity: CRITICAL" in workflow
@@ -486,9 +486,7 @@ def test_release_operator_docs_scope_certificate_secret_and_acceptance_order():
 
 
 def test_android_ci_injects_firebase_config_without_committing_it():
-    workflow = (
-        COMPOSE_FILE.parent / ".github" / "workflows" / "android.yml"
-    ).read_text(encoding="utf-8")
+    workflow = CI_WORKFLOW.read_text(encoding="utf-8")
 
     assert "ANDROID_GOOGLE_SERVICES_JSON_BASE64" in workflow
     assert (

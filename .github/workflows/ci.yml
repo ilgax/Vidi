@@ -183,19 +183,9 @@ jobs:
           path: dashboard/dist
           retention-days: 1
 
-  docker-build-verify:
+  docker-build-admin:
     runs-on: ubuntu-latest
-    needs: dashboard-check
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { service: admin, context: services/admin, dockerfile: services/admin/Dockerfile }
-          - { service: core, context: services/core, dockerfile: services/core/Dockerfile }
-          - { service: dns, context: services/dns, dockerfile: services/dns/Dockerfile }
-          - { service: mdm, context: services/mdm, dockerfile: services/mdm/Dockerfile }
-          - { service: proxy, context: ., dockerfile: services/proxy/Dockerfile.ci }
-          - { service: backup, context: scripts, dockerfile: scripts/Dockerfile }
+    needs: [admin-test, admin-lint]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -204,12 +194,43 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      - name: Download dashboard dist (proxy only)
-        if: matrix.service == 'proxy'
-        uses: actions/download-artifact@v8
+      - name: Build admin
+        uses: docker/build-push-action@v7
         with:
-          name: dashboard-dist
-          path: dashboard/dist
+          context: services/admin
+          file: services/admin/Dockerfile
+          push: false
+          load: true
+          tags: admin:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Trivy scan admin
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: admin:latest
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL
+
+  docker-build-go:
+    runs-on: ubuntu-latest
+    needs: [go-tests, golangci-lint]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { service: core, context: services/core, dockerfile: services/core/Dockerfile }
+          - { service: dns, context: services/dns, dockerfile: services/dns/Dockerfile }
+          - { service: mdm, context: services/mdm, dockerfile: services/mdm/Dockerfile }
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
 
       - name: Build ${{ matrix.service }}
         uses: docker/build-push-action@v7
@@ -226,6 +247,74 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ matrix.service }}:latest
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL
+
+  docker-build-proxy:
+    runs-on: ubuntu-latest
+    needs: dashboard-check
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Download dashboard dist
+        uses: actions/download-artifact@v8
+        with:
+          name: dashboard-dist
+          path: dashboard/dist
+
+      - name: Build proxy
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: services/proxy/Dockerfile.ci
+          push: false
+          load: true
+          tags: proxy:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Trivy scan proxy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: proxy:latest
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL
+
+  docker-build-backup:
+    runs-on: ubuntu-latest
+    needs: [backup-integration, backup-lint]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build backup
+        uses: docker/build-push-action@v7
+        with:
+          context: scripts
+          file: scripts/Dockerfile
+          push: false
+          load: true
+          tags: backup:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Trivy scan backup
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: backup:latest
           format: table
           exit-code: '1'
           ignore-unfixed: true

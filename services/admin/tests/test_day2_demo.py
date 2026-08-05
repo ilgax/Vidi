@@ -13,7 +13,7 @@ def _root() -> Path:
 
 def test_local_and_ci_ruff_versions_match():
     pre_commit = (_root() / ".pre-commit-config.yaml").read_text(encoding="utf-8")
-    lint_workflow = (_root() / ".github" / "workflows" / "lint.yml").read_text(
+    lint_workflow = (_root() / ".github" / "workflows" / "ci.yml").read_text(
         encoding="utf-8"
     )
     local_match = re.search(
@@ -297,7 +297,7 @@ def test_android_day2_readiness_is_immediate_and_resumable():
         encoding="utf-8"
     )
     activity = (android_root / "MainActivity.kt").read_text(encoding="utf-8")
-    android_workflow = (_root() / ".github" / "workflows" / "android.yml").read_text(
+    android_workflow = (_root() / ".github" / "workflows" / "ci.yml").read_text(
         encoding="utf-8"
     )
 
