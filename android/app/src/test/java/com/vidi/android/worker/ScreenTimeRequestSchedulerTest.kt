@@ -11,30 +11,19 @@ class ScreenTimeRequestSchedulerTest {
     private val requestId = "123e4567-e89b-12d3-a456-426614174000"
 
     @Test
-    fun firebaseAndHeartbeatReconciliationUseTheSameRequestWorkKey() {
+    fun heartbeatReconciliationUsesTheRequestWorkKey() {
         val rangeStart = "2026-03-29T00:00:00+01:00"
         val rangeEnd = "2026-03-29T03:00:00+02:00"
         val expiresAt = "2026-03-29T03:10:00+02:00"
-        val fromFirebase = ScreenTimeRequestParser.fromFirebase(
-            mapOf(
-                "action" to "screen_time_request",
-                "request_id" to requestId,
-                "range_start" to rangeStart,
-                "range_end" to rangeEnd,
-                "expires_at" to expiresAt,
-            ),
-        )
         val fromHeartbeat = ScreenTimeRequestParser.fromHeartbeat(
             ScreenTimeRequest(requestId, rangeStart, rangeEnd, expiresAt),
         )
 
-        assertNotNull(fromFirebase)
         assertNotNull(fromHeartbeat)
         assertEquals(
             ScreenTimeRequestScheduler.uniqueWorkName(requestId),
             ScreenTimeRequestScheduler.uniqueWorkName(requireNotNull(fromHeartbeat).id),
         )
-        assertEquals(rangeStart, requireNotNull(fromFirebase).range_start)
         assertEquals(rangeEnd, requireNotNull(fromHeartbeat).range_end)
     }
 

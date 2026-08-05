@@ -196,17 +196,13 @@ func HandleInternalDeviceLock(w http.ResponseWriter, r *http.Request) {
 		slog.Info("mdm lock: enqueued", "udid", udid)
 
 	} else if platform == "android" && pushToken != nil && *pushToken != "" {
-		payload := map[string]string{"action": "lock"}
-		var body struct {
-			LockedUntil string `json:"locked_until"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err == nil && body.LockedUntil != "" {
-			payload["until"] = body.LockedUntil
-		}
+		// Content-free nudge: the lock state itself is never sent over
+		// unauthenticated FCM — the device checks in and applies the
+		// authoritative state from the authenticated response.
 		SafeGo(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			fcm.SendSilent(ctx, *pushToken, payload)
+			fcm.SendSilent(ctx, *pushToken, map[string]string{"action": "checkin"})
 		})
 		slog.Info("android lock fcm sent", "id", deviceID)
 	}
@@ -236,7 +232,7 @@ func HandleInternalDeviceUnlock(w http.ResponseWriter, r *http.Request) {
 		SafeGo(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			fcm.SendSilent(ctx, *pushToken, map[string]string{"action": "unlock"})
+			fcm.SendSilent(ctx, *pushToken, map[string]string{"action": "checkin"})
 		})
 	}
 

@@ -966,7 +966,7 @@ func TestSendDeviceLockCommand_Android_NilToken(t *testing.T) {
 	assert.Error(t, sendDeviceLockCommand(context.Background(), "udid", "android", nil, time.Now(), nil, nil, 1))
 }
 
-func TestSendDeviceLockCommand_Android_WithToken(t *testing.T) {
+func TestSendDeviceLockCommand_Android_ContentFreeNudge(t *testing.T) {
 	token := "fcm-token-abc"
 	message := "Focus on the lesson"
 	imageURL := "https://example.test/lock.png"
@@ -974,11 +974,12 @@ func TestSendDeviceLockCommand_Android_WithToken(t *testing.T) {
 	oldSend := sendAndroidCommand
 	sendAndroidCommand = func(_ context.Context, gotToken string, payload map[string]string) error {
 		assert.Equal(t, token, gotToken)
-		assert.Equal(t, "lock", payload["action"])
-		assert.Equal(t, lockedUntil.Format(time.RFC3339), payload["until"])
-		assert.Equal(t, "7", payload["revision"])
-		assert.Equal(t, message, payload["message"])
-		assert.Equal(t, imageURL, payload["image_url"])
+		// Content-free nudge contract: FCM never carries lock state.
+		assert.Equal(t, "checkin", payload["action"])
+		assert.Empty(t, payload["until"])
+		assert.Empty(t, payload["revision"])
+		assert.Empty(t, payload["message"])
+		assert.Empty(t, payload["image_url"])
 		return nil
 	}
 	t.Cleanup(func() { sendAndroidCommand = oldSend })

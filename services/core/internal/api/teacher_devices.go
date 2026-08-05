@@ -488,18 +488,10 @@ func sendDeviceLockCommand(
 		if pushToken == nil || *pushToken == "" {
 			return fcm.ErrCommandTokenMissing
 		}
-		payload := map[string]string{
-			"action":   "lock",
-			"until":    lockedUntil.Format(time.RFC3339),
-			"revision": fmt.Sprintf("%d", revision),
-		}
-		if message != nil && *message != "" {
-			payload["message"] = *message
-		}
-		if imageURL != nil && *imageURL != "" {
-			payload["image_url"] = *imageURL
-		}
-		return sendAndroidCommand(ctx, *pushToken, payload)
+		// Content-free nudge: FCM is not authenticated, so it never carries
+		// lock state. The device triggers an immediate heartbeat and applies
+		// the authoritative lock from the authenticated checkin response.
+		return sendAndroidCommand(ctx, *pushToken, map[string]string{"action": "checkin"})
 	}
 	return nil
 }

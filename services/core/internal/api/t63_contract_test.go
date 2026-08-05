@@ -160,7 +160,7 @@ func TestT63ScreenTimeRequestTTL(t *testing.T) {
 	}
 }
 
-func TestT63ScreenTimeRangeIsImmutableAcrossFCMAndHeartbeat(t *testing.T) {
+func TestT63ScreenTimeReconciledThroughHeartbeatNotFCM(t *testing.T) {
 	request := screenTimeRequestState{
 		ID:         uuid.New(),
 		RangeStart: time.Date(2026, time.August, 1, 0, 0, 0, 0, time.UTC),
@@ -177,9 +177,12 @@ func TestT63ScreenTimeRangeIsImmutableAcrossFCMAndHeartbeat(t *testing.T) {
 	if err := sendScreenTimeRequestCommand(context.Background(), "token", request); err != nil {
 		t.Fatalf("send screen-time command: %v", err)
 	}
-	if payload["range_start"] != request.RangeStart.Format(time.RFC3339) ||
-		payload["range_end"] != request.RangeEnd.Format(time.RFC3339) {
-		t.Fatalf("FCM range changed: %v", payload)
+	// Content-free nudge contract: FCM never carries request state.
+	if payload["action"] != "checkin" {
+		t.Fatalf("FCM must be a checkin nudge, got %v", payload)
+	}
+	if payload["request_id"] != "" || payload["range_start"] != "" || payload["range_end"] != "" {
+		t.Fatalf("FCM must not carry screen-time request state: %v", payload)
 	}
 	heartbeat := ScreenTimeHeartbeatRequest{
 		ID: request.ID.String(), RangeStart: request.RangeStart,
