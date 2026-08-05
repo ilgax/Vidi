@@ -24,14 +24,25 @@ type devModeRequest struct {
 	Proof   string `json:"proof"`
 }
 
-const devPortalProofTTL = 2 * time.Minute
+const (
+	devPortalChallengeTTL = 2 * time.Minute
+	devPortalProofTTL     = 2 * time.Minute
+)
+
+type devPortalChallenge struct {
+	DeviceID  uuid.UUID
+	ExpiresAt time.Time
+}
 
 type devPortalProof struct {
 	DeviceID  uuid.UUID
 	ExpiresAt time.Time
 }
 
-var devPortalProofs sync.Map
+var (
+	devPortalChallenges sync.Map
+	devPortalProofs     sync.Map
+)
 
 // HandleDevMode is called by the Android Dev Portal to toggle dev mode for a device.
 // Authentication uses the same HMAC device token as the DoH proxy (X-Device-ID header).
@@ -42,21 +53,9 @@ var devPortalProofs sync.Map
 func HandleDevMode(w http.ResponseWriter, r *http.Request) {
 	limitBody(w, r, 1024)
 
-	rawHeader := r.Header.Get("X-Device-ID")
-	if rawHeader == "" {
-		http.Error(w, "missing X-Device-ID", http.StatusBadRequest)
-		return
-	}
-
-	deviceIDStr, err := checkDeviceToken(rawHeader, os.Getenv("SECRET_KEY"), os.Getenv("SECRET_KEY_K1"))
-	if err != nil {
-		http.Error(w, "invalid or unauthorized device token", http.StatusUnauthorized)
-		return
-	}
-
-	deviceID, err := uuid.Parse(deviceIDStr)
-	if err != nil {
-		http.Error(w, "invalid device id", http.StatusBadRequest)
+	deviceID, status, message := authenticatedDevPortalDevice(r)
+	if status != 0 {
+		http.Error(w, message, status)
 		return
 	}
 
@@ -76,31 +75,84 @@ func HandleDevMode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"dev_mode": body.DevMode})
 }
 
-type devPortalAuthRequest struct {
+type devPortalPassphraseRequest struct {
 	Passphrase string `json:"passphrase"`
-	Pattern    string `json:"pattern"`
 }
 
-// HandleDevPortalAuth validates the dev portal passphrase + pattern against
-// server-configured values (DEV_PORTAL_PASSPHRASE / DEV_PORTAL_PATTERN env vars).
-// This keeps the secrets on the server instead of hardcoded in the APK.
-func HandleDevPortalAuth(w http.ResponseWriter, r *http.Request) {
-	limitBody(w, r, 1024)
+type devPortalAuthRequest struct {
+	Challenge string `json:"challenge"`
+	Pattern   string `json:"pattern"`
+}
 
+func authenticatedDevPortalDevice(r *http.Request) (uuid.UUID, int, string) {
 	rawHeader := r.Header.Get("X-Device-ID")
 	if rawHeader == "" {
-		http.Error(w, "missing X-Device-ID", http.StatusBadRequest)
-		return
+		return uuid.Nil, http.StatusBadRequest, "missing X-Device-ID"
 	}
 
 	deviceIDStr, err := checkDeviceToken(rawHeader, os.Getenv("SECRET_KEY"), os.Getenv("SECRET_KEY_K1"))
 	if err != nil {
-		http.Error(w, "invalid or unauthorized device token", http.StatusUnauthorized)
-		return
+		return uuid.Nil, http.StatusUnauthorized, "invalid or unauthorized device token"
 	}
+
 	deviceID, err := uuid.Parse(deviceIDStr)
 	if err != nil {
-		http.Error(w, "invalid device id", http.StatusBadRequest)
+		return uuid.Nil, http.StatusBadRequest, "invalid device id"
+	}
+	return deviceID, 0, ""
+}
+
+// HandleDevPortalPassphrase validates the first developer-portal factor and
+// issues a short-lived, device-bound challenge for the ring pattern step.
+func HandleDevPortalPassphrase(w http.ResponseWriter, r *http.Request) {
+	limitBody(w, r, 1024)
+
+	deviceID, status, message := authenticatedDevPortalDevice(r)
+	if status != 0 {
+		http.Error(w, message, status)
+		return
+	}
+
+	var body devPortalPassphraseRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid json body", http.StatusBadRequest)
+		return
+	}
+
+	expectedPassphrase := os.Getenv("DEV_PORTAL_PASSPHRASE")
+	expectedPattern := os.Getenv("DEV_PORTAL_PATTERN")
+	if expectedPassphrase == "" || expectedPattern == "" {
+		http.Error(w, "dev portal not configured", http.StatusServiceUnavailable)
+		return
+	}
+
+	if subtle.ConstantTimeCompare([]byte(body.Passphrase), []byte(expectedPassphrase)) != 1 {
+		http.Error(w, "authentication failed", http.StatusForbidden)
+		return
+	}
+
+	challenge, err := issueDevPortalChallenge(deviceID, time.Now())
+	if err != nil {
+		slog.Error("failed to issue dev portal challenge", "device_id", deviceID, "error", err)
+		http.Error(w, "failed to verify developer passphrase", http.StatusInternalServerError)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"authorized":         true,
+		"challenge":          challenge,
+		"expires_in_seconds": int(devPortalChallengeTTL.Seconds()),
+	})
+}
+
+// HandleDevPortalAuth validates the ring pattern against a passphrase
+// challenge and issues the one-time proof used by the dev-mode endpoint.
+func HandleDevPortalAuth(w http.ResponseWriter, r *http.Request) {
+	limitBody(w, r, 1024)
+
+	deviceID, status, message := authenticatedDevPortalDevice(r)
+	if status != 0 {
+		http.Error(w, message, status)
 		return
 	}
 
@@ -117,9 +169,14 @@ func HandleDevPortalAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if subtle.ConstantTimeCompare([]byte(body.Passphrase), []byte(expectedPassphrase)) != 1 ||
-		subtle.ConstantTimeCompare([]byte(body.Pattern), []byte(expectedPattern)) != 1 {
-		http.Error(w, "authentication failed", http.StatusForbidden)
+	if !consumeDevPortalChallenge(
+		body.Challenge,
+		deviceID,
+		body.Pattern,
+		expectedPattern,
+		time.Now(),
+	) {
+		http.Error(w, "valid developer pattern challenge required", http.StatusForbidden)
 		return
 	}
 
@@ -134,6 +191,53 @@ func HandleDevPortalAuth(w http.ResponseWriter, r *http.Request) {
 		"authorized":         true,
 		"proof":              proof,
 		"expires_in_seconds": int(devPortalProofTTL.Seconds()),
+	})
+}
+
+func issueDevPortalChallenge(deviceID uuid.UUID, now time.Time) (string, error) {
+	pruneExpiredDevPortalChallenges(now)
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	challenge := base64.RawURLEncoding.EncodeToString(raw)
+	devPortalChallenges.Store(challenge, devPortalChallenge{
+		DeviceID:  deviceID,
+		ExpiresAt: now.Add(devPortalChallengeTTL),
+	})
+	return challenge, nil
+}
+
+func consumeDevPortalChallenge(
+	challenge string,
+	deviceID uuid.UUID,
+	pattern string,
+	expectedPattern string,
+	now time.Time,
+) bool {
+	if challenge == "" || subtle.ConstantTimeCompare([]byte(pattern), []byte(expectedPattern)) != 1 {
+		return false
+	}
+	pruneExpiredDevPortalChallenges(now)
+	value, ok := devPortalChallenges.Load(challenge)
+	if !ok {
+		return false
+	}
+	issued, ok := value.(devPortalChallenge)
+	if !ok || issued.DeviceID != deviceID || !now.Before(issued.ExpiresAt) {
+		return false
+	}
+	_, ok = devPortalChallenges.LoadAndDelete(challenge)
+	return ok
+}
+
+func pruneExpiredDevPortalChallenges(now time.Time) {
+	devPortalChallenges.Range(func(key, value any) bool {
+		issued, ok := value.(devPortalChallenge)
+		if !ok || !now.Before(issued.ExpiresAt) {
+			devPortalChallenges.Delete(key)
+		}
+		return true
 	})
 }
 

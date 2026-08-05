@@ -150,18 +150,19 @@ class DiagnosticActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 var gameState by remember { mutableStateOf("password") }
-                var savedPassphrase by remember { mutableStateOf("") }
+                var devPortalChallenge by remember { mutableStateOf<String?>(null) }
                 var devPortalProof by remember { mutableStateOf<String?>(null) }
 
                 when (gameState) {
                     "password" -> PasswordScreen(
-                        onSuccess = { passphrase ->
-                            savedPassphrase = passphrase
+                        onSuccess = { challenge ->
+                            devPortalChallenge = challenge
                             gameState = "pattern"
                         },
+                        onFailure = { gameState = "denied" },
                     )
                     "pattern"  -> PatternScreen(
-                        passphrase = savedPassphrase,
+                        challenge = devPortalChallenge.orEmpty(),
                         onSuccess = { proof ->
                             devPortalProof = proof
                             gameState = "portal"
@@ -172,8 +173,8 @@ class DiagnosticActivity : ComponentActivity() {
                         proof = devPortalProof,
                         onProofConsumed = { devPortalProof = null },
                         onAuthorizationRequired = {
+                            devPortalChallenge = null
                             devPortalProof = null
-                            savedPassphrase = ""
                             gameState = "password"
                         },
                     )
@@ -190,13 +191,16 @@ class DiagnosticActivity : ComponentActivity() {
     // ── Password screen ────────────────────────────────────────────────────────
 
     @Composable
-    fun PasswordScreen(onSuccess: (String) -> Unit) {
+    fun PasswordScreen(onSuccess: (String) -> Unit, onFailure: () -> Unit) {
         var input by remember { mutableStateOf("") }
         val focusRequester = remember { FocusRequester() }
         var isVerifying by remember { mutableStateOf(false) }
+        var attempts by remember { mutableStateOf(0) }
+        var errorMessage by remember { mutableStateOf("") }
         val fullPrompt = DiagnosticText.passwordPrompt
         var animatedPrompt by remember { mutableStateOf("") }
         var isPromptReady by remember { mutableStateOf(false) }
+        val scope = rememberCoroutineScope()
 
         LaunchedEffect(Unit) {
             for (char in fullPrompt) {
@@ -211,6 +215,29 @@ class DiagnosticActivity : ComponentActivity() {
         LaunchedEffect(isPromptReady) {
             if (isPromptReady) {
                 focusRequester.requestFocus()
+            }
+        }
+
+        fun submitPassphrase() {
+            val candidate = input
+            if (isVerifying || candidate.isBlank()) return
+
+            isVerifying = true
+            errorMessage = ""
+            scope.launch {
+                val challenge = verifyDevPortalPassphrase(candidate)
+                isVerifying = false
+                if (challenge != null) {
+                    onSuccess(challenge)
+                } else {
+                    attempts++
+                    input = ""
+                    if (attempts >= 3) {
+                        onFailure()
+                    } else {
+                        errorMessage = "[WARN]   ${3 - attempts} attempt(s) remaining"
+                    }
+                }
             }
         }
 
@@ -231,15 +258,25 @@ class DiagnosticActivity : ComponentActivity() {
                             cursorBrush = SolidColor(TermGreen),
                             visualTransformation = VisualTransformation.None,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = {
-                                if (!isVerifying && input.isNotEmpty()) {
-                                    isVerifying = true
-                                    isVerifying = false
-                                    onSuccess(input)
-                                }
-                            })
+                            keyboardActions = KeyboardActions(onDone = { submitPassphrase() })
                         )
                     }
+                }
+                if (isVerifying) {
+                    Text(
+                        "[AUTH]   Verifying passphrase...",
+                        color = TextMuted,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                    )
+                }
+                if (errorMessage.isNotEmpty()) {
+                    Text(
+                        errorMessage,
+                        color = AccentRed,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                    )
                 }
             }
         }
@@ -257,7 +294,7 @@ class DiagnosticActivity : ComponentActivity() {
     // ── Ring pattern screen ────────────────────────────────────────────────────
 
     @Composable
-    fun PatternScreen(passphrase: String, onSuccess: (String) -> Unit, onFailure: () -> Unit) {
+    fun PatternScreen(challenge: String, onSuccess: (String) -> Unit, onFailure: () -> Unit) {
         var pattern by remember { mutableStateOf(emptyList<Int>()) }
         var attempts by remember { mutableStateOf(0) }
         var shake by remember { mutableStateOf(false) }
@@ -299,7 +336,7 @@ class DiagnosticActivity : ComponentActivity() {
             isVerifying = true
             scope.launch {
                 val result = verifyDevPortal(
-                    passphrase,
+                    challenge,
                     DevPortalPatternPolicy.serialize(submittedPattern),
                 )
                 isVerifying = false
@@ -690,11 +727,27 @@ class DiagnosticActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun verifyDevPortal(passphrase: String, pattern: String): String? {
+    private suspend fun verifyDevPortalPassphrase(passphrase: String): String? {
+        return try {
+            val response = withContext(Dispatchers.IO) {
+                ApiClient.api.verifyDevPortalPassphrase(
+                    com.vidi.android.data.api.DevPortalPassphraseRequest(passphrase)
+                )
+            }
+            response.body()?.data
+                ?.takeIf { response.isSuccessful && it.authorized && it.challenge.isNotBlank() }
+                ?.challenge
+        } catch (e: Exception) {
+            Log.e(TAG, "Dev portal passphrase verification failed", e)
+            null
+        }
+    }
+
+    private suspend fun verifyDevPortal(challenge: String, pattern: String): String? {
         return try {
             val response = withContext(Dispatchers.IO) {
                 ApiClient.api.devPortalAuth(
-                    com.vidi.android.data.api.DevPortalAuthRequest(passphrase, pattern)
+                    com.vidi.android.data.api.DevPortalAuthRequest(challenge, pattern)
                 )
             }
             response.body()?.data

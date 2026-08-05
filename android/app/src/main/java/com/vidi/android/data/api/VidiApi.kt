@@ -9,7 +9,17 @@ import kotlinx.serialization.Serializable
 data class DevModeRequest(val dev_mode: Boolean, val proof: String? = null)
 
 @Serializable
-data class DevPortalAuthRequest(val passphrase: String, val pattern: String)
+data class DevPortalPassphraseRequest(val passphrase: String)
+
+@Serializable
+data class DevPortalPassphraseResponse(
+    val authorized: Boolean,
+    val challenge: String,
+    val expires_in_seconds: Int,
+)
+
+@Serializable
+data class DevPortalAuthRequest(val challenge: String, val pattern: String)
 
 @Serializable
 data class DevPortalAuthResponse(
@@ -30,6 +40,11 @@ interface VidiApi {
 
     @POST("/api/mdm/checkin/devmode")
     suspend fun setDevMode(@Body body: DevModeRequest): Response<Unit>
+
+    @POST("/api/mdm/devportal/passphrase")
+    suspend fun verifyDevPortalPassphrase(
+        @Body body: DevPortalPassphraseRequest,
+    ): Response<DataResponse<DevPortalPassphraseResponse>>
 
     @POST("/api/mdm/devportal/auth")
     suspend fun devPortalAuth(@Body body: DevPortalAuthRequest): Response<DataResponse<DevPortalAuthResponse>>
