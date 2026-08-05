@@ -126,7 +126,45 @@ func TestHandleDevMode_EnableRequiresOneTimeProof(t *testing.T) {
 		t.Fatalf("expected old pin field to be rejected, got %d", legacyFieldResult.Code)
 	}
 
-	auth := httptest.NewRequest(http.MethodPost, "/api/mdm/devportal/auth", strings.NewReader(`{"passphrase":"crossroads","pattern":"0-1-2-1-0"}`))
+	wrongPassphrase := httptest.NewRequest(http.MethodPost, "/api/mdm/devportal/passphrase", strings.NewReader(`{"passphrase":"wrong"}`))
+	wrongPassphrase.Header.Set("X-Device-ID", tok)
+	wrongPassphraseResult := httptest.NewRecorder()
+	HandleDevPortalPassphrase(wrongPassphraseResult, wrongPassphrase)
+	if wrongPassphraseResult.Code != http.StatusForbidden {
+		t.Fatalf("expected wrong passphrase 403, got %d", wrongPassphraseResult.Code)
+	}
+
+	passphrase := httptest.NewRequest(http.MethodPost, "/api/mdm/devportal/passphrase", strings.NewReader(`{"passphrase":"crossroads"}`))
+	passphrase.Header.Set("X-Device-ID", tok)
+	passphraseResult := httptest.NewRecorder()
+	HandleDevPortalPassphrase(passphraseResult, passphrase)
+	if passphraseResult.Code != http.StatusOK {
+		t.Fatalf("expected passphrase 200, got %d", passphraseResult.Code)
+	}
+	var passphraseEnvelope struct {
+		Data struct {
+			Authorized       bool   `json:"authorized"`
+			Challenge        string `json:"challenge"`
+			ExpiresInSeconds int    `json:"expires_in_seconds"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(passphraseResult.Body).Decode(&passphraseEnvelope); err != nil {
+		t.Fatalf("decode passphrase response: %v", err)
+	}
+	passphraseBody := passphraseEnvelope.Data
+	if !passphraseBody.Authorized || passphraseBody.Challenge == "" || passphraseBody.ExpiresInSeconds <= 0 {
+		t.Fatalf("invalid passphrase response: %+v", passphraseBody)
+	}
+
+	wrongPattern := httptest.NewRequest(http.MethodPost, "/api/mdm/devportal/auth", strings.NewReader(`{"challenge":"`+passphraseBody.Challenge+`","pattern":"wrong"}`))
+	wrongPattern.Header.Set("X-Device-ID", tok)
+	wrongPatternResult := httptest.NewRecorder()
+	HandleDevPortalAuth(wrongPatternResult, wrongPattern)
+	if wrongPatternResult.Code != http.StatusForbidden {
+		t.Fatalf("expected wrong pattern 403, got %d", wrongPatternResult.Code)
+	}
+
+	auth := httptest.NewRequest(http.MethodPost, "/api/mdm/devportal/auth", strings.NewReader(`{"challenge":"`+passphraseBody.Challenge+`","pattern":"0-1-2-1-0"}`))
 	auth.Header.Set("X-Device-ID", tok)
 	authResult := httptest.NewRecorder()
 	HandleDevPortalAuth(authResult, auth)
