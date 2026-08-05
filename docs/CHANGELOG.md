@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.18] - 2026-08-05
+### Fixed
+- **Developer Prompt**: Added the final period to the developer-panel writing prompt.
+
 ## [1.0.17] - 2026-08-05
 ### Fixed
 - **Release Image Publishing**: Serialized GHCR image pushes to avoid GitHub secondary rate-limit failures during releases.
