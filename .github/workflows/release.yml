@@ -8,8 +8,8 @@ on:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME_PREFIX: ghcr.io/${{ github.repository_owner }}/vidi
-  ANDROID_RELEASE_VERSION: "1.0.16"
-  ANDROID_RELEASE_VERSION_CODE: "1016"
+  ANDROID_RELEASE_VERSION: "1.0.17"
+  ANDROID_RELEASE_VERSION_CODE: "1017"
   PRODUCTION_PANEL_URL: https://panel.umitylmz.com
   PRODUCTION_MDM_URL: https://mdm.umitylmz.com
 
@@ -283,6 +283,8 @@ jobs:
       contents: read
       packages: write
     strategy:
+      fail-fast: false
+      max-parallel: 1
       matrix:
         service:
           - { name: admin, path: services/admin, context: ./services/admin }

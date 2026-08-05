@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.17] - 2026-08-05
+### Fixed
+- **Release Image Publishing**: Serialized GHCR image pushes to avoid GitHub secondary rate-limit failures during releases.
+
 ## [1.0.16] - 2026-08-05
 ### Fixed
 - **Refined Android Experience**: Fixed developer-panel startup crashes, moved manual enrollment above the system navigation area, and shortened device-ID display without changing the stored identity.
