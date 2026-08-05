@@ -42,6 +42,14 @@ var (
 	dbUrl      = envOr("DATABASE_URL", "")
 )
 
+// dohLimiter throttles DNS queries per signed device ID so a single
+// compromised token cannot saturate the upstream resolver. Rate/​burst
+// are deliberately generous for normal device traffic but cap abuse.
+var dohLimiter = newTokenBucketLimiter(
+	envFloat("DNS_RATE_LIMIT_RATE", 10),  // 10 token refill per second
+	envFloat("DNS_RATE_LIMIT_BURST", 60), // allow a short burst of 60
+)
+
 func envOr(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
@@ -790,6 +798,14 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing X-Device-ID", http.StatusBadRequest)
 		return
 	}
+
+	// Per-device token bucket: a single stolen device token cannot flood the
+	// upstream resolver. The bucket is keyed on the raw (signed) device ID.
+	if !dohLimiter.allow(rawHeader) {
+		http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+		return
+	}
+
 	deviceID, err := verifyDeviceToken(rawHeader, os.Getenv("SECRET_KEY"), os.Getenv("SECRET_KEY_K1"))
 	if err != nil {
 		http.Error(w, "invalid or unauthorized device token", http.StatusUnauthorized)
@@ -949,6 +965,21 @@ func main() {
 	startDedupCleaner(stopCleaners)
 	startCacheCleaner(stopCleaners)
 
+	// Bound the rate-limiter map memory under device-ID floods.
+	stopRatePruner := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(5 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				dohLimiter.prune()
+			case <-stopRatePruner:
+				return
+			}
+		}
+	}()
+
 	// The initial policy is loaded synchronously above. Later refresh failures
 	// preserve the last valid maps through refreshPolicy's atomic swap behavior.
 	policyCtx, cancelPolicy := context.WithCancel(context.Background())
@@ -1040,6 +1071,7 @@ func main() {
 	close(stopBlocks)
 	cancelPolicy()
 	close(stopCleaners)
+	close(stopRatePruner)
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
