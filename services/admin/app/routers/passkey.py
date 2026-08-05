@@ -19,12 +19,13 @@ import logging
 import uuid
 from base64 import urlsafe_b64encode
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -232,7 +233,7 @@ async def delete_credentials(
             )
         )
         await session.commit()
-        if result.rowcount == 0:
+        if cast("CursorResult[Any]", result).rowcount == 0:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Passkey not found"
             )
