@@ -91,6 +91,7 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 
 	// 1. ASN check
 	if ipInfo != nil {
+		networkScore := score
 		if ipInfo.IPType == "datacenter" || ipInfo.IPType == "vpn" || ipInfo.IPType == "tor" {
 			score += scoreDatacenter
 			if ipInfo.IPType == "vpn" || ipInfo.IsVPN {
@@ -107,6 +108,9 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 		if ipInfo.Country != "" && expectedCountry != "" && ipInfo.Country != expectedCountry {
 			score += scoreForeignCountry
 			alertType = "vpn_suspected"
+		}
+		if score == networkScore {
+			recoverVPNDevice(ctx, deviceID, studentID)
 		}
 	}
 
@@ -164,6 +168,30 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 	BroadcastAlert(ctx, studentID, alertID, deviceID, alertType, score, now)
 
 	return score, nil
+}
+
+// recoverVPNDevice clears a derived VPN state only after IP intelligence has
+// confirmed that the current address adds no network-risk score.
+func recoverVPNDevice(ctx context.Context, deviceID, studentID uuid.UUID) {
+	if _, err := db.Pool.Exec(ctx,
+		"UPDATE devices SET status = 'active' WHERE id = $1 AND status = 'vpn_suspected'", deviceID,
+	); err != nil {
+		slog.Error("scoring: recover VPN device status failed", "device_id", deviceID, "err", err)
+		return
+	}
+
+	var alertID uuid.UUID
+	now := time.Now()
+	err := db.Pool.QueryRow(ctx,
+		`UPDATE alerts SET resolved_at = $2
+		 WHERE device_id = $1 AND type = 'vpn_suspected' AND resolved_at IS NULL
+		 RETURNING id`, deviceID, now,
+	).Scan(&alertID)
+	if err == nil {
+		broadcastAlertResolved(ctx, studentID, deviceID, alertID, now)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		slog.Error("scoring: resolve VPN alert failed", "device_id", deviceID, "err", err)
+	}
 }
 
 // recoverSilentDevice clears the derived silent state as soon as DNS activity

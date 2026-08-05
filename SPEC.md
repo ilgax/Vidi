@@ -273,6 +273,7 @@ V222: Production DNS keeps its fail-closed category-index health probe but grant
 V223: A device with fresh DNS activity clears its derived `silent` status and resolves its open silent alert; failed iOS MDM lock construction, transport, or non-2xx enqueue is reported as pending reconciliation rather than success.
 V224: The hidden Android developer panel uses only developer-local static text, has no `diagnostic_*` Android resources, and never closes automatically after denied authentication.
 V225: The proxied panel accepts `CF-Connecting-IP` only from Cloudflare's complete published IPv4/IPv6 proxy ranges before rate limiting or forwarding to Core; direct clients cannot forge their scoring address.
+V226: A current IP-intelligence result with no network-risk score clears only the device's derived `vpn_suspected` status and resolves its open VPN alert; missing or suspicious IP intelligence never clears it.
 
 §T
 id|status|task|cites
@@ -607,3 +608,4 @@ B237|2026-08-03|the Android command-readiness toast change omitted its closing c
 B238|2026-08-03|the dashboard represented Firebase acceptance as a completed Android lock even though unmanaged Android applies the persisted command asynchronously and may need device-side repair|V110,V114
 B239|2026-08-03|the hidden developer panel stored developer-only copy in every Android locale and auto-finished two seconds after denied authentication, making the panel appear to close immediately|V224
 B240|2026-08-03|the proxied panel forwarded Cloudflare edge IPs to Core, causing benign device heartbeats to be scored as datacenter/VPN traffic|V225
+B241|2026-08-03|after Cloudflare IP restoration, a confirmed residential home address left the prior derived VPN status and alert permanently stale|V226

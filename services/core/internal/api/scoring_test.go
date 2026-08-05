@@ -280,6 +280,26 @@ func TestRecoverSilentDeviceRestoresActiveStatus(t *testing.T) {
 	}
 }
 
+func TestRecoverVPNDeviceRestoresActiveStatus(t *testing.T) {
+	origPool := db.Pool
+	defer func() { db.Pool = origPool }()
+
+	var statusUpdate string
+	db.Pool = &MockDB{
+		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+			statusUpdate = sql
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+		queryRowScanFn: func(_ ...any) error { return pgx.ErrNoRows },
+	}
+
+	recoverVPNDevice(context.Background(), uuid.New(), uuid.New())
+	if !strings.Contains(statusUpdate, "status = 'vpn_suspected'") ||
+		!strings.Contains(statusUpdate, "status = 'active'") {
+		t.Fatalf("expected VPN recovery to restore active status, query: %s", statusUpdate)
+	}
+}
+
 func TestScoreCheckinDatacenterAlert(t *testing.T) {
 	origPool := db.Pool
 	defer func() { db.Pool = origPool }()
