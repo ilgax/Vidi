@@ -2,9 +2,22 @@
 # ----------------------------------
 # Usage: 
 #   .\scripts\generate_secrets.ps1        (Print only)
-#   .\scripts\generate_secrets.ps1 -f     (Update .env automatically)
+#   .\scripts\generate_secrets.ps1 -g     (Fill MISSING values in .env — safe, idempotent)
+#   .\scripts\generate_secrets.ps1 -f     (FORCE rotate ALL secrets — invalidates every session/credential)
+#
+# Default (no flag) only prints. The safe update mode is -g (fill gaps only).
+# -f is destructive: it overwrites every secret, breaking all active JWTs,
+# DB logins, and device credentials. Use it only during an intentional rotation.
 
-param([switch]$f)
+param(
+    [switch]$g,   # fill missing only
+    [switch]$f    # force rotate all
+)
+
+if ($g -and $f) {
+    Write-Host "Error: -g and -f are mutually exclusive." -ForegroundColor Red
+    exit 1
+}
 
 function Get-RandomHex {
     param([int]$bytes = 16)
@@ -25,7 +38,7 @@ $secrets = @{
     # SECRET_KEY_K1 is intentionally left empty — only set manually during key rotation.
 }
 
-if ($f) {
+if ($g -or $f) {
     $envPath = Join-Path (Get-Item $PSScriptRoot).Parent.FullName ".env"
     $examplePath = Join-Path (Get-Item $PSScriptRoot).Parent.FullName "docs\.env.example"
 
@@ -41,18 +54,29 @@ if ($f) {
 
     $content = Get-Content $envPath
     foreach ($key in $secrets.Keys) {
+        if ($g) {
+            # Fill-only: skip if the key already has a non-empty value.
+            $existing = ($content | Where-Object { $_ -match "^$key=" })
+            if ($existing -and $existing[0] -replace "^$key=", "" -match "\S") {
+                continue
+            }
+        }
         $val = $secrets[$key]
         # Replace the entire line starting with the key to remove existing comments/markers
         $content = $content -replace "^$key=.*", "$key=$val"
     }
     
     Set-Content -Path $envPath -Value $content
-    Write-Host "Successfully updated $envPath with new secrets!" -ForegroundColor Green
+    if ($f) {
+        Write-Host "Successfully ROTATED secrets in $envPath - all existing sessions/credentials are now invalid!" -ForegroundColor Green
+    } else {
+        Write-Host "Filled missing secrets in $envPath. Existing values were left untouched." -ForegroundColor Green
+    }
 } else {
     Write-Host "`n--- Generated Vidi Secrets ---" -ForegroundColor Green
     foreach ($key in $secrets.Keys) {
         Write-Host "$key=$($secrets[$key])"
     }
     Write-Host "----------------------------`n"
-    Write-Host "Run with '-f' to automatically update your .env file."
+    Write-Host "Run with '-g' to fill missing values safely, or '-f' to force-rotate ALL secrets."
 }

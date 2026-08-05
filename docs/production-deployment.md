@@ -12,8 +12,12 @@ On the production server, create a dedicated non-root deploy user with access to
 - `certs/vidi_ca.key`
 - the Let's Encrypt directory mounted by Compose
 
-Core runs as UID/GID `65534` and reads `fcm_credentials.json` through a
-read-only bind mount. Keep the credential owned by root, readable by that
+Core runs as UID/GID `65534` (nobody) and reads `fcm_credentials.json` through a
+read-only bind mount. Compose pins every application service to an explicit
+non-root identity: `65534:65534` for admin, core, dns, mdm, and mdm-init;
+`101:101` for the nginx proxy; `1000:1000` for the backup job; and root
+(`0:0`) only for the one-shot `cert-init` container that must chmod/chown the
+Let's Encrypt directory. Keep the credential owned by root, readable by that
 group, and inaccessible to other users:
 
 ```bash

@@ -1,5 +1,14 @@
 #!/bin/bash
-# Vidi Start Script (Unix/Bash)
+# Vidi Start Script (deprecated)
+# ===============================
+# DEPRECATED: development workflow moved to `scripts/dev.ps1` (PowerShell) and
+# production deployments use `deploy/production/deploy.sh` — both operate the
+# full stack via docker compose with pinned image tags.
+#
+# This script is retained only for legacy local convenience. It runs `docker
+# compose up` WITHOUT `.deploy/image-tag.env`, so it silently falls back to
+# `VIDI_IMAGE_TAG=latest` (mutable/insecure). Do not use it for production.
+#
 # Usage: ./scripts/start.sh
 
 set -e
@@ -8,10 +17,15 @@ set -e
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 cd "$SCRIPT_DIR/.."
 
+echo -e "\033[0;33mWARNING: start.sh is DEPRECATED.\033[0m"
+echo -e "\033[0;33m  - Development:   ./scripts/dev.ps1\033[0m"
+echo -e "\033[0;33m  - Production:    deploy/production/deploy.sh (pull+taged)\033[0m"
+echo -e "\033[0;33mThis script does NOT pin image tags and may deploy mutable images.\033[0m"
+
 echo -e "\033[0;36mStarting Vidi infrastructure...\033[0m"
 
 # 1. Start Docker containers
-docker compose up -d
+docker compose up -d --quiet-pull
 
 echo -ne "\033[0;33mWaiting for admin service to be healthy...\033[0m"
 healthy=false

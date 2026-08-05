@@ -2,6 +2,8 @@
 
 Open-source DNS-level student device monitoring for coaching and tutoring environments. ~80 students, iPads and Android. DNS logging, VPN detection, MDM enrollment, remote device lock, real-time teacher dashboard with WebSocket push alerts.
 
+> **Device lock reality check:** On unmanaged Android devices the Vidi lock is **best-effort screen pinning** delivered over an alerting full-screen intent — it is not a hard enforcement boundary. A determined user can exit the lock with the system unpin gesture/PIN, and app uninstall, force-stop, or reboot into safe mode defeats it. On iOS it uses the native MDM `DeviceLock` command instead. Treat Vidi lock as a monitoring-and-nudging control; hard lockdown requires full MDM/device-owner provisioning.
+
 ## Quick Start (Dev)
 
 ```powershell
