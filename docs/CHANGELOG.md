@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.14] - 2026-08-05
+### Fixed
+- **Android Re-enrollment**: Re-enrolling a device after removal now replaces only the retired device record, protects active devices from ownership transfer, and keeps token consumption transactional.
+
 ## [0.6.1] - 2026-05-25
 ### Changed
 - **Go Core Admin Migration**: Migrated all Tier 1 teacher-facing endpoints (Devices, Blocks, Alerts, Maintenance, Android Enrollment) from Python FastAPI to the high-performance Go core service, achieving 100% test coverage and eliminating legacy Python routing overhead.
