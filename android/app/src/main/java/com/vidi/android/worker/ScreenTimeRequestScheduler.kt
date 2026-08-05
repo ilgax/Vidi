@@ -17,16 +17,8 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 internal object ScreenTimeRequestParser {
-    fun fromFirebase(data: Map<String, String>): ScreenTimeRequest? {
-        if (data["action"] != "screen_time_request") return null
-        return parse(
-            id = data["request_id"],
-            rangeStart = data["range_start"],
-            rangeEnd = data["range_end"],
-            expiresAt = data["expires_at"],
-        )
-    }
-
+    // Screen-time requests are only accepted from the authenticated checkin
+    // (heartbeat) response — never from unauthenticated FCM push content.
     fun fromHeartbeat(request: ScreenTimeRequest): ScreenTimeRequest? =
         parse(request.id, request.range_start, request.range_end, request.expires_at)
 

@@ -1,81 +1,28 @@
 package com.vidi.android.worker
 
-import android.content.Intent
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
-import com.vidi.android.data.api.DesiredLockState
 import com.vidi.android.data.local.DeviceStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 
+/**
+ * Firebase message receiver.
+ *
+ * Security model: FCM data messages are NOT authenticated, so this service
+ * never applies lock / unlock / screen-time state from push content. All
+ * authoritative state is delivered only through the authenticated checkin
+ * (heartbeat) response, keyed on the device's signed HMAC token.
+ *
+ * Push is used purely as a low-latency nudge ("go check in now") — the
+ * device then pulls the real state over the authenticated channel.
+ */
 class VidiMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
-        val action = message.data["action"]
-        val until = message.data["until"]
-        val customMsg = message.data["message"]
-        val imageUrl = message.data["image_url"]
-        val revision = message.data["revision"]?.toLongOrNull()
-
-        when (action) {
-            "lock" -> runBlocking(Dispatchers.IO) {
-                handleLock(until, customMsg, imageUrl, revision)
-            }
-            "unlock" -> runBlocking(Dispatchers.IO) {
-                handleUnlock(revision)
-            }
-            "checkin" -> triggerImmediateCheckin()
-            "screen_time_request" -> runBlocking(Dispatchers.IO) {
-                ScreenTimeRequestParser.fromFirebase(message.data)?.let { request ->
-                    ScreenTimeRequestScheduler.enqueue(applicationContext, request)
-                }
-            }
-        }
-    }
-
-    private suspend fun handleLock(
-        until: String?,
-        customMsg: String?,
-        imageUrl: String?,
-        revision: Long?,
-    ) {
-        val deviceStore = DeviceStore(applicationContext)
-        val reconciler = LockStateReconciler(deviceStore)
-        val result = reconciler.applyFirebase(
-            DesiredLockState(
-                revision = revision ?: reconciler.nextLegacyRevision(),
-                locked_until = until ?: "indefinite",
-                message = customMsg,
-                image_url = imageUrl,
-            ),
-        )
-        if (result.applied && result.locked) {
-            LockNotification.show(
-                applicationContext,
-                result.until,
-                result.message,
-                result.imageUrl,
-            )
-        }
-    }
-
-    private suspend fun handleUnlock(revision: Long?) {
-        val deviceStore = DeviceStore(applicationContext)
-        val reconciler = LockStateReconciler(deviceStore)
-        val result = reconciler.applyFirebase(
-            DesiredLockState(
-                revision = revision ?: reconciler.nextLegacyRevision(),
-                locked_until = null,
-            ),
-        )
-        if (!result.applied) return
-        LockNotification.cancel(applicationContext)
-        // Send explicit broadcast to own package to close LockActivity
-        val intent = Intent("com.vidi.android.UNLOCK").apply {
-            setPackage(packageName)
-        }
-        sendBroadcast(intent)
+        // All actions are treated as a check-in nudge — see class doc above.
+        triggerImmediateCheckin()
     }
 
     private fun triggerImmediateCheckin() {

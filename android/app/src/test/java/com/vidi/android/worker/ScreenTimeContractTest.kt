@@ -82,23 +82,30 @@ class ScreenTimeContractTest {
     }
 
     @Test
-    fun firebaseParserRejectsWrongActionMalformedAndExpiredRequests() {
-        val data = mapOf(
-            "action" to "screen_time_request",
-            "request_id" to "5a4c8270-2507-48bd-8aa0-2591fd6f81a0",
-            "range_start" to "2026-08-01T00:00:00Z",
-            "range_end" to "2026-08-01T12:00:00Z",
-            "expires_at" to "2026-08-01T12:10:00Z",
+    fun heartbeatParserRejectsMalformedAndExpiredRequests() {
+        val data = ScreenTimeRequest(
+            id = "5a4c8270-2507-48bd-8aa0-2591fd6f81a0",
+            range_start = "2026-08-01T00:00:00Z",
+            range_end = "2026-08-01T12:00:00Z",
+            expires_at = "2026-08-01T12:10:00Z",
         )
-        val request = requireNotNull(ScreenTimeRequestParser.fromFirebase(data))
+        val request = requireNotNull(ScreenTimeRequestParser.fromHeartbeat(data))
         assertTrue(
             ScreenTimeRequestParser.validate(request, Instant.parse("2026-08-01T12:09:59Z")),
         )
         assertFalse(
             ScreenTimeRequestParser.validate(request, Instant.parse("2026-08-01T12:10:00Z")),
         )
-        assertNull(ScreenTimeRequestParser.fromFirebase(data + ("action" to "checkin")))
-        assertNull(ScreenTimeRequestParser.fromFirebase(data + ("request_id" to "not-a-uuid")))
+        assertNull(
+            ScreenTimeRequestParser.fromHeartbeat(
+                ScreenTimeRequest(
+                    id = "not-a-uuid",
+                    range_start = "2026-08-01T00:00:00Z",
+                    range_end = "2026-08-01T12:00:00Z",
+                    expires_at = "2026-08-01T12:10:00Z",
+                ),
+            ),
+        )
     }
 
     @Test

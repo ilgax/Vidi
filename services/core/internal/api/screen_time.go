@@ -276,13 +276,10 @@ func HandleTeacherCreateScreenTimeRequest(w http.ResponseWriter, r *http.Request
 }
 
 var sendScreenTimeRequestCommand = func(ctx context.Context, token string, request screenTimeRequestState) error {
-	return sendAndroidCommand(ctx, token, map[string]string{
-		"action":      "screen_time_request",
-		"request_id":  request.ID.String(),
-		"range_start": request.RangeStart.Format(time.RFC3339),
-		"range_end":   request.RangeEnd.Format(time.RFC3339),
-		"expires_at":  request.ExpiresAt.Format(time.RFC3339),
-	})
+	// Content-free nudge: FCM is not authenticated, so the request payload is
+	// never sent over push. The device checks in and applies the authoritative
+	// screen-time request from the authenticated heartbeat response.
+	return sendAndroidCommand(ctx, token, map[string]string{"action": "checkin"})
 }
 
 func HandleTeacherGetScreenTime(w http.ResponseWriter, r *http.Request) {
