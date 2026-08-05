@@ -188,7 +188,7 @@ async def test_passkey_token_uses_authenticated_user_auth_version():
                 "clientDataJSON": encoded(b"client-data"),
                 "authenticatorData": encoded(b"authenticator-data"),
                 "signature": encoded(b"signature"),
-                "userHandle": None,
+                "userHandle": encoded(str(stored.user_id).encode("ascii")),
             },
         },
     )

@@ -63,23 +63,31 @@
     <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-6 space-y-5">
       <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wide border-b border-slate-100 dark:border-slate-800 pb-2">{{ $t('account.passkey.title') }}</h3>
 
-      <div v-if="auth.hasPasskey" class="flex items-center justify-between pt-1">
-        <div>
-          <p class="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-2">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-emerald-500" viewBox="0 0 20 20" fill="currentColor">
+      <div v-if="passkeys.length" class="flex flex-col gap-3 pt-1">
+        <div
+          v-for="key in passkeys"
+          :key="key.id"
+          class="flex items-center justify-between rounded-md border border-slate-200 dark:border-slate-800 px-3 py-2"
+        >
+          <div class="flex items-center gap-2 min-w-0">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-emerald-500 shrink-0" viewBox="0 0 20 20" fill="currentColor">
               <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd" />
             </svg>
-            {{ $t('account.passkey.registered') }}
-          </p>
-          <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{{ $t('account.passkey.description') }}</p>
+            <div class="min-w-0">
+              <p class="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">{{
+                passkeyLabel(key)
+              }}</p>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">{{ t('account.passkey.registered') }}</p>
+            </div>
+          </div>
+          <button
+            @click="removePasskey(key.raw_id)"
+            :disabled="passkeyLoading"
+            class="text-xs font-semibold text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 transition-colors disabled:opacity-50 ml-2"
+          >
+            {{ passkeyLoading ? t('account.passkey.btn_removing') : t('account.passkey.btn_remove') }}
+          </button>
         </div>
-        <button
-          @click="removePasskey"
-          :disabled="passkeyLoading"
-          class="text-xs font-semibold text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 transition-colors disabled:opacity-50"
-        >
-          {{ passkeyLoading ? $t('account.passkey.btn_removing') : $t('account.passkey.btn_remove') }}
-        </button>
       </div>
 
       <div v-else class="space-y-4 pt-1">
@@ -103,8 +111,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import api from '../api'
 import { useAuthStore } from '../stores/auth'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
@@ -122,8 +131,32 @@ const currentPassword = ref('')
 const accountLoading = ref(false)
 const accountError = ref('')
 
+interface PasskeyEntry {
+  id: string
+  raw_id?: string
+  aaguid: string
+  created_at: string
+}
+
 const passkeyLoading = ref(false)
 const passkeyError = ref('')
+const passkeys = ref<PasskeyEntry[]>([])
+
+function passkeyLabel(key: PasskeyEntry): string {
+  if (key.raw_id) return key.raw_id
+  return key.id
+}
+
+async function loadPasskeys(): Promise<void> {
+  try {
+    const { data } = await api.get('/auth/passkey/credentials')
+    passkeys.value = Array.isArray(data.data) ? data.data : []
+  } catch {
+    passkeys.value = []
+  }
+}
+
+onMounted(loadPasskeys)
 
 async function saveAccount() {
   if (!currentPassword.value) return
@@ -170,12 +203,17 @@ async function addPasskey() {
   }
 }
 
-async function removePasskey() {
+async function removePasskey(raw_id: string | undefined) {
   if (!(await confirm.show(t('account.script.confirm_remove'), t('account.script.btn_remove_confirm')))) return
   passkeyLoading.value = true
   passkeyError.value = ''
   try {
-    await auth.deletePasskey()
+    if (raw_id) {
+      await api.delete(`/auth/passkey/credentials/${encodeURIComponent(raw_id)}`)
+    } else {
+      await auth.deletePasskey()
+    }
+    await loadPasskeys()
     toast.add(t('account.script.msg_passkey_rem'), 'success')
   } catch {
     passkeyError.value = t('account.script.err_passkey_rem')
