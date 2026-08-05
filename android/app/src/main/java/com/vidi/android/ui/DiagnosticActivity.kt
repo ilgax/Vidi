@@ -69,7 +69,7 @@ private val TextMuted   = Color(0xFF6B7280)
 private val TermGreen   = Color(0xFF00FF00)
 
 private object DiagnosticText {
-    const val passwordPrompt = "> whatever you do at the crossroads "
+    const val passwordPrompt = "> whatever you do at the crossroads. "
     const val unauthorized = "[SYSTEM] Unauthorized access detected..."
     const val passphraseRequired = "[VIDI]   Developer passphrase required:"
     const val accessDenied = "[SYSTEM] ACCESS DENIED. Press Back to exit."
