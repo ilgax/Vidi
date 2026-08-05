@@ -16,6 +16,7 @@ from app.database import get_session
 from app.models.device import Device
 from app.models.dns_log import DnsLog
 from app.models.user import User
+from app.routers._teacher_helpers import _get_owned_device, _get_owned_student
 from app.schemas import DataResponse
 from app.schemas.dns_log import (
     DNSActivityBucket,
@@ -195,6 +196,12 @@ async def list_dns_logs(
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     before: Annotated[int | None, Query()] = None,
 ) -> DataResponse[DNSLogPage]:
+    if teacher.role != "dev":
+        if device_id is not None:
+            await _get_owned_device(device_id, teacher, session)
+        if student_id is not None:
+            await _get_owned_student(student_id, teacher, session)
+
     query = (
         select(DnsLog)
         .join(Device, Device.id == DnsLog.device_id)
@@ -250,6 +257,12 @@ async def get_dns_stats(
             status_code=422,
             detail="window cannot be combined with since or until",
         )
+
+    if teacher.role != "dev":
+        if device_id is not None:
+            await _get_owned_device(device_id, teacher, session)
+        if student_id is not None:
+            await _get_owned_student(student_id, teacher, session)
 
     chart_range = (
         _build_chart_range(window, settings.SCHOOL_TIMEZONE)
