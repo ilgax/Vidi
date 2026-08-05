@@ -432,6 +432,20 @@
       "locking": "Locking…",
       "lock_device": "Lock Device"
     },
+    "dev_portal": {
+      "title": "Dev Portal Access",
+      "description": "Control whether the on-device developer portal is reachable from this Android device.",
+      "block": "Block access",
+      "unblock": "Restore access",
+      "saving": "Saving…",
+      "blocked_status": "Device developer portal is BLOCKED. It cannot toggle dev mode.",
+      "allowed_status": "Device developer portal is allowed.",
+      "confirm_block": "Block dev portal access for this device? The on-device developer portal will be disabled immediately.",
+      "confirm_block_btn": "Block access",
+      "blocked": "Dev portal blocked for this device.",
+      "unblocked": "Dev portal access restored.",
+      "err": "Could not update dev portal access."
+    },
     "protection": {
       "title": "Protection Health",
       "reported": "Last reported {time}",

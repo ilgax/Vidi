@@ -56,6 +56,7 @@ data class CheckinResponseData(
     val lock: DesiredLockState? = null,
     val screen_time_request: ScreenTimeRequest? = null,
     val user_switch_ack: UserSwitchAck? = null,
+    val dev_portal_blocked: Boolean = false,
 )
 
 @Serializable

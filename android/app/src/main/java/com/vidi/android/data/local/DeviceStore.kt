@@ -77,7 +77,8 @@ class DeviceStore internal constructor(
         val LOCK_IMAGE_URL = stringPreferencesKey("lock_image_url")
         val LOCK_MESSAGE = stringPreferencesKey("lock_message")
         val LOCK_REVISION = longPreferencesKey("lock_revision")
-        val DEV_MODE = booleanPreferencesKey("dev_mode")
+val DEV_MODE = booleanPreferencesKey("dev_mode")
+        val DEV_PORTAL_BLOCKED = booleanPreferencesKey("dev_portal_blocked")
         val COMPLETED_SCREEN_TIME_REQUESTS =
             stringPreferencesKey("completed_screen_time_requests")
     }
@@ -91,6 +92,8 @@ class DeviceStore internal constructor(
     val lockRevisionFlow: Flow<Long> = dataStore.data.map { it[LOCK_REVISION] ?: 0L }
     internal val lockStateFlow: Flow<StoredLockState> = dataStore.data.map(::readLockState)
     val devModeFlow: Flow<Boolean> = dataStore.data.map { it[DEV_MODE] ?: false }
+    val devPortalBlockedFlow: Flow<Boolean> =
+        dataStore.data.map { it[DEV_PORTAL_BLOCKED] ?: false }
     val completedScreenTimeRequestsFlow: Flow<List<String>> =
         dataStore.data.map { preferences ->
             ScreenTimeCompletionLedger.decode(preferences[COMPLETED_SCREEN_TIME_REQUESTS])
@@ -161,6 +164,12 @@ class DeviceStore internal constructor(
     suspend fun saveDevMode(enabled: Boolean) {
         dataStore.edit { prefs ->
             prefs[DEV_MODE] = enabled
+        }
+    }
+
+    suspend fun saveDevPortalBlocked(blocked: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[DEV_PORTAL_BLOCKED] = blocked
         }
     }
 

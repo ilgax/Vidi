@@ -162,6 +162,45 @@
         </dl>
       </section>
 
+      <!-- Dev-only: dev portal access control -->
+      <section
+        v-if="isDev && device.platform === 'android'"
+        class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 md:p-6 space-y-4"
+      >
+        <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+          <div>
+            <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+              {{ $t('device_detail.dev_portal.title') }}
+            </h3>
+            <p class="mt-1 text-xs text-slate-400">
+              {{ $t('device_detail.dev_portal.description') }}
+            </p>
+          </div>
+          <button
+            @click="toggleDevPortalBlock"
+            :disabled="togglingDevPortal"
+            class="text-xs font-semibold px-3 py-1.5 rounded-md border transition-colors disabled:opacity-50"
+            :class="device.dev_portal_blocked
+              ? 'text-emerald-600 dark:text-emerald-400 border-emerald-300 dark:border-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-900/20'
+              : 'text-rose-600 dark:text-rose-400 border-rose-300 dark:border-rose-700 hover:bg-rose-50 dark:hover:bg-rose-900/20'"
+          >
+            {{ togglingDevPortal
+              ? $t('device_detail.dev_portal.saving')
+              : (device.dev_portal_blocked
+                  ? $t('device_detail.dev_portal.unblock')
+                  : $t('device_detail.dev_portal.block')) }}
+          </button>
+        </div>
+        <p
+          class="text-sm font-medium"
+          :class="device.dev_portal_blocked ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'"
+        >
+          {{ device.dev_portal_blocked
+            ? $t('device_detail.dev_portal.blocked_status')
+            : $t('device_detail.dev_portal.allowed_status') }}
+        </p>
+      </section>
+
       <!-- Android protection health -->
       <section
         v-if="device.platform === 'android'"
@@ -416,6 +455,7 @@ import {
   type ScreenTimeEntry,
 } from '../components/charts/screenTimeChartMath'
 import { useWsStore } from '../stores/ws'
+import { useAuthStore } from '../stores/auth'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
 import {
@@ -436,6 +476,7 @@ interface Device {
   name: string | null; model: string | null; os_version: string | null
   last_checkin: string | null; last_ip: string | null; last_asn: string | null
   last_ip_type: string | null; grace_period_mins: number; status: string; enrolled_at: string
+  dev_portal_blocked?: boolean
   locked_until: string | null
   command_delivery?: 'sent' | 'pending_reconciliation'
   protection_health: ProtectionHealth | null
@@ -489,6 +530,8 @@ const lockImageUrl = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
 
 const wsStore = useWsStore()
+const auth = useAuthStore()
+const isDev = computed(() => auth.effectiveRole === 'dev')
 
 let dnsRaf: number | null = null
 let screenTimePoll: ReturnType<typeof setInterval> | null = null
@@ -888,6 +931,24 @@ async function saveGrace() {
     toast.add(t('device_detail.script.err_grace'))
   } finally {
     savingGrace.value = false
+  }
+}
+
+const togglingDevPortal = ref(false)
+
+async function toggleDevPortalBlock() {
+  if (!device.value) return
+  const next = !device.value.dev_portal_blocked
+  if (next && !(await confirm.show(t('device_detail.dev_portal.confirm_block'), t('device_detail.dev_portal.confirm_block_btn')))) return
+  togglingDevPortal.value = true
+  try {
+    const { data } = await api.put(`/teacher/devices/${id}`, { dev_portal_blocked: next })
+    device.value.dev_portal_blocked = data.data.dev_portal_blocked
+    toast.add(next ? t('device_detail.dev_portal.blocked') : t('device_detail.dev_portal.unblocked'))
+  } catch (e: any) {
+    toast.add(t('device_detail.dev_portal.err'))
+  } finally {
+    togglingDevPortal.value = false
   }
 }
 

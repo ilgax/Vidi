@@ -119,6 +119,31 @@ class DeviceStoreLockPersistenceTest {
         assertEquals(expected, recreatedStore.lockStateFlow.first())
     }
 
+    @Test
+    fun devPortalBlockedDefaultsToFalse() = runBlocking {
+        val store = DeviceStore(InMemoryPreferencesDataStore())
+        assertFalse(store.devPortalBlockedFlow.first())
+    }
+
+    @Test
+    fun saveDevPortalBlockedPersistsTrueThenRestoresFalse() = runBlocking {
+        val store = DeviceStore(InMemoryPreferencesDataStore())
+
+        store.saveDevPortalBlocked(true)
+        assertTrue(store.devPortalBlockedFlow.first())
+
+        store.saveDevPortalBlocked(false)
+        assertFalse(store.devPortalBlockedFlow.first())
+    }
+
+    @Test
+    fun devPortalBlockedSurvivesStoreRecreation() = runBlocking {
+        val backingStore = InMemoryPreferencesDataStore()
+        DeviceStore(backingStore).saveDevPortalBlocked(true)
+
+        assertTrue(DeviceStore(backingStore).devPortalBlockedFlow.first())
+    }
+
     private fun lock(
         revision: Long,
         message: String? = null,

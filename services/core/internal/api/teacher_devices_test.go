@@ -35,14 +35,15 @@ func deviceScanFn(id, studentID uuid.UUID) func(...any) error {
 		*dest[10].(**string) = nil   // last_ip_type
 		*dest[11].(*int) = 20
 		*dest[12].(*string) = "active"
-		*dest[13].(**string) = nil    // push_token
-		*dest[14].(**time.Time) = nil // locked_until
-		*dest[15].(**string) = nil    // lock_message
-		*dest[16].(**string) = nil    // lock_image_url
-		*dest[17].(*int64) = 0        // lock_revision
-		*dest[18].(*[]byte) = nil     // protection_health
-		*dest[19].(**time.Time) = nil // protection_health_reported_at
-		*dest[20].(*time.Time) = time.Now()
+		*dest[13].(*bool) = false     // dev_portal_blocked
+		*dest[14].(**string) = nil    // push_token
+		*dest[15].(**time.Time) = nil // locked_until
+		*dest[16].(**string) = nil    // lock_message
+		*dest[17].(**string) = nil    // lock_image_url
+		*dest[18].(*int64) = 0        // lock_revision
+		*dest[19].(*[]byte) = nil     // protection_health
+		*dest[20].(**time.Time) = nil // protection_health_reported_at
+		*dest[21].(*time.Time) = time.Now()
 		return nil
 	}
 }
@@ -311,6 +312,55 @@ func TestUpdateDevice_ExecError(t *testing.T) {
 	rec := httptest.NewRecorder()
 	HandleTeacherUpdateDevice(rec, req)
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+// Only a dev-role account may change dev-portal blocking for a device.
+func TestUpdateDevice_DevPortalBlock_TeacherForbidden(t *testing.T) {
+	devID := uuid.New()
+	teacherID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFn: func(dest ...any) error { *dest[0].(*uuid.UUID) = uuid.New(); return nil },
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPut, "/", strings.NewReader(`{"dev_portal_blocked":true}`)), "id", devID.String()),
+		teacherCtx{ID: teacherID, Role: "teacher"})
+	rec := httptest.NewRecorder()
+	HandleTeacherUpdateDevice(rec, req)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+}
+
+// A dev who blocks the portal also revokes any active dev mode immediately.
+func TestUpdateDevice_DevPortalBlock_DevRevokesDevMode(t *testing.T) {
+	devID := uuid.New()
+	stuID := uuid.New()
+	old := db.Pool
+	execSQLs := []string{}
+	db.Pool = &MockDB{
+		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+			execSQLs = append(execSQLs, sql)
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+		queryRowScanFn: deviceScanFn(devID, stuID),
+	}
+	defer func() { db.Pool = old }()
+
+	// Put the device in dev mode first.
+	SetDevMode(devID, true)
+	defer SetDevMode(devID, false)
+
+	req := withTeacher(chiCtxWithID(
+		httptest.NewRequest(http.MethodPut, "/", strings.NewReader(`{"dev_portal_blocked":true}`)), "id", devID.String()),
+		teacherCtx{ID: uuid.New(), Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherUpdateDevice(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+
+	if IsDevMode(devID) {
+		t.Fatal("blocking dev portal must revoke active dev mode")
+	}
 }
 
 func TestUpdateDevice_OK(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"core/internal/db"
 	"core/internal/security"
 
 	"github.com/google/uuid"
@@ -57,6 +58,16 @@ func TestHandleDevMode_BadJSON(t *testing.T) {
 
 	devID := uuid.New().String()
 	tok := testDeviceToken(devID, "test-secret")
+
+	oldPool := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFn: func(dest ...any) error {
+			*(dest[0].(*bool)) = false
+			return nil
+		},
+	}
+	defer func() { db.Pool = oldPool }()
+
 	req := httptest.NewRequest(http.MethodPost, "/api/mdm/checkin/devmode", strings.NewReader(`{bad`))
 	req.Header.Set("X-Device-ID", tok)
 	w := httptest.NewRecorder()
@@ -71,6 +82,15 @@ func TestHandleDevMode_EnableAndDisable(t *testing.T) {
 
 	devID := uuid.New()
 	tok := testDeviceToken(devID.String(), "test-secret")
+
+	oldPool := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFn: func(dest ...any) error {
+			*(dest[0].(*bool)) = false
+			return nil
+		},
+	}
+	defer func() { db.Pool = oldPool }()
 
 	proof, err := issueDevPortalProof(devID, time.Now())
 	if err != nil {
@@ -109,6 +129,15 @@ func TestHandleDevMode_EnableRequiresOneTimeProof(t *testing.T) {
 
 	devID := uuid.New()
 	tok := testDeviceToken(devID.String(), "test-secret")
+
+	oldPool := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFn: func(dest ...any) error {
+			*(dest[0].(*bool)) = false
+			return nil
+		},
+	}
+	defer func() { db.Pool = oldPool }()
 
 	withoutProof := httptest.NewRequest(http.MethodPost, "/api/mdm/checkin/devmode", strings.NewReader(`{"dev_mode":true}`))
 	withoutProof.Header.Set("X-Device-ID", tok)
@@ -265,5 +294,84 @@ func TestCheckDeviceToken_NoFallback(t *testing.T) {
 	_, err := checkDeviceToken(tok, "wrong", "")
 	if err == nil {
 		t.Error("expected error when no fallback and primary mismatch")
+	}
+}
+
+func TestDevPortalBlockedEndpointsReject(t *testing.T) {
+	t.Setenv("SECRET_KEY", "test-secret")
+	t.Setenv("DEV_PORTAL_PASSPHRASE", "crossroads")
+	t.Setenv("DEV_PORTAL_PATTERN", "0-1-2-1-0")
+
+	devID := uuid.New()
+	tok := testDeviceToken(devID.String(), "test-secret")
+	oldPool := db.Pool
+	defer func() { db.Pool = oldPool }()
+
+	// Blocked device: dev_portal_blocked = true from the DB.
+	db.Pool = &MockDB{
+		queryRowScanFn: func(dest ...any) error {
+			*(dest[0].(*bool)) = true
+			return nil
+		},
+	}
+
+	// Passphrase step must be denied.
+	req := httptest.NewRequest(http.MethodPost, "/api/mdm/devportal/passphrase", strings.NewReader(`{"passphrase":"crossroads"}`))
+	req.Header.Set("X-Device-ID", tok)
+	rec := httptest.NewRecorder()
+	HandleDevPortalPassphrase(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on blocked passphrase, got %d", rec.Code)
+	}
+
+	// Issue a challenge as if not blocked, then re-block and deny the auth step.
+	db.Pool = &MockDB{
+		queryRowScanFn: func(dest ...any) error {
+			*(dest[0].(*bool)) = false
+			return nil
+		},
+	}
+	challengeReq := httptest.NewRequest(http.MethodPost, "/api/mdm/devportal/passphrase", strings.NewReader(`{"passphrase":"crossroads"}`))
+	challengeReq.Header.Set("X-Device-ID", tok)
+	challengeRec := httptest.NewRecorder()
+	HandleDevPortalPassphrase(challengeRec, challengeReq)
+	if challengeRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for unblocked challenge, got %d", challengeRec.Code)
+	}
+	var challengeBody struct {
+		Challenge string `json:"challenge"`
+	}
+	if err := json.Unmarshal(challengeRec.Body.Bytes(), &challengeBody); err != nil {
+		t.Fatalf("decode challenge: %v", err)
+	}
+
+	db.Pool = &MockDB{
+		queryRowScanFn: func(dest ...any) error {
+			*(dest[0].(*bool)) = true
+			return nil
+		},
+	}
+	authReq := httptest.NewRequest(http.MethodPost, "/api/mdm/devportal/auth", strings.NewReader(`{"challenge":"`+challengeBody.Challenge+`","pattern":"0-1-2-1-0"}`))
+	authReq.Header.Set("X-Device-ID", tok)
+	authRec := httptest.NewRecorder()
+	HandleDevPortalAuth(authRec, authReq)
+	if authRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on blocked auth, got %d", authRec.Code)
+	}
+
+	// Dev-mode enable must be denied even with a valid proof.
+	proof, err := issueDevPortalProof(devID, time.Now())
+	if err != nil {
+		t.Fatalf("issue proof: %v", err)
+	}
+	devReq := httptest.NewRequest(http.MethodPost, "/api/mdm/checkin/devmode", strings.NewReader(`{"dev_mode":true,"proof":"`+proof+`"}`))
+	devReq.Header.Set("X-Device-ID", tok)
+	devRec := httptest.NewRecorder()
+	HandleDevMode(devRec, devReq)
+	if devRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on blocked dev mode, got %d", devRec.Code)
+	}
+	if IsDevMode(devID) {
+		t.Fatal("dev mode must not be enabled on a blocked device")
 	}
 }

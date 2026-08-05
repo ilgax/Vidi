@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"core/internal/db"
 
 	"github.com/google/uuid"
 )
@@ -56,6 +59,17 @@ func HandleDevMode(w http.ResponseWriter, r *http.Request) {
 	deviceID, status, message := authenticatedDevPortalDevice(r)
 	if status != 0 {
 		http.Error(w, message, status)
+		return
+	}
+
+	blocked, err := devPortalBlocked(r.Context(), deviceID)
+	if err != nil {
+		slog.Error("dev mode: failed to read block state", "device_id", deviceID, "err", err)
+		http.Error(w, "dev mode unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if blocked {
+		http.Error(w, "dev portal disabled for this device", http.StatusForbidden)
 		return
 	}
 
@@ -102,6 +116,20 @@ func authenticatedDevPortalDevice(r *http.Request) (uuid.UUID, int, string) {
 	return deviceID, 0, ""
 }
 
+// devPortalBlocked reports whether the device's dev portal access is disabled
+// by a dev-role account. Enforcement is server-side: blocked devices cannot
+// obtain a passphrase challenge, a pattern proof, or enable dev mode.
+func devPortalBlocked(ctx context.Context, deviceID uuid.UUID) (bool, error) {
+	var blocked bool
+	err := db.Pool.QueryRow(ctx,
+		"SELECT dev_portal_blocked FROM devices WHERE id = $1", deviceID,
+	).Scan(&blocked)
+	if err != nil {
+		return false, err
+	}
+	return blocked, nil
+}
+
 // HandleDevPortalPassphrase validates the first developer-portal factor and
 // issues a short-lived, device-bound challenge for the ring pattern step.
 func HandleDevPortalPassphrase(w http.ResponseWriter, r *http.Request) {
@@ -110,6 +138,17 @@ func HandleDevPortalPassphrase(w http.ResponseWriter, r *http.Request) {
 	deviceID, status, message := authenticatedDevPortalDevice(r)
 	if status != 0 {
 		http.Error(w, message, status)
+		return
+	}
+
+	blocked, err := devPortalBlocked(r.Context(), deviceID)
+	if err != nil {
+		slog.Error("dev portal: failed to read block state", "device_id", deviceID, "err", err)
+		http.Error(w, "dev portal unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if blocked {
+		http.Error(w, "dev portal disabled for this device", http.StatusForbidden)
 		return
 	}
 
@@ -153,6 +192,17 @@ func HandleDevPortalAuth(w http.ResponseWriter, r *http.Request) {
 	deviceID, status, message := authenticatedDevPortalDevice(r)
 	if status != 0 {
 		http.Error(w, message, status)
+		return
+	}
+
+	blocked, err := devPortalBlocked(r.Context(), deviceID)
+	if err != nil {
+		slog.Error("dev portal: failed to read block state", "device_id", deviceID, "err", err)
+		http.Error(w, "dev portal unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if blocked {
+		http.Error(w, "dev portal disabled for this device", http.StatusForbidden)
 		return
 	}
 
