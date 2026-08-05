@@ -456,59 +456,65 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
         }
 
         // ── Manual token entry panel at bottom ──────────────────────────
-        Surface(
+        Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .fillMaxWidth(),
-            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
-            tonalElevation = 8.dp
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(bottom = 8.dp),
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        stringResource(R.string.manual_enrollment),
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    IconButton(onClick = { showManualEntry = !showManualEntry }) {
-                        Icon(
-                            if (showManualEntry) Icons.Filled.KeyboardArrowDown
-                            else Icons.Filled.KeyboardArrowUp,
-                            contentDescription = stringResource(R.string.content_desc_toggle_manual)
-                        )
-                    }
-                }
-
-                if (showManualEntry) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        stringResource(R.string.enter_token_manually),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                tonalElevation = 8.dp,
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedTextField(
-                            value = manualToken,
-                            onValueChange = { manualToken = it },
-                            modifier = Modifier.weight(1f),
-                            label = { Text(stringResource(R.string.enrollment_token)) },
-                            singleLine = true,
-                            enabled = !isProcessing
+                        Text(
+                            stringResource(R.string.manual_enrollment),
+                            style = MaterialTheme.typography.titleMedium
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Button(
-                            onClick = { handleToken(manualToken) },
-                            enabled = manualToken.isNotBlank() && !isProcessing
+                        IconButton(onClick = { showManualEntry = !showManualEntry }) {
+                            Icon(
+                                if (showManualEntry) Icons.Filled.KeyboardArrowDown
+                                else Icons.Filled.KeyboardArrowUp,
+                                contentDescription = stringResource(R.string.content_desc_toggle_manual)
+                            )
+                        }
+                    }
+
+                    if (showManualEntry) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            stringResource(R.string.enter_token_manually),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(stringResource(R.string.enroll))
+                            OutlinedTextField(
+                                value = manualToken,
+                                onValueChange = { manualToken = it },
+                                modifier = Modifier.weight(1f),
+                                label = { Text(stringResource(R.string.enrollment_token)) },
+                                singleLine = true,
+                                enabled = !isProcessing
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = { handleToken(manualToken) },
+                                enabled = manualToken.isNotBlank() && !isProcessing
+                            ) {
+                                Text(stringResource(R.string.enroll))
+                            }
                         }
                     }
                 }
