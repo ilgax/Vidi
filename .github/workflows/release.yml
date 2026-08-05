@@ -8,8 +8,8 @@ on:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME_PREFIX: ghcr.io/${{ github.repository_owner }}/vidi
-  ANDROID_RELEASE_VERSION: "1.0.15"
-  ANDROID_RELEASE_VERSION_CODE: "1015"
+  ANDROID_RELEASE_VERSION: "1.0.16"
+  ANDROID_RELEASE_VERSION_CODE: "1016"
   PRODUCTION_PANEL_URL: https://panel.umitylmz.com
   PRODUCTION_MDM_URL: https://mdm.umitylmz.com
 

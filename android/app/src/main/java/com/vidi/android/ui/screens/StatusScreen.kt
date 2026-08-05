@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import com.vidi.android.R
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.ui.DiagnosticActivity
+import com.vidi.android.ui.DeviceIdDisplayPolicy
 import com.vidi.android.ui.FullScreenIntentPolicy
 import com.vidi.android.ui.LockAlertReadinessPolicy
 import com.vidi.android.ui.LockAlertSettingsPolicy
@@ -490,7 +491,7 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                 )
                 Text(
-                    deviceId ?: stringResource(R.string.unassigned), 
+                    DeviceIdDisplayPolicy.compact(deviceId ?: stringResource(R.string.unassigned)),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                     fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,

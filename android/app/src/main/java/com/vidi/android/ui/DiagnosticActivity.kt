@@ -204,7 +204,14 @@ class DiagnosticActivity : ComponentActivity() {
                 delay(30)
             }
             isPromptReady = true
-            focusRequester.requestFocus()
+        }
+
+        // The text field is conditionally composed above. Request focus from a
+        // separate effect so the FocusRequester is attached before use.
+        LaunchedEffect(isPromptReady) {
+            if (isPromptReady) {
+                focusRequester.requestFocus()
+            }
         }
 
         BlackTerminal {
@@ -631,7 +638,10 @@ class DiagnosticActivity : ComponentActivity() {
                     val deviceStore2 = remember { DeviceStore(this@DiagnosticActivity) }
                     val unassigned = "-"
                     val deviceId by deviceStore2.deviceIdFlow.collectAsState(initial = unassigned)
-                    InfoRow(DiagnosticText.deviceIDLabel, deviceId ?: unassigned)
+                    InfoRow(
+                        DiagnosticText.deviceIDLabel,
+                        DeviceIdDisplayPolicy.compact(deviceId ?: unassigned),
+                    )
                     InfoRow(DiagnosticText.apiBaseLabel, BuildConfig.API_BASE_URL)
                     InfoRow(
                         DiagnosticText.backendScoringLabel,

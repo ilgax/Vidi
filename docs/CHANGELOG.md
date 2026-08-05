@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.16] - 2026-08-05
+### Fixed
+- **Refined Android Experience**: Fixed developer-panel startup crashes, moved manual enrollment above the system navigation area, and shortened device-ID display without changing the stored identity.
+
 ## [1.0.15] - 2026-08-05
 ### Added
 - **Developer Ring Pattern**: Replaced the developer portal PIN keypad with a 16-point ring pattern that supports repeated edge traversal and server-side pattern validation.
