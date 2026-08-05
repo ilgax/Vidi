@@ -1,0 +1,270 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'android/**'
+      - 'dashboard/**'
+      - 'services/**'
+      - 'scripts/**'
+      - 'deploy/**'
+      - 'docs/**'
+      - '.dockerignore'
+      - '.golangci.yml'
+      - 'docker-compose.yml'
+      - 'docker-compose.dev.yml'
+      - 'pyproject.toml'
+      - '.github/workflows/ci.yml'
+  pull_request:
+    branches: [master]
+  workflow_dispatch: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  go-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: services/core/go.mod
+          cache: true
+          cache-dependency-path: services/core/go.sum
+
+      - name: Vet DNS
+        run: cd services/dns && go vet ./...
+
+      - name: Test DNS
+        run: cd services/dns && go test ./...
+
+      - name: Vet Core
+        run: cd services/core && go vet ./...
+
+      - name: Test Core
+        run: cd services/core && go test ./...
+
+  admin-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/admin
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run tests
+        run: python -m pytest tests/ -v --cov=app --cov-report=term
+
+  backup-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Exercise hermetic deployment rollback
+        run: bash scripts/tests/deploy-rollback-rehearsal.sh
+
+      - name: Build and exercise encrypted backup recovery
+        run: docker compose -f scripts/tests/backup-compose.yml up --build --abort-on-container-exit --exit-code-from backup-test
+
+      - name: Remove disposable recovery environment
+        if: always()
+        run: docker compose -f scripts/tests/backup-compose.yml down --volumes --remove-orphans
+
+  backup-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Shell syntax and lint
+        run: |
+          bash -n scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/deploy-rollback-rehearsal.sh scripts/tests/test_backupctl.sh
+          shellcheck scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/deploy-rollback-rehearsal.sh scripts/tests/test_backupctl.sh
+
+      - name: Verify systemd units
+        run: systemd-analyze verify deploy/systemd/*.service deploy/systemd/*.timer
+
+  admin-lint:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/admin
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install ruff==0.16.0 mypy sqlalchemy[mypy] -r requirements.txt
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Typecheck
+        run: mypy app/
+
+  golangci-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: services/core/go.mod
+          cache: true
+          cache-dependency-path: services/core/go.sum
+
+      - name: Lint Core
+        uses: golangci/golangci-lint-action@v9
+        with:
+          working-directory: services/core
+          args: --timeout=3m
+
+      - name: Lint DNS
+        uses: golangci/golangci-lint-action@v9
+        with:
+          working-directory: services/dns
+          args: --timeout=3m
+
+  dashboard-check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npx vue-tsc --noEmit
+
+      - name: Build
+        run: npm run build
+
+      - name: Upload dashboard dist
+        uses: actions/upload-artifact@v7
+        with:
+          name: dashboard-dist
+          path: dashboard/dist
+          retention-days: 1
+
+  docker-build-verify:
+    runs-on: ubuntu-latest
+    needs: dashboard-check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { service: admin, context: services/admin, dockerfile: services/admin/Dockerfile }
+          - { service: core, context: services/core, dockerfile: services/core/Dockerfile }
+          - { service: dns, context: services/dns, dockerfile: services/dns/Dockerfile }
+          - { service: mdm, context: services/mdm, dockerfile: services/mdm/Dockerfile }
+          - { service: proxy, context: ., dockerfile: services/proxy/Dockerfile.ci }
+          - { service: backup, context: scripts, dockerfile: scripts/Dockerfile }
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Download dashboard dist (proxy only)
+        if: matrix.service == 'proxy'
+        uses: actions/download-artifact@v8
+        with:
+          name: dashboard-dist
+          path: dashboard/dist
+
+      - name: Build ${{ matrix.service }}
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          push: false
+          load: true
+          tags: ${{ matrix.service }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Trivy scan ${{ matrix.service }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ matrix.service }}:latest
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL
+
+  android-verify:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: zulu
+          cache: gradle
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Prepare Firebase Android config
+        env:
+          ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          python3 -m unittest android.ci.test_prepare_google_services
+          python3 android/ci/prepare_google_services.py android/app/google-services.json --allow-placeholder
+
+      - name: Unit tests
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Android lint
+        run: ./gradlew lintDebug --stacktrace
+
+      - name: Remove Firebase Android config
+        if: always()
+        run: rm -f app/google-services.json
