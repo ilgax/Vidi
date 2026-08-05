@@ -302,8 +302,18 @@ class TestDNSAnalytics:
     ):
         teacher = make_user(teacher_id, "teacher")
         set_auth_override(client, mock_session, teacher)
+        # Ownership pre-checks (teacher path):
+        #  1. device lookup                                 (scalar_one_or_none)
+        #  2. assert_device_owned -> student lookup         (scalar_one_or_none)
+        #  3. _get_owned_student -> student lookup          (scalar_one_or_none)
+        # then the analytics queries.
+        owned_device = SimpleNamespace(student_id=student_id)
+        owned_student = make_user(student_id, "student", created_by=teacher.id)
         mock_session.execute = AsyncMock(
             side_effect=[
+                _scalar_result(owned_device),
+                _scalar_result(owned_student),
+                _scalar_result(owned_student),
                 _scalar_result(7),
                 _one_result(SimpleNamespace(total=0, blocked=0)),
                 _rows_result([]),
@@ -325,9 +335,12 @@ class TestDNSAnalytics:
         teacher_sql = [
             _compiled_sql(call.args[0]) for call in mock_session.execute.await_args_list
         ]
-        assert all("users.created_by" in statement for statement in teacher_sql)
-        assert all("dns_logs.device_id" in statement for statement in teacher_sql)
-        assert all("users.id" in statement for statement in teacher_sql)
+        # Skip the 3 ownership pre-check statements; assert on analytics scope.
+        analytics_sql = teacher_sql[3:]
+        assert analytics_sql, "expected analytics queries to run"
+        assert all("users.created_by" in statement for statement in analytics_sql)
+        assert all("dns_logs.device_id" in statement for statement in analytics_sql)
+        assert all("users.id" in statement for statement in analytics_sql)
 
         dev = make_user(teacher_id, "dev")
         set_auth_override(client, mock_session, dev)
