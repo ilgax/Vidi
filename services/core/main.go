@@ -103,6 +103,16 @@ func main() {
 		port = "8002"
 	}
 
+	// Per-client rate limiting. Enroll is unauthenticated (token is the
+	// credential) so it is keyed on the client IP; authenticated endpoints
+	// are keyed on the device ID so a single stolen token cannot flood.
+	enrollLimiter := api.NewIPRateLimiter(30, 60)       // 30 req/s burst 60 per source IP
+	deviceLimiter := api.NewDeviceRateLimiter(120, 300) // 120 req/s burst 300 per device ID
+
+	// Periodically evict idle limiter keys to bound memory.
+	api.StartRateLimitPruning(enrollLimiter, 5*time.Minute, bgCtx.Done())
+	api.StartRateLimitPruning(deviceLimiter, 5*time.Minute, bgCtx.Done())
+
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
@@ -118,10 +128,10 @@ func main() {
 		r.Get("/health", api.HandleHealth)
 		r.Post("/api/dns/log", api.HandleDnsLog)
 		r.Post("/api/mdm/event", api.HandleMdmEvent)
-		r.Post("/api/mdm/checkin", api.HandleCheckin)
-		r.Post("/api/mdm/checkin/screen-time", api.HandleScreenTimeCheckin)
-		r.Post("/api/mdm/checkin/devmode", api.HandleDevMode)
-		r.Post("/api/mdm/devportal/auth", api.HandleDevPortalAuth)
+		r.Post("/api/mdm/checkin", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleCheckin))
+		r.Post("/api/mdm/checkin/screen-time", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleScreenTimeCheckin))
+		r.Post("/api/mdm/checkin/devmode", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDevMode))
+		r.Post("/api/mdm/devportal/auth", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDevPortalAuth))
 		r.Get("/api/mdm/profile/{token}", api.HandleMdmProfile)
 		r.Post("/internal/broadcast", api.HandleInternalBroadcast)
 		r.Post("/internal/device/{id}/lock", api.HandleInternalDeviceLock)
@@ -163,7 +173,7 @@ func main() {
 	})
 
 	// Enrollment — no auth; short-lived token is the credential
-	r.Post("/api/mdm/enroll", api.HandleEnroll)
+	r.Post("/api/mdm/enroll", api.WithRateLimit(api.RateLimitIP(enrollLimiter), api.HandleEnroll))
 
 	r.Get("/api/ws", api.HandleWebSocket)
 
