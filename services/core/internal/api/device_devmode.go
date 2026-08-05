@@ -78,11 +78,11 @@ func HandleDevMode(w http.ResponseWriter, r *http.Request) {
 
 type devPortalAuthRequest struct {
 	Passphrase string `json:"passphrase"`
-	Pin        string `json:"pin"`
+	Pattern    string `json:"pattern"`
 }
 
-// HandleDevPortalAuth validates the dev portal passphrase + PIN against
-// server-configured values (DEV_PORTAL_PASSPHRASE / DEV_PORTAL_PIN env vars).
+// HandleDevPortalAuth validates the dev portal passphrase + pattern against
+// server-configured values (DEV_PORTAL_PASSPHRASE / DEV_PORTAL_PATTERN env vars).
 // This keeps the secrets on the server instead of hardcoded in the APK.
 func HandleDevPortalAuth(w http.ResponseWriter, r *http.Request) {
 	limitBody(w, r, 1024)
@@ -111,14 +111,14 @@ func HandleDevPortalAuth(w http.ResponseWriter, r *http.Request) {
 	}
 
 	expectedPassphrase := os.Getenv("DEV_PORTAL_PASSPHRASE")
-	expectedPin := os.Getenv("DEV_PORTAL_PIN")
-	if expectedPassphrase == "" || expectedPin == "" {
+	expectedPattern := os.Getenv("DEV_PORTAL_PATTERN")
+	if expectedPassphrase == "" || expectedPattern == "" {
 		http.Error(w, "dev portal not configured", http.StatusServiceUnavailable)
 		return
 	}
 
 	if subtle.ConstantTimeCompare([]byte(body.Passphrase), []byte(expectedPassphrase)) != 1 ||
-		subtle.ConstantTimeCompare([]byte(body.Pin), []byte(expectedPin)) != 1 {
+		subtle.ConstantTimeCompare([]byte(body.Pattern), []byte(expectedPattern)) != 1 {
 		http.Error(w, "authentication failed", http.StatusForbidden)
 		return
 	}

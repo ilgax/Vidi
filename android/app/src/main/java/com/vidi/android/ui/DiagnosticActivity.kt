@@ -10,7 +10,9 @@ import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -20,13 +22,16 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -48,7 +53,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.max
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.sin
 
 // ── Colour palette ────────────────────────────────────────────────────────────
 private val BgDark      = Color(0xFF0A0E1A)
@@ -66,7 +74,7 @@ private object DiagnosticText {
     const val passphraseRequired = "[VIDI]   Developer passphrase required:"
     const val accessDenied = "[SYSTEM] ACCESS DENIED. Press Back to exit."
     const val secondFactorRequired = "[VIDI]   Second factor required:"
-    const val pinPrompt = "[VIDI]   Enter 5-digit developer PIN"
+    const val patternPrompt = "[VIDI]   Draw ring pattern (top = 0, clockwise)"
     const val portalLabel = "// DEV PORTAL"
     const val consoleTitle = "Vidi Developer Console"
     const val devModeTitle = "Dev Mode"
@@ -76,6 +84,53 @@ private object DiagnosticText {
     const val apiBaseLabel = "API Base"
     const val backendScoringLabel = "Backend scoring"
 }
+
+private fun ringPointOffsets(size: Size): List<Offset> {
+    val radius = min(size.width, size.height) * 0.36f
+    if (radius <= 0f) return emptyList()
+
+    val center = Offset(size.width / 2f, size.height / 2f)
+    return List(DevPortalPatternPolicy.POINT_COUNT) { index ->
+        val angle = -PI / 2 + (2 * PI * index / DevPortalPatternPolicy.POINT_COUNT)
+        Offset(
+            x = center.x + cos(angle).toFloat() * radius,
+            y = center.y + sin(angle).toFloat() * radius,
+        )
+    }
+}
+
+private fun segmentProgressAtPoint(
+    start: Offset,
+    end: Offset,
+    point: Offset,
+    radius: Float,
+): Float? {
+    val deltaX = end.x - start.x
+    val deltaY = end.y - start.y
+    val lengthSquared = deltaX * deltaX + deltaY * deltaY
+    val progress = if (lengthSquared == 0f) {
+        0f
+    } else {
+        (
+            ((point.x - start.x) * deltaX + (point.y - start.y) * deltaY) /
+                lengthSquared
+            ).coerceIn(0f, 1f)
+    }
+    val closestX = start.x + progress * deltaX
+    val closestY = start.y + progress * deltaY
+    val distanceX = point.x - closestX
+    val distanceY = point.y - closestY
+    return progress.takeIf { distanceX * distanceX + distanceY * distanceY <= radius * radius }
+}
+
+private fun pointsCrossed(
+    start: Offset,
+    end: Offset,
+    points: List<Offset>,
+    radius: Float,
+): List<Int> = points.mapIndexedNotNull { index, point ->
+    segmentProgressAtPoint(start, end, point, radius)?.let { index to it }
+}.sortedBy { it.second }.map { it.first }
 
 class DiagnosticActivity : ComponentActivity() {
 
@@ -102,10 +157,10 @@ class DiagnosticActivity : ComponentActivity() {
                     "password" -> PasswordScreen(
                         onSuccess = { passphrase ->
                             savedPassphrase = passphrase
-                            gameState = "pin"
+                            gameState = "pattern"
                         },
                     )
-                    "pin"      -> PinScreen(
+                    "pattern"  -> PatternScreen(
                         passphrase = savedPassphrase,
                         onSuccess = { proof ->
                             devPortalProof = proof
@@ -192,111 +247,227 @@ class DiagnosticActivity : ComponentActivity() {
         }
     }
 
-    // ── PIN screen ─────────────────────────────────────────────────────────────
+    // ── Ring pattern screen ────────────────────────────────────────────────────
 
     @Composable
-    fun PinScreen(passphrase: String, onSuccess: (String) -> Unit, onFailure: () -> Unit) {
-        var pin by remember { mutableStateOf("") }
+    fun PatternScreen(passphrase: String, onSuccess: (String) -> Unit, onFailure: () -> Unit) {
+        var pattern by remember { mutableStateOf(emptyList<Int>()) }
         var attempts by remember { mutableStateOf(0) }
         var shake by remember { mutableStateOf(false) }
         var isVerifying by remember { mutableStateOf(false) }
+        var inputMessage by remember { mutableStateOf("") }
+        var dragPosition by remember { mutableStateOf<Offset?>(null) }
+        var ringSize by remember { mutableStateOf(Size.Zero) }
         val scope = rememberCoroutineScope()
+        val ringPoints = remember(ringSize) { ringPointOffsets(ringSize) }
+        val hitRadius = with(androidx.compose.ui.platform.LocalDensity.current) { 34.dp.toPx() }
 
         LaunchedEffect(shake) {
             if (shake) { delay(500); shake = false }
         }
 
-        BlackTerminal {
-            Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                Text(DiagnosticText.secondFactorRequired, color = TermGreen, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-                Text(DiagnosticText.pinPrompt, color = TermGreen.copy(alpha = 0.6f), fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+        fun recordFailedAttempt() {
+            attempts++
+            shake = true
+            if (attempts >= 3) {
+                onFailure()
+            } else {
+                inputMessage = "[WARN]   ${3 - attempts} attempt(s) remaining"
+            }
+        }
 
-                // PIN dots display
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    repeat(5) { i ->
-                        val filled = i < pin.length
-                        Box(
-                            modifier = Modifier
-                                .size(14.dp)
-                                .background(
-                                    color = if (filled) TermGreen else TermGreen.copy(alpha = 0.2f),
-                                    shape = androidx.compose.foundation.shape.CircleShape
-                                )
-                        )
-                    }
-                }
+        fun submitPattern() {
+            val submittedPattern = pattern
+            pattern = emptyList()
+            dragPosition = null
 
-                // Numpad
-                val keys = listOf(
-                    listOf("1", "2", "3"),
-                    listOf("4", "5", "6"),
-                    listOf("7", "8", "9"),
-                    listOf("⌫", "0", "✓")
+            if (isVerifying) return
+            if (!DevPortalPatternPolicy.isValid(submittedPattern)) {
+                inputMessage = "[WARN]   Pattern needs at least ${DevPortalPatternPolicy.MIN_POINTS} points"
+                shake = true
+                return
+            }
+
+            inputMessage = ""
+            isVerifying = true
+            scope.launch {
+                val result = verifyDevPortal(
+                    passphrase,
+                    DevPortalPatternPolicy.serialize(submittedPattern),
                 )
-                keys.forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        row.forEach { key ->
-                            OutlinedButton(
-                                onClick = {
-                                    when (key) {
-                                        "⌫" -> if (pin.isNotEmpty()) pin = pin.dropLast(1)
-                                        "✓" -> {
-                                            if (!isVerifying && pin.isNotEmpty()) {
-                                                isVerifying = true
-                                                scope.launch {
-                                                    val result = verifyDevPortal(passphrase, pin)
-                                                    isVerifying = false
-                                                    if (result != null) onSuccess(result)
-                                                    else {
-                                                        attempts++
-                                                        pin = ""
-                                                        shake = true
-                                                        if (attempts >= 3) onFailure()
-                                                    }
-                                                }
-                                            }
+                isVerifying = false
+                if (result != null) {
+                    onSuccess(result)
+                } else {
+                    recordFailedAttempt()
+                }
+            }
+        }
+
+        BlackTerminal {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    DiagnosticText.secondFactorRequired,
+                    color = TermGreen,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 13.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    DiagnosticText.patternPrompt,
+                    color = TermGreen.copy(alpha = 0.6f),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                )
+                Spacer(Modifier.height(16.dp))
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .onSizeChanged { size ->
+                            ringSize = Size(size.width.toFloat(), size.height.toFloat())
+                        }
+                        .pointerInput(isVerifying, ringSize) {
+                            var lastPointer: Offset? = null
+
+                            detectDragGestures(
+                                onDragStart = { position ->
+                                    if (!isVerifying) {
+                                        pattern = emptyList()
+                                        inputMessage = ""
+                                        lastPointer = position
+                                        pointsCrossed(
+                                            position,
+                                            position,
+                                            ringPoints,
+                                            hitRadius,
+                                        ).forEach { point ->
+                                            pattern = DevPortalPatternPolicy.appendPoint(pattern, point)
                                         }
-                                        else -> if (pin.length < 5) {
-                                            pin += key
-                                            if (pin.length == 5 && !isVerifying) {
-                                                isVerifying = true
-                                                scope.launch {
-                                                    val result = verifyDevPortal(passphrase, pin)
-                                                    isVerifying = false
-                                                    if (result != null) onSuccess(result)
-                                                    else {
-                                                        attempts++
-                                                        pin = ""
-                                                        shake = true
-                                                        if (attempts >= 3) onFailure()
-                                                    }
-                                                }
-                                            }
-                                        }
+                                        dragPosition = position
                                     }
                                 },
-                                modifier = Modifier.size(64.dp),
-                                colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-                                    contentColor = if (shake) AccentRed else TermGreen
-                                ),
-                                border = androidx.compose.foundation.BorderStroke(
-                                    1.dp, if (shake) AccentRed else TermGreen.copy(alpha = 0.4f)
+                                onDrag = { change, _ ->
+                                    if (!isVerifying) {
+                                        val previous = lastPointer ?: change.position
+                                        pointsCrossed(
+                                            previous,
+                                            change.position,
+                                            ringPoints,
+                                            hitRadius,
+                                        ).forEach { point ->
+                                            pattern = DevPortalPatternPolicy.appendPoint(pattern, point)
+                                        }
+                                        lastPointer = change.position
+                                        dragPosition = change.position
+                                    }
+                                },
+                                onDragEnd = {
+                                    lastPointer = null
+                                    if (!isVerifying) submitPattern()
+                                },
+                                onDragCancel = {
+                                    lastPointer = null
+                                    dragPosition = null
+                                },
+                            )
+                        },
+                ) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        val ringRadius = min(size.width, size.height) * 0.36f
+                        val lineColor = if (shake) AccentRed else TermGreen
+
+                        drawCircle(
+                            color = TermGreen.copy(alpha = 0.08f),
+                            center = center,
+                            radius = ringRadius,
+                            style = Stroke(width = 1.dp.toPx()),
+                        )
+
+                        pattern.zipWithNext().forEach { (from, to) ->
+                            val start = ringPoints.getOrNull(from)
+                            val end = ringPoints.getOrNull(to)
+                            if (start != null && end != null) {
+                                drawLine(
+                                    color = lineColor,
+                                    start = start,
+                                    end = end,
+                                    strokeWidth = 5.dp.toPx(),
                                 )
-                            ) {
-                                Text(key, fontFamily = FontFamily.Monospace, fontSize = 18.sp,
-                                    color = if (shake) AccentRed else TermGreen)
                             }
+                        }
+
+                        val currentIndex = pattern.lastOrNull()
+                        val current = currentIndex?.let { ringPoints.getOrNull(it) }
+                        if (current != null && dragPosition != null) {
+                            drawLine(
+                                color = lineColor.copy(alpha = 0.6f),
+                                start = current,
+                                end = dragPosition!!,
+                                strokeWidth = 3.dp.toPx(),
+                            )
+                        }
+
+                        ringPoints.forEachIndexed { index, point ->
+                            val selected = index in pattern
+                            drawCircle(
+                                color = if (selected) lineColor else TermGreen.copy(alpha = 0.18f),
+                                center = point,
+                                radius = if (selected) 15.dp.toPx() else 11.dp.toPx(),
+                            )
+                            drawCircle(
+                                color = lineColor.copy(alpha = if (selected) 0.9f else 0.5f),
+                                center = point,
+                                radius = 20.dp.toPx(),
+                                style = Stroke(width = 1.dp.toPx()),
+                            )
                         }
                     }
                 }
 
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    if (isVerifying) {
+                        "[AUTH]   Verifying pattern..."
+                    } else {
+                        "[PATH]   ${pattern.size} point(s)"
+                    },
+                    color = if (shake) AccentRed else TextMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                )
+                if (inputMessage.isNotEmpty()) {
+                    Text(
+                        inputMessage,
+                        color = AccentRed,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                    )
+                }
                 if (attempts > 0) {
                     Text(
                         "[WARN]   ${3 - attempts} attempt(s) remaining",
                         color = AccentRed,
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp
+                        fontSize = 12.sp,
                     )
+                }
+                TextButton(
+                    onClick = {
+                        if (!isVerifying) {
+                            pattern = emptyList()
+                            dragPosition = null
+                            inputMessage = ""
+                        }
+                    },
+                ) {
+                    Text("CLEAR", color = TermGreen, fontFamily = FontFamily.Monospace)
                 }
             }
         }
@@ -509,11 +680,11 @@ class DiagnosticActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun verifyDevPortal(passphrase: String, pin: String): String? {
+    private suspend fun verifyDevPortal(passphrase: String, pattern: String): String? {
         return try {
             val response = withContext(Dispatchers.IO) {
                 ApiClient.api.devPortalAuth(
-                    com.vidi.android.data.api.DevPortalAuthRequest(passphrase, pin)
+                    com.vidi.android.data.api.DevPortalAuthRequest(passphrase, pattern)
                 )
             }
             response.body()?.data
