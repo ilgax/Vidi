@@ -1,10 +1,10 @@
 import asyncio
+import json
 import logging
 import uuid
 
 from fastapi import (
     APIRouter,
-    Query,
     WebSocket,
     WebSocketDisconnect,
     WebSocketException,
@@ -37,16 +37,13 @@ def is_websocket_user_authorized(user: User | None, payload: dict) -> bool:
 @router.websocket("/api/ws")
 async def websocket_endpoint(
     ws: WebSocket,
-    token: str = Query(...),
 ) -> None:
     """WebSocket endpoint for real-time teacher updates.
 
-    Authentication: pass the JWT as a ``?token=`` query parameter — WebSocket
-    clients cannot set Authorization headers.
-
-    Messages pushed by the server:
-        { "type": "dns_log", "data": { ...DNSLogRead fields... } }
-        { "type": "alert",   "data": { ...AlertRead fields... } }
+    Authentication: the client sends a first-frame auth message
+    ``{ "type": "auth", "token": "<jwt>" }`` after upgrade — matching the
+    Go core contract. The token is never accepted as a query parameter so it
+    cannot leak through proxy/access logs.
     """
     # Reject Cross-Site WebSocket Hijacking: only accept the exact configured
     # browser origins; dev.ps1 supplies the localhost values for local runs.
@@ -61,19 +58,26 @@ async def websocket_endpoint(
             code=status.WS_1008_POLICY_VIOLATION, reason="Origin not allowed"
         )
 
+    # Auth via first in-band frame — never via query string.
+    await ws.accept()
+    token = await _read_auth_token(ws)
+    if token is None:
+        await ws.close(
+            code=status.WS_1008_POLICY_VIOLATION, reason="Authentication required"
+        )
+        return
+
     # Verify JWT before accepting the connection
     payload = verify_token(token)
     if payload is None:
-        raise WebSocketException(
-            code=status.WS_1008_POLICY_VIOLATION, reason="Invalid token"
-        )
+        await ws.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid token")
+        return
 
     try:
         teacher_id = uuid.UUID(payload.get("sub", ""))
     except (ValueError, AttributeError):
-        raise WebSocketException(
-            code=status.WS_1008_POLICY_VIOLATION, reason="Invalid token"
-        )
+        await ws.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid token")
+        return
 
     # Verify the user exists and is a teacher or dev
     async with async_session_factory() as session:
@@ -81,11 +85,9 @@ async def websocket_endpoint(
         user = result.scalar_one_or_none()
 
     if not is_websocket_user_authorized(user, payload):
-        raise WebSocketException(
-            code=status.WS_1008_POLICY_VIOLATION, reason="Forbidden"
-        )
+        await ws.close(code=status.WS_1008_POLICY_VIOLATION, reason="Forbidden")
+        return
 
-    await ws.accept()
     manager.connect(teacher_id, ws)
     logger.info("WS connected: teacher=%s", teacher_id)
 
@@ -100,3 +102,24 @@ async def websocket_endpoint(
     finally:
         manager.disconnect(teacher_id, ws)
         logger.info("WS disconnected: teacher=%s", teacher_id)
+
+
+async def _read_auth_token(ws: WebSocket) -> str | None:
+    """Read and validate the first-frame auth message (core-compatible).
+
+    Non-protocol or empty frames return None so the caller can close with a
+    policy violation. The first frame must arrive within a generous timeout;
+    a client that sends nothing is treated as unauthenticated.
+    """
+    try:
+        raw = await asyncio.wait_for(ws.receive_text(), timeout=15)
+    except (TimeoutError, WebSocketDisconnect, RuntimeError):
+        return None
+    try:
+        msg = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    token = msg.get("token") if isinstance(msg, dict) else None
+    if msg.get("type") != "auth" or not isinstance(token, str) or not token:
+        return None
+    return token
