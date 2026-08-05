@@ -126,11 +126,17 @@ class AndroidPackagingContractTest {
     @Test
     fun diagnosticUiTextIsDeveloperOnlyAndDoesNotAutoClose() {
         val diagnostic = appFile("src/main/java/com/vidi/android/ui/DiagnosticActivity.kt").readText()
+        val api = appFile("src/main/java/com/vidi/android/data/api/VidiApi.kt").readText()
         val fallback = stringKeys(appFile("src/main/res/values/strings.xml"))
         val english = stringKeys(appFile("src/main/res/values-en/strings.xml"))
         val turkish = stringKeys(appFile("src/main/res/values-tr/strings.xml"))
         assertFalse(diagnostic.contains("R.string.diagnostic_"))
         assertFalse(diagnostic.contains("delay(2000); finish()"))
+        assertTrue(diagnostic.contains("PatternScreen"))
+        assertTrue(diagnostic.contains("DevPortalPatternPolicy.serialize"))
+        assertFalse(diagnostic.contains("PinScreen"))
+        assertTrue(api.contains("val passphrase: String, val pattern: String"))
+        assertFalse(api.contains("val passphrase: String, val pin: String"))
         assertFalse(fallback.any { it.startsWith("diagnostic_") })
         assertFalse(english.any { it.startsWith("diagnostic_") })
         assertFalse(turkish.any { it.startsWith("diagnostic_") })

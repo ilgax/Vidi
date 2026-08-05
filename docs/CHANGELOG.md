@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.15] - 2026-08-05
+### Added
+- **Developer Ring Pattern**: Replaced the developer portal PIN keypad with a 16-point ring pattern that supports repeated edge traversal and server-side pattern validation.
+
 ## [1.0.14] - 2026-08-05
 ### Fixed
 - **Android Re-enrollment**: Re-enrolling a device after removal now replaces only the retired device record, protects active devices from ownership transfer, and keeps token consumption transactional.

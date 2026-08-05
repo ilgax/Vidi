@@ -9,7 +9,7 @@ import kotlinx.serialization.Serializable
 data class DevModeRequest(val dev_mode: Boolean, val proof: String? = null)
 
 @Serializable
-data class DevPortalAuthRequest(val passphrase: String, val pin: String)
+data class DevPortalAuthRequest(val passphrase: String, val pattern: String)
 
 @Serializable
 data class DevPortalAuthResponse(

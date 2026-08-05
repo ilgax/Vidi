@@ -105,7 +105,7 @@ func TestHandleDevMode_EnableAndDisable(t *testing.T) {
 func TestHandleDevMode_EnableRequiresOneTimeProof(t *testing.T) {
 	t.Setenv("SECRET_KEY", "test-secret")
 	t.Setenv("DEV_PORTAL_PASSPHRASE", "crossroads")
-	t.Setenv("DEV_PORTAL_PIN", "12345")
+	t.Setenv("DEV_PORTAL_PATTERN", "0-1-2-1-0")
 
 	devID := uuid.New()
 	tok := testDeviceToken(devID.String(), "test-secret")
@@ -118,7 +118,15 @@ func TestHandleDevMode_EnableRequiresOneTimeProof(t *testing.T) {
 		t.Fatalf("expected 403 without proof, got %d", withoutProofResult.Code)
 	}
 
-	auth := httptest.NewRequest(http.MethodPost, "/api/mdm/devportal/auth", strings.NewReader(`{"passphrase":"crossroads","pin":"12345"}`))
+	legacyField := httptest.NewRequest(http.MethodPost, "/api/mdm/devportal/auth", strings.NewReader(`{"passphrase":"crossroads","pin":"0-1-2-1-0"}`))
+	legacyField.Header.Set("X-Device-ID", tok)
+	legacyFieldResult := httptest.NewRecorder()
+	HandleDevPortalAuth(legacyFieldResult, legacyField)
+	if legacyFieldResult.Code != http.StatusForbidden {
+		t.Fatalf("expected old pin field to be rejected, got %d", legacyFieldResult.Code)
+	}
+
+	auth := httptest.NewRequest(http.MethodPost, "/api/mdm/devportal/auth", strings.NewReader(`{"passphrase":"crossroads","pattern":"0-1-2-1-0"}`))
 	auth.Header.Set("X-Device-ID", tok)
 	authResult := httptest.NewRecorder()
 	HandleDevPortalAuth(authResult, auth)
