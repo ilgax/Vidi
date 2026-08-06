@@ -1,6 +1,8 @@
 package com.vidi.android.ui
 
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.util.Log
 import android.view.WindowManager
@@ -14,10 +16,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -47,6 +53,7 @@ import com.vidi.android.R
 import com.vidi.android.data.api.ApiClient
 import com.vidi.android.data.api.DevModeRequest
 import com.vidi.android.data.local.DeviceStore
+import com.vidi.android.worker.ProtectionHealthCollector
 import com.vidi.android.worker.VidiVpnService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -79,6 +86,9 @@ private object DiagnosticText {
     const val consoleTitle = "Vidi Developer Console"
     const val devModeTitle = "Dev Mode"
     const val devModeSubtitle = "Bypass Vidi VPN and suppress scoring alerts"
+    const val stealthModeTitle = "Stealth Mode"
+    const val stealthModeSubtitle = "Exclude selected apps from DNS monitoring and screen-time"
+    const val hiddenAppsLabel = "Hidden apps"
     const val deviceInfoTitle = "Device Info"
     const val deviceIDLabel = "Device ID"
     const val apiBaseLabel = "API Base"
@@ -529,16 +539,26 @@ class DiagnosticActivity : ComponentActivity() {
         val deviceStore = remember { DeviceStore(this@DiagnosticActivity) }
         // Read persisted state
         var devMode by remember { mutableStateOf(false) }
+        var stealthMode by remember { mutableStateOf(false) }
+        var hiddenPackages by remember { mutableStateOf<Set<String>>(emptySet()) }
         var initialized by remember { mutableStateOf(false) }
 
         // Sync from DataStore on first load
         LaunchedEffect(Unit) {
             devMode = deviceStore.devModeFlow.first()
+            stealthMode = deviceStore.stealthModeFlow.first()
+            hiddenPackages = deviceStore.hiddenScreenTimePackagesFlow.first()
             initialized = true
         }
 
         var statusMessage by remember { mutableStateOf("") }
         var isLoading by remember { mutableStateOf(false) }
+
+        fun restartVpn() {
+            val intent = Intent(this@DiagnosticActivity, VidiVpnService::class.java)
+                .apply { action = "RESTART" }
+            startForegroundService(intent)
+        }
 
         if (!initialized) {
             Box(Modifier.fillMaxSize().background(BgDark), contentAlignment = Alignment.Center) {
@@ -555,6 +575,7 @@ class DiagnosticActivity : ComponentActivity() {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
                     .padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
@@ -620,6 +641,7 @@ class DiagnosticActivity : ComponentActivity() {
                                             if (resp.isSuccessful || resp.code() == 200) {
                                                 devMode = newValue
                                                 deviceStore.saveDevMode(newValue)
+                                                ProtectionHealthCollector.devModeOverride = newValue
                                                 
                                                 // Adjust VPN based on new state
                                                 if (newValue) {
@@ -670,6 +692,71 @@ class DiagnosticActivity : ComponentActivity() {
                     }
                 }
 
+                // Stealth Mode card
+                DevCard(
+                    title = DiagnosticText.stealthModeTitle,
+                    subtitle = DiagnosticText.stealthModeSubtitle,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                if (stealthMode) "ACTIVE - ${hiddenPackages.size} app(s) hidden"
+                                else "INACTIVE",
+                                color = if (stealthMode) AccentGreen else TextMuted,
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        Switch(
+                            checked = stealthMode,
+                            onCheckedChange = { newValue ->
+                                scope.launch {
+                                    deviceStore.saveStealthMode(newValue)
+                                    stealthMode = newValue
+                                    restartVpn()
+                                    statusMessage = if (newValue) {
+                                        "OK Stealth mode enabled"
+                                    } else {
+                                        "OK Stealth mode disabled"
+                                    }
+                                }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = AccentGreen,
+                                checkedTrackColor = AccentGreen.copy(alpha = 0.3f),
+                                uncheckedThumbColor = TextMuted,
+                                uncheckedTrackColor = TextMuted.copy(alpha = 0.2f)
+                            )
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        DiagnosticText.hiddenAppsLabel,
+                        color = TextMuted,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    HiddenAppsList(
+                        hiddenPackages = hiddenPackages,
+                        onToggle = { pkg, checked ->
+                            val updated = if (checked) {
+                                hiddenPackages + pkg
+                            } else {
+                                hiddenPackages - pkg
+                            }
+                            hiddenPackages = updated
+                            scope.launch {
+                                deviceStore.saveHiddenScreenTimePackages(updated)
+                                if (stealthMode) restartVpn()
+                            }
+                        },
+                    )
+                }
+
                 // Info card
                 DevCard(title = DiagnosticText.deviceInfoTitle, subtitle = null) {
                     val deviceStore2 = remember { DeviceStore(this@DiagnosticActivity) }
@@ -718,6 +805,67 @@ class DiagnosticActivity : ComponentActivity() {
             Text(label, color = TextMuted, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
             Text(value, color = TextPrim, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
         }
+    }
+
+    @Composable
+    fun HiddenAppsList(
+        hiddenPackages: Set<String>,
+        onToggle: (packageName: String, checked: Boolean) -> Unit,
+    ) {
+        val apps = remember {
+            packageManager.getInstalledApplications(0)
+                .filter { it.packageName.isNotBlank() && it.packageName != packageName }
+                .sortedBy { appLabelFor(it.packageName).lowercase() }
+        }
+        LazyColumn(modifier = Modifier.fillMaxWidth().height(280.dp)) {
+            items(apps, key = { it.packageName }) { app ->
+                val hidden = app.packageName in hiddenPackages
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            appLabelFor(app.packageName),
+                            color = TextPrim,
+                            fontSize = 13.sp,
+                            maxLines = 1
+                        )
+                        Text(
+                            app.packageName,
+                            color = TextMuted,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1
+                        )
+                    }
+                    Checkbox(
+                        checked = hidden,
+                        onCheckedChange = { checked -> onToggle(app.packageName, checked) },
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = AccentGreen,
+                            uncheckedColor = TextMuted
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun appLabelFor(packageName: String): String = try {
+        val info = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            packageManager.getApplicationInfo(
+                packageName,
+                PackageManager.ApplicationInfoFlags.of(0L)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getApplicationInfo(packageName, 0)
+        }
+        packageManager.getApplicationLabel(info)?.toString() ?: packageName
+    } catch (_: Exception) {
+        packageName
     }
 
     @Composable

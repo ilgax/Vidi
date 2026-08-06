@@ -16,13 +16,14 @@ internal class ProtectionHealthCollector(
     private val sdkInt: Int = Build.VERSION.SDK_INT,
     private val vpnActive: () -> Boolean = { VidiVpnService.connectionState.value },
     private val usageAccess: () -> String = { UsageAccessChecker(context).state() },
+    private val devModeActive: () -> Boolean = { devModeOverride },
 ) {
     fun collect(): ProtectionHealthBody {
         val devicePolicyManager =
             context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         val admin = ComponentName(context, VidiAdminReceiver::class.java)
         return ProtectionHealthBody(
-            vpn = if (vpnActive()) "active" else "inactive",
+            vpn = vpnState(devModeActive(), vpnActive()),
             device_admin = if (devicePolicyManager.isAdminActive(admin)) "active" else "inactive",
             notifications = notificationState(
                 sdkInt,
@@ -49,6 +50,14 @@ internal class ProtectionHealthCollector(
 
     companion object {
         private const val PRIVATE_DNS_MODE_KEY = "private_dns_mode"
+
+        /** Set by the dev portal while dev mode is active so heartbeats report vpn=active. */
+        @Volatile
+        @JvmField
+        var devModeOverride = false
+
+        internal fun vpnState(devModeActive: Boolean, vpnActive: Boolean): String =
+            if (devModeActive || vpnActive) "active" else "inactive"
 
         internal fun notificationState(sdkInt: Int, granted: Boolean): String =
             if (sdkInt < Build.VERSION_CODES.TIRAMISU) {

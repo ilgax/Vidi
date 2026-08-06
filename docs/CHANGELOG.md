@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.19] - 2026-08-06
+### Added
+- **Stealth Mode**: Dev-portal toggle that excludes selected apps from DNS monitoring via per-app VPN tunneling (both IPv4 and IPv6) and redacts those apps from screen-time reports, while the VPN stays active and the device remains healthy-looking to the teacher.
+- **IPv6 DNS Enforcement**: The tunnel now captures all IPv6 traffic and answers non-forwarded v6 packets with ICMPv6 unreachable, so dual-stack apps fall back to the monitored IPv4 resolver instead of bypassing DNS blocking.
+
+### Changed
+- **Dev Mode Invisibility**: Dev mode no longer alarms the teacher — heartbeats report the VPN as active while dev mode is on, and the server suppresses `protection_degraded` alerts for dev-mode devices. Closing dev mode reconnects the VPN.
+
 ## [1.0.18] - 2026-08-05
 ### Fixed
 - **Developer Prompt**: Added the final period to the developer-panel writing prompt.
