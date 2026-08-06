@@ -106,7 +106,15 @@ class ScreenTimeWorker(
     ): Result = try {
         val rangeStart = ScreenTimeRequestParser.parseInstant(request.range_start)
         val rangeEnd = ScreenTimeRequestParser.parseInstant(request.range_end)
-        val apps = ScreenTimeUsageCollector(applicationContext).collect(rangeStart, rangeEnd)
+        val collected = ScreenTimeUsageCollector(applicationContext).collect(rangeStart, rangeEnd)
+        val apps = if (store.stealthModeFlow.first()) {
+            ScreenTimeRedactionPolicy.redact(
+                collected,
+                store.hiddenScreenTimePackagesFlow.first(),
+            )
+        } else {
+            collected
+        }
         if (!Instant.now().isBefore(expiresAt)) {
             store.markScreenTimeRequestCompleted(request.id)
             Result.success()

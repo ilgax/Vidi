@@ -87,6 +87,20 @@ func persistProtectionHealth(
 	if err != nil {
 		return protectionHealthChange{}, err
 	}
+	// The health payload is always persisted so the dashboard reflects the
+	// device's real state. Alert creation/resolution is suppressed while dev
+	// mode is active: the account has already been authorized to bypass
+	// protection, so a degraded-health alarm would only create noise.
+	if IsDevMode(deviceID) {
+		if _, err := db.Pool.Exec(ctx,
+			`UPDATE devices SET protection_health = $1, protection_health_reported_at = $2 WHERE id = $3`,
+			payload, reportedAt, deviceID,
+		); err != nil {
+			return protectionHealthChange{}, err
+		}
+		return protectionHealthChange{}, nil
+	}
+
 	var change protectionHealthChange
 	if health.Overall == "degraded" {
 		alertID := uuid.New()

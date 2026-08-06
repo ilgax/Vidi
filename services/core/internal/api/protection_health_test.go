@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func healthyProtection() ProtectionHealth {
@@ -111,6 +112,89 @@ func TestPersistProtectionHealthCreatesAndDeduplicatesAlert(t *testing.T) {
 	second, err := persistProtectionHealth(context.Background(), deviceID, health, reportedAt)
 	if err != nil || second.createdAlertID != nil {
 		t.Fatalf("expected deduplicated protection alert, change=%+v err=%v", second, err)
+	}
+}
+
+func TestPersistProtectionHealthDevModeSuppressesAlertButKeepsHealth(t *testing.T) {
+	old := db.Pool
+	t.Cleanup(func() { db.Pool = old })
+	deviceID := uuid.New()
+	reportedAt := time.Now().UTC()
+	health := healthyProtection()
+	health.VPN = "inactive"
+	if err := health.normalize(); err != nil {
+		t.Fatal(err)
+	}
+	SetDevMode(deviceID, true)
+	defer SetDevMode(deviceID, false)
+
+	var storedBytes []byte
+	var storedDevice uuid.UUID
+	db.Pool = &MockDB{
+		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			if !strings.Contains(sql, "protection_health_reported_at") {
+				t.Fatalf("expected health persistence update, got %s", sql)
+			}
+			storedBytes = args[0].([]byte)
+			storedDevice = args[2].(uuid.UUID)
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			t.Fatalf("dev-mode must not run alert queries, got %s", sql)
+			return nil
+		},
+	}
+
+	change, err := persistProtectionHealth(context.Background(), deviceID, health, reportedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if change.createdAlertID != nil || change.resolvedAlertID != nil {
+		t.Fatalf("dev-mode must not create or resolve alerts, change=%+v", change)
+	}
+	if storedDevice != deviceID {
+		t.Fatalf("health persisted for wrong device %s", storedDevice)
+	}
+	var stored ProtectionHealth
+	if err := json.Unmarshal(storedBytes, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored.Overall != "degraded" {
+		t.Fatalf("real degraded health must still be persisted, got %s", stored.Overall)
+	}
+}
+
+func TestPersistProtectionHealthDevModeDisabledAlertsAgain(t *testing.T) {
+	old := db.Pool
+	t.Cleanup(func() { db.Pool = old })
+	deviceID := uuid.New()
+	reportedAt := time.Now().UTC()
+	health := healthyProtection()
+	health.VPN = "inactive"
+	if err := health.normalize(); err != nil {
+		t.Fatal(err)
+	}
+
+	call := 0
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if !strings.Contains(sql, "ON CONFLICT (device_id, type)") {
+				t.Fatalf("expected protection alert insert, got %s", sql)
+			}
+			call++
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				*dest[0].(*uuid.UUID) = uuid.New()
+				return nil
+			}}
+		},
+	}
+
+	change, err := persistProtectionHealth(context.Background(), deviceID, health, reportedAt)
+	if err != nil || change.createdAlertID == nil {
+		t.Fatalf("expected alert when dev mode is off, change=%+v err=%v", change, err)
+	}
+	if call != 1 {
+		t.Fatalf("expected exactly one alert insert, got %d", call)
 	}
 }
 

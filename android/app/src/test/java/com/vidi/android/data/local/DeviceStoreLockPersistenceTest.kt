@@ -144,6 +144,52 @@ class DeviceStoreLockPersistenceTest {
         assertTrue(DeviceStore(backingStore).devPortalBlockedFlow.first())
     }
 
+    @Test
+    fun stealthModeDefaultsOffAndPersists() = runBlocking {
+        val store = DeviceStore(InMemoryPreferencesDataStore())
+
+        assertFalse(store.stealthModeFlow.first())
+
+        store.saveStealthMode(true)
+        assertTrue(store.stealthModeFlow.first())
+
+        store.saveStealthMode(false)
+        assertFalse(store.stealthModeFlow.first())
+    }
+
+    @Test
+    fun hiddenPackagesPersistAcrossSavesAndEmptyClears() = runBlocking {
+        val store = DeviceStore(InMemoryPreferencesDataStore())
+
+        assertEquals(emptySet<String>(), store.hiddenScreenTimePackagesFlow.first())
+
+        store.saveHiddenScreenTimePackages(setOf("com.instagram.android", "com.whatsapp"))
+        assertEquals(
+            setOf("com.instagram.android", "com.whatsapp"),
+            store.hiddenScreenTimePackagesFlow.first(),
+        )
+
+        store.saveHiddenScreenTimePackages(setOf("com.google.android.youtube"))
+        assertEquals(
+            setOf("com.google.android.youtube"),
+            store.hiddenScreenTimePackagesFlow.first(),
+        )
+
+        store.saveHiddenScreenTimePackages(emptySet())
+        assertEquals(emptySet<String>(), store.hiddenScreenTimePackagesFlow.first())
+    }
+
+    @Test
+    fun hiddenPackagesSurviveStoreRecreation() = runBlocking {
+        val backingStore = InMemoryPreferencesDataStore()
+        DeviceStore(backingStore).saveHiddenScreenTimePackages(setOf("com.instagram.android"))
+
+        assertEquals(
+            setOf("com.instagram.android"),
+            DeviceStore(backingStore).hiddenScreenTimePackagesFlow.first(),
+        )
+    }
+
     private fun lock(
         revision: Long,
         message: String? = null,

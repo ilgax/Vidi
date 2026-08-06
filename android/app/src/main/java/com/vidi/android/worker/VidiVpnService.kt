@@ -117,6 +117,10 @@ class VidiVpnService : VpnService() {
     private val deviceStore by lazy { DeviceStore(this) }
     @Volatile
     private var cachedDeviceId: String? = null
+    @Volatile
+    private var cachedStealthActive = false
+    @Volatile
+    private var cachedHiddenPackages: Set<String> = emptySet()
     private var packetLoopRunning = false
     private lateinit var connectivityManager: ConnectivityManager
     @Volatile
@@ -151,6 +155,12 @@ class VidiVpnService : VpnService() {
         scope.launch {
             deviceStore.deviceIdFlow.collect { cachedDeviceId = it }
         }
+        scope.launch {
+            deviceStore.stealthModeFlow.collect { cachedStealthActive = it }
+        }
+        scope.launch {
+            deviceStore.hiddenScreenTimePackagesFlow.collect { cachedHiddenPackages = it }
+        }
         connectivityManager = getSystemService(ConnectivityManager::class.java)
         connectivityManager.registerDefaultNetworkCallback(networkCallback)
     }
@@ -159,6 +169,13 @@ class VidiVpnService : VpnService() {
         if (intent?.action == "STOP") {
             stopVpn()
             return START_NOT_STICKY
+        }
+        if (intent?.action == "RESTART") {
+            if (vpnInterface != null) {
+                stopVpn()
+            }
+            startVpn()
+            return START_STICKY
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -188,8 +205,12 @@ class VidiVpnService : VpnService() {
                 builder.addRoute(route.address, route.prefixLength)
             }
 
-            val ourPackage = packageName
-            builder.addDisallowedApplication(ourPackage)
+            val exclusions = StealthVpnPolicy.builderExclusions(
+                stealthActive = cachedStealthActive,
+                hiddenPackages = cachedHiddenPackages,
+                selfPackage = packageName,
+            )
+            exclusions.forEach(builder::addDisallowedApplication)
 
             vpnInterface = builder.establish() ?: run {
                 Log.e("VidiVpn", "VPN interface establishment returned null")

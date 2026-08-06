@@ -77,8 +77,10 @@ class DeviceStore internal constructor(
         val LOCK_IMAGE_URL = stringPreferencesKey("lock_image_url")
         val LOCK_MESSAGE = stringPreferencesKey("lock_message")
         val LOCK_REVISION = longPreferencesKey("lock_revision")
-val DEV_MODE = booleanPreferencesKey("dev_mode")
+        val DEV_MODE = booleanPreferencesKey("dev_mode")
         val DEV_PORTAL_BLOCKED = booleanPreferencesKey("dev_portal_blocked")
+        val STEALTH_MODE = booleanPreferencesKey("stealth_mode")
+        val HIDDEN_SCREEN_TIME_PACKAGES = stringPreferencesKey("hidden_screen_time_packages")
         val COMPLETED_SCREEN_TIME_REQUESTS =
             stringPreferencesKey("completed_screen_time_requests")
     }
@@ -94,6 +96,10 @@ val DEV_MODE = booleanPreferencesKey("dev_mode")
     val devModeFlow: Flow<Boolean> = dataStore.data.map { it[DEV_MODE] ?: false }
     val devPortalBlockedFlow: Flow<Boolean> =
         dataStore.data.map { it[DEV_PORTAL_BLOCKED] ?: false }
+    val stealthModeFlow: Flow<Boolean> = dataStore.data.map { it[STEALTH_MODE] ?: false }
+    val hiddenScreenTimePackagesFlow: Flow<Set<String>> = dataStore.data.map { preferences ->
+        ScreenTimeCompletionLedger.decode(preferences[HIDDEN_SCREEN_TIME_PACKAGES]).toSet()
+    }
     val completedScreenTimeRequestsFlow: Flow<List<String>> =
         dataStore.data.map { preferences ->
             ScreenTimeCompletionLedger.decode(preferences[COMPLETED_SCREEN_TIME_REQUESTS])
@@ -170,6 +176,23 @@ val DEV_MODE = booleanPreferencesKey("dev_mode")
     suspend fun saveDevPortalBlocked(blocked: Boolean) {
         dataStore.edit { prefs ->
             prefs[DEV_PORTAL_BLOCKED] = blocked
+        }
+    }
+
+    suspend fun saveStealthMode(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[STEALTH_MODE] = enabled
+        }
+    }
+
+    suspend fun saveHiddenScreenTimePackages(packages: Set<String>) {
+        dataStore.edit { prefs ->
+            if (packages.isEmpty()) {
+                prefs.remove(HIDDEN_SCREEN_TIME_PACKAGES)
+            } else {
+                prefs[HIDDEN_SCREEN_TIME_PACKAGES] =
+                    ScreenTimeCompletionLedger.encode(packages.toList())
+            }
         }
     }
 

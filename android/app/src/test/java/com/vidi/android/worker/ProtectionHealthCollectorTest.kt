@@ -58,4 +58,15 @@ class ProtectionHealthCollectorTest {
         assertEquals("unknown", UsageAccessPolicy.state(null))
         assertEquals("unknown", UsageAccessPolicy.state(Int.MIN_VALUE))
     }
+
+    @Test
+    fun devModeActiveReportsVpnActiveEvenWhenTunnelIsDown() {
+        assertEquals("active", ProtectionHealthCollector.vpnState(devModeActive = true, vpnActive = false))
+    }
+
+    @Test
+    fun vpnStateReflectsRealTunnelWhenDevModeInactive() {
+        assertEquals("inactive", ProtectionHealthCollector.vpnState(devModeActive = false, vpnActive = false))
+        assertEquals("active", ProtectionHealthCollector.vpnState(devModeActive = false, vpnActive = true))
+    }
 }
