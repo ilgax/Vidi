@@ -125,6 +125,60 @@ internal object PacketBuilder {
     }
 
     /**
+     * Builds an IPv6 destination-port-unreachable (ICMPv6 type 1, code 4)
+     * response for a received IPv6 packet. The device never forwards v6: any
+     * v6 packet that enters the tunnel is answered with this so dual-stack
+     * callers (Happy Eyeballs) fail the v6 path in one round-trip and fall
+     * back to the monitored IPv4 resolver instead of hanging or bypassing.
+     */
+    fun buildIcmpv6Unreachable(
+        original: ByteArray,
+        embeddedBytes: Int = 8,
+    ): ByteArray {
+        val embeddedLen = (40 + embeddedBytes).coerceAtMost(original.size)
+        val icmpLen = 8 + embeddedLen
+        val resp = ByteArray(40 + icmpLen)
+
+        System.arraycopy(original, 0, resp, 0, 40)
+        System.arraycopy(original, 24, resp, 8, 16)   // dst <- original src
+        System.arraycopy(original, 8, resp, 24, 16)   // src <- original dst
+        resp[4] = ((icmpLen shr 8) and 0xFF).toByte() // v6 payload length
+        resp[5] = (icmpLen and 0xFF).toByte()
+        resp[6] = 58 // ICMPv6 next header
+        resp[7] = 64 // hop limit
+        resp[40] = 1
+        resp[41] = 4
+        resp[42] = 0; resp[43] = 0
+        // Echoed header includes source/dest ports of the offending packet.
+        System.arraycopy(
+            original,
+            40,
+            resp,
+            48,
+            (embeddedBytes).coerceAtMost(original.size - 40),
+        )
+        // ICMPv6 checksum covers the IPv6 pseudo-header (128-bit addresses +
+        // upper-layer length + next header) plus the ICMPv6 payload.
+        // Layout per RFC 2460: src(0..15) dst(16..31) len(32..35) zeros(36..38) next(39)
+        val pseudo = ByteArray(40)
+        System.arraycopy(resp, 8, pseudo, 0, 16)
+        System.arraycopy(resp, 24, pseudo, 16, 16)
+        pseudo[32] = ((icmpLen shr 24) and 0xFF).toByte()
+        pseudo[33] = ((icmpLen shr 16) and 0xFF).toByte()
+        pseudo[34] = ((icmpLen shr 8) and 0xFF).toByte()
+        pseudo[35] = (icmpLen and 0xFF).toByte()
+        pseudo[36] = 0; pseudo[37] = 0; pseudo[38] = 0
+        pseudo[39] = 58 // next header for ICMPv6
+        val data = ByteArray(pseudo.size + icmpLen)
+        System.arraycopy(pseudo, 0, data, 0, pseudo.size)
+        System.arraycopy(resp, 40, data, pseudo.size, icmpLen)
+        val csum = ipChecksum(data)
+        resp[42] = ((csum shr 8) and 0xFF).toByte()
+        resp[43] = (csum and 0xFF).toByte()
+        return resp
+    }
+
+    /**
      * Builds a compact DNS SERVFAIL response (matching the incoming query
      * header, no question echo) so a failed DoH round-trip makes the caller's
      * resolver fail fast instead of stalling on the tunnel. Must not include

@@ -31,6 +31,29 @@ class DnsPacketClassifierTest {
         return pkt
     }
 
+    private fun ipv6Packet(
+        nextHeader: Int,
+        srcPort: Int,
+        dstPort: Int,
+        payloadSize: Int = 8,
+    ): ByteArray {
+        val total = 40 + payloadSize
+        val pkt = ByteArray(total)
+        pkt[0] = 0x60.toByte()
+        pkt[4] = ((total shr 8) and 0xFF).toByte()
+        pkt[5] = (total and 0xFF).toByte()
+        pkt[6] = nextHeader.toByte()
+        pkt[7] = 64
+        // src fd00::2, dst fd00::1
+        pkt[8] = 0xfd.toByte()
+        pkt[24] = 0xfd.toByte()
+        pkt[40] = ((srcPort shr 8) and 0xFF).toByte()
+        pkt[41] = (srcPort and 0xFF).toByte()
+        pkt[42] = ((dstPort shr 8) and 0xFF).toByte()
+        pkt[43] = (dstPort and 0xFF).toByte()
+        return pkt
+    }
+
     @Test
     fun udpDnsQuery_isForwardedWithFullPacket() {
         val pkt = ipv4Packet(protocol = 17, srcPort = 45000, dstPort = 53, payloadSize = 17)
@@ -58,11 +81,28 @@ class DnsPacketClassifierTest {
     }
 
     @Test
-    fun ipv6_isDropped() {
-        // version 6, ihl nibble = 6 -> not ipv4
-        val pkt = ByteArray(40)
+    fun ipv6UdpDns_isRejectedAsDnsV6() {
+        val pkt = ipv6Packet(nextHeader = 17, srcPort = 45000, dstPort = 53)
+        assertEquals(DnsPacketAction.RejectDnsV6, DnsPacketClassifier.classify(pkt))
+    }
+
+    @Test
+    fun ipv6UdpNonDns_isRejectedAsIpv6() {
+        val pkt = ipv6Packet(nextHeader = 17, srcPort = 45000, dstPort = 123)
+        assertEquals(DnsPacketAction.RejectIpv6, DnsPacketClassifier.classify(pkt))
+    }
+
+    @Test
+    fun ipv6Tcp_isRejectedAsIpv6() {
+        val pkt = ipv6Packet(nextHeader = 6, srcPort = 45000, dstPort = 443)
+        assertEquals(DnsPacketAction.RejectIpv6, DnsPacketClassifier.classify(pkt))
+    }
+
+    @Test
+    fun truncatedIpv6_isMalformed() {
+        val pkt = ByteArray(10)
         pkt[0] = 0x60.toByte()
-        assertEquals(DnsPacketAction.DropNonIpv4, DnsPacketClassifier.classify(pkt))
+        assertEquals(DnsPacketAction.DropMalformed, DnsPacketClassifier.classify(pkt))
     }
 
     @Test

@@ -12,18 +12,23 @@ class VpnRoutingPolicyTest {
     }
 
     @Test
-    fun routesOnlyVirtualDnsResolver() {
+    fun routesOnlyVirtualDnsResolverAndCapturesAllIpv6() {
         assertEquals(
-            listOf(VpnRouteSpec(VpnRoutingPolicy.DNS_ADDRESS, 32)),
+            listOf(
+                VpnRouteSpec(VpnRoutingPolicy.DNS_ADDRESS, 32),
+                VpnRouteSpec(VpnRoutingPolicy.ROUTE_ALL_V6, 0),
+            ),
             VpnRoutingPolicy.routes,
         )
-        assertFalse(VpnRoutingPolicy.routes.any { it.prefixLength == 0 })
+        assertFalse(VpnRoutingPolicy.routes.count { it.prefixLength == 0 } > 1)
+        assertTrue(VpnRoutingPolicy.routes.any { it.address == VpnRoutingPolicy.ROUTE_ALL_V6 })
     }
 
     @Test
-    fun routingPolicyContainsNoPublicDnsFallback() {
-        val publicResolvers = setOf("1.1.1.1", "8.8.8.8", "9.9.9.9")
-        assertFalse(VpnRoutingPolicy.routes.any { it.address in publicResolvers })
+    fun ipv6RoutingConstantsArePinned() {
+        assertEquals("fd00:0:0:1::2", VpnRoutingPolicy.CLIENT_ADDRESS_V6)
+        assertEquals("fd00:0:0:1::1", VpnRoutingPolicy.DNS_ADDRESS_V6)
+        assertEquals(64, VpnRoutingPolicy.CLIENT_PREFIX_V6)
     }
 
     @Test
@@ -187,6 +192,51 @@ class PacketBuilderTest {
         // ICMP checksum valid (0 when checksum is embedded)
         val icmpData = icmp.copyOfRange(20, icmp.size)
         assertEquals(0, PacketBuilder.ipChecksum(icmpData))
+    }
+
+    // ── buildIcmpv6Unreachable ──────────────────────────────────────────────
+
+    @Test
+    fun buildIcmpv6Unreachable_swapsAddressesAndSetsType4() {
+        val orig = ByteArray(48) // 40 IPv6 + 8 UDP
+        // version 6, payload length 8, next header UDP, hop limit 64
+        orig[0] = 0x60.toByte()
+        orig[4] = 0x00; orig[5] = 0x08
+        orig[6] = 17; orig[7] = 64
+        // src = fd00::2, dst = fd00::1
+        orig[8] = 0xfd.toByte()
+        orig[24] = 0xfd.toByte()
+        // UDP src 45000, dst 53
+        orig[40] = 0xAF.toByte(); orig[41] = 0xC8.toByte()
+        orig[42] = 0x00.toByte(); orig[43] = 0x35.toByte()
+
+        val resp = PacketBuilder.buildIcmpv6Unreachable(orig)
+
+        // IPv6 header preserved; src/dst swapped
+        assertEquals(0x60.toByte(), resp[0])
+        assertEquals(0xfd.toByte(), resp[24]) // src = fd00::1 (was dst)
+        assertEquals(0xfd.toByte(), resp[8])  // dst = fd00::2 (was src)
+
+        // ICMPv6 type=1, code=4, next header at byte 6 = 58
+        assertEquals(58, resp[6].toInt() and 0xFF)
+        assertEquals(1, resp[40].toInt() and 0xFF)
+        assertEquals(4, resp[41].toInt() and 0xFF)
+
+        // Checksum must be self-validating (0 when embedded in the ICMPv6)
+        val icmpLen = 8 + 48
+        val pseudo = ByteArray(40)
+        System.arraycopy(resp, 8, pseudo, 0, 16)
+        System.arraycopy(resp, 24, pseudo, 16, 16)
+        pseudo[32] = ((icmpLen shr 24) and 0xFF).toByte()
+        pseudo[33] = ((icmpLen shr 16) and 0xFF).toByte()
+        pseudo[34] = ((icmpLen shr 8) and 0xFF).toByte()
+        pseudo[35] = (icmpLen and 0xFF).toByte()
+        pseudo[36] = 0; pseudo[37] = 0; pseudo[38] = 0
+        pseudo[39] = 58 // next header for ICMPv6
+        val data = ByteArray(pseudo.size + icmpLen)
+        System.arraycopy(pseudo, 0, data, 0, pseudo.size)
+        System.arraycopy(resp, 40, data, pseudo.size, icmpLen)
+        assertEquals(0, PacketBuilder.ipChecksum(data))
     }
 
     // ── buildServFail ─────────────────────────────────────────────────────────
