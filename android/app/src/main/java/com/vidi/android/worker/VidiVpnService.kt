@@ -178,7 +178,9 @@ class VidiVpnService : VpnService() {
             val builder = Builder()
                 .setSession(getString(R.string.vpn_session_name))
                 .addAddress(VpnRoutingPolicy.CLIENT_ADDRESS, 32)
+                .addAddress(VpnRoutingPolicy.CLIENT_ADDRESS_V6, VpnRoutingPolicy.CLIENT_PREFIX_V6)
                 .addDnsServer(VpnRoutingPolicy.DNS_ADDRESS)
+                .addDnsServer(VpnRoutingPolicy.DNS_ADDRESS_V6)
                 .setBlocking(VpnRoutingPolicy.BLOCKING_IO)
                 .setMtu(1500)
 
@@ -274,7 +276,21 @@ class VidiVpnService : VpnService() {
                     }
                     is DnsPacketAction.DropNonIpv4 -> {
                         if (BuildConfig.DEBUG) {
-                            Log.d("VidiVpn", "Dropping non-IPv4 packet — IPv6 not supported")
+                            Log.d("VidiVpn", "Dropping non-IPv4 non-IPv6 packet")
+                        }
+                    }
+                    is DnsPacketAction.RejectDnsV6 -> {
+                        if (!stopping.get()) {
+                            synchronized(tunWriteLock) {
+                                tunWriter?.write(PacketBuilder.buildIcmpv6Unreachable(packet))
+                            }
+                        }
+                    }
+                    is DnsPacketAction.RejectIpv6 -> {
+                        if (!stopping.get()) {
+                            synchronized(tunWriteLock) {
+                                tunWriter?.write(PacketBuilder.buildIcmpv6Unreachable(packet))
+                            }
                         }
                     }
                     DnsPacketAction.DropMalformed -> Unit
