@@ -46,7 +46,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@v4
         id: filter
         with:
           base: ${{ github.ref }}
@@ -80,17 +80,21 @@ jobs:
         run: |
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]] \
              || [[ "${{ steps.filter.outputs.ci }}" == "true" ]]; then
-            echo "go=true"
-            echo "admin=true"
-            echo "dashboard=true"
-            echo "backup=true"
-            echo "android=true"
+            {
+              echo "go=true"
+              echo "admin=true"
+              echo "dashboard=true"
+              echo "backup=true"
+              echo "android=true"
+            } >> "$GITHUB_OUTPUT"
           else
-            echo "go=${{ steps.filter.outputs.go }}"
-            echo "admin=${{ steps.filter.outputs.admin }}"
-            echo "dashboard=${{ steps.filter.outputs.dashboard }}"
-            echo "backup=${{ steps.filter.outputs.backup }}"
-            echo "android=${{ steps.filter.outputs.android }}"
+            {
+              echo "go=${{ steps.filter.outputs.go }}"
+              echo "admin=${{ steps.filter.outputs.admin }}"
+              echo "dashboard=${{ steps.filter.outputs.dashboard }}"
+              echo "backup=${{ steps.filter.outputs.backup }}"
+              echo "android=${{ steps.filter.outputs.android }}"
+            } >> "$GITHUB_OUTPUT"
           fi
 
   go-tests:
