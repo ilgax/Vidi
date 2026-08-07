@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+### Changed
+- **Path-scoped CI**: The main workflow now runs only the jobs affected by the changed paths — a dashboard-only change skips Android, Go, admin, and backup checks, and skips all module jobs for docs-only changes. Manual dispatches and changes to workflow files still run the full verification suite.
+
 ## [1.0.19] - 2026-08-06
 ### Added
 - **Stealth Mode**: Dev-portal toggle that excludes selected apps from DNS monitoring via per-app VPN tunneling (both IPv4 and IPv6) and redacts those apps from screen-time reports, while the VPN stays active and the device remains healthy-looking to the teacher.
