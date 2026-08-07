@@ -340,8 +340,6 @@ func generateProfileXML(preDeviceID uuid.UUID, studentName string, identityP12 [
 			<string>%[5]s</string>
 			<key>IdentityCertificateUUID</key>
 			<string>%[6]s</string>
-			<key>SignMessage</key>
-			<true/>
 			<key>CheckOutWhenRemoved</key>
 			<true/>
 			<key>AccessRights</key>
