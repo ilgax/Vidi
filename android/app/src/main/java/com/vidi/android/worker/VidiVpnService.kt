@@ -191,57 +191,82 @@ class VidiVpnService : VpnService() {
     private fun startVpn() {
         if (vpnInterface != null) return
 
-        try {
+        val exclusions = StealthVpnPolicy.builderExclusions(
+            stealthActive = cachedStealthActive,
+            hiddenPackages = cachedHiddenPackages,
+            selfPackage = packageName,
+        )
+
+        // Prefer full IPv4+IPv6 capture (blocks dual-stack DNS bypass), but
+        // fall back to IPv4-only when the device network stack rejects the
+        // IPv6 routes — some carriers and VPN-aware devices cannot establish
+        // a tunnel with a ::/0 route.
+        val vpnInterface = establishTunnel(ipv6 = true, exclusions)
+            ?: establishTunnel(ipv6 = false, exclusions)
+
+        if (vpnInterface == null) {
+            Log.e("VidiVpn", "VPN interface establishment returned null")
+            _connectionState.value = false
+            stopForeground(true)
+            stopSelf()
+            return
+        }
+        this.vpnInterface = vpnInterface
+        packetLoopRunning = true
+        _connectionState.value = true
+        registerUserSwitchReceiver()
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+            .cancel(VPN_REPAIR_NOTIFICATION_ID)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            scope.launch(Dispatchers.IO) {
+                val userManager = getSystemService(UserManager::class.java)
+                val changed = userManager?.let {
+                    deviceStore.userSwitchRecorder().reconcile(it.isUserForeground)
+                } ?: false
+                if (changed) HeartbeatWorker.triggerNow(applicationContext)
+            }
+        }
+
+        startWorkerPool()
+        scope.launch {
+            readPackets()
+        }
+    }
+
+    private fun establishTunnel(
+        ipv6: Boolean,
+        exclusions: Set<String>,
+    ): ParcelFileDescriptor? {
+        return try {
             val builder = Builder()
                 .setSession(getString(R.string.vpn_session_name))
                 .addAddress(VpnRoutingPolicy.CLIENT_ADDRESS, 32)
-                .addAddress(VpnRoutingPolicy.CLIENT_ADDRESS_V6, VpnRoutingPolicy.CLIENT_PREFIX_V6)
                 .addDnsServer(VpnRoutingPolicy.DNS_ADDRESS)
-                .addDnsServer(VpnRoutingPolicy.DNS_ADDRESS_V6)
                 .setBlocking(VpnRoutingPolicy.BLOCKING_IO)
                 .setMtu(1500)
 
-            VpnRoutingPolicy.routes.forEach { route ->
-                builder.addRoute(route.address, route.prefixLength)
+            if (ipv6) {
+                builder
+                    .addAddress(VpnRoutingPolicy.CLIENT_ADDRESS_V6, VpnRoutingPolicy.CLIENT_PREFIX_V6)
+                    .addDnsServer(VpnRoutingPolicy.DNS_ADDRESS_V6)
             }
 
-            val exclusions = StealthVpnPolicy.builderExclusions(
-                stealthActive = cachedStealthActive,
-                hiddenPackages = cachedHiddenPackages,
-                selfPackage = packageName,
-            )
+            builder.addRoute(VpnRoutingPolicy.DNS_ADDRESS, 32)
+            if (ipv6) {
+                builder.addRoute(VpnRoutingPolicy.ROUTE_ALL_V6, 0)
+            }
+
             exclusions.forEach(builder::addDisallowedApplication)
 
-            vpnInterface = builder.establish() ?: run {
-                Log.e("VidiVpn", "VPN interface establishment returned null")
-                _connectionState.value = false
-                stopForeground(true)
-                stopSelf()
-                return
-            }
-            packetLoopRunning = true
-            _connectionState.value = true
-            registerUserSwitchReceiver()
-            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-                .cancel(VPN_REPAIR_NOTIFICATION_ID)
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                scope.launch(Dispatchers.IO) {
-                    val userManager = getSystemService(UserManager::class.java)
-                    val changed = userManager?.let {
-                        deviceStore.userSwitchRecorder().reconcile(it.isUserForeground)
-                    } ?: false
-                    if (changed) HeartbeatWorker.triggerNow(applicationContext)
-                }
-            }
-
-            startWorkerPool()
-            scope.launch {
-                readPackets()
-            }
+            builder.establish()
         } catch (e: Exception) {
-            Log.e("VidiVpn", "Failed to start VPN", e)
-            stopSelf()
+            Log.e(
+                "VidiVpn",
+                "VPN establishment failed (ipv6=$ipv6)",
+                e,
+            )
+            null
         }
     }
 
