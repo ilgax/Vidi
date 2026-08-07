@@ -344,13 +344,11 @@ def test_proxy_routes_monitored_doh_and_waits_for_dns():
     assert "      dns:\n        condition: service_healthy" in proxy_service
 
 
-def test_proxy_routes_dev_portal_auth_to_core():
+def test_proxy_routes_dev_portal_to_core():
     proxy = PROXY_CONFIG.read_text(encoding="utf-8")
-    dev_portal = proxy.split("location = /api/mdm/devportal/auth", 1)[1].split("}", 1)[
-        0
-    ]
-
-    assert "proxy_pass http://core:8002" in dev_portal
+    for route in ("/api/mdm/devportal/passphrase", "/api/mdm/devportal/auth"):
+        block = proxy.split(f"location = {route}", 1)[1].split("}", 1)[0]
+        assert "proxy_pass http://core:8002" in block
 
 
 def test_proxy_doh_does_not_use_panel_ip_rate_limit():
