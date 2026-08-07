@@ -13,8 +13,8 @@ android {
         applicationId = "dev.ilgax.vidi"
         minSdk = 33
         targetSdk = 35
-        versionCode = 1019
-        versionName = "1.0.19"
+        versionCode = 1021
+        versionName = "1.0.21"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

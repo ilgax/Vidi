@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file.
 ### Changed
 - **Path-scoped CI**: The main workflow now runs only the jobs affected by the changed paths — a dashboard-only change skips Android, Go, admin, and backup checks, and skips all module jobs for docs-only changes. Manual dispatches and changes to workflow files still run the full verification suite. Uses `dorny/paths-filter@v4`.
 
+## [1.0.21] - 2026-08-07
+### Fixed
+- **Dev Portal Passphrase Route**: The proxy now forwards `POST /api/mdm/devportal/passphrase` to Core instead of falling through to Admin and returning 404, so entering the developer passphrase works on devices.
+
+### Changed
+- **Tag-Driven Release Versioning**: The release workflow derives the APK version and version code from the tag instead of hardcoded pipeline values, so a mismatched `build.gradle.kts` fails fast at verification rather than producing an unreleasable artifact.
+- **Single Dashboard Build**: The release workflow reuses the dashboard build verified earlier instead of rebuilding it inside the proxy image, and aligns Go setup with the module's go.mod file.
+
 ## [1.0.19] - 2026-08-06
 ### Added
 - **Stealth Mode**: Dev-portal toggle that excludes selected apps from DNS monitoring via per-app VPN tunneling (both IPv4 and IPv6) and redacts those apps from screen-time reports, while the VPN stays active and the device remains healthy-looking to the teacher.
