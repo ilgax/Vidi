@@ -430,12 +430,16 @@ def test_tagged_release_requires_signed_production_android_artifact():
         'buildConfigField("String", "API_BASE_URL", "\\"https://panel.umitylmz.com/\\"")'
         in gradle
     )
-    release_version = re.search(r'ANDROID_RELEASE_VERSION: "([^"]+)"', workflow)
-    release_code = re.search(r'ANDROID_RELEASE_VERSION_CODE: "(\d+)"', workflow)
-    assert release_version is not None
-    assert release_code is not None
-    assert f"versionCode = {release_code.group(1)}" in gradle
-    assert f'versionName = "{release_version.group(1)}"' in gradle
+    version_name = re.search(r'versionName = "([^"]+)"', gradle)
+    version_code = re.search(r"versionCode = (\d+)", gradle)
+    assert version_name is not None
+    assert version_code is not None
+    major, minor, patch = (int(part) for part in version_name.group(1).split("."))
+    assert version_code.group(1) == str(major * 1000 + minor * 100 + patch)
+    assert "${GITHUB_REF_NAME#v}" in workflow
+    assert "version_code=$((major * 1000 + minor * 100 + patch))" in workflow
+    assert "grep -Fq \"versionCode = ${VERSION_CODE}\"" in workflow
+    assert 'grep -Fq "versionName = \\"${VERSION}\\""' in workflow
     assert "ANDROID_RELEASE_CERT_SHA256" in workflow
     assert "Actual APK signing certificate SHA-256: $actual_cert" in workflow
     assert workflow.count("java-version: '17'") >= 2
@@ -443,8 +447,6 @@ def test_tagged_release_requires_signed_production_android_artifact():
     assert "apkanalyzer" in workflow
     assert '(cd android/dist && sha256sum "vidi-${GITHUB_REF_NAME}.apk"' in workflow
     assert 'if [[ "${GITHUB_REF_TYPE:-branch}" == "tag" ]]; then' in workflow
-    assert 'grep -Fq "versionCode = ${ANDROID_RELEASE_VERSION_CODE}"' in workflow
-    assert 'grep -Fq "versionName = \\"${ANDROID_RELEASE_VERSION}\\""' in workflow
     assert "unzip -q \"$apk\" 'classes*.dex'" in workflow
     assert "grep -aFq -- 'https://panel.umitylmz.com/'" in workflow
     assert "http://10\\.0\\.2\\.2:8000/" in workflow
