@@ -315,7 +315,8 @@ def test_android_day2_readiness_is_immediate_and_resumable():
     assert "if (lockState.lockedUntil == null)" in lock_activity
     assert "clearLockStateAtRevision(revision)" in lock_activity
     assert "releaseLockScreen()" in lock_activity
-    assert "establish() ?: run" in vpn
+    assert "establishTunnel(ipv6 = true, exclusions)" in vpn
+    assert "establishTunnel(ipv6 = false, exclusions)" in vpn
     assert "connectionState" in vpn
     assert ".setContentIntent(repairPendingIntent)" in vpn
     assert heartbeat.index("ApiClient.updateDeviceId(deviceId)") < heartbeat.index(
