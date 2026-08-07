@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file.
 ### Changed
 - **Path-scoped CI**: The main workflow now runs only the jobs affected by the changed paths — a dashboard-only change skips Android, Go, admin, and backup checks, and skips all module jobs for docs-only changes. Manual dispatches and changes to workflow files still run the full verification suite. Uses `dorny/paths-filter@v4`.
 
+## [1.0.23] - 2026-08-07
+### Fixed
+- **VPN Activation on IPv4-Only Networks**: The tunnel now falls back to an IPv4-only configuration when the device network stack rejects the full IPv6 route set (`::/0`), restoring activation on carriers and VPN-aware devices where the v1.0.19 IPv6 capture change prevented the interface from establishing. Dual-stack capture is still preferred where supported.
+
 ## [1.0.22] - 2026-08-07
 ### Fixed
 - **Cold-Start Device Auth**: The API client now falls back to the persisted device ID when its in-memory cache is still empty, so the dev portal and other device-authenticated calls send `X-Device-ID` even right after process start or on a worker-only launch, instead of failing with 400.
