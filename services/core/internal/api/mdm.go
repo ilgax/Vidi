@@ -175,24 +175,15 @@ func HandleInternalDeviceLock(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if platform == "ios" {
-		url := fmt.Sprintf("%s/v1/enqueue/%s/DeviceLock", nanomdmApiUrl, udid)
-		req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, url, nil)
-		if err != nil {
-			slog.Error("mdm lock: build request failed", "udid", udid, "err", err)
-			http.Error(w, "mdm fail", http.StatusInternalServerError)
-			return
-		}
-		if nanomdmApiKey != "" {
-			req.SetBasicAuth("nanomdm", nanomdmApiKey)
-		}
-		client := &http.Client{Timeout: 10 * time.Second}
-		resp, err := client.Do(req)
-		if err != nil {
+		// NanoMDM stores the DeviceLock command and delivers it on the device's
+		// next check-in. Delivery is not confirmed by enqueueing alone, so the
+		// dashboard keeps showing pending reconciliation until the device
+		// applies the lock command.
+		if err := enqueueIOSDeviceLock(r.Context(), udid); err != nil {
 			slog.Error("mdm lock: enqueue failed", "udid", udid, "err", err)
 			http.Error(w, "mdm fail", http.StatusInternalServerError)
 			return
 		}
-		_ = resp.Body.Close()
 		slog.Info("mdm lock: enqueued", "udid", udid)
 
 	} else if platform == "android" && pushToken != nil && *pushToken != "" {

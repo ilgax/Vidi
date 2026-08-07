@@ -31,10 +31,12 @@ func resetMdmProfileEnv() {
 	_ = os.Setenv("CA_KEY_PATH", "")
 	_ = os.Setenv("DNS_DOMAIN", "dns.test.local")
 	_ = os.Setenv("MDM_SERVER_URL", "https://mdm.test.local")
+	_ = os.Setenv("MDM_PUSH_TOPIC", "com.apple.mgmt.External.test")
 	caCertPEM = ""
 	caKeyPEM = ""
 	dnsDomain = os.Getenv("DNS_DOMAIN")
 	mdmServerURL = os.Getenv("MDM_SERVER_URL")
+	mdmPushTopic = os.Getenv("MDM_PUSH_TOPIC")
 }
 
 func generateTestCA() (certPEM, keyPEM string, err error) {
@@ -320,6 +322,34 @@ func TestHandleMdmProfile_CANotConfigured(t *testing.T) {
 
 	if w.Code != http.StatusServiceUnavailable {
 		t.Errorf("expected 503 when CA unconfigured, got %d", w.Code)
+	}
+}
+
+func TestHandleMdmProfile_MissingPushTopicFailsClosed(t *testing.T) {
+	resetMdmProfileEnv()
+	originalTopic := mdmPushTopic
+	defer func() { mdmPushTopic = originalTopic }()
+	mdmPushTopic = ""
+
+	originalPool := db.Pool
+	defer func() { db.Pool = originalPool }()
+	db.Pool = &MockDB{
+		queryRowScanFn: func(dest ...any) error {
+			*(dest[3].(*time.Time)) = time.Now().Add(1 * time.Hour)
+			return nil
+		},
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/mdm/profile/valid-token", nil)
+	w := httptest.NewRecorder()
+
+	HandleMdmProfile(w, req)
+
+	if w.Code != http.StatusServiceUnavailable {
+		t.Errorf("expected 503 when MDM_PUSH_TOPIC unset, got %d", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "MDM push topic is not configured") {
+		t.Errorf("expected clear caller-facing message, got %q", w.Body.String())
 	}
 }
 

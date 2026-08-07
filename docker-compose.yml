@@ -204,7 +204,6 @@ services:
       -api ${NANOMDM_API_KEY}
       -ca /app/certs/vidi_ca.crt
       -cert-header X-Ssl-Client-Cert
-      -retro
     env_file: ${DAY2_ENV_FILE:-.env}
     environment:
       NANOMDM_WEBHOOK_KEY: ${NANOMDM_WEBHOOK_KEY}
