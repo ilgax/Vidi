@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file.
 ## [1.0.21] - 2026-08-07
 ### Fixed
 - **Dev Portal Passphrase Route**: The proxy now forwards `POST /api/mdm/devportal/passphrase` to Core instead of falling through to Admin and returning 404, so entering the developer passphrase works on devices.
+- **Cold-Start Device Auth**: The API client now falls back to the persisted device ID when its in-memory cache is still empty, so the dev portal and other device-authenticated calls send `X-Device-ID` even right after process start or on a worker-only launch, instead of failing with 400.
 
 ### Changed
 - **Tag-Driven Release Versioning**: The release workflow derives the APK version and version code from the tag instead of hardcoded pipeline values, so a mismatched `build.gradle.kts` fails fast at verification rather than producing an unreleasable artifact.
