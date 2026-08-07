@@ -206,6 +206,24 @@ func TestGenerateProfileXML(t *testing.T) {
 			t.Errorf("profile XML missing: %q", check)
 		}
 	}
+
+	// NanoMDM authenticates devices by the TLS identity certificate forwarded
+	// through X-Ssl-Client-Cert (-cert-header), so the com.apple.mdm payload
+	// must not request signed MDM messages.
+	if strings.Contains(xml, "<key>SignMessage</key>") {
+		t.Errorf("profile XML must not contain SignMessage when NanoMDM uses -cert-header")
+	}
+
+	// The MDM enrollment payload references the identity certificate payload.
+	if !strings.Contains(xml, "<key>IdentityCertificateUUID</key>") {
+		t.Errorf("profile XML missing IdentityCertificateUUID reference")
+	}
+
+	// The push topic is emitted when configured.
+	if !strings.Contains(xml, "<key>Topic</key>") ||
+		!strings.Contains(xml, "com.apple.mgmt.External.test") {
+		t.Errorf("profile XML missing configured MDM push Topic")
+	}
 }
 
 func TestGenerateProfileXMLEscapesStudentName(t *testing.T) {
