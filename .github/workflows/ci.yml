@@ -15,6 +15,8 @@ on:
       - 'docker-compose.yml'
       - 'docker-compose.dev.yml'
       - 'pyproject.toml'
+      - 'go.work'
+      - 'go.work.sum'
       - '.github/workflows/ci.yml'
   pull_request:
     branches: [master]
@@ -28,8 +30,73 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      go: ${{ steps.scope.outputs.go }}
+      admin: ${{ steps.scope.outputs.admin }}
+      dashboard: ${{ steps.scope.outputs.dashboard }}
+      backup: ${{ steps.scope.outputs.backup }}
+      android: ${{ steps.scope.outputs.android }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          base: ${{ github.ref }}
+          filters: |
+            go:
+              - 'services/core/**'
+              - 'services/dns/**'
+              - 'services/mdm/**'
+              - 'go.work'
+              - 'go.work.sum'
+              - '.golangci.yml'
+            admin:
+              - 'services/admin/**'
+              - 'pyproject.toml'
+              - '.pre-commit-config.yaml'
+            dashboard:
+              - 'dashboard/**'
+            backup:
+              - 'scripts/**'
+              - 'deploy/**'
+              - 'docker-compose.yml'
+              - 'docker-compose.dev.yml'
+              - '.dockerignore'
+            android:
+              - 'android/**'
+            ci:
+              - '.github/workflows/**'
+
+      - name: Resolve scope for manual and workflow runs
+        id: scope
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]] \
+             || [[ "${{ steps.filter.outputs.ci }}" == "true" ]]; then
+            echo "go=true"
+            echo "admin=true"
+            echo "dashboard=true"
+            echo "backup=true"
+            echo "android=true"
+          else
+            echo "go=${{ steps.filter.outputs.go }}"
+            echo "admin=${{ steps.filter.outputs.admin }}"
+            echo "dashboard=${{ steps.filter.outputs.dashboard }}"
+            echo "backup=${{ steps.filter.outputs.backup }}"
+            echo "android=${{ steps.filter.outputs.android }}"
+          fi
+
   go-tests:
     runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ needs.changes.outputs.go == 'true' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -56,6 +123,8 @@ jobs:
 
   admin-test:
     runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ needs.changes.outputs.admin == 'true' }}
     defaults:
       run:
         working-directory: services/admin
@@ -77,6 +146,8 @@ jobs:
 
   backup-integration:
     runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ needs.changes.outputs.backup == 'true' }}
     steps:
       - uses: actions/checkout@v6
 
@@ -92,6 +163,8 @@ jobs:
 
   backup-lint:
     runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ needs.changes.outputs.backup == 'true' }}
     steps:
       - uses: actions/checkout@v6
 
@@ -105,6 +178,8 @@ jobs:
 
   admin-lint:
     runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ needs.changes.outputs.admin == 'true' }}
     defaults:
       run:
         working-directory: services/admin
@@ -129,6 +204,8 @@ jobs:
 
   golangci-lint:
     runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ needs.changes.outputs.go == 'true' }}
     steps:
       - uses: actions/checkout@v6
 
@@ -152,6 +229,8 @@ jobs:
 
   dashboard-check:
     runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ needs.changes.outputs.dashboard == 'true' }}
     defaults:
       run:
         working-directory: dashboard
@@ -185,7 +264,8 @@ jobs:
 
   docker-build-admin:
     runs-on: ubuntu-latest
-    needs: [admin-test, admin-lint]
+    needs: [changes, admin-test, admin-lint]
+    if: ${{ always() && needs.changes.outputs.admin == 'true' && needs.admin-test.result == 'success' && needs.admin-lint.result == 'success' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -216,7 +296,8 @@ jobs:
 
   docker-build-go:
     runs-on: ubuntu-latest
-    needs: [go-tests, golangci-lint]
+    needs: [changes, go-tests, golangci-lint]
+    if: ${{ always() && needs.changes.outputs.go == 'true' && needs.go-tests.result == 'success' && needs.golangci-lint.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -254,7 +335,8 @@ jobs:
 
   docker-build-proxy:
     runs-on: ubuntu-latest
-    needs: dashboard-check
+    needs: [changes, dashboard-check]
+    if: ${{ always() && needs.changes.outputs.dashboard == 'true' && needs.dashboard-check.result == 'success' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -291,7 +373,8 @@ jobs:
 
   docker-build-backup:
     runs-on: ubuntu-latest
-    needs: [backup-integration, backup-lint]
+    needs: [changes, backup-integration, backup-lint]
+    if: ${{ always() && needs.changes.outputs.backup == 'true' && needs.backup-integration.result == 'success' && needs.backup-lint.result == 'success' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -322,6 +405,8 @@ jobs:
 
   android-verify:
     runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ needs.changes.outputs.android == 'true' }}
     defaults:
       run:
         working-directory: android
