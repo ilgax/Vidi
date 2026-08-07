@@ -114,6 +114,16 @@ func HandleMdmProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Fail closed for MDM: a com.apple.mdm payload without a Topic is not a
+	// valid enrollable profile on iOS, so never hand out a silently-degraded
+	// combined profile. DNS-only installs are intentionally unsupported; the
+	// profile remains one combined artifact that requires the push topic.
+	if mdmPushTopic == "" {
+		slog.Error("mdm profile: MDM_PUSH_TOPIC unset, refusing MDM-bearing profile", "token_id", tokenID)
+		http.Error(w, "MDM push topic is not configured; MDM enrollment is unavailable", http.StatusServiceUnavailable)
+		return
+	}
+
 	// 2. Generate a candidate identity when none exists. The conditional update
 	// below makes the first writer authoritative and returns that stable identity
 	// to concurrent/retry requests.

@@ -1,11 +1,13 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"time"
 
 	"core/internal/db"
@@ -356,6 +358,14 @@ func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 		slog.Error("lock device: command delivery failed", "device_id", deviceID, "err", err)
 		deliveryStatus = "pending_reconciliation"
 		responseStatus = http.StatusAccepted
+	} else if platform == "ios" {
+		// NanoMDM enqueue stores the command for the device's next check-in.
+		// Delivery depends on APNs push (provisioned separately), so a success-
+		// full enqueue is not yet a confirmed lock — report pending until the
+		// device picks up the command.
+		slog.Info("lock device: MDM enqueued, awaiting check-in", "device_id", deviceID)
+		deliveryStatus = "pending_reconciliation"
+		responseStatus = http.StatusAccepted
 	}
 
 	row := db.Pool.QueryRow(r.Context(),
@@ -469,6 +479,52 @@ var mdmHTTPClient = &http.Client{Timeout: 10 * time.Second}
 var sendAndroidCommand = fcm.SendCommand
 var firebaseCommandReady = fcm.Ready
 
+// deviceLockPlist renders the raw MDM DeviceLock command plist that
+// NanoMDM requires as the PUT body of /v1/enqueue/{id}. The enrollment id
+// in the URL is the NanoMDM enrollment (device channel) id, not a Vidi UUID.
+func deviceLockPlist() []byte {
+	return []byte(fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Command</key>
+	<dict>
+		<key>RequestType</key>
+		<string>DeviceLock</string>
+	</dict>
+	<key>CommandUUID</key>
+	<string>%s</string>
+</dict>
+</plist>
+`, uuid.New().String()))
+}
+
+// enqueueIOSDeviceLock sends the DeviceLock command plist to NanoMDM's
+// command-enqueue API. NanoMDM stores the command and hands it to the device
+// on its next check-in. Without an APNs push certificate the API still enqueues
+// the command but cannot push, so callers treat any successful enqueue as
+// pending reconciliation rather than confirmed delivery.
+func enqueueIOSDeviceLock(ctx context.Context, udid string) error {
+	url := fmt.Sprintf("%s/v1/enqueue/%s", nanomdmApiUrl, url.PathEscape(udid))
+	req, err := newHTTPRequest(ctx, http.MethodPut, url, bytes.NewReader(deviceLockPlist()))
+	if err != nil {
+		return fmt.Errorf("build MDM lock request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/xml")
+	if nanomdmApiKey != "" {
+		req.SetBasicAuth("nanomdm", nanomdmApiKey)
+	}
+	resp, err := mdmHTTPClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("enqueue MDM lock: %w", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return fmt.Errorf("enqueue MDM lock: unexpected status %s", resp.Status)
+	}
+	return nil
+}
+
 func sendDeviceLockCommand(
 	ctx context.Context,
 	udid, platform string,
@@ -479,25 +535,7 @@ func sendDeviceLockCommand(
 ) error {
 	switch platform {
 	case "ios":
-		url := fmt.Sprintf("%s/v1/enqueue/%s/DeviceLock", nanomdmApiUrl, udid)
-		req, err := newHTTPRequest(ctx, http.MethodPost, url, nil)
-		if err != nil {
-			slog.Error("lock: build MDM request failed", "err", err)
-			return fmt.Errorf("build MDM lock request: %w", err)
-		}
-		if nanomdmApiKey != "" {
-			req.SetBasicAuth("nanomdm", nanomdmApiKey)
-		}
-		resp, err := mdmHTTPClient.Do(req)
-		if err != nil {
-			slog.Error("lock: MDM enqueue failed", "udid", udid, "err", err)
-			return fmt.Errorf("enqueue MDM lock: %w", err)
-		}
-		_ = resp.Body.Close()
-		if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-			return fmt.Errorf("enqueue MDM lock: unexpected status %s", resp.Status)
-		}
-		slog.Info("lock: MDM DeviceLock enqueued", "udid", udid)
+		return enqueueIOSDeviceLock(ctx, udid)
 
 	case "android":
 		if pushToken == nil || *pushToken == "" {

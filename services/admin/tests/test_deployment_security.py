@@ -8,9 +8,7 @@ PROXY_DOCKERFILE = Path(__file__).resolve().parents[2] / "proxy" / "Dockerfile"
 PROXY_CI_DOCKERFILE = Path(__file__).resolve().parents[2] / "proxy" / "Dockerfile.ci"
 CERT_INIT_SCRIPT = Path(__file__).resolve().parents[2] / "proxy" / "cert-init.sh"
 ADMIN_ENTRYPOINT = Path(__file__).resolve().parents[1] / "entrypoint.sh"
-CI_WORKFLOW = (
-    Path(__file__).resolve().parents[3] / ".github" / "workflows" / "ci.yml"
-)
+CI_WORKFLOW = Path(__file__).resolve().parents[3] / ".github" / "workflows" / "ci.yml"
 RELEASE_WORKFLOW = (
     Path(__file__).resolve().parents[3] / ".github" / "workflows" / "release.yml"
 )
@@ -92,6 +90,10 @@ def test_nanomdm_command_values_are_expanded_by_compose():
     assert "$${" not in mdm_block
     assert "-webhook-hmac-key ${NANOMDM_WEBHOOK_KEY}" in mdm_block
     assert "-api ${NANOMDM_API_KEY}" in mdm_block
+    # Certificate authorization associations must be created at Authenticate
+    # time only; retroactive association widens the spoofing surface for
+    # existing enrollments and is not needed for fresh Vidi enrollments.
+    assert "-retro" not in mdm_block
 
 
 def test_nanomdm_receives_url_escaped_client_certificate():

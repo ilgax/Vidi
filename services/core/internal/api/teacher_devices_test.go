@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -618,7 +619,22 @@ func TestLockDevice_OK_Indefinite(t *testing.T) {
 func TestLockDevice_OK_WithDuration(t *testing.T) {
 	devID := uuid.New()
 	stuID := uuid.New()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// iOS lock now enqueues via PUT /v1/enqueue/{udid} with an XML
+		// DeviceLock command plist as the body.
+		if r.Method != http.MethodPut {
+			t.Errorf("expected PUT, got %s", r.Method)
+		}
+		if r.URL.Path != "/v1/enqueue/udid-y" {
+			t.Errorf("expected enqueue path /v1/enqueue/udid-y, got %s", r.URL.Path)
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(body, []byte("<string>DeviceLock</string>")) {
+			t.Errorf("DeviceLock plist body missing RequestType DeviceLock: %s", body)
+		}
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
@@ -648,7 +664,10 @@ func TestLockDevice_OK_WithDuration(t *testing.T) {
 		teacherCtx{ID: uuid.New(), Role: "dev"})
 	rec := httptest.NewRecorder()
 	HandleTeacherLockDevice(rec, req)
-	assert.Equal(t, http.StatusOK, rec.Code)
+	// iOS enqueue stores the command for the device's next check-in but does
+	// not confirm delivery (APNs push), so the teacher sees pending state.
+	assert.Equal(t, http.StatusAccepted, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"command_delivery":"pending_reconciliation"`)
 }
 
 func TestLockDevice_AndroidWithoutPushToken(t *testing.T) {
@@ -1050,8 +1069,33 @@ func TestSendDeviceLockCommand_Android_ContentFreeNudge(t *testing.T) {
 }
 
 func TestSendDeviceLockCommand_iOS_OK(t *testing.T) {
-	// Stand up a fake NanoMDM endpoint.
+	// Stand up a fake NanoMDM endpoint asserting the NanoMDM v0.9.0
+	// enqueue contract: PUT /v1/enqueue/{udid} with an XML DeviceLock
+	// command plist body.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			t.Errorf("expected PUT to /v1/enqueue, got %s", r.Method)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if r.URL.Path != "/v1/enqueue/udid-ios" {
+			t.Errorf("unexpected enqueue path: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			"<string>DeviceLock</string>",
+			"<key>Command</key>",
+			"<key>CommandUUID</key>",
+		} {
+			if !bytes.Contains(body, []byte(want)) {
+				t.Errorf("DeviceLock plist body missing %q: %s", want, body)
+			}
+		}
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
@@ -1061,7 +1105,10 @@ func TestSendDeviceLockCommand_iOS_OK(t *testing.T) {
 	nanomdmApiUrl = srv.URL
 	defer func() { nanomdmApiUrl = old }()
 
-	_ = sendDeviceLockCommand(context.Background(), "udid-ios", "ios", nil, time.Now(), nil, nil, 1)
+	err := sendDeviceLockCommand(context.Background(), "udid-ios", "ios", nil, time.Now(), nil, nil, 1)
+	if err != nil {
+		t.Errorf("iOS DeviceLock enqueue failed: %v", err)
+	}
 }
 
 func TestSendDeviceLockCommand_iOS_RequestBuildError(t *testing.T) {
@@ -1102,11 +1149,28 @@ func TestSendDeviceLockCommand_iOS_HTTPStatusError(t *testing.T) {
 }
 
 func TestSendDeviceLockCommand_iOS_WithAPIKey(t *testing.T) {
-	// Cover the nanomdmApiKey != "" branch that sets BasicAuth.
+	// Cover the nanomdmApiKey != "" branch that sets BasicAuth and the
+	// NanoMDM enqueue contract (PUT + XML DeviceLock plist body).
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, pass, ok := r.BasicAuth()
 		if !ok || user != "nanomdm" || pass != "test-key" {
 			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.Method != http.MethodPut {
+			t.Errorf("expected PUT, got %s", r.Method)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if !strings.HasPrefix(r.URL.Path, "/v1/enqueue/") {
+			t.Errorf("unexpected enqueue path: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		if !bytes.Contains(body, []byte("<string>DeviceLock</string>")) {
+			t.Errorf("DeviceLock plist body missing RequestType: %s", body)
+			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		w.WriteHeader(http.StatusOK)

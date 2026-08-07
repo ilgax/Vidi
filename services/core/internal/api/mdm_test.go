@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -10,6 +11,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/pem"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -347,6 +349,75 @@ func TestHandleInternalDeviceLockDeviceNotFound(t *testing.T) {
 
 	if w.Code != http.StatusNotFound {
 		t.Errorf("expected status 404, got %d", w.Code)
+	}
+}
+
+func TestHandleInternalDeviceLock_iOS_EnqueueContract(t *testing.T) {
+	origKey := internalApiKey
+	internalApiKey = "test-internal-key"
+	defer func() { internalApiKey = origKey }()
+
+	// Fake NanoMDM asserting PUT /v1/enqueue/{udid} with an XML DeviceLock
+	// command plist body (NanoMDM v0.9.0 enqueue contract).
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			t.Errorf("expected PUT, got %s", r.Method)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if r.URL.Path != "/v1/enqueue/udi-ios" {
+			t.Errorf("unexpected enqueue path: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			"<string>DeviceLock</string>",
+			"<key>Command</key>",
+			"<key>CommandUUID</key>",
+		} {
+			if !bytes.Contains(body, []byte(want)) {
+				t.Errorf("DeviceLock plist body missing %q: %s", want, body)
+			}
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	oldURL := nanomdmApiUrl
+	oldKey := nanomdmApiKey
+	nanomdmApiUrl = srv.URL
+	nanomdmApiKey = "test-key"
+	defer func() {
+		nanomdmApiUrl = oldURL
+		nanomdmApiKey = oldKey
+	}()
+
+	oldPool := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFn: func(dest ...any) error {
+			*dest[0].(*string) = "udi-ios"
+			*dest[1].(*string) = "ios"
+			*dest[2].(**string) = nil
+			return nil
+		},
+	}
+	defer func() { db.Pool = oldPool }()
+
+	r := chi.NewRouter()
+	r.Post("/internal/device/{id}/lock", HandleInternalDeviceLock)
+
+	deviceID := uuid.New()
+	req := httptest.NewRequest(http.MethodPost, "/internal/device/"+deviceID.String()+"/lock", nil)
+	req.Header.Set("X-Internal-Key", "test-internal-key")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("expected status 200, got %d", w.Code)
 	}
 }
 

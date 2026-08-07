@@ -112,3 +112,60 @@ Create explicit DNS records for both hosts pointing to the production origin. Th
 The hostname migration invalidates the old browser origin for WebAuthn. Operators must ask every teacher to sign in with their password at the new panel, register a new passkey, and only then remove the old passkey; existing passkeys are not silently portable across origins.
 
 Before public APK publication, register package `dev.ilgax.vidi` and the exact release certificate SHA-256 fingerprint with Android Developer Console full distribution. Back up the signing keystore and recovery material in the protected key store, verify that the signing certificate remains valid beyond 2033-10-22, and test the registered certificate against the APK emitted by the workflow.
+
+## Apple MDM activation (APNs push certificate)
+
+iOS device management is dormant until the APNs MDM push certificate is provisioned. While `MDM_PUSH_TOPIC` is blank in `.env`, the profile endpoint returns `503` ("MDM push topic is not configured") — the combined `.mobileconfig` is never handed out in a silently-degraded state. `-retro` is also disabled so certificate-authorization associations can only be created at `Authenticate` time, never retroactively against an existing enrollment.
+
+### Preconditions
+
+- The NanoMDM container is healthy and its schema matches `v0.9.0` (verified by Compose healthcheck).
+- `NANOMDM_API_KEY` and `NANOMDM_WEBHOOK_KEY` are set.
+- The MDM push certificate `.pem` plus its **unencrypted** private key are in `/etc/vidi/secrets/apns/` on the server (protect with `600 root:root`).
+- Outbound TCP 2197 to `api.push.apple.com` is allowed. Confirm with the exact verified TLS 1.3 connection from the server before installing.
+
+### Install the push certificate
+
+NanoMDM stores the cert in its own PostgreSQL `push_certs` table, so nothing needs to be mounted into the container permanently. Upload the PEM certificate and unencrypted PEM private key concatenated together to `PUT /v1/pushcert` using Basic auth (`nanomdm` / `NANOMDM_API_KEY`):
+
+```bash
+cd /etc/vidi/secrets/apns
+curl -u "nanomdm:${NANOMDM_API_KEY}" -T <(cat MDM__Certificate.pem MDM__Certificate.key) \
+  http://127.0.0.1:9000/v1/pushcert
+```
+
+Send it through the Compose network from the server, or expose NanoMDM temporarily. The response returns the profile topic:
+
+```json
+{
+  "topic": "com.apple.mgmt.External.…",
+  "not_after": "…"
+}
+```
+
+Record `topic` — it is the exact value required in `.env`. If the key is encrypted or the pair mismatches, NanoMDM returns `400` with a JSON error; fix the files and retry. Re-uploading the same topic renews the cert in place (NanoMDM increments `stale_token` so running instances reload it).
+
+### Activate
+
+1. Put the returned `topic` into `/opt/vidi/.env` as `MDM_PUSH_TOPIC=com.apple.mgmt.External.…`.
+2. Recreate only Core with the pinned release tag (never `latest`):
+
+```bash
+cd /opt/vidi
+export VIDI_IMAGE_TAG="$(sed -n 's/^VIDI_IMAGE_TAG=//p' .deploy/image-tag.env)"
+docker compose up -d --no-deps --force-recreate core
+docker compose ps core
+```
+
+3. Verify the profile now carries the topic: with a live enrollment token, request the profile and confirm the `Topic` string equals the one from `PUT /v1/pushcert`.
+
+### Verify push and lock end-to-end
+
+- Enroll a real iPad/iPhone (Settings → General → VPN & Device Management → install profile).
+- Confirm the device appears in the dashboard and `TokenUpdate`/`Connect` heartbeats arrive.
+- Poke: `curl -u "nanomdm:${NANOMDM_API_KEY}" -X PUT http://127.0.0.1:9000/v1/push/<enrollment-id>` — NanoMDM returns an `EnqueueResult` JSON containing `PushResult` with an APNs `Id` on success. A missing certificate returns a non-2xx `PushError`; do not proceed until it returns 2xx.
+- Issue a teacher lock from the dashboard: the endpoint responds `202` with `command_delivery: pending_reconciliation` because NanoMDM enqueues the `DeviceLock` plist and delivery completes on the device's next check-in. Confirm the device actually locks.
+
+### Lock semantics and rollback
+
+iOS lock on an unsupervised device is irreversible: there is no remote `ClearPasscode` (supervised-only) and Vidi does not implement `UnlockToken`. Unlocking clears `devices.locked_until` server-side so the next check-in reports unlocked; the passcode screen itself must be cleared by the user. To deactivate MDM entirely, unset `MDM_PUSH_TOPIC` in `.env` and recreate Core; enrolled devices stop receiving pushes (polling continues) and the profile endpoint fails closed again. Disabling also leaves existing enrollments intact — NanoMDM keeps pushing only if the certificate row is deleted from `push_certs`.
