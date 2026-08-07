@@ -6,6 +6,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -35,9 +37,26 @@ object ApiClient {
         cachedDeviceId = deviceId
     }
 
+    private fun syncCachedDeviceId(): String? {
+        val cached = cachedDeviceId
+        if (!cached.isNullOrEmpty()) return cached
+        return try {
+            if (!::deviceStore.isInitialized) return null
+            val stored = runBlocking {
+                deviceStore.deviceIdFlow.first()
+            }
+            if (!stored.isNullOrEmpty()) {
+                cachedDeviceId = stored
+            }
+            stored
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     internal fun applyDeviceAuthentication(request: Request): Request {
         val requestBuilder = request.newBuilder()
-        val deviceId = cachedDeviceId
+        val deviceId = syncCachedDeviceId()
         if (!deviceId.isNullOrEmpty()) {
             requestBuilder.header("X-Device-ID", deviceId)
         }
