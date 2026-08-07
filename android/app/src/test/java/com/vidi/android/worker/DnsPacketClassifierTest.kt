@@ -81,21 +81,44 @@ class DnsPacketClassifierTest {
     }
 
     @Test
-    fun ipv6UdpDns_isRejectedAsDnsV6() {
-        val pkt = ipv6Packet(nextHeader = 17, srcPort = 45000, dstPort = 53)
-        assertEquals(DnsPacketAction.RejectDnsV6, DnsPacketClassifier.classify(pkt))
+    fun ipv6UdpDns_isForwardedWithFullPacket() {
+        val pkt = ipv6Packet(nextHeader = 17, srcPort = 45000, dstPort = 53, payloadSize = 17)
+        val action = DnsPacketClassifier.classify(pkt)
+        val forward = action as DnsPacketAction.ForwardDns
+        // The worker needs the full IPv6 packet to rebuild the response.
+        assertEquals(pkt.size, forward.packet.size)
+        assertArrayEquals(pkt, forward.packet)
     }
 
     @Test
-    fun ipv6UdpNonDns_isRejectedAsIpv6() {
+    fun ipv6UdpDns_hasHeaderOffsetAtByte40() {
+        val pkt = ipv6Packet(nextHeader = 17, srcPort = 45000, dstPort = 53, payloadSize = 17)
+        val forward = DnsPacketClassifier.classify(pkt) as DnsPacketAction.ForwardDns
+        // IPv6 header is fixed 40 bytes; UDP header follows at 40, DNS at 48
+        assertEquals(40, DnsPacketClassifier.IPV6_HEADER_LEN)
+        assertEquals(6, (forward.packet[0].toInt() and 0xF0) shr 4)
+    }
+
+    @Test
+    fun ipv6UdpNonDns_isRejectedAsUdp() {
         val pkt = ipv6Packet(nextHeader = 17, srcPort = 45000, dstPort = 123)
-        assertEquals(DnsPacketAction.RejectIpv6, DnsPacketClassifier.classify(pkt))
+        assertEquals(DnsPacketAction.RejectUdp, DnsPacketClassifier.classify(pkt))
     }
 
     @Test
-    fun ipv6Tcp_isRejectedAsIpv6() {
+    fun ipv6Tcp_isMalformedAndNeverForwarded() {
         val pkt = ipv6Packet(nextHeader = 6, srcPort = 45000, dstPort = 443)
-        assertEquals(DnsPacketAction.RejectIpv6, DnsPacketClassifier.classify(pkt))
+        assertEquals(DnsPacketAction.DropMalformed, DnsPacketClassifier.classify(pkt))
+    }
+
+    @Test
+    fun ipv6UdpWithTruncatedDnsPayload_isMalformed() {
+        // nextHeader UDP but only 6 bytes after the 40-byte header (needs 8)
+        val pkt = ByteArray(46)
+        pkt[0] = 0x60.toByte()
+        pkt[6] = 17
+        pkt[42] = 0x00; pkt[43] = 0x35
+        assertEquals(DnsPacketAction.DropMalformed, DnsPacketClassifier.classify(pkt))
     }
 
     @Test

@@ -35,6 +35,62 @@ internal object PacketBuilder {
         return sum.inv() and 0xFFFF
     }
 
+    /**
+     * Builds an IPv6 DNS response for [original] (a UDP query to the virtual
+     * IPv6 resolver). Preserves the IPv6 header fields, swaps source and
+     * destination addresses, sets the payload length, swaps the UDP ports,
+     * writes the mandatory UDP checksum computed over the IPv6 pseudo-header
+     * per RFC 8200, and appends the DoH [dnsResponse] bytes.
+     */
+    fun buildDnsResponseV6(
+        original: ByteArray,
+        ipv6HeaderLen: Int,
+        srcPort: Int,
+        dstPort: Int,
+        dnsResponse: ByteArray,
+    ): ByteArray {
+        val udpLen = DnsPacketClassifier.UDP_HEADER_LEN + dnsResponse.size
+        val respSize = ipv6HeaderLen + udpLen
+        val resp = ByteArray(respSize)
+
+        System.arraycopy(original, 0, resp, 0, ipv6HeaderLen)
+        // dst <- original src, src <- original dst
+        System.arraycopy(original, 24, resp, 8, 16)
+        System.arraycopy(original, 8, resp, 24, 16)
+        resp[4] = ((udpLen shr 8) and 0xFF).toByte()
+        resp[5] = (udpLen and 0xFF).toByte()
+        resp[7] = 64 // hop limit
+
+        resp[ipv6HeaderLen] = ((dstPort shr 8) and 0xFF).toByte()
+        resp[ipv6HeaderLen + 1] = (dstPort and 0xFF).toByte()
+        resp[ipv6HeaderLen + 2] = ((srcPort shr 8) and 0xFF).toByte()
+        resp[ipv6HeaderLen + 3] = (srcPort and 0xFF).toByte()
+        resp[ipv6HeaderLen + 4] = ((udpLen shr 8) and 0xFF).toByte()
+        resp[ipv6HeaderLen + 5] = (udpLen and 0xFF).toByte()
+        resp[ipv6HeaderLen + 6] = 0; resp[ipv6HeaderLen + 7] = 0
+
+        System.arraycopy(dnsResponse, 0, resp, ipv6HeaderLen + 8, dnsResponse.size)
+
+        val pseudo = ByteArray(40)
+        System.arraycopy(resp, 8, pseudo, 0, 16)
+        System.arraycopy(resp, 24, pseudo, 16, 16)
+        pseudo[32] = ((udpLen shr 24) and 0xFF).toByte()
+        pseudo[33] = ((udpLen shr 16) and 0xFF).toByte()
+        pseudo[34] = ((udpLen shr 8) and 0xFF).toByte()
+        pseudo[35] = (udpLen and 0xFF).toByte()
+        pseudo[36] = 0; pseudo[37] = 0; pseudo[38] = 0
+        pseudo[39] = 17 // next header: UDP
+
+        val data = ByteArray(pseudo.size + udpLen)
+        System.arraycopy(pseudo, 0, data, 0, pseudo.size)
+        System.arraycopy(resp, ipv6HeaderLen, data, pseudo.size, udpLen)
+        var csum = ipChecksum(data)
+        if (csum == 0) csum = 0xFFFF // UDP checksum 0 means "omitted"; transmit as all-ones.
+        resp[ipv6HeaderLen + 6] = ((csum shr 8) and 0xFF).toByte()
+        resp[ipv6HeaderLen + 7] = (csum and 0xFF).toByte()
+        return resp
+    }
+
     fun swapIpHeader(original: ByteArray, ihl: Int, resp: ByteArray, protocol: Int, totalLen: Int) {
         System.arraycopy(original, 0, resp, 0, ihl)
         for (i in 0..3) {
@@ -121,60 +177,6 @@ internal object PacketBuilder {
         val icmpCsum = ipChecksum(resp.copyOfRange(ihl, resp.size))
         resp[ihl + 2] = ((icmpCsum shr 8) and 0xFF).toByte()
         resp[ihl + 3] = (icmpCsum and 0xFF).toByte()
-        return resp
-    }
-
-    /**
-     * Builds an IPv6 destination-port-unreachable (ICMPv6 type 1, code 4)
-     * response for a received IPv6 packet. The device never forwards v6: any
-     * v6 packet that enters the tunnel is answered with this so dual-stack
-     * callers (Happy Eyeballs) fail the v6 path in one round-trip and fall
-     * back to the monitored IPv4 resolver instead of hanging or bypassing.
-     */
-    fun buildIcmpv6Unreachable(
-        original: ByteArray,
-        embeddedBytes: Int = 8,
-    ): ByteArray {
-        val embeddedLen = (40 + embeddedBytes).coerceAtMost(original.size)
-        val icmpLen = 8 + embeddedLen
-        val resp = ByteArray(40 + icmpLen)
-
-        System.arraycopy(original, 0, resp, 0, 40)
-        System.arraycopy(original, 24, resp, 8, 16)   // dst <- original src
-        System.arraycopy(original, 8, resp, 24, 16)   // src <- original dst
-        resp[4] = ((icmpLen shr 8) and 0xFF).toByte() // v6 payload length
-        resp[5] = (icmpLen and 0xFF).toByte()
-        resp[6] = 58 // ICMPv6 next header
-        resp[7] = 64 // hop limit
-        resp[40] = 1
-        resp[41] = 4
-        resp[42] = 0; resp[43] = 0
-        // Echoed header includes source/dest ports of the offending packet.
-        System.arraycopy(
-            original,
-            40,
-            resp,
-            48,
-            (embeddedBytes).coerceAtMost(original.size - 40),
-        )
-        // ICMPv6 checksum covers the IPv6 pseudo-header (128-bit addresses +
-        // upper-layer length + next header) plus the ICMPv6 payload.
-        // Layout per RFC 2460: src(0..15) dst(16..31) len(32..35) zeros(36..38) next(39)
-        val pseudo = ByteArray(40)
-        System.arraycopy(resp, 8, pseudo, 0, 16)
-        System.arraycopy(resp, 24, pseudo, 16, 16)
-        pseudo[32] = ((icmpLen shr 24) and 0xFF).toByte()
-        pseudo[33] = ((icmpLen shr 16) and 0xFF).toByte()
-        pseudo[34] = ((icmpLen shr 8) and 0xFF).toByte()
-        pseudo[35] = (icmpLen and 0xFF).toByte()
-        pseudo[36] = 0; pseudo[37] = 0; pseudo[38] = 0
-        pseudo[39] = 58 // next header for ICMPv6
-        val data = ByteArray(pseudo.size + icmpLen)
-        System.arraycopy(pseudo, 0, data, 0, pseudo.size)
-        System.arraycopy(resp, 40, data, pseudo.size, icmpLen)
-        val csum = ipChecksum(data)
-        resp[42] = ((csum shr 8) and 0xFF).toByte()
-        resp[43] = (csum and 0xFF).toByte()
         return resp
     }
 
