@@ -1,6 +1,7 @@
 package com.vidi.android.worker
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -12,16 +13,32 @@ class VpnRoutingPolicyTest {
     }
 
     @Test
-    fun routesOnlyVirtualDnsResolverAndCapturesAllIpv6() {
+    fun routesOnlyVirtualDnsResolversForBothIpFamilies() {
         assertEquals(
             listOf(
                 VpnRouteSpec(VpnRoutingPolicy.DNS_ADDRESS, 32),
-                VpnRouteSpec(VpnRoutingPolicy.ROUTE_ALL_V6, 0),
+                VpnRouteSpec(VpnRoutingPolicy.DNS_ADDRESS_V6, 128),
             ),
             VpnRoutingPolicy.routes,
         )
         assertFalse(VpnRoutingPolicy.routes.count { it.prefixLength == 0 } > 1)
-        assertTrue(VpnRoutingPolicy.routes.any { it.address == VpnRoutingPolicy.ROUTE_ALL_V6 })
+    }
+
+    @Test
+    fun ipv4DnsRouteIsPinnedToTheVirtualResolver() {
+        assertTrue(VpnRoutingPolicy.routes.any {
+            it.address == VpnRoutingPolicy.DNS_ADDRESS && it.prefixLength == 32
+        })
+    }
+
+    @Test
+    fun ipv6RouteIsDnsOnlyAndNeverCapturesAllTraffic() {
+        assertTrue(VpnRoutingPolicy.routes.any {
+            it.address == VpnRoutingPolicy.DNS_ADDRESS_V6 && it.prefixLength == 128
+        })
+        assertFalse(VpnRoutingPolicy.routes.any { it.address == "::/0" })
+        assertFalse(VpnRoutingPolicy.routes.any { it.prefixLength == 0 })
+        assertFalse(VpnRoutingPolicy.routes.any { it.address == VpnRoutingPolicy.CLIENT_ADDRESS_V6 })
     }
 
     @Test
@@ -194,48 +211,133 @@ class PacketBuilderTest {
         assertEquals(0, PacketBuilder.ipChecksum(icmpData))
     }
 
-    // ── buildIcmpv6Unreachable ──────────────────────────────────────────────
+    // ── buildDnsResponseV6 ──────────────────────────────────────────────────
 
     @Test
-    fun buildIcmpv6Unreachable_swapsAddressesAndSetsType4() {
-        val orig = ByteArray(48) // 40 IPv6 + 8 UDP
-        // version 6, payload length 8, next header UDP, hop limit 64
+    fun buildDnsResponseV6_swapsSrcDstAndPlacesPayload() {
+        // 40-byte IPv6 header + 8-byte UDP, src=fd00::2, dst=fd00::1
+        val orig = ByteArray(48)
         orig[0] = 0x60.toByte()
-        orig[4] = 0x00; orig[5] = 0x08
-        orig[6] = 17; orig[7] = 64
-        // src = fd00::2, dst = fd00::1
-        orig[8] = 0xfd.toByte()
-        orig[24] = 0xfd.toByte()
-        // UDP src 45000, dst 53
+        orig[4] = 0x00; orig[5] = 0x08  // payload length = 8
+        orig[6] = 17; orig[7] = 64      // UDP, hop limit 64
+        orig[8] = 0xfd.toByte()         // src = fd00::2
+        orig[24] = 0xfd.toByte()        // dst = fd00::1
+        // UDP src port 45000, dst port 53
         orig[40] = 0xAF.toByte(); orig[41] = 0xC8.toByte()
         orig[42] = 0x00.toByte(); orig[43] = 0x35.toByte()
 
-        val resp = PacketBuilder.buildIcmpv6Unreachable(orig)
+        val dnsResponse = byteArrayOf(0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte())
+        val resp = PacketBuilder.buildDnsResponseV6(orig, 40, 45000, 53, dnsResponse)
 
-        // IPv6 header preserved; src/dst swapped
-        assertEquals(0x60.toByte(), resp[0])
-        assertEquals(0xfd.toByte(), resp[24]) // src = fd00::1 (was dst)
-        assertEquals(0xfd.toByte(), resp[8])  // dst = fd00::2 (was src)
+        // 40 (IPv6) + 8 (UDP) + 3 (payload) = 51
+        assertEquals(51, resp.size)
 
-        // ICMPv6 type=1, code=4, next header at byte 6 = 58
-        assertEquals(58, resp[6].toInt() and 0xFF)
-        assertEquals(1, resp[40].toInt() and 0xFF)
-        assertEquals(4, resp[41].toInt() and 0xFF)
+        // Version nibble preserved
+        assertEquals(6, (resp[0].toInt() and 0xF0) shr 4)
 
-        // Checksum must be self-validating (0 when embedded in the ICMPv6)
-        val icmpLen = 8 + 48
+        // Addresses swapped: src <- original dst (fd00::1), dst <- original src (fd00::2)
+        assertEquals(0xfd.toByte(), resp[8])
+        assertEquals(0xfd.toByte(), resp[24])
+        // Verify full 16-byte swap symmetry
+        val origSrc = orig.copyOfRange(8, 24)
+        val origDst = orig.copyOfRange(24, 40)
+        assertArrayEquals(origSrc, resp.copyOfRange(24, 40)) // dst = orig src
+        assertArrayEquals(origDst, resp.copyOfRange(8, 24))  // src = orig dst
+
+        // Set-corrected payload length: 8 + 3 = 11 (16-bit field spanning bytes 4-5)
+        assertEquals(0, resp[4].toInt() and 0xFF)
+        assertEquals(11, resp[5].toInt() and 0xFF)
+        val udpLen = ((resp[4].toInt() and 0xFF) shl 8) or (resp[5].toInt() and 0xFF)
+        assertEquals(11, udpLen)
+
+        // Next header preserved as UDP
+        assertEquals(17, resp[6].toInt() and 0xFF)
+
+        // Ports swapped: dst=53, src=45000
+        assertEquals(0x00, resp[40].toInt() and 0xFF)
+        assertEquals(0x35, resp[41].toInt() and 0xFF)
+        assertEquals(0xAF, resp[42].toInt() and 0xFF)
+        assertEquals(0xC8, resp[43].toInt() and 0xFF)
+
+        // Payload at offset 48
+        assertEquals(0xAA.toByte(), resp[48])
+        assertEquals(0xBB.toByte(), resp[49])
+        assertEquals(0xCC.toByte(), resp[50])
+    }
+
+    @Test
+    fun buildDnsResponseV6_udpChecksumIsValid() {
+        val orig = ByteArray(48)
+        orig[0] = 0x60.toByte()
+        orig[4] = 0x00; orig[5] = 0x08
+        orig[6] = 17; orig[7] = 64
+        orig[8] = 0xfd.toByte()
+        orig[24] = 0xfd.toByte()
+        orig[40] = 0xAF.toByte(); orig[41] = 0xC8.toByte()
+        orig[42] = 0x00.toByte(); orig[43] = 0x35.toByte()
+
+        val dnsResponse = byteArrayOf(0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte())
+        val resp = PacketBuilder.buildDnsResponseV6(orig, 40, 45000, 53, dnsResponse)
+
+        // UDP checksum must validate to 0 over pseudo-header + UDP + payload
+        val udpLen = resp.size - 40
         val pseudo = ByteArray(40)
         System.arraycopy(resp, 8, pseudo, 0, 16)
         System.arraycopy(resp, 24, pseudo, 16, 16)
-        pseudo[32] = ((icmpLen shr 24) and 0xFF).toByte()
-        pseudo[33] = ((icmpLen shr 16) and 0xFF).toByte()
-        pseudo[34] = ((icmpLen shr 8) and 0xFF).toByte()
-        pseudo[35] = (icmpLen and 0xFF).toByte()
-        pseudo[36] = 0; pseudo[37] = 0; pseudo[38] = 0
-        pseudo[39] = 58 // next header for ICMPv6
-        val data = ByteArray(pseudo.size + icmpLen)
+        pseudo[32] = ((udpLen shr 24) and 0xFF).toByte()
+        pseudo[33] = ((udpLen shr 16) and 0xFF).toByte()
+        pseudo[34] = ((udpLen shr 8) and 0xFF).toByte()
+        pseudo[35] = (udpLen and 0xFF).toByte()
+        pseudo[39] = 17
+        val data = ByteArray(pseudo.size + udpLen)
         System.arraycopy(pseudo, 0, data, 0, pseudo.size)
-        System.arraycopy(resp, 40, data, pseudo.size, icmpLen)
+        System.arraycopy(resp, 40, data, pseudo.size, udpLen)
+        assertEquals(0, PacketBuilder.ipChecksum(data))
+    }
+
+    @Test
+    fun buildDnsResponseV6_servFailProducesValidResponse() {
+        // Exercise the fail-closed path through the same builder
+        val orig = ByteArray(48)
+        orig[0] = 0x60.toByte()
+        orig[4] = 0x00; orig[5] = 0x08
+        orig[6] = 17; orig[7] = 64
+        orig[8] = 0xfd.toByte()
+        orig[24] = 0xfd.toByte()
+        orig[40] = 0xAF.toByte(); orig[41] = 0xC8.toByte()
+        orig[42] = 0x00.toByte(); orig[43] = 0x35.toByte()
+
+        // Query: qid=0x1234, RD set
+        val query = byteArrayOf(0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)
+        val servfail = PacketBuilder.buildServFail(query)
+        val resp = PacketBuilder.buildDnsResponseV6(orig, 40, 45000, 53, servfail)
+
+        // Full response: 40 + 8 + 12 = 60
+        assertEquals(60, resp.size)
+
+        // SERVFAIL payload present at offset 48
+        assertEquals(0x12, resp[48].toInt() and 0xFF)
+        assertEquals(0x34, resp[49].toInt() and 0xFF)
+        assertEquals(0x81, resp[50].toInt() and 0xFF)
+        assertEquals(0x02, resp[51].toInt() and 0xFF)
+
+        // Addresses still swapped correctly
+        assertArrayEquals(orig.copyOfRange(8, 24), resp.copyOfRange(24, 40))
+        assertArrayEquals(orig.copyOfRange(24, 40), resp.copyOfRange(8, 24))
+
+        // Checksum still valid
+        val udpLen = resp.size - 40
+        val pseudo = ByteArray(40)
+        System.arraycopy(resp, 8, pseudo, 0, 16)
+        System.arraycopy(resp, 24, pseudo, 16, 16)
+        pseudo[32] = ((udpLen shr 24) and 0xFF).toByte()
+        pseudo[33] = ((udpLen shr 16) and 0xFF).toByte()
+        pseudo[34] = ((udpLen shr 8) and 0xFF).toByte()
+        pseudo[35] = (udpLen and 0xFF).toByte()
+        pseudo[39] = 17
+        val data = ByteArray(pseudo.size + udpLen)
+        System.arraycopy(pseudo, 0, data, 0, pseudo.size)
+        System.arraycopy(resp, 40, data, pseudo.size, udpLen)
         assertEquals(0, PacketBuilder.ipChecksum(data))
     }
 

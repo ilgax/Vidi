@@ -197,13 +197,11 @@ class VidiVpnService : VpnService() {
             selfPackage = packageName,
         )
 
-        // Prefer full IPv4+IPv6 capture (blocks dual-stack DNS bypass), but
-        // fall back to IPv4-only when the device network stack rejects the
-        // IPv6 routes — some carriers and VPN-aware devices cannot establish
-        // a tunnel with a ::/0 route.
+        // Prefer IPv4+IPv6 DNS-only capture, but fall back to IPv4-only when
+        // the device network stack rejects the IPv6 address/route — some
+        // carriers and VPN-aware devices cannot establish a tunnel with IPv6.
         val vpnInterface = establishTunnel(ipv6 = true, exclusions)
             ?: establishTunnel(ipv6 = false, exclusions)
-
         if (vpnInterface == null) {
             Log.e("VidiVpn", "VPN interface establishment returned null")
             _connectionState.value = false
@@ -250,12 +248,13 @@ class VidiVpnService : VpnService() {
                 builder
                     .addAddress(VpnRoutingPolicy.CLIENT_ADDRESS_V6, VpnRoutingPolicy.CLIENT_PREFIX_V6)
                     .addDnsServer(VpnRoutingPolicy.DNS_ADDRESS_V6)
+                    .addRoute(
+                        VpnRoutingPolicy.DNS_ADDRESS_V6,
+                        VpnRoutingPolicy.DNS_ROUTE_V6_PREFIX,
+                    )
             }
 
             builder.addRoute(VpnRoutingPolicy.DNS_ADDRESS, 32)
-            if (ipv6) {
-                builder.addRoute(VpnRoutingPolicy.ROUTE_ALL_V6, 0)
-            }
 
             exclusions.forEach(builder::addDisallowedApplication)
 
@@ -325,20 +324,6 @@ class VidiVpnService : VpnService() {
                             Log.d("VidiVpn", "Dropping non-IPv4 non-IPv6 packet")
                         }
                     }
-                    is DnsPacketAction.RejectDnsV6 -> {
-                        if (!stopping.get()) {
-                            synchronized(tunWriteLock) {
-                                tunWriter?.write(PacketBuilder.buildIcmpv6Unreachable(packet))
-                            }
-                        }
-                    }
-                    is DnsPacketAction.RejectIpv6 -> {
-                        if (!stopping.get()) {
-                            synchronized(tunWriteLock) {
-                                tunWriter?.write(PacketBuilder.buildIcmpv6Unreachable(packet))
-                            }
-                        }
-                    }
                     DnsPacketAction.DropMalformed -> Unit
                 }
             } catch (e: Exception) {
@@ -354,11 +339,11 @@ class VidiVpnService : VpnService() {
 
     private fun ipHeaderLen(packet: ByteArray): Int = (packet[0].toInt() and 0x0F) * 4
 
-    private fun srcPort(packet: ByteArray, ihl: Int): Int =
-        ((packet[ihl].toInt() and 0xFF) shl 8) or (packet[ihl + 1].toInt() and 0xFF)
+    private fun srcPort(packet: ByteArray, headerOffset: Int): Int =
+        ((packet[headerOffset].toInt() and 0xFF) shl 8) or (packet[headerOffset + 1].toInt() and 0xFF)
 
-    private fun dstPort(packet: ByteArray, ihl: Int): Int =
-        ((packet[ihl + 2].toInt() and 0xFF) shl 8) or (packet[ihl + 3].toInt() and 0xFF)
+    private fun dstPort(packet: ByteArray, headerOffset: Int): Int =
+        ((packet[headerOffset + 2].toInt() and 0xFF) shl 8) or (packet[headerOffset + 3].toInt() and 0xFF)
 
     private fun dnsPayloadOf(packet: ByteArray, ihl: Int): ByteArray =
         packet.copyOfRange(ihl + 8, packet.size)
@@ -374,27 +359,29 @@ class VidiVpnService : VpnService() {
             if (stopping.get()) return
             try {
                 val packet = forward.packet
-                val ihl = ipHeaderLen(packet)
-                val dnsPayload = dnsPayloadOf(packet, ihl)
-                val responsePayload = forwardDoH(dnsPayload)
-                val responsePacket = if (responsePayload != null) {
-                    buildDnsResponse(
-                        original = packet,
-                        ihl = ihl,
-                        srcPort = srcPort(packet, ihl),
-                        dstPort = dstPort(packet, ihl),
-                        dnsResponse = responsePayload,
-                    )
+                val version = (packet[0].toInt() and 0xF0) shr 4
+                val headerOffset = if (version == 6) {
+                    DnsPacketClassifier.IPV6_HEADER_LEN
                 } else {
-                    if (!stopping.get()) {
-                        Log.w("VidiVpn", "Monitored DNS unavailable; responding SERVFAIL (fail closed)")
-                    }
-                    buildDnsResponse(
+                    ipHeaderLen(packet)
+                }
+                val dnsPayload = dnsPayloadOf(packet, headerOffset)
+                val responsePayload = forwardDoH(dnsPayload)
+                val responsePacket = when {
+                    version == 6 -> buildDnsResponseV6(
                         original = packet,
-                        ihl = ihl,
-                        srcPort = srcPort(packet, ihl),
-                        dstPort = dstPort(packet, ihl),
-                        dnsResponse = PacketBuilder.buildServFail(dnsPayload),
+                        srcPort = srcPort(packet, headerOffset),
+                        dstPort = dstPort(packet, headerOffset),
+                        dnsResponse = responsePayload
+                            ?: failClosedResponse(dnsPayload),
+                    )
+                    else -> buildDnsResponse(
+                        original = packet,
+                        ihl = headerOffset,
+                        srcPort = srcPort(packet, headerOffset),
+                        dstPort = dstPort(packet, headerOffset),
+                        dnsResponse = responsePayload
+                            ?: failClosedResponse(dnsPayload),
                     )
                 }
                 synchronized(tunWriteLock) {
@@ -406,6 +393,11 @@ class VidiVpnService : VpnService() {
         }
     }
 
+    private fun failClosedResponse(dnsPayload: ByteArray): ByteArray {
+        Log.w("VidiVpn", "Monitored DNS unavailable; responding SERVFAIL (fail closed)")
+        return PacketBuilder.buildServFail(dnsPayload)
+    }
+
     // ── DNS Response Builder ───────────────────────────────────────────────
     // Packet manipulation is delegated to PacketBuilder for unit testability.
 
@@ -414,6 +406,18 @@ class VidiVpnService : VpnService() {
         srcPort: Int, dstPort: Int,
         dnsResponse: ByteArray
     ): ByteArray = PacketBuilder.buildDnsResponse(original, ihl, srcPort, dstPort, dnsResponse)
+
+    private fun buildDnsResponseV6(
+        original: ByteArray,
+        srcPort: Int, dstPort: Int,
+        dnsResponse: ByteArray,
+    ): ByteArray = PacketBuilder.buildDnsResponseV6(
+        original = original,
+        ipv6HeaderLen = DnsPacketClassifier.IPV6_HEADER_LEN,
+        srcPort = srcPort,
+        dstPort = dstPort,
+        dnsResponse = dnsResponse,
+    )
 
     // Reject TCP queries to the virtual resolver so the caller fails fast
     // instead of waiting for a response that will never arrive.
