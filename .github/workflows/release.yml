@@ -323,6 +323,7 @@ jobs:
           ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD }}
           ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_PLAY_UPLOAD_KEY_ALIAS }}
           ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_KEY_PASSWORD }}
+          ANDROID_PLAY_UPLOAD_CERT_SHA256: ${{ secrets.ANDROID_PLAY_UPLOAD_CERT_SHA256 }}
         run: |
           set -euo pipefail
           if [[ -z "${PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER:-}" ]]; then
@@ -334,7 +335,8 @@ jobs:
             "$ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64" \
             "$ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD" \
             "$ANDROID_PLAY_UPLOAD_KEY_ALIAS" \
-            "$ANDROID_PLAY_UPLOAD_KEY_PASSWORD"; do
+            "$ANDROID_PLAY_UPLOAD_KEY_PASSWORD" \
+            "$ANDROID_PLAY_UPLOAD_CERT_SHA256"; do
             if [[ -z "$value" ]]; then
               echo "aab_available=false" >> "$GITHUB_OUTPUT"
               echo "Play AAB skipped: Play upload signing secrets are incomplete." >> "$GITHUB_STEP_SUMMARY"
@@ -351,6 +353,30 @@ jobs:
           set -euo pipefail
           printf '%s' "$ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/vidi-play-upload.jks"
           test -s "$RUNNER_TEMP/vidi-play-upload.jks"
+
+      - name: Verify Play upload certificate
+        if: steps.play_aab_prerequisites.outputs.aab_available == 'true'
+        env:
+          ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_PLAY_UPLOAD_KEY_ALIAS }}
+          ANDROID_PLAY_UPLOAD_CERT_SHA256: ${{ secrets.ANDROID_PLAY_UPLOAD_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          expected_cert="$(printf '%s' "$ANDROID_PLAY_UPLOAD_CERT_SHA256" | tr -d '[:space:]:-' | tr '[:lower:]' '[:upper:]')"
+          actual_cert="$(keytool -exportcert \
+            -keystore "$RUNNER_TEMP/vidi-play-upload.jks" \
+            -storepass "$ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD" \
+            -alias "$ANDROID_PLAY_UPLOAD_KEY_ALIAS" 2>/dev/null \
+            | openssl dgst -sha256 \
+            | awk -F'= ' '{print $2}' \
+            | tr -d '[:space:]:-' \
+            | tr '[:lower:]' '[:upper:]')"
+          test -n "$expected_cert"
+          test -n "$actual_cert"
+          if [[ "$actual_cert" != "$expected_cert" ]]; then
+            echo "Play upload keystore certificate does not match ANDROID_PLAY_UPLOAD_CERT_SHA256" >&2
+            exit 1
+          fi
 
       - name: Build Play upload-signed AAB
         if: steps.play_aab_prerequisites.outputs.aab_available == 'true'
@@ -458,6 +484,11 @@ jobs:
           cd dist
           sha256sum --check "vidi-${GITHUB_REF_NAME}.aab.sha256"
           test -s "vidi-${GITHUB_REF_NAME}.aab"
+
+      - name: Verify Play publisher credential configured
+        env:
+          GOOGLE_PLAY_PUBLISHER_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_PUBLISHER_SERVICE_ACCOUNT_JSON }}
+        run: test -n "$GOOGLE_PLAY_PUBLISHER_SERVICE_ACCOUNT_JSON"
 
       - name: Upload to Google Play Internal Testing
         uses: r0adkll/upload-google-play@v1

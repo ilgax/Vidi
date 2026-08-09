@@ -23,6 +23,7 @@ def test_apk_and_play_aab_use_distinct_signing_contracts():
     assert "ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD" in android_build
     assert "ANDROID_PLAY_UPLOAD_KEY_ALIAS" in android_build
     assert "ANDROID_PLAY_UPLOAD_KEY_PASSWORD" in android_build
+    assert "ANDROID_PLAY_UPLOAD_CERT_SHA256" in android_build
     assert (
         "ANDROID_KEYSTORE_BASE64"
         not in android_build.split("      - name: Check Play AAB prerequisites", 1)[1]
@@ -50,9 +51,13 @@ def test_play_aab_fails_closed_without_public_project_metadata():
         in android_build
     )
     assert 'test -n "$PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER"' in android_build
-    assert "bundleRelease" in gradle
+    assert 'taskName.contains("bundle"' in gradle
+    assert 'taskName.contains("release"' in gradle
     assert "PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER" in gradle
     assert "Play AAB builds require PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER" in gradle
+    assert 'matches(Regex("[0-9]+"))' in gradle
+    assert "toLongOrNull()" in gradle
+    assert "it > 0" in gradle
     assert not re.search(
         r"PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER[^\n]{0,120}\b\d{6,}\b",
         workflow + gradle,
@@ -68,7 +73,8 @@ def test_play_publisher_is_internal_only_and_isolated_from_runtime_integrity():
     assert "track: internal" in publish
     assert "track: production" not in publish
     assert "PLAY_INTEGRITY_CREDENTIALS" not in workflow
-    assert workflow.count("GOOGLE_PLAY_PUBLISHER_SERVICE_ACCOUNT_JSON") == 1
+    assert workflow.count("GOOGLE_PLAY_PUBLISHER_SERVICE_ACCOUNT_JSON") >= 2
+    assert "Verify Play publisher credential configured" in publish
 
 
 def test_aab_verification_checks_identity_version_and_debuggable_state():
@@ -81,6 +87,141 @@ def test_aab_verification_checks_identity_version_and_debuggable_state():
     assert "android:versionCode" in android_build
     assert 'android:debuggable="true"' in android_build
     assert "sha256sum" in android_build
+
+
+def test_play_upload_certificate_is_verified_before_aab_publication():
+    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    android_build = _android_build_section(workflow)
+    certificate_step = android_build.split(
+        "      - name: Verify Play upload certificate", 1
+    )[1].split("      - name: Build Play upload-signed AAB", 1)[0]
+
+    assert "keytool -exportcert" in certificate_step
+    assert "openssl dgst -sha256" in certificate_step
+    assert "ANDROID_PLAY_UPLOAD_CERT_SHA256" in certificate_step
+    assert "ANDROID_RELEASE_CERT_SHA256" not in certificate_step
+    assert "does not match ANDROID_PLAY_UPLOAD_CERT_SHA256" in certificate_step
+    assert "ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD" in certificate_step
+    assert 'echo "Actual' not in certificate_step
+
+
+def test_android_targets_api_36_without_raising_min_sdk():
+    gradle = ANDROID_GRADLE.read_text(encoding="utf-8")
+
+    assert "compileSdk = 36" in gradle
+    assert "targetSdk = 36" in gradle
+    assert "minSdk = 33" in gradle
+
+
+def test_integrity_client_rejects_malformed_project_metadata():
+    client = (
+        REPO_ROOT
+        / "android"
+        / "app"
+        / "src"
+        / "main"
+        / "java"
+        / "com"
+        / "vidi"
+        / "android"
+        / "security"
+        / "PlayIntegrityClient.kt"
+    ).read_text(encoding="utf-8")
+
+    assert "parsePlayIntegrityCloudProjectNumber" in client
+    assert "toLongOrNull()" in client
+    assert ".takeIf { it > 0 }" in client
+    assert ".toLong()" not in client
+
+
+def test_android_16_foreground_surfaces_use_supported_insets_and_back_apis():
+    main_activity = (
+        REPO_ROOT
+        / "android"
+        / "app"
+        / "src"
+        / "main"
+        / "java"
+        / "com"
+        / "vidi"
+        / "android"
+        / "MainActivity.kt"
+    ).read_text(encoding="utf-8")
+    diagnostic = (
+        REPO_ROOT
+        / "android"
+        / "app"
+        / "src"
+        / "main"
+        / "java"
+        / "com"
+        / "vidi"
+        / "android"
+        / "ui"
+        / "DiagnosticActivity.kt"
+    ).read_text(encoding="utf-8")
+    lock = (
+        REPO_ROOT
+        / "android"
+        / "app"
+        / "src"
+        / "main"
+        / "java"
+        / "com"
+        / "vidi"
+        / "android"
+        / "ui"
+        / "LockActivity.kt"
+    ).read_text(encoding="utf-8")
+
+    assert ".systemBarsPadding()" in main_activity
+    assert "onBackPressedDispatcher.addCallback" in diagnostic
+    assert "onBackPressedDispatcher.addCallback" in lock
+    assert "override fun onBackPressed" not in main_activity + diagnostic + lock
+    assert "KEYCODE_BACK" not in main_activity + diagnostic + lock
+    assert 'enableOnBackInvokedCallback="false"' not in (
+        REPO_ROOT / "android" / "app" / "src" / "main" / "AndroidManifest.xml"
+    ).read_text(encoding="utf-8")
+
+
+def test_update_coordinator_recovers_downloads_and_deduplicates_foreground_refresh():
+    coordinator = (
+        REPO_ROOT
+        / "android"
+        / "app"
+        / "src"
+        / "main"
+        / "java"
+        / "com"
+        / "vidi"
+        / "android"
+        / "update"
+        / "AppUpdateCoordinator.kt"
+    ).read_text(encoding="utf-8")
+    cache = (
+        REPO_ROOT
+        / "android"
+        / "app"
+        / "src"
+        / "main"
+        / "java"
+        / "com"
+        / "vidi"
+        / "android"
+        / "update"
+        / "AppUpdatePolicyCache.kt"
+    ).read_text(encoding="utf-8")
+
+    assert "fun onResume()" in coordinator
+    assert "refreshPolicy(allowImmediateStart = true)" in coordinator
+    assert "info.installStatus()" in coordinator
+    assert "flexibleUpdateReady = downloaded" in coordinator
+    assert "policyRequestInFlight" in coordinator
+    assert "shouldRefreshUpdatePolicy" in coordinator
+    assert "retaining the valid cache" in coordinator
+    assert "cache.suppressFlexiblePrompt(System.currentTimeMillis())" in coordinator
+    assert "readFlexiblePromptSuppressedUntil" in cache
+    assert "FLEXIBLE_SUPPRESSED_UNTIL_KEY" in cache
 
 
 def test_no_service_account_json_is_committed():
