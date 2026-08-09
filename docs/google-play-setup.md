@@ -4,21 +4,37 @@ This checklist is the operator work that remains after the code-side release
 changes. No real project number, credential, key, or Play Console identifier
 belongs in the repository.
 
-## 1. Play Console
+## 1. First Play Console bootstrap (manual, once)
 
-- Create or select the app with package name `dev.ilgax.vidi`.
+- Create `dev.ilgax.vidi` in Play Console.
 - Enroll the app in Play App Signing.
-- Choose the flow to provide a copy of the existing app-signing key.
-- Use Play Console's PEPK flow to import the existing Vidi release/app-signing
-  key; do not generate an unrelated app-signing key.
-- Create and register a separate Play upload key.
-- Create the `internal` testing track; do not use Internal App Sharing as the
-  release path.
+- Import the **existing Vidi app-signing key** through Play Console's PEPK
+  flow; do not generate an unrelated app-signing key.
+- Register the separate Play upload certificate/key.
+- Configure Internal Testing.
+- Manually upload the first AAB through Play Console.
+- Complete the required Play legal and account setup steps.
+
+The Android Publisher API cannot create/bootstrap a completely new app before
+Play Console has received at least one artifact. Do not enable the automated
+publisher job until this first manual upload is complete.
+
+## 2. Subsequent internal releases
+
+After the first artifact exists, the normal path is:
+
+```text
+GitHub release -> Play upload-signed AAB -> play-internal approval
+-> Android Publisher API -> internal track
+```
+
+The workflow never publishes to a production track or starts a staged public
+rollout.
 
 The directly distributed APK continues to use the existing `ANDROID_KEYSTORE_*`
 credentials. Play AAB uploads use the separate `ANDROID_PLAY_UPLOAD_*` key.
 
-## 2. Play Integrity
+## 3. Play Integrity
 
 - Choose or create the Google Cloud project linked from Play Console → Play
   Integrity.
@@ -41,7 +57,7 @@ The setting validates parsing/client construction at startup without contacting
 Google. Play Integrity remains informational: failed verdicts do not stop
 enrollment, heartbeat, DNS/VPN, lock handling, monitoring, or background work.
 
-## 3. Play publishing
+## 4. Play publishing
 
 - Create a second service account dedicated to Google Play publishing.
 - Grant only the Play Console permissions needed for Internal Testing uploads.
@@ -54,7 +70,7 @@ enrollment, heartbeat, DNS/VPN, lock handling, monitoring, or background work.
 The workflow uploads only to the `internal` track and never configures a
 production-track upload or staged rollout.
 
-## 4. GitHub variables and secrets
+## 5. GitHub variables and secrets
 
 Repository variable:
 
@@ -72,6 +88,7 @@ ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64
 ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD
 ANDROID_PLAY_UPLOAD_KEY_ALIAS
 ANDROID_PLAY_UPLOAD_KEY_PASSWORD
+ANDROID_PLAY_UPLOAD_CERT_SHA256
 GOOGLE_PLAY_PUBLISHER_SERVICE_ACCOUNT_JSON
 ```
 
@@ -89,7 +106,7 @@ The Android release workflow skips the Play AAB when Play-only signing or
 project metadata is absent; its publication gate then fails closed without
 publishing anything.
 
-## 5. Production Core values
+## 6. Production Core values
 
 Set these in the Core runtime environment after the credentials are ready:
 
@@ -104,7 +121,7 @@ Unset both Android version variables to disable remote update policy. If only
 `ANDROID_LATEST_VERSION_CODE` is set, Core uses minimum `0`, which cannot create
 a mandatory foreground block for normal positive Android version codes.
 
-## 6. First Play acceptance test
+## 7. First Play-installed acceptance test
 
 - Upload the signed AAB to Internal Testing.
 - Install Vidi from Google Play on one test Android device.
