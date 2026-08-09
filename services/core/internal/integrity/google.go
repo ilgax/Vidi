@@ -5,17 +5,10 @@ import (
 	"encoding/base64"
 	"log/slog"
 
-	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 	"google.golang.org/api/option"
 	"google.golang.org/api/playintegrity/v1"
 )
-
-// oauth2TokenSource is the narrow authentication surface the live decoder
-// needs; tests inject a fake service instead.
-type oauth2TokenSource interface {
-	Token() (*oauth2.Token, error)
-}
 
 // playintegrityService is the live Google API client surface (minimal,
 // testable without network).
