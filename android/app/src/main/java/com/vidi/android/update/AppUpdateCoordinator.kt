@@ -143,12 +143,16 @@ class AppUpdateCoordinator(
             UpdateRequirement.FLEXIBLE -> {
                 flexibleFlowStarted = false
                 if (resultCode != Activity.RESULT_OK) {
-                    if (resultCode == Activity.RESULT_CANCELED) {
+                    if (shouldSuppressFlexiblePromptAfterResult(resultCode)) {
                         cache.suppressFlexiblePrompt(System.currentTimeMillis())
                     }
                     _state.value = _state.value.copy(
                         flexibleUpdateInProgress = false,
-                        diagnostic = "flexible update canceled",
+                        diagnostic = when (classifyFlexibleUpdateResult(resultCode)) {
+                            FlexibleUpdateResult.CANCELED -> "flexible update canceled"
+                            FlexibleUpdateResult.FAILED -> "flexible update flow failed"
+                            FlexibleUpdateResult.SUCCESS -> null
+                        },
                     )
                 }
             }
