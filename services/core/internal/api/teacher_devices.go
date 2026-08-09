@@ -550,7 +550,7 @@ func enqueueIOSDeviceLock(ctx context.Context, deviceID uuid.UUID, enrollmentID,
 		return fmt.Errorf("enqueue MDM lock: device id is required")
 	}
 	if _, err := enqueueCommand(ctx, deviceID, enrollmentID,
-		DeviceLockCommandPlist("", lockMessage, phoneNumber), CommandPurposeDeviceLock, "",
+		DeviceLockCommandPlist(lockMessage, phoneNumber), CommandPurposeDeviceLock, "",
 	); err != nil {
 		return fmt.Errorf("enqueue MDM lock: %w", err)
 	}

@@ -109,6 +109,43 @@ func profileListReport(commandUUID string, profiles ...string) string {
 </plist>`
 }
 
+func profileListEntry(identifier, profileUUID, displayName, version string) string {
+	var entry strings.Builder
+	entry.WriteString(`<dict>
+		<key>PayloadIdentifier</key>
+		<string>` + identifier + `</string>
+		<key>PayloadUUID</key>
+		<string>` + profileUUID + `</string>`)
+	if displayName != "" {
+		entry.WriteString(`
+		<key>PayloadDisplayName</key>
+		<string>` + displayName + `</string>`)
+	}
+	if version != "" {
+		entry.WriteString(`
+		<key>PayloadVersion</key>
+		<integer>` + version + `</integer>`)
+	}
+	entry.WriteString(`
+	</dict>`)
+	return entry.String()
+}
+
+func profileListReportWithEntries(commandUUID string, entries ...string) string {
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CommandUUID</key>
+	<string>` + commandUUID + `</string>
+	<key>ProfileList</key>
+	<array>` + strings.Join(entries, "") + `</array>
+	<key>Status</key>
+	<string>Acknowledged</string>
+</dict>
+</plist>`
+}
+
 func installProfileReport(commandUUID string) string {
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -404,6 +441,111 @@ func TestHandleAcknowledge_MalformedProfileListEntryRejected(t *testing.T) {
 	err := handleAcknowledge(context.Background(), []byte(body), "66ADE930-5FDF-5EC4-8429-15640684C489")
 	assert.Error(t, err)
 	assert.False(t, updated)
+}
+
+func TestValidateProfileList_AllowsMissingOptionalMetadata(t *testing.T) {
+	tests := []struct {
+		name           string
+		entry          string
+		versionPresent bool
+	}{
+		{
+			name:           "missing display name",
+			entry:          profileListEntry("com.example.with-version", "uuid-with-version", "", "1"),
+			versionPresent: true,
+		},
+		{
+			name:           "missing payload version",
+			entry:          profileListEntry("com.example.without-version", "uuid-without-version", "", ""),
+			versionPresent: false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			report, err := parseCommandReport(base64.StdEncoding.EncodeToString([]byte(
+				profileListReportWithEntries("fixture-optional", tc.entry))))
+			require.NoError(t, err)
+			require.NoError(t, validateCommandReport("ProfileList", report))
+			require.Len(t, report.ProfileList, 1)
+			assert.Empty(t, report.ProfileList[0].DisplayName)
+			if tc.versionPresent {
+				require.NotNil(t, report.ProfileList[0].Version)
+				assert.Equal(t, int64(1), *report.ProfileList[0].Version)
+			} else {
+				assert.Nil(t, report.ProfileList[0].Version)
+			}
+		})
+	}
+}
+
+func TestValidateProfileList_RequiresIdentifierAndUUID(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		entry string
+	}{
+		{name: "missing identifier", entry: profileListEntry("", "uuid-present", "", "")},
+		{name: "missing uuid", entry: profileListEntry("com.example.profile", "", "", "")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report, err := parseCommandReport(base64.StdEncoding.EncodeToString([]byte(
+				profileListReportWithEntries("fixture-required", tc.entry))))
+			require.NoError(t, err)
+			assert.Error(t, validateCommandReport("ProfileList", report))
+		})
+	}
+}
+
+func TestValidateProfileList_EmptyArrayIsValid(t *testing.T) {
+	report, err := parseCommandReport(base64.StdEncoding.EncodeToString([]byte(
+		profileListReportWithEntries("fixture-empty"))))
+	require.NoError(t, err)
+	require.NoError(t, validateCommandReport("ProfileList", report))
+	assert.Empty(t, report.ProfileList)
+}
+
+func TestPersistProfiles_UnrelatedOptionalMetadataDoesNotRemoveWebClip(t *testing.T) {
+	deviceID := uuid.New()
+	report, err := parseCommandReport(base64.StdEncoding.EncodeToString([]byte(
+		profileListReportWithEntries(
+			"fixture-unrelated",
+			profileListEntry("com.vidi.repair.webclip", "webclip-uuid", "Vidi", "1"),
+			profileListEntry("com.apple.unrelated", "unrelated-uuid", "", ""),
+		))))
+	require.NoError(t, err)
+	require.NoError(t, validateCommandReport("ProfileList", report))
+
+	removedWebClip := false
+	var storedOptionalDisplay, storedOptionalVersion any
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryFunc: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
+			if strings.Contains(sql, "SELECT identifier FROM mdm_profiles") {
+				return &FuncRows{scanFns: []func(dest ...any) error{
+					func(dest ...any) error {
+						*dest[0].(*string) = "com.vidi.repair.webclip"
+						return nil
+					},
+				}}, nil
+			}
+			return &FuncRows{}, nil
+		},
+		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			if strings.Contains(sql, "INSERT INTO mdm_profiles") && len(args) >= 5 && args[1] == "com.apple.unrelated" {
+				storedOptionalDisplay = args[2]
+				storedOptionalVersion = args[4]
+			}
+			if strings.Contains(sql, "SET installed = EXCLUDED.installed") {
+				removedWebClip = true
+			}
+			return pgconn.NewCommandTag("OK"), nil
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	require.NoError(t, persistProfilesFromReport(context.Background(), deviceID, report.ProfileList))
+	assert.False(t, removedWebClip)
+	assert.Nil(t, storedOptionalDisplay)
+	assert.Nil(t, storedOptionalVersion)
 }
 
 func TestHandleAcknowledge_CommandFormatErrorIsTerminalFailure(t *testing.T) {
