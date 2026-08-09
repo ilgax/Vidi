@@ -1,5 +1,7 @@
 package com.vidi.android.update
 
+import android.app.Activity
+import com.google.android.play.core.install.model.ActivityResult as PlayActivityResult
 import com.vidi.android.data.api.UpdatePolicyBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -90,6 +92,25 @@ class AppUpdatePolicyTest {
             ),
         )
         assertFalse(isFlexiblePromptSuppressed(suppressedUntil, suppressedUntil))
+    }
+
+    @Test
+    fun flexibleCancellationSuppressesAutomaticPrompt() {
+        assertTrue(shouldSuppressFlexiblePromptAfterResult(Activity.RESULT_CANCELED))
+    }
+
+    @Test
+    fun flexiblePlayFailureSuppressesAutomaticPrompt() {
+        assertTrue(
+            shouldSuppressFlexiblePromptAfterResult(
+                PlayActivityResult.RESULT_IN_APP_UPDATE_FAILED,
+            ),
+        )
+    }
+
+    @Test
+    fun successfulFlexibleResultDoesNotSuppressAutomaticPrompt() {
+        assertFalse(shouldSuppressFlexiblePromptAfterResult(Activity.RESULT_OK))
     }
 
     @Test

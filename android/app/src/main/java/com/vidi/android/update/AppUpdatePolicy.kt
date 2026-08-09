@@ -1,5 +1,7 @@
 package com.vidi.android.update
 
+import android.app.Activity
+import com.google.android.play.core.install.model.ActivityResult as PlayActivityResult
 import com.google.android.play.core.install.model.InstallStatus
 import com.vidi.android.data.api.UpdatePolicyBody
 
@@ -98,6 +100,24 @@ fun isFlexiblePromptSuppressed(
 
 fun flexiblePromptSuppressionUntil(nowMillis: Long): Long =
     nowMillis + FLEXIBLE_PROMPT_SUPPRESSION_MS
+
+enum class FlexibleUpdateResult {
+    SUCCESS,
+    CANCELED,
+    FAILED,
+}
+
+/** Classifies foreground flexible-update results without exposing Play errors to the UI. */
+fun classifyFlexibleUpdateResult(resultCode: Int): FlexibleUpdateResult = when (resultCode) {
+    Activity.RESULT_OK -> FlexibleUpdateResult.SUCCESS
+    Activity.RESULT_CANCELED -> FlexibleUpdateResult.CANCELED
+    PlayActivityResult.RESULT_IN_APP_UPDATE_FAILED -> FlexibleUpdateResult.FAILED
+    else -> FlexibleUpdateResult.FAILED
+}
+
+/** Any non-success flexible result suppresses the next automatic prompt. */
+fun shouldSuppressFlexiblePromptAfterResult(resultCode: Int): Boolean =
+    classifyFlexibleUpdateResult(resultCode) != FlexibleUpdateResult.SUCCESS
 
 /** Framework-independent actions after AppUpdateManager reports its state. */
 enum class PlayUpdateAction {
