@@ -1,6 +1,7 @@
 package com.vidi.android.update
 
 import com.google.android.play.core.install.model.InstallStatus
+import com.vidi.android.data.api.UpdatePolicyBody
 
 /** The foreground update urgency derived from the Core policy. */
 enum class UpdateRequirement {
@@ -44,6 +45,60 @@ fun decideUpdateRequirement(
     }
 }
 
+enum class UpdatePolicyResponseKind {
+    VALID,
+    DISABLED,
+    MALFORMED,
+}
+
+data class UpdatePolicyResolution(
+    val policy: AppUpdatePolicy?,
+    val kind: UpdatePolicyResponseKind,
+)
+
+/** Preserves a valid cache for malformed data but clears it for explicit disablement. */
+fun resolveUpdatePolicyResponse(
+    body: UpdatePolicyBody?,
+    cachedPolicy: AppUpdatePolicy?,
+): UpdatePolicyResolution {
+    if (body == null) {
+        return UpdatePolicyResolution(null, UpdatePolicyResponseKind.DISABLED)
+    }
+    val candidate = AppUpdatePolicy(
+        latestVersionCode = body.latest_version_code,
+        minimumVersionCode = body.minimum_version_code,
+    )
+    return if (candidate.isValid()) {
+        UpdatePolicyResolution(candidate, UpdatePolicyResponseKind.VALID)
+    } else {
+        UpdatePolicyResolution(cachedPolicy, UpdatePolicyResponseKind.MALFORMED)
+    }
+}
+
+const val FLEXIBLE_PROMPT_SUPPRESSION_MS = 12L * 60L * 60L * 1000L
+const val UPDATE_POLICY_REFRESH_INTERVAL_MS = 15L * 60L * 1000L
+
+/** Returns true when a foreground policy refresh attempt is due. */
+fun shouldRefreshUpdatePolicy(
+    nowMillis: Long,
+    lastAttemptMillis: Long?,
+    requestInFlight: Boolean = false,
+    refreshIntervalMillis: Long = UPDATE_POLICY_REFRESH_INTERVAL_MS,
+): Boolean {
+    if (requestInFlight || refreshIntervalMillis < 0) return false
+    val lastAttempt = lastAttemptMillis ?: return true
+    return nowMillis < lastAttempt || nowMillis - lastAttempt >= refreshIntervalMillis
+}
+
+/** Returns true only while the persisted flexible-prompt suppression is active. */
+fun isFlexiblePromptSuppressed(
+    nowMillis: Long,
+    suppressedUntilMillis: Long?,
+): Boolean = suppressedUntilMillis?.let { it > nowMillis } == true
+
+fun flexiblePromptSuppressionUntil(nowMillis: Long): Long =
+    nowMillis + FLEXIBLE_PROMPT_SUPPRESSION_MS
+
 /** Framework-independent actions after AppUpdateManager reports its state. */
 enum class PlayUpdateAction {
     NONE,
@@ -64,10 +119,11 @@ fun decidePlayUpdateAction(
     immediateInProgress: Boolean,
     flexibleAllowed: Boolean,
     immediateAllowed: Boolean,
+    flexiblePromptSuppressed: Boolean = false,
 ): PlayUpdateAction = when (requirement) {
     UpdateRequirement.NONE -> PlayUpdateAction.NONE
     UpdateRequirement.FLEXIBLE -> {
-        if (updateAvailable && flexibleAllowed) {
+        if (updateAvailable && flexibleAllowed && !flexiblePromptSuppressed) {
             PlayUpdateAction.START_FLEXIBLE
         } else {
             PlayUpdateAction.NONE

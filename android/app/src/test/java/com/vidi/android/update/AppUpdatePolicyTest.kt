@@ -1,5 +1,6 @@
 package com.vidi.android.update
 
+import com.vidi.android.data.api.UpdatePolicyBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -74,5 +75,67 @@ class AppUpdatePolicyTest {
         )
         assertFalse(AppUpdatePolicy(10, 11).isValid())
         assertTrue(AppUpdatePolicy(10, 10).isValid())
+    }
+
+    @Test
+    fun flexibleCancellationSuppressionExpiresAfterTwelveHours() {
+        val canceledAt = 1_000L
+        val suppressedUntil = flexiblePromptSuppressionUntil(canceledAt)
+
+        assertTrue(isFlexiblePromptSuppressed(canceledAt + 1, suppressedUntil))
+        assertTrue(
+            isFlexiblePromptSuppressed(
+                canceledAt + FLEXIBLE_PROMPT_SUPPRESSION_MS - 1,
+                suppressedUntil,
+            ),
+        )
+        assertFalse(isFlexiblePromptSuppressed(suppressedUntil, suppressedUntil))
+    }
+
+    @Test
+    fun policyRefreshIsDueOnlyAfterFifteenMinutesAndNotWhileInFlight() {
+        val firstAttempt = 10_000L
+        assertTrue(shouldRefreshUpdatePolicy(firstAttempt, null))
+        assertFalse(
+            shouldRefreshUpdatePolicy(
+                firstAttempt + UPDATE_POLICY_REFRESH_INTERVAL_MS - 1,
+                firstAttempt,
+            ),
+        )
+        assertTrue(
+            shouldRefreshUpdatePolicy(
+                firstAttempt + UPDATE_POLICY_REFRESH_INTERVAL_MS,
+                firstAttempt,
+            ),
+        )
+        assertFalse(
+            shouldRefreshUpdatePolicy(
+                firstAttempt + UPDATE_POLICY_REFRESH_INTERVAL_MS,
+                firstAttempt,
+                requestInFlight = true,
+            ),
+        )
+    }
+
+    @Test
+    fun policyResolutionReplacesValidCacheClearsDisabledAndRetainsMalformed() {
+        val cached = AppUpdatePolicy(latestVersionCode = 20, minimumVersionCode = 18)
+        val replacement = resolveUpdatePolicyResponse(
+            UpdatePolicyBody(latest_version_code = 30, minimum_version_code = 25),
+            cached,
+        )
+        assertEquals(UpdatePolicyResponseKind.VALID, replacement.kind)
+        assertEquals(AppUpdatePolicy(30, 25), replacement.policy)
+
+        val disabled = resolveUpdatePolicyResponse(null, cached)
+        assertEquals(UpdatePolicyResponseKind.DISABLED, disabled.kind)
+        assertEquals(null, disabled.policy)
+
+        val malformed = resolveUpdatePolicyResponse(
+            UpdatePolicyBody(latest_version_code = 17, minimum_version_code = 19),
+            cached,
+        )
+        assertEquals(UpdatePolicyResponseKind.MALFORMED, malformed.kind)
+        assertEquals(cached, malformed.policy)
     }
 }

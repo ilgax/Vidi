@@ -82,4 +82,30 @@ class AppUpdateCoordinatorDecisionTest {
     fun flexibleDownloadCompletionIsRecognized() {
         assertTrue(com.vidi.android.update.flexibleUpdateReady(InstallStatus.DOWNLOADED))
     }
+
+    @Test
+    fun flexibleSuppressionBlocksOnlyAutomaticFlexibleLaunch() {
+        assertEquals(
+            PlayUpdateAction.NONE,
+            decidePlayUpdateAction(
+                requirement = UpdateRequirement.FLEXIBLE,
+                updateAvailable = true,
+                immediateInProgress = false,
+                flexibleAllowed = true,
+                immediateAllowed = true,
+                flexiblePromptSuppressed = true,
+            ),
+        )
+        assertEquals(
+            PlayUpdateAction.START_IMMEDIATE,
+            decidePlayUpdateAction(
+                requirement = UpdateRequirement.IMMEDIATE,
+                updateAvailable = true,
+                immediateInProgress = false,
+                flexibleAllowed = true,
+                immediateAllowed = true,
+                flexiblePromptSuppressed = true,
+            ),
+        )
+    }
 }
