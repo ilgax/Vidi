@@ -617,3 +617,4 @@ B242|2026-08-09|NanoMDM emitted valid identity and command-report data in nested
 B243|2026-08-09|tracked iOS enqueue checked pending commands and inserted outside one concurrency boundary, so simultaneous lock/profile reconciliation could create duplicate pending commands|V228
 B244|2026-08-09|background goroutines read mutable global `db.Pool` after request teardown or test restoration, producing race-detector failures and wrong-pool access|V229
 B245|2026-08-09|repair reconciliation rebuilt a Web Clip URL with a fresh token or rotated concurrently, invalidating the token already on the device and allowing multiple active tokens|V230
+B246|2026-08-09|a Core refactor left dead helpers and a noncanonical context parameter order, while local verification did not run golangci-lint's unused/revive rules|none

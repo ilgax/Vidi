@@ -111,16 +111,3 @@ func inventoryIsStale(ctx context.Context, deviceID uuid.UUID) (bool, error) {
 	}
 	return time.Since(*capturedAt) > inventoryStaleness, nil
 }
-
-// lastInventoryTime returns the capture timestamp (or nil) plus the joined
-// device row for teacher status views.
-func lastInventoryTime(ctx context.Context, deviceID uuid.UUID) (*time.Time, error) {
-	var capturedAt *time.Time
-	err := dbForContext(ctx).QueryRow(ctx,
-		`SELECT captured_at FROM mdm_inventory WHERE device_id = $1`, deviceID,
-	).Scan(&capturedAt)
-	if err != nil {
-		return nil, err
-	}
-	return capturedAt, nil
-}

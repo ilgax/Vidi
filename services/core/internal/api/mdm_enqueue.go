@@ -144,20 +144,6 @@ func cmdPendingStates() []string {
 	return states
 }
 
-// insertQueuedCommand records the command row before NanoMDM is contacted so
-// a crash between enqueue and response tracking leaves no unrecorded command.
-func insertQueuedCommand(
-	ctx context.Context,
-	deviceID uuid.UUID,
-	enrollmentID string,
-	cmdUUID uuid.UUID,
-	plist []byte,
-	purpose string,
-	profileIdentifier string,
-) (mdmCommandResult, error) {
-	return insertQueuedCommandWithExecutor(dbForContext(ctx), ctx, deviceID, enrollmentID, cmdUUID, plist, purpose, profileIdentifier)
-}
-
 func insertQueuedCommandIfNoPending(
 	ctx context.Context,
 	deviceID uuid.UUID,
@@ -196,15 +182,15 @@ func insertQueuedCommandIfNoPending(
 			return errCommandDuplicatePending
 		}
 		var err error
-		result, err = insertQueuedCommandWithExecutor(exec, ctx, deviceID, enrollmentID, cmdUUID, plist, purpose, profileIdentifier)
+		result, err = insertQueuedCommandWithExecutor(ctx, exec, deviceID, enrollmentID, cmdUUID, plist, purpose, profileIdentifier)
 		return err
 	})
 	return result, err
 }
 
 func insertQueuedCommandWithExecutor(
-	exec sqlExecutor,
 	ctx context.Context,
+	exec sqlExecutor,
 	deviceID uuid.UUID,
 	enrollmentID string,
 	cmdUUID uuid.UUID,
