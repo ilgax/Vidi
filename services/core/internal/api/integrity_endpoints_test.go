@@ -34,6 +34,29 @@ func withSecrets(t *testing.T) {
 	t.Setenv("SECRET_KEY_K1", "")
 }
 
+func TestInitializeIntegrityDecoderOptionalMalformedConfigurationDoesNotStopStartup(t *testing.T) {
+	t.Setenv("PLAY_INTEGRITY_CREDENTIALS_JSON", "not-json")
+	t.Setenv("PLAY_INTEGRITY_CREDENTIALS_PATH", "")
+	t.Setenv("PLAY_INTEGRITY_CREDENTIALS_JSON_BASE64", "")
+
+	if err := InitializeIntegrityDecoder(false); err != nil {
+		t.Fatalf("optional malformed configuration returned error: %v", err)
+	}
+	if decoder := ensureIntegrityDecoder(); decoder != nil {
+		t.Fatal("optional malformed configuration installed a decoder")
+	}
+}
+
+func TestInitializeIntegrityDecoderRequiredMalformedConfigurationFailsClosed(t *testing.T) {
+	t.Setenv("PLAY_INTEGRITY_CREDENTIALS_JSON", "not-json")
+	t.Setenv("PLAY_INTEGRITY_CREDENTIALS_PATH", "")
+	t.Setenv("PLAY_INTEGRITY_CREDENTIALS_JSON_BASE64", "")
+
+	if err := InitializeIntegrityDecoder(true); err == nil {
+		t.Fatal("required malformed configuration did not fail startup")
+	}
+}
+
 // ── Challenge endpoint ────────────────────────────────────────────────────────
 
 func TestHandleIntegrityChallengeRequiresAuth(t *testing.T) {

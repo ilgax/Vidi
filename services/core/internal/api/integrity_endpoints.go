@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -37,6 +38,30 @@ func ensureIntegrityDecoder() integrity.Decoder {
 		integrityDecoder = integrity.DefaultDecoderConfig()
 	}
 	return integrityDecoder
+}
+
+// InitializeIntegrityDecoder validates the configured credential source and
+// installs one decoder for the process. Required deployments fail closed before
+// HTTP startup; optional deployments retain unavailable telemetry behavior.
+func InitializeIntegrityDecoder(required bool) error {
+	decoder, err := integrity.LoadDecoderConfig()
+	if err != nil {
+		integrityDecoderMu.Lock()
+		integrityDecoder = nil
+		integrityDecoderMu.Unlock()
+		if required {
+			return fmt.Errorf("Play Integrity is required but unavailable: %w", err)
+		}
+		if !errors.Is(err, integrity.ErrNotConfigured) {
+			slog.Warn("integrity: optional configuration is invalid; continuing as unavailable", "err", err)
+		}
+		return nil
+	}
+
+	integrityDecoderMu.Lock()
+	integrityDecoder = decoder
+	integrityDecoderMu.Unlock()
+	return nil
 }
 
 // ── Endpoints ─────────────────────────────────────────────────────────────────

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -344,33 +345,70 @@ func (g *googleDecoder) DecodeToken(ctx context.Context, token, packageName stri
 }
 
 // DefaultDecoderConfig reads the environment to build the live decoder. It
-// returns nil when Play Integrity verification is not configured, in which
-// case verification endpoints fail with StateUnavailable rather than crashing.
+// returns nil when Play Integrity verification is not configured or malformed,
+// preserving the existing informational/graceful behavior for local/dev use.
 func DefaultDecoderConfig() Decoder {
-	jsonData, ok := integrityCredentials()
-	if !ok {
+	decoder, err := LoadDecoderConfig()
+	if err != nil {
+		if !errors.Is(err, ErrNotConfigured) {
+			slog.Error("integrity: failed to create Play Integrity client", "err", err)
+		}
 		return nil
+	}
+	return decoder
+}
+
+// LoadDecoderConfig validates the selected credential source and constructs the
+// local Google client without making a network request. Callers that make Play
+// Integrity required can fail startup on the returned error.
+func LoadDecoderConfig() (Decoder, error) {
+	jsonData, configured, err := integrityCredentials()
+	if err != nil {
+		return nil, err
+	}
+	if !configured {
+		return nil, ErrNotConfigured
 	}
 	svc, err := newPlayIntegrityService(jsonData)
 	if err != nil {
-		slog.Error("integrity: failed to create Play Integrity client", "err", err)
-		return nil
+		return nil, fmt.Errorf("invalid Play Integrity credentials: %w", err)
 	}
-	return &googleDecoder{svc: svc}
+	return &googleDecoder{svc: svc}, nil
 }
 
-func integrityCredentials() ([]byte, bool) {
-	if jsonStr := os.Getenv("PLAY_INTEGRITY_CREDENTIALS_JSON"); jsonStr != "" {
-		return []byte(jsonStr), true
+// integrityCredentials applies the documented precedence: direct JSON, file
+// path, then Base64 JSON. A selected but malformed higher-priority source does
+// not silently fall through to another credential.
+func integrityCredentials() ([]byte, bool, error) {
+	if jsonStr := strings.TrimSpace(os.Getenv("PLAY_INTEGRITY_CREDENTIALS_JSON")); jsonStr != "" {
+		return []byte(jsonStr), true, nil
 	}
-	if path := os.Getenv("PLAY_INTEGRITY_CREDENTIALS_PATH"); path != "" {
+	if path := strings.TrimSpace(os.Getenv("PLAY_INTEGRITY_CREDENTIALS_PATH")); path != "" {
 		data, err := os.ReadFile(path)
-		if err == nil {
-			return data, true
+		if err != nil {
+			return nil, false, fmt.Errorf("read Play Integrity credentials path: %w", err)
 		}
-		slog.Warn("integrity: failed to read credentials file", "path", path, "err", err)
+		if len(strings.TrimSpace(string(data))) == 0 {
+			return nil, false, fmt.Errorf("Play Integrity credentials path is empty")
+		}
+		return data, true, nil
 	}
-	return nil, false
+	if encoded := strings.TrimSpace(os.Getenv("PLAY_INTEGRITY_CREDENTIALS_JSON_BASE64")); encoded != "" {
+		compact := strings.Join(strings.Fields(encoded), "")
+		for _, decoder := range []*base64.Encoding{
+			base64.StdEncoding,
+			base64.RawStdEncoding,
+			base64.URLEncoding,
+			base64.RawURLEncoding,
+		} {
+			data, err := decoder.DecodeString(compact)
+			if err == nil && len(strings.TrimSpace(string(data))) > 0 && json.Valid(data) {
+				return data, true, nil
+			}
+		}
+		return nil, false, fmt.Errorf("PLAY_INTEGRITY_CREDENTIALS_JSON_BASE64 is malformed")
+	}
+	return nil, false, nil
 }
 
 // ── Verification orchestration ────────────────────────────────────────────────

@@ -96,6 +96,9 @@ services:
       CA_KEY_PATH: /app/certs/vidi_ca.key
       WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-https://panel.umitylmz.com}
       MDM_SERVER_URL: ${MDM_SERVER_URL:-https://mdm.umitylmz.com}
+      PLAY_INTEGRITY_REQUIRED: ${PLAY_INTEGRITY_REQUIRED:-false}
+      ANDROID_LATEST_VERSION_CODE: ${ANDROID_LATEST_VERSION_CODE:-}
+      ANDROID_MINIMUM_VERSION_CODE: ${ANDROID_MINIMUM_VERSION_CODE:-}
       NANOMDM_API_URL: http://mdm:9000
       NANOMDM_DATABASE_URL: "postgresql://${NANOMDM_READER_USER:-vidi_core_nanomdm}:${NANOMDM_READER_PASSWORD:?NANOMDM_READER_PASSWORD is required}@postgres:5432/${NANOMDM_POSTGRES_DB:-nanomdm}?sslmode=disable"
     volumes:
