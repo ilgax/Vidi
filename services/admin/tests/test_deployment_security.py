@@ -343,6 +343,27 @@ def test_proxy_routes_dev_portal_to_core():
         assert "proxy_pass http://core:8002" in block
 
 
+def test_proxy_routes_android_play_apis_to_core_before_generic_admin_api():
+    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    for route in (
+        "/api/device/update-policy",
+        "/api/mdm/update-policy",
+        "/api/mdm/integrity/challenge",
+        "/api/mdm/integrity/verify",
+    ):
+        blocks = re.findall(
+            rf"location = {re.escape(route)}\s*\{{(.*?)\n\s*\}}",
+            proxy,
+            flags=re.DOTALL,
+        )
+        assert len(blocks) == 2
+        assert all("limit_req zone=api burst=20 nodelay;" in block for block in blocks)
+        assert all("proxy_pass http://core:8002" in block for block in blocks)
+
+    admin_api = proxy.split("location /api {", 1)[1].split("}", 1)[0]
+    assert "proxy_pass http://admin:8000" in admin_api
+
+
 def test_proxy_doh_does_not_use_panel_ip_rate_limit():
     proxy = PROXY_CONFIG.read_text(encoding="utf-8")
     doh = proxy.split("location = /dns-query", 1)[1].split("}", 1)[0]
@@ -474,7 +495,7 @@ def test_release_operator_docs_scope_certificate_secret_and_acceptance_order():
     ):
         assert f"`{secret}`" in docs
     assert "android-build` consumes them before any environment job or approval" in docs
-    assert "exact artifact on API 33 and API 35 devices" in docs
+    assert "exact artifact on API 33, API 35, and API 36 devices" in docs
     assert "does not publish a GitHub Release" in docs
     assert "deployment never counts as device acceptance" in docs
 
@@ -568,9 +589,15 @@ def test_release_toolchain_and_operator_contract_are_pinned():
     runbook = PRODUCTION_RUNBOOK.read_text(encoding="utf-8")
     proxy_runbook = PROXY_CERT_RUNBOOK.read_text(encoding="utf-8")
 
-    assert 'agp = "8.6.1"' in versions
-    assert "gradle-8.7-bin.zip" in wrapper
+    assert 'agp = "8.10.1"' in versions
+    assert "gradle-8.11.1-bin.zip" in wrapper
     assert "android.suppressUnsupportedCompileSdk" not in properties
+    android_gradle = (root / "android" / "app" / "build.gradle.kts").read_text(
+        encoding="utf-8"
+    )
+    assert "compileSdk = 36" in android_gradle
+    assert "targetSdk = 36" in android_gradle
+    assert "minSdk = 33" in android_gradle
     for marker in (
         "panel.umitylmz.com",
         "mdm.umitylmz.com",
@@ -584,6 +611,7 @@ def test_release_toolchain_and_operator_contract_are_pinned():
         "pre-deploy",
         "forward-only",
         "Android Developer Console",
+        "ANDROID_PLAY_UPLOAD_CERT_SHA256",
     ):
         assert marker in runbook
     assert "/etc/letsencrypt/live/panel.umitylmz.com" in proxy_runbook
