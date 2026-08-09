@@ -1,13 +1,11 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"time"
 
 	"core/internal/db"
@@ -21,35 +19,61 @@ import (
 // ── Shared device response type ───────────────────────────────────────────────
 
 type deviceResponse struct {
-	ID                         string            `json:"id"`
-	StudentID                  string            `json:"student_id"`
-	UDID                       string            `json:"udid"`
-	Platform                   string            `json:"platform"`
-	Name                       *string           `json:"name"`
-	Model                      *string           `json:"model"`
-	OsVersion                  *string           `json:"os_version"`
-	LastCheckin                *time.Time        `json:"last_checkin"`
-	LastIP                     *string           `json:"last_ip"`
-	LastASN                    *string           `json:"last_asn"`
-	LastIPType                 *string           `json:"last_ip_type"`
-	GracePeriodMins            int               `json:"grace_period_mins"`
-	Status                     string            `json:"status"`
-	DevPortalBlocked           bool              `json:"dev_portal_blocked"`
-	PushToken                  *string           `json:"push_token,omitempty"`
-	LockedUntil                *time.Time        `json:"locked_until"`
-	LockMessage                *string           `json:"lock_message"`
-	LockImageURL               *string           `json:"lock_image_url"`
-	LockRevision               int64             `json:"lock_revision"`
-	CommandDelivery            string            `json:"command_delivery,omitempty"`
-	ProtectionHealth           *ProtectionHealth `json:"protection_health"`
-	ProtectionHealthReportedAt *time.Time        `json:"protection_health_reported_at"`
-	EnrolledAt                 time.Time         `json:"enrolled_at"`
+	ID                         string                 `json:"id"`
+	StudentID                  string                 `json:"student_id"`
+	UDID                       string                 `json:"udid"`
+	Platform                   string                 `json:"platform"`
+	Name                       *string                `json:"name"`
+	Model                      *string                `json:"model"`
+	OsVersion                  *string                `json:"os_version"`
+	LastCheckin                *time.Time             `json:"last_checkin"`
+	LastIP                     *string                `json:"last_ip"`
+	LastASN                    *string                `json:"last_asn"`
+	LastIPType                 *string                `json:"last_ip_type"`
+	GracePeriodMins            int                    `json:"grace_period_mins"`
+	Status                     string                 `json:"status"`
+	DevPortalBlocked           bool                   `json:"dev_portal_blocked"`
+	PushToken                  *string                `json:"push_token,omitempty"`
+	LockedUntil                *time.Time             `json:"locked_until"`
+	LockMessage                *string                `json:"lock_message"`
+	LockImageURL               *string                `json:"lock_image_url"`
+	LockRevision               int64                  `json:"lock_revision"`
+	CommandDelivery            string                 `json:"command_delivery,omitempty"`
+	ProtectionHealth           *ProtectionHealth      `json:"protection_health"`
+	ProtectionHealthReportedAt *time.Time             `json:"protection_health_reported_at"`
+	Integrity                  *DeviceIntegrityDetail `json:"integrity"`
+	IOS                        *iosDeviceStatus       `json:"ios,omitempty"`
+	EnrolledAt                 time.Time              `json:"enrolled_at"`
+
+	// integrityScanFields are the raw database destinations for the integrity
+	// columns; they are not serialized.
+	integrityState             string
+	integrityVerdictJSON       []byte
+	integrityLastAttemptedAt   *time.Time
+	integrityLastSuccessAt     *time.Time
+	integrityLastErrorCategory string
+	integrityLastErrorMessage  string
+}
+
+// DeviceIntegrityDetail is the server-derived Play Integrity state exposed to
+// the dashboard. It carries only normalized verdict names, never raw tokens.
+type DeviceIntegrityDetail struct {
+	State                   string    `json:"state"`
+	AppRecognitionVerdict   string    `json:"app_recognition_verdict,omitempty"`
+	DeviceIntegrityVerdicts []string  `json:"device_integrity_verdicts,omitempty"`
+	VersionCode             int64     `json:"version_code,omitempty"`
+	LastAttemptedAt         time.Time `json:"last_attempted_at,omitempty"`
+	LastSuccessAt           time.Time `json:"last_success_at,omitempty"`
+	LastErrorCategory       string    `json:"last_error_category,omitempty"`
+	LastErrorMessage        string    `json:"last_error_message,omitempty"`
 }
 
 const deviceCols = `d.id, d.student_id, d.udid, d.platform, d.name, d.model, d.os_version,
 	d.last_checkin, d.last_ip, d.last_asn, d.last_ip_type, d.grace_period_mins,
 	d.status, d.dev_portal_blocked, d.push_token, d.locked_until, d.lock_message, d.lock_image_url,
-	d.lock_revision, d.protection_health, d.protection_health_reported_at, d.enrolled_at`
+	d.lock_revision, d.protection_health, d.protection_health_reported_at, d.enrolled_at,
+	d.integrity_state, d.integrity_verdict_json, d.integrity_last_attempted_at,
+	d.integrity_last_success_at, d.integrity_last_error_category, d.integrity_last_error_message`
 
 func scanDevice(s scanner) (*deviceResponse, error) {
 	var d deviceResponse
@@ -62,6 +86,8 @@ func scanDevice(s scanner) (*deviceResponse, error) {
 		&d.GracePeriodMins, &d.Status, &d.DevPortalBlocked, &d.PushToken, &d.LockedUntil,
 		&d.LockMessage, &d.LockImageURL, &d.LockRevision,
 		&protectionHealthJSON, &d.ProtectionHealthReportedAt, &d.EnrolledAt,
+		&d.integrityState, &d.integrityVerdictJSON, &d.integrityLastAttemptedAt,
+		&d.integrityLastSuccessAt, &d.integrityLastErrorCategory, &d.integrityLastErrorMessage,
 	); err != nil {
 		return nil, err
 	}
@@ -72,9 +98,44 @@ func scanDevice(s scanner) (*deviceResponse, error) {
 		}
 		d.ProtectionHealth = &health
 	}
+	difyIntegrityResponse(&d)
 	d.ID = id.String()
 	d.StudentID = studentID.String()
 	return &d, nil
+}
+
+// difyIntegrityResponse assembles the integrity detail from raw scan fields.
+func difyIntegrityResponse(d *deviceResponse) {
+	if d.integrityState == "" {
+		return
+	}
+	detail := &DeviceIntegrityDetail{
+		State:             d.integrityState,
+		LastAttemptedAt:   derefTime(d.integrityLastAttemptedAt),
+		LastSuccessAt:     derefTime(d.integrityLastSuccessAt),
+		LastErrorCategory: d.integrityLastErrorCategory,
+		LastErrorMessage:  d.integrityLastErrorMessage,
+	}
+	if len(d.integrityVerdictJSON) > 0 {
+		var verdicts struct {
+			AppRecognition    string   `json:"app_recognition_verdict"`
+			DeviceRecognition []string `json:"device_integrity_verdicts"`
+			VersionCode       int64    `json:"version_code"`
+		}
+		if err := json.Unmarshal(d.integrityVerdictJSON, &verdicts); err == nil {
+			detail.AppRecognitionVerdict = verdicts.AppRecognition
+			detail.DeviceIntegrityVerdicts = verdicts.DeviceRecognition
+			detail.VersionCode = verdicts.VersionCode
+		}
+	}
+	d.Integrity = detail
+}
+
+func derefTime(t *time.Time) time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return *t
 }
 
 // ── GET /api/teacher/devices ──────────────────────────────────────────────────
@@ -112,6 +173,9 @@ func HandleTeacherListDevices(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "internal server error", http.StatusInternalServerError)
 			return
 		}
+		if d.Platform == "ios" {
+			attachIOSStatus(r.Context(), d)
+		}
 		devices = append(devices, *d)
 	}
 	writeJSON(w, http.StatusOK, devices)
@@ -139,6 +203,9 @@ func HandleTeacherGetDevice(w http.ResponseWriter, r *http.Request) {
 	if err != nil || !owned {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
+	}
+	if d.Platform == "ios" {
+		attachIOSStatus(r.Context(), d)
 	}
 	writeJSON(w, http.StatusOK, d)
 }
@@ -352,7 +419,7 @@ func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 	deliveryStatus := "sent"
 	responseStatus := http.StatusOK
 	if err := sendDeviceLockCommand(
-		commandCtx, udid, platform, pushToken, lockedUntil,
+		commandCtx, deviceID, udid, platform, pushToken, lockedUntil,
 		body.Message, body.ImageURL, lockRevision,
 	); err != nil {
 		slog.Error("lock device: command delivery failed", "device_id", deviceID, "err", err)
@@ -472,61 +539,27 @@ func HandleTeacherUnlockDevice(w http.ResponseWriter, r *http.Request) {
 // Extracted for testability: triggers the platform-specific lock command.
 // For iOS it enqueues a NanoMDM DeviceLock. For Android it sends FCM.
 
-// newHTTPRequest is a variable so tests can inject a failing constructor.
-var newHTTPRequest = http.NewRequestWithContext
-
-var mdmHTTPClient = &http.Client{Timeout: 10 * time.Second}
 var sendAndroidCommand = fcm.SendCommand
 var firebaseCommandReady = fcm.Ready
 
-// deviceLockPlist renders the raw MDM DeviceLock command plist that
-// NanoMDM requires as the PUT body of /v1/enqueue/{id}. The enrollment id
-// in the URL is the NanoMDM enrollment (device channel) id, not a Vidi UUID.
-func deviceLockPlist() []byte {
-	return []byte(fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>Command</key>
-	<dict>
-		<key>RequestType</key>
-		<string>DeviceLock</string>
-	</dict>
-	<key>CommandUUID</key>
-	<string>%s</string>
-</dict>
-</plist>
-`, uuid.New().String()))
-}
-
-// enqueueIOSDeviceLock sends the DeviceLock command plist to NanoMDM's
-// command-enqueue API. NanoMDM stores the command and hands it to the device
-// on its next check-in. Without an APNs push certificate the API still enqueues
-// the command but cannot push, so callers treat any successful enqueue as
-// pending reconciliation rather than confirmed delivery.
-func enqueueIOSDeviceLock(ctx context.Context, udid string) error {
-	url := fmt.Sprintf("%s/v1/enqueue/%s", nanomdmApiUrl, url.PathEscape(udid))
-	req, err := newHTTPRequest(ctx, http.MethodPut, url, bytes.NewReader(deviceLockPlist()))
-	if err != nil {
-		return fmt.Errorf("build MDM lock request: %w", err)
+// enqueueIOSDeviceLock sends DeviceLock through the tracked command pipeline.
+// NanoMDM stores the command and hands it to the device on its next check-in;
+// command acknowledgements can therefore be correlated to the Vidi device.
+func enqueueIOSDeviceLock(ctx context.Context, deviceID uuid.UUID, enrollmentID, lockMessage, phoneNumber string) error {
+	if deviceID == uuid.Nil {
+		return fmt.Errorf("enqueue MDM lock: device id is required")
 	}
-	req.Header.Set("Content-Type", "application/xml")
-	if nanomdmApiKey != "" {
-		req.SetBasicAuth("nanomdm", nanomdmApiKey)
-	}
-	resp, err := mdmHTTPClient.Do(req)
-	if err != nil {
+	if _, err := enqueueCommand(ctx, deviceID, enrollmentID,
+		DeviceLockCommandPlist("", lockMessage, phoneNumber), CommandPurposeDeviceLock, "",
+	); err != nil {
 		return fmt.Errorf("enqueue MDM lock: %w", err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return fmt.Errorf("enqueue MDM lock: unexpected status %s", resp.Status)
 	}
 	return nil
 }
 
 func sendDeviceLockCommand(
 	ctx context.Context,
+	deviceID uuid.UUID,
 	udid, platform string,
 	pushToken *string,
 	lockedUntil time.Time,
@@ -535,7 +568,11 @@ func sendDeviceLockCommand(
 ) error {
 	switch platform {
 	case "ios":
-		return enqueueIOSDeviceLock(ctx, udid)
+		lockMessage := ""
+		if message != nil {
+			lockMessage = *message
+		}
+		return enqueueIOSDeviceLock(ctx, deviceID, udid, lockMessage, "")
 
 	case "android":
 		if pushToken == nil || *pushToken == "" {

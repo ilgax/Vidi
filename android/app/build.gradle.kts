@@ -22,6 +22,17 @@ android {
         }
         
         buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8000/\"")
+        // Google Cloud project number for Play Integrity. Not a secret; it is
+        // embedded in the public app. Absent when unset so local debug/CI
+        // builds remain fully usable without Play Integrity configuration.
+        val integrityProjectNumber = providers.environmentVariable("PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER").orNull
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        buildConfigField(
+            "String",
+            "PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER",
+            "\"${integrityProjectNumber.orEmpty()}\"",
+        )
     }
 
     val releaseKeystorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
@@ -59,7 +70,8 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("release")
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -128,6 +140,9 @@ dependencies {
     // Firebase
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
+
+    // Play Integrity (Standard)
+    implementation(libs.play.integrity)
     
     // Image Loading
     implementation(libs.coil.compose)

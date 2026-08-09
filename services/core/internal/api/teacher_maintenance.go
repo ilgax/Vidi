@@ -65,7 +65,8 @@ func HandleTeacherSetMaintenance(w http.ResponseWriter, r *http.Request) {
 	}
 
 	actorID, actorRole := auditActor(t)
-	go auditEvent(context.Background(), actorID.String(), actorRole,
+	pool := dbForContext(r.Context())
+	go auditEventWithDB(context.Background(), pool, actorID.String(), actorRole,
 		"maintenance_set", "system", "maintenance_mode")
 
 	writeJSON(w, http.StatusOK, maintenanceResponse(body))

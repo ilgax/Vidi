@@ -3,6 +3,8 @@
 All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
+### Added
+- **Server-driven iOS client**: MDM-installed "Vidi Repair Web Clip" profile, generic NanoMDM command layer (Install/Remove Profile, ProfileList, DeviceInformation, InstalledApplicationList, DeviceLock) with CommandUUID tracking and duplicate suppression, webhook command-result processing (Acknowledged/Error/NotNow), on-demand iOS inventory/app lists, teacher iOS status/reconcile endpoints, device-scoped repair capability tokens, the public Fix Issue page, and a Core-owned versioned migration ledger for the new `mdm_*` / `repair_*` tables. See `docs/ios-client.md`.
 ### Changed
 - **Path-scoped CI**: The main workflow now runs only the jobs affected by the changed paths — a dashboard-only change skips Android, Go, admin, and backup checks, and skips all module jobs for docs-only changes. Manual dispatches and changes to workflow files still run the full verification suite. Uses `dorny/paths-filter@v4`.
 

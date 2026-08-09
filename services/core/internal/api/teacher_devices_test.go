@@ -646,15 +646,25 @@ func TestLockDevice_OK_WithDuration(t *testing.T) {
 		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
 			return pgconn.NewCommandTag("UPDATE 1"), nil
 		},
-		queryRowScanFns: []func(...any) error{
-			func(dest ...any) error {
-				*dest[0].(*string) = "udid-y"
-				*dest[1].(*string) = "ios"
-				*dest[2].(**string) = nil
-				return nil
-			},
-			lockRevisionScanFn(1),
-			deviceScanFn(devID, stuID),
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			switch {
+			case strings.Contains(sql, "SELECT udid, platform, push_token"):
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*string) = "udid-y"
+					*dest[1].(*string) = "ios"
+					*dest[2].(**string) = nil
+					return nil
+				}}
+			case strings.Contains(sql, "SELECT EXISTS"):
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*bool) = false
+					return nil
+				}}
+			case strings.Contains(sql, "RETURNING lock_revision"):
+				return &MockRow{ScanFunc: lockRevisionScanFn(1)}
+			default:
+				return &MockRow{ScanFunc: deviceScanFn(devID, stuID)}
+			}
 		},
 	}
 	defer func() { db.Pool = old }()
@@ -1027,12 +1037,12 @@ func TestUnlockDevice_RefetchError(t *testing.T) {
 func TestSendDeviceLockCommand_UnknownPlatform(t *testing.T) {
 	t.Parallel()
 	// Should not panic for unknown platform.
-	assert.NoError(t, sendDeviceLockCommand(context.Background(), "udid", "unknown", nil, time.Now(), nil, nil, 1))
+	assert.NoError(t, sendDeviceLockCommand(context.Background(), uuid.Nil, "udid", "unknown", nil, time.Now(), nil, nil, 1))
 }
 
 func TestSendDeviceLockCommand_Android_NilToken(t *testing.T) {
 	t.Parallel()
-	assert.Error(t, sendDeviceLockCommand(context.Background(), "udid", "android", nil, time.Now(), nil, nil, 1))
+	assert.Error(t, sendDeviceLockCommand(context.Background(), uuid.Nil, "udid", "android", nil, time.Now(), nil, nil, 1))
 }
 
 func TestSendDeviceLockCommand_Android_ContentFreeNudge(t *testing.T) {
@@ -1057,6 +1067,7 @@ func TestSendDeviceLockCommand_Android_ContentFreeNudge(t *testing.T) {
 		t,
 		sendDeviceLockCommand(
 			context.Background(),
+			uuid.Nil,
 			"udid",
 			"android",
 			&token,
@@ -1104,8 +1115,21 @@ func TestSendDeviceLockCommand_iOS_OK(t *testing.T) {
 	old := nanomdmApiUrl
 	nanomdmApiUrl = srv.URL
 	defer func() { nanomdmApiUrl = old }()
+	oldPool := db.Pool
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "SELECT EXISTS") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*bool) = false
+					return nil
+				}}
+			}
+			return &MockRow{}
+		},
+	}
+	defer func() { db.Pool = oldPool }()
 
-	err := sendDeviceLockCommand(context.Background(), "udid-ios", "ios", nil, time.Now(), nil, nil, 1)
+	err := sendDeviceLockCommand(context.Background(), uuid.New(), "udid-ios", "ios", nil, time.Now(), nil, nil, 1)
 	if err != nil {
 		t.Errorf("iOS DeviceLock enqueue failed: %v", err)
 	}
@@ -1119,7 +1143,7 @@ func TestSendDeviceLockCommand_iOS_RequestBuildError(t *testing.T) {
 	}
 	defer func() { newHTTPRequest = old }()
 
-	assert.Error(t, sendDeviceLockCommand(context.Background(), "udid", "ios", nil, time.Now(), nil, nil, 1))
+	assert.Error(t, sendDeviceLockCommand(context.Background(), uuid.Nil, "udid", "ios", nil, time.Now(), nil, nil, 1))
 }
 
 func TestSendDeviceLockCommand_iOS_HTTPError(t *testing.T) {
@@ -1132,7 +1156,7 @@ func TestSendDeviceLockCommand_iOS_HTTPError(t *testing.T) {
 	nanomdmApiUrl = url
 	defer func() { nanomdmApiUrl = old }()
 
-	assert.Error(t, sendDeviceLockCommand(context.Background(), "udid-ios", "ios", nil, time.Now(), nil, nil, 1))
+	assert.Error(t, sendDeviceLockCommand(context.Background(), uuid.Nil, "udid-ios", "ios", nil, time.Now(), nil, nil, 1))
 }
 
 func TestSendDeviceLockCommand_iOS_HTTPStatusError(t *testing.T) {
@@ -1145,7 +1169,7 @@ func TestSendDeviceLockCommand_iOS_HTTPStatusError(t *testing.T) {
 	nanomdmApiUrl = srv.URL
 	t.Cleanup(func() { nanomdmApiUrl = old })
 
-	assert.Error(t, sendDeviceLockCommand(context.Background(), "udid-ios", "ios", nil, time.Now(), nil, nil, 1))
+	assert.Error(t, sendDeviceLockCommand(context.Background(), uuid.Nil, "udid-ios", "ios", nil, time.Now(), nil, nil, 1))
 }
 
 func TestSendDeviceLockCommand_iOS_WithAPIKey(t *testing.T) {
@@ -1179,14 +1203,27 @@ func TestSendDeviceLockCommand_iOS_WithAPIKey(t *testing.T) {
 
 	oldURL := nanomdmApiUrl
 	oldKey := nanomdmApiKey
+	oldPool := db.Pool
 	nanomdmApiUrl = srv.URL
 	nanomdmApiKey = "test-key"
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "SELECT EXISTS") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*bool) = false
+					return nil
+				}}
+			}
+			return &MockRow{}
+		},
+	}
 	defer func() {
 		nanomdmApiUrl = oldURL
 		nanomdmApiKey = oldKey
+		db.Pool = oldPool
 	}()
 
-	_ = sendDeviceLockCommand(context.Background(), "udid-ios-key", "ios", nil, time.Now(), nil, nil, 1)
+	_ = sendDeviceLockCommand(context.Background(), uuid.New(), "udid-ios-key", "ios", nil, time.Now(), nil, nil, 1)
 }
 
 func TestUnlockDevice_WithPushToken(t *testing.T) {

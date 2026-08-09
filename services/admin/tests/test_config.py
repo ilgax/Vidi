@@ -69,7 +69,10 @@ def test_school_timezone_requires_valid_iana_timezone():
         )
 
 
-def test_production_public_defaults_are_exact():
+def test_production_public_defaults_are_exact(monkeypatch):
+    for field in ("RP_ID", "RP_ORIGIN", "CORS_ORIGINS", "MDM_SERVER_URL"):
+        monkeypatch.delenv(field, raising=False)
+
     settings = Settings(
         **REQUIRED_SETTINGS,
         _env_file=None,

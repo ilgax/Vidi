@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"core/internal/db"
 	"core/internal/fcm"
 	"core/internal/intel"
 
@@ -140,7 +139,7 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 	alertID := uuid.New()
 	now := time.Now()
 
-	err = db.Pool.QueryRow(ctx,
+	err = dbForContext(ctx).QueryRow(ctx,
 		insertAlertSQL,
 		alertID, deviceID, alertType, score, now,
 	).Scan(&alertID)
@@ -160,7 +159,7 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 		status = "silent"
 	}
 
-	if _, err := db.Pool.Exec(ctx, "UPDATE devices SET status = $1 WHERE id = $2", status, deviceID); err != nil {
+	if _, err := dbForContext(ctx).Exec(ctx, "UPDATE devices SET status = $1 WHERE id = $2", status, deviceID); err != nil {
 		slog.Error("scoring: status update failed after alert", "device_id", deviceID, "status", status, "err", err)
 	}
 
@@ -173,7 +172,7 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 // recoverVPNDevice clears a derived VPN state only after IP intelligence has
 // confirmed that the current address adds no network-risk score.
 func recoverVPNDevice(ctx context.Context, deviceID, studentID uuid.UUID) {
-	if _, err := db.Pool.Exec(ctx,
+	if _, err := dbForContext(ctx).Exec(ctx,
 		"UPDATE devices SET status = 'active' WHERE id = $1 AND status = 'vpn_suspected'", deviceID,
 	); err != nil {
 		slog.Error("scoring: recover VPN device status failed", "device_id", deviceID, "err", err)
@@ -182,7 +181,7 @@ func recoverVPNDevice(ctx context.Context, deviceID, studentID uuid.UUID) {
 
 	var alertID uuid.UUID
 	now := time.Now()
-	err := db.Pool.QueryRow(ctx,
+	err := dbForContext(ctx).QueryRow(ctx,
 		`UPDATE alerts SET resolved_at = $2
 		 WHERE device_id = $1 AND type = 'vpn_suspected' AND resolved_at IS NULL
 		 RETURNING id`, deviceID, now,
@@ -197,7 +196,7 @@ func recoverVPNDevice(ctx context.Context, deviceID, studentID uuid.UUID) {
 // recoverSilentDevice clears the derived silent state as soon as DNS activity
 // returns, allowing a later silence period to create a new alert.
 func recoverSilentDevice(ctx context.Context, deviceID, studentID uuid.UUID) {
-	if _, err := db.Pool.Exec(ctx,
+	if _, err := dbForContext(ctx).Exec(ctx,
 		"UPDATE devices SET status = 'active' WHERE id = $1 AND status = 'silent'", deviceID,
 	); err != nil {
 		slog.Error("scoring: recover silent device status failed", "device_id", deviceID, "err", err)
@@ -206,7 +205,7 @@ func recoverSilentDevice(ctx context.Context, deviceID, studentID uuid.UUID) {
 
 	var alertID uuid.UUID
 	now := time.Now()
-	err := db.Pool.QueryRow(ctx,
+	err := dbForContext(ctx).QueryRow(ctx,
 		`UPDATE alerts SET resolved_at = $2
 		 WHERE device_id = $1 AND type = 'silent' AND resolved_at IS NULL
 		 RETURNING id`, deviceID, now,
@@ -220,7 +219,7 @@ func recoverSilentDevice(ctx context.Context, deviceID, studentID uuid.UUID) {
 
 func isStudentInActiveHours(ctx context.Context, studentID uuid.UUID) (bool, error) {
 	// Query schedules for this student
-	rows, err := db.Pool.Query(ctx, "SELECT days_of_week, start_time, end_time, timezone FROM schedules WHERE student_id = $1", studentID)
+	rows, err := dbForContext(ctx).Query(ctx, "SELECT days_of_week, start_time, end_time, timezone FROM schedules WHERE student_id = $1", studentID)
 	if err != nil {
 		return false, err
 	}
@@ -305,7 +304,7 @@ func isDeviceSilent(ctx context.Context, deviceID uuid.UUID, graceMins *int) (bo
 	if graceMins != nil {
 		grace = *graceMins
 	} else {
-		err := db.Pool.QueryRow(ctx,
+		err := dbForContext(ctx).QueryRow(ctx,
 			"SELECT grace_period_mins FROM devices WHERE id = $1", deviceID,
 		).Scan(&grace)
 		if err != nil || grace == 0 {
@@ -315,7 +314,7 @@ func isDeviceSilent(ctx context.Context, deviceID uuid.UUID, graceMins *int) (bo
 
 	// Use EXISTS instead of COUNT(*) to short-circuit on first matching row.
 	var hasDnsActivity bool
-	err := db.Pool.QueryRow(ctx,
+	err := dbForContext(ctx).QueryRow(ctx,
 		"SELECT EXISTS(SELECT 1 FROM dns_logs WHERE device_id = $1 AND queried_at > now() - INTERVAL '1 minute' * $2)",
 		deviceID, grace,
 	).Scan(&hasDnsActivity)
@@ -324,7 +323,7 @@ func isDeviceSilent(ctx context.Context, deviceID uuid.UUID, graceMins *int) (bo
 
 func hasUnresolvedAlert(ctx context.Context, deviceID uuid.UUID) (bool, error) {
 	var count int
-	err := db.Pool.QueryRow(ctx,
+	err := dbForContext(ctx).QueryRow(ctx,
 		`SELECT count(*) FROM alerts
 		 WHERE device_id = $1
 		   AND resolved_at IS NULL
@@ -338,7 +337,7 @@ func BroadcastAlert(ctx context.Context, studentID, alertID, deviceID uuid.UUID,
 	// 1. Find the teacher (created_by of the student)
 	var teacherID uuid.UUID
 	var teacherFcmToken *string
-	err := db.Pool.QueryRow(ctx,
+	err := dbForContext(ctx).QueryRow(ctx,
 		"SELECT u.id, u.fcm_token FROM users u WHERE u.id = (SELECT created_by FROM users WHERE id = $1)",
 		studentID,
 	).Scan(&teacherID, &teacherFcmToken)
@@ -376,7 +375,7 @@ func BroadcastAlert(ctx context.Context, studentID, alertID, deviceID uuid.UUID,
 		}
 
 		var deviceName string
-		_ = db.Pool.QueryRow(ctx,
+		_ = dbForContext(ctx).QueryRow(ctx,
 			"SELECT COALESCE(name, '') FROM devices WHERE id = $1", deviceID,
 		).Scan(&deviceName)
 		if deviceName == "" {
@@ -406,7 +405,7 @@ func MustMarshal(v interface{}) []byte {
 
 func IsMaintenanceMode(ctx context.Context) (bool, error) {
 	var raw json.RawMessage
-	err := db.Pool.QueryRow(ctx, "SELECT value FROM system_settings WHERE key = 'maintenance_mode'").Scan(&raw)
+	err := dbForContext(ctx).QueryRow(ctx, "SELECT value FROM system_settings WHERE key = 'maintenance_mode'").Scan(&raw)
 	if err != nil {
 		return false, err
 	}
@@ -433,7 +432,7 @@ func CheckRemoval(ctx context.Context, deviceID uuid.UUID, lastCheckin time.Time
 		return false, nil
 	}
 
-	if _, err := db.Pool.Exec(ctx,
+	if _, err := dbForContext(ctx).Exec(ctx,
 		"UPDATE devices SET status = 'removed' WHERE id = $1", deviceID,
 	); err != nil {
 		slog.Error("check_removal: status update failed", "device_id", deviceID, "err", err)
@@ -441,7 +440,7 @@ func CheckRemoval(ctx context.Context, deviceID uuid.UUID, lastCheckin time.Time
 
 	alertID := uuid.New()
 	now := time.Now()
-	if _, err := db.Pool.Exec(ctx,
+	if _, err := dbForContext(ctx).Exec(ctx,
 		"INSERT INTO alerts (id, device_id, type, score, triggered_at, acknowledged) VALUES ($1, $2, 'removed', 4, $3, false)",
 		alertID, deviceID, now,
 	); err != nil {

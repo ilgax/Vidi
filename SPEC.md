@@ -274,6 +274,10 @@ V223: A device with fresh DNS activity clears its derived `silent` status and re
 V224: The hidden Android developer panel uses only developer-local static text, has no `diagnostic_*` Android resources, and never closes automatically after denied authentication.
 V225: The proxied panel accepts `CF-Connecting-IP` only from Cloudflare's complete published IPv4/IPv6 proxy ranges before rate limiting or forwarding to Core; direct clients cannot forge their scoring address.
 V226: A current IP-intelligence result with no network-risk score clears only the device's derived `vpn_suspected` status and resolves its open VPN alert; missing or suspicious IP intelligence never clears it.
+V227: Core correlates every handled NanoMDM webhook from its check-in/acknowledgement identity fields, including nested `ids.id` and UDID, and routes an acknowledgement with a command UUID or raw command report through command-result processing; missing identity/report data returns non-2xx without false success.
+V228: Tracked iOS lock/profile enqueue deduplicates within `(device_id, purpose, profile_identifier)` under one transaction-scoped advisory lock, so concurrent requests cannot create or send duplicate pending commands.
+V229: Asynchronous Core work captures the handler's database pool in context before launch; background queries and writes use that captured pool rather than mutable global `db.Pool`.
+V230: Repair-token lookup/rotation serializes per device in one transaction; reconciliation reuses the token embedded in the latest persisted Web Clip command and rotates only when no recoverable active token exists.
 
 §T
 id|status|task|cites
@@ -609,3 +613,7 @@ B238|2026-08-03|the dashboard represented Firebase acceptance as a completed And
 B239|2026-08-03|the hidden developer panel stored developer-only copy in every Android locale and auto-finished two seconds after denied authentication, making the panel appear to close immediately|V224
 B240|2026-08-03|the proxied panel forwarded Cloudflare edge IPs to Core, causing benign device heartbeats to be scored as datacenter/VPN traffic|V225
 B241|2026-08-03|after Cloudflare IP restoration, a confirmed residential home address left the prior derived VPN status and alert permanently stale|V226
+B242|2026-08-09|NanoMDM emitted valid identity and command-report data in nested `ids`/raw fields that flat decoding ignored, so acknowledgements could be misclassified or fail to map to a device|V227
+B243|2026-08-09|tracked iOS enqueue checked pending commands and inserted outside one concurrency boundary, so simultaneous lock/profile reconciliation could create duplicate pending commands|V228
+B244|2026-08-09|background goroutines read mutable global `db.Pool` after request teardown or test restoration, producing race-detector failures and wrong-pool access|V229
+B245|2026-08-09|repair reconciliation rebuilt a Web Clip URL with a fresh token or rotated concurrently, invalidating the token already on the device and allowing multiple active tokens|V230

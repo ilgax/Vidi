@@ -49,14 +49,28 @@ type txStarter interface {
 	Begin(context.Context) (pgx.Tx, error)
 }
 
+type dbContextKey struct{}
+
+func withDBPool(ctx context.Context, pool db.DB) context.Context {
+	return context.WithValue(ctx, dbContextKey{}, pool)
+}
+
+func dbForContext(ctx context.Context) db.DB {
+	if pool, ok := ctx.Value(dbContextKey{}).(db.DB); ok && pool != nil {
+		return pool
+	}
+	return db.Pool
+}
+
 // withDBTransaction uses a real pgx transaction when the configured pool
 // supports it. Lightweight test doubles may expose only the DB interface and
 // are intentionally supported as a direct-execution fallback.
 func withDBTransaction(ctx context.Context, fn func(sqlExecutor) error) error {
-	if db.Pool == nil {
+	pool := dbForContext(ctx)
+	if pool == nil {
 		return fmt.Errorf("database pool is unavailable")
 	}
-	if starter, ok := db.Pool.(txStarter); ok {
+	if starter, ok := pool.(txStarter); ok {
 		tx, err := starter.Begin(ctx)
 		if err != nil {
 			return err
@@ -67,7 +81,7 @@ func withDBTransaction(ctx context.Context, fn func(sqlExecutor) error) error {
 		}
 		return tx.Commit(ctx)
 	}
-	return fn(db.Pool)
+	return fn(pool)
 }
 
 // notifyDNSPolicyChanged deliberately runs after the policy transaction has

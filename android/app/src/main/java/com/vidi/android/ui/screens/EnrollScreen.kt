@@ -53,6 +53,7 @@ import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.ui.LockAlertReadinessPolicy
 import com.vidi.android.util.DeviceInfo
 import com.vidi.android.worker.HeartbeatWorker
+import com.vidi.android.worker.IntegrityCoordinatorWorker
 import com.vidi.android.worker.VidiVpnService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -268,6 +269,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                             workRequest
                         )
                         HeartbeatWorker.triggerNow(context)
+                        IntegrityCoordinatorWorker.checkNow(context)
 
                         withContext(Dispatchers.Main) {
                             onEnrollSuccess()

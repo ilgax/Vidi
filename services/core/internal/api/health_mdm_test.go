@@ -48,13 +48,46 @@ func TestHandleHealth_DBDown(t *testing.T) {
 func TestHandleTokenUpdate(t *testing.T) {
 	execCalled := false
 	old := db.Pool
+	queryCount := 0
+	// The web clip insurance path also enqueues; stub NanoMDM to a fake server.
+	oldURL := nanomdmApiUrl
+	nanomdmApiUrl = "http://127.0.0.1:1"
+	defer func() { nanomdmApiUrl = oldURL }()
+	oldKey := nanomdmApiKey
+	nanomdmApiKey = "test-key"
+	defer func() { nanomdmApiKey = oldKey }()
+
 	db.Pool = &MockDB{
 		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 			execCalled = true
-			if !strings.Contains(sql, "UPDATE devices SET last_checkin") {
+			if !strings.Contains(sql, "UPDATE devices SET last_checkin") && !strings.Contains(sql, "INSERT INTO mdm_commands") &&
+				!strings.Contains(sql, "UPDATE mdm_commands") && !strings.Contains(sql, "repair_tokens") &&
+				!strings.Contains(sql, "pg_advisory_xact_lock") {
 				t.Errorf("unexpected SQL: %s", sql)
 			}
+			if strings.Contains(sql, "INSERT INTO mdm_commands") {
+				return pgconn.NewCommandTag("INSERT 0 1"), nil
+			}
+			if strings.Contains(sql, "UPDATE mdm_commands") {
+				return pgconn.NewCommandTag("UPDATE 1"), nil
+			}
 			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			queryCount++
+			if strings.Contains(sql, "SELECT EXISTS") {
+				// pendingCommandExists sees no in-flight install.
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*bool) = false
+					return nil
+				}}
+			}
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				if strings.Contains(sql, "FROM devices WHERE udid") {
+					*dest[0].(*uuid.UUID) = uuid.New()
+				}
+				return nil
+			}}
 		},
 	}
 	defer func() { db.Pool = old }()
@@ -65,11 +98,15 @@ func TestHandleTokenUpdate(t *testing.T) {
 	if !execCalled {
 		t.Error("handleTokenUpdate should exec an UPDATE")
 	}
+	if queryCount < 1 {
+		t.Error("handleTokenUpdate should resolve the device id first")
+	}
 }
 
 func TestHandleTokenUpdate_DBError(t *testing.T) {
 	old := db.Pool
 	db.Pool = &MockDB{
+		queryRowScanFn: func(_ ...any) error { return &SimpleError{msg: "no rows"} },
 		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
 			return pgconn.CommandTag{}, &SimpleError{msg: "db error"}
 		},

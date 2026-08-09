@@ -398,11 +398,19 @@ func TestHandleInternalDeviceLock_iOS_EnqueueContract(t *testing.T) {
 
 	oldPool := db.Pool
 	db.Pool = &MockDB{
-		queryRowScanFn: func(dest ...any) error {
-			*dest[0].(*string) = "udi-ios"
-			*dest[1].(*string) = "ios"
-			*dest[2].(**string) = nil
-			return nil
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "SELECT EXISTS") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*bool) = false
+					return nil
+				}}
+			}
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				*dest[0].(*string) = "udi-ios"
+				*dest[1].(*string) = "ios"
+				*dest[2].(**string) = nil
+				return nil
+			}}
 		},
 	}
 	defer func() { db.Pool = oldPool }()
@@ -464,5 +472,25 @@ func TestHandleInternalDeviceUnlockDeviceNotFound(t *testing.T) {
 
 	if w.Code != http.StatusOK {
 		t.Errorf("expected status 200 when device not found, got %d", w.Code)
+	}
+}
+
+func TestMdmEventEnrollmentIDFallsBackToNestedIdentifiers(t *testing.T) {
+	checkin := MdmEvent{
+		CheckinEvent: &MdmEnrollmentEvent{UDID: "checkin-udid"},
+	}
+	if got := checkin.enrollmentID(); got != "checkin-udid" {
+		t.Fatalf("expected check-in UDID fallback, got %q", got)
+	}
+
+	ack := MdmEvent{
+		AcknowledgeEvent: &MdmAcknowledgeInfo{
+			IDs: &struct {
+				ID string `json:"id"`
+			}{ID: "nested-enrollment"},
+		},
+	}
+	if got := ack.enrollmentID(); got != "nested-enrollment" {
+		t.Fatalf("expected acknowledge ids.id fallback, got %q", got)
 	}
 }

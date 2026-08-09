@@ -31,6 +31,10 @@ func Init() error {
 		return err
 	}
 	Pool = pool
+	if err := MigrateSchema(context.Background()); err != nil {
+		pool.Close()
+		return fmt.Errorf("migrate application schema: %w", err)
+	}
 	return nil
 }
 

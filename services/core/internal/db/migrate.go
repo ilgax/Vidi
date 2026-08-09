@@ -1,0 +1,143 @@
+package db
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// txStarter is implemented by pgxpool.Pool; lightweight test doubles expose
+// only the DB interface and intentionally skip real DDL.
+type txStarter interface {
+	Begin(context.Context) (pgx.Tx, error)
+}
+
+// schemaMigrations orders the Vidi application-schema steps that Core owns.
+// The worktree historically kept all DDL in Admin's Alembic migrations; the
+// iOS device-management tables below are the first Core-owned migration set.
+// Each entry is applied in order exactly once inside a transaction and
+// recorded in publish_schema_migrations.
+var schemaMigrations = []string{
+	`CREATE TABLE IF NOT EXISTS mdm_commands (
+    id                UUID PRIMARY KEY,
+    device_id         UUID NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    enrollment_id     TEXT NOT NULL,
+    command_uuid      UUID NOT NULL UNIQUE,
+    request_type      TEXT NOT NULL,
+    purpose           TEXT NOT NULL DEFAULT '',
+    profile_identifier TEXT NOT NULL DEFAULT '',
+    plist             TEXT NOT NULL,
+    state             TEXT NOT NULL DEFAULT 'queued',
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    completed_at      TIMESTAMPTZ,
+    error_message     TEXT,
+    acknowledged_at   TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_mdm_commands_device_state       ON mdm_commands(device_id, state);
+CREATE INDEX IF NOT EXISTS idx_mdm_commands_device_purpose     ON mdm_commands(device_id, purpose);
+CREATE INDEX IF NOT EXISTS idx_mdm_commands_command_uuid       ON mdm_commands(command_uuid);`,
+	`CREATE TABLE IF NOT EXISTS mdm_inventory (
+    device_id         UUID PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+    payload           JSONB NOT NULL,
+    captured_at       TIMESTAMPTZ NOT NULL
+);`,
+	`CREATE TABLE IF NOT EXISTS mdm_profiles (
+    device_id        UUID NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    identifier       TEXT NOT NULL,
+    display_name     TEXT,
+    version          BIGINT NOT NULL DEFAULT 1,
+    installed        BOOLEAN NOT NULL DEFAULT false,
+    installed_at     TIMESTAMPTZ,
+    removed_at       TIMESTAMPTZ,
+    PRIMARY KEY (device_id, identifier)
+);`,
+	`CREATE TABLE IF NOT EXISTS mdm_installed_apps (
+    device_id   UUID NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    bundle_id   TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    version     TEXT,
+    captured_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (device_id, bundle_id)
+);`,
+	`CREATE TABLE IF NOT EXISTS repair_tokens (
+    id           UUID PRIMARY KEY,
+    device_id    UUID NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    token_hash   TEXT NOT NULL UNIQUE,
+    revoked      BOOLEAN NOT NULL DEFAULT false,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at   TIMESTAMPTZ,
+    last_used_at TIMESTAMPTZ
+);`,
+	`CREATE TABLE IF NOT EXISTS repair_jobs (
+    id             UUID PRIMARY KEY,
+    device_id      UUID NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    status         TEXT NOT NULL,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    completed_at   TIMESTAMPTZ,
+    result         TEXT,
+    error_message  TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_repair_jobs_device_updated ON repair_jobs(device_id, updated_at DESC);`,
+}
+
+// MigrateSchema applies the Core-owned migration steps on the Vidi
+// application database. It is idempotent and fails closed: any applied
+// migration that fails aborts startup so the service never runs against a
+// partially migrated schema.
+func MigrateSchema(ctx context.Context) error {
+	if Pool == nil {
+		return fmt.Errorf("database pool is unavailable")
+	}
+	starter, ok := Pool.(txStarter)
+	if !ok {
+		// Test doubles exposing only the DB interface cannot execute real DDL;
+		// Core-only tests run against lightweight fakes and skip migration.
+		slog.Warn("database pool does not support transactions; skipping schema migrations")
+		return nil
+	}
+
+	tx, err := starter.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin schema migration: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `CREATE TABLE IF NOT EXISTS publish_schema_migrations (
+		name       TEXT PRIMARY KEY,
+		applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+	)`); err != nil {
+		return fmt.Errorf("create migration ledger: %w", err)
+	}
+
+	for i, step := range schemaMigrations {
+		name := fmt.Sprintf("%03d_ios_mdm", i+1)
+		var exists string
+		if err := tx.QueryRow(ctx,
+			`SELECT name FROM publish_schema_migrations WHERE name = $1`, name,
+		).Scan(&exists); err == nil {
+			continue
+		} else if err != pgx.ErrNoRows {
+			return fmt.Errorf("check migration %s: %w", name, err)
+		}
+
+		if _, err := tx.Exec(ctx, step); err != nil {
+			return fmt.Errorf("apply migration %s: %w", name, err)
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO publish_schema_migrations (name) VALUES ($1)`, name,
+		); err != nil {
+			return fmt.Errorf("record migration %s: %w", name, err)
+		}
+		slog.Info("applied schema migration", "name", name)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit schema migrations: %w", err)
+	}
+	return nil
+}

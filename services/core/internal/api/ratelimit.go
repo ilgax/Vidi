@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -110,6 +111,14 @@ func RateLimitDevice(l Limiter) func(http.Handler) http.Handler {
 	return rateLimitMiddleware(l, deviceIDKey)
 }
 
+// RateLimitRepairToken limits the Web Clip page and repair API by the repair
+// capability token. The page carries the token in its path while API calls
+// carry it in X-Repair-Token; requests without either credential fall back to
+// the normalized client IP instead of bypassing the limiter.
+func RateLimitRepairToken(l Limiter) func(http.Handler) http.Handler {
+	return rateLimitMiddleware(l, repairTokenKey)
+}
+
 // WithRateLimit wraps a handler with the given rate-limit middleware so it
 // can be passed directly as a chi route handler.
 func WithRateLimit(mw func(http.Handler) http.Handler, h http.HandlerFunc) http.HandlerFunc {
@@ -124,6 +133,27 @@ func clientIPKey(r *http.Request) string {
 // deviceIDKey returns a rate-limit key from the X-Device-ID header.
 func deviceIDKey(r *http.Request) string {
 	return r.Header.Get("X-Device-ID")
+}
+
+func repairTokenKey(r *http.Request) string {
+	token := strings.TrimSpace(r.Header.Get("X-Repair-Token"))
+	if token == "" {
+		const marker = "/fix-issue/"
+		if i := strings.Index(r.URL.Path, marker); i >= 0 {
+			rest := strings.TrimPrefix(r.URL.Path[i+len(marker):], "/")
+			segment := rest
+			if slash := strings.IndexByte(segment, '/'); slash >= 0 {
+				segment = segment[:slash]
+			}
+			if segment != "" && segment != "api" {
+				token = segment
+			}
+		}
+	}
+	if token == "" {
+		return "repair-ip:" + clientIPKey(r)
+	}
+	return "repair-token:" + repairTokenHash(token)
 }
 
 // rateLimitMiddleware wraps a handler with per-key rate limiting.

@@ -110,7 +110,7 @@ func processDnsLogEntryWithMessageID(
 	if cached, ok := deviceToStudentCache.Load(deviceID); ok {
 		studentID = cached.(uuid.UUID)
 	} else {
-		err = db.Pool.QueryRow(ctx,
+		err = dbForContext(ctx).QueryRow(ctx,
 			"SELECT student_id FROM devices WHERE id = $1", deviceID,
 		).Scan(&studentID)
 
@@ -161,7 +161,7 @@ func processDnsLogEntryWithMessageID(
 
 	// 3. Update device heartbeat and IP info
 	if req.IP != "" {
-		if _, err := db.Pool.Exec(ctx,
+		if _, err := dbForContext(ctx).Exec(ctx,
 			"UPDATE devices SET last_checkin = $1, last_ip = $2 WHERE id = $3",
 			now, req.IP, deviceID,
 		); err != nil {
@@ -169,12 +169,14 @@ func processDnsLogEntryWithMessageID(
 		}
 
 		// IP intelligence + scoring (async, semaphore-bounded)
+		pool := dbForContext(ctx)
 		select {
 		case ipIntelSem <- struct{}{}:
 			SafeGo(func() {
 				defer func() { <-ipIntelSem }()
 				bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
+				bgCtx = withDBPool(bgCtx, pool)
 				ip := normalizedClientIP(req.IP)
 				if !intel.IsPrivate(ip) {
 					info, err := intel.Lookup(bgCtx, ip)
@@ -182,7 +184,7 @@ func processDnsLogEntryWithMessageID(
 						slog.Error("dns_log: IP lookup failed", "ip", ip, "err", err)
 					}
 					if err == nil && info != nil {
-						if _, dberr := db.Pool.Exec(bgCtx,
+						if _, dberr := dbForContext(bgCtx).Exec(bgCtx,
 							"UPDATE devices SET last_asn = $1, last_ip_type = $2 WHERE id = $3",
 							info.ASN, info.IPType, deviceID,
 						); dberr != nil {
@@ -250,7 +252,7 @@ func insertDnsLogWithMetadata(
 	}
 	if messageID == "" {
 		var logID int
-		err := db.Pool.QueryRow(ctx,
+		err := dbForContext(ctx).QueryRow(ctx,
 			`INSERT INTO dns_logs
 			 (device_id, domain, blocked, queried_at, block_reason, block_categories)
 			 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
@@ -261,7 +263,7 @@ func insertDnsLogWithMetadata(
 
 	var logID int
 	var storedAt time.Time
-	err := db.Pool.QueryRow(ctx,
+	err := dbForContext(ctx).QueryRow(ctx,
 		`WITH claimed AS (
 		     INSERT INTO dns_log_receipts
 			 (message_id, log_id, device_id, domain, blocked, queried_at, block_reason, block_categories)
@@ -293,7 +295,7 @@ func insertDnsLogWithMetadata(
 	var storedBlocked bool
 	var storedReason *string
 	var storedCategories []byte
-	err = db.Pool.QueryRow(ctx,
+	err = dbForContext(ctx).QueryRow(ctx,
 		`SELECT log_id, device_id, domain, blocked, queried_at, block_reason, block_categories
 		 FROM dns_log_receipts
 		 WHERE message_id = $1`,
@@ -376,7 +378,7 @@ func HandleDnsLog(w http.ResponseWriter, r *http.Request) {
 func tryAutoEnroll(ctx context.Context, deviceID uuid.UUID) (uuid.UUID, bool) {
 	var studentID uuid.UUID
 	now := time.Now()
-	err := db.Pool.QueryRow(ctx,
+	err := dbForContext(ctx).QueryRow(ctx,
 		`WITH eligible AS (
 		    SELECT id, student_id
 		    FROM enrollment_tokens
@@ -423,7 +425,7 @@ func broadcastDnsLog(
 ) {
 	// Find the teacher (created_by of the student)
 	var teacherID uuid.UUID
-	err := db.Pool.QueryRow(ctx,
+	err := dbForContext(ctx).QueryRow(ctx,
 		"SELECT created_by FROM users WHERE id = $1", studentID,
 	).Scan(&teacherID)
 	if err != nil {

@@ -80,6 +80,25 @@ class Device(Base):
     protection_health_reported_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Server-derived Play Integrity trust state. Values: trusted | untrusted |
+    # unavailable | unknown. NULL remains the unverified default.
+    integrity_state: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Normalized verdict snapshot. Never stores the opaque Google token.
+    integrity_verdict_json: Mapped[dict[str, object] | None] = mapped_column(
+        JSONB, nullable=True
+    )
+    integrity_last_attempted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    integrity_last_success_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    integrity_last_error_category: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    integrity_last_error_message: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
     enrolled_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
