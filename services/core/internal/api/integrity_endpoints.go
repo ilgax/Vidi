@@ -50,7 +50,7 @@ func InitializeIntegrityDecoder(required bool) error {
 		integrityDecoder = nil
 		integrityDecoderMu.Unlock()
 		if required {
-			return fmt.Errorf("Play Integrity is required but unavailable: %w", err)
+			return fmt.Errorf("play Integrity is required but unavailable: %w", err)
 		}
 		if !errors.Is(err, integrity.ErrNotConfigured) {
 			slog.Warn("integrity: optional configuration is invalid; continuing as unavailable", "err", err)

@@ -5,27 +5,36 @@ plugins {
     alias(libs.plugins.google.services)
 }
 
-val integrityProjectNumber = providers.environmentVariable("PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER").orNull
+val integrityProjectNumberRaw = providers.environmentVariable("PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER")
+    .orNull
     ?.trim()
-    ?.takeIf { it.isNotEmpty() }
+    .orEmpty()
+val integrityProjectNumber = integrityProjectNumberRaw
+    .takeIf { it.matches(Regex("[0-9]+")) }
+    ?.toLongOrNull()
+    ?.takeIf { it > 0 }
 val playBundleRequested = gradle.startParameter.taskNames.any {
-    it.substringAfterLast(':').equals("bundleRelease", ignoreCase = true)
+    it.substringAfterLast(':').let { taskName ->
+        taskName.contains("bundle", ignoreCase = true) &&
+            taskName.contains("release", ignoreCase = true)
+    }
 }
 
 if (playBundleRequested && integrityProjectNumber == null) {
     throw GradleException(
-        "Play AAB builds require PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER to be non-empty",
+        "Play AAB builds require PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER to contain " +
+            "decimal digits for a positive Long",
     )
 }
 
 android {
     namespace = "com.vidi.android"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "dev.ilgax.vidi"
         minSdk = 33
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1025
         versionName = "1.0.25"
 
@@ -41,7 +50,7 @@ android {
         buildConfigField(
             "String",
             "PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER",
-            "\"${integrityProjectNumber.orEmpty()}\"",
+            "\"${integrityProjectNumber?.toString().orEmpty()}\"",
         )
     }
 

@@ -52,7 +52,7 @@ class PlayIntegrityClient(private val context: Context) {
 
     /** True when Play Integrity is configured on this build. */
     val isConfigured: Boolean
-        get() = cloudProjectNumber.isNotEmpty()
+        get() = parsePlayIntegrityCloudProjectNumber(cloudProjectNumber) != null
 
     /**
      * Warms/prepares the token provider. Safe to call on application start;
@@ -119,10 +119,12 @@ class PlayIntegrityClient(private val context: Context) {
      * cadence stays far below that.
      */
     private suspend fun prepareProvider() {
+        val projectNumber = parsePlayIntegrityCloudProjectNumber(cloudProjectNumber)
+            ?: throw IllegalStateException("invalid Play Integrity cloud project number")
         val manager = standardManager()
         val req = StandardIntegrityManager.PrepareIntegrityTokenRequest
             .builder()
-            .setCloudProjectNumber(cloudProjectNumber.toLong())
+            .setCloudProjectNumber(projectNumber)
             .build()
         provider = manager.prepareIntegrityToken(req).await()
     }
@@ -137,6 +139,12 @@ class PlayIntegrityClient(private val context: Context) {
             false
         }
     }
+}
+
+internal fun parsePlayIntegrityCloudProjectNumber(raw: String): Long? {
+    val normalized = raw.trim()
+    if (!normalized.matches(Regex("[0-9]+"))) return null
+    return normalized.toLongOrNull()?.takeIf { it > 0 }
 }
 
 /**
