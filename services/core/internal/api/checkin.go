@@ -140,29 +140,31 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 3. IP Scoring (Async)
+	pool := dbForContext(r.Context())
 	SafeGo(func() {
+		bgCtx := withDBPool(context.Background(), pool)
 		if clientIP != "" && !intel.IsPrivate(clientIP) {
-			info, err := intel.Lookup(context.Background(), clientIP)
+			info, err := intel.Lookup(bgCtx, clientIP)
 			if err != nil {
 				slog.Error("checkin: IP lookup failed", "ip", clientIP, "err", err)
 			}
 			if info != nil {
-				if _, err := db.Pool.Exec(context.Background(),
+				if _, err := dbForContext(bgCtx).Exec(bgCtx,
 					"UPDATE devices SET last_asn = $1, last_ip_type = $2 WHERE id = $3",
 					info.ASN, info.IPType, deviceID,
 				); err != nil {
 					slog.Error("checkin: ASN update failed", "device_id", deviceID, "err", err)
 				}
-				if _, err := ScoreCheckin(context.Background(), deviceID, studentID, info, nil); err != nil {
+				if _, err := ScoreCheckin(bgCtx, deviceID, studentID, info, nil); err != nil {
 					slog.Error("checkin: score failed", "device_id", deviceID, "err", err)
 				}
 			} else {
-				if _, err := ScoreCheckin(context.Background(), deviceID, studentID, nil, nil); err != nil {
+				if _, err := ScoreCheckin(bgCtx, deviceID, studentID, nil, nil); err != nil {
 					slog.Error("checkin: score failed (no info)", "device_id", deviceID, "err", err)
 				}
 			}
 		} else {
-			if _, err := ScoreCheckin(context.Background(), deviceID, studentID, nil, nil); err != nil {
+			if _, err := ScoreCheckin(bgCtx, deviceID, studentID, nil, nil); err != nil {
 				slog.Error("checkin: score failed (private IP)", "device_id", deviceID, "err", err)
 			}
 		}

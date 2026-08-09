@@ -106,3 +106,20 @@ data class DesiredLockState(
     val message: String? = null,
     val image_url: String? = null,
 )
+
+@Serializable
+data class IntegrityChallengeResponse(
+    val challenge: String,
+    val expires_in_seconds: Int = 0,
+)
+
+@Serializable
+data class IntegrityVerifyRequest(
+    val challenge: String,
+    val integrity_token: String,
+)
+
+@Serializable
+data class IntegrityVerifyResponseData(
+    val state: String,
+)

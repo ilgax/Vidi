@@ -1,8 +1,15 @@
 from pathlib import Path
 
+import pytest
+
 
 def _root() -> Path:
-    return Path(__file__).resolve().parents[3]
+    for parent in Path(__file__).resolve().parents:
+        if (parent / "docker-compose.yml").is_file() and (parent / "services").is_dir():
+            return parent
+    pytest.skip(
+        "Day 3 checks require the full repository checkout", allow_module_level=True
+    )
 
 
 def test_device_admin_revocation_preserves_enrollment_and_reports_health():
@@ -56,7 +63,9 @@ def test_day3_operations_are_hermetic_and_wired_into_ci():
     release = (root / ".github" / "workflows" / "release.yml").read_text(
         encoding="utf-8"
     )
-    ci_workflow = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    ci_workflow = (root / ".github" / "workflows" / "ci.yml").read_text(
+        encoding="utf-8"
+    )
     runbook = (root / "docs" / "android-day3-hardening.md").read_text(encoding="utf-8")
 
     assert "mktemp -d" in rehearsal

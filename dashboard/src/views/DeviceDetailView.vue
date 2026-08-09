@@ -241,6 +241,73 @@
         <p class="text-xs text-slate-400">{{ $t('device_detail.protection.browser_dns_boundary') }}</p>
       </section>
 
+      <!-- Android server-verified Play Integrity (separate trust source) -->
+      <section
+        v-if="device.platform === 'android'"
+        class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 md:p-6 space-y-4"
+      >
+        <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+          <div>
+            <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+              {{ $t('device_detail.integrity.title') }}
+            </h3>
+            <p class="mt-1 text-xs text-slate-400">{{ $t('device_detail.integrity.description') }}</p>
+          </div>
+          <span
+            v-if="integrity"
+            :class="integrityBadge"
+          >
+            {{ integrityStateLabel(integrity.state) }}
+          </span>
+        </div>
+
+        <div v-if="!integrity" class="text-sm text-slate-500 dark:text-slate-400 italic">
+          {{ $t('device_detail.integrity.never_ran') }}
+        </div>
+        <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div class="rounded-md border px-4 py-3">
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.integrity.app_label') }}</p>
+            <p class="mt-1 text-sm font-bold" :class="integrity.app_recognition_verdict === 'PLAY_RECOGNIZED' ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'">
+              {{ appRecognitionLabel(integrity.app_recognition_verdict) }}
+            </p>
+          </div>
+          <div class="rounded-md border px-4 py-3">
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.integrity.device_label') }}</p>
+            <p class="mt-1 text-sm font-bold" :class="integrityStateColor(integrity.state)">
+              {{ $t(`device_detail.integrity.states.${integrity.state}`, integrity.state) }}
+            </p>
+            <p v-if="integrity.device_integrity_verdicts?.length" class="mt-1 text-[11px] text-slate-400 break-all">
+              {{ integrity.device_integrity_verdicts.join(', ') }}
+            </p>
+          </div>
+          <div class="rounded-md border px-4 py-3">
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.integrity.last_verified') }}</p>
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">
+              {{ integrity.last_success_at ? fmtDate(integrity.last_success_at) : $t('device_detail.info.none') }}
+            </p>
+          </div>
+          <div class="rounded-md border px-4 py-3" v-if="integrity.last_error_category || integrity.last_attempted_at">
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.integrity.error_category') }}</p>
+            <p class="mt-1 text-sm text-amber-700 dark:text-amber-400">
+              {{ integrityErrorLabel(integrity.last_error_category) }}
+            </p>
+          </div>
+          <div class="rounded-md border px-4 py-3" v-if="integrity.last_attempted_at">
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.integrity.last_attempted') }}</p>
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ fmtDate(integrity.last_attempted_at) }}</p>
+          </div>
+        </div>
+        <p
+          v-if="integrity?.state === 'untrusted'"
+          class="text-xs text-rose-600 dark:text-rose-400"
+        >{{ $t('device_detail.integrity.untrusted_note') }}</p>
+        <p
+          v-else-if="integrity?.state === 'unavailable'"
+          class="text-xs text-amber-600 dark:text-amber-400"
+        >{{ $t('device_detail.integrity.unavailable_note') }}</p>
+      </section>
+
+
       <!-- On-demand Android screen time -->
       <section
         v-if="device.platform === 'android'"
@@ -329,6 +396,101 @@
         :error="userSwitchError"
         @retry="fetchUserSwitchHistory"
       />
+
+
+      <!-- iOS management status (MDM-installed profiles, inventory, apps) -->
+      <section
+        v-if="device && device.platform === 'ios'"
+        class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 md:p-6 space-y-4"
+      >
+        <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+          <div>
+            <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+              {{ $t('device_detail.ios.title') }}
+            </h3>
+            <p class="mt-1 text-xs text-slate-400">{{ $t('device_detail.ios.description') }}</p>
+          </div>
+          <span :class="iosMdmBadge">{{ iosMdmLabel }}</span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div class="rounded-md border px-4 py-3">
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.last_mdm_contact') }}</p>
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">
+              {{ device.ios?.last_mdm_contact ? fmtDate(device.ios.last_mdm_contact) : $t('device_detail.info.none') }}
+            </p>
+          </div>
+          <div class="rounded-md border px-4 py-3">
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.os_version') }}</p>
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ device.ios?.os_version ?? $t('device_detail.info.none') }}</p>
+          </div>
+          <div class="rounded-md border px-4 py-3">
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.info.model') }}</p>
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ device.ios?.model ?? $t('device_detail.info.none') }}</p>
+          </div>
+          <div class="rounded-md border px-4 py-3">
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.battery') }}</p>
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ iosBatteryLabel }}</p>
+          </div>
+          <div class="rounded-md border px-4 py-3">
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.available_storage') }}</p>
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ iosStorageLabel }}</p>
+          </div>
+          <div class="rounded-md border px-4 py-3">
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.inventory_timestamp') }}</p>
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">
+              {{ device.ios?.inventory_timestamp ? fmtDate(device.ios.inventory_timestamp) : $t('device_detail.info.none') }}
+            </p>
+          </div>
+        </div>
+
+        <div class="space-y-2">
+          <p class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('device_detail.ios.profiles_title') }}</p>
+          <div v-if="!iosInfo?.profiles?.length" class="text-sm text-slate-500 dark:text-slate-400 italic">
+            {{ $t('device_detail.ios.profiles_none') }}
+          </div>
+          <div v-else class="flex flex-wrap gap-2">
+            <span
+              v-for="profile in (iosInfo?.profiles ?? [])"
+              :key="profile.identifier"
+              class="rounded-md border px-3 py-1.5 text-xs font-semibold"
+              :class="iosProfileBadge(profile.state)"
+            >
+              {{ profile.display_name }} · {{ $t(`device_detail.ios.profile_states.${profile.state}`, profile.state) }}
+            </span>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap gap-2">
+          <button class="btn-secondary" :disabled="iosWorking" @click="refreshIOSStatus">
+            {{ iosWorking ? $t('device_detail.ios.working') : $t('device_detail.ios.refresh_status') }}
+          </button>
+          <button class="btn-secondary" :disabled="iosAppsWorking" @click="refreshIOSApps">
+            {{ iosAppsWorking ? $t('device_detail.ios.working') : $t('device_detail.ios.refresh_apps') }}
+          </button>
+          <button class="btn-secondary" :disabled="iosReconciling" @click="reconcileIOSProfiles">
+            {{ iosReconciling ? $t('device_detail.ios.working') : $t('device_detail.ios.reconcile') }}
+          </button>
+        </div>
+
+        <div v-if="iosAppsVisible">
+          <p class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('device_detail.ios.apps_title') }}</p>
+          <div v-if="iosAppsLoading" class="skeleton h-16 w-full rounded-md"></div>
+          <div v-else-if="!iosApps.length" class="text-sm text-slate-500 dark:text-slate-400 italic">
+            {{ $t('device_detail.ios.apps_none') }}
+          </div>
+          <ul v-else class="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-md">
+            <li v-for="app in iosApps" :key="app.bundle_id" class="flex items-center justify-between gap-3 px-4 py-2 text-sm">
+              <span class="font-medium text-slate-900 dark:text-slate-100">
+                {{ app.name }}
+                <span class="text-xs text-slate-400">{{ app.bundle_id }}</span>
+              </span>
+              <span class="text-xs text-slate-500 dark:text-slate-400">{{ app.version ?? $t('device_detail.info.none') }}</span>
+            </li>
+          </ul>
+        </div>
+      </section>
+
 
       <!-- Alerts -->
       <section v-if="alerts.length" class="space-y-3">
@@ -420,6 +582,8 @@
                         :title="l.block_categories.map(category => $t(`blocks.categories.names.${category}`)).join(', ')"
                       >{{ $t(`blocks.categories.names.${l.block_categories[0]}`) }}</span>
                       <span v-else-if="l.block_reason === 'manual'" class="badge-gray">{{ $t('device_detail.logs.manual') }}</span>
+
+
                     </div>
                   </td>
                   <td class="px-5 py-2.5 text-slate-500 dark:text-slate-400 text-xs whitespace-nowrap">{{ fmtDate(l.queried_at) }}</td>
@@ -481,6 +645,8 @@ interface Device {
   command_delivery?: 'sent' | 'pending_reconciliation'
   protection_health: ProtectionHealth | null
   protection_health_reported_at: string | null
+  integrity: DeviceIntegrity | null
+  ios?: IOSDeviceStatus | null
 }
 interface ProtectionHealth {
   vpn: 'active' | 'inactive' | 'unknown'
@@ -491,6 +657,30 @@ interface ProtectionHealth {
   usage_access?: 'allowed' | 'denied' | 'unknown'
   overall: 'healthy' | 'degraded'
 }
+interface DeviceIntegrity {
+  state: 'trusted' | 'untrusted' | 'unavailable' | 'unknown'
+  app_recognition_verdict?: string
+  device_integrity_verdicts?: string[]
+  version_code?: number
+  last_attempted_at?: string
+  last_success_at?: string
+  last_error_category?: string
+  last_error_message?: string
+}
+interface IOSProfile { identifier: string; display_name: string; state: 'current' | 'missing' | 'outdated' | 'unknown'; version: number }
+interface IOSDeviceStatus {
+  mdm_state: string
+  last_mdm_contact: string | null
+  os_version?: string | null
+  model?: string | null
+  battery_level?: number
+  available_storage?: number
+  profiles: IOSProfile[]
+  inventory_timestamp: string | null
+  installed_apps_timestamp: string | null
+  management_removed: boolean
+}
+interface IOSApp { bundle_id: string; name: string; version: string | null; captured_at: string }
 interface Alert { id: string; device_id: string; type: string; score: number }
 interface DNSLog { id: number; domain: string; blocked: boolean; queried_at: string; block_reason?: 'manual' | 'category'; block_categories?: string[] }
 interface DomainStat { domain: string; count: number; blocked_count: number }
@@ -648,6 +838,137 @@ const protectionChecks = computed(() => {
     { key: 'usage_access', label: t('device_detail.protection.checks.usage_access'), value: health.usage_access ? t(`device_detail.protection.states.${health.usage_access}`) : t('device_detail.protection.not_reported'), healthy: health.usage_access === undefined || health.usage_access === 'allowed' },
   ]
 })
+
+const integrity = computed(() => device.value?.integrity ?? null)
+
+const integrityBadge = computed(() => {
+  const state = integrity.value?.state
+  const map: Record<string, string> = {
+    trusted: 'badge-green',
+    untrusted: 'badge-red',
+    unavailable: 'badge-yellow',
+    unknown: 'badge-gray',
+  }
+  return map[state ?? ''] ?? 'badge-gray'
+})
+
+function integrityStateLabel(state: string): string {
+  return t(`device_detail.integrity.states.${state}`, state)
+}
+
+function integrityStateColor(state: string): string {
+  const map: Record<string, string> = {
+    trusted: 'text-emerald-700 dark:text-emerald-400',
+    untrusted: 'text-rose-700 dark:text-rose-400',
+    unavailable: 'text-amber-700 dark:text-amber-400',
+    unknown: 'text-slate-500 dark:text-slate-400',
+  }
+  const cls = map[state] ?? 'text-slate-500 dark:text-slate-400'
+  return cls
+}
+
+function appRecognitionLabel(verdict?: string): string {
+  if (!verdict) return t('device_detail.integrity.app_recognition.')
+  return t(`device_detail.integrity.app_recognition.${verdict}`)
+}
+
+function integrityErrorLabel(category?: string): string {
+  if (!category) return t('device_detail.integrity.error_category')
+  return t(`device_detail.integrity.errors.${category}`, category)
+}
+
+const iosInfo = computed(() => device.value?.ios ?? null)
+
+const iosMdmBadge = computed(() => {
+  const state = device.value?.ios?.mdm_state
+  if (state === 'removed') return 'badge-gray'
+  return 'badge-green'
+})
+
+const iosMdmLabel = computed(() => {
+  const state = device.value?.ios?.mdm_state
+  if (state === 'removed') return t('device_detail.ios.states.removed')
+  return t('device_detail.ios.states.enrolled')
+})
+
+function iosProfileBadge(state: string): string {
+  const map: Record<string, string> = {
+    current: 'badge-green',
+    missing: 'badge-red',
+    outdated: 'badge-yellow',
+    unknown: 'badge-gray',
+  }
+  return map[state] ?? 'badge-gray'
+}
+
+const iosBatteryLabel = computed(() => {
+  const level = device.value?.ios?.battery_level
+  if (level === undefined || level === null) return t('device_detail.info.none')
+  return `${Math.round(level)}%`
+})
+
+const iosStorageLabel = computed(() => {
+  const gb = device.value?.ios?.available_storage
+  if (gb === undefined || gb === null) return t('device_detail.info.none')
+  return `${gb.toFixed(1)} GB`
+})
+
+const iosWorking = ref(false)
+const iosAppsWorking = ref(false)
+const iosReconciling = ref(false)
+const iosApps = ref<IOSApp[]>([])
+const iosAppsLoading = ref(false)
+const iosAppsVisible = ref(false)
+
+async function refreshIOSStatus() {
+  iosWorking.value = true
+  try {
+    await api.post(`/teacher/devices/${id}/ios/refresh`)
+    toast.add(t('device_detail.ios.status_queued'), 'info')
+  } catch {
+    toast.add(t('device_detail.ios.err_action'))
+  } finally {
+    iosWorking.value = false
+  }
+}
+
+async function refreshIOSApps() {
+  iosAppsWorking.value = true
+  try {
+    await api.post(`/teacher/devices/${id}/ios/apps/refresh`)
+    toast.add(t('device_detail.ios.apps_queued'), 'info')
+  } catch {
+    toast.add(t('device_detail.ios.err_action'))
+  } finally {
+    iosAppsWorking.value = false
+  }
+}
+
+async function reconcileIOSProfiles() {
+  iosReconciling.value = true
+  try {
+    const { data } = await api.post(`/teacher/devices/${id}/ios/reconcile`)
+    if (device.value?.ios) device.value.ios.profiles = data.data as IOSProfile[]
+    toast.add(t('device_detail.ios.reconcile_done'), 'success')
+  } catch {
+    toast.add(t('device_detail.ios.err_action'))
+  } finally {
+    iosReconciling.value = false
+  }
+}
+
+async function loadIOSApps() {
+  iosAppsVisible.value = true
+  iosAppsLoading.value = true
+  try {
+    const { data } = await api.get(`/teacher/devices/${id}/ios/apps`)
+    iosApps.value = (data.data as IOSApp[]) ?? []
+  } catch {
+    toast.add(t('device_detail.ios.err_apps'))
+  } finally {
+    iosAppsLoading.value = false
+  }
+}
 
 const screenTimeState = computed(() => {
   if (screenTime.value?.pending_request) {
@@ -889,6 +1210,9 @@ async function load() {
     dnsStats.value = statsRes.data.data as DNSStats
     if (device.value.platform === 'android') {
       await Promise.all([fetchScreenTime(false), fetchUserSwitchHistory(false)])
+    }
+    if (device.value.platform === 'ios') {
+      void loadIOSApps()
     }
 
     const sRes = await api.get(`/teacher/students/${device.value.student_id}`)

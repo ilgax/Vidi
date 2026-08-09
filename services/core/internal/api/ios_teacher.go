@@ -1,0 +1,206 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"core/internal/db"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+)
+
+// ── Teacher iOS status + on-demand inventory endpoints ────────────────────────
+//
+// All endpoints reuse teacher ownership checks and issue only trusted Vidi
+// commands. Teachers never submit arbitrary MDM plists or profiles.
+
+// iosDeviceStatus is the iOS enrichment added to the teacher device detail
+// response. All values are server-derived; nothing here reads student
+// identifiers or cellular information.
+type iosDeviceStatus struct {
+	MdmState           string           `json:"mdm_state"`
+	LastMdmContact     *time.Time       `json:"last_mdm_contact"`
+	OsVersion          *string          `json:"os_version,omitempty"`
+	Model              *string          `json:"model,omitempty"`
+	BatteryLevel       any              `json:"battery_level,omitempty"`
+	AvailableStorage   any              `json:"available_storage,omitempty"`
+	Profiles           []profileSummary `json:"profiles,omitempty"`
+	InventoryTimestamp *time.Time       `json:"inventory_timestamp,omitempty"`
+	InstalledAppsAt    *time.Time       `json:"installed_apps_timestamp,omitempty"`
+	ManagementRemoved  bool             `json:"management_removed"`
+}
+
+// attachIOSStatus fills ios fields from the persisted inventory/profiles for
+// an iOS device. Cheap and read-only.
+func attachIOSStatus(ctx context.Context, d *deviceResponse) {
+	deviceID, err := uuid.Parse(d.ID)
+	if err != nil {
+		return
+	}
+	ios := iosDeviceStatus{MdmState: "enrolled"}
+	if fields, capturedAt, err := loadInventoryFields(ctx, deviceID); err == nil {
+		ios.InventoryTimestamp = capturedAt
+		ios.OsVersion = nullableString(fields, "OSVersion", d.OsVersion)
+		ios.Model = nullableString(fields, "ModelName", d.Model)
+		ios.BatteryLevel = fieldValue(fields, "BatteryLevel")
+		ios.AvailableStorage = fieldValue(fields, "AvailableDeviceCapacity")
+	}
+	ios.LastMdmContact = d.LastCheckin
+	summaries, err := collectProfileSummaries(ctx, deviceID)
+	if err == nil {
+		ios.Profiles = summaries
+	}
+	var appsAt *time.Time
+	if err := db.Pool.QueryRow(ctx,
+		`SELECT MAX(captured_at) FROM mdm_installed_apps WHERE device_id = $1`, deviceID,
+	).Scan(&appsAt); err == nil && appsAt != nil {
+		ios.InstalledAppsAt = appsAt
+	}
+	if d.Status == "removed" {
+		ios.MdmState = "removed"
+		ios.ManagementRemoved = true
+	}
+	d.IOS = &ios
+}
+
+func nullableString(fields map[string]any, key string, fallback *string) *string {
+	if v, ok := fields[key].(string); ok && v != "" {
+		return &v
+	}
+	return fallback
+}
+
+func fieldValue(fields map[string]any, key string) any {
+	if v, ok := fields[key]; ok {
+		return v
+	}
+	return nil
+}
+
+// HandleTeacherRefreshIOSStatus issues a fresh ProfileList (and a
+// DeviceInformation when cached inventory is stale) for an owned iOS device.
+func HandleTeacherRefreshIOSStatus(w http.ResponseWriter, r *http.Request) {
+	t := teacherFromCtx(r.Context())
+	deviceID, udid, _, ok := ownedIOSDevice(w, r, t)
+	if !ok {
+		return
+	}
+	if _, err := enqueueCommand(r.Context(), deviceID, udid,
+		ProfileListCommandPlist(), CommandPurposeProfileList, "",
+	); err != nil {
+		http.Error(w, "mdm command failed", http.StatusServiceUnavailable)
+		return
+	}
+	stale, err := inventoryIsStale(r.Context(), deviceID)
+	if err == nil && stale {
+		_, _ = enqueueCommand(r.Context(), deviceID, udid,
+			DeviceInformationCommandPlist(), CommandPurposeDeviceInformation, "",
+		)
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"delivery": "pending_reconciliation"})
+}
+
+// HandleTeacherRefreshIOSApps issues an on-demand InstalledApplicationList for
+// an owned iOS device.
+func HandleTeacherRefreshIOSApps(w http.ResponseWriter, r *http.Request) {
+	t := teacherFromCtx(r.Context())
+	deviceID, udid, _, ok := ownedIOSDevice(w, r, t)
+	if !ok {
+		return
+	}
+	if _, err := enqueueCommand(r.Context(), deviceID, udid,
+		InstalledApplicationListCommandPlist(), CommandPurposeInstalledAppList, "",
+	); err != nil {
+		http.Error(w, "mdm command failed", http.StatusServiceUnavailable)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"delivery": "pending_reconciliation"})
+}
+
+// HandleTeacherReconcileIOSProfiles re-evaluates Vidi's desired profiles and
+// enqueues installs for any missing or outdated ones.
+func HandleTeacherReconcileIOSProfiles(w http.ResponseWriter, r *http.Request) {
+	t := teacherFromCtx(r.Context())
+	deviceID, _, _, ok := ownedIOSDevice(w, r, t)
+	if !ok {
+		return
+	}
+	if err := reconcileDesiredProfilesAfterReport(r.Context(), deviceID); err != nil {
+		http.Error(w, "reconciliation failed", http.StatusServiceUnavailable)
+		return
+	}
+	summaries, err := collectProfileSummaries(r.Context(), deviceID)
+	if err != nil {
+		http.Error(w, "could not read profile state", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, summaries)
+}
+
+// HandleTeacherListIOSApps returns the stored on-demand app inventory for an
+// owned device. Never exposes one student's inventory to another teacher.
+func HandleTeacherListIOSApps(w http.ResponseWriter, r *http.Request) {
+	t := teacherFromCtx(r.Context())
+	deviceID, _, _, ok := ownedIOSDevice(w, r, t)
+	if !ok {
+		return
+	}
+	rows, err := db.Pool.Query(r.Context(),
+		`SELECT bundle_id, name, version, captured_at
+		 FROM mdm_installed_apps WHERE device_id = $1
+		 ORDER BY name ASC`, deviceID,
+	)
+	if err != nil {
+		http.Error(w, "could not read app inventory", http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+	type appRow struct {
+		BundleID   string    `json:"bundle_id"`
+		Name       string    `json:"name"`
+		Version    *string   `json:"version"`
+		CapturedAt time.Time `json:"captured_at"`
+	}
+	apps := make([]appRow, 0, 16)
+	for rows.Next() {
+		var a appRow
+		if err := rows.Scan(&a.BundleID, &a.Name, &a.Version, &a.CapturedAt); err != nil {
+			http.Error(w, "could not read app inventory", http.StatusInternalServerError)
+			return
+		}
+		apps = append(apps, a)
+	}
+	writeJSON(w, http.StatusOK, apps)
+}
+
+// ownedIOSDevice resolves and authorizes an iOS device by path id.
+func ownedIOSDevice(w http.ResponseWriter, r *http.Request, t teacherCtx) (uuid.UUID, string, string, bool) {
+	deviceID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, "invalid device id", http.StatusBadRequest)
+		return uuid.Nil, "", "", false
+	}
+	owned, err := deviceOwned(r.Context(), db.Pool, deviceID, t)
+	if err != nil {
+		http.Error(w, "device not found", http.StatusNotFound)
+		return uuid.Nil, "", "", false
+	}
+	if !owned {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return uuid.Nil, "", "", false
+	}
+	var udid, platform string
+	if err := db.Pool.QueryRow(r.Context(),
+		"SELECT udid, platform FROM devices WHERE id = $1", deviceID,
+	).Scan(&udid, &platform); err != nil {
+		http.Error(w, "device not found", http.StatusNotFound)
+		return uuid.Nil, "", "", false
+	}
+	if platform != "ios" {
+		http.Error(w, "not an iOS device", http.StatusBadRequest)
+		return uuid.Nil, "", "", false
+	}
+	return deviceID, udid, platform, true
+}

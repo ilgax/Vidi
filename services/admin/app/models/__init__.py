@@ -7,6 +7,14 @@ from app.models.category_policy import CategoryPolicy
 from app.models.device import Device
 from app.models.dns_log import DnsLog
 from app.models.enrollment_token import EnrollmentToken
+from app.models.mdm import (
+    MdmCommand,
+    MdmInstalledApp,
+    MdmInventory,
+    MdmProfile,
+    RepairJob,
+    RepairToken,
+)
 from app.models.passkey_challenge import PasskeyChallenge
 from app.models.passkey_credential import PasskeyCredential
 from app.models.schedule import Schedule
@@ -22,8 +30,14 @@ __all__ = [
     "Device",
     "DnsLog",
     "EnrollmentToken",
+    "MdmCommand",
+    "MdmInstalledApp",
+    "MdmInventory",
+    "MdmProfile",
     "PasskeyChallenge",
     "PasskeyCredential",
+    "RepairJob",
+    "RepairToken",
     "Schedule",
     "ScreenTimeEntry",
     "ScreenTimeRequest",

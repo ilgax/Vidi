@@ -476,9 +476,77 @@
         "unknown": "Unknown"
       }
     },
+    "integrity": {
+      "title": "Integrity",
+      "description": "Server-verified Google Play Integrity state. This is a separate trust signal from the protection health reported by the app itself.",
+      "never_ran": "No integrity verification has been recorded for this device yet.",
+      "app_label": "App",
+      "device_label": "Device",
+      "last_verified": "Last verified",
+      "last_attempted": "Last attempt",
+      "error_category": "Recent failure",
+      "states": {
+        "trusted": "Trusted",
+        "untrusted": "Untrusted",
+        "unavailable": "Unavailable",
+        "unknown": "Unknown"
+      },
+      "app_recognition": {
+        "PLAY_RECOGNIZED": "Verified",
+        "UNRECOGNIZED_VERSION": "Unrecognized",
+        "UNKNOWN": "Unknown",
+        "UNEVALUATED": "Not evaluated",
+        "": "Unknown"
+      },
+      "errors": {
+        "google_api_unavailable": "Google's integrity service could not be reached",
+        "challenge_expired": "Verification expired before completing",
+        "challenge_already_used": "Verification was replayed",
+        "challenge_invalid": "Verification challenge was invalid",
+        "request_hash_mismatch": "Verification request did not match",
+        "package_mismatch": "App package did not match",
+        "stale_token": "Verification was stale",
+        "app_unrecognized": "App is not Play-recognized",
+        "device_integrity_failed": "Device did not meet integrity requirements",
+        "token_or_package_missing": "Missing token or package"
+      },
+      "untrusted_note": "Client integrity could not be verified.",
+      "unavailable_note": "Client integrity could not be verified because Play Integrity could not be evaluated."
+    },
+    "ios": {
+      "title": "iOS Management",
+      "description": "Profiles installed through NanoMDM and the latest on-demand device inventory.",
+      "states": {
+        "enrolled": "Enrolled",
+        "removed": "Management removed"
+      },
+      "last_mdm_contact": "Last MDM contact",
+      "os_version": "OS version",
+      "battery": "Battery",
+      "available_storage": "Available storage",
+      "inventory_timestamp": "Inventory captured",
+      "profiles_title": "Vidi Managed Profiles",
+      "profiles_none": "No profile inventory has been received yet.",
+      "profile_states": {
+        "current": "Installed",
+        "missing": "Missing",
+        "outdated": "Outdated",
+        "unknown": "Not verified"
+      },
+      "refresh_status": "Refresh iOS Status",
+      "refresh_apps": "Refresh Installed Apps",
+      "reconcile": "Reconcile Vidi Profiles",
+      "working": "Working…",
+      "apps_title": "Installed Apps (on-demand)",
+      "apps_none": "No app inventory has been requested yet.",
+      "status_queued": "iOS status refresh queued; the device will report on its next check-in.",
+      "apps_queued": "App inventory refresh queued.",
+      "reconcile_done": "Profile reconciliation queued.",
+      "err_action": "Failed to run the iOS action.",
+      "err_apps": "Failed to load installed apps."
+    },
     "screen_time": {
-      "title": "Screen Time",
-      "privacy": "Collected only when you request it; Vidi uploads aggregate foreground duration, never raw usage events.",
+      "title": "Screen Time",      "privacy": "Collected only when you request it; Vidi uploads aggregate foreground duration, never raw usage events.",
       "request": "Request Screen Time",
       "refresh": "Refresh Screen Time",
       "requesting": "Requesting…",

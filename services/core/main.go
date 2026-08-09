@@ -97,6 +97,8 @@ func main() {
 
 	monitor.Start(bgCtx)
 	intel.StartCleanup(bgCtx)
+	api.StartIntegrityCleanup(bgCtx.Done())
+	api.StartRepairJobExpiry(bgCtx.Done())
 
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -133,6 +135,8 @@ func main() {
 		r.Post("/api/mdm/checkin/devmode", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDevMode))
 		r.Post("/api/mdm/devportal/passphrase", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDevPortalPassphrase))
 		r.Post("/api/mdm/devportal/auth", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDevPortalAuth))
+		r.Post("/api/mdm/integrity/challenge", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleIntegrityChallenge))
+		r.Post("/api/mdm/integrity/verify", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleIntegrityVerify))
 		r.Get("/api/mdm/profile/{token}", api.HandleMdmProfile)
 		r.Post("/internal/broadcast", api.HandleInternalBroadcast)
 		r.Post("/internal/device/{id}/lock", api.HandleInternalDeviceLock)
@@ -151,6 +155,10 @@ func main() {
 		r.Delete("/api/teacher/devices/{id}", api.HandleTeacherDeleteDevice)
 		r.Post("/api/teacher/devices/{id}/lock", api.HandleTeacherLockDevice)
 		r.Post("/api/teacher/devices/{id}/unlock", api.HandleTeacherUnlockDevice)
+		r.Post("/api/teacher/devices/{id}/ios/refresh", api.HandleTeacherRefreshIOSStatus)
+		r.Post("/api/teacher/devices/{id}/ios/apps/refresh", api.HandleTeacherRefreshIOSApps)
+		r.Post("/api/teacher/devices/{id}/ios/reconcile", api.HandleTeacherReconcileIOSProfiles)
+		r.Get("/api/teacher/devices/{id}/ios/apps", api.HandleTeacherListIOSApps)
 		r.Get("/api/teacher/devices/{id}/screen-time", api.HandleTeacherGetScreenTime)
 		r.Post("/api/teacher/devices/{id}/screen-time/requests", api.HandleTeacherCreateScreenTimeRequest)
 		r.Get("/api/teacher/devices/{id}/user-switches", api.HandleTeacherGetUserSwitches)
@@ -175,6 +183,17 @@ func main() {
 
 	// Enrollment — no auth; short-lived token is the credential
 	r.Post("/api/mdm/enroll", api.WithRateLimit(api.RateLimitIP(enrollLimiter), api.HandleEnroll))
+
+	// Public Fix Issue page (Web Clip target) + device-scoped repair API.
+	// The browser's repair token is the only credential; NanoMDM stays
+	// server-side. Rate limiting is keyed on the Web Clip token or its path.
+	repairLimiter := api.NewDeviceRateLimiter(10, 20)
+	r.Group(func(r chi.Router) {
+		r.Use(api.RateLimitRepairToken(repairLimiter))
+		r.Get("/fix-issue/{token}", api.HandleFixIssuePage)
+		r.Post("/fix-issue/api/jobs", api.HandleFixIssueCreateJob)
+		r.Get("/fix-issue/api/jobs/{id}", api.HandleFixIssueGetJob)
+	})
 
 	r.Get("/api/ws", api.HandleWebSocket)
 

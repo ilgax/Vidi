@@ -41,7 +41,18 @@ func envOr(key, def string) string {
 type MdmEvent struct {
 	Topic            string              `json:"topic"`
 	CheckinEvent     *MdmEnrollmentEvent `json:"checkin_event"`
-	AcknowledgeEvent *MdmEnrollmentEvent `json:"acknowledge_event"`
+	AcknowledgeEvent *MdmAcknowledgeInfo `json:"acknowledge_event"`
+}
+
+type MdmAcknowledgeInfo struct {
+	CommandUUID  *string `json:"command_uuid,omitempty"`
+	Status       string  `json:"status,omitempty"`
+	RawPayload   string  `json:"raw_payload,omitempty"`
+	EnrollmentID string  `json:"enrollment_id,omitempty"`
+	UDID         string  `json:"udid,omitempty"`
+	IDs          *struct {
+		ID string `json:"id"`
+	} `json:"ids,omitempty"`
 }
 
 type MdmEnrollmentEvent struct {
@@ -53,10 +64,24 @@ func (e MdmEvent) enrollmentID() string {
 	if e.CheckinEvent != nil && e.CheckinEvent.EnrollmentID != "" {
 		return e.CheckinEvent.EnrollmentID
 	}
+	if e.CheckinEvent != nil && e.CheckinEvent.UDID != "" {
+		return e.CheckinEvent.UDID
+	}
 	if e.AcknowledgeEvent != nil && e.AcknowledgeEvent.EnrollmentID != "" {
 		return e.AcknowledgeEvent.EnrollmentID
 	}
+	if e.AcknowledgeEvent != nil && e.AcknowledgeEvent.UDID != "" {
+		return e.AcknowledgeEvent.UDID
+	}
+	if e.AcknowledgeEvent != nil && e.AcknowledgeEvent.IDs != nil && e.AcknowledgeEvent.IDs.ID != "" {
+		return e.AcknowledgeEvent.IDs.ID
+	}
 	return ""
+}
+
+func (e MdmEvent) isCommandResult() bool {
+	return e.AcknowledgeEvent != nil &&
+		(e.AcknowledgeEvent.CommandUUID != nil || e.AcknowledgeEvent.RawPayload != "")
 }
 
 // verifyWebhookSignature validates the X-Hmac-Signature header sent by NanoMDM.
@@ -98,9 +123,11 @@ func verifyWebhookSignature(w http.ResponseWriter, r *http.Request) ([]byte, boo
 func HandleMdmEvent(w http.ResponseWriter, r *http.Request) {
 	limitBody(w, r, 65536)
 
-	if _, ok := verifyWebhookSignature(w, r); !ok {
+	raw, ok := verifyWebhookSignature(w, r)
+	if !ok {
 		return
 	}
+	r.Body = io.NopCloser(bytes.NewReader(raw))
 
 	var event MdmEvent
 	if err := json.NewDecoder(r.Body).Decode(&event); err != nil {
@@ -115,25 +142,31 @@ func HandleMdmEvent(w http.ResponseWriter, r *http.Request) {
 	switch event.Topic {
 	case "mdm.Authenticate":
 		if udid == "" {
-			http.Error(w, "missing check-in enrollment_id", http.StatusBadRequest)
+			http.Error(w, "missing device identifier", http.StatusBadRequest)
 			return
 		}
 		processErr = handleAuthenticate(ctx, udid)
 	case "mdm.TokenUpdate":
 		if udid == "" {
-			http.Error(w, "missing check-in enrollment_id", http.StatusBadRequest)
+			http.Error(w, "missing device identifier", http.StatusBadRequest)
 			return
 		}
 		processErr = handleTokenUpdate(ctx, udid)
 	case "mdm.Connect":
-		if udid == "" {
-			http.Error(w, "missing acknowledge enrollment_id", http.StatusBadRequest)
+		// Command results (mdm.Connect with an acknowledge_event carrying a
+		// command_uuid) are parsed against the raw payload; the old flat
+		// heartbeat path remains for check-ins without command reports.
+		if event.isCommandResult() {
+			processErr = handleAcknowledge(ctx, raw)
+		} else if udid == "" {
+			http.Error(w, "missing device identifier", http.StatusBadRequest)
 			return
+		} else {
+			processErr = handleConnect(ctx, udid, requestClientIP(r))
 		}
-		processErr = handleConnect(ctx, udid, requestClientIP(r))
 	case "mdm.CheckOut":
 		if udid == "" {
-			http.Error(w, "missing check-in enrollment_id", http.StatusBadRequest)
+			http.Error(w, "missing device identifier", http.StatusBadRequest)
 			return
 		}
 		processErr = handleCheckOut(ctx, udid)
@@ -179,7 +212,7 @@ func HandleInternalDeviceLock(w http.ResponseWriter, r *http.Request) {
 		// next check-in. Delivery is not confirmed by enqueueing alone, so the
 		// dashboard keeps showing pending reconciliation until the device
 		// applies the lock command.
-		if err := enqueueIOSDeviceLock(r.Context(), udid); err != nil {
+		if err := enqueueIOSDeviceLock(r.Context(), deviceID, udid, "", ""); err != nil {
 			slog.Error("mdm lock: enqueue failed", "udid", udid, "err", err)
 			http.Error(w, "mdm fail", http.StatusInternalServerError)
 			return
@@ -287,6 +320,14 @@ func handleAuthenticate(ctx context.Context, udid string) error {
 }
 
 func handleTokenUpdate(ctx context.Context, udid string) error {
+	var deviceID uuid.UUID
+	err := db.Pool.QueryRow(ctx,
+		`SELECT id FROM devices WHERE udid = $1`, udid,
+	).Scan(&deviceID)
+	if err != nil {
+		return fmt.Errorf("find device for token update: %w", err)
+	}
+
 	tag, err := db.Pool.Exec(ctx,
 		"UPDATE devices SET last_checkin = $1, status = CASE WHEN status = 'removed' THEN 'active' ELSE status END WHERE udid = $2",
 		time.Now(), udid,
@@ -298,7 +339,49 @@ func handleTokenUpdate(ctx context.Context, udid string) error {
 	if tag.RowsAffected() != 1 {
 		return fmt.Errorf("update token heartbeat: device not found")
 	}
+
+	// Once the device has completed the initial TokenUpdate, ensure the
+	// Vidi Repair Web Clip profile is installed through NanoMDM. The install
+	// is a separate managed profile, never part of the bootstrap profile.
+	ensureWebClipInstalled(ctx, deviceID, udid)
+
 	return nil
+}
+
+// ensureWebClipInstalled enqueues the Web Clip profile for a freshly
+// enrolled device unless an equivalent install is already in flight. It
+// never blocks TokenUpdate processing (errors are logged only).
+func ensureWebClipInstalled(ctx context.Context, deviceID uuid.UUID, enrollmentID string) {
+	exists, err := pendingCommandExists(ctx, deviceID, CommandPurposeWebClipInstall, "com.vidi.repair.webclip")
+	if err != nil || exists {
+		return
+	}
+	state, err := profileStateFor(ctx, deviceID, "com.vidi.repair.webclip")
+	if err != nil {
+		return
+	}
+	if state == profileStateCurrent {
+		// A current profile already carries the repair URL. Keep it stable
+		// across repeated TokenUpdate events; only rebuild when the stored
+		// capability is no longer active.
+		if token, err := recoverRepairTokenFromCommand(ctx, deviceID); err != nil || token != "" {
+			return
+		}
+	}
+	repairURL, err := repairURLForDevice(ctx, deviceID)
+	if err != nil {
+		slog.Error("mdm tokenupdate: repair URL failed", "device_id", deviceID, "err", err)
+		return
+	}
+	desired := desiredProfiles()[0]
+	command, err := InstallProfileCommandPlistOrBuild(desired, repairURL)
+	if err != nil {
+		slog.Error("mdm tokenupdate: web clip build failed", "device_id", deviceID, "err", err)
+		return
+	}
+	if _, err := enqueueCommand(ctx, deviceID, enrollmentID, command, desired.Purpose, desired.Identifier); err != nil {
+		slog.Warn("mdm tokenupdate: web clip enqueue failed", "device_id", deviceID, "err", err)
+	}
 }
 
 func handleConnect(ctx context.Context, udid string, forwardedIP string) error {
@@ -319,16 +402,18 @@ func handleConnect(ctx context.Context, udid string, forwardedIP string) error {
 	}
 
 	ip := normalizedClientIP(forwardedIP)
+	pool := dbForContext(ctx)
 	if ip != "" {
 		SafeGo(func() {
 			bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
+			bgCtx = withDBPool(bgCtx, pool)
 			info, err := intel.Lookup(bgCtx, ip)
 			if err != nil {
 				slog.Error("mdm connect: IP lookup failed", "ip", ip, "err", err)
 			}
 			if info != nil {
-				_, dberr := db.Pool.Exec(bgCtx,
+				_, dberr := dbForContext(bgCtx).Exec(bgCtx,
 					"UPDATE devices SET last_ip = $1, last_asn = $2, last_ip_type = $3 WHERE id = $4",
 					ip, info.ASN, info.IPType, deviceID,
 				)

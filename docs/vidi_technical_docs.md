@@ -30,9 +30,11 @@ Vidi follows a **Service-Oriented Architecture** split by traffic frequency:
 All high-frequency, latency-sensitive paths run in the Go **Core** service:
 * **Teacher API** — (`/api/teacher/devices`, `/api/teacher/blocks`, `/api/teacher/alerts`, `/api/teacher/maintenance`) and Android enrollment now run entirely in Go.
 * **`POST /api/dns/log`** — DNS log ingestion with async IP intelligence lookup
-* **`POST /api/mdm/event`** — NanoMDM webhook handler (Authenticate, TokenUpdate, Connect, CheckOut)
+* **`POST /api/mdm/event`** — NanoMDM webhook handler (Authenticate, TokenUpdate, Connect, CheckOut, and MDM command results correlated by CommandUUID)
 * **`GET /api/ws`** — WebSocket connections with JWT Bearer token auth and user active-status verification via query param
-* **`GET /api/mdm/profile/{token}`** — iOS `.mobileconfig` enrollment profile generation
+* **`GET /api/mdm/profile/{token}`** — iOS `.mobileconfig` enrollment profile generation (MDM + managed DoH + PKCS#12 identity in one manually installed profile; `SignMessage` omitted for cert-header auth)
+* **Public Fix Issue page** — `GET /fix-issue/{token}` (Web Clip target), `POST /fix-issue/api/jobs`, `GET /fix-issue/api/jobs/{id}` — device-scoped repair workflow for the MDM-installed Vidi Web Clip
+* **Teacher iOS endpoints** — `POST /api/teacher/devices/{id}/ios/refresh`, `.../ios/apps/refresh`, `.../ios/reconcile`, `GET .../ios/apps`
 * **Background monitor** — 1-minute scan loop: checks device removal timeouts, scores DNS silence, pokes silent devices (iOS APNS via NanoMDM, Android FCM via local Firebase Admin SDK)
 * **Scoring engine** — inline on every checkin/DNS-log/MDM-connect: IP type analysis, foreign country detection, DNS silence during active hours, and idempotent prior-alert stacking. Alerts fire in-process, broadcast instantly via WebSocket, and push via Firebase Admin SDK.
 * **Device lock/unlock** — iOS: MDM `DeviceLock` command via NanoMDM. Android: FCM silent push via Firebase Admin SDK.
@@ -46,12 +48,18 @@ Vidi supports remote locking for both platforms:
 
 ## 3. Database Schema
 
-Tables are managed via **Alembic (Python)** and squashed into a clean `v1_initial` schema for production.
+Tables are managed via **Alembic (Python)** and squashed into a clean `v1_initial` schema for production. The iOS device-management tables are **Core-owned** and created idempotently at Core startup by a versioned migration ledger (`publish_schema_migrations`); the Python models mirror them for tooling/autogenerate stability.
 
 *   **`dns_logs`**: Stored as a **TimescaleDB Hypertable** for 1-year data retention with efficient compression.
 *   **`system_settings`**: Stores global flags like **Maintenance Mode**.
 *   **`devices`**: Tracks `locked_until` timestamps for remote management.
+*   **`mdm_commands`**: one row per NanoMDM command (CommandUUID, purpose, state machine, timestamps, error) for webhook correlation and duplicate suppression.
+*   **`mdm_inventory` / `mdm_installed_apps`**: latest on-demand DeviceInformation / InstalledApplicationList snapshots per device.
+*   **`mdm_profiles`**: presence/version of Vidi's desired profiles per device, derived from ProfileList reports.
+*   **`repair_tokens` / `repair_jobs`**: Fix Issue capability tokens (SHA-256 hashes only) and the repair workflow state machine.
 *   **Performance Indexes**: Target indexes on foreign keys (`alerts.device_id`, `block_rules.student_id`, `block_rules.created_by`, `devices.student_id`) to accelerate dashboard loading and monitoring checks.
+
+See [ios-client.md](ios-client.md) for the full server-driven iOS client architecture and the manual first-enrollment verification steps.
 
 ---
 

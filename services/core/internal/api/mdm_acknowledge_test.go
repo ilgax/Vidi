@@ -1,0 +1,514 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"core/internal/db"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// ── Real NanoMDM v0.9.0 command-report fixtures ──────────────────────────────
+//
+// These payloads mirror service/webhook/testdata/DeviceInformation.1.json
+// and the shape produced by webhook.CommandAndReportResults at the pinned
+// commit: {"acknowledge_event":{...,"raw_payload":"base64(plist)",
+// "status":"Acknowledged"},...} with topic "mdm.Connect".
+
+func ackEventBody(commandUUID, status, rawPlist string, withCommandUUID bool) string {
+	uuidField := ""
+	if withCommandUUID {
+		uuidField = fmt.Sprintf(`"command_uuid":"%s",`, commandUUID)
+	}
+	return fmt.Sprintf(`{
+		"acknowledge_event": {
+			%s
+			"ids":{"id":"66ADE930-5FDF-5EC4-8429-15640684C489","type":"Device"},
+			"raw_payload":"%s",
+			"status":%q
+		},
+		"created_at":"2026-08-08T00:00:00Z",
+		"event_id":"fixture-1",
+		"topic":"mdm.Connect"
+	}`, uuidField, base64.StdEncoding.EncodeToString([]byte(rawPlist)), status)
+}
+
+func deviceInformationReport(commandUUID string) string {
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CommandUUID</key>
+	<string>` + commandUUID + `</string>
+	<key>QueryResponses</key>
+	<dict>
+		<key>DeviceName</key>
+		<string>Test iPad</string>
+		<key>OSVersion</key>
+		<string>17.5.1</string>
+		<key>BuildVersion</key>
+		<string>21F90</string>
+		<key>ModelName</key>
+		<string>iPad</string>
+		<key>Model</key>
+		<string>iPad11,6</string>
+		<key>BatteryLevel</key>
+		<integer>84</integer>
+		<key>DeviceCapacity</key>
+		<real>109.0</real>
+		<key>AvailableDeviceCapacity</key>
+		<real>41.7</real>
+	</dict>
+	<key>RequestType</key>
+	<string>DeviceInformation</string>
+	<key>Status</key>
+	<string>Acknowledged</string>
+	<key>UDID</key>
+	<string>66ADE930-5FDF-5EC4-8429-15640684C489</string>
+</dict>
+</plist>`
+}
+
+func profileListReport(commandUUID string, profiles ...string) string {
+	var inner strings.Builder
+	for _, ident := range profiles {
+		inner.WriteString(`<dict>
+			<key>ProfileIdentifier</key>
+			<string>` + ident + `</string>
+			<key>ProfileDisplayName</key>
+			<string>` + ident + `</string>
+			<key>ProfileVersion</key>
+			<integer>1</integer>
+		</dict>`)
+	}
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CommandUUID</key>
+	<string>` + commandUUID + `</string>
+	<key>Profiles</key>
+	<array>` + inner.String() + `</array>
+	<key>RequestType</key>
+	<string>ProfileList</string>
+	<key>Status</key>
+	<string>Acknowledged</string>
+	<key>UDID</key>
+	<string>66ADE930-5FDF-5EC4-8429-15640684C489</string>
+</dict>
+</plist>`
+}
+
+func installProfileReport(commandUUID string) string {
+	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CommandUUID</key><string>%s</string>
+<key>RequestType</key><string>InstallProfile</string>
+<key>Status</key><string>Acknowledged</string>
+</dict></plist>`, commandUUID)
+}
+
+func installedAppsReport(commandUUID string) string {
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CommandUUID</key>
+	<string>` + commandUUID + `</string>
+	<key>InstalledApplicationList</key>
+	<array>
+		<dict>
+			<key>Identifier</key>
+			<string>com.apple.mobilesafari</string>
+			<key>Name</key>
+			<string>Safari</string>
+			<key>ShortVersion</key>
+			<string>17.5</string>
+			<key>Version</key>
+			<string>617.5</string>
+		</dict>
+	</array>
+	<key>RequestType</key>
+	<string>InstalledApplicationList</string>
+	<key>Status</key>
+	<string>Acknowledged</string>
+</dict>
+</plist>`
+}
+
+func errorReport(commandUUID string) string {
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CommandUUID</key>
+	<string>` + commandUUID + `</string>
+	<key>ErrorChain</key>
+	<array>
+		<dict>
+			<key>ErrorCode</key>
+			<integer>-100</integer>
+			<key>ErrorDomain</key>
+			<string>MCPErrorDomain</string>
+			<key>LocalizedDescription</key>
+			<string>Profile install failed</string>
+		</dict>
+	</array>
+	<key>RequestType</key>
+	<string>InstallProfile</string>
+	<key>Status</key>
+	<string>Error</string>
+</dict>
+</plist>`
+}
+
+func notNowReport(commandUUID string) string {
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CommandUUID</key>
+	<string>` + commandUUID + `</string>
+	<key>RequestType</key>
+	<string>ProfileList</string>
+	<key>Status</key>
+	<string>NotNow</string>
+</dict>
+</plist>`
+}
+
+// commandRowID returns the device_id/uuid used by test mocks for a command.
+func trackCommandRow(deviceID uuid.UUID, commandUUID string, purpose string) mdmCommandRow {
+	return mdmCommandRow{
+		ID:                uuid.New(),
+		DeviceID:          deviceID,
+		EnrollmentID:      "66ADE930-5FDF-5EC4-8429-15640684C489",
+		CommandUUID:       uuid.MustParse(commandUUID),
+		RequestType:       "ProfileList",
+		Purpose:           purpose,
+		ProfileIdentifier: "com.vidi.repair.webclip",
+		Plist:             string(ProfileListCommandPlist()),
+		State:             CommandStatePending,
+		CreatedAt:         time.Now(),
+	}
+}
+
+// mockAckPool returns a MockDB wired for handleAcknowledge + follow-up.
+func mockAckPool(deviceID uuid.UUID, commandUUID string, purpose string) *MockDB {
+	mock := &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			switch {
+			case strings.Contains(sql, "FROM mdm_commands WHERE command_uuid"):
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					row := trackCommandRow(deviceID, commandUUID, purpose)
+					*dest[0].(*uuid.UUID) = row.ID
+					*dest[1].(*uuid.UUID) = row.DeviceID
+					*dest[2].(*string) = row.EnrollmentID
+					*dest[3].(*uuid.UUID) = row.CommandUUID
+					*dest[4].(*string) = row.RequestType
+					*dest[5].(*string) = row.Purpose
+					*dest[6].(*string) = row.ProfileIdentifier
+					*dest[7].(*string) = row.Plist
+					*dest[8].(*string) = row.State
+					*dest[9].(*time.Time) = row.CreatedAt
+					*dest[10].(**time.Time) = nil
+					*dest[11].(*string) = ""
+					return nil
+				}}
+			}
+			return &MockRow{}
+		},
+		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			return pgconn.NewCommandTag("OK"), nil
+		},
+	}
+	return mock
+}
+
+func TestHandleAcknowledge_AcknowledgedCompletesCommand(t *testing.T) {
+	deviceID := uuid.New()
+	commandUUID := uuid.New().String()
+	old := db.Pool
+	db.Pool = mockAckPool(deviceID, commandUUID, CommandPurposeProfileList)
+	defer func() { db.Pool = old }()
+
+	updated := false
+	db.Pool.(*MockDB).ExecFunc = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "UPDATE mdm_commands") && len(args) > 0 && args[0] == CommandStateAcked {
+			updated = true
+		}
+		return pgconn.NewCommandTag("OK"), nil
+	}
+
+	body := ackEventBody(commandUUID, "Acknowledged", profileListReport(commandUUID), true)
+	err := handleAcknowledge(context.Background(), []byte(body))
+	require.NoError(t, err)
+	assert.True(t, updated, "acknowledged command must be marked acknowledged")
+}
+
+func TestHandleAcknowledge_ErrorRecordsFailure(t *testing.T) {
+	deviceID := uuid.New()
+	commandUUID := uuid.New().String()
+	old := db.Pool
+	db.Pool = mockAckPool(deviceID, commandUUID, CommandPurposeWebClipInstall)
+	defer func() { db.Pool = old }()
+
+	var failedMessage string
+	db.Pool.(*MockDB).ExecFunc = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "UPDATE mdm_commands") && len(args) > 0 && args[0] == CommandStateFailed {
+			failedMessage = args[1].(string)
+		}
+		return pgconn.NewCommandTag("OK"), nil
+	}
+
+	body := ackEventBody(commandUUID, "Error", errorReport(commandUUID), true)
+	require.NoError(t, handleAcknowledge(context.Background(), []byte(body)))
+	assert.Contains(t, failedMessage, "Profile install failed")
+}
+
+func TestHandleAcknowledge_NotNowIsNotSuccess(t *testing.T) {
+	deviceID := uuid.New()
+	commandUUID := uuid.New().String()
+	old := db.Pool
+	db.Pool = mockAckPool(deviceID, commandUUID, CommandPurposeProfileList)
+	defer func() { db.Pool = old }()
+
+	var notNow bool
+	db.Pool.(*MockDB).ExecFunc = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "UPDATE mdm_commands") && len(args) > 0 && args[0] == CommandStateNotNow {
+			notNow = true
+		}
+		return pgconn.NewCommandTag("OK"), nil
+	}
+
+	body := ackEventBody(commandUUID, "NotNow", notNowReport(commandUUID), true)
+	require.NoError(t, handleAcknowledge(context.Background(), []byte(body)))
+	assert.True(t, notNow, "NotNow must persist as not_now, never acknowledged")
+}
+
+func TestHandleAcknowledge_UnknownUUIDWithoutCommandIsSkipped(t *testing.T) {
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	body := ackEventBody(uuid.New().String(), "Acknowledged", profileListReport(uuid.New().String()), true)
+	require.NoError(t, handleAcknowledge(context.Background(), []byte(body)))
+}
+
+func TestHandleAcknowledge_MalformedPayloadRejected(t *testing.T) {
+	old := db.Pool
+	db.Pool = &MockDB{}
+	defer func() { db.Pool = old }()
+
+	body := `{"acknowledge_event":{"command_uuid":"x","raw_payload":"not-base64","status":"Acknowledged"},"topic":"mdm.Connect"}`
+	err := handleAcknowledge(context.Background(), []byte(body))
+	assert.Error(t, err)
+}
+
+func TestHandleAcknowledge_DeviceInformationPersistsInventory(t *testing.T) {
+	deviceID := uuid.New()
+	commandUUID := uuid.New().String()
+
+	var upserted bool
+	mock := mockAckPool(deviceID, commandUUID, CommandPurposeDeviceInformation)
+	mock.ExecFunc = func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "INSERT INTO mdm_inventory") {
+			upserted = true
+		}
+		return pgconn.NewCommandTag("OK"), nil
+	}
+	pool := db.Pool
+	db.Pool = mock
+	defer func() { db.Pool = pool }()
+
+	report, err := parseCommandReport(base64.StdEncoding.EncodeToString([]byte(deviceInformationReport(commandUUID))))
+	require.NoError(t, err)
+	require.NoError(t, ackFollowUp(context.Background(), trackCommandRow(deviceID, commandUUID, CommandPurposeDeviceInformation), report))
+	assert.True(t, upserted, "DeviceInformation ack must persist inventory")
+}
+
+func TestHandleAcknowledge_ProfileListPersistsAndReconciles(t *testing.T) {
+	deviceID := uuid.New()
+	commandUUID := uuid.New().String()
+
+	profileUpsert := false
+	displayName := ""
+	mock := mockAckPool(deviceID, commandUUID, CommandPurposeProfileList)
+	mock.ExecFunc = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+		t.Logf("exec: %.80s", sql)
+		if strings.Contains(sql, "INSERT INTO mdm_profiles") {
+			profileUpsert = true
+			if len(args) > 2 {
+				displayName, _ = args[2].(string)
+			}
+		}
+		return pgconn.NewCommandTag("OK"), nil
+	}
+
+	report, err := parseCommandReport(base64.StdEncoding.EncodeToString([]byte(
+		profileListReport(commandUUID, "com.vidi.repair.webclip", "example.com.profile"))))
+	require.NoError(t, err)
+	pool := db.Pool
+	db.Pool = mock
+	defer func() { db.Pool = pool }()
+
+	require.NoError(t, ackFollowUp(context.Background(), trackCommandRow(deviceID, commandUUID, CommandPurposeProfileList), report))
+	assert.True(t, profileUpsert)
+	assert.Equal(t, "example.com.profile", displayName)
+}
+
+func TestHandleAcknowledge_InstalledAppsPersist(t *testing.T) {
+	deviceID := uuid.New()
+	commandUUID := uuid.New().String()
+
+	deleted := false
+	upserted := false
+	mock := mockAckPool(deviceID, commandUUID, CommandPurposeInstalledAppList)
+	mock.QueryFunc = func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+		return &FuncRows{}, nil
+	}
+	mock.ExecFunc = func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "DELETE FROM mdm_installed_apps") {
+			deleted = true
+		}
+		if strings.Contains(sql, "INSERT INTO mdm_installed_apps") {
+			upserted = true
+		}
+		return pgconn.NewCommandTag("OK"), nil
+	}
+	pool := db.Pool
+	db.Pool = mock
+	defer func() { db.Pool = pool }()
+
+	report, err := parseCommandReport(base64.StdEncoding.EncodeToString([]byte(installedAppsReport(commandUUID))))
+	require.NoError(t, err)
+	require.NoError(t, ackFollowUp(context.Background(), trackCommandRow(deviceID, commandUUID, CommandPurposeInstalledAppList), report))
+	assert.True(t, deleted)
+	assert.True(t, upserted)
+}
+
+func TestHandleAcknowledge_EmptyInstalledAppsClearsInventory(t *testing.T) {
+	deviceID := uuid.New()
+	commandUUID := uuid.New().String()
+	deleted := false
+	mock := mockAckPool(deviceID, commandUUID, CommandPurposeInstalledAppList)
+	mock.QueryFunc = func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+		return &FuncRows{}, nil
+	}
+	mock.ExecFunc = func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "DELETE FROM mdm_installed_apps") {
+			deleted = true
+		}
+		return pgconn.NewCommandTag("OK"), nil
+	}
+	old := db.Pool
+	db.Pool = mock
+	defer func() { db.Pool = old }()
+
+	report, err := parseCommandReport(base64.StdEncoding.EncodeToString([]byte(installedAppsReport(commandUUID))))
+	require.NoError(t, err)
+	require.NoError(t, ackFollowUp(context.Background(), trackCommandRow(deviceID, commandUUID, CommandPurposeInstalledAppList), report))
+	assert.True(t, deleted)
+}
+
+func TestHandleAcknowledge_WebClipInstallQueuesProfileVerification(t *testing.T) {
+	stubNanoEnqueue(t)
+	deviceID := uuid.New()
+	commandUUID := uuid.New().String()
+	verificationQueued := false
+	mock := mockAckPool(deviceID, commandUUID, CommandPurposeWebClipInstall)
+	mock.ExecFunc = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "INSERT INTO mdm_commands") && len(args) > 5 && args[5] == CommandPurposeProfileList {
+			verificationQueued = true
+		}
+		return pgconn.NewCommandTag("OK"), nil
+	}
+	old := db.Pool
+	db.Pool = mock
+	defer func() { db.Pool = old }()
+
+	body := ackEventBody(commandUUID, "Acknowledged", installProfileReport(commandUUID), true)
+	require.NoError(t, handleAcknowledge(context.Background(), []byte(body)))
+	assert.True(t, verificationQueued)
+}
+
+// ── End-to-end webhook + real fixtures through the HTTP handler ──────────────
+
+func TestHandleMdmEvent_CommandResult_ValidFixture(t *testing.T) {
+	oldKey := nanomdmWebhookKey
+	nanomdmWebhookKey = "secret"
+	defer func() { nanomdmWebhookKey = oldKey }()
+
+	deviceID := uuid.New()
+	commandUUID := uuid.New().String()
+	fmt.Println(deviceID, commandUUID)
+
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "FROM mdm_commands WHERE command_uuid") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					row := trackCommandRow(deviceID, commandUUID, CommandPurposeDeviceInformation)
+					*dest[0].(*uuid.UUID) = row.ID
+					*dest[1].(*uuid.UUID) = row.DeviceID
+					*dest[2].(*string) = row.EnrollmentID
+					*dest[3].(*uuid.UUID) = row.CommandUUID
+					*dest[4].(*string) = "DeviceInformation"
+					*dest[5].(*string) = row.Purpose
+					*dest[6].(*string) = row.ProfileIdentifier
+					*dest[7].(*string) = row.Plist
+					*dest[8].(*string) = row.State
+					*dest[9].(*time.Time) = row.CreatedAt
+					*dest[10].(**time.Time) = nil
+					*dest[11].(*string) = ""
+					return nil
+				}}
+			}
+			return &MockRow{}
+		},
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			return pgconn.NewCommandTag("OK"), nil
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	body := ackEventBody(commandUUID, "Acknowledged", deviceInformationReport(commandUUID), true)
+	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event", bytes.NewReader([]byte(body)))
+	mdmWebhookSig(req, body, "secret")
+	rec := httptest.NewRecorder()
+	HandleMdmEvent(rec, req)
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+}
+
+func TestHandleMdmEvent_CommandResult_InvalidHmacRejected(t *testing.T) {
+	oldKey := nanomdmWebhookKey
+	nanomdmWebhookKey = "secret"
+	defer func() { nanomdmWebhookKey = oldKey }()
+
+	body := ackEventBody(uuid.New().String(), "Acknowledged", profileListReport(uuid.New().String()), true)
+	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event", bytes.NewReader([]byte(body)))
+	// Deliberately wrong signature.
+	mdmWebhookSig(req, body, "wrong")
+	rec := httptest.NewRecorder()
+	HandleMdmEvent(rec, req)
+
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+}

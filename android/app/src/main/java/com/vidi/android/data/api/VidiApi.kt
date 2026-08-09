@@ -48,4 +48,12 @@ interface VidiApi {
 
     @POST("/api/mdm/devportal/auth")
     suspend fun devPortalAuth(@Body body: DevPortalAuthRequest): Response<DataResponse<DevPortalAuthResponse>>
+
+    @POST("/api/mdm/integrity/challenge")
+    suspend fun getIntegrityChallenge(): Response<DataResponse<IntegrityChallengeResponse>>
+
+    @POST("/api/mdm/integrity/verify")
+    suspend fun submitIntegrityVerification(
+        @Body body: IntegrityVerifyRequest,
+    ): Response<DataResponse<IntegrityVerifyResponseData>>
 }

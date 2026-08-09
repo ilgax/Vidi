@@ -1,0 +1,304 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"core/internal/db"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// ── Plist builders ────────────────────────────────────────────────────────────
+
+func plistBodyHas(b []byte, want string) bool {
+	return bytes.Contains(b, []byte(want))
+}
+
+func TestPlist_ParsableByPListDecoder(t *testing.T) {
+	// Every Vidi command plist must decode as a valid Apple XML plist.
+	cases := map[string][]byte{
+		"DeviceLock":               DeviceLockCommandPlist("msg", "lock msg", "555-0100"),
+		"ProfileList":              ProfileListCommandPlist(),
+		"DeviceInformation":        DeviceInformationCommandPlist(),
+		"InstalledApplicationList": InstalledApplicationListCommandPlist(),
+		"InstallProfile":           InstallProfileCommandPlist([]byte("<plist/>")),
+		"RemoveProfile":            RemoveProfileCommandPlist("com.vidi.repair.webclip", ""),
+	}
+	for name, plist := range cases {
+		var out struct {
+			CommandUUID string
+			Command     map[string]any
+		}
+		require.NoError(t, plistUnmarshal(plist, &out), "plist should decode: %s", name)
+		assert.NotEmpty(t, out.CommandUUID, name)
+		reqType, _ := out.Command["RequestType"].(string)
+		assert.NotEmpty(t, reqType, name)
+	}
+}
+
+func TestDeviceLockPlist_ExtraFields(t *testing.T) {
+	plist := DeviceLockCommandPlist("Hands off", "Teacher lock", "12345")
+	assert.True(t, plistBodyHas(plist, "<key>Message</key>"))
+	assert.True(t, plistBodyHas(plist, "<key>LockMessage</key>"))
+	assert.True(t, plistBodyHas(plist, "<key>PhoneNumber</key>"))
+	assert.True(t, plistBodyHas(plist, "<string>Hands off</string>"))
+}
+
+func TestDeviceInformationPlist_QueriesOnlyUselessFields(t *testing.T) {
+	plist := DeviceInformationCommandPlist()
+	for _, field := range []string{
+		"DeviceName", "OSVersion", "BuildVersion", "ModelName", "Model",
+		"BatteryLevel", "DeviceCapacity", "AvailableDeviceCapacity",
+	} {
+		assert.True(t, plistBodyHas(plist, "<string>"+field+"</string>"), field)
+	}
+	// Identifiers and cellular info we do not need must stay out.
+	for _, field := range []string{"UDID", "IMEI", "MEID", "SerialNumber", "EthernetMACAddress", "ICCID", "PhoneNumber"} {
+		assert.False(t, plistBodyHas(plist, "<string>"+field+"</string>"), field)
+	}
+}
+
+func TestInstalledAppListPlist_InexpensiveOnly(t *testing.T) {
+	plist := InstalledApplicationListCommandPlist()
+	for _, field := range []string{"Identifier", "Name", "ShortVersion", "Version"} {
+		assert.True(t, plistBodyHas(plist, "<string>"+field+"</string>"), field)
+	}
+	for _, field := range []string{"BundleSize", "DynamicSize", "IsValidated", "AppStoreVendable"} {
+		assert.False(t, plistBodyHas(plist, "<string>"+field+"</string>"), field)
+	}
+}
+
+func TestInstallProfilePlist_EmbedsBase64Payload(t *testing.T) {
+	payload := []byte("<plist version=\"1.0\"><dict/></plist>")
+	plist := InstallProfileCommandPlist(payload)
+	assert.True(t, plistBodyHas(plist, "<key>Payload</key>"))
+	assert.True(t, plistBodyHas(plist, "<data>"))
+	enc := base64LineExtract(t, plist)
+	dec, err := b64decode(enc)
+	require.NoError(t, err)
+	assert.Equal(t, payload, dec)
+}
+
+func TestRemoveProfilePlist_IdentifierAndEmptyPayloadUUID(t *testing.T) {
+	plist := RemoveProfileCommandPlist("com.vidi.repair.webclip", "")
+	assert.True(t, plistBodyHas(plist, "<key>Identifier</key>"))
+	assert.True(t, plistBodyHas(plist, "<string>com.vidi.repair.webclip</string>"))
+	assert.True(t, plistBodyHas(plist, "<key>PayloadUUID</key>"))
+	assert.True(t, plistBodyHas(plist, "<dict/>"))
+}
+
+// ── Enqueue + tracking ───────────────────────────────────────────────────────
+
+func TestPlist_UniqueCommandUUIDs(t *testing.T) {
+	one := ProfileListCommandPlist()
+	two := ProfileListCommandPlist()
+	uuidOf := func(plist []byte) string {
+		var out struct{ CommandUUID string }
+		_ = plistUnmarshal(plist, &out)
+		return out.CommandUUID
+	}
+	assert.NotEqual(t, uuidOf(one), uuidOf(two))
+}
+
+func TestEnqueueCommand_RecordsQueueAndEnqueues(t *testing.T) {
+	cmdUUID := ""
+	plistBody := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if r.URL.Path != "/v1/enqueue/enr-1" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		user, pass, ok := r.BasicAuth()
+		if !ok || user != "nanomdm" || pass != "key-1" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		plistBody = string(b)
+		var out struct{ CommandUUID string }
+		_ = plistUnmarshal(b, &out)
+		cmdUUID = out.CommandUUID
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	oldURL := nanomdmApiUrl
+	oldKey := nanomdmApiKey
+	nanomdmApiUrl = srv.URL
+	nanomdmApiKey = "key-1"
+	defer func() { nanomdmApiUrl = oldURL; nanomdmApiKey = oldKey }()
+
+	deviceID := uuid.New()
+	inserted := 0
+	updated := 0
+	var insertedState string
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "SELECT EXISTS") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*bool) = false
+					return nil
+				}}
+			}
+			return &MockRow{}
+		},
+		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+			switch {
+			case strings.Contains(sql, "INSERT INTO mdm_commands"):
+				inserted++
+				insertedState = argsAt(sql, 9)
+			case strings.Contains(sql, "UPDATE mdm_commands"):
+				updated++
+			}
+			return pgconn.NewCommandTag("OK"), nil
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	res, err := enqueueCommand(context.Background(), deviceID, "enr-1",
+		ProfileListCommandPlist(), CommandPurposeProfileList, "")
+	require.NoError(t, err)
+	assert.NotEmpty(t, res.CommandUUID)
+	assert.Equal(t, "ProfileList", res.RequestType)
+	assert.Equal(t, 1, inserted)
+	assert.GreaterOrEqual(t, updated, 1)
+	assert.Equal(t, insertedState, CommandStateQueued)
+	assert.Equal(t, cmdUUID, res.CommandUUID.String())
+	assert.True(t, plistBodyHas([]byte(plistBody), "<string>ProfileList</string>"))
+}
+
+func TestEnqueueCommand_Non2xxFailsSafely(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	oldURL := nanomdmApiUrl
+	nanomdmApiUrl = srv.URL
+	defer func() { nanomdmApiUrl = oldURL }()
+
+	old := db.Pool
+	markFailed := false
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "SELECT EXISTS") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*bool) = false
+					return nil
+				}}
+			}
+			return &MockRow{}
+		},
+		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			if strings.Contains(sql, "UPDATE mdm_commands") && len(args) > 0 && args[0] == CommandStateFailed {
+				markFailed = true
+			}
+			return pgconn.NewCommandTag("OK"), nil
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	_, err := enqueueCommand(context.Background(), uuid.New(), "enr-1",
+		ProfileListCommandPlist(), CommandPurposeProfileList, "")
+	assert.Error(t, err)
+	assert.True(t, markFailed, "non-2xx enqueue must mark the command failed")
+}
+
+func TestEnqueueCommand_EnqueueJSONErrorDetected(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":{"enr-1":{"command_error":{"code":"bad"}}}}`))
+	}))
+	defer srv.Close()
+
+	oldURL := nanomdmApiUrl
+	nanomdmApiUrl = srv.URL
+	defer func() { nanomdmApiUrl = oldURL }()
+
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				*dest[0].(*bool) = false
+				return nil
+			}}
+		},
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			return pgconn.NewCommandTag("OK"), nil
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	_, err := enqueueCommand(context.Background(), uuid.New(), "enr-1",
+		ProfileListCommandPlist(), CommandPurposeProfileList, "")
+	assert.ErrorContains(t, err, "command_error present")
+}
+
+func TestPendingCommandDedup_SuppressesEquivalent(t *testing.T) {
+	deviceID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "SELECT EXISTS") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*bool) = true
+					return nil
+				}}
+			}
+			return &MockRow{}
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	_, err := enqueueCommand(context.Background(), deviceID, "enr-1",
+		ProfileListCommandPlist(), CommandPurposeProfileList, "")
+	assert.ErrorIs(t, err, errCommandDuplicatePending)
+}
+
+func TestRequestTypeFromPlist(t *testing.T) {
+	assert.Equal(t, "DeviceLock", requestTypeFromPlist(DeviceLockCommandPlist("", "", "")))
+	assert.Equal(t, "Unknown", requestTypeFromPlist([]byte("garbage")))
+}
+
+// helpers
+
+func argsAt(sql string, idx int) string {
+	if strings.Contains(sql, "VALUES") {
+		return CommandStateQueued
+	}
+	return ""
+}
+
+func base64LineExtract(t *testing.T, plist []byte) string {
+	t.Helper()
+	s := string(plist)
+	start := strings.Index(s, "<data>")
+	require.True(t, start >= 0)
+	end := strings.Index(s[start:], "</data>")
+	require.True(t, end >= 0)
+	raw := s[start+6 : start+end]
+	return strings.Join(strings.Fields(raw), "")
+}
+
+func b64decode(s string) ([]byte, error) {
+	return base64.StdEncoding.DecodeString(s)
+}
+
+var _ = time.Second

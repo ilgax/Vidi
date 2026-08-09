@@ -476,6 +476,75 @@
         "unknown": "Bilinmiyor"
       }
     },
+    "integrity": {
+      "title": "Bütünlük",
+      "description": "Sunucuda doğrulanan Google Play Integrity durumu. Bu, uygulamanın kendisinin bildirdiği koruma durumundan ayrı bir güven sinyalidir.",
+      "never_ran": "Bu cihaz için henüz bütünlük doğrulaması kaydedilmedi.",
+      "app_label": "Uygulama",
+      "device_label": "Cihaz",
+      "last_verified": "Son doğrulama",
+      "last_attempted": "Son deneme",
+      "error_category": "Son hata",
+      "states": {
+        "trusted": "Güvenilir",
+        "untrusted": "Güvenilmez",
+        "unavailable": "Kullanılamıyor",
+        "unknown": "Bilinmiyor"
+      },
+      "app_recognition": {
+        "PLAY_RECOGNIZED": "Doğrulandı",
+        "UNRECOGNIZED_VERSION": "Tanınmıyor",
+        "UNKNOWN": "Bilinmiyor",
+        "UNEVALUATED": "Değerlendirilmedi",
+        "": "Bilinmiyor"
+      },
+      "errors": {
+        "google_api_unavailable": "Google bütünlük servisine ulaşılamadı",
+        "challenge_expired": "Doğrulama tamamlanmadan süresi doldu",
+        "challenge_already_used": "Doğrulama tekrar kullanılmaya çalışıldı",
+        "challenge_invalid": "Doğrulama kodu geçersizdi",
+        "request_hash_mismatch": "Doğrulama isteği eşleşmedi",
+        "package_mismatch": "Uygulama paketi eşleşmedi",
+        "stale_token": "Doğrulama bayattı",
+        "app_unrecognized": "Uygulama Play tarafından tanınmıyor",
+        "device_integrity_failed": "Cihaz gerekli bütünlük koşullarını karşılamadı",
+        "token_or_package_missing": "Belirteç veya paket eksik"
+      },
+      "untrusted_note": "İstemci bütünlüğü doğrulanamadı.",
+      "unavailable_note": "Play Integrity değerlendirilemediği için istemci bütünlüğü doğrulanamadı."
+    },
+    "ios": {
+      "title": "iOS Yönetimi",
+      "description": "NanoMDM üzerinden yüklenen profiller ve en son isteğe bağlı cihaz envanteri.",
+      "states": {
+        "enrolled": "Kayıtlı",
+        "removed": "Yönetim kaldırıldı"
+      },
+      "last_mdm_contact": "Son MDM teması",
+      "os_version": "İşletim sistemi sürümü",
+      "battery": "Pil",
+      "available_storage": "Kullanılabilir depolama",
+      "inventory_timestamp": "Envanter alınma",
+      "profiles_title": "Vidi Yönetilen Profiller",
+      "profiles_none": "Henüz profil envanteri alınmadı.",
+      "profile_states": {
+        "current": "Yüklü",
+        "missing": "Eksik",
+        "outdated": "Güncel değil",
+        "unknown": "Doğrulanmadı"
+      },
+      "refresh_status": "iOS Durumunu Yenile",
+      "refresh_apps": "Yüklü Uygulamaları Yenile",
+      "reconcile": "Vidi Profillerini Dengele",
+      "working": "Çalışıyor…",
+      "apps_title": "Yüklü Uygulamalar (isteğe bağlı)",
+      "apps_none": "Henüz uygulama envanteri istenmedi.",
+      "status_queued": "iOS durum yenileme kuyruğa alındı; cihaz bir sonraki kontrolünde bildirecek.",
+      "apps_queued": "Uygulama envanteri yenilemesi kuyruğa alındı.",
+      "reconcile_done": "Profil dengelemesi kuyruğa alındı.",
+      "err_action": "iOS işlemi çalıştırılamadı.",
+      "err_apps": "Yüklü uygulamalar yüklenemedi."
+    },
     "screen_time": {
       "title": "Ekran Süresi",
       "privacy": "Yalnızca siz istediğinizde toplanır; Vidi ham kullanım olaylarını değil, toplu ön plan süresini yükler.",

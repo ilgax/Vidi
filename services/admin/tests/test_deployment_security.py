@@ -1,55 +1,47 @@
 import re
 from pathlib import Path
 
-COMPOSE_FILE = Path(__file__).resolve().parents[3] / "docker-compose.yml"
-DOCKERIGNORE = Path(__file__).resolve().parents[3] / ".dockerignore"
-PROXY_CONFIG = Path(__file__).resolve().parents[2] / "proxy" / "vidi.conf"
-PROXY_DOCKERFILE = Path(__file__).resolve().parents[2] / "proxy" / "Dockerfile"
-PROXY_CI_DOCKERFILE = Path(__file__).resolve().parents[2] / "proxy" / "Dockerfile.ci"
-CERT_INIT_SCRIPT = Path(__file__).resolve().parents[2] / "proxy" / "cert-init.sh"
-ADMIN_ENTRYPOINT = Path(__file__).resolve().parents[1] / "entrypoint.sh"
-CI_WORKFLOW = Path(__file__).resolve().parents[3] / ".github" / "workflows" / "ci.yml"
-RELEASE_WORKFLOW = (
-    Path(__file__).resolve().parents[3] / ".github" / "workflows" / "release.yml"
-)
-BACKUP_DOCKERFILE = Path(__file__).resolve().parents[3] / "scripts" / "Dockerfile"
-BACKUPCTL = Path(__file__).resolve().parents[3] / "scripts" / "backupctl"
-SYSTEMD_DIR = Path(__file__).resolve().parents[3] / "deploy" / "systemd"
-R2_POLICY_SCRIPT = (
-    Path(__file__).resolve().parents[3] / "scripts" / "configure-r2-retention.sh"
-)
-BACKUP_VERIFIER_COMPOSE = (
-    Path(__file__).resolve().parents[3] / "deploy" / "backup-verifier.compose.yml"
-)
-BACKUP_RECOVERY_COMPOSE = (
-    Path(__file__).resolve().parents[3] / "deploy" / "backup-recovery.compose.yml"
-)
-BACKUP_INTEGRATION_COMPOSE = (
-    Path(__file__).resolve().parents[3] / "scripts" / "tests" / "backup-compose.yml"
-)
-BACKUP_VERIFY_SCRIPT = (
-    Path(__file__).resolve().parents[3] / "deploy" / "verify-backup.sh"
-)
-POSTGRES_HBA = (
-    Path(__file__).resolve().parents[3] / "deploy" / "postgres" / "pg_hba.conf"
-)
-BACKUP_RUNBOOK = Path(__file__).resolve().parents[3] / "docs" / "backup-recovery.md"
-CERT_SYNC_SCRIPT = (
-    Path(__file__).resolve().parents[3] / "deploy" / "sync-proxy-certificates.sh"
-)
-PRODUCTION_DEPLOY_SCRIPT = (
-    Path(__file__).resolve().parents[3] / "deploy" / "production" / "deploy.sh"
-)
-ADMIN_CONFIG = Path(__file__).resolve().parents[1] / "app" / "config.py"
-ADMIN_MAIN = Path(__file__).resolve().parents[1] / "app" / "main.py"
-WS_ROUTER = Path(__file__).resolve().parents[1] / "app" / "routers" / "ws.py"
-DEV_SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "dev.ps1"
-PRODUCTION_RUNBOOK = (
-    Path(__file__).resolve().parents[3] / "docs" / "production-deployment.md"
-)
-PROXY_CERT_RUNBOOK = (
-    Path(__file__).resolve().parents[3] / "docs" / "proxy-certificates.md"
-)
+import pytest
+
+
+def _repo_root() -> Path:
+    for parent in Path(__file__).resolve().parents:
+        if (parent / "docker-compose.yml").is_file() and (parent / "services").is_dir():
+            return parent
+    pytest.skip(
+        "Deployment security checks require the full repository checkout",
+        allow_module_level=True,
+    )
+
+
+REPO_ROOT = _repo_root()
+COMPOSE_FILE = REPO_ROOT / "docker-compose.yml"
+DOCKERIGNORE = REPO_ROOT / ".dockerignore"
+PROXY_CONFIG = REPO_ROOT / "services" / "proxy" / "vidi.conf"
+PROXY_DOCKERFILE = REPO_ROOT / "services" / "proxy" / "Dockerfile"
+PROXY_CI_DOCKERFILE = REPO_ROOT / "services" / "proxy" / "Dockerfile.ci"
+CERT_INIT_SCRIPT = REPO_ROOT / "services" / "proxy" / "cert-init.sh"
+ADMIN_ENTRYPOINT = REPO_ROOT / "services" / "admin" / "entrypoint.sh"
+CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+RELEASE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
+BACKUP_DOCKERFILE = REPO_ROOT / "scripts" / "Dockerfile"
+BACKUPCTL = REPO_ROOT / "scripts" / "backupctl"
+SYSTEMD_DIR = REPO_ROOT / "deploy" / "systemd"
+R2_POLICY_SCRIPT = REPO_ROOT / "scripts" / "configure-r2-retention.sh"
+BACKUP_VERIFIER_COMPOSE = REPO_ROOT / "deploy" / "backup-verifier.compose.yml"
+BACKUP_RECOVERY_COMPOSE = REPO_ROOT / "deploy" / "backup-recovery.compose.yml"
+BACKUP_INTEGRATION_COMPOSE = REPO_ROOT / "scripts" / "tests" / "backup-compose.yml"
+BACKUP_VERIFY_SCRIPT = REPO_ROOT / "deploy" / "verify-backup.sh"
+POSTGRES_HBA = REPO_ROOT / "deploy" / "postgres" / "pg_hba.conf"
+BACKUP_RUNBOOK = REPO_ROOT / "docs" / "backup-recovery.md"
+CERT_SYNC_SCRIPT = REPO_ROOT / "deploy" / "sync-proxy-certificates.sh"
+PRODUCTION_DEPLOY_SCRIPT = REPO_ROOT / "deploy" / "production" / "deploy.sh"
+ADMIN_CONFIG = REPO_ROOT / "services" / "admin" / "app" / "config.py"
+ADMIN_MAIN = REPO_ROOT / "services" / "admin" / "app" / "main.py"
+WS_ROUTER = REPO_ROOT / "services" / "admin" / "app" / "routers" / "ws.py"
+DEV_SCRIPT = REPO_ROOT / "scripts" / "dev.ps1"
+PRODUCTION_RUNBOOK = REPO_ROOT / "docs" / "production-deployment.md"
+PROXY_CERT_RUNBOOK = REPO_ROOT / "docs" / "proxy-certificates.md"
 
 
 def test_ca_private_key_is_mounted_only_into_core_and_encrypted_backup_job():
@@ -438,7 +430,7 @@ def test_tagged_release_requires_signed_production_android_artifact():
     assert version_code.group(1) == str(major * 1000 + minor * 100 + patch)
     assert "${GITHUB_REF_NAME#v}" in workflow
     assert "version_code=$((major * 1000 + minor * 100 + patch))" in workflow
-    assert "grep -Fq \"versionCode = ${VERSION_CODE}\"" in workflow
+    assert 'grep -Fq "versionCode = ${VERSION_CODE}"' in workflow
     assert 'grep -Fq "versionName = \\"${VERSION}\\""' in workflow
     assert "ANDROID_RELEASE_CERT_SHA256" in workflow
     assert "Actual APK signing certificate SHA-256: $actual_cert" in workflow
