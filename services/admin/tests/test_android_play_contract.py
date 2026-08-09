@@ -89,6 +89,48 @@ def test_aab_verification_checks_identity_version_and_debuggable_state():
     assert "sha256sum" in android_build
 
 
+def test_play_aab_16k_verification_is_artifact_level_and_precedes_staging():
+    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    android_build = _android_build_section(workflow)
+    versions = (REPO_ROOT / "android" / "gradle" / "libs.versions.toml").read_text(
+        encoding="utf-8"
+    )
+    verifier = (REPO_ROOT / "android" / "ci" / "verify_16k_page_size.py").read_text(
+        encoding="utf-8"
+    )
+
+    contract_index = android_build.index("      - name: Verify Play AAB contract")
+    page_size_index = android_build.index(
+        "      - name: Verify Play AAB 16 KB page-size compatibility"
+    )
+    stage_index = android_build.index("      - name: Stage versioned Play AAB")
+    upload_index = android_build.index("      - name: Upload Play AAB Artifact")
+    assert contract_index < page_size_index < stage_index < upload_index
+    assert page_size_index < workflow.index("  publish-play-internal:")
+
+    page_size_step = android_build[page_size_index:stage_index]
+    assert "android/ci/verify_16k_page_size.py" in page_size_step
+    assert "app-release.aab" in page_size_step
+    assert "bundletool-all.jar" in page_size_step
+    assert "GITHUB_STEP_SUMMARY" in page_size_step
+
+    assert "archive_native_library_entries" in verifier
+    assert "no native ELF shared libraries found" in verifier
+    assert "PAGE_ALIGNMENT_16K" in verifier
+    assert "build-apks" in verifier
+    assert "--mode=universal" in verifier
+    assert '"-P", "16", "-v", "4"' in verifier
+    assert "parse_load_alignments" in verifier
+    assert "llvm-readelf" in verifier
+    assert "llvm-objdump" in verifier
+    assert "raise VerificationError" in verifier
+    assert "ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD" not in verifier
+    assert "GOOGLE_PLAY_PUBLISHER_SERVICE_ACCOUNT_JSON" not in verifier
+    assert "track: production" not in android_build
+    assert 'camerax = "1.4.0"' in versions
+    assert 'mlkitBarcode = "18.3.1"' in versions
+
+
 def test_play_upload_certificate_is_verified_before_aab_publication():
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
     android_build = _android_build_section(workflow)
@@ -220,6 +262,25 @@ def test_update_coordinator_recovers_downloads_and_deduplicates_foreground_refre
     assert "shouldRefreshUpdatePolicy" in coordinator
     assert "retaining the valid cache" in coordinator
     assert "cache.suppressFlexiblePrompt(System.currentTimeMillis())" in coordinator
+    assert (
+        "RESULT_IN_APP_UPDATE_FAILED" in coordinator
+        or "RESULT_IN_APP_UPDATE_FAILED"
+        in (
+            REPO_ROOT
+            / "android"
+            / "app"
+            / "src"
+            / "main"
+            / "java"
+            / "com"
+            / "vidi"
+            / "android"
+            / "update"
+            / "AppUpdatePolicy.kt"
+        ).read_text(encoding="utf-8")
+    )
+    assert "shouldSuppressFlexiblePromptAfterResult" in coordinator
+    assert '"flexible update flow failed"' in coordinator
     assert "readFlexiblePromptSuppressedUntil" in cache
     assert "FLEXIBLE_SUPPRESSED_UNTIL_KEY" in cache
 
