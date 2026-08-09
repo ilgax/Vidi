@@ -11,7 +11,7 @@ import (
 // ── Apple MDM command plist builders ──────────────────────────────────────────
 //
 // NanoMDM v0.9.0 (pinned commit 54b9eaf) accepts raw Apple MDM command plists
-// as the body of PUT /v1/enqueue/{enrollmentID}. The envelope is the standard
+// as the body of POST /v1/enqueue/{enrollmentID}. The envelope is the standard
 // Command/CommandUUID/RequestType plist; NanoMDM decodes it through
 // mdm.DecodeCommand which requires a non-empty CommandUUID and RequestType.
 // SignMessage stays absent from the enrollment profile (cert-header auth), so
@@ -110,18 +110,12 @@ func InstallProfileCommandPlist(profilePlist []byte) []byte {
 		base64Lines(string(profilePlist))+"\n\t\t</data>")
 }
 
-// RemoveProfileCommandPlist renders a RemoveProfile command plist for the
-// given PayloadIdentifier, with an empty PayloadUUID dictionary only when
-// the caller has no UUID to pass (unsupervised devices tolerate it).
-func RemoveProfileCommandPlist(identifier, payloadUUID string) []byte {
-	var extra strings.Builder
-	extra.WriteString("<key>Identifier</key>\n<string>" + plistEscape(identifier) + "</string>\n")
-	if payloadUUID != "" {
-		extra.WriteString("<key>PayloadUUID</key>\n<string>" + plistEscape(payloadUUID) + "</string>\n")
-	} else {
-		extra.WriteString("<key>PayloadUUID</key>\n<dict/>\n")
-	}
-	return commandPlist("RemoveProfile", extra.String())
+// RemoveProfileCommandPlist renders the documented RemoveProfile command for
+// the profile's PayloadIdentifier. Apple does not define PayloadUUID in this
+// command; the identifier is the only profile selector Vidi needs.
+func RemoveProfileCommandPlist(identifier string) []byte {
+	extra := "<key>Identifier</key>\n<string>" + plistEscape(identifier) + "</string>\n"
+	return commandPlist("RemoveProfile", extra)
 }
 
 // base64Lines renders base64 data wrapped in 64-character lines, matching the

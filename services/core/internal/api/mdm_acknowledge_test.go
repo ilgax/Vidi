@@ -65,14 +65,12 @@ func deviceInformationReport(commandUUID string) string {
 		<key>Model</key>
 		<string>iPad11,6</string>
 		<key>BatteryLevel</key>
-		<integer>84</integer>
+		<real>0.84</real>
 		<key>DeviceCapacity</key>
 		<real>109.0</real>
 		<key>AvailableDeviceCapacity</key>
 		<real>41.7</real>
 	</dict>
-	<key>RequestType</key>
-	<string>DeviceInformation</string>
 	<key>Status</key>
 	<string>Acknowledged</string>
 	<key>UDID</key>
@@ -83,13 +81,15 @@ func deviceInformationReport(commandUUID string) string {
 
 func profileListReport(commandUUID string, profiles ...string) string {
 	var inner strings.Builder
-	for _, ident := range profiles {
+	for index, ident := range profiles {
 		inner.WriteString(`<dict>
-			<key>ProfileIdentifier</key>
+			<key>PayloadIdentifier</key>
 			<string>` + ident + `</string>
-			<key>ProfileDisplayName</key>
+			<key>PayloadDisplayName</key>
 			<string>` + ident + `</string>
-			<key>ProfileVersion</key>
+			<key>PayloadUUID</key>
+			<string>fixture-profile-` + fmt.Sprint(index+1) + `</string>
+			<key>PayloadVersion</key>
 			<integer>1</integer>
 		</dict>`)
 	}
@@ -99,10 +99,8 @@ func profileListReport(commandUUID string, profiles ...string) string {
 <dict>
 	<key>CommandUUID</key>
 	<string>` + commandUUID + `</string>
-	<key>Profiles</key>
+	<key>ProfileList</key>
 	<array>` + inner.String() + `</array>
-	<key>RequestType</key>
-	<string>ProfileList</string>
 	<key>Status</key>
 	<string>Acknowledged</string>
 	<key>UDID</key>
@@ -116,7 +114,6 @@ func installProfileReport(commandUUID string) string {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CommandUUID</key><string>%s</string>
-<key>RequestType</key><string>InstallProfile</string>
 <key>Status</key><string>Acknowledged</string>
 </dict></plist>`, commandUUID)
 }
@@ -141,8 +138,6 @@ func installedAppsReport(commandUUID string) string {
 			<string>617.5</string>
 		</dict>
 	</array>
-	<key>RequestType</key>
-	<string>InstalledApplicationList</string>
 	<key>Status</key>
 	<string>Acknowledged</string>
 </dict>
@@ -167,8 +162,6 @@ func errorReport(commandUUID string) string {
 			<string>Profile install failed</string>
 		</dict>
 	</array>
-	<key>RequestType</key>
-	<string>InstallProfile</string>
 	<key>Status</key>
 	<string>Error</string>
 </dict>
@@ -182,26 +175,47 @@ func notNowReport(commandUUID string) string {
 <dict>
 	<key>CommandUUID</key>
 	<string>` + commandUUID + `</string>
-	<key>RequestType</key>
-	<string>ProfileList</string>
 	<key>Status</key>
 	<string>NotNow</string>
 </dict>
 </plist>`
 }
 
+func statusOnlyReport(commandUUID, status string) string {
+	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CommandUUID</key><string>%s</string>
+<key>Status</key><string>%s</string>
+</dict></plist>`, commandUUID, status)
+}
+
 // commandRowID returns the device_id/uuid used by test mocks for a command.
 func trackCommandRow(deviceID uuid.UUID, commandUUID string, purpose string) mdmCommandRow {
+	requestType := "Unknown"
+	switch purpose {
+	case CommandPurposeDeviceInformation:
+		requestType = "DeviceInformation"
+	case CommandPurposeProfileList:
+		requestType = "ProfileList"
+	case CommandPurposeInstalledAppList:
+		requestType = "InstalledApplicationList"
+	case CommandPurposeWebClipInstall:
+		requestType = "InstallProfile"
+	case CommandPurposeWebClipRemove:
+		requestType = "RemoveProfile"
+	}
 	return mdmCommandRow{
 		ID:                uuid.New(),
 		DeviceID:          deviceID,
 		EnrollmentID:      "66ADE930-5FDF-5EC4-8429-15640684C489",
 		CommandUUID:       uuid.MustParse(commandUUID),
-		RequestType:       "ProfileList",
+		RequestType:       requestType,
 		Purpose:           purpose,
 		ProfileIdentifier: "com.vidi.repair.webclip",
 		Plist:             string(ProfileListCommandPlist()),
 		State:             CommandStatePending,
+		DesiredRevision:   desiredRevisionForIdentifier("com.vidi.repair.webclip"),
 		CreatedAt:         time.Now(),
 	}
 }
@@ -221,11 +235,12 @@ func mockAckPool(deviceID uuid.UUID, commandUUID string, purpose string) *MockDB
 					*dest[4].(*string) = row.RequestType
 					*dest[5].(*string) = row.Purpose
 					*dest[6].(*string) = row.ProfileIdentifier
-					*dest[7].(*string) = row.Plist
-					*dest[8].(*string) = row.State
-					*dest[9].(*time.Time) = row.CreatedAt
-					*dest[10].(**time.Time) = nil
-					*dest[11].(*string) = ""
+					*dest[7].(*int64) = row.DesiredRevision
+					*dest[8].(*string) = row.Plist
+					*dest[9].(*string) = row.State
+					*dest[10].(*time.Time) = row.CreatedAt
+					*dest[11].(**time.Time) = nil
+					*dest[12].(*string) = ""
 					return nil
 				}}
 			}
@@ -254,7 +269,7 @@ func TestHandleAcknowledge_AcknowledgedCompletesCommand(t *testing.T) {
 	}
 
 	body := ackEventBody(commandUUID, "Acknowledged", profileListReport(commandUUID), true)
-	err := handleAcknowledge(context.Background(), []byte(body))
+	err := handleAcknowledge(context.Background(), []byte(body), "66ADE930-5FDF-5EC4-8429-15640684C489")
 	require.NoError(t, err)
 	assert.True(t, updated, "acknowledged command must be marked acknowledged")
 }
@@ -275,7 +290,7 @@ func TestHandleAcknowledge_ErrorRecordsFailure(t *testing.T) {
 	}
 
 	body := ackEventBody(commandUUID, "Error", errorReport(commandUUID), true)
-	require.NoError(t, handleAcknowledge(context.Background(), []byte(body)))
+	require.NoError(t, handleAcknowledge(context.Background(), []byte(body), "66ADE930-5FDF-5EC4-8429-15640684C489"))
 	assert.Contains(t, failedMessage, "Profile install failed")
 }
 
@@ -295,7 +310,7 @@ func TestHandleAcknowledge_NotNowIsNotSuccess(t *testing.T) {
 	}
 
 	body := ackEventBody(commandUUID, "NotNow", notNowReport(commandUUID), true)
-	require.NoError(t, handleAcknowledge(context.Background(), []byte(body)))
+	require.NoError(t, handleAcknowledge(context.Background(), []byte(body), "66ADE930-5FDF-5EC4-8429-15640684C489"))
 	assert.True(t, notNow, "NotNow must persist as not_now, never acknowledged")
 }
 
@@ -309,7 +324,126 @@ func TestHandleAcknowledge_UnknownUUIDWithoutCommandIsSkipped(t *testing.T) {
 	defer func() { db.Pool = old }()
 
 	body := ackEventBody(uuid.New().String(), "Acknowledged", profileListReport(uuid.New().String()), true)
-	require.NoError(t, handleAcknowledge(context.Background(), []byte(body)))
+	require.NoError(t, handleAcknowledge(context.Background(), []byte(body), "66ADE930-5FDF-5EC4-8429-15640684C489"))
+}
+
+func TestHandleAcknowledge_EnrollmentMismatchRejectedWithoutMutation(t *testing.T) {
+	deviceID := uuid.New()
+	commandUUID := uuid.New().String()
+	updated := false
+	mock := mockAckPool(deviceID, commandUUID, CommandPurposeProfileList)
+	mock.ExecFunc = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "UPDATE mdm_commands") {
+			updated = true
+		}
+		return pgconn.NewCommandTag("OK"), nil
+	}
+	old := db.Pool
+	db.Pool = mock
+	defer func() { db.Pool = old }()
+
+	body := ackEventBody(commandUUID, "Acknowledged", profileListReport(commandUUID), true)
+	err := handleAcknowledge(context.Background(), []byte(body), "wrong-enrollment")
+	assert.Error(t, err)
+	assert.False(t, updated)
+}
+
+func TestHandleAcknowledge_MissingEnrollmentRejected(t *testing.T) {
+	deviceID := uuid.New()
+	commandUUID := uuid.New().String()
+	mock := mockAckPool(deviceID, commandUUID, CommandPurposeProfileList)
+	old := db.Pool
+	db.Pool = mock
+	defer func() { db.Pool = old }()
+
+	body := ackEventBody(commandUUID, "Acknowledged", profileListReport(commandUUID), true)
+	body = strings.Replace(body, `"ids":{"id":"66ADE930-5FDF-5EC4-8429-15640684C489","type":"Device"},`, "", 1)
+	err := handleAcknowledge(context.Background(), []byte(body), "outer-only-does-not-count")
+	assert.Error(t, err)
+}
+
+func TestHandleAcknowledge_MissingProfileListRejected(t *testing.T) {
+	deviceID := uuid.New()
+	commandUUID := uuid.New().String()
+	updated := false
+	mock := mockAckPool(deviceID, commandUUID, CommandPurposeProfileList)
+	mock.ExecFunc = func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "UPDATE mdm_commands") {
+			updated = true
+		}
+		return pgconn.NewCommandTag("OK"), nil
+	}
+	old := db.Pool
+	db.Pool = mock
+	defer func() { db.Pool = old }()
+
+	body := ackEventBody(commandUUID, "Acknowledged", statusOnlyReport(commandUUID, "Acknowledged"), true)
+	err := handleAcknowledge(context.Background(), []byte(body), "66ADE930-5FDF-5EC4-8429-15640684C489")
+	assert.Error(t, err)
+	assert.False(t, updated)
+}
+
+func TestHandleAcknowledge_MalformedProfileListEntryRejected(t *testing.T) {
+	deviceID := uuid.New()
+	commandUUID := uuid.New().String()
+	updated := false
+	mock := mockAckPool(deviceID, commandUUID, CommandPurposeProfileList)
+	mock.ExecFunc = func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "UPDATE mdm_commands") {
+			updated = true
+		}
+		return pgconn.NewCommandTag("OK"), nil
+	}
+	old := db.Pool
+	db.Pool = mock
+	defer func() { db.Pool = old }()
+
+	raw := profileListReport(commandUUID, "com.vidi.repair.webclip")
+	raw = strings.Replace(raw, "<key>PayloadUUID</key>\n\t\t\t<string>fixture-profile-1</string>", "", 1)
+	body := ackEventBody(commandUUID, "Acknowledged", raw, true)
+	err := handleAcknowledge(context.Background(), []byte(body), "66ADE930-5FDF-5EC4-8429-15640684C489")
+	assert.Error(t, err)
+	assert.False(t, updated)
+}
+
+func TestHandleAcknowledge_CommandFormatErrorIsTerminalFailure(t *testing.T) {
+	deviceID := uuid.New()
+	commandUUID := uuid.New().String()
+	failed := false
+	mock := mockAckPool(deviceID, commandUUID, CommandPurposeProfileList)
+	mock.ExecFunc = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "UPDATE mdm_commands") && len(args) > 0 && args[0] == CommandStateFailed {
+			failed = true
+		}
+		return pgconn.NewCommandTag("OK"), nil
+	}
+	old := db.Pool
+	db.Pool = mock
+	defer func() { db.Pool = old }()
+
+	body := ackEventBody(commandUUID, "CommandFormatError", statusOnlyReport(commandUUID, "CommandFormatError"), true)
+	require.NoError(t, handleAcknowledge(context.Background(), []byte(body), "66ADE930-5FDF-5EC4-8429-15640684C489"))
+	assert.True(t, failed)
+}
+
+func TestHandleAcknowledge_UnknownStatusIsTerminalFailure(t *testing.T) {
+	deviceID := uuid.New()
+	commandUUID := uuid.New().String()
+	failed := false
+	mock := mockAckPool(deviceID, commandUUID, CommandPurposeProfileList)
+	mock.ExecFunc = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "UPDATE mdm_commands") && len(args) > 0 && args[0] == CommandStateFailed {
+			failed = true
+		}
+		return pgconn.NewCommandTag("OK"), nil
+	}
+	old := db.Pool
+	db.Pool = mock
+	defer func() { db.Pool = old }()
+
+	body := ackEventBody(commandUUID, "FutureStatus", statusOnlyReport(commandUUID, "FutureStatus"), true)
+	require.NoError(t, handleAcknowledge(context.Background(), []byte(body), "66ADE930-5FDF-5EC4-8429-15640684C489"))
+	assert.True(t, failed)
 }
 
 func TestHandleAcknowledge_MalformedPayloadRejected(t *testing.T) {
@@ -318,7 +452,7 @@ func TestHandleAcknowledge_MalformedPayloadRejected(t *testing.T) {
 	defer func() { db.Pool = old }()
 
 	body := `{"acknowledge_event":{"command_uuid":"x","raw_payload":"not-base64","status":"Acknowledged"},"topic":"mdm.Connect"}`
-	err := handleAcknowledge(context.Background(), []byte(body))
+	err := handleAcknowledge(context.Background(), []byte(body), "66ADE930-5FDF-5EC4-8429-15640684C489")
 	assert.Error(t, err)
 }
 
@@ -363,7 +497,7 @@ func TestHandleAcknowledge_ProfileListPersistsAndReconciles(t *testing.T) {
 	}
 
 	report, err := parseCommandReport(base64.StdEncoding.EncodeToString([]byte(
-		profileListReport(commandUUID, "com.vidi.repair.webclip", "example.com.profile"))))
+		profileListReport(commandUUID, "com.apple.configuration.profile", "com.vidi.repair.webclip", "example.com.profile"))))
 	require.NoError(t, err)
 	pool := db.Pool
 	db.Pool = mock
@@ -445,8 +579,28 @@ func TestHandleAcknowledge_WebClipInstallQueuesProfileVerification(t *testing.T)
 	defer func() { db.Pool = old }()
 
 	body := ackEventBody(commandUUID, "Acknowledged", installProfileReport(commandUUID), true)
-	require.NoError(t, handleAcknowledge(context.Background(), []byte(body)))
+	require.NoError(t, handleAcknowledge(context.Background(), []byte(body), "66ADE930-5FDF-5EC4-8429-15640684C489"))
 	assert.True(t, verificationQueued)
+}
+
+func TestHandleAcknowledge_RemoveProfileDispatchesFromPersistedRequestType(t *testing.T) {
+	deviceID := uuid.New()
+	commandUUID := uuid.New().String()
+	profileStateUpdated := false
+	mock := mockAckPool(deviceID, commandUUID, CommandPurposeWebClipRemove)
+	mock.ExecFunc = func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "INSERT INTO mdm_profiles") {
+			profileStateUpdated = true
+		}
+		return pgconn.NewCommandTag("OK"), nil
+	}
+	old := db.Pool
+	db.Pool = mock
+	defer func() { db.Pool = old }()
+
+	body := ackEventBody(commandUUID, "Acknowledged", statusOnlyReport(commandUUID, "Acknowledged"), true)
+	require.NoError(t, handleAcknowledge(context.Background(), []byte(body), "66ADE930-5FDF-5EC4-8429-15640684C489"))
+	assert.True(t, profileStateUpdated)
 }
 
 // ── End-to-end webhook + real fixtures through the HTTP handler ──────────────
@@ -473,11 +627,12 @@ func TestHandleMdmEvent_CommandResult_ValidFixture(t *testing.T) {
 					*dest[4].(*string) = "DeviceInformation"
 					*dest[5].(*string) = row.Purpose
 					*dest[6].(*string) = row.ProfileIdentifier
-					*dest[7].(*string) = row.Plist
-					*dest[8].(*string) = row.State
-					*dest[9].(*time.Time) = row.CreatedAt
-					*dest[10].(**time.Time) = nil
-					*dest[11].(*string) = ""
+					*dest[7].(*int64) = row.DesiredRevision
+					*dest[8].(*string) = row.Plist
+					*dest[9].(*string) = row.State
+					*dest[10].(*time.Time) = row.CreatedAt
+					*dest[11].(**time.Time) = nil
+					*dest[12].(*string) = ""
 					return nil
 				}}
 			}

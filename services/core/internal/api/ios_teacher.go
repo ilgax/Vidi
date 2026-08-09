@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"time"
 
@@ -24,7 +25,7 @@ type iosDeviceStatus struct {
 	LastMdmContact     *time.Time       `json:"last_mdm_contact"`
 	OsVersion          *string          `json:"os_version,omitempty"`
 	Model              *string          `json:"model,omitempty"`
-	BatteryLevel       any              `json:"battery_level,omitempty"`
+	BatteryLevel       *float64         `json:"battery_level,omitempty"`
 	AvailableStorage   any              `json:"available_storage,omitempty"`
 	Profiles           []profileSummary `json:"profiles,omitempty"`
 	InventoryTimestamp *time.Time       `json:"inventory_timestamp,omitempty"`
@@ -44,7 +45,7 @@ func attachIOSStatus(ctx context.Context, d *deviceResponse) {
 		ios.InventoryTimestamp = capturedAt
 		ios.OsVersion = nullableString(fields, "OSVersion", d.OsVersion)
 		ios.Model = nullableString(fields, "ModelName", d.Model)
-		ios.BatteryLevel = fieldValue(fields, "BatteryLevel")
+		ios.BatteryLevel = batteryLevelFromFields(fields)
 		ios.AvailableStorage = fieldValue(fields, "AvailableDeviceCapacity")
 	}
 	ios.LastMdmContact = d.LastCheckin
@@ -77,6 +78,33 @@ func fieldValue(fields map[string]any, key string) any {
 		return v
 	}
 	return nil
+}
+
+// batteryLevelFromFields converts Apple's 0.0–1.0 BatteryLevel response to a
+// nullable server value. Apple uses -1.0 when MDM cannot determine the level;
+// invalid or legacy integer values are also treated as unknown.
+func batteryLevelFromFields(fields map[string]any) *float64 {
+	value, ok := fields["BatteryLevel"]
+	if !ok {
+		return nil
+	}
+	var level float64
+	switch v := value.(type) {
+	case float64:
+		level = v
+	case float32:
+		level = float64(v)
+	case int:
+		level = float64(v)
+	case int64:
+		level = float64(v)
+	default:
+		return nil
+	}
+	if math.IsNaN(level) || math.IsInf(level, 0) || level < 0 || level > 1 {
+		return nil
+	}
+	return &level
 }
 
 // HandleTeacherRefreshIOSStatus issues a fresh ProfileList (and a

@@ -622,6 +622,7 @@ import { useWsStore } from '../stores/ws'
 import { useAuthStore } from '../stores/auth'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
+import { iosBatteryPercentage } from '../iosFormatting'
 import {
   isUserSwitchSummaryForDevice,
   mergeUserSwitchLiveSummary,
@@ -667,13 +668,21 @@ interface DeviceIntegrity {
   last_error_category?: string
   last_error_message?: string
 }
-interface IOSProfile { identifier: string; display_name: string; state: 'current' | 'missing' | 'outdated' | 'unknown'; version: number }
+interface IOSProfile {
+  identifier: string
+  display_name: string
+  state: 'current' | 'missing' | 'outdated' | 'unknown'
+  desired_revision: number
+  observed_payload_identifier?: string | null
+  observed_payload_uuid?: string | null
+  observed_payload_version?: number | null
+}
 interface IOSDeviceStatus {
   mdm_state: string
   last_mdm_contact: string | null
   os_version?: string | null
   model?: string | null
-  battery_level?: number
+  battery_level?: number | null
   available_storage?: number
   profiles: IOSProfile[]
   inventory_timestamp: string | null
@@ -903,8 +912,9 @@ function iosProfileBadge(state: string): string {
 
 const iosBatteryLabel = computed(() => {
   const level = device.value?.ios?.battery_level
-  if (level === undefined || level === null) return t('device_detail.info.none')
-  return `${Math.round(level)}%`
+  const percentage = iosBatteryPercentage(level)
+  if (percentage === null) return t('device_detail.info.none')
+  return `${percentage}%`
 })
 
 const iosStorageLabel = computed(() => {

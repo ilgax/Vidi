@@ -55,8 +55,8 @@ Tables are managed via **Alembic (Python)** and squashed into a clean `v1_initia
 *   **`devices`**: Tracks `locked_until` timestamps for remote management.
 *   **`mdm_commands`**: one row per NanoMDM command (CommandUUID, purpose, state machine, timestamps, error) for webhook correlation and duplicate suppression.
 *   **`mdm_inventory` / `mdm_installed_apps`**: latest on-demand DeviceInformation / InstalledApplicationList snapshots per device.
-*   **`mdm_profiles`**: presence/version of Vidi's desired profiles per device, derived from ProfileList reports.
-*   **`repair_tokens` / `repair_jobs`**: Fix Issue capability tokens (SHA-256 hashes only) and the repair workflow state machine.
+*   **`mdm_profiles`**: presence, separate Vidi desired revision, and observed Apple payload identity/version per device, derived from valid ProfileList reports.
+*   **`repair_tokens` / `repair_jobs`**: Fix Issue capability tokens (hash-indexed, with the active URL recoverable from the latest InstallProfile body) and the repair workflow state machine.
 *   **Performance Indexes**: Target indexes on foreign keys (`alerts.device_id`, `block_rules.student_id`, `block_rules.created_by`, `devices.student_id`) to accelerate dashboard loading and monitoring checks.
 
 See [ios-client.md](ios-client.md) for the full server-driven iOS client architecture and the manual first-enrollment verification steps.
