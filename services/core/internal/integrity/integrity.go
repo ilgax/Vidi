@@ -389,7 +389,7 @@ func integrityCredentials() ([]byte, bool, error) {
 			return nil, false, fmt.Errorf("read Play Integrity credentials path: %w", err)
 		}
 		if len(strings.TrimSpace(string(data))) == 0 {
-			return nil, false, fmt.Errorf("Play Integrity credentials path is empty")
+			return nil, false, fmt.Errorf("play Integrity credentials path is empty")
 		}
 		return data, true, nil
 	}
