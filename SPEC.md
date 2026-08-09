@@ -6,6 +6,7 @@ G4: Harden the Android demo with observable protection health and server-authori
 G5: Add teacher-pulled Android foreground-usage snapshots and scoped category DNS filtering without continuous surveillance.
 G6: Ship Vidi Android v1.0.7 as a production-ready signed APK backed by healthy public services and truthful best-effort protection.
 G7: Detect full Android user switches during active Vidi monitoring and give teachers durable, reviewable evidence without privileged user enumeration or switch prevention.
+G8: Ship Android through both the existing direct signed-APK path and Google Play AAB/Internal Testing, with production Play Integrity activation and foreground-only remote update policy while keeping Integrity informational.
 
 §C
 C1: Current working tree only; preserve unrelated `.serena/`.
@@ -28,11 +29,14 @@ C17: Day 3 remains best-effort on unmanaged Android; it does not claim uninstall
 C18: Screen time is Android-only, today-only in the configured school timezone, teacher-triggered, aggregate-only, limited to 200 packages/256 KiB, and retained as one latest snapshot for 24h.
 C19: Category filtering uses all 18 stable Block List Project feeds, defaults every category off, embeds a pinned reviewed dataset, and never downloads policy data in production runtime.
 C20: Day 4-5 excludes iOS usage APIs, app limits, usage-history charts, category schedules, automatic locks, automatic feed merges, tags, publication, deployment, and production contact.
-C21: Vidi v1.0.7 uses direct signed-APK distribution and Android Developer Console full distribution; Play Store/AAB and Device Owner provisioning remain excluded.
+C21: Vidi uses the existing direct signed-APK distribution alongside Google Play AAB distribution to the internal testing track; Device Owner provisioning remains excluded.
 C22: Production readiness changes no existing Android/Core/DNS API wire shape and supports the declared Android 13/API 33 through API 35 fleet.
 C23: The user explicitly selected the legacy focus artwork, including its visible stock watermark, for the Android focus and lock screens in every build; the Android-required small notification icon remains a monochrome glyph.
 C24: The user selected `<repo>\Downloads\file.enc`, a JPEG containing the black-and-gold Ümit YILMAZ crest, as the Android adaptive, round, and legacy launcher icon in every build.
 C25: Android user-switch monitoring is detection-only on an unmanaged device; Device Owner, `MANAGE_USERS`, `CREATE_USERS`, accessibility, root, ADB helpers, user enumeration, switch prevention, and guaranteed detection while Vidi monitoring is absent remain excluded.
+C26: Play Integrity is informational only; unavailable or negative verdicts never block enrollment, heartbeat, DNS/VPN, lock handling, FCM, or background workers.
+C27: Remote Android update policy is authenticated, optional, and foreground-only: current >= latest is no-op, minimum <= current < latest is flexible, current < minimum is immediate, and invalid policy is a no-op.
+C28: Direct APK signing, Play upload signing, Play Integrity runtime credentials, and Play publisher credentials remain distinct secret/configuration surfaces; no guessed production values are committed.
 
 §I
 I.compose: `docker-compose.yml` service networks, commands, health dependencies.
@@ -289,6 +293,15 @@ V238: Core handles `Acknowledged`, `Error`, `NotNow`, and `CommandFormatError` e
 V239: `RemoveProfile` commands contain `RequestType=RemoveProfile` and the documented `Identifier` only; they never emit `PayloadUUID`, including empty placeholders.
 V240: The managed Web Clip does not use an undocumented `app-settings:` deep link; manual-action UI presents truthful Settings instructions and labels the action accordingly.
 V241: NanoMDM v0.9.0 remains pinned and its management contract is verified as POST raw-plist enqueue, Base64 raw webhook payload, nested `ids.id`/enrollment identity, APNs push behavior, and `NotNow` retry semantics.
+V242: Play Integrity credential selection prefers direct JSON, then path, then Base64; every selected Base64 payload must decode to valid JSON before client construction, and malformed credentials remain unavailable unless required startup fails.
+V243: Android in-app update integration uses the Play Core 2.1.0 install-model update constants with the Activity Result intent-sender contract, and the app module must compile under the repository's supported JDK before release checks.
+V244: Android embeds only the non-secret `PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER`; debug/generic builds remain usable when it is absent, while every `bundleRelease` Play AAB build fails when it is blank and direct APK signing inputs remain unchanged.
+V245: Core Play Integrity credential precedence is direct JSON, then file path, then Base64 JSON; `PLAY_INTEGRITY_REQUIRED=false` is the safe default, `true` fails startup on unavailable or malformed credentials without a Google startup request, and no credential is logged.
+V246: Android Standard Play Integrity uses the existing request-hash and server-verdict contract, and every unavailable/negative outcome remains telemetry-only with no call-site gate on enrollment, check-in, DNS/VPN, locks, FCM, or background workers.
+V247: Authenticated `GET /api/device/update-policy` returns optional `ANDROID_LATEST_VERSION_CODE`/`ANDROID_MINIMUM_VERSION_CODE` metadata, uses latest-only minimum `0`, and returns no policy rather than blocking when values are unset, negative, malformed, or reversed.
+V248: The Android update coordinator caches valid policy, queries the Play in-app update API only in the foreground, starts flexible or immediate flows according to the pure policy decision, resumes/retries interrupted flows, and never replaces the existing background protection work.
+V249: Tagged release verification retains the direct signed APK, additionally stages a separately upload-signed AAB plus SHA-256, requires the public project variable and Play-only signing inputs for the AAB, and the gated publisher job uses only `play-internal`/`internal` with a distinct publisher credential.
+V250: The Android release job's AAB availability output references the exact prerequisite step ID used by the workflow, so missing Play inputs fail the publication gate rather than silently bypassing it.
 
 §T
 id|status|task|cites
@@ -381,6 +394,10 @@ T86|x|add localized teacher user-switch status, history, alerts, and live update
 T87|.|verify Android user-switch recovery, privacy, compatibility, and emulator acceptance|V201,V202,V203,V204,V205,V206,V207,V208,V209,V210,V211,V212,V213,V214,I.android,I.core,I.web,I.compose,I.dev
 T88|x|allow production DNS category-index validation to finish before health failures count|V133,V222,I.compose,I.dns,I.ops
 T89|x|correct iOS MDM wire protocol, command state, identity, revision, token, battery, and Web Clip semantics|V231,V232,V233,V234,V235,V236,V237,V238,V239,V240,V241,I.core,I.web,I.admin,I.compose
+T90|x|add Play Integrity build/runtime configuration and credential validation|V242,V244,V245,C26,I.android,I.core
+T91|x|add authenticated Android update policy and foreground Play update coordinator|V243,V247,V248,C27,I.android,I.core
+T92|x|add APK and AAB release artifacts, internal publication gate, docs, and contract tests|V249,C21,C28,I.android,I.ci,I.ops
+T93|.|perform external Play Console, Play Integrity, and physical-device acceptance|V246,V248,V249,I.android,I.ci,I.ops
 
 §B
 id|date|cause|fix
@@ -642,3 +659,6 @@ B255|2026-08-09|RemoveProfile emitted a PayloadUUID placeholder despite Apple's 
 B256|2026-08-09|the Web Clip manual-action button attempted an undocumented app-settings deep link instead of giving usable Settings instructions|V240
 B257|2026-08-09|local contract tests asserted PUT and incomplete flat webhook data instead of the pinned NanoMDM v0.9.0 POST/raw/ids contract|V241
 B258|2026-08-09|the Web Clip builder added explicit Apple PayloadVersion placeholders without updating the positional format arguments, so the Core package failed to compile|V235
+B259|2026-08-09|the Base64 credential fallback accepted URL-safe bytes that decoded successfully but were not JSON, so malformed runtime credentials could be treated as configured|V242
+B260|2026-08-09|the Android update coordinator imported AppUpdateType and UpdateAvailability from the appupdate package even though Play Core 2.1.0 exposes them from install.model, so the app module failed to compile|V243
+B261|2026-08-09|the Play publication gate read a hyphenated prerequisite step ID while the workflow defined an underscore ID, so a valid AAB could be reported unavailable|V250

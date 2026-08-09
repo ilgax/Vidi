@@ -5,6 +5,19 @@ plugins {
     alias(libs.plugins.google.services)
 }
 
+val integrityProjectNumber = providers.environmentVariable("PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER").orNull
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+val playBundleRequested = gradle.startParameter.taskNames.any {
+    it.substringAfterLast(':').equals("bundleRelease", ignoreCase = true)
+}
+
+if (playBundleRequested && integrityProjectNumber == null) {
+    throw GradleException(
+        "Play AAB builds require PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER to be non-empty",
+    )
+}
+
 android {
     namespace = "com.vidi.android"
     compileSdk = 35
@@ -25,9 +38,6 @@ android {
         // Google Cloud project number for Play Integrity. Not a secret; it is
         // embedded in the public app. Absent when unset so local debug/CI
         // builds remain fully usable without Play Integrity configuration.
-        val integrityProjectNumber = providers.environmentVariable("PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER").orNull
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
         buildConfigField(
             "String",
             "PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER",
@@ -143,6 +153,10 @@ dependencies {
 
     // Play Integrity (Standard)
     implementation(libs.play.integrity)
+
+    // Google Play in-app updates (partitioned libraries; no monolithic Play Core)
+    implementation(libs.play.app.update)
+    implementation(libs.play.app.update.ktx)
     
     // Image Loading
     implementation(libs.coil.compose)

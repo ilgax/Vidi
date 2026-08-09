@@ -1,0 +1,418 @@
+package com.vidi.android.update
+
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.SystemClock
+import android.util.Log
+import androidx.activity.result.ActivityResult
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.IntentSenderRequest
+import com.google.android.play.core.appupdate.AppUpdateInfo
+import com.google.android.play.core.appupdate.AppUpdateManager
+import com.google.android.play.core.appupdate.AppUpdateManagerFactory
+import com.google.android.play.core.appupdate.AppUpdateOptions
+import com.google.android.play.core.install.InstallState
+import com.google.android.play.core.install.InstallStateUpdatedListener
+import com.google.android.play.core.install.model.AppUpdateType
+import com.google.android.play.core.install.model.UpdateAvailability
+import com.vidi.android.BuildConfig
+import com.vidi.android.data.api.ApiClient
+import com.vidi.android.data.api.UpdatePolicyBody
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class AppUpdateGate {
+    OPEN,
+    REQUIRED,
+}
+
+data class AppUpdateUiState(
+    val requirement: UpdateRequirement = UpdateRequirement.NONE,
+    val gate: AppUpdateGate = AppUpdateGate.OPEN,
+    val flexibleUpdateInProgress: Boolean = false,
+    val flexibleUpdateReady: Boolean = false,
+    val playUpdateAvailable: Boolean = false,
+    val diagnostic: String? = null,
+) {
+    val isRequired: Boolean
+        get() = gate == AppUpdateGate.REQUIRED
+}
+
+/**
+ * Coordinates Core's policy with Google Play's foreground-only update APIs.
+ * It never touches WorkManager, the VPN service, heartbeat, FCM, or lock state.
+ */
+class AppUpdateCoordinator(
+    context: Context,
+    private val updateLauncher: ActivityResultLauncher<IntentSenderRequest>,
+    private val manager: AppUpdateManager? = createManager(context),
+) : AutoCloseable {
+    private companion object {
+        const val TAG = "AppUpdateCoordinator"
+        const val PLAY_CHECK_COOLDOWN_MS = 1_000L
+
+        fun createManager(context: Context): AppUpdateManager? = runCatching {
+            AppUpdateManagerFactory.create(context.applicationContext)
+        }.getOrNull()
+    }
+
+    private val applicationContext = context.applicationContext
+    private val cache = AppUpdatePolicyCache(applicationContext)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val _state = MutableStateFlow(AppUpdateUiState())
+
+    val state: StateFlow<AppUpdateUiState> = _state.asStateFlow()
+
+    private var policy: AppUpdatePolicy? = null
+    private var requirement = UpdateRequirement.NONE
+    private var policyRequestInFlight = false
+    private var playInfoRequestInFlight = false
+    private var initialCheckStarted = false
+    private var flexibleFlowStarted = false
+    private var immediateFlowStarted = false
+    private var immediateFlowCanceled = false
+    private var lastPlayCheckAt = 0L
+    private var closed = false
+    private var policyJob: Job? = null
+
+    private val installStateListener = InstallStateUpdatedListener { installState ->
+        handleInstallState(installState)
+    }
+
+    init {
+        manager?.registerListener(installStateListener)
+    }
+
+    /** Starts one deduplicated policy refresh for this foreground instance. */
+    fun onStart() {
+        if (closed || initialCheckStarted) return
+        initialCheckStarted = true
+        refreshPolicy(allowImmediateStart = true)
+    }
+
+    /** Resumes interrupted Play flows while the activity is foregrounded. */
+    fun onResume() {
+        if (closed || requirement == UpdateRequirement.NONE) return
+        if (SystemClock.elapsedRealtime() - lastPlayCheckAt < PLAY_CHECK_COOLDOWN_MS) return
+        checkPlayInfo(allowImmediateStart = requirement == UpdateRequirement.IMMEDIATE)
+    }
+
+    fun retryRequiredUpdate() {
+        if (closed) return
+        immediateFlowCanceled = false
+        immediateFlowStarted = false
+        refreshPolicy(allowImmediateStart = true)
+    }
+
+    fun completeFlexibleUpdate() {
+        val activeManager = manager ?: return
+        if (!_state.value.flexibleUpdateReady) return
+
+        _state.value = _state.value.copy(diagnostic = null)
+        activeManager.completeUpdate()
+            .addOnFailureListener { error ->
+                _state.value = _state.value.copy(
+                    diagnostic = error.message ?: "flexible update completion failed",
+                )
+            }
+    }
+
+    fun onUpdateResult(result: ActivityResult) {
+        onUpdateResult(result.resultCode)
+    }
+
+    fun onUpdateResult(resultCode: Int) {
+        when (requirement) {
+            UpdateRequirement.IMMEDIATE -> {
+                immediateFlowStarted = false
+                if (resultCode != Activity.RESULT_OK) {
+                    immediateFlowCanceled = true
+                    showRequired("immediate update canceled")
+                } else {
+                    immediateFlowCanceled = false
+                }
+            }
+            UpdateRequirement.FLEXIBLE -> {
+                flexibleFlowStarted = false
+                if (resultCode != Activity.RESULT_OK) {
+                    _state.value = _state.value.copy(
+                        flexibleUpdateInProgress = false,
+                        diagnostic = "flexible update canceled",
+                    )
+                }
+            }
+            UpdateRequirement.NONE -> Unit
+        }
+    }
+
+    /** Opens only the Play listing; it never installs an APK directly. */
+    fun openPlayStore(context: Context): Boolean {
+        val packageName = BuildConfig.APPLICATION_ID
+        val marketIntent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("market://details?id=$packageName"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            context.startActivity(marketIntent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            val webIntent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("https://play.google.com/store/apps/details?id=$packageName"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                context.startActivity(webIntent)
+                true
+            } catch (_: ActivityNotFoundException) {
+                false
+            }
+        }
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        policyJob?.cancel()
+        scope.coroutineContext.cancel()
+        manager?.unregisterListener(installStateListener)
+    }
+
+    private fun refreshPolicy(allowImmediateStart: Boolean) {
+        if (policyRequestInFlight) return
+        policyRequestInFlight = true
+
+        cache.read()?.let { cachedPolicy ->
+            applyPolicy(cachedPolicy, allowImmediateStart)
+        }
+
+        policyJob = scope.launch(Dispatchers.IO) {
+            val response = runCatching { ApiClient.api.getUpdatePolicy() }
+            val resolvedPolicy = withContext(Dispatchers.Main.immediate) {
+                resolvePolicyResponse(response)
+            }
+            withContext(Dispatchers.Main.immediate) {
+                policyRequestInFlight = false
+                applyPolicy(resolvedPolicy, allowImmediateStart)
+            }
+        }
+    }
+
+    private fun resolvePolicyResponse(
+        response: Result<retrofit2.Response<com.vidi.android.data.api.DataResponse<UpdatePolicyBody>>>,
+    ): AppUpdatePolicy? {
+        if (response.isFailure) {
+            return cache.read()
+        }
+
+        val httpResponse = response.getOrThrow()
+        if (!httpResponse.isSuccessful) {
+            return cache.read()
+        }
+
+        val body = httpResponse.body()?.data
+        if (body == null) {
+            cache.clear()
+            return null
+        }
+
+        val candidate = AppUpdatePolicy(
+            latestVersionCode = body.latest_version_code,
+            minimumVersionCode = body.minimum_version_code,
+        )
+        if (!candidate.isValid()) {
+            Log.w(TAG, "Core returned an invalid update policy; ignoring it")
+            cache.clear()
+            return null
+        }
+        cache.write(candidate)
+        return candidate
+    }
+
+    private fun applyPolicy(newPolicy: AppUpdatePolicy?, allowImmediateStart: Boolean) {
+        policy = newPolicy
+        requirement = decideUpdateRequirement(
+            currentVersionCode = BuildConfig.VERSION_CODE.toLong(),
+            latestVersionCode = newPolicy?.latestVersionCode,
+            minimumVersionCode = newPolicy?.minimumVersionCode,
+        )
+        _state.value = _state.value.copy(
+            requirement = requirement,
+            gate = if (requirement == UpdateRequirement.IMMEDIATE) {
+                AppUpdateGate.REQUIRED
+            } else {
+                AppUpdateGate.OPEN
+            },
+            flexibleUpdateInProgress = if (requirement == UpdateRequirement.FLEXIBLE) {
+                _state.value.flexibleUpdateInProgress
+            } else {
+                false
+            },
+            flexibleUpdateReady = if (requirement == UpdateRequirement.FLEXIBLE) {
+                _state.value.flexibleUpdateReady
+            } else {
+                false
+            },
+            diagnostic = null,
+        )
+        checkPlayInfo(allowImmediateStart)
+    }
+
+    private fun checkPlayInfo(allowImmediateStart: Boolean) {
+        if (closed || playInfoRequestInFlight) return
+        lastPlayCheckAt = SystemClock.elapsedRealtime()
+        val activeManager = manager
+        if (activeManager == null) {
+            handlePlayUnavailable()
+            return
+        }
+
+        playInfoRequestInFlight = true
+        activeManager.appUpdateInfo
+            .addOnSuccessListener { info ->
+                playInfoRequestInFlight = false
+                handlePlayInfo(info, allowImmediateStart)
+            }
+            .addOnFailureListener { error ->
+                playInfoRequestInFlight = false
+                _state.value = _state.value.copy(
+                    playUpdateAvailable = false,
+                    diagnostic = error.message ?: "Play update information unavailable",
+                )
+                if (requirement == UpdateRequirement.IMMEDIATE) {
+                    showRequired("Play update information unavailable")
+                }
+            }
+    }
+
+    private fun handlePlayInfo(info: AppUpdateInfo, allowImmediateStart: Boolean) {
+        val updateAvailable = info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE
+        val immediateInProgress =
+            info.updateAvailability() == UpdateAvailability.DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS
+        val flexibleAllowed = runCatching {
+            info.isUpdateTypeAllowed(AppUpdateType.FLEXIBLE)
+        }.getOrDefault(false)
+        val immediateAllowed = runCatching {
+            info.isUpdateTypeAllowed(AppUpdateType.IMMEDIATE)
+        }.getOrDefault(false)
+
+        _state.value = _state.value.copy(
+            playUpdateAvailable = updateAvailable || immediateInProgress,
+            diagnostic = null,
+        )
+
+        when (decidePlayUpdateAction(
+            requirement = requirement,
+            updateAvailable = updateAvailable,
+            immediateInProgress = immediateInProgress,
+            flexibleAllowed = flexibleAllowed,
+            immediateAllowed = immediateAllowed,
+        )) {
+            PlayUpdateAction.START_FLEXIBLE -> {
+                if (!flexibleFlowStarted) startUpdateFlow(info, AppUpdateType.FLEXIBLE)
+            }
+            PlayUpdateAction.START_IMMEDIATE -> {
+                if (allowImmediateStart && !immediateFlowCanceled && !immediateFlowStarted) {
+                    startUpdateFlow(info, AppUpdateType.IMMEDIATE)
+                } else {
+                    showRequired("required update is waiting for retry")
+                }
+            }
+            PlayUpdateAction.RESUME_IMMEDIATE -> {
+                if (!immediateFlowStarted) startUpdateFlow(info, AppUpdateType.IMMEDIATE)
+            }
+            PlayUpdateAction.SHOW_REQUIRED -> showRequired("required update is unavailable")
+            PlayUpdateAction.NONE -> Unit
+        }
+    }
+
+    private fun startUpdateFlow(info: AppUpdateInfo, updateType: Int) {
+        val activeManager = manager ?: run {
+            handlePlayUnavailable()
+            return
+        }
+        val isImmediate = updateType == AppUpdateType.IMMEDIATE
+        if (isImmediate) {
+            immediateFlowStarted = true
+        } else {
+            flexibleFlowStarted = true
+            _state.value = _state.value.copy(flexibleUpdateInProgress = true)
+        }
+
+        val started = runCatching {
+            activeManager.startUpdateFlowForResult(
+                info,
+                updateLauncher,
+                AppUpdateOptions.newBuilder(updateType).build(),
+            )
+        }.getOrDefault(false)
+        if (started) return
+
+        if (isImmediate) {
+            immediateFlowStarted = false
+            showRequired("Play could not start the required update")
+        } else {
+            flexibleFlowStarted = false
+            _state.value = _state.value.copy(
+                flexibleUpdateInProgress = false,
+                diagnostic = "Play could not start the flexible update",
+            )
+        }
+    }
+
+    private fun handlePlayUnavailable() {
+        _state.value = _state.value.copy(
+            playUpdateAvailable = false,
+            diagnostic = "Play update APIs unavailable",
+        )
+        if (requirement == UpdateRequirement.IMMEDIATE) {
+            showRequired("required update is unavailable")
+        }
+    }
+
+    private fun showRequired(diagnostic: String) {
+        _state.value = _state.value.copy(
+            gate = AppUpdateGate.REQUIRED,
+            diagnostic = diagnostic,
+        )
+    }
+
+    private fun handleInstallState(installState: InstallState) {
+        when {
+            flexibleUpdateReady(installState.installStatus()) -> {
+                flexibleFlowStarted = false
+                _state.value = _state.value.copy(
+                    flexibleUpdateInProgress = false,
+                    flexibleUpdateReady = true,
+                    diagnostic = null,
+                )
+            }
+            installState.installStatus() == com.google.android.play.core.install.model.InstallStatus.DOWNLOADING -> {
+                _state.value = _state.value.copy(flexibleUpdateInProgress = true)
+            }
+            installState.installStatus() == com.google.android.play.core.install.model.InstallStatus.INSTALLED -> {
+                flexibleFlowStarted = false
+                _state.value = _state.value.copy(
+                    flexibleUpdateInProgress = false,
+                    flexibleUpdateReady = false,
+                )
+            }
+            installState.installStatus() == com.google.android.play.core.install.model.InstallStatus.FAILED ||
+                installState.installStatus() == com.google.android.play.core.install.model.InstallStatus.CANCELED -> {
+                flexibleFlowStarted = false
+                _state.value = _state.value.copy(flexibleUpdateInProgress = false)
+            }
+        }
+    }
+
+}

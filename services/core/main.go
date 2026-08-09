@@ -32,6 +32,19 @@ func envFloat(key string, def float64) float64 {
 	return def
 }
 
+func envBool(key string, def bool) bool {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return def
+	}
+	value, err := strconv.ParseBool(raw)
+	if err != nil {
+		slog.Warn("invalid boolean environment value; using safe default", "key", key, "err", err)
+		return def
+	}
+	return value
+}
+
 func validateRequiredSecret(name, value string) error {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -65,6 +78,11 @@ func main() {
 			defer sentry.Flush(2 * time.Second)
 			slog.Info("Sentry initialized")
 		}
+	}
+
+	if err := api.InitializeIntegrityDecoder(envBool("PLAY_INTEGRITY_REQUIRED", false)); err != nil {
+		slog.Error("invalid Play Integrity configuration — refusing to start", "err", err)
+		os.Exit(1)
 	}
 
 	if err := db.Init(); err != nil {
@@ -137,6 +155,8 @@ func main() {
 		r.Post("/api/mdm/devportal/auth", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDevPortalAuth))
 		r.Post("/api/mdm/integrity/challenge", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleIntegrityChallenge))
 		r.Post("/api/mdm/integrity/verify", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleIntegrityVerify))
+		r.Get("/api/device/update-policy", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDeviceUpdatePolicy))
+		r.Get("/api/mdm/update-policy", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDeviceUpdatePolicy))
 		r.Get("/api/mdm/profile/{token}", api.HandleMdmProfile)
 		r.Post("/internal/broadcast", api.HandleInternalBroadcast)
 		r.Post("/internal/device/{id}/lock", api.HandleInternalDeviceLock)

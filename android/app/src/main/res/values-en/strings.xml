@@ -32,6 +32,14 @@
     <string name="enrollment_failed">Enrollment failed: %1$s</string>
     <string name="network_error">Network error: %1$s</string>
 
+    <!-- Google Play updates -->
+    <string name="update_required_title">Update required</string>
+    <string name="update_required_message">This Vidi version is no longer supported. Update through Google Play to continue.</string>
+    <string name="update_required_retry">Retry update</string>
+    <string name="update_required_open_play">Open Google Play</string>
+    <string name="update_ready_title">Vidi update is ready.</string>
+    <string name="update_ready_action">Complete update</string>
+
     <!-- Lock Screen -->
     <string name="focus_mode_active">Focus Mode Active</string>
     <string name="scheduled_until">Scheduled until %1$s</string>

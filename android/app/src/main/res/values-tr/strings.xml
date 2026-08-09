@@ -32,6 +32,14 @@
     <string name="enrollment_failed">Kayıt başarısız: %1$s</string>
     <string name="network_error">Ağ hatası: %1$s</string>
 
+    <!-- Google Play updates -->
+    <string name="update_required_title">Güncelleme gerekli</string>
+    <string name="update_required_message">Bu Vidi sürümü artık desteklenmiyor. Devam etmek için Google Play üzerinden güncelleyin.</string>
+    <string name="update_required_retry">Güncellemeyi tekrar dene</string>
+    <string name="update_required_open_play">Google Play’i aç</string>
+    <string name="update_ready_title">Vidi güncellemesi hazır.</string>
+    <string name="update_ready_action">Güncellemeyi tamamla</string>
+
     <!-- Lock Screen -->
     <string name="focus_mode_active">Odaklanma Modu Aktif</string>
     <string name="scheduled_until">Şu zamana kadar planlandı: %1$s</string>

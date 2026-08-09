@@ -123,3 +123,9 @@ data class IntegrityVerifyRequest(
 data class IntegrityVerifyResponseData(
     val state: String,
 )
+
+@Serializable
+data class UpdatePolicyBody(
+    val latest_version_code: Long? = null,
+    val minimum_version_code: Long? = null,
+)

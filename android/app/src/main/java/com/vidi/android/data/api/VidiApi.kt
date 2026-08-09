@@ -2,6 +2,7 @@ package com.vidi.android.data.api
 
 import retrofit2.Response
 import retrofit2.http.Body
+import retrofit2.http.GET
 import retrofit2.http.POST
 import kotlinx.serialization.Serializable
 
@@ -56,4 +57,7 @@ interface VidiApi {
     suspend fun submitIntegrityVerification(
         @Body body: IntegrityVerifyRequest,
     ): Response<DataResponse<IntegrityVerifyResponseData>>
+
+    @GET("/api/device/update-policy")
+    suspend fun getUpdatePolicy(): Response<DataResponse<UpdatePolicyBody>>
 }

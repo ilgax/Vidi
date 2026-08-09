@@ -3,8 +3,10 @@ package integrity
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +15,65 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
+
+func clearIntegrityCredentialEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("PLAY_INTEGRITY_CREDENTIALS_JSON", "")
+	t.Setenv("PLAY_INTEGRITY_CREDENTIALS_PATH", "")
+	t.Setenv("PLAY_INTEGRITY_CREDENTIALS_JSON_BASE64", "")
+}
+
+func TestIntegrityCredentialsPrecedence(t *testing.T) {
+	clearIntegrityCredentialEnv(t)
+	path, err := os.CreateTemp(t.TempDir(), "integrity-credentials-*.json")
+	if err != nil {
+		t.Fatalf("create temp credentials: %v", err)
+	}
+	if _, err := path.WriteString("path-json"); err != nil {
+		t.Fatalf("write temp credentials: %v", err)
+	}
+	if err := path.Close(); err != nil {
+		t.Fatalf("close temp credentials: %v", err)
+	}
+
+	base64JSON := `{"source":"base64"}`
+	base64Value := base64.StdEncoding.EncodeToString([]byte(base64JSON))
+	t.Setenv("PLAY_INTEGRITY_CREDENTIALS_JSON", "direct-json")
+	t.Setenv("PLAY_INTEGRITY_CREDENTIALS_PATH", path.Name())
+	t.Setenv("PLAY_INTEGRITY_CREDENTIALS_JSON_BASE64", base64Value)
+	data, configured, err := integrityCredentials()
+	if err != nil || !configured || string(data) != "direct-json" {
+		t.Fatalf("direct precedence = %q, %v, %v", data, configured, err)
+	}
+
+	t.Setenv("PLAY_INTEGRITY_CREDENTIALS_JSON", "")
+	data, configured, err = integrityCredentials()
+	if err != nil || !configured || string(data) != "path-json" {
+		t.Fatalf("path precedence = %q, %v, %v", data, configured, err)
+	}
+
+	t.Setenv("PLAY_INTEGRITY_CREDENTIALS_PATH", "")
+	data, configured, err = integrityCredentials()
+	if err != nil || !configured || string(data) != base64JSON {
+		t.Fatalf("base64 fallback = %q, %v, %v", data, configured, err)
+	}
+}
+
+func TestV242IntegrityCredentialsRejectMalformedBase64(t *testing.T) {
+	clearIntegrityCredentialEnv(t)
+	t.Setenv("PLAY_INTEGRITY_CREDENTIALS_JSON_BASE64", "not-base64")
+	if _, configured, err := integrityCredentials(); err == nil || configured {
+		t.Fatalf("malformed base64 returned configured=%v err=%v", configured, err)
+	}
+}
+
+func TestLoadDecoderConfigRejectsMalformedCredentials(t *testing.T) {
+	clearIntegrityCredentialEnv(t)
+	t.Setenv("PLAY_INTEGRITY_CREDENTIALS_JSON", "not-json")
+	if _, err := LoadDecoderConfig(); err == nil {
+		t.Fatal("malformed JSON credentials were accepted")
+	}
+}
 
 // ── Challenges ────────────────────────────────────────────────────────────────
 

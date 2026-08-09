@@ -4,24 +4,33 @@ import android.content.Intent
 import android.net.VpnService
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.WindowCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import com.vidi.android.data.local.StoredLockState
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.ui.LockActivity
 import com.vidi.android.ui.navigation.NavGraph
+import com.vidi.android.ui.screens.AppUpdateRequiredScreen
+import com.vidi.android.ui.screens.FlexibleUpdateReadyBanner
+import com.vidi.android.update.AppUpdateCoordinator
 import com.vidi.android.worker.LockNotification
 import com.vidi.android.worker.HeartbeatWorker
 import com.vidi.android.worker.VidiVpnService
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
 
@@ -31,6 +40,16 @@ class MainActivity : ComponentActivity() {
         private const val VPN_REPAIR_REQUEST_CODE = 4101
     }
 
+    private val renderedLockState = MutableStateFlow(StoredLockState())
+    private lateinit var appUpdateCoordinator: AppUpdateCoordinator
+    private val updateResultLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        if (::appUpdateCoordinator.isInitialized) {
+            appUpdateCoordinator.onUpdateResult(result.resultCode)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         
@@ -38,8 +57,15 @@ class MainActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
         val deviceStore = DeviceStore(this)
+        appUpdateCoordinator = AppUpdateCoordinator(this, updateResultLauncher)
+        lifecycleScope.launch {
+            deviceStore.lockStateFlow.collect { lockState ->
+                renderedLockState.value = lockState
+            }
+        }
         lifecycleScope.launch {
             val lockState = deviceStore.lockStateFlow.first()
+            renderedLockState.value = lockState
             val startupNow = ZonedDateTime.now()
             when (startupLockAction(lockState, startupNow)) {
                 StartupLockAction.SHOW -> startLockActivity()
@@ -51,8 +77,11 @@ class MainActivity : ComponentActivity() {
                 StartupLockAction.NONE -> Unit
             }
         }
-        
+
         setContent {
+            val lockState by renderedLockState.collectAsState()
+            val updateState by appUpdateCoordinator.state.collectAsState()
+            val lockActive = startupLockAction(lockState, ZonedDateTime.now()) == StartupLockAction.SHOW
             MaterialTheme {
                 val view = androidx.compose.ui.platform.LocalView.current
                 if (!view.isInEditMode) {
@@ -66,7 +95,23 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    NavGraph()
+                    when {
+                        lockActive -> Unit
+                        updateState.isRequired -> AppUpdateRequiredScreen(
+                            onRetry = appUpdateCoordinator::retryRequiredUpdate,
+                            onOpenPlayStore = {
+                                appUpdateCoordinator.openPlayStore(this@MainActivity)
+                            },
+                        )
+                        else -> Box(modifier = Modifier.fillMaxSize()) {
+                            NavGraph()
+                            if (updateState.flexibleUpdateReady) {
+                                FlexibleUpdateReadyBanner(
+                                    onComplete = appUpdateCoordinator::completeFlexibleUpdate,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -75,6 +120,22 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         resumeMonitoringIfReady()
+        lifecycleScope.launch {
+            val lockState = DeviceStore(this@MainActivity).lockStateFlow.first()
+            if (startupLockAction(lockState, ZonedDateTime.now()) != StartupLockAction.SHOW) {
+                appUpdateCoordinator.onStart()
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        lifecycleScope.launch {
+            val lockState = DeviceStore(this@MainActivity).lockStateFlow.first()
+            if (startupLockAction(lockState, ZonedDateTime.now()) != StartupLockAction.SHOW) {
+                appUpdateCoordinator.onResume()
+            }
+        }
     }
 
     private fun resumeMonitoringIfReady() {
@@ -100,6 +161,11 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleVpnRepairIntent(intent)
+    }
+
+    override fun onDestroy() {
+        appUpdateCoordinator.close()
+        super.onDestroy()
     }
 
     @Deprecated("Use the Activity Result API for new flows")
