@@ -38,7 +38,7 @@ async def create_token(
     await _get_owned_student(body.student_id, teacher, session)
 
     token = EnrollmentToken(
-        token=secrets.token_urlsafe(6),
+        token=secrets.token_urlsafe(16),
         student_id=body.student_id,
         created_by=teacher.id,
         created_at=datetime.now(UTC),
