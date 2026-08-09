@@ -17,6 +17,7 @@ import com.google.android.play.core.appupdate.AppUpdateOptions
 import com.google.android.play.core.install.InstallState
 import com.google.android.play.core.install.InstallStateUpdatedListener
 import com.google.android.play.core.install.model.AppUpdateType
+import com.google.android.play.core.install.model.InstallStatus
 import com.google.android.play.core.install.model.UpdateAvailability
 import com.vidi.android.BuildConfig
 import com.vidi.android.data.api.ApiClient
@@ -78,7 +79,6 @@ class AppUpdateCoordinator(
     private var requirement = UpdateRequirement.NONE
     private var policyRequestInFlight = false
     private var playInfoRequestInFlight = false
-    private var initialCheckStarted = false
     private var flexibleFlowStarted = false
     private var immediateFlowStarted = false
     private var immediateFlowCanceled = false
@@ -94,18 +94,15 @@ class AppUpdateCoordinator(
         manager?.registerListener(installStateListener)
     }
 
-    /** Starts one deduplicated policy refresh for this foreground instance. */
+    /** Refreshes policy when due and checks Play state on foreground entry. */
     fun onStart() {
-        if (closed || initialCheckStarted) return
-        initialCheckStarted = true
         refreshPolicy(allowImmediateStart = true)
     }
 
-    /** Resumes interrupted Play flows while the activity is foregrounded. */
+    /** Refreshes policy when due and resumes interrupted Play flows foregrounded. */
     fun onResume() {
-        if (closed || requirement == UpdateRequirement.NONE) return
-        if (SystemClock.elapsedRealtime() - lastPlayCheckAt < PLAY_CHECK_COOLDOWN_MS) return
-        checkPlayInfo(allowImmediateStart = requirement == UpdateRequirement.IMMEDIATE)
+        if (closed) return
+        refreshPolicy(allowImmediateStart = true)
     }
 
     fun retryRequiredUpdate() {
@@ -146,6 +143,9 @@ class AppUpdateCoordinator(
             UpdateRequirement.FLEXIBLE -> {
                 flexibleFlowStarted = false
                 if (resultCode != Activity.RESULT_OK) {
+                    if (resultCode == Activity.RESULT_CANCELED) {
+                        cache.suppressFlexiblePrompt(System.currentTimeMillis())
+                    }
                     _state.value = _state.value.copy(
                         flexibleUpdateInProgress = false,
                         diagnostic = "flexible update canceled",
@@ -189,12 +189,24 @@ class AppUpdateCoordinator(
     }
 
     private fun refreshPolicy(allowImmediateStart: Boolean) {
-        if (policyRequestInFlight) return
-        policyRequestInFlight = true
+        val cachedPolicy = cache.read()
+        cachedPolicy?.let { applyPolicy(it, allowImmediateStart) }
 
-        cache.read()?.let { cachedPolicy ->
-            applyPolicy(cachedPolicy, allowImmediateStart)
+        if (policyRequestInFlight) return
+        val now = System.currentTimeMillis()
+        if (!shouldRefreshUpdatePolicy(
+                nowMillis = now,
+                lastAttemptMillis = cache.readLastPolicyRefreshAttemptAt(),
+            )
+        ) {
+            if (cachedPolicy == null) {
+                checkPlayInfo(allowImmediateStart)
+            }
+            return
         }
+
+        cache.writePolicyRefreshAttemptAt(now)
+        policyRequestInFlight = true
 
         policyJob = scope.launch(Dispatchers.IO) {
             val response = runCatching { ApiClient.api.getUpdatePolicy() }
@@ -220,23 +232,18 @@ class AppUpdateCoordinator(
             return cache.read()
         }
 
-        val body = httpResponse.body()?.data
-        if (body == null) {
-            cache.clear()
-            return null
-        }
-
-        val candidate = AppUpdatePolicy(
-            latestVersionCode = body.latest_version_code,
-            minimumVersionCode = body.minimum_version_code,
+        val resolution = resolveUpdatePolicyResponse(
+            body = httpResponse.body()?.data,
+            cachedPolicy = cache.read(),
         )
-        if (!candidate.isValid()) {
-            Log.w(TAG, "Core returned an invalid update policy; ignoring it")
-            cache.clear()
-            return null
+        when (resolution.kind) {
+            UpdatePolicyResponseKind.DISABLED -> cache.clear()
+            UpdatePolicyResponseKind.VALID -> cache.write(resolution.policy!!)
+            UpdatePolicyResponseKind.MALFORMED -> {
+                Log.w(TAG, "Core returned an invalid update policy; retaining the valid cache")
+            }
         }
-        cache.write(candidate)
-        return candidate
+        return resolution.policy
     }
 
     private fun applyPolicy(newPolicy: AppUpdatePolicy?, allowImmediateStart: Boolean) {
@@ -299,6 +306,10 @@ class AppUpdateCoordinator(
         val updateAvailable = info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE
         val immediateInProgress =
             info.updateAvailability() == UpdateAvailability.DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS
+        val downloaded = flexibleUpdateReady(info.installStatus())
+        if (downloaded) {
+            flexibleFlowStarted = false
+        }
         val flexibleAllowed = runCatching {
             info.isUpdateTypeAllowed(AppUpdateType.FLEXIBLE)
         }.getOrDefault(false)
@@ -308,6 +319,12 @@ class AppUpdateCoordinator(
 
         _state.value = _state.value.copy(
             playUpdateAvailable = updateAvailable || immediateInProgress,
+            flexibleUpdateInProgress = if (downloaded) {
+                false
+            } else {
+                _state.value.flexibleUpdateInProgress
+            },
+            flexibleUpdateReady = downloaded || _state.value.flexibleUpdateReady,
             diagnostic = null,
         )
 
@@ -317,6 +334,10 @@ class AppUpdateCoordinator(
             immediateInProgress = immediateInProgress,
             flexibleAllowed = flexibleAllowed,
             immediateAllowed = immediateAllowed,
+            flexiblePromptSuppressed = isFlexiblePromptSuppressed(
+                nowMillis = System.currentTimeMillis(),
+                suppressedUntilMillis = cache.readFlexiblePromptSuppressedUntil(),
+            ),
         )) {
             PlayUpdateAction.START_FLEXIBLE -> {
                 if (!flexibleFlowStarted) startUpdateFlow(info, AppUpdateType.FLEXIBLE)
@@ -397,18 +418,18 @@ class AppUpdateCoordinator(
                     diagnostic = null,
                 )
             }
-            installState.installStatus() == com.google.android.play.core.install.model.InstallStatus.DOWNLOADING -> {
+            installState.installStatus() == InstallStatus.DOWNLOADING -> {
                 _state.value = _state.value.copy(flexibleUpdateInProgress = true)
             }
-            installState.installStatus() == com.google.android.play.core.install.model.InstallStatus.INSTALLED -> {
+            installState.installStatus() == InstallStatus.INSTALLED -> {
                 flexibleFlowStarted = false
                 _state.value = _state.value.copy(
                     flexibleUpdateInProgress = false,
                     flexibleUpdateReady = false,
                 )
             }
-            installState.installStatus() == com.google.android.play.core.install.model.InstallStatus.FAILED ||
-                installState.installStatus() == com.google.android.play.core.install.model.InstallStatus.CANCELED -> {
+            installState.installStatus() == InstallStatus.FAILED ||
+                installState.installStatus() == InstallStatus.CANCELED -> {
                 flexibleFlowStarted = false
                 _state.value = _state.value.copy(flexibleUpdateInProgress = false)
             }

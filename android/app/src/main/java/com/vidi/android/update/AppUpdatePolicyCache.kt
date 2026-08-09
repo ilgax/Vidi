@@ -30,9 +30,35 @@ internal class AppUpdatePolicyCache(context: Context) {
             .apply()
     }
 
+    fun readLastPolicyRefreshAttemptAt(): Long? =
+        if (preferences.contains(POLICY_REFRESH_ATTEMPT_KEY)) {
+            preferences.getLong(POLICY_REFRESH_ATTEMPT_KEY, 0L)
+        } else {
+            null
+        }
+
+    fun writePolicyRefreshAttemptAt(timestampMillis: Long) {
+        preferences.edit().putLong(POLICY_REFRESH_ATTEMPT_KEY, timestampMillis).apply()
+    }
+
+    fun readFlexiblePromptSuppressedUntil(): Long? =
+        if (preferences.contains(FLEXIBLE_SUPPRESSED_UNTIL_KEY)) {
+            preferences.getLong(FLEXIBLE_SUPPRESSED_UNTIL_KEY, 0L)
+        } else {
+            null
+        }
+
+    fun suppressFlexiblePrompt(nowMillis: Long) {
+        preferences.edit()
+            .putLong(FLEXIBLE_SUPPRESSED_UNTIL_KEY, flexiblePromptSuppressionUntil(nowMillis))
+            .apply()
+    }
+
     private companion object {
         const val FILE_NAME = "app_update_policy"
         const val LATEST_KEY = "latest_version_code"
         const val MINIMUM_KEY = "minimum_version_code"
+        const val POLICY_REFRESH_ATTEMPT_KEY = "policy_refresh_attempt_at"
+        const val FLEXIBLE_SUPPRESSED_UNTIL_KEY = "flexible_prompt_suppressed_until"
     }
 }
