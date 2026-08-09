@@ -416,6 +416,19 @@ jobs:
             exit 1
           fi
 
+      - name: Verify Play AAB 16 KB page-size compatibility
+        if: steps.play_aab_prerequisites.outputs.aab_available == 'true'
+        env:
+          BUNDLETOOL: ${{ runner.temp }}/bundletool-all.jar
+        run: |
+          set -euo pipefail
+          aab="android/app/build/outputs/bundle/release/app-release.aab"
+          test -s "$aab"
+          test -s "$BUNDLETOOL"
+          python3 android/ci/verify_16k_page_size.py "$aab" \
+            --bundletool "$BUNDLETOOL" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Stage versioned Play AAB
         if: steps.play_aab_prerequisites.outputs.aab_available == 'true'
         run: |

@@ -34,6 +34,12 @@ rollout.
 The directly distributed APK continues to use the existing `ANDROID_KEYSTORE_*`
 credentials. Play AAB uploads use the separate `ANDROID_PLAY_UPLOAD_*` key.
 
+Before the first Play Console upload, CI verifies the built Play AAB for Android
+16 KB page-size compatibility. If no native `.so` libraries are present, CI
+records that no native ELF check is required; if native libraries are present,
+incompatible ZIP or ELF alignment fails the Play artifact before staging or
+upload.
+
 ## 3. Play Integrity
 
 - Choose or create the Google Cloud project linked from Play Console → Play
