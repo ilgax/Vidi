@@ -51,14 +51,12 @@ func indentExtra(extra string) string {
 	return b.String()
 }
 
-// DeviceLockCommandPlist renders a DeviceLock command plist.
-func DeviceLockCommandPlist(leftMessage, lockMessage, phoneNumber string) []byte {
+// DeviceLockCommandPlist renders a DeviceLock command plist using only the
+// Apple-documented Message and PhoneNumber fields that Vidi currently needs.
+func DeviceLockCommandPlist(message, phoneNumber string) []byte {
 	var extra strings.Builder
-	if leftMessage != "" {
-		extra.WriteString("<key>Message</key>\n<string>" + plistEscape(leftMessage) + "</string>\n")
-	}
-	if lockMessage != "" {
-		extra.WriteString("<key>LockMessage</key>\n<string>" + plistEscape(lockMessage) + "</string>\n")
+	if message != "" {
+		extra.WriteString("<key>Message</key>\n<string>" + plistEscape(message) + "</string>\n")
 	}
 	if phoneNumber != "" {
 		extra.WriteString("<key>PhoneNumber</key>\n<string>" + plistEscape(phoneNumber) + "</string>\n")

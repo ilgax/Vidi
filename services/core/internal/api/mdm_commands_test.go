@@ -28,7 +28,7 @@ func plistBodyHas(b []byte, want string) bool {
 func TestPlist_ParsableByPListDecoder(t *testing.T) {
 	// Every Vidi command plist must decode as a valid Apple XML plist.
 	cases := map[string][]byte{
-		"DeviceLock":               DeviceLockCommandPlist("msg", "lock msg", "555-0100"),
+		"DeviceLock":               DeviceLockCommandPlist("msg", "555-0100"),
 		"ProfileList":              ProfileListCommandPlist(),
 		"DeviceInformation":        DeviceInformationCommandPlist(),
 		"InstalledApplicationList": InstalledApplicationListCommandPlist(),
@@ -47,12 +47,29 @@ func TestPlist_ParsableByPListDecoder(t *testing.T) {
 	}
 }
 
-func TestDeviceLockPlist_ExtraFields(t *testing.T) {
-	plist := DeviceLockCommandPlist("Hands off", "Teacher lock", "12345")
-	assert.True(t, plistBodyHas(plist, "<key>Message</key>"))
-	assert.True(t, plistBodyHas(plist, "<key>LockMessage</key>"))
-	assert.True(t, plistBodyHas(plist, "<key>PhoneNumber</key>"))
-	assert.True(t, plistBodyHas(plist, "<string>Hands off</string>"))
+func TestDeviceLockPlist_UsesDocumentedFields(t *testing.T) {
+	plist := DeviceLockCommandPlist("Hands off", "12345")
+	var out struct {
+		Command map[string]any
+	}
+	require.NoError(t, plistUnmarshal(plist, &out))
+	assert.Equal(t, "DeviceLock", out.Command["RequestType"])
+	assert.Equal(t, "Hands off", out.Command["Message"])
+	assert.Equal(t, "12345", out.Command["PhoneNumber"])
+	assert.NotContains(t, out.Command, "LockMessage")
+	assert.Equal(t, 1, strings.Count(string(plist), "<key>Message</key>"))
+}
+
+func TestDeviceLockPlist_OmitsEmptyOptionalFields(t *testing.T) {
+	plist := DeviceLockCommandPlist("", "")
+	var out struct {
+		Command map[string]any
+	}
+	require.NoError(t, plistUnmarshal(plist, &out))
+	assert.Equal(t, "DeviceLock", out.Command["RequestType"])
+	assert.NotContains(t, out.Command, "Message")
+	assert.NotContains(t, out.Command, "PhoneNumber")
+	assert.NotContains(t, out.Command, "LockMessage")
 }
 
 func TestDeviceInformationPlist_QueriesOnlyUselessFields(t *testing.T) {
@@ -275,7 +292,7 @@ func TestPendingCommandDedup_SuppressesEquivalent(t *testing.T) {
 }
 
 func TestRequestTypeFromPlist(t *testing.T) {
-	assert.Equal(t, "DeviceLock", requestTypeFromPlist(DeviceLockCommandPlist("", "", "")))
+	assert.Equal(t, "DeviceLock", requestTypeFromPlist(DeviceLockCommandPlist("", "")))
 	assert.Equal(t, "Unknown", requestTypeFromPlist([]byte("garbage")))
 }
 

@@ -237,8 +237,8 @@ func validateCommandReport(requestType string, report commandReport) error {
 			return fmt.Errorf("ProfileList report missing ProfileList")
 		}
 		for index, profile := range report.ProfileList {
-			if profile.Identifier == "" || profile.DisplayName == "" || profile.UUID == "" || profile.Version <= 0 {
-				return fmt.Errorf("ProfileList entry %d is missing an Apple Payload* field", index)
+			if profile.Identifier == "" || profile.UUID == "" {
+				return fmt.Errorf("ProfileList entry %d is missing PayloadIdentifier or PayloadUUID", index)
 			}
 		}
 	case "InstalledApplicationList":
@@ -273,7 +273,7 @@ type reportedProfile struct {
 	Identifier  string `plist:"PayloadIdentifier"`
 	DisplayName string `plist:"PayloadDisplayName"`
 	UUID        string `plist:"PayloadUUID"`
-	Version     int64  `plist:"PayloadVersion,omitempty"`
+	Version     *int64 `plist:"PayloadVersion,omitempty"`
 }
 
 type reportedApp struct {
@@ -396,6 +396,14 @@ func persistProfilesFromReport(ctx context.Context, deviceID uuid.UUID, profiles
 }
 
 func upsertReportedProfile(ctx context.Context, deviceID uuid.UUID, p reportedProfile) error {
+	var displayName any = p.DisplayName
+	if p.DisplayName == "" {
+		displayName = nil
+	}
+	var observedVersion any
+	if p.Version != nil {
+		observedVersion = *p.Version
+	}
 	_, err := dbForContext(ctx).Exec(ctx,
 		`INSERT INTO mdm_profiles
 		 (device_id, identifier, display_name, observed_payload_identifier, observed_payload_uuid, observed_payload_version, installed, installed_at)
@@ -408,7 +416,7 @@ func upsertReportedProfile(ctx context.Context, deviceID uuid.UUID, p reportedPr
 		     installed = true,
 		     installed_at = COALESCE(mdm_profiles.installed_at, now()),
 		     removed_at = NULL`,
-		deviceID, p.Identifier, p.DisplayName, p.UUID, p.Version,
+		deviceID, p.Identifier, displayName, p.UUID, observedVersion,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert reported profile: %w", err)
