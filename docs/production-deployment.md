@@ -55,6 +55,10 @@ Configure these as repository Actions secrets, not production environment secret
 | `ANDROID_KEY_PASSWORD` | Release signing key password |
 | `ANDROID_RELEASE_CERT_SHA256` | Registered release certificate SHA-256 fingerprint |
 
+The separate Play AAB upload key is configured independently; its certificate
+must be provided as `ANDROID_PLAY_UPLOAD_CERT_SHA256` and is never compared to
+the direct APK certificate.
+
 Get the host fingerprint from a trusted administrator or, when provisioning the server, with:
 
 ```bash
@@ -81,7 +85,7 @@ git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
 
-For v1.0.21, the only publishable tag is `v1.0.21`; the APK carries version name `1.0.21`, version code `1021`, and Android 13/API 33 minimum. The release version is derived from the tag: bump `versionName` and `versionCode` in `android/app/build.gradle.kts` (major×1000 + minor×100 + patch), commit, then tag that commit — the workflow fails fast if they disagree. Manual dispatches supply the `version` input instead. The workflow verifies the signed APK and Firebase package, publishes immutable semver/SHA image tags, deploys, and runs public smoke checks. On private-repository plans without required-reviewer protection, the workflow checksum-verifies the APK but does not publish a GitHub Release. After installing and testing that exact artifact on API 33 and API 35 devices, publish it manually with its recorded checksum; deployment never counts as device acceptance.
+For v1.0.21, the only publishable tag is `v1.0.21`; the APK carries version name `1.0.21`, version code `1021`, and Android 13/API 33 minimum. The release version is derived from the tag: bump `versionName` and `versionCode` in `android/app/build.gradle.kts` (major×1000 + minor×100 + patch), commit, then tag that commit — the workflow fails fast if they disagree. Manual dispatches supply the `version` input instead. The workflow verifies the signed APK and Firebase package, publishes immutable semver/SHA image tags, deploys, and runs public smoke checks. On private-repository plans without required-reviewer protection, the workflow checksum-verifies the APK but does not publish a GitHub Release. After installing and testing that exact artifact on API 33, API 35, and API 36 devices, publish it manually with its recorded checksum; deployment never counts as device acceptance.
 
 pre-deploy backup: before approving `production`, create and verify a fresh encrypted database backup and record its snapshot ID. Do not approve a deployment without a recoverable backup, a matching release tag, and a registered signing certificate.
 
