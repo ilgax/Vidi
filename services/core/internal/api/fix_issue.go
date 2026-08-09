@@ -151,7 +151,7 @@ var fixIssueTemplate = template.Must(template.New("fix-issue").Funcs(template.Fu
   }
 
   function hintText(s, result) {
-    if (s === 'manual_action_required') return 'Open Settings, General, VPN & Device Management and allow the Vidi changes.';
+    if (s === 'manual_action_required') return 'Open Settings > General > VPN & Device Management > Vidi, then follow the shown action.';
     if (s === 'device_unreachable') return 'The device could not be reached. Try again in a few minutes.';
     if (s === 'management_removed') return 'Vidi monitoring was removed on this device. Ask your teacher for help.';
     if (s === 'error') return 'Something went wrong. Try again.';
@@ -162,7 +162,7 @@ var fixIssueTemplate = template.Must(template.New("fix-issue").Funcs(template.Fu
   function actionText(s) {
     if (s === 'healthy' || s === 'repaired') return 'Check Again';
     if (s === 'repairing' || s === 'checking') return 'Checking…';
-    if (s === 'manual_action_required') return 'Open Settings';
+    if (s === 'manual_action_required') return 'Show Instructions';
     return 'Fix Issue';
   }
 
@@ -183,8 +183,8 @@ var fixIssueTemplate = template.Must(template.New("fix-issue").Funcs(template.Fu
 
   btn.addEventListener('click', function () {
     if (running) return;
-    if (btn.textContent === 'Open Settings') {
-      document.location.href = 'app-settings:';
+    if (btn.textContent === 'Show Instructions') {
+      hintEl.textContent = 'Open Settings > General > VPN & Device Management > Vidi, then follow the shown action.';
       return;
     }
     running = true;
@@ -229,7 +229,7 @@ func templateStatusText(s string) string {
 func templateHintText(s string) string {
 	switch s {
 	case "manual_action_required":
-		return "Open Settings, General, VPN & Device Management and allow the Vidi changes."
+		return "Open Settings > General > VPN & Device Management > Vidi, then follow the shown action."
 	case "device_unreachable":
 		return "The device could not be reached. Try again in a few minutes."
 	case "management_removed":
@@ -246,7 +246,7 @@ func templateActionText(s string) string {
 	case "healthy", "repaired":
 		return "Check Again"
 	case "manual_action_required":
-		return "Open Settings"
+		return "Show Instructions"
 	case "repairing", "checking":
 		return "Checking…"
 	default:

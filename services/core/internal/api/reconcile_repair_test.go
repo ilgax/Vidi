@@ -37,6 +37,8 @@ func profileStateMock(installed bool, version int64) *MockDB {
 				return &MockRow{ScanFunc: func(dest ...any) error {
 					*dest[0].(*bool) = true
 					*dest[1].(*int64) = version
+					*dest[2].(**string) = stringPtr("com.vidi.repair.webclip")
+					*dest[3].(**string) = stringPtr("fixture-profile-uuid")
 					return nil
 				}}
 			case strings.Contains(sql, "SELECT EXISTS"):
@@ -51,6 +53,10 @@ func profileStateMock(installed bool, version int64) *MockDB {
 			return pgconn.NewCommandTag("OK"), nil
 		},
 	}
+}
+
+func stringPtr(value string) *string {
+	return &value
 }
 
 func stubNanoEnqueue(t *testing.T) {
@@ -92,7 +98,7 @@ func TestReconcile_OutdatedProfileReplaced(t *testing.T) {
 	stubNanoEnqueue(t)
 	deviceID := uuid.New()
 	old := db.Pool
-	db.Pool = profileStateMock(true, webClipProfileVersion-1)
+	db.Pool = profileStateMock(true, webClipDesiredRevision-1)
 	defer func() { db.Pool = old }()
 
 	enqCalled := false
@@ -111,7 +117,7 @@ func TestReconcile_CurrentProfileNoOp(t *testing.T) {
 	stubNanoEnqueue(t)
 	deviceID := uuid.New()
 	old := db.Pool
-	db.Pool = profileStateMock(true, webClipProfileVersion)
+	db.Pool = profileStateMock(true, webClipDesiredRevision)
 	defer func() { db.Pool = old }()
 
 	enqCalled := false
@@ -199,6 +205,7 @@ func TestWebClipProfile_ValidConfiguration(t *testing.T) {
 	assert.Equal(t, true, clip["Precomposed"])
 	assert.Equal(t, false, clip["IsRemovable"])
 	assert.Equal(t, "https://panel.umitylmz.com/fix-issue/abc123", clip["URL"])
+	assert.NotContains(t, clip["URL"], "app-settings:")
 	icon, _ := clip["Icon"].([]byte)
 	assert.NotEmpty(t, icon, "Web Clip must embed a square PNG icon")
 }

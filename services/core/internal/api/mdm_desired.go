@@ -21,9 +21,9 @@ import (
 type DesiredProfile struct {
 	// Identifier is the stable top-level PayloadIdentifier.
 	Identifier string
-	// Version is bumped whenever the built payload changes so ProfileList
-	// comparisons can detect outdated installs.
-	Version int64
+	// Revision is Vidi's application-level desired definition revision. It is
+	// separate from Apple's PayloadVersion in the installed profile.
+	Revision int64
 	// Purpose is a short machine label used for command dedup.
 	Purpose string
 	// Build renders the profile for the given device (Vidi device id plus
@@ -34,13 +34,12 @@ type DesiredProfile struct {
 }
 
 // desiredProfiles is the ordered registry. The first managed profile is the
-// Vidi Repair Web Clip; its payload identifier also carries the per-device
-// suffix so ProfileList can recognize an install for the same device.
+// Vidi Repair Web Clip, identified by its stable top-level PayloadIdentifier.
 func desiredProfiles() []DesiredProfile {
 	return []DesiredProfile{
 		{
 			Identifier:  "com.vidi.repair.webclip",
-			Version:     webClipProfileVersion,
+			Revision:    webClipDesiredRevision,
 			Purpose:     CommandPurposeWebClipInstall,
 			DisplayName: "Vidi",
 			Build:       buildRepairWebClipProfile,
@@ -48,10 +47,21 @@ func desiredProfiles() []DesiredProfile {
 	}
 }
 
-// webClipProfileVersion is embedded in the Web Clip payload; bump it when the
-// profile definition or icon changes so reconciliation detects outdated
-// installs.
-const webClipProfileVersion = 1
+// Apple PayloadVersion remains fixed at Apple's documented value. Vidi uses a
+// separate desired revision for application-level reconciliation.
+const (
+	applePayloadVersion    = 1
+	webClipDesiredRevision = 1
+)
+
+func desiredRevisionForIdentifier(identifier string) int64 {
+	for _, desired := range desiredProfiles() {
+		if desired.Identifier == identifier {
+			return desired.Revision
+		}
+	}
+	return 0
+}
 
 // reconcileDesiredProfilesAfterReport re-evaluates the desired registry
 // against the freshly persisted mdm_profiles state and enqueues installs for
@@ -98,11 +108,13 @@ const (
 
 func profileStateFor(ctx context.Context, deviceID uuid.UUID, identifier string) (string, error) {
 	var installed bool
-	var version int64
+	var desiredRevision int64
+	var observedIdentifier, observedUUID *string
 	err := dbForContext(ctx).QueryRow(ctx,
-		`SELECT installed, version FROM mdm_profiles WHERE device_id = $1 AND identifier = $2`,
+		`SELECT installed, desired_revision, observed_payload_identifier, observed_payload_uuid
+		 FROM mdm_profiles WHERE device_id = $1 AND identifier = $2`,
 		deviceID, identifier,
-	).Scan(&installed, &version)
+	).Scan(&installed, &desiredRevision, &observedIdentifier, &observedUUID)
 	if err == pgx.ErrNoRows {
 		return profileStateMissing, nil
 	}
@@ -114,8 +126,11 @@ func profileStateFor(ctx context.Context, deviceID uuid.UUID, identifier string)
 	}
 	for _, desired := range desiredProfiles() {
 		if desired.Identifier == identifier {
-			if version < desired.Version {
+			if desiredRevision < desired.Revision {
 				return profileStateOutdated, nil
+			}
+			if observedIdentifier == nil || *observedIdentifier != identifier || observedUUID == nil || *observedUUID == "" {
+				return profileStateUnknown, nil
 			}
 			return profileStateCurrent, nil
 		}
@@ -168,11 +183,14 @@ func enrollmentIDForDevice(ctx context.Context, deviceID uuid.UUID) (string, err
 // profileSummary is the teacher-facing reconciliation state for one Vidi
 // managed profile.
 type profileSummary struct {
-	Identifier  string     `json:"identifier"`
-	DisplayName string     `json:"display_name"`
-	State       string     `json:"state"`
-	Version     int64      `json:"version"`
-	InstalledAt *time.Time `json:"installed_at"`
+	Identifier                string     `json:"identifier"`
+	DisplayName               string     `json:"display_name"`
+	State                     string     `json:"state"`
+	DesiredRevision           int64      `json:"desired_revision"`
+	ObservedPayloadIdentifier *string    `json:"observed_payload_identifier,omitempty"`
+	ObservedPayloadUUID       *string    `json:"observed_payload_uuid,omitempty"`
+	ObservedPayloadVersion    *int64     `json:"observed_payload_version,omitempty"`
+	InstalledAt               *time.Time `json:"installed_at"`
 }
 
 // collectProfileSummaries returns the desired-profile reconciliation state for
@@ -182,29 +200,38 @@ func collectProfileSummaries(ctx context.Context, deviceID uuid.UUID) ([]profile
 	summaries := make([]profileSummary, 0, len(desiredProfiles()))
 	for _, desired := range desiredProfiles() {
 		summary := profileSummary{
-			Identifier:  desired.Identifier,
-			DisplayName: desired.DisplayName,
-			Version:     desired.Version,
+			Identifier:      desired.Identifier,
+			DisplayName:     desired.DisplayName,
+			DesiredRevision: desired.Revision,
 		}
 		var installed bool
-		var version int64
+		var desiredRevision int64
+		var observedIdentifier, observedUUID *string
+		var observedVersion *int64
 		var installedAt *time.Time
 		err := dbForContext(ctx).QueryRow(ctx,
-			`SELECT installed, version, installed_at FROM mdm_profiles WHERE device_id = $1 AND identifier = $2`,
+			`SELECT installed, desired_revision, observed_payload_identifier, observed_payload_uuid, observed_payload_version, installed_at
+			 FROM mdm_profiles WHERE device_id = $1 AND identifier = $2`,
 			deviceID, desired.Identifier,
-		).Scan(&installed, &version, &installedAt)
+		).Scan(&installed, &desiredRevision, &observedIdentifier, &observedUUID, &observedVersion, &installedAt)
 		if err == pgx.ErrNoRows {
 			summary.State = profileStateUnknown
 		} else if err != nil {
 			return nil, err
 		} else if !installed {
 			summary.State = profileStateMissing
-		} else if version < desired.Version {
+		} else if desiredRevision < desired.Revision {
 			summary.State = profileStateOutdated
+		} else if observedIdentifier == nil || *observedIdentifier != desired.Identifier || observedUUID == nil || *observedUUID == "" {
+			summary.State = profileStateUnknown
 		} else {
 			summary.State = profileStateCurrent
 			summary.InstalledAt = installedAt
 		}
+		summary.DesiredRevision = desiredRevision
+		summary.ObservedPayloadIdentifier = observedIdentifier
+		summary.ObservedPayloadUUID = observedUUID
+		summary.ObservedPayloadVersion = observedVersion
 		summaries = append(summaries, summary)
 	}
 	return summaries, nil

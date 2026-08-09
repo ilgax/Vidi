@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"core/internal/db"
@@ -58,25 +59,45 @@ type MdmAcknowledgeInfo struct {
 type MdmEnrollmentEvent struct {
 	EnrollmentID string `json:"enrollment_id"`
 	UDID         string `json:"udid"`
+	IDs          *struct {
+		ID string `json:"id"`
+	} `json:"ids,omitempty"`
 }
 
 func (e MdmEvent) enrollmentID() string {
-	if e.CheckinEvent != nil && e.CheckinEvent.EnrollmentID != "" {
-		return e.CheckinEvent.EnrollmentID
+	// NanoMDM v0.9.0 normalizes the enrollment identifier into ids.id and
+	// includes that nested value on command-result webhooks. Prefer it over
+	// the raw UDID/enrollment fields so correlation uses NanoMDM's identity.
+	if e.AcknowledgeEvent != nil {
+		if e.AcknowledgeEvent.IDs != nil && e.AcknowledgeEvent.IDs.ID != "" {
+			return normalizeNanoEnrollmentID(e.AcknowledgeEvent.IDs.ID)
+		}
+		if e.AcknowledgeEvent.EnrollmentID != "" {
+			return normalizeNanoEnrollmentID(e.AcknowledgeEvent.EnrollmentID)
+		}
+		if e.AcknowledgeEvent.UDID != "" {
+			return normalizeNanoEnrollmentID(e.AcknowledgeEvent.UDID)
+		}
 	}
-	if e.CheckinEvent != nil && e.CheckinEvent.UDID != "" {
-		return e.CheckinEvent.UDID
-	}
-	if e.AcknowledgeEvent != nil && e.AcknowledgeEvent.EnrollmentID != "" {
-		return e.AcknowledgeEvent.EnrollmentID
-	}
-	if e.AcknowledgeEvent != nil && e.AcknowledgeEvent.UDID != "" {
-		return e.AcknowledgeEvent.UDID
-	}
-	if e.AcknowledgeEvent != nil && e.AcknowledgeEvent.IDs != nil && e.AcknowledgeEvent.IDs.ID != "" {
-		return e.AcknowledgeEvent.IDs.ID
+	if e.CheckinEvent != nil {
+		if e.CheckinEvent.IDs != nil && e.CheckinEvent.IDs.ID != "" {
+			return normalizeNanoEnrollmentID(e.CheckinEvent.IDs.ID)
+		}
+		if e.CheckinEvent.EnrollmentID != "" {
+			return normalizeNanoEnrollmentID(e.CheckinEvent.EnrollmentID)
+		}
+		if e.CheckinEvent.UDID != "" {
+			return normalizeNanoEnrollmentID(e.CheckinEvent.UDID)
+		}
 	}
 	return ""
+}
+
+// NanoMDM preserves the normalized enrollment ID as an opaque string. Vidi
+// trims transport whitespace but does not case-fold it or reinterpret user
+// channel IDs, which may contain the device:user separator.
+func normalizeNanoEnrollmentID(value string) string {
+	return strings.TrimSpace(value)
 }
 
 func (e MdmEvent) isCommandResult() bool {
@@ -157,7 +178,11 @@ func HandleMdmEvent(w http.ResponseWriter, r *http.Request) {
 		// command_uuid) are parsed against the raw payload; the old flat
 		// heartbeat path remains for check-ins without command reports.
 		if event.isCommandResult() {
-			processErr = handleAcknowledge(ctx, raw)
+			if udid == "" {
+				http.Error(w, "missing command-result enrollment identity", http.StatusBadRequest)
+				return
+			}
+			processErr = handleAcknowledge(ctx, raw, udid)
 		} else if udid == "" {
 			http.Error(w, "missing device identifier", http.StatusBadRequest)
 			return

@@ -278,6 +278,17 @@ V227: Core correlates every handled NanoMDM webhook from its check-in/acknowledg
 V228: Tracked iOS lock/profile enqueue deduplicates within `(device_id, purpose, profile_identifier)` under one transaction-scoped advisory lock, so concurrent requests cannot create or send duplicate pending commands.
 V229: Asynchronous Core work captures the handler's database pool in context before launch; background queries and writes use that captured pool rather than mutable global `db.Pool`.
 V230: Repair-token lookup/rotation serializes per device in one transaction; reconciliation reuses the token embedded in the latest persisted Web Clip command and rotates only when no recoverable active token exists.
+V231: Core dispatches every acknowledged command result from the persisted `mdm_commands.request_type`; response plists need not contain `RequestType`, and a response value cannot redirect follow-up handling.
+V232: An acknowledged `ProfileList` result must contain the top-level `ProfileList` array and Apple `PayloadIdentifier`, `PayloadDisplayName`, `PayloadUUID`, and `PayloadVersion` fields; missing or malformed `ProfileList` fails closed without clearing inventory or claiming an empty list.
+V233: A command row is durably `pending` before NanoMDM enqueue; enqueue failure may transition only `pending` to `failed`, acknowledgement may win that race, and terminal `acknowledged`/`failed` rows cannot be overwritten by late updates.
+V234: Apple `BatteryLevel` is persisted only as a finite fraction in `[0,1]`; `-1`, null, absent, and legacy integer-percent values are unknown, while the dashboard displays valid fractions as percentages.
+V235: Apple `PayloadVersion` is observed metadata only; Vidi reconciliation compares a separate desired revision and treats missing/stale observations conservatively.
+V236: Repair-token hashes remain in `repair_tokens`; the active raw token may be recoverable from the latest persisted InstallProfile plist, older terminal Web Clip command bodies are scrubbed, and sensitive command storage is server-only and never logged or exposed through public APIs.
+V237: A command result must match the tracked command's opaque NanoMDM enrollment identity, preferring pinned `ids.id` and rejecting missing or conflicting identity before any state or inventory mutation.
+V238: Core handles `Acknowledged`, `Error`, `NotNow`, and `CommandFormatError` explicitly; `NotNow` remains retryable, while `Idle` and unknown statuses are conservative terminal failures rather than retries or success.
+V239: `RemoveProfile` commands contain `RequestType=RemoveProfile` and the documented `Identifier` only; they never emit `PayloadUUID`, including empty placeholders.
+V240: The managed Web Clip does not use an undocumented `app-settings:` deep link; manual-action UI presents truthful Settings instructions and labels the action accordingly.
+V241: NanoMDM v0.9.0 remains pinned and its management contract is verified as POST raw-plist enqueue, Base64 raw webhook payload, nested `ids.id`/enrollment identity, APNs push behavior, and `NotNow` retry semantics.
 
 §T
 id|status|task|cites
@@ -369,6 +380,7 @@ T85|x|store, acknowledge, retain, and authorize user-switch history and alerts|V
 T86|x|add localized teacher user-switch status, history, alerts, and live updates|V207,V209,V210,I.web
 T87|.|verify Android user-switch recovery, privacy, compatibility, and emulator acceptance|V201,V202,V203,V204,V205,V206,V207,V208,V209,V210,V211,V212,V213,V214,I.android,I.core,I.web,I.compose,I.dev
 T88|x|allow production DNS category-index validation to finish before health failures count|V133,V222,I.compose,I.dns,I.ops
+T89|x|correct iOS MDM wire protocol, command state, identity, revision, token, battery, and Web Clip semantics|V231,V232,V233,V234,V235,V236,V237,V238,V239,V240,V241,I.core,I.web,I.admin,I.compose
 
 §B
 id|date|cause|fix
@@ -618,3 +630,15 @@ B243|2026-08-09|tracked iOS enqueue checked pending commands and inserted outsid
 B244|2026-08-09|background goroutines read mutable global `db.Pool` after request teardown or test restoration, producing race-detector failures and wrong-pool access|V229
 B245|2026-08-09|repair reconciliation rebuilt a Web Clip URL with a fresh token or rotated concurrently, invalidating the token already on the device and allowing multiple active tokens|V230
 B246|2026-08-09|a Core refactor left dead helpers and a noncanonical context parameter order, while local verification did not run golangci-lint's unused/revive rules|none
+B247|2026-08-09|command-result follow-up trusted a response RequestType field that realistic Apple reports omit and could route a report to the wrong handler|V231
+B248|2026-08-09|ProfileList fixtures and decoder used non-Apple Profiles/ProfileIdentifier fields, so a malformed or empty response could be interpreted as a valid empty inventory|V232
+B249|2026-08-09|the enqueue path persisted queued state and updated it after the HTTP call without a conditional transition, allowing fast acknowledgements or late failures to overwrite one another|V233
+B250|2026-08-09|Apple's fractional BatteryLevel was represented and displayed as an integer percentage, conflating 0.84 with 0.84 percent and treating unknown values as real data|V234
+B251|2026-08-09|Apple PayloadVersion was reused as Vidi's desired-profile revision, so vendor metadata could falsely make a profile current|V235
+B252|2026-08-09|documentation claimed raw repair tokens never existed server-side even though active InstallProfile plist bodies contain the recoverable capability URL|V236
+B253|2026-08-09|command UUID correlation did not require the webhook enrollment identity to match the tracked command row, allowing cross-enrollment result handling|V237
+B254|2026-08-09|unknown or CommandFormatError statuses fell into the retryable NotNow path, risking endless pending commands and false recovery|V238
+B255|2026-08-09|RemoveProfile emitted a PayloadUUID placeholder despite Apple's documented Identifier-only command shape|V239
+B256|2026-08-09|the Web Clip manual-action button attempted an undocumented app-settings deep link instead of giving usable Settings instructions|V240
+B257|2026-08-09|local contract tests asserted PUT and incomplete flat webhook data instead of the pinned NanoMDM v0.9.0 POST/raw/ids contract|V241
+B258|2026-08-09|the Web Clip builder added explicit Apple PayloadVersion placeholders without updating the positional format arguments, so the Core package failed to compile|V235

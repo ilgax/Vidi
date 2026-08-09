@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"core/internal/db"
 
@@ -34,7 +33,7 @@ func TestPlist_ParsableByPListDecoder(t *testing.T) {
 		"DeviceInformation":        DeviceInformationCommandPlist(),
 		"InstalledApplicationList": InstalledApplicationListCommandPlist(),
 		"InstallProfile":           InstallProfileCommandPlist([]byte("<plist/>")),
-		"RemoveProfile":            RemoveProfileCommandPlist("com.vidi.repair.webclip", ""),
+		"RemoveProfile":            RemoveProfileCommandPlist("com.vidi.repair.webclip"),
 	}
 	for name, plist := range cases {
 		var out struct {
@@ -91,12 +90,15 @@ func TestInstallProfilePlist_EmbedsBase64Payload(t *testing.T) {
 	assert.Equal(t, payload, dec)
 }
 
-func TestRemoveProfilePlist_IdentifierAndEmptyPayloadUUID(t *testing.T) {
-	plist := RemoveProfileCommandPlist("com.vidi.repair.webclip", "")
-	assert.True(t, plistBodyHas(plist, "<key>Identifier</key>"))
-	assert.True(t, plistBodyHas(plist, "<string>com.vidi.repair.webclip</string>"))
-	assert.True(t, plistBodyHas(plist, "<key>PayloadUUID</key>"))
-	assert.True(t, plistBodyHas(plist, "<dict/>"))
+func TestRemoveProfilePlist_UsesDocumentedIdentifierOnly(t *testing.T) {
+	plist := RemoveProfileCommandPlist("com.vidi.repair.webclip")
+	var out struct {
+		Command map[string]any
+	}
+	require.NoError(t, plistUnmarshal(plist, &out))
+	assert.Equal(t, "RemoveProfile", out.Command["RequestType"])
+	assert.Equal(t, "com.vidi.repair.webclip", out.Command["Identifier"])
+	assert.NotContains(t, out.Command, "PayloadUUID")
 }
 
 // ── Enqueue + tracking ───────────────────────────────────────────────────────
@@ -116,7 +118,7 @@ func TestEnqueueCommand_RecordsQueueAndEnqueues(t *testing.T) {
 	cmdUUID := ""
 	plistBody := ""
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPut {
+		if r.Method != http.MethodPost {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
@@ -159,11 +161,11 @@ func TestEnqueueCommand_RecordsQueueAndEnqueues(t *testing.T) {
 			}
 			return &MockRow{}
 		},
-		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 			switch {
 			case strings.Contains(sql, "INSERT INTO mdm_commands"):
 				inserted++
-				insertedState = argsAt(sql, 9)
+				insertedState = args[9].(string)
 			case strings.Contains(sql, "UPDATE mdm_commands"):
 				updated++
 			}
@@ -178,8 +180,8 @@ func TestEnqueueCommand_RecordsQueueAndEnqueues(t *testing.T) {
 	assert.NotEmpty(t, res.CommandUUID)
 	assert.Equal(t, "ProfileList", res.RequestType)
 	assert.Equal(t, 1, inserted)
-	assert.GreaterOrEqual(t, updated, 1)
-	assert.Equal(t, insertedState, CommandStateQueued)
+	assert.Equal(t, 0, updated, "new command is pending before NanoMDM enqueue")
+	assert.Equal(t, CommandStatePending, insertedState)
 	assert.Equal(t, cmdUUID, res.CommandUUID.String())
 	assert.True(t, plistBodyHas([]byte(plistBody), "<string>ProfileList</string>"))
 }
@@ -277,14 +279,27 @@ func TestRequestTypeFromPlist(t *testing.T) {
 	assert.Equal(t, "Unknown", requestTypeFromPlist([]byte("garbage")))
 }
 
-// helpers
-
-func argsAt(sql string, idx int) string {
-	if strings.Contains(sql, "VALUES") {
-		return CommandStateQueued
+func TestCommandStateTransitions_AreMonotonic(t *testing.T) {
+	cases := []struct {
+		name string
+		from string
+		to   string
+		want bool
+	}{
+		{name: "ack wins pending", from: CommandStatePending, to: CommandStateAcked, want: true},
+		{name: "enqueue failure pending", from: CommandStatePending, to: CommandStateFailed, want: true},
+		{name: "device busy pending", from: CommandStatePending, to: CommandStateNotNow, want: true},
+		{name: "late failure cannot replace ack", from: CommandStateAcked, to: CommandStateFailed, want: false},
+		{name: "late ack cannot replace failure", from: CommandStateFailed, to: CommandStateAcked, want: false},
 	}
-	return ""
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, commandStateTransitionAllowed(tc.from, tc.to))
+		})
+	}
 }
+
+// helpers
 
 func base64LineExtract(t *testing.T, plist []byte) string {
 	t.Helper()
@@ -300,5 +315,3 @@ func base64LineExtract(t *testing.T, plist []byte) string {
 func b64decode(s string) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(s)
 }
-
-var _ = time.Second

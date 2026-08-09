@@ -42,6 +42,9 @@ class MdmCommand(Base):
     request_type: Mapped[str] = mapped_column(Text, nullable=False)
     purpose: Mapped[str] = mapped_column(Text, nullable=False, default="")
     profile_identifier: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    desired_revision: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default=text("0")
+    )
     plist: Mapped[str] = mapped_column(Text, nullable=False)
     # 'queued' | 'pending' | 'acknowledged' | 'failed' | 'not_now'
     state: Mapped[str] = mapped_column(Text, nullable=False, default="queued")
@@ -81,8 +84,13 @@ class MdmProfile(Base):
     )
     identifier: Mapped[str] = mapped_column(Text, primary_key=True)
     display_name: Mapped[str | None] = mapped_column(Text, nullable=True)
-    version: Mapped[int] = mapped_column(
-        BigInteger, nullable=False, default=1, server_default=text("1")
+    desired_revision: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default=text("0")
+    )
+    observed_payload_identifier: Mapped[str | None] = mapped_column(Text, nullable=True)
+    observed_payload_uuid: Mapped[str | None] = mapped_column(Text, nullable=True)
+    observed_payload_version: Mapped[int | None] = mapped_column(
+        BigInteger, nullable=True
     )
     installed: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")

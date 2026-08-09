@@ -82,7 +82,32 @@ CREATE INDEX IF NOT EXISTS idx_mdm_commands_command_uuid       ON mdm_commands(c
     error_message  TEXT
 );
 
-CREATE INDEX IF NOT EXISTS idx_repair_jobs_device_updated ON repair_jobs(device_id, updated_at DESC);`,
+ CREATE INDEX IF NOT EXISTS idx_repair_jobs_device_updated ON repair_jobs(device_id, updated_at DESC);`,
+	`ALTER TABLE mdm_commands
+	     ADD COLUMN IF NOT EXISTS desired_revision BIGINT NOT NULL DEFAULT 0;
+
+	 DO $$
+	 BEGIN
+	     IF EXISTS (
+	         SELECT 1 FROM information_schema.columns
+	         WHERE table_schema = current_schema()
+	           AND table_name = 'mdm_profiles'
+	           AND column_name = 'version'
+	     ) AND NOT EXISTS (
+	         SELECT 1 FROM information_schema.columns
+	         WHERE table_schema = current_schema()
+	           AND table_name = 'mdm_profiles'
+	           AND column_name = 'observed_payload_version'
+	     ) THEN
+	         ALTER TABLE mdm_profiles RENAME COLUMN version TO observed_payload_version;
+	     END IF;
+	 END $$;
+	 ALTER TABLE mdm_profiles
+     ADD COLUMN IF NOT EXISTS desired_revision BIGINT NOT NULL DEFAULT 0;
+ ALTER TABLE mdm_profiles
+     ADD COLUMN IF NOT EXISTS observed_payload_identifier TEXT;
+ ALTER TABLE mdm_profiles
+     ADD COLUMN IF NOT EXISTS observed_payload_uuid TEXT;`,
 }
 
 // MigrateSchema applies the Core-owned migration steps on the Vidi

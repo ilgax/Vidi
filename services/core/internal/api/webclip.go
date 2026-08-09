@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 )
@@ -24,8 +23,7 @@ var fixIssuePublicBase = envOr("FIX_ISSUE_PUBLIC_BASE", "https://panel.umitylmz.
 
 // buildRepairWebClipProfile renders the com.apple.webClip.managed profile
 // plist pointing at the device's Fix Issue URL. The profile carries a stable
-// top-level PayloadIdentifier with the device suffix so ProfileList can
-// recognize an install for the same device.
+// top-level PayloadIdentifier so ProfileList can recognize the managed profile.
 func buildRepairWebClipProfile(repairURL string) ([]byte, error) {
 	icon, err := webClipIconPNG()
 	if err != nil {
@@ -34,7 +32,6 @@ func buildRepairWebClipProfile(repairURL string) ([]byte, error) {
 	payloadUUID := uuid.New().String()
 	profileUUID := uuid.New().String()
 	identifier := "com.vidi.repair.webclip"
-	_ = time.Now
 
 	payload := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -43,7 +40,7 @@ func buildRepairWebClipProfile(repairURL string) ([]byte, error) {
 	<key>PayloadType</key>
 	<string>Configuration</string>
 	<key>PayloadVersion</key>
-	<integer>1</integer>
+	<integer>%d</integer>
 	<key>PayloadIdentifier</key>
 	<string>%s</string>
 	<key>PayloadUUID</key>
@@ -62,7 +59,7 @@ func buildRepairWebClipProfile(repairURL string) ([]byte, error) {
 			<key>PayloadType</key>
 			<string>com.apple.webClip.managed</string>
 			<key>PayloadVersion</key>
-			<integer>1</integer>
+			<integer>%d</integer>
 			<key>PayloadIdentifier</key>
 			<string>%s.webclip</string>
 			<key>PayloadUUID</key>
@@ -87,7 +84,7 @@ func buildRepairWebClipProfile(repairURL string) ([]byte, error) {
 	</array>
 </dict>
 </plist>
-`, identifier, profileUUID, identifier, payloadUUID, escapeWebClipURL(repairURL),
+	`, applePayloadVersion, identifier, profileUUID, applePayloadVersion, identifier, payloadUUID, escapeWebClipURL(repairURL),
 		base64.StdEncoding.EncodeToString(icon))
 	return []byte(payload), nil
 }

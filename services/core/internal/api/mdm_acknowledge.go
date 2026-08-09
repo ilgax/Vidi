@@ -53,7 +53,7 @@ type acknowledgeInfo struct {
 // the raw plist, correlates it to a tracked command by CommandUUID, and
 // persists the outcome. Long-running follow-up reconciliation work is done
 // asynchronously so the webhook response stays fast.
-func handleAcknowledge(ctx context.Context, payload []byte) error {
+func handleAcknowledge(ctx context.Context, payload []byte, enrollmentID string) error {
 	var ack acknowledgePayload
 	if err := json.Unmarshal(payload, &ack); err != nil {
 		return fmt.Errorf("decode acknowledge event: %w", err)
@@ -65,6 +65,22 @@ func handleAcknowledge(ctx context.Context, payload []byte) error {
 		return nil
 	}
 	info := ack.AcknowledgeEvent
+	reportedEnrollmentID := ""
+	if info.Ids != nil {
+		reportedEnrollmentID = info.Ids.ID
+	}
+	if reportedEnrollmentID == "" && info.EnrollmentID != nil {
+		reportedEnrollmentID = *info.EnrollmentID
+	}
+	if reportedEnrollmentID == "" && info.Udid != nil {
+		reportedEnrollmentID = *info.Udid
+	}
+	if reportedEnrollmentID != "" && normalizeNanoEnrollmentID(enrollmentID) != normalizeNanoEnrollmentID(reportedEnrollmentID) {
+		return fmt.Errorf("command result enrollment identity mismatch")
+	}
+	if reportedEnrollmentID == "" {
+		return fmt.Errorf("command result missing enrollment identity")
+	}
 	report, err := parseCommandReport(info.RawPayload)
 	if err != nil {
 		slog.Warn("mdm webhook: malformed command report payload", "err", err)
@@ -86,15 +102,24 @@ func handleAcknowledge(ctx context.Context, payload []byte) error {
 		}
 		return fmt.Errorf("lookup command for ack: %w", err)
 	}
+	if normalizeNanoEnrollmentID(reportedEnrollmentID) != normalizeNanoEnrollmentID(cmd.EnrollmentID) {
+		slog.Warn("mdm webhook: command result enrollment mismatch", "command_uuid", uuidStr)
+		return fmt.Errorf("command result enrollment identity mismatch")
+	}
 
 	if report.CommandUUID != "" && report.CommandUUID != uuidStr {
 		slog.Warn("mdm webhook: command UUID mismatch in report", "event_uuid", uuidStr, "report_uuid", report.CommandUUID)
 		return fmt.Errorf("command UUID mismatch")
 	}
 
-	status := info.Status
-	if status == "" {
-		status = report.Status
+	status := report.Status
+	if info.Status != "" && info.Status != status {
+		return fmt.Errorf("command status mismatch between webhook and report")
+	}
+	if status == "Acknowledged" {
+		if err := validateCommandReport(cmd.RequestType, report); err != nil {
+			return err
+		}
 	}
 
 	switch status {
@@ -115,12 +140,21 @@ func handleAcknowledge(ctx context.Context, payload []byte) error {
 		}
 		goSafeAck(cmd, report)
 		return nil
+	case "CommandFormatError":
+		message := firstErrorDescription(report.ErrorChain)
+		if message == "" {
+			message = "device reported command format error"
+		}
+		return failCommand(ctx, cmd, message)
 	case "NotNow":
 		return recordNotNow(ctx, cmd, report)
+	case "Idle":
+		return failCommand(ctx, cmd, "device reported Idle without a command result")
 	default:
-		// Idle / unexpected statuses are not success.
-		slog.Debug("mdm webhook: unhandled command status", "command_uuid", uuidStr, "status", status)
-		return recordNotNow(ctx, cmd, report)
+		// Unknown statuses are terminal failures, not NotNow. Keeping them out
+		// of the pending set avoids infinite duplicate suppression.
+		slog.Warn("mdm webhook: unknown command status", "command_uuid", uuidStr, "status", status)
+		return failCommand(ctx, cmd, fmt.Sprintf("unknown device command status %q", status))
 	}
 }
 
@@ -132,7 +166,10 @@ func completeCommand(ctx context.Context, cmd mdmCommandRow, status, message str
 	}
 	switch cmd.Purpose {
 	case CommandPurposeWebClipInstall:
-		if err := setProfileInstalled(ctx, cmd.DeviceID, cmd.ProfileIdentifier, true); err != nil {
+		if err := setProfileInstalled(ctx, cmd.DeviceID, cmd.ProfileIdentifier, true, cmd.DesiredRevision); err != nil {
+			return err
+		}
+		if err := pruneHistoricalWebClipPlists(ctx, cmd.DeviceID, cmd.CommandUUID); err != nil {
 			return err
 		}
 		if _, err := enqueueCommand(ctx, cmd.DeviceID, cmd.EnrollmentID,
@@ -142,7 +179,7 @@ func completeCommand(ctx context.Context, cmd mdmCommandRow, status, message str
 		}
 		return nil
 	case CommandPurposeWebClipRemove:
-		return setProfileInstalled(ctx, cmd.DeviceID, cmd.ProfileIdentifier, false)
+		return setProfileInstalled(ctx, cmd.DeviceID, cmd.ProfileIdentifier, false, 0)
 	default:
 		// Inventory and profile-list reporting are handled by the follow-up
 		// persistence below; no additional column state changes here.
@@ -164,6 +201,13 @@ func parseCommandReport(rawBase64 string) (commandReport, error) {
 	if err := plistUnmarshal(rawXML, &report); err != nil {
 		return report, fmt.Errorf("decode command report plist: %w", err)
 	}
+	var root map[string]any
+	if err := plistUnmarshal(rawXML, &root); err != nil {
+		return report, fmt.Errorf("decode command report keys: %w", err)
+	}
+	_, report.QueryResponsesPresent = root["QueryResponses"]
+	_, report.ProfileListPresent = root["ProfileList"]
+	_, report.InstalledAppsPresent = root["InstalledApplicationList"]
 	if report.Status == "" {
 		return report, fmt.Errorf("command report missing Status")
 	}
@@ -175,23 +219,47 @@ func failCommand(ctx context.Context, cmd mdmCommandRow, message string) error {
 	return updateCommandState(ctx, cmd.CommandUUID, CommandStateFailed, message)
 }
 
-// recordNotNow persists a NotNow (or unrecognized) status without treating it
-// as success. The command stays in-flight so a later retry can re-enqueue it
-// when no equivalent is pending.
+// recordNotNow persists a device-reported NotNow without treating it as
+// success. The command stays in-flight so a later retry can re-enqueue it when
+// no equivalent is pending.
 func recordNotNow(ctx context.Context, cmd mdmCommandRow, _ commandReport) error {
 	return updateCommandState(ctx, cmd.CommandUUID, CommandStateNotNow, "device busy (NotNow)")
 }
 
+func validateCommandReport(requestType string, report commandReport) error {
+	switch requestType {
+	case "DeviceInformation":
+		if !report.QueryResponsesPresent {
+			return fmt.Errorf("DeviceInformation report missing QueryResponses")
+		}
+	case "ProfileList":
+		if !report.ProfileListPresent {
+			return fmt.Errorf("ProfileList report missing ProfileList")
+		}
+		for index, profile := range report.ProfileList {
+			if profile.Identifier == "" || profile.DisplayName == "" || profile.UUID == "" || profile.Version <= 0 {
+				return fmt.Errorf("ProfileList entry %d is missing an Apple Payload* field", index)
+			}
+		}
+	case "InstalledApplicationList":
+		if !report.InstalledAppsPresent {
+			return fmt.Errorf("InstalledApplicationList report missing InstalledApplicationList")
+		}
+	}
+	return nil
+}
+
 // commandReport is the parsed structure of a device command-result plist.
 type commandReport struct {
-	CommandUUID    string
-	RequestType    string
-	Status         string
-	ErrorChain     []reportedError
-	QueryResponses map[string]interface{}
-	// Apple's ProfileList command result uses the plural "Profiles" key.
-	Profiles      []reportedProfile `plist:"Profiles"`
-	InstalledApps []reportedApp     `plist:"InstalledApplicationList"`
+	CommandUUID           string
+	Status                string
+	ErrorChain            []reportedError
+	QueryResponses        map[string]any
+	QueryResponsesPresent bool
+	ProfileListPresent    bool
+	InstalledAppsPresent  bool
+	ProfileList           []reportedProfile `plist:"ProfileList"`
+	InstalledApps         []reportedApp     `plist:"InstalledApplicationList"`
 }
 
 type reportedError struct {
@@ -202,9 +270,10 @@ type reportedError struct {
 }
 
 type reportedProfile struct {
-	Identifier  string `plist:"ProfileIdentifier"`
-	DisplayName string `plist:"ProfileDisplayName"`
-	Version     int64  `plist:"ProfileVersion,omitempty"`
+	Identifier  string `plist:"PayloadIdentifier"`
+	DisplayName string `plist:"PayloadDisplayName"`
+	UUID        string `plist:"PayloadUUID"`
+	Version     int64  `plist:"PayloadVersion,omitempty"`
 }
 
 type reportedApp struct {
@@ -262,22 +331,14 @@ func ackFollowUpWithDB(ctx context.Context, pool db.DB, cmd mdmCommandRow, repor
 // ackFollowUp persists whatever inventory the acknowledged command produced
 // and then re-evaluates Vidi's desired profile state for the device.
 func ackFollowUp(ctx context.Context, cmd mdmCommandRow, report commandReport) error {
-	switch report.RequestType {
+	switch cmd.RequestType {
 	case "DeviceInformation":
 		values := report.QueryResponses
-		if len(values) < 1 {
-			// Apple occasionally nests query results under a single key set;
-			// the flat map is the common shape and covers our requested fields.
-			values = report.QueryResponses
-		}
-		if len(values) < 1 {
-			return nil
-		}
 		return persistDeviceInventory(ctx, cmd.DeviceID, values)
 	case "InstalledApplicationList":
 		return replaceInstalledApps(ctx, cmd.DeviceID, report.InstalledApps)
 	case "ProfileList":
-		if err := persistProfilesFromReport(ctx, cmd.DeviceID, report.Profiles); err != nil {
+		if err := persistProfilesFromReport(ctx, cmd.DeviceID, report.ProfileList); err != nil {
 			return err
 		}
 		if err := reconcileDesiredProfilesAfterReport(ctx, cmd.DeviceID); err != nil {
@@ -327,7 +388,7 @@ func persistProfilesFromReport(ctx context.Context, deviceID uuid.UUID, profiles
 	}
 	rows.Close()
 	for _, identifier := range tracked {
-		if err := setProfileInstalled(ctx, deviceID, identifier, false); err != nil {
+		if err := setProfileInstalled(ctx, deviceID, identifier, false, 0); err != nil {
 			return err
 		}
 	}
@@ -336,15 +397,18 @@ func persistProfilesFromReport(ctx context.Context, deviceID uuid.UUID, profiles
 
 func upsertReportedProfile(ctx context.Context, deviceID uuid.UUID, p reportedProfile) error {
 	_, err := dbForContext(ctx).Exec(ctx,
-		`INSERT INTO mdm_profiles (device_id, identifier, display_name, version, installed, installed_at)
-		 VALUES ($1, $2, $3, $4, true, now())
+		`INSERT INTO mdm_profiles
+		 (device_id, identifier, display_name, observed_payload_identifier, observed_payload_uuid, observed_payload_version, installed, installed_at)
+		 VALUES ($1, $2, $3, $2, $4, $5, true, now())
 		 ON CONFLICT (device_id, identifier) DO UPDATE
 		 SET display_name = COALESCE(NULLIF(EXCLUDED.display_name, ''), mdm_profiles.display_name),
-		     version = EXCLUDED.version,
+		     observed_payload_identifier = EXCLUDED.observed_payload_identifier,
+		     observed_payload_uuid = EXCLUDED.observed_payload_uuid,
+		     observed_payload_version = EXCLUDED.observed_payload_version,
 		     installed = true,
 		     installed_at = COALESCE(mdm_profiles.installed_at, now()),
 		     removed_at = NULL`,
-		deviceID, p.Identifier, p.DisplayName, p.Version,
+		deviceID, p.Identifier, p.DisplayName, p.UUID, p.Version,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert reported profile: %w", err)
@@ -352,18 +416,39 @@ func upsertReportedProfile(ctx context.Context, deviceID uuid.UUID, p reportedPr
 	return nil
 }
 
-func setProfileInstalled(ctx context.Context, deviceID uuid.UUID, identifier string, installed bool) error {
+func setProfileInstalled(ctx context.Context, deviceID uuid.UUID, identifier string, installed bool, desiredRevision int64) error {
 	_, err := dbForContext(ctx).Exec(ctx,
-		`INSERT INTO mdm_profiles (device_id, identifier, installed, installed_at)
-		 VALUES ($1, $2, $3, CASE WHEN $3 THEN now() END)
+		`INSERT INTO mdm_profiles (device_id, identifier, installed, desired_revision, installed_at)
+		 VALUES ($1, $2, $3, CASE WHEN $3 THEN $4 ELSE 0 END, CASE WHEN $3 THEN now() END)
 		 ON CONFLICT (device_id, identifier) DO UPDATE
 		 SET installed = EXCLUDED.installed,
+		     desired_revision = CASE WHEN EXCLUDED.installed THEN EXCLUDED.desired_revision ELSE 0 END,
+		     observed_payload_identifier = CASE WHEN EXCLUDED.installed THEN NULL ELSE mdm_profiles.observed_payload_identifier END,
+		     observed_payload_uuid = CASE WHEN EXCLUDED.installed THEN NULL ELSE mdm_profiles.observed_payload_uuid END,
+		     observed_payload_version = CASE WHEN EXCLUDED.installed THEN NULL ELSE mdm_profiles.observed_payload_version END,
 		     installed_at = CASE WHEN EXCLUDED.installed THEN now() ELSE mdm_profiles.installed_at END,
 		     removed_at = CASE WHEN EXCLUDED.installed THEN NULL ELSE now() END`,
-		deviceID, identifier, installed,
+		deviceID, identifier, installed, desiredRevision,
 	)
 	if err != nil {
 		return fmt.Errorf("set profile installed state: %w", err)
+	}
+	return nil
+}
+
+// pruneHistoricalWebClipPlists removes old terminal command bodies after a
+// successful install while retaining the latest command needed to recover the
+// active capability URL. Command metadata and NanoMDM correlation remain.
+func pruneHistoricalWebClipPlists(ctx context.Context, deviceID, keep uuid.UUID) error {
+	_, err := dbForContext(ctx).Exec(ctx,
+		`UPDATE mdm_commands
+		 SET plist = ''
+		 WHERE device_id = $1 AND purpose = $2 AND command_uuid <> $3
+		   AND state IN ($4, $5) AND plist <> ''`,
+		deviceID, CommandPurposeWebClipInstall, keep, CommandStateAcked, CommandStateFailed,
+	)
+	if err != nil {
+		return fmt.Errorf("prune historical Web Clip command bodies: %w", err)
 	}
 	return nil
 }

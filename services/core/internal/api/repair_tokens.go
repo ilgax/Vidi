@@ -22,7 +22,9 @@ import (
 // token valid only for one device. The token:
 //
 //   - is cryptographically random, high-entropy (32 bytes),
-//   - is stored server-side as a SHA-256 hash (never the raw value),
+//   - is indexed in repair_tokens by a SHA-256 hash; the active raw value also
+//     exists inside the latest persisted InstallProfile plist so its URL can
+//     be reused during reconciliation,
 //   - can read repair status and create repair jobs for its own device only,
 //   - cannot read teacher information, enumerate devices, manage locks,
 //     alter students, or issue arbitrary MDM commands,
@@ -36,7 +38,8 @@ const repairTokenEntropyBytes = 32
 var errRepairTokenInvalid = fmt.Errorf("invalid repair token")
 
 // createRepairToken generates a new random repair token for a device and
-// stores only its SHA-256 hash.
+// stores its SHA-256 hash; the InstallProfile command layer may persist the
+// raw URL-bearing command body as sensitive server-side data.
 func createRepairToken(deviceID uuid.UUID) (string, error) {
 	return createRepairTokenWithPool(context.Background(), db.Pool, deviceID)
 }
@@ -63,8 +66,9 @@ func createRepairTokenWithExecutor(ctx context.Context, exec sqlExecutor, device
 	return token, nil
 }
 
-// repairTokenHash returns the hex SHA-256 of a raw repair token. Only this
-// value is stored on the server.
+// repairTokenHash returns the hex SHA-256 of a raw repair token. The hash is
+// the lookup value in repair_tokens; active command recovery reads the raw
+// token from the latest persisted InstallProfile plist when needed.
 func repairTokenHash(raw string) string {
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])
