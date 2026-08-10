@@ -113,17 +113,32 @@ jobs:
           cache: true
           cache-dependency-path: services/core/go.sum
 
+      - name: Install race detector toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc libc6-dev
+
       - name: Vet DNS
         run: cd services/dns && go vet ./...
 
       - name: Test DNS
         run: cd services/dns && go test ./...
 
+      - name: Race test DNS
+        env:
+          GORACE: halt_on_error=1
+        run: cd services/dns && CGO_ENABLED=1 go test -race ./...
+
       - name: Vet Core
         run: cd services/core && go vet ./...
 
       - name: Test Core
         run: cd services/core && go test ./...
+
+      - name: Race test Core
+        env:
+          GORACE: halt_on_error=1
+        run: cd services/core && CGO_ENABLED=1 go test -race ./...
 
   admin-test:
     runs-on: ubuntu-latest
