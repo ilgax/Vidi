@@ -46,13 +46,14 @@ type deviceResponse struct {
 	EnrolledAt                 time.Time              `json:"enrolled_at"`
 
 	// integrityScanFields are the raw database destinations for the integrity
-	// columns; they are not serialized.
-	integrityState             string
+	// columns; they are not serialized. All six columns are nullable by
+	// migration design, so every destination is nillable.
+	integrityState             *string
 	integrityVerdictJSON       []byte
 	integrityLastAttemptedAt   *time.Time
 	integrityLastSuccessAt     *time.Time
-	integrityLastErrorCategory string
-	integrityLastErrorMessage  string
+	integrityLastErrorCategory *string
+	integrityLastErrorMessage  *string
 }
 
 // DeviceIntegrityDetail is the server-derived Play Integrity state exposed to
@@ -105,16 +106,18 @@ func scanDevice(s scanner) (*deviceResponse, error) {
 }
 
 // difyIntegrityResponse assembles the integrity detail from raw scan fields.
+// NULL integrity rows (before any Integrity attempt) simply leave Integrity
+// unset; the dashboard then shows no Integrity object.
 func difyIntegrityResponse(d *deviceResponse) {
-	if d.integrityState == "" {
+	if d.integrityState == nil || *d.integrityState == "" {
 		return
 	}
 	detail := &DeviceIntegrityDetail{
-		State:             d.integrityState,
+		State:             *d.integrityState,
 		LastAttemptedAt:   derefTime(d.integrityLastAttemptedAt),
 		LastSuccessAt:     derefTime(d.integrityLastSuccessAt),
-		LastErrorCategory: d.integrityLastErrorCategory,
-		LastErrorMessage:  d.integrityLastErrorMessage,
+		LastErrorCategory: derefString(d.integrityLastErrorCategory),
+		LastErrorMessage:  derefString(d.integrityLastErrorMessage),
 	}
 	if len(d.integrityVerdictJSON) > 0 {
 		var verdicts struct {
@@ -136,6 +139,13 @@ func derefTime(t *time.Time) time.Time {
 		return time.Time{}
 	}
 	return *t
+}
+
+func derefString(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 // ── GET /api/teacher/devices ──────────────────────────────────────────────────
