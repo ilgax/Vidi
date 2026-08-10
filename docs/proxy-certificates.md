@@ -8,6 +8,10 @@ volume.
 
 `cert-init` validates both PEM files and confirms that their public keys match
 before replacing the volume copies. The proxy mounts the volume read-only.
+The synchronized files are mode `0440`, owned by `101:65534`: UID 101 is the
+proxy owner and GID 65534 is the unprivileged Core group. Core mounts this same
+volume read-only at `/app/profile-signer` for CMS-signing enrollment profiles;
+no unrelated service receives the volume or the private key.
 
 ## Initial deployment
 
@@ -27,7 +31,8 @@ sudo install -o root -g root -m 0755 \
 
 After Certbot successfully renews a certificate, the hook force-recreates
 `cert-init`, checks the live Nginx configuration with `nginx -t`, and reloads
-Nginx only if that check succeeds.
+Nginx only if that check succeeds. Core reads the signer files per profile
+request, so the renewed identity is used automatically without restarting Core.
 
 The successful deployment records its immutable image tag in
 `.deploy/image-tag.env`. Certificate synchronization requires that file and

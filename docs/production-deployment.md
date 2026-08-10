@@ -132,6 +132,29 @@ Before public APK publication, register package `dev.ilgax.vidi` and the exact r
 
 iOS device management is dormant until the APNs MDM push certificate is provisioned. While `MDM_PUSH_TOPIC` is blank in `.env`, the profile endpoint returns `503` ("MDM push topic is not configured") — the combined `.mobileconfig` is never handed out in a silently-degraded state. `-retro` is also disabled so certificate-authorization associations can only be created at `Authenticate` time, never retroactively against an existing enrollment.
 
+### Signed enrollment profiles
+
+Core returns the combined `.mobileconfig` as DER-encoded CMS `SignedData` with
+the XML plist as attached content. The signer is the leaf certificate from the
+publicly trusted TLS identity synchronized by `cert-init`, not `vidi_ca.crt` or
+`vidi_ca.key`; the Vidi CA remains only the issuer of the device identity inside
+the PKCS#12 payload and is not a trusted outer-profile signer.
+
+Core reads the signer on each profile request from
+`/app/profile-signer/fullchain.pem` and `/app/profile-signer/privkey.pem`, which
+are provided by the read-only `proxy_tls` volume. `cert-init` keeps both files
+owned by UID `101`, group `65534`, and mode `0440`, allowing the unprivileged
+proxy and Core to read them without making the private key world-readable.
+Certificate renewal replaces the files atomically; subsequent profile requests
+automatically use the renewed signer without a Core restart. Missing, invalid,
+expired, or mismatched signer material returns `503` and never falls back to an
+unsigned XML profile.
+
+After deploying the Legacy PKCS#12 compatibility fix, create a **new enrollment
+token and profile** for device testing. An old unused token may already have a
+Modern-encoded `identity_p12` cached in the database and is intentionally not
+rewritten by deployment.
+
 ### Preconditions
 
 - The NanoMDM container is healthy and its schema matches `v0.9.0` (verified by Compose healthcheck).

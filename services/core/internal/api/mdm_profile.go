@@ -1,6 +1,9 @@
 package api
 
 import (
+	"bytes"
+	"crypto"
+	"crypto/ecdsa"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
@@ -22,6 +25,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/smallstep/pkcs7"
 	"software.sslmate.com/src/go-pkcs12"
 )
 
@@ -177,13 +181,22 @@ func HandleMdmProfile(w http.ResponseWriter, r *http.Request) {
 
 	// 5. Generate .mobileconfig profile
 	profileXML := generateProfileXML(preDeviceID, studentName, identityP12, lang)
+	profileBody := []byte(profileXML)
+	if profileSigningRequired() {
+		profileBody, err = signConfigurationProfile(profileBody)
+		if err != nil {
+			slog.Error("mdm profile: failed to sign configuration profile", "err", err)
+			http.Error(w, "profile signing is unavailable", http.StatusServiceUnavailable)
+			return
+		}
+	}
 
 	slog.Info("profile downloaded", "token_id", tokenID, "student_id", studentID, "pre_device_id", preDeviceID)
 
 	w.Header().Set("Content-Type", "application/x-apple-aspen-config")
 	w.Header().Set("Content-Disposition", `attachment; filename="vidi.mobileconfig"`)
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(profileXML))
+	_, _ = w.Write(profileBody)
 }
 
 func generateDeviceP12(preDeviceID uuid.UUID) ([]byte, error) {
@@ -254,12 +267,168 @@ func generateDeviceP12(preDeviceID uuid.UUID) ([]byte, error) {
 	// Serialize as PKCS#12
 	p12Password := p12PasswordFor(preDeviceID.String())
 
-	p12Bytes, err := pkcs12.Modern.Encode(deviceKey, cert, nil, p12Password)
+	p12Bytes, err := pkcs12.Legacy.Encode(deviceKey, cert, nil, p12Password)
 	if err != nil {
 		return nil, fmt.Errorf("failed to encode PKCS12: %w", err)
 	}
 
 	return p12Bytes, nil
+}
+
+const (
+	defaultProfileSignerCertPath = "/app/profile-signer/fullchain.pem"
+	defaultProfileSignerKeyPath  = "/app/profile-signer/privkey.pem"
+)
+
+func profileSigningRequired() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("MDM_PROFILE_SIGNING_REQUIRED"))) {
+	case "false":
+		return false
+	default:
+		return true
+	}
+}
+
+func profileSignerPath(envName, defaultPath string) string {
+	if path := strings.TrimSpace(os.Getenv(envName)); path != "" {
+		return path
+	}
+	return defaultPath
+}
+
+func signConfigurationProfile(profile []byte) ([]byte, error) {
+	certPath := profileSignerPath("MDM_PROFILE_SIGN_CERT_PATH", defaultProfileSignerCertPath)
+	keyPath := profileSignerPath("MDM_PROFILE_SIGN_KEY_PATH", defaultProfileSignerKeyPath)
+
+	certPEM, err := os.ReadFile(certPath)
+	if err != nil {
+		return nil, fmt.Errorf("read profile signer certificate: %w", err)
+	}
+	certificates, err := parseProfileSignerCertificates(certPEM)
+	if err != nil {
+		return nil, err
+	}
+	keyPEM, err := os.ReadFile(keyPath)
+	if err != nil {
+		return nil, fmt.Errorf("read profile signer private key: %w", err)
+	}
+	privateKey, err := parseProfileSignerPrivateKey(keyPEM)
+	if err != nil {
+		return nil, err
+	}
+
+	leaf := certificates[0]
+	intermediates := profileSignerIntermediates(certificates[1:])
+	now := time.Now()
+	if now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
+		return nil, fmt.Errorf("profile signer certificate is not currently valid")
+	}
+	for _, intermediate := range intermediates {
+		if now.Before(intermediate.NotBefore) || !now.Before(intermediate.NotAfter) {
+			return nil, fmt.Errorf("profile signer intermediate certificate is not currently valid")
+		}
+	}
+	if err := profileSignerKeyMatches(leaf, privateKey); err != nil {
+		return nil, err
+	}
+
+	signedData, err := pkcs7.NewSignedData(profile)
+	if err != nil {
+		return nil, fmt.Errorf("initialize CMS signed data: %w", err)
+	}
+	signedData.SetDigestAlgorithm(pkcs7.OIDDigestAlgorithmSHA256)
+	if err := signedData.AddSignerChain(leaf, privateKey, intermediates, pkcs7.SignerInfoConfig{}); err != nil {
+		return nil, fmt.Errorf("add CMS signer: %w", err)
+	}
+	signed, err := signedData.Finish()
+	if err != nil {
+		return nil, fmt.Errorf("finish CMS signed data: %w", err)
+	}
+	return signed, nil
+}
+
+func parseProfileSignerCertificates(certPEM []byte) ([]*x509.Certificate, error) {
+	var certificates []*x509.Certificate
+	remaining := certPEM
+	for len(remaining) > 0 {
+		block, rest := pem.Decode(remaining)
+		if block == nil {
+			if strings.TrimSpace(string(remaining)) != "" {
+				return nil, fmt.Errorf("profile signer certificate file contains invalid PEM")
+			}
+			break
+		}
+		remaining = rest
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		certificate, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("parse profile signer certificate: %w", err)
+		}
+		certificates = append(certificates, certificate)
+	}
+	if len(certificates) == 0 {
+		return nil, fmt.Errorf("profile signer certificate file contains no certificates")
+	}
+	return certificates, nil
+}
+
+func parseProfileSignerPrivateKey(keyPEM []byte) (crypto.PrivateKey, error) {
+	block, _ := pem.Decode(keyPEM)
+	if block == nil {
+		return nil, fmt.Errorf("profile signer private key is not PEM encoded")
+	}
+
+	if privateKey, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
+		return supportedProfileSignerKey(privateKey)
+	}
+	if privateKey, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
+		return privateKey, nil
+	}
+	if privateKey, err := x509.ParseECPrivateKey(block.Bytes); err == nil {
+		return privateKey, nil
+	}
+	return nil, fmt.Errorf("profile signer private key uses an unsupported encoding")
+}
+
+func supportedProfileSignerKey(privateKey crypto.PrivateKey) (crypto.PrivateKey, error) {
+	switch privateKey.(type) {
+	case *rsa.PrivateKey, *ecdsa.PrivateKey:
+		return privateKey, nil
+	default:
+		return nil, fmt.Errorf("profile signer private key type %T is unsupported", privateKey)
+	}
+}
+
+func profileSignerIntermediates(certificates []*x509.Certificate) []*x509.Certificate {
+	intermediates := make([]*x509.Certificate, 0, len(certificates))
+	for _, certificate := range certificates {
+		if certificate.IsCA && certificate.CheckSignatureFrom(certificate) == nil {
+			continue
+		}
+		intermediates = append(intermediates, certificate)
+	}
+	return intermediates
+}
+
+func profileSignerKeyMatches(certificate *x509.Certificate, privateKey crypto.PrivateKey) error {
+	signer, ok := privateKey.(crypto.Signer)
+	if !ok {
+		return fmt.Errorf("profile signer private key does not implement crypto.Signer")
+	}
+	certificatePublicKey, err := x509.MarshalPKIXPublicKey(certificate.PublicKey)
+	if err != nil {
+		return fmt.Errorf("marshal profile signer certificate public key: %w", err)
+	}
+	privatePublicKey, err := x509.MarshalPKIXPublicKey(signer.Public())
+	if err != nil {
+		return fmt.Errorf("marshal profile signer private key public key: %w", err)
+	}
+	if !bytes.Equal(certificatePublicKey, privatePublicKey) {
+		return fmt.Errorf("profile signer certificate and private key do not match")
+	}
+	return nil
 }
 
 func p12PasswordFor(preDeviceID string) string {

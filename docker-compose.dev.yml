@@ -17,6 +17,9 @@ services:
   core:
     container_name: vidi-day2-core
     image: vidi-day2-core:local
+    environment:
+      # Local Day 2 has no cert-init/TLS volume; production keeps signing required.
+      MDM_PROFILE_SIGNING_REQUIRED: "false"
 
   dns:
     container_name: vidi-day2-dns

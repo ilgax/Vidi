@@ -38,7 +38,7 @@ if ! cmp -s "$cert_pub_tmp" "$key_pub_tmp"; then
 fi
 
 chmod 0440 "$fullchain_tmp" "$privkey_tmp"
-chown 101:101 "$fullchain_tmp" "$privkey_tmp"
+chown 101:65534 "$fullchain_tmp" "$privkey_tmp"
 mv -f "$fullchain_tmp" "${target_dir}/fullchain.pem"
 mv -f "$privkey_tmp" "${target_dir}/privkey.pem"
 
