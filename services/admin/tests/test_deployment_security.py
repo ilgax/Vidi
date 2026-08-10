@@ -418,6 +418,8 @@ def test_proxy_fix_issue_forbids_referrer_and_forwards_only_to_core():
     proxy = PROXY_CONFIG.read_text(encoding="utf-8")
     fix_issue = proxy.split("location /fix-issue/", 1)[1].split("}", 1)[0]
     assert "proxy_pass http://core:8002" in fix_issue
+    assert "access_log off;" in fix_issue
+    assert "limit_req zone=api" not in fix_issue
     assert "proxy_hide_header Referrer-Policy;" in fix_issue
     assert "add_header Referrer-Policy 'no-referrer' always;" in fix_issue
 
