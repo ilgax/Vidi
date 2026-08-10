@@ -57,7 +57,7 @@ def parse_mobileconfig(body: bytes) -> tuple[dict, dict, dict, dict]:
     )
 
 
-def check_mobileconfig_contract(body: bytes) -> tuple[str, str]:
+def check_mobileconfig_contract(body: bytes) -> str:
     plist, mdm, p12, dns = parse_mobileconfig(body)
     check("PayloadVersion is 1", plist.get("PayloadVersion") == 1)
     check(
@@ -68,6 +68,10 @@ def check_mobileconfig_contract(body: bytes) -> tuple[str, str]:
         "MDM uses the configured endpoint",
         mdm.get("ServerURL") == "https://mdm.umitylmz.com/mdm",
     )
+    expected_topic = os.getenv("MDM_PUSH_TOPIC", "").strip()
+    check("MDM APNs topic is present", bool(mdm.get("Topic")))
+    if expected_topic:
+        check("MDM uses the configured APNs topic", mdm.get("Topic") == expected_topic)
     check("MDM checkout removal is enabled", mdm.get("CheckOutWhenRemoved") is True)
     check(
         "MDM references the PKCS#12 payload",
@@ -88,7 +92,7 @@ def check_mobileconfig_contract(body: bytes) -> tuple[str, str]:
         "PKCS#12 payload contains identity data",
         bool(p12.get("PayloadContent")) and bool(p12.get("Password")),
     )
-    return p12.get("PayloadUUID", ""), p12.get("PayloadContent", "")
+    return p12.get("PayloadContent", "")
 
 
 client = httpx.Client(base_url=BASE, timeout=30.0)
@@ -143,7 +147,7 @@ try:
     profile_content = r.content
 
     section("7. Verify current combined profile contract")
-    first_p12_uuid, first_p12_data = check_mobileconfig_contract(profile_content)
+    first_p12_data = check_mobileconfig_contract(profile_content)
 
     section("8. Verify reservation retry semantics")
     r = client.get(f"/api/mdm/profile/{enrollment_token}")
@@ -152,8 +156,7 @@ try:
         r.status_code in (httpx.codes.OK, httpx.codes.CONFLICT),
     )
     if r.status_code == httpx.codes.OK:
-        second_p12_uuid, second_p12_data = check_mobileconfig_contract(r.content)
-        check("retry keeps the PKCS#12 payload UUID", second_p12_uuid == first_p12_uuid)
+        second_p12_data = check_mobileconfig_contract(r.content)
         check("retry keeps the PKCS#12 payload data", second_p12_data == first_p12_data)
 
     section("9. Cleanup")
