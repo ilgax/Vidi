@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	// Embed the IANA timezone database so SCHOOL_TIMEZONE policy evaluation works in minimal containers.
 	_ "time/tzdata"
 
 	"core/internal/db"
