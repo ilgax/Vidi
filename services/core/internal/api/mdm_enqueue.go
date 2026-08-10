@@ -300,47 +300,83 @@ func nanoEnqueueRaw(ctx context.Context, enrollmentID string, plist []byte) (nan
 // detectEnqueueErrors inspects the JSON body of a 200/207 enqueue response for
 // per-enrollment command errors. NanoMDM's APIResult puts per-ID failures in
 // the status map, so a 200 with a nested command_error still needs rejection.
+// HTTP 207 is a partial-result contract: unlike the older 200 compatibility
+// path, it must contain a usable, parseable status map or the enqueue fails
+// closed instead of being treated as a successful command.
 func detectEnqueueErrors(resp *http.Response) (nanoEnqueueOutcome, error) {
 	var outcome nanoEnqueueOutcome
-	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusMultiStatus {
-		body, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-		if err != nil {
-			return outcome, fmt.Errorf("NanoMDM enqueue: read response: %w", err)
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusMultiStatus {
+		return outcome, nil
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	if err != nil {
+		return outcome, fmt.Errorf("NanoMDM enqueue: read response: %w", err)
+	}
+	var result map[string]json.RawMessage
+	if err := json.Unmarshal(body, &result); err != nil {
+		if resp.StatusCode == http.StatusMultiStatus {
+			return outcome, fmt.Errorf("NanoMDM enqueue: HTTP 207 body is invalid JSON: %w", err)
 		}
-		var result map[string]json.RawMessage
-		if err := json.Unmarshal(body, &result); err != nil {
-			// No parseable JSON error envelope; the enqueue already returned 2xx.
-			return outcome, nil
+		// Preserve NanoMDM's older 200 compatibility behavior when there is no
+		// parseable JSON error envelope.
+		return outcome, nil
+	}
+	if rawFieldPresent(result, "command_error") {
+		return outcome, fmt.Errorf("NanoMDM enqueue: command_error present")
+	}
+	if rawFieldPresent(result, "push_error") {
+		outcome.PushError = true
+	}
+	if rawFieldPresent(result, "push_result") {
+		outcome.PushResult = true
+	}
+	if rawFieldPresent(result, "no_push") {
+		outcome.NoPush = true
+	}
+
+	statusRaw, hasStatus := result["status"]
+	if !hasStatus {
+		if resp.StatusCode == http.StatusMultiStatus {
+			return outcome, fmt.Errorf("NanoMDM enqueue: HTTP 207 body missing status map")
 		}
-		if rawFieldPresent(result, "command_error") {
-			return outcome, fmt.Errorf("NanoMDM enqueue: command_error present")
+		return outcome, nil
+	}
+	var status map[string]json.RawMessage
+	if err := json.Unmarshal(statusRaw, &status); err != nil || len(status) == 0 {
+		if resp.StatusCode == http.StatusMultiStatus {
+			return outcome, fmt.Errorf("NanoMDM enqueue: HTTP 207 status map is malformed or empty")
 		}
-		if rawFieldPresent(result, "push_error") {
-			outcome.PushError = true
-		}
-		if rawFieldPresent(result, "push_result") {
-			outcome.PushResult = true
-		}
-		if rawFieldPresent(result, "no_push") {
-			outcome.NoPush = true
-		}
-		if statusRaw, ok := result["status"]; ok {
-			var status map[string]json.RawMessage
-			if json.Unmarshal(statusRaw, &status) == nil {
-				for id, rawStatus := range status {
-					var fields map[string]json.RawMessage
-					if json.Unmarshal(rawStatus, &fields) != nil {
-						continue
-					}
-					if rawFieldPresent(fields, "command_error") {
-						return outcome, fmt.Errorf("NanoMDM enqueue: enrollment %s command_error present", id)
-					}
-					outcome.PushError = outcome.PushError || rawFieldPresent(fields, "push_error")
-					outcome.PushResult = outcome.PushResult || rawFieldPresent(fields, "push_result")
-					outcome.NoPush = outcome.NoPush || rawFieldPresent(fields, "no_push")
-				}
+		return outcome, nil
+	}
+
+	usableStatus := false
+	for id, rawStatus := range status {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(rawStatus, &fields); err != nil || fields == nil {
+			if resp.StatusCode == http.StatusMultiStatus {
+				return outcome, fmt.Errorf("NanoMDM enqueue: HTTP 207 status for enrollment %s is malformed", id)
 			}
+			continue
 		}
+		if rawFieldPresent(fields, "command_error") {
+			return outcome, fmt.Errorf("NanoMDM enqueue: enrollment %s command_error present", id)
+		}
+		if rawFieldPresent(fields, "push_error") {
+			outcome.PushError = true
+			usableStatus = true
+		}
+		if rawFieldPresent(fields, "push_result") {
+			outcome.PushResult = true
+			usableStatus = true
+		}
+		if rawFieldPresent(fields, "no_push") {
+			outcome.NoPush = true
+			usableStatus = true
+		}
+	}
+	if resp.StatusCode == http.StatusMultiStatus && !usableStatus {
+		return outcome, fmt.Errorf("NanoMDM enqueue: HTTP 207 status map has no usable command status")
 	}
 	return outcome, nil
 }

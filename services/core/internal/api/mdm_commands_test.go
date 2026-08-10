@@ -327,6 +327,80 @@ func TestDetectEnqueueErrors_MultiStatusCommandErrorFails(t *testing.T) {
 	assert.ErrorContains(t, err, "command_error present")
 }
 
+func TestDetectEnqueueErrors_MultiStatusFailsClosedForMalformedBodies(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{name: "invalid JSON", body: `{"status":`},
+		{name: "missing status", body: `{"push_result":{"sent":true}}`},
+		{name: "malformed status map", body: `{"status":[]}`},
+		{name: "empty status map", body: `{"status":{}}`},
+		{name: "malformed status entry", body: `{"status":{"enr-1":[]}}`},
+		{name: "unusable status entry", body: `{"status":{"enr-1":{}}}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := &http.Response{
+				StatusCode: http.StatusMultiStatus,
+				Body:       io.NopCloser(strings.NewReader(tc.body)),
+			}
+			_, err := detectEnqueueErrors(resp)
+			assert.Error(t, err)
+		})
+	}
+}
+
+func TestDetectEnqueueErrors_MultiStatusPushOutcomesArePendingSuccess(t *testing.T) {
+	cases := []struct {
+		name       string
+		body       string
+		pushError  bool
+		pushResult bool
+		noPush     bool
+	}{
+		{
+			name:      "push error",
+			body:      `{"status":{"enr-1":{"push_error":{"message":"APNs unavailable"}}}}`,
+			pushError: true,
+		},
+		{
+			name:       "push result",
+			body:       `{"status":{"enr-1":{"push_result":{"sent":true}}}}`,
+			pushResult: true,
+		},
+		{
+			name:   "no push",
+			body:   `{"status":{"enr-1":{"no_push":true}}}`,
+			noPush: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := &http.Response{
+				StatusCode: http.StatusMultiStatus,
+				Body:       io.NopCloser(strings.NewReader(tc.body)),
+			}
+			outcome, err := detectEnqueueErrors(resp)
+			require.NoError(t, err)
+			assert.Equal(t, tc.pushError, outcome.PushError)
+			assert.Equal(t, tc.pushResult, outcome.PushResult)
+			assert.Equal(t, tc.noPush, outcome.NoPush)
+		})
+	}
+}
+
+func TestDetectEnqueueErrors_HTTP200KeepsCompatibilityForNonJSONAndMissingStatus(t *testing.T) {
+	for _, body := range []string{"not-json", `{}`} {
+		resp := &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}
+		_, err := detectEnqueueErrors(resp)
+		assert.NoError(t, err)
+	}
+}
+
 func TestEnqueueCommand_PushErrorLeavesCommandPending(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
