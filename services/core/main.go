@@ -187,6 +187,8 @@ func main() {
 		r.Get("/api/teacher/blocks", api.HandleTeacherListBlocks)
 		r.Post("/api/teacher/blocks", api.HandleTeacherCreateBlock)
 		r.Delete("/api/teacher/blocks/{id}", api.HandleTeacherDeleteBlock)
+		r.Get("/api/teacher/app-blocking", api.HandleTeacherListAppBlocking)
+		r.Put("/api/teacher/app-blocking/rules", api.HandleTeacherUpsertAppBlockRule)
 
 		// Category filtering
 		r.Get("/api/teacher/categories", api.HandleTeacherListCategories)

@@ -1,6 +1,7 @@
 # Import all models here so that Alembic's autogenerate can discover them
 # when it inspects Base.metadata. The order matches the FK dependency chain.
 from app.models.alert import Alert
+from app.models.app_block import AppBlockAttempt, AppBlockRule
 from app.models.audit_event import AuditEvent
 from app.models.block_rule import BlockRule
 from app.models.category_policy import CategoryPolicy
@@ -24,6 +25,8 @@ from app.models.user import User
 
 __all__ = [
     "Alert",
+    "AppBlockAttempt",
+    "AppBlockRule",
     "AuditEvent",
     "BlockRule",
     "CategoryPolicy",

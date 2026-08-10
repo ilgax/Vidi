@@ -1,12 +1,13 @@
 # Day 4–5 Android Screen Time and Category Filtering
 
-This runbook exercises teacher-triggered screen-time snapshots and DNS category policy on the isolated Day 2 stack. It does not contact production, publish images, or collect usage continuously.
+This runbook exercises teacher-triggered screen-time snapshots, per-app blocking, and DNS category policy on the isolated Day 2 stack. It does not contact production, publish images, or collect usage continuously.
 
 ## Prerequisites
 
 - Start the isolated stack with `./scripts/dev.ps1 up` and confirm `./scripts/dev.ps1 status` reports the gateway, Admin, Core, DNS, and Dashboard ready.
 - Use an API 35 Google Play emulator with Vidi enrolled through `http://10.0.2.2:8000`.
 - In Vidi, repair every Protection Health item. Android Usage Access requires manual approval under **Settings > Apps > Special app access > Usage access > Vidi**.
+- For new enrollment, also grant **Display over other apps**; existing enrollments remain valid and can repair the overlay permission from Protection Health.
 - Keep system Private DNS **Off**. Chrome Secure DNS is not observable by an unmanaged Android app and must also remain disabled manually.
 - Use only disposable student/device records.
 
@@ -20,6 +21,16 @@ This runbook exercises teacher-triggered screen-time snapshots and DNS category 
 6. Leave the Dashboard and Vidi idle. No new snapshot should appear without another teacher request.
 
 Requests expire after ten minutes. Only one pending request exists per device. The latest completed snapshot is retained for 24 hours; a denied or failed refresh may coexist with the previous still-valid snapshot.
+
+## Configure per-app blocking
+
+1. Open **Blocks > Apps**. The catalog is built from recent completed Android screen-time snapshots; search by package or reported application label.
+2. Select **Teacher-wide**, **Student-wide**, or **Device-specific** scope. A device policy resolves each rule field from device, then student, then teacher scope.
+3. For each app, set **Always block**, **Temporary block**, **Daily allowance**, **Weekly allowance**, or **Curfew** to **Configured**, **Disabled**, or **Inherit**. Curfew days use `0=Monday` through `6=Sunday`, and overnight windows use the day on which the window starts.
+4. Confirm the authoritative check-in carries a newer policy revision to the device. The device enforces the cached policy offline; FCM only requests an earlier check-in.
+5. Launch the selected app on the enrolled device. The full-screen overlay must show the app label and blocked message, and **Go Home** must return to the launcher. Settings, the launcher, permission screens, and Vidi remain usable.
+6. Confirm that temporary blocks outrank always blocks, curfews outrank quota exhaustion, and time spent while a stronger block is active does not consume the daily or weekly allowance.
+7. Review **Recent block attempts** after the device reconnects. Attempts are queued while offline, deduplicated per package/reason for a short window, and acknowledged only after authenticated check-in persistence.
 
 ### Permission and offline recovery
 
@@ -66,5 +77,6 @@ While a category is enabled and a screen-time request or lock is pending:
 
 - Screen time is Android-reported foreground usage, not billing-grade wall-clock activity.
 - Category filtering sees DNS names, not URLs or page content. It cannot cover Chrome Secure DNS, another VPN, or hard-coded IP traffic outside Vidi.
-- This feature does not add app limits, automatic locking, historical usage charts, category schedules, or device-owner provisioning.
+- App blocking uses Usage Access and a `TYPE_APPLICATION_OVERLAY` owned by the existing VPN service; it does not use Device Owner, Profile Owner, AccessibilityService, package suspension, root, or `QUERY_ALL_PACKAGES`.
+- App blocking is not a substitute for DNS filtering, automatic device locking, historical usage charts, or category schedules.
 - Reset only the disposable Day 2 environment with `./scripts/dev.ps1 reset`. The command removes the named Day 2 volume; it does not read or mutate production `.env` or production storage.

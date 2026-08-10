@@ -17,13 +17,14 @@ const (
 )
 
 type ProtectionHealth struct {
-	VPN              string `json:"vpn"`
-	DeviceAdmin      string `json:"device_admin"`
-	Notifications    string `json:"notifications"`
-	FullScreenIntent string `json:"full_screen_intent"`
-	PrivateDNS       string `json:"private_dns"`
-	UsageAccess      string `json:"usage_access,omitempty"`
-	Overall          string `json:"overall"`
+	VPN               string `json:"vpn"`
+	DeviceAdmin       string `json:"device_admin"`
+	Notifications     string `json:"notifications"`
+	FullScreenIntent  string `json:"full_screen_intent"`
+	PrivateDNS        string `json:"private_dns"`
+	UsageAccess       string `json:"usage_access,omitempty"`
+	OverlayPermission string `json:"overlay_permission,omitempty"`
+	Overall           string `json:"overall"`
 }
 
 func (h *ProtectionHealth) normalize() error {
@@ -48,12 +49,16 @@ func (h *ProtectionHealth) normalize() error {
 	if h.UsageAccess != "" && !oneOf(h.UsageAccess, "allowed", "denied", "unknown") {
 		return fmt.Errorf("invalid usage access health")
 	}
+	if h.OverlayPermission != "" && !oneOf(h.OverlayPermission, "allowed", "denied", "unknown") {
+		return fmt.Errorf("invalid overlay permission health")
+	}
 	if h.VPN == "active" &&
 		h.DeviceAdmin == "active" &&
 		h.Notifications != "denied" &&
 		h.FullScreenIntent != "denied" &&
 		h.PrivateDNS == "off" &&
-		(h.UsageAccess == "" || h.UsageAccess == "allowed") {
+		(h.UsageAccess == "" || h.UsageAccess == "allowed") &&
+		(h.OverlayPermission == "" || h.OverlayPermission == "allowed") {
 		h.Overall = "healthy"
 	} else {
 		h.Overall = "degraded"

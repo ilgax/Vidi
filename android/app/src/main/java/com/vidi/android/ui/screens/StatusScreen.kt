@@ -47,6 +47,7 @@ import com.vidi.android.worker.VidiVpnService
 import com.vidi.android.worker.VidiAdminReceiver
 import com.vidi.android.worker.HeartbeatWorker
 import com.vidi.android.worker.ProtectionHealthCollector
+import com.vidi.android.worker.OverlayAccessPolicy
 import com.vidi.android.worker.UsageAccessChecker
 import com.vidi.android.worker.UsageAccessPolicy
 
@@ -88,6 +89,9 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
     var privateDnsMode by remember { mutableStateOf(currentPrivateDnsMode()) }
     var usageAccessAllowed by remember {
         mutableStateOf(UsageAccessChecker(context).state() == "allowed")
+    }
+    var overlayPermissionAllowed by remember {
+        mutableStateOf(android.provider.Settings.canDrawOverlays(context))
     }
 
     fun hasNotificationPermission(): Boolean =
@@ -142,6 +146,12 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
         usageAccessAllowed = UsageAccessChecker(context).state() == "allowed"
         if (isEnrolled) HeartbeatWorker.triggerNow(context.applicationContext)
     }
+    val overlaySettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) {
+        overlayPermissionAllowed = Settings.canDrawOverlays(context)
+        if (isEnrolled) HeartbeatWorker.triggerNow(context.applicationContext)
+    }
 
     DisposableEffect(lifecycleOwner, isEnrolled) {
         val observer = LifecycleEventObserver { _, event ->
@@ -151,6 +161,7 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
                 deviceAdminActive = isDeviceAdminActive()
                 privateDnsMode = currentPrivateDnsMode()
                 usageAccessAllowed = UsageAccessChecker(context).state() == "allowed"
+                overlayPermissionAllowed = Settings.canDrawOverlays(context)
                 if (isEnrolled) {
                     HeartbeatWorker.triggerNow(context.applicationContext)
                 }
@@ -346,6 +357,22 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
                                     usageAccessSettingsLauncher.launch(
                                         UsageAccessPolicy.settingsIntent(context),
                                     )
+                                }
+                            } else {
+                                null
+                            },
+                        )
+                        ProtectionCheckRow(
+                            label = stringResource(R.string.protection_overlay),
+                            healthy = overlayPermissionAllowed,
+                            detail = if (overlayPermissionAllowed) {
+                                null
+                            } else {
+                                stringResource(R.string.overlay_permission_required)
+                            },
+                            onRepair = if (!overlayPermissionAllowed) {
+                                {
+                                    overlaySettingsLauncher.launch(OverlayAccessPolicy.settingsIntent(context))
                                 }
                             } else {
                                 null

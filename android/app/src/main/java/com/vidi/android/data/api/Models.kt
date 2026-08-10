@@ -23,6 +23,7 @@ data class CheckinRequestBody(
     val android_user_state: String? = null,
     val user_switch_events: List<UserSwitchEvent>? = null,
     val user_switch_dropped_count: Long? = null,
+    val app_block_attempts: List<AppBlockAttempt> = emptyList(),
 )
 
 @Serializable
@@ -33,6 +34,7 @@ data class ProtectionHealthBody(
     val full_screen_intent: String,
     val private_dns: String,
     val usage_access: String = "unknown",
+    val overlay_permission: String = "unknown",
 )
 
 @Serializable
@@ -56,7 +58,48 @@ data class CheckinResponseData(
     val lock: DesiredLockState? = null,
     val screen_time_request: ScreenTimeRequest? = null,
     val user_switch_ack: UserSwitchAck? = null,
+    val app_block_policy: AppBlockPolicy? = null,
+    val app_block_attempt_ack: AppBlockAttemptAck? = null,
     val dev_portal_blocked: Boolean = false,
+)
+
+@Serializable
+data class AppBlockAttempt(
+    val client_event_id: String,
+    val package_name: String,
+    val app_label: String? = null,
+    val attempted_at: String,
+    val reason: String,
+)
+
+@Serializable
+data class AppBlockAttemptAck(
+    val committed_event_ids: List<String> = emptyList(),
+)
+
+@Serializable
+data class AppBlockCurfew(
+    val start: String,
+    val end: String,
+    val days: List<Int> = emptyList(),
+)
+
+@Serializable
+data class AppBlockAppPolicy(
+    val package_name: String,
+    val app_label: String? = null,
+    val always_block: Boolean = false,
+    val temporary_block_until: String? = null,
+    val daily_allowance_ms: Long? = null,
+    val weekly_allowance_ms: Long? = null,
+    val curfew: AppBlockCurfew? = null,
+)
+
+@Serializable
+data class AppBlockPolicy(
+    val revision: Long = 0L,
+    val school_timezone: String = "UTC",
+    val apps: List<AppBlockAppPolicy> = emptyList(),
 )
 
 @Serializable

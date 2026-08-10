@@ -9,9 +9,15 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.vidi.android.data.api.AppBlockAttempt
+import com.vidi.android.data.api.AppBlockPolicy
+import com.vidi.android.worker.AppBlockQuotaStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "device_prefs")
 
@@ -32,6 +38,42 @@ internal object ScreenTimeCompletionLedger {
         (completedIds.filterNot { it == requestId } + requestId).takeLast(MAX_IDS)
 
     fun encode(completedIds: List<String>): String = completedIds.joinToString("\n")
+}
+
+internal object AppBlockAttemptLedger {
+    const val MAX_ATTEMPTS = 256
+    const val MAX_UPLOAD_ATTEMPTS = 10
+    const val DEDUP_WINDOW_MS = 5 * 60 * 1000L
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun decode(value: String?): List<AppBlockAttempt> = runCatching {
+        json.decodeFromString<List<AppBlockAttempt>>(value.orEmpty())
+    }.getOrDefault(emptyList()).takeLast(MAX_ATTEMPTS)
+
+    fun encode(attempts: List<AppBlockAttempt>): String = json.encodeToString(attempts.takeLast(MAX_ATTEMPTS))
+
+    fun append(
+        attempts: List<AppBlockAttempt>,
+        attempt: AppBlockAttempt,
+    ): List<AppBlockAttempt> {
+        val attemptedAt = runCatching { java.time.Instant.parse(attempt.attempted_at) }.getOrNull()
+            ?: return attempts.takeLast(MAX_ATTEMPTS)
+        val duplicate = attempts.any { existing ->
+            existing.package_name == attempt.package_name &&
+                existing.reason == attempt.reason &&
+                runCatching { java.time.Duration.between(java.time.Instant.parse(existing.attempted_at), attemptedAt).abs().toMillis() }
+                    .getOrNull()
+                    ?.let { it <= DEDUP_WINDOW_MS } == true
+        }
+        if (duplicate || attempts.any { it.client_event_id == attempt.client_event_id }) {
+            return attempts.takeLast(MAX_ATTEMPTS)
+        }
+        return (attempts + attempt).takeLast(MAX_ATTEMPTS)
+    }
+
+    fun acknowledge(attempts: List<AppBlockAttempt>, committedIds: Set<String>): List<AppBlockAttempt> =
+        attempts.filterNot { it.client_event_id in committedIds }
 }
 
 internal data class StoredLockState(
@@ -83,6 +125,9 @@ class DeviceStore internal constructor(
         val HIDDEN_SCREEN_TIME_PACKAGES = stringPreferencesKey("hidden_screen_time_packages")
         val COMPLETED_SCREEN_TIME_REQUESTS =
             stringPreferencesKey("completed_screen_time_requests")
+        val APP_BLOCK_POLICY = stringPreferencesKey("app_block_policy")
+        val APP_BLOCK_ATTEMPTS = stringPreferencesKey("app_block_attempts")
+        internal val APP_BLOCK_QUOTA_USAGE = stringPreferencesKey("app_block_quota_usage")
     }
 
     val deviceIdFlow: Flow<String?> = dataStore.data.map { it[DEVICE_ID] }
@@ -104,6 +149,15 @@ class DeviceStore internal constructor(
         dataStore.data.map { preferences ->
             ScreenTimeCompletionLedger.decode(preferences[COMPLETED_SCREEN_TIME_REQUESTS])
         }
+    val appBlockPolicyFlow: Flow<AppBlockPolicy?> = dataStore.data.map { preferences ->
+        preferences[APP_BLOCK_POLICY]?.let { value ->
+            runCatching {
+                Json { ignoreUnknownKeys = true }.decodeFromString<AppBlockPolicy>(value)
+            }.getOrNull()
+        }
+    }
+    internal val appBlockAttemptsFlow: Flow<List<AppBlockAttempt>> =
+        dataStore.data.map { preferences -> AppBlockAttemptLedger.decode(preferences[APP_BLOCK_ATTEMPTS]) }
 
     suspend fun saveDeviceData(deviceId: String, status: String) {
         dataStore.edit { prefs ->
@@ -216,6 +270,57 @@ class DeviceStore internal constructor(
             prefs[COMPLETED_SCREEN_TIME_REQUESTS] = ScreenTimeCompletionLedger.encode(updated)
         }
     }
+
+    suspend fun saveAppBlockPolicy(policy: AppBlockPolicy): Boolean {
+        var applied = false
+        dataStore.edit { prefs ->
+            val current = prefs[APP_BLOCK_POLICY]?.let { value ->
+                runCatching {
+                    Json { ignoreUnknownKeys = true }.decodeFromString<AppBlockPolicy>(value)
+                }.getOrNull()
+            }
+            if (current == null || policy.revision > current.revision) {
+                prefs[APP_BLOCK_POLICY] = Json.encodeToString(policy)
+                applied = true
+            }
+        }
+        return applied
+    }
+
+    suspend fun queueAppBlockAttempt(attempt: AppBlockAttempt): Boolean {
+        var queued = false
+        dataStore.edit { prefs ->
+            val current = AppBlockAttemptLedger.decode(prefs[APP_BLOCK_ATTEMPTS])
+            val updated = AppBlockAttemptLedger.append(current, attempt)
+            queued = updated.size != current.size
+            if (updated.isEmpty()) {
+                prefs.remove(APP_BLOCK_ATTEMPTS)
+            } else {
+                prefs[APP_BLOCK_ATTEMPTS] = AppBlockAttemptLedger.encode(updated)
+            }
+        }
+        return queued
+    }
+
+    suspend fun pendingAppBlockAttempts(): List<AppBlockAttempt> =
+        appBlockAttemptsFlow.first().take(AppBlockAttemptLedger.MAX_UPLOAD_ATTEMPTS)
+
+    suspend fun acknowledgeAppBlockAttempts(committedIds: Set<String>) {
+        if (committedIds.isEmpty()) return
+        dataStore.edit { prefs ->
+            val remaining = AppBlockAttemptLedger.acknowledge(
+                AppBlockAttemptLedger.decode(prefs[APP_BLOCK_ATTEMPTS]),
+                committedIds,
+            )
+            if (remaining.isEmpty()) {
+                prefs.remove(APP_BLOCK_ATTEMPTS)
+            } else {
+                prefs[APP_BLOCK_ATTEMPTS] = AppBlockAttemptLedger.encode(remaining)
+            }
+        }
+    }
+
+    internal fun appBlockQuotaStore(): AppBlockQuotaStore = AppBlockQuotaStore(dataStore)
 
     suspend fun clearLockStateAtRevision(revision: Long): Boolean {
         var cleared = false

@@ -4,7 +4,7 @@
       <h2 class="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">{{ $t('blocks.title') }}</h2>
       <div class="inline-flex rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1">
         <button
-          v-for="value in (['categories', 'domains'] as const)"
+          v-for="value in (['categories', 'domains', 'apps'] as const)"
           :key="value"
           class="rounded px-3 py-1.5 text-sm font-semibold transition-colors"
           :class="tab === value ? 'bg-blue-600 text-white' : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'"
@@ -69,7 +69,7 @@
       </div>
     </template>
 
-    <template v-else>
+    <template v-else-if="tab === 'domains'">
       <div class="space-y-3 bg-white dark:bg-slate-900 p-5 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm">
         <div class="flex flex-wrap gap-3">
           <input v-model="newDomain" type="text" maxlength="255" :placeholder="$t('blocks.filter.domain_placeholder')" class="input flex-1 shadow-sm" @keydown.enter="addRule" />
@@ -127,6 +127,7 @@
         </div>
       </div>
     </template>
+    <AppBlockingPanel v-else />
   </div>
 </template>
 
@@ -136,6 +137,7 @@ import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
+import AppBlockingPanel from '../components/AppBlockingPanel.vue'
 
 type PolicyMode = 'inherit' | 'on' | 'off'
 interface BlockRule { id: string; domain: string; student_id: string | null; created_at: string; action: 'block' | 'allow' }
@@ -143,7 +145,7 @@ interface Student { id: string; name: string | null; surname: string | null }
 interface CategoryDataset { version: string; revision: string; url: string; sha256: string; domain_count: number; license: string }
 interface CategoryPolicy { id: string; group: string; global_mode: 'on' | 'off'; student_mode: PolicyMode; effective_mode: 'on' | 'off'; dataset: CategoryDataset }
 
-const tab = ref<'categories' | 'domains'>('categories')
+const tab = ref<'categories' | 'domains' | 'apps'>('categories')
 const blocks = ref<BlockRule[]>([])
 const students = ref<Student[]>([])
 const categories = ref<CategoryPolicy[]>([])
