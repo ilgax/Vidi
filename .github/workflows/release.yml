@@ -180,7 +180,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       aab_available: ${{ steps.play_aab_prerequisites.outputs.aab_available }}
-      version: ${{ steps.version.outputs.version }}
     permissions:
       contents: read
     steps:
@@ -319,7 +318,7 @@ jobs:
       - name: Check Play AAB prerequisites
         id: play_aab_prerequisites
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          PLAY_PUBLISH_ENABLED: ${{ vars.PLAY_PUBLISH_ENABLED }}
           PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER: ${{ vars.PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER }}
           ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 }}
           ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD }}
@@ -328,12 +327,14 @@ jobs:
           ANDROID_PLAY_UPLOAD_CERT_SHA256: ${{ secrets.ANDROID_PLAY_UPLOAD_CERT_SHA256 }}
         run: |
           set -euo pipefail
-          # v1.1.0 is the direct-APK + production-backend release; Google Play
-          # distribution starts with v1.1.1 and later releases only, so the
-          # Play lane intentionally does not require Play credentials here.
-          if [[ "$VERSION" == "1.1.0" ]]; then
+          # Play publication is a repository-variable opt-in, not a version or
+          # tag-specific behavior. Releases publish to Google Play only after
+          # PLAY_PUBLISH_ENABLED is set to "true" (today no release publishes,
+          # including v1.1.0 and v1.1.1); flipping the variable enables the
+          # normal lane for any subsequent release, whenever we are ready.
+          if [[ "${PLAY_PUBLISH_ENABLED:-false}" != "true" ]]; then
             echo "aab_available=false" >> "$GITHUB_OUTPUT"
-            echo "Play AAB skipped: v1.1.0 does not publish to Google Play (direct-APK release)." >> "$GITHUB_STEP_SUMMARY"
+            echo "Play AAB skipped: PLAY_PUBLISH_ENABLED is not set to \"true\"." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           if [[ -z "${PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER:-}" ]]; then
@@ -468,9 +469,10 @@ jobs:
   play-internal-gate:
     name: Gate Play Internal Testing publication
     needs: [verification, android-build, release]
-    # v1.1.0 is the direct-APK + production-backend release; Google Play
-    # distribution starts with v1.1.1 and later releases only.
-    if: ${{ always() && startsWith(github.ref, 'refs/tags/v') && needs.android-build.outputs.version != '1.1.0' }}
+    # Play publication is opt-in through the PLAY_PUBLISH_ENABLED repository
+    # variable (evaluated in android-build). The AAB lane runs whenever the
+    # prerequisites are satisfied; no version or tag is special-cased.
+    if: ${{ always() && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

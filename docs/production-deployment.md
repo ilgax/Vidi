@@ -89,7 +89,14 @@ For the current release, the only publishable tag is `v1.1.0`; the APK carries v
 
 ### Play rollout policy
 
-`v1.1.0` is the direct-APK release: signed APK plus production backend plus iOS MDM, with **no Google Play publication**. The release workflow deliberately skips the Play AAB lane, the Play internal gate, and the Play publisher for `v1.1.0`, and does not require Play credentials for it. `v1.1.1` is the first Google Play distribution release, where the Play lane runs normally. The workflow policy is: **Play publishing is enabled when the release version is not `1.1.0`**.
+`v1.1.0` is the direct-APK release: signed APK plus production backend plus
+iOS MDM, with **no Google Play publication**. Google Play distribution is an
+**opt-in**, not a version or tag-specific behavior: the release workflow runs
+the Play AAB lane for any tagged release only after the repository variable
+`PLAY_PUBLISH_ENABLED` is set to `true` and the Play credentials are
+configured. Today no release publishes (including v1.1.0 and v1.1.1); when the
+Play Console bootstrap and credentials are ready, set the variable and the
+next release publishes normally.
 
 pre-deploy backup: before approving `production`, create and verify a fresh encrypted database backup and record its snapshot ID. Do not approve a deployment without a recoverable backup, a matching release tag, and a registered signing certificate.
 
