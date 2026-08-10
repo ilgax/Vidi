@@ -21,6 +21,9 @@ import (
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
+// deviceScanFn fills every destination in deviceCols. By default the six
+// Play Integrity columns scan as NULL (legacy/unverified device), matching
+// the nullable migration design; integrityScanFn overrides them.
 func deviceScanFn(id, studentID uuid.UUID) func(...any) error {
 	return func(dest ...any) error {
 		*dest[0].(*uuid.UUID) = id
@@ -45,6 +48,50 @@ func deviceScanFn(id, studentID uuid.UUID) func(...any) error {
 		*dest[19].(*[]byte) = nil     // protection_health
 		*dest[20].(**time.Time) = nil // protection_health_reported_at
 		*dest[21].(*time.Time) = time.Now()
+		*dest[22].(**string) = nil    // integrity_state
+		*dest[23].(*[]byte) = nil     // integrity_verdict_json (JSONB)
+		*dest[24].(**time.Time) = nil // integrity_last_attempted_at
+		*dest[25].(**time.Time) = nil // integrity_last_success_at
+		*dest[26].(**string) = nil    // integrity_last_error_category
+		*dest[27].(**string) = nil    // integrity_last_error_message
+		return nil
+	}
+}
+
+// integrityScanFn overrides the six nullable integrity destinations with the
+// given values. Pass nil to keep a column NULL.
+type integrityScanValues struct {
+	state             *string
+	verdictJSON       []byte
+	lastAttemptedAt   *time.Time
+	lastSuccessAt     *time.Time
+	lastErrorCategory *string
+	lastErrorMessage  *string
+}
+
+func withIntegrity(base func(...any) error, v integrityScanValues) func(...any) error {
+	return func(dest ...any) error {
+		if err := base(dest...); err != nil {
+			return err
+		}
+		if v.state != nil {
+			*dest[22].(**string) = v.state
+		}
+		if v.verdictJSON != nil {
+			*dest[23].(*[]byte) = v.verdictJSON
+		}
+		if v.lastAttemptedAt != nil {
+			*dest[24].(**time.Time) = v.lastAttemptedAt
+		}
+		if v.lastSuccessAt != nil {
+			*dest[25].(**time.Time) = v.lastSuccessAt
+		}
+		if v.lastErrorCategory != nil {
+			*dest[26].(**string) = v.lastErrorCategory
+		}
+		if v.lastErrorMessage != nil {
+			*dest[27].(**string) = v.lastErrorMessage
+		}
 		return nil
 	}
 }
@@ -150,6 +197,134 @@ func TestListDevices_ScanError(t *testing.T) {
 	rec := httptest.NewRecorder()
 	HandleTeacherListDevices(rec, req)
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+func TestListDevices_AllIntegrityFieldsNULL_ScansAndReturns200(t *testing.T) {
+	devID := uuid.New()
+	stuID := uuid.New()
+
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryFunc: func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+			return &FuncRows{scanFns: []func(...any) error{
+				deviceScanFn(devID, stuID), // every integrity destination is NULL
+			}}, nil
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(httptest.NewRequest(http.MethodGet, "/api/teacher/devices", nil),
+		teacherCtx{ID: uuid.New(), Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherListDevices(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	// NULL integrity rows must not produce a populated Integrity object.
+	assert.Contains(t, rec.Body.String(), `"integrity":null`)
+	assert.Contains(t, rec.Body.String(), devID.String())
+}
+
+func TestListDevices_AllIntegrityFieldsNULL_DevicelessLegacyDevice(t *testing.T) {
+	// iOS device pre-Integrity: every integrity column NULL, response 200,
+	// no panic, no populated Integrity object.
+	devID := uuid.New()
+	stuID := uuid.New()
+
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryFunc: func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+			return &FuncRows{scanFns: []func(...any) error{
+				func(dest ...any) error {
+					if err := deviceScanFn(devID, stuID)(dest...); err != nil {
+						return err
+					}
+					*dest[3].(*string) = "ios"
+					return nil
+				},
+			}}, nil
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(httptest.NewRequest(http.MethodGet, "/api/teacher/devices", nil),
+		teacherCtx{ID: uuid.New(), Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherListDevices(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"platform":"ios"`)
+	assert.Contains(t, rec.Body.String(), `"integrity":null`)
+}
+
+func TestListDevices_PartialIntegrityData_DoesNotFail(t *testing.T) {
+	// Only integrity_state set; the remaining five columns NULL. Must not
+	// panic or fail the scan; the Integrity object shows the state only.
+	devID := uuid.New()
+	stuID := uuid.New()
+	attempted := time.Date(2026, 8, 8, 12, 0, 0, 0, time.UTC)
+	state := "unavailable"
+
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryFunc: func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+			return &FuncRows{scanFns: []func(...any) error{
+				withIntegrity(deviceScanFn(devID, stuID), integrityScanValues{
+					state:           &state,
+					lastAttemptedAt: &attempted,
+				}),
+			}}, nil
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(httptest.NewRequest(http.MethodGet, "/api/teacher/devices", nil),
+		teacherCtx{ID: uuid.New(), Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherListDevices(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"state":"unavailable"`)
+	assert.Contains(t, rec.Body.String(), `"last_attempted_at"`)
+}
+
+func TestListDevices_PopulatedIntegrityData_ReturnsExpectedResponse(t *testing.T) {
+	// Fully populated Android integrity row: state, verdicts, version,
+	// timestamps, and error details all serialize.
+	devID := uuid.New()
+	stuID := uuid.New()
+	state := "trusted"
+	attempted := time.Date(2026, 8, 8, 12, 0, 0, 0, time.UTC)
+	succeeded := time.Date(2026, 8, 8, 12, 0, 5, 0, time.UTC)
+	verdictJSON := []byte(`{"app_recognition_verdict":"PLAY_RECOGNIZED","device_integrity_verdicts":["MEETS_DEVICE_INTEGRITY","MEETS_BASIC_INTEGRITY"],"version_code":1100}`)
+	category := "none"
+	message := ""
+
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryFunc: func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+			return &FuncRows{scanFns: []func(...any) error{
+				withIntegrity(deviceScanFn(devID, stuID), integrityScanValues{
+					state:             &state,
+					verdictJSON:       verdictJSON,
+					lastAttemptedAt:   &attempted,
+					lastSuccessAt:     &succeeded,
+					lastErrorCategory: &category,
+					lastErrorMessage:  &message,
+				}),
+			}}, nil
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := withTeacher(httptest.NewRequest(http.MethodGet, "/api/teacher/devices", nil),
+		teacherCtx{ID: uuid.New(), Role: "dev"})
+	rec := httptest.NewRecorder()
+	HandleTeacherListDevices(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+
+	body := rec.Body.String()
+	assert.Contains(t, body, `"state":"trusted"`)
+	assert.Contains(t, body, `"app_recognition_verdict":"PLAY_RECOGNIZED"`)
+	assert.Contains(t, body, `"device_integrity_verdicts":["MEETS_DEVICE_INTEGRITY","MEETS_BASIC_INTEGRITY"]`)
+	assert.Contains(t, body, `"version_code":1100`)
+	assert.Contains(t, body, `"last_error_category":"none"`)
 }
 
 // ── HandleTeacherGetDevice ────────────────────────────────────────────────────
