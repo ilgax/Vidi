@@ -4,6 +4,15 @@ This checklist is the operator work that remains after the code-side release
 changes. No real project number, credential, key, or Play Console identifier
 belongs in the repository.
 
+## Release rollout policy
+
+`v1.1.0` is the direct-APK release: signed APK + production backend + iOS MDM,
+with **no Google Play publication**; the release workflow skips the Play AAB
+lane, the Play internal gate, and the Play publisher for `v1.1.0` without
+requiring Play credentials. `v1.1.1` is the first Google Play distribution
+release, where the Play lane runs normally. The workflow policy is: **Play
+publishing is enabled when the release version is not `1.1.0`**.
+
 ## 1. First Play Console bootstrap (manual, once)
 
 - Create `dev.ilgax.vidi` in Play Console.
