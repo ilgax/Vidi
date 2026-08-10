@@ -113,3 +113,13 @@ def test_play_gate_runs_only_for_tagged_releases():
 
     assert "startsWith(github.ref, 'refs/tags/v')" in gate
     assert "always()" in gate
+
+
+def test_play_gate_skips_when_play_disabled():
+    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    gate = _play_internal_gate_section(workflow)
+
+    # Play-disabled releases must stay green: the gate (and therefore the
+    # publisher) skips itself instead of failing closed, so no Play
+    # credentials are ever required when Play is intentionally unavailable.
+    assert "needs.android-build.outputs.aab_available == 'true'" in gate
