@@ -20,13 +20,13 @@ def _publish_play_internal_section(workflow: str) -> str:
     return workflow.split("  publish-play-internal:", 1)[1].split("  release:", 1)[0]
 
 
-def test_android_source_version_matches_1100_contract():
+def test_android_source_version_matches_1101_contract():
     gradle = ANDROID_GRADLE.read_text(encoding="utf-8")
 
-    assert "versionCode = 1100" in gradle
-    assert 'versionName = "1.1.0"' in gradle
-    assert "versionCode = 1025" not in gradle
-    assert 'versionName = "1.0.25"' not in gradle
+    assert "versionCode = 1101" in gradle
+    assert 'versionName = "1.1.1"' in gradle
+    assert "versionCode = 1100" not in gradle
+    assert 'versionName = "1.1.0"' not in gradle
 
 
 def test_android_source_version_uses_release_version_formula():

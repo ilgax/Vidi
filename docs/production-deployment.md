@@ -85,7 +85,7 @@ git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
 
-For the current release, the only publishable tag is `v1.1.0`; the APK carries version name `1.1.0`, version code `1100`, and Android 13/API 33 minimum. The release version is derived from the tag: bump `versionName` and `versionCode` in `android/app/build.gradle.kts` (major×1000 + minor×100 + patch), commit, then tag that commit — the workflow fails fast if they disagree. Manual dispatches supply the `version` input instead. The workflow verifies the signed APK and Firebase package, publishes immutable semver/SHA image tags, deploys, and runs public smoke checks. On private-repository plans without required-reviewer protection, the workflow checksum-verifies the APK but does not publish a GitHub Release. After installing and testing that exact artifact on API 33, API 35, and API 36 devices, publish it manually with its recorded checksum; deployment never counts as device acceptance.
+For the current release, the only publishable tag is `v1.1.1`; the APK carries version name `1.1.1`, version code `1101`, and Android 13/API 33 minimum. The release version is derived from the tag: bump `versionName` and `versionCode` in `android/app/build.gradle.kts` (major×1000 + minor×100 + patch), commit, then tag that commit — the workflow fails fast if they disagree. Manual dispatches supply the `version` input instead. The workflow verifies the signed APK and Firebase package, publishes immutable semver/SHA image tags, deploys, and runs public smoke checks. On private-repository plans without required-reviewer protection, the workflow checksum-verifies the APK but does not publish a GitHub Release. After installing and testing that exact artifact on API 33, API 35, and API 36 devices, publish it manually with its recorded checksum; deployment never counts as device acceptance.
 
 ### Play rollout policy
 
@@ -100,7 +100,7 @@ next release publishes normally.
 
 pre-deploy backup: before approving `production`, create and verify a fresh encrypted database backup and record its snapshot ID. Do not approve a deployment without a recoverable backup, a matching release tag, and a registered signing certificate.
 
-If health checks fail, the deployment script returns containers to the preceding tagged release and restores the database revision only when it can prove the target is safe. To intentionally roll back server code, re-run deployment for the older tag. APK rollback is forward-only: Android does not accept a lower version code, so ship and distribute a newer repair APK; do not attempt to downgrade an installed `1.1.0` APK.
+If health checks fail, the deployment script returns containers to the preceding tagged release and restores the database revision only when it can prove the target is safe. To intentionally roll back server code, re-run deployment for the older tag. APK rollback is forward-only: Android does not accept a lower version code, so ship and distribute a newer repair APK; do not attempt to downgrade an installed `1.1.1` APK.
 
 ## Public domains, WebAuthn, and edge settings
 
