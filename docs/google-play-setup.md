@@ -11,7 +11,7 @@ with **no Google Play publication**. Google Play distribution is an **opt-in**,
 not a version or tag-specific behavior: the release workflow runs the Play AAB
 lane for any tagged release only after the repository variable
 `PLAY_PUBLISH_ENABLED` is set to `true` and the Play credentials are
-configured. Today no release publishes (including v1.1.0 and v1.1.1); when the
+configured. Today no release publishes (including v1.1.0, v1.1.1, and v1.1.2); when the
 Play Console bootstrap below and the credentials are ready, set the variable
 and the next release publishes normally.
 

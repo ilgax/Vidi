@@ -20,11 +20,11 @@ def _publish_play_internal_section(workflow: str) -> str:
     return workflow.split("  publish-play-internal:", 1)[1].split("  release:", 1)[0]
 
 
-def test_android_source_version_matches_1101_contract():
+def test_android_source_version_matches_1102_contract():
     gradle = ANDROID_GRADLE.read_text(encoding="utf-8")
 
-    assert "versionCode = 1101" in gradle
-    assert 'versionName = "1.1.1"' in gradle
+    assert "versionCode = 1102" in gradle
+    assert 'versionName = "1.1.2"' in gradle
     assert "versionCode = 1100" not in gradle
     assert 'versionName = "1.1.0"' not in gradle
 
@@ -40,7 +40,7 @@ def test_android_source_version_uses_release_version_formula():
     assert version_code.group(1) == str(major * 1000 + minor * 100 + patch)
 
 
-def test_v110_direct_apk_path_remains_enabled():
+def test_v112_direct_apk_path_remains_enabled():
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
     android_build = _android_build_section(workflow)
 
@@ -54,7 +54,7 @@ def test_v110_direct_apk_path_remains_enabled():
     assert "grep -aFq -- 'https://panel.umitylmz.com/'" in android_build
 
 
-def test_v110_production_deployment_remains_enabled():
+def test_v112_production_deployment_remains_enabled():
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
 
     assert "  deploy-production:" in workflow
