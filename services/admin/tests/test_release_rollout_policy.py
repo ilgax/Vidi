@@ -78,24 +78,15 @@ def test_v110_production_deployment_remains_enabled():
     assert "context: ./scripts" in release_matrix
 
 
-def test_v110_play_internal_gate_is_skipped():
-    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
-    gate = _play_internal_gate_section(workflow)
-
-    assert "needs.android-build.outputs.version" in gate
-    assert "!= '1.1.0'" in gate
-    assert "startsWith(github.ref, 'refs/tags/v')" in gate
-    assert "&& always()" in gate or "always() &&" in gate
-
-
-def test_v110_play_publication_is_skipped():
+def test_play_publish_is_opt_in_through_repository_variable():
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
     android_build = _android_build_section(workflow)
 
-    assert 'if [[ "$VERSION" == "1.1.0" ]];' in android_build
+    assert "PLAY_PUBLISH_ENABLED" in android_build
+    assert "vars.PLAY_PUBLISH_ENABLED" in android_build
+    assert 'if [[ "${PLAY_PUBLISH_ENABLED:-false}" != "true" ]];' in android_build
     assert "aab_available=false" in android_build
-    assert "does not publish to Google Play" in android_build
-    assert "VERSION: ${{ steps.version.outputs.version }}" in android_build
+    assert "aab_available=true" in android_build
 
     publish = _publish_play_internal_section(workflow)
     assert "needs: play-internal-gate" in publish
@@ -103,17 +94,22 @@ def test_v110_play_publication_is_skipped():
     assert "GOOGLE_PLAY_PUBLISHER_SERVICE_ACCOUNT_JSON" in publish
 
 
-def test_v111_play_lane_remains_enabled():
+def test_play_lane_is_not_bound_to_any_release_version():
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
-    android_build = _android_build_section(workflow)
 
-    # The v1.1.0 skip is a precise version match; every other version falls
-    # through to the normal prerequisites, and the gate only excludes 1.1.0.
-    assert 'if [[ "$VERSION" == "1.1.0" ]];' in android_build
-    assert "aab_available=true" in android_build
+    # No version or tag is special-cased: the lane is driven solely by the
+    # PLAY_PUBLISH_ENABLED opt-in variable evaluated in android-build.
+    assert "PLAY_PUBLISH_ENABLED:-false}" in workflow
+    assert "outputs.version" not in _play_internal_gate_section(workflow)
+    android_build_headers = workflow.split("  android-build:", 1)[1].split(
+        "    permissions:", 1
+    )[0]
+    assert "outputs.version" not in android_build_headers
+
+
+def test_play_gate_runs_only_for_tagged_releases():
+    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
     gate = _play_internal_gate_section(workflow)
-    assert "needs.android-build.outputs.version != '1.1.0'" in gate
-    workflow_part_after_gate = workflow.split("  play-internal-gate:", 1)[1]
-    assert (
-        "needs.android-build.outputs.version == '1.1.0'" not in workflow_part_after_gate
-    )
+
+    assert "startsWith(github.ref, 'refs/tags/v')" in gate
+    assert "always()" in gate

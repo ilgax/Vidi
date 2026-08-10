@@ -7,11 +7,13 @@ belongs in the repository.
 ## Release rollout policy
 
 `v1.1.0` is the direct-APK release: signed APK + production backend + iOS MDM,
-with **no Google Play publication**; the release workflow skips the Play AAB
-lane, the Play internal gate, and the Play publisher for `v1.1.0` without
-requiring Play credentials. `v1.1.1` is the first Google Play distribution
-release, where the Play lane runs normally. The workflow policy is: **Play
-publishing is enabled when the release version is not `1.1.0`**.
+with **no Google Play publication**. Google Play distribution is an **opt-in**,
+not a version or tag-specific behavior: the release workflow runs the Play AAB
+lane for any tagged release only after the repository variable
+`PLAY_PUBLISH_ENABLED` is set to `true` and the Play credentials are
+configured. Today no release publishes (including v1.1.0 and v1.1.1); when the
+Play Console bootstrap below and the credentials are ready, set the variable
+and the next release publishes normally.
 
 ## 1. First Play Console bootstrap (manual, once)
 
@@ -87,11 +89,17 @@ production-track upload or staged rollout.
 
 ## 5. GitHub variables and secrets
 
-Repository variable:
+Repository variables:
 
 ```text
+PLAY_PUBLISH_ENABLED
 PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER
 ```
+
+`PLAY_PUBLISH_ENABLED` is the Play lane opt-in. Set it to `true` only when the
+Play Console bootstrap and the credentials below are ready; keep it empty or
+`false` otherwise. The release workflow skips the Play AAB for every release
+while it is unset — no version or tag is special-cased.
 
 Play upload signing secrets are consumed by the release build job and should be
 protected as repository or organization secrets with the narrowest build access
@@ -117,9 +125,9 @@ ANDROID_KEY_PASSWORD
 ANDROID_RELEASE_CERT_SHA256
 ```
 
-The Android release workflow skips the Play AAB when Play-only signing or
-project metadata is absent; its publication gate then fails closed without
-publishing anything.
+The Android release workflow skips the Play AAB when `PLAY_PUBLISH_ENABLED`
+is not `true`, when Play-only signing or project metadata is absent; its
+publication gate then fails closed without publishing anything.
 
 ## 6. Production Core values
 
