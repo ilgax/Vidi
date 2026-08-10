@@ -614,7 +614,7 @@ var logSender = newLogSender()
 
 func newLogSender() *atomic.Value {
 	sender := new(atomic.Value)
-	sender.Store((func(logPayload))(deliverLog))
+	sender.Store(deliverLog)
 	return sender
 }
 

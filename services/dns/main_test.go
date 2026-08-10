@@ -638,9 +638,9 @@ func TestHandleDoH_Deduplication(t *testing.T) {
 
 	var logCount int32
 	oldSend := logSender.Load().(func(logPayload))
-	logSender.Store((func(logPayload))(func(payload logPayload) {
+	logSender.Store(func(payload logPayload) {
 		atomic.AddInt32(&logCount, 1)
-	}))
+	})
 	defer func() { logSender.Store(oldSend) }()
 
 	upURL, upClose := mockUpstream(t)
