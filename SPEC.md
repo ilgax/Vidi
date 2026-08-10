@@ -302,6 +302,7 @@ V247: Authenticated `GET /api/device/update-policy` returns optional `ANDROID_LA
 V248: The Android update coordinator caches valid policy, queries the Play in-app update API only in the foreground, starts flexible or immediate flows according to the pure policy decision, resumes/retries interrupted flows, and never replaces the existing background protection work.
 V249: Tagged release verification retains the direct signed APK, additionally stages a separately upload-signed AAB plus SHA-256, requires the public project variable and Play-only signing inputs for the AAB, and the gated publisher job uses only `play-internal`/`internal` with a distinct publisher credential.
 V250: The Android release job's AAB availability output references the exact prerequisite step ID used by the workflow, so missing Play inputs fail the publication gate rather than silently bypassing it.
+V251: The server-driven iOS/iPadOS enrollment contract supports only iOS 16+ and iPadOS 16+ because managed encrypted-DNS identity bootstrap uses `DNSSettings.PayloadCertificateUUID`; documentation and contracts must not claim iOS/iPadOS 15 support or a legacy authentication path.
 
 §T
 id|status|task|cites
@@ -663,3 +664,4 @@ B259|2026-08-09|the Base64 credential fallback accepted URL-safe bytes that deco
 B260|2026-08-09|the Android update coordinator imported AppUpdateType and UpdateAvailability from the appupdate package even though Play Core 2.1.0 exposes them from install.model, so the app module failed to compile|V243
 B261|2026-08-09|the Play publication gate read a hyphenated prerequisite step ID while the workflow defined an underscore ID, so a valid AAB could be reported unavailable|V250
 B262|2026-08-10|the iOS cleanup compile check caught a positional mobileconfig format argument left behind after removing a token and a DNS content-type split call using a nonexistent third argument|none
+B263|2026-08-10|the requested Core race suite could not start on the Windows runner because CGO was disabled and no C compiler was installed|none

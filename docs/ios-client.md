@@ -16,6 +16,14 @@ The client consists of:
 This document describes the architecture, the security model, and the exact
 manual steps required to verify a first real-device enrollment.
 
+## Supported Apple client OS
+
+Vidi supports **iOS 16 or newer** and **iPadOS 16 or newer** for this
+server-driven enrollment design. The floor is required by the managed
+encrypted-DNS identity bootstrap using `DNSSettings.PayloadCertificateUUID`;
+iOS/iPadOS 15 is not supported, and no legacy authentication path is
+maintained.
+
 ## 1. Which profile is manually installed
 
 The student (or teacher) manually installs **one** combined profile fetched
@@ -131,7 +139,7 @@ migration ledger `publish_schema_migrations`):
 - `mdm_profiles` — per-device profile presence, Vidi desired revision, and
   observed Apple `PayloadIdentifier`/`PayloadUUID`/`PayloadVersion` derived
   from valid ProfileList reports, with the last ProfileList timestamp. Apple
-  `PayloadVersion` is not Vidi's reconciliation revision; cached profile
+  `PayloadVersion` is not Vidi's reconciliation revision; cached ProfileList
   health is trusted for only 15 minutes.
 - `mdm_installed_apps` — the latest on-demand InstalledApplicationList
   snapshot per device (bundle id, name, version, capture time).
@@ -187,9 +195,10 @@ Opening it never triggers MDM traffic. The page shows, from the *cached*
 profile inventory, either "Everything is working" or "Checking…". Only
 pressing **Check Again / Fix Issue** creates a repair job:
 
-1. `POST /fix-issue/api/jobs` (token-authenticated) creates the job,
-  2. Vidi requests `ProfileList` and, only if cached inventory is stale
-    (> 15 min), a minimal `DeviceInformation`,
+1. `POST /fix-issue/api/jobs` (token-authenticated) creates the job.
+2. Vidi requests `ProfileList`; its cached health is trusted for 15 minutes,
+   while minimal `DeviceInformation` is requested only when the inventory is
+   older than 24 hours. InstalledApplicationList remains on-demand only.
 3. the job polls until the acknowledging webhook re-evaluates the desired
    profile state,
 4. missing/outdated profiles are reinstalled through NanoMDM,
@@ -259,8 +268,8 @@ Teachers cannot submit arbitrary MDM plists or profiles.
 
 ## 11. Manual first-enrollment test
 
-Requirements: a real iPhone/iPad on iOS 16+ with no MDM profile, a push
-certificate installed in NanoMDM (`PUT /v1/pushcert`), `MDM_PUSH_TOPIC` set,
+Requirements: a real iPhone on iOS 16+ or iPad on iPadOS 16+ with no MDM
+profile, a push certificate installed in NanoMDM (`PUT /v1/pushcert`), `MDM_PUSH_TOPIC` set,
 and the CA certificate trusted by the device (serve the CA via
 `https://panel.umitylmz.com/vidi_ca.crt` and install it as a trust profile,
 or use the development setup with the development CA).
