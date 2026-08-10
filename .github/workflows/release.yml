@@ -529,7 +529,7 @@ jobs:
           track: internal
 
   release:
-    needs: android-build
+    needs: verification
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
@@ -537,7 +537,7 @@ jobs:
       packages: write
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 3
       matrix:
         service:
           - { name: admin, path: services/admin, context: ./services/admin }
