@@ -1,4 +1,3 @@
-import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -20,27 +19,48 @@ def _publish_play_internal_section(workflow: str) -> str:
     return workflow.split("  publish-play-internal:", 1)[1].split("  release:", 1)[0]
 
 
-def test_android_source_version_matches_1102_contract():
+def test_android_source_version_uses_local_fallback_and_environment_overrides():
     gradle = ANDROID_GRADLE.read_text(encoding="utf-8")
 
-    assert "versionCode = 1102" in gradle
-    assert 'versionName = "1.1.2"' in gradle
-    assert "versionCode = 1100" not in gradle
-    assert 'versionName = "1.1.0"' not in gradle
+    assert 'providers.environmentVariable("VIDI_VERSION_NAME")' in gradle
+    assert 'providers.environmentVariable("VIDI_VERSION_CODE")' in gradle
+    assert '.orElse("1.1.1")' in gradle
+    assert ".orElse(1101)" in gradle
+    assert "versionCode = vidiVersionCode.get()" in gradle
+    assert "versionName = vidiVersionName.get()" in gradle
+    assert "toIntOrNull()" in gradle
+    assert "VIDI_VERSION_CODE must be a positive decimal integer" in gradle
 
 
-def test_android_source_version_uses_release_version_formula():
-    gradle = ANDROID_GRADLE.read_text(encoding="utf-8")
+def test_release_tag_injects_version_into_apk_and_aab_builds():
+    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    android_build = _android_build_section(workflow)
+    apk_build = android_build.split("      - name: Build signed release APK", 1)[
+        1
+    ].split("      - name: Verify signed production APK", 1)[0]
+    aab_build = android_build.split("      - name: Build Play upload-signed AAB", 1)[
+        1
+    ].split("      - name: Verify Play AAB contract", 1)[0]
 
-    version_name = re.search(r'versionName = "([^"]+)"', gradle)
-    version_code = re.search(r"versionCode = (\d+)", gradle)
-    assert version_name is not None
-    assert version_code is not None
-    major, minor, patch = (int(part) for part in version_name.group(1).split("."))
-    assert version_code.group(1) == str(major * 1000 + minor * 100 + patch)
+    for build in (apk_build, aab_build):
+        assert "VIDI_VERSION_NAME: ${{ steps.version.outputs.version }}" in build
+        assert "VIDI_VERSION_CODE: ${{ steps.version.outputs.version_code }}" in build
+
+    assert 'grep -Fq "versionCode = ${VERSION_CODE}"' not in workflow
+    assert 'grep -Fq "versionName = \\"${VERSION}\\""' not in workflow
 
 
-def test_v112_direct_apk_path_remains_enabled():
+def test_release_artifact_verification_uses_tag_derived_metadata():
+    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    android_build = _android_build_section(workflow)
+
+    assert 'manifest version-name "$apk")" = "$VERSION"' in android_build
+    assert 'manifest version-code "$apk")" = "$VERSION_CODE"' in android_build
+    assert 'android:versionName=\\"${VERSION}\\"' in android_build
+    assert 'android:versionCode=\\"${VERSION_CODE}\\"' in android_build
+
+
+def test_tagged_direct_apk_path_remains_enabled():
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
     android_build = _android_build_section(workflow)
 
@@ -54,7 +74,7 @@ def test_v112_direct_apk_path_remains_enabled():
     assert "grep -aFq -- 'https://panel.umitylmz.com/'" in android_build
 
 
-def test_v112_production_deployment_remains_enabled():
+def test_tagged_production_deployment_remains_enabled():
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
 
     assert "  deploy-production:" in workflow

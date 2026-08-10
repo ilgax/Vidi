@@ -213,14 +213,6 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
 
-      - name: Verify release tag and Android source version
-        run: |
-          grep -Fq "versionCode = ${VERSION_CODE}" android/app/build.gradle.kts
-          grep -Fq "versionName = \"${VERSION}\"" android/app/build.gradle.kts
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-          VERSION_CODE: ${{ steps.version.outputs.version_code }}
-
       - name: Set up JDK 17
         uses: actions/setup-java@v5
         with:
@@ -253,6 +245,8 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER: ${{ vars.PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER }}
+          VIDI_VERSION_NAME: ${{ steps.version.outputs.version }}
+          VIDI_VERSION_CODE: ${{ steps.version.outputs.version_code }}
         run: |
           test -n "$ANDROID_KEYSTORE_PASSWORD"
           test -n "$ANDROID_KEY_ALIAS"
@@ -397,6 +391,8 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_PLAY_UPLOAD_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_KEY_PASSWORD }}
           PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER: ${{ vars.PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER }}
+          VIDI_VERSION_NAME: ${{ steps.version.outputs.version }}
+          VIDI_VERSION_CODE: ${{ steps.version.outputs.version_code }}
         run: |
           set -euo pipefail
           test -n "$PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER"

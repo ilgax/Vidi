@@ -6,6 +6,11 @@ belongs in the repository.
 
 ## Release rollout policy
 
+The `vMAJOR.MINOR.PATCH` Git tag is the authoritative release version. CI injects
+the tag-derived `versionName` and `versionCode` into both the APK and optional
+AAB; developers must not manually bump Gradle for each release. The checked-in
+`1.1.1`/`1101` values are local-development fallbacks only.
+
 `v1.1.0` is the direct-APK release: signed APK + production backend + iOS MDM,
 with **no Google Play publication**. Google Play distribution is an **opt-in**,
 not a version or tag-specific behavior: the release workflow runs the Play AAB
