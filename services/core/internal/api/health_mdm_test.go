@@ -51,6 +51,7 @@ func TestHandleTokenUpdate(t *testing.T) {
 	oldWait := waitForWebClipRetry
 	oldEnsure := ensureWebClipInstalledFunc
 	webClipStarted := make(chan struct{}, 1)
+	webClipDone := make(chan struct{}, 1)
 	waitForWebClipRetry = func(_ context.Context, _ time.Duration) error {
 		select {
 		case webClipStarted <- struct{}{}:
@@ -58,7 +59,10 @@ func TestHandleTokenUpdate(t *testing.T) {
 		}
 		return nil
 	}
-	ensureWebClipInstalledFunc = func(context.Context, uuid.UUID, string) error { return nil }
+	ensureWebClipInstalledFunc = func(context.Context, uuid.UUID, string) error {
+		webClipDone <- struct{}{}
+		return nil
+	}
 	defer func() {
 		waitForWebClipRetry = oldWait
 		ensureWebClipInstalledFunc = oldEnsure
@@ -120,6 +124,11 @@ func TestHandleTokenUpdate(t *testing.T) {
 	case <-webClipStarted:
 	case <-time.After(time.Second):
 		t.Error("TokenUpdate should start bounded Web Clip reconciliation")
+	}
+	select {
+	case <-webClipDone:
+	case <-time.After(time.Second):
+		t.Error("TokenUpdate Web Clip reconciliation did not complete")
 	}
 }
 
