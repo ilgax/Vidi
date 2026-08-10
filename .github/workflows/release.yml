@@ -470,9 +470,12 @@ jobs:
     name: Gate Play Internal Testing publication
     needs: [verification, android-build, release]
     # Play publication is opt-in through the PLAY_PUBLISH_ENABLED repository
-    # variable (evaluated in android-build). The AAB lane runs whenever the
-    # prerequisites are satisfied; no version or tag is special-cased.
-    if: ${{ always() && startsWith(github.ref, 'refs/tags/v') }}
+    # variable (evaluated in android-build). When Play is disabled the gate
+    # skips itself so the release stays green without Play credentials; when
+    # enabled it fails closed unless every prerequisite passed.
+    if: >-
+      ${{ always() && startsWith(github.ref, 'refs/tags/v')
+          && needs.android-build.outputs.aab_available == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
