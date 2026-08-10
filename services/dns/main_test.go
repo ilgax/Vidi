@@ -637,11 +637,11 @@ func TestHandleDoH_Deduplication(t *testing.T) {
 	resetDedup()
 
 	var logCount int32
-	oldSend := sendSingleLog
-	sendSingleLog = func(payload logPayload) {
+	oldSend := logSender.Load().(func(logPayload))
+	logSender.Store((func(logPayload))(func(payload logPayload) {
 		atomic.AddInt32(&logCount, 1)
-	}
-	defer func() { sendSingleLog = oldSend }()
+	}))
+	defer func() { logSender.Store(oldSend) }()
 
 	upURL, upClose := mockUpstream(t)
 	defer upClose()

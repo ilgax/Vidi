@@ -303,6 +303,7 @@ V248: The Android update coordinator caches valid policy, queries the Play in-ap
 V249: Tagged release verification retains the direct signed APK, additionally stages a separately upload-signed AAB plus SHA-256, requires the public project variable and Play-only signing inputs for the AAB, and the gated publisher job uses only `play-internal`/`internal` with a distinct publisher credential.
 V250: The Android release job's AAB availability output references the exact prerequisite step ID used by the workflow, so missing Play inputs fail the publication gate rather than silently bypassing it.
 V251: The server-driven iOS/iPadOS enrollment contract supports only iOS 16+ and iPadOS 16+ because managed encrypted-DNS identity bootstrap uses `DNSSettings.PayloadCertificateUUID`; documentation and contracts must not claim iOS/iPadOS 15 support or a legacy authentication path.
+V252: Asynchronous DNS log dispatch loads its callback atomically, so test substitution and worker delivery cannot race under the race detector.
 
 §T
 id|status|task|cites
@@ -665,3 +666,4 @@ B260|2026-08-09|the Android update coordinator imported AppUpdateType and Update
 B261|2026-08-09|the Play publication gate read a hyphenated prerequisite step ID while the workflow defined an underscore ID, so a valid AAB could be reported unavailable|V250
 B262|2026-08-10|the iOS cleanup compile check caught a positional mobileconfig format argument left behind after removing a token and a DNS content-type split call using a nonexistent third argument|none
 B263|2026-08-10|the requested Core race suite could not start on the Windows runner because CGO was disabled and no C compiler was installed|none
+B264|2026-08-10|the DNS race suite exposed an unsynchronized test replacement of the asynchronous log worker callback while worker goroutines read it|V252
