@@ -136,7 +136,7 @@ func main() {
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
-	r.Use(middleware.Logger)
+	r.Use(vidiRequestLogger)
 
 	// /internal/dns-stream is a persistent WebSocket — must NOT have a timeout.
 	r.Get("/internal/dns-stream", api.HandleDnsStream)
