@@ -82,6 +82,7 @@ var pendingCommandStates = map[string]bool{
 }
 
 var errCommandDuplicatePending = errors.New("an equivalent command is already pending")
+var errTransientNanoEnqueue = errors.New("transient NanoMDM enqueue failure")
 
 // enqueueCommandPlists sends commandBytes to NanoMDM's enqueue API and records
 // the outcome in mdm_commands. For multi-command batches (e.g. install +
@@ -95,9 +96,13 @@ func enqueueCommandPlists(ctx context.Context, deviceID uuid.UUID, enrollmentID 
 		if err != nil {
 			return nil, err
 		}
-		if err := nanoEnqueueRaw(ctx, enrollmentID, plist); err != nil {
+		outcome, err := nanoEnqueueRaw(ctx, enrollmentID, plist)
+		if err != nil {
 			_ = markCommandFailed(ctx, cmdUUID, err.Error())
 			return nil, err
+		}
+		if outcome.PushError {
+			slog.Warn("NanoMDM enqueue: APNs push error; command remains pending", "enrollment_id", enrollmentID)
 		}
 		results = append(results, record)
 	}
@@ -256,14 +261,20 @@ func updateCommandState(ctx context.Context, cmdUUID uuid.UUID, state, message s
 // any other status is a hard failure. The enqueue API also pushes via APNs
 // when a push certificate is installed; without one it still stores the
 // command for the next check-in.
-func nanoEnqueueRaw(ctx context.Context, enrollmentID string, plist []byte) error {
+type nanoEnqueueOutcome struct {
+	PushError  bool
+	PushResult bool
+	NoPush     bool
+}
+
+func nanoEnqueueRaw(ctx context.Context, enrollmentID string, plist []byte) (nanoEnqueueOutcome, error) {
 	endpoint := fmt.Sprintf("%s/v1/enqueue/%s", nanomdmApiUrl, url.PathEscape(enrollmentID))
 	// NanoMDM v0.9.0 registers raw command enqueue as POST
 	// /v1/enqueue/{enrollment_ids}; PUT is the Apple device callback method,
 	// not the pinned NanoMDM management API method.
 	req, err := newHTTPRequest(ctx, http.MethodPost, endpoint, bytes.NewReader(plist))
 	if err != nil {
-		return fmt.Errorf("build NanoMDM enqueue request: %w", err)
+		return nanoEnqueueOutcome{}, fmt.Errorf("build NanoMDM enqueue request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/xml")
 	if nanomdmApiKey != "" {
@@ -271,11 +282,14 @@ func nanoEnqueueRaw(ctx context.Context, enrollmentID string, plist []byte) erro
 	}
 	resp, err := mdmHTTPClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("NanoMDM enqueue: %w", err)
+		return nanoEnqueueOutcome{}, fmt.Errorf("%w: NanoMDM enqueue: %v", errTransientNanoEnqueue, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("NanoMDM enqueue: unexpected status %s", resp.Status)
+		if resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooEarly || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			return nanoEnqueueOutcome{}, fmt.Errorf("%w: NanoMDM enqueue: unexpected status %s", errTransientNanoEnqueue, resp.Status)
+		}
+		return nanoEnqueueOutcome{}, fmt.Errorf("NanoMDM enqueue: unexpected status %s", resp.Status)
 	}
 	// A success payload may still carry per-ID enqueue errors; the caller
 	// treats a global enqueue error as a failure unless the per-ID status is
@@ -286,32 +300,54 @@ func nanoEnqueueRaw(ctx context.Context, enrollmentID string, plist []byte) erro
 // detectEnqueueErrors inspects the JSON body of a 200/207 enqueue response for
 // per-enrollment command errors. NanoMDM's APIResult puts per-ID failures in
 // the status map, so a 200 with a nested command_error still needs rejection.
-func detectEnqueueErrors(resp *http.Response) error {
-	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent {
+func detectEnqueueErrors(resp *http.Response) (nanoEnqueueOutcome, error) {
+	var outcome nanoEnqueueOutcome
+	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusMultiStatus {
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 		if err != nil {
-			return fmt.Errorf("NanoMDM enqueue: read response: %w", err)
+			return outcome, fmt.Errorf("NanoMDM enqueue: read response: %w", err)
 		}
-		var result struct {
-			Status map[string]struct {
-				EnqueueError any `json:"command_error,omitempty"`
-			} `json:"status,omitempty"`
-			EnqueueError any `json:"command_error,omitempty"`
-		}
+		var result map[string]json.RawMessage
 		if err := json.Unmarshal(body, &result); err != nil {
 			// No parseable JSON error envelope; the enqueue already returned 2xx.
-			return nil
+			return outcome, nil
 		}
-		if result.EnqueueError != nil {
-			return fmt.Errorf("NanoMDM enqueue: command_error present")
+		if rawFieldPresent(result, "command_error") {
+			return outcome, fmt.Errorf("NanoMDM enqueue: command_error present")
 		}
-		for id, st := range result.Status {
-			if st.EnqueueError != nil {
-				return fmt.Errorf("NanoMDM enqueue: enrollment %s command_error present", id)
+		if rawFieldPresent(result, "push_error") {
+			outcome.PushError = true
+		}
+		if rawFieldPresent(result, "push_result") {
+			outcome.PushResult = true
+		}
+		if rawFieldPresent(result, "no_push") {
+			outcome.NoPush = true
+		}
+		if statusRaw, ok := result["status"]; ok {
+			var status map[string]json.RawMessage
+			if json.Unmarshal(statusRaw, &status) == nil {
+				for id, rawStatus := range status {
+					var fields map[string]json.RawMessage
+					if json.Unmarshal(rawStatus, &fields) != nil {
+						continue
+					}
+					if rawFieldPresent(fields, "command_error") {
+						return outcome, fmt.Errorf("NanoMDM enqueue: enrollment %s command_error present", id)
+					}
+					outcome.PushError = outcome.PushError || rawFieldPresent(fields, "push_error")
+					outcome.PushResult = outcome.PushResult || rawFieldPresent(fields, "push_result")
+					outcome.NoPush = outcome.NoPush || rawFieldPresent(fields, "no_push")
+				}
 			}
 		}
 	}
-	return nil
+	return outcome, nil
+}
+
+func rawFieldPresent(fields map[string]json.RawMessage, name string) bool {
+	raw, ok := fields[name]
+	return ok && len(raw) > 0 && string(raw) != "null"
 }
 
 // requestTypeFromPlist extracts the RequestType string from an MDM command

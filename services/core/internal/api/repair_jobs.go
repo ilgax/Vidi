@@ -29,6 +29,16 @@ const (
 
 const repairJobTimeout = 90 * time.Second
 
+func deviceManagementRemoved(ctx context.Context, deviceID uuid.UUID) (bool, error) {
+	var status string
+	if err := dbForContext(ctx).QueryRow(ctx,
+		`SELECT status FROM devices WHERE id = $1`, deviceID,
+	).Scan(&status); err != nil {
+		return false, err
+	}
+	return status == "removed", nil
+}
+
 // createRepairJob opens a new fix-issue job for the device. Opening the page
 // never triggers MDM traffic; only an explicit Check Again / Fix Issue does.
 func createRepairJob(ctx context.Context, deviceID uuid.UUID) (uuid.UUID, error) {
@@ -99,6 +109,14 @@ func isTerminalRepairStatus(status string) bool {
 // The function returns immediately; the job column is updated as commands
 // come back so the page can poll progress and then stop after a timeout.
 func runRepairWorkflow(ctx context.Context, jobID uuid.UUID, deviceID uuid.UUID) error {
+	removed, err := deviceManagementRemoved(ctx, deviceID)
+	if err != nil {
+		_ = updateRepairJob(ctx, jobID, RepairStatusError, "device status unavailable")
+		return err
+	}
+	if removed {
+		return updateRepairJob(ctx, jobID, RepairStatusManagementRemoved, "management was removed")
+	}
 	enrollmentID, err := enrollmentIDForDevice(ctx, deviceID)
 	if err != nil {
 		_ = updateRepairJob(ctx, jobID, RepairStatusError, "enrollment id unavailable")
@@ -139,12 +157,19 @@ func runRepairWorkflow(ctx context.Context, jobID uuid.UUID, deviceID uuid.UUID)
 // reconcileRepairJob re-evaluates the job after a ProfileList acknowledgement.
 // Called from the webhook follow-up path.
 func reconcileRepairJob(ctx context.Context, deviceID uuid.UUID) error {
+	removed, err := deviceManagementRemoved(ctx, deviceID)
+	if err != nil {
+		return err
+	}
 	jobID, err := activeRepairJob(ctx, deviceID)
 	if err != nil {
 		return err
 	}
 	if jobID == uuid.Nil {
 		return nil
+	}
+	if removed {
+		return updateRepairJob(ctx, jobID, RepairStatusManagementRemoved, "management was removed")
 	}
 
 	missing := 0
@@ -221,9 +246,15 @@ func activeRepairJob(ctx context.Context, deviceID uuid.UUID) (uuid.UUID, error)
 func expireRepairJobs(ctx context.Context, now time.Time) {
 	tag, err := dbForContext(ctx).Exec(ctx,
 		`UPDATE repair_jobs
-		 SET status = $2, result = 'device did not respond in time', updated_at = now(), completed_at = now()
-		 WHERE status = $1 AND updated_at < now() - $3::interval`,
-		RepairStatusRepairing, RepairStatusDeviceUnreachable,
+		 SET status = CASE WHEN EXISTS (
+		       SELECT 1 FROM devices WHERE devices.id = repair_jobs.device_id AND devices.status = 'removed'
+		     ) THEN $3 ELSE $2 END,
+		     result = CASE WHEN EXISTS (
+		       SELECT 1 FROM devices WHERE devices.id = repair_jobs.device_id AND devices.status = 'removed'
+		     ) THEN 'management was removed' ELSE 'device did not respond in time' END,
+		     updated_at = now(), completed_at = now()
+		 WHERE status = $1 AND updated_at < now() - $4::interval`,
+		RepairStatusRepairing, RepairStatusDeviceUnreachable, RepairStatusManagementRemoved,
 		fmt.Sprintf("%d seconds", int64(repairJobTimeout/time.Second)),
 	)
 	if err != nil {

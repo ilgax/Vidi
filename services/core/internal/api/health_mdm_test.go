@@ -48,6 +48,21 @@ func TestHandleHealth_DBDown(t *testing.T) {
 func TestHandleTokenUpdate(t *testing.T) {
 	execCalled := false
 	old := db.Pool
+	oldWait := waitForWebClipRetry
+	oldEnsure := ensureWebClipInstalledFunc
+	webClipStarted := make(chan struct{}, 1)
+	waitForWebClipRetry = func(_ context.Context, _ time.Duration) error {
+		select {
+		case webClipStarted <- struct{}{}:
+		default:
+		}
+		return nil
+	}
+	ensureWebClipInstalledFunc = func(context.Context, uuid.UUID, string) error { return nil }
+	defer func() {
+		waitForWebClipRetry = oldWait
+		ensureWebClipInstalledFunc = oldEnsure
+	}()
 	queryCount := 0
 	// The web clip insurance path also enqueues; stub NanoMDM to a fake server.
 	oldURL := nanomdmApiUrl
@@ -100,6 +115,11 @@ func TestHandleTokenUpdate(t *testing.T) {
 	}
 	if queryCount < 1 {
 		t.Error("handleTokenUpdate should resolve the device id first")
+	}
+	select {
+	case <-webClipStarted:
+	case <-time.After(time.Second):
+		t.Error("TokenUpdate should start bounded Web Clip reconciliation")
 	}
 }
 
