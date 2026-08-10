@@ -45,6 +45,7 @@ internal class ProtectionHealthCollector(
                 Settings.Global.getString(context.contentResolver, PRIVATE_DNS_MODE_KEY),
             ),
             usage_access = usageAccess(),
+            overlay_permission = OverlayAccessChecker(context).state(),
         )
     }
 

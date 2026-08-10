@@ -86,6 +86,11 @@
     <string name="protection_usage_access">Kullanım Erişimi</string>
     <string name="usage_access_required">Öğretmenin istediği ekran süresi anlık görüntüsünün alınabilmesi için Kullanım Erişimine izin verin.</string>
     <string name="private_dns_off_required">Vidi’nin DNS’i görebilmesi için Özel DNS Kapalı olmalıdır.</string>
+    <string name="protection_overlay">Uygulama engelleme katmanı</string>
+    <string name="overlay_permission_required">Vidi’nin diğer uygulamaların üzerinde görünmesine izin verin.</string>
+    <string name="app_block_title">Uygulama engellendi</string>
+    <string name="app_block_message">Bu uygulama okul politikanız tarafından engellendi.</string>
+    <string name="app_block_go_home">Ana ekrana dön</string>
     <string name="protection_repair">Düzelt</string>
 
     <!-- Remote lock notification -->

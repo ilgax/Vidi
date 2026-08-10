@@ -16,11 +16,12 @@ import (
 
 func healthyProtection() ProtectionHealth {
 	return ProtectionHealth{
-		VPN:              "active",
-		DeviceAdmin:      "active",
-		Notifications:    "allowed",
-		FullScreenIntent: "allowed",
-		PrivateDNS:       "off",
+		VPN:               "active",
+		DeviceAdmin:       "active",
+		Notifications:     "allowed",
+		FullScreenIntent:  "allowed",
+		PrivateDNS:        "off",
+		OverlayPermission: "allowed",
 	}
 }
 
@@ -46,6 +47,9 @@ func TestProtectionHealthNormalize(t *testing.T) {
 		}, overall: "degraded"},
 		{name: "private dns unknown", mutate: func(h *ProtectionHealth) {
 			h.PrivateDNS = "unknown"
+		}, overall: "degraded"},
+		{name: "overlay permission denied", mutate: func(h *ProtectionHealth) {
+			h.OverlayPermission = "denied"
 		}, overall: "degraded"},
 	}
 	for _, tc := range tests {

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"core/internal/db"
@@ -25,6 +26,7 @@ type CheckinRequest struct {
 	AndroidUserState       *string           `json:"android_user_state"`
 	UserSwitchEvents       []UserSwitchEvent `json:"user_switch_events"`
 	UserSwitchDroppedCount *int64            `json:"user_switch_dropped_count"`
+	AppBlockAttempts       []AppBlockAttempt `json:"app_block_attempts"`
 }
 
 type DesiredLockState struct {
@@ -52,7 +54,9 @@ func normalizeDesiredLock(
 }
 
 func HandleCheckin(w http.ResponseWriter, r *http.Request) {
-	limitBody(w, r, 8*1024)
+	// Check-in carries bounded user-switch and app-block queues. Keep the
+	// request bounded, but large enough for both queues to batch together.
+	limitBody(w, r, 64*1024)
 
 	rawHeader := r.Header.Get("X-Device-ID")
 	if rawHeader == "" {
@@ -91,6 +95,20 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 
 	now := time.Now()
 	clientIP := requestClientIP(r)
+	var appBlockAck *AppBlockAttemptAck
+	if len(req.AppBlockAttempts) > 0 {
+		ack, err := persistAppBlockAttempts(r.Context(), deviceID, req.AppBlockAttempts, now.UTC())
+		if err != nil {
+			if strings.Contains(err.Error(), "invalid app block") || strings.Contains(err.Error(), "too many app_block") || strings.Contains(err.Error(), "duplicate app block") {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			} else {
+				slog.Error("checkin: app block attempt persistence failed", "device_id", deviceID, "err", err)
+				http.Error(w, "app block attempt persistence unavailable", http.StatusServiceUnavailable)
+			}
+			return
+		}
+		appBlockAck = &ack
+	}
 
 	// 2. Update device metadata (including push_token if provided)
 	if _, err := db.Pool.Exec(r.Context(),
@@ -204,12 +222,22 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	if pendingScreenTime != nil {
 		data["screen_time_request"] = pendingScreenTime
 	}
+	if policy, policyErr := appBlockPolicyForDevice(r.Context(), deviceID); policyErr == nil {
+		data["app_block_policy"] = policy
+	} else {
+		// The field is optional so an older database rollout never prevents a
+		// normal heartbeat or DNS monitoring from continuing.
+		slog.Warn("checkin: app block policy unavailable", "device_id", deviceID, "err", policyErr)
+	}
 	response := map[string]interface{}{"data": data}
 	if userSwitchResult != nil {
 		// The persistence path has already committed before this response is
 		// written; the acknowledgement therefore never represents an uncommitted
 		// event.
 		data["user_switch_ack"] = userSwitchResult.Ack
+	}
+	if appBlockAck != nil {
+		data["app_block_attempt_ack"] = appBlockAck
 	}
 	_ = json.NewEncoder(w).Encode(response)
 }

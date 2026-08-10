@@ -123,6 +123,7 @@ class VidiVpnService : VpnService() {
     private var cachedHiddenPackages: Set<String> = emptySet()
     private var packetLoopRunning = false
     private lateinit var connectivityManager: ConnectivityManager
+    private val appBlockMonitor by lazy { AppBlockMonitor(this, deviceStore, scope) }
     @Volatile
     private var lastRecoveryCheckinAt = 0L
     private var userSwitchReceiver: BroadcastReceiver? = null
@@ -161,6 +162,7 @@ class VidiVpnService : VpnService() {
         scope.launch {
             deviceStore.hiddenScreenTimePackagesFlow.collect { cachedHiddenPackages = it }
         }
+        appBlockMonitor.start()
         connectivityManager = getSystemService(ConnectivityManager::class.java)
         connectivityManager.registerDefaultNetworkCallback(networkCallback)
     }
@@ -212,6 +214,7 @@ class VidiVpnService : VpnService() {
         this.vpnInterface = vpnInterface
         packetLoopRunning = true
         _connectionState.value = true
+        HeartbeatWorker.triggerNow(applicationContext)
         registerUserSwitchReceiver()
         (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
             .cancel(VPN_REPAIR_NOTIFICATION_ID)
@@ -227,6 +230,7 @@ class VidiVpnService : VpnService() {
         }
 
         startWorkerPool()
+        appBlockMonitor.startMonitoring()
         scope.launch {
             readPackets()
         }
@@ -485,6 +489,7 @@ class VidiVpnService : VpnService() {
     }
 
     private fun stopVpn() {
+        appBlockMonitor.stop()
         unregisterUserSwitchReceiver()
         packetLoopRunning = false
         stopping.set(true)

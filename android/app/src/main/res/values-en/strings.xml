@@ -86,6 +86,11 @@
     <string name="protection_usage_access">Usage Access</string>
     <string name="usage_access_required">Allow Usage Access so a teacher-requested screen-time snapshot can be collected.</string>
     <string name="private_dns_off_required">Private DNS must be Off so Vidi can observe DNS.</string>
+    <string name="protection_overlay">App blocking overlay</string>
+    <string name="overlay_permission_required">Allow Vidi to draw over other apps.</string>
+    <string name="app_block_title">App blocked</string>
+    <string name="app_block_message">This app is blocked by your school policy.</string>
+    <string name="app_block_go_home">Go Home</string>
     <string name="protection_repair">Repair</string>
 
     <!-- Remote lock notification -->

@@ -61,6 +61,7 @@ class HeartbeatWorker(
 
         return try {
             val pushToken = deviceStore.pushTokenFlow.first()
+            val pendingAppBlockAttempts = deviceStore.pendingAppBlockAttempts()
             val body = CheckinRequestBody(
                 os_version = DeviceInfo.osVersion,
                 model = DeviceInfo.model,
@@ -70,6 +71,7 @@ class HeartbeatWorker(
                 android_user_state = userSwitchUpload.androidUserState,
                 user_switch_events = userSwitchUpload.wireEvents,
                 user_switch_dropped_count = userSwitchUpload.droppedCount,
+                app_block_attempts = pendingAppBlockAttempts,
             )
             val response = ApiClient.api.checkin(body)
             if (response.isSuccessful) {
@@ -79,6 +81,12 @@ class HeartbeatWorker(
                     deviceStore.saveStatus(status)
                 }
                 data?.let { deviceStore.saveDevPortalBlocked(it.dev_portal_blocked) }
+                data?.app_block_policy?.let { policy ->
+                    deviceStore.saveAppBlockPolicy(policy)
+                }
+                data?.app_block_attempt_ack?.let { ack ->
+                    deviceStore.acknowledgeAppBlockAttempts(ack.committed_event_ids.toSet())
+                }
                 data?.lock?.let { desiredLock ->
                     val result =
                         LockStateReconciler(deviceStore).applyAuthoritative(desiredLock)

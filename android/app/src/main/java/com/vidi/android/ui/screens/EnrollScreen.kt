@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
+import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -54,6 +55,9 @@ import com.vidi.android.ui.LockAlertReadinessPolicy
 import com.vidi.android.util.DeviceInfo
 import com.vidi.android.worker.HeartbeatWorker
 import com.vidi.android.worker.IntegrityCoordinatorWorker
+import com.vidi.android.worker.OverlayAccessPolicy
+import com.vidi.android.worker.UsageAccessChecker
+import com.vidi.android.worker.UsageAccessPolicy
 import com.vidi.android.worker.VidiVpnService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -290,11 +294,58 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
         }
     }
 
+    val overlayPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) {
+        if (Settings.canDrawOverlays(context)) {
+            performNetworkEnrollment()
+        } else {
+            isProcessing = false
+            Toast.makeText(
+                context,
+                context.getString(R.string.overlay_permission_required),
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
+
+    val usageAccessLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) {
+        if (UsageAccessChecker(context).state() != "allowed") {
+            isProcessing = false
+            Toast.makeText(
+                context,
+                context.getString(R.string.usage_access_required),
+                Toast.LENGTH_LONG,
+            ).show()
+        } else if (!Settings.canDrawOverlays(context)) {
+            overlayPermissionLauncher.launch(OverlayAccessPolicy.settingsIntent(context))
+        } else {
+            performNetworkEnrollment()
+        }
+    }
+
+    fun checkAndRequestUsageAccess() {
+        if (UsageAccessChecker(context).state() != "allowed") {
+            usageAccessLauncher.launch(UsageAccessPolicy.settingsIntent(context))
+        } else if (!Settings.canDrawOverlays(context)) {
+            overlayPermissionLauncher.launch(OverlayAccessPolicy.settingsIntent(context))
+        } else {
+            performNetworkEnrollment()
+        }
+    }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
-            performNetworkEnrollment()
+        if (granted &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+        ) {
+            checkAndRequestUsageAccess()
         } else {
             isProcessing = false
             Toast.makeText(
@@ -316,7 +367,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
         if (permissionRequired) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            performNetworkEnrollment()
+            checkAndRequestUsageAccess()
         }
     }
 

@@ -7,6 +7,7 @@ G5: Add teacher-pulled Android foreground-usage snapshots and scoped category DN
 G6: Ship Vidi Android v1.0.7 as a production-ready signed APK backed by healthy public services and truthful best-effort protection.
 G7: Detect full Android user switches during active Vidi monitoring and give teachers durable, reviewable evidence without privileged user enumeration or switch prevention.
 G8: Ship Android through both the existing direct signed-APK path and Google Play AAB/Internal Testing, with production Play Integrity activation and foreground-only remote update policy while keeping Integrity informational.
+G9: Ship production-quality Android per-app blocking through Usage Access and a Vidi-owned application overlay while preserving the unmanaged-device and DNS-only boundaries.
 
 §C
 C1: Current working tree only; preserve unrelated `.serena/`.
@@ -28,7 +29,7 @@ C16: Day 2 uses isolated disposable data, manual-token enrollment, and developme
 C17: Day 3 remains best-effort on unmanaged Android; it does not claim uninstall resistance, inspect browser Secure DNS, auto-lock on degraded health, or contact production.
 C18: Screen time is Android-only, today-only in the configured school timezone, teacher-triggered, aggregate-only, limited to 200 packages/256 KiB, and retained as one latest snapshot for 24h.
 C19: Category filtering uses all 18 stable Block List Project feeds, defaults every category off, embeds a pinned reviewed dataset, and never downloads policy data in production runtime.
-C20: Day 4-5 excludes iOS usage APIs, app limits, usage-history charts, category schedules, automatic locks, automatic feed merges, tags, publication, deployment, and production contact.
+C20: Day 4-5 excludes iOS usage APIs, usage-history charts, category schedules, automatic locks, automatic feed merges, tags, publication, deployment, and production contact.
 C21: Vidi uses the existing direct signed-APK distribution alongside Google Play AAB distribution to the internal testing track; Device Owner provisioning remains excluded.
 C22: Production readiness changes no existing Android/Core/DNS API wire shape and supports the declared Android 13/API 33 through API 35 fleet.
 C23: The user explicitly selected the legacy focus artwork, including its visible stock watermark, for the Android focus and lock screens in every build; the Android-required small notification icon remains a monochrome glyph.
@@ -37,15 +38,17 @@ C25: Android user-switch monitoring is detection-only on an unmanaged device; De
 C26: Play Integrity is informational only; unavailable or negative verdicts never block enrollment, heartbeat, DNS/VPN, lock handling, FCM, or background workers.
 C27: Remote Android update policy is authenticated, optional, and foreground-only: current >= latest is no-op, minimum <= current < latest is flexible, current < minimum is immediate, and invalid policy is a no-op.
 C28: Direct APK signing, Play upload signing, Play Integrity runtime credentials, and Play publisher credentials remain distinct secret/configuration surfaces; no guessed production values are committed.
+C29: Android per-app blocking uses Usage Access plus `TYPE_APPLICATION_OVERLAY` hosted by the existing Vidi VPN service; Device Owner, Profile Owner, AccessibilityService, package suspension, root, `QUERY_ALL_PACKAGES`, and a separate permanent foreground service remain excluded.
+C30: New Android enrollment checks VPN, Device Admin, notifications, Usage Access, and overlay permission from actual returned settings state; existing enrollment remains valid and reports Usage Access and overlay health independently.
 
 §I
 I.compose: `docker-compose.yml` service networks, commands, health dependencies.
-I.admin: `services/admin` HTTP/auth/passkey and container startup.
-I.core: `services/core` enrollment, scoring, MDM, profile generation.
+I.admin: `services/admin` HTTP/auth/passkey, persistence models, and container startup.
+I.core: `services/core` enrollment, scoring, MDM, profile generation, and authenticated app-policy/check-in APIs.
 I.dns: `services/dns` DoH cache and block refresh.
 I.proxy: `services/proxy/vidi.conf` edge TLS/proxy headers.
 I.web: `dashboard` auth, FCM worker, schedules.
-I.android: `android` DNS forwarding and timed lock lifecycle.
+I.android: `android` DNS forwarding, timed lock lifecycle, and Usage Access/overlay app blocking.
 I.ci: `.github/workflows` verification gates.
 I.backup: `scripts/backupctl` create/verify/restore CLI + backup image.
 I.ops: systemd timers, R2 lock/lifecycle config, recovery runbook.
@@ -305,6 +308,13 @@ V250: The Android release job's AAB availability output references the exact pre
 V251: The server-driven iOS/iPadOS enrollment contract supports only iOS 16+ and iPadOS 16+ because managed encrypted-DNS identity bootstrap uses `DNSSettings.PayloadCertificateUUID`; documentation and contracts must not claim iOS/iPadOS 15 support or a legacy authentication path.
 V252: Asynchronous DNS log dispatch loads its callback atomically, so test substitution and worker delivery cannot race under the race detector.
 V253: Core tests that trigger asynchronous Web Clip reconciliation wait for the worker to finish before restoring test hooks.
+V254: App rules support teacher-wide, student-wide, and device-specific scope with `inherit`, `disabled`, and `configured` per rule field; effective resolution is device, then student, then teacher, and ownership is enforced for every scoped write/read.
+V255: The Android app policy engine evaluates temporary block, always block, curfew, daily allowance, weekly allowance, then allowed; curfew overnight windows use the authoritative `school_timezone` start day and stronger blocks do not consume quota.
+V256: Core check-in returns the final per-device app policy and monotonic revision; Android persists a policy only when its revision is newer and continues enforcing the last valid policy offline.
+V257: Android per-app enforcement runs inside `VidiVpnService` with UsageEvents polling below two seconds while interactive, no active query loop without rules or while the screen is off, and a full-screen `TYPE_APPLICATION_OVERLAY` blocker with a launcher-only exit path.
+V258: Block attempts are bounded and locally deduplicated by package/reason for approximately five minutes, uploaded only through authenticated check-in, inserted idempotently by `(device_id, client_event_id)`, and acknowledged only after persistence.
+V259: Client-side protected packages include Vidi, SystemUI, the actual HOME resolver, Settings, recovery, permission-controller, and package-installer packages without blanket system-package exclusion; the manifest uses launcher queries without `QUERY_ALL_PACKAGES`.
+V260: Daily and weekly quota accounting is persisted by school-timezone day/week buckets and advances only during allowed foreground time, using monotonic elapsed time rather than wall-clock deltas.
 
 §T
 id|status|task|cites
@@ -401,6 +411,7 @@ T90|x|add Play Integrity build/runtime configuration and credential validation|V
 T91|x|add authenticated Android update policy and foreground Play update coordinator|V243,V247,V248,C27,I.android,I.core
 T92|x|add APK and AAB release artifacts, internal publication gate, docs, and contract tests|V249,C21,C28,I.android,I.ci,I.ops
 T93|.|perform external Play Console, Play Integrity, and physical-device acceptance|V246,V248,V249,I.android,I.ci,I.ops
+T94|x|implement authenticated Android per-app policy resolution, offline Usage Access enforcement, overlay permissions/health, quota storage, attempt reconciliation, Apps dashboard controls, migrations, tests, and runbook|V254,V255,V256,V257,V258,V259,V260,C29,C30,I.admin,I.core,I.android,I.web,I.ci
 
 §B
 id|date|cause|fix
