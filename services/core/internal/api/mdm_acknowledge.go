@@ -138,7 +138,6 @@ func handleAcknowledge(ctx context.Context, payload []byte, enrollmentID string)
 		if err := failCommand(ctx, cmd, message); err != nil {
 			return err
 		}
-		goSafeAck(cmd, report)
 		return nil
 	case "CommandFormatError":
 		message := firstErrorDescription(report.ErrorChain)

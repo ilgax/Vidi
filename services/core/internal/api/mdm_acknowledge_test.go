@@ -331,6 +331,82 @@ func TestHandleAcknowledge_ErrorRecordsFailure(t *testing.T) {
 	assert.Contains(t, failedMessage, "Profile install failed")
 }
 
+func TestHandleAcknowledge_ErrorDoesNotApplyReportFollowUp(t *testing.T) {
+	cases := []struct {
+		name         string
+		purpose      string
+		forbiddenSQL string
+	}{
+		{
+			name:         "ProfileList does not clear profiles",
+			purpose:      CommandPurposeProfileList,
+			forbiddenSQL: "mdm_profiles",
+		},
+		{
+			name:         "InstalledApplicationList does not clear apps",
+			purpose:      CommandPurposeInstalledAppList,
+			forbiddenSQL: "mdm_installed_apps",
+		},
+		{
+			name:         "DeviceInformation does not overwrite inventory",
+			purpose:      CommandPurposeDeviceInformation,
+			forbiddenSQL: "mdm_inventory",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			deviceID := uuid.New()
+			commandUUID := uuid.New().String()
+			mock := mockAckPool(deviceID, commandUUID, tc.purpose)
+			followUpMutation := false
+			mock.ExecFunc = func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+				if strings.Contains(sql, tc.forbiddenSQL) {
+					followUpMutation = true
+				}
+				return pgconn.NewCommandTag("OK"), nil
+			}
+			old := db.Pool
+			db.Pool = mock
+			defer func() { db.Pool = old }()
+
+			body := ackEventBody(commandUUID, "Error", errorReport(commandUUID), true)
+			require.NoError(t, handleAcknowledge(context.Background(), []byte(body), "66ADE930-5FDF-5EC4-8429-15640684C489"))
+			assert.False(t, followUpMutation)
+		})
+	}
+}
+
+func TestHandleAcknowledge_WebClipErrorMarksActiveRepairManualAction(t *testing.T) {
+	deviceID := uuid.New()
+	commandUUID := uuid.New().String()
+	jobID := uuid.New()
+	mock := mockAckPool(deviceID, commandUUID, CommandPurposeWebClipInstall)
+	commandQuery := mock.QueryRowFunc
+	mock.QueryRowFunc = func(ctx context.Context, sql string, args ...any) pgx.Row {
+		if strings.Contains(sql, "FROM repair_jobs") {
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				*dest[0].(*uuid.UUID) = jobID
+				return nil
+			}}
+		}
+		return commandQuery(ctx, sql, args...)
+	}
+	manualActionRequired := false
+	mock.ExecFunc = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "UPDATE repair_jobs") && len(args) > 1 && args[1] == RepairStatusManualActionRequired {
+			manualActionRequired = true
+		}
+		return pgconn.NewCommandTag("OK"), nil
+	}
+	old := db.Pool
+	db.Pool = mock
+	defer func() { db.Pool = old }()
+
+	body := ackEventBody(commandUUID, "Error", errorReport(commandUUID), true)
+	require.NoError(t, handleAcknowledge(context.Background(), []byte(body), "66ADE930-5FDF-5EC4-8429-15640684C489"))
+	assert.True(t, manualActionRequired)
+}
+
 func TestHandleAcknowledge_NotNowIsNotSuccess(t *testing.T) {
 	deviceID := uuid.New()
 	commandUUID := uuid.New().String()
