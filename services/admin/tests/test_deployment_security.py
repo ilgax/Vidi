@@ -484,9 +484,13 @@ def test_tagged_release_requires_signed_production_android_artifact():
     assert "alias(libs.plugins.google.services) apply false" in root_gradle
     assert "android/app/google-services.json" in gitignore
     assert "android/app/build/outputs/apk/release/app-release.apk" in workflow
-    assert "needs: android-build" in workflow
-    assert "android-build:\n    needs: verification" in workflow
-    assert "needs: [android-build, release]" in workflow
+    assert "  android-build:\n    needs: verification" in workflow
+    assert "  release:\n    needs: verification" in workflow
+    # deploy-production waits for BOTH the Android artifact and the images.
+    assert (
+        "  deploy-production:\n    name: Deploy production\n    needs: [android-build, release]"
+        in workflow
+    )
     assert "needs: [android-build, release, signed-apk-acceptance]" in workflow
     assert "environment: production" in workflow
     assert "environment: release-publication" in workflow
@@ -589,11 +593,23 @@ def test_tagged_release_verifies_every_module_before_signing_or_publication():
     assert "deploy/backup-recovery.compose.yml config --quiet" in workflow
 
     assert "  android-build:\n    needs: verification" in workflow
-    assert "  release:\n    needs: android-build" in workflow
+    assert "  release:\n    needs: verification" in workflow
+    assert (
+        "android-build"
+        not in workflow.split("  release:\n", 1)[1].split("    runs-on:", 1)[0]
+    )
     assert (
         "  deploy-production:\n    name: Deploy production\n    needs: [android-build, release]"
         in workflow
     )
+
+    release_strategy = workflow.split("  release:\n", 1)[1].split("    steps:", 1)[0]
+    assert "max-parallel: 3" in release_strategy
+    assert "fail-fast: false" in release_strategy
+
+    release_matrix = workflow.split("    matrix:", 1)[1]
+    for service in ("admin", "core", "dns", "mdm", "proxy", "backup"):
+        assert f"name: {service}" in release_matrix
     assert (
         "  production-smoke:\n    name: Public production smoke checks\n    needs: deploy-production"
         in workflow

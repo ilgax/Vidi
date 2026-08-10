@@ -123,3 +123,49 @@ def test_play_gate_skips_when_play_disabled():
     # publisher) skips itself instead of failing closed, so no Play
     # credentials are ever required when Play is intentionally unavailable.
     assert "needs.android-build.outputs.aab_available == 'true'" in gate
+
+
+def _release_job_header(workflow: str) -> str:
+    return workflow.split("  release:\n", 1)[1].split("    steps:", 1)[0]
+
+
+def test_release_pipeline_parallel_shape():
+    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+
+    assert "  android-build:\n    needs: verification" in workflow
+    release_header = _release_job_header(workflow)
+    assert "needs: verification" in release_header
+    assert "android-build" not in release_header
+
+    assert (
+        "  deploy-production:\n    name: Deploy production\n    needs: [android-build, release]"
+        in workflow
+    )
+
+
+def test_docker_matrix_runs_three_concurrent_and_keeps_all_images():
+    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    release_header = _release_job_header(workflow)
+
+    assert "max-parallel: 3" in release_header
+    assert release_header.count("max-parallel") == 1
+    assert "fail-fast: false" in release_header
+    for service in ("admin", "core", "dns", "mdm", "proxy", "backup"):
+        assert f"name: {service}" in release_header
+
+
+def test_deploy_chain_and_play_unchanged():
+    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+
+    assert (
+        "  production-smoke:\n    name: Public production smoke checks\n    needs: deploy-production"
+        in workflow
+    )
+    assert (
+        "  signed-apk-acceptance:\n    name: Manual signed APK acceptance\n    needs: production-smoke"
+        in workflow
+    )
+    assert "PLAY_PUBLISH_ENABLED:-false}" in workflow
+    assert "environment: play-internal" in workflow
+    assert "track: internal" in workflow
+    assert "track: production" not in workflow
