@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"core/internal/db"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -92,7 +90,7 @@ func persistProtectionHealth(
 	// mode is active: the account has already been authorized to bypass
 	// protection, so a degraded-health alarm would only create noise.
 	if IsDevMode(deviceID) {
-		if _, err := db.Pool.Exec(ctx,
+		if _, err := dbForContext(ctx).Exec(ctx,
 			`UPDATE devices SET protection_health = $1, protection_health_reported_at = $2 WHERE id = $3`,
 			payload, reportedAt, deviceID,
 		); err != nil {
@@ -104,7 +102,7 @@ func persistProtectionHealth(
 	var change protectionHealthChange
 	if health.Overall == "degraded" {
 		alertID := uuid.New()
-		err := db.Pool.QueryRow(ctx,
+		err := dbForContext(ctx).QueryRow(ctx,
 			`WITH updated_device AS (
 			     UPDATE devices
 			     SET protection_health = $1, protection_health_reported_at = $2
@@ -130,7 +128,7 @@ func persistProtectionHealth(
 		}
 	} else {
 		var alertID uuid.UUID
-		err := db.Pool.QueryRow(ctx,
+		err := dbForContext(ctx).QueryRow(ctx,
 			`WITH updated_device AS (
 			     UPDATE devices
 			     SET protection_health = $1, protection_health_reported_at = $2
@@ -200,7 +198,7 @@ func broadcastAlertResolved(
 
 func teacherIDForStudent(ctx context.Context, studentID uuid.UUID) (uuid.UUID, bool) {
 	var teacherID uuid.UUID
-	if err := db.Pool.QueryRow(ctx,
+	if err := dbForContext(ctx).QueryRow(ctx,
 		"SELECT created_by FROM users WHERE id = $1",
 		studentID,
 	).Scan(&teacherID); err != nil {
