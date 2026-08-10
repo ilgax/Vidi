@@ -304,6 +304,7 @@ V249: Tagged release verification retains the direct signed APK, additionally st
 V250: The Android release job's AAB availability output references the exact prerequisite step ID used by the workflow, so missing Play inputs fail the publication gate rather than silently bypassing it.
 V251: The server-driven iOS/iPadOS enrollment contract supports only iOS 16+ and iPadOS 16+ because managed encrypted-DNS identity bootstrap uses `DNSSettings.PayloadCertificateUUID`; documentation and contracts must not claim iOS/iPadOS 15 support or a legacy authentication path.
 V252: Asynchronous DNS log dispatch loads its callback atomically, so test substitution and worker delivery cannot race under the race detector.
+V253: Core tests that trigger asynchronous Web Clip reconciliation wait for the worker to finish before restoring test hooks.
 
 §T
 id|status|task|cites
@@ -667,3 +668,4 @@ B261|2026-08-09|the Play publication gate read a hyphenated prerequisite step ID
 B262|2026-08-10|the iOS cleanup compile check caught a positional mobileconfig format argument left behind after removing a token and a DNS content-type split call using a nonexistent third argument|none
 B263|2026-08-10|the requested Core race suite could not start on the Windows runner because CGO was disabled and no C compiler was installed|none
 B264|2026-08-10|the DNS race suite exposed an unsynchronized test replacement of the asynchronous log worker callback while worker goroutines read it|V252
+B265|2026-08-10|the Core race suite exposed a test restoring Web Clip retry hooks before the asynchronous TokenUpdate reconciliation worker had finished reading them|V253
