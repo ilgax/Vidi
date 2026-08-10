@@ -1,7 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -13,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +27,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/smallstep/pkcs7"
+	"software.sslmate.com/src/go-pkcs12"
 )
 
 func resetMdmProfileEnv() {
@@ -33,6 +39,9 @@ func resetMdmProfileEnv() {
 	_ = os.Setenv("DNS_DOMAIN", "dns.test.local")
 	_ = os.Setenv("MDM_SERVER_URL", "https://mdm.test.local")
 	_ = os.Setenv("MDM_PUSH_TOPIC", "com.apple.mgmt.External.test")
+	_ = os.Setenv("MDM_PROFILE_SIGNING_REQUIRED", "false")
+	_ = os.Setenv("MDM_PROFILE_SIGN_CERT_PATH", "")
+	_ = os.Setenv("MDM_PROFILE_SIGN_KEY_PATH", "")
 	caCertPEM = ""
 	caKeyPEM = ""
 	dnsDomain = os.Getenv("DNS_DOMAIN")
@@ -72,6 +81,165 @@ func generateTestCA() (certPEM, keyPEM string, err error) {
 	keyPEM = string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyBytes}))
 
 	return certPEM, keyPEM, nil
+}
+
+type testProfileSigner struct {
+	certPEM      string
+	keyPEM       string
+	root         *x509.Certificate
+	intermediate *x509.Certificate
+	leaf         *x509.Certificate
+}
+
+func generateTestProfileSigner(t *testing.T) testProfileSigner {
+	t.Helper()
+	now := time.Now().Add(-time.Hour)
+	notAfter := time.Now().Add(365 * 24 * time.Hour)
+
+	rootKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate profile signer root key: %v", err)
+	}
+	rootTemplate := &x509.Certificate{
+		SerialNumber:          big.NewInt(101),
+		Subject:               pkix.Name{CommonName: "Profile Test Root"},
+		NotBefore:             now,
+		NotAfter:              notAfter,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		MaxPathLen:            2,
+	}
+	rootDER, err := x509.CreateCertificate(rand.Reader, rootTemplate, rootTemplate, &rootKey.PublicKey, rootKey)
+	if err != nil {
+		t.Fatalf("create profile signer root: %v", err)
+	}
+	root, err := x509.ParseCertificate(rootDER)
+	if err != nil {
+		t.Fatalf("parse profile signer root: %v", err)
+	}
+
+	intermediateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate profile signer intermediate key: %v", err)
+	}
+	intermediateTemplate := &x509.Certificate{
+		SerialNumber:          big.NewInt(102),
+		Subject:               pkix.Name{CommonName: "Profile Test Intermediate"},
+		NotBefore:             now,
+		NotAfter:              notAfter,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		MaxPathLen:            1,
+	}
+	intermediateDER, err := x509.CreateCertificate(rand.Reader, intermediateTemplate, root, &intermediateKey.PublicKey, rootKey)
+	if err != nil {
+		t.Fatalf("create profile signer intermediate: %v", err)
+	}
+	intermediate, err := x509.ParseCertificate(intermediateDER)
+	if err != nil {
+		t.Fatalf("parse profile signer intermediate: %v", err)
+	}
+
+	leafKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate profile signer leaf key: %v", err)
+	}
+	leafTemplate := &x509.Certificate{
+		SerialNumber:          big.NewInt(103),
+		Subject:               pkix.Name{CommonName: "Profile Test Signer"},
+		NotBefore:             now,
+		NotAfter:              notAfter,
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
+		BasicConstraintsValid: true,
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTemplate, intermediate, &leafKey.PublicKey, intermediateKey)
+	if err != nil {
+		t.Fatalf("create profile signer leaf: %v", err)
+	}
+	leaf, err := x509.ParseCertificate(leafDER)
+	if err != nil {
+		t.Fatalf("parse profile signer leaf: %v", err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(leafKey)
+	if err != nil {
+		t.Fatalf("marshal profile signer leaf key: %v", err)
+	}
+
+	return testProfileSigner{
+		certPEM: strings.Join([]string{
+			string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER})),
+			string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: intermediateDER})),
+			string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: rootDER})),
+		}, ""),
+		keyPEM:       string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})),
+		root:         root,
+		intermediate: intermediate,
+		leaf:         leaf,
+	}
+}
+
+func writeTestProfileSigner(t *testing.T, dir string, signer testProfileSigner) (certPath, keyPath string) {
+	t.Helper()
+	certPath = filepath.Join(dir, "fullchain.pem")
+	keyPath = filepath.Join(dir, "privkey.pem")
+	if err := os.WriteFile(certPath, []byte(signer.certPEM), 0600); err != nil {
+		t.Fatalf("write profile signer certificate: %v", err)
+	}
+	if err := os.WriteFile(keyPath, []byte(signer.keyPEM), 0600); err != nil {
+		t.Fatalf("write profile signer private key: %v", err)
+	}
+	return certPath, keyPath
+}
+
+func installTestProfileSigner(t *testing.T, signer testProfileSigner) (certPath, keyPath string) {
+	t.Helper()
+	certPath, keyPath = writeTestProfileSigner(t, t.TempDir(), signer)
+	t.Setenv("MDM_PROFILE_SIGN_CERT_PATH", certPath)
+	t.Setenv("MDM_PROFILE_SIGN_KEY_PATH", keyPath)
+	t.Setenv("MDM_PROFILE_SIGNING_REQUIRED", "true")
+	return certPath, keyPath
+}
+
+func installProfileHandlerDB(t *testing.T, preDeviceID uuid.UUID, identityP12 []byte) {
+	t.Helper()
+	originalPool := db.Pool
+	t.Cleanup(func() { db.Pool = originalPool })
+	tokenID := uuid.New()
+	studentID := uuid.New()
+	expiresAt := time.Now().Add(time.Hour)
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			switch {
+			case strings.Contains(sql, "FROM enrollment_tokens WHERE token"):
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*uuid.UUID) = tokenID
+					*dest[1].(*uuid.UUID) = studentID
+					*dest[3].(*time.Time) = expiresAt
+					*dest[4].(*uuid.UUID) = preDeviceID
+					*dest[5].(*[]byte) = identityP12
+					return nil
+				}}
+			case strings.Contains(sql, "UPDATE enrollment_tokens"):
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*uuid.UUID) = preDeviceID
+					*dest[1].(*[]byte) = identityP12
+					return nil
+				}}
+			case strings.Contains(sql, "SELECT COALESCE(name"):
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*string) = "Test Student"
+					return nil
+				}}
+			default:
+				return &MockRow{ScanFunc: func(_ ...any) error {
+					return &SimpleError{msg: "unexpected query"}
+				}}
+			}
+		},
+	}
 }
 
 func TestP12PasswordFor(t *testing.T) {
@@ -152,6 +320,64 @@ func TestGenerateDeviceP12(t *testing.T) {
 	}
 	if len(p12Bytes) == 0 {
 		t.Fatal("expected non-empty P12 output")
+	}
+}
+
+func TestGenerateDeviceP12_LegacyDecodesAndPreservesIdentityContract(t *testing.T) {
+	resetMdmProfileEnv()
+	t.Setenv("SECRET_KEY", "test-secret-key")
+
+	certPEM, keyPEM, err := generateTestCA()
+	if err != nil {
+		t.Fatalf("failed to generate test CA: %v", err)
+	}
+	originalCert := caCertPEM
+	originalKey := caKeyPEM
+	defer func() { caCertPEM = originalCert; caKeyPEM = originalKey }()
+	caCertPEM = certPEM
+	caKeyPEM = keyPEM
+
+	preDeviceID := uuid.New()
+	p12Bytes, err := generateDeviceP12(preDeviceID)
+	if err != nil {
+		t.Fatalf("generateDeviceP12 failed: %v", err)
+	}
+	privateKey, deviceCert, err := pkcs12.Decode(p12Bytes, p12PasswordFor(preDeviceID.String()))
+	if err != nil {
+		t.Fatalf("legacy P12 did not decode with the generated password: %v", err)
+	}
+	deviceKey, ok := privateKey.(*rsa.PrivateKey)
+	if !ok {
+		t.Fatalf("decoded device key type = %T, want *rsa.PrivateKey", privateKey)
+	}
+	devicePublicKey, err := x509.MarshalPKIXPublicKey(&deviceKey.PublicKey)
+	if err != nil {
+		t.Fatalf("marshal decoded device key: %v", err)
+	}
+	certificatePublicKey, err := x509.MarshalPKIXPublicKey(deviceCert.PublicKey)
+	if err != nil {
+		t.Fatalf("marshal decoded device certificate key: %v", err)
+	}
+	if !bytes.Equal(devicePublicKey, certificatePublicKey) {
+		t.Fatal("decoded P12 certificate and private key do not match")
+	}
+	caBlock, _ := pem.Decode([]byte(certPEM))
+	caCert, err := x509.ParseCertificate(caBlock.Bytes)
+	if err != nil {
+		t.Fatalf("parse test CA: %v", err)
+	}
+	if err := deviceCert.CheckSignatureFrom(caCert); err != nil {
+		t.Fatalf("decoded device certificate is not signed by the Vidi CA: %v", err)
+	}
+	if deviceCert.Subject.CommonName != preDeviceID.String() {
+		t.Fatalf("device certificate common name = %q, want %q", deviceCert.Subject.CommonName, preDeviceID)
+	}
+	profile := generateProfileXML(preDeviceID, "Test Student", p12Bytes, "en")
+	if !strings.Contains(profile, base64.StdEncoding.EncodeToString(p12Bytes)) {
+		t.Fatal("profile does not embed the generated identity P12")
+	}
+	if !strings.Contains(profile, p12PasswordFor(preDeviceID.String())) {
+		t.Fatal("profile password does not match p12PasswordFor(preDeviceID)")
 	}
 }
 
@@ -296,6 +522,221 @@ func TestGenerateProfileXMLEscapesStudentName(t *testing.T) {
 	}
 	if strings.Contains(profile, "R&D <Admin>") {
 		t.Fatal("profile XML contains raw student name")
+	}
+}
+
+func TestSignConfigurationProfile_PreservesAttachedProfileAndPayloads(t *testing.T) {
+	resetMdmProfileEnv()
+	signer := generateTestProfileSigner(t)
+	installTestProfileSigner(t, signer)
+
+	preDeviceID := uuid.New()
+	profileXML := []byte(generateProfileXML(preDeviceID, "Test Student", []byte("identity-p12"), "en"))
+	signed, err := signConfigurationProfile(profileXML)
+	if err != nil {
+		t.Fatalf("signConfigurationProfile failed: %v", err)
+	}
+	if bytes.Equal(signed, profileXML) || bytes.HasPrefix(signed, []byte("<?xml")) {
+		t.Fatal("CMS output is raw unsigned XML")
+	}
+
+	parsed, err := pkcs7.Parse(signed)
+	if err != nil {
+		t.Fatalf("parse CMS profile: %v", err)
+	}
+	if !bytes.Equal(parsed.Content, profileXML) {
+		t.Fatal("CMS content is not the exact generated mobileconfig XML")
+	}
+	if len(parsed.Certificates) != 2 {
+		t.Fatalf("CMS certificate count = %d, want leaf plus intermediate without the trusted root", len(parsed.Certificates))
+	}
+	if !parsed.Certificates[0].Equal(signer.leaf) || !parsed.Certificates[1].Equal(signer.intermediate) {
+		t.Fatal("CMS does not contain the signer and intermediate certificates in the expected order")
+	}
+	trustStore := x509.NewCertPool()
+	trustStore.AddCert(signer.root)
+	if err := parsed.VerifyWithChain(trustStore); err != nil {
+		t.Fatalf("CMS signature or test trust chain verification failed: %v", err)
+	}
+
+	var profile struct {
+		PayloadContent []map[string]any
+	}
+	if err := plistUnmarshal(parsed.Content, &profile); err != nil {
+		t.Fatalf("extract CMS plist: %v", err)
+	}
+	var mdm, dns, identity map[string]any
+	for _, payload := range profile.PayloadContent {
+		switch payload["PayloadType"] {
+		case "com.apple.mdm":
+			mdm = payload
+		case "com.apple.dnsSettings.managed":
+			dns = payload
+		case "com.apple.security.pkcs12":
+			identity = payload
+		}
+	}
+	if mdm == nil || dns == nil || identity == nil {
+		t.Fatal("CMS content is missing one of the existing MDM, DNS, and PKCS#12 payloads")
+	}
+	p12UUID, ok := identity["PayloadUUID"].(string)
+	if !ok || p12UUID == "" {
+		t.Fatal("PKCS#12 payload UUID is missing")
+	}
+	if mdm["IdentityCertificateUUID"] != p12UUID {
+		t.Fatalf("MDM IdentityCertificateUUID = %v, want %s", mdm["IdentityCertificateUUID"], p12UUID)
+	}
+	if mdm["Topic"] != mdmPushTopic || mdm["ServerURL"] != "https://mdm.test.local/mdm" ||
+		mdm["CheckInURL"] != "https://mdm.test.local/mdm" || fmt.Sprint(mdm["AccessRights"]) != "8191" {
+		t.Fatalf("MDM payload changed after CMS signing: %#v", mdm)
+	}
+	dnsSettings, ok := dns["DNSSettings"].(map[string]any)
+	if !ok {
+		t.Fatalf("DNSSettings is missing after CMS signing: %#v", dns["DNSSettings"])
+	}
+	if dnsSettings["ServerURL"] != "https://mdm.test.local/dns-query" || dnsSettings["PayloadCertificateUUID"] != p12UUID {
+		t.Fatalf("DNS payload changed after CMS signing: %#v", dnsSettings)
+	}
+}
+
+func TestParseProfileSignerPrivateKey_SupportsSEC1ECDSA(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate ECDSA key: %v", err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatalf("marshal SEC1 ECDSA key: %v", err)
+	}
+	parsed, err := parseProfileSignerPrivateKey(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}))
+	if err != nil {
+		t.Fatalf("parse SEC1 ECDSA key: %v", err)
+	}
+	if _, ok := parsed.(*ecdsa.PrivateKey); !ok {
+		t.Fatalf("parsed ECDSA key type = %T", parsed)
+	}
+}
+
+func TestHandleMdmProfile_ReturnsAttachedCMS(t *testing.T) {
+	resetMdmProfileEnv()
+	signer := generateTestProfileSigner(t)
+	installTestProfileSigner(t, signer)
+	installProfileHandlerDB(t, uuid.New(), []byte("stable-identity"))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/mdm/profile/signed-token", nil)
+	w := httptest.NewRecorder()
+	HandleMdmProfile(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Content-Type"); got != "application/x-apple-aspen-config" {
+		t.Fatalf("Content-Type = %q", got)
+	}
+	if bytes.HasPrefix(w.Body.Bytes(), []byte("<?xml")) {
+		t.Fatal("handler returned raw unsigned XML")
+	}
+	parsed, err := pkcs7.Parse(w.Body.Bytes())
+	if err != nil {
+		t.Fatalf("parse handler CMS response: %v", err)
+	}
+	if !bytes.HasPrefix(parsed.Content, []byte("<?xml version=\"1.0\"")) {
+		t.Fatal("handler CMS content is not the generated mobileconfig XML")
+	}
+	if !parsed.GetOnlySigner().Equal(signer.leaf) {
+		t.Fatal("handler CMS response used the wrong signer certificate")
+	}
+}
+
+func TestHandleMdmProfile_SigningFailuresFailClosed(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, signer testProfileSigner)
+	}{
+		{
+			name: "missing certificate",
+			setup: func(t *testing.T, _ testProfileSigner) {
+				t.Setenv("MDM_PROFILE_SIGN_CERT_PATH", filepath.Join(t.TempDir(), "missing-fullchain.pem"))
+				t.Setenv("MDM_PROFILE_SIGN_KEY_PATH", filepath.Join(t.TempDir(), "missing-privkey.pem"))
+			},
+		},
+		{
+			name: "missing key",
+			setup: func(t *testing.T, signer testProfileSigner) {
+				certPath, _ := writeTestProfileSigner(t, t.TempDir(), signer)
+				t.Setenv("MDM_PROFILE_SIGN_CERT_PATH", certPath)
+				t.Setenv("MDM_PROFILE_SIGN_KEY_PATH", filepath.Join(t.TempDir(), "missing-privkey.pem"))
+			},
+		},
+		{
+			name: "mismatched key and certificate",
+			setup: func(t *testing.T, signer testProfileSigner) {
+				otherSigner := generateTestProfileSigner(t)
+				certPath, _ := writeTestProfileSigner(t, t.TempDir(), signer)
+				otherDir := t.TempDir()
+				_, keyPath := writeTestProfileSigner(t, otherDir, otherSigner)
+				t.Setenv("MDM_PROFILE_SIGN_CERT_PATH", certPath)
+				t.Setenv("MDM_PROFILE_SIGN_KEY_PATH", keyPath)
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetMdmProfileEnv()
+			t.Setenv("MDM_PROFILE_SIGNING_REQUIRED", "true")
+			signer := generateTestProfileSigner(t)
+			tt.setup(t, signer)
+			installProfileHandlerDB(t, uuid.New(), []byte("stable-identity"))
+
+			req := httptest.NewRequest(http.MethodGet, "/api/mdm/profile/failing-token", nil)
+			w := httptest.NewRecorder()
+			HandleMdmProfile(w, req)
+
+			if w.Code != http.StatusServiceUnavailable {
+				t.Fatalf("expected 503, got %d: %s", w.Code, w.Body.String())
+			}
+			if strings.Contains(w.Body.String(), "<?xml") {
+				t.Fatal("handler leaked an unsigned XML profile on signing failure")
+			}
+		})
+	}
+}
+
+func TestSignConfigurationProfile_ReloadsReplacedSignerFiles(t *testing.T) {
+	resetMdmProfileEnv()
+	dir := t.TempDir()
+	signerA := generateTestProfileSigner(t)
+	signerB := generateTestProfileSigner(t)
+	certPath, keyPath := writeTestProfileSigner(t, dir, signerA)
+	t.Setenv("MDM_PROFILE_SIGN_CERT_PATH", certPath)
+	t.Setenv("MDM_PROFILE_SIGN_KEY_PATH", keyPath)
+	t.Setenv("MDM_PROFILE_SIGNING_REQUIRED", "true")
+
+	profile := []byte("profile A")
+	signedA, err := signConfigurationProfile(profile)
+	if err != nil {
+		t.Fatalf("sign with signer A: %v", err)
+	}
+	parsedA, err := pkcs7.Parse(signedA)
+	if err != nil {
+		t.Fatalf("parse signer A CMS: %v", err)
+	}
+	if !parsedA.GetOnlySigner().Equal(signerA.leaf) {
+		t.Fatal("first profile did not use signer A")
+	}
+
+	writeTestProfileSigner(t, dir, signerB)
+	signedB, err := signConfigurationProfile([]byte("profile B"))
+	if err != nil {
+		t.Fatalf("sign with replaced signer: %v", err)
+	}
+	parsedB, err := pkcs7.Parse(signedB)
+	if err != nil {
+		t.Fatalf("parse signer B CMS: %v", err)
+	}
+	if !parsedB.GetOnlySigner().Equal(signerB.leaf) {
+		t.Fatal("profile signing did not reload the replaced signer files")
 	}
 }
 

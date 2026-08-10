@@ -96,6 +96,9 @@ services:
       CA_KEY_PATH: /app/certs/vidi_ca.key
       WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-https://panel.umitylmz.com}
       MDM_SERVER_URL: ${MDM_SERVER_URL:-https://mdm.umitylmz.com}
+      MDM_PROFILE_SIGN_CERT_PATH: /app/profile-signer/fullchain.pem
+      MDM_PROFILE_SIGN_KEY_PATH: /app/profile-signer/privkey.pem
+      MDM_PROFILE_SIGNING_REQUIRED: "true"
       PLAY_INTEGRITY_REQUIRED: ${PLAY_INTEGRITY_REQUIRED:-false}
       ANDROID_LATEST_VERSION_CODE: ${ANDROID_LATEST_VERSION_CODE:-}
       ANDROID_MINIMUM_VERSION_CODE: ${ANDROID_MINIMUM_VERSION_CODE:-}
@@ -105,6 +108,7 @@ services:
       - ./fcm_credentials.json:/app/secrets/fcm_credentials.json:ro
       - ./certs/vidi_ca.crt:/app/certs/vidi_ca.crt:ro
       - ./certs/vidi_ca.key:/app/certs/vidi_ca.key:ro
+      - proxy_tls:/app/profile-signer:ro
     depends_on:
       postgres:
         condition: service_healthy

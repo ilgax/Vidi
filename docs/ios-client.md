@@ -41,6 +41,11 @@ from `GET /api/mdm/profile/{token}`. It contains:
 - `com.apple.security.pkcs12` — the Vidi device identity (a PKCS#12 with a
   per-device client certificate signed by the Vidi CA).
 
+The downloaded profile is attached inside DER CMS `SignedData` and is signed
+by the publicly trusted TLS leaf certificate. The Vidi CA is not used as the
+outer signer; it remains the private issuer for the device identity inside the
+PKCS#12 payload.
+
 This single manually installed profile is what enrollment looks like on
 unsupervised iOS. Vidi deliberately keeps the managed DNS configuration in
 **this** profile rather than pushing it later through MDM: on unsupervised
@@ -274,7 +279,9 @@ and the CA certificate trusted by the device (serve the CA via
 `https://panel.umitylmz.com/vidi_ca.crt` and install it as a trust profile,
 or use the development setup with the development CA).
 
-1. Create a student + enrollment token in the dashboard.
+1. Create a student + **new** enrollment token in the dashboard (especially
+   after the Legacy PKCS#12 compatibility fix; old unused tokens may retain a
+   cached Modern-encoded identity).
 2. On the device, open Safari at
    `https://panel.umitylmz.com/api/mdm/profile/{token}`.
 3. Install and trust the Vidi profile. The device performs Authenticate and

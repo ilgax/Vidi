@@ -669,3 +669,6 @@ B262|2026-08-10|the iOS cleanup compile check caught a positional mobileconfig f
 B263|2026-08-10|the requested Core race suite could not start on the Windows runner because CGO was disabled and no C compiler was installed|none
 B264|2026-08-10|the DNS race suite exposed an unsynchronized test replacement of the asynchronous log worker callback while worker goroutines read it|V252
 B265|2026-08-10|the Core race suite exposed a test restoring Web Clip retry hooks before the asynchronous TokenUpdate reconciliation worker had finished reading them|V253
+B266|2026-08-10|the PKCS#12 regression test assumed a fourth Decode return value while go-pkcs12 v0.7.1 returns three|none
+B267|2026-08-10|deployment-security pytest collection stopped because the local test environment did not have the declared bcrypt module|none
+B268|2026-08-10|admin deployment-security pytest collection loaded repository environment variables rejected as extra Settings fields before tests ran|none

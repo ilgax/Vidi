@@ -174,6 +174,23 @@ def test_proxy_runs_unprivileged_with_isolated_tls_material():
     assert "proxy_tls:/etc/nginx/tls" in cert_init
 
 
+def test_core_reads_profile_signer_from_readonly_tls_volume_only():
+    compose = COMPOSE_FILE.read_text(encoding="utf-8")
+    core = compose.split("\n  core:\n", 1)[1].split("\n  dns:\n", 1)[0]
+
+    assert "MDM_PROFILE_SIGN_CERT_PATH: /app/profile-signer/fullchain.pem" in core
+    assert "MDM_PROFILE_SIGN_KEY_PATH: /app/profile-signer/privkey.pem" in core
+    assert 'MDM_PROFILE_SIGNING_REQUIRED: "true"' in core
+    assert "proxy_tls:/app/profile-signer:ro" in core
+    assert compose.count("proxy_tls:/app/profile-signer:ro") == 1
+    for service in ("admin", "dns", "mdm", "proxy", "backup"):
+        block = compose.split(f"\n  {service}:\n", 1)[1]
+        next_service = block.find("\n  ")
+        if next_service >= 0:
+            block = block[:next_service]
+        assert "/app/profile-signer" not in block
+
+
 def test_certificate_sync_validates_key_pair_before_atomic_replacement_and_reload():
     cert_init = CERT_INIT_SCRIPT.read_text(encoding="utf-8")
     sync = CERT_SYNC_SCRIPT.read_text(encoding="utf-8")
@@ -184,7 +201,7 @@ def test_certificate_sync_validates_key_pair_before_atomic_replacement_and_reloa
     assert "openssl pkey" in cert_init
     assert "cmp -s" in cert_init
     assert cert_init.index("cmp -s") < cert_init.index('mv -f "$fullchain_tmp"')
-    assert cert_init.index("chmod 0440") < cert_init.index("chown 101:101")
+    assert cert_init.index("chmod 0440") < cert_init.index("chown 101:65534")
     assert "up --no-deps --force-recreate cert-init" in sync
     assert 'tag_file=".deploy/image-tag.env"' in sync
     assert '--env-file "$tag_file"' in sync
