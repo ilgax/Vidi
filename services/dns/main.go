@@ -610,7 +610,17 @@ func deliverLogWithRetry(payload logPayload, attempt func(logPayload) bool, retr
 	)
 }
 
-var sendSingleLog = deliverLog
+var logSender = newLogSender()
+
+func newLogSender() *atomic.Value {
+	sender := new(atomic.Value)
+	sender.Store((func(logPayload))(deliverLog))
+	return sender
+}
+
+func sendSingleLog(payload logPayload) {
+	logSender.Load().(func(logPayload))(payload)
+}
 
 func readDnsStreamAcks(conn *websocket.Conn) error {
 	for {
