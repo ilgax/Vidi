@@ -544,7 +544,7 @@ func CleanupUserSwitchEvents(ctx context.Context, now time.Time) error {
 		if _, err := exec.Exec(ctx,
 			`DELETE FROM android_user_switch_events
 			 WHERE returned_at IS NOT NULL
-			   AND last_reported_at < $1 - INTERVAL '30 days'`,
+			   AND last_reported_at < $1::timestamptz - INTERVAL '30 days'`,
 			now.UTC(),
 		); err != nil {
 			return err
@@ -560,7 +560,7 @@ func CleanupUserSwitchEvents(ctx context.Context, now time.Time) error {
 			       SELECT 1 FROM android_user_switch_events e WHERE e.device_id = d.id
 			   )
 			   AND d.android_user_last_reported_at IS NOT NULL
-			   AND d.android_user_last_reported_at < $1 - INTERVAL '30 days'
+			   AND d.android_user_last_reported_at < $1::timestamptz - INTERVAL '30 days'
 			   AND (d.android_user_state IS NOT NULL
 			        OR d.android_user_last_switch_at IS NOT NULL
 			        OR d.android_user_last_return_at IS NOT NULL

@@ -292,6 +292,20 @@ func TestCleanupUserSwitchesPreservesSummaryWhenAnyEventRemains(t *testing.T) {
 	if database.cleanupUpdateSQL == "" || !strings.Contains(database.cleanupUpdateSQL, "NOT EXISTS") {
 		t.Fatalf("cleanup did not guard summary clearing on retained events")
 	}
+	if database.cleanupDeleteSQL == "" {
+		t.Fatalf("cleanup did not issue the stale-event DELETE")
+	}
+	for name, sql := range map[string]string{
+		"delete": database.cleanupDeleteSQL,
+		"update": database.cleanupUpdateSQL,
+	} {
+		if !strings.Contains(sql, "$1::timestamptz - INTERVAL '30 days'") {
+			t.Fatalf("cleanup %s query must cast the cutoff parameter as timestamptz: %s", name, sql)
+		}
+		if strings.Contains(sql, "< $1 - INTERVAL '30 days'") {
+			t.Fatalf("cleanup %s query still uses the ambiguous uncast cutoff: %s", name, sql)
+		}
+	}
 }
 
 func ptr[T any](value T) *T { return &value }
@@ -328,6 +342,7 @@ type userSwitchTestDB struct {
 	rowsErr                        error
 	alertCount                     int
 	cleanupUpdateSQL               string
+	cleanupDeleteSQL               string
 }
 
 func newUserSwitchTestDB(deviceID, studentID, teacherID uuid.UUID) *userSwitchTestDB {
@@ -335,6 +350,9 @@ func newUserSwitchTestDB(deviceID, studentID, teacherID uuid.UUID) *userSwitchTe
 }
 
 func (d *userSwitchTestDB) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+	if strings.HasPrefix(sql, "DELETE FROM android_user_switch_events") {
+		d.cleanupDeleteSQL = sql
+	}
 	if strings.Contains(sql, "UPDATE devices d") {
 		d.cleanupUpdateSQL = sql
 	}
