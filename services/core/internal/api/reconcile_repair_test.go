@@ -408,7 +408,40 @@ func TestFixIssuePageEmbedsVerifiedToken(t *testing.T) {
 	rec := httptest.NewRecorder()
 	fixIssueRouter().ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), token)
+	assert.Contains(t, rec.Body.String(), `data-repair-token="`+token+`"`)
+	assert.Contains(t, rec.Body.String(), `<link rel="stylesheet" href="/fix-issue/static/vidi.css">`)
+	assert.Contains(t, rec.Body.String(), `<script src="/fix-issue/static/vidi.js" defer></script>`)
+	assert.NotContains(t, rec.Body.String(), "var token =")
+	assert.NotContains(t, rec.Body.String(), "<style>")
+	assert.Equal(t, "no-referrer", rec.Header().Get("Referrer-Policy"))
+	assert.Contains(t, rec.Header().Get("Content-Security-Policy"), "script-src 'self'")
+}
+
+func TestFixIssueStaticAssetsAreSameOriginAndCredentialFree(t *testing.T) {
+	r := chi.NewRouter()
+	r.Get("/fix-issue/static/{asset}", HandleFixIssueStatic)
+	for _, tc := range []struct {
+		path string
+		mime string
+	}{
+		{path: "/fix-issue/static/vidi.css", mime: "text/css"},
+		{path: "/fix-issue/static/vidi.js", mime: "text/javascript"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Contains(t, rec.Header().Get("Content-Type"), tc.mime)
+		assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+		assert.NotContains(t, rec.Body.String(), "data-repair-token")
+	}
+}
+
+func TestFixIssueApiRequiresHeaderToken(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/fix-issue/api/jobs/00000000-0000-0000-0000-000000000001?token=ignored", nil)
+	rec := httptest.NewRecorder()
+	HandleFixIssueGetJob(rec, req)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 }
 
 func TestFixIssueJob_ScopedToOwnDevice(t *testing.T) {

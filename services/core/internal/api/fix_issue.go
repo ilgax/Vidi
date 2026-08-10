@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"html/template"
 	"log/slog"
 	"net/http"
@@ -44,11 +43,21 @@ type fixIssuePageState struct {
 }
 
 func healthyPageState(ctx context.Context, deviceID uuid.UUID, token string) fixIssuePageState {
-	state := fixIssuePageState{Status: "healthy", Token: token}
+	state := fixIssuePageState{Status: "checking", Token: token}
+	var deviceStatus string
+	if err := dbForContext(ctx).QueryRow(ctx,
+		`SELECT status FROM devices WHERE id = $1`, deviceID,
+	).Scan(&deviceStatus); err != nil {
+		return state
+	}
+	if deviceStatus == "removed" {
+		state.Status = RepairStatusManagementRemoved
+		return state
+	}
 	// Fresh cached state: if a recent ProfileList has verified every desired
 	// profile, the page opens on the healthy view without any MDM traffic.
 	if summaries, err := collectProfileSummaries(ctx, deviceID); err == nil {
-		allCurrent := true
+		allCurrent := len(summaries) > 0
 		for _, s := range summaries {
 			if s.State != profileStateCurrent {
 				allCurrent = false
@@ -69,6 +78,8 @@ func healthyPageState(ctx context.Context, deviceID uuid.UUID, token string) fix
 func renderFixIssuePage(w http.ResponseWriter, state fixIssuePageState) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self'")
 	_ = fixIssueTemplate.Execute(w, state)
 }
 
@@ -83,126 +94,17 @@ var fixIssueTemplate = template.Must(template.New("fix-issue").Funcs(template.Fu
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0D1B2A">
 <title>Vidi</title>
-<style>
-  :root { color-scheme: light dark; }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
-    background: #0D1B2A; color: #F1F5F9; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    -webkit-user-select: none; user-select: none;
-  }
-  .card { text-align: center; padding: 40px 24px; width: 100%; max-width: 360px; }
-  .logo { font-size: 40px; font-weight: 800; letter-spacing: -0.5px; color: #FFFFFF; }
-  .status { margin-top: 16px; font-size: 18px; font-weight: 600; min-height: 28px; }
-  .status.healthy { color: #34D399; }
-  .status.problem { color: #F87171; }
-  .status.checking { color: #94A3B8; }
-  .hint { margin-top: 8px; font-size: 13px; color: #94A3B8; line-height: 1.5; }
-  button {
-    margin-top: 28px; width: 100%; padding: 14px; font-size: 17px; font-weight: 700;
-    border: none; border-radius: 12px; background: #2563EB; color: #FFFFFF; cursor: pointer;
-    min-height: 52px;
-  }
-  button:disabled { opacity: 0.5; }
-  .error { margin-top: 12px; font-size: 13px; color: #F87171; min-height: 18px; }
-</style>
+<link rel="stylesheet" href="/fix-issue/static/vidi.css">
 </head>
 <body>
-<div class="card">
+<main id="vidi-app" class="card" data-repair-token="{{.Token}}" data-status="{{.Status}}">
   <div class="logo">Vidi</div>
   <div class="status" data-status="{{.Status}}">{{statusText .Status}}</div>
   <div class="hint">{{hintText .Status}}</div>
   <button id="action">{{actionText .Status}}</button>
   <div class="error" id="error"></div>
-</div>
-<script>
-(function () {
-  var statusEl = document.querySelector('.status');
-  var hintEl = document.querySelector('.hint');
-  var errorEl = document.getElementById('error');
-  var btn = document.getElementById('action');
-  var token = {{.TokenJSON}};
-  var base = window.location.pathname.replace(/fix-issue\/[^/]+$/, '');
-  var running = false;
-
-  function setChecking() {
-    statusEl.textContent = 'Checking…';
-    statusEl.className = 'status checking';
-    hintEl.textContent = 'Checking the device health…';
-    errorEl.textContent = '';
-  }
-
-  function render(data) {
-    var status = data.status || 'error';
-    statusEl.textContent = statusText(status);
-    statusEl.className = 'status ' + (status === 'healthy' || status === 'repaired' ? 'healthy' : (status === 'repairing' || status === 'checking' ? 'checking' : 'problem'));
-    hintEl.textContent = hintText(status, data.result || '');
-    btn.textContent = actionText(status);
-    btn.disabled = status === 'repairing' || status === 'checking';
-  }
-
-  function statusText(s) {
-    if (s === 'healthy' || s === 'repaired') return 'Everything is working';
-    if (s === 'repairing' || s === 'checking') return 'Checking…';
-    if (s === 'manual_action_required') return 'Action needed';
-    if (s === 'device_unreachable') return 'Device unreachable';
-    if (s === 'management_removed') return 'Monitoring removed';
-    return 'Issue detected';
-  }
-
-  function hintText(s, result) {
-    if (s === 'manual_action_required') return 'Open Settings > General > VPN & Device Management > Vidi, then follow the shown action.';
-    if (s === 'device_unreachable') return 'The device could not be reached. Try again in a few minutes.';
-    if (s === 'management_removed') return 'Vidi monitoring was removed on this device. Ask your teacher for help.';
-    if (s === 'error') return 'Something went wrong. Try again.';
-    if (s === 'repaired') return 'All changes were applied.';
-    return '';
-  }
-
-  function actionText(s) {
-    if (s === 'healthy' || s === 'repaired') return 'Check Again';
-    if (s === 'repairing' || s === 'checking') return 'Checking…';
-    if (s === 'manual_action_required') return 'Show Instructions';
-    return 'Fix Issue';
-  }
-
-  function poll(jobId) {
-    fetch(base + 'fix-issue/api/jobs/' + encodeURIComponent(jobId), { headers: { 'X-Repair-Token': token } })
-      .then(function (res) { return res.json().then(function (b) { return b.data; }).catch(function () { return null; }); })
-      .then(function (data) {
-        if (!data) { errorEl.textContent = 'Could not reach Vidi. Check your connection.'; running = false; return; }
-        render(data);
-        if (data.status === 'repairing' || data.status === 'checking') {
-          setTimeout(function () { poll(jobId); }, 1500);
-        } else {
-          running = false;
-        }
-      })
-      .catch(function () { errorEl.textContent = 'Could not reach Vidi. Check your connection.'; running = false; });
-  }
-
-  btn.addEventListener('click', function () {
-    if (running) return;
-    if (btn.textContent === 'Show Instructions') {
-      hintEl.textContent = 'Open Settings > General > VPN & Device Management > Vidi, then follow the shown action.';
-      return;
-    }
-    running = true;
-    setChecking();
-    fetch(base + 'fix-issue/api/jobs', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Repair-Token': token }
-    })
-      .then(function (res) { return res.json().then(function (b) { return b.data; }).catch(function () { return null; }); })
-      .then(function (data) {
-        if (!data || !data.id) { errorEl.textContent = 'Could not start a check.'; running = false; return; }
-        render({ status: 'repairing' });
-        poll(data.id);
-      })
-      .catch(function () { errorEl.textContent = 'Could not start a check.'; running = false; });
-  });
-})();
-</script>
+ </main>
+<script src="/fix-issue/static/vidi.js" defer></script>
 </body>
 </html>
 `))
@@ -257,11 +159,6 @@ func templateActionText(s string) string {
 // fixIssueTokenFromRequest authenticates the repair capability header.
 func fixIssueTokenFromRequest(r *http.Request) (uuid.UUID, bool, error) {
 	token := r.Header.Get("X-Repair-Token")
-	if token == "" {
-		// Support both header and query fallback for the initial page embed;
-		// the page JS always sends the header.
-		token = r.URL.Query().Get("token")
-	}
 	return verifyRepairToken(token)
 }
 
@@ -322,17 +219,10 @@ func HandleFixIssueGetJob(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
-	// A job still repairing past the safety window is presented as
-	// unreachable without further MDM activity.
-	if job.Status == RepairStatusRepairing && time.Since(job.UpdatedAt) > repairJobTimeout {
+	if removed, removeErr := deviceManagementRemoved(r.Context(), deviceID); removeErr == nil && removed {
+		job.Status = RepairStatusManagementRemoved
+	} else if job.Status == RepairStatusRepairing && time.Since(job.UpdatedAt) > repairJobTimeout {
 		job.Status = RepairStatusDeviceUnreachable
 	}
 	writeJSON(w, http.StatusOK, repairJobJSON(r.Context(), job))
-}
-
-// repairTokenJSON is embedded for the page bootstrap; the raw token is the
-// path credential and is not re-emitted.
-func (p fixIssuePageState) TokenJSON() string {
-	b, _ := json.Marshal(p.Token)
-	return string(b)
 }

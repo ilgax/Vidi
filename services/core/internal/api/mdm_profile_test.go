@@ -8,6 +8,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -198,7 +199,6 @@ func TestGenerateProfileXML(t *testing.T) {
 		"Test Student",
 		dnsDomain,
 		mdmServerURL,
-		preDeviceID.String(),
 		base64.StdEncoding.EncodeToString(identityP12),
 	}
 	for _, check := range checks {
@@ -223,6 +223,66 @@ func TestGenerateProfileXML(t *testing.T) {
 	if !strings.Contains(xml, "<key>Topic</key>") ||
 		!strings.Contains(xml, "com.apple.mgmt.External.test") {
 		t.Errorf("profile XML missing configured MDM push Topic")
+	}
+}
+
+func TestGenerateProfileXML_MobileconfigStructure(t *testing.T) {
+	resetMdmProfileEnv()
+
+	var profile struct {
+		PayloadType    string
+		PayloadVersion any
+		PayloadContent []map[string]any
+	}
+	if err := plistUnmarshal([]byte(generateProfileXML(uuid.New(), "Test Student", []byte("fake-p12-data"), "en")), &profile); err != nil {
+		t.Fatalf("profile XML is not a plist: %v", err)
+	}
+	if profile.PayloadType != "Configuration" || fmt.Sprint(profile.PayloadVersion) != "1" {
+		t.Fatalf("unexpected configuration metadata: type=%q version=%v", profile.PayloadType, profile.PayloadVersion)
+	}
+	if len(profile.PayloadContent) != 3 {
+		t.Fatalf("expected exactly three Apple payloads, got %d", len(profile.PayloadContent))
+	}
+
+	var mdm, dns, identity map[string]any
+	for _, payload := range profile.PayloadContent {
+		switch payload["PayloadType"] {
+		case "com.apple.mdm":
+			mdm = payload
+		case "com.apple.dnsSettings.managed":
+			dns = payload
+		case "com.apple.security.pkcs12":
+			identity = payload
+		}
+		if fmt.Sprint(payload["PayloadVersion"]) != "1" {
+			t.Errorf("payload %v has non-Apple PayloadVersion: %v", payload["PayloadType"], payload["PayloadVersion"])
+		}
+	}
+	if mdm == nil || dns == nil || identity == nil {
+		t.Fatalf("profile is missing one of MDM, DNS, and PKCS#12 payloads")
+	}
+
+	p12UUID, ok := identity["PayloadUUID"].(string)
+	if !ok || p12UUID == "" {
+		t.Fatal("PKCS#12 payload has no UUID")
+	}
+	if mdm["IdentityCertificateUUID"] != p12UUID {
+		t.Fatalf("MDM identity reference = %v, want %s", mdm["IdentityCertificateUUID"], p12UUID)
+	}
+	dnsSettings, ok := dns["DNSSettings"].(map[string]any)
+	if !ok {
+		t.Fatalf("DNS payload has no DNSSettings dictionary: %#v", dns["DNSSettings"])
+	}
+	if dnsSettings["DNSProtocol"] != "HTTPS" || dnsSettings["ServerURL"] != "https://mdm.test.local/dns-query" {
+		t.Fatalf("unexpected Managed DoH settings: %#v", dnsSettings)
+	}
+	if dnsSettings["PayloadCertificateUUID"] != p12UUID {
+		t.Fatalf("DNS certificate reference = %v, want %s", dnsSettings["PayloadCertificateUUID"], p12UUID)
+	}
+	for _, forbidden := range []string{"ServerName", "HTTPExtraHeaders"} {
+		if _, exists := dnsSettings[forbidden]; exists {
+			t.Fatalf("HTTPS DNSSettings must not contain %s", forbidden)
+		}
 	}
 }
 
@@ -427,8 +487,8 @@ func TestHandleMdmProfile_RetryUsesStableReservation(t *testing.T) {
 			t.Fatalf("attempt %d: expected 200, got %d", attempt+1, w.Code)
 		}
 		for _, stableValue := range []string{
-			preDeviceID.String(),
 			base64.StdEncoding.EncodeToString(identityP12),
+			"<key>PayloadCertificateUUID</key>",
 		} {
 			if !strings.Contains(w.Body.String(), stableValue) {
 				t.Fatalf("attempt %d: profile missing stable identity value", attempt+1)

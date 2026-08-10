@@ -101,6 +101,9 @@ class MdmProfile(Base):
     removed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    last_profile_list_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class MdmInstalledApp(Base):

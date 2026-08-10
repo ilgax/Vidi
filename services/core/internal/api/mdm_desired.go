@@ -106,6 +106,8 @@ const (
 	profileStateUnknown  = "unknown"
 )
 
+const profileListFreshness = 15 * time.Minute
+
 func profileStateFor(ctx context.Context, deviceID uuid.UUID, identifier string) (string, error) {
 	var installed bool
 	var desiredRevision int64
@@ -191,6 +193,7 @@ type profileSummary struct {
 	ObservedPayloadUUID       *string    `json:"observed_payload_uuid,omitempty"`
 	ObservedPayloadVersion    *int64     `json:"observed_payload_version,omitempty"`
 	InstalledAt               *time.Time `json:"installed_at"`
+	LastProfileListAt         *time.Time `json:"-"`
 }
 
 // collectProfileSummaries returns the desired-profile reconciliation state for
@@ -209,11 +212,12 @@ func collectProfileSummaries(ctx context.Context, deviceID uuid.UUID) ([]profile
 		var observedIdentifier, observedUUID *string
 		var observedVersion *int64
 		var installedAt *time.Time
+		var lastProfileListAt *time.Time
 		err := dbForContext(ctx).QueryRow(ctx,
-			`SELECT installed, desired_revision, observed_payload_identifier, observed_payload_uuid, observed_payload_version, installed_at
+			`SELECT installed, desired_revision, observed_payload_identifier, observed_payload_uuid, observed_payload_version, installed_at, last_profile_list_at
 			 FROM mdm_profiles WHERE device_id = $1 AND identifier = $2`,
 			deviceID, desired.Identifier,
-		).Scan(&installed, &desiredRevision, &observedIdentifier, &observedUUID, &observedVersion, &installedAt)
+		).Scan(&installed, &desiredRevision, &observedIdentifier, &observedUUID, &observedVersion, &installedAt, &lastProfileListAt)
 		if err == pgx.ErrNoRows {
 			summary.State = profileStateUnknown
 		} else if err != nil {
@@ -224,6 +228,8 @@ func collectProfileSummaries(ctx context.Context, deviceID uuid.UUID) ([]profile
 			summary.State = profileStateOutdated
 		} else if observedIdentifier == nil || *observedIdentifier != desired.Identifier || observedUUID == nil || *observedUUID == "" {
 			summary.State = profileStateUnknown
+		} else if !profileListIsFresh(lastProfileListAt) {
+			summary.State = profileStateUnknown
 		} else {
 			summary.State = profileStateCurrent
 			summary.InstalledAt = installedAt
@@ -232,7 +238,16 @@ func collectProfileSummaries(ctx context.Context, deviceID uuid.UUID) ([]profile
 		summary.ObservedPayloadIdentifier = observedIdentifier
 		summary.ObservedPayloadUUID = observedUUID
 		summary.ObservedPayloadVersion = observedVersion
+		summary.LastProfileListAt = lastProfileListAt
 		summaries = append(summaries, summary)
 	}
 	return summaries, nil
+}
+
+func profileListIsFresh(at *time.Time) bool {
+	if at == nil {
+		return false
+	}
+	age := time.Since(at.UTC())
+	return age >= 0 && age <= profileListFreshness
 }

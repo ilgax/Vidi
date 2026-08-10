@@ -61,6 +61,7 @@ def test_mdm_profile_tracks_desired_and_observed_payload_state() -> None:
         "installed",
         "installed_at",
         "removed_at",
+        "last_profile_list_at",
     }
     assert expected <= columns
     assert "version" not in columns

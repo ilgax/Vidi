@@ -27,7 +27,9 @@ from `GET /api/mdm/profile/{token}`. It contains:
   because NanoMDM authenticates with the `-cert-header` X-Ssl-Client-Cert
   flow),
 - `com.apple.dnsSettings.managed` — Vidi's managed DoH configuration
-  (DNSProtocol HTTPS, ServerURL, ServerName, and the `X-Device-ID` header),
+  (DNSProtocol HTTPS, `ServerURL=https://mdm.umitylmz.com/dns-query`, and
+  `PayloadCertificateUUID` referencing the same PKCS#12 payload; it has no
+  custom `ServerName`, `HTTPExtraHeaders`, or device token),
 - `com.apple.security.pkcs12` — the Vidi device identity (a PKCS#12 with a
   per-device client certificate signed by the Vidi CA).
 
@@ -41,6 +43,12 @@ clips, restrictions) goes into the bootstrap profile.
 
 `ProhibitDisablement` is **not** set anywhere — it requires supervision and
 Vidi supports ordinary unsupervised profile-based Device Enrollment only.
+
+The production `mdm.umitylmz.com/dns-query` route forwards verified client
+certificate material to DNS. DNS authorizes the certificate Common Name as the
+device UUID and also retains the existing signed `X-Device-ID` path for Android
+clients. It accepts both RFC 8484 POST `application/dns-message` and GET
+`?dns=<base64url-without-padding>` requests.
 
 ## 2. Which profiles are MDM-managed
 
@@ -102,6 +110,11 @@ Equivalent pending commands for the same device/purpose are suppressed
 (`SELECT EXISTS ... state IN ('queued','pending','not_now')`), so a repair
 flow never double-installs a profile.
 
+The initial Web Clip enqueue is retried at most four times (immediately, then
+after 2 s, 10 s, and 30 s), and only transient NanoMDM transport/status errors
+are retried. A `push_error` from NanoMDM leaves the command pending for the
+next device check-in; a `command_error` fails the command.
+
 Supported commands: `InstallProfile`, `RemoveProfile`, `ProfileList`,
 `DeviceInformation`, `InstalledApplicationList`, `DeviceLock`.
 
@@ -117,8 +130,9 @@ migration ledger `publish_schema_migrations`):
   device plus capture time.
 - `mdm_profiles` — per-device profile presence, Vidi desired revision, and
   observed Apple `PayloadIdentifier`/`PayloadUUID`/`PayloadVersion` derived
-  from valid ProfileList reports. Apple `PayloadVersion` is not Vidi's
-  reconciliation revision.
+  from valid ProfileList reports, with the last ProfileList timestamp. Apple
+  `PayloadVersion` is not Vidi's reconciliation revision; cached profile
+  health is trusted for only 15 minutes.
 - `mdm_installed_apps` — the latest on-demand InstalledApplicationList
   snapshot per device (bundle id, name, version, capture time).
 - `repair_tokens` — SHA-256 hashes of per-device repair capability tokens.
@@ -174,8 +188,8 @@ profile inventory, either "Everything is working" or "Checking…". Only
 pressing **Check Again / Fix Issue** creates a repair job:
 
 1. `POST /fix-issue/api/jobs` (token-authenticated) creates the job,
-2. Vidi requests `ProfileList` and, only if cached inventory is stale
-   (> 24 h), a minimal `DeviceInformation`,
+  2. Vidi requests `ProfileList` and, only if cached inventory is stale
+    (> 15 min), a minimal `DeviceInformation`,
 3. the job polls until the acknowledging webhook re-evaluates the desired
    profile state,
 4. missing/outdated profiles are reinstalled through NanoMDM,

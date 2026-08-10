@@ -270,6 +270,96 @@ func TestEnqueueCommand_EnqueueJSONErrorDetected(t *testing.T) {
 	assert.ErrorContains(t, err, "command_error present")
 }
 
+func TestDetectEnqueueErrors_PushOutcomesDoNotFailCommand(t *testing.T) {
+	cases := []struct {
+		name       string
+		body       string
+		pushError  bool
+		pushResult bool
+		noPush     bool
+	}{
+		{
+			name:      "nested push error",
+			body:      `{"status":{"enr-1":{"push_error":{"message":"APNs unavailable"}}}}`,
+			pushError: true,
+		},
+		{
+			name:       "nested push result",
+			body:       `{"status":{"enr-1":{"push_result":{"sent":true}}}}`,
+			pushResult: true,
+		},
+		{
+			name:   "nested no push",
+			body:   `{"status":{"enr-1":{"no_push":true}}}`,
+			noPush: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(tc.body)),
+			}
+			outcome, err := detectEnqueueErrors(resp)
+			require.NoError(t, err)
+			assert.Equal(t, tc.pushError, outcome.PushError)
+			assert.Equal(t, tc.pushResult, outcome.PushResult)
+			assert.Equal(t, tc.noPush, outcome.NoPush)
+		})
+	}
+}
+
+func TestDetectEnqueueErrors_TopLevelCommandErrorFails(t *testing.T) {
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(strings.NewReader(`{"command_error":{"message":"rejected"}}`)),
+	}
+	_, err := detectEnqueueErrors(resp)
+	assert.ErrorContains(t, err, "command_error present")
+}
+
+func TestDetectEnqueueErrors_MultiStatusCommandErrorFails(t *testing.T) {
+	resp := &http.Response{
+		StatusCode: http.StatusMultiStatus,
+		Body:       io.NopCloser(strings.NewReader(`{"status":{"enr-1":{"command_error":{"message":"rejected"}}}}`)),
+	}
+	_, err := detectEnqueueErrors(resp)
+	assert.ErrorContains(t, err, "command_error present")
+}
+
+func TestEnqueueCommand_PushErrorLeavesCommandPending(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":{"enr-1":{"push_error":{"message":"APNs unavailable"}}}}`))
+	}))
+	defer srv.Close()
+	oldURL := nanomdmApiUrl
+	nanomdmApiUrl = srv.URL
+	defer func() { nanomdmApiUrl = oldURL }()
+
+	old := db.Pool
+	failed := false
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				*dest[0].(*bool) = false
+				return nil
+			}}
+		},
+		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			if strings.Contains(sql, "UPDATE mdm_commands") && len(args) > 0 && args[0] == CommandStateFailed {
+				failed = true
+			}
+			return pgconn.NewCommandTag("OK"), nil
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	_, err := enqueueCommand(context.Background(), uuid.New(), "enr-1", ProfileListCommandPlist(), CommandPurposeProfileList, "")
+	require.NoError(t, err)
+	assert.False(t, failed, "APNs push error must not fail the pending command")
+}
+
 func TestPendingCommandDedup_SuppressesEquivalent(t *testing.T) {
 	deviceID := uuid.New()
 	old := db.Pool

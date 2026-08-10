@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -31,6 +32,8 @@ var (
 	nanomdmApiKey     = os.Getenv("NANOMDM_API_KEY")
 	nanomdmWebhookKey = os.Getenv("NANOMDM_WEBHOOK_KEY")
 )
+
+const maxNanoWebhookBody int64 = 4 << 20
 
 func envOr(key, def string) string {
 	if v := os.Getenv(key); v != "" {
@@ -124,6 +127,11 @@ func verifyWebhookSignature(w http.ResponseWriter, r *http.Request) ([]byte, boo
 
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			http.Error(w, "request entity too large", http.StatusRequestEntityTooLarge)
+			return nil, false
+		}
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return nil, false
 	}
@@ -142,7 +150,7 @@ func verifyWebhookSignature(w http.ResponseWriter, r *http.Request) ([]byte, boo
 }
 
 func HandleMdmEvent(w http.ResponseWriter, r *http.Request) {
-	limitBody(w, r, 65536)
+	limitBody(w, r, maxNanoWebhookBody)
 
 	raw, ok := verifyWebhookSignature(w, r)
 	if !ok {
@@ -346,15 +354,19 @@ func handleAuthenticate(ctx context.Context, udid string) error {
 
 func handleTokenUpdate(ctx context.Context, udid string) error {
 	var deviceID uuid.UUID
+	var deviceStatus string
 	err := db.Pool.QueryRow(ctx,
-		`SELECT id FROM devices WHERE udid = $1`, udid,
-	).Scan(&deviceID)
+		`SELECT id, status FROM devices WHERE udid = $1`, udid,
+	).Scan(&deviceID, &deviceStatus)
 	if err != nil {
 		return fmt.Errorf("find device for token update: %w", err)
 	}
+	if deviceStatus == "removed" {
+		return nil
+	}
 
 	tag, err := db.Pool.Exec(ctx,
-		"UPDATE devices SET last_checkin = $1, status = CASE WHEN status = 'removed' THEN 'active' ELSE status END WHERE udid = $2",
+		"UPDATE devices SET last_checkin = $1 WHERE udid = $2 AND status <> 'removed'",
 		time.Now(), udid,
 	)
 	if err != nil {
@@ -368,45 +380,93 @@ func handleTokenUpdate(ctx context.Context, udid string) error {
 	// Once the device has completed the initial TokenUpdate, ensure the
 	// Vidi Repair Web Clip profile is installed through NanoMDM. The install
 	// is a separate managed profile, never part of the bootstrap profile.
-	ensureWebClipInstalled(ctx, deviceID, udid)
+	pool := dbForContext(ctx)
+	SafeGo(func() {
+		bgCtx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
+		defer cancel()
+		bgCtx = withDBPool(bgCtx, pool)
+		if err := retryWebClipInstallation(bgCtx, deviceID, udid); err != nil {
+			slog.Warn("mdm tokenupdate: web clip installation did not complete", "device_id", deviceID, "err", err)
+		}
+	})
 
 	return nil
 }
 
 // ensureWebClipInstalled enqueues the Web Clip profile for a freshly
 // enrolled device unless an equivalent install is already in flight. It
-// never blocks TokenUpdate processing (errors are logged only).
-func ensureWebClipInstalled(ctx context.Context, deviceID uuid.UUID, enrollmentID string) {
+// returns enqueue errors so the bounded retry wrapper can distinguish
+// transient NanoMDM failures from permanent command errors.
+func ensureWebClipInstalled(ctx context.Context, deviceID uuid.UUID, enrollmentID string) error {
 	exists, err := pendingCommandExists(ctx, deviceID, CommandPurposeWebClipInstall, "com.vidi.repair.webclip")
-	if err != nil || exists {
-		return
+	if err != nil {
+		return err
+	}
+	if exists {
+		return nil
 	}
 	state, err := profileStateFor(ctx, deviceID, "com.vidi.repair.webclip")
 	if err != nil {
-		return
+		return err
 	}
 	if state == profileStateCurrent {
 		// A current profile already carries the repair URL. Keep it stable
 		// across repeated TokenUpdate events; only rebuild when the stored
 		// capability is no longer active.
 		if token, err := recoverRepairTokenFromCommand(ctx, deviceID); err != nil || token != "" {
-			return
+			return err
 		}
 	}
 	repairURL, err := repairURLForDevice(ctx, deviceID)
 	if err != nil {
-		slog.Error("mdm tokenupdate: repair URL failed", "device_id", deviceID, "err", err)
-		return
+		return err
 	}
 	desired := desiredProfiles()[0]
 	command, err := InstallProfileCommandPlistOrBuild(desired, repairURL)
 	if err != nil {
-		slog.Error("mdm tokenupdate: web clip build failed", "device_id", deviceID, "err", err)
-		return
+		return err
 	}
 	if _, err := enqueueCommand(ctx, deviceID, enrollmentID, command, desired.Purpose, desired.Identifier); err != nil {
-		slog.Warn("mdm tokenupdate: web clip enqueue failed", "device_id", deviceID, "err", err)
+		return err
 	}
+	return nil
+}
+
+var webClipRetryDelays = []time.Duration{0, 2 * time.Second, 10 * time.Second, 30 * time.Second}
+
+var waitForWebClipRetry = func(ctx context.Context, delay time.Duration) error {
+	if delay <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+var ensureWebClipInstalledFunc = ensureWebClipInstalled
+
+func retryWebClipInstallation(ctx context.Context, deviceID uuid.UUID, enrollmentID string) error {
+	var lastErr error
+	for attempt, delay := range webClipRetryDelays {
+		if err := waitForWebClipRetry(ctx, delay); err != nil {
+			return err
+		}
+		err := ensureWebClipInstalledFunc(ctx, deviceID, enrollmentID)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if !errors.Is(err, errTransientNanoEnqueue) || attempt == len(webClipRetryDelays)-1 {
+			return err
+		}
+		slog.Warn("mdm tokenupdate: retrying transient web clip enqueue", "device_id", deviceID, "attempt", attempt+2)
+	}
+	return lastErr
 }
 
 func handleConnect(ctx context.Context, udid string, forwardedIP string) error {

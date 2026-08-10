@@ -6,14 +6,18 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -724,6 +728,8 @@ func queuePolicyLog(deviceID, domain, ip string, decision policyDecision) {
 
 // ── DoH handler ───────────────────────────────────────────────────────────────
 
+const maxDNSMessageSize = 4096
+
 func nxdomain(query *dns.Msg) []byte {
 	reply := new(dns.Msg)
 	dnsutil.SetReply(reply, query)
@@ -792,34 +798,136 @@ func validateSecretKey(secret string) error {
 	return nil
 }
 
-func handleDoH(w http.ResponseWriter, r *http.Request) {
+func isUUIDString(value string) bool {
+	if len(value) != 36 || value[8] != '-' || value[13] != '-' || value[18] != '-' || value[23] != '-' {
+		return false
+	}
+	compact := strings.ReplaceAll(value, "-", "")
+	_, err := hex.DecodeString(compact)
+	return err == nil && len(compact) == 32
+}
+
+func verifiedClientCertificateDeviceID(r *http.Request) (string, bool, error) {
+	verify := strings.TrimSpace(r.Header.Get("X-Vidi-Client-Verify"))
+	escapedCert := strings.TrimSpace(r.Header.Get("X-Vidi-Client-Cert"))
+	if escapedCert == "" && verify != "SUCCESS" {
+		// Nginx reports NONE for ordinary token-authenticated requests. Such a
+		// request may continue through the Android-compatible path below.
+		return "", false, nil
+	}
+	if verify != "SUCCESS" {
+		return "", true, errors.New("client certificate was not verified")
+	}
+	if escapedCert == "" {
+		return "", true, errors.New("verified client certificate is missing")
+	}
+	certPEM, err := url.PathUnescape(escapedCert)
+	if err != nil {
+		return "", true, fmt.Errorf("decode client certificate: %w", err)
+	}
+	block, rest := pem.Decode([]byte(certPEM))
+	if block == nil || block.Type != "CERTIFICATE" || strings.TrimSpace(string(rest)) != "" {
+		return "", true, errors.New("invalid client certificate PEM")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return "", true, fmt.Errorf("parse client certificate: %w", err)
+	}
+	commonName := strings.TrimSpace(cert.Subject.CommonName)
+	if !isUUIDString(commonName) {
+		return "", true, errors.New("client certificate CN is not a UUID")
+	}
+	return strings.ToLower(commonName), true, nil
+}
+
+func authenticateDoH(r *http.Request) (string, error) {
+	if deviceID, present, err := verifiedClientCertificateDeviceID(r); present {
+		if err != nil {
+			return "", err
+		}
+		if !dohLimiter.allow(deviceID) {
+			return "", errors.New("rate limit exceeded")
+		}
+		if !deviceAuthorized(r.Context(), deviceID) {
+			return "", errors.New("device is no longer authorized")
+		}
+		return deviceID, nil
+	}
+
 	rawHeader := r.Header.Get("X-Device-ID")
 	if rawHeader == "" {
-		http.Error(w, "missing X-Device-ID", http.StatusBadRequest)
-		return
+		return "", errors.New("missing X-Device-ID")
 	}
-
 	// Per-device token bucket: a single stolen device token cannot flood the
-	// upstream resolver. The bucket is keyed on the raw (signed) device ID.
+	// upstream resolver. The bucket is keyed on the raw (signed) device token.
 	if !dohLimiter.allow(rawHeader) {
-		http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
-		return
+		return "", errors.New("rate limit exceeded")
 	}
-
 	deviceID, err := verifyDeviceToken(rawHeader, os.Getenv("SECRET_KEY"), os.Getenv("SECRET_KEY_K1"))
 	if err != nil {
-		http.Error(w, "invalid or unauthorized device token", http.StatusUnauthorized)
-		return
+		return "", errors.New("invalid or unauthorized device token")
 	}
 	if !deviceAuthorized(r.Context(), deviceID) {
-		http.Error(w, "device is no longer authorized", http.StatusUnauthorized)
+		return "", errors.New("device is no longer authorized")
+	}
+	return deviceID, nil
+}
+
+func readDNSMessage(r *http.Request) ([]byte, int, error) {
+	switch r.Method {
+	case http.MethodGet:
+		query := r.URL.Query()
+		values, ok := query["dns"]
+		if !ok || len(values) != 1 || len(query) != 1 || values[0] == "" {
+			return nil, http.StatusBadRequest, errors.New("dns query parameter is required")
+		}
+		encoded := values[0]
+		body, err := base64.RawURLEncoding.DecodeString(encoded)
+		if err != nil {
+			body, err = base64.URLEncoding.DecodeString(encoded)
+		}
+		if err != nil || len(body) == 0 {
+			return nil, http.StatusBadRequest, errors.New("invalid dns query parameter")
+		}
+		if len(body) > maxDNSMessageSize {
+			return nil, http.StatusRequestEntityTooLarge, errors.New("dns message too large")
+		}
+		return body, 0, nil
+	case http.MethodPost:
+		contentType := strings.TrimSpace(strings.SplitN(r.Header.Get("Content-Type"), ";", 2)[0])
+		if contentType != "application/dns-message" {
+			return nil, http.StatusUnsupportedMediaType, errors.New("unsupported dns content type")
+		}
+		body, err := io.ReadAll(io.LimitReader(r.Body, maxDNSMessageSize+1))
+		if err != nil || len(body) == 0 {
+			return nil, http.StatusBadRequest, errors.New("bad body")
+		}
+		if len(body) > maxDNSMessageSize {
+			return nil, http.StatusRequestEntityTooLarge, errors.New("dns message too large")
+		}
+		return body, 0, nil
+	default:
+		return nil, http.StatusMethodNotAllowed, errors.New("method not allowed")
+	}
+}
+
+func handleDoH(w http.ResponseWriter, r *http.Request) {
+	deviceID, err := authenticateDoH(r)
+	if err != nil {
+		status := http.StatusUnauthorized
+		if strings.Contains(err.Error(), "missing X-Device-ID") {
+			status = http.StatusBadRequest
+		} else if strings.Contains(err.Error(), "rate limit") {
+			status = http.StatusTooManyRequests
+		}
+		http.Error(w, err.Error(), status)
 		return
 	}
 	clientIP := getClientIP(r)
 
-	body, err := io.ReadAll(io.LimitReader(r.Body, 4096))
-	if err != nil || len(body) == 0 {
-		http.Error(w, "bad body", http.StatusBadRequest)
+	body, status, err := readDNSMessage(r)
+	if err != nil {
+		http.Error(w, err.Error(), status)
 		return
 	}
 

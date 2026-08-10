@@ -111,6 +111,8 @@ CREATE INDEX IF NOT EXISTS idx_mdm_commands_command_uuid       ON mdm_commands(c
 	`ALTER TABLE mdm_profiles
     ALTER COLUMN observed_payload_version DROP NOT NULL,
     ALTER COLUMN observed_payload_version DROP DEFAULT;`,
+	`ALTER TABLE mdm_profiles
+    ADD COLUMN IF NOT EXISTS last_profile_list_at TIMESTAMPTZ;`,
 }
 
 // MigrateSchema applies the Core-owned migration steps on the Vidi

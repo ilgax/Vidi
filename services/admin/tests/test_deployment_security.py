@@ -372,6 +372,56 @@ def test_proxy_doh_does_not_use_panel_ip_rate_limit():
     assert "proxy_pass http://dns:8053" in doh
 
 
+def test_proxy_mdm_doh_uses_mtls_and_panel_doh_clears_certificate_headers():
+    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    panel = proxy.split("server_name panel.umitylmz.com;", 1)[1].split(
+        "server_name mdm.umitylmz.com;", 1
+    )[0]
+    mdm = proxy.split("server_name mdm.umitylmz.com;", 1)[1]
+    panel_doh = re.search(r"location = /dns-query\s*\{(.*?)\n\s*\}", panel, re.DOTALL)
+    mdm_doh = re.search(r"location = /dns-query\s*\{(.*?)\n\s*\}", mdm, re.DOTALL)
+    assert panel_doh is not None
+    assert mdm_doh is not None
+
+    assert 'proxy_set_header X-Vidi-Client-Verify "";' in panel_doh.group(1)
+    assert 'proxy_set_header X-Vidi-Client-Cert "";' in panel_doh.group(1)
+    assert "limit_req" not in panel_doh.group(1)
+    assert "proxy_pass http://dns:8053" in mdm_doh.group(1)
+    assert "proxy_set_header X-Vidi-Client-Verify $ssl_client_verify;" in mdm_doh.group(
+        1
+    )
+    assert (
+        "proxy_set_header X-Vidi-Client-Cert $ssl_client_escaped_cert;"
+        in mdm_doh.group(1)
+    )
+    assert "limit_req" not in mdm_doh.group(1)
+
+
+def test_proxy_mdm_rate_limit_is_certificate_scoped_and_preserves_admin_api():
+    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    assert "map $ssl_client_fingerprint $mdm_limit_key" in proxy
+    assert '""      $binary_remote_addr;' in proxy
+    assert "default $ssl_client_fingerprint;" in proxy
+    assert "limit_req_zone $mdm_limit_key zone=mdm:10m rate=10r/s;" in proxy
+
+    mdm = proxy.split("server_name mdm.umitylmz.com;", 1)[1]
+    mdm_path = re.search(r"location /mdm\s*\{(.*?)\n\s*\}", mdm, re.DOTALL)
+    assert mdm_path is not None
+    assert "limit_req zone=mdm burst=30 nodelay;" in mdm_path.group(1)
+    assert "proxy_pass http://mdm:9000" in mdm_path.group(1)
+
+    admin_api = proxy.split("location /api {", 1)[1].split("}", 1)[0]
+    assert "proxy_pass http://admin:8000" in admin_api
+
+
+def test_proxy_fix_issue_forbids_referrer_and_forwards_only_to_core():
+    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    fix_issue = proxy.split("location /fix-issue/", 1)[1].split("}", 1)[0]
+    assert "proxy_pass http://core:8002" in fix_issue
+    assert "proxy_hide_header Referrer-Policy;" in fix_issue
+    assert "add_header Referrer-Policy 'no-referrer' always;" in fix_issue
+
+
 def test_proxy_routes_teacher_apis_to_their_owning_services():
     proxy = PROXY_CONFIG.read_text(encoding="utf-8")
 

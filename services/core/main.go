@@ -208,6 +208,7 @@ func main() {
 	// The browser's repair token is the only credential; NanoMDM stays
 	// server-side. Rate limiting is keyed on the Web Clip token or its path.
 	repairLimiter := api.NewDeviceRateLimiter(10, 20)
+	r.Get("/fix-issue/static/{asset}", api.HandleFixIssueStatic)
 	r.Group(func(r chi.Router) {
 		r.Use(api.RateLimitRepairToken(repairLimiter))
 		r.Get("/fix-issue/{token}", api.HandleFixIssuePage)

@@ -165,6 +165,40 @@ func TestHandleMdmEventZeroRowUpdateRequestsRetry(t *testing.T) {
 	}
 }
 
+func TestHandleMdmEventAcceptsValidPayloadAboveLegacyLimit(t *testing.T) {
+	oldKey := nanomdmWebhookKey
+	nanomdmWebhookKey = "secret"
+	defer func() { nanomdmWebhookKey = oldKey }()
+
+	body := `{"topic":"mdm.Connect","checkin_event":{"enrollment_id":"missing-udid"},"padding":"` + strings.Repeat("x", 70*1024) + `"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event", bodyFromString(body))
+	mdmWebhookSig(req, body, "secret")
+	w := httptest.NewRecorder()
+	origPool := db.Pool
+	db.Pool = &MockDB{}
+	defer func() { db.Pool = origPool }()
+
+	HandleMdmEvent(w, req)
+	if w.Code == http.StatusRequestEntityTooLarge {
+		t.Fatalf("valid webhook above 64 KiB was rejected by the legacy body limit")
+	}
+}
+
+func TestHandleMdmEventRejectsPayloadAboveFourMiB(t *testing.T) {
+	oldKey := nanomdmWebhookKey
+	nanomdmWebhookKey = "secret"
+	defer func() { nanomdmWebhookKey = oldKey }()
+
+	body := strings.Repeat("x", int(maxNanoWebhookBody)+1)
+	req := httptest.NewRequest(http.MethodPost, "/api/mdm/event", bodyFromString(body))
+	mdmWebhookSig(req, body, "secret")
+	w := httptest.NewRecorder()
+	HandleMdmEvent(w, req)
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized webhook status = %d, want 413", w.Code)
+	}
+}
+
 func TestHandleMdmEventEmptyEnrollmentID(t *testing.T) {
 	oldKey := nanomdmWebhookKey
 	nanomdmWebhookKey = "secret"

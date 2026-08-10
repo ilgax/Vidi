@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"core/internal/db"
-	"core/internal/security"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -316,9 +315,8 @@ func generateProfileXML(preDeviceID uuid.UUID, studentName string, identityP12 [
 	mdmPayloadUUID := uuid.New()
 
 	preDeviceIDStr := preDeviceID.String()
-	signedToken := security.GenerateDeviceToken(preDeviceIDStr, jwtSecret())
-	dohURL := fmt.Sprintf("https://%s/dns-query", dnsDomain)
-	mdmURL := fmt.Sprintf("%s/mdm", mdmServerURL)
+	dohURL := fmt.Sprintf("%s/dns-query", strings.TrimRight(mdmServerURL, "/"))
+	mdmURL := fmt.Sprintf("%s/mdm", strings.TrimRight(mdmServerURL, "/"))
 	p12Password := p12PasswordFor(preDeviceIDStr)
 
 	mdmPayload := fmt.Sprintf(`		<dict>
@@ -389,13 +387,8 @@ func generateProfileXML(preDeviceID uuid.UUID, studentName string, identityP12 [
 				<string>HTTPS</string>
 				<key>ServerURL</key>
 				<string>%[8]s</string>
-				<key>ServerName</key>
-				<string>%[1]s</string>
-				<key>HTTPExtraHeaders</key>
-				<dict>
-					<key>X-Device-ID</key>
-					<string>%[10]s</string>
-				</dict>
+				<key>PayloadCertificateUUID</key>
+				<string>%[9]s</string>
 			</dict>
 		</dict>
 		<dict>
@@ -408,15 +401,15 @@ func generateProfileXML(preDeviceID uuid.UUID, studentName string, identityP12 [
 			<key>PayloadUUID</key>
 			<string>%[9]s</string>
 			<key>PayloadDisplayName</key>
-			<string>%[11]s</string>
+			<string>%[10]s</string>
 			<key>PayloadDescription</key>
-			<string>%[12]s</string>
+			<string>%[11]s</string>
 			<key>PayloadContent</key>
-			<data>%[13]s</data>
+			<data>%[12]s</data>
 			<key>Password</key>
-			<string>%[14]s</string>
+			<string>%[13]s</string>
 		</dict>
-%[15]s
+ %[14]s
 	</array>
 </dict>
 </plist>`,
@@ -429,7 +422,6 @@ func generateProfileXML(preDeviceID uuid.UUID, studentName string, identityP12 [
 		s.dnsDescription,
 		dohURL,
 		p12PayloadUUID.String(),
-		signedToken,
 		s.identityDisplayName,
 		s.identityDescription,
 		base64.StdEncoding.EncodeToString(identityP12),

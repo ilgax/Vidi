@@ -216,7 +216,17 @@ func parseCommandReport(rawBase64 string) (commandReport, error) {
 
 // failCommand records a device-reported Error state.
 func failCommand(ctx context.Context, cmd mdmCommandRow, message string) error {
-	return updateCommandState(ctx, cmd.CommandUUID, CommandStateFailed, message)
+	if err := updateCommandState(ctx, cmd.CommandUUID, CommandStateFailed, message); err != nil {
+		return err
+	}
+	if cmd.Purpose != CommandPurposeWebClipInstall && cmd.Purpose != CommandPurposeWebClipRemove {
+		return nil
+	}
+	jobID, err := activeRepairJob(ctx, cmd.DeviceID)
+	if err != nil || jobID == uuid.Nil {
+		return err
+	}
+	return updateRepairJob(ctx, jobID, RepairStatusManualActionRequired, "manual action is required")
 }
 
 // recordNotNow persists a device-reported NotNow without treating it as
@@ -368,6 +378,13 @@ func persistProfilesFromReport(ctx context.Context, deviceID uuid.UUID, profiles
 			return err
 		}
 	}
+	for _, desired := range desiredProfiles() {
+		if !seen[desired.Identifier] {
+			if err := markProfileListAbsent(ctx, deviceID, desired.Identifier); err != nil {
+				return err
+			}
+		}
+	}
 	// Anything tracked but absent from the latest report is treated as removed.
 	rows, err := dbForContext(ctx).Query(ctx,
 		`SELECT identifier FROM mdm_profiles WHERE device_id = $1 AND installed = true`, deviceID,
@@ -406,8 +423,8 @@ func upsertReportedProfile(ctx context.Context, deviceID uuid.UUID, p reportedPr
 	}
 	_, err := dbForContext(ctx).Exec(ctx,
 		`INSERT INTO mdm_profiles
-		 (device_id, identifier, display_name, observed_payload_identifier, observed_payload_uuid, observed_payload_version, installed, installed_at)
-		 VALUES ($1, $2, $3, $2, $4, $5, true, now())
+		 (device_id, identifier, display_name, observed_payload_identifier, observed_payload_uuid, observed_payload_version, installed, installed_at, last_profile_list_at)
+		 VALUES ($1, $2, $3, $2, $4, $5, true, now(), now())
 		 ON CONFLICT (device_id, identifier) DO UPDATE
 		 SET display_name = COALESCE(NULLIF(EXCLUDED.display_name, ''), mdm_profiles.display_name),
 		     observed_payload_identifier = EXCLUDED.observed_payload_identifier,
@@ -415,11 +432,32 @@ func upsertReportedProfile(ctx context.Context, deviceID uuid.UUID, p reportedPr
 		     observed_payload_version = EXCLUDED.observed_payload_version,
 		     installed = true,
 		     installed_at = COALESCE(mdm_profiles.installed_at, now()),
+		     last_profile_list_at = now(),
 		     removed_at = NULL`,
 		deviceID, p.Identifier, displayName, p.UUID, observedVersion,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert reported profile: %w", err)
+	}
+	return nil
+}
+
+func markProfileListAbsent(ctx context.Context, deviceID uuid.UUID, identifier string) error {
+	_, err := dbForContext(ctx).Exec(ctx,
+		`INSERT INTO mdm_profiles (device_id, identifier, installed, desired_revision, last_profile_list_at, removed_at)
+		 VALUES ($1, $2, false, 0, now(), now())
+		 ON CONFLICT (device_id, identifier) DO UPDATE
+		 SET installed = false,
+		     desired_revision = 0,
+		     observed_payload_identifier = NULL,
+		     observed_payload_uuid = NULL,
+		     observed_payload_version = NULL,
+		     last_profile_list_at = now(),
+		     removed_at = now()`,
+		deviceID, identifier,
+	)
+	if err != nil {
+		return fmt.Errorf("mark profile absent from ProfileList: %w", err)
 	}
 	return nil
 }

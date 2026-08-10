@@ -662,3 +662,4 @@ B258|2026-08-09|the Web Clip builder added explicit Apple PayloadVersion placeho
 B259|2026-08-09|the Base64 credential fallback accepted URL-safe bytes that decoded successfully but were not JSON, so malformed runtime credentials could be treated as configured|V242
 B260|2026-08-09|the Android update coordinator imported AppUpdateType and UpdateAvailability from the appupdate package even though Play Core 2.1.0 exposes them from install.model, so the app module failed to compile|V243
 B261|2026-08-09|the Play publication gate read a hyphenated prerequisite step ID while the workflow defined an underscore ID, so a valid AAB could be reported unavailable|V250
+B262|2026-08-10|the iOS cleanup compile check caught a positional mobileconfig format argument left behind after removing a token and a DNS content-type split call using a nonexistent third argument|none
