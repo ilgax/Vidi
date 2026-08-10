@@ -5,6 +5,23 @@ plugins {
     alias(libs.plugins.google.services)
 }
 
+val vidiVersionName = providers.environmentVariable("VIDI_VERSION_NAME")
+    .map { it.trim() }
+    .filter { it.isNotEmpty() }
+    .orElse("1.1.1")
+val vidiVersionCode = providers.environmentVariable("VIDI_VERSION_CODE")
+    .map { raw ->
+        val normalized = raw.trim()
+        val parsed = normalized.toIntOrNull()
+        if (parsed == null || parsed <= 0) {
+            throw GradleException(
+                "VIDI_VERSION_CODE must be a positive decimal integer, got '$raw'",
+            )
+        }
+        parsed
+    }
+    .orElse(1101)
+
 val integrityProjectNumberRaw = providers.environmentVariable("PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER")
     .orNull
     ?.trim()
@@ -35,8 +52,8 @@ android {
         applicationId = "dev.ilgax.vidi"
         minSdk = 33
         targetSdk = 36
-        versionCode = 1102
-        versionName = "1.1.2"
+        versionCode = vidiVersionCode.get()
+        versionName = vidiVersionName.get()
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

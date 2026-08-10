@@ -516,16 +516,16 @@ def test_tagged_release_requires_signed_production_android_artifact():
         'buildConfigField("String", "API_BASE_URL", "\\"https://panel.umitylmz.com/\\"")'
         in gradle
     )
-    version_name = re.search(r'versionName = "([^"]+)"', gradle)
-    version_code = re.search(r"versionCode = (\d+)", gradle)
-    assert version_name is not None
-    assert version_code is not None
-    major, minor, patch = (int(part) for part in version_name.group(1).split("."))
-    assert version_code.group(1) == str(major * 1000 + minor * 100 + patch)
+    assert 'providers.environmentVariable("VIDI_VERSION_NAME")' in gradle
+    assert 'providers.environmentVariable("VIDI_VERSION_CODE")' in gradle
+    assert '.orElse("1.1.1")' in gradle
+    assert ".orElse(1101)" in gradle
     assert "${GITHUB_REF_NAME#v}" in workflow
     assert "version_code=$((major * 1000 + minor * 100 + patch))" in workflow
-    assert 'grep -Fq "versionCode = ${VERSION_CODE}"' in workflow
-    assert 'grep -Fq "versionName = \\"${VERSION}\\""' in workflow
+    assert 'grep -Fq "versionCode = ${VERSION_CODE}"' not in workflow
+    assert 'grep -Fq "versionName = \\"${VERSION}\\""' not in workflow
+    assert "VIDI_VERSION_NAME: ${{ steps.version.outputs.version }}" in workflow
+    assert "VIDI_VERSION_CODE: ${{ steps.version.outputs.version_code }}" in workflow
     assert "ANDROID_RELEASE_CERT_SHA256" in workflow
     assert "Actual APK signing certificate SHA-256: $actual_cert" in workflow
     assert workflow.count("java-version: '17'") >= 2
