@@ -672,6 +672,7 @@ interface ProtectionHealth {
   full_screen_intent: 'allowed' | 'denied' | 'not_required'
   private_dns: 'off' | 'opportunistic' | 'hostname' | 'unknown'
   usage_access?: 'allowed' | 'denied' | 'unknown'
+  overlay_permission?: 'allowed' | 'denied' | 'unknown'
   overall: 'healthy' | 'degraded'
 }
 interface DeviceIntegrity {
@@ -866,6 +867,7 @@ const protectionChecks = computed(() => {
     { key: 'full_screen_intent', label: t('device_detail.protection.checks.full_screen_intent'), value: t(`device_detail.protection.states.${health.full_screen_intent}`), healthy: health.full_screen_intent !== 'denied' },
     { key: 'private_dns', label: t('device_detail.protection.checks.private_dns'), value: t(`device_detail.protection.states.${health.private_dns}`), healthy: health.private_dns === 'off' },
     { key: 'usage_access', label: t('device_detail.protection.checks.usage_access'), value: health.usage_access ? t(`device_detail.protection.states.${health.usage_access}`) : t('device_detail.protection.not_reported'), healthy: health.usage_access === undefined || health.usage_access === 'allowed' },
+    { key: 'overlay_permission', label: t('device_detail.protection.checks.overlay_permission'), value: health.overlay_permission ? t(`device_detail.protection.states.${health.overlay_permission}`) : t('device_detail.protection.not_reported'), healthy: health.overlay_permission === undefined || health.overlay_permission === 'allowed' },
   ]
 })
 
