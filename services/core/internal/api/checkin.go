@@ -84,9 +84,14 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 1. Resolve device
+	// 1. Resolve device. Explicitly removed devices are treated exactly like
+	// unknown devices: the Android heartbeat client maps 404 to server-side
+	// removal and clears/resets its enrollment state. This matches DNS
+	// authorization (which already rejects removed devices).
 	var studentID uuid.UUID
-	err = db.Pool.QueryRow(r.Context(), "SELECT student_id FROM devices WHERE id = $1", deviceID).Scan(&studentID)
+	err = db.Pool.QueryRow(r.Context(),
+		"SELECT student_id FROM devices WHERE id = $1 AND status <> 'removed'", deviceID,
+	).Scan(&studentID)
 	if err != nil {
 		http.Error(w, "device not found", http.StatusNotFound)
 		return
@@ -107,12 +112,23 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	// management/control contact: it refreshes last_management_checkin and
 	// recovers an offline device immediately. DNS traffic never writes this
 	// timestamp, so a working DNS tunnel cannot fake a heartbeat.
-	if _, err := db.Pool.Exec(r.Context(),
-		"UPDATE devices SET last_management_checkin = $1, last_ip = $2, os_version = COALESCE(NULLIF($3, ''), os_version), model = COALESCE(NULLIF($4, ''), model), name = COALESCE(NULLIF($5, ''), name), push_token = COALESCE(NULLIF($6, ''), push_token) WHERE id = $7",
+	//
+	// The predicate status <> 'removed' closes the race where the device is
+	// removed between step 1 and here: if the update affects zero rows the
+	// device became removed (or disappeared), so the request fails closed with
+	// the same 404 removal response and none of the side effects below run.
+	updateTag, err := db.Pool.Exec(r.Context(),
+		"UPDATE devices SET last_management_checkin = $1, last_ip = $2, os_version = COALESCE(NULLIF($3, ''), os_version), model = COALESCE(NULLIF($4, ''), model), name = COALESCE(NULLIF($5, ''), name), push_token = COALESCE(NULLIF($6, ''), push_token) WHERE id = $7 AND status <> 'removed'",
 		now, clientIP, req.OsVersion, req.Model, req.Name, req.PushToken, deviceID,
-	); err != nil {
+	)
+	if err != nil {
 		slog.Error("checkin: device update failed", "device_id", deviceID, "err", err)
 		http.Error(w, "device update unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if updateTag.RowsAffected() != 1 {
+		slog.Info("checkin: device disappeared or was removed before heartbeat update", "device_id", deviceID)
+		http.Error(w, "device not found", http.StatusNotFound)
 		return
 	}
 	ResolveOfflineAlert(r.Context(), deviceID, studentID)
