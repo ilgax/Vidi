@@ -685,3 +685,5 @@ B266|2026-08-10|the PKCS#12 regression test assumed a fourth Decode return value
 B267|2026-08-10|deployment-security pytest collection stopped because the local test environment did not have the declared bcrypt module|none
 B268|2026-08-10|admin deployment-security pytest collection loaded repository environment variables rejected as extra Settings fields before tests ran|none
 B269|2026-08-11|the enrollment warm-up guard inserted a new first database scan and broke the established explicit-grace silence test contract before checking DNS activity|V261
+B270|2026-08-11|golangci-lint revive rejected newly added Core control flow for redundant else and if-return branches|none
+B271|2026-08-11|Core race CI caught TestHandleTokenUpdate reading queryCount while the asynchronous TokenUpdate reconciliation worker was still updating it|V253

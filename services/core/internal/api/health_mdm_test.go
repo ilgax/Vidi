@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -46,7 +47,7 @@ func TestHandleHealth_DBDown(t *testing.T) {
 }
 
 func TestHandleTokenUpdate(t *testing.T) {
-	execCalled := false
+	var execCalled atomic.Bool
 	old := db.Pool
 	oldWait := waitForWebClipRetry
 	oldEnsure := ensureWebClipInstalledFunc
@@ -67,7 +68,7 @@ func TestHandleTokenUpdate(t *testing.T) {
 		waitForWebClipRetry = oldWait
 		ensureWebClipInstalledFunc = oldEnsure
 	}()
-	queryCount := 0
+	var queryCount atomic.Int32
 	// The web clip insurance path also enqueues; stub NanoMDM to a fake server.
 	oldURL := nanomdmApiUrl
 	nanomdmApiUrl = "http://127.0.0.1:1"
@@ -78,7 +79,7 @@ func TestHandleTokenUpdate(t *testing.T) {
 
 	db.Pool = &MockDB{
 		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
-			execCalled = true
+			execCalled.Store(true)
 			if !strings.Contains(sql, "UPDATE devices SET last_checkin") && !strings.Contains(sql, "INSERT INTO mdm_commands") &&
 				!strings.Contains(sql, "UPDATE mdm_commands") && !strings.Contains(sql, "repair_tokens") &&
 				!strings.Contains(sql, "pg_advisory_xact_lock") {
@@ -93,7 +94,7 @@ func TestHandleTokenUpdate(t *testing.T) {
 			return pgconn.NewCommandTag("UPDATE 1"), nil
 		},
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			queryCount++
+			queryCount.Add(1)
 			if strings.Contains(sql, "SELECT EXISTS") {
 				// pendingCommandExists sees no in-flight install.
 				return &MockRow{ScanFunc: func(dest ...any) error {
@@ -114,12 +115,6 @@ func TestHandleTokenUpdate(t *testing.T) {
 	if err := handleTokenUpdate(context.Background(), "test-udid"); err != nil {
 		t.Fatalf("handleTokenUpdate returned an error: %v", err)
 	}
-	if !execCalled {
-		t.Error("handleTokenUpdate should exec an UPDATE")
-	}
-	if queryCount < 1 {
-		t.Error("handleTokenUpdate should resolve the device id first")
-	}
 	select {
 	case <-webClipStarted:
 	case <-time.After(time.Second):
@@ -129,6 +124,12 @@ func TestHandleTokenUpdate(t *testing.T) {
 	case <-webClipDone:
 	case <-time.After(time.Second):
 		t.Error("TokenUpdate Web Clip reconciliation did not complete")
+	}
+	if !execCalled.Load() {
+		t.Error("handleTokenUpdate should exec an UPDATE")
+	}
+	if queryCount.Load() < 1 {
+		t.Error("handleTokenUpdate should resolve the device id first")
 	}
 }
 
