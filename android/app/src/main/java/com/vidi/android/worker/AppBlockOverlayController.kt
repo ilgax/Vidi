@@ -4,7 +4,10 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
+import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -13,6 +16,8 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.vidi.android.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal class AppBlockOverlayController(
     private val context: Context,
@@ -22,13 +27,32 @@ internal class AppBlockOverlayController(
     private var shownPackage: String? = null
     private var shownReason: String? = null
 
-    fun show(packageName: String, appLabel: String, reason: String) {
+    suspend fun show(
+        packageName: String,
+        appLabel: String,
+        reasonMessage: String,
+        availabilityMessage: String? = null,
+    ) = withContext(Dispatchers.Main.immediate) {
+        showOnMain(packageName, appLabel, reasonMessage, availabilityMessage)
+    }
+
+    suspend fun hide() = withContext(Dispatchers.Main.immediate) {
+        hideOnMain()
+    }
+
+    private fun showOnMain(
+        packageName: String,
+        appLabel: String,
+        reasonMessage: String,
+        availabilityMessage: String?,
+    ) {
         if (!Settings.canDrawOverlays(context)) {
-            hide()
+            hideOnMain()
             return
         }
-        if (shownPackage == packageName && shownReason == reason && root != null) return
-        hide()
+        val displayKey = listOf(reasonMessage, availabilityMessage.orEmpty()).joinToString("\u0000")
+        if (shownPackage == packageName && shownReason == displayKey && root != null) return
+        hideOnMain()
 
         val content = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -36,6 +60,7 @@ internal class AppBlockOverlayController(
             setPadding(48, 48, 48, 48)
             setBackgroundColor(Color.rgb(18, 18, 18))
             isFocusableInTouchMode = true
+            isClickable = true
             setOnKeyListener { _, keyCode, event ->
                 keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP
             }
@@ -59,11 +84,19 @@ internal class AppBlockOverlayController(
             gravity = Gravity.CENTER
         }, centeredParams())
         content.addView(TextView(context).apply {
-            text = context.getString(R.string.app_block_message)
+            text = reasonMessage
             setTextColor(Color.LTGRAY)
             textSize = 16f
             gravity = Gravity.CENTER
         }, centeredParams())
+        if (!availabilityMessage.isNullOrBlank()) {
+            content.addView(TextView(context).apply {
+                text = availabilityMessage
+                setTextColor(Color.LTGRAY)
+                textSize = 14f
+                gravity = Gravity.CENTER
+            }, centeredParams())
+        }
         content.addView(Button(context).apply {
             text = context.getString(R.string.app_block_go_home)
             setOnClickListener {
@@ -79,31 +112,56 @@ internal class AppBlockOverlayController(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_SECURE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             title = context.getString(R.string.app_block_title)
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
         }
-        runCatching { windowManager.addView(content, params) }
-            .onSuccess {
+        runCatching {
+            windowManager.addView(content, params)
+        }.onSuccess {
                 root = content
                 shownPackage = packageName
-                shownReason = reason
+                shownReason = displayKey
                 content.requestFocus()
+            }.onFailure { failure ->
+                Log.e(
+                    "AppBlockOverlay",
+                    "Failed to attach blocker package=$packageName reason=$displayKey",
+                    failure,
+                )
             }
     }
 
-    fun hide() {
+    private fun hideOnMain() {
         val current = root ?: return
+        val packageName = shownPackage
+        val reason = shownReason
         root = null
         shownPackage = null
         shownReason = null
-        runCatching { windowManager.removeView(current) }
+        runCatching {
+            windowManager.removeView(current)
+        }.onFailure { failure ->
+            Log.w(
+                "AppBlockOverlay",
+                "Failed to remove blocker package=$packageName reason=$reason",
+                failure,
+            )
+        }
     }
 
-    fun close() = hide()
+    fun close() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            hideOnMain()
+        } else {
+            Handler(Looper.getMainLooper()).post(::hideOnMain)
+        }
+    }
 
     private fun centeredParams(): LinearLayout.LayoutParams = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT,

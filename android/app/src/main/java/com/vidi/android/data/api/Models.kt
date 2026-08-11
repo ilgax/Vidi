@@ -75,6 +75,7 @@ data class AppBlockAttempt(
 @Serializable
 data class AppBlockAttemptAck(
     val committed_event_ids: List<String> = emptyList(),
+    val rejected_event_ids: List<String> = emptyList(),
 )
 
 @Serializable

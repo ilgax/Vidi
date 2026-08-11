@@ -12,6 +12,7 @@ import kotlinx.serialization.json.Json
 import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
 
@@ -23,6 +24,39 @@ internal data class AppBlockUsage(
 @Serializable
 private data class QuotaBucket(val usageMs: Long, val updatedAtEpochMs: Long)
 
+internal data class AppBlockQuotaSlice(
+    val date: LocalDate,
+    val weekStart: LocalDate,
+    val durationMs: Long,
+)
+
+private fun weekStart(date: LocalDate): LocalDate =
+    date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+
+internal fun splitAppBlockDuration(
+    startedAt: Instant,
+    durationMs: Long,
+    zone: ZoneId,
+): List<AppBlockQuotaSlice> {
+    if (durationMs <= 0L) return emptyList()
+
+    val slices = mutableListOf<AppBlockQuotaSlice>()
+    var cursor = startedAt
+    var remaining = durationMs
+    while (remaining > 0L) {
+        val local = cursor.atZone(zone)
+        val nextDay = local.toLocalDate().plusDays(1).atStartOfDay(zone).toInstant()
+        val untilBoundary = Duration.between(cursor, nextDay).toMillis()
+        val sliceMs = if (untilBoundary > 0L) minOf(remaining, untilBoundary) else remaining
+        if (sliceMs <= 0L) break
+        val date = local.toLocalDate()
+        slices += AppBlockQuotaSlice(date, weekStart(date), sliceMs)
+        cursor = cursor.plusMillis(sliceMs)
+        remaining -= sliceMs
+    }
+    return slices
+}
+
 internal class AppBlockQuotaStore(
     private val dataStore: DataStore<Preferences>,
 ) {
@@ -33,31 +67,30 @@ internal class AppBlockQuotaStore(
         val values = read()
         return AppBlockUsage(
             dailyMs = values[bucketKey(packageName, "day", local.toLocalDate().toString())]?.usageMs ?: 0L,
-            weeklyMs = values[bucketKey(packageName, "week", weekStart(local).toString())]?.usageMs ?: 0L,
+            weeklyMs = values[bucketKey(packageName, "week", weekStart(local.toLocalDate()).toString())]?.usageMs ?: 0L,
         )
     }
 
-    suspend fun add(packageName: String, startedAt: Instant, endedAt: Instant, zone: ZoneId) {
-        if (!endedAt.isAfter(startedAt)) return
+    suspend fun add(packageName: String, startedAt: Instant, durationMs: Long, zone: ZoneId) {
+        val slices = splitAppBlockDuration(startedAt, durationMs, zone)
+        if (slices.isEmpty()) return
         dataStore.edit { prefs ->
             val values = decode(prefs[DeviceStore.APP_BLOCK_QUOTA_USAGE])
-            var cursor = startedAt
-            while (cursor.isBefore(endedAt)) {
-                val local = cursor.atZone(zone)
-                val nextDay = local.toLocalDate().plusDays(1).atStartOfDay(zone).toInstant()
-                val sliceEnd = minOf(endedAt, nextDay)
-                val sliceMs = Duration.between(cursor, sliceEnd).toMillis()
-                if (sliceMs > 0L) {
-                    val keys = listOf(
-                        bucketKey(packageName, "day", local.toLocalDate().toString()),
-                        bucketKey(packageName, "week", weekStart(local).toString()),
-                    )
-                    keys.forEach { key ->
-                        val current = values[key]?.usageMs ?: 0L
-                        values[key] = QuotaBucket(current + sliceMs, endedAt.toEpochMilli())
+            val updatedAt = startedAt.plusMillis(durationMs).toEpochMilli()
+            slices.forEach { slice ->
+                val keys = listOf(
+                    bucketKey(packageName, "day", slice.date.toString()),
+                    bucketKey(packageName, "week", slice.weekStart.toString()),
+                )
+                keys.forEach { key ->
+                    val current = values[key]?.usageMs ?: 0L
+                    val updatedUsage = if (current >= Long.MAX_VALUE - slice.durationMs) {
+                        Long.MAX_VALUE
+                    } else {
+                        current + slice.durationMs
                     }
+                    values[key] = QuotaBucket(updatedUsage, updatedAt)
                 }
-                cursor = sliceEnd
             }
             val bounded = values.entries
                 .sortedByDescending { it.value.updatedAtEpochMs }
@@ -76,9 +109,6 @@ internal class AppBlockQuotaStore(
 
     private fun bucketKey(packageName: String, period: String, start: String): String =
         "$packageName|$period|$start"
-
-    private fun weekStart(local: java.time.ZonedDateTime) =
-        local.toLocalDate().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
 
     private companion object {
         const val MAX_BUCKETS = 512

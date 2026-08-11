@@ -81,4 +81,23 @@ class AppBlockPolicyEngineTest {
             ).reason,
         )
     }
+
+    @Test
+    fun availabilityForTemporaryBlockUsesThePolicyExpiry() {
+        val policy = AppBlockPolicy(
+            school_timezone = "Europe/Istanbul",
+            apps = listOf(
+                AppBlockAppPolicy(
+                    package_name = packageName,
+                    temporary_block_until = "2026-01-01T12:00:00Z",
+                ),
+            ),
+        )
+        val now = Instant.parse("2026-01-01T10:00:00Z")
+        val decision = AppBlockPolicyEngine.evaluate(policy, packageName, now)
+        assertEquals(
+            Instant.parse("2026-01-01T12:00:00Z"),
+            AppBlockPolicyEngine.nextAvailableAt(policy, packageName, decision, now, ZoneId.of("Europe/Istanbul")),
+        )
+    }
 }

@@ -2,9 +2,11 @@ package com.vidi.android.worker
 
 import com.vidi.android.data.api.AppBlockCurfew
 import com.vidi.android.data.api.AppBlockPolicy
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.temporal.TemporalAdjusters
 
 internal data class AppBlockDecision(
     val blocked: Boolean,
@@ -58,5 +60,45 @@ internal object AppBlockPolicyEngine {
             return previousDay in days
         }
         return false
+    }
+
+    internal fun nextAvailableAt(
+        policy: AppBlockPolicy,
+        packageName: String,
+        decision: AppBlockDecision,
+        now: Instant,
+        zone: ZoneId,
+    ): Instant? {
+        val app = policy.apps.firstOrNull { it.package_name == packageName } ?: return null
+        return when (decision.reason) {
+            "temporarily_blocked" -> app.temporary_block_until
+                ?.let { runCatching { Instant.parse(it) }.getOrNull() }
+                ?.takeIf { it.isAfter(now) }
+            "curfew" -> app.curfew?.let { curfewEndAt(it, now, zone) }
+            "daily_limit" -> now.atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant()
+            "weekly_limit" -> now.atZone(zone).toLocalDate()
+                .with(TemporalAdjusters.next(DayOfWeek.MONDAY))
+                .atStartOfDay(zone)
+                .toInstant()
+            else -> null
+        }
+    }
+
+    private fun curfewEndAt(curfew: AppBlockCurfew, now: Instant, zone: ZoneId): Instant? {
+        val local = now.atZone(zone)
+        val start = runCatching { LocalTime.parse(curfew.start) }.getOrNull() ?: return null
+        val end = runCatching { LocalTime.parse(curfew.end) }.getOrNull() ?: return null
+        val days = curfew.days.toSet()
+        if (days.isEmpty()) return null
+        val currentDay = local.dayOfWeek.value - 1
+        val endDate = when {
+            start == end && currentDay in days -> local.toLocalDate().plusDays(1)
+            start < end && currentDay in days &&
+                !local.toLocalTime().isBefore(start) && local.toLocalTime().isBefore(end) -> local.toLocalDate()
+            start > end && local.toLocalTime() >= start && currentDay in days -> local.toLocalDate().plusDays(1)
+            start > end && local.toLocalTime() < end && ((currentDay + 6) % 7) in days -> local.toLocalDate()
+            else -> return null
+        }
+        return endDate.atTime(end).atZone(zone).toInstant()
     }
 }

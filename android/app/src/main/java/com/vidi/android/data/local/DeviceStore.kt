@@ -305,12 +305,12 @@ class DeviceStore internal constructor(
     suspend fun pendingAppBlockAttempts(): List<AppBlockAttempt> =
         appBlockAttemptsFlow.first().take(AppBlockAttemptLedger.MAX_UPLOAD_ATTEMPTS)
 
-    suspend fun acknowledgeAppBlockAttempts(committedIds: Set<String>) {
-        if (committedIds.isEmpty()) return
+    suspend fun acknowledgeAppBlockAttempts(acknowledgedIds: Set<String>) {
+        if (acknowledgedIds.isEmpty()) return
         dataStore.edit { prefs ->
             val remaining = AppBlockAttemptLedger.acknowledge(
                 AppBlockAttemptLedger.decode(prefs[APP_BLOCK_ATTEMPTS]),
-                committedIds,
+                acknowledgedIds,
             )
             if (remaining.isEmpty()) {
                 prefs.remove(APP_BLOCK_ATTEMPTS)
