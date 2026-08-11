@@ -54,22 +54,6 @@ func healthyPageState(ctx context.Context, deviceID uuid.UUID, token string) fix
 		state.Status = RepairStatusManagementRemoved
 		return state
 	}
-	// Fresh cached state: if a recent ProfileList has verified every desired
-	// profile, the page opens on the healthy view without any MDM traffic.
-	if summaries, err := collectProfileSummaries(ctx, deviceID); err == nil {
-		allCurrent := len(summaries) > 0
-		for _, s := range summaries {
-			if s.State != profileStateCurrent {
-				allCurrent = false
-				break
-			}
-		}
-		if allCurrent {
-			state.Status = "healthy"
-			return state
-		}
-		state.Status = "checking"
-	}
 	// Otherwise the page opens in Checking state and the user can press Check
 	// Again; no automatic command is issued on page load.
 	return state

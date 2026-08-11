@@ -49,33 +49,17 @@ func TestHandleHealth_DBDown(t *testing.T) {
 func TestHandleTokenUpdate(t *testing.T) {
 	var execCalled atomic.Bool
 	old := db.Pool
-	oldWait := waitForWebClipRetry
-	oldEnsure := ensureWebClipInstalledFunc
-	webClipStarted := make(chan struct{}, 1)
-	webClipDone := make(chan struct{}, 1)
-	waitForWebClipRetry = func(_ context.Context, _ time.Duration) error {
+	oldReconcile := iosPostEnrollmentReconcileFunc
+	reconcileStarted := make(chan struct{}, 1)
+	reconcileDone := make(chan struct{}, 1)
+	iosPostEnrollmentReconcileFunc = func(context.Context, uuid.UUID, string, string) {
 		select {
-		case webClipStarted <- struct{}{}:
+		case reconcileStarted <- struct{}{}:
 		default:
 		}
-		return nil
+		close(reconcileDone)
 	}
-	ensureWebClipInstalledFunc = func(context.Context, uuid.UUID, string) error {
-		webClipDone <- struct{}{}
-		return nil
-	}
-	defer func() {
-		waitForWebClipRetry = oldWait
-		ensureWebClipInstalledFunc = oldEnsure
-	}()
-	var queryCount atomic.Int32
-	// The web clip insurance path also enqueues; stub NanoMDM to a fake server.
-	oldURL := nanomdmApiUrl
-	nanomdmApiUrl = "http://127.0.0.1:1"
-	defer func() { nanomdmApiUrl = oldURL }()
-	oldKey := nanomdmApiKey
-	nanomdmApiKey = "test-key"
-	defer func() { nanomdmApiKey = oldKey }()
+	defer func() { iosPostEnrollmentReconcileFunc = oldReconcile }()
 
 	db.Pool = &MockDB{
 		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
@@ -84,36 +68,18 @@ func TestHandleTokenUpdate(t *testing.T) {
 				(!strings.Contains(sql, "management_ready_at") || !strings.Contains(sql, "COALESCE(management_ready_at")) {
 				t.Errorf("TokenUpdate must set management readiness once for iOS: %s", sql)
 			}
-			if !strings.Contains(sql, "UPDATE devices SET last_checkin") && !strings.Contains(sql, "INSERT INTO mdm_commands") &&
-				!strings.Contains(sql, "UPDATE mdm_commands") && !strings.Contains(sql, "repair_tokens") &&
-				!strings.Contains(sql, "pg_advisory_xact_lock") {
-				t.Errorf("unexpected SQL: %s", sql)
-			}
-			if strings.Contains(sql, "INSERT INTO mdm_commands") {
-				return pgconn.NewCommandTag("INSERT 0 1"), nil
-			}
-			if strings.Contains(sql, "UPDATE mdm_commands") {
-				return pgconn.NewCommandTag("UPDATE 1"), nil
-			}
 			return pgconn.NewCommandTag("UPDATE 1"), nil
 		},
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			queryCount.Add(1)
-			if strings.Contains(sql, "SELECT EXISTS") {
-				// pendingCommandExists sees no in-flight install.
+			if strings.Contains(sql, "SELECT id, status, platform") {
 				return &MockRow{ScanFunc: func(dest ...any) error {
-					*dest[0].(*bool) = false
-					return nil
-				}}
-			}
-			return &MockRow{ScanFunc: func(dest ...any) error {
-				if strings.Contains(sql, "FROM devices WHERE udid") {
 					*dest[0].(*uuid.UUID) = uuid.New()
 					*dest[1].(*string) = "active"
 					*dest[2].(*string) = "ios"
-				}
-				return nil
-			}}
+					return nil
+				}}
+			}
+			return &MockRow{}
 		},
 	}
 	defer func() { db.Pool = old }()
@@ -122,20 +88,17 @@ func TestHandleTokenUpdate(t *testing.T) {
 		t.Fatalf("handleTokenUpdate returned an error: %v", err)
 	}
 	select {
-	case <-webClipStarted:
+	case <-reconcileStarted:
 	case <-time.After(time.Second):
-		t.Error("TokenUpdate should start bounded Web Clip reconciliation")
+		t.Error("TokenUpdate should start the bounded iOS post-enrollment reconciliation")
 	}
 	select {
-	case <-webClipDone:
+	case <-reconcileDone:
 	case <-time.After(time.Second):
-		t.Error("TokenUpdate Web Clip reconciliation did not complete")
+		t.Error("TokenUpdate post-enrollment reconciliation did not complete")
 	}
 	if !execCalled.Load() {
 		t.Error("handleTokenUpdate should exec an UPDATE")
-	}
-	if queryCount.Load() < 1 {
-		t.Error("handleTokenUpdate should resolve the device id first")
 	}
 }
 

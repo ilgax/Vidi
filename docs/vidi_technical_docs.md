@@ -33,7 +33,7 @@ All high-frequency, latency-sensitive paths run in the Go **Core** service:
 * **`POST /api/mdm/event`** — NanoMDM webhook handler (Authenticate, TokenUpdate, Connect, CheckOut, and MDM command results correlated by CommandUUID)
 * **`GET /api/ws`** — WebSocket connections with JWT Bearer token auth and user active-status verification via query param
 * **`GET /api/mdm/profile/{token}`** — iOS `.mobileconfig` enrollment profile generation (MDM + managed DoH + PKCS#12 identity in one manually installed profile; `SignMessage` omitted for cert-header auth)
-* **Public Fix Issue page** — `GET /fix-issue/{token}` (Web Clip target), `POST /fix-issue/api/jobs`, `GET /fix-issue/api/jobs/{id}` — device-scoped repair workflow for the MDM-installed Vidi Web Clip
+* **Public Fix Issue page** — `GET /fix-issue/{token}`, `POST /fix-issue/api/jobs`, `GET /fix-issue/api/jobs/{id}` — device-scoped repair workflow backend
 * **Teacher iOS endpoints** — `POST /api/teacher/devices/{id}/ios/refresh`, `.../ios/apps/refresh`, `.../ios/reconcile`, `GET .../ios/apps`
 * **Background monitor** — 1-minute scan loop: checks device removal timeouts, scores DNS silence, pokes silent devices (iOS APNS via NanoMDM, Android FCM via local Firebase Admin SDK)
 * **Scoring engine** — inline on every checkin/DNS-log/MDM-connect: IP type analysis, foreign country detection, DNS silence during active hours, and idempotent prior-alert stacking. Alerts fire in-process, broadcast instantly via WebSocket, and push via Firebase Admin SDK.

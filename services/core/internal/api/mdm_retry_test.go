@@ -9,33 +9,29 @@ import (
 	"github.com/google/uuid"
 )
 
-func TestRetryWebClipInstallationRetriesOnlyTransientEnqueueErrors(t *testing.T) {
-	oldWait := waitForWebClipRetry
-	oldEnsure := ensureWebClipInstalledFunc
-	defer func() {
-		waitForWebClipRetry = oldWait
-		ensureWebClipInstalledFunc = oldEnsure
-	}()
+func TestRetryIOSBootstrapRetriesOnlyTransientEnqueueErrors(t *testing.T) {
+	oldWait := waitForMDMRetry
+	defer func() { waitForMDMRetry = oldWait }()
 
 	var delays []time.Duration
-	waitForWebClipRetry = func(_ context.Context, delay time.Duration) error {
+	waitForMDMRetry = func(_ context.Context, delay time.Duration) error {
 		delays = append(delays, delay)
 		return nil
 	}
-	attempts := 0
-	ensureWebClipInstalledFunc = func(context.Context, uuid.UUID, string) error {
-		attempts++
-		if attempts < 3 {
+	origBootstrap := retryBootstrapFunc
+	defer func() { retryBootstrapFunc = origBootstrap }()
+
+	failures := 2
+	retryBootstrapFunc = func(context.Context, uuid.UUID, string) error {
+		if failures > 0 {
+			failures--
 			return errTransientNanoEnqueue
 		}
 		return nil
 	}
 
-	if err := retryWebClipInstallation(context.Background(), uuid.New(), "enrollment"); err != nil {
+	if err := retryIOSBootstrap(context.Background(), uuid.New(), "enrollment"); err != nil {
 		t.Fatalf("retry returned error: %v", err)
-	}
-	if attempts != 3 {
-		t.Fatalf("attempts = %d, want 3", attempts)
 	}
 	wantDelays := []time.Duration{0, 2 * time.Second, 10 * time.Second}
 	if len(delays) != len(wantDelays) {
@@ -48,23 +44,21 @@ func TestRetryWebClipInstallationRetriesOnlyTransientEnqueueErrors(t *testing.T)
 	}
 }
 
-func TestRetryWebClipInstallationStopsOnPermanentError(t *testing.T) {
-	oldWait := waitForWebClipRetry
-	oldEnsure := ensureWebClipInstalledFunc
-	defer func() {
-		waitForWebClipRetry = oldWait
-		ensureWebClipInstalledFunc = oldEnsure
-	}()
+func TestRetryIOSBootstrapStopsOnPermanentError(t *testing.T) {
+	oldWait := waitForMDMRetry
+	defer func() { waitForMDMRetry = oldWait }()
+	waitForMDMRetry = func(_ context.Context, _ time.Duration) error { return nil }
 
-	attempts := 0
-	waitForWebClipRetry = func(_ context.Context, _ time.Duration) error { return nil }
+	origBootstrap := retryBootstrapFunc
+	defer func() { retryBootstrapFunc = origBootstrap }()
 	permanent := errors.New("profile build failed")
-	ensureWebClipInstalledFunc = func(context.Context, uuid.UUID, string) error {
+	attempts := 0
+	retryBootstrapFunc = func(context.Context, uuid.UUID, string) error {
 		attempts++
 		return permanent
 	}
 
-	if err := retryWebClipInstallation(context.Background(), uuid.New(), "enrollment"); !errors.Is(err, permanent) {
+	if err := retryIOSBootstrap(context.Background(), uuid.New(), "enrollment"); !errors.Is(err, permanent) {
 		t.Fatalf("retry error = %v, want permanent error", err)
 	}
 	if attempts != 1 {

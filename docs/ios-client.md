@@ -3,15 +3,15 @@
 Vidi's iOS client is **not a native iOS application**. There is no Xcode
 project, no Swift, no App Store app, no VPN, and nothing runs in the
 background on the student's iPhone except Apple's own MDM/APNs machinery.
-Everything else lives on the Vidi server.
+Everything else lives on the Vidi server. (A native iOS app is planned and
+will own the student-facing repair/status UI; the server-side Fix Issue
+backend it may use is described below.)
 
 The client consists of:
 
 1. a manually installed enrollment `.mobileconfig` (the bootstrap profile),
 2. NanoMDM (the Apple MDM protocol server),
-3. MDM-installed Vidi configuration profiles (the "Vidi Repair Web Clip"),
-4. a lightweight student-facing "Fix Issue" Web Clip,
-5. server-side MDM inventory and reconciliation.
+3. server-side MDM inventory and reconciliation.
 
 This document describes the architecture, the security model, and the exact
 manual steps required to verify a first real-device enrollment.
@@ -51,8 +51,8 @@ unsupervised iOS. Vidi deliberately keeps the managed DNS configuration in
 **this** profile rather than pushing it later through MDM: on unsupervised
 devices Apple's encrypted-DNS payload behaves differently depending on
 installation method, and the manually installed combined profile is the
-correct place for the main DNS configuration. Nothing else (policies, web
-clips, restrictions) goes into the bootstrap profile.
+correct place for the main DNS configuration. Nothing else (policies,
+restrictions) goes into the bootstrap profile.
 
 `ProhibitDisablement` is **not** set anywhere — it requires supervision and
 Vidi supports ordinary unsupervised profile-based Device Enrollment only.
@@ -63,19 +63,17 @@ device UUID and also retains the existing signed `X-Device-ID` path for Android
 clients. It accepts both RFC 8484 POST `application/dns-message` and GET
 `?dns=<base64url-without-padding>` requests.
 
-## 2. Which profiles are MDM-managed
+## 2. MDM-managed profiles
 
-After the device completes Authenticate + TokenUpdate, Vidi installs extra
-profiles **through NanoMDM** (never inside the bootstrap profile). The first
-managed profile is:
+Vidi no longer installs any extra managed profile on iOS. The only profile on
+the device is the manually installed bootstrap profile (MDM + identity +
+managed DoH); reconciliation/repair never touches it.
 
-- `com.vidi.repair.webclip` — the "Fix Issue" Web Clip
-  (`com.apple.webClip.managed`, label "Vidi", FullScreen, Precomposed,
-  IsRemovable=false, with Vidi's square PNG icon embedded, pointing at a
-  per-device repair URL carrying a scoped capability token).
-
-Future profiles (e.g. a web filter or managed Wi-Fi) plug into the same
-trusted desired-profile registry, but none are implemented yet.
+The front-end for the repair workflow is the public Fix Issue page
+(`/fix-issue/{token}` — see §7), which serves the same-origin static assets
+in `services/core/internal/api/assets` (`vidi.css`, `vidi.js`). A device
+opens it by navigating to the per-device repair URL; the previous
+home-screen launcher (a managed Web Clip) has been removed.
 
 ## 3. Why managed DNS stays in the original manual profile
 
@@ -123,10 +121,11 @@ Equivalent pending commands for the same device/purpose are suppressed
 (`SELECT EXISTS ... state IN ('queued','pending','not_now')`), so a repair
 flow never double-installs a profile.
 
-The initial Web Clip enqueue is retried at most four times (immediately, then
-after 2 s, 10 s, and 30 s), and only transient NanoMDM transport/status errors
-are retried. A `push_error` from NanoMDM leaves the command pending for the
-next device check-in; a `command_error` fails the command.
+The initial DeviceInformation/ProfileList enqueue after enrollment is
+retried at most four times (immediately, then after 2 s, 10 s, and 30 s),
+and only transient NanoMDM transport/status errors are retried. A
+`push_error` from NanoMDM leaves the command pending for the next device
+check-in; a `command_error` fails the command.
 
 Supported commands: `InstallProfile`, `RemoveProfile`, `ProfileList`,
 `DeviceInformation`, `InstalledApplicationList`, `DeviceLock`.
@@ -150,10 +149,9 @@ migration ledger `publish_schema_migrations`):
   snapshot per device (bundle id, name, version, capture time).
 - `repair_tokens` — SHA-256 hashes of per-device repair capability tokens.
   The active raw token can also be recovered from the latest persisted
-  InstallProfile plist because that URL must be reused during reconciliation;
-  older terminal Web Clip command bodies are scrubbed after a successful
-  install. Command bodies are sensitive server-side data, are not public API
-  output, and are never logged.
+  InstallProfile plist because that URL may be reused during reconciliation.
+  Command bodies are sensitive server-side data, are not public API output,
+  and are never logged.
 - `repair_jobs` — the Fix Issue workflow state machine.
 
 The SQLAlchemy models in `services/admin/app/models/mdm.py` mirror these
@@ -188,33 +186,30 @@ carry `PayloadIdentifier`, `PayloadDisplayName`, `PayloadUUID`, and
 clearing stored inventory. RemoveProfile uses `Identifier` with
 `RequestType=RemoveProfile` and does not include `PayloadUUID`.
 
-## 7. Fix Issue Web Clip flow
+## 7. Fix Issue flow
 
-The managed Web Clip stores a URL of the form
+The Fix Issue page is reached at
 
 ```
 https://panel.umitylmz.com/fix-issue/<repair-token>
 ```
 
-Opening it never triggers MDM traffic. The page shows, from the *cached*
-profile inventory, either "Everything is working" or "Checking…". Only
-pressing **Check Again / Fix Issue** creates a repair job:
+Opening it never triggers MDM traffic. The page opens on the Checking state
+and only pressing **Check Again / Fix Issue** creates a repair job:
 
 1. `POST /fix-issue/api/jobs` (token-authenticated) creates the job.
-2. Vidi requests `ProfileList`; its cached health is trusted for 15 minutes,
-   while minimal `DeviceInformation` is requested only when the inventory is
-   older than 24 hours. InstalledApplicationList remains on-demand only.
-3. the job polls until the acknowledging webhook re-evaluates the desired
+2. Vidi requests `ProfileList`; minimal `DeviceInformation` is requested only
+   when the inventory is older than 24 hours. InstalledApplicationList stays
+   on-demand only.
+3. the job polls until the acknowledging webhook re-evaluates the device's
    profile state,
-4. missing/outdated profiles are reinstalled through NanoMDM,
-5. the page polls `GET /fix-issue/api/jobs/{id}` every 1.5 s and stops after
+4. the page polls `GET /fix-issue/api/jobs/{id}` every 1.5 s and stops after
    the job becomes terminal or reaches the 90 s timeout.
 
 Results: `healthy`, `repairing`, `repaired`, `manual_action_required`,
-`device_unreachable`, `management_removed`, `error`. The page shows only the
-three minimal states; when iOS requires user interaction (e.g. the profile
-cannot be reinstalled automatically), it returns `manual_action_required`
-with concise Settings instructions. The browser never talks to NanoMDM.
+`device_unreachable`, `management_removed`, `error`. When iOS requires user
+interaction, the job returns `manual_action_required` with concise Settings
+instructions. The browser never talks to NanoMDM.
 
 ## 8. Unsupervised limitations
 
@@ -233,8 +228,7 @@ with concise Settings instructions. The browser never talks to NanoMDM.
 - 32 random bytes per device (`RawURLEncoding`), indexed by a SHA-256 hex hash
   in `repair_tokens`; the active token is also present in the latest
   InstallProfile command body so reconciliation can reuse the URL already on
-  the device. Older terminal Web Clip bodies are scrubbed, and command
-  storage is sensitive server-side data.
+  the device. Command storage is sensitive server-side data.
 - Scoped to exactly one device: the token resolves only that device's
   repair status and can create repair jobs for that device.
 - It cannot read teacher information, enumerate devices, lock/unlock, alter
@@ -242,7 +236,7 @@ with concise Settings instructions. The browser never talks to NanoMDM.
 - Revocable and rate-limited by the device-based limiter; reconciliation does
   not rotate a recoverable active token or invalidate the URL already on the
   device.
-- Because the Web Clip URL is user-inspectable, the token is treated as
+- Because the repair URL is user-inspectable, the token is treated as
   user-visible and grants only this minimal repair surface.
 
 ## 10. Teacher-side iOS status
@@ -285,14 +279,13 @@ or use the development setup with the development CA).
 2. On the device, open Safari at
    `https://panel.umitylmz.com/api/mdm/profile/{token}`.
 3. Install and trust the Vidi profile. The device performs Authenticate and
-   TokenUpdate; Vidi's webhook creates the device row and enqueues the Web
-   Clip install.
+   TokenUpdate; Vidi's webhook creates the device row and enqueues the
+   DeviceInformation / ProfileList bootstrap reports.
 4. Verify `mdm_commands` rows (`state=pending`), then after the device
-   checks in, `state=acknowledged` and `mdm_profiles` shows the web clip.
-   On the device: Settings → General → VPN & Device Management shows Vidi
-   (MDM) and the "Vidi" Web Clip appears on the home screen.
-5. The Fix Issue page opens and shows "Everything is working" from cached
-   state.
+   checks in, `state=acknowledged`.
+   On the device: Settings → General → VPN & Device Management shows the
+   Vidi enrollment profile.
+5. Open the per-device Fix Issue URL; the page opens on the Checking state.
 
 ### Verifying InstallProfile / ProfileList / DeviceInformation round trips
 
@@ -301,16 +294,6 @@ or use the development setup with the development CA).
   section updates `inventory_timestamp` and `profiles`.
 - Issue "Refresh Installed Apps"; the on-demand list appears under the iOS
   section.
-
-### Verifying profile reconciliation
-
-- Delete the Web Clip profile manually (Settings → VPN & Device Management →
-  remove the Vidi profile — this triggers CheckOut; remove only the Web Clip,
-  which does not trigger CheckOut is not possible on real iOS for managed
-  profiles; instead test reconciliation by changing the Vidi desired revision
-  in the registry or by removing the row via SQL and pressing Reconcile).
-- The repair workflow reinstalls it; `mdm_profiles` flips back after the
-  next acknowledged InstallProfile.
 
 ### Verifying CheckOut / removal alerts
 
@@ -329,4 +312,4 @@ or use the development setup with the development CA).
 - `NANOMDM_WEBHOOK_KEY` — webhook HMAC shared secret (fail-closed).
 - `FIX_ISSUE_PUBLIC_BASE` (optional) — default
   `https://panel.umitylmz.com`; set to the dev gateway URL in development so
-  the Web Clip points at the local stack.
+  the Fix Issue URL points at the local stack.

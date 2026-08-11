@@ -162,27 +162,9 @@ func completeCommand(ctx context.Context, cmd mdmCommandRow, status, message str
 	if err := updateCommandState(ctx, cmd.CommandUUID, CommandStateAcked, message); err != nil {
 		return err
 	}
-	switch cmd.Purpose {
-	case CommandPurposeWebClipInstall:
-		if err := setProfileInstalled(ctx, cmd.DeviceID, cmd.ProfileIdentifier, true, cmd.DesiredRevision); err != nil {
-			return err
-		}
-		if err := pruneHistoricalWebClipPlists(ctx, cmd.DeviceID, cmd.CommandUUID); err != nil {
-			return err
-		}
-		if _, err := enqueueCommand(ctx, cmd.DeviceID, cmd.EnrollmentID,
-			ProfileListCommandPlist(), CommandPurposeProfileList, "",
-		); err != nil && err != errCommandDuplicatePending {
-			return fmt.Errorf("queue profile verification: %w", err)
-		}
-		return nil
-	case CommandPurposeWebClipRemove:
-		return setProfileInstalled(ctx, cmd.DeviceID, cmd.ProfileIdentifier, false, 0)
-	default:
-		// Inventory and profile-list reporting are handled by the follow-up
-		// persistence below; no additional column state changes here.
-		return nil
-	}
+	// Inventory and profile-list reporting are handled by the follow-up
+	// persistence below; no additional column state changes here.
+	return nil
 }
 
 // parseCommandReport decodes the Base64 raw payload (a full command-report
@@ -214,17 +196,7 @@ func parseCommandReport(rawBase64 string) (commandReport, error) {
 
 // failCommand records a device-reported Error state.
 func failCommand(ctx context.Context, cmd mdmCommandRow, message string) error {
-	if err := updateCommandState(ctx, cmd.CommandUUID, CommandStateFailed, message); err != nil {
-		return err
-	}
-	if cmd.Purpose != CommandPurposeWebClipInstall && cmd.Purpose != CommandPurposeWebClipRemove {
-		return nil
-	}
-	jobID, err := activeRepairJob(ctx, cmd.DeviceID)
-	if err != nil || jobID == uuid.Nil {
-		return err
-	}
-	return updateRepairJob(ctx, jobID, RepairStatusManualActionRequired, "manual action is required")
+	return updateCommandState(ctx, cmd.CommandUUID, CommandStateFailed, message)
 }
 
 // recordNotNow persists a device-reported NotNow without treating it as
@@ -344,7 +316,7 @@ func ackFollowUpWithDB(ctx context.Context, pool db.DB, cmd mdmCommandRow, repor
 }
 
 // ackFollowUp persists whatever inventory the acknowledged command produced
-// and then re-evaluates Vidi's desired profile state for the device.
+// and then re-evaluates the device's installed-profile state.
 func ackFollowUp(ctx context.Context, cmd mdmCommandRow, report commandReport) error {
 	switch cmd.RequestType {
 	case "DeviceInformation":
@@ -381,13 +353,6 @@ func persistProfilesFromReport(ctx context.Context, deviceID uuid.UUID, profiles
 		seen[p.Identifier] = true
 		if err := upsertReportedProfile(ctx, deviceID, p); err != nil {
 			return err
-		}
-	}
-	for _, desired := range desiredProfiles() {
-		if !seen[desired.Identifier] {
-			if err := markProfileListAbsent(ctx, deviceID, desired.Identifier); err != nil {
-				return err
-			}
 		}
 	}
 	// Anything tracked but absent from the latest report is treated as removed.
@@ -455,26 +420,6 @@ func upsertReportedProfile(ctx context.Context, deviceID uuid.UUID, p reportedPr
 	return nil
 }
 
-func markProfileListAbsent(ctx context.Context, deviceID uuid.UUID, identifier string) error {
-	_, err := dbForContext(ctx).Exec(ctx,
-		`INSERT INTO mdm_profiles (device_id, identifier, installed, desired_revision, last_profile_list_at, removed_at)
-		 VALUES ($1, $2, false, 0, now(), now())
-		 ON CONFLICT (device_id, identifier) DO UPDATE
-		 SET installed = false,
-		     desired_revision = 0,
-		     observed_payload_identifier = NULL,
-		     observed_payload_uuid = NULL,
-		     observed_payload_version = NULL,
-		     last_profile_list_at = now(),
-		     removed_at = now()`,
-		deviceID, identifier,
-	)
-	if err != nil {
-		return fmt.Errorf("mark profile absent from ProfileList: %w", err)
-	}
-	return nil
-}
-
 func setProfileInstalled(ctx context.Context, deviceID uuid.UUID, identifier string, installed bool, desiredRevision int64) error {
 	_, err := dbForContext(ctx).Exec(ctx,
 		`INSERT INTO mdm_profiles (device_id, identifier, installed, desired_revision, installed_at)
@@ -491,23 +436,6 @@ func setProfileInstalled(ctx context.Context, deviceID uuid.UUID, identifier str
 	)
 	if err != nil {
 		return fmt.Errorf("set profile installed state: %w", err)
-	}
-	return nil
-}
-
-// pruneHistoricalWebClipPlists removes old terminal command bodies after a
-// successful install while retaining the latest command needed to recover the
-// active capability URL. Command metadata and NanoMDM correlation remain.
-func pruneHistoricalWebClipPlists(ctx context.Context, deviceID, keep uuid.UUID) error {
-	_, err := dbForContext(ctx).Exec(ctx,
-		`UPDATE mdm_commands
-		 SET plist = ''
-		 WHERE device_id = $1 AND purpose = $2 AND command_uuid <> $3
-		   AND state IN ($4, $5) AND plist <> ''`,
-		deviceID, CommandPurposeWebClipInstall, keep, CommandStateAcked, CommandStateFailed,
-	)
-	if err != nil {
-		return fmt.Errorf("prune historical Web Clip command bodies: %w", err)
 	}
 	return nil
 }
