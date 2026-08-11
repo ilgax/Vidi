@@ -45,6 +45,37 @@ func TestDNSWarmupActive_UsesManagementReadyAtForIOS(t *testing.T) {
 	}
 }
 
+func TestDNSStateForActivityRequiresFreshDNS(t *testing.T) {
+	now := time.Date(2026, 8, 11, 12, 0, 0, 0, time.UTC)
+	readyAt := now.Add(-time.Hour)
+	insideWarmup := now.Add(-5 * time.Minute)
+
+	cases := []struct {
+		name     string
+		activity dnsActivityInfo
+		readyAt  *time.Time
+		want     string
+	}{
+		{name: "recent activity is healthy", activity: dnsActivityInfo{lastActivity: ptrTime(now.Add(-5 * time.Minute)), fresh: true}, readyAt: &readyAt, want: "healthy"},
+		{name: "stale activity is missing", activity: dnsActivityInfo{lastActivity: ptrTime(now.Add(-30 * time.Minute))}, readyAt: &readyAt, want: "missing"},
+		{name: "no activity during warmup waits", activity: dnsActivityInfo{}, readyAt: &insideWarmup, want: "waiting"},
+		{name: "no activity after warmup is missing", activity: dnsActivityInfo{}, readyAt: &readyAt, want: "missing"},
+		{name: "stale history during warmup still waits", activity: dnsActivityInfo{lastActivity: ptrTime(now.Add(-30 * time.Minute))}, readyAt: &insideWarmup, want: "waiting"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := dnsStateForActivity(tc.activity, dnsGraceInfo{
+				platform:          "ios",
+				managementReadyAt: tc.readyAt,
+				enrolledAt:        now.Add(-time.Hour),
+			}, now, 20)
+			if got != tc.want {
+				t.Fatalf("dnsStateForActivity() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func ptrTime(value time.Time) *time.Time {
 	return &value
 }

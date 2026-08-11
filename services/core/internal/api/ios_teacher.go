@@ -91,19 +91,15 @@ func attachIOSStatus(ctx context.Context, d *deviceResponse) {
 	} else {
 		ios.AppsState = latestMDMRequestState(ctx, deviceID, []string{"InstalledApplicationList"})
 	}
-	var dnsAt *time.Time
-	if err := dbForContext(ctx).QueryRow(ctx,
-		"SELECT MAX(queried_at) FROM dns_logs WHERE device_id = $1", deviceID,
-	).Scan(&dnsAt); err == nil && dnsAt != nil {
-		ios.DNSLastActivity = dnsAt
-		ios.DNSState = "healthy"
+	grace := maxGracePeriod(d.GracePeriodMins)
+	activity, activityErr := loadRecentDNSActivity(ctx, deviceID, grace)
+	ios.DNSLastActivity = activity.lastActivity
+	graceInfo, graceErr := loadDNSGraceInfo(ctx, deviceID)
+	if activityErr != nil || graceErr != nil {
+		// A database read failure must never manufacture a healthy DNS state.
+		ios.DNSState = "waiting"
 	} else {
-		graceInfo, graceErr := loadDNSGraceInfo(ctx, deviceID)
-		if graceErr != nil || dnsWarmupActive(graceInfo, time.Now(), d.GracePeriodMins) {
-			ios.DNSState = "waiting"
-		} else {
-			ios.DNSState = "missing"
-		}
+		ios.DNSState = dnsStateForActivity(activity, graceInfo, time.Now(), grace)
 	}
 	if d.Status == "removed" {
 		ios.MdmState = "removed"

@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"core/internal/db"
@@ -185,21 +186,18 @@ func HandleMdmEvent(w http.ResponseWriter, r *http.Request) {
 		}
 		processErr = handleTokenUpdate(ctx, udid)
 	case "mdm.Connect":
-		// Command results (mdm.Connect with an acknowledge_event carrying a
-		// non-empty command_uuid) are parsed against the raw payload; Idle
-		// heartbeats and other events without that identifier use the check-in
-		// path even when NanoMDM includes raw payload data.
-		if event.isCommandResult() {
-			if udid == "" {
-				http.Error(w, "missing command-result enrollment identity", http.StatusBadRequest)
-				return
-			}
-			processErr = handleAcknowledge(ctx, raw, udid)
-		} else if udid == "" {
+		if udid == "" {
 			http.Error(w, "missing device identifier", http.StatusBadRequest)
 			return
-		} else {
-			processErr = handleConnect(ctx, udid, requestClientIP(r))
+		}
+		// Every valid Connect is first resolved to its Vidi iOS enrollment and
+		// recorded as a contact. This intentionally precedes command-result
+		// parsing so malformed, unknown, or failed command reports cannot erase
+		// the device contact established by the authenticated webhook.
+		var contact iosConnectContact
+		contact, processErr = handleConnect(ctx, udid)
+		if processErr == nil && !contact.removed && event.isCommandResult() {
+			processErr = handleAcknowledge(ctx, raw, udid)
 		}
 	case "mdm.CheckOut":
 		if udid == "" {
@@ -369,10 +367,10 @@ func handleAuthenticate(ctx context.Context, udid string, events ...*MdmEnrollme
 
 func handleTokenUpdate(ctx context.Context, udid string) error {
 	var deviceID uuid.UUID
-	var deviceStatus string
+	var deviceStatus, platform string
 	err := db.Pool.QueryRow(ctx,
-		`SELECT id, status FROM devices WHERE udid = $1`, udid,
-	).Scan(&deviceID, &deviceStatus)
+		`SELECT id, status, platform FROM devices WHERE udid = $1`, udid,
+	).Scan(&deviceID, &deviceStatus, &platform)
 	if err != nil {
 		return fmt.Errorf("find device for token update: %w", err)
 	}
@@ -392,21 +390,9 @@ func handleTokenUpdate(ctx context.Context, udid string) error {
 		return fmt.Errorf("update token heartbeat: device not found")
 	}
 
-	// Once the device has completed the initial TokenUpdate, ensure the
-	// Vidi Repair Web Clip profile is installed through NanoMDM. The install
-	// is a separate managed profile, never part of the bootstrap profile.
-	pool := dbForContext(ctx)
-	SafeGo(func() {
-		bgCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-		defer cancel()
-		bgCtx = withDBPool(bgCtx, pool)
-		if err := retryIOSBootstrap(bgCtx, deviceID, udid); err != nil {
-			slog.Warn("mdm tokenupdate: iOS bootstrap did not complete", "device_id", deviceID, "enrollment_id", udid, "err", err)
-		}
-		if err := retryWebClipInstallation(bgCtx, deviceID, udid); err != nil {
-			slog.Warn("mdm tokenupdate: web clip installation did not complete", "device_id", deviceID, "err", err)
-		}
-	})
+	if platform == "ios" {
+		scheduleIOSPostEnrollmentReconcile(ctx, deviceID, udid, "TokenUpdate")
+	}
 
 	return nil
 }
@@ -415,6 +401,55 @@ var iosBootstrapCommandStates = []string{
 	CommandStateQueued,
 	CommandStatePending,
 	CommandStateNotNow,
+}
+
+type iosConnectContact struct {
+	deviceID  uuid.UUID
+	studentID uuid.UUID
+	removed   bool
+}
+
+type iosPostEnrollmentKey struct {
+	deviceID     uuid.UUID
+	enrollmentID string
+}
+
+// A Connect heartbeat can arrive much more frequently than the bounded
+// reconciliation worker completes. This map suppresses duplicate process-local
+// workers only; command/profile state in PostgreSQL remains the correctness
+// authority across processes and restarts.
+var iosPostEnrollmentInFlight sync.Map
+
+var iosPostEnrollmentReconcileFunc = runIOSPostEnrollmentReconcile
+
+func runIOSPostEnrollmentReconcile(ctx context.Context, deviceID uuid.UUID, enrollmentID, source string) {
+	if err := retryIOSBootstrap(ctx, deviceID, enrollmentID); err != nil {
+		slog.Warn("mdm post-enrollment: iOS bootstrap did not complete", "source", source, "device_id", deviceID, "enrollment_id", enrollmentID, "err", err)
+	}
+	if err := retryWebClipInstallation(ctx, deviceID, enrollmentID); err != nil {
+		slog.Warn("mdm post-enrollment: web clip installation did not complete", "source", source, "device_id", deviceID, "enrollment_id", enrollmentID, "err", err)
+	}
+}
+
+// scheduleIOSPostEnrollmentReconcile runs the shared bounded recovery path for
+// both TokenUpdate and Connect. The database-backed command/profile checks make
+// the operation idempotent, while the in-flight key prevents every heartbeat
+// from creating another long-lived worker in this process.
+func scheduleIOSPostEnrollmentReconcile(ctx context.Context, deviceID uuid.UUID, enrollmentID, source string) {
+	key := iosPostEnrollmentKey{deviceID: deviceID, enrollmentID: enrollmentID}
+	if _, loaded := iosPostEnrollmentInFlight.LoadOrStore(key, struct{}{}); loaded {
+		return
+	}
+
+	pool := dbForContext(ctx)
+	worker := iosPostEnrollmentReconcileFunc
+	SafeGo(func() {
+		defer iosPostEnrollmentInFlight.Delete(key)
+		bgCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		bgCtx = withDBPool(bgCtx, pool)
+		worker(bgCtx, deviceID, enrollmentID, source)
+	})
 }
 
 // ensureIOSBootstrap queues the minimum post-enrollment reports. The persisted
@@ -565,22 +600,43 @@ func retryWebClipInstallation(ctx context.Context, deviceID uuid.UUID, enrollmen
 	return lastErr
 }
 
-func handleConnect(ctx context.Context, udid string, _ string) error {
+func handleConnect(ctx context.Context, udid string) (iosConnectContact, error) {
+	var contact iosConnectContact
 	var deviceID, studentID uuid.UUID
-	err := db.Pool.QueryRow(ctx, "SELECT id, student_id FROM devices WHERE udid = $1", udid).Scan(&deviceID, &studentID)
+	var platform, status string
+	err := db.Pool.QueryRow(ctx,
+		"SELECT id, student_id, platform, status FROM devices WHERE udid = $1", udid,
+	).Scan(&deviceID, &studentID, &platform, &status)
 	if err != nil {
-		return fmt.Errorf("find connected device: %w", err)
+		return contact, fmt.Errorf("find connected device: %w", err)
+	}
+	if platform != "ios" {
+		return contact, fmt.Errorf("connected device is not iOS")
+	}
+	contact.deviceID = deviceID
+	contact.studentID = studentID
+	if status == "removed" {
+		contact.removed = true
+		return contact, nil
 	}
 
 	now := time.Now()
-	tag, err := db.Pool.Exec(ctx, "UPDATE devices SET last_checkin = $1 WHERE id = $2", now, deviceID)
+	tag, err := db.Pool.Exec(ctx,
+		"UPDATE devices SET last_checkin = $1, management_ready_at = COALESCE(management_ready_at, $1) WHERE id = $2 AND platform = 'ios' AND status <> 'removed'",
+		now, deviceID,
+	)
 	if err != nil {
 		slog.Error("mdm connect: heartbeat update failed", "device_id", deviceID, "err", err)
-		return fmt.Errorf("update connected device heartbeat: %w", err)
+		return contact, fmt.Errorf("update connected device heartbeat: %w", err)
 	}
 	if tag.RowsAffected() != 1 {
-		return fmt.Errorf("update connected device heartbeat: device disappeared")
+		return contact, fmt.Errorf("update connected device heartbeat: device disappeared or was removed")
 	}
+
+	// A valid Connect is sufficient to recover a lost TokenUpdate webhook. The
+	// worker is scheduled after the durable contact/readiness update and does not
+	// wait on NanoMDM or profile retries in the webhook request.
+	scheduleIOSPostEnrollmentReconcile(ctx, deviceID, udid, "Connect")
 
 	// NanoMDM's webhook peer/proxy address identifies the MDM service, not the
 	// iPhone's public address. Do not persist it or derive IP intelligence from
@@ -588,9 +644,9 @@ func handleConnect(ctx context.Context, udid string, _ string) error {
 	// updates scoring with the canonical network data (none is available here).
 	if _, err := ScoreCheckin(ctx, deviceID, studentID, nil, nil); err != nil {
 		slog.Error("mdm connect: score failed", "device_id", deviceID, "err", err)
-		return fmt.Errorf("score connected device: %w", err)
+		return contact, fmt.Errorf("score connected device: %w", err)
 	}
-	return nil
+	return contact, nil
 }
 
 func handleCheckOut(ctx context.Context, udid string) error {

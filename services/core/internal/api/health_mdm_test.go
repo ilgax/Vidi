@@ -109,6 +109,8 @@ func TestHandleTokenUpdate(t *testing.T) {
 			return &MockRow{ScanFunc: func(dest ...any) error {
 				if strings.Contains(sql, "FROM devices WHERE udid") {
 					*dest[0].(*uuid.UUID) = uuid.New()
+					*dest[1].(*string) = "active"
+					*dest[2].(*string) = "ios"
 				}
 				return nil
 			}}
@@ -159,7 +161,7 @@ func TestHandleConnect_DeviceNotFound(t *testing.T) {
 	}
 	defer func() { db.Pool = old }()
 
-	if err := handleConnect(context.Background(), "unknown-udid", "1.2.3.4"); err == nil {
+	if _, err := handleConnect(context.Background(), "unknown-udid"); err == nil {
 		t.Fatal("handleConnect should return an error for an unknown device")
 	}
 }
@@ -168,14 +170,22 @@ func TestHandleConnect_NoForwardedIP(t *testing.T) {
 	devID := uuid.New()
 	stuID := uuid.New()
 	queryCount := 0
+	oldReconcile := iosPostEnrollmentReconcileFunc
+	reconcileDone := make(chan struct{})
+	iosPostEnrollmentReconcileFunc = func(context.Context, uuid.UUID, string, string) {
+		close(reconcileDone)
+	}
+	defer func() { iosPostEnrollmentReconcileFunc = oldReconcile }()
 	old := db.Pool
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
 			queryCount++
 			return &MockRow{ScanFunc: func(dest ...any) error {
-				if strings.Contains(sql, "SELECT id, student_id FROM devices") {
+				if strings.Contains(sql, "SELECT id, student_id, platform, status") {
 					*dest[0].(*uuid.UUID) = devID
 					*dest[1].(*uuid.UUID) = stuID
+					*dest[2].(*string) = "ios"
+					*dest[3].(*string) = "active"
 				}
 				return nil
 			}}
@@ -186,11 +196,14 @@ func TestHandleConnect_NoForwardedIP(t *testing.T) {
 	}
 	defer func() { db.Pool = old }()
 
-	if err := handleConnect(context.Background(), "test-udid", ""); err != nil {
+	if _, err := handleConnect(context.Background(), "test-udid"); err != nil {
 		t.Fatalf("handleConnect returned an error without a forwarded IP: %v", err)
 	}
-	// Give SafeGo time to complete
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-reconcileDone:
+	case <-time.After(time.Second):
+		t.Fatal("Connect should schedule post-enrollment reconciliation")
+	}
 }
 
 func TestHandleCheckOut_Success(t *testing.T) {
