@@ -31,20 +31,33 @@ const (
 	dnsStatusUnknown        = "unknown"
 )
 
-// managementStatus derives online/offline from the management contact
-// timestamp. A device that has never contacted the control plane is treated
-// as online during the enrollment warm-up window and offline afterwards.
+// managementStatus derives online/offline from the single canonical offline
+// calculation (ManagementOffline) so the teacher API and the monitor always
+// agree for the same database row and time.
 func managementStatus(now time.Time, lastManagement *time.Time, enrolledAt time.Time) string {
-	if managementOffline(now, lastManagement, enrolledAt) {
+	if ManagementOffline(now, lastManagement, enrolledAt) {
 		return managementStatusOffline
 	}
 	return managementStatusOnline
 }
 
-// managementOffline reports whether the device failed to maintain management
-// contact for DEVICE_OFFLINE_THRESHOLD. A nil lastManagement falls back to
-// the enrollment timestamp for a sane warm-up boundary.
-func managementOffline(now time.Time, lastManagement *time.Time, enrolledAt time.Time) bool {
+// ManagementOffline is the ONE canonical management-offline calculation.
+//
+// Semantics:
+//
+//	reference time =
+//	    last_management_checkin if non-null
+//	    otherwise enrolled_at
+//	offline = now - reference >= DEVICE_OFFLINE_HOURS (default 48h)
+//
+// A device that has genuinely never recorded either timestamp (zero values)
+// is treated as ONLINE: a just-created row must never receive a bogus
+// offline alert, and the enrollment warm-up stays conservative until there
+// is actual evidence of age. DNS activity never influences this signal.
+//
+// Teacher serialization and monitor alert creation both call this function,
+// so they cannot drift.
+func ManagementOffline(now time.Time, lastManagement *time.Time, enrolledAt time.Time) bool {
 	reference := enrolledAt
 	if lastManagement != nil {
 		reference = *lastManagement
@@ -53,16 +66,6 @@ func managementOffline(now time.Time, lastManagement *time.Time, enrolledAt time
 		return false
 	}
 	return now.Sub(reference) >= deviceOfflineDuration
-}
-
-// IsManagementOffline reports whether the most recent management contact is
-// older than DEVICE_OFFLINE_THRESHOLD. A device that has never contacted the
-// control plane is offline. Exposed for the monitor sweep and tests.
-func IsManagementOffline(now time.Time, lastManagement *time.Time) bool {
-	if lastManagement == nil {
-		return true
-	}
-	return now.Sub(*lastManagement) >= deviceOfflineDuration
 }
 
 // dnsStatus derives active/silent from the last accepted DNS query. A device
@@ -87,7 +90,7 @@ func dnsStatus(now time.Time, lastDNS *time.Time) string {
 
 // EnsureOfflineAlert fires (idempotently) the offline alert for a device
 // that has lost management contact. Callers must have already evaluated
-// IsManagementOffline. Returns nothing; failures are logged.
+// ManagementOffline. Returns nothing; failures are logged.
 func EnsureOfflineAlert(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID) {
 	alertID := uuid.New()
 	now := time.Now()

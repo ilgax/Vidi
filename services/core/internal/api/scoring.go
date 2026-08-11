@@ -59,7 +59,7 @@ WHERE NOT EXISTS (
     SELECT 1 FROM alerts
     WHERE device_id = $2::uuid
       AND resolved_at IS NULL
-      AND type IN ('vpn_suspected', 'silent', 'removed', 'offline')
+      AND type = $3
 )
 RETURNING id`
 
