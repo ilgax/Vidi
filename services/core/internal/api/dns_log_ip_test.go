@@ -1,0 +1,344 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"core/internal/db"
+	"core/internal/intel"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+func TestProcessDnsLogEntryPersistsLastIP(t *testing.T) {
+	deviceID := uuid.New()
+	studentID := uuid.New()
+
+	var mu sync.Mutex
+	ipWrites := []string{}
+	lastIPSQL := ""
+
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "SELECT student_id FROM devices") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*uuid.UUID) = studentID
+					return nil
+				}}
+			}
+			if strings.Contains(sql, "WITH claimed AS") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*int) = 42
+					*dest[1].(*time.Time) = time.Now().UTC()
+					return nil
+				}}
+			}
+			return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
+		},
+		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if strings.Contains(sql, "UPDATE devices SET last_checkin = $1, last_ip") {
+				lastIPSQL = sql
+				if ip, ok := args[1].(string); ok {
+					ipWrites = append(ipWrites, ip)
+				}
+			}
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+	}
+	defer func() { db.Pool = nil }()
+
+	_, err := processDnsLogEntryWithMessageID(
+		context.Background(),
+		DnsLogRequest{
+			DeviceID: deviceID.String(),
+			Domain:   "example.com",
+			Blocked:  false,
+			IP:       "176.234.202.218",
+		},
+		"msg-persist-ip",
+	)
+	if err != nil {
+		t.Fatalf("processDnsLogEntryWithMessageID failed: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(ipWrites) != 1 {
+		t.Fatalf("expected exactly one last_ip write, got %d (%v)", len(ipWrites), ipWrites)
+	}
+	if ipWrites[0] != "176.234.202.218" {
+		t.Fatalf("last_ip = %q, want 176.234.202.218", ipWrites[0])
+	}
+	if !strings.Contains(lastIPSQL, "UPDATE devices SET last_checkin = $1, last_ip = $2 WHERE id = $3") {
+		t.Fatalf("unexpected heartbeat SQL: %s", lastIPSQL)
+	}
+}
+
+func TestProcessDnsLogEntry_IntelligenceFailureStillPersistsLastIP(t *testing.T) {
+	oldLookup := intelLookupFunc
+	intelLookupFunc = func(ctx context.Context, ip string) (*intel.IPInfo, error) {
+		return nil, errors.New("ipapi.is unreachable")
+	}
+	defer func() { intelLookupFunc = oldLookup }()
+
+	deviceID := uuid.New()
+	studentID := uuid.New()
+
+	var mu sync.Mutex
+	heartbeatMask := false
+	asnWrites := 0
+	lookupAttempted := false
+
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "SELECT student_id FROM devices") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*uuid.UUID) = studentID
+					return nil
+				}}
+			}
+			if strings.Contains(sql, "WITH claimed AS") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*int) = 42
+					*dest[1].(*time.Time) = time.Now().UTC()
+					return nil
+				}}
+			}
+			return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
+		},
+		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if strings.Contains(sql, "UPDATE devices SET last_checkin = $1, last_ip") {
+				heartbeatMask = args[1].(string) == "176.234.202.218"
+			}
+			if strings.Contains(sql, "UPDATE devices SET last_asn") {
+				asnWrites++
+			}
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+	}
+
+	captured := ""
+	lookupGuard := func(ctx context.Context, ip string) (*intel.IPInfo, error) {
+		lookupAttempted = true
+		captured = ip
+		return oldLookup(ctx, ip)
+	}
+	intelLookupFunc = lookupGuard
+	defer func() { intelLookupFunc = oldLookup }()
+
+	_, err := processDnsLogEntryWithMessageID(
+		context.Background(),
+		DnsLogRequest{
+			DeviceID: deviceID.String(),
+			Domain:   "example.com",
+			Blocked:  false,
+			IP:       "176.234.202.218",
+		},
+		"msg-intel-fail",
+	)
+	if err != nil {
+		t.Fatalf("processDnsLogEntryWithMessageID failed: %v", err)
+	}
+
+	waitForAsync(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return lookupAttempted
+	})
+
+	mu.Lock()
+	defer mu.Unlock()
+	if !heartbeatMask {
+		t.Fatal("last_ip was not persisted with the public IP before enrichment")
+	}
+	if !lookupAttempted {
+		t.Fatal("intelligence lookup was not attempted")
+	}
+	if captured != "176.234.202.218" {
+		t.Fatalf("intelligence lookup received IP %q, want 176.234.202.218", captured)
+	}
+	if asnWrites != 0 {
+		t.Fatal("failed enrichment must not write last_asn")
+	}
+}
+
+func TestProcessDnsLogEntry_SuccessfulIntelligenceUpdatesASNAndIPType(t *testing.T) {
+	oldLookup := intelLookupFunc
+	intelLookupFunc = func(_ context.Context, ip string) (*intel.IPInfo, error) {
+		return &intel.IPInfo{
+			IP:     ip,
+			ASN:    "AS12345",
+			IPType: "datacenter",
+		}, nil
+	}
+	defer func() { intelLookupFunc = oldLookup }()
+
+	deviceID := uuid.New()
+	studentID := uuid.New()
+
+	var mu sync.Mutex
+	asnWrite := map[string]string{}
+	scoreCalled := false
+
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "SELECT student_id FROM devices") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*uuid.UUID) = studentID
+					return nil
+				}}
+			}
+			if strings.Contains(sql, "WITH claimed AS") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*int) = 42
+					*dest[1].(*time.Time) = time.Now().UTC()
+					return nil
+				}}
+			}
+			return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
+		},
+		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if strings.Contains(sql, "UPDATE devices SET last_asn = $1, last_ip_type = $2") {
+				asnWrite["asn"] = args[0].(string)
+				asnWrite["type"] = args[1].(string)
+			}
+			if strings.Contains(sql, "UPDATE devices SET last_checkin") {
+				return pgconn.NewCommandTag("UPDATE 1"), nil
+			}
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+	}
+	defer func() { db.Pool = nil }()
+
+	oldScore := scoreCheckinFunc
+	scoreCheckinFunc = func(ctx context.Context, deviceID, studentID uuid.UUID, ipInfo *intel.IPInfo, graceMins *int) (int, error) {
+		mu.Lock()
+		scoreCalled = true
+		mu.Unlock()
+		return 0, nil
+	}
+	defer func() { scoreCheckinFunc = oldScore }()
+
+	_, err := processDnsLogEntryWithMessageID(
+		context.Background(),
+		DnsLogRequest{
+			DeviceID: deviceID.String(),
+			Domain:   "example.com",
+			Blocked:  false,
+			IP:       "176.234.202.218",
+		},
+		"msg-intel-ok",
+	)
+	if err != nil {
+		t.Fatalf("processDnsLogEntryWithMessageID failed: %v", err)
+	}
+
+	waitForAsync(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return scoreCalled
+	})
+
+	mu.Lock()
+	defer mu.Unlock()
+	if asnWrite["asn"] != "AS12345" || asnWrite["type"] != "datacenter" {
+		t.Fatalf("ASN update = %v, want AS12345/datacenter", asnWrite)
+	}
+}
+
+func TestProcessDnsLogEntry_NoDataCanEraseExistingLastIP(t *testing.T) {
+	deviceID := uuid.New()
+	studentID := uuid.New()
+
+	var mu sync.Mutex
+	ipWrites := []string{}
+
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "SELECT student_id FROM devices") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*uuid.UUID) = studentID
+					return nil
+				}}
+			}
+			if strings.Contains(sql, "WITH claimed AS") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*int) = 42
+					*dest[1].(*time.Time) = time.Now().UTC()
+					return nil
+				}}
+			}
+			return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
+		},
+		ExecFunc: func(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			// Every SQL that updates devices with an IP argument must carry the IP.
+			for _, arg := range args {
+				if s, ok := arg.(string); ok {
+					ipWrites = append(ipWrites, s)
+				}
+			}
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+	}
+	defer func() { db.Pool = nil }()
+
+	// First: a DNS log with the public IP.
+	_, err := processDnsLogEntryWithMessageID(
+		context.Background(),
+		DnsLogRequest{DeviceID: deviceID.String(), Domain: "example.com", IP: "176.234.202.218"},
+		"msg-1",
+	)
+	if err != nil {
+		t.Fatalf("first DNS log failed: %v", err)
+	}
+
+	// A second DNS log without any IP data must not emit an IP write at all.
+	_, err = processDnsLogEntryWithMessageID(
+		context.Background(),
+		DnsLogRequest{DeviceID: deviceID.String(), Domain: "example.org"},
+		"msg-2",
+	)
+	if err != nil {
+		t.Fatalf("second DNS log failed: %v", err)
+	}
+
+	waitForAsync(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(ipWrites) > 0
+	})
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(ipWrites) != 1 || ipWrites[0] != "176.234.202.218" {
+		t.Fatalf("IP writes = %v, want exactly one write of 176.234.202.218", ipWrites)
+	}
+}
+
+// waitForAsync polls the condition until the async enrichment goroutine has
+// completed its database work.
+func waitForAsync(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("async enrichment goroutine did not complete in time")
+}

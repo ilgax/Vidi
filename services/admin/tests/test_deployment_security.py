@@ -242,7 +242,10 @@ def test_proxy_overwrites_untrusted_forwarded_for_and_waits_for_core():
     proxy_service = compose.split("\n  proxy:\n", 1)[1].split("\n  backup:\n", 1)[0]
 
     assert "$proxy_add_x_forwarded_for" not in proxy
-    assert proxy.count("X-Forwarded-For $remote_addr") == 2
+    assert "proxy_set_header X-Forwarded-For $remote_addr;" in proxy
+    # Two server blocks, two /dns-query locations each restating the header
+    # so the DNS service still receives the real client IP.
+    assert proxy.count("X-Forwarded-For $remote_addr") == 4
     assert "      core:\n        condition: service_healthy" in proxy_service
 
 
@@ -414,6 +417,45 @@ def test_proxy_mdm_doh_uses_mtls_and_panel_doh_clears_certificate_headers():
         in mdm_doh.group(1)
     )
     assert "limit_req" not in mdm_doh.group(1)
+
+
+def test_proxy_doh_locations_forward_the_real_client_ip():
+    # A location-level proxy_set_header directive replaces the server-level
+    # forwarding headers entirely (no inheritance), so both /dns-query routes
+    # must repeat Host/X-Real-IP/X-Forwarded-For/X-Forwarded-Proto. Without
+    # these, the DNS service would log the proxy's private address and the
+    # device's last_ip telemetry would stay blank.
+    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    panel = proxy.split("server_name panel.umitylmz.com;", 1)[1].split(
+        "server_name mdm.umitylmz.com;", 1
+    )[0]
+    mdm = proxy.split("server_name mdm.umitylmz.com;", 1)[1]
+    panel_doh = re.search(r"location = /dns-query\s*\{(.*?)\n\s*\}", panel, re.DOTALL)
+    mdm_doh = re.search(r"location = /dns-query\s*\{(.*?)\n\s*\}", mdm, re.DOTALL)
+    assert panel_doh is not None
+    assert mdm_doh is not None
+
+    forwarding = [
+        "proxy_set_header Host $host;",
+        "proxy_set_header X-Real-IP $remote_addr;",
+        "proxy_set_header X-Forwarded-For $remote_addr;",
+        "proxy_set_header X-Forwarded-Proto $scheme;",
+    ]
+    for name, block in (("panel", panel_doh.group(1)), ("mdm", mdm_doh.group(1))):
+        for directive in forwarding:
+            assert directive in block, f"{name} /dns-query missing {directive}"
+
+
+def test_proxy_doh_forwarding_headers_do_not_leak_client_headers():
+    # Both routes must keep resisting caller-supplied forwarded headers: the
+    # header is overwritten wholesale with the proxy's own RemoteAddr, never
+    # appended to a caller-controlled chain, and never built from the
+    # caller-supplied X-Forwarded-For. Each of the two server blocks and two
+    # /dns-query locations restates X-Forwarded-For for a total of four.
+    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    assert "$proxy_add_x_forwarded_for" not in proxy
+    assert "$http_x_forwarded_for" not in proxy.split("\n  proxy_set_header Upgrade")[0]
+    assert proxy.count("X-Forwarded-For $remote_addr") == 4
 
 
 def test_proxy_mdm_rate_limit_is_certificate_scoped_and_preserves_admin_api():

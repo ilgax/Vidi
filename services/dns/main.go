@@ -748,6 +748,12 @@ func nxdomain(query *dns.Msg) []byte {
 	return reply.Data
 }
 
+// getClientIP returns the monitored client's public address. Nginx is the
+// only trusted forwarder in front of this service and overwrites any caller
+// X-Forwarded-For header with its own RemoteAddr, so the first entry of the
+// forwarded chain is authoritative whenever the direct peer is private. A
+// public (untrusted) peer is returned verbatim so a direct caller cannot
+// spoof a different source address.
 func getClientIP(r *http.Request) string {
 	addr := r.RemoteAddr
 	ipStr := addr
@@ -755,14 +761,39 @@ func getClientIP(r *http.Request) string {
 		ipStr = host
 	}
 
-	ip := net.ParseIP(ipStr)
-	if ip != nil && ip.IsPrivate() {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			parts := strings.Split(xff, ",")
-			return strings.TrimSpace(parts[0])
-		}
+	peerIP := net.ParseIP(ipStr)
+	if peerIP == nil {
+		// The upstream peer is not a routable address; never fabricate a
+		// client identity from an unrecognizable RemoteAddr.
+		return ""
+	}
+
+	if !peerIP.IsPrivate() && !peerIP.IsLoopback() {
+		return ipStr
+	}
+
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		return firstForwardedIP(xff)
 	}
 	return ipStr
+}
+
+// firstForwardedIP returns the client address from the leftmost valid entry
+// of a comma-separated forwarded chain. Malformed entries are skipped so a
+// single garbage element cannot poison the telemetry value while still
+// honoring the first valid client recorded by the trusted proxy.
+func firstForwardedIP(xff string) string {
+	for _, entry := range strings.Split(xff, ",") {
+		candidate := entry
+		if host, _, err := net.SplitHostPort(strings.TrimSpace(entry)); err == nil {
+			candidate = host
+		}
+		candidate = strings.Trim(strings.TrimSpace(candidate), "[]")
+		if net.ParseIP(candidate) != nil {
+			return candidate
+		}
+	}
+	return ""
 }
 
 // verifyDeviceToken verifies a Vidi v1 HMAC-signed device token.
