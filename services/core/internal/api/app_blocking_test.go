@@ -91,3 +91,58 @@ func TestValidateAppBlockAttemptsRejectsStaleAndDuplicateClientEvents(t *testing
 		t.Fatal("stale attempts must be rejected")
 	}
 }
+
+func TestClassifyAppBlockAttemptsKeepsValidEventsWhenOneIsInvalid(t *testing.T) {
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	validID := uuid.NewString()
+	invalidID := uuid.NewString()
+	valid, rejected := classifyAppBlockAttempts([]AppBlockAttempt{
+		{ClientEventID: validID, PackageName: "com.example.app", AttemptedAt: now, Reason: " curfew "},
+		{ClientEventID: invalidID, PackageName: "com.android.settings", AttemptedAt: now, Reason: "always_blocked"},
+	}, now)
+	if len(valid) != 1 || valid[0].ClientEventID != validID {
+		t.Fatalf("valid attempt was not retained: %#v", valid)
+	}
+	if len(rejected) != 1 || rejected[0] != invalidID {
+		t.Fatalf("invalid attempt was not rejected: %#v", rejected)
+	}
+	if valid[0].Reason != "curfew" {
+		t.Fatalf("valid reason was not normalized: %q", valid[0].Reason)
+	}
+}
+
+func TestValidateAppBlockRuleRequestCalculatesTemporaryExpiryFromDuration(t *testing.T) {
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	duration := int64(30)
+	packageName, config, err := validateAppBlockRuleRequest(appBlockRuleRequest{
+		PackageName:              "com.example.app",
+		RuleType:                 appBlockTemporary,
+		Mode:                     appBlockConfigured,
+		TemporaryDurationMinutes: &duration,
+	}, now)
+	if err != nil || packageName != "com.example.app" {
+		t.Fatalf("temporary duration should be accepted: package=%q err=%v", packageName, err)
+	}
+	if got := config["expires_at"]; got != "2026-01-01T10:30:00Z" {
+		t.Fatalf("expected server-calculated expiry, got %#v", got)
+	}
+	for _, invalid := range []int64{0, -1, appBlockMaxDuration + 1} {
+		invalidDuration := invalid
+		if _, _, err := validateAppBlockRuleRequest(appBlockRuleRequest{
+			PackageName:              "com.example.app",
+			RuleType:                 appBlockTemporary,
+			Mode:                     appBlockConfigured,
+			TemporaryDurationMinutes: &invalidDuration,
+		}, now); err == nil {
+			t.Fatalf("duration %d must be rejected", invalid)
+		}
+	}
+	if _, _, err := validateAppBlockRuleRequest(appBlockRuleRequest{
+		PackageName: "com.example.app",
+		RuleType:    appBlockTemporary,
+		Mode:        appBlockConfigured,
+		Config:      json.RawMessage(`{"expires_at":"2026-01-01T10:30:00Z"}`),
+	}, now); err == nil {
+		t.Fatal("temporary blocks must use a duration rather than a client timestamp")
+	}
+}

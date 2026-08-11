@@ -35,6 +35,8 @@ const (
 	appBlockMaxReason    = 120
 	appBlockFutureSkew   = 5 * time.Minute
 	appBlockAttemptAge   = 90 * 24 * time.Hour
+	appBlockMinDuration  = 1
+	appBlockMaxDuration  = 10080
 	appBlockPolicyLimit  = 32 * 1024
 	appBlockAttemptLimit = 32 * 1024
 )
@@ -57,6 +59,7 @@ type AppBlockAttempt struct {
 
 type AppBlockAttemptAck struct {
 	CommittedEventIDs []string `json:"committed_event_ids"`
+	RejectedEventIDs  []string `json:"rejected_event_ids,omitempty"`
 }
 
 type AppBlockCurfew struct {
@@ -94,14 +97,15 @@ type appBlockRuleRecord struct {
 }
 
 type appBlockRuleRequest struct {
-	PackageName string          `json:"package_name"`
-	AppLabel    *string         `json:"app_label"`
-	Scope       string          `json:"scope"`
-	StudentID   *uuid.UUID      `json:"student_id"`
-	DeviceID    *uuid.UUID      `json:"device_id"`
-	RuleType    string          `json:"rule_type"`
-	Mode        string          `json:"mode"`
-	Config      json.RawMessage `json:"config"`
+	PackageName              string          `json:"package_name"`
+	AppLabel                 *string         `json:"app_label"`
+	Scope                    string          `json:"scope"`
+	StudentID                *uuid.UUID      `json:"student_id"`
+	DeviceID                 *uuid.UUID      `json:"device_id"`
+	RuleType                 string          `json:"rule_type"`
+	Mode                     string          `json:"mode"`
+	Config                   json.RawMessage `json:"config"`
+	TemporaryDurationMinutes *int64          `json:"duration_minutes,omitempty"`
 }
 
 type appBlockRuleView struct {
@@ -114,6 +118,7 @@ type appBlockRuleView struct {
 type appBlockAppView struct {
 	PackageName string                      `json:"package_name"`
 	AppLabel    *string                     `json:"app_label,omitempty"`
+	Observed    bool                        `json:"observed"`
 	Rules       map[string]appBlockRuleView `json:"rules"`
 }
 
@@ -182,6 +187,10 @@ func validateAppBlockRuleRequest(body appBlockRuleRequest, now time.Time) (strin
 		}
 		body.AppLabel = &label
 	}
+	if body.TemporaryDurationMinutes != nil &&
+		(body.RuleType != appBlockTemporary || body.Mode != appBlockConfigured) {
+		return "", nil, fmt.Errorf("duration_minutes is only valid for configured temporary blocks")
+	}
 	if body.Mode != appBlockConfigured {
 		return packageName, nil, nil
 	}
@@ -199,15 +208,14 @@ func validateAppBlockRuleRequest(body appBlockRuleRequest, now time.Time) (strin
 		return packageName, config, nil
 	}
 	if body.RuleType == appBlockTemporary {
-		expires, ok := config["expires_at"].(string)
-		if !ok {
-			return "", nil, fmt.Errorf("temporary block requires expires_at")
+		if body.TemporaryDurationMinutes == nil {
+			return "", nil, fmt.Errorf("temporary block requires duration_minutes")
 		}
-		expiresAt, err := time.Parse(time.RFC3339, expires)
-		if err != nil || !expiresAt.After(now) {
-			return "", nil, fmt.Errorf("temporary block expiry must be a future RFC3339 timestamp")
+		minutes := *body.TemporaryDurationMinutes
+		if minutes < appBlockMinDuration || minutes > appBlockMaxDuration {
+			return "", nil, fmt.Errorf("temporary block duration must be between %d and %d minutes", appBlockMinDuration, appBlockMaxDuration)
 		}
-		config["expires_at"] = expiresAt.UTC().Format(time.RFC3339)
+		config["expires_at"] = now.Add(time.Duration(minutes) * time.Minute).UTC().Format(time.RFC3339)
 		return packageName, config, nil
 	}
 	if body.RuleType == appBlockDaily || body.RuleType == appBlockWeekly {
@@ -443,46 +451,76 @@ func resolveAppBlockPolicy(revision int64, timezone string, records []appBlockRu
 	return &AppBlockPolicy{Revision: revision, SchoolTimezone: timezone, Apps: apps}
 }
 
-func validateAppBlockAttempts(attempts []AppBlockAttempt, now time.Time) error {
-	if len(attempts) > appBlockMaxAttempts {
-		return fmt.Errorf("too many app_block_attempts")
+func validateAppBlockAttempt(attempt AppBlockAttempt, now time.Time) (AppBlockAttempt, error) {
+	id, err := uuid.Parse(attempt.ClientEventID)
+	if err != nil || id == uuid.Nil {
+		return AppBlockAttempt{}, fmt.Errorf("invalid app block client event id")
 	}
+	packageName, packageErr := appBlockPackageName(attempt.PackageName)
+	if packageErr != nil || isProtectedAppPackage(packageName) {
+		return AppBlockAttempt{}, fmt.Errorf("invalid app block package")
+	}
+	attempt.PackageName = packageName
+	attempt.Reason = strings.TrimSpace(attempt.Reason)
+	if len(attempt.Reason) == 0 || len(attempt.Reason) > appBlockMaxReason {
+		return AppBlockAttempt{}, fmt.Errorf("invalid app block reason")
+	}
+	if attempt.AttemptedAt.IsZero() || attempt.AttemptedAt.After(now.Add(appBlockFutureSkew)) || attempt.AttemptedAt.Before(now.Add(-appBlockAttemptAge)) {
+		return AppBlockAttempt{}, fmt.Errorf("invalid app block attempt timestamp")
+	}
+	return attempt, nil
+}
+
+func classifyAppBlockAttempts(attempts []AppBlockAttempt, now time.Time) ([]AppBlockAttempt, []string) {
+	valid := make([]AppBlockAttempt, 0, min(len(attempts), appBlockMaxAttempts))
+	rejected := make([]string, 0)
 	seen := make(map[uuid.UUID]struct{}, len(attempts))
-	for i := range attempts {
-		id, err := uuid.Parse(attempts[i].ClientEventID)
-		if err != nil || id == uuid.Nil {
-			return fmt.Errorf("invalid app block client event id at index %d", i)
+	appendRejected := func(eventID string) {
+		if strings.TrimSpace(eventID) == "" || containsString(rejected, eventID) {
+			return
 		}
+		rejected = append(rejected, eventID)
+	}
+	for index, raw := range attempts {
+		if index >= appBlockMaxAttempts {
+			appendRejected(raw.ClientEventID)
+			continue
+		}
+		normalized, err := validateAppBlockAttempt(raw, now)
+		if err != nil {
+			appendRejected(raw.ClientEventID)
+			continue
+		}
+		id, _ := uuid.Parse(normalized.ClientEventID)
 		if _, exists := seen[id]; exists {
-			return fmt.Errorf("duplicate app block client event id at index %d", i)
+			appendRejected(raw.ClientEventID)
+			continue
 		}
 		seen[id] = struct{}{}
-		packageName, packageErr := appBlockPackageName(attempts[i].PackageName)
-		if packageErr != nil || isProtectedAppPackage(packageName) {
-			return fmt.Errorf("invalid app block package at index %d", i)
-		}
-		attempts[i].PackageName = packageName
-		attempts[i].Reason = strings.TrimSpace(attempts[i].Reason)
-		if len(attempts[i].Reason) == 0 || len(attempts[i].Reason) > appBlockMaxReason {
-			return fmt.Errorf("invalid app block reason at index %d", i)
-		}
-		if attempts[i].AttemptedAt.IsZero() || attempts[i].AttemptedAt.After(now.Add(appBlockFutureSkew)) || attempts[i].AttemptedAt.Before(now.Add(-appBlockAttemptAge)) {
-			return fmt.Errorf("invalid app block attempt timestamp at index %d", i)
-		}
+		valid = append(valid, normalized)
+	}
+	return valid, rejected
+}
+
+func validateAppBlockAttempts(attempts []AppBlockAttempt, now time.Time) error {
+	valid, rejected := classifyAppBlockAttempts(attempts, now)
+	if len(rejected) > 0 || len(valid) != len(attempts) {
+		return fmt.Errorf("invalid app block attempt batch")
 	}
 	return nil
 }
 
 func persistAppBlockAttempts(ctx context.Context, deviceID uuid.UUID, attempts []AppBlockAttempt, now time.Time) (AppBlockAttemptAck, error) {
-	if err := validateAppBlockAttempts(attempts, now); err != nil {
-		return AppBlockAttemptAck{}, err
+	valid, rejected := classifyAppBlockAttempts(attempts, now)
+	ack := AppBlockAttemptAck{
+		CommittedEventIDs: make([]string, 0, len(valid)),
+		RejectedEventIDs:  rejected,
 	}
-	ack := AppBlockAttemptAck{CommittedEventIDs: make([]string, 0, len(attempts))}
-	if len(attempts) == 0 {
+	if len(valid) == 0 {
 		return ack, nil
 	}
 	err := withDBTransaction(ctx, func(executor sqlExecutor) error {
-		for _, attempt := range attempts {
+		for _, attempt := range valid {
 			clientID := uuid.MustParse(attempt.ClientEventID)
 			label := appBlockLimitString(strings.TrimSpace(derefString(attempt.AppLabel)), appBlockMaxAppLabel)
 			_, err := executor.Exec(ctx,
@@ -499,6 +537,9 @@ func persistAppBlockAttempts(ctx context.Context, deviceID uuid.UUID, attempts [
 		}
 		return nil
 	})
+	if err != nil {
+		ack.CommittedEventIDs = nil
+	}
 	return ack, err
 }
 
@@ -549,7 +590,7 @@ func HandleTeacherListAppBlocking(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "app catalog unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		apps[packageName] = &appBlockAppView{PackageName: packageName, AppLabel: label, Rules: make(map[string]appBlockRuleView)}
+		apps[packageName] = &appBlockAppView{PackageName: packageName, AppLabel: label, Observed: true, Rules: make(map[string]appBlockRuleView)}
 	}
 	rows.Close()
 
