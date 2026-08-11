@@ -473,15 +473,15 @@ func retryIOSBootstrap(ctx context.Context, deviceID uuid.UUID, enrollmentID str
 		if err := waitForWebClipRetry(ctx, delay); err != nil {
 			return err
 		}
-		if err := ensureIOSBootstrap(ctx, deviceID, enrollmentID); err == nil {
+		err := ensureIOSBootstrap(ctx, deviceID, enrollmentID)
+		if err == nil {
 			return nil
-		} else {
-			lastErr = err
-			if !errors.Is(err, errTransientNanoEnqueue) || attempt == len(webClipRetryDelays)-1 {
-				return err
-			}
-			slog.Warn("mdm tokenupdate: retrying transient iOS bootstrap", "device_id", deviceID, "attempt", attempt+2)
 		}
+		lastErr = err
+		if !errors.Is(err, errTransientNanoEnqueue) || attempt == len(webClipRetryDelays)-1 {
+			return err
+		}
+		slog.Warn("mdm tokenupdate: retrying transient iOS bootstrap", "device_id", deviceID, "attempt", attempt+2)
 	}
 	return lastErr
 }

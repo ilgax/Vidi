@@ -40,10 +40,7 @@ func persistDeviceInventory(ctx context.Context, deviceID uuid.UUID, responses m
 		); err != nil {
 			return fmt.Errorf("persist device inventory: %w", err)
 		}
-		if err := updateCanonicalIOSFieldsWithExecutor(ctx, exec, deviceID, responses); err != nil {
-			return err
-		}
-		return nil
+		return updateCanonicalIOSFieldsWithExecutor(ctx, exec, deviceID, responses)
 	})
 }
 
