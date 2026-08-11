@@ -408,6 +408,14 @@ func persistProfilesFromReport(ctx context.Context, deviceID uuid.UUID, profiles
 			return err
 		}
 	}
+	if _, err := dbForContext(ctx).Exec(ctx,
+		`INSERT INTO mdm_profile_list_inventory (device_id, captured_at)
+		 VALUES ($1, now())
+		 ON CONFLICT (device_id) DO UPDATE SET captured_at = EXCLUDED.captured_at`,
+		deviceID,
+	); err != nil {
+		return fmt.Errorf("record ProfileList inventory timestamp: %w", err)
+	}
 	return nil
 }
 

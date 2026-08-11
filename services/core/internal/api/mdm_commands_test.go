@@ -75,7 +75,7 @@ func TestDeviceLockPlist_OmitsEmptyOptionalFields(t *testing.T) {
 func TestDeviceInformationPlist_QueriesOnlyUselessFields(t *testing.T) {
 	plist := DeviceInformationCommandPlist()
 	for _, field := range []string{
-		"DeviceName", "OSVersion", "BuildVersion", "ModelName", "Model",
+		"DeviceName", "OSVersion", "BuildVersion", "ModelName", "Model", "ProductName",
 		"BatteryLevel", "DeviceCapacity", "AvailableDeviceCapacity",
 	} {
 		assert.True(t, plistBodyHas(plist, "<string>"+field+"</string>"), field)

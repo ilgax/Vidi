@@ -560,6 +560,18 @@
       "battery": "Pil",
       "available_storage": "Kullanılabilir depolama",
       "inventory_timestamp": "Envanter alınma",
+      "profiles_state": "Profil envanteri",
+      "apps_state": "Uygulama envanteri",
+      "dns_state": "DNS etkinliği",
+      "states_by_field": {
+        "not_requested": "İstenmedi",
+        "pending": "Bekliyor",
+        "success": "Alındı",
+        "failed": "Başarısız",
+        "waiting": "Grace süresi bekleniyor",
+        "healthy": "DNS etkinliği alınıyor",
+        "missing": "DNS etkinliği alınmadı"
+      },
       "profiles_title": "Vidi Yönetilen Profiller",
       "profiles_none": "Henüz profil envanteri alınmadı.",
       "profile_states": {
@@ -574,6 +586,7 @@
       "working": "Çalışıyor…",
       "apps_title": "Yüklü Uygulamalar (isteğe bağlı)",
       "apps_none": "Henüz uygulama envanteri istenmedi.",
+      "apps_empty": "Cihaz görünür uygulama listesinin boş olduğunu bildirdi.",
       "status_queued": "iOS durum yenileme kuyruğa alındı; cihaz bir sonraki kontrolünde bildirecek.",
       "apps_queued": "Uygulama envanteri yenilemesi kuyruğa alındı.",
       "reconcile_done": "Profil dengelemesi kuyruğa alındı.",

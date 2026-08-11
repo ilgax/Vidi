@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"math"
 	"net/http"
 	"time"
@@ -30,6 +31,11 @@ type iosDeviceStatus struct {
 	Profiles           []profileSummary `json:"profiles,omitempty"`
 	InventoryTimestamp *time.Time       `json:"inventory_timestamp,omitempty"`
 	InstalledAppsAt    *time.Time       `json:"installed_apps_timestamp,omitempty"`
+	InventoryState     string           `json:"inventory_state"`
+	ProfilesState      string           `json:"profiles_state"`
+	AppsState          string           `json:"apps_state"`
+	DNSState           string           `json:"dns_state"`
+	DNSLastActivity    *time.Time       `json:"dns_last_activity,omitempty"`
 	ManagementRemoved  bool             `json:"management_removed"`
 }
 
@@ -40,11 +46,23 @@ func attachIOSStatus(ctx context.Context, d *deviceResponse) {
 	if err != nil {
 		return
 	}
-	ios := iosDeviceStatus{MdmState: "enrolled"}
+	ios := iosDeviceStatus{
+		MdmState:       "enrolled",
+		InventoryState: "not_requested",
+		ProfilesState:  "not_requested",
+		AppsState:      "not_requested",
+		DNSState:       "not_requested",
+	}
 	if fields, capturedAt, err := loadInventoryFields(ctx, deviceID); err == nil {
 		ios.InventoryTimestamp = capturedAt
+		ios.InventoryState = "success"
 		ios.OsVersion = nullableString(fields, "OSVersion", d.OsVersion)
-		ios.Model = nullableString(fields, "ModelName", d.Model)
+		model := resolveIOSModel(stringField(fields, "ProductName"), stringField(fields, "ModelName"), stringField(fields, "Model"))
+		if model != "" {
+			ios.Model = &model
+		} else {
+			ios.Model = d.Model
+		}
 		ios.BatteryLevel = batteryLevelFromFields(fields)
 		ios.AvailableStorage = fieldValue(fields, "AvailableDeviceCapacity")
 	}
@@ -53,17 +71,70 @@ func attachIOSStatus(ctx context.Context, d *deviceResponse) {
 	if err == nil {
 		ios.Profiles = summaries
 	}
+	var profileListAt *time.Time
+	if err := dbForContext(ctx).QueryRow(ctx,
+		`SELECT COALESCE(
+			(SELECT captured_at FROM mdm_profile_list_inventory WHERE device_id = $1),
+			(SELECT MAX(last_profile_list_at) FROM mdm_profiles WHERE device_id = $1)
+		)`, deviceID,
+	).Scan(&profileListAt); err == nil && profileListAt != nil {
+		ios.ProfilesState = "success"
+	} else {
+		ios.ProfilesState = latestMDMRequestState(ctx, deviceID, []string{"ProfileList"})
+	}
 	var appsAt *time.Time
-	if err := db.Pool.QueryRow(ctx,
-		`SELECT MAX(captured_at) FROM mdm_installed_apps WHERE device_id = $1`, deviceID,
+	if err := dbForContext(ctx).QueryRow(ctx,
+		`SELECT captured_at FROM mdm_installed_app_inventory WHERE device_id = $1`, deviceID,
 	).Scan(&appsAt); err == nil && appsAt != nil {
 		ios.InstalledAppsAt = appsAt
+		ios.AppsState = "success"
+	} else {
+		ios.AppsState = latestMDMRequestState(ctx, deviceID, []string{"InstalledApplicationList"})
+	}
+	var dnsAt *time.Time
+	if err := dbForContext(ctx).QueryRow(ctx,
+		"SELECT MAX(queried_at) FROM dns_logs WHERE device_id = $1", deviceID,
+	).Scan(&dnsAt); err == nil && dnsAt != nil {
+		ios.DNSLastActivity = dnsAt
+		ios.DNSState = "healthy"
+	} else if d.EnrolledAt.IsZero() || time.Now().Before(d.EnrolledAt.Add(time.Duration(maxGracePeriod(d.GracePeriodMins))*time.Minute)) {
+		ios.DNSState = "waiting"
+	} else {
+		ios.DNSState = "missing"
 	}
 	if d.Status == "removed" {
 		ios.MdmState = "removed"
 		ios.ManagementRemoved = true
 	}
 	d.IOS = &ios
+}
+
+func maxGracePeriod(value int) int {
+	if value > 0 {
+		return value
+	}
+	return silenceGracePeriod
+}
+
+func latestMDMRequestState(ctx context.Context, deviceID uuid.UUID, requestTypes []string) string {
+	var state string
+	err := dbForContext(ctx).QueryRow(ctx,
+		`SELECT state FROM mdm_commands
+		 WHERE device_id = $1 AND request_type = ANY($2::text[])
+		 ORDER BY created_at DESC LIMIT 1`,
+		deviceID, requestTypes,
+	).Scan(&state)
+	if err != nil {
+		return "not_requested"
+	}
+	switch state {
+	case CommandStateQueued, CommandStatePending, CommandStateNotNow, CommandStateAcked:
+		return "pending"
+	case CommandStateFailed:
+		return "failed"
+	default:
+		return "not_requested"
+	}
 }
 
 func nullableString(fields map[string]any, key string, fallback *string) *string {
@@ -117,15 +188,22 @@ func HandleTeacherRefreshIOSStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := enqueueCommand(r.Context(), deviceID, udid,
 		ProfileListCommandPlist(), CommandPurposeProfileList, "",
-	); err != nil {
+	); err != nil && !errors.Is(err, errCommandDuplicatePending) {
 		http.Error(w, "mdm command failed", http.StatusServiceUnavailable)
 		return
 	}
 	stale, err := inventoryIsStale(r.Context(), deviceID)
-	if err == nil && stale {
-		_, _ = enqueueCommand(r.Context(), deviceID, udid,
+	if err != nil {
+		http.Error(w, "mdm inventory state unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if stale {
+		if _, err := enqueueCommand(r.Context(), deviceID, udid,
 			DeviceInformationCommandPlist(), CommandPurposeDeviceInformation, "",
-		)
+		); err != nil && !errors.Is(err, errCommandDuplicatePending) {
+			http.Error(w, "mdm command failed", http.StatusServiceUnavailable)
+			return
+		}
 	}
 	writeJSON(w, http.StatusAccepted, map[string]string{"delivery": "pending_reconciliation"})
 }
@@ -140,7 +218,7 @@ func HandleTeacherRefreshIOSApps(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := enqueueCommand(r.Context(), deviceID, udid,
 		InstalledApplicationListCommandPlist(), CommandPurposeInstalledAppList, "",
-	); err != nil {
+	); err != nil && !errors.Is(err, errCommandDuplicatePending) {
 		http.Error(w, "mdm command failed", http.StatusServiceUnavailable)
 		return
 	}

@@ -560,6 +560,18 @@
       "battery": "Battery",
       "available_storage": "Available storage",
       "inventory_timestamp": "Inventory captured",
+      "profiles_state": "Profile inventory",
+      "apps_state": "App inventory",
+      "dns_state": "DNS activity",
+      "states_by_field": {
+        "not_requested": "Not requested",
+        "pending": "Pending",
+        "success": "Received",
+        "failed": "Failed",
+        "waiting": "Waiting for the grace period",
+        "healthy": "Receiving DNS activity",
+        "missing": "No DNS activity received"
+      },
       "profiles_title": "Vidi Managed Profiles",
       "profiles_none": "No profile inventory has been received yet.",
       "profile_states": {
@@ -574,6 +586,7 @@
       "working": "Working…",
       "apps_title": "Installed Apps (on-demand)",
       "apps_none": "No app inventory has been requested yet.",
+      "apps_empty": "The device reported an empty visible-app list.",
       "status_queued": "iOS status refresh queued; the device will report on its next check-in.",
       "apps_queued": "App inventory refresh queued.",
       "reconcile_done": "Profile reconciliation queued.",

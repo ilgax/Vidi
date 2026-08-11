@@ -92,15 +92,19 @@ func enqueueCommandPlists(ctx context.Context, deviceID uuid.UUID, enrollmentID 
 	for _, plist := range plists {
 		cmdUUID := uuid.New()
 		plist = replaceCommandUUID(plist, cmdUUID.String())
+		requestType := requestTypeFromPlist(plist)
 		record, err := insertQueuedCommandIfNoPending(ctx, deviceID, enrollmentID, cmdUUID, plist, purpose, profileIdentifier)
 		if err != nil {
+			slog.Warn("mdm command was not queued", "device_id", deviceID, "enrollment_id", enrollmentID, "purpose", purpose, "request_type", requestType, "status", "deduplicated_or_rejected", "err", err)
 			return nil, err
 		}
 		outcome, err := nanoEnqueueRaw(ctx, enrollmentID, plist)
 		if err != nil {
 			_ = markCommandFailed(ctx, cmdUUID, err.Error())
+			slog.Error("mdm command enqueue failed", "device_id", deviceID, "enrollment_id", enrollmentID, "purpose", purpose, "request_type", requestType, "command_uuid", cmdUUID, "status", "failed", "err", err)
 			return nil, err
 		}
+		slog.Info("mdm command enqueue accepted", "device_id", deviceID, "enrollment_id", enrollmentID, "purpose", purpose, "request_type", requestType, "command_uuid", cmdUUID, "status", "pending", "push_error", outcome.PushError)
 		if outcome.PushError {
 			slog.Warn("NanoMDM enqueue: APNs push error; command remains pending", "enrollment_id", enrollmentID)
 		}

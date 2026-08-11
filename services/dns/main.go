@@ -850,15 +850,61 @@ func verifiedClientCertificateDeviceID(r *http.Request) (string, bool, error) {
 	return strings.ToLower(commonName), true, nil
 }
 
+const mtlsRequiredHeader = "X-Vidi-MTLS-Required"
+
+func logDNSAuthFailure(r *http.Request, reason string, deviceID string) {
+	fields := []any{"reason", reason, "remote_addr", r.RemoteAddr}
+	if deviceID != "" {
+		fields = append(fields, "device_id", deviceID)
+	}
+	slog.Warn("DNS authentication rejected", fields...)
+}
+
+func dnsCertificateFailureReason(err error) string {
+	if err == nil {
+		return "invalid client certificate"
+	}
+	message := err.Error()
+	switch {
+	case strings.Contains(message, "invalid client certificate PEM"):
+		return "invalid certificate PEM"
+	case strings.Contains(message, "client certificate CN"):
+		return "invalid certificate CN"
+	case strings.Contains(message, "not verified"):
+		return "client certificate unverified"
+	case strings.Contains(message, "missing"):
+		return "client certificate missing"
+	case strings.Contains(message, "decode client certificate"):
+		return "invalid certificate encoding"
+	case strings.Contains(message, "parse client certificate"):
+		return "invalid certificate"
+	default:
+		return "invalid client certificate"
+	}
+}
+
 func authenticateDoH(r *http.Request) (string, error) {
+	mtlsRequired := strings.EqualFold(strings.TrimSpace(r.Header.Get(mtlsRequiredHeader)), "1")
+	if mtlsRequired && strings.TrimSpace(r.Header.Get("X-Vidi-Client-Verify")) != "SUCCESS" {
+		verify := strings.TrimSpace(r.Header.Get("X-Vidi-Client-Verify"))
+		reason := "client certificate missing"
+		if verify != "" && !strings.EqualFold(verify, "NONE") {
+			reason = "client certificate unverified"
+		}
+		logDNSAuthFailure(r, reason, "")
+		return "", errors.New("client certificate authentication failed")
+	}
 	if deviceID, present, err := verifiedClientCertificateDeviceID(r); present {
 		if err != nil {
-			return "", err
+			logDNSAuthFailure(r, dnsCertificateFailureReason(err), deviceID)
+			return "", errors.New("client certificate authentication failed")
 		}
 		if !dohLimiter.allow(deviceID) {
+			logDNSAuthFailure(r, "rate limit exceeded", deviceID)
 			return "", errors.New("rate limit exceeded")
 		}
 		if !deviceAuthorized(r.Context(), deviceID) {
+			logDNSAuthFailure(r, "unknown or removed device", deviceID)
 			return "", errors.New("device is no longer authorized")
 		}
 		return deviceID, nil
@@ -866,18 +912,22 @@ func authenticateDoH(r *http.Request) (string, error) {
 
 	rawHeader := r.Header.Get("X-Device-ID")
 	if rawHeader == "" {
+		logDNSAuthFailure(r, "missing device token", "")
 		return "", errors.New("missing X-Device-ID")
 	}
 	// Per-device token bucket: a single stolen device token cannot flood the
 	// upstream resolver. The bucket is keyed on the raw (signed) device token.
 	if !dohLimiter.allow(rawHeader) {
+		logDNSAuthFailure(r, "rate limit exceeded", "")
 		return "", errors.New("rate limit exceeded")
 	}
 	deviceID, err := verifyDeviceToken(rawHeader, os.Getenv("SECRET_KEY"), os.Getenv("SECRET_KEY_K1"))
 	if err != nil {
+		logDNSAuthFailure(r, "invalid device token", "")
 		return "", errors.New("invalid or unauthorized device token")
 	}
 	if !deviceAuthorized(r.Context(), deviceID) {
+		logDNSAuthFailure(r, "unknown or removed device", deviceID)
 		return "", errors.New("device is no longer authorized")
 	}
 	return deviceID, nil
