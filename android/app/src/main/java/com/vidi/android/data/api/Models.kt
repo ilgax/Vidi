@@ -61,6 +61,7 @@ data class CheckinResponseData(
     val app_block_policy: AppBlockPolicy? = null,
     val app_block_attempt_ack: AppBlockAttemptAck? = null,
     val dev_portal_blocked: Boolean = false,
+    val server_time: String? = null,
 )
 
 @Serializable
