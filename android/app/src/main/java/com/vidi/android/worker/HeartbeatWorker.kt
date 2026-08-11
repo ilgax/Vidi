@@ -76,80 +76,87 @@ class HeartbeatWorker(
                 app_block_attempts = pendingAppBlockAttempts,
             )
             val response = ApiClient.api.checkin(body)
-            if (response.isSuccessful) {
-                val data = response.body()?.data
-                val status = data?.status
-                if (status != null) {
-                    deviceStore.saveStatus(status)
-                }
-                data?.let { deviceStore.saveDevPortalBlocked(it.dev_portal_blocked) }
-                data?.app_block_policy?.let { policy ->
-                    deviceStore.saveAppBlockPolicy(policy)
-                }
-                data?.server_time?.let { raw ->
-                    val serverTime = runCatching { java.time.Instant.parse(raw) }.getOrNull()
-                    if (serverTime != null) {
-                        val anchorElapsed = android.os.SystemClock.elapsedRealtime()
-                        AppBlockMonitor.reloadTrustedTime(serverTime, anchorElapsed)
-                        deviceStore.saveTrustedTimeAnchor(
-                            TrustedPolicyClock.Anchor(
-                                serverTime = serverTime,
-                                elapsedRealtimeMillis = anchorElapsed,
-                            ),
+            when (checkinOutcomeFor(response.code(), response.isSuccessful)) {
+                CheckinOutcome.SUCCESS -> {
+                    val data = response.body()?.data
+                    val status = data?.status
+                    if (status != null) {
+                        deviceStore.saveStatus(status)
+                    }
+                    data?.let { deviceStore.saveDevPortalBlocked(it.dev_portal_blocked) }
+                    data?.app_block_policy?.let { policy ->
+                        deviceStore.saveAppBlockPolicy(policy)
+                    }
+                    data?.server_time?.let { raw ->
+                        val serverTime = runCatching { java.time.Instant.parse(raw) }.getOrNull()
+                        if (serverTime != null) {
+                            val anchorElapsed = android.os.SystemClock.elapsedRealtime()
+                            AppBlockMonitor.reloadTrustedTime(serverTime, anchorElapsed)
+                            deviceStore.saveTrustedTimeAnchor(
+                                TrustedPolicyClock.Anchor(
+                                    serverTime = serverTime,
+                                    elapsedRealtimeMillis = anchorElapsed,
+                                ),
+                            )
+                        }
+                    }
+                    data?.app_block_attempt_ack?.let { ack ->
+                        deviceStore.acknowledgeAppBlockAttempts(
+                            (ack.committed_event_ids + ack.rejected_event_ids).toSet(),
                         )
                     }
-                }
-                data?.app_block_attempt_ack?.let { ack ->
-                    deviceStore.acknowledgeAppBlockAttempts(
-                        (ack.committed_event_ids + ack.rejected_event_ids).toSet(),
-                    )
-                }
-                data?.lock?.let { desiredLock ->
-                    val result =
-                        LockStateReconciler(deviceStore).applyAuthoritative(desiredLock)
-                    if (!result.applied) {
-                        Log.w(
-                            "HeartbeatWorker",
-                            "Ignored stale authoritative lock revision ${desiredLock.revision}",
-                        )
-                    } else if (result.locked) {
-                        LockNotification.show(
-                            applicationContext,
-                            result.until,
-                            result.message,
-                            result.imageUrl,
-                        )
-                    } else {
-                        LockNotification.cancel(applicationContext)
-                        applicationContext.sendBroadcast(
-                            Intent("com.vidi.android.UNLOCK").setPackage(
-                                applicationContext.packageName,
-                            ),
-                        )
+                    data?.lock?.let { desiredLock ->
+                        val result =
+                            LockStateReconciler(deviceStore).applyAuthoritative(desiredLock)
+                        if (!result.applied) {
+                            Log.w(
+                                "HeartbeatWorker",
+                                "Ignored stale authoritative lock revision ${desiredLock.revision}",
+                            )
+                        } else if (result.locked) {
+                            LockNotification.show(
+                                applicationContext,
+                                result.until,
+                                result.message,
+                                result.imageUrl,
+                            )
+                        } else {
+                            LockNotification.cancel(applicationContext)
+                            applicationContext.sendBroadcast(
+                                Intent("com.vidi.android.UNLOCK").setPackage(
+                                    applicationContext.packageName,
+                                ),
+                            )
+                        }
                     }
-                }
-                data?.screen_time_request?.let { request ->
-                    ScreenTimeRequestScheduler.enqueue(applicationContext, request)
-                }
-                data?.user_switch_ack?.let { ack ->
-                    userSwitchRecorder.acknowledge(userSwitchUpload, ack)
-                }
-                Result.success()
-            } else if (response.code() == 404) {
-                // Device removed server-side
-                MonitoringShutdown(
-                    clearIdentity = { deviceStore.clear() },
-                    cancelHeartbeatWork = {
-                        WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_WORK_NAME)
-                        WorkManager.getInstance(context).cancelUniqueWork(MANUAL_WORK_NAME)
-                    },
-                    stopVpn = {
-                        context.stopService(Intent(context, VidiVpnService::class.java))
+                    data?.screen_time_request?.let { request ->
+                        ScreenTimeRequestScheduler.enqueue(applicationContext, request)
                     }
-                ).run()
-                Result.failure()
-            } else {
-                Result.retry()
+                    data?.user_switch_ack?.let { ack ->
+                        userSwitchRecorder.acknowledge(userSwitchUpload, ack)
+                    }
+                    Result.success()
+                }
+                CheckinOutcome.DEVICE_REMOVED -> {
+                    // Device removed server-side (authoritative 404 only).
+                    MonitoringShutdown(
+                        clearIdentity = { deviceStore.clear() },
+                        cancelHeartbeatWork = {
+                            WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_WORK_NAME)
+                            WorkManager.getInstance(context).cancelUniqueWork(MANUAL_WORK_NAME)
+                        },
+                        stopVpn = {
+                            context.stopService(Intent(context, VidiVpnService::class.java))
+                        }
+                    ).run()
+                    Result.failure()
+                }
+                CheckinOutcome.RETRY -> {
+                    // 503/5xx backend outages and other non-404 failures must
+                    // never erase local enrollment: identity stays, heartbeat
+                    // work stays scheduled, VPN stays up, and the worker retries.
+                    Result.retry()
+                }
             }
         } catch (e: Exception) {
             Log.e("HeartbeatWorker", "Checkin failed", e)

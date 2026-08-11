@@ -17,7 +17,7 @@ import (
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-func errNoRowsLike() error { return &SimpleError{msg: "no rows in result set"} }
+func errNoRowsLike() error { return pgx.ErrNoRows }
 
 // playCheckin runs HandleCheckin with the given DB behavior and returns the
 // recorder.

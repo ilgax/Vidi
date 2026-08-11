@@ -14,6 +14,7 @@ import (
 	"core/internal/security"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -164,7 +165,8 @@ func TestHandleCheckinDeviceNotFound(t *testing.T) {
 
 	mock := &MockDB{
 		queryRowScanFn: func(dest ...any) error {
-			return &SimpleError{msg: "no rows in result set"}
+			// A genuinely unknown (or removed) device yields no rows.
+			return pgx.ErrNoRows
 		},
 	}
 	db.Pool = mock

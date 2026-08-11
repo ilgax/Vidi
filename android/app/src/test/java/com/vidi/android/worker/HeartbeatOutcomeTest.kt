@@ -1,0 +1,57 @@
+package com.vidi.android.worker
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/**
+ * Regression tests for Android heartbeat error classification.
+ *
+ * Only HTTP 404 may erase local enrollment (MonitoringShutdown). 503/500
+ * backend failures and transport exceptions must keep the enrollment intact
+ * and retry.
+ */
+class HeartbeatOutcomeTest {
+
+    @Test
+    fun successOutcomeFor2xx() {
+        assertEquals(CheckinOutcome.SUCCESS, checkinOutcomeFor(200, isSuccessful = true))
+        assertEquals(CheckinOutcome.SUCCESS, checkinOutcomeFor(299, isSuccessful = true))
+    }
+
+    @Test
+    fun only404MapsToDeviceRemoved() {
+        assertEquals(CheckinOutcome.DEVICE_REMOVED, checkinOutcomeFor(404, isSuccessful = false))
+    }
+
+    @Test
+    fun backendFailuresRetryWithoutClearingEnrollment() {
+        // 503/500 (and any non-404 failure) must NEVER trigger the
+        // MonitoringShutdown identity-clearing path.
+        for (code in listOf(500, 502, 503, 504, 400, 401, 429, 408, 401, 409)) {
+            assertEquals("HTTP $code must retry, not remove", CheckinOutcome.RETRY, checkinOutcomeFor(code, isSuccessful = false))
+        }
+    }
+
+    @Test
+    fun transportExceptionRetries() {
+        // A thrown transport exception is handled by the worker's catch
+        // branch (Result.retry()). The outcome mapping must never treat it
+        // as removal; pinned here as the retry default for unexpected codes.
+        assertEquals(CheckinOutcome.RETRY, checkinOutcomeFor(-1, isSuccessful = false))
+        assertEquals(CheckinOutcome.RETRY, checkinOutcomeFor(0, isSuccessful = false))
+    }
+
+    @Test
+    fun shutdownActionsOrder() {
+        // MonitoringShutdown still performs the exact required sequence for
+        // an authoritative removal.
+        val actions = mutableListOf<String>()
+        val shutdown = MonitoringShutdown(
+            clearIdentity = { actions += "clear_identity" },
+            cancelHeartbeatWork = { actions += "cancel_heartbeat" },
+            stopVpn = { actions += "stop_vpn" },
+        )
+        kotlinx.coroutines.runBlocking { shutdown.run() }
+        assertEquals(listOf("clear_identity", "cancel_heartbeat", "stop_vpn"), actions)
+    }
+}
