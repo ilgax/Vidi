@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"core/internal/db"
@@ -97,17 +96,11 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	clientIP := requestClientIP(r)
 	var appBlockAck *AppBlockAttemptAck
 	if len(req.AppBlockAttempts) > 0 {
-		ack, err := persistAppBlockAttempts(r.Context(), deviceID, req.AppBlockAttempts, now.UTC())
-		if err != nil {
-			if strings.Contains(err.Error(), "invalid app block") || strings.Contains(err.Error(), "too many app_block") || strings.Contains(err.Error(), "duplicate app block") {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-			} else {
-				slog.Error("checkin: app block attempt persistence failed", "device_id", deviceID, "err", err)
-				http.Error(w, "app block attempt persistence unavailable", http.StatusServiceUnavailable)
-			}
-			return
-		}
+		ack, persistErr := persistAppBlockAttempts(r.Context(), deviceID, req.AppBlockAttempts, now.UTC())
 		appBlockAck = &ack
+		if persistErr != nil {
+			slog.Warn("checkin: app block attempt persistence deferred; valid events remain queued", "device_id", deviceID, "err", persistErr)
+		}
 	}
 
 	// 2. Update device metadata (including push_token if provided)
