@@ -16,9 +16,54 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+// installDNSIntelSeams replaces the async enrichment seams with deterministic
+// stubs and records when the async pipeline reaches its final step (scoring).
+// Tests must call waitForAsync(nil) before returning so no background
+// goroutine outlives the test and races with the next test's seam writes.
+func installDNSIntelSeams(t *testing.T, lookup func(context.Context, string) (*intel.IPInfo, error)) *asyncTracker {
+	t.Helper()
+
+	oldLookup := intelLookupFunc
+	oldScore := scoreCheckinFunc
+
+	tracker := &asyncTracker{}
+	intelLookupFunc = lookup
+	scoreCheckinFunc = func(context.Context, uuid.UUID, uuid.UUID, *intel.IPInfo, *int) (int, error) {
+		tracker.finish()
+		return 0, nil
+	}
+	t.Cleanup(func() {
+		waitForAsync(t, tracker.completed)
+		intelLookupFunc = oldLookup
+		scoreCheckinFunc = oldScore
+	})
+	return tracker
+}
+
+type asyncTracker struct {
+	mu   sync.Mutex
+	done bool
+}
+
+func (a *asyncTracker) finish() {
+	a.mu.Lock()
+	a.done = true
+	a.mu.Unlock()
+}
+
+func (a *asyncTracker) completed() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.done
+}
+
 func TestProcessDnsLogEntryPersistsLastIP(t *testing.T) {
 	deviceID := uuid.New()
 	studentID := uuid.New()
+
+	installDNSIntelSeams(t, func(_ context.Context, _ string) (*intel.IPInfo, error) {
+		return nil, errors.New("stub lookup failure")
+	})
 
 	var mu sync.Mutex
 	ipWrites := []string{}
@@ -83,12 +128,6 @@ func TestProcessDnsLogEntryPersistsLastIP(t *testing.T) {
 }
 
 func TestProcessDnsLogEntry_IntelligenceFailureStillPersistsLastIP(t *testing.T) {
-	oldLookup := intelLookupFunc
-	intelLookupFunc = func(ctx context.Context, ip string) (*intel.IPInfo, error) {
-		return nil, errors.New("ipapi.is unreachable")
-	}
-	defer func() { intelLookupFunc = oldLookup }()
-
 	deviceID := uuid.New()
 	studentID := uuid.New()
 
@@ -96,6 +135,23 @@ func TestProcessDnsLogEntry_IntelligenceFailureStillPersistsLastIP(t *testing.T)
 	heartbeatMask := false
 	asnWrites := 0
 	lookupAttempted := false
+	captured := ""
+
+	intelLookupFunc = func(ctx context.Context, ip string) (*intel.IPInfo, error) {
+		mu.Lock()
+		lookupAttempted = true
+		captured = ip
+		mu.Unlock()
+		return nil, errors.New("ipapi.is unreachable")
+	}
+	defer func() { intelLookupFunc = nil }()
+
+	var scoreDone asyncTracker
+	scoreCheckinFunc = func(_ context.Context, _, _ uuid.UUID, _ *intel.IPInfo, _ *int) (int, error) {
+		scoreDone.finish()
+		return 0, nil
+	}
+	defer func() { scoreCheckinFunc = nil }()
 
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
@@ -126,15 +182,7 @@ func TestProcessDnsLogEntry_IntelligenceFailureStillPersistsLastIP(t *testing.T)
 			return pgconn.NewCommandTag("UPDATE 1"), nil
 		},
 	}
-
-	captured := ""
-	lookupGuard := func(ctx context.Context, ip string) (*intel.IPInfo, error) {
-		lookupAttempted = true
-		captured = ip
-		return oldLookup(ctx, ip)
-	}
-	intelLookupFunc = lookupGuard
-	defer func() { intelLookupFunc = oldLookup }()
+	defer func() { db.Pool = nil }()
 
 	_, err := processDnsLogEntryWithMessageID(
 		context.Background(),
@@ -150,6 +198,7 @@ func TestProcessDnsLogEntry_IntelligenceFailureStillPersistsLastIP(t *testing.T)
 		t.Fatalf("processDnsLogEntryWithMessageID failed: %v", err)
 	}
 
+	waitForAsync(t, scoreDone.completed)
 	waitForAsync(t, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
@@ -157,7 +206,6 @@ func TestProcessDnsLogEntry_IntelligenceFailureStillPersistsLastIP(t *testing.T)
 	})
 
 	mu.Lock()
-	defer mu.Unlock()
 	if !heartbeatMask {
 		t.Fatal("last_ip was not persisted with the public IP before enrichment")
 	}
@@ -170,10 +218,13 @@ func TestProcessDnsLogEntry_IntelligenceFailureStillPersistsLastIP(t *testing.T)
 	if asnWrites != 0 {
 		t.Fatal("failed enrichment must not write last_asn")
 	}
+	mu.Unlock()
 }
 
 func TestProcessDnsLogEntry_SuccessfulIntelligenceUpdatesASNAndIPType(t *testing.T) {
-	oldLookup := intelLookupFunc
+	deviceID := uuid.New()
+	studentID := uuid.New()
+
 	intelLookupFunc = func(_ context.Context, ip string) (*intel.IPInfo, error) {
 		return &intel.IPInfo{
 			IP:     ip,
@@ -181,14 +232,17 @@ func TestProcessDnsLogEntry_SuccessfulIntelligenceUpdatesASNAndIPType(t *testing
 			IPType: "datacenter",
 		}, nil
 	}
-	defer func() { intelLookupFunc = oldLookup }()
+	defer func() { intelLookupFunc = nil }()
 
-	deviceID := uuid.New()
-	studentID := uuid.New()
+	var scoreDone asyncTracker
+	scoreCheckinFunc = func(_ context.Context, _, _ uuid.UUID, _ *intel.IPInfo, _ *int) (int, error) {
+		scoreDone.finish()
+		return 0, nil
+	}
+	defer func() { scoreCheckinFunc = nil }()
 
 	var mu sync.Mutex
 	asnWrite := map[string]string{}
-	scoreCalled := false
 
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
@@ -222,15 +276,6 @@ func TestProcessDnsLogEntry_SuccessfulIntelligenceUpdatesASNAndIPType(t *testing
 	}
 	defer func() { db.Pool = nil }()
 
-	oldScore := scoreCheckinFunc
-	scoreCheckinFunc = func(ctx context.Context, deviceID, studentID uuid.UUID, ipInfo *intel.IPInfo, graceMins *int) (int, error) {
-		mu.Lock()
-		scoreCalled = true
-		mu.Unlock()
-		return 0, nil
-	}
-	defer func() { scoreCheckinFunc = oldScore }()
-
 	_, err := processDnsLogEntryWithMessageID(
 		context.Background(),
 		DnsLogRequest{
@@ -245,11 +290,7 @@ func TestProcessDnsLogEntry_SuccessfulIntelligenceUpdatesASNAndIPType(t *testing
 		t.Fatalf("processDnsLogEntryWithMessageID failed: %v", err)
 	}
 
-	waitForAsync(t, func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return scoreCalled
-	})
+	waitForAsync(t, scoreDone.completed)
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -261,6 +302,18 @@ func TestProcessDnsLogEntry_SuccessfulIntelligenceUpdatesASNAndIPType(t *testing
 func TestProcessDnsLogEntry_NoDataCanEraseExistingLastIP(t *testing.T) {
 	deviceID := uuid.New()
 	studentID := uuid.New()
+
+	intelLookupFunc = func(_ context.Context, _ string) (*intel.IPInfo, error) {
+		return nil, errors.New("stub lookup failure")
+	}
+	defer func() { intelLookupFunc = nil }()
+
+	var scoreDone asyncTracker
+	scoreCheckinFunc = func(_ context.Context, _, _ uuid.UUID, _ *intel.IPInfo, _ *int) (int, error) {
+		scoreDone.finish()
+		return 0, nil
+	}
+	defer func() { scoreCheckinFunc = nil }()
 
 	var mu sync.Mutex
 	ipWrites := []string{}
@@ -282,7 +335,7 @@ func TestProcessDnsLogEntry_NoDataCanEraseExistingLastIP(t *testing.T) {
 			}
 			return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
 		},
-		ExecFunc: func(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			// Every SQL that updates devices with an IP argument must carry the IP.
@@ -305,6 +358,7 @@ func TestProcessDnsLogEntry_NoDataCanEraseExistingLastIP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first DNS log failed: %v", err)
 	}
+	waitForAsync(t, scoreDone.completed)
 
 	// A second DNS log without any IP data must not emit an IP write at all.
 	_, err = processDnsLogEntryWithMessageID(
@@ -316,12 +370,6 @@ func TestProcessDnsLogEntry_NoDataCanEraseExistingLastIP(t *testing.T) {
 		t.Fatalf("second DNS log failed: %v", err)
 	}
 
-	waitForAsync(t, func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return len(ipWrites) > 0
-	})
-
 	mu.Lock()
 	defer mu.Unlock()
 	if len(ipWrites) != 1 || ipWrites[0] != "176.234.202.218" {
@@ -330,7 +378,7 @@ func TestProcessDnsLogEntry_NoDataCanEraseExistingLastIP(t *testing.T) {
 }
 
 // waitForAsync polls the condition until the async enrichment goroutine has
-// completed its database work.
+// completed its final step.
 func waitForAsync(t *testing.T, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
