@@ -107,6 +107,24 @@
 
       <p v-if="passkeyError" class="text-sm font-medium text-rose-600 dark:text-rose-400">{{ passkeyError }}</p>
     </section>
+
+    <!-- Language -->
+    <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-6 space-y-5">
+      <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wide border-b border-slate-100 dark:border-slate-800 pb-2">{{ $t('account.language.title') }}</h3>
+
+      <div class="pt-1">
+        <p class="text-xs font-medium text-slate-600 dark:text-slate-400 leading-relaxed">{{ $t('account.language.description') }}</p>
+        <select
+          v-model="language.locale"
+          @change="changeLocale(language.locale.value)"
+          class="input shadow-sm w-full mt-3"
+        >
+          <option v-for="option in language.options" :key="option.value" :value="option.value">
+            {{ option.label }}
+          </option>
+        </select>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -117,12 +135,18 @@ import api from '../api'
 import { useAuthStore } from '../stores/auth'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
+import { useLanguage, selectLocale } from '../composables/useLanguage'
+import type { SupportedLocale } from '../composables/useLanguage'
 
 const auth = useAuthStore()
 const toast = useToast()
 const confirm = useConfirm()
+const language = useLanguage()
 const { t } = useI18n()
 
+function changeLocale(localeValue: SupportedLocale) {
+  selectLocale(localeValue, localStorage)
+}
 // ── Account ──────────────────────────────────────────────────────────────────
 const newName = ref('')
 const newSurname = ref('')
