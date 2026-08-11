@@ -211,6 +211,7 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 		"status":             status,
 		"lock":               lock,
 		"dev_portal_blocked": devPortalBlocked,
+		"server_time":        now.UTC().Format(time.RFC3339Nano),
 	}
 	if pendingScreenTime != nil {
 		data["screen_time_request"] = pendingScreenTime
