@@ -826,6 +826,10 @@
       "btn_waiting": "Waiting for authenticator…",
       "btn_register": "Register Passkey"
     },
+    "language": {
+      "title": "Language",
+      "description": "Choose the language used by the Vidi dashboard."
+    },
     "script": {
       "msg_saved": "Changes saved.",
       "err_current_pass": "Current password is incorrect.",

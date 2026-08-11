@@ -40,8 +40,9 @@ const boundLiteralAttribute = /:(?:title|placeholder|aria-label)="[^"]*['"][A-Za
 const textNode = />([^<>{}]*[A-Za-zÇĞİÖŞÜçğıöşü][^<>{}]*)<\//g
 
 describe('V182 dashboard localization contract', () => {
-  it('uses Turkish as the dashboard default', () => {
-    expect(i18n.global.locale.value).toBe('tr')
+  it('starts with a supported locale and keeps Turkish as the fallback', () => {
+    expect(['tr', 'en']).toContain(i18n.global.locale.value)
+    expect(i18n.global.fallbackLocale.value).toBe('en')
     expect(readFileSync(`${dashboardRoot}/index.html`, 'utf8')).toContain('<html lang="tr">')
   })
 

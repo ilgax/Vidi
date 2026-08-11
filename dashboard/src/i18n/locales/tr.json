@@ -827,6 +827,10 @@
       "btn_waiting": "Doğrulayıcı bekleniyor…",
       "btn_register": "Geçiş Anahtarı Kaydet"
     },
+    "language": {
+      "title": "Dil",
+      "description": "Vidi panelinde kullanılacak dili seçin."
+    },
     "script": {
       "msg_saved": "Değişiklikler kaydedildi.",
       "err_current_pass": "Mevcut şifre yanlış.",
