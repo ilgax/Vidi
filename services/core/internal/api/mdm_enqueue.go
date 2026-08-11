@@ -140,29 +140,8 @@ func enqueueCommand(
 	return results[0], nil
 }
 
-// pendingCommandExists reports whether an equivalent command is already in
-// flight for this device/purpose so the same check-in never receives a
-// duplicate InstallProfile/RemoveProfile/ProfileList.
-func pendingCommandExists(ctx context.Context, deviceID uuid.UUID, purpose string, profileIdentifier string) (bool, error) {
-	query := `SELECT EXISTS(
-		SELECT 1 FROM mdm_commands
-		WHERE device_id = $1 AND purpose = $2 AND state = ANY($3::text[])
-	)`
-	args := []any{deviceID, purpose, cmdPendingStates()}
-	if profileIdentifier != "" {
-		query = `SELECT EXISTS(
-			SELECT 1 FROM mdm_commands
-			WHERE device_id = $1 AND purpose = $2 AND profile_identifier = $4 AND state = ANY($3::text[])
-		)`
-		args = []any{deviceID, purpose, cmdPendingStates(), profileIdentifier}
-	}
-	var exists bool
-	if err := dbForContext(ctx).QueryRow(ctx, query, args...).Scan(&exists); err != nil {
-		return false, fmt.Errorf("check pending command: %w", err)
-	}
-	return exists, nil
-}
-
+// cmdPendingStates returns the persistent states that count as "in flight" for
+// the purpose-based dedup guard.
 func cmdPendingStates() []string {
 	states := make([]string, 0, len(pendingCommandStates))
 	for state := range pendingCommandStates {
