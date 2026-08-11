@@ -34,7 +34,7 @@ func TestScoreCheckin_NoIPInfo_LowScore(t *testing.T) {
 	stuID := uuid.New()
 
 	// Mock: no schedules (Query returns empty rows → hasSchedules=false → always monitored),
-	// isDeviceSilent → grace query fails (uses default), EXISTS returns false (silent),
+	// isDeviceSilent → grace query fails (uses default), recent-DNS returns false (silent),
 	// hasUnresolvedAlert → count=0, alert INSERT returns ErrNoRows (no alert needed)
 	old := db.Pool
 	db.Pool = &MockDB{
@@ -48,8 +48,8 @@ func TestScoreCheckin_NoIPInfo_LowScore(t *testing.T) {
 					return pgx.ErrNoRows
 				case strings.Contains(sql, "grace_period_mins"):
 					return &SimpleError{msg: "no rows"} // falls back to default grace
-				case strings.Contains(sql, "EXISTS"):
-					*dest[0].(*bool) = false // no DNS activity → silent
+				case strings.Contains(sql, "MAX(queried_at)"):
+					*dest[1].(*bool) = false // no fresh DNS activity → silent
 					return nil
 				case strings.Contains(sql, "count"):
 					*dest[0].(*int) = 0 // no prior alerts
@@ -92,8 +92,8 @@ func TestScoreCheckin_DatacenterIP(t *testing.T) {
 					return pgx.ErrNoRows
 				case strings.Contains(sql, "grace_period_mins"):
 					return &SimpleError{msg: "no rows"}
-				case strings.Contains(sql, "EXISTS"):
-					*dest[0].(*bool) = true // has DNS activity → not silent
+				case strings.Contains(sql, "MAX(queried_at)"):
+					*dest[1].(*bool) = true // fresh DNS activity → not silent
 					return nil
 				case strings.Contains(sql, "count"):
 					*dest[0].(*int) = 0
@@ -136,8 +136,8 @@ func TestScoreCheckin_VPNProvider(t *testing.T) {
 					return pgx.ErrNoRows
 				case strings.Contains(sql, "grace_period_mins"):
 					return &SimpleError{msg: "no rows"}
-				case strings.Contains(sql, "EXISTS"):
-					*dest[0].(*bool) = true
+				case strings.Contains(sql, "MAX(queried_at)"):
+					*dest[1].(*bool) = true
 					return nil
 				case strings.Contains(sql, "count"):
 					*dest[0].(*int) = 0
@@ -168,7 +168,7 @@ func TestIsDeviceSilent_WithExplicitGrace(t *testing.T) {
 	old := db.Pool
 	db.Pool = &MockDB{
 		queryRowScanFn: func(dest ...any) error {
-			*dest[0].(*bool) = true // has DNS activity
+			*dest[1].(*bool) = true // fresh DNS activity
 			return nil
 		},
 	}
@@ -192,8 +192,8 @@ func TestV261_IsDeviceSilentWarmupSharesExplicitGraceQuery(t *testing.T) {
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
 			return &MockRow{ScanFunc: func(dest ...any) error {
 				switch {
-				case strings.Contains(sql, "SELECT EXISTS"):
-					*dest[0].(*bool) = false // no DNS activity; readiness controls warm-up
+				case strings.Contains(sql, "MAX(queried_at)"):
+					*dest[1].(*bool) = false // no fresh DNS activity; readiness controls warm-up
 				case strings.Contains(sql, "SELECT platform"):
 					*dest[0].(*string) = "ios"
 					*dest[1].(**time.Time) = &readyAt
@@ -225,9 +225,9 @@ func TestIsDeviceSilent_NoActivity(t *testing.T) {
 				if strings.Contains(sql, "grace_period_mins") {
 					return &SimpleError{msg: "no rows"} // falls back to default
 				}
-				if strings.Contains(sql, "SELECT EXISTS") {
-					// EXISTS query: no DNS activity.
-					*dest[0].(*bool) = false
+				if strings.Contains(sql, "MAX(queried_at)") {
+					// Recent-DNS query: no fresh DNS activity.
+					*dest[1].(*bool) = false
 					return nil
 				}
 				// A legacy Android device beyond its enrollment grace period.

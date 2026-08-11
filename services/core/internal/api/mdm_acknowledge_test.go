@@ -858,11 +858,26 @@ func TestHandleMdmEvent_CommandResult_ValidFixture(t *testing.T) {
 
 	deviceID := uuid.New()
 	commandUUID := uuid.New().String()
-	fmt.Println(deviceID, commandUUID)
+	studentID := uuid.New()
+	oldReconcile := iosPostEnrollmentReconcileFunc
+	reconcileDone := make(chan struct{})
+	iosPostEnrollmentReconcileFunc = func(context.Context, uuid.UUID, string, string) {
+		close(reconcileDone)
+	}
+	defer func() { iosPostEnrollmentReconcileFunc = oldReconcile }()
 
 	old := db.Pool
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "SELECT id, student_id, platform, status") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*uuid.UUID) = deviceID
+					*dest[1].(*uuid.UUID) = studentID
+					*dest[2].(*string) = "ios"
+					*dest[3].(*string) = "active"
+					return nil
+				}}
+			}
 			if strings.Contains(sql, "FROM mdm_commands WHERE command_uuid") {
 				return &MockRow{ScanFunc: func(dest ...any) error {
 					row := trackCommandRow(deviceID, commandUUID, CommandPurposeDeviceInformation)
@@ -885,7 +900,7 @@ func TestHandleMdmEvent_CommandResult_ValidFixture(t *testing.T) {
 			return &MockRow{}
 		},
 		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-			return pgconn.NewCommandTag("OK"), nil
+			return pgconn.NewCommandTag("UPDATE 1"), nil
 		},
 	}
 	defer func() { db.Pool = old }()
@@ -897,6 +912,11 @@ func TestHandleMdmEvent_CommandResult_ValidFixture(t *testing.T) {
 	HandleMdmEvent(rec, req)
 
 	assert.Equal(t, http.StatusOK, rec.Code)
+	select {
+	case <-reconcileDone:
+	case <-time.After(time.Second):
+		t.Fatal("command-result Connect should schedule post-enrollment reconciliation")
+	}
 }
 
 func TestHandleMdmEvent_CommandResult_InvalidHmacRejected(t *testing.T) {

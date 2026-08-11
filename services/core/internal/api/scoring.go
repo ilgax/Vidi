@@ -300,33 +300,13 @@ func clockSeconds(value time.Time) int {
 }
 
 func isDeviceSilent(ctx context.Context, deviceID uuid.UUID, graceMins *int) (bool, error) {
-	var grace int
-	if graceMins != nil {
-		grace = *graceMins
-	} else {
-		err := dbForContext(ctx).QueryRow(ctx,
-			"SELECT grace_period_mins FROM devices WHERE id = $1", deviceID,
-		).Scan(&grace)
-		if err != nil || grace == 0 {
-			grace = silenceGracePeriod
-		}
-	}
-	if grace <= 0 {
-		grace = silenceGracePeriod
-	}
-
-	// Use EXISTS instead of COUNT(*) to short-circuit on first matching row.
-	var hasDnsActivity bool
-	err := dbForContext(ctx).QueryRow(ctx,
-		`SELECT EXISTS(
-			SELECT 1 FROM dns_logs
-			 WHERE device_id = $1
-			   AND queried_at > now() - INTERVAL '1 minute' * $2
-		)`,
-		deviceID, grace,
-	).Scan(&hasDnsActivity)
-	if err != nil || hasDnsActivity {
+	grace := effectiveDNSGracePeriod(ctx, deviceID, graceMins)
+	activity, err := loadRecentDNSActivity(ctx, deviceID, grace)
+	if err != nil {
 		return false, err
+	}
+	if activity.fresh {
+		return false, nil
 	}
 	info, err := loadDNSGraceInfo(ctx, deviceID)
 	if err != nil {
