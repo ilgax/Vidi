@@ -279,7 +279,7 @@ func mockAckPool(deviceID uuid.UUID, commandUUID string, purpose string) *MockDB
 					*dest[9].(*string) = row.State
 					*dest[10].(*time.Time) = row.CreatedAt
 					*dest[11].(**time.Time) = nil
-					*dest[12].(*string) = ""
+					*dest[12].(**string) = nil
 					return nil
 				}}
 			}
@@ -554,6 +554,96 @@ func TestValidateProfileList_AllowsMissingOptionalMetadata(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHandleAcknowledge_NullErrorMessage_ProcessedAsAcknowledged(t *testing.T) {
+	deviceID := uuid.New()
+	commandUUID := uuid.New().String()
+	updated := false
+	var completedAtArg any
+	var acknowledgedAtArg any
+
+	mock := mockAckPool(deviceID, commandUUID, CommandPurposeProfileList)
+	mock.ExecFunc = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "UPDATE mdm_commands") && len(args) > 0 && args[0] == CommandStateAcked {
+			updated = true
+			if len(args) > 3 {
+				completedAtArg = args[3]
+			}
+			if len(args) > 4 {
+				acknowledgedAtArg = args[4]
+			}
+		}
+		return pgconn.NewCommandTag("UPDATE 1"), nil
+	}
+	old := db.Pool
+	db.Pool = mock
+	defer func() { db.Pool = old }()
+
+	body := ackEventBody(commandUUID, "Acknowledged", profileListReport(commandUUID), true)
+	require.NoError(t, handleAcknowledge(context.Background(), []byte(body), "66ADE930-5FDF-5EC4-8429-15640684C489"))
+	assert.True(t, updated, "pending command with NULL error_message must still complete")
+	assert.Equal(t, true, completedAtArg, "terminal ack must persist completed_at")
+	assert.Equal(t, CommandStateAcked, acknowledgedAtArg, "ack must persist acknowledged_at")
+}
+
+func TestHandleAcknowledge_NullErrorMessage_ErrorAndNotNowStillHandled(t *testing.T) {
+	cases := []struct {
+		name       string
+		status     string
+		report     func(commandUUID string) string
+		wantState  string
+		wantDetail string
+	}{
+		{
+			name:       "Error cannot scan NULL into string",
+			status:     "Error",
+			report:     errorReport,
+			wantState:  CommandStateFailed,
+			wantDetail: "Profile install failed",
+		},
+		{
+			name:       "NotNow cannot scan NULL into string",
+			status:     "NotNow",
+			report:     notNowReport,
+			wantState:  CommandStateNotNow,
+			wantDetail: "device busy (NotNow)",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			deviceID := uuid.New()
+			commandUUID := uuid.New().String()
+			mock := mockAckPool(deviceID, commandUUID, CommandPurposeProfileList)
+			gotState := ""
+			var gotMessage string
+			mock.ExecFunc = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+				if strings.Contains(sql, "UPDATE mdm_commands") && len(args) > 0 {
+					if state, ok := args[0].(string); ok {
+						gotState = state
+					}
+					gotMessage, _ = args[1].(string)
+				}
+				return pgconn.NewCommandTag("OK"), nil
+			}
+			old := db.Pool
+			db.Pool = mock
+			defer func() { db.Pool = old }()
+
+			body := ackEventBody(commandUUID, tc.status, tc.report(commandUUID), true)
+			require.NoError(t, handleAcknowledge(context.Background(), []byte(body), "66ADE930-5FDF-5EC4-8429-15640684C489"))
+			assert.Equal(t, tc.wantState, gotState)
+			assert.Equal(t, tc.wantDetail, gotMessage)
+		})
+	}
+}
+
+func TestCommandErrorToMessage_NilErrorMessage(t *testing.T) {
+	got := commandErrorMessageToMessage(nil, "fallback")
+	assert.Equal(t, "fallback", got)
+	message := "device reported command error"
+	got = commandErrorMessageToMessage(&message, "fallback")
+	assert.Equal(t, "device reported command error", got)
 }
 
 func TestValidateProfileList_RequiresIdentifierAndUUID(t *testing.T) {
@@ -893,7 +983,7 @@ func TestHandleMdmEvent_CommandResult_ValidFixture(t *testing.T) {
 					*dest[9].(*string) = row.State
 					*dest[10].(*time.Time) = row.CreatedAt
 					*dest[11].(**time.Time) = nil
-					*dest[12].(*string) = ""
+					*dest[12].(**string) = nil
 					return nil
 				}}
 			}

@@ -461,7 +461,7 @@ type mdmCommandRow struct {
 	State             string
 	CreatedAt         time.Time
 	CompletedAt       *time.Time
-	ErrorMessage      string
+	ErrorMessage      *string
 }
 
 var _ = pgx.ErrNoRows

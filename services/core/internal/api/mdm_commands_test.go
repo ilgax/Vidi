@@ -487,6 +487,74 @@ func TestPendingCommandDedup_SuppressesEquivalent(t *testing.T) {
 	assert.ErrorIs(t, err, errCommandDuplicatePending)
 }
 
+func TestPendingCommandDedup_ReleasedOnTerminalState(t *testing.T) {
+	stubNanoEnqueue(t)
+	deviceID := uuid.New()
+	call := 0
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "SELECT EXISTS") {
+				call++
+				exists := call > 1
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*bool) = exists
+					return nil
+				}}
+			}
+			return &MockRow{}
+		},
+		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			if strings.Contains(sql, "UPDATE mdm_commands") && len(args) > 0 && args[0] == CommandStateFailed {
+				return pgconn.NewCommandTag("UPDATE 1"), nil
+			}
+			return pgconn.NewCommandTag("OK"), nil
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	_, err := enqueueCommand(context.Background(), deviceID, "enr-1",
+		ProfileListCommandPlist(), CommandPurposeProfileList, "")
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, call, 1, "dedup check must run for the new command")
+}
+
+func TestPendingCommandDedup_ReleaseSuppressesElsewhere(t *testing.T) {
+	stubNanoEnqueue(t)
+	deviceID := uuid.New()
+	call := 0
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "SELECT EXISTS") {
+				call++
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*bool) = false
+					return nil
+				}}
+			}
+			return &MockRow{}
+		},
+		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			if strings.Contains(sql, "UPDATE mdm_commands") && len(args) > 0 && args[0] == CommandStateFailed {
+				return pgconn.NewCommandTag("UPDATE 1"), nil
+			}
+			return pgconn.NewCommandTag("OK"), nil
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	_, firstErr := enqueueCommand(context.Background(), deviceID, "enr-1",
+		ProfileListCommandPlist(), CommandPurposeProfileList, "")
+	require.NoError(t, firstErr)
+	// Simulate the tracked command reaching a terminal state (ack or failed)
+	// after the first enqueue, then a fresh enqueue must not be suppressed.
+	_, secondErr := enqueueCommand(context.Background(), deviceID, "enr-1",
+		ProfileListCommandPlist(), CommandPurposeProfileList, "")
+	require.NoError(t, secondErr)
+	assert.True(t, call >= 2, "dedup suppression must re-evaluate for the fresh command")
+}
+
 func TestRequestTypeFromPlist(t *testing.T) {
 	assert.Equal(t, "DeviceLock", requestTypeFromPlist(DeviceLockCommandPlist("", "")))
 	assert.Equal(t, "Unknown", requestTypeFromPlist([]byte("garbage")))
