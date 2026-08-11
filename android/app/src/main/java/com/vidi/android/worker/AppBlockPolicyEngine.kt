@@ -17,22 +17,26 @@ internal object AppBlockPolicyEngine {
     fun evaluate(
         policy: AppBlockPolicy,
         packageName: String,
-        now: Instant,
+        now: TrustedPolicyTime,
         usage: AppBlockUsage = AppBlockUsage(),
         zone: ZoneId = runCatching { ZoneId.of(policy.school_timezone) }.getOrDefault(ZoneId.of("UTC")),
     ): AppBlockDecision {
         val app = policy.apps.firstOrNull { it.package_name == packageName }
             ?: return AppBlockDecision(blocked = false)
 
+        if (now !is TrustedPolicyTime.Available) {
+            return AppBlockDecision(true, "blocked_conservative")
+        }
+
         app.temporary_block_until?.let { expiresAt ->
-            if (runCatching { now.isBefore(Instant.parse(expiresAt)) }.getOrDefault(false)) {
+            if (runCatching { now.instant.isBefore(Instant.parse(expiresAt)) }.getOrDefault(false)) {
                 return AppBlockDecision(true, "temporarily_blocked")
             }
         }
         if (app.always_block) return AppBlockDecision(true, "always_blocked")
 
         app.curfew?.let { curfew ->
-            if (isInCurfew(curfew, now, zone)) return AppBlockDecision(true, "curfew")
+            if (isInCurfew(curfew, now.instant, zone)) return AppBlockDecision(true, "curfew")
         }
         app.daily_allowance_ms?.let { limit ->
             if (usage.dailyMs >= limit) return AppBlockDecision(true, "daily_limit")
@@ -62,26 +66,42 @@ internal object AppBlockPolicyEngine {
         return false
     }
 
-    internal fun nextAvailableAt(
+    /**
+     * Returns a reason-specific restriction boundary INSTANT when available.
+     * These describe only the current restriction; the app may remain blocked
+     * by another rule that takes over afterwards, so the UI must present the
+     * result as a boundary ("resets at", "ends at") and never as a promise
+     * that the app becomes available at that instant.
+     *
+     * `always_block` and the conservative no-clock state deliberately produce
+     * no boundary at all.
+     */
+    internal fun restrictionBoundary(
         policy: AppBlockPolicy,
         packageName: String,
         decision: AppBlockDecision,
-        now: Instant,
+        now: TrustedPolicyTime,
         zone: ZoneId,
     ): Instant? {
+        val trustedNow = now.asInstantOrNull() ?: return null
         val app = policy.apps.firstOrNull { it.package_name == packageName } ?: return null
         return when (decision.reason) {
             "temporarily_blocked" -> app.temporary_block_until
                 ?.let { runCatching { Instant.parse(it) }.getOrNull() }
-                ?.takeIf { it.isAfter(now) }
-            "curfew" -> app.curfew?.let { curfewEndAt(it, now, zone) }
-            "daily_limit" -> now.atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant()
-            "weekly_limit" -> now.atZone(zone).toLocalDate()
+                ?.takeIf { it.isAfter(trustedNow) }
+            "curfew" -> app.curfew?.let { curfewEndAt(it, trustedNow, zone) }
+            "daily_limit" -> trustedNow.atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant()
+            "weekly_limit" -> trustedNow.atZone(zone).toLocalDate()
                 .with(TemporalAdjusters.next(DayOfWeek.MONDAY))
                 .atStartOfDay(zone)
                 .toInstant()
             else -> null
         }
+    }
+
+    internal fun restrictionBoundaryReason(reason: String?): String? = when (reason) {
+        "temporarily_blocked", "curfew", "daily_limit", "weekly_limit" -> reason
+        else -> null
     }
 
     private fun curfewEndAt(curfew: AppBlockCurfew, now: Instant, zone: ZoneId): Instant? {

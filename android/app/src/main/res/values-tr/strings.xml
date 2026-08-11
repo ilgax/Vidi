@@ -95,7 +95,11 @@
     <string name="app_block_reason_curfew">Bu uygulama okul saat kısıtı sırasında engellidir.</string>
     <string name="app_block_reason_daily_limit">Bu uygulamanın günlük kullanım hakkı doldu.</string>
     <string name="app_block_reason_weekly_limit">Bu uygulamanın haftalık kullanım hakkı doldu.</string>
-    <string name="app_block_available_again">%1$s saatinde yeniden kullanılabilir.</string>
+    <string name="app_block_reason_conservative">Bu uygulama, güvenilir saat bilgisi ulaşana kadar engellenir.</string>
+    <string name="app_block_boundary_temporarily_blocked">Geçici engel %1$s tarihinde sona eriyor.</string>
+    <string name="app_block_boundary_curfew">Okul saat kısıtı %1$s tarihinde sona eriyor.</string>
+    <string name="app_block_boundary_daily_limit">Günlük hak %1$s tarihinde sıfırlanır.</string>
+    <string name="app_block_boundary_weekly_limit">Haftalık hak Pazartesi %1$s tarihinde sıfırlanır.</string>
     <string name="app_block_go_home">Ana ekrana dön</string>
     <string name="protection_repair">Düzelt</string>
 

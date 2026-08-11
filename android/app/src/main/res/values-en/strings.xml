@@ -95,7 +95,11 @@
     <string name="app_block_reason_curfew">This app is blocked during the school curfew.</string>
     <string name="app_block_reason_daily_limit">Your daily allowance for this app is used.</string>
     <string name="app_block_reason_weekly_limit">Your weekly allowance for this app is used.</string>
-    <string name="app_block_available_again">Available again at %1$s.</string>
+    <string name="app_block_reason_conservative">This app stays blocked until trusted time is available.</string>
+    <string name="app_block_boundary_temporarily_blocked">Temporary block ends at %1$s.</string>
+    <string name="app_block_boundary_curfew">Curfew ends at %1$s.</string>
+    <string name="app_block_boundary_daily_limit">Daily limit resets at %1$s.</string>
+    <string name="app_block_boundary_weekly_limit">Weekly limit resets Monday at %1$s.</string>
     <string name="app_block_go_home">Go Home</string>
     <string name="protection_repair">Repair</string>
 
