@@ -14,6 +14,7 @@ import (
 	"core/internal/security"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 type CheckinRequest struct {
@@ -88,25 +89,27 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	// unknown devices: the Android heartbeat client maps 404 to server-side
 	// removal and clears/resets its enrollment state. This matches DNS
 	// authorization (which already rejects removed devices).
+	//
+	// Distinguish the two failure modes carefully: pgx.ErrNoRows (device
+	// missing or removed) is authoritative NOT-FOUND; a real database error
+	// is a backend outage and must be reported as 503 so the Android client
+	// retries without destroying its local enrollment.
 	var studentID uuid.UUID
 	err = db.Pool.QueryRow(r.Context(),
 		"SELECT student_id FROM devices WHERE id = $1 AND status <> 'removed'", deviceID,
 	).Scan(&studentID)
 	if err != nil {
-		http.Error(w, "device not found", http.StatusNotFound)
+		if errors.Is(err, pgx.ErrNoRows) {
+			http.Error(w, "device not found", http.StatusNotFound)
+			return
+		}
+		slog.Error("checkin: device lookup failed", "device_id", deviceID, "err", err)
+		http.Error(w, "device lookup unavailable", http.StatusServiceUnavailable)
 		return
 	}
 
 	now := time.Now()
 	clientIP := requestClientIP(r)
-	var appBlockAck *AppBlockAttemptAck
-	if len(req.AppBlockAttempts) > 0 {
-		ack, persistErr := persistAppBlockAttempts(r.Context(), deviceID, req.AppBlockAttempts, now.UTC())
-		appBlockAck = &ack
-		if persistErr != nil {
-			slog.Warn("checkin: app block attempt persistence deferred; valid events remain queued", "device_id", deviceID, "err", persistErr)
-		}
-	}
 
 	// 2. Update device metadata (including push_token if provided). This is a
 	// management/control contact: it refreshes last_management_checkin and
@@ -117,6 +120,11 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	// removed between step 1 and here: if the update affects zero rows the
 	// device became removed (or disappeared), so the request fails closed with
 	// the same 404 removal response and none of the side effects below run.
+	//
+	// All optional side effects (app-block attempts, protection health,
+	// user-switch events, offline-alert recovery, IP intelligence/scoring)
+	// are intentionally ordered AFTER this authoritative "device is still
+	// enrolled" guard.
 	updateTag, err := db.Pool.Exec(r.Context(),
 		"UPDATE devices SET last_management_checkin = $1, last_ip = $2, os_version = COALESCE(NULLIF($3, ''), os_version), model = COALESCE(NULLIF($4, ''), model), name = COALESCE(NULLIF($5, ''), name), push_token = COALESCE(NULLIF($6, ''), push_token) WHERE id = $7 AND status <> 'removed'",
 		now, clientIP, req.OsVersion, req.Model, req.Name, req.PushToken, deviceID,
@@ -131,6 +139,17 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "device not found", http.StatusNotFound)
 		return
 	}
+
+	// 3. Optional side effects, only after the removal guard passed.
+	var appBlockAck *AppBlockAttemptAck
+	if len(req.AppBlockAttempts) > 0 {
+		ack, persistErr := persistAppBlockAttempts(r.Context(), deviceID, req.AppBlockAttempts, now.UTC())
+		appBlockAck = &ack
+		if persistErr != nil {
+			slog.Warn("checkin: app block attempt persistence deferred; valid events remain queued", "device_id", deviceID, "err", persistErr)
+		}
+	}
+
 	ResolveOfflineAlert(r.Context(), deviceID, studentID)
 	if req.ProtectionHealth != nil {
 		change, err := persistProtectionHealth(
