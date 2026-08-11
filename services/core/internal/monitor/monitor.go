@@ -63,6 +63,7 @@ type deviceRow struct {
 	udid                  string
 	platform              string
 	lastManagementCheckin *time.Time
+	enrolledAt            time.Time
 	pushToken             *string
 	studentID             uuid.UUID
 	status                string
@@ -75,7 +76,7 @@ func runMonitorTask(ctx context.Context) {
 	}
 
 	rows, err := db.Pool.Query(ctx,
-		"SELECT id, udid, platform, last_management_checkin, push_token, student_id, status FROM devices WHERE status != 'removed'",
+		"SELECT id, udid, platform, last_management_checkin, enrolled_at, push_token, student_id, status FROM devices WHERE status != 'removed'",
 	)
 	if err != nil {
 		slog.Error("monitor: fetch devices failed", "err", err)
@@ -88,7 +89,7 @@ func runMonitorTask(ctx context.Context) {
 	var devices []deviceRow
 	for rows.Next() {
 		var d deviceRow
-		if err := rows.Scan(&d.id, &d.udid, &d.platform, &d.lastManagementCheckin, &d.pushToken, &d.studentID, &d.status); err != nil {
+		if err := rows.Scan(&d.id, &d.udid, &d.platform, &d.lastManagementCheckin, &d.enrolledAt, &d.pushToken, &d.studentID, &d.status); err != nil {
 			continue
 		}
 		devices = append(devices, d)
@@ -102,10 +103,12 @@ func runMonitorTask(ctx context.Context) {
 	for i, d := range devices {
 		ctxTimeout, cancel := context.WithTimeout(ctx, 5*time.Second)
 
-		// 1. Management offline signal. Timeouts never remove a device; a
-		// stale management contact produces the independent offline alert
+		// 1. Management offline signal, using the SAME canonical calculation
+		// as teacher serialization (last_management_checkin, else enrolled_at,
+		// vs DEVICE_OFFLINE_HOURS). Timeouts never remove a device; a stale
+		// management contact produces the independent offline alert
 		// (idempotent) and the dashboard displays the offline state.
-		if api.IsManagementOffline(now, d.lastManagementCheckin) {
+		if api.ManagementOffline(now, d.lastManagementCheckin, d.enrolledAt) {
 			api.EnsureOfflineAlert(ctxTimeout, d.id, d.studentID)
 		} else {
 			api.ResolveOfflineAlert(ctxTimeout, d.id, d.studentID)
