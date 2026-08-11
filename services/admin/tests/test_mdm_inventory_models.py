@@ -1,4 +1,7 @@
+from pathlib import Path
+
 from app.models import (
+    Device,
     MdmCommand,
     MdmInstalledApp,
     MdmInventory,
@@ -72,3 +75,22 @@ def test_mdm_command_cascades_from_device() -> None:
         fk for fk in MdmCommand.__table__.foreign_keys if fk.parent.name == "device_id"
     )
     assert fk.ondelete == "CASCADE"
+
+
+def test_device_tracks_management_readiness_separately_from_enrollment() -> None:
+    column = Device.__table__.columns["management_ready_at"]
+    assert column.nullable is True
+    assert column.type.timezone is True
+
+
+def test_management_readiness_migration_backfills_legacy_ios_rows() -> None:
+    migration = (
+        Path(__file__).parents[1]
+        / "alembic"
+        / "versions"
+        / "7b8c9d0e1f2a_ios_management_ready.py"
+    ).read_text(encoding="utf-8")
+    assert '"management_ready_at"' in migration
+    assert "SET management_ready_at = enrolled_at" in migration
+    assert "WHERE platform = 'ios'" in migration
+    assert "def downgrade()" in migration

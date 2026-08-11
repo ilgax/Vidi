@@ -80,6 +80,10 @@ func TestHandleTokenUpdate(t *testing.T) {
 	db.Pool = &MockDB{
 		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 			execCalled.Store(true)
+			if strings.Contains(sql, "UPDATE devices SET last_checkin") &&
+				(!strings.Contains(sql, "management_ready_at") || !strings.Contains(sql, "COALESCE(management_ready_at")) {
+				t.Errorf("TokenUpdate must set management readiness once for iOS: %s", sql)
+			}
 			if !strings.Contains(sql, "UPDATE devices SET last_checkin") && !strings.Contains(sql, "INSERT INTO mdm_commands") &&
 				!strings.Contains(sql, "UPDATE mdm_commands") && !strings.Contains(sql, "repair_tokens") &&
 				!strings.Contains(sql, "pg_advisory_xact_lock") {

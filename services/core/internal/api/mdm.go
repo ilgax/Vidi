@@ -21,7 +21,6 @@ import (
 
 	"core/internal/db"
 	"core/internal/fcm"
-	"core/internal/intel"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -105,8 +104,11 @@ func normalizeNanoEnrollmentID(value string) string {
 }
 
 func (e MdmEvent) isCommandResult() bool {
-	return e.AcknowledgeEvent != nil &&
-		(e.AcknowledgeEvent.CommandUUID != nil || e.AcknowledgeEvent.RawPayload != "")
+	return e.AcknowledgeEvent != nil && hasMeaningfulCommandUUID(e.AcknowledgeEvent.CommandUUID)
+}
+
+func hasMeaningfulCommandUUID(value *string) bool {
+	return value != nil && strings.TrimSpace(*value) != ""
 }
 
 // verifyWebhookSignature validates the X-Hmac-Signature header sent by NanoMDM.
@@ -184,8 +186,9 @@ func HandleMdmEvent(w http.ResponseWriter, r *http.Request) {
 		processErr = handleTokenUpdate(ctx, udid)
 	case "mdm.Connect":
 		// Command results (mdm.Connect with an acknowledge_event carrying a
-		// command_uuid) are parsed against the raw payload; the old flat
-		// heartbeat path remains for check-ins without command reports.
+		// non-empty command_uuid) are parsed against the raw payload; Idle
+		// heartbeats and other events without that identifier use the check-in
+		// path even when NanoMDM includes raw payload data.
 		if event.isCommandResult() {
 			if udid == "" {
 				http.Error(w, "missing command-result enrollment identity", http.StatusBadRequest)
@@ -378,7 +381,7 @@ func handleTokenUpdate(ctx context.Context, udid string) error {
 	}
 
 	tag, err := db.Pool.Exec(ctx,
-		"UPDATE devices SET last_checkin = $1 WHERE udid = $2 AND status <> 'removed'",
+		"UPDATE devices SET last_checkin = $1, management_ready_at = CASE WHEN platform = 'ios' THEN COALESCE(management_ready_at, $1) ELSE management_ready_at END WHERE udid = $2 AND status <> 'removed'",
 		time.Now(), udid,
 	)
 	if err != nil {
@@ -412,12 +415,12 @@ var iosBootstrapCommandStates = []string{
 	CommandStateQueued,
 	CommandStatePending,
 	CommandStateNotNow,
-	CommandStateAcked,
 }
 
 // ensureIOSBootstrap queues the minimum post-enrollment reports. The persisted
 // report/timestamp checks prevent every later TokenUpdate from re-requesting
-// inventory, while failed commands remain eligible for a retry.
+// inventory. Only in-flight commands suppress a missing durable report;
+// acknowledged, failed, or absent commands remain eligible for a retry.
 func ensureIOSBootstrap(ctx context.Context, deviceID uuid.UUID, enrollmentID string) error {
 	requests := []struct {
 		requestType string
@@ -562,7 +565,7 @@ func retryWebClipInstallation(ctx context.Context, deviceID uuid.UUID, enrollmen
 	return lastErr
 }
 
-func handleConnect(ctx context.Context, udid string, forwardedIP string) error {
+func handleConnect(ctx context.Context, udid string, _ string) error {
 	var deviceID, studentID uuid.UUID
 	err := db.Pool.QueryRow(ctx, "SELECT id, student_id FROM devices WHERE udid = $1", udid).Scan(&deviceID, &studentID)
 	if err != nil {
@@ -579,43 +582,13 @@ func handleConnect(ctx context.Context, udid string, forwardedIP string) error {
 		return fmt.Errorf("update connected device heartbeat: device disappeared")
 	}
 
-	ip := normalizedClientIP(forwardedIP)
-	pool := dbForContext(ctx)
-	if ip != "" && !intel.IsPrivate(ip) {
-		SafeGo(func() {
-			bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			bgCtx = withDBPool(bgCtx, pool)
-			info, err := intel.Lookup(bgCtx, ip)
-			if err != nil {
-				slog.Error("mdm connect: IP lookup failed", "ip", ip, "err", err)
-			}
-			var asn, ipType any
-			if info != nil {
-				asn, ipType = info.ASN, info.IPType
-			}
-			_, dberr := dbForContext(bgCtx).Exec(bgCtx,
-				"UPDATE devices SET last_ip = $1, last_asn = $2, last_ip_type = $3 WHERE id = $4",
-				ip, asn, ipType, deviceID,
-			)
-			if dberr != nil {
-				slog.Error("mdm connect: IP update failed", "device_id", deviceID, "err", dberr)
-			}
-			if info != nil {
-				if _, scerr := ScoreCheckin(bgCtx, deviceID, studentID, info, nil); scerr != nil {
-					slog.Error("mdm connect: score failed", "device_id", deviceID, "err", scerr)
-				}
-			} else {
-				if _, scerr := ScoreCheckin(bgCtx, deviceID, studentID, nil, nil); scerr != nil {
-					slog.Error("mdm connect: score failed (no info)", "device_id", deviceID, "err", scerr)
-				}
-			}
-		})
-	} else {
-		if _, err := ScoreCheckin(ctx, deviceID, studentID, nil, nil); err != nil {
-			slog.Error("mdm connect: score failed", "device_id", deviceID, "err", err)
-			return fmt.Errorf("score connected device: %w", err)
-		}
+	// NanoMDM's webhook peer/proxy address identifies the MDM service, not the
+	// iPhone's public address. Do not persist it or derive IP intelligence from
+	// it; authenticated DoH check-ins own last_ip/ASN. The heartbeat still
+	// updates scoring with the canonical network data (none is available here).
+	if _, err := ScoreCheckin(ctx, deviceID, studentID, nil, nil); err != nil {
+		slog.Error("mdm connect: score failed", "device_id", deviceID, "err", err)
+		return fmt.Errorf("score connected device: %w", err)
 	}
 	return nil
 }

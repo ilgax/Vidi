@@ -107,3 +107,8 @@ class Device(Base):
         nullable=False,
         server_default=func.now(),
     )
+    # First successful iOS TokenUpdate; nullable for newly authenticated
+    # devices that have not completed management readiness yet.
+    management_ready_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )

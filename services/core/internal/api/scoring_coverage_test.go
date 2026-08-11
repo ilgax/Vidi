@@ -186,14 +186,21 @@ func TestIsDeviceSilent_WithExplicitGrace(t *testing.T) {
 func TestV261_IsDeviceSilentWarmupSharesExplicitGraceQuery(t *testing.T) {
 	devID := uuid.New()
 	grace := 15
+	readyAt := time.Now().Add(-5 * time.Minute)
 	old := db.Pool
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			if !strings.Contains(sql, "enrolled_at") {
-				t.Fatalf("silence query must include enrollment readiness: %s", sql)
-			}
 			return &MockRow{ScanFunc: func(dest ...any) error {
-				*dest[0].(*bool) = true // model a device still inside warm-up
+				switch {
+				case strings.Contains(sql, "SELECT EXISTS"):
+					*dest[0].(*bool) = false // no DNS activity; readiness controls warm-up
+				case strings.Contains(sql, "SELECT platform"):
+					*dest[0].(*string) = "ios"
+					*dest[1].(**time.Time) = &readyAt
+					*dest[2].(*time.Time) = time.Now().Add(-time.Hour)
+				default:
+					t.Fatalf("unexpected silence query: %s", sql)
+				}
 				return nil
 			}}
 		},
@@ -218,8 +225,14 @@ func TestIsDeviceSilent_NoActivity(t *testing.T) {
 				if strings.Contains(sql, "grace_period_mins") {
 					return &SimpleError{msg: "no rows"} // falls back to default
 				}
-				// EXISTS query: no DNS activity
-				*dest[0].(*bool) = false
+				if strings.Contains(sql, "SELECT EXISTS") {
+					// EXISTS query: no DNS activity.
+					*dest[0].(*bool) = false
+					return nil
+				}
+				// A legacy Android device beyond its enrollment grace period.
+				*dest[0].(*string) = "android"
+				*dest[2].(*time.Time) = time.Now().Add(-time.Hour)
 				return nil
 			}}
 		},

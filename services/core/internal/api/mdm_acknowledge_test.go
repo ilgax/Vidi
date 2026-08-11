@@ -62,6 +62,8 @@ func deviceInformationReport(commandUUID string) string {
 		<string>21F90</string>
 		<key>ModelName</key>
 		<string>iPad</string>
+		<key>ProductName</key>
+		<string>iPad11,6</string>
 		<key>Model</key>
 		<string>iPad11,6</string>
 		<key>BatteryLevel</key>

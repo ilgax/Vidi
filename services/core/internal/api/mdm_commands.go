@@ -11,7 +11,7 @@ import (
 // ── Apple MDM command plist builders ──────────────────────────────────────────
 //
 // NanoMDM v0.9.0 (pinned commit 54b9eaf) accepts raw Apple MDM command plists
-// as the body of POST /v1/enqueue/{enrollmentID}. The envelope is the standard
+// as the body of PUT /v1/enqueue/{enrollmentID}. The envelope is the standard
 // Command/CommandUUID/RequestType plist; NanoMDM decodes it through
 // mdm.DecodeCommand which requires a non-empty CommandUUID and RequestType.
 // SignMessage stays absent from the enrollment profile (cert-header auth), so

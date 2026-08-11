@@ -292,10 +292,10 @@ V234: Apple `BatteryLevel` is persisted only as a finite fraction in `[0,1]`; `-
 V235: Apple `PayloadVersion` is observed metadata only; Vidi reconciliation compares a separate desired revision and treats missing/stale observations conservatively.
 V236: Repair-token hashes remain in `repair_tokens`; the active raw token may be recoverable from the latest persisted InstallProfile plist, older terminal Web Clip command bodies are scrubbed, and sensitive command storage is server-only and never logged or exposed through public APIs.
 V237: A command result must match the tracked command's opaque NanoMDM enrollment identity, preferring pinned `ids.id` and rejecting missing or conflicting identity before any state or inventory mutation.
-V238: Core handles `Acknowledged`, `Error`, `NotNow`, and `CommandFormatError` explicitly; `NotNow` remains retryable, while `Idle` and unknown statuses are conservative terminal failures rather than retries or success.
+V238: Core handles `Acknowledged`, `Error`, `NotNow`, and `CommandFormatError` explicitly for command results; `NotNow` remains retryable, while `Idle` and unknown statuses with a command UUID are conservative terminal failures rather than retries or success, and UUID-less Idle is a heartbeat per V264.
 V239: `RemoveProfile` commands contain `RequestType=RemoveProfile` and the documented `Identifier` only; they never emit `PayloadUUID`, including empty placeholders.
 V240: The managed Web Clip does not use an undocumented `app-settings:` deep link; manual-action UI presents truthful Settings instructions and labels the action accordingly.
-V241: NanoMDM v0.9.0 remains pinned and its management contract is verified as POST raw-plist enqueue, Base64 raw webhook payload, nested `ids.id`/enrollment identity, APNs push behavior, and `NotNow` retry semantics.
+V241: NanoMDM v0.9.0 remains pinned and its management contract is verified as PUT raw-plist enqueue, Base64 raw webhook payload, nested `ids.id`/enrollment identity, APNs push behavior, and `NotNow` retry semantics; no POST enqueue fallback exists.
 V242: Play Integrity credential selection prefers direct JSON, then path, then Base64; every selected Base64 payload must decode to valid JSON before client construction, and malformed credentials remain unavailable unless required startup fails.
 V243: Android in-app update integration uses the Play Core 2.1.0 install-model update constants with the Activity Result intent-sender contract, and the app module must compile under the repository's supported JDK before release checks.
 V244: Android embeds only the non-secret `PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER`; debug/generic builds remain usable when it is absent, while every `bundleRelease` Play AAB build fails when it is blank and direct APK signing inputs remain unchanged.
@@ -315,7 +315,12 @@ V257: Android per-app enforcement runs inside `VidiVpnService` with UsageEvents 
 V258: Block attempts are bounded and locally deduplicated by package/reason for approximately five minutes, uploaded only through authenticated check-in, inserted idempotently by `(device_id, client_event_id)`, and acknowledged only after persistence.
 V259: Client-side protected packages include Vidi, SystemUI, the actual HOME resolver, Settings, recovery, permission-controller, and package-installer packages without blanket system-package exclusion; the manifest uses launcher queries without `QUERY_ALL_PACKAGES`.
 V260: Daily and weekly quota accounting is persisted by school-timezone day/week buckets and advances only during allowed foreground time, using monotonic elapsed time rather than wall-clock deltas.
-V261: DNS silence scoring never marks an enrolled device silent before `enrolled_at + grace_period_mins`; an explicit caller grace value is authoritative and the existing DNS-activity query contract remains valid.
+V261: DNS silence scoring and dashboard state share one effective warm-up deadline; iOS starts at the first successful non-null `management_ready_at` (legacy iOS rows are migration-backfilled from `enrolled_at`), Android remains enrollment-based, and no device is marked silent before that deadline; an explicit caller grace value is authoritative.
+V262: iOS DeviceInformation resolves `appleHardwareModels` from Apple `ProductName`; known mappings win, unknown non-generic ProductName is preserved, useful ModelName/generic fallbacks are ordered deterministically, and retail `Model` is last resort only.
+V263: iOS bootstrap suppresses a missing DeviceInformation/ProfileList report only when the durable inventory exists or a queued, pending, or `NotNow` command is in flight; acknowledged and failed commands do not suppress retry.
+V264: An `mdm.Connect` acknowledge event is a command result only when `CommandUUID` is non-empty after trimming; Idle/raw-only events remain heartbeat check-ins and update check-in/scoring without command lookup.
+V265: The first successful iOS TokenUpdate sets nullable `devices.management_ready_at` with `COALESCE`; later TokenUpdates do not reset it, and Android readiness behavior is unchanged.
+V266: NanoMDM webhook source/proxy IP is never persisted as device `last_ip` or used for IP intelligence; canonical iOS network identity remains supplied by authenticated DoH check-ins.
 
 §T
 id|status|task|cites
@@ -687,3 +692,11 @@ B268|2026-08-10|admin deployment-security pytest collection loaded repository en
 B269|2026-08-11|the enrollment warm-up guard inserted a new first database scan and broke the established explicit-grace silence test contract before checking DNS activity|V261
 B270|2026-08-11|golangci-lint revive rejected newly added Core control flow for redundant else and if-return branches|none
 B271|2026-08-11|Core race CI caught TestHandleTokenUpdate reading queryCount while the asynchronous TokenUpdate reconciliation worker was still updating it|V253
+B272|2026-08-11|the production NanoMDM enqueue implementation and contract tests had drifted to POST even though the required management endpoint is PUT|V241
+B273|2026-08-11|iOS inventory mapping keyed Apple hardware identifiers from Model, so realistic ProductName values such as iPhone13,2 were displayed as generic names or retail part numbers|V262
+B274|2026-08-11|iOS bootstrap treated an acknowledged command row as proof of inventory even when no durable DeviceInformation or ProfileList report had been captured|V263
+B275|2026-08-11|mdm.Connect classification treated any raw acknowledge payload as a command result, so Idle heartbeats could perform command correlation instead of updating device check-in state|V264
+B276|2026-08-11|iOS DNS grace began at Authenticate via enrolled_at and scoring/dashboard used different readiness semantics, allowing pre-management devices to be scored as silent|V261,V265
+B277|2026-08-11|MDM webhook peer or proxy address was persisted as the iPhone public IP and sent to IP intelligence even though only authenticated DoH traffic carries canonical device network identity|V266
+B278|2026-08-11|the first readiness helper compile check retained an unused database import after using the shared dbForContext accessor|none
+B279|2026-08-11|Core regression fixtures still encoded the pre-repair Model hardware field and single-query enrolled_at warm-up contract, causing false failures and a mock type panic after the intended resolver/scoring changes|V261,V262

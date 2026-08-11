@@ -13,7 +13,7 @@ func TestParseMDMRawPayloadAcceptsNanoMDMBase64AndOptionalFields(t *testing.T) {
 <key>DeviceName</key><string>Class iPad</string>
 <key>OSVersion</key><string>17.5.1</string>
 <key>ModelName</key><string>iPad</string>
-<key>ProductName</key><string>iPad</string>
+<key>ProductName</key><string>iPad11,6</string>
 <key>Model</key><string>iPad11,6</string>
 </dict></plist>`
 	fields, err := parseMDMRawPayload(base64.StdEncoding.EncodeToString([]byte(raw)))

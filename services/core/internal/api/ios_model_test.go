@@ -10,10 +10,12 @@ func TestResolveIOSModel(t *testing.T) {
 		hardware    string
 		want        string
 	}{
-		{name: "known hardware", productName: "iPhone", modelName: "iPhone", hardware: "iPhone13,2", want: "iPhone 12"},
-		{name: "unknown hardware uses marketing name", productName: "iPhone 12 Pro", modelName: "iPhone", hardware: "iPhone99,9", want: "iPhone 12 Pro"},
-		{name: "model fallback", productName: "iPad", modelName: "iPad Air", hardware: "iPad99,9", want: "iPad Air"},
-		{name: "generic fallback", productName: "iPhone", modelName: "iPhone", hardware: "iPhone99,9", want: "iPhone"},
+		{name: "realistic iPhone inventory", productName: "iPhone13,2", modelName: "iPhone", hardware: "MGJ53LL/A", want: "iPhone 12"},
+		{name: "realistic iPad inventory", productName: "iPad11,6", modelName: "iPad", hardware: "MYL92LL/A", want: "iPad (8th generation)"},
+		{name: "unknown future product name wins", productName: "iPhone99,9", modelName: "iPhone 99 Pro", hardware: "PART-1", want: "iPhone99,9"},
+		{name: "generic product uses useful model name", productName: "iPhone", modelName: "iPhone 12 Pro", hardware: "MGJ53LL/A", want: "iPhone 12 Pro"},
+		{name: "generic product fallback", productName: "iPhone", modelName: "iPhone", hardware: "MGJ53LL/A", want: "iPhone"},
+		{name: "last resort retail model", productName: "", modelName: "", hardware: "MGJ53LL/A", want: "MGJ53LL/A"},
 		{name: "missing", want: ""},
 	}
 	for _, tc := range tests {
@@ -29,9 +31,9 @@ func TestCanonicalIOSInventoryFieldsPreserveUsefulSemantics(t *testing.T) {
 	fields := canonicalIOSInventoryFields(map[string]any{
 		"DeviceName":  "  School iPad  ",
 		"OSVersion":   "17.5.1",
-		"ProductName": "iPad",
+		"ProductName": "iPad11,6",
 		"ModelName":   "iPad",
-		"Model":       "iPad11,6",
+		"Model":       "MYL92LL/A",
 	})
 	if fields.Name != "School iPad" || fields.OSVersion != "17.5.1" || fields.Model != "iPad (8th generation)" {
 		t.Fatalf("canonical fields = %#v", fields)

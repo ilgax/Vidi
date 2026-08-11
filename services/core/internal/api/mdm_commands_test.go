@@ -135,7 +135,7 @@ func TestEnqueueCommand_RecordsQueueAndEnqueues(t *testing.T) {
 	cmdUUID := ""
 	plistBody := ""
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
+		if r.Method != http.MethodPut {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
@@ -201,6 +201,38 @@ func TestEnqueueCommand_RecordsQueueAndEnqueues(t *testing.T) {
 	assert.Equal(t, CommandStatePending, insertedState)
 	assert.Equal(t, cmdUUID, res.CommandUUID.String())
 	assert.True(t, plistBodyHas([]byte(plistBody), "<string>ProfileList</string>"))
+}
+
+func TestNanoEnqueueRaw_EscapesEnrollmentPathAndUsesPut(t *testing.T) {
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			t.Errorf("expected PUT, got %s", r.Method)
+		}
+		gotPath = r.URL.EscapedPath()
+		user, pass, ok := r.BasicAuth()
+		if !ok || user != "nanomdm" || pass != "key-escaped" {
+			t.Errorf("unexpected Basic auth: %q %q %v", user, pass, ok)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	oldURL := nanomdmApiUrl
+	oldKey := nanomdmApiKey
+	nanomdmApiUrl = srv.URL
+	nanomdmApiKey = "key-escaped"
+	defer func() {
+		nanomdmApiUrl = oldURL
+		nanomdmApiKey = oldKey
+	}()
+
+	if _, err := nanoEnqueueRaw(context.Background(), "school/device", []byte("<plist/>")); err != nil {
+		t.Fatalf("nanoEnqueueRaw returned an error: %v", err)
+	}
+	if gotPath != "/v1/enqueue/school%2Fdevice" {
+		t.Fatalf("escaped enqueue path = %q", gotPath)
+	}
 }
 
 func TestEnqueueCommand_Non2xxFailsSafely(t *testing.T) {
