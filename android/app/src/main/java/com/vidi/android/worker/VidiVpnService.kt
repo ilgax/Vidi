@@ -39,7 +39,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.util.concurrent.atomic.AtomicBoolean
 
 internal fun runVpnRevokeActions(
     stopVpn: () -> Unit,
@@ -111,8 +110,8 @@ class VidiVpnService : VpnService() {
         }
     }
 
-    private var vpnInterface: ParcelFileDescriptor? = null
-    private var tunWriter: FileOutputStream? = null
+    // ── Service-lifetime state (created once in onCreate; torn down only by
+    // the final stop path, never by RESTART) ────────────────────────────────
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val deviceStore by lazy { DeviceStore(this) }
     @Volatile
@@ -121,20 +120,18 @@ class VidiVpnService : VpnService() {
     private var cachedStealthActive = false
     @Volatile
     private var cachedHiddenPackages: Set<String> = emptySet()
-    private var packetLoopRunning = false
     private lateinit var connectivityManager: ConnectivityManager
     private val appBlockMonitor by lazy { AppBlockMonitor(this, deviceStore, scope) }
     @Volatile
     private var lastRecoveryCheckinAt = 0L
     private var userSwitchReceiver: BroadcastReceiver? = null
-    private val dohWorkers = mutableListOf<Job>()
     private val tunWriteLock = Any()
-    private val stopping = AtomicBoolean(false)
-    // Bounded channel between the TUN reader and the DoH worker pool. A full
-    // channel drops the newest query (caller resolver retries) rather than
-    // blocking the reader loop.
-    private val dohChannel: Channel<DnsPacketAction.ForwardDns> =
-        Channel(capacity = VpnWorkerPolicy.DOH_QUEUE_CAPACITY)
+
+    // ── Tunnel-lifetime state (rebuilt on every start/restart) ─────────────
+    private val lifecycle = VpnLifecycleController()
+    private var vpnInterface: ParcelFileDescriptor? = null
+    private var tunWriter: FileOutputStream? = null
+
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return
@@ -173,9 +170,10 @@ class VidiVpnService : VpnService() {
             return START_NOT_STICKY
         }
         if (intent?.action == "RESTART") {
-            if (vpnInterface != null) {
-                stopVpn()
-            }
+            // Rebuild only the tunnel: fresh TUN, fresh DNS worker queue and
+            // workers, fresh read loop — while the foreground service and all
+            // service-lifetime resources stay alive. Never calls stopSelf().
+            stopTunnel()
             startVpn()
             return START_STICKY
         }
@@ -207,12 +205,16 @@ class VidiVpnService : VpnService() {
         if (vpnInterface == null) {
             Log.e("VidiVpn", "VPN interface establishment returned null")
             _connectionState.value = false
+            lifecycle.stopService()
             stopForeground(true)
             stopSelf()
             return
         }
         this.vpnInterface = vpnInterface
-        packetLoopRunning = true
+
+        // Fresh per-tunnel runtime: scope, bounded DNS queue, worker pool.
+        val runtime = lifecycle.newTunnel()
+        runtime.markActive()
         _connectionState.value = true
         HeartbeatWorker.triggerNow(applicationContext)
         registerUserSwitchReceiver()
@@ -229,11 +231,11 @@ class VidiVpnService : VpnService() {
             }
         }
 
-        startWorkerPool()
+        startWorkerPool(runtime)
         appBlockMonitor.startMonitoring()
-        scope.launch {
-            readPackets()
-        }
+        runtime.setReader(runtime.scope.launch {
+            readPackets(runtime)
+        })
     }
 
     private fun establishTunnel(
@@ -273,12 +275,11 @@ class VidiVpnService : VpnService() {
         }
     }
 
-    private fun startWorkerPool() {
-        dohWorkers.clear()
+    private fun startWorkerPool(runtime: VpnTunnelRuntime) {
         repeat(VpnWorkerPolicy.DOH_WORKER_COUNT) {
-            dohWorkers += scope.launch(Dispatchers.IO) {
-                dohWorkerLoop()
-            }
+            runtime.addWorker(runtime.scope.launch(Dispatchers.IO) {
+                dohWorkerLoop(runtime)
+            })
         }
     }
 
@@ -290,25 +291,25 @@ class VidiVpnService : VpnService() {
      * Non-DNS packets are answered inline; writes to the TUN fd are serialized
      * by tunWriteLock against the worker pool.
      */
-    private fun readPackets() {
+    private fun readPackets(runtime: VpnTunnelRuntime) {
         val fd = vpnInterface?.fileDescriptor ?: return
         val inputStream = FileInputStream(fd)
         tunWriter = FileOutputStream(fd)
         val buffer = ByteArray(VpnWorkerPolicy.READ_BUFFER_SIZE)
 
-        while (packetLoopRunning && !stopping.get()) {
+        while (runtime.active) {
             try {
                 val length = inputStream.read(buffer)
                 if (length <= 0) continue
                 val packet = buffer.copyOf(length)
                 when (val action = DnsPacketClassifier.classify(packet)) {
                     is DnsPacketAction.ForwardDns -> {
-                        if (!dohChannel.trySend(action).isSuccess && BuildConfig.DEBUG) {
+                        if (!runtime.channel.trySend(action).isSuccess && BuildConfig.DEBUG) {
                             Log.d("VidiVpn", "DNS queue full; dropping newest query")
                         }
                     }
                     is DnsPacketAction.RejectTcp -> {
-                        if (!stopping.get()) {
+                        if (runtime.active) {
                             val ihl = ipHeaderLen(packet)
                             synchronized(tunWriteLock) {
                                 tunWriter?.write(buildTcpReset(packet, ihl, srcPort(packet, ihl), dstPort(packet, ihl)))
@@ -316,7 +317,7 @@ class VidiVpnService : VpnService() {
                         }
                     }
                     is DnsPacketAction.RejectUdp -> {
-                        if (!stopping.get()) {
+                        if (runtime.active) {
                             val ihl = ipHeaderLen(packet)
                             synchronized(tunWriteLock) {
                                 tunWriter?.write(buildIcmpPortUnreachable(packet, ihl))
@@ -331,7 +332,7 @@ class VidiVpnService : VpnService() {
                     DnsPacketAction.DropMalformed -> Unit
                 }
             } catch (e: Exception) {
-                if (packetLoopRunning && !stopping.get()) {
+                if (runtime.active) {
                     Log.e("VidiVpn", "Error reading packet", e)
                 }
             }
@@ -358,9 +359,9 @@ class VidiVpnService : VpnService() {
      * SERVFAIL (fail-closed) back to the TUN fd. One slow query can never block
      * the reader or other queries.
      */
-    private suspend fun dohWorkerLoop() {
-        for (forward in dohChannel) {
-            if (stopping.get()) return
+    private suspend fun dohWorkerLoop(runtime: VpnTunnelRuntime) {
+        for (forward in runtime.channel) {
+            if (!runtime.active) return
             try {
                 val packet = forward.packet
                 val version = (packet[0].toInt() and 0xF0) shr 4
@@ -488,11 +489,16 @@ class VidiVpnService : VpnService() {
         )
     }
 
-    private fun stopVpn() {
-        appBlockMonitor.stop()
+    /**
+     * Tunnel-only teardown. Used by RESTART. Closes the TUN fd, cancels the
+     * tunnel scope (reader + DNS workers), closes the DNS queue, and resets
+     * connection state. The foreground service, the app-block monitor policy
+     * job, and the service scope keep running so a fresh tunnel can follow.
+     */
+    private fun stopTunnel() {
+        appBlockMonitor.stopMonitoring()
         unregisterUserSwitchReceiver()
-        packetLoopRunning = false
-        stopping.set(true)
+        lifecycle.stopTunnel()
         _connectionState.value = false
         // Close the interface first so any blocked FileInputStream.read() in
         // readPackets() returns immediately instead of hanging stop().
@@ -504,9 +510,19 @@ class VidiVpnService : VpnService() {
         vpnInterface = null
         synchronized(tunWriteLock) { runCatching { tunWriter?.close() } }
         tunWriter = null
-        // Cancel the workers (aborts in-flight DoH calls) and the reader loop.
+    }
+
+    /**
+     * Full service stop. Tears the tunnel down, then permanently cancels
+     * service-lifetime resources: the service scope, the app-block monitor,
+     * the foreground service, and the process. stopSelf() is only ever
+     * reached through this path — never through RESTART.
+     */
+    private fun stopVpn() {
+        stopTunnel()
+        appBlockMonitor.stop()
+        lifecycle.stopService()
         scope.cancel()
-        dohChannel.close()
         stopForeground(true)
         stopSelf()
     }

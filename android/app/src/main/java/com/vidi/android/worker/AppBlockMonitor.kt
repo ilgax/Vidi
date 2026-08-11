@@ -114,16 +114,27 @@ internal class AppBlockMonitor(
         monitorJob = parentScope.launch(Dispatchers.Default) { runLoop() }
     }
 
-    fun stop() {
+    /**
+     * Tunnel-lifetime stop: cancels the foreground evaluation loop and hides
+     * any blocker overlay, but keeps the policy-cache job and wake receiver
+     * alive so a tunnel RESTART can resume monitoring immediately with the
+     * current policy. Never call this for the final service shutdown — use
+     * [stop] so the broadcast receiver is unregistered too.
+     */
+    fun stopMonitoring() {
         monitorJob?.cancel()
-        policyJob?.cancel()
-        unregisterWakeReceiver()
         monitorJob = null
-        policyJob = null
         lastAppliedPolicyRevision = null
         overlay.close()
         shownPackage = null
         shownReason = null
+    }
+
+    fun stop() {
+        stopMonitoring()
+        policyJob?.cancel()
+        unregisterWakeReceiver()
+        policyJob = null
         instance = null
     }
 
