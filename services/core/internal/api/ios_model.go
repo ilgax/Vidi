@@ -36,16 +36,15 @@ var appleHardwareModels = map[string]string{
 }
 
 // resolveIOSModel returns a friendly model name without making a network call.
-// Hardware identifiers win because ProductName/ModelName are often generic;
-// the Apple-provided marketing name is the next-best fallback.
+// ProductName is Apple's hardware identifier for DeviceInformation; Model is
+// commonly a retail part number and is only a last-resort display value.
 func resolveIOSModel(productName, modelName, hardwareModel string) string {
-	hardwareModel = strings.TrimSpace(hardwareModel)
-	if model, ok := appleHardwareModels[hardwareModel]; ok {
-		return model
-	}
-
 	productName = strings.TrimSpace(productName)
 	modelName = strings.TrimSpace(modelName)
+	hardwareModel = strings.TrimSpace(hardwareModel)
+	if model, ok := appleHardwareModels[productName]; ok {
+		return model
+	}
 	if !genericAppleModel(productName) {
 		return productName
 	}
@@ -55,7 +54,10 @@ func resolveIOSModel(productName, modelName, hardwareModel string) string {
 	if productName != "" {
 		return productName
 	}
-	return modelName
+	if modelName != "" {
+		return modelName
+	}
+	return hardwareModel
 }
 
 func genericAppleModel(value string) bool {

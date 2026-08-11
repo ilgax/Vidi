@@ -97,23 +97,19 @@ func attachIOSStatus(ctx context.Context, d *deviceResponse) {
 	).Scan(&dnsAt); err == nil && dnsAt != nil {
 		ios.DNSLastActivity = dnsAt
 		ios.DNSState = "healthy"
-	} else if d.EnrolledAt.IsZero() || time.Now().Before(d.EnrolledAt.Add(time.Duration(maxGracePeriod(d.GracePeriodMins))*time.Minute)) {
-		ios.DNSState = "waiting"
 	} else {
-		ios.DNSState = "missing"
+		graceInfo, graceErr := loadDNSGraceInfo(ctx, deviceID)
+		if graceErr != nil || dnsWarmupActive(graceInfo, time.Now(), d.GracePeriodMins) {
+			ios.DNSState = "waiting"
+		} else {
+			ios.DNSState = "missing"
+		}
 	}
 	if d.Status == "removed" {
 		ios.MdmState = "removed"
 		ios.ManagementRemoved = true
 	}
 	d.IOS = &ios
-}
-
-func maxGracePeriod(value int) int {
-	if value > 0 {
-		return value
-	}
-	return silenceGracePeriod
 }
 
 func latestMDMRequestState(ctx context.Context, deviceID uuid.UUID, requestTypes []string) string {

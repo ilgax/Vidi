@@ -316,23 +316,23 @@ func isDeviceSilent(ctx context.Context, deviceID uuid.UUID, graceMins *int) (bo
 	}
 
 	// Use EXISTS instead of COUNT(*) to short-circuit on first matching row.
-	// The enrollment readiness term is intentionally part of this boolean
-	// query, preserving the established explicit-grace call contract while
-	// ensuring a fresh enrollment gets one complete grace period.
 	var hasDnsActivity bool
 	err := dbForContext(ctx).QueryRow(ctx,
 		`SELECT EXISTS(
 			SELECT 1 FROM dns_logs
 			 WHERE device_id = $1
 			   AND queried_at > now() - INTERVAL '1 minute' * $2
-		) OR EXISTS(
-			SELECT 1 FROM devices
-			 WHERE id = $1
-			   AND enrolled_at > now() - INTERVAL '1 minute' * $2
 		)`,
 		deviceID, grace,
 	).Scan(&hasDnsActivity)
-	return !hasDnsActivity, err
+	if err != nil || hasDnsActivity {
+		return false, err
+	}
+	info, err := loadDNSGraceInfo(ctx, deviceID)
+	if err != nil {
+		return false, err
+	}
+	return !dnsWarmupActive(info, time.Now(), grace), nil
 }
 
 func hasUnresolvedAlert(ctx context.Context, deviceID uuid.UUID) (bool, error) {

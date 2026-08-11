@@ -58,8 +58,7 @@ func handleAcknowledge(ctx context.Context, payload []byte, enrollmentID string)
 	if err := json.Unmarshal(payload, &ack); err != nil {
 		return fmt.Errorf("decode acknowledge event: %w", err)
 	}
-	if ack.Topic != "mdm.Connect" ||
-		(ack.AcknowledgeEvent.CommandUUID == nil && ack.AcknowledgeEvent.RawPayload == "") {
+	if ack.Topic != "mdm.Connect" || !hasMeaningfulCommandUUID(ack.AcknowledgeEvent.CommandUUID) {
 		// Not a command report; nothing to do. The envelope shape is
 		// validated by HandleMdmEvent before we get here.
 		return nil

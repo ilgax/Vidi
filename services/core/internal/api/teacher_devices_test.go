@@ -795,10 +795,10 @@ func TestLockDevice_OK_WithDuration(t *testing.T) {
 	devID := uuid.New()
 	stuID := uuid.New()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// iOS lock now enqueues via POST /v1/enqueue/{udid} with an XML
+		// iOS lock now enqueues via PUT /v1/enqueue/{udid} with an XML
 		// DeviceLock command plist as the body.
-		if r.Method != http.MethodPost {
-			t.Errorf("expected POST, got %s", r.Method)
+		if r.Method != http.MethodPut {
+			t.Errorf("expected PUT, got %s", r.Method)
 		}
 		if r.URL.Path != "/v1/enqueue/udid-y" {
 			t.Errorf("expected enqueue path /v1/enqueue/udid-y, got %s", r.URL.Path)
@@ -1256,11 +1256,11 @@ func TestSendDeviceLockCommand_Android_ContentFreeNudge(t *testing.T) {
 
 func TestSendDeviceLockCommand_iOS_OK(t *testing.T) {
 	// Stand up a fake NanoMDM endpoint asserting the NanoMDM v0.9.0
-	// enqueue contract: POST /v1/enqueue/{udid} with an XML DeviceLock
+	// enqueue contract: PUT /v1/enqueue/{udid} with an XML DeviceLock
 	// command plist body.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			t.Errorf("expected POST to /v1/enqueue, got %s", r.Method)
+		if r.Method != http.MethodPut {
+			t.Errorf("expected PUT to /v1/enqueue, got %s", r.Method)
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
@@ -1356,8 +1356,8 @@ func TestSendDeviceLockCommand_iOS_WithAPIKey(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		if r.Method != http.MethodPost {
-			t.Errorf("expected POST, got %s", r.Method)
+		if r.Method != http.MethodPut {
+			t.Errorf("expected PUT, got %s", r.Method)
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}

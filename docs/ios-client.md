@@ -97,7 +97,7 @@ difference on an unsupervised device. Therefore:
 All Vidi→device commands go through NanoMDM's management API:
 
 ```
-POST /v1/enqueue/{enrollmentID}
+PUT /v1/enqueue/{enrollmentID}
 Body: raw Apple MDM command plist
 Auth: HTTP Basic  (user "nanomdm", password = NANOMDM_API_KEY)
 ```

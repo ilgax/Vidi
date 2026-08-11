@@ -391,11 +391,11 @@ func TestHandleInternalDeviceLock_iOS_EnqueueContract(t *testing.T) {
 	internalApiKey = "test-internal-key"
 	defer func() { internalApiKey = origKey }()
 
-	// Fake NanoMDM asserting POST /v1/enqueue/{udid} with an XML DeviceLock
+	// Fake NanoMDM asserting PUT /v1/enqueue/{udid} with an XML DeviceLock
 	// command plist body (NanoMDM v0.9.0 enqueue contract).
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			t.Errorf("expected POST, got %s", r.Method)
+		if r.Method != http.MethodPut {
+			t.Errorf("expected PUT, got %s", r.Method)
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
