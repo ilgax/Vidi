@@ -112,3 +112,13 @@ class Device(Base):
     management_ready_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Management/control contact: successful Android heartbeat or iOS MDM
+    # contact. Drives the online/offline signal. DNS traffic never writes it.
+    last_management_checkin: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # Every accepted DNS query refreshes this independently. Drives the
+    # DNS active/silent signal.
+    last_dns_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )

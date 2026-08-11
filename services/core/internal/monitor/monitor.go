@@ -59,14 +59,13 @@ func Start(ctx context.Context) {
 }
 
 type deviceRow struct {
-	id              uuid.UUID
-	udid            string
-	platform        string
-	lastCheckin     *time.Time
-	pushToken       *string
-	studentID       uuid.UUID
-	gracePeriodMins int
-	status          string
+	id                    uuid.UUID
+	udid                  string
+	platform              string
+	lastManagementCheckin *time.Time
+	pushToken             *string
+	studentID             uuid.UUID
+	status                string
 }
 
 func runMonitorTask(ctx context.Context) {
@@ -76,7 +75,7 @@ func runMonitorTask(ctx context.Context) {
 	}
 
 	rows, err := db.Pool.Query(ctx,
-		"SELECT id, udid, platform, last_checkin, push_token, student_id, grace_period_mins, status FROM devices WHERE status != 'removed'",
+		"SELECT id, udid, platform, last_management_checkin, push_token, student_id, status FROM devices WHERE status != 'removed'",
 	)
 	if err != nil {
 		slog.Error("monitor: fetch devices failed", "err", err)
@@ -89,7 +88,7 @@ func runMonitorTask(ctx context.Context) {
 	var devices []deviceRow
 	for rows.Next() {
 		var d deviceRow
-		if err := rows.Scan(&d.id, &d.udid, &d.platform, &d.lastCheckin, &d.pushToken, &d.studentID, &d.gracePeriodMins, &d.status); err != nil {
+		if err := rows.Scan(&d.id, &d.udid, &d.platform, &d.lastManagementCheckin, &d.pushToken, &d.studentID, &d.status); err != nil {
 			continue
 		}
 		devices = append(devices, d)
@@ -103,26 +102,22 @@ func runMonitorTask(ctx context.Context) {
 	for i, d := range devices {
 		ctxTimeout, cancel := context.WithTimeout(ctx, 5*time.Second)
 
-		// 1. Check removal (timeout since last checkin)
-		if d.lastCheckin != nil {
-			if time.Since(*d.lastCheckin) > 15*time.Minute {
-				if removed, err := api.CheckRemoval(ctxTimeout, d.id, *d.lastCheckin, d.studentID, d.gracePeriodMins, d.status); err != nil {
-					slog.Error("monitor: check removal failed", "device_id", d.id, "err", err)
-				} else if removed {
-					slog.Debug("monitor: device removed", "device_id", d.id)
-					cancel()
-					continue
-				}
-			}
+		// 1. Management offline signal. Timeouts never remove a device; a
+		// stale management contact produces the independent offline alert
+		// (idempotent) and the dashboard displays the offline state.
+		if api.IsManagementOffline(now, d.lastManagementCheckin) {
+			api.EnsureOfflineAlert(ctxTimeout, d.id, d.studentID)
+		} else {
+			api.ResolveOfflineAlert(ctxTimeout, d.id, d.studentID)
 		}
 
-		// 2. Poke silent devices
-		if d.lastCheckin != nil && now.Sub(*d.lastCheckin) > pokeThreshold {
+		// 2. Poke devices without recent management contact
+		if d.lastManagementCheckin != nil && now.Sub(*d.lastManagementCheckin) > pokeThreshold {
 			_ = pokeDevice(d.udid, d.platform, d.pushToken)
 		}
 
 		// 3. Score checkin (DNS silence detection during active hours)
-		if _, err := api.ScoreCheckin(ctxTimeout, d.id, d.studentID, nil, &d.gracePeriodMins); err != nil {
+		if _, err := api.ScoreCheckin(ctxTimeout, d.id, d.studentID, nil); err != nil {
 			slog.Error("monitor: score checkin failed", "device_id", d.id, "err", err)
 		}
 		cancel()

@@ -27,11 +27,15 @@ type deviceResponse struct {
 	Model                      *string                `json:"model"`
 	OsVersion                  *string                `json:"os_version"`
 	LastCheckin                *time.Time             `json:"last_checkin"`
+	LastManagementCheckin      *time.Time             `json:"last_management_checkin"`
+	LastDNSAt                  *time.Time             `json:"last_dns_at"`
 	LastIP                     *string                `json:"last_ip"`
 	LastASN                    *string                `json:"last_asn"`
 	LastIPType                 *string                `json:"last_ip_type"`
-	GracePeriodMins            int                    `json:"grace_period_mins"`
+	GracePeriodMins            int                    `json:"grace_period_mins,omitempty"`
 	Status                     string                 `json:"status"`
+	ManagementStatus           string                 `json:"management_status"`
+	DNSStatus                  string                 `json:"dns_status"`
 	DevPortalBlocked           bool                   `json:"dev_portal_blocked"`
 	PushToken                  *string                `json:"push_token,omitempty"`
 	LockedUntil                *time.Time             `json:"locked_until"`
@@ -70,7 +74,7 @@ type DeviceIntegrityDetail struct {
 }
 
 const deviceCols = `d.id, d.student_id, d.udid, d.platform, d.name, d.model, d.os_version,
-	d.last_checkin, d.last_ip, d.last_asn, d.last_ip_type, d.grace_period_mins,
+	d.last_checkin, d.last_management_checkin, d.last_dns_at, d.last_ip, d.last_asn, d.last_ip_type, d.grace_period_mins,
 	d.status, d.dev_portal_blocked, d.push_token, d.locked_until, d.lock_message, d.lock_image_url,
 	d.lock_revision, d.protection_health, d.protection_health_reported_at, d.enrolled_at,
 	d.integrity_state, d.integrity_verdict_json, d.integrity_last_attempted_at,
@@ -83,7 +87,7 @@ func scanDevice(s scanner) (*deviceResponse, error) {
 	if err := s.Scan(
 		&id, &studentID, &d.UDID, &d.Platform,
 		&d.Name, &d.Model, &d.OsVersion,
-		&d.LastCheckin, &d.LastIP, &d.LastASN, &d.LastIPType,
+		&d.LastCheckin, &d.LastManagementCheckin, &d.LastDNSAt, &d.LastIP, &d.LastASN, &d.LastIPType,
 		&d.GracePeriodMins, &d.Status, &d.DevPortalBlocked, &d.PushToken, &d.LockedUntil,
 		&d.LockMessage, &d.LockImageURL, &d.LockRevision,
 		&protectionHealthJSON, &d.ProtectionHealthReportedAt, &d.EnrolledAt,
@@ -100,6 +104,14 @@ func scanDevice(s scanner) (*deviceResponse, error) {
 		d.ProtectionHealth = &health
 	}
 	difyIntegrityResponse(&d)
+	// Independent signals: management online/offline derives from the real
+	// control contact, DNS active/silent from last_dns_at. The legacy
+	// last_checkin field is retained for backward compatibility and mirrors
+	// the management contact timestamp (the pre-separation column was
+	// refreshed by both DNS traffic and contact).
+	d.LastCheckin = d.LastManagementCheckin
+	d.ManagementStatus = managementStatus(time.Now(), d.LastManagementCheckin, d.EnrolledAt)
+	d.DNSStatus = dnsStatus(time.Now(), d.LastDNSAt)
 	d.ID = id.String()
 	d.StudentID = studentID.String()
 	return &d, nil
@@ -224,7 +236,6 @@ func HandleTeacherGetDevice(w http.ResponseWriter, r *http.Request) {
 
 type deviceUpdateRequest struct {
 	Name             *string `json:"name"`
-	GracePeriodMins  *int    `json:"grace_period_mins"`
 	Status           *string `json:"status"`
 	DevPortalBlocked *bool   `json:"dev_portal_blocked"`
 }
@@ -263,11 +274,10 @@ func HandleTeacherUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	if _, err := db.Pool.Exec(r.Context(),
 		`UPDATE devices
 		 SET    name                = COALESCE($1, name),
-		        grace_period_mins   = COALESCE($2, grace_period_mins),
-		        status              = COALESCE($3, status),
-		        dev_portal_blocked  = COALESCE($4, dev_portal_blocked)
-		 WHERE  id = $5`,
-		body.Name, body.GracePeriodMins, body.Status, body.DevPortalBlocked, deviceID,
+		        status              = COALESCE($2, status),
+		        dev_portal_blocked  = COALESCE($3, dev_portal_blocked)
+		 WHERE  id = $4`,
+		body.Name, body.Status, body.DevPortalBlocked, deviceID,
 	); err != nil {
 		slog.Error("update device: exec failed", "device_id", deviceID, "err", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)

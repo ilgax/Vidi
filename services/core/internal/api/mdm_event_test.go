@@ -80,7 +80,7 @@ func TestHandleMdmEvent_IdleRawPayloadUsesHeartbeat(t *testing.T) {
 			if strings.Contains(sql, "last_ip") {
 				lastIPWrite = true
 			}
-			if strings.Contains(sql, "UPDATE devices SET last_checkin") {
+			if strings.Contains(sql, "UPDATE devices SET last_management_checkin") {
 				readinessWrite = strings.Contains(sql, "COALESCE(management_ready_at")
 			}
 			return pgconn.NewCommandTag("UPDATE 1"), nil
@@ -152,7 +152,7 @@ func TestHandleMdmEvent_CommandStatusesRecordContactBeforeCommandHandling(t *tes
 					return &MockRow{}
 				},
 				ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
-					if strings.Contains(sql, "UPDATE devices SET last_checkin") {
+					if strings.Contains(sql, "UPDATE devices SET last_management_checkin") {
 						contactRecorded = true
 					}
 					return pgconn.NewCommandTag("UPDATE 1"), nil

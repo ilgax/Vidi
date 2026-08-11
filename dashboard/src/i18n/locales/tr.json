@@ -33,6 +33,15 @@
       "vpn_suspected": "VPN şüphesi",
       "removed": "Kaldırıldı"
     },
+    "management": {
+      "online": "Yönetim çevrimiçi",
+      "offline": "Yönetim çevrimdışı"
+    },
+    "dns_status": {
+      "active": "DNS aktif",
+      "silent": "DNS sessiz",
+      "unknown": "DNS veri yok"
+    },
     "ip_types": {
       "residential": "Ev ağı",
       "datacenter": "Veri merkezi",
@@ -177,14 +186,16 @@
       "removed": "Kaldırıldı",
       "protection": "Koruma zayıfladı",
       "user_switch": "Kullanıcı geçişi algılandı",
-      "search_placeholder": "Öğrenci veya cihaz ara…"
+      "search_placeholder": "Öğrenci veya cihaz ara…",
+      "offline": "Çevrimdışı"
     },
     "types": {
       "vpn_suspected": "VPN şüphesi",
       "silent": "DNS sessiz",
       "removed": "Cihaz kaldırıldı",
       "protection_degraded": "Koruma zayıfladı",
-      "android_user_switch": "Kullanıcı geçişi algılandı"
+      "android_user_switch": "Kullanıcı geçişi algılandı",
+      "offline": "Yönetim çevrimdışı"
     },
     "empty": {
       "no_unresolved": "Çözülmemiş uyarı yok.",
@@ -220,7 +231,10 @@
     },
     "apps": {
       "scope": "Politika kapsamı",
-      "scopes": { "all_students": "Tüm öğrenciler", "student": "Tek öğrenci" },
+      "scopes": {
+        "all_students": "Tüm öğrenciler",
+        "student": "Tek öğrenci"
+      },
       "student": "Öğrenci",
       "device": "Cihaz",
       "choose_student": "Öğrenci seçin",
@@ -239,9 +253,25 @@
       "observed": "Gözlemlendi",
       "manual": "Elle eklenen",
       "empty": "Bu kapsamla eşleşen gözlemlenmiş uygulama yok.",
-      "rules": { "always_block": "Her zaman engelle", "temporary_block": "Geçici engel", "daily_allowance": "Günlük süre", "weekly_allowance": "Haftalık süre", "curfew": "Saat kısıtı" },
-      "modes": { "inherit": "Devral", "disabled": "Kapalı", "configured": "Yapılandırıldı", "none": "Yapılandırılmadı" },
-      "sources": { "teacher": "öğretmen geneli", "student": "öğrenci geneli", "device": "cihaza özel", "none": "yok" },
+      "rules": {
+        "always_block": "Her zaman engelle",
+        "temporary_block": "Geçici engel",
+        "daily_allowance": "Günlük süre",
+        "weekly_allowance": "Haftalık süre",
+        "curfew": "Saat kısıtı"
+      },
+      "modes": {
+        "inherit": "Devral",
+        "disabled": "Kapalı",
+        "configured": "Yapılandırıldı",
+        "none": "Yapılandırılmadı"
+      },
+      "sources": {
+        "teacher": "öğretmen geneli",
+        "student": "öğrenci geneli",
+        "device": "cihaza özel",
+        "none": "yok"
+      },
       "effective": "Etkin",
       "minutes": "Dakika",
       "choose_duration": "Süre seçin",
@@ -255,7 +285,14 @@
       "app": "Uygulama",
       "reason": "Neden",
       "attempted_at": "Deneme zamanı",
-      "reasons": { "temporarily_blocked": "Geçici engel", "always_blocked": "Her zaman engelli", "curfew": "Saat kısıtı", "daily_limit": "Günlük sınır", "weekly_limit": "Haftalık sınır", "unknown": "Politika engeli" },
+      "reasons": {
+        "temporarily_blocked": "Geçici engel",
+        "always_blocked": "Her zaman engelli",
+        "curfew": "Saat kısıtı",
+        "daily_limit": "Günlük sınır",
+        "weekly_limit": "Haftalık sınır",
+        "unknown": "Politika engeli"
+      },
       "err_load": "Uygulama engelleme politikası yüklenemedi.",
       "err_update": "Uygulama engelleme politikası güncellenemedi."
     },
@@ -450,8 +487,7 @@
       "udid": "UDID",
       "enrolled": "Kayıt Tarihi",
       "last_checkin": "Son Bağlantı",
-      "grace_period": "Tolerans Süresi",
-      "min": "dk",
+      "last_dns": "Son DNS Etkinliği",
       "last_ip": "Son IP",
       "ip_type": "IP Türü",
       "asn": "ASN"
@@ -503,10 +539,10 @@
         "vpn": "İzleme VPN’i",
         "device_admin": "Cihaz Yöneticisi",
         "notifications": "Bildirimler",
-         "full_screen_intent": "Tam ekran kilit uyarıları",
-         "private_dns": "Sistem Özel DNS’i",
-         "usage_access": "Kullanım Erişimi",
-         "overlay_permission": "Uygulama engelleme katmanı"
+        "full_screen_intent": "Tam ekran kilit uyarıları",
+        "private_dns": "Sistem Özel DNS’i",
+        "usage_access": "Kullanım Erişimi",
+        "overlay_permission": "Uygulama engelleme katmanı"
       },
       "states": {
         "active": "Aktif",
@@ -672,10 +708,10 @@
       "locked": "Cihaz kilitlendi.",
       "lock_sent": "Kilit komutu gönderildi; cihazın uygulaması bekleniyor.",
       "lock_pending": "Kilit kaydedildi; cihazın yeniden bağlanması bekleniyor.",
-       "err_lock": "Cihaz kilitlenemedi.",
-       "err_lock_push_token": "Bu Android cihaz uzaktan komutlar için kaydedilmemiş. Cihaz çevrimiçiyken Vidi'yi açın ve tekrar deneyin.",
-       "err_lock_firebase": "Sunucuda Firebase mesajlaşması yapılandırılmadığı için uzaktan komutlar kullanılamıyor.",
-       "err_upload": "Görsel yüklenemedi.",
+      "err_lock": "Cihaz kilitlenemedi.",
+      "err_lock_push_token": "Bu Android cihaz uzaktan komutlar için kaydedilmemiş. Cihaz çevrimiçiyken Vidi'yi açın ve tekrar deneyin.",
+      "err_lock_firebase": "Sunucuda Firebase mesajlaşması yapılandırılmadığı için uzaktan komutlar kullanılamıyor.",
+      "err_upload": "Görsel yüklenemedi.",
       "confirm_unlock": "Cihaz kilidi açılsın mı?",
       "unlocked": "Cihaz kilidi açıldı.",
       "unlock_sent": "Kilit açma komutu gönderildi; cihazın uygulaması bekleniyor.",

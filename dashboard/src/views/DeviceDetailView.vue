@@ -30,8 +30,13 @@
       <!-- Device info -->
       <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 md:p-6 space-y-4">
         <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-          <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('device_detail.title') }}</h3>
-            <span :class="statusBadge(device.status)">{{ deviceStatusLabel(device.status) }}</span>
+              <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('device_detail.title') }}</h3>
+            <div class="flex flex-wrap items-center gap-2">
+              <span v-if="device.management_status === 'offline'" class="badge-gray">{{ $t('app.management.offline') }}</span>
+              <span v-else class="badge-green">{{ $t('app.management.online') }}</span>
+              <span :class="dnsStatusBadge(device.dns_status)">{{ dnsStatusLabel(device.dns_status) }}</span>
+              <span :class="statusBadge(device.status)">{{ deviceStatusLabel(device.status) }}</span>
+            </div>
         </div>
         <dl class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-5 text-sm pt-2">
           <div>
@@ -60,30 +65,11 @@
           </div>
           <div>
             <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.last_checkin') }}</dt>
-            <dd class="font-medium text-slate-900 dark:text-slate-100">{{ device.last_checkin ? fmtDate(device.last_checkin) : $t('device_detail.info.none') }}</dd>
+            <dd class="font-medium text-slate-900 dark:text-slate-100">{{ device.last_management_checkin ? fmtDate(device.last_management_checkin) : $t('device_detail.info.none') }}</dd>
           </div>
           <div>
-            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.grace_period') }}</dt>
-            <dd class="flex items-center gap-2">
-              <template v-if="editingGrace">
-                <input
-                  v-model.number="graceDraft"
-                  type="number"
-                  min="1"
-                  max="1440"
-                  class="w-20 border border-slate-300 dark:border-slate-600 shadow-sm rounded-md px-2 py-1 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/50"
-                />
-                <span class="text-sm font-medium text-slate-500 dark:text-slate-400">{{ $t('device_detail.info.min') }}</span>
-                <button @click="saveGrace" :disabled="savingGrace" class="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 transition-colors disabled:opacity-50">
-                  {{ savingGrace ? $t('btn.saving') : $t('btn.save') }}
-                </button>
-                <button @click="editingGrace = false" class="text-xs font-medium text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 transition-colors">{{ $t('btn.cancel') }}</button>
-              </template>
-              <template v-else>
-                <span class="font-medium text-slate-900 dark:text-slate-100">{{ device.grace_period_mins }} {{ $t('device_detail.info.min') }}</span>
-                <button @click="startEditGrace" class="text-[10px] uppercase font-bold tracking-wider text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition-colors ml-1 border border-slate-200 dark:border-slate-700 rounded px-1.5 py-0.5">{{ $t('btn.edit') }}</button>
-              </template>
-            </dd>
+            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.last_dns') }}</dt>
+            <dd class="font-medium text-slate-900 dark:text-slate-100">{{ device.last_dns_at ? fmtDate(device.last_dns_at) : $t('device_detail.info.none') }}</dd>
           </div>
           <div>
             <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.last_ip') }}</dt>
@@ -655,8 +641,12 @@ const { t } = useI18n()
 interface Device {
   id: string; student_id: string; udid: string; platform: string
   name: string | null; model: string | null; os_version: string | null
-  last_checkin: string | null; last_ip: string | null; last_asn: string | null
-  last_ip_type: string | null; grace_period_mins: number; status: string; enrolled_at: string
+  last_checkin: string | null; last_management_checkin: string | null; last_dns_at: string | null
+  last_ip: string | null; last_asn: string | null
+  last_ip_type: string | null; status: string
+  management_status: 'online' | 'offline'
+  dns_status: 'active' | 'silent' | 'unknown'
+  enrolled_at: string
   dev_portal_blocked?: boolean
   locked_until: string | null
   command_delivery?: 'sent' | 'pending_reconciliation'
@@ -726,9 +716,6 @@ const DNS_PAGE = 100
 const loading = ref(true)
 const device = ref<Device | null>(null)
 const dnsStats = ref<DNSStats | null>(null)
-const editingGrace = ref(false)
-const graceDraft = ref(0)
-const savingGrace = ref(false)
 const studentName = ref('')
 const alerts = ref<Alert[]>([])
 const userSwitchHistory = ref<UserSwitchHistory | null>(null)
@@ -1274,27 +1261,8 @@ async function fetchDnsPage(cursor: number | null): Promise<{ items: DNSLog[]; n
   const params = new URLSearchParams({ device_id: id, limit: String(DNS_PAGE) })
   if (cursor !== null) params.set('before', String(cursor))
   const { data } = await api.get(`/teacher/dns-logs?${params}`)
-  const page = data.data
-  return { items: page.items as DNSLog[], next_cursor: page.next_cursor as number | null }
-}
-
-function startEditGrace() {
-  graceDraft.value = device.value!.grace_period_mins
-  editingGrace.value = true
-}
-
-async function saveGrace() {
-  if (!device.value || graceDraft.value < 1) return
-  savingGrace.value = true
-  try {
-    const { data } = await api.put(`/teacher/devices/${id}`, { grace_period_mins: graceDraft.value })
-    device.value.grace_period_mins = data.data.grace_period_mins
-    editingGrace.value = false
-  } catch (e: any) {
-    toast.add(t('device_detail.script.err_grace'))
-  } finally {
-    savingGrace.value = false
-  }
+   const page = data.data
+   return { items: page.items as DNSLog[], next_cursor: page.next_cursor as number | null }
 }
 
 const togglingDevPortal = ref(false)
@@ -1350,6 +1318,19 @@ async function resolveAlert(alertId: string) {
 
 function fmtDate(iso: string): string {
   return new Date(iso).toLocaleString()
+}
+
+function dnsStatusBadge(status: string): string {
+  const map: Record<string, string> = {
+    active: 'badge-green',
+    silent: 'badge-yellow',
+    unknown: 'badge-gray',
+  }
+  return map[status] ?? 'badge-gray'
+}
+
+function dnsStatusLabel(status: string): string {
+  return t(`app.dns_status.${status}`, status)
 }
 
 function statusBadge(status: string): string {

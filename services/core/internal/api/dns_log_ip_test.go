@@ -28,7 +28,7 @@ func installDNSIntelSeams(t *testing.T, lookup func(context.Context, string) (*i
 
 	tracker := &asyncTracker{}
 	intelLookupFunc = lookup
-	scoreCheckinFunc = func(context.Context, uuid.UUID, uuid.UUID, *intel.IPInfo, *int) (int, error) {
+	scoreCheckinFunc = func(context.Context, uuid.UUID, uuid.UUID, *intel.IPInfo) (int, error) {
 		tracker.finish()
 		return 0, nil
 	}
@@ -89,9 +89,9 @@ func TestProcessDnsLogEntryPersistsLastIP(t *testing.T) {
 		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 			mu.Lock()
 			defer mu.Unlock()
-			if strings.Contains(sql, "UPDATE devices SET last_checkin = $1, last_ip") {
+			if strings.Contains(sql, "UPDATE devices SET last_ip") {
 				lastIPSQL = sql
-				if ip, ok := args[1].(string); ok {
+				if ip, ok := args[0].(string); ok {
 					ipWrites = append(ipWrites, ip)
 				}
 			}
@@ -122,8 +122,8 @@ func TestProcessDnsLogEntryPersistsLastIP(t *testing.T) {
 	if ipWrites[0] != "176.234.202.218" {
 		t.Fatalf("last_ip = %q, want 176.234.202.218", ipWrites[0])
 	}
-	if !strings.Contains(lastIPSQL, "UPDATE devices SET last_checkin = $1, last_ip = $2 WHERE id = $3") {
-		t.Fatalf("unexpected heartbeat SQL: %s", lastIPSQL)
+	if !strings.Contains(lastIPSQL, "UPDATE devices SET last_ip = $1 WHERE id = $2") {
+		t.Fatalf("unexpected last_ip SQL: %s", lastIPSQL)
 	}
 }
 
@@ -147,7 +147,7 @@ func TestProcessDnsLogEntry_IntelligenceFailureStillPersistsLastIP(t *testing.T)
 	defer func() { intelLookupFunc = nil }()
 
 	var scoreDone asyncTracker
-	scoreCheckinFunc = func(_ context.Context, _, _ uuid.UUID, _ *intel.IPInfo, _ *int) (int, error) {
+	scoreCheckinFunc = func(_ context.Context, _, _ uuid.UUID, _ *intel.IPInfo) (int, error) {
 		scoreDone.finish()
 		return 0, nil
 	}
@@ -173,8 +173,8 @@ func TestProcessDnsLogEntry_IntelligenceFailureStillPersistsLastIP(t *testing.T)
 		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 			mu.Lock()
 			defer mu.Unlock()
-			if strings.Contains(sql, "UPDATE devices SET last_checkin = $1, last_ip") {
-				heartbeatMask = args[1].(string) == "176.234.202.218"
+			if strings.Contains(sql, "UPDATE devices SET last_ip") {
+				heartbeatMask = args[0].(string) == "176.234.202.218"
 			}
 			if strings.Contains(sql, "UPDATE devices SET last_asn") {
 				asnWrites++
@@ -235,7 +235,7 @@ func TestProcessDnsLogEntry_SuccessfulIntelligenceUpdatesASNAndIPType(t *testing
 	defer func() { intelLookupFunc = nil }()
 
 	var scoreDone asyncTracker
-	scoreCheckinFunc = func(_ context.Context, _, _ uuid.UUID, _ *intel.IPInfo, _ *int) (int, error) {
+	scoreCheckinFunc = func(_ context.Context, _, _ uuid.UUID, _ *intel.IPInfo) (int, error) {
 		scoreDone.finish()
 		return 0, nil
 	}
@@ -268,7 +268,7 @@ func TestProcessDnsLogEntry_SuccessfulIntelligenceUpdatesASNAndIPType(t *testing
 				asnWrite["asn"] = args[0].(string)
 				asnWrite["type"] = args[1].(string)
 			}
-			if strings.Contains(sql, "UPDATE devices SET last_checkin") {
+			if strings.Contains(sql, "UPDATE devices SET last_dns_at") {
 				return pgconn.NewCommandTag("UPDATE 1"), nil
 			}
 			return pgconn.NewCommandTag("UPDATE 1"), nil
@@ -309,7 +309,7 @@ func TestProcessDnsLogEntry_NoDataCanEraseExistingLastIP(t *testing.T) {
 	defer func() { intelLookupFunc = nil }()
 
 	var scoreDone asyncTracker
-	scoreCheckinFunc = func(_ context.Context, _, _ uuid.UUID, _ *intel.IPInfo, _ *int) (int, error) {
+	scoreCheckinFunc = func(_ context.Context, _, _ uuid.UUID, _ *intel.IPInfo) (int, error) {
 		scoreDone.finish()
 		return 0, nil
 	}

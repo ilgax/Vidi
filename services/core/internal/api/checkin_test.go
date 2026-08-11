@@ -46,12 +46,14 @@ func TestHandleCheckinIncludesTrustedServerTimeInSuccessfulResponse(t *testing.T
 				*dest[0].(*uuid.UUID) = studentID
 				return nil
 			},
-			// 2: device status read
+			// 2: ResolveOfflineAlert — no unresolved offline alert
+			noRows,
+			// 3: device status read
 			func(dest ...any) error {
 				*dest[0].(*string) = "ok"
 				return nil
 			},
-			// 3+: screen-time pending lookup (no pending request)
+			// 4+: screen-time pending lookup (no pending request)
 			noRows,
 			noRows,
 		},

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -147,14 +148,13 @@ func (f *flexMockRow) Scan(_ ...any) error { return nil }
 // ── MockRows — implements pgx.Rows for device scanning ────────────────────────
 
 type deviceScanRow struct {
-	id              uuid.UUID
-	udid            string
-	platform        string
-	lastCheckin     *time.Time
-	pushToken       *string
-	studentID       uuid.UUID
-	gracePeriodMins int
-	status          string
+	id                    uuid.UUID
+	udid                  string
+	platform              string
+	lastManagementCheckin *time.Time
+	pushToken             *string
+	studentID             uuid.UUID
+	status                string
 }
 
 type MockRows struct {
@@ -191,7 +191,7 @@ func (r *MockRows) Scan(dest ...any) error {
 		*d = row.platform
 	}
 	if d, ok := dest[3].(**time.Time); ok {
-		*d = row.lastCheckin
+		*d = row.lastManagementCheckin
 	}
 	if d, ok := dest[4].(**string); ok {
 		*d = row.pushToken
@@ -199,10 +199,7 @@ func (r *MockRows) Scan(dest ...any) error {
 	if d, ok := dest[5].(*uuid.UUID); ok {
 		*d = row.studentID
 	}
-	if d, ok := dest[6].(*int); ok {
-		*d = row.gracePeriodMins
-	}
-	if d, ok := dest[7].(*string); ok {
+	if d, ok := dest[6].(*string); ok {
 		*d = row.status
 	}
 	return nil
@@ -291,18 +288,18 @@ func TestRunMonitorTaskWithDevices(t *testing.T) {
 	rows := []deviceScanRow{
 		{
 			id: uuid.New(), udid: "00008110-001C2D113C42001E", platform: "ios",
-			lastCheckin: &now, pushToken: &iosToken,
-			studentID: uuid.New(), gracePeriodMins: 30, status: "active",
+			lastManagementCheckin: &now, pushToken: &iosToken,
+			studentID: uuid.New(), status: "active",
 		},
 		{
 			id: uuid.New(), udid: "ios-device-with-text-udid", platform: "ios",
-			lastCheckin: &oldCheckin, pushToken: &iosToken,
-			studentID: uuid.New(), gracePeriodMins: 30, status: "active",
+			lastManagementCheckin: &oldCheckin, pushToken: &iosToken,
+			studentID: uuid.New(), status: "active",
 		},
 		{
 			id: uuid.New(), udid: "android-device-id", platform: "android",
-			lastCheckin: nil, pushToken: nil,
-			studentID: uuid.New(), gracePeriodMins: 30, status: "active",
+			lastManagementCheckin: nil, pushToken: nil,
+			studentID: uuid.New(), status: "active",
 		},
 	}
 
@@ -351,7 +348,6 @@ func TestPokeDeviceAndroidNoToken(t *testing.T) {
 }
 
 // ── helpers for additional error-path tests ───────────────────────────────────
-
 type queryErrDB struct{}
 
 func (q *queryErrDB) Exec(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
@@ -399,4 +395,102 @@ func (s *strMockRow) Scan(dest ...any) error {
 		*p = s.val
 	}
 	return nil
+}
+
+// ── regression: timeouts never remove devices ─────────────────────────────────
+
+// offlineMonitorDB serves a single stale Android device and captures every
+// Exec. Devices served have no management contact for 49h and no DNS
+// activity (3h ago).
+type offlineMonitorDB struct {
+	execSQLs []string
+	queries  int
+}
+
+func (m *offlineMonitorDB) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+	m.execSQLs = append(m.execSQLs, sql)
+	return pgconn.NewCommandTag("UPDATE 1"), nil
+}
+
+func (m *offlineMonitorDB) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+	m.queries++
+	if m.queries > 1 {
+		// No schedules -> always monitored.
+		return &emptyRows{}, nil
+	}
+	staleContact := time.Now().Add(-49 * time.Hour)
+	udid := "stale-android"
+	token := "tok"
+	return &MockRows{rows: []deviceScanRow{{
+		id: uuid.New(), udid: udid, platform: "android",
+		lastManagementCheckin: &staleContact, pushToken: &token,
+		studentID: uuid.New(), status: "active",
+	}}}, nil
+}
+
+func (m *offlineMonitorDB) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
+	switch {
+	case strings.Contains(sql, "system_settings"): // maintenance mode off
+		return &mockRow{val: json.RawMessage("false")}
+	case strings.Contains(sql, "INSERT INTO alerts"): // offline/silent alert dedup: no-op
+		return &rowNoRows{}
+	case strings.Contains(sql, "UPDATE alerts SET resolved_at"):
+		return &rowNoRows{}
+	case strings.Contains(sql, "last_dns_at"): // silent (3h stale)
+		return &scanTimeSlow{}
+	case strings.Contains(sql, "SELECT platform, management_ready_at, enrolled_at"):
+		return &scanAndroidOld{}
+	case strings.Contains(sql, "count(*)"): // no prior alerts
+		return &scanZero{}
+	default:
+		return &flexMockRow{}
+	}
+}
+func (m *offlineMonitorDB) Ping(_ context.Context) error { return nil }
+func (m *offlineMonitorDB) Close()                       {}
+
+type rowNoRows struct{}
+
+func (r *rowNoRows) Scan(_ ...any) error { return pgx.ErrNoRows }
+
+type scanTimeSlow struct{}
+
+func (s *scanTimeSlow) Scan(dest ...any) error {
+	lastDNS := time.Now().Add(-3 * time.Hour)
+	*dest[0].(**time.Time) = &lastDNS
+	*dest[1].(*bool) = false
+	return nil
+}
+
+type scanAndroidOld struct{}
+
+func (s *scanAndroidOld) Scan(dest ...any) error {
+	*dest[0].(*string) = "android"
+	*dest[2].(*time.Time) = time.Now().Add(-3 * time.Hour)
+	return nil
+}
+
+type scanZero struct{}
+
+func (s *scanZero) Scan(dest ...any) error {
+	*dest[0].(*int) = 0
+	return nil
+}
+
+// TestRunMonitorTask_OfflineNeverRemoves verifies the monitor's new
+// behavior: a device without management contact for 49h gets offline/DNS
+// signals but is NEVER marked removed by a timeout.
+func TestRunMonitorTask_OfflineNeverRemoves(t *testing.T) {
+	old := db.Pool
+	mock := &offlineMonitorDB{}
+	db.Pool = mock
+	defer func() { db.Pool = old }()
+
+	runMonitorTask(context.Background())
+
+	for _, sql := range mock.execSQLs {
+		if strings.Contains(sql, "'removed'") {
+			t.Fatalf("timeout-based removal must never fire; got SQL: %s", sql)
+		}
+	}
 }

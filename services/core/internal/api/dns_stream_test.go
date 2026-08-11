@@ -95,8 +95,8 @@ func TestDnsStreamCarriesForwardedPublicIPToPersistence(t *testing.T) {
 			return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
 		},
 		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-			if strings.Contains(sql, "UPDATE devices SET last_checkin = $1, last_ip") {
-				if ip, ok := args[1].(string); ok {
+			if strings.Contains(sql, "UPDATE devices SET last_ip") {
+				if ip, ok := args[0].(string); ok {
 					capturedIP = ip
 				}
 			}
