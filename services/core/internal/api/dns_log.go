@@ -24,6 +24,14 @@ var dnsApiKey = os.Getenv("DNS_API_KEY")
 var ipIntelSem = make(chan struct{}, 100)
 var errPermanentDnsLog = errors.New("permanent DNS log rejection")
 
+// Test seams for IP enrichment. Production always calls intel.Lookup. The
+// indirection lets tests assert on the enrichment path without driving the
+// real ipapi.is HTTP client.
+var (
+	intelLookupFunc  = intel.Lookup
+	scoreCheckinFunc = ScoreCheckin
+)
+
 var deviceToStudentCache sync.Map
 var dnsReceiptCleanupMu sync.Mutex
 var dnsReceiptLastCleanup time.Time
@@ -179,7 +187,7 @@ func processDnsLogEntryWithMessageID(
 				bgCtx = withDBPool(bgCtx, pool)
 				ip := normalizedClientIP(req.IP)
 				if !intel.IsPrivate(ip) {
-					info, err := intel.Lookup(bgCtx, ip)
+					info, err := intelLookupFunc(bgCtx, ip)
 					if err != nil {
 						slog.Error("dns_log: IP lookup failed", "ip", ip, "err", err)
 					}
@@ -190,11 +198,11 @@ func processDnsLogEntryWithMessageID(
 						); dberr != nil {
 							slog.Error("dns_log: ASN update failed", "device_id", deviceID, "err", dberr)
 						}
-						if _, scerr := ScoreCheckin(bgCtx, deviceID, studentID, info, nil); scerr != nil {
+						if _, scerr := scoreCheckinFunc(bgCtx, deviceID, studentID, info, nil); scerr != nil {
 							slog.Error("dns_log: score failed", "device_id", deviceID, "err", scerr)
 						}
 					} else {
-						if _, scerr := ScoreCheckin(bgCtx, deviceID, studentID, nil, nil); scerr != nil {
+						if _, scerr := scoreCheckinFunc(bgCtx, deviceID, studentID, nil, nil); scerr != nil {
 							slog.Error("dns_log: score failed (no info)", "device_id", deviceID, "err", scerr)
 						}
 					}
