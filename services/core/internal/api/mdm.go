@@ -62,6 +62,7 @@ type MdmAcknowledgeInfo struct {
 type MdmEnrollmentEvent struct {
 	EnrollmentID string `json:"enrollment_id"`
 	UDID         string `json:"udid"`
+	RawPayload   string `json:"raw_payload,omitempty"`
 	IDs          *struct {
 		ID string `json:"id"`
 	} `json:"ids,omitempty"`
@@ -174,7 +175,7 @@ func HandleMdmEvent(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "missing device identifier", http.StatusBadRequest)
 			return
 		}
-		processErr = handleAuthenticate(ctx, udid)
+		processErr = handleAuthenticate(ctx, udid, event.CheckinEvent)
 	case "mdm.TokenUpdate":
 		if udid == "" {
 			http.Error(w, "missing device identifier", http.StatusBadRequest)
@@ -299,7 +300,7 @@ func HandleInternalDeviceUnlock(w http.ResponseWriter, r *http.Request) {
 
 // ── Webhook Handlers ─────────────────────────────────────────────────────────
 
-func handleAuthenticate(ctx context.Context, udid string) error {
+func handleAuthenticate(ctx context.Context, udid string, events ...*MdmEnrollmentEvent) error {
 	var certPem string
 	err := db.NanoMDMPool.QueryRow(ctx, "SELECT identity_cert FROM devices WHERE id = $1", udid).Scan(&certPem)
 	if err != nil {
@@ -348,6 +349,17 @@ func handleAuthenticate(ctx context.Context, udid string) error {
 		slog.Warn("mdm authenticate: reservation unavailable", "pre_device_id", preDeviceID, "err", err)
 		return fmt.Errorf("consume enrollment reservation: %w", err)
 	}
+	if len(events) > 0 && events[0] != nil && events[0].RawPayload != "" {
+		if fields, parseErr := parseMDMRawPayload(events[0].RawPayload); parseErr == nil {
+			if updateErr := updateCanonicalIOSFields(ctx, preDeviceID, fields); updateErr != nil {
+				// Authenticate metadata is optional; a metadata write must not make
+				// Apple retry an otherwise successful enrollment.
+				slog.Warn("mdm authenticate: optional device metadata was not stored", "device_id", preDeviceID, "err", updateErr)
+			}
+		} else {
+			slog.Warn("mdm authenticate: optional raw payload could not be parsed", "device_id", preDeviceID, "err", parseErr)
+		}
+	}
 	slog.Info("mdm enrolled device", "udid", udid, "student_id", studentID)
 	return nil
 }
@@ -382,15 +394,96 @@ func handleTokenUpdate(ctx context.Context, udid string) error {
 	// is a separate managed profile, never part of the bootstrap profile.
 	pool := dbForContext(ctx)
 	SafeGo(func() {
-		bgCtx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
+		bgCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
 		bgCtx = withDBPool(bgCtx, pool)
+		if err := retryIOSBootstrap(bgCtx, deviceID, udid); err != nil {
+			slog.Warn("mdm tokenupdate: iOS bootstrap did not complete", "device_id", deviceID, "enrollment_id", udid, "err", err)
+		}
 		if err := retryWebClipInstallation(bgCtx, deviceID, udid); err != nil {
 			slog.Warn("mdm tokenupdate: web clip installation did not complete", "device_id", deviceID, "err", err)
 		}
 	})
 
 	return nil
+}
+
+var iosBootstrapCommandStates = []string{
+	CommandStateQueued,
+	CommandStatePending,
+	CommandStateNotNow,
+	CommandStateAcked,
+}
+
+// ensureIOSBootstrap queues the minimum post-enrollment reports. The persisted
+// report/timestamp checks prevent every later TokenUpdate from re-requesting
+// inventory, while failed commands remain eligible for a retry.
+func ensureIOSBootstrap(ctx context.Context, deviceID uuid.UUID, enrollmentID string) error {
+	requests := []struct {
+		requestType string
+		purpose     string
+		plist       []byte
+	}{
+		{requestType: "DeviceInformation", purpose: CommandPurposeDeviceInformation, plist: DeviceInformationCommandPlist()},
+		{requestType: "ProfileList", purpose: CommandPurposeProfileList, plist: ProfileListCommandPlist()},
+	}
+	for _, request := range requests {
+		seen, err := bootstrapCommandSeen(ctx, deviceID, request.requestType, request.purpose)
+		if err != nil {
+			return err
+		}
+		if seen {
+			continue
+		}
+		if _, err := enqueueCommand(ctx, deviceID, enrollmentID, request.plist, request.purpose, ""); err != nil && !errors.Is(err, errCommandDuplicatePending) {
+			return err
+		}
+	}
+	return nil
+}
+
+func bootstrapCommandSeen(ctx context.Context, deviceID uuid.UUID, requestType, purpose string) (bool, error) {
+	var seen bool
+	var persisted string
+	switch requestType {
+	case "DeviceInformation":
+		persisted = "EXISTS(SELECT 1 FROM mdm_inventory WHERE device_id = $1)"
+	case "ProfileList":
+		persisted = "EXISTS(SELECT 1 FROM mdm_profile_list_inventory WHERE device_id = $1) OR EXISTS(SELECT 1 FROM mdm_profiles WHERE device_id = $1 AND last_profile_list_at IS NOT NULL)"
+	default:
+		return false, fmt.Errorf("unsupported iOS bootstrap request type %q", requestType)
+	}
+	err := dbForContext(ctx).QueryRow(ctx,
+		`SELECT `+persisted+` OR EXISTS(
+			SELECT 1 FROM mdm_commands
+			WHERE device_id = $1 AND purpose = $2 AND request_type = $3
+			  AND state = ANY($4::text[])
+		)`,
+		deviceID, purpose, requestType, iosBootstrapCommandStates,
+	).Scan(&seen)
+	if err != nil {
+		return false, fmt.Errorf("check iOS bootstrap state: %w", err)
+	}
+	return seen, nil
+}
+
+func retryIOSBootstrap(ctx context.Context, deviceID uuid.UUID, enrollmentID string) error {
+	var lastErr error
+	for attempt, delay := range webClipRetryDelays {
+		if err := waitForWebClipRetry(ctx, delay); err != nil {
+			return err
+		}
+		if err := ensureIOSBootstrap(ctx, deviceID, enrollmentID); err == nil {
+			return nil
+		} else {
+			lastErr = err
+			if !errors.Is(err, errTransientNanoEnqueue) || attempt == len(webClipRetryDelays)-1 {
+				return err
+			}
+			slog.Warn("mdm tokenupdate: retrying transient iOS bootstrap", "device_id", deviceID, "attempt", attempt+2)
+		}
+	}
+	return lastErr
 }
 
 // ensureWebClipInstalled enqueues the Web Clip profile for a freshly
@@ -488,7 +581,7 @@ func handleConnect(ctx context.Context, udid string, forwardedIP string) error {
 
 	ip := normalizedClientIP(forwardedIP)
 	pool := dbForContext(ctx)
-	if ip != "" {
+	if ip != "" && !intel.IsPrivate(ip) {
 		SafeGo(func() {
 			bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
@@ -497,14 +590,18 @@ func handleConnect(ctx context.Context, udid string, forwardedIP string) error {
 			if err != nil {
 				slog.Error("mdm connect: IP lookup failed", "ip", ip, "err", err)
 			}
+			var asn, ipType any
 			if info != nil {
-				_, dberr := dbForContext(bgCtx).Exec(bgCtx,
-					"UPDATE devices SET last_ip = $1, last_asn = $2, last_ip_type = $3 WHERE id = $4",
-					ip, info.ASN, info.IPType, deviceID,
-				)
-				if dberr != nil {
-					slog.Error("mdm connect: IP update failed", "device_id", deviceID, "err", dberr)
-				}
+				asn, ipType = info.ASN, info.IPType
+			}
+			_, dberr := dbForContext(bgCtx).Exec(bgCtx,
+				"UPDATE devices SET last_ip = $1, last_asn = $2, last_ip_type = $3 WHERE id = $4",
+				ip, asn, ipType, deviceID,
+			)
+			if dberr != nil {
+				slog.Error("mdm connect: IP update failed", "device_id", deviceID, "err", dberr)
+			}
+			if info != nil {
 				if _, scerr := ScoreCheckin(bgCtx, deviceID, studentID, info, nil); scerr != nil {
 					slog.Error("mdm connect: score failed", "device_id", deviceID, "err", scerr)
 				}

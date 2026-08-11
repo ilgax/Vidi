@@ -67,7 +67,12 @@ func TestEnvOrUnset(t *testing.T) {
 
 func TestPokeIOS(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/push/test-udid" && r.Method == http.MethodPut {
+		if r.URL.Path == "/v1/push/test-udid" && r.Method == http.MethodGet {
+			user, password, ok := r.BasicAuth()
+			if !ok || user != "nanomdm" || password != "push-key" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
 			w.WriteHeader(http.StatusOK)
 			return
 		}
@@ -76,8 +81,10 @@ func TestPokeIOS(t *testing.T) {
 	defer ts.Close()
 
 	oldUrl := nanomdmApiUrl
+	oldKey := nanomdmApiKey
 	nanomdmApiUrl = ts.URL
-	defer func() { nanomdmApiUrl = oldUrl }()
+	nanomdmApiKey = "push-key"
+	defer func() { nanomdmApiUrl = oldUrl; nanomdmApiKey = oldKey }()
 
 	err := pokeIOS("test-udid")
 	if err != nil {

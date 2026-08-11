@@ -44,7 +44,7 @@
                   :to="`/devices/${d.id}`"
                   class="font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors"
                 >
-                  {{ d.name ?? d.udid }}
+                  {{ deviceDisplayName(d) }}
                 </RouterLink>
                   <span :class="statusBadge(d.status)">{{ deviceStatusLabel(d.status) }}</span>
               </div>
@@ -142,7 +142,7 @@
                 <tr v-for="l in dnsLogs" :key="l.id" class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
                   <td class="px-5 py-2.5 text-slate-400 dark:text-slate-500 text-xs whitespace-nowrap">{{ fmtDate(l.queried_at).split(', ')[1] }}</td>
                   <td class="px-5 py-2.5 text-slate-700 dark:text-slate-300 font-medium break-all">{{ l.domain }}</td>
-                  <td class="px-5 py-2.5 text-slate-500 dark:text-slate-400 whitespace-nowrap">{{ devices.find(d => d.id === l.device_id)?.name ?? $t('student_detail.stats.device_fallback') }}</td>
+                  <td class="px-5 py-2.5 text-slate-500 dark:text-slate-400 whitespace-nowrap">{{ deviceDisplayName(devices.find(d => d.id === l.device_id) ?? {}) || $t('student_detail.stats.device_fallback') }}</td>
                   <td class="px-5 py-2.5 text-right whitespace-nowrap">
                   <div v-if="l.blocked" class="flex justify-end items-center gap-2">
                       <span
@@ -240,6 +240,7 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
+import { deviceDisplayName } from '../deviceDisplay'
 import { useWsStore } from '../stores/ws'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
@@ -254,6 +255,7 @@ interface Device {
   id: string
   udid: string
   name: string | null
+  model: string | null
   platform: string
   status: string
   last_checkin: string | null

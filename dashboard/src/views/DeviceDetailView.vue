@@ -10,7 +10,7 @@
         class="text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
       >{{ studentName }}</RouterLink>
       <span class="text-slate-300 dark:text-slate-600">/</span>
-      <span class="text-sm font-semibold text-slate-900 dark:text-slate-100">{{ device?.name ?? id }}</span>
+      <span class="text-sm font-semibold text-slate-900 dark:text-slate-100">{{ deviceTitle }}</span>
     </div>
 
     <!-- Skeleton loading -->
@@ -36,7 +36,7 @@
         <dl class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-5 text-sm pt-2">
           <div>
             <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.name') }}</dt>
-            <dd class="font-medium text-slate-900 dark:text-slate-100">{{ device.name ?? $t('device_detail.info.none') }}</dd>
+            <dd class="font-medium text-slate-900 dark:text-slate-100">{{ deviceTitle }}</dd>
           </div>
           <div>
             <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.platform') }}</dt>
@@ -439,7 +439,22 @@
           <div class="rounded-md border px-4 py-3">
             <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.inventory_timestamp') }}</p>
             <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">
-              {{ device.ios?.inventory_timestamp ? fmtDate(device.ios.inventory_timestamp) : $t('device_detail.info.none') }}
+              {{ device.ios?.inventory_timestamp ? fmtDate(device.ios.inventory_timestamp) : iosStateLabel(device.ios?.inventory_state) }}
+            </p>
+          </div>
+          <div class="rounded-md border px-4 py-3">
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.profiles_state') }}</p>
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ iosStateLabel(device.ios?.profiles_state) }}</p>
+          </div>
+          <div class="rounded-md border px-4 py-3">
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.apps_state') }}</p>
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ iosStateLabel(device.ios?.apps_state) }}</p>
+          </div>
+          <div class="rounded-md border px-4 py-3">
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.dns_state') }}</p>
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">
+              {{ iosStateLabel(device.ios?.dns_state) }}
+              <span v-if="device.ios?.dns_last_activity" class="block text-xs font-normal text-slate-500">{{ fmtDate(device.ios.dns_last_activity) }}</span>
             </p>
           </div>
         </div>
@@ -477,7 +492,7 @@
           <p class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('device_detail.ios.apps_title') }}</p>
           <div v-if="iosAppsLoading" class="skeleton h-16 w-full rounded-md"></div>
           <div v-else-if="!iosApps.length" class="text-sm text-slate-500 dark:text-slate-400 italic">
-            {{ $t('device_detail.ios.apps_none') }}
+            {{ iosInfo?.apps_state === 'success' ? $t('device_detail.ios.apps_empty') : $t('device_detail.ios.apps_none') }}
           </div>
           <ul v-else class="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-md">
             <li v-for="app in iosApps" :key="app.bundle_id" class="flex items-center justify-between gap-3 px-4 py-2 text-sm">
@@ -623,6 +638,7 @@ import { useAuthStore } from '../stores/auth'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
 import { iosBatteryPercentage } from '../iosFormatting'
+import { deviceDisplayName } from '../deviceDisplay'
 import {
   isUserSwitchSummaryForDevice,
   mergeUserSwitchLiveSummary,
@@ -687,6 +703,11 @@ interface IOSDeviceStatus {
   profiles: IOSProfile[]
   inventory_timestamp: string | null
   installed_apps_timestamp: string | null
+  inventory_state: 'not_requested' | 'pending' | 'success' | 'failed'
+  profiles_state: 'not_requested' | 'pending' | 'success' | 'failed'
+  apps_state: 'not_requested' | 'pending' | 'success' | 'failed'
+  dns_state: 'not_requested' | 'waiting' | 'healthy' | 'missing'
+  dns_last_activity?: string | null
   management_removed: boolean
 }
 interface IOSApp { bundle_id: string; name: string; version: string | null; captured_at: string }
@@ -887,6 +908,12 @@ function integrityErrorLabel(category?: string): string {
 }
 
 const iosInfo = computed(() => device.value?.ios ?? null)
+const deviceTitle = computed(() => (device.value ? deviceDisplayName(device.value) : id))
+
+function iosStateLabel(state?: string | null): string {
+  if (!state) return t('device_detail.info.none')
+  return t(`device_detail.ios.states_by_field.${state}`, state)
+}
 
 const iosMdmBadge = computed(() => {
   const state = device.value?.ios?.mdm_state

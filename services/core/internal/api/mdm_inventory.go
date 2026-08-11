@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -28,15 +30,96 @@ func persistDeviceInventory(ctx context.Context, deviceID uuid.UUID, responses m
 	if err != nil {
 		return fmt.Errorf("marshal device inventory: %w", err)
 	}
-	_, err = dbForContext(ctx).Exec(ctx,
-		`INSERT INTO mdm_inventory (device_id, payload, captured_at)
-		 VALUES ($1, $2, now())
-		 ON CONFLICT (device_id) DO UPDATE
-		 SET payload = EXCLUDED.payload, captured_at = now()`,
-		deviceID, payload,
-	)
+	return withDBTransaction(ctx, func(exec sqlExecutor) error {
+		if _, err := exec.Exec(ctx,
+			`INSERT INTO mdm_inventory (device_id, payload, captured_at)
+			 VALUES ($1, $2, now())
+			 ON CONFLICT (device_id) DO UPDATE
+			 SET payload = EXCLUDED.payload, captured_at = now()`,
+			deviceID, payload,
+		); err != nil {
+			return fmt.Errorf("persist device inventory: %w", err)
+		}
+		if err := updateCanonicalIOSFieldsWithExecutor(ctx, exec, deviceID, responses); err != nil {
+			return err
+		}
+		return nil
+	})
+}
+
+type canonicalIOSFields struct {
+	Name      string
+	OSVersion string
+	Model     string
+}
+
+func canonicalIOSInventoryFields(fields map[string]any) canonicalIOSFields {
+	return canonicalIOSFields{
+		Name:      usefulIOSDeviceName(stringField(fields, "DeviceName")),
+		OSVersion: stringField(fields, "OSVersion"),
+		Model: resolveIOSModel(
+			stringField(fields, "ProductName"),
+			stringField(fields, "ModelName"),
+			stringField(fields, "Model"),
+		),
+	}
+}
+
+func stringField(fields map[string]any, key string) string {
+	value, ok := fields[key].(string)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(value)
+}
+
+func usefulIOSDeviceName(value string) string {
+	value = strings.TrimSpace(value)
+	switch strings.ToLower(value) {
+	case "", "iphone", "ipad", "ipod", "ipod touch":
+		return ""
+	default:
+		return value
+	}
+}
+
+func parseMDMRawPayload(raw string) (map[string]any, error) {
+	encoded := strings.TrimSpace(raw)
+	if encoded == "" {
+		return nil, fmt.Errorf("empty raw payload")
+	}
+	rawPlist, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
-		return fmt.Errorf("persist device inventory: %w", err)
+		// Accept a raw XML fixture as well as NanoMDM's v0.9.0 Base64 field.
+		rawPlist = []byte(encoded)
+	}
+	fields := make(map[string]any)
+	if err := plistUnmarshal(rawPlist, &fields); err != nil {
+		return nil, fmt.Errorf("decode raw MDM plist: %w", err)
+	}
+	return fields, nil
+}
+
+func updateCanonicalIOSFields(ctx context.Context, deviceID uuid.UUID, fields map[string]any) error {
+	return withDBTransaction(ctx, func(exec sqlExecutor) error {
+		return updateCanonicalIOSFieldsWithExecutor(ctx, exec, deviceID, fields)
+	})
+}
+
+func updateCanonicalIOSFieldsWithExecutor(ctx context.Context, exec sqlExecutor, deviceID uuid.UUID, fields map[string]any) error {
+	canonical := canonicalIOSInventoryFields(fields)
+	if canonical.Name == "" && canonical.OSVersion == "" && canonical.Model == "" {
+		return nil
+	}
+	if _, err := exec.Exec(ctx,
+		`UPDATE devices
+		 SET name = CASE WHEN NULLIF($2, '') IS NULL THEN name ELSE $2 END,
+		     os_version = CASE WHEN NULLIF($3, '') IS NULL THEN os_version ELSE $3 END,
+		     model = CASE WHEN NULLIF($4, '') IS NULL THEN model ELSE $4 END
+		 WHERE id = $1`,
+		deviceID, canonical.Name, canonical.OSVersion, canonical.Model,
+	); err != nil {
+		return fmt.Errorf("update canonical iOS device fields: %w", err)
 	}
 	return nil
 }
@@ -48,6 +131,14 @@ func replaceInstalledApps(ctx context.Context, deviceID uuid.UUID, apps []report
 	return withDBTransaction(ctx, func(exec sqlExecutor) error {
 		if _, err := exec.Exec(ctx, `DELETE FROM mdm_installed_apps WHERE device_id = $1`, deviceID); err != nil {
 			return fmt.Errorf("clear installed apps: %w", err)
+		}
+		if _, err := exec.Exec(ctx,
+			`INSERT INTO mdm_installed_app_inventory (device_id, captured_at)
+			 VALUES ($1, $2)
+			 ON CONFLICT (device_id) DO UPDATE SET captured_at = EXCLUDED.captured_at`,
+			deviceID, now,
+		); err != nil {
+			return fmt.Errorf("record installed app inventory timestamp: %w", err)
 		}
 		for _, app := range apps {
 			if app.Identifier == "" || app.Name == "" {

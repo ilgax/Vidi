@@ -113,6 +113,14 @@ CREATE INDEX IF NOT EXISTS idx_mdm_commands_command_uuid       ON mdm_commands(c
     ALTER COLUMN observed_payload_version DROP DEFAULT;`,
 	`ALTER TABLE mdm_profiles
     ADD COLUMN IF NOT EXISTS last_profile_list_at TIMESTAMPTZ;`,
+	`CREATE TABLE IF NOT EXISTS mdm_installed_app_inventory (
+    device_id   UUID PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+    captured_at TIMESTAMPTZ NOT NULL
+ );`,
+	`CREATE TABLE IF NOT EXISTS mdm_profile_list_inventory (
+    device_id   UUID PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+    captured_at TIMESTAMPTZ NOT NULL
+ );`,
 }
 
 // MigrateSchema applies the Core-owned migration steps on the Vidi

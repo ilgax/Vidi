@@ -402,8 +402,10 @@ def test_proxy_mdm_doh_uses_mtls_and_panel_doh_clears_certificate_headers():
 
     assert 'proxy_set_header X-Vidi-Client-Verify "";' in panel_doh.group(1)
     assert 'proxy_set_header X-Vidi-Client-Cert "";' in panel_doh.group(1)
+    assert 'proxy_set_header X-Vidi-MTLS-Required "";' in panel_doh.group(1)
     assert "limit_req" not in panel_doh.group(1)
     assert "proxy_pass http://dns:8053" in mdm_doh.group(1)
+    assert 'proxy_set_header X-Vidi-MTLS-Required "1";' in mdm_doh.group(1)
     assert "proxy_set_header X-Vidi-Client-Verify $ssl_client_verify;" in mdm_doh.group(
         1
     )

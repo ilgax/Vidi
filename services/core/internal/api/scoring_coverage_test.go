@@ -183,6 +183,32 @@ func TestIsDeviceSilent_WithExplicitGrace(t *testing.T) {
 	}
 }
 
+func TestV261_IsDeviceSilentWarmupSharesExplicitGraceQuery(t *testing.T) {
+	devID := uuid.New()
+	grace := 15
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if !strings.Contains(sql, "enrolled_at") {
+				t.Fatalf("silence query must include enrollment readiness: %s", sql)
+			}
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				*dest[0].(*bool) = true // model a device still inside warm-up
+				return nil
+			}}
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	silent, err := isDeviceSilent(context.Background(), devID, &grace)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if silent {
+		t.Fatal("a device inside enrollment warm-up must not be silent")
+	}
+}
+
 func TestIsDeviceSilent_NoActivity(t *testing.T) {
 	devID := uuid.New()
 	old := db.Pool

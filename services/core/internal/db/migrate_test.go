@@ -19,7 +19,14 @@ func TestObservedPayloadVersionMigrationAllowsNullWithoutDefault(t *testing.T) {
 			t.Fatalf("migration set missing %q", want)
 		}
 	}
-	if !strings.Contains(schemaMigrations[len(schemaMigrations)-1], "last_profile_list_at") {
-		t.Fatal("latest migration missing ProfileList freshness column")
+	profileListMigration := false
+	for _, step := range schemaMigrations {
+		if strings.Contains(step, "last_profile_list_at") {
+			profileListMigration = true
+			break
+		}
+	}
+	if !profileListMigration {
+		t.Fatal("migration set missing ProfileList freshness column")
 	}
 }

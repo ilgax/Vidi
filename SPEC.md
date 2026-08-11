@@ -315,6 +315,7 @@ V257: Android per-app enforcement runs inside `VidiVpnService` with UsageEvents 
 V258: Block attempts are bounded and locally deduplicated by package/reason for approximately five minutes, uploaded only through authenticated check-in, inserted idempotently by `(device_id, client_event_id)`, and acknowledged only after persistence.
 V259: Client-side protected packages include Vidi, SystemUI, the actual HOME resolver, Settings, recovery, permission-controller, and package-installer packages without blanket system-package exclusion; the manifest uses launcher queries without `QUERY_ALL_PACKAGES`.
 V260: Daily and weekly quota accounting is persisted by school-timezone day/week buckets and advances only during allowed foreground time, using monotonic elapsed time rather than wall-clock deltas.
+V261: DNS silence scoring never marks an enrolled device silent before `enrolled_at + grace_period_mins`; an explicit caller grace value is authoritative and the existing DNS-activity query contract remains valid.
 
 §T
 id|status|task|cites
@@ -683,3 +684,4 @@ B265|2026-08-10|the Core race suite exposed a test restoring Web Clip retry hook
 B266|2026-08-10|the PKCS#12 regression test assumed a fourth Decode return value while go-pkcs12 v0.7.1 returns three|none
 B267|2026-08-10|deployment-security pytest collection stopped because the local test environment did not have the declared bcrypt module|none
 B268|2026-08-10|admin deployment-security pytest collection loaded repository environment variables rejected as extra Settings fields before tests ran|none
+B269|2026-08-11|the enrollment warm-up guard inserted a new first database scan and broke the established explicit-grace silence test contract before checking DNS activity|V261

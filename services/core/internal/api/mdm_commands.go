@@ -81,6 +81,7 @@ func DeviceInformationCommandPlist() []byte {
 			<string>BuildVersion</string>
 			<string>ModelName</string>
 			<string>Model</string>
+			<string>ProductName</string>
 			<string>BatteryLevel</string>
 			<string>DeviceCapacity</string>
 			<string>AvailableDeviceCapacity</string>

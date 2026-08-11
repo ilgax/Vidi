@@ -146,3 +146,13 @@ func TestHandleDoH_MTLSCanary(t *testing.T) {
 		t.Fatalf("mTLS DoH request = %d, want 200: %s", w.Code, w.Body.String())
 	}
 }
+
+func TestAuthenticateDoH_RequiredMTLSDoesNotFallBackToToken(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/dns-query", nil)
+	req.Header.Set(mtlsRequiredHeader, "1")
+	req.Header.Set("X-Device-ID", "v1."+testDeviceUUID+".not-a-real-signature")
+
+	if _, err := authenticateDoH(req); err == nil || !strings.Contains(err.Error(), "certificate") {
+		t.Fatalf("required mTLS request should fail closed before token auth: %v", err)
+	}
+}

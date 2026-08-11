@@ -2,8 +2,11 @@ package monitor
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 
@@ -144,7 +147,7 @@ func pokeDevice(udid, platform string, pushToken *string) error {
 }
 
 func pokeIOS(udid string) error {
-	req, err := http.NewRequest(http.MethodPut, nanomdmApiUrl+"/v1/push/"+udid, nil)
+	req, err := http.NewRequest(http.MethodGet, nanomdmApiUrl+"/v1/push/"+url.PathEscape(udid), nil)
 	if err != nil {
 		return err
 	}
@@ -157,7 +160,16 @@ func pokeIOS(udid string) error {
 		slog.Debug("poke: ios failed", "udid", udid, "err", err)
 		return err
 	}
-	_ = resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 8*1024))
+	if readErr != nil {
+		return fmt.Errorf("read NanoMDM push response: %w", readErr)
+	}
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		slog.Warn("poke: ios rejected", "udid", udid, "status", resp.Status, "response_bytes", len(body))
+		return fmt.Errorf("NanoMDM push returned %s", resp.Status)
+	}
+	slog.Debug("poke: ios accepted", "udid", udid, "status", resp.Status)
 	return nil
 }
 

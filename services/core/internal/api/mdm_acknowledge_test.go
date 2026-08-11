@@ -579,6 +579,27 @@ func TestValidateProfileList_EmptyArrayIsValid(t *testing.T) {
 	assert.Empty(t, report.ProfileList)
 }
 
+func TestPersistProfiles_EmptyArrayRecordsCapture(t *testing.T) {
+	deviceID := uuid.New()
+	captured := false
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryFunc: func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+			return &FuncRows{}, nil
+		},
+		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+			if strings.Contains(sql, "INSERT INTO mdm_profile_list_inventory") {
+				captured = true
+			}
+			return pgconn.NewCommandTag("OK"), nil
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	require.NoError(t, persistProfilesFromReport(context.Background(), deviceID, nil))
+	assert.True(t, captured)
+}
+
 func TestPersistProfiles_UnrelatedOptionalMetadataDoesNotRemoveWebClip(t *testing.T) {
 	deviceID := uuid.New()
 	report, err := parseCommandReport(base64.StdEncoding.EncodeToString([]byte(
@@ -760,6 +781,7 @@ func TestHandleAcknowledge_EmptyInstalledAppsClearsInventory(t *testing.T) {
 	deviceID := uuid.New()
 	commandUUID := uuid.New().String()
 	deleted := false
+	timestampRecorded := false
 	mock := mockAckPool(deviceID, commandUUID, CommandPurposeInstalledAppList)
 	mock.QueryFunc = func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
 		return &FuncRows{}, nil
@@ -767,6 +789,9 @@ func TestHandleAcknowledge_EmptyInstalledAppsClearsInventory(t *testing.T) {
 	mock.ExecFunc = func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 		if strings.Contains(sql, "DELETE FROM mdm_installed_apps") {
 			deleted = true
+		}
+		if strings.Contains(sql, "INSERT INTO mdm_installed_app_inventory") {
+			timestampRecorded = true
 		}
 		return pgconn.NewCommandTag("OK"), nil
 	}
@@ -778,6 +803,7 @@ func TestHandleAcknowledge_EmptyInstalledAppsClearsInventory(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, ackFollowUp(context.Background(), trackCommandRow(deviceID, commandUUID, CommandPurposeInstalledAppList), report))
 	assert.True(t, deleted)
+	assert.True(t, timestampRecorded)
 }
 
 func TestHandleAcknowledge_WebClipInstallQueuesProfileVerification(t *testing.T) {
