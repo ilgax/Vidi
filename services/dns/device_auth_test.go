@@ -28,8 +28,12 @@ func TestDeviceAuthAuthorizationPolicy(t *testing.T) {
 			deviceAuthCache = make(map[string]deviceAuthEntry)
 			deviceAuthMu.Unlock()
 
-			if got := deviceAuthorizedVia(context.Background(), "c64ec066-3df5-4082-8bb9-8a016a4772f1",
-				func(_ context.Context, _ string) (bool, error) { return tc.lookup, nil }); got != tc.wantAuth {
+			got, err := deviceAuthorizedVia(context.Background(), "c64ec066-3df5-4082-8bb9-8a016a4772f1",
+				func(_ context.Context, _ string) (bool, error) { return tc.lookup, nil })
+			if err != nil {
+				t.Fatalf("deviceAuthorizedVia() unexpected error: %v", err)
+			}
+			if got != tc.wantAuth {
 				t.Fatalf("deviceAuthorizedVia() = %v, want %v", got, tc.wantAuth)
 			}
 		})
@@ -54,22 +58,57 @@ func TestDeviceAuthAuthorizationSQLKeepsOnlyRemovedRejected(t *testing.T) {
 	}
 }
 
-// TestDeviceAuthLookupErrorFailsClosed verifies a DB error rejects the query
-// (fail-closed) rather than authorizing.
-func TestDeviceAuthLookupErrorFailsClosed(t *testing.T) {
+// TestDeviceAuthBackendErrorFailsClosed verifies a DB error surfaces as an
+// error (never silently authorized, never encoded as plain unauthorized).
+func TestDeviceAuthBackendErrorFailsClosed(t *testing.T) {
 	deviceAuthMu.Lock()
 	deviceAuthCache = make(map[string]deviceAuthEntry)
 	deviceAuthMu.Unlock()
 
-	if deviceAuthorizedVia(context.Background(), "c64ec066-3df5-4082-8bb9-8a016a4772f1",
+	_, err := deviceAuthorizedVia(context.Background(), "c64ec066-3df5-4082-8bb9-8a016a4772f1",
 		func(_ context.Context, _ string) (bool, error) {
 			return false, errors.New("db down")
-		}) {
-		t.Fatal("authorization must fail closed on lookup errors")
+		})
+	if err == nil {
+		t.Fatal("authorization must surface the backend error, not swallow it")
 	}
 }
 
-// TestDeviceAuthCacheTTL verifies the 30-second cache still applies.
+// TestDeviceAuthBackendErrorNotCached pins that a failed lookup never
+// poisons the authorization cache: the next call performs a fresh lookup.
+func TestDeviceAuthBackendErrorNotCached(t *testing.T) {
+	deviceAuthMu.Lock()
+	deviceAuthCache = make(map[string]deviceAuthEntry)
+	deviceAuthMu.Unlock()
+
+	calls := 0
+	f := func(_ context.Context, _ string) (bool, error) {
+		calls++
+		if calls == 1 {
+			return false, errors.New("db down")
+		}
+		return true, nil
+	}
+	id := "c64ec066-3df5-4082-8bb9-8a016a4772f1"
+
+	if _, err := deviceAuthorizedVia(context.Background(), id, f); err == nil {
+		t.Fatal("first lookup must report the backend error")
+	}
+	// A cached-as-unauthorized would skip the second lookup and stay dead.
+	authorized, err := deviceAuthorizedVia(context.Background(), id, f)
+	if err != nil {
+		t.Fatalf("second lookup must recover: %v", err)
+	}
+	if !authorized {
+		t.Fatal("device must be authorized after the backend recovers")
+	}
+	if calls != 2 {
+		t.Fatalf("expected exactly 2 lookups (no poisoned cache), got %d", calls)
+	}
+}
+
+// TestDeviceAuthCacheTTL verifies the 30-second cache still applies for
+// successful/negative lookups.
 func TestDeviceAuthCacheTTL(t *testing.T) {
 	deviceAuthMu.Lock()
 	deviceAuthCache = make(map[string]deviceAuthEntry)
@@ -81,10 +120,10 @@ func TestDeviceAuthCacheTTL(t *testing.T) {
 		return true, nil
 	}
 	id := "c64ec066-3df5-4082-8bb9-8a016a4772f1"
-	if !deviceAuthorizedVia(context.Background(), id, f) {
+	if got, err := deviceAuthorizedVia(context.Background(), id, f); err != nil || !got {
 		t.Fatal("expected first lookup to authorize")
 	}
-	if !deviceAuthorizedVia(context.Background(), id, f) {
+	if got, err := deviceAuthorizedVia(context.Background(), id, f); err != nil || !got {
 		t.Fatal("expected cached authorization")
 	}
 	if calls != 1 {
