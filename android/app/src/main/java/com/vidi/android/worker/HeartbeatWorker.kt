@@ -10,6 +10,8 @@ import com.vidi.android.data.api.ApiClient
 import com.vidi.android.data.api.CheckinRequestBody
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.util.DeviceInfo
+import com.vidi.android.worker.AppBlockMonitor
+import com.vidi.android.worker.TrustedPolicyClock
 import kotlinx.coroutines.flow.first
 import android.util.Log
 import androidx.work.*
@@ -83,6 +85,19 @@ class HeartbeatWorker(
                 data?.let { deviceStore.saveDevPortalBlocked(it.dev_portal_blocked) }
                 data?.app_block_policy?.let { policy ->
                     deviceStore.saveAppBlockPolicy(policy)
+                }
+                data?.server_time?.let { raw ->
+                    val serverTime = runCatching { java.time.Instant.parse(raw) }.getOrNull()
+                    if (serverTime != null) {
+                        val anchorElapsed = android.os.SystemClock.elapsedRealtime()
+                        AppBlockMonitor.reloadTrustedTime(serverTime, anchorElapsed)
+                        deviceStore.saveTrustedTimeAnchor(
+                            TrustedPolicyClock.Anchor(
+                                serverTime = serverTime,
+                                elapsedRealtimeMillis = anchorElapsed,
+                            ),
+                        )
+                    }
                 }
                 data?.app_block_attempt_ack?.let { ack ->
                     deviceStore.acknowledgeAppBlockAttempts(

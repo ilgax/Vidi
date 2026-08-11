@@ -12,12 +12,14 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.vidi.android.data.api.AppBlockAttempt
 import com.vidi.android.data.api.AppBlockPolicy
 import com.vidi.android.worker.AppBlockQuotaStore
+import com.vidi.android.worker.TrustedPolicyClock
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.time.Instant
 
 val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "device_prefs")
 
@@ -128,6 +130,8 @@ class DeviceStore internal constructor(
         val APP_BLOCK_POLICY = stringPreferencesKey("app_block_policy")
         val APP_BLOCK_ATTEMPTS = stringPreferencesKey("app_block_attempts")
         internal val APP_BLOCK_QUOTA_USAGE = stringPreferencesKey("app_block_quota_usage")
+        val TRUSTED_SERVER_TIME = stringPreferencesKey("trusted_server_time")
+        val TRUSTED_ANCHOR_ELAPSED = longPreferencesKey("trusted_anchor_elapsed_ms")
     }
 
     val deviceIdFlow: Flow<String?> = dataStore.data.map { it[DEVICE_ID] }
@@ -172,10 +176,26 @@ class DeviceStore internal constructor(
         }
     }
 
+    internal suspend fun saveTrustedTimeAnchor(anchor: TrustedPolicyClock.Anchor) {
+        dataStore.edit { prefs ->
+            prefs[TRUSTED_SERVER_TIME] = anchor.serverTime.toString()
+            prefs[TRUSTED_ANCHOR_ELAPSED] = anchor.elapsedRealtimeMillis
+        }
+    }
+
     suspend fun savePushToken(token: String) {
         dataStore.edit { prefs ->
             prefs[PUSH_TOKEN] = token
         }
+    }
+
+    internal suspend fun trustedTimeAnchor(): TrustedPolicyClock.Anchor? {
+        val prefs = dataStore.data.first()
+        val serverTime = prefs[TRUSTED_SERVER_TIME]?.let { raw ->
+            runCatching { Instant.parse(raw) }.getOrNull()
+        } ?: return null
+        val anchorElapsed = prefs[TRUSTED_ANCHOR_ELAPSED] ?: return null
+        return TrustedPolicyClock.Anchor(serverTime, anchorElapsed)
     }
 
     internal suspend fun applyLockState(
