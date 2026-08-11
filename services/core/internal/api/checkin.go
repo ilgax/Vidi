@@ -103,15 +103,19 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 2. Update device metadata (including push_token if provided)
+	// 2. Update device metadata (including push_token if provided). This is a
+	// management/control contact: it refreshes last_management_checkin and
+	// recovers an offline device immediately. DNS traffic never writes this
+	// timestamp, so a working DNS tunnel cannot fake a heartbeat.
 	if _, err := db.Pool.Exec(r.Context(),
-		"UPDATE devices SET last_checkin = $1, last_ip = $2, os_version = COALESCE(NULLIF($3, ''), os_version), model = COALESCE(NULLIF($4, ''), model), name = COALESCE(NULLIF($5, ''), name), push_token = COALESCE(NULLIF($6, ''), push_token) WHERE id = $7",
+		"UPDATE devices SET last_management_checkin = $1, last_ip = $2, os_version = COALESCE(NULLIF($3, ''), os_version), model = COALESCE(NULLIF($4, ''), model), name = COALESCE(NULLIF($5, ''), name), push_token = COALESCE(NULLIF($6, ''), push_token) WHERE id = $7",
 		now, clientIP, req.OsVersion, req.Model, req.Name, req.PushToken, deviceID,
 	); err != nil {
 		slog.Error("checkin: device update failed", "device_id", deviceID, "err", err)
 		http.Error(w, "device update unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	ResolveOfflineAlert(r.Context(), deviceID, studentID)
 	if req.ProtectionHealth != nil {
 		change, err := persistProtectionHealth(
 			r.Context(), deviceID, *req.ProtectionHealth, now,
@@ -166,16 +170,16 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 				); err != nil {
 					slog.Error("checkin: ASN update failed", "device_id", deviceID, "err", err)
 				}
-				if _, err := ScoreCheckin(bgCtx, deviceID, studentID, info, nil); err != nil {
+				if _, err := ScoreCheckin(bgCtx, deviceID, studentID, info); err != nil {
 					slog.Error("checkin: score failed", "device_id", deviceID, "err", err)
 				}
 			} else {
-				if _, err := ScoreCheckin(bgCtx, deviceID, studentID, nil, nil); err != nil {
+				if _, err := ScoreCheckin(bgCtx, deviceID, studentID, nil); err != nil {
 					slog.Error("checkin: score failed (no info)", "device_id", deviceID, "err", err)
 				}
 			}
 		} else {
-			if _, err := ScoreCheckin(bgCtx, deviceID, studentID, nil, nil); err != nil {
+			if _, err := ScoreCheckin(bgCtx, deviceID, studentID, nil); err != nil {
 				slog.Error("checkin: score failed (private IP)", "device_id", deviceID, "err", err)
 			}
 		}

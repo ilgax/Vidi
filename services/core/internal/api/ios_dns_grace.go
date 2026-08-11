@@ -26,42 +26,28 @@ func loadDNSGraceInfo(ctx context.Context, deviceID uuid.UUID) (dnsGraceInfo, er
 	return info, err
 }
 
-// effectiveDNSGracePeriod keeps the configured per-device value authoritative
-// while preserving the existing global fallback for callers without an
-// explicit grace override.
-func effectiveDNSGracePeriod(ctx context.Context, deviceID uuid.UUID, requested *int) int {
-	if requested != nil && *requested > 0 {
-		return *requested
-	}
-	var configured int
-	if err := dbForContext(ctx).QueryRow(ctx,
-		"SELECT grace_period_mins FROM devices WHERE id = $1", deviceID,
-	).Scan(&configured); err == nil && configured > 0 {
-		return configured
-	}
-	return maxGracePeriod(0)
-}
-
 // loadRecentDNSActivity is the shared freshness definition used by scoring
-// and teacher-facing iOS status. It returns the latest historical observation
-// separately from whether that observation is inside the effective grace.
-func loadRecentDNSActivity(ctx context.Context, deviceID uuid.UUID, graceMins int) (dnsActivityInfo, error) {
+// and teacher-facing iOS status. DNS activity is tracked by last_dns_at,
+// which every accepted DNS query refreshes independently of management
+// contact. The DNS-silence threshold is a fixed 2h window, never the legacy
+// per-device grace_period_mins.
+func loadRecentDNSActivity(ctx context.Context, deviceID uuid.UUID) (dnsActivityInfo, error) {
 	var activity dnsActivityInfo
 	err := dbForContext(ctx).QueryRow(ctx,
-		`SELECT MAX(queried_at), COALESCE(
-			MAX(queried_at) > now() - INTERVAL '1 minute' * $2,
+		`SELECT last_dns_at, COALESCE(
+			last_dns_at > now() - $2::interval,
 			false
-		) FROM dns_logs WHERE device_id = $1`,
-		deviceID, maxGracePeriod(graceMins),
+		) FROM devices WHERE id = $1`,
+		deviceID, dnsSilenceDuration,
 	).Scan(&activity.lastActivity, &activity.fresh)
 	return activity, err
 }
 
-func dnsStateForActivity(activity dnsActivityInfo, graceInfo dnsGraceInfo, now time.Time, graceMins int) string {
+func dnsStateForActivity(activity dnsActivityInfo, graceInfo dnsGraceInfo, now time.Time) string {
 	if activity.fresh {
 		return "healthy"
 	}
-	if dnsWarmupActive(graceInfo, now, graceMins) {
+	if dnsWarmupActive(graceInfo, now) {
 		return "waiting"
 	}
 	return "missing"
@@ -69,9 +55,11 @@ func dnsStateForActivity(activity dnsActivityInfo, graceInfo dnsGraceInfo, now t
 
 // dnsWarmupActive uses the same readiness boundary for scoring and dashboard
 // state. Existing iOS rows are backfilled by the Admin migration; a newly
-// authenticated iOS row remains in warm-up until its first TokenUpdate.
-func dnsWarmupActive(info dnsGraceInfo, now time.Time, graceMins int) bool {
-	grace := time.Duration(maxGracePeriod(graceMins)) * time.Minute
+// authenticated iOS row remains in warm-up until its first TokenUpdate. The
+// warm-up window is the DNS-silence threshold — a brand-new enrollment is
+// given the same 2h window before DNS silence is asserted.
+func dnsWarmupActive(info dnsGraceInfo, now time.Time) bool {
+	grace := dnsSilenceDuration
 	if info.platform == "ios" {
 		if info.managementReadyAt == nil {
 			return true
@@ -82,11 +70,4 @@ func dnsWarmupActive(info dnsGraceInfo, now time.Time, graceMins int) bool {
 		return false
 	}
 	return now.Before(info.enrolledAt.Add(grace))
-}
-
-func maxGracePeriod(value int) int {
-	if value > 0 {
-		return value
-	}
-	return silenceGracePeriod
 }

@@ -9,6 +9,7 @@
         <option value="vpn_suspected">{{ $t('alerts.filter.vpn') }}</option>
         <option value="silent">{{ $t('alerts.filter.silent') }}</option>
         <option value="removed">{{ $t('alerts.filter.removed') }}</option>
+        <option value="offline">{{ $t('alerts.filter.offline') }}</option>
         <option value="protection_degraded">{{ $t('alerts.filter.protection') }}</option>
         <option value="android_user_switch">{{ $t('alerts.filter.user_switch') }}</option>
       </select>
@@ -309,6 +310,7 @@ function typeBadge(type: string): string {
     vpn_suspected: 'badge-red',
     silent: 'badge-yellow',
     removed: 'badge-gray',
+    offline: 'badge-gray',
     protection_degraded: 'badge-red',
     android_user_switch: 'badge-yellow',
   }

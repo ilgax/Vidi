@@ -515,12 +515,12 @@ if check_response("GET /api/teacher/devices/{id} returns 200", r, 200):
 
 r = client.put(f"/api/teacher/devices/{TEST_DEVICE_ID}", headers=auth_headers, json={
     "name": "Updated iPad",
-    "grace_period_mins": 20,
 })
 if check_response("PUT /api/teacher/devices/{id} returns 200", r, 200):
     d = r.json().get("data", {})
     check("name updated", d.get("name") == "Updated iPad")
-    check("grace_period_mins updated", d.get("grace_period_mins") == 20)
+    check("management_status present", d.get("management_status") in ("online", "offline"))
+    check("dns_status present", d.get("dns_status") in ("active", "silent", "unknown"))
 
 r = client.get("/api/teacher/devices/00000000-0000-0000-0000-999999999999", headers=auth_headers)
 check_response("GET /api/teacher/devices unknown returns 404", r, 404)

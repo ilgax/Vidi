@@ -153,13 +153,33 @@ type deviceAuthEntry struct {
 	expiresAt  time.Time
 }
 
+// deviceAuthSQL is the sole authorization criterion for DoH clients: the
+// device must exist and must not be explicitly removed. offline, silent, and
+// vpn_suspected devices remain authorized — only explicit removal revokes
+// DNS access.
+const deviceAuthSQL = "SELECT EXISTS(SELECT 1 FROM devices WHERE id = $1 AND status <> 'removed')"
+
+// deviceAuthLookup is an indirection seam so unit tests can exercise the
+// authorization policy without a live PostgreSQL pool. Production always
+// uses dbPool.
+var deviceAuthLookup = func(ctx context.Context, deviceID string) (bool, error) {
+	var authorized bool
+	err := dbPool.QueryRow(ctx, deviceAuthSQL, deviceID).Scan(&authorized)
+	return authorized, err
+}
+
 func deviceAuthorized(ctx context.Context, deviceID string) bool {
 	// Unit tests exercise the handler without initializing PostgreSQL.
 	// Production refuses to start when the pool cannot be initialized.
 	if dbPool == nil {
 		return true
 	}
+	return deviceAuthorizedVia(ctx, deviceID, deviceAuthLookup)
+}
 
+// deviceAuthorizedVia is the authorization policy with the lookup injected;
+// used by production (deviceAuthLookup) and by unit tests.
+func deviceAuthorizedVia(ctx context.Context, deviceID string, lookup func(context.Context, string) (bool, error)) bool {
 	now := time.Now()
 	deviceAuthMu.Lock()
 	if cached, ok := deviceAuthCache[deviceID]; ok && now.Before(cached.expiresAt) {
@@ -168,11 +188,7 @@ func deviceAuthorized(ctx context.Context, deviceID string) bool {
 	}
 	deviceAuthMu.Unlock()
 
-	var authorized bool
-	err := dbPool.QueryRow(ctx,
-		"SELECT EXISTS(SELECT 1 FROM devices WHERE id = $1 AND status <> 'removed')",
-		deviceID,
-	).Scan(&authorized)
+	authorized, err := lookup(ctx, deviceID)
 	if err != nil {
 		slog.Error("device authorization lookup failed", "device_id", deviceID, "err", err)
 		return false

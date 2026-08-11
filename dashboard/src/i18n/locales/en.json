@@ -33,6 +33,15 @@
       "vpn_suspected": "VPN suspected",
       "removed": "Removed"
     },
+    "management": {
+      "online": "Management online",
+      "offline": "Management offline"
+    },
+    "dns_status": {
+      "active": "DNS active",
+      "silent": "DNS silent",
+      "unknown": "DNS no data"
+    },
     "ip_types": {
       "residential": "Residential",
       "datacenter": "Data center",
@@ -177,14 +186,16 @@
       "removed": "Removed",
       "protection": "Protection degraded",
       "user_switch": "User-switch detected",
-      "search_placeholder": "Search student or device…"
+      "search_placeholder": "Search student or device…",
+      "offline": "Offline"
     },
     "types": {
       "vpn_suspected": "VPN suspected",
       "silent": "DNS silent",
       "removed": "Device removed",
       "protection_degraded": "Protection degraded",
-      "android_user_switch": "User switch detected"
+      "android_user_switch": "User switch detected",
+      "offline": "Management offline"
     },
     "empty": {
       "no_unresolved": "No unresolved alerts.",
@@ -220,7 +231,10 @@
     },
     "apps": {
       "scope": "Policy scope",
-      "scopes": { "all_students": "All students", "student": "One student" },
+      "scopes": {
+        "all_students": "All students",
+        "student": "One student"
+      },
       "student": "Student",
       "device": "Device",
       "choose_student": "Choose a student",
@@ -239,9 +253,25 @@
       "observed": "Observed",
       "manual": "Manual",
       "empty": "No observed apps match this scope.",
-      "rules": { "always_block": "Always block", "temporary_block": "Temporary block", "daily_allowance": "Daily allowance", "weekly_allowance": "Weekly allowance", "curfew": "Curfew" },
-      "modes": { "inherit": "Inherit", "disabled": "Disabled", "configured": "Configured", "none": "Not configured" },
-      "sources": { "teacher": "teacher-wide", "student": "student-wide", "device": "device-specific", "none": "none" },
+      "rules": {
+        "always_block": "Always block",
+        "temporary_block": "Temporary block",
+        "daily_allowance": "Daily allowance",
+        "weekly_allowance": "Weekly allowance",
+        "curfew": "Curfew"
+      },
+      "modes": {
+        "inherit": "Inherit",
+        "disabled": "Disabled",
+        "configured": "Configured",
+        "none": "Not configured"
+      },
+      "sources": {
+        "teacher": "teacher-wide",
+        "student": "student-wide",
+        "device": "device-specific",
+        "none": "none"
+      },
       "effective": "Effective",
       "minutes": "Minutes",
       "choose_duration": "Choose a duration",
@@ -255,7 +285,14 @@
       "app": "App",
       "reason": "Reason",
       "attempted_at": "Attempted",
-      "reasons": { "temporarily_blocked": "Temporary block", "always_blocked": "Always blocked", "curfew": "Curfew", "daily_limit": "Daily limit", "weekly_limit": "Weekly limit", "unknown": "Policy block" },
+      "reasons": {
+        "temporarily_blocked": "Temporary block",
+        "always_blocked": "Always blocked",
+        "curfew": "Curfew",
+        "daily_limit": "Daily limit",
+        "weekly_limit": "Weekly limit",
+        "unknown": "Policy block"
+      },
       "err_load": "Failed to load app blocking policy.",
       "err_update": "Failed to update app blocking policy."
     },
@@ -450,8 +487,7 @@
       "udid": "UDID",
       "enrolled": "Enrolled",
       "last_checkin": "Last check-in",
-      "grace_period": "Grace period",
-      "min": "min",
+      "last_dns": "Last DNS activity",
       "last_ip": "Last IP",
       "ip_type": "IP type",
       "asn": "ASN"
@@ -503,10 +539,10 @@
         "vpn": "Monitoring VPN",
         "device_admin": "Device Admin",
         "notifications": "Notifications",
-         "full_screen_intent": "Full-screen lock alerts",
-         "private_dns": "System Private DNS",
-         "usage_access": "Usage Access",
-         "overlay_permission": "App blocking overlay"
+        "full_screen_intent": "Full-screen lock alerts",
+        "private_dns": "System Private DNS",
+        "usage_access": "Usage Access",
+        "overlay_permission": "App blocking overlay"
       },
       "states": {
         "active": "Active",
@@ -603,7 +639,8 @@
       "err_apps": "Failed to load installed apps."
     },
     "screen_time": {
-      "title": "Screen Time",      "privacy": "Collected only when you request it; Vidi uploads aggregate foreground duration, never raw usage events.",
+      "title": "Screen Time",
+      "privacy": "Collected only when you request it; Vidi uploads aggregate foreground duration, never raw usage events.",
       "request": "Request Screen Time",
       "refresh": "Refresh Screen Time",
       "requesting": "Requesting…",
@@ -671,10 +708,10 @@
       "locked": "Device locked.",
       "lock_sent": "Lock command sent; waiting for the device to apply it.",
       "lock_pending": "Lock saved; waiting for the device to reconnect.",
-       "err_lock": "Failed to lock device.",
-       "err_lock_push_token": "This Android device has not registered for remote commands. Open Vidi on the device while it is online, then try again.",
-       "err_lock_firebase": "Remote commands are unavailable because Firebase messaging is not configured on the server.",
-       "err_upload": "Failed to upload image.",
+      "err_lock": "Failed to lock device.",
+      "err_lock_push_token": "This Android device has not registered for remote commands. Open Vidi on the device while it is online, then try again.",
+      "err_lock_firebase": "Remote commands are unavailable because Firebase messaging is not configured on the server.",
+      "err_upload": "Failed to upload image.",
       "confirm_unlock": "Unlock this device?",
       "unlocked": "Device unlocked.",
       "unlock_sent": "Unlock command sent; waiting for the device to apply it.",

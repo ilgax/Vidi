@@ -129,61 +129,6 @@ func TestScheduleActiveAtOvernightWindowEndsInclusively(t *testing.T) {
 	}
 }
 
-func TestCheckRemovalDeviceNotFound(t *testing.T) {
-	// Obsolete: CheckRemoval no longer fetches device from DB
-}
-
-func TestCheckRemovalAlreadyRemoved(t *testing.T) {
-	deviceID := uuid.New()
-	removed, err := CheckRemoval(context.Background(), deviceID, time.Now(), uuid.New(), 30, "removed")
-	if err != nil {
-		t.Errorf("unexpected error: %v", err)
-	}
-	if removed {
-		t.Error("expected not removed when already removed")
-	}
-}
-
-func TestCheckRemovalNotTimedOut(t *testing.T) {
-	deviceID := uuid.New()
-	removed, err := CheckRemoval(context.Background(), deviceID, time.Now().Add(-10*time.Minute), uuid.New(), 30, "active")
-	if err != nil {
-		t.Errorf("unexpected error: %v", err)
-	}
-	if removed {
-		t.Error("expected not removed when device just checked in")
-	}
-}
-
-func TestCheckRemovalTimedOut(t *testing.T) {
-	origPool := db.Pool
-	defer func() { db.Pool = origPool }()
-
-	deviceID := uuid.New()
-	studentID := uuid.New()
-	teacherID := uuid.New()
-
-	mock := &MockDB{
-		queryRowScanFns: []func(dest ...any) error{
-			// QueryRow #1: BroadcastAlert finds teacher
-			func(dest ...any) error {
-				tid := dest[0].(*uuid.UUID)
-				*tid = teacherID
-				return nil
-			},
-		},
-	}
-	db.Pool = mock
-
-	removed, err := CheckRemoval(context.Background(), deviceID, time.Now().Add(-40*time.Minute), studentID, 30, "active")
-	if err != nil {
-		t.Errorf("unexpected error: %v", err)
-	}
-	if !removed {
-		t.Error("expected device to be removed after timeout")
-	}
-}
-
 func TestMustMarshal(t *testing.T) {
 	payload := map[string]interface{}{"type": "test", "value": 42}
 	got := MustMarshal(payload)
@@ -213,7 +158,7 @@ func TestScoreCheckinMaintenanceMode(t *testing.T) {
 
 	deviceID := uuid.New()
 	studentID := uuid.New()
-	score, err := ScoreCheckin(context.Background(), deviceID, studentID, nil, nil)
+	score, err := ScoreCheckin(context.Background(), deviceID, studentID, nil)
 	if err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
@@ -234,25 +179,28 @@ func TestScoreCheckinNilIPInfo(t *testing.T) {
 			case 1: // isMaintenanceMode
 				*(dest[0].(*json.RawMessage)) = json.RawMessage("false")
 				return nil
-			case 2: // hasUnresolvedAlert
+			case 2: // isDeviceSilent: last_dns_at
+				*dest[0].(**time.Time) = nil
+				*dest[1].(*bool) = true // fresh DNS activity -> not silent
+				return nil
+			case 3: // recoverSilentDevice: no unresolved silent alert
+				return pgx.ErrNoRows
+			case 4: // hasUnresolvedAlert
 				*(dest[0].(*int)) = 0
 				return nil
 			}
 			return nil
 		},
 		QueryFunc: func(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-			return &MockRows{
-				data: [][]any{
-					{[]int32{6}, time.Time{}.Add(time.Hour), time.Time{}.Add(2 * time.Hour), "UTC"},
-				},
-			}, nil
+			// No schedules -> always monitored, deterministic on any day/time.
+			return &MockRows{}, nil
 		},
 	}
 	db.Pool = mock
 
 	deviceID := uuid.New()
 	studentID := uuid.New()
-	score, err := ScoreCheckin(context.Background(), deviceID, studentID, nil, nil)
+	score, err := ScoreCheckin(context.Background(), deviceID, studentID, nil)
 	if err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
@@ -312,18 +260,21 @@ func TestScoreCheckinDatacenterAlert(t *testing.T) {
 			case 1: // isMaintenanceMode
 				*(dest[0].(*json.RawMessage)) = json.RawMessage("false")
 				return nil
-			case 2: // hasUnresolvedAlert
+			case 2: // isDeviceSilent: last_dns_at
+				*dest[0].(**time.Time) = nil
+				*dest[1].(*bool) = true // fresh DNS -> not silent
+				return nil
+			case 3: // recoverSilentDevice: no unresolved silent alert
+				return pgx.ErrNoRows
+			case 4: // hasUnresolvedAlert
 				*(dest[0].(*int)) = 0
 				return nil
 			}
 			return nil
 		},
 		QueryFunc: func(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-			return &MockRows{
-				data: [][]any{
-					{[]int32{6}, time.Time{}.Add(time.Hour), time.Time{}.Add(2 * time.Hour), "UTC"},
-				},
-			}, nil
+			// No schedules -> always monitored, deterministic on any day/time.
+			return &MockRows{}, nil
 		},
 	}
 	db.Pool = mock
@@ -339,7 +290,7 @@ func TestScoreCheckinDatacenterAlert(t *testing.T) {
 	expectedCountry = "US"
 	defer func() { expectedCountry = oldCountry }()
 
-	score, err := ScoreCheckin(context.Background(), deviceID, studentID, ipInfo, nil)
+	score, err := ScoreCheckin(context.Background(), deviceID, studentID, ipInfo)
 	if err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}

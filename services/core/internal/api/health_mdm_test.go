@@ -64,20 +64,24 @@ func TestHandleTokenUpdate(t *testing.T) {
 	db.Pool = &MockDB{
 		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 			execCalled.Store(true)
-			if strings.Contains(sql, "UPDATE devices SET last_checkin") &&
+			if strings.Contains(sql, "UPDATE devices SET last_management_checkin") &&
 				(!strings.Contains(sql, "management_ready_at") || !strings.Contains(sql, "COALESCE(management_ready_at")) {
 				t.Errorf("TokenUpdate must set management readiness once for iOS: %s", sql)
 			}
 			return pgconn.NewCommandTag("UPDATE 1"), nil
 		},
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			if strings.Contains(sql, "SELECT id, status, platform") {
+			if strings.Contains(sql, "SELECT id, student_id, status, platform") {
 				return &MockRow{ScanFunc: func(dest ...any) error {
 					*dest[0].(*uuid.UUID) = uuid.New()
-					*dest[1].(*string) = "active"
-					*dest[2].(*string) = "ios"
+					*dest[1].(*uuid.UUID) = uuid.New()
+					*dest[2].(*string) = "active"
+					*dest[3].(*string) = "ios"
 					return nil
 				}}
+			}
+			if strings.Contains(sql, "UPDATE alerts SET resolved_at") {
+				return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
 			}
 			return &MockRow{}
 		},

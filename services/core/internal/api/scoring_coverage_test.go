@@ -20,7 +20,7 @@ func TestScoreCheckin_DevModeSkips(t *testing.T) {
 	SetDevMode(devID, true)
 	defer SetDevMode(devID, false)
 
-	score, err := ScoreCheckin(context.Background(), devID, stuID, nil, nil)
+	score, err := ScoreCheckin(context.Background(), devID, stuID, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -34,8 +34,8 @@ func TestScoreCheckin_NoIPInfo_LowScore(t *testing.T) {
 	stuID := uuid.New()
 
 	// Mock: no schedules (Query returns empty rows → hasSchedules=false → always monitored),
-	// isDeviceSilent → grace query fails (uses default), recent-DNS returns false (silent),
-	// hasUnresolvedAlert → count=0, alert INSERT returns ErrNoRows (no alert needed)
+	// isDeviceSilent → stale last_dns_at (silent), hasUnresolvedAlert → count=0,
+	// alert INSERT returns ErrNoRows (no alert needed)
 	old := db.Pool
 	db.Pool = &MockDB{
 		QueryFunc: func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
@@ -46,9 +46,7 @@ func TestScoreCheckin_NoIPInfo_LowScore(t *testing.T) {
 				switch {
 				case strings.Contains(sql, "INSERT INTO alerts"):
 					return pgx.ErrNoRows
-				case strings.Contains(sql, "grace_period_mins"):
-					return &SimpleError{msg: "no rows"} // falls back to default grace
-				case strings.Contains(sql, "MAX(queried_at)"):
+				case strings.Contains(sql, "last_dns_at"):
 					*dest[1].(*bool) = false // no fresh DNS activity → silent
 					return nil
 				case strings.Contains(sql, "count"):
@@ -65,7 +63,7 @@ func TestScoreCheckin_NoIPInfo_LowScore(t *testing.T) {
 	}
 	defer func() { db.Pool = old }()
 
-	score, err := ScoreCheckin(context.Background(), devID, stuID, nil, nil)
+	score, err := ScoreCheckin(context.Background(), devID, stuID, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -90,9 +88,7 @@ func TestScoreCheckin_DatacenterIP(t *testing.T) {
 				switch {
 				case strings.Contains(sql, "INSERT INTO alerts"):
 					return pgx.ErrNoRows
-				case strings.Contains(sql, "grace_period_mins"):
-					return &SimpleError{msg: "no rows"}
-				case strings.Contains(sql, "MAX(queried_at)"):
+				case strings.Contains(sql, "last_dns_at"):
 					*dest[1].(*bool) = true // fresh DNS activity → not silent
 					return nil
 				case strings.Contains(sql, "count"):
@@ -110,7 +106,7 @@ func TestScoreCheckin_DatacenterIP(t *testing.T) {
 	defer func() { db.Pool = old }()
 
 	ipInfo := &intel.IPInfo{IPType: "datacenter", Country: "", ASN: "AS12345"}
-	score, err := ScoreCheckin(context.Background(), devID, stuID, ipInfo, nil)
+	score, err := ScoreCheckin(context.Background(), devID, stuID, ipInfo)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -134,9 +130,7 @@ func TestScoreCheckin_VPNProvider(t *testing.T) {
 				switch {
 				case strings.Contains(sql, "INSERT INTO alerts"):
 					return pgx.ErrNoRows
-				case strings.Contains(sql, "grace_period_mins"):
-					return &SimpleError{msg: "no rows"}
-				case strings.Contains(sql, "MAX(queried_at)"):
+				case strings.Contains(sql, "last_dns_at"):
 					*dest[1].(*bool) = true
 					return nil
 				case strings.Contains(sql, "count"):
@@ -154,7 +148,7 @@ func TestScoreCheckin_VPNProvider(t *testing.T) {
 	defer func() { db.Pool = old }()
 
 	ipInfo := &intel.IPInfo{IPType: "vpn", IsVPN: true, Country: "US", ASN: "AS999"}
-	score, _ := ScoreCheckin(context.Background(), devID, stuID, ipInfo, nil)
+	score, _ := ScoreCheckin(context.Background(), devID, stuID, ipInfo)
 	// VPN score should be at least datacenter + vpn provider scores.
 	minExpected := scoreDatacenter + scoreVpnProvider
 	if score < minExpected {
@@ -162,9 +156,8 @@ func TestScoreCheckin_VPNProvider(t *testing.T) {
 	}
 }
 
-func TestIsDeviceSilent_WithExplicitGrace(t *testing.T) {
+func TestIsDeviceSilent_WithFreshDNS(t *testing.T) {
 	devID := uuid.New()
-	grace := 15
 	old := db.Pool
 	db.Pool = &MockDB{
 		queryRowScanFn: func(dest ...any) error {
@@ -174,7 +167,7 @@ func TestIsDeviceSilent_WithExplicitGrace(t *testing.T) {
 	}
 	defer func() { db.Pool = old }()
 
-	silent, err := isDeviceSilent(context.Background(), devID, &grace)
+	silent, err := isDeviceSilent(context.Background(), devID)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -183,16 +176,15 @@ func TestIsDeviceSilent_WithExplicitGrace(t *testing.T) {
 	}
 }
 
-func TestV261_IsDeviceSilentWarmupSharesExplicitGraceQuery(t *testing.T) {
+func TestV261_IsDeviceSilentWarmupSharesReadinessBoundary(t *testing.T) {
 	devID := uuid.New()
-	grace := 15
 	readyAt := time.Now().Add(-5 * time.Minute)
 	old := db.Pool
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
 			return &MockRow{ScanFunc: func(dest ...any) error {
 				switch {
-				case strings.Contains(sql, "MAX(queried_at)"):
+				case strings.Contains(sql, "last_dns_at"):
 					*dest[1].(*bool) = false // no fresh DNS activity; readiness controls warm-up
 				case strings.Contains(sql, "SELECT platform"):
 					*dest[0].(*string) = "ios"
@@ -207,7 +199,7 @@ func TestV261_IsDeviceSilentWarmupSharesExplicitGraceQuery(t *testing.T) {
 	}
 	defer func() { db.Pool = old }()
 
-	silent, err := isDeviceSilent(context.Background(), devID, &grace)
+	silent, err := isDeviceSilent(context.Background(), devID)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -222,24 +214,22 @@ func TestIsDeviceSilent_NoActivity(t *testing.T) {
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
 			return &MockRow{ScanFunc: func(dest ...any) error {
-				if strings.Contains(sql, "grace_period_mins") {
-					return &SimpleError{msg: "no rows"} // falls back to default
-				}
-				if strings.Contains(sql, "MAX(queried_at)") {
+				if strings.Contains(sql, "last_dns_at") {
 					// Recent-DNS query: no fresh DNS activity.
+					*dest[0].(**time.Time) = nil
 					*dest[1].(*bool) = false
 					return nil
 				}
-				// A legacy Android device beyond its enrollment grace period.
+				// A legacy Android device beyond its enrollment warm-up window.
 				*dest[0].(*string) = "android"
-				*dest[2].(*time.Time) = time.Now().Add(-time.Hour)
+				*dest[2].(*time.Time) = time.Now().Add(-3 * time.Hour)
 				return nil
 			}}
 		},
 	}
 	defer func() { db.Pool = old }()
 
-	silent, _ := isDeviceSilent(context.Background(), devID, nil)
+	silent, _ := isDeviceSilent(context.Background(), devID)
 	if !silent {
 		t.Error("device with no DNS activity should be silent")
 	}
@@ -265,48 +255,5 @@ func TestIsMaintenanceMode_NotSet(t *testing.T) {
 	}
 	if err == nil {
 		t.Error("should return error when query fails")
-	}
-}
-
-func TestCheckRemoval_AlreadyRemoved(t *testing.T) {
-	devID := uuid.New()
-	stuID := uuid.New()
-	removed, err := CheckRemoval(context.Background(), devID, time.Now(), stuID, 30, "removed")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if removed {
-		t.Error("already removed device should not be flagged for removal")
-	}
-}
-
-func TestCheckRemoval_RecentCheckin(t *testing.T) {
-	devID := uuid.New()
-	stuID := uuid.New()
-	removed, _ := CheckRemoval(context.Background(), devID, time.Now(), stuID, 30, "active")
-	if removed {
-		t.Error("recent checkin should not trigger removal")
-	}
-}
-
-func TestCheckRemoval_StaleCheckin(t *testing.T) {
-	devID := uuid.New()
-	stuID := uuid.New()
-	staleTime := time.Now().Add(-2 * time.Hour)
-	old := db.Pool
-	db.Pool = &MockDB{
-		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-			return pgconn.NewCommandTag("UPDATE 1"), nil
-		},
-		queryRowScanFn: func(dest ...any) error {
-			*dest[0].(*uuid.UUID) = stuID
-			return nil
-		},
-	}
-	defer func() { db.Pool = old }()
-
-	removed, _ := CheckRemoval(context.Background(), devID, staleTime, stuID, 30, "active")
-	if !removed {
-		t.Error("stale checkin should trigger removal")
 	}
 }

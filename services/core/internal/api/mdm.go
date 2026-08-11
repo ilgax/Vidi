@@ -338,7 +338,7 @@ func handleAuthenticate(ctx context.Context, udid string, events ...*MdmEnrollme
 		    WHERE token.id = eligible.id
 		    RETURNING eligible.student_id, eligible.pre_device_id
 		), ensured AS (
-		    INSERT INTO devices (id, student_id, udid, platform, last_checkin, status)
+		    INSERT INTO devices (id, student_id, udid, platform, last_management_checkin, status)
 		    SELECT pre_device_id, student_id, $2, 'ios', $3, 'active'
 		    FROM consumed
 		    ON CONFLICT DO NOTHING
@@ -366,11 +366,11 @@ func handleAuthenticate(ctx context.Context, udid string, events ...*MdmEnrollme
 }
 
 func handleTokenUpdate(ctx context.Context, udid string) error {
-	var deviceID uuid.UUID
+	var deviceID, studentID uuid.UUID
 	var deviceStatus, platform string
 	err := db.Pool.QueryRow(ctx,
-		`SELECT id, status, platform FROM devices WHERE udid = $1`, udid,
-	).Scan(&deviceID, &deviceStatus, &platform)
+		`SELECT id, student_id, status, platform FROM devices WHERE udid = $1`, udid,
+	).Scan(&deviceID, &studentID, &deviceStatus, &platform)
 	if err != nil {
 		return fmt.Errorf("find device for token update: %w", err)
 	}
@@ -379,7 +379,7 @@ func handleTokenUpdate(ctx context.Context, udid string) error {
 	}
 
 	tag, err := db.Pool.Exec(ctx,
-		"UPDATE devices SET last_checkin = $1, management_ready_at = CASE WHEN platform = 'ios' THEN COALESCE(management_ready_at, $1) ELSE management_ready_at END WHERE udid = $2 AND status <> 'removed'",
+		"UPDATE devices SET last_management_checkin = $1, management_ready_at = CASE WHEN platform = 'ios' THEN COALESCE(management_ready_at, $1) ELSE management_ready_at END WHERE udid = $2 AND status <> 'removed'",
 		time.Now(), udid,
 	)
 	if err != nil {
@@ -389,6 +389,8 @@ func handleTokenUpdate(ctx context.Context, udid string) error {
 	if tag.RowsAffected() != 1 {
 		return fmt.Errorf("update token heartbeat: device not found")
 	}
+	// A real MDM TokenUpdate is management contact: recover offline state.
+	ResolveOfflineAlert(ctx, deviceID, studentID)
 
 	if platform == "ios" {
 		scheduleIOSPostEnrollmentReconcile(ctx, deviceID, udid, "TokenUpdate")
@@ -561,7 +563,7 @@ func handleConnect(ctx context.Context, udid string) (iosConnectContact, error) 
 
 	now := time.Now()
 	tag, err := db.Pool.Exec(ctx,
-		"UPDATE devices SET last_checkin = $1, management_ready_at = COALESCE(management_ready_at, $1) WHERE id = $2 AND platform = 'ios' AND status <> 'removed'",
+		"UPDATE devices SET last_management_checkin = $1, management_ready_at = COALESCE(management_ready_at, $1) WHERE id = $2 AND platform = 'ios' AND status <> 'removed'",
 		now, deviceID,
 	)
 	if err != nil {
@@ -571,6 +573,9 @@ func handleConnect(ctx context.Context, udid string) (iosConnectContact, error) 
 	if tag.RowsAffected() != 1 {
 		return contact, fmt.Errorf("update connected device heartbeat: device disappeared or was removed")
 	}
+	// A real MDM Connect is management contact: recover offline state on this
+	// exact request instead of waiting for the next monitor sweep.
+	ResolveOfflineAlert(ctx, deviceID, studentID)
 
 	// A valid Connect is sufficient to recover a lost TokenUpdate webhook. The
 	// worker is scheduled after the durable contact/readiness update and does not
@@ -581,7 +586,7 @@ func handleConnect(ctx context.Context, udid string) (iosConnectContact, error) 
 	// iPhone's public address. Do not persist it or derive IP intelligence from
 	// it; authenticated DoH check-ins own last_ip/ASN. The heartbeat still
 	// updates scoring with the canonical network data (none is available here).
-	if _, err := ScoreCheckin(ctx, deviceID, studentID, nil, nil); err != nil {
+	if _, err := ScoreCheckin(ctx, deviceID, studentID, nil); err != nil {
 		slog.Error("mdm connect: score failed", "device_id", deviceID, "err", err)
 		return contact, fmt.Errorf("score connected device: %w", err)
 	}

@@ -66,7 +66,7 @@ func attachIOSStatus(ctx context.Context, d *deviceResponse) {
 		ios.BatteryLevel = batteryLevelFromFields(fields)
 		ios.AvailableStorage = fieldValue(fields, "AvailableDeviceCapacity")
 	}
-	ios.LastMdmContact = d.LastCheckin
+	ios.LastMdmContact = d.LastManagementCheckin
 	summaries, err := collectProfileSummaries(ctx, deviceID)
 	if err == nil {
 		ios.Profiles = summaries
@@ -91,15 +91,14 @@ func attachIOSStatus(ctx context.Context, d *deviceResponse) {
 	} else {
 		ios.AppsState = latestMDMRequestState(ctx, deviceID, []string{"InstalledApplicationList"})
 	}
-	grace := maxGracePeriod(d.GracePeriodMins)
-	activity, activityErr := loadRecentDNSActivity(ctx, deviceID, grace)
+	activity, activityErr := loadRecentDNSActivity(ctx, deviceID)
 	ios.DNSLastActivity = activity.lastActivity
 	graceInfo, graceErr := loadDNSGraceInfo(ctx, deviceID)
 	if activityErr != nil || graceErr != nil {
 		// A database read failure must never manufacture a healthy DNS state.
 		ios.DNSState = "waiting"
 	} else {
-		ios.DNSState = dnsStateForActivity(activity, graceInfo, time.Now(), grace)
+		ios.DNSState = dnsStateForActivity(activity, graceInfo, time.Now())
 	}
 	if d.Status == "removed" {
 		ios.MdmState = "removed"

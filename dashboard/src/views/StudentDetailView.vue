@@ -46,11 +46,16 @@
                 >
                   {{ deviceDisplayName(d) }}
                 </RouterLink>
+                <div class="flex flex-wrap items-center gap-2">
+                  <span v-if="d.management_status === 'offline'" class="badge-gray">{{ $t('app.management.offline') }}</span>
+                  <span v-else class="badge-green">{{ $t('app.management.online') }}</span>
+                  <span :class="dnsStatusBadge(d.dns_status)">{{ dnsStatusLabel(d.dns_status) }}</span>
                   <span :class="statusBadge(d.status)">{{ deviceStatusLabel(d.status) }}</span>
+                </div>
               </div>
               <div class="grid grid-cols-2 gap-y-3 gap-x-2 text-xs">
                 <div class="text-slate-500 dark:text-slate-400">{{ $t('student_detail.devices.platform') }} <span class="font-medium text-slate-900 dark:text-slate-100 capitalize">{{ d.platform }}</span></div>
-                <div class="text-slate-500 dark:text-slate-400">{{ $t('student_detail.devices.last_checkin') }} <span class="font-medium text-slate-900 dark:text-slate-100">{{ d.last_checkin ? fmtDate(d.last_checkin) : $t('student_detail.devices.never') }}</span></div>
+                <div class="text-slate-500 dark:text-slate-400">{{ $t('student_detail.devices.last_checkin') }} <span class="font-medium text-slate-900 dark:text-slate-100">{{ (d.last_management_checkin ?? d.last_checkin) ? fmtDate(d.last_management_checkin ?? d.last_checkin!) : $t('student_detail.devices.never') }}</span></div>
               <div class="text-slate-500 dark:text-slate-400">{{ $t('student_detail.devices.asn') }} <span class="font-medium text-slate-900 dark:text-slate-100">{{ d.last_asn ?? $t('app.not_available') }}</span></div>
               <div class="text-slate-500 dark:text-slate-400">{{ $t('student_detail.devices.ip_type') }} <span class="font-medium text-slate-900 dark:text-slate-100">{{ ipTypeLabel(d.last_ip_type) }}</span></div>
               </div>
@@ -258,7 +263,11 @@ interface Device {
   model: string | null
   platform: string
   status: string
+  management_status: 'online' | 'offline'
+  dns_status: 'active' | 'silent' | 'unknown'
   last_checkin: string | null
+  last_management_checkin: string | null
+  last_dns_at: string | null
   last_ip_type: string | null
   last_asn: string | null
   blocked_count: number
@@ -507,6 +516,19 @@ function statusBadge(status: string): string {
     removed: 'badge-gray',
   }
   return map[status] ?? 'badge-gray'
+}
+
+function dnsStatusBadge(status: string): string {
+  const map: Record<string, string> = {
+    active: 'badge-green',
+    silent: 'badge-yellow',
+    unknown: 'badge-gray',
+  }
+  return map[status] ?? 'badge-gray'
+}
+
+function dnsStatusLabel(status: string): string {
+  return t(`app.dns_status.${status}`, status)
 }
 
 function deviceStatusLabel(status: string): string {

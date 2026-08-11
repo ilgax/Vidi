@@ -190,8 +190,9 @@ func TestAttachIOSStatus_NoInventoryDoesNotCrash(t *testing.T) {
 
 func TestAttachIOSStatus_StaleDNSKeepsHistoryButIsMissing(t *testing.T) {
 	deviceID := uuid.New()
-	stale := time.Now().Add(-30 * time.Minute)
-	readyAt := time.Now().Add(-time.Hour)
+	// Stale relative to the 2h DNS-silence threshold.
+	stale := time.Now().Add(-3 * time.Hour)
+	readyAt := time.Now().Add(-24 * time.Hour)
 	old := db.Pool
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
@@ -200,7 +201,7 @@ func TestAttachIOSStatus_StaleDNSKeepsHistoryButIsMissing(t *testing.T) {
 				return &MockRow{ScanFunc: func(...any) error { return pgx.ErrNoRows }}
 			case strings.Contains(sql, "FROM mdm_profiles"):
 				return &MockRow{ScanFunc: func(...any) error { return pgx.ErrNoRows }}
-			case strings.Contains(sql, "MAX(queried_at)"):
+			case strings.Contains(sql, "last_dns_at"):
 				return &MockRow{ScanFunc: func(dest ...any) error {
 					*dest[0].(**time.Time) = &stale
 					*dest[1].(*bool) = false
@@ -210,7 +211,7 @@ func TestAttachIOSStatus_StaleDNSKeepsHistoryButIsMissing(t *testing.T) {
 				return &MockRow{ScanFunc: func(dest ...any) error {
 					*dest[0].(*string) = "ios"
 					*dest[1].(**time.Time) = &readyAt
-					*dest[2].(*time.Time) = time.Now().Add(-time.Hour)
+					*dest[2].(*time.Time) = time.Now().Add(-24 * time.Hour)
 					return nil
 				}}
 			default:

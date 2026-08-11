@@ -59,7 +59,7 @@ WHERE NOT EXISTS (
     SELECT 1 FROM alerts
     WHERE device_id = $2::uuid
       AND resolved_at IS NULL
-      AND type IN ('vpn_suspected', 'silent', 'removed')
+      AND type IN ('vpn_suspected', 'silent', 'removed', 'offline')
 )
 RETURNING id`
 
@@ -73,7 +73,7 @@ func envInt(key string, def int) int {
 	return def
 }
 
-func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, ipInfo *intel.IPInfo, graceMins *int) (int, error) {
+func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, ipInfo *intel.IPInfo) (int, error) {
 	// Skip all scoring if dev mode is active for this device.
 	if IsDevMode(deviceID) {
 		slog.Debug("scoring: dev mode active, skipping", "device_id", deviceID)
@@ -113,10 +113,11 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 		}
 	}
 
-	// 4. DNS silence — use per-device grace_period_mins from DB
+	// 4. DNS silence — uses the fixed DNS-silence threshold (2h default)
+	// independent of management offline and of the legacy grace_period_mins.
 	isInActive, err := isStudentInActiveHours(ctx, studentID)
 	if err == nil && isInActive {
-		isSilent, silenceErr := isDeviceSilent(ctx, deviceID, graceMins)
+		isSilent, silenceErr := isDeviceSilent(ctx, deviceID)
 		if isSilent {
 			score += scoreDnsSilence
 			alertType = "silent"
@@ -299,9 +300,8 @@ func clockSeconds(value time.Time) int {
 	return hour*3600 + minute*60 + second
 }
 
-func isDeviceSilent(ctx context.Context, deviceID uuid.UUID, graceMins *int) (bool, error) {
-	grace := effectiveDNSGracePeriod(ctx, deviceID, graceMins)
-	activity, err := loadRecentDNSActivity(ctx, deviceID, grace)
+func isDeviceSilent(ctx context.Context, deviceID uuid.UUID) (bool, error) {
+	activity, err := loadRecentDNSActivity(ctx, deviceID)
 	if err != nil {
 		return false, err
 	}
@@ -312,7 +312,7 @@ func isDeviceSilent(ctx context.Context, deviceID uuid.UUID, graceMins *int) (bo
 	if err != nil {
 		return false, err
 	}
-	return !dnsWarmupActive(info, time.Now(), grace), nil
+	return !dnsWarmupActive(info, time.Now()), nil
 }
 
 func hasUnresolvedAlert(ctx context.Context, deviceID uuid.UUID) (bool, error) {
@@ -362,6 +362,7 @@ func BroadcastAlert(ctx context.Context, studentID, alertID, deviceID uuid.UUID,
 			"vpn_suspected": "VPN Şüphesi",
 			"silent":        "Sessizlik",
 			"removed":       "Kaldırıldı",
+			"offline":       "Çevrimdışı",
 		}
 		alertName := alertType
 		if n, ok := alertNames[alertType]; ok {
@@ -410,40 +411,6 @@ func IsMaintenanceMode(ctx context.Context) (bool, error) {
 	return enabled, nil
 }
 
-var heartbeatTimeout = envInt("HEARTBEAT_TIMEOUT_MINUTES", 30)
-var silenceGracePeriod = envInt("SILENCE_GRACE_PERIOD", 20)
-
-func CheckRemoval(ctx context.Context, deviceID uuid.UUID, lastCheckin time.Time, studentID uuid.UUID, gracePeriodMins int, status string) (bool, error) {
-	if gracePeriodMins == 0 {
-		gracePeriodMins = heartbeatTimeout
-	}
-
-	if status == "removed" {
-		return false, nil
-	}
-
-	if time.Since(lastCheckin) <= time.Duration(gracePeriodMins)*time.Minute {
-		return false, nil
-	}
-
-	if _, err := dbForContext(ctx).Exec(ctx,
-		"UPDATE devices SET status = 'removed' WHERE id = $1", deviceID,
-	); err != nil {
-		slog.Error("check_removal: status update failed", "device_id", deviceID, "err", err)
-	}
-
-	alertID := uuid.New()
-	now := time.Now()
-	if _, err := dbForContext(ctx).Exec(ctx,
-		"INSERT INTO alerts (id, device_id, type, score, triggered_at, acknowledged) VALUES ($1, $2, 'removed', 4, $3, false)",
-		alertID, deviceID, now,
-	); err != nil {
-		slog.Error("check_removal: alert insert failed", "device_id", deviceID, "err", err)
-	}
-
-	slog.Info("device marked removed", "device_id", deviceID)
-
-	BroadcastAlert(ctx, studentID, alertID, deviceID, "removed", 4, now)
-
-	return true, nil
-}
+// Removal is reserved for explicit unenrollment flows (mdm.CheckOut, teacher
+// removal). Timeouts never produce a removal; a stale management contact
+// produces the independent offline signal instead.

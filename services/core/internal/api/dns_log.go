@@ -31,7 +31,6 @@ var (
 	intelLookupFunc  = intel.Lookup
 	scoreCheckinFunc = ScoreCheckin
 )
-
 var deviceToStudentCache sync.Map
 var dnsReceiptCleanupMu sync.Mutex
 var dnsReceiptLastCleanup time.Time
@@ -167,13 +166,23 @@ func processDnsLogEntryWithMessageID(
 	}
 	maybeCleanDnsLogReceipts()
 
-	// 3. Update device heartbeat and IP info
+	// 3. Record DNS activity and client IP telemetry. last_dns_at is
+	// refreshed on every accepted query, independently of IP data, scoring,
+	// or management contact — a WiFi outage must never roll DNS activity and
+	// DNS traffic must never refresh management online state.
+	if _, err := dbForContext(ctx).Exec(ctx,
+		"UPDATE devices SET last_dns_at = $1 WHERE id = $2",
+		now, deviceID,
+	); err != nil {
+		slog.Error("dns_log: dns activity update failed", "device_id", deviceID, "err", err)
+	}
+
 	if req.IP != "" {
 		if _, err := dbForContext(ctx).Exec(ctx,
-			"UPDATE devices SET last_checkin = $1, last_ip = $2 WHERE id = $3",
-			now, req.IP, deviceID,
+			"UPDATE devices SET last_ip = $1 WHERE id = $2",
+			req.IP, deviceID,
 		); err != nil {
-			slog.Error("dns_log: heartbeat update failed", "device_id", deviceID, "err", err)
+			slog.Error("dns_log: last_ip update failed", "device_id", deviceID, "err", err)
 		}
 
 		// IP intelligence + scoring (async, semaphore-bounded)
@@ -198,11 +207,11 @@ func processDnsLogEntryWithMessageID(
 						); dberr != nil {
 							slog.Error("dns_log: ASN update failed", "device_id", deviceID, "err", dberr)
 						}
-						if _, scerr := scoreCheckinFunc(bgCtx, deviceID, studentID, info, nil); scerr != nil {
+						if _, scerr := scoreCheckinFunc(bgCtx, deviceID, studentID, info); scerr != nil {
 							slog.Error("dns_log: score failed", "device_id", deviceID, "err", scerr)
 						}
 					} else {
-						if _, scerr := scoreCheckinFunc(bgCtx, deviceID, studentID, nil, nil); scerr != nil {
+						if _, scerr := scoreCheckinFunc(bgCtx, deviceID, studentID, nil); scerr != nil {
 							slog.Error("dns_log: score failed (no info)", "device_id", deviceID, "err", scerr)
 						}
 					}
@@ -395,7 +404,7 @@ func tryAutoEnroll(ctx context.Context, deviceID uuid.UUID) (uuid.UUID, bool) {
 		      AND expires_at > $2
 		    FOR UPDATE
 		), inserted AS (
-		    INSERT INTO devices (id, student_id, udid, platform, last_checkin, status)
+		    INSERT INTO devices (id, student_id, udid, platform, last_management_checkin, status)
 		    SELECT $1, student_id, $3, 'ios', $2, 'active'
 		    FROM eligible
 		    ON CONFLICT DO NOTHING
