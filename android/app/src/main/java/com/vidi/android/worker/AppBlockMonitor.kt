@@ -1,7 +1,6 @@
 package com.vidi.android.worker
 
 import android.app.KeyguardManager
-import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -39,12 +38,45 @@ internal class AppBlockMonitor(
     private val deviceStore: DeviceStore,
     private val parentScope: CoroutineScope,
 ) {
+    companion object {
+        @Volatile
+        private var instance: AppBlockMonitor? = null
+
+        fun reloadTrustedTime(serverTime: Instant, anchorElapsed: Long) {
+            instance?.policyClock?.reanchor(serverTime, anchorElapsed)
+        }
+
+        const val POLL_INTERVAL_MS = 1_000L
+        const val EVENT_LOOKBACK_MS = 2_000L
+        const val INITIAL_LOOKBACK_MS = 30_000L
+        const val WAKE_RECHECK_MS = 30_000L
+        const val QUOTA_FLUSH_INTERVAL_MS = 30_000L
+        val availabilityFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+    }
+
     private val usageStats = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
     private val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
     private val keyguardManager = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
     private val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
     private val overlay = AppBlockOverlayController(context)
     private val quotaStore = deviceStore.appBlockQuotaStore()
+    private val policyClock = TrustedPolicyClock()
+    private val foregroundSelector = ForegroundCandidateSelector(
+        queryEvents = { begin, end -> parseForegroundEvents(usageStats.queryEvents(begin, end)) },
+        queryStats = { begin, end ->
+            usageStats.queryUsageStats(
+                UsageStatsManager.INTERVAL_DAILY,
+                begin,
+                end,
+            ).map { stat ->
+                ForegroundStatObservation(stat.packageName, stat.lastTimeUsed)
+            }
+        },
+        elapsedRealtime = { SystemClock.elapsedRealtime() },
+    )
+    private val quota = QuotaSessionTracker(
+        nowElapsed = { SystemClock.elapsedRealtime() },
+    )
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val wakeReceiver = object : BroadcastReceiver() {
         override fun onReceive(receiverContext: Context, intent: Intent) {
@@ -57,21 +89,19 @@ internal class AppBlockMonitor(
     @Volatile
     private var policy: AppBlockPolicy? = null
     private var lastEventAt = 0L
-    private var foregroundPackage: String? = null
     private var needsFreshForeground = true
     private var lastAppliedPolicyRevision: Long? = null
-    private var lastQuotaFlushElapsed = 0L
-    private var lastQuotaFlushAt: Instant? = null
-    private var lastQuotaZone: ZoneId? = null
-    private var quotaCounting = false
     private var shownPackage: String? = null
     private var shownReason: String? = null
     private val protectedPackages = AppBlockProtectedPackages.resolve(context)
+    private var foregroundPackage: String? = null
 
     fun start() {
         if (policyJob != null) return
+        instance = this
         registerWakeReceiver()
         policyJob = parentScope.launch {
+            policyClock.reload(deviceStore.trustedTimeAnchor())
             deviceStore.appBlockPolicyFlow.collectLatest { updated ->
                 policy = updated
                 wake.trySend(Unit)
@@ -94,6 +124,7 @@ internal class AppBlockMonitor(
         overlay.close()
         shownPackage = null
         shownReason = null
+        instance = null
     }
 
     private suspend fun runLoop() {
@@ -103,9 +134,8 @@ internal class AppBlockMonitor(
             while (parentScope.isActive) {
                 val currentPolicy = policy
                 if (currentPolicy?.revision != lastAppliedPolicyRevision) {
-                    flushQuota()
-                    quotaCounting = false
-                    resetQuotaClock()
+                    flushQuota(resume = false)
+                    quota.discard()
                     lastAppliedPolicyRevision = currentPolicy?.revision
                 }
                 if (currentPolicy == null || currentPolicy.apps.isEmpty()) {
@@ -120,54 +150,36 @@ internal class AppBlockMonitor(
                 }
 
                 val nowWall = System.currentTimeMillis()
-                val events = runCatching {
-                    usageStats.queryEvents(
-                        maxOf(lastEventAt + 1L, nowWall - EVENT_LOOKBACK_MS),
-                        nowWall,
-                    )
-                }.getOrElse { failure ->
-                    Log.w("AppBlockMonitor", "Unable to query foreground usage events", failure)
-                    null
+                // Fresh discovery (startup, unlock, screen-on) must query a
+                // window that can actually contain old events; reusing
+                // lastEventAt (which pauseAndForgetForeground pinned to "now")
+                // would produce a begin >= end window that finds nothing.
+                val queryStart = if (needsFreshForeground) {
+                    nowWall - INITIAL_LOOKBACK_MS
+                } else {
+                    maxOf(lastEventAt + 1L, nowWall - EVENT_LOOKBACK_MS)
                 }
-                if (events == null) {
+                val candidate = foregroundSelector.select(
+                    knownForegroundPackage = foregroundPackage,
+                    needsFreshForeground = needsFreshForeground,
+                    queryStart = queryStart,
+                    queryEnd = nowWall,
+                )
+                if (candidate.packageName != null) {
+                    needsFreshForeground = false
+                }
+                if (candidate.lastForegroundElapsedMs >= lastSessionStartElapsed) {
+                    lastSessionStartElapsed = candidate.lastForegroundElapsedMs
+                    onCandidateChanged(candidate.packageName, candidate.lastForegroundElapsedMs)
+                }
+                if (candidate.packageName == null) {
                     pauseAndForgetForeground()
                     delay(POLL_INTERVAL_MS)
                     continue
                 }
 
-                val event = UsageEvents.Event()
-                var latestPackage = if (needsFreshForeground) null else foregroundPackage
-                var latestTimestamp = lastEventAt
-                while (events.hasNextEvent()) {
-                    events.getNextEvent(event)
-                    if (event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND ||
-                        event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
-                    ) {
-                        latestPackage = event.packageName
-                        latestTimestamp = maxOf(latestTimestamp, event.timeStamp)
-                    }
-                }
-                if (latestPackage == null && !needsFreshForeground) {
-                    latestPackage = runCatching {
-                        usageStats.queryUsageStats(
-                            UsageStatsManager.INTERVAL_DAILY,
-                            nowWall - INITIAL_LOOKBACK_MS,
-                            nowWall,
-                        ).maxByOrNull { it.lastTimeUsed }?.packageName
-                    }.onFailure { failure ->
-                        Log.w("AppBlockMonitor", "Unable to query foreground usage stats", failure)
-                    }.getOrNull()
-                }
-                if (latestTimestamp > lastEventAt) lastEventAt = latestTimestamp
-                if (latestPackage != null) needsFreshForeground = false
-                if (latestPackage != foregroundPackage) {
-                    flushQuota()
-                    foregroundPackage = latestPackage
-                    quotaCounting = false
-                    resetQuotaClock()
-                }
                 try {
-                    evaluateForeground(currentPolicy, latestPackage)
+                    evaluateForeground(currentPolicy, candidate.packageName)
                 } catch (failure: CancellationException) {
                     throw failure
                 } catch (failure: Exception) {
@@ -179,10 +191,43 @@ internal class AppBlockMonitor(
             }
         } finally {
             withContext(NonCancellable) {
-                flushQuota()
+                flushQuota(resume = false)
             }
         }
     }
+
+    private var lastSessionStartElapsed = 0L
+    private var sessionBoundaryElapsed = 0L
+    private var sessionStartedAt: Instant? = null
+
+    private suspend fun onCandidateChanged(packageName: String?, candidateElapsed: Long) {
+        if (packageName == foregroundPackage) return
+        flushQuota(resume = false)
+        foregroundPackage = packageName
+        sessionBoundaryElapsed = candidateElapsed
+        sessionStartedAt = try {
+            trustedNow().asInstantOrNull() ?: bestEffortNow()
+        } catch (_: Throwable) {
+            bestEffortNow()
+        }
+        quota.discard()
+    }
+
+    private fun activeSessionStartedAt(): Instant {
+        val started = sessionStartedAt ?: trustedNow().asInstantOrNull() ?: bestEffortNow()
+        sessionStartedAt = started
+        return started
+    }
+
+    private fun bestEffortNow(): Instant = Instant.now()
+
+    private fun trustedNow(): TrustedPolicyTime =
+        try {
+            policyClock.currentNow()
+        } catch (failure: Throwable) {
+            Log.w("AppBlockMonitor", "Trusted policy clock unavailable", failure)
+            TrustedPolicyTime.Unavailable("clock failure")
+        }
 
     private suspend fun evaluateForeground(currentPolicy: AppBlockPolicy, packageName: String?) {
         if (packageName.isNullOrBlank() || AppBlockProtectedPackages.isProtected(packageName, protectedPackages)) {
@@ -198,30 +243,25 @@ internal class AppBlockMonitor(
         }
         val zone = runCatching { ZoneId.of(currentPolicy.school_timezone) }
             .getOrDefault(ZoneId.of("UTC"))
-        val now = Instant.now()
-        val usage = quotaStore.usage(packageName, now, zone)
+        val trustedNow = trustedNow()
         val elapsedNow = SystemClock.elapsedRealtime()
-        val activeDelta = if (quotaCounting) {
-            (elapsedNow - lastQuotaFlushElapsed).coerceAtLeast(0L)
-        } else {
-            0L
-        }
+        val activeDelta = quota.accumulatedMs(elapsedNow)
+        val stagedUsage = usageWithPending(zone)?.let { pending ->
+            pending.copy(
+                dailyMs = pending.dailyMs + activeDelta,
+                weeklyMs = pending.weeklyMs + activeDelta,
+            )
+        } ?: AppBlockUsage()
         val decision = AppBlockPolicyEngine.evaluate(
             currentPolicy,
             packageName,
-            now,
-            usage.copy(
-                dailyMs = usage.dailyMs + activeDelta,
-                weeklyMs = usage.weeklyMs + activeDelta,
-            ),
+            trustedNow,
+            stagedUsage,
             zone,
         )
         if (!decision.blocked) {
-            if (!quotaCounting) {
-                quotaCounting = true
-                lastQuotaFlushElapsed = elapsedNow
-                lastQuotaFlushAt = now
-                lastQuotaZone = zone
+            if (!quotaCounting()) {
+                quota.begin(packageName, activeSessionStartedAt(), zone)
             } else {
                 flushQuotaIfDue()
             }
@@ -229,9 +269,8 @@ internal class AppBlockMonitor(
             return
         }
 
-        flushQuota()
-        quotaCounting = false
-        resetQuotaClock()
+        flushQuota(resume = false)
+        quota.discard()
         val reason = decision.reason ?: "blocked"
         val label = app.app_label ?: resolveAppLabel(packageName)
         if (shownPackage != packageName || shownReason != reason) {
@@ -240,30 +279,31 @@ internal class AppBlockMonitor(
                     client_event_id = UUID.randomUUID().toString(),
                     package_name = packageName,
                     app_label = label,
-                    attempted_at = now.toString(),
+                    attempted_at = (trustedNow.asInstantOrNull() ?: bestEffortNow()).toString(),
                     reason = reason,
                 ),
             )
         }
         shownPackage = packageName
         shownReason = reason
-        val availabilityMessage = AppBlockPolicyEngine.nextAvailableAt(
-            currentPolicy,
-            packageName,
-            decision,
-            now,
-            zone,
-        )?.let { availableAt ->
-            context.getString(
-                R.string.app_block_available_again,
-                availabilityFormatter.format(availableAt.atZone(zone)),
-            )
+        val boundaryReason = AppBlockPolicyEngine.restrictionBoundaryReason(reason)
+        val boundaryMessage = boundaryReason?.let { reasonKey ->
+            AppBlockPolicyEngine.restrictionBoundary(
+                currentPolicy,
+                packageName,
+                decision,
+                trustedNow,
+                zone,
+            )?.let { boundaryAt ->
+                restrictionBoundaryMessage(reasonKey, boundaryAt, zone)
+            }
         }
+        val fallbackMessage = if (boundaryMessage == null) reasonMessage(reason) else null
         overlay.show(
             packageName,
             label,
-            reasonMessage(reason),
-            availabilityMessage,
+            fallbackMessage ?: reasonMessage(reason),
+            boundaryMessage,
         )
     }
 
@@ -274,13 +314,13 @@ internal class AppBlockMonitor(
     }
 
     private suspend fun stopCounting() {
-        flushQuota()
-        quotaCounting = false
-        resetQuotaClock()
+        flushQuota(resume = false)
+        quota.discard()
     }
 
     private suspend fun pauseAndForgetForeground() {
-        stopCounting()
+        flushQuota(resume = false)
+        quota.discard()
         foregroundPackage = null
         needsFreshForeground = true
         lastEventAt = System.currentTimeMillis()
@@ -328,20 +368,36 @@ internal class AppBlockMonitor(
         wakeReceiverRegistered = false
     }
 
-    private fun resetQuotaClock() {
-        lastQuotaFlushElapsed = SystemClock.elapsedRealtime()
-        lastQuotaFlushAt = Instant.now()
-        lastQuotaZone = null
-    }
-
     private fun reasonMessage(reason: String): String = when (reason) {
         "temporarily_blocked" -> context.getString(R.string.app_block_reason_temporarily_blocked)
         "always_blocked" -> context.getString(R.string.app_block_reason_always_blocked)
         "curfew" -> context.getString(R.string.app_block_reason_curfew)
         "daily_limit" -> context.getString(R.string.app_block_reason_daily_limit)
         "weekly_limit" -> context.getString(R.string.app_block_reason_weekly_limit)
+        "blocked_conservative" -> context.getString(R.string.app_block_reason_conservative)
         else -> context.getString(R.string.app_block_message)
     }
+
+    private fun restrictionBoundaryMessage(reason: String, boundaryAt: Instant, zone: ZoneId): String =
+        when (reason) {
+            "temporarily_blocked" -> context.getString(
+                R.string.app_block_boundary_temporarily_blocked,
+                availabilityFormatter.format(boundaryAt.atZone(zone)),
+            )
+            "curfew" -> context.getString(
+                R.string.app_block_boundary_curfew,
+                availabilityFormatter.format(boundaryAt.atZone(zone)),
+            )
+            "daily_limit" -> context.getString(
+                R.string.app_block_boundary_daily_limit,
+                availabilityFormatter.format(boundaryAt.atZone(zone)),
+            )
+            "weekly_limit" -> context.getString(
+                R.string.app_block_boundary_weekly_limit,
+                availabilityFormatter.format(boundaryAt.atZone(zone)),
+            )
+            else -> context.getString(R.string.app_block_message)
+        }
 
     private fun resolveAppLabel(packageName: String): String = runCatching {
         context.packageManager.getApplicationLabel(
@@ -350,39 +406,56 @@ internal class AppBlockMonitor(
     }.getOrDefault(packageName)
 
     private suspend fun flushQuotaIfDue() {
-        val nowElapsed = SystemClock.elapsedRealtime()
-        if (quotaCounting && foregroundPackage != null &&
-            nowElapsed - lastQuotaFlushElapsed >= QUOTA_FLUSH_INTERVAL_MS
-        ) {
-            flushQuota()
+        if (quotaCounting() && SystemClock.elapsedRealtime() - sessionBoundaryElapsed >= QUOTA_FLUSH_INTERVAL_MS) {
+            flushQuota(resume = true)
         }
     }
 
-    private suspend fun flushQuota() {
-        val packageName = foregroundPackage ?: return
-        if (!quotaCounting) return
-        val nowElapsed = SystemClock.elapsedRealtime()
-        val delta = (nowElapsed - lastQuotaFlushElapsed).coerceAtLeast(0L)
-        if (delta <= 0L) return
-        val currentPolicy = policy ?: return
-        val zone = lastQuotaZone ?: runCatching { ZoneId.of(currentPolicy.school_timezone) }
-            .getOrDefault(ZoneId.of("UTC"))
-        val startedAt = lastQuotaFlushAt ?: Instant.now()
-        try {
-            quotaStore.add(packageName, startedAt, delta, zone)
-            lastQuotaFlushAt = Instant.now()
-            lastQuotaFlushElapsed = nowElapsed
-        } catch (failure: Exception) {
-            Log.w("AppBlockMonitor", "Failed to persist app quota", failure)
+    private fun quotaCounting(): Boolean {
+        val now = quota.monotonicNow
+        val boundary = sessionBoundaryElapsed
+        return quota.counting && boundary > 0L && now - boundary >= 0L
+    }
+
+    /**
+     * Checkpoints the running quota interval: closes it into the pending state
+     * and attempts persistence. [resume] re-opens a fresh interval for
+     * continued counting (periodic flush); callers that are about to discard
+     * or change package pass false.
+     */
+    private suspend fun flushQuota(resume: Boolean = true) {
+        if (!quotaCounting()) return
+        val runningZone = quota.currentZone()
+        val runningPackage = quota.foregroundPackage
+        quota.close()
+        val stillPending = quota.partialFlush { charges ->
+            quotaStore.addAll(charges)
+        }
+        if (stillPending.isNotEmpty()) {
+            Log.w("AppBlockMonitor", "App quota persistence failed for ${stillPending.size} charge(s)")
+        }
+        if (resume && runningPackage != null) {
+            sessionStartedAt = trustedNow().asInstantOrNull() ?: bestEffortNow()
+            quota.begin(runningPackage, sessionStartedAt!!, runningZone)
+            sessionBoundaryElapsed = SystemClock.elapsedRealtime()
+        } else {
+            sessionStartedAt = null
         }
     }
 
-    private companion object {
-        const val POLL_INTERVAL_MS = 1_000L
-        const val EVENT_LOOKBACK_MS = 2_000L
-        const val INITIAL_LOOKBACK_MS = 30_000L
-        const val WAKE_RECHECK_MS = 30_000L
-        const val QUOTA_FLUSH_INTERVAL_MS = 30_000L
-        val availabilityFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+    private suspend fun usageWithPending(zone: ZoneId): AppBlockUsage? {
+        val foreground = quota.foregroundPackage ?: return null
+        val persisted = quotaStore.usage(foreground, bestEffortNow(), zone)
+        // Pending charges are conservatively applied to both the daily and the
+        // weekly bucket regardless of which school-timezone day they fall on.
+        // This can over-attribute a midnight-crossing charge to the current
+        // bucket, which is fail-closed (never grants free usage). A successful
+        // flush persists them into the exact buckets they belong to.
+        val pendingForPackage = quota.pendingCharges(foreground)
+        val pendingMs = pendingForPackage.sumOf { it.durationMs }
+        return AppBlockUsage(
+            dailyMs = persisted.dailyMs + pendingMs,
+            weeklyMs = persisted.weeklyMs + pendingMs,
+        )
     }
 }
