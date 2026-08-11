@@ -54,6 +54,23 @@ var dohLimiter = newTokenBucketLimiter(
 	envFloat("DNS_RATE_LIMIT_BURST", 60), // allow a short burst of 60
 )
 
+// Typed DoH authentication classifications. handleDoH maps these via
+// errors.Is so HTTP status never depends on string matching:
+//
+//	errAuthMissingDeviceID -> 400
+//	errAuthRateLimit       -> 429
+//	errAuthBackend         -> 503 (authorization DB unavailable)
+//	everything else        -> 401 (invalid token, mTLS failure, unknown or
+//	                               removed device)
+var (
+	errAuthMissingDeviceID = errors.New("missing X-Device-ID")
+	errAuthInvalidToken    = errors.New("invalid or unauthorized device token")
+	errAuthRateLimit       = errors.New("rate limit exceeded")
+	errAuthDeviceRejected  = errors.New("device is no longer authorized")
+	errAuthCertificate     = errors.New("client certificate authentication failed")
+	errAuthBackend         = errors.New("device authorization unavailable")
+)
+
 func envOr(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
@@ -168,30 +185,42 @@ var deviceAuthLookup = func(ctx context.Context, deviceID string) (bool, error) 
 	return authorized, err
 }
 
-func deviceAuthorized(ctx context.Context, deviceID string) bool {
+func deviceAuthorized(ctx context.Context, deviceID string) (bool, error) {
 	// Unit tests exercise the handler without initializing PostgreSQL.
 	// Production refuses to start when the pool cannot be initialized.
 	if dbPool == nil {
-		return true
+		return true, nil
 	}
 	return deviceAuthorizedVia(ctx, deviceID, deviceAuthLookup)
 }
 
 // deviceAuthorizedVia is the authorization policy with the lookup injected;
 // used by production (deviceAuthLookup) and by unit tests.
-func deviceAuthorizedVia(ctx context.Context, deviceID string, lookup func(context.Context, string) (bool, error)) bool {
+//
+// Result contract:
+//   - (true, nil)  -> AUTHORIZED (device exists, status <> 'removed')
+//   - (false, nil) -> UNAUTHORIZED (device missing or removed)
+//   - (false, err) -> BACKEND ERROR (authorization DB query failed)
+//
+// Backend errors are NOT cached and NOT encoded as unauthorized, so a
+// PostgreSQL outage surfaces as an infrastructure failure (503) instead of
+// a permanent authorization rejection that the client could confuse with
+// revocation.
+func deviceAuthorizedVia(ctx context.Context, deviceID string, lookup func(context.Context, string) (bool, error)) (bool, error) {
 	now := time.Now()
 	deviceAuthMu.Lock()
 	if cached, ok := deviceAuthCache[deviceID]; ok && now.Before(cached.expiresAt) {
 		deviceAuthMu.Unlock()
-		return cached.authorized
+		return cached.authorized, nil
 	}
 	deviceAuthMu.Unlock()
 
 	authorized, err := lookup(ctx, deviceID)
 	if err != nil {
 		slog.Error("device authorization lookup failed", "device_id", deviceID, "err", err)
-		return false
+		// Do not cache a failed lookup as unauthorized: a later successful
+		// lookup must be able to recover normally.
+		return false, err
 	}
 
 	deviceAuthMu.Lock()
@@ -200,7 +229,7 @@ func deviceAuthorizedVia(ctx context.Context, deviceID string, lookup func(conte
 		expiresAt:  now.Add(deviceAuthTTL),
 	}
 	deviceAuthMu.Unlock()
-	return authorized
+	return authorized, nil
 }
 
 func seen(deviceID, domain string) bool {
@@ -939,20 +968,25 @@ func authenticateDoH(r *http.Request) (string, error) {
 			reason = "client certificate unverified"
 		}
 		logDNSAuthFailure(r, reason, "")
-		return "", errors.New("client certificate authentication failed")
+		return "", errAuthCertificate
 	}
 	if deviceID, present, err := verifiedClientCertificateDeviceID(r); present {
 		if err != nil {
 			logDNSAuthFailure(r, dnsCertificateFailureReason(err), deviceID)
-			return "", errors.New("client certificate authentication failed")
+			return "", errAuthCertificate
 		}
 		if !dohLimiter.allow(deviceID) {
 			logDNSAuthFailure(r, "rate limit exceeded", deviceID)
-			return "", errors.New("rate limit exceeded")
+			return "", errAuthRateLimit
 		}
-		if !deviceAuthorized(r.Context(), deviceID) {
+		authorized, authErr := deviceAuthorized(r.Context(), deviceID)
+		if authErr != nil {
+			logDNSAuthFailure(r, "authorization lookup failed", deviceID)
+			return "", errAuthBackend
+		}
+		if !authorized {
 			logDNSAuthFailure(r, "unknown or removed device", deviceID)
-			return "", errors.New("device is no longer authorized")
+			return "", errAuthDeviceRejected
 		}
 		return deviceID, nil
 	}
@@ -960,22 +994,27 @@ func authenticateDoH(r *http.Request) (string, error) {
 	rawHeader := r.Header.Get("X-Device-ID")
 	if rawHeader == "" {
 		logDNSAuthFailure(r, "missing device token", "")
-		return "", errors.New("missing X-Device-ID")
+		return "", errAuthMissingDeviceID
 	}
 	// Per-device token bucket: a single stolen device token cannot flood the
 	// upstream resolver. The bucket is keyed on the raw (signed) device token.
 	if !dohLimiter.allow(rawHeader) {
 		logDNSAuthFailure(r, "rate limit exceeded", "")
-		return "", errors.New("rate limit exceeded")
+		return "", errAuthRateLimit
 	}
 	deviceID, err := verifyDeviceToken(rawHeader, os.Getenv("SECRET_KEY"), os.Getenv("SECRET_KEY_K1"))
 	if err != nil {
 		logDNSAuthFailure(r, "invalid device token", "")
-		return "", errors.New("invalid or unauthorized device token")
+		return "", errAuthInvalidToken
 	}
-	if !deviceAuthorized(r.Context(), deviceID) {
+	authorized, authErr := deviceAuthorized(r.Context(), deviceID)
+	if authErr != nil {
+		logDNSAuthFailure(r, "authorization lookup failed", deviceID)
+		return "", errAuthBackend
+	}
+	if !authorized {
 		logDNSAuthFailure(r, "unknown or removed device", deviceID)
-		return "", errors.New("device is no longer authorized")
+		return "", errAuthDeviceRejected
 	}
 	return deviceID, nil
 }
@@ -1021,13 +1060,22 @@ func readDNSMessage(r *http.Request) ([]byte, int, error) {
 func handleDoH(w http.ResponseWriter, r *http.Request) {
 	deviceID, err := authenticateDoH(r)
 	if err != nil {
-		status := http.StatusUnauthorized
-		if strings.Contains(err.Error(), "missing X-Device-ID") {
+		var status int
+		switch {
+		case errors.Is(err, errAuthMissingDeviceID):
 			status = http.StatusBadRequest
-		} else if strings.Contains(err.Error(), "rate limit") {
+		case errors.Is(err, errAuthRateLimit):
 			status = http.StatusTooManyRequests
+		case errors.Is(err, errAuthBackend):
+			// Authorization database unavailable: infrastructure failure
+			// (5xx), never a 401 that the client could mistake for
+			// revocation. Fail closed on the query, but classify correctly.
+			status = http.StatusServiceUnavailable
+		default:
+			// invalid token, mTLS failure, unknown/removed device -> 401
+			status = http.StatusUnauthorized
 		}
-		http.Error(w, err.Error(), status)
+		http.Error(w, http.StatusText(status), status)
 		return
 	}
 	clientIP := getClientIP(r)
