@@ -85,7 +85,9 @@ class HeartbeatWorker(
                     deviceStore.saveAppBlockPolicy(policy)
                 }
                 data?.app_block_attempt_ack?.let { ack ->
-                    deviceStore.acknowledgeAppBlockAttempts(ack.committed_event_ids.toSet())
+                    deviceStore.acknowledgeAppBlockAttempts(
+                        (ack.committed_event_ids + ack.rejected_event_ids).toSet(),
+                    )
                 }
                 data?.lock?.let { desiredLock ->
                     val result =

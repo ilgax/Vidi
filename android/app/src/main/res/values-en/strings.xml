@@ -90,6 +90,12 @@
     <string name="overlay_permission_required">Allow Vidi to draw over other apps.</string>
     <string name="app_block_title">App blocked</string>
     <string name="app_block_message">This app is blocked by your school policy.</string>
+    <string name="app_block_reason_temporarily_blocked">This app is temporarily blocked.</string>
+    <string name="app_block_reason_always_blocked">This app is always blocked by school policy.</string>
+    <string name="app_block_reason_curfew">This app is blocked during the school curfew.</string>
+    <string name="app_block_reason_daily_limit">Your daily allowance for this app is used.</string>
+    <string name="app_block_reason_weekly_limit">Your weekly allowance for this app is used.</string>
+    <string name="app_block_available_again">Available again at %1$s.</string>
     <string name="app_block_go_home">Go Home</string>
     <string name="protection_repair">Repair</string>
 

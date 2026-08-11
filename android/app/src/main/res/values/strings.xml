@@ -90,6 +90,12 @@
     <string name="overlay_permission_required">Vidi’nin diğer uygulamaların üzerinde görünmesine izin verin.</string>
     <string name="app_block_title">Uygulama engellendi</string>
     <string name="app_block_message">Bu uygulama okul politikanız tarafından engellendi.</string>
+    <string name="app_block_reason_temporarily_blocked">Bu uygulama geçici olarak engellendi.</string>
+    <string name="app_block_reason_always_blocked">Bu uygulama okul politikası nedeniyle her zaman engellidir.</string>
+    <string name="app_block_reason_curfew">Bu uygulama okul saat kısıtı sırasında engellidir.</string>
+    <string name="app_block_reason_daily_limit">Bu uygulamanın günlük kullanım hakkı doldu.</string>
+    <string name="app_block_reason_weekly_limit">Bu uygulamanın haftalık kullanım hakkı doldu.</string>
+    <string name="app_block_available_again">%1$s saatinde yeniden kullanılabilir.</string>
     <string name="app_block_go_home">Ana ekrana dön</string>
     <string name="protection_repair">Düzelt</string>
 
