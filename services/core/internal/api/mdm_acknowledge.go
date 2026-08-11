@@ -317,13 +317,6 @@ func commandErrorMessageToMessage(message *string, fallback string) string {
 	return *message
 }
 
-func commandErrorMessage(message *string) string {
-	if message == nil {
-		return ""
-	}
-	return *message
-}
-
 // ── Post-ack follow-up (persist inventories, reconcile profiles) ─────────────
 
 // goSafeAck runs ackFollowUp in a short-lived background context. The webhook
