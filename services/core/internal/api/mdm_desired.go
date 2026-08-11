@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,33 +25,18 @@ type DesiredProfile struct {
 	Revision int64
 	// Purpose is a short machine label used for command dedup.
 	Purpose string
-	// Build renders the profile for the given device (Vidi device id plus
-	// its NanoMDM enrollment id), embedding device-scoped data.
-	Build func(repairURL string) ([]byte, error)
+	// Build renders the profile for the given device, embedding
+	// device-scoped data.
+	Build func(profileURL string) ([]byte, error)
 	// DisplayName is used when reporting the stored profile row.
 	DisplayName string
 }
 
-// desiredProfiles is the ordered registry. The first managed profile is the
-// Vidi Repair Web Clip, identified by its stable top-level PayloadIdentifier.
+// desiredProfiles is the ordered registry. It currently holds no profiles;
+// the first managed profile is re-added here when one exists.
 func desiredProfiles() []DesiredProfile {
-	return []DesiredProfile{
-		{
-			Identifier:  "com.vidi.repair.webclip",
-			Revision:    webClipDesiredRevision,
-			Purpose:     CommandPurposeWebClipInstall,
-			DisplayName: "Vidi",
-			Build:       buildRepairWebClipProfile,
-		},
-	}
+	return nil
 }
-
-// Apple PayloadVersion remains fixed at Apple's documented value. Vidi uses a
-// separate desired revision for application-level reconciliation.
-const (
-	applePayloadVersion    = 1
-	webClipDesiredRevision = 1
-)
 
 func desiredRevisionForIdentifier(identifier string) int64 {
 	for _, desired := range desiredProfiles() {
@@ -68,32 +52,9 @@ func desiredRevisionForIdentifier(identifier string) int64 {
 // missing or outdated Vidi-managed profiles. It is called after every
 // acknowledged ProfileList and never claims health beyond presence.
 func reconcileDesiredProfilesAfterReport(ctx context.Context, deviceID uuid.UUID) error {
-	enrollmentID, err := enrollmentIDForDevice(ctx, deviceID)
+	_, err := enrollmentIDForDevice(ctx, deviceID)
 	if err != nil {
 		return err
-	}
-	for _, desired := range desiredProfiles() {
-		state, err := profileStateFor(ctx, deviceID, desired.Identifier)
-		if err != nil {
-			return err
-		}
-		switch state {
-		case profileStateMissing, profileStateOutdated:
-			repairURL, err := repairURLForDevice(ctx, deviceID)
-			if err != nil {
-				return err
-			}
-			plist, err := InstallProfileCommandPlistOrBuild(desired, repairURL)
-			if err != nil {
-				return err
-			}
-			if err := enqueueProfileInstall(ctx, deviceID, enrollmentID, desired, plist); err != nil {
-				if err == errCommandDuplicatePending {
-					continue
-				}
-				return err
-			}
-		}
 	}
 	return nil
 }
@@ -110,13 +71,10 @@ const profileListFreshness = 15 * time.Minute
 
 func profileStateFor(ctx context.Context, deviceID uuid.UUID, identifier string) (string, error) {
 	var installed bool
-	var desiredRevision int64
-	var observedIdentifier, observedUUID *string
 	err := dbForContext(ctx).QueryRow(ctx,
-		`SELECT installed, desired_revision, observed_payload_identifier, observed_payload_uuid
-		 FROM mdm_profiles WHERE device_id = $1 AND identifier = $2`,
+		`SELECT installed FROM mdm_profiles WHERE device_id = $1 AND identifier = $2`,
 		deviceID, identifier,
-	).Scan(&installed, &desiredRevision, &observedIdentifier, &observedUUID)
+	).Scan(&installed)
 	if err == pgx.ErrNoRows {
 		return profileStateMissing, nil
 	}
@@ -125,17 +83,6 @@ func profileStateFor(ctx context.Context, deviceID uuid.UUID, identifier string)
 	}
 	if !installed {
 		return profileStateMissing, nil
-	}
-	for _, desired := range desiredProfiles() {
-		if desired.Identifier == identifier {
-			if desiredRevision < desired.Revision {
-				return profileStateOutdated, nil
-			}
-			if observedIdentifier == nil || *observedIdentifier != identifier || observedUUID == nil || *observedUUID == "" {
-				return profileStateUnknown, nil
-			}
-			return profileStateCurrent, nil
-		}
 	}
 	return profileStateCurrent, nil
 }
@@ -149,25 +96,13 @@ func enqueueProfileInstall(ctx context.Context, deviceID uuid.UUID, enrollmentID
 }
 
 // InstallProfileCommandPlistOrBuild renders the command for a desired profile
-// using its trusted builder, keeping the repair-URL expansion in one place.
-func InstallProfileCommandPlistOrBuild(desired DesiredProfile, repairURL string) ([]byte, error) {
-	payload, err := desired.Build(repairURL)
+// using its trusted builder.
+func InstallProfileCommandPlistOrBuild(desired DesiredProfile) ([]byte, error) {
+	payload, err := desired.Build("")
 	if err != nil {
 		return nil, fmt.Errorf("build profile %s: %w", desired.Identifier, err)
 	}
 	return InstallProfileCommandPlist(payload), nil
-}
-
-// repairURLForDevice builds the public Fix Issue URL carrying the device's
-// repair capability token. The token is the only credential in the URL; it
-// cannot read teacher data or issue arbitrary MDM commands.
-func repairURLForDevice(ctx context.Context, deviceID uuid.UUID) (string, error) {
-	token, err := getOrCreateRepairToken(ctx, deviceID)
-	if err != nil {
-		return "", err
-	}
-	base := strings.TrimRight(fixIssuePublicBase, "/")
-	return fmt.Sprintf("%s/fix-issue/%s", base, token), nil
 }
 
 // enrollmentIDForDevice resolves the NanoMDM enrollment id. On iOS the

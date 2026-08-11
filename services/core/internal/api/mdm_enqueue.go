@@ -44,8 +44,10 @@ const (
 	CommandPurposeDeviceInformation = "ios:DeviceInformation"
 	CommandPurposeInstalledAppList  = "ios:InstalledAppList"
 	CommandPurposeDeviceLock        = "ios:DeviceLock"
-	CommandPurposeWebClipInstall    = "ios:InstallProfile:webclip"
-	CommandPurposeWebClipRemove     = "ios:RemoveProfile:webclip"
+	// CommandPurposeInstallProfile is the generic purpose for InstallProfile
+	// commands without a dedicated purpose label; profile_identifier carries
+	// the dedup scope.
+	CommandPurposeInstallProfile = "ios:InstallProfile"
 )
 
 // CommandResultStates are the durable terminal states for command tracking.

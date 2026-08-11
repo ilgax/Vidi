@@ -239,10 +239,8 @@ func trackCommandRow(deviceID uuid.UUID, commandUUID string, purpose string) mdm
 		requestType = "ProfileList"
 	case CommandPurposeInstalledAppList:
 		requestType = "InstalledApplicationList"
-	case CommandPurposeWebClipInstall:
+	case CommandPurposeInstallProfile:
 		requestType = "InstallProfile"
-	case CommandPurposeWebClipRemove:
-		requestType = "RemoveProfile"
 	}
 	return mdmCommandRow{
 		ID:                uuid.New(),
@@ -251,10 +249,10 @@ func trackCommandRow(deviceID uuid.UUID, commandUUID string, purpose string) mdm
 		CommandUUID:       uuid.MustParse(commandUUID),
 		RequestType:       requestType,
 		Purpose:           purpose,
-		ProfileIdentifier: "com.vidi.repair.webclip",
+		ProfileIdentifier: "com.example.vidi.profile",
 		Plist:             string(ProfileListCommandPlist()),
 		State:             CommandStatePending,
-		DesiredRevision:   desiredRevisionForIdentifier("com.vidi.repair.webclip"),
+		DesiredRevision:   desiredRevisionForIdentifier("com.example.vidi.profile"),
 		CreatedAt:         time.Now(),
 	}
 }
@@ -317,7 +315,7 @@ func TestHandleAcknowledge_ErrorRecordsFailure(t *testing.T) {
 	deviceID := uuid.New()
 	commandUUID := uuid.New().String()
 	old := db.Pool
-	db.Pool = mockAckPool(deviceID, commandUUID, CommandPurposeWebClipInstall)
+	db.Pool = mockAckPool(deviceID, commandUUID, CommandPurposeInstallProfile)
 	defer func() { db.Pool = old }()
 
 	var failedMessage string
@@ -376,37 +374,6 @@ func TestHandleAcknowledge_ErrorDoesNotApplyReportFollowUp(t *testing.T) {
 			assert.False(t, followUpMutation)
 		})
 	}
-}
-
-func TestHandleAcknowledge_WebClipErrorMarksActiveRepairManualAction(t *testing.T) {
-	deviceID := uuid.New()
-	commandUUID := uuid.New().String()
-	jobID := uuid.New()
-	mock := mockAckPool(deviceID, commandUUID, CommandPurposeWebClipInstall)
-	commandQuery := mock.QueryRowFunc
-	mock.QueryRowFunc = func(ctx context.Context, sql string, args ...any) pgx.Row {
-		if strings.Contains(sql, "FROM repair_jobs") {
-			return &MockRow{ScanFunc: func(dest ...any) error {
-				*dest[0].(*uuid.UUID) = jobID
-				return nil
-			}}
-		}
-		return commandQuery(ctx, sql, args...)
-	}
-	manualActionRequired := false
-	mock.ExecFunc = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-		if strings.Contains(sql, "UPDATE repair_jobs") && len(args) > 1 && args[1] == RepairStatusManualActionRequired {
-			manualActionRequired = true
-		}
-		return pgconn.NewCommandTag("OK"), nil
-	}
-	old := db.Pool
-	db.Pool = mock
-	defer func() { db.Pool = old }()
-
-	body := ackEventBody(commandUUID, "Error", errorReport(commandUUID), true)
-	require.NoError(t, handleAcknowledge(context.Background(), []byte(body), "66ADE930-5FDF-5EC4-8429-15640684C489"))
-	assert.True(t, manualActionRequired)
 }
 
 func TestHandleAcknowledge_NotNowIsNotSuccess(t *testing.T) {
@@ -513,7 +480,7 @@ func TestHandleAcknowledge_MalformedProfileListEntryRejected(t *testing.T) {
 	db.Pool = mock
 	defer func() { db.Pool = old }()
 
-	raw := profileListReport(commandUUID, "com.vidi.repair.webclip")
+	raw := profileListReport(commandUUID, "com.example.vidi.profile")
 	raw = strings.Replace(raw, "<key>PayloadUUID</key>\n\t\t\t<string>fixture-profile-1</string>", "", 1)
 	body := ackEventBody(commandUUID, "Acknowledged", raw, true)
 	err := handleAcknowledge(context.Background(), []byte(body), "66ADE930-5FDF-5EC4-8429-15640684C489")
@@ -692,39 +659,30 @@ func TestPersistProfiles_EmptyArrayRecordsCapture(t *testing.T) {
 	assert.True(t, captured)
 }
 
-func TestPersistProfiles_UnrelatedOptionalMetadataDoesNotRemoveWebClip(t *testing.T) {
+func TestPersistProfiles_AbsentTrackedProfileMarkedRemoved(t *testing.T) {
 	deviceID := uuid.New()
 	report, err := parseCommandReport(base64.StdEncoding.EncodeToString([]byte(
-		profileListReportWithEntries(
-			"fixture-unrelated",
-			profileListEntry("com.vidi.repair.webclip", "webclip-uuid", "Vidi", "1"),
-			profileListEntry("com.apple.unrelated", "unrelated-uuid", "", ""),
-		))))
+		profileListReportWithEntries("fixture-unrelated"))))
 	require.NoError(t, err)
 	require.NoError(t, validateCommandReport("ProfileList", report))
 
-	removedWebClip := false
-	var storedOptionalDisplay, storedOptionalVersion any
+	removed := false
 	old := db.Pool
 	db.Pool = &MockDB{
 		QueryFunc: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
 			if strings.Contains(sql, "SELECT identifier FROM mdm_profiles") {
 				return &FuncRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*dest[0].(*string) = "com.vidi.repair.webclip"
+						*dest[0].(*string) = "com.example.vidi.profile"
 						return nil
 					},
 				}}, nil
 			}
 			return &FuncRows{}, nil
 		},
-		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-			if strings.Contains(sql, "INSERT INTO mdm_profiles") && len(args) >= 5 && args[1] == "com.apple.unrelated" {
-				storedOptionalDisplay = args[2]
-				storedOptionalVersion = args[4]
-			}
+		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 			if strings.Contains(sql, "SET installed = EXCLUDED.installed") {
-				removedWebClip = true
+				removed = true
 			}
 			return pgconn.NewCommandTag("OK"), nil
 		},
@@ -732,9 +690,7 @@ func TestPersistProfiles_UnrelatedOptionalMetadataDoesNotRemoveWebClip(t *testin
 	defer func() { db.Pool = old }()
 
 	require.NoError(t, persistProfilesFromReport(context.Background(), deviceID, report.ProfileList))
-	assert.False(t, removedWebClip)
-	assert.Nil(t, storedOptionalDisplay)
-	assert.Nil(t, storedOptionalVersion)
+	assert.True(t, removed, "a tracked profile absent from the latest ProfileList must be marked removed")
 }
 
 func TestHandleAcknowledge_CommandFormatErrorIsTerminalFailure(t *testing.T) {
@@ -828,7 +784,7 @@ func TestHandleAcknowledge_ProfileListPersistsAndReconciles(t *testing.T) {
 	}
 
 	report, err := parseCommandReport(base64.StdEncoding.EncodeToString([]byte(
-		profileListReport(commandUUID, "com.apple.configuration.profile", "com.vidi.repair.webclip", "example.com.profile"))))
+		profileListReport(commandUUID, "com.apple.configuration.profile", "com.example.vidi.profile", "example.com.profile"))))
 	require.NoError(t, err)
 	pool := db.Pool
 	db.Pool = mock
@@ -898,15 +854,13 @@ func TestHandleAcknowledge_EmptyInstalledAppsClearsInventory(t *testing.T) {
 	assert.True(t, timestampRecorded)
 }
 
-func TestHandleAcknowledge_WebClipInstallQueuesProfileVerification(t *testing.T) {
-	stubNanoEnqueue(t)
+func TestHandleAcknowledge_InstallProfileAckRecordsPendingCommand(t *testing.T) {
 	deviceID := uuid.New()
 	commandUUID := uuid.New().String()
-	verificationQueued := false
-	mock := mockAckPool(deviceID, commandUUID, CommandPurposeWebClipInstall)
+	mock := mockAckPool(deviceID, commandUUID, CommandPurposeInstallProfile)
 	mock.ExecFunc = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-		if strings.Contains(sql, "INSERT INTO mdm_commands") && len(args) > 5 && args[5] == CommandPurposeProfileList {
-			verificationQueued = true
+		if strings.Contains(sql, "UPDATE mdm_commands") && len(args) > 0 && args[0] == CommandStateAcked {
+			return pgconn.NewCommandTag("UPDATE 1"), nil
 		}
 		return pgconn.NewCommandTag("OK"), nil
 	}
@@ -916,27 +870,6 @@ func TestHandleAcknowledge_WebClipInstallQueuesProfileVerification(t *testing.T)
 
 	body := ackEventBody(commandUUID, "Acknowledged", installProfileReport(commandUUID), true)
 	require.NoError(t, handleAcknowledge(context.Background(), []byte(body), "66ADE930-5FDF-5EC4-8429-15640684C489"))
-	assert.True(t, verificationQueued)
-}
-
-func TestHandleAcknowledge_RemoveProfileDispatchesFromPersistedRequestType(t *testing.T) {
-	deviceID := uuid.New()
-	commandUUID := uuid.New().String()
-	profileStateUpdated := false
-	mock := mockAckPool(deviceID, commandUUID, CommandPurposeWebClipRemove)
-	mock.ExecFunc = func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
-		if strings.Contains(sql, "INSERT INTO mdm_profiles") {
-			profileStateUpdated = true
-		}
-		return pgconn.NewCommandTag("OK"), nil
-	}
-	old := db.Pool
-	db.Pool = mock
-	defer func() { db.Pool = old }()
-
-	body := ackEventBody(commandUUID, "Acknowledged", statusOnlyReport(commandUUID, "Acknowledged"), true)
-	require.NoError(t, handleAcknowledge(context.Background(), []byte(body), "66ADE930-5FDF-5EC4-8429-15640684C489"))
-	assert.True(t, profileStateUpdated)
 }
 
 // ── End-to-end webhook + real fixtures through the HTTP handler ──────────────

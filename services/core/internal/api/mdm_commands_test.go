@@ -33,7 +33,7 @@ func TestPlist_ParsableByPListDecoder(t *testing.T) {
 		"DeviceInformation":        DeviceInformationCommandPlist(),
 		"InstalledApplicationList": InstalledApplicationListCommandPlist(),
 		"InstallProfile":           InstallProfileCommandPlist([]byte("<plist/>")),
-		"RemoveProfile":            RemoveProfileCommandPlist("com.vidi.repair.webclip"),
+		"RemoveProfile":            RemoveProfileCommandPlist("com.example.vidi.profile"),
 	}
 	for name, plist := range cases {
 		var out struct {
@@ -108,13 +108,13 @@ func TestInstallProfilePlist_EmbedsBase64Payload(t *testing.T) {
 }
 
 func TestRemoveProfilePlist_UsesDocumentedIdentifierOnly(t *testing.T) {
-	plist := RemoveProfileCommandPlist("com.vidi.repair.webclip")
+	plist := RemoveProfileCommandPlist("com.example.vidi.profile")
 	var out struct {
 		Command map[string]any
 	}
 	require.NoError(t, plistUnmarshal(plist, &out))
 	assert.Equal(t, "RemoveProfile", out.Command["RequestType"])
-	assert.Equal(t, "com.vidi.repair.webclip", out.Command["Identifier"])
+	assert.Equal(t, "com.example.vidi.profile", out.Command["Identifier"])
 	assert.NotContains(t, out.Command, "PayloadUUID")
 }
 

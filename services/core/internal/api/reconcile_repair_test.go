@@ -26,39 +26,6 @@ func timeNowT() time.Time { return time.Now() }
 
 // ── Desired-profile reconciliation ───────────────────────────────────────────
 
-func profileStateMock(installed bool, version int64) *MockDB {
-	return &MockDB{
-		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			switch {
-			case strings.Contains(sql, "FROM mdm_profiles WHERE device_id"):
-				if !installed {
-					return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
-				}
-				return &MockRow{ScanFunc: func(dest ...any) error {
-					*dest[0].(*bool) = true
-					*dest[1].(*int64) = version
-					*dest[2].(**string) = stringPtr("com.vidi.repair.webclip")
-					*dest[3].(**string) = stringPtr("fixture-profile-uuid")
-					return nil
-				}}
-			case strings.Contains(sql, "SELECT EXISTS"):
-				return &MockRow{ScanFunc: func(dest ...any) error {
-					*dest[0].(*bool) = false
-					return nil
-				}}
-			}
-			return &MockRow{}
-		},
-		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-			return pgconn.NewCommandTag("OK"), nil
-		},
-	}
-}
-
-func stringPtr(value string) *string {
-	return &value
-}
-
 func stubNanoEnqueue(t *testing.T) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -70,85 +37,36 @@ func stubNanoEnqueue(t *testing.T) {
 	t.Cleanup(func() { nanomdmApiUrl = oldURL })
 }
 
-func TestReconcile_MissingProfileInstalls(t *testing.T) {
-	stubNanoEnqueue(t)
-	deviceID := uuid.New()
-	old := db.Pool
-	db.Pool = profileStateMock(false, 0)
-	defer func() { db.Pool = old }()
-
-	installed := false
-	enqCalled := false
-	db.Pool.(*MockDB).ExecFunc = func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
-		if strings.Contains(sql, "INSERT INTO mdm_commands") {
-			enqCalled = true
-		}
-		if strings.Contains(sql, "UPDATE mdm_commands") || strings.Contains(sql, "repair_tokens") {
-			return pgconn.NewCommandTag("OK"), nil
-		}
-		return pgconn.NewCommandTag("OK"), nil
-	}
-	_ = installed
-
-	require.NoError(t, reconcileDesiredProfilesAfterReport(context.Background(), deviceID))
-	assert.True(t, enqCalled, "missing profile must enqueue an InstallProfile")
-}
-
-func TestReconcile_OutdatedProfileReplaced(t *testing.T) {
-	stubNanoEnqueue(t)
-	deviceID := uuid.New()
-	old := db.Pool
-	db.Pool = profileStateMock(true, webClipDesiredRevision-1)
-	defer func() { db.Pool = old }()
-
-	enqCalled := false
-	db.Pool.(*MockDB).ExecFunc = func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
-		if strings.Contains(sql, "INSERT INTO mdm_commands") {
-			enqCalled = true
-		}
-		return pgconn.NewCommandTag("OK"), nil
-	}
-
-	require.NoError(t, reconcileDesiredProfilesAfterReport(context.Background(), deviceID))
-	assert.True(t, enqCalled, "outdated profile must enqueue a replacement install")
-}
-
-func TestReconcile_CurrentProfileNoOp(t *testing.T) {
-	stubNanoEnqueue(t)
-	deviceID := uuid.New()
-	old := db.Pool
-	db.Pool = profileStateMock(true, webClipDesiredRevision)
-	defer func() { db.Pool = old }()
-
-	enqCalled := false
-	db.Pool.(*MockDB).ExecFunc = func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
-		if strings.Contains(sql, "INSERT INTO mdm_commands") {
-			enqCalled = true
-		}
-		return pgconn.NewCommandTag("OK"), nil
-	}
-
-	require.NoError(t, reconcileDesiredProfilesAfterReport(context.Background(), deviceID))
-	assert.False(t, enqCalled)
-}
-
-func TestReconcile_PendingEquivalentSuppressed(t *testing.T) {
+func TestReconcile_NoDesiredProfilesNoOp(t *testing.T) {
 	deviceID := uuid.New()
 	old := db.Pool
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			switch {
-			case strings.Contains(sql, "SELECT EXISTS"):
-				return &MockRow{ScanFunc: func(dest ...any) error {
-					*dest[0].(*bool) = true
-					return nil
-				}}
-			case strings.Contains(sql, "FROM devices WHERE id"):
+			if strings.Contains(sql, "FROM devices WHERE id") {
 				return &MockRow{ScanFunc: func(dest ...any) error {
 					*dest[0].(*string) = "enr-1"
 					return nil
 				}}
 			}
+			return &MockRow{}
+		},
+		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+			if strings.Contains(sql, "INSERT INTO mdm_commands") {
+				t.Fatal("no desired profiles must enqueue no commands")
+			}
+			return pgconn.NewCommandTag("OK"), nil
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	require.NoError(t, reconcileDesiredProfilesAfterReport(context.Background(), deviceID))
+}
+
+func TestReconcile_MissingEnrollmentResolvedFirst(t *testing.T) {
+	deviceID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
 			return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
 		},
 		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
@@ -157,19 +75,12 @@ func TestReconcile_PendingEquivalentSuppressed(t *testing.T) {
 	}
 	defer func() { db.Pool = old }()
 
-	count := 0
-	db.Pool.(*MockDB).ExecFunc = func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
-		if strings.Contains(sql, "INSERT INTO mdm_commands") {
-			count++
-		}
-		return pgconn.NewCommandTag("OK"), nil
-	}
-
-	require.NoError(t, reconcileDesiredProfilesAfterReport(context.Background(), deviceID))
-	assert.Equal(t, 0, count, "pending equivalent install must suppress a duplicate")
+	require.Error(t, reconcileDesiredProfilesAfterReport(context.Background(), deviceID))
 }
 
-func TestProfileState_UnknownWhenNoInventory(t *testing.T) {
+// ── Profile presence states ──────────────────────────────────────────────────
+
+func TestProfileState_MissingWhenNoRow(t *testing.T) {
 	deviceID := uuid.New()
 	old := db.Pool
 	db.Pool = &MockDB{
@@ -179,59 +90,27 @@ func TestProfileState_UnknownWhenNoInventory(t *testing.T) {
 	}
 	defer func() { db.Pool = old }()
 
-	state, err := profileStateFor(context.Background(), deviceID, "com.vidi.repair.webclip")
+	state, err := profileStateFor(context.Background(), deviceID, "com.example.vidi.profile")
 	require.NoError(t, err)
 	assert.Equal(t, profileStateMissing, state)
 }
 
-// ── Web Clip profile ─────────────────────────────────────────────────────────
+func TestProfileState_CurrentWhenInstalled(t *testing.T) {
+	deviceID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				*dest[0].(*bool) = true
+				return nil
+			}}
+		},
+	}
+	defer func() { db.Pool = old }()
 
-func TestWebClipProfile_ValidConfiguration(t *testing.T) {
-	profile, err := buildRepairWebClipProfile("https://panel.umitylmz.com/fix-issue/abc123")
+	state, err := profileStateFor(context.Background(), deviceID, "com.example.vidi.profile")
 	require.NoError(t, err)
-	var out struct {
-		PayloadType       string
-		PayloadIdentifier string
-		PayloadContent    []map[string]interface{}
-	}
-	require.NoError(t, plistUnmarshal(profile, &out))
-	assert.Equal(t, "Configuration", out.PayloadType)
-	assert.Equal(t, "com.vidi.repair.webclip", out.PayloadIdentifier)
-	require.Len(t, out.PayloadContent, 1)
-	clip := out.PayloadContent[0]
-	assert.Equal(t, "com.apple.webClip.managed", clip["PayloadType"])
-	assert.Equal(t, "Vidi", clip["Label"])
-	assert.Equal(t, true, clip["FullScreen"])
-	assert.Equal(t, true, clip["Precomposed"])
-	assert.Equal(t, false, clip["IsRemovable"])
-	assert.Equal(t, "https://panel.umitylmz.com/fix-issue/abc123", clip["URL"])
-	assert.NotContains(t, clip["URL"], "app-settings:")
-	icon, _ := clip["Icon"].([]byte)
-	assert.NotEmpty(t, icon, "Web Clip must embed a square PNG icon")
-}
-
-func TestWebClipIcon_IsSquarePNG(t *testing.T) {
-	icon, err := webClipIconPNG()
-	require.NoError(t, err)
-	require.True(t, len(icon) > 100)
-	// PNG magic bytes.
-	assert.True(t, bytesHasPrefix(icon, []byte{0x89, 'P', 'N', 'G'}))
-	// 180x180 from the IHDR chunk.
-	ihdr := icon[16:24]
-	assert.Equal(t, []byte{0x00, 0x00, 0x00, 0xB4}, ihdr[:4], "width 180")
-	assert.Equal(t, []byte{0x00, 0x00, 0x00, 0xB4}, ihdr[4:], "height 180")
-}
-
-func bytesHasPrefix(b, prefix []byte) bool {
-	if len(b) < len(prefix) {
-		return false
-	}
-	for i := range prefix {
-		if b[i] != prefix[i] {
-			return false
-		}
-	}
-	return true
+	assert.Equal(t, profileStateCurrent, state)
 }
 
 // ── Repair tokens ────────────────────────────────────────────────────────────
@@ -259,41 +138,6 @@ func TestRepairToken_RandomScoped(t *testing.T) {
 	assert.NotEqual(t, token, token2)
 	// Stored hash is not the raw token.
 	assert.NotEqual(t, repairTokenHash(token), token)
-}
-
-func TestRepairToken_ReusesActiveWebClipCommand(t *testing.T) {
-	deviceID := uuid.New()
-	token := strings.Repeat("a", 43)
-	profile, err := buildRepairWebClipProfile("https://panel.umitylmz.com/fix-issue/" + token)
-	require.NoError(t, err)
-	command := InstallProfileCommandPlist(profile)
-	old := db.Pool
-	db.Pool = &MockDB{
-		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			switch {
-			case strings.Contains(sql, "FROM mdm_commands"):
-				return &MockRow{ScanFunc: func(dest ...any) error {
-					*dest[0].(*string) = string(command)
-					return nil
-				}}
-			case strings.Contains(sql, "FROM repair_tokens"):
-				return &MockRow{ScanFunc: func(dest ...any) error {
-					*dest[0].(*bool) = false
-					*dest[1].(**time.Time) = nil
-					return nil
-				}}
-			}
-			return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
-		},
-		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-			return pgconn.NewCommandTag("UPDATE 0"), nil
-		},
-	}
-	defer func() { db.Pool = old }()
-
-	got, err := getOrCreateRepairToken(context.Background(), deviceID)
-	require.NoError(t, err)
-	assert.Equal(t, token, got)
 }
 
 func TestRepairToken_VerifyValidAndCrossDeviceRejected(t *testing.T) {
@@ -396,7 +240,7 @@ func TestFixIssuePageEmbedsVerifiedToken(t *testing.T) {
 					return nil
 				}}
 			}
-			if strings.Contains(sql, "FROM mdm_profiles") {
+			if strings.Contains(sql, "FROM devices WHERE id") {
 				return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
 			}
 			return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
@@ -415,26 +259,6 @@ func TestFixIssuePageEmbedsVerifiedToken(t *testing.T) {
 	assert.NotContains(t, rec.Body.String(), "<style>")
 	assert.Equal(t, "no-referrer", rec.Header().Get("Referrer-Policy"))
 	assert.Contains(t, rec.Header().Get("Content-Security-Policy"), "script-src 'self'")
-}
-
-func TestFixIssueStaticAssetsAreSameOriginAndCredentialFree(t *testing.T) {
-	r := chi.NewRouter()
-	r.Get("/fix-issue/static/{asset}", HandleFixIssueStatic)
-	for _, tc := range []struct {
-		path string
-		mime string
-	}{
-		{path: "/fix-issue/static/vidi.css", mime: "text/css"},
-		{path: "/fix-issue/static/vidi.js", mime: "text/javascript"},
-	} {
-		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
-		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, req)
-		assert.Equal(t, http.StatusOK, rec.Code)
-		assert.Contains(t, rec.Header().Get("Content-Type"), tc.mime)
-		assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
-		assert.NotContains(t, rec.Body.String(), "data-repair-token")
-	}
 }
 
 func TestFixIssueApiRequiresHeaderToken(t *testing.T) {
@@ -503,4 +327,24 @@ func TestFixIssueJob_ScopedToOwnDevice(t *testing.T) {
 	// the mock's device; the mock returns the same device for the token and
 	// the job, so this asserts the scoping guard accepts the match.
 	assert.NotEqual(t, http.StatusUnauthorized, rec.Code)
+}
+
+func TestFixIssueStaticAssetsAreSameOriginAndCredentialFree(t *testing.T) {
+	r := chi.NewRouter()
+	r.Get("/fix-issue/static/{asset}", HandleFixIssueStatic)
+	for _, tc := range []struct {
+		path string
+		mime string
+	}{
+		{path: "/fix-issue/static/vidi.css", mime: "text/css"},
+		{path: "/fix-issue/static/vidi.js", mime: "text/javascript"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Contains(t, rec.Header().Get("Content-Type"), tc.mime)
+		assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+		assert.NotContains(t, rec.Body.String(), "data-repair-token")
+	}
 }

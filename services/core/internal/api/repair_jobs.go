@@ -199,12 +199,7 @@ func reconcileRepairJob(ctx context.Context, deviceID uuid.UUID) error {
 			return err
 		}
 		if state == profileStateMissing || state == profileStateOutdated {
-			repairURL, err := repairURLForDevice(ctx, deviceID)
-			if err != nil {
-				_ = updateRepairJob(ctx, jobID, RepairStatusError, "repair URL failed")
-				return err
-			}
-			command, err := InstallProfileCommandPlistOrBuild(desired, repairURL)
+			command, err := InstallProfileCommandPlistOrBuild(desired)
 			if err != nil {
 				_ = updateRepairJob(ctx, jobID, RepairStatusError, "profile build failed")
 				return err

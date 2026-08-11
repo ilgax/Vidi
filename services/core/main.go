@@ -206,9 +206,9 @@ func main() {
 	// Enrollment — no auth; short-lived token is the credential
 	r.Post("/api/mdm/enroll", api.WithRateLimit(api.RateLimitIP(enrollLimiter), api.HandleEnroll))
 
-	// Public Fix Issue page (Web Clip target) + device-scoped repair API.
-	// The browser's repair token is the only credential; NanoMDM stays
-	// server-side. Rate limiting is keyed on the Web Clip token or its path.
+	// Public Fix Issue page + device-scoped repair API. The browser's repair
+	// token is the only credential; NanoMDM stays server-side. Rate limiting
+	// is keyed on the repair token or its path.
 	repairLimiter := api.NewDeviceRateLimiter(10, 20)
 	r.Get("/fix-issue/static/{asset}", api.HandleFixIssueStatic)
 	r.Group(func(r chi.Router) {

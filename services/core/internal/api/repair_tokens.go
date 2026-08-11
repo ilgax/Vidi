@@ -104,9 +104,9 @@ func verifyRepairToken(raw string) (uuid.UUID, bool, error) {
 }
 
 // getOrCreateRepairToken returns the active token embedded in the latest
-// persisted Web Clip command when it can be recovered, or creates a new token
-// when no active Web Clip credential exists. Rebuilding the same profile must
-// not revoke the URL that is already on the device.
+// persisted InstallProfile command when it can be recovered, or creates a
+// new token when no active credential exists. Rebuilding the same profile
+// must not revoke the URL that is already on the device.
 func getOrCreateRepairToken(ctx context.Context, deviceID uuid.UUID) (string, error) {
 	var token string
 	err := withDBTransaction(ctx, func(exec sqlExecutor) error {
@@ -137,23 +137,19 @@ func getOrCreateRepairToken(ctx context.Context, deviceID uuid.UUID) (string, er
 	return token, nil
 }
 
-func recoverRepairTokenFromCommand(ctx context.Context, deviceID uuid.UUID) (string, error) {
-	return recoverRepairTokenFromExecutor(ctx, dbForContext(ctx), deviceID)
-}
-
 func recoverRepairTokenFromExecutor(ctx context.Context, exec sqlExecutor, deviceID uuid.UUID) (string, error) {
 	var commandPlist string
 	err := exec.QueryRow(ctx,
 		`SELECT plist FROM mdm_commands
 		 WHERE device_id = $1 AND purpose = $2
 		 ORDER BY created_at DESC LIMIT 1`,
-		deviceID, CommandPurposeWebClipInstall,
+		deviceID, CommandPurposeInstallProfile,
 	).Scan(&commandPlist)
 	if err == pgx.ErrNoRows {
 		return "", nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("read persisted Web Clip command: %w", err)
+		return "", fmt.Errorf("read persisted InstallProfile command: %w", err)
 	}
 	if commandPlist == "" {
 		return "", nil
@@ -193,7 +189,7 @@ func recoverRepairTokenFromExecutor(ctx context.Context, exec sqlExecutor, devic
 		return "", nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("verify persisted Web Clip token: %w", err)
+		return "", fmt.Errorf("verify persisted InstallProfile token: %w", err)
 	}
 	if revoked || (expiresAt != nil && expiresAt.Before(time.Now())) {
 		return "", nil

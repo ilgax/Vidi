@@ -426,9 +426,6 @@ func runIOSPostEnrollmentReconcile(ctx context.Context, deviceID uuid.UUID, enro
 	if err := retryIOSBootstrap(ctx, deviceID, enrollmentID); err != nil {
 		slog.Warn("mdm post-enrollment: iOS bootstrap did not complete", "source", source, "device_id", deviceID, "enrollment_id", enrollmentID, "err", err)
 	}
-	if err := retryWebClipInstallation(ctx, deviceID, enrollmentID); err != nil {
-		slog.Warn("mdm post-enrollment: web clip installation did not complete", "source", source, "device_id", deviceID, "enrollment_id", enrollmentID, "err", err)
-	}
 }
 
 // scheduleIOSPostEnrollmentReconcile runs the shared bounded recovery path for
@@ -505,18 +502,20 @@ func bootstrapCommandSeen(ctx context.Context, deviceID uuid.UUID, requestType, 
 	return seen, nil
 }
 
+var retryBootstrapFunc = ensureIOSBootstrap
+
 func retryIOSBootstrap(ctx context.Context, deviceID uuid.UUID, enrollmentID string) error {
 	var lastErr error
-	for attempt, delay := range webClipRetryDelays {
-		if err := waitForWebClipRetry(ctx, delay); err != nil {
+	for attempt, delay := range bootstrapRetryDelays {
+		if err := waitForMDMRetry(ctx, delay); err != nil {
 			return err
 		}
-		err := ensureIOSBootstrap(ctx, deviceID, enrollmentID)
+		err := retryBootstrapFunc(ctx, deviceID, enrollmentID)
 		if err == nil {
 			return nil
 		}
 		lastErr = err
-		if !errors.Is(err, errTransientNanoEnqueue) || attempt == len(webClipRetryDelays)-1 {
+		if !errors.Is(err, errTransientNanoEnqueue) || attempt == len(bootstrapRetryDelays)-1 {
 			return err
 		}
 		slog.Warn("mdm tokenupdate: retrying transient iOS bootstrap", "device_id", deviceID, "attempt", attempt+2)
@@ -524,48 +523,9 @@ func retryIOSBootstrap(ctx context.Context, deviceID uuid.UUID, enrollmentID str
 	return lastErr
 }
 
-// ensureWebClipInstalled enqueues the Web Clip profile for a freshly
-// enrolled device unless an equivalent install is already in flight. It
-// returns enqueue errors so the bounded retry wrapper can distinguish
-// transient NanoMDM failures from permanent command errors.
-func ensureWebClipInstalled(ctx context.Context, deviceID uuid.UUID, enrollmentID string) error {
-	exists, err := pendingCommandExists(ctx, deviceID, CommandPurposeWebClipInstall, "com.vidi.repair.webclip")
-	if err != nil {
-		return err
-	}
-	if exists {
-		return nil
-	}
-	state, err := profileStateFor(ctx, deviceID, "com.vidi.repair.webclip")
-	if err != nil {
-		return err
-	}
-	if state == profileStateCurrent {
-		// A current profile already carries the repair URL. Keep it stable
-		// across repeated TokenUpdate events; only rebuild when the stored
-		// capability is no longer active.
-		if token, err := recoverRepairTokenFromCommand(ctx, deviceID); err != nil || token != "" {
-			return err
-		}
-	}
-	repairURL, err := repairURLForDevice(ctx, deviceID)
-	if err != nil {
-		return err
-	}
-	desired := desiredProfiles()[0]
-	command, err := InstallProfileCommandPlistOrBuild(desired, repairURL)
-	if err != nil {
-		return err
-	}
-	if _, err := enqueueCommand(ctx, deviceID, enrollmentID, command, desired.Purpose, desired.Identifier); err != nil {
-		return err
-	}
-	return nil
-}
+var bootstrapRetryDelays = []time.Duration{0, 2 * time.Second, 10 * time.Second, 30 * time.Second}
 
-var webClipRetryDelays = []time.Duration{0, 2 * time.Second, 10 * time.Second, 30 * time.Second}
-
-var waitForWebClipRetry = func(ctx context.Context, delay time.Duration) error {
+var waitForMDMRetry = func(ctx context.Context, delay time.Duration) error {
 	if delay <= 0 {
 		return nil
 	}
@@ -577,27 +537,6 @@ var waitForWebClipRetry = func(ctx context.Context, delay time.Duration) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-}
-
-var ensureWebClipInstalledFunc = ensureWebClipInstalled
-
-func retryWebClipInstallation(ctx context.Context, deviceID uuid.UUID, enrollmentID string) error {
-	var lastErr error
-	for attempt, delay := range webClipRetryDelays {
-		if err := waitForWebClipRetry(ctx, delay); err != nil {
-			return err
-		}
-		err := ensureWebClipInstalledFunc(ctx, deviceID, enrollmentID)
-		if err == nil {
-			return nil
-		}
-		lastErr = err
-		if !errors.Is(err, errTransientNanoEnqueue) || attempt == len(webClipRetryDelays)-1 {
-			return err
-		}
-		slog.Warn("mdm tokenupdate: retrying transient web clip enqueue", "device_id", deviceID, "attempt", attempt+2)
-	}
-	return lastErr
 }
 
 func handleConnect(ctx context.Context, udid string) (iosConnectContact, error) {
