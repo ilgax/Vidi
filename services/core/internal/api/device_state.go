@@ -77,15 +77,6 @@ func dnsStatus(now time.Time, lastDNS *time.Time) string {
 	return dnsStatusSilent
 }
 
-// dnsSilentNow reports whether the last accepted DNS query is older than the
-// DNS silence threshold. Callers must additionally respect monitored hours.
-func dnsSilentNow(now time.Time, lastDNS *time.Time) bool {
-	if lastDNS == nil {
-		return true
-	}
-	return now.Sub(*lastDNS) >= dnsSilenceDuration
-}
-
 // ── Offline alert lifecycle ───────────────────────────────────────────────────
 //
 // A device becomes management-offline after DEVICE_OFFLINE_THRESHOLD without
