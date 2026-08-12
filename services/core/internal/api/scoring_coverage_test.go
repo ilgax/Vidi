@@ -271,10 +271,10 @@ func TestIsDeviceSilent_DegradedDNSProtectionIsNotSilent(t *testing.T) {
 				if !strings.Contains(sql, "last_dns_at") {
 					t.Fatalf("unexpected silence query: %s", sql)
 				}
-				*dest[0].(**time.Time) = nil                    // no recent Vidi DNS
-				*dest[1].(*bool) = false                        // not fresh
-				*dest[2].(**time.Time) = nil                    // no recovery grace
-				*dest[3].(*bool) = true                         // degraded reported
+				*dest[0].(**time.Time) = nil // no recent Vidi DNS
+				*dest[1].(*bool) = false     // not fresh
+				*dest[2].(**time.Time) = nil // no recovery grace
+				*dest[3].(*bool) = true      // degraded reported
 				return nil
 			}}
 		},

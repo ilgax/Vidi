@@ -28,7 +28,7 @@ type ProtectionHealth struct {
 	// (emergency underlying-network fallback). Old clients omit the field;
 	// empty means the device never reported it and legacy semantics apply.
 	DNSProtection string `json:"dns_protection,omitempty"`
-	Overall        string `json:"overall"`
+	Overall       string `json:"overall"`
 }
 
 const (
