@@ -149,7 +149,9 @@ func HandleIntegrityVerify(w http.ResponseWriter, r *http.Request) {
 			ErrorCategory: integrity.ErrCatGoogleUnavailable,
 			ErrorMessage:  "play integrity is not configured on the server",
 		}
-		_ = integrity.PersistResult(r.Context(), deviceID, result)
+		if persistErr := integrity.PersistResult(r.Context(), deviceID, result); persistErr != nil {
+			slog.Error("integrity: persist unavailable result failed", "device_id", deviceID, "err", persistErr)
+		}
 		writeJSON(w, http.StatusServiceUnavailable, integrityVerifyResponse{State: result.State})
 		slog.Warn("integrity: verification requested but server is not configured", "device_id", deviceID)
 		return
@@ -164,6 +166,8 @@ func HandleIntegrityVerify(w http.ResponseWriter, r *http.Request) {
 	persistErr := integrity.PersistResult(r.Context(), deviceID, result)
 	if persistErr != nil {
 		slog.Error("integrity: persist failed", "device_id", deviceID, "err", persistErr)
+		http.Error(w, "integrity verification persistence unavailable", http.StatusServiceUnavailable)
+		return
 	}
 
 	switch {

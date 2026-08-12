@@ -75,10 +75,6 @@ type Challenge struct {
 
 var challenges sync.Map // challenge string -> Challenge
 
-// pool resolves the live database handle at call time so tests that replace
-// db.Pool before invoking the API see the replacement.
-var pool = db.Pool
-
 // DefaultChallengeTTL is the TTL used by IssueChallenge.
 func DefaultChallengeTTL() time.Duration { return ChallengeTTL }
 
@@ -262,6 +258,12 @@ func (p *Payload) HasStrongIntegrity() bool {
 
 // ── Store ─────────────────────────────────────────────────────────────────────
 
+// ErrPersistenceUnavailable means Core has not initialized its application
+// database pool yet. Integrity verification is informational, but silently
+// dropping a verified observation makes the dashboard permanently stale and
+// prevents the client from retrying persistence.
+var ErrPersistenceUnavailable = errors.New("integrity persistence database unavailable")
+
 // VerifyResult is the server-derived integrity state for one device.
 type VerifyResult struct {
 	State                   string
@@ -280,10 +282,12 @@ type VerifyResult struct {
 // last verification failed while still keeping the last successful state
 // visible through the dedicated last_success columns.
 func PersistResult(ctx context.Context, deviceID uuid.UUID, r VerifyResult) error {
-	// Persistence is best-effort and never fatal: a missing pool (tests,
-	// startup race) must not crash the verification path.
-	if pool == nil {
-		return nil
+	// Resolve db.Pool at call time. db.Init assigns it after package
+	// initialization, so caching it in a package variable would permanently
+	// retain the nil startup value.
+	livePool := db.Pool
+	if livePool == nil {
+		return ErrPersistenceUnavailable
 	}
 	payload, err := json.Marshal(struct {
 		AppRecognition          string   `json:"app_recognition_verdict,omitempty"`
@@ -305,7 +309,7 @@ func PersistResult(ctx context.Context, deviceID uuid.UUID, r VerifyResult) erro
 	}
 
 	if r.SucceededAt != nil {
-		_, err = pool.Exec(ctx,
+		commandTag, err := livePool.Exec(ctx,
 			`UPDATE devices
 			 SET integrity_state = $1,
 			     integrity_verdict_json = $2,
@@ -316,10 +320,16 @@ func PersistResult(ctx context.Context, deviceID uuid.UUID, r VerifyResult) erro
 			 WHERE id = $5`,
 			r.State, payload, r.AttemptedAt, r.SucceededAt, deviceID,
 		)
-		return err
+		if err != nil {
+			return err
+		}
+		if rows := commandTag.RowsAffected(); rows != 1 {
+			return fmt.Errorf("persist integrity result for device %s: update affected %d rows", deviceID, rows)
+		}
+		return nil
 	}
 
-	_, err = pool.Exec(ctx,
+	commandTag, err := livePool.Exec(ctx,
 		`UPDATE devices
 		 SET integrity_state = $1,
 		     integrity_verdict_json = $2,
@@ -329,7 +339,13 @@ func PersistResult(ctx context.Context, deviceID uuid.UUID, r VerifyResult) erro
 		 WHERE id = $6`,
 		r.State, payload, r.AttemptedAt, r.ErrorCategory, r.ErrorMessage, deviceID,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	if rows := commandTag.RowsAffected(); rows != 1 {
+		return fmt.Errorf("persist integrity result for device %s: update affected %d rows", deviceID, rows)
+	}
+	return nil
 }
 
 // ── Live Google decoder ───────────────────────────────────────────────────────
