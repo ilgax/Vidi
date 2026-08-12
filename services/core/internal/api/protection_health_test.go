@@ -101,7 +101,7 @@ func TestPersistProtectionHealthCreatesAndDeduplicatesAlert(t *testing.T) {
 			call++
 			if call == 1 {
 				return &MockRow{ScanFunc: func(dest ...any) error {
-					*dest[0].(*uuid.UUID) = args[3].(uuid.UUID)
+					*dest[0].(*uuid.UUID) = args[4].(uuid.UUID)
 					return nil
 				}}
 			}
@@ -322,5 +322,69 @@ func TestProtectionHealthWebSocketCreateUpdateAndResolveEvents(t *testing.T) {
 	if resolvedData["id"] != alertID.String() ||
 		resolvedData["type"] != protectionAlertType {
 		t.Fatalf("unexpected resolved event data: %#v", resolvedData)
+	}
+}
+
+// The recovery grace must be stamped transition-only: the SQL may only set
+// dns_monitoring_resumed_at when the persisted health previously carried
+// dns_protection = degraded, and it must never be touched by a plain
+// monitoring heartbeat.
+func TestPersistProtectionHealthStampsRecoveryGraceOnlyOnTransition(t *testing.T) {
+	old := db.Pool
+	t.Cleanup(func() { db.Pool = old })
+	deviceID := uuid.New()
+	reportedAt := time.Now().UTC()
+
+	health := healthyProtection()
+	health.VPN = "inactive" // overall degraded (not DNS-related)
+	if err := health.normalize(); err != nil {
+		t.Fatal(err)
+	}
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, args ...any) pgx.Row {
+			if !strings.Contains(sql, "dns_monitoring_resumed_at") {
+				t.Fatalf("persistence must carry the recovery grace stamp: %s", sql)
+			}
+			if !strings.Contains(sql, "protection_health->>'dns_protection'") {
+				t.Fatalf("grace must be transition-only (degraded->monitored): %s", sql)
+			}
+			if !strings.Contains(sql, "'degraded'") {
+				t.Fatalf("grace CASE must key on degraded DNS protection: %s", sql)
+			}
+			// args: $1 payload, $2 reportedAt, $3 deviceID, $4 reportedAt
+			if _, ok := args[3].(time.Time); !ok {
+				t.Fatalf("expected the reportedAt arg at index 3, got %T", args[3])
+			}
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				*dest[0].(*uuid.UUID) = uuid.New()
+				return nil
+			}}
+		},
+	}
+	if _, err := persistProtectionHealth(context.Background(), deviceID, health, reportedAt); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The monitor model accepts old clients that omit dns_protection entirely:
+// normalization must not reject an empty field and overall must stay
+// healthy under legacy semantics.
+func TestProtectionHealthDNSPprotectionOptionalForOldClients(t *testing.T) {
+	health := healthyProtection()
+	if err := health.normalize(); err != nil {
+		t.Fatalf("legacy payload without dns_protection must normalize, got %v", err)
+	}
+	if health.Overall != "healthy" {
+		t.Fatalf("legacy payload must stay healthy, got %s", health.Overall)
+	}
+	// Explicit degraded DNS fallback forces overall degraded even when
+	// everything else is intact — unfiltered traffic is never healthy.
+	degraded := healthyProtection()
+	degraded.DNSProtection = dnsProtectionDegraded
+	if err := degraded.normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if degraded.Overall != "degraded" {
+		t.Fatalf("dns_protection=degraded must force overall degraded, got %s", degraded.Overall)
 	}
 }

@@ -40,6 +40,7 @@
     "dns_status": {
       "active": "DNS active",
       "silent": "DNS silent",
+      "degraded": "DNS degraded",
       "unknown": "DNS no data"
     },
     "ip_types": {

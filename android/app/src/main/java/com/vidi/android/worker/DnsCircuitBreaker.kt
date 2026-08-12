@@ -1,0 +1,311 @@
+package com.vidi.android.worker
+
+/**
+ * Monotonic clock source. Production uses SystemClock.elapsedRealtime();
+ * tests inject a fake. Circuit rules (the 10-second failure window) must
+ * NEVER depend on wall-clock time, which can jump.
+ */
+internal fun interface MonotonicClock {
+    fun elapsedMillis(): Long
+}
+
+/**
+ * Thread-safe DNS circuit breaker for monitored DNS fail-open.
+ *
+ * States:
+ *
+ *  MONITORED  — every user DNS query goes to Vidi DoH; failures accumulate
+ *               per the opening rule below. Fail-closed (SERVFAIL) before
+ *               the circuit opens.
+ *
+ *  DEGRADED   — user DNS goes straight to the Android underlying-network
+ *               resolver (no Vidi attempt, no per-query timeout). A single
+ *               service-lifetime probe loop re-probes Vidi every 30s.
+ *
+ *  RECOVERING — two consecutive successful probes have been observed; a
+ *               single real user query becomes the recovery trial through
+ *               Vidi. Other concurrent queries keep using fallback.
+ *
+ * Opening rule (BOTH required):
+ *   - at least [OPEN_FAILURE_COUNT] consecutive eligible failures
+ *   - now - firstEligibleFailureElapsed >= [OPEN_FAILURE_WINDOW_MS]
+ *
+ * Rules enforced here:
+ *   - success (valid DNS response incl. NXDOMAIN) resets the sequence
+ *   - FailClosed (non-408 4xx, missing identity) resets the sequence and
+ *     never opens; if already DEGRADED/RECOVERING it disables fallback
+ *     immediately (revocation must not be bypassed by temporary degraded
+ *     mode)
+ *   - 429 NEVER opens the circuit
+ *   - CancellationException never counts (handled by callers; not fed here)
+ *   - probe successes: 1 -> remain DEGRADED, 2 consecutive -> RECOVERING
+ *   - probe eligible failure resets recovery successes, remains DEGRADED
+ *   - network changes only re-arm probing; they never directly mark Vidi
+ *     healthy
+ */
+internal class DnsCircuitBreaker(
+    private val clock: MonotonicClock,
+) {
+    enum class State {
+        MONITORED,
+        DEGRADED,
+        RECOVERING,
+    }
+
+    @Volatile
+    var state: State = State.MONITORED
+        private set
+
+    @Volatile
+    private var consecutiveEligibleFailures = 0
+
+    @Volatile
+    private var recoverySuccesses = 0
+
+    /** True while a recovery trial (real user query) is in flight. */
+    @Volatile
+    private var recoveryTrialInFlight = false
+
+    /** Coarse reason of the failure that opened the circuit (no domains). */
+    @Volatile
+    var lastEligibleReason: FailOpenEligibleReason? = null
+        private set
+
+    @Volatile
+    var degradedSinceElapsed: Long = 0L
+        private set
+
+    /** Monotonic time of the last probe schedule reset (probe cadence). */
+    @Volatile
+    private var lastProbeElapsed = 0L
+
+    /** Monotonic time of the active network candidate change or probe re-arm. */
+    @Volatile
+    private var lastNetworkChangeElapsed = 0L
+
+    /** Monotonic time of the first eligible failure in the current sequence. */
+    @Volatile
+    private var firstEligibleFailureElapsed = 0L
+
+    /** Aggregate diagnostics: number of fallback queries (no domains). */
+    private val fallbackQueryCount = java.util.concurrent.atomic.AtomicLong(0)
+
+    fun fallbackQueryCount(): Long = fallbackQueryCount.get()
+
+    companion object {
+        const val OPEN_FAILURE_COUNT = 3
+        const val OPEN_FAILURE_WINDOW_MS = 10_000L
+        const val PROBE_INTERVAL_MS = 30_000L
+        const val RECOVERY_PROBE_SUCCESSES_REQUIRED = 2
+    }
+
+    private val lock = Object()
+
+    // ── User query outcomes (MONITORED + RECOVERING trial) ─────────────────
+
+    /**
+     * Feed the outcome of a Vidi DoH call made for a real user DNS query in
+     * MONITORED state, or for the single RECOVERING trial.
+     * Returns the state the caller should serve the query with:
+     * null means "use the Vidi response / SERVFAIL normally".
+     */
+    fun onUserVidiOutcome(outcome: DohCallOutcome): State {
+        val current = synchronized(lock) {
+            when (outcome) {
+                is DohCallOutcome.Success -> {
+                    resetFailureSequenceLocked()
+                    if (state == State.RECOVERING) {
+                        // The recovery trial succeeded: normal monitored DNS
+                        // is confirmed with real user activity.
+                        transitionLocked(State.MONITORED)
+                        recoverySuccesses = 0
+                        recoveryTrialInFlight = false
+                    }
+                }
+                is DohCallOutcome.EligibleInfrastructure -> {
+                    if (state == State.DEGRADED) {
+                        // Outstanding Vidi calls that failed while degraded do
+                        // not open anything; fallback already serves the user.
+                        return@synchronized state
+                    }
+                    recordEligibleFailureLocked(outcome.reason)
+                    if (state == State.RECOVERING) {
+                        // The recovery trial failed with infrastructure
+                        // trouble: back to DEGRADED, drop recovery count.
+                        recoverySuccesses = 0
+                        recoveryTrialInFlight = false
+                        transitionLocked(State.DEGRADED)
+                        return@synchronized state
+                    }
+                }
+                is DohCallOutcome.FailClosed -> {
+                    // Permanent/security 4xx or missing identity: reset the
+                    // sequence. If we were degraded/recovering, disable
+                    // fallback immediately — a revoked/removed device must
+                    // not keep resolving unfiltered DNS.
+                    resetFailureSequenceLocked()
+                    recoverySuccesses = 0
+                    recoveryTrialInFlight = false
+                    if (state != State.MONITORED) {
+                        transitionLocked(State.MONITORED)
+                    }
+                }
+            }
+            state
+        }
+        return current
+    }
+
+    // ── DEGRADED behavior ───────────────────────────────────────────────────
+
+    /**
+     * True when a user query should go straight to fallback: DEGRADED, plus
+     * RECOVERING while the single recovery trial owns the Vidi path (other
+     * concurrent queries must not pile onto Vidi or re-timeout the user).
+     */
+    fun shouldUseFallback(): Boolean {
+        synchronized(lock) {
+            return state == State.DEGRADED || state == State.RECOVERING
+        }
+    }
+
+    /**
+     * Whether this query may become the single recovery trial. Exactly one
+     * claim succeeds; other concurrent queries keep using fallback.
+     */
+    fun tryClaimRecoveryTrial(): Boolean {
+        return synchronized(lock) {
+            if (state != State.RECOVERING || recoveryTrialInFlight) {
+                return@synchronized false
+            }
+            recoveryTrialInFlight = true
+            true
+        }
+    }
+
+    fun cancelRecoveryTrial() {
+        synchronized(lock) {
+            recoveryTrialInFlight = false
+        }
+    }
+
+    fun recordFallbackQuery() {
+        fallbackQueryCount.incrementAndGet()
+    }
+
+    // ── Probes ──────────────────────────────────────────────────────────────
+
+    /**
+     * Feed a background probe outcome while DEGRADED. Two consecutive probe
+     * successes move to RECOVERING; an eligible probe failure resets the
+     * count; a FailClosed probe disables fallback immediately.
+     */
+    fun onProbeOutcome(outcome: DohCallOutcome): State {
+        synchronized(lock) {
+            if (state == State.MONITORED) return state
+            when (outcome) {
+                is DohCallOutcome.Success -> {
+                    recoverySuccesses++
+                    if (recoverySuccesses >= RECOVERY_PROBE_SUCCESSES_REQUIRED) {
+                        recoverySuccesses = 0
+                        transitionLocked(State.RECOVERING)
+                    }
+                }
+                is DohCallOutcome.EligibleInfrastructure -> {
+                    recoverySuccesses = 0
+                    lastEligibleReason = outcome.reason
+                }
+                is DohCallOutcome.FailClosed -> {
+                    // Permanent rejection: leave degraded mode and fail
+                    // closed. The heartbeat/404 flow handles removal.
+                    recoverySuccesses = 0
+                    recoveryTrialInFlight = false
+                    transitionLocked(State.MONITORED)
+                }
+            }
+            return state
+        }
+    }
+
+    fun shouldProbeNow(nowElapsed: Long): Boolean {
+        synchronized(lock) {
+            if (state == State.MONITORED) return false
+            return nowElapsed - lastProbeElapsed >= PROBE_INTERVAL_MS
+        }
+    }
+
+    /** Records that a probe was performed so the 30s cadence is enforced. */
+    fun markProbePerformed(nowElapsed: Long) {
+        synchronized(lock) {
+            lastProbeElapsed = nowElapsed
+        }
+    }
+
+    // ── Lifecycle / network ─────────────────────────────────────────────────
+
+    /** Network change: re-arm probing. NEVER marks Vidi healthy directly. */
+    fun onNetworkChange() {
+        synchronized(lock) {
+            if (state != State.MONITORED) {
+                // Reset the probe schedule so a probe runs promptly on the
+                // new network, then settles back to the 30s cadence.
+                lastProbeElapsed = clock.elapsedMillis() - PROBE_INTERVAL_MS
+            }
+        }
+    }
+
+    /** Full service/process restart: begin believing Vidi is reachable. */
+    fun resetToMonitored() {
+        synchronized(lock) {
+            transitionLocked(State.MONITORED)
+            consecutiveEligibleFailures = 0
+            firstEligibleFailureElapsed = 0L
+            recoverySuccesses = 0
+            recoveryTrialInFlight = false
+            lastEligibleReason = null
+        }
+    }
+
+    fun currentState(): State = state
+
+    private fun recordEligibleFailureLocked(reason: FailOpenEligibleReason) {
+        val now = clock.elapsedMillis()
+        if (firstEligibleFailureElapsed == 0L) {
+            firstEligibleFailureElapsed = now
+        }
+        consecutiveEligibleFailures++
+        lastEligibleReason = reason
+
+        val windowMet = now - firstEligibleFailureElapsed >= OPEN_FAILURE_WINDOW_MS
+        if (state == State.MONITORED &&
+            consecutiveEligibleFailures >= OPEN_FAILURE_COUNT &&
+            windowMet
+        ) {
+            transitionLocked(State.DEGRADED)
+        }
+        // In RECOVERING, a failure already transitions back to DEGRADED
+        // above; this function is only called for MONITORED/DEGRADED paths.
+    }
+
+    private fun resetFailureSequenceLocked() {
+        consecutiveEligibleFailures = 0
+        firstEligibleFailureElapsed = 0L
+    }
+
+    private fun transitionLocked(next: State) {
+        val previous = state
+        if (previous == next) return
+        state = next
+        if (next == State.DEGRADED) {
+            degradedSinceElapsed = clock.elapsedMillis()
+            // Fire the first probe promptly: mark the previous probe as
+            // overdue so shouldProbeNow() is immediately true; the loop then
+            // settles into the 30s cadence via markProbePerformed().
+            lastProbeElapsed = degradedSinceElapsed - PROBE_INTERVAL_MS
+        }
+        onTransition(previous, next)
+    }
+
+    /** Invoked on every state transition (intended for state-flow updates). */
+    var onTransition: (State, State) -> Unit = { _, _ -> }
+}

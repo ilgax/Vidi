@@ -40,6 +40,7 @@
     "dns_status": {
       "active": "DNS aktif",
       "silent": "DNS sessiz",
+      "degraded": "DNS zayıfladı",
       "unknown": "DNS veri yok"
     },
     "ip_types": {

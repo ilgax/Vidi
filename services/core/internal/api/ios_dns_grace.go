@@ -16,6 +16,17 @@ type dnsGraceInfo struct {
 type dnsActivityInfo struct {
 	lastActivity *time.Time
 	fresh        bool
+
+	// True when the device's persisted Android protection health reports
+	// emergency DNS fallback (dns_protection = degraded). While degraded,
+	// missing Vidi DNS logs must not be treated as DNS silence.
+	degraded bool
+
+	// dns_monitoring_resumed_at: server-side recovery grace set only when
+	// persisted protection health transitions degraded -> monitored. While
+	// set and recent, DNS activity counts as fresh so an async logging race
+	// after recovery is never misread as silence.
+	resumedAt *time.Time
 }
 
 func loadDNSGraceInfo(ctx context.Context, deviceID uuid.UUID) (dnsGraceInfo, error) {
@@ -30,16 +41,27 @@ func loadDNSGraceInfo(ctx context.Context, deviceID uuid.UUID) (dnsGraceInfo, er
 // and teacher-facing iOS status. DNS activity is tracked by last_dns_at,
 // which every accepted DNS query refreshes independently of management
 // contact. The DNS-silence threshold is a fixed 2h window, never the legacy
-// per-device grace_period_mins.
+// per-device grace_period_mins. The deterministic recovery grace
+// (dns_monitoring_resumed_at) also counts as fresh, and the explicit
+// emergency-fallback flag (protection_health.dns_protection = degraded)
+// marks the device as not-silent-by-definition.
 func loadRecentDNSActivity(ctx context.Context, deviceID uuid.UUID) (dnsActivityInfo, error) {
 	var activity dnsActivityInfo
 	err := dbForContext(ctx).QueryRow(ctx,
 		`SELECT last_dns_at, COALESCE(
 			last_dns_at > now() - $2::interval,
 			false
-		) FROM devices WHERE id = $1`,
+		), dns_monitoring_resumed_at,
+			COALESCE(protection_health->>'dns_protection', '') = 'degraded'
+		FROM devices WHERE id = $1`,
 		deviceID, dnsSilenceDuration,
-	).Scan(&activity.lastActivity, &activity.fresh)
+	).Scan(&activity.lastActivity, &activity.fresh, &activity.resumedAt, &activity.degraded)
+	if err == nil && !activity.fresh && activity.resumedAt != nil {
+		// Recovery grace has the same window as DNS silence: DNS logging is
+		// asynchronous, so the persisted transition must not be followed by
+		// an immediate silent alert before the real queries land.
+		activity.fresh = time.Since(*activity.resumedAt) < dnsSilenceDuration
+	}
 	return activity, err
 }
 

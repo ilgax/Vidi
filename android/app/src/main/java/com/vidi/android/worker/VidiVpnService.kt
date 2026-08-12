@@ -34,9 +34,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 
 internal fun runVpnRevokeActions(
     stopVpn: () -> Unit,
@@ -61,6 +58,14 @@ class VidiVpnService : VpnService() {
     companion object {
         private val _connectionState = MutableStateFlow(false)
         val connectionState: StateFlow<Boolean> = _connectionState.asStateFlow()
+
+        private val _dnsProtectionState = MutableStateFlow(DnsFailOpenController.DNS_PROTECTION_MONITORED)
+        val dnsProtectionState: StateFlow<String> = _dnsProtectionState.asStateFlow()
+
+        internal fun updateDnsProtectionState(protection: String) {
+            _dnsProtectionState.value = protection
+        }
+
         private const val NETWORK_CHECKIN_DEBOUNCE_MS = 30_000L
         const val VPN_REPAIR_CHANNEL_ID = "vidi_vpn_repair"
         const val VPN_REPAIR_NOTIFICATION_ID = 99
@@ -127,6 +132,36 @@ class VidiVpnService : VpnService() {
     // ── Tunnel-lifetime state (rebuilt on every start/restart) ─────────────
     private val lifecycle = VpnLifecycleController()
 
+    // ── Service-lifetime DNS fail-open controller (survives tunnel RESTART,
+    // reset only on full service start) ─────────────────────────────────────
+    private val connectivityManagerForController by lazy {
+        getSystemService(ConnectivityManager::class.java)
+    }
+    private val dnsFailOpenController: DnsFailOpenController by lazy {
+        DnsFailOpenController(
+            dohGateway = VidiDoHClient(
+                callFactory = { ApiClient.dnsDoHClient.newCall(it) },
+                authHeader = { cachedDeviceId },
+            ),
+            fallbackResolver = AndroidRawDnsFallbackResolver(
+                executor = java.util.concurrent.Executors.newSingleThreadExecutor(),
+            ),
+            networkProvider = UnderlyingNetworkTracker(connectivityManagerForController),
+            breaker = DnsCircuitBreaker(MonotonicClock { SystemClock.elapsedRealtime() }),
+            scope = scope,
+            onProtectionChanged = { controller ->
+                // Expose the DNS protection mode to the heartbeat health
+                // payload and expedite a heartbeat only on mode transitions
+                // (controller debounces; a single transition fires once).
+                updateDnsProtectionState(controller.currentProtection())
+                HeartbeatWorker.triggerNow(applicationContext)
+            },
+            // Emergency fallback is only legitimate while the local device
+            // identity exists; losing it while degraded disables fallback.
+            localIdentityPresent = { cachedDeviceId != null },
+        )
+    }
+
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return
@@ -135,10 +170,18 @@ class VidiVpnService : VpnService() {
             ) {
                 return
             }
+            // A physical (non-VPN) network appeared: re-arm degraded probing
+            // so a new network can be probed promptly (never directly marks
+            // Vidi healthy — the probe must still succeed).
+            dnsFailOpenController.onNetworkChange()
             val now = SystemClock.elapsedRealtime()
             if (now - lastRecoveryCheckinAt < NETWORK_CHECKIN_DEBOUNCE_MS) return
             lastRecoveryCheckinAt = now
             HeartbeatWorker.triggerNow(applicationContext)
+        }
+
+        override fun onLost(network: Network) {
+            dnsFailOpenController.onNetworkChange()
         }
     }
 
@@ -177,6 +220,12 @@ class VidiVpnService : VpnService() {
             startForeground(1, createNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(1, createNotification())
+        }
+
+        // Fresh service start (not RESTART): start DNS protection MONITORED
+        // and boot the single service-lifetime network tracker + probe loop.
+        if (intent?.action != "RESTART") {
+            dnsFailOpenController.start()
         }
 
         startVpn()
@@ -356,7 +405,10 @@ class VidiVpnService : VpnService() {
                     ipHeaderLen(packet)
                 }
                 val dnsPayload = dnsPayloadOf(packet, headerOffset)
-                val responsePayload = forwardDoH(dnsPayload)
+                // Fail-open routing: Vidi DoH in MONITORED, Android
+                // underlying-network resolver in DEGRADED, recovery trial in
+                // RECOVERING. null => fail closed (SERVFAIL).
+                val responsePayload = dnsFailOpenController.handleUserDns(dnsPayload)
                 val responsePacket = when {
                     version == 6 -> buildDnsResponseV6(
                         original = packet,
@@ -378,6 +430,10 @@ class VidiVpnService : VpnService() {
                 // stale DoH response from an old generation can never land in
                 // a newer tunnel's writer.
                 runtime.write(responsePacket)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // Tunnel shutdown/restart cancellation must never be counted
+                // as a Vidi DNS outage by the circuit breaker.
+                throw e
             } catch (e: Exception) {
                 Log.e("VidiVpn", "Error forwarding DNS", e)
             }
@@ -420,47 +476,6 @@ class VidiVpnService : VpnService() {
     private fun buildIcmpPortUnreachable(original: ByteArray, ihl: Int): ByteArray =
         PacketBuilder.buildIcmpPortUnreachable(original, ihl)
 
-    // ── DNS Forwarding ──────────────────────────────────────────────────────
-
-    private suspend fun forwardDoH(dnsPayload: ByteArray): ByteArray? {
-        val deviceId = cachedDeviceId
-            ?: deviceStore.deviceIdFlow.first()?.also { cachedDeviceId = it }
-            ?: return null
-        val baseUrl = com.vidi.android.BuildConfig.API_BASE_URL
-
-        val reqBody = dnsPayload.toRequestBody("application/dns-message".toMediaType())
-
-        val request = Request.Builder()
-            .url(VpnRoutingPolicy.endpoint(baseUrl, "dns-query"))
-            .post(reqBody)
-            .addHeader("X-Device-ID", deviceId)
-            .addHeader("Accept", "application/dns-message")
-            .build()
-
-        return try {
-            ApiClient.dnsDoHClient.newCall(request).execute().use { response ->
-                val contentLength = response.body?.contentLength() ?: -1L
-                if (contentLength in 1..Long.MAX_VALUE && contentLength > 65535) {
-                    Log.w("VidiVpn", "DoH response too large (content-length=$contentLength)")
-                    return null
-                }
-                if (response.isSuccessful) {
-                    val bytes = response.body?.bytes()
-                    if (bytes != null && bytes.size > 65535) {
-                        Log.w("VidiVpn", "DoH response exceeded 65535 byte limit (${bytes.size} bytes)")
-                        return null
-                    }
-                    bytes
-                } else {
-                    null
-                }
-            }
-        } catch (e: Exception) {
-            Log.e("VidiVpn", "DoH request failed", e)
-            null
-        }
-    }
-
     override fun onRevoke() {
         super.onRevoke()
         runVpnRevokeActions(
@@ -499,6 +514,7 @@ class VidiVpnService : VpnService() {
     private fun stopVpn() {
         stopTunnel()
         appBlockMonitor.stop()
+        dnsFailOpenController.stop()
         lifecycle.stopService()
         scope.cancel()
         stopForeground(true)

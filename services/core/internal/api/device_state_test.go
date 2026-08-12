@@ -107,7 +107,7 @@ func TestManagementOfflineIgnoresDNSActivity(t *testing.T) {
 func TestDNSStatus_ActiveWithin2h(t *testing.T) {
 	now := time.Now()
 	last := now.Add(-time.Hour)
-	if got := dnsStatus(now, &last); got != dnsStatusActive {
+	if got := dnsStatus(now, &last, nil, nil); got != dnsStatusActive {
 		t.Fatalf("dnsStatus = %q, want active", got)
 	}
 }
@@ -115,14 +115,51 @@ func TestDNSStatus_ActiveWithin2h(t *testing.T) {
 func TestDNSStatus_SilentAfter2h(t *testing.T) {
 	now := time.Now()
 	last := now.Add(-2 * time.Hour)
-	if got := dnsStatus(now, &last); got != dnsStatusSilent {
+	if got := dnsStatus(now, &last, nil, nil); got != dnsStatusSilent {
 		t.Fatalf("dnsStatus = %q, want silent", got)
 	}
 }
 
 func TestDNSStatus_UnknownWhenNeverQueried(t *testing.T) {
-	if got := dnsStatus(time.Now(), nil); got != dnsStatusUnknown {
+	if got := dnsStatus(time.Now(), nil, nil, nil); got != dnsStatusUnknown {
 		t.Fatalf("dnsStatus(nil) = %q, want unknown", got)
+	}
+}
+
+func TestDNSStatus_DegradedOverridesSilent(t *testing.T) {
+	now := time.Now()
+	// Stale last_dns_at would normally read silent, but the client explicitly
+	// reports emergency DNS fallback: degraded must win over silence.
+	staleDNS := now.Add(-3 * time.Hour)
+	degraded := &ProtectionHealth{DNSProtection: dnsProtectionDegraded}
+	if got := dnsStatus(now, &staleDNS, degraded, nil); got != dnsStatusDegraded {
+		t.Fatalf("dnsStatus(degraded) = %q, want degraded", got)
+	}
+	// Reported as monitored: silence semantics return.
+	monitored := &ProtectionHealth{DNSProtection: dnsProtectionMonitored}
+	if got := dnsStatus(now, &staleDNS, monitored, nil); got != dnsStatusSilent {
+		t.Fatalf("dnsStatus(monitored) = %q, want silent", got)
+	}
+}
+
+func TestDNSStatus_RecoveryGraceSuppressesSilence(t *testing.T) {
+	now := time.Now()
+	// Stale DNS activity would read silent, but a fresh recovery grace keeps
+	// the device active until async DNS logs land after the transition.
+	staleDNS := now.Add(-3 * time.Hour)
+	resumed := now.Add(-time.Minute)
+	if got := dnsStatus(now, &staleDNS, nil, &resumed); got != dnsStatusActive {
+		t.Fatalf("dnsStatus(fresh grace) = %q, want active", got)
+	}
+	// Grace expired and DNS still stale: silent again.
+	expired := now.Add(-3 * time.Hour)
+	if got := dnsStatus(now, &staleDNS, nil, &expired); got != dnsStatusSilent {
+		t.Fatalf("dnsStatus(expired grace) = %q, want silent", got)
+	}
+	// Degraded takes precedence even over a fresh grace.
+	degraded := &ProtectionHealth{DNSProtection: dnsProtectionDegraded}
+	if got := dnsStatus(now, nil, degraded, &resumed); got != dnsStatusDegraded {
+		t.Fatalf("dnsStatus(degraded+grace) = %q, want degraded", got)
 	}
 }
 
@@ -135,7 +172,7 @@ func TestManagementAndDNSStatesCoexistIndependently(t *testing.T) {
 	if managementStatus(now, &offlineContact, now) != managementStatusOffline {
 		t.Fatal("expected management offline")
 	}
-	if dnsStatus(now, &freshDNS) != dnsStatusActive {
+	if dnsStatus(now, &freshDNS, nil, nil) != dnsStatusActive {
 		t.Fatal("expected DNS active")
 	}
 
@@ -145,7 +182,7 @@ func TestManagementAndDNSStatesCoexistIndependently(t *testing.T) {
 	if managementStatus(now, &freshContact, now) != managementStatusOnline {
 		t.Fatal("expected management online")
 	}
-	if dnsStatus(now, &staleDNS) != dnsStatusSilent {
+	if dnsStatus(now, &staleDNS, nil, nil) != dnsStatusSilent {
 		t.Fatal("expected DNS silent")
 	}
 }

@@ -645,7 +645,7 @@ interface Device {
   last_ip: string | null; last_asn: string | null
   last_ip_type: string | null; status: string
   management_status: 'online' | 'offline'
-  dns_status: 'active' | 'silent' | 'unknown'
+  dns_status: 'active' | 'silent' | 'degraded' | 'unknown'
   enrolled_at: string
   dev_portal_blocked?: boolean
   locked_until: string | null
@@ -1324,6 +1324,7 @@ function dnsStatusBadge(status: string): string {
   const map: Record<string, string> = {
     active: 'badge-green',
     silent: 'badge-yellow',
+    degraded: 'badge-orange',
     unknown: 'badge-gray',
   }
   return map[status] ?? 'badge-gray'

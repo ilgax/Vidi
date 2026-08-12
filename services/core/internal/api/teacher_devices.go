@@ -58,6 +58,10 @@ type deviceResponse struct {
 	integrityLastSuccessAt     *time.Time
 	integrityLastErrorCategory *string
 	integrityLastErrorMessage  *string
+
+	// Raw recovery-grace column, not serialized; only used to derive
+	// dns_status.
+	dnsMonitoringResumedAt *time.Time
 }
 
 // DeviceIntegrityDetail is the server-derived Play Integrity state exposed to
@@ -78,7 +82,8 @@ const deviceCols = `d.id, d.student_id, d.udid, d.platform, d.name, d.model, d.o
 	d.status, d.dev_portal_blocked, d.push_token, d.locked_until, d.lock_message, d.lock_image_url,
 	d.lock_revision, d.protection_health, d.protection_health_reported_at, d.enrolled_at,
 	d.integrity_state, d.integrity_verdict_json, d.integrity_last_attempted_at,
-	d.integrity_last_success_at, d.integrity_last_error_category, d.integrity_last_error_message`
+	d.integrity_last_success_at, d.integrity_last_error_category, d.integrity_last_error_message,
+	d.dns_monitoring_resumed_at`
 
 func scanDevice(s scanner) (*deviceResponse, error) {
 	var d deviceResponse
@@ -93,6 +98,7 @@ func scanDevice(s scanner) (*deviceResponse, error) {
 		&protectionHealthJSON, &d.ProtectionHealthReportedAt, &d.EnrolledAt,
 		&d.integrityState, &d.integrityVerdictJSON, &d.integrityLastAttemptedAt,
 		&d.integrityLastSuccessAt, &d.integrityLastErrorCategory, &d.integrityLastErrorMessage,
+		&d.dnsMonitoringResumedAt,
 	); err != nil {
 		return nil, err
 	}
@@ -111,7 +117,7 @@ func scanDevice(s scanner) (*deviceResponse, error) {
 	// refreshed by both DNS traffic and contact).
 	d.LastCheckin = d.LastManagementCheckin
 	d.ManagementStatus = managementStatus(time.Now(), d.LastManagementCheckin, d.EnrolledAt)
-	d.DNSStatus = dnsStatus(time.Now(), d.LastDNSAt)
+	d.DNSStatus = dnsStatus(time.Now(), d.LastDNSAt, d.ProtectionHealth, d.dnsMonitoringResumedAt)
 	d.ID = id.String()
 	d.StudentID = studentID.String()
 	return &d, nil

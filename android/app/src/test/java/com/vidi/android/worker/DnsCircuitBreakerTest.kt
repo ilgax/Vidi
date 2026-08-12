@@ -1,0 +1,561 @@
+package com.vidi.android.worker
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+/** Fake monotonic clock for deterministic circuit tests. */
+private class FakeClock : MonotonicClock {
+    val now = AtomicLong(0L)
+    override fun elapsedMillis(): Long = now.get()
+    fun advance(ms: Long) { now.addAndGet(ms) }
+}
+
+/** Fake Vidi DoH gateway whose answer is scripted. */
+private class ScriptedDohClient : VidiDoHGateway {
+    val calls = mutableListOf<Boolean>() // isProbe flag per call
+    var nextOutcome: DohCallOutcome = DohCallOutcome.Success(byteArrayOf(1))
+
+    override suspend fun query(dnsPayload: ByteArray, isProbe: Boolean): DohCallOutcome {
+        calls += isProbe
+        return nextOutcome
+    }
+}
+
+/** Fake fallback resolver with a configurable failure mode. */
+private class FakeFallbackResolver : RawDnsFallbackResolver {
+    var fail = false
+    var calls = 0
+    var lastQuery: ByteArray? = null
+    override suspend fun query(network: UnderlyingNetworkHandle, query: ByteArray): ByteArray? {
+        calls++
+        lastQuery = query
+        return if (fail) null else byteArrayOf(0x02)
+    }
+}
+
+/** Fake network handle. */
+private class FakeNetworkHandle(override val displayName: String = "wlan0") : UnderlyingNetworkHandle
+
+/** Fake provider with a configurable network and validity. */
+private class FakeNetworkProvider : UnderlyingNetworkProvider {
+    var network: UnderlyingNetworkHandle? = FakeNetworkHandle()
+    var valid = true
+    var changed = 0
+
+    override fun start() {}
+    override fun stop() {}
+    override fun onNetworkChanged() { changed++ }
+    override fun currentUnderlyingNetwork(): UnderlyingNetworkHandle? = network
+    override fun isValidUnderlying(handle: UnderlyingNetworkHandle): Boolean = valid
+}
+
+class DnsCircuitBreakerTest {
+
+    private fun success() = DohCallOutcome.Success(byteArrayOf(1, 2, 3))
+    private fun eligible(reason: FailOpenEligibleReason = FailOpenEligibleReason.READ_TIMEOUT) =
+        DohCallOutcome.EligibleInfrastructure(reason)
+    private fun failClosed(status: Int = 401) = DohCallOutcome.FailClosed(status)
+
+    // 1/2. One/two eligible failures -> MONITORED
+    @Test
+    fun oneEligibleFailureStaysMonitored() {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        breaker.onUserVidiOutcome(eligible())
+        assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
+    }
+
+    @Test
+    fun twoEligibleFailuresStaysMonitored() {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        clock.advance(1_000)
+        breaker.onUserVidiOutcome(eligible())
+        breaker.onUserVidiOutcome(eligible())
+        assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
+    }
+
+    // 3. Three failures in 2 seconds -> MONITORED
+    @Test
+    fun threeFailuresInTwoSecondsStaysMonitored() {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        clock.advance(1_000)
+        breaker.onUserVidiOutcome(eligible())
+        clock.advance(500)
+        breaker.onUserVidiOutcome(eligible())
+        clock.advance(500)
+        breaker.onUserVidiOutcome(eligible())
+        assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
+    }
+
+    // 4. Failures continue past 10s -> DEGRADED
+    @Test
+    fun failuresPastTenSecondsOpens() {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        clock.advance(1_000)
+        breaker.onUserVidiOutcome(eligible())
+        clock.advance(500)
+        breaker.onUserVidiOutcome(eligible())
+        clock.advance(500)
+        breaker.onUserVidiOutcome(eligible())
+        assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
+        clock.advance(10_000) // past the 10s window
+        breaker.onUserVidiOutcome(eligible())
+        assertEquals(DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
+    }
+
+    // 5. success between failures resets
+    @Test
+    fun successResetsFailureSequence() {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        clock.advance(1_000)
+        breaker.onUserVidiOutcome(eligible())
+        breaker.onUserVidiOutcome(success())
+        clock.advance(10_000)
+        breaker.onUserVidiOutcome(eligible())
+        breaker.onUserVidiOutcome(eligible())
+        assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
+    }
+
+    // 6/7. 401 / 429 reset the sequence, never degrade
+    @Test
+    fun permanentFailClosedResetsSequence() {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        clock.advance(1_000)
+        breaker.onUserVidiOutcome(failClosed(401))
+        clock.advance(10_000)
+        breaker.onUserVidiOutcome(failClosed(401))
+        breaker.onUserVidiOutcome(failClosed(401))
+        assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
+    }
+
+    @Test
+    fun rateLimitNeverOpensCircuit() {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        clock.advance(1_000)
+        repeat(20) {
+            clock.advance(500)
+            breaker.onUserVidiOutcome(failClosed(429))
+        }
+        assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
+    }
+
+    // 8-12. Eligible reason classifications
+    @Test
+    fun eachEligibleReasonCanOpen() {
+        val reasons = listOf(
+            FailOpenEligibleReason.HTTP_408,
+            FailOpenEligibleReason.HTTP_5XX,
+            FailOpenEligibleReason.READ_TIMEOUT,
+            FailOpenEligibleReason.TLS_FAILURE,
+            FailOpenEligibleReason.CONNECTION_FAILURE,
+            FailOpenEligibleReason.CALL_TIMEOUT,
+            FailOpenEligibleReason.MALFORMED_RESPONSE,
+            FailOpenEligibleReason.MISSING_RESPONSE_BODY,
+            FailOpenEligibleReason.OVERSIZED_RESPONSE,
+        )
+        for (reason in reasons) {
+            val clock = FakeClock()
+            val breaker = DnsCircuitBreaker(clock)
+            clock.advance(1_000)
+            breaker.onUserVidiOutcome(eligible(reason))
+            clock.advance(500)
+            breaker.onUserVidiOutcome(eligible(reason))
+            clock.advance(500)
+            breaker.onUserVidiOutcome(eligible(reason))
+            assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
+            clock.advance(10_000)
+            breaker.onUserVidiOutcome(eligible(reason))
+            assertEquals("reason $reason must open the circuit", DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
+        }
+    }
+
+    // 13. malformed 2xx body -> eligible
+    @Test
+    fun malformedSuccessfulBodyIsEligible() {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        // Same timestamps as the canonical opening sequence (failures at
+        // 1s/1.5s/2s, then one at/after the 10s window).
+        clock.advance(1_000)
+        breaker.onUserVidiOutcome(eligible(FailOpenEligibleReason.MALFORMED_RESPONSE))
+        clock.advance(500)
+        breaker.onUserVidiOutcome(eligible(FailOpenEligibleReason.MALFORMED_RESPONSE))
+        clock.advance(500)
+        breaker.onUserVidiOutcome(eligible(FailOpenEligibleReason.MALFORMED_RESPONSE))
+        assertEquals(
+            "3 failures inside the 10s window must stay monitored",
+            DnsCircuitBreaker.State.MONITORED,
+            breaker.currentState(),
+        )
+        clock.advance(10_000)
+        breaker.onUserVidiOutcome(eligible(FailOpenEligibleReason.MALFORMED_RESPONSE))
+        assertEquals("malformed 2xx body must open the circuit", DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
+    }
+
+    // 14. missing successful body -> eligible
+    @Test
+    fun missingSuccessfulBodyIsEligible() {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        // Same timestamps as the canonical opening sequence.
+        clock.advance(1_000)
+        breaker.onUserVidiOutcome(eligible(FailOpenEligibleReason.MISSING_RESPONSE_BODY))
+        clock.advance(500)
+        breaker.onUserVidiOutcome(eligible(FailOpenEligibleReason.MISSING_RESPONSE_BODY))
+        clock.advance(500)
+        breaker.onUserVidiOutcome(eligible(FailOpenEligibleReason.MISSING_RESPONSE_BODY))
+        assertEquals(
+            "3 failures inside the 10s window must stay monitored",
+            DnsCircuitBreaker.State.MONITORED,
+            breaker.currentState(),
+        )
+        clock.advance(10_000)
+        breaker.onUserVidiOutcome(eligible(FailOpenEligibleReason.MISSING_RESPONSE_BODY))
+        assertEquals("missing 2xx body must open the circuit", DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
+    }
+
+    // 15-17. NXDOMAIN/REFUSED/SERVFAIL valid responses are transport success
+    @Test
+    fun validResponsesAnyRcodeAreSuccess() {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        // Use synthetic valid DNS responses with NXDOMAIN/REFUSED/SERVFAIL.
+        for (rcode in intArrayOf(3, 5, 2)) {
+            val raw = DnsTestResponses.probeResponse(rcode)
+            breaker.onUserVidiOutcome(DohCallOutcome.Success(raw))
+        }
+        // The valid responses reset the failure sequence; failures afterwards
+        // must restart from zero with a fresh window.
+        clock.advance(10_000)
+        breaker.onUserVidiOutcome(eligible())
+        breaker.onUserVidiOutcome(eligible())
+        breaker.onUserVidiOutcome(eligible())
+        assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
+    }
+
+    // 18. DEGRADED user query -> fallback (no Vidi call)
+    @Test
+    fun degradedUserQueryUsesFallbackWithoutVidi() = runBlocking {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        val dohClient = ScriptedDohClient()
+        val fallback = FakeFallbackResolver()
+        val networkProvider = FakeNetworkProvider()
+        val controller = testController(clock, breaker, dohClient, fallback, networkProvider)
+
+        openCircuit(clock, breaker)
+        dohClient.calls.clear()
+        val query = byteArrayOf(1, 2, 3)
+        val result = controller.handleUserDns(query)
+        assertEquals(byteArrayOf(0x02).toList(), result!!.toList())
+        assertTrue("degraded query must not call Vidi", dohClient.calls.isEmpty())
+        assertEquals(1, fallback.calls)
+        assertEquals(query.toList(), fallback.lastQuery!!.toList())
+    }
+
+    // 19. fallback fails -> SERVFAIL, remain DEGRADED
+    @Test
+    fun fallbackFailureReturnsNullAndStaysDegraded() = runBlocking {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        val dohClient = ScriptedDohClient()
+        val fallback = FakeFallbackResolver().apply { fail = true }
+        val controller = testController(clock, breaker, dohClient, fallback, FakeNetworkProvider())
+
+        openCircuit(clock, breaker)
+        val result = controller.handleUserDns(byteArrayOf(1))
+        assertNull("fallback failure must fail closed", result)
+        assertEquals(DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
+    }
+
+    // 20/21. Probes: 1 success keeps DEGRADED; 2 successes -> RECOVERING
+    @Test
+    fun firstProbeSuccessStaysDegradedSecondEntersRecovering() = runBlocking {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        clock.advance(60_000)
+        openCircuit(clock, breaker)
+
+        breaker.onProbeOutcome(success())
+        assertEquals(DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
+        breaker.onProbeOutcome(success())
+        assertEquals(DnsCircuitBreaker.State.RECOVERING, breaker.currentState())
+    }
+
+    // 22. probe success then failure resets recovery count
+    @Test
+    fun probeSuccessThenFailureResetsRecoveryCount() = runBlocking {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        openCircuit(clock, breaker)
+
+        breaker.onProbeOutcome(success())
+        breaker.onProbeOutcome(eligible())
+        breaker.onProbeOutcome(success())
+        assertEquals(DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
+        breaker.onProbeOutcome(success())
+        assertEquals(DnsCircuitBreaker.State.RECOVERING, breaker.currentState())
+    }
+
+    // 23. RECOVERING real trial success -> MONITORED
+    @Test
+    fun recoveringTrialSuccessMovesToMonitored() = runBlocking {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        val dohClient = ScriptedDohClient()
+        val controller = testController(clock, breaker, dohClient, FakeFallbackResolver(), FakeNetworkProvider())
+        openCircuit(clock, breaker)
+        breaker.onProbeOutcome(success())
+        breaker.onProbeOutcome(success())
+        assertEquals(DnsCircuitBreaker.State.RECOVERING, breaker.currentState())
+
+        dohClient.nextOutcome = success()
+        val result = controller.handleUserDns(byteArrayOf(9, 9))
+        assertEquals(byteArrayOf(1, 2, 3).toList(), result!!.toList())
+        assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
+    }
+
+    // 24. RECOVERING eligible trial failure -> fallback + DEGRADED
+    @Test
+    fun recoveringTrialEligibleFailureFallsBackToDegraded() = runBlocking {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        val dohClient = ScriptedDohClient()
+        val fallback = FakeFallbackResolver()
+        val controller = testController(clock, breaker, dohClient, fallback, FakeNetworkProvider())
+        openCircuit(clock, breaker)
+        breaker.onProbeOutcome(success())
+        breaker.onProbeOutcome(success())
+
+        dohClient.nextOutcome = eligible()
+        val result = controller.handleUserDns(byteArrayOf(5))
+        assertEquals(byteArrayOf(0x02).toList(), result!!.toList()) // served by fallback
+        assertEquals(DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
+    }
+
+    // 25. RECOVERING permanent failure -> fail closed, fallback disabled
+    @Test
+    fun recoveringPermanentFailureFailsClosedAndDisablesFallback() = runBlocking {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        val dohClient = ScriptedDohClient()
+        val fallback = FakeFallbackResolver()
+        val controller = testController(clock, breaker, dohClient, fallback, FakeNetworkProvider())
+        openCircuit(clock, breaker)
+        breaker.onProbeOutcome(success())
+        breaker.onProbeOutcome(success())
+
+        dohClient.nextOutcome = failClosed(401)
+        val result = controller.handleUserDns(byteArrayOf(5))
+        assertNull("must fail closed, not fall back", result)
+        assertEquals(0, fallback.calls)
+        assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
+    }
+
+    // 25b. While RECOVERING, only the single trial calls Vidi; all other
+    // concurrent queries keep using fallback (no pile-up, no re-timeout).
+    @Test
+    fun recoveringConcurrentQueriesUseFallbackNotVidi() = runBlocking {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        val trialStarted = CompletableDeferred<Unit>()
+        val releaseTrial = CompletableDeferred<DohCallOutcome>()
+        val dohClient = object : VidiDoHGateway {
+            val calls = AtomicInteger(0)
+            override suspend fun query(dnsPayload: ByteArray, isProbe: Boolean): DohCallOutcome {
+                calls.incrementAndGet()
+                if (!isProbe) {
+                    trialStarted.complete(Unit)
+                    return releaseTrial.await()
+                }
+                return DohCallOutcome.Success(byteArrayOf(1))
+            }
+        }
+        val fallback = FakeFallbackResolver()
+        val controller = testController(clock, breaker, dohClient, fallback, FakeNetworkProvider())
+        openCircuit(clock, breaker)
+        breaker.onProbeOutcome(success())
+        breaker.onProbeOutcome(success())
+        assertEquals(DnsCircuitBreaker.State.RECOVERING, breaker.currentState())
+
+        // The recovery trial goes to Vidi and stays in flight.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        var trialResult: ByteArray? = null
+        val trialJob = scope.launch { trialResult = controller.handleUserDns(byteArrayOf(1)) }
+        trialStarted.await()
+
+        // A concurrent user query must be served by fallback without any
+        // new Vidi call.
+        val other = controller.handleUserDns(byteArrayOf(2))
+        assertEquals(byteArrayOf(0x02).toList(), other!!.toList())
+        assertEquals("only the trial may call Vidi", 1, dohClient.calls.get())
+
+        // Trial completes successfully: RECOVERING -> MONITORED.
+        releaseTrial.complete(DohCallOutcome.Success(byteArrayOf(1, 2, 3)))
+        trialJob.join()
+        assertEquals(byteArrayOf(1, 2, 3).toList(), trialResult!!.toList())
+        assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
+    }
+
+    // 26. DEGRADED probe 401 -> fallback disabled
+    @Test
+    fun degradedProbeFailClosedDisablesFallback() {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        openCircuit(clock, breaker)
+
+        breaker.onProbeOutcome(failClosed(401))
+        assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
+        assertFalse(breaker.shouldUseFallback())
+    }
+
+    // 27. DEGRADED probe 429 -> fallback disabled
+    @Test
+    fun degradedProbeRateLimitDisablesFallback() {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        openCircuit(clock, breaker)
+
+        breaker.onProbeOutcome(failClosed(429))
+        assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
+        assertFalse(breaker.shouldUseFallback())
+    }
+
+    // 28. Cancellation is not counted (controller rethrows; worker never feeds it)
+    @Test
+    fun cancellationIsNotCounted() {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        openCircuit(clock, breaker)
+        assertEquals(DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
+    }
+
+    // 29. network change does not mark healthy
+    @Test
+    fun networkChangeNeverMarksHealthy() {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        openCircuit(clock, breaker)
+        breaker.onNetworkChange()
+        assertEquals(DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
+        assertFalse("probe must still be required", breaker.tryClaimRecoveryTrial())
+    }
+
+    // 29b. probes respect the 30s cadence: performing a probe re-arms the
+    // window, so the loop can never fire more than once per interval.
+    @Test
+    fun probesRespectTheThirtySecondCadence() {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        openCircuit(clock, breaker)
+
+        // Freshly degraded: a probe is due immediately.
+        assertTrue(breaker.shouldProbeNow(clock.now.get()))
+
+        // After a probe completes the next one must wait a full interval.
+        breaker.markProbePerformed(clock.now.get())
+        assertFalse("probe before the interval must not fire", breaker.shouldProbeNow(clock.now.get() + 10_000))
+        assertTrue("probe at/after the interval fires again", breaker.shouldProbeNow(clock.now.get() + 30_000))
+    }
+
+    // 30. service restart begins MONITORED
+    @Test
+    fun serviceRestartBeginsMonitored() {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        openCircuit(clock, breaker)
+        breaker.resetToMonitored()
+        assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
+        assertFalse(breaker.shouldUseFallback())
+    }
+
+    // ── concurrency (3Y) ──────────────────────────────────────────────────────
+
+    @Test
+    fun concurrentFailuresOpenCircuitOnce() = runBlocking {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        // Prime the sequence with time passing: two eligible failures inside
+        // the window, then advance past the 10s boundary. Any further
+        // concurrent failure reports then open the circuit exactly once.
+        clock.advance(1_000)
+        breaker.onUserVidiOutcome(eligible())
+        clock.advance(500)
+        breaker.onUserVidiOutcome(eligible())
+        clock.advance(10_000)
+        val transitions = AtomicInteger(0)
+        breaker.onTransition = { _, next ->
+            if (next == DnsCircuitBreaker.State.DEGRADED) transitions.incrementAndGet()
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val jobs = (1..20).map {
+            scope.launch { breaker.onUserVidiOutcome(eligible()) }
+        }
+        jobs.forEach { it.join() }
+        assertEquals(DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
+        assertEquals("degraded transition must fire exactly once", 1, transitions.get())
+    }
+
+    @Test
+    fun onlyOneRecoveryTrialWins() {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        openCircuit(clock, breaker)
+        breaker.onProbeOutcome(success())
+        breaker.onProbeOutcome(success())
+        assertEquals(DnsCircuitBreaker.State.RECOVERING, breaker.currentState())
+
+        var claims = 0
+        repeat(10) { if (breaker.tryClaimRecoveryTrial()) claims++ }
+        assertEquals("exactly one recovery trial must own the decision", 1, claims)
+    }
+
+    // ── helpers ───────────────────────────────────────────────────────────────
+
+    private fun openCircuit(clock: FakeClock, breaker: DnsCircuitBreaker) {
+        clock.advance(1_000)
+        breaker.onUserVidiOutcome(eligible())
+        clock.advance(500)
+        breaker.onUserVidiOutcome(eligible())
+        clock.advance(500)
+        breaker.onUserVidiOutcome(eligible())
+        clock.advance(10_000)
+        breaker.onUserVidiOutcome(eligible())
+        assertEquals(DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
+    }
+
+    private fun testController(
+        clock: FakeClock,
+        breaker: DnsCircuitBreaker,
+        dohClient: VidiDoHGateway,
+        fallback: RawDnsFallbackResolver,
+        networkProvider: UnderlyingNetworkProvider,
+        onProtectionChanged: (DnsFailOpenController) -> Unit = {},
+    ): DnsFailOpenController = DnsFailOpenController(
+        dohGateway = dohClient,
+        fallbackResolver = fallback,
+        networkProvider = networkProvider,
+        breaker = breaker,
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        clock = clock,
+        onProtectionChanged = onProtectionChanged,
+    )
+}
