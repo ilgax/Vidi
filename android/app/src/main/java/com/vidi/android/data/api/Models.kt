@@ -35,7 +35,16 @@ data class ProtectionHealthBody(
     val private_dns: String,
     val usage_access: String = "unknown",
     val overlay_permission: String = "unknown",
+    // Android DNS protection mode: "monitored" (Vidi DoH) or "degraded"
+    // (emergency underlying-network fallback). Old clients omit the field;
+    // "monitored" is the safe default.
+    val dns_protection: String = DnsProtectionStates.MONITORED,
 )
+
+object DnsProtectionStates {
+    const val MONITORED = "monitored"
+    const val DEGRADED = "degraded"
+}
 
 @Serializable
 data class DataResponse<T>(

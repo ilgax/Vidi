@@ -17,6 +17,7 @@ internal class ProtectionHealthCollector(
     private val vpnActive: () -> Boolean = { VidiVpnService.connectionState.value },
     private val usageAccess: () -> String = { UsageAccessChecker(context).state() },
     private val devModeActive: () -> Boolean = { devModeOverride },
+    private val dnsProtection: () -> String = { VidiVpnService.dnsProtectionState.value },
 ) {
     fun collect(): ProtectionHealthBody {
         val devicePolicyManager =
@@ -46,6 +47,7 @@ internal class ProtectionHealthCollector(
             ),
             usage_access = usageAccess(),
             overlay_permission = OverlayAccessChecker(context).state(),
+            dns_protection = dnsProtection(),
         )
     }
 

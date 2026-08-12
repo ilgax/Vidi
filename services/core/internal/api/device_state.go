@@ -29,6 +29,7 @@ const (
 	dnsStatusActive         = "active"
 	dnsStatusSilent         = "silent"
 	dnsStatusUnknown        = "unknown"
+	dnsStatusDegraded       = "degraded"
 )
 
 // managementStatus derives online/offline from the single canonical offline
@@ -68,13 +69,34 @@ func ManagementOffline(now time.Time, lastManagement *time.Time, enrolledAt time
 	return now.Sub(reference) >= deviceOfflineDuration
 }
 
-// dnsStatus derives active/silent from the last accepted DNS query. A device
-// that has never produced a DNS log is reported as unknown.
-func dnsStatus(now time.Time, lastDNS *time.Time) string {
+// dnsStatus derives the teacher-facing DNS dimension.
+//
+// An Android client explicitly reporting emergency DNS fallback
+// (dns_protection = "degraded") takes precedence over silence: the client
+// is resolving through its underlying network, so "no Vidi logs" must not
+// be shown as "DNS silent". Absent that signal the status derives from the
+// last accepted DNS query (active/silent) and a device that never produced
+// a DNS log is unknown.
+//
+// dnsMonitoringResumedAt is the server-side recovery grace: it is set only
+// when persisted protection health transitions degraded -> monitored. DNS
+// silence additionally requires the grace window to have expired, so an
+// async DNS-logging race after recovery can never be misread as silence.
+func dnsStatus(now time.Time, lastDNS *time.Time, protection *ProtectionHealth, resumedAt *time.Time) string {
+	if protection != nil && protection.DNSProtection == dnsProtectionDegraded {
+		return dnsStatusDegraded
+	}
 	if lastDNS == nil {
 		return dnsStatusUnknown
 	}
 	if now.Sub(*lastDNS) < dnsSilenceDuration {
+		return dnsStatusActive
+	}
+	// No recent Vidi DNS activity: silence applies, but only after the
+	// deterministic recovery grace has expired. The grace is set on the
+	// degraded -> monitored transition, so a recovery heartbeat that lands
+	// before async DNS logs persist never triggers a false silent alert.
+	if resumedAt != nil && now.Before(resumedAt.Add(dnsSilenceDuration)) {
 		return dnsStatusActive
 	}
 	return dnsStatusSilent

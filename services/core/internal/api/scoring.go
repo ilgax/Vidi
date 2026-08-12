@@ -115,6 +115,10 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 
 	// 4. DNS silence — uses the fixed DNS-silence threshold (2h default)
 	// independent of management offline and of the legacy grace_period_mins.
+	// While an Android client explicitly reports emergency DNS fallback
+	// (protection_health.dns_protection = degraded), isDeviceSilent returns
+	// not-silent, so no DNS-silence state is created or maintained for the
+	// duration of the emergency mode.
 	isInActive, err := isStudentInActiveHours(ctx, studentID)
 	if err == nil && isInActive {
 		isSilent, silenceErr := isDeviceSilent(ctx, deviceID)
@@ -304,6 +308,14 @@ func isDeviceSilent(ctx context.Context, deviceID uuid.UUID) (bool, error) {
 	activity, err := loadRecentDNSActivity(ctx, deviceID)
 	if err != nil {
 		return false, err
+	}
+	// While the client explicitly reports emergency DNS fallback
+	// (dns_protection = degraded), missing Vidi logs are not silence: the
+	// device resolves through its underlying network and those queries are
+	// never Vidi logs by design. The teacher-facing dns_status independently
+	// shows "degraded" (overriding "silent").
+	if activity.degraded {
+		return false, nil
 	}
 	if activity.fresh {
 		return false, nil

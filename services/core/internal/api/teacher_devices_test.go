@@ -56,6 +56,7 @@ func deviceScanFn(id, studentID uuid.UUID) func(...any) error {
 		*dest[27].(**time.Time) = nil // integrity_last_success_at
 		*dest[28].(**string) = nil    // integrity_last_error_category
 		*dest[29].(**string) = nil    // integrity_last_error_message
+		*dest[30].(**time.Time) = nil // dns_monitoring_resumed_at
 		return nil
 	}
 }

@@ -264,7 +264,7 @@ interface Device {
   platform: string
   status: string
   management_status: 'online' | 'offline'
-  dns_status: 'active' | 'silent' | 'unknown'
+  dns_status: 'active' | 'silent' | 'degraded' | 'unknown'
   last_checkin: string | null
   last_management_checkin: string | null
   last_dns_at: string | null
@@ -522,6 +522,7 @@ function dnsStatusBadge(status: string): string {
   const map: Record<string, string> = {
     active: 'badge-green',
     silent: 'badge-yellow',
+    degraded: 'badge-orange',
     unknown: 'badge-gray',
   }
   return map[status] ?? 'badge-gray'

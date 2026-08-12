@@ -122,3 +122,10 @@ class Device(Base):
     last_dns_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Server-side recovery grace: stamped only when persisted Android
+    # protection health transitions dns_protection degraded -> monitored.
+    # Suppresses DNS silence until asynchronous DNS logs land after recovery.
+    dns_monitoring_resumed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+

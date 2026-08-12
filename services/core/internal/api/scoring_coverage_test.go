@@ -257,3 +257,35 @@ func TestIsMaintenanceMode_NotSet(t *testing.T) {
 		t.Error("should return error when query fails")
 	}
 }
+
+// A device explicitly reporting emergency DNS fallback (dns_protection =
+// degraded) is never scored silent: no Vidi logs are expected while the
+// client resolves through its underlying network. The degraded flag comes
+// from the same row the scoring path already loads.
+func TestIsDeviceSilent_DegradedDNSProtectionIsNotSilent(t *testing.T) {
+	devID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				if !strings.Contains(sql, "last_dns_at") {
+					t.Fatalf("unexpected silence query: %s", sql)
+				}
+				*dest[0].(**time.Time) = nil                    // no recent Vidi DNS
+				*dest[1].(*bool) = false                        // not fresh
+				*dest[2].(**time.Time) = nil                    // no recovery grace
+				*dest[3].(*bool) = true                         // degraded reported
+				return nil
+			}}
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	silent, err := isDeviceSilent(context.Background(), devID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if silent {
+		t.Fatal("a device in emergency DNS fallback must not be scored silent")
+	}
+}

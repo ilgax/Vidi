@@ -1057,6 +1057,37 @@ func readDNSMessage(r *http.Request) ([]byte, int, error) {
 	}
 }
 
+// probeHeader marks a monitored-DNS health probe from the Android client.
+const probeHeader = "X-Vidi-DNS-Probe"
+
+// isProbeRequest reports whether the request carries the reserved probe
+// header. The value is treated as boolean-ish ("1" enables it); any other
+// value is ignored so a malformed client can never be gated by accident.
+func isProbeRequest(r *http.Request) bool {
+	return strings.TrimSpace(r.Header.Get(probeHeader)) == "1"
+}
+
+// validateProbeQuestion enforces the single fixed reserved probe question.
+// Arbitrary queries carrying the probe header are rejected: the endpoint's
+// probe capability must never be an open door for unfiltered traffic.
+func validateProbeQuestion(msg *dns.Msg) error {
+	if len(msg.Question) != 1 {
+		return errors.New("probe must carry exactly one question")
+	}
+	q := msg.Question[0]
+	name, ok := normalizeDNSName(q.Header().Name)
+	if !ok || !strings.EqualFold(name, "vidi-health-check.invalid") {
+		return errors.New("probe question name mismatch")
+	}
+	if rrType := dns.RRToType(q); rrType != dns.TypeA {
+		return errors.New("probe question type mismatch")
+	}
+	if q.Header().Class != dns.ClassINET {
+		return errors.New("probe question class mismatch")
+	}
+	return nil
+}
+
 func handleDoH(w http.ResponseWriter, r *http.Request) {
 	deviceID, err := authenticateDoH(r)
 	if err != nil {
@@ -1100,6 +1131,38 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 	domain, ok := normalizeDNSName(msg.Question[0].Header().Name)
 	if !ok {
 		http.Error(w, "invalid dns question name", http.StatusBadRequest)
+		return
+	}
+
+	// ── Monitored-DNS health probe ───────────────────────────────────────────
+	// The Android client probes the real /dns-query path while in emergency
+	// fallback (X-Vidi-DNS-Probe: 1). The header is honored ONLY when
+	// authentication succeeded and the packet carries exactly the reserved
+	// question; anything else with the header is rejected. A successful probe
+	// answers 204 and NEVER creates browsing logs, policy events, cache
+	// entries, or DNS-activity telemetry.
+	if isProbeRequest(r) {
+		if err := validateProbeQuestion(msg); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		// Policy health is part of the probed path: a policy backend failure
+		// must make the probe fail (fail-closed like real queries), while a
+		// block decision is normal policy behavior and still means the probe
+		// reached valid policy state.
+		if _, err := evaluatePolicy(deviceID, domain); err != nil {
+			slog.Error("DNS policy probe evaluation failed closed", "domain", domain, "err", err)
+			http.Error(w, "DNS policy unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		// Upstream resolver health is the other dependency the probe must
+		// exercise: a broken upstream keeps the probe failing.
+		if _, err := forwardUpstream(msg); err != nil {
+			slog.Error("DNS probe upstream error", "domain", domain, "err", err)
+			http.Error(w, "upstream error", http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 

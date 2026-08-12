@@ -24,8 +24,17 @@ type ProtectionHealth struct {
 	PrivateDNS        string `json:"private_dns"`
 	UsageAccess       string `json:"usage_access,omitempty"`
 	OverlayPermission string `json:"overlay_permission,omitempty"`
-	Overall           string `json:"overall"`
+	// Android DNS protection mode: "monitored" (Vidi DoH) or "degraded"
+	// (emergency underlying-network fallback). Old clients omit the field;
+	// empty means the device never reported it and legacy semantics apply.
+	DNSProtection string `json:"dns_protection,omitempty"`
+	Overall        string `json:"overall"`
 }
+
+const (
+	dnsProtectionMonitored = "monitored"
+	dnsProtectionDegraded  = "degraded"
+)
 
 func (h *ProtectionHealth) normalize() error {
 	if h == nil {
@@ -52,13 +61,20 @@ func (h *ProtectionHealth) normalize() error {
 	if h.OverlayPermission != "" && !oneOf(h.OverlayPermission, "allowed", "denied", "unknown") {
 		return fmt.Errorf("invalid overlay permission health")
 	}
+	if h.DNSProtection != "" && !oneOf(h.DNSProtection, dnsProtectionMonitored, dnsProtectionDegraded) {
+		return fmt.Errorf("invalid DNS protection health")
+	}
 	if h.VPN == "active" &&
 		h.DeviceAdmin == "active" &&
 		h.Notifications != "denied" &&
 		h.FullScreenIntent != "denied" &&
 		h.PrivateDNS == "off" &&
 		(h.UsageAccess == "" || h.UsageAccess == "allowed") &&
-		(h.OverlayPermission == "" || h.OverlayPermission == "allowed") {
+		(h.OverlayPermission == "" || h.OverlayPermission == "allowed") &&
+		// Emergency DNS fallback is unfiltered traffic: it must force the
+		// overall protection signal to degraded. Omitted by old clients => no
+		// new constraint.
+		(h.DNSProtection == "" || h.DNSProtection == dnsProtectionMonitored) {
 		h.Overall = "healthy"
 	} else {
 		h.Overall = "degraded"
@@ -94,10 +110,21 @@ func persistProtectionHealth(
 	// device's real state. Alert creation/resolution is suppressed while dev
 	// mode is active: the account has already been authorized to bypass
 	// protection, so a degraded-health alarm would only create noise.
+	//
+	// dns_monitoring_resumed_at is the deterministic recovery grace: it is
+	// stamped only when the persisted health transitions from degraded DNS
+	// protection back to monitored (never on every heartbeat), so DNS logs
+	// that land asynchronously after recovery cannot be misread as silence.
+	dnsResumeExpr := `CASE
+		WHEN COALESCE(protection_health->>'dns_protection', '') = 'degraded' THEN $4
+		ELSE dns_monitoring_resumed_at
+	END`
 	if IsDevMode(deviceID) {
 		if _, err := dbForContext(ctx).Exec(ctx,
-			`UPDATE devices SET protection_health = $1, protection_health_reported_at = $2 WHERE id = $3`,
-			payload, reportedAt, deviceID,
+			`UPDATE devices SET protection_health = $1, protection_health_reported_at = $2,
+			       dns_monitoring_resumed_at = `+dnsResumeExpr+`
+			 WHERE id = $3`,
+			payload, reportedAt, deviceID, reportedAt,
 		); err != nil {
 			return protectionHealthChange{}, err
 		}
@@ -110,7 +137,8 @@ func persistProtectionHealth(
 		err := dbForContext(ctx).QueryRow(ctx,
 			`WITH updated_device AS (
 			     UPDATE devices
-			     SET protection_health = $1, protection_health_reported_at = $2
+			     SET protection_health = $1, protection_health_reported_at = $2,
+			         dns_monitoring_resumed_at = `+dnsResumeExpr+`
 			     WHERE id = $3
 			     RETURNING id
 			 )
@@ -121,7 +149,7 @@ func persistProtectionHealth(
 			 WHERE resolved_at IS NULL AND type = 'protection_degraded'
 			 DO NOTHING
 			 RETURNING id`,
-			payload, reportedAt, deviceID,
+			payload, reportedAt, deviceID, reportedAt,
 			alertID, protectionAlertType, protectionAlertScore,
 		).Scan(&alertID)
 		switch {
@@ -136,7 +164,8 @@ func persistProtectionHealth(
 		err := dbForContext(ctx).QueryRow(ctx,
 			`WITH updated_device AS (
 			     UPDATE devices
-			     SET protection_health = $1, protection_health_reported_at = $2
+			     SET protection_health = $1, protection_health_reported_at = $2,
+			         dns_monitoring_resumed_at = `+dnsResumeExpr+`
 			     WHERE id = $3
 			     RETURNING id
 			 )
@@ -147,7 +176,7 @@ func persistProtectionHealth(
 			   AND type = 'protection_degraded'
 			   AND resolved_at IS NULL
 			 RETURNING alerts.id`,
-			payload, reportedAt, deviceID,
+			payload, reportedAt, deviceID, reportedAt,
 		).Scan(&alertID)
 		switch {
 		case err == nil:
