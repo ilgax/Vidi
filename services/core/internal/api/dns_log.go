@@ -30,6 +30,9 @@ var errPermanentDnsLog = errors.New("permanent DNS log rejection")
 var (
 	intelLookupFunc  = intel.Lookup
 	scoreCheckinFunc = ScoreCheckin
+	// recordDNSActivityFunc is a narrow test seam around the durable DNS
+	// contact write. Production always uses recordDNSActivity directly.
+	recordDNSActivityFunc = recordDNSActivity
 )
 var deviceToStudentCache sync.Map
 var dnsReceiptCleanupMu sync.Mutex
@@ -153,6 +156,30 @@ func processDnsLogEntryWithMessageID(
 		slog.Error("failed to insert dns log", "err", err)
 		return resp, fmt.Errorf("internal server error")
 	}
+	if created {
+		maybeCleanDnsLogReceipts()
+	}
+
+	// 3. Record durable DNS activity for both new and duplicate deliveries.
+	// A receipt/log can outlive a failed activity write, so a retry must reach
+	// this step before the stream is allowed to acknowledge the message. The
+	// receipt's queried_at is authoritative for duplicates; never use the
+	// retry arrival time.
+	if err := recordDNSActivityFunc(ctx, deviceID, queriedAt); err != nil {
+		slog.Error("dns_log: dns activity update failed",
+			"device_id", deviceID,
+			"message_id", messageID,
+			"queried_at", queriedAt,
+			"err", err,
+		)
+		return resp, fmt.Errorf("dns activity persistence failed: %w", err)
+	}
+
+	// DNS activity itself is sufficient evidence that DNS silence ended. This
+	// is deliberately before IP enrichment and independent of req.IP, so a
+	// missing or unusable client IP cannot prevent silent-state recovery.
+	recoverSilentDevice(ctx, deviceID, studentID)
+
 	if !created {
 		return DnsLogResponse{
 			ID:              logID,
@@ -164,19 +191,10 @@ func processDnsLogEntryWithMessageID(
 			BlockCategories: req.BlockCategories,
 		}, nil
 	}
-	maybeCleanDnsLogReceipts()
 
-	// 3. Record DNS activity and client IP telemetry. last_dns_at is
-	// refreshed on every accepted query, independently of IP data, scoring,
-	// or management contact — a WiFi outage must never roll DNS activity and
-	// DNS traffic must never refresh management online state.
-	if _, err := dbForContext(ctx).Exec(ctx,
-		"UPDATE devices SET last_dns_at = $1 WHERE id = $2",
-		now, deviceID,
-	); err != nil {
-		slog.Error("dns_log: dns activity update failed", "device_id", deviceID, "err", err)
-	}
-
+	// 4. Record client IP telemetry. last_dns_at is refreshed independently of
+	// IP data, scoring, or management contact — DNS traffic must never refresh
+	// management online state.
 	if req.IP != "" {
 		if _, err := dbForContext(ctx).Exec(ctx,
 			"UPDATE devices SET last_ip = $1 WHERE id = $2",
@@ -222,7 +240,7 @@ func processDnsLogEntryWithMessageID(
 		}
 	}
 
-	// 4. Broadcast DNS log to teacher via WebSocket
+	// 5. Broadcast DNS log to teacher via WebSocket
 	broadcastDnsLog(ctx, deviceID, studentID, logID, req.Domain, req.Blocked, req.BlockReason, req.BlockCategories, queriedAt)
 
 	resp = DnsLogResponse{
@@ -236,6 +254,26 @@ func processDnsLogEntryWithMessageID(
 	}
 
 	return resp, nil
+}
+
+// recordDNSActivity durably records the timestamp of an accepted DNS event.
+// The write is intentionally monotonic: delayed or retried events may never
+// move last_dns_at backwards. RowsAffected is part of the contract because a
+// successful SQL execution that touched no device is not successful DNS
+// activity persistence.
+func recordDNSActivity(ctx context.Context, deviceID uuid.UUID, queriedAt time.Time) error {
+	tag, err := dbForContext(ctx).Exec(ctx,
+		`UPDATE devices SET last_dns_at = GREATEST(COALESCE(last_dns_at, $1), $1)
+		 WHERE id = $2`,
+		queriedAt, deviceID,
+	)
+	if err != nil {
+		return fmt.Errorf("update last_dns_at: %w", err)
+	}
+	if rows := tag.RowsAffected(); rows != 1 {
+		return fmt.Errorf("update last_dns_at affected %d rows", rows)
+	}
+	return nil
 }
 
 func insertDnsLog(
