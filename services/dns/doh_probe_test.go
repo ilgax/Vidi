@@ -35,14 +35,20 @@ func probeRequest(t *testing.T, body []byte, token string) *http.Request {
 	return req
 }
 
-// installProbeLogSpy counts log writes so tests can assert the probe never
-// produces browsing logs.
+// installProbeLogSpy counts log writes carrying the reserved probe domain
+// so tests can assert the probe itself never produces browsing logs. The
+// swap happens through the delivery seam, but the background log worker may
+// still be draining items queued by earlier tests in the same package; those
+// carry ordinary user domains and are filtered out here so they cannot
+// corrupt the probe assertion.
 func installProbeLogSpy(t *testing.T) *int32 {
 	t.Helper()
 	var count int32
 	oldSend := logSender.Load().(func(logPayload))
 	logSender.Store(func(payload logPayload) {
-		atomic.AddInt32(&count, 1)
+		if payload.Domain == "vidi-health-check.invalid" {
+			atomic.AddInt32(&count, 1)
+		}
 	})
 	t.Cleanup(func() { logSender.Store(oldSend) })
 	return &count
