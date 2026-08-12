@@ -119,6 +119,9 @@ import { mergeUserSwitchLiveSummary, normalizeUserSwitchHistory, type UserSwitch
 interface Alert {
   id: string
   device_id: string
+  student_id?: string | null
+  student_name?: string | null
+  device_name?: string | null
   type: string
   score: number
   triggered_at: string
@@ -132,16 +135,9 @@ interface Device {
   student_id: string
 }
 
-interface Student {
-  id: string
-  name: string | null
-  surname: string | null
-}
-
 const loading = ref(true)
 const alerts = ref<Alert[]>([])
 const deviceMap = ref<Map<string, Device>>(new Map())
-const studentMap = ref<Map<string, Student>>(new Map())
 const userSwitchSummaries = ref<Record<string, UserSwitchHistory>>({})
 const userSwitchLoading = ref<Record<string, boolean>>({})
 const search = ref('')
@@ -189,12 +185,11 @@ onUnmounted(() => {
 const enriched = computed(() =>
   alerts.value.map((a) => {
     const device = deviceMap.value.get(a.device_id)
-    const student = device ? studentMap.value.get(device.student_id) : undefined
     return {
       ...a,
-      device_name: device?.name ?? device?.udid ?? t('alerts.script.none'),
-      student_id: student?.id ?? '',
-      student_name: student ? (student.name && student.surname ? `${student.name} ${student.surname}` : student.name ?? student.surname ?? t('alerts.script.none')) : t('alerts.script.none'),
+      device_name: a.device_name ?? device?.name ?? device?.udid ?? t('alerts.script.none'),
+      student_id: a.student_id ?? device?.student_id ?? '',
+      student_name: a.student_name ?? t('alerts.script.deleted_student'),
     }
   })
 )
@@ -227,10 +222,9 @@ watch(paged, (visibleAlerts) => {
 async function load() {
   loading.value = true
   try {
-    const [aRes, dRes, sRes] = await Promise.all([
+    const [aRes, dRes] = await Promise.all([
       api.get('/teacher/alerts'),
       api.get('/teacher/devices'),
-      api.get('/teacher/students'),
     ])
 
     alerts.value = aRes.data.data as Alert[]
@@ -238,10 +232,6 @@ async function load() {
     const dm = new Map<string, Device>()
     for (const d of dRes.data.data as Device[]) dm.set(d.id, d)
     deviceMap.value = dm
-
-    const sm = new Map<string, Student>()
-    for (const s of sRes.data.data as Student[]) sm.set(s.id, s)
-    studentMap.value = sm
     loadVisibleUserSwitchSummaries(paged.value)
   } catch (e: any) {
     toast.add(t('alerts.script.err_load'))

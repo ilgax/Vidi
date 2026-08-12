@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     DNS_PLUGIN_URL: str = "http://dns:8053"
     # Internal URL for the Go Core service
     CORE_API_URL: str = "http://core:8002"
+    # Shared secret for authenticated Admin -> Core lifecycle callbacks.
+    INTERNAL_API_KEY: str = ""
 
     R2_BUCKET_NAME: str = "vidi-backups"
     R2_ACCESS_KEY_ID: str | None = None
