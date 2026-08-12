@@ -7,9 +7,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"core/internal/db"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -517,9 +520,11 @@ func TestVerifyDeviceMissingFields(t *testing.T) {
 
 type recordingPool struct {
 	execs [][]any
+	sqls  []string
 }
 
-func (p *recordingPool) Exec(_ context.Context, _ string, args ...any) (pgconn.CommandTag, error) {
+func (p *recordingPool) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	p.sqls = append(p.sqls, sql)
 	p.execs = append(p.execs, args)
 	return pgconn.NewCommandTag("UPDATE 1"), nil
 }
@@ -535,9 +540,9 @@ func (p *recordingPool) Close()                     {}
 
 func TestPersistResultTrusted(t *testing.T) {
 	rec := &recordingPool{}
-	origPool := pool
-	pool = rec
-	t.Cleanup(func() { pool = origPool })
+	origPool := db.Pool
+	db.Pool = rec
+	t.Cleanup(func() { db.Pool = origPool })
 
 	now := time.Now().UTC()
 	err := PersistResult(context.Background(), uuid.New(), VerifyResult{
@@ -556,13 +561,25 @@ func TestPersistResultTrusted(t *testing.T) {
 	if rec.execs[0][0] != StateTrusted {
 		t.Fatalf("expected trusted state stored, got %v", rec.execs[0][0])
 	}
+	for _, column := range []string{
+		"integrity_state",
+		"integrity_verdict_json",
+		"integrity_last_attempted_at",
+		"integrity_last_success_at",
+		"integrity_last_error_category",
+		"integrity_last_error_message",
+	} {
+		if !strings.Contains(rec.sqls[0], column) {
+			t.Fatalf("trusted persistence SQL omitted %s: %s", column, rec.sqls[0])
+		}
+	}
 }
 
 func TestPersistResultFailurePreservesLastSuccess(t *testing.T) {
 	rec := &recordingPool{}
-	origPool := pool
-	pool = rec
-	t.Cleanup(func() { pool = origPool })
+	origPool := db.Pool
+	db.Pool = rec
+	t.Cleanup(func() { db.Pool = origPool })
 
 	err := PersistResult(context.Background(), uuid.New(), VerifyResult{
 		State:         StateUnavailable,
@@ -578,5 +595,41 @@ func TestPersistResultFailurePreservesLastSuccess(t *testing.T) {
 	}
 	if rec.execs[0][3] != ErrCatGoogleUnavailable {
 		t.Fatalf("expected error category stored")
+	}
+}
+
+func TestPersistResultUsesPoolAssignedAfterPackageInitialization(t *testing.T) {
+	// This reproduces the production startup order: the integrity package is
+	// already initialized while db.Pool is nil, then db.Init assigns the live
+	// pool before the first verification result is persisted.
+	origPool := db.Pool
+	db.Pool = nil
+	t.Cleanup(func() { db.Pool = origPool })
+
+	rec := &recordingPool{}
+	db.Pool = rec
+	if err := PersistResult(context.Background(), uuid.New(), VerifyResult{
+		State:       StateTrusted,
+		AttemptedAt: time.Now().UTC(),
+		SucceededAt: func() *time.Time { now := time.Now().UTC(); return &now }(),
+	}); err != nil {
+		t.Fatalf("PersistResult did not use the pool assigned after package initialization: %v", err)
+	}
+	if len(rec.execs) != 1 {
+		t.Fatalf("expected live pool UPDATE, got %d execs", len(rec.execs))
+	}
+}
+
+func TestPersistResultWithoutLivePoolReturnsError(t *testing.T) {
+	origPool := db.Pool
+	db.Pool = nil
+	t.Cleanup(func() { db.Pool = origPool })
+
+	err := PersistResult(context.Background(), uuid.New(), VerifyResult{
+		State:       StateUnavailable,
+		AttemptedAt: time.Now().UTC(),
+	})
+	if !errors.Is(err, ErrPersistenceUnavailable) {
+		t.Fatalf("expected ErrPersistenceUnavailable, got %v", err)
 	}
 }

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"core/internal/integrity"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const testSecret = "test-integrity-secret"
@@ -238,6 +240,33 @@ func TestHandleIntegrityVerifyTrustedFlow(t *testing.T) {
 	}
 	if resp.Data.State != integrity.StateTrusted {
 		t.Fatalf("expected trusted, got %s", resp.Data.State)
+	}
+}
+
+func TestHandleIntegrityVerifyPersistenceFailureReturnsRetryableError(t *testing.T) {
+	withSecrets(t)
+	t.Cleanup(integrity.ClearChallengesForTests)
+	deviceID := uuid.New()
+	challenge, err := integrity.IssueChallenge(deviceID)
+	if err != nil {
+		t.Fatalf("issue challenge: %v", err)
+	}
+	installFakeDecoder(t, &fakeIntegrityDecoder{payload: trustedPayload(t, deviceID, challenge)})
+
+	oldPool := db.Pool
+	db.Pool = &MockDB{
+		ExecFunc: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
+			return pgconn.CommandTag{}, errors.New("database unavailable")
+		},
+	}
+	t.Cleanup(func() { db.Pool = oldPool })
+
+	body := `{"challenge":"` + challenge + `","integrity_token":"opaque"}`
+	req := authRequest(http.MethodPost, "/api/mdm/integrity/verify", body, deviceID)
+	w := httptest.NewRecorder()
+	HandleIntegrityVerify(w, req)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 when verified result cannot be persisted, got %d (%s)", w.Code, w.Body.String())
 	}
 }
 
