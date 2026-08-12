@@ -15,9 +15,10 @@ import (
 )
 
 var (
-	errEnrollmentTokenNotFound  = errors.New("invalid enrollment token")
-	errEnrollmentTokenUsed      = errors.New("enrollment token has already been used or expired")
-	errEnrollmentDeviceConflict = errors.New("device is already enrolled")
+	errEnrollmentTokenNotFound         = errors.New("invalid enrollment token")
+	errEnrollmentTokenUsed             = errors.New("enrollment token has already been used or expired")
+	errEnrollmentDeviceConflict        = errors.New("device is already enrolled")
+	errEnrollmentDeviceStudentConflict = errors.New("removed device belongs to another student")
 )
 
 type enrollRequest struct {
@@ -31,8 +32,8 @@ type enrollRequest struct {
 }
 
 // HandleEnroll is the Android / legacy enrollment endpoint.
-// It validates a short-lived enrollment token, creates the device row,
-// marks the token as used, and returns a signed v1 HMAC device token.
+// It validates a short-lived enrollment token, creates or reactivates the
+// device row, marks the token as used, and returns a signed v1 HMAC device token.
 // No authentication required — the enrollment token is the credential.
 func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 	limitBody(w, r, 4096)
@@ -50,14 +51,15 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	now := time.Now().UTC()
 	// UDIDs are currently stored byte-for-byte. Keep that canonical value for
-	// the advisory lock, lookup, delete guard, insert, and response.
+	// the advisory lock, lookup, reactivation guard, insert, and response.
 	udid := body.UDID
 	requestID := r.Header.Get("X-Request-ID")
 	slog.Info("device enrollment attempt", "udid", udid, "request_id", requestID)
 
 	var studentID uuid.UUID
 	var deviceID uuid.UUID
-	var replacedDeviceID *uuid.UUID
+	var resolvedRemovedAlertIDs []uuid.UUID
+	var reactivated bool
 	err := withDBTransaction(ctx, func(executor sqlExecutor) error {
 		var tokenID uuid.UUID
 		var preDeviceID *uuid.UUID
@@ -89,59 +91,116 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 			return fmt.Errorf("lock enrollment UDID: %w", err)
 		}
 
-		var existingDeviceID uuid.UUID
+		var existingDeviceID, existingStudentID uuid.UUID
 		var existingStatus string
 		existingErr := executor.QueryRow(ctx,
-			`SELECT id, status
+			`SELECT id, student_id, status
 			 FROM devices
 			 WHERE udid = $1
 			 FOR UPDATE`, udid,
-		).Scan(&existingDeviceID, &existingStatus)
+		).Scan(&existingDeviceID, &existingStudentID, &existingStatus)
 		switch {
 		case existingErr == nil:
 			slog.Info("device enrollment found existing device", "udid", udid, "device_id", existingDeviceID, "status", existingStatus, "request_id", requestID)
 			if existingStatus != "removed" {
 				return errEnrollmentDeviceConflict
 			}
+			if existingStudentID != studentID {
+				return errEnrollmentDeviceStudentConflict
+			}
 
-			// The state and identity predicates ensure that only the retired row
-			// selected above can be replaced. Device child rows use the schema's
-			// intentional CASCADE behavior and are removed in this transaction.
-			deleted, err := executor.Exec(ctx,
-				`WITH del_dns_log_receipts AS (
-					DELETE FROM dns_log_receipts WHERE device_id = $1
-				)
-				DELETE FROM devices
-				 WHERE id = $1
-				   AND udid = $2
-				   AND status = 'removed'`, existingDeviceID, udid,
+			// Re-enrollment is a lifecycle reactivation, not a deletion and
+			// replacement. Keep the device UUID and every child/history row, but
+			// clear current-install state so the new installation starts clean.
+			updated, err := executor.Exec(ctx,
+				`UPDATE devices
+				 SET platform = $1,
+				     name = $2,
+				     model = $3,
+				     os_version = $4,
+				     push_token = $5,
+				     status = 'active',
+				     enrolled_at = $6,
+				     last_checkin = NULL,
+				     last_ip = NULL,
+				     last_asn = NULL,
+				     last_ip_type = NULL,
+				     last_management_checkin = NULL,
+				     last_dns_at = NULL,
+				     dns_monitoring_resumed_at = NULL,
+				     protection_health = NULL,
+				     protection_health_reported_at = NULL,
+				     integrity_state = NULL,
+				     integrity_verdict_json = NULL,
+				     integrity_last_attempted_at = NULL,
+				     integrity_last_success_at = NULL,
+				     integrity_last_error_category = NULL,
+				     integrity_last_error_message = NULL,
+				     management_ready_at = NULL,
+				     locked_until = NULL,
+				     lock_message = NULL,
+				     lock_image_url = NULL,
+				     lock_revision = lock_revision + 1
+				 WHERE id = $7
+				   AND student_id = $8
+				   AND udid = $9
+				   AND status = 'removed'`,
+				body.Platform, body.Name, body.Model, body.OsVersion, body.PushToken,
+				now, existingDeviceID, studentID, udid,
 			)
 			if err != nil {
-				return fmt.Errorf("delete retired device: %w", err)
+				return fmt.Errorf("reactivate retired device: %w", err)
 			}
-			if deleted.RowsAffected() != 1 {
+			if updated.RowsAffected() != 1 {
 				return errEnrollmentDeviceConflict
 			}
-			retiredID := existingDeviceID
-			replacedDeviceID = &retiredID
-			slog.Info("device enrollment deleted retired device", "udid", udid, "device_id", existingDeviceID, "request_id", requestID)
+
+			removedAlerts, err := executor.Query(ctx,
+				`UPDATE alerts
+				 SET resolved_at = $1
+				 WHERE device_id = $2
+				   AND type = 'removed'
+				   AND resolved_at IS NULL
+				 RETURNING id`,
+				now, existingDeviceID,
+			)
+			if err != nil {
+				return fmt.Errorf("resolve reactivated device removal alerts: %w", err)
+			}
+			for removedAlerts.Next() {
+				var alertID uuid.UUID
+				if err := removedAlerts.Scan(&alertID); err != nil {
+					removedAlerts.Close()
+					return fmt.Errorf("scan reactivated device removal alert: %w", err)
+				}
+				resolvedRemovedAlertIDs = append(resolvedRemovedAlertIDs, alertID)
+			}
+			if err := removedAlerts.Err(); err != nil {
+				removedAlerts.Close()
+				return fmt.Errorf("read reactivated device removal alerts: %w", err)
+			}
+			removedAlerts.Close()
+			deviceID = existingDeviceID
+			reactivated = true
 		case errors.Is(existingErr, pgx.ErrNoRows):
 			// Normal enrollment: there is no existing device for this UDID.
 		default:
 			return fmt.Errorf("find device for enrollment: %w", existingErr)
 		}
 
-		deviceID = uuid.New()
-		if preDeviceID != nil {
-			deviceID = *preDeviceID
-		}
-		if err := executor.QueryRow(ctx,
-			`INSERT INTO devices (id, student_id, udid, platform, name, model, os_version, push_token)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-			 RETURNING id`,
-			deviceID, studentID, udid, body.Platform, body.Name, body.Model, body.OsVersion, body.PushToken,
-		).Scan(&deviceID); err != nil {
-			return fmt.Errorf("create enrollment device: %w", err)
+		if !reactivated {
+			deviceID = uuid.New()
+			if preDeviceID != nil {
+				deviceID = *preDeviceID
+			}
+			if err := executor.QueryRow(ctx,
+				`INSERT INTO devices (id, student_id, udid, platform, name, model, os_version, push_token)
+				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+				 RETURNING id`,
+				deviceID, studentID, udid, body.Platform, body.Name, body.Model, body.OsVersion, body.PushToken,
+			).Scan(&deviceID); err != nil {
+				return fmt.Errorf("create enrollment device: %w", err)
+			}
 		}
 
 		var consumedStudentID uuid.UUID
@@ -175,13 +234,23 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, errEnrollmentDeviceConflict.Error(), http.StatusConflict)
 			return
 		}
+		if errors.Is(err, errEnrollmentDeviceStudentConflict) {
+			slog.Info("device enrollment rejected cross-student retired device", "udid", udid, "student_id", studentID, "request_id", requestID)
+			http.Error(w, errEnrollmentDeviceStudentConflict.Error(), http.StatusConflict)
+			return
+		}
 		slog.Error("device enrollment transaction failed", "udid", udid, "request_id", requestID, "err", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	if replacedDeviceID != nil {
-		deviceToStudentCache.Delete(*replacedDeviceID)
-		SetDevMode(*replacedDeviceID, false)
+	if len(resolvedRemovedAlertIDs) > 0 {
+		for _, alertID := range resolvedRemovedAlertIDs {
+			broadcastAlertResolvedType(ctx, studentID, deviceID, alertID, "removed", now)
+		}
+	}
+	if reactivated {
+		deviceToStudentCache.Delete(deviceID)
+		SetDevMode(deviceID, false)
 	}
 	slog.Info("device enrollment transaction committed", "udid", udid, "student_id", studentID, "device_id", deviceID, "request_id", requestID)
 

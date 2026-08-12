@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"core/internal/db"
+	"core/internal/security"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -32,10 +34,15 @@ func enrollmentTokenScanFn(
 	}
 }
 
-func enrollmentDeviceScanFn(deviceID uuid.UUID, status string) func(...any) error {
+func enrollmentDeviceScanFn(deviceID uuid.UUID, status string, studentIDs ...uuid.UUID) func(...any) error {
 	return func(dest ...any) error {
 		*dest[0].(*uuid.UUID) = deviceID
-		*dest[1].(*string) = status
+		studentID := uuid.Nil
+		if len(studentIDs) > 0 {
+			studentID = studentIDs[0]
+		}
+		*dest[1].(*uuid.UUID) = studentID
+		*dest[2].(*string) = status
 		return nil
 	}
 }
@@ -160,35 +167,87 @@ func TestEnroll_OK_WithPreDeviceID(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "v1.")
 }
 
-func TestEnroll_ReplacesRemovedDevice(t *testing.T) {
+func TestEnroll_ReactivatesRemovedDeviceInPlace(t *testing.T) {
 	t.Setenv("SECRET_KEY", "test-secret")
 	studentID := uuid.New()
 	oldDeviceID := uuid.New()
-	newDeviceID := uuid.New()
 	var execSQL []string
+	removedAlertID := uuid.New()
 	setEnrollmentDB(t, &MockDB{
 		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 			execSQL = append(execSQL, sql)
-			if strings.Contains(sql, "DELETE FROM devices") {
-				return pgconn.NewCommandTag("DELETE 1"), nil
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+		QueryFunc: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
+			if strings.Contains(sql, "UPDATE alerts") {
+				return &FuncRows{scanFns: []func(...any) error{
+					func(dest ...any) error {
+						*dest[0].(*uuid.UUID) = removedAlertID
+						return nil
+					},
+				}}, nil
 			}
-			return pgconn.NewCommandTag("SELECT 1"), nil
+			return &MockRows{}, nil
 		},
 		queryRowScanFns: []func(...any) error{
 			enrollmentTokenScanFn(uuid.New(), studentID, nil, time.Now().UTC().Add(time.Hour), nil),
-			enrollmentDeviceScanFn(oldDeviceID, "removed"),
-			enrollmentIDScanFn(newDeviceID),
+			enrollmentDeviceScanFn(oldDeviceID, "removed", studentID),
 			enrollmentIDScanFn(studentID),
 		},
 	})
 
+	deviceToStudentCache.Store(oldDeviceID, studentID)
+	SetDevMode(oldDeviceID, true)
+	t.Cleanup(func() {
+		deviceToStudentCache.Delete(oldDeviceID)
+		SetDevMode(oldDeviceID, false)
+	})
 	rec := httptest.NewRecorder()
 	HandleEnroll(rec, enrollmentRequest())
 	assert.Equal(t, http.StatusCreated, rec.Code)
 	assert.Contains(t, rec.Body.String(), "v1.")
 	assert.Contains(t, execSQL[0], "pg_advisory_xact_lock")
-	assert.Contains(t, execSQL[1], "DELETE FROM devices")
-	assert.Contains(t, execSQL[1], "status = 'removed'")
+	assert.Contains(t, execSQL[1], "UPDATE devices")
+	assert.Contains(t, execSQL[1], "status = 'active'")
+	assert.Contains(t, execSQL[1], "last_dns_at = NULL")
+	assert.NotContains(t, strings.Join(execSQL, "\n"), "DELETE FROM devices")
+	var response struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	assert.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+	returnedDeviceID, err := security.VerifyDeviceToken(response.Data.ID, "test-secret", "")
+	assert.NoError(t, err)
+	assert.Equal(t, oldDeviceID, returnedDeviceID)
+	assert.False(t, IsDevMode(oldDeviceID))
+	_, cached := deviceToStudentCache.Load(oldDeviceID)
+	assert.False(t, cached)
+}
+
+func TestEnroll_ReactivationRejectsDifferentStudent(t *testing.T) {
+	studentID := uuid.New()
+	otherStudentID := uuid.New()
+	oldDeviceID := uuid.New()
+	var execSQL []string
+	setEnrollmentDB(t, &MockDB{
+		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+			execSQL = append(execSQL, sql)
+			return pgconn.NewCommandTag("SELECT 1"), nil
+		},
+		queryRowScanFns: []func(...any) error{
+			enrollmentTokenScanFn(uuid.New(), studentID, nil, time.Now().UTC().Add(time.Hour), nil),
+			enrollmentDeviceScanFn(oldDeviceID, "removed", otherStudentID),
+		},
+	})
+
+	rec := httptest.NewRecorder()
+	HandleEnroll(rec, enrollmentRequest())
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Contains(t, rec.Body.String(), "removed device belongs to another student")
+	assert.Len(t, execSQL, 1)
+	assert.NotContains(t, strings.Join(execSQL, "\n"), "UPDATE devices")
+	assert.NotContains(t, strings.Join(execSQL, "\n"), "DELETE FROM devices")
 }
 
 func TestEnroll_ActiveDeviceConflictDoesNotConsumeToken(t *testing.T) {
@@ -231,12 +290,17 @@ func TestEnroll_UsedTokenDoesNotDeleteRemovedDevice(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, rec.Code)
 }
 
-func TestEnroll_InsertionFailureDoesNotConsumeToken(t *testing.T) {
+func TestEnroll_ReactivationFailureDoesNotConsumeToken(t *testing.T) {
 	studentID := uuid.New()
+	oldDeviceID := uuid.New()
 	var querySQL []string
+	tokenConsumed := false
 	setEnrollmentDB(t, &MockDB{
 		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
-			return pgconn.NewCommandTag("DELETE 1"), nil
+			if strings.Contains(sql, "UPDATE devices") {
+				return pgconn.CommandTag{}, &SimpleError{msg: "reactivation failed"}
+			}
+			return pgconn.NewCommandTag("SELECT 1"), nil
 		},
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
 			querySQL = append(querySQL, sql)
@@ -244,9 +308,10 @@ func TestEnroll_InsertionFailureDoesNotConsumeToken(t *testing.T) {
 			case strings.Contains(sql, "FROM enrollment_tokens"):
 				return &MockRow{ScanFunc: enrollmentTokenScanFn(uuid.New(), studentID, nil, time.Now().UTC().Add(time.Hour), nil)}
 			case strings.Contains(sql, "FROM devices"):
-				return &MockRow{ScanFunc: enrollmentDeviceScanFn(uuid.New(), "removed")}
-			case strings.Contains(sql, "INSERT INTO devices"):
-				return &MockRow{ScanFunc: func(_ ...any) error { return &SimpleError{msg: "insert failed"} }}
+				return &MockRow{ScanFunc: enrollmentDeviceScanFn(oldDeviceID, "removed", studentID)}
+			case strings.Contains(sql, "UPDATE enrollment_tokens"):
+				tokenConsumed = true
+				return &MockRow{ScanFunc: enrollmentIDScanFn(studentID)}
 			default:
 				return &MockRow{ScanFunc: func(_ ...any) error { return &SimpleError{msg: "unexpected query"} }}
 			}
@@ -256,5 +321,6 @@ func TestEnroll_InsertionFailureDoesNotConsumeToken(t *testing.T) {
 	rec := httptest.NewRecorder()
 	HandleEnroll(rec, enrollmentRequest())
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
-	assert.NotContains(t, strings.Join(querySQL, "\n"), "UPDATE enrollment_tokens")
+	assert.NotEmpty(t, querySQL)
+	assert.False(t, tokenConsumed)
 }
