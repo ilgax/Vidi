@@ -43,3 +43,9 @@
 # Android DNS packet path (Vidi builds and parses DNS messages directly).
 # The reference is unreachable on Android; warn and drop it.
 -dontwarn sun.net.spi.nameservice.NameServiceDescriptor
+
+# dnsjava is published from a JVM build and carries optional references to
+# Lombok's source annotation and SLF4J's desktop binding. Android uses neither:
+# dnsjava's packet parser is used directly and Android has no SLF4J binding.
+-dontwarn lombok.Generated
+-dontwarn org.slf4j.impl.StaticLoggerBinder
