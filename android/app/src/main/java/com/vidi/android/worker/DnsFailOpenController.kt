@@ -33,6 +33,8 @@ internal class DnsFailOpenController(
     private val clock: MonotonicClock = MonotonicClock { SystemClock.elapsedRealtime() },
     private val onProtectionChanged: (DnsFailOpenController) -> Unit = {},
     private val localIdentityPresent: () -> Boolean = { true },
+    private val onFullStop: () -> Unit = {},
+    private val onProbeLoopStarted: () -> Unit = {},
 ) {
     companion object {
         const val DNS_PROTECTION_MONITORED = "monitored"
@@ -51,6 +53,15 @@ internal class DnsFailOpenController(
 
     private var probeJob: Job? = null
     private var lastProtectionReportMs = 0L
+
+    private enum class LifecycleState {
+        NEW,
+        STARTED,
+        STOPPED,
+    }
+
+    private val lifecycleLock = Any()
+    private var lifecycleState = LifecycleState.NEW
 
     /** Injectable coarse diagnostic sink (production logs, tests capture). */
     private val logger = Logger()
@@ -86,20 +97,39 @@ internal class DnsFailOpenController(
     }
 
     /**
-     * Starts the network provider and the single service-lifetime probe
-     * loop. Circuit state starts MONITORED (fresh service/process start).
+     * Starts the service-lifetime controller. Idempotent for one service
+     * instance: the first call initializes the circuit to MONITORED, starts
+     * the network provider and the single probe job; subsequent starts (a
+     * second normal start intent against an already-running service) must
+     * NOT reset DEGRADED/RECOVERING, must NOT register the provider twice,
+     * and must NOT create a duplicate probe job.
      */
     fun start() {
-        breaker.resetToMonitored()
-        _dnsProtection.value = DNS_PROTECTION_MONITORED
-        networkProvider.start()
-        startProbeLoop()
+        synchronized(lifecycleLock) {
+            when (lifecycleState) {
+                LifecycleState.STARTED, LifecycleState.STOPPED -> return
+                LifecycleState.NEW -> lifecycleState = LifecycleState.STARTED
+            }
+            resetForServiceStart()
+            networkProvider.start()
+            startProbeLoop()
+        }
     }
 
     fun stop() {
-        probeJob?.cancel()
-        probeJob = null
-        networkProvider.stop()
+        synchronized(lifecycleLock) {
+            if (lifecycleState == LifecycleState.STOPPED) return
+            lifecycleState = LifecycleState.STOPPED
+            probeJob?.cancel()
+            probeJob = null
+            try {
+                networkProvider.stop()
+            } finally {
+                // Full service stop only (never tunnel RESTART): release the
+                // fallback resolver's owned executor.
+                onFullStop()
+            }
+        }
     }
 
     fun onNetworkChange() {
@@ -107,7 +137,14 @@ internal class DnsFailOpenController(
         breaker.onNetworkChange()
     }
 
-    fun resetForServiceStart() {
+    /**
+     * Genuine fresh service/process start: begin believing Vidi is
+     * reachable (MONITORED) and publish monitored to the exposed state flow.
+     * Calling this on an already-running service instance would reset a
+     * live circuit, so callers must only invoke it from the first start of
+     * a real service instance.
+     */
+    private fun resetForServiceStart() {
         breaker.resetToMonitored()
         _dnsProtection.value = DNS_PROTECTION_MONITORED
     }
@@ -119,37 +156,53 @@ internal class DnsFailOpenController(
      * to answer with, or null for fail-closed (caller builds SERVFAIL).
      */
     suspend fun handleUserDns(dnsPayload: ByteArray): ByteArray? {
-        // DEGRADED: straight to fallback, no Vidi attempt, no per-query
-        // timeout, no failure counting.
-        if (breaker.shouldUseFallback()) {
-            return fallbackFor(dnsPayload)
+        // Single atomic routing decision per query:
+        //   MONITORED  -> Vidi (fail-closed SERVFAIL on failure)
+        //   DEGRADED   -> fallback (no Vidi attempt, no per-query timeout)
+        //   RECOVERING -> exactly one query claims the recovery trial to
+        //                 Vidi; all other concurrent queries use fallback.
+        return when (breaker.route()) {
+            DnsCircuitBreaker.Route.USE_VIDI -> vidiUserPath(dnsPayload)
+            DnsCircuitBreaker.Route.USE_FALLBACK -> fallbackFor(dnsPayload)
+            DnsCircuitBreaker.Route.CLAIM_RECOVERY_TRIAL -> recoveryTrialPath(dnsPayload)
         }
+    }
 
-        // RECOVERING: exactly one query may become the recovery trial; other
-        // concurrent queries keep using fallback while the trial is in flight.
-        if (breaker.tryClaimRecoveryTrial()) {
-            val outcome = dohGateway.query(dnsPayload)
-            val state = breaker.onUserVidiOutcome(outcome)
-            return when (outcome) {
-                is DohCallOutcome.Success -> outcome.rawDnsResponse
-                is DohCallOutcome.EligibleInfrastructure -> {
-                    if (state == DnsCircuitBreaker.State.DEGRADED) {
-                        fallbackFor(dnsPayload)
-                    } else {
-                        null
-                    }
+    /**
+     * The single RECOVERING recovery trial: this query is served by Vidi and
+     * decides the transition (success -> MONITORED, eligible infra failure ->
+     * DEGRADED with fallback for this query, permanent rejection -> fail
+     * closed and fallback disabled).
+     */
+    private suspend fun recoveryTrialPath(dnsPayload: ByteArray): ByteArray? {
+        val outcome = try {
+            dohGateway.query(dnsPayload)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // A cancelled trial is not a Vidi health result. Release the
+            // claim so the next real query can try again after cancellation.
+            breaker.cancelRecoveryTrial()
+            throw e
+        }
+        val state = breaker.onUserVidiOutcome(outcome)
+        return when (outcome) {
+            is DohCallOutcome.Success -> outcome.rawDnsResponse
+            is DohCallOutcome.EligibleInfrastructure -> {
+                if (state == DnsCircuitBreaker.State.DEGRADED) {
+                    fallbackFor(dnsPayload)
+                } else {
+                    null
                 }
-                is DohCallOutcome.FailClosed -> null
             }
+            is DohCallOutcome.FailClosed -> null
         }
+    }
 
-        // While a recovery trial is running, all OTHER queries keep using
-        // fallback: they must never pile onto Vidi or re-timeout the user.
-        if (breaker.shouldUseFallback()) {
-            return fallbackFor(dnsPayload)
-        }
-
-        // Normal MONITORED path.
+    /**
+     * Normal MONITORED path. Failures feed the breaker: before the opening
+     * rule is met they fail closed (SERVFAIL); the query that opens the
+     * circuit is served through fallback instead.
+     */
+    private suspend fun vidiUserPath(dnsPayload: ByteArray): ByteArray? {
         val outcome = dohGateway.query(dnsPayload)
         return when (outcome) {
             is DohCallOutcome.Success -> {
@@ -207,6 +260,7 @@ internal class DnsFailOpenController(
 
     private fun startProbeLoop() {
         if (probeJob != null) return
+        onProbeLoopStarted()
         probeJob = scope.launch {
             while (isActive) {
                 if (stateAllowsProbe()) {

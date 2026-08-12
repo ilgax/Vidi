@@ -101,7 +101,9 @@ func TestPersistProtectionHealthCreatesAndDeduplicatesAlert(t *testing.T) {
 			call++
 			if call == 1 {
 				return &MockRow{ScanFunc: func(dest ...any) error {
-					*dest[0].(*uuid.UUID) = args[4].(uuid.UUID)
+					// Degraded branch bindings: $1 payload, $2 reportedAt,
+					// $3 deviceID, $4 alertID, $5 type, $6 score.
+					*dest[0].(*uuid.UUID) = args[3].(uuid.UUID)
 					return nil
 				}}
 			}
@@ -346,14 +348,31 @@ func TestPersistProtectionHealthStampsRecoveryGraceOnlyOnTransition(t *testing.T
 				t.Fatalf("persistence must carry the recovery grace stamp: %s", sql)
 			}
 			if !strings.Contains(sql, "protection_health->>'dns_protection'") {
-				t.Fatalf("grace must be transition-only (degraded->monitored): %s", sql)
+				t.Fatalf("grace must key on the OLD persisted dns_protection: %s", sql)
 			}
-			if !strings.Contains(sql, "'degraded'") {
-				t.Fatalf("grace CASE must key on degraded DNS protection: %s", sql)
+			if !strings.Contains(sql, "$1::jsonb->>'dns_protection'") {
+				t.Fatalf("grace must also key on the NEW payload dns_protection: %s", sql)
 			}
-			// args: $1 payload, $2 reportedAt, $3 deviceID, $4 reportedAt
-			if _, ok := args[3].(time.Time); !ok {
-				t.Fatalf("expected the reportedAt arg at index 3, got %T", args[3])
+			if !strings.Contains(sql, "'degraded'") || !strings.Contains(sql, "'monitored'") {
+				t.Fatalf("grace CASE must gate degraded->monitored: %s", sql)
+			}
+			// Degraded branch bindings, in order: $1 payload, $2 reportedAt,
+			// $3 deviceID, $4 alertID, $5 alertType, $6 alertScore. The
+			// recovery timestamp reuses $2 (never a shifted extra param).
+			if len(args) != 6 {
+				t.Fatalf("expected 6 args (payload, reportedAt, deviceID, alertID, type, score), got %d", len(args))
+			}
+			if _, ok := args[1].(time.Time); !ok {
+				t.Fatalf("expected reportedAt at index 1, got %T", args[1])
+			}
+			if _, ok := args[3].(uuid.UUID); !ok {
+				t.Fatalf("expected alertID at index 3, got %T", args[3])
+			}
+			if _, ok := args[4].(string); !ok {
+				t.Fatalf("expected alert type at index 4, got %T", args[4])
+			}
+			if _, ok := args[5].(int); !ok {
+				t.Fatalf("expected alert score at index 5, got %T", args[5])
 			}
 			return &MockRow{ScanFunc: func(dest ...any) error {
 				*dest[0].(*uuid.UUID) = uuid.New()
@@ -387,4 +406,125 @@ func TestProtectionHealthDNSPprotectionOptionalForOldClients(t *testing.T) {
 	if degraded.Overall != "degraded" {
 		t.Fatalf("dns_protection=degraded must force overall degraded, got %s", degraded.Overall)
 	}
+}
+
+// The recovery-grace expression must reference both the OLD persisted
+// dns_protection (row column) and the NEW one ($1 payload) so the four
+// heartbeat scenarios behave correctly:
+//
+//	degraded -> degraded   : preserved (old=degraded, new=degraded)
+//	degraded -> monitored  : stamped once with reportedAt ($2)
+//	monitored -> monitored : preserved
+//	old client (omitted)   : preserved (COALESCE -> '')
+//
+// The CASE is evaluated by PostgreSQL; these tests pin the exact SQL shape
+// that implements those semantics, in both the degraded and resolve
+// branches and the dev-mode branch.
+func TestProtectionHealthResumeExpressionTransitionOnly(t *testing.T) {
+	old := db.Pool
+	t.Cleanup(func() { db.Pool = old })
+
+	requireShape := func(sql string, args ...any) {
+		t.Helper()
+		for _, want := range []string{
+			"dns_monitoring_resumed_at",
+			"protection_health->>'dns_protection'",
+			"$1::jsonb->>'dns_protection'",
+			"'degraded'",
+			"'monitored'",
+			"ELSE dns_monitoring_resumed_at",
+		} {
+			if !strings.Contains(sql, want) {
+				t.Fatalf("resume expression missing %q in: %s", want, sql)
+			}
+		}
+	}
+
+	t.Run("degraded branch alert binding order", func(t *testing.T) {
+		deviceID := uuid.New()
+		reportedAt := time.Now().UTC()
+		health := healthyProtection()
+		health.VPN = "inactive"
+		if err := health.normalize(); err != nil {
+			t.Fatal(err)
+		}
+		db.Pool = &MockDB{
+			QueryRowFunc: func(_ context.Context, sql string, args ...any) pgx.Row {
+				requireShape(sql)
+				if len(args) != 6 {
+					t.Fatalf("degraded branch must bind 6 args, got %d", len(args))
+				}
+				// $1 payload, $2 reportedAt, $3 deviceID, $4 alertID,
+				// $5 type, $6 score — exactly the original contract.
+				if _, ok := args[1].(time.Time); !ok {
+					t.Fatalf("arg1 (reportedAt) type = %T", args[1])
+				}
+				if _, ok := args[3].(uuid.UUID); !ok {
+					t.Fatalf("arg3 (alertID) type = %T", args[3])
+				}
+				if _, ok := args[4].(string); !ok {
+					t.Fatalf("arg4 (type) type = %T", args[4])
+				}
+				if _, ok := args[5].(int); !ok {
+					t.Fatalf("arg5 (score) type = %T", args[5])
+				}
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*uuid.UUID) = uuid.New()
+					return nil
+				}}
+			},
+		}
+		if _, err := persistProtectionHealth(context.Background(), deviceID, health, reportedAt); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("monitored branch binds only payload reportedAt deviceID", func(t *testing.T) {
+		deviceID := uuid.New()
+		reportedAt := time.Now().UTC()
+		health := healthyProtection()
+		if err := health.normalize(); err != nil {
+			t.Fatal(err)
+		}
+		db.Pool = &MockDB{
+			QueryRowFunc: func(_ context.Context, sql string, args ...any) pgx.Row {
+				requireShape(sql)
+				if len(args) != 3 {
+					t.Fatalf("monitored branch must bind 3 args, got %d", len(args))
+				}
+				_, ok := args[1].(time.Time)
+				if !ok {
+					t.Fatalf("arg1 (reportedAt) type = %T", args[1])
+				}
+				return &MockRow{ScanFunc: func(...any) error { return pgx.ErrNoRows }}
+			},
+		}
+		if _, err := persistProtectionHealth(context.Background(), deviceID, health, reportedAt); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("dev mode branch keeps the same expression", func(t *testing.T) {
+		deviceID := uuid.New()
+		reportedAt := time.Now().UTC()
+		SetDevMode(deviceID, true)
+		defer SetDevMode(deviceID, false)
+		health := healthyProtection()
+		health.VPN = "inactive"
+		if err := health.normalize(); err != nil {
+			t.Fatal(err)
+		}
+		db.Pool = &MockDB{
+			ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+				requireShape(sql)
+				if len(args) != 3 {
+					t.Fatalf("dev-mode branch must bind 3 args, got %d", len(args))
+				}
+				return pgconn.NewCommandTag("UPDATE 1"), nil
+			},
+		}
+		if _, err := persistProtectionHealth(context.Background(), deviceID, health, reportedAt); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

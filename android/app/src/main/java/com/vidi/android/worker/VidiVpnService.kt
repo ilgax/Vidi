@@ -66,6 +66,15 @@ class VidiVpnService : VpnService() {
             _dnsProtectionState.value = protection
         }
 
+        /**
+         * Initializes process-visible DNS health for a genuinely new service
+         * lifetime. Tunnel RESTART never calls this path, so it cannot erase
+         * a live controller's DEGRADED/RECOVERING state.
+         */
+        internal fun resetDnsProtectionStateForNewService() {
+            updateDnsProtectionState(DnsFailOpenController.DNS_PROTECTION_MONITORED)
+        }
+
         private const val NETWORK_CHECKIN_DEBOUNCE_MS = 30_000L
         const val VPN_REPAIR_CHANNEL_ID = "vidi_vpn_repair"
         const val VPN_REPAIR_NOTIFICATION_ID = 99
@@ -138,14 +147,16 @@ class VidiVpnService : VpnService() {
         getSystemService(ConnectivityManager::class.java)
     }
     private val dnsFailOpenController: DnsFailOpenController by lazy {
+        val dnsFallbackResolver =
+            AndroidRawDnsFallbackResolver(
+                executor = java.util.concurrent.Executors.newSingleThreadExecutor(),
+            )
         DnsFailOpenController(
             dohGateway = VidiDoHClient(
                 callFactory = { ApiClient.dnsDoHClient.newCall(it) },
                 authHeader = { cachedDeviceId },
             ),
-            fallbackResolver = AndroidRawDnsFallbackResolver(
-                executor = java.util.concurrent.Executors.newSingleThreadExecutor(),
-            ),
+            fallbackResolver = dnsFallbackResolver,
             networkProvider = UnderlyingNetworkTracker(connectivityManagerForController),
             breaker = DnsCircuitBreaker(MonotonicClock { SystemClock.elapsedRealtime() }),
             scope = scope,
@@ -159,6 +170,9 @@ class VidiVpnService : VpnService() {
             // Emergency fallback is only legitimate while the local device
             // identity exists; losing it while degraded disables fallback.
             localIdentityPresent = { cachedDeviceId != null },
+            // Full service stop only (not tunnel RESTART): release the
+            // fallback executor so no thread leaks per service recreation.
+            onFullStop = { dnsFallbackResolver.close() },
         )
     }
 
@@ -187,6 +201,11 @@ class VidiVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        // dnsProtectionState is process-static. A newly created service is a
+        // fresh service lifetime, so clear a stale degraded value before any
+        // heartbeat collector can observe it. Tunnel RESTART never calls
+        // onCreate and therefore preserves the live controller state.
+        resetDnsProtectionStateForNewService()
         createNotificationChannel()
         scope.launch {
             deviceStore.deviceIdFlow.collect { cachedDeviceId = it }
@@ -226,6 +245,11 @@ class VidiVpnService : VpnService() {
         // and boot the single service-lifetime network tracker + probe loop.
         if (intent?.action != "RESTART") {
             dnsFailOpenController.start()
+            // Reflect the controller's current state. This remains monitored
+            // for a fresh service, but does not overwrite degraded/recovering
+            // health when Android delivers another ordinary start intent to
+            // the same running service instance.
+            updateDnsProtectionState(dnsFailOpenController.currentProtection())
         }
 
         startVpn()
@@ -249,9 +273,9 @@ class VidiVpnService : VpnService() {
         if (vpnInterface == null) {
             Log.e("VidiVpn", "VPN interface establishment returned null")
             _connectionState.value = false
-            lifecycle.stopService()
-            stopForeground(true)
-            stopSelf()
+            // Use the full-stop path so service-lifetime resources, including
+            // the fallback resolver executor, are released on setup failure.
+            stopVpn()
             return
         }
 

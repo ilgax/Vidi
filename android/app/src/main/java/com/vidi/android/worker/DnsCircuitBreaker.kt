@@ -158,16 +158,43 @@ internal class DnsCircuitBreaker(
 
     // ── DEGRADED behavior ───────────────────────────────────────────────────
 
+    /** Routing decision for one user DNS query, decided atomically. */
+    enum class Route {
+        /** MONITORED: call Vidi normally. */
+        USE_VIDI,
+
+        /** DEGRADED (or RECOVERING while the trial is claimed): fallback. */
+        USE_FALLBACK,
+
+        /** RECOVERING: this query is the single recovery trial -> Vidi. */
+        CLAIM_RECOVERY_TRIAL,
+    }
+
     /**
-     * True when a user query should go straight to fallback: DEGRADED, plus
-     * RECOVERING while the single recovery trial owns the Vidi path (other
-     * concurrent queries must not pile onto Vidi or re-timeout the user).
+     * Atomically decides how to route one user DNS query. Exactly one query
+     * in RECOVERING may claim the trial; every other query in RECOVERING
+     * (and everything in DEGRADED) uses fallback. No check-then-act race:
+     * the claim is part of the same critical section as the state read.
      */
-    fun shouldUseFallback(): Boolean {
+    fun route(): Route {
         synchronized(lock) {
-            return state == State.DEGRADED || state == State.RECOVERING
+            return when (state) {
+                State.MONITORED -> Route.USE_VIDI
+                State.DEGRADED -> Route.USE_FALLBACK
+                State.RECOVERING -> {
+                    if (recoveryTrialInFlight) {
+                        Route.USE_FALLBACK
+                    } else {
+                        recoveryTrialInFlight = true
+                        Route.CLAIM_RECOVERY_TRIAL
+                    }
+                }
+            }
         }
     }
+
+    /** True while the circuit is DEGRADED (emergency fallback active). */
+    fun shouldUseFallback(): Boolean = state == State.DEGRADED
 
     /**
      * Whether this query may become the single recovery trial. Exactly one
@@ -214,6 +241,14 @@ internal class DnsCircuitBreaker(
                 is DohCallOutcome.EligibleInfrastructure -> {
                     recoverySuccesses = 0
                     lastEligibleReason = outcome.reason
+                    if (state == State.RECOVERING) {
+                        // The probe found Vidi still down while a recovery
+                        // trial was pending: drop the trial claim and return
+                        // to DEGRADED so the device keeps fallback until two
+                        // consecutive probes succeed again.
+                        recoveryTrialInFlight = false
+                        transitionLocked(State.DEGRADED)
+                    }
                 }
                 is DohCallOutcome.FailClosed -> {
                     // Permanent rejection: leave degraded mode and fail
@@ -270,7 +305,9 @@ internal class DnsCircuitBreaker(
 
     private fun recordEligibleFailureLocked(reason: FailOpenEligibleReason) {
         val now = clock.elapsedMillis()
-        if (firstEligibleFailureElapsed == 0L) {
+        // Use the sequence count rather than a zero timestamp as the
+        // uninitialized marker: a valid monotonic test clock may start at 0.
+        if (consecutiveEligibleFailures == 0) {
             firstEligibleFailureElapsed = now
         }
         consecutiveEligibleFailures++

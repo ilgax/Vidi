@@ -4,7 +4,7 @@ import android.net.DnsResolver
 import android.net.Network
 import android.os.CancellationSignal
 import kotlinx.coroutines.suspendCancellableCoroutine
-import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
 import kotlin.coroutines.resume
 
 /**
@@ -29,9 +29,9 @@ internal fun interface RawDnsFallbackResolver {
  * underlying network).
  */
 internal class AndroidRawDnsFallbackResolver(
-    private val executor: Executor,
-    private val dnsResolver: DnsResolver = DnsResolver.getInstance(),
-) : RawDnsFallbackResolver {
+    private val executor: ExecutorService,
+    private val dnsResolver: DnsResolver? = null,
+) : RawDnsFallbackResolver, AutoCloseable {
     override suspend fun query(network: UnderlyingNetworkHandle, query: ByteArray): ByteArray? {
         val androidNetwork = (network as? AndroidNetworkHandle)?.network ?: return null
         return suspendCancellableCoroutine { cont ->
@@ -39,7 +39,7 @@ internal class AndroidRawDnsFallbackResolver(
             cont.invokeOnCancellation {
                 cancellationSignal.cancel()
             }
-            dnsResolver.rawQuery(
+            (dnsResolver ?: DnsResolver.getInstance()).rawQuery(
                 androidNetwork,
                 query,
                 DnsResolver.FLAG_EMPTY,
@@ -56,5 +56,14 @@ internal class AndroidRawDnsFallbackResolver(
                 },
             )
         }
+    }
+
+    /**
+     * Shuts down the owned executor. Only called on full service stop —
+     * never on tunnel RESTART, which must keep the service-lifetime
+     * fallback path alive.
+     */
+    override fun close() {
+        executor.shutdown()
     }
 }
