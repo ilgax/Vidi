@@ -32,7 +32,9 @@ func TestDNSLogPostgresActivityPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect to test PostgreSQL: %v", err)
 	}
-	defer pool.Close()
+	// Register pool cleanup before the schema cleanup below so the disposable
+	// schema is dropped while the pool is still usable.
+	t.Cleanup(pool.Close)
 	if err := pool.Ping(ctx); err != nil {
 		t.Fatalf("ping test PostgreSQL: %v", err)
 	}
