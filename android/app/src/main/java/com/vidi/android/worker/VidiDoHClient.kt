@@ -56,7 +56,7 @@ internal class VidiDoHClient(
         return try {
             val response = execute(requestBuilder.build())
             response.use { resp ->
-                classifyResponse(resp, dnsPayload)
+                classifyResponse(resp, dnsPayload, isProbe)
             }
         } catch (e: SocketTimeoutException) {
             DohCallOutcome.EligibleInfrastructure(FailOpenEligibleReason.READ_TIMEOUT)
@@ -86,8 +86,26 @@ internal class VidiDoHClient(
             })
         }
 
-    private fun classifyResponse(response: Response, queryPayload: ByteArray): DohCallOutcome {
+    private fun classifyResponse(response: Response, queryPayload: ByteArray, isProbe: Boolean): DohCallOutcome {
         val status = response.code
+        // The reserved health probe has a dedicated success contract: the
+        // server answers HTTP 204 (no DNS body) only for a validated probe.
+        // Another 2xx for a probe is not part of the protocol and must not
+        // be accepted as success (fail closed on the probe side).
+        if (isProbe) {
+            if (status == 204) {
+                return DohCallOutcome.Success(ByteArray(0))
+            }
+            if (status == 408) {
+                return DohCallOutcome.EligibleInfrastructure(FailOpenEligibleReason.HTTP_408)
+            }
+            if (status >= 500) {
+                return DohCallOutcome.EligibleInfrastructure(FailOpenEligibleReason.HTTP_5XX)
+            }
+            // Any other status (including other 2xx and all 4xx): permanent
+            // rejection of the probe — never an infrastructure opening.
+            return DohCallOutcome.FailClosed(statusCode = status)
+        }
         val queryId = DohResponseValidator.queryId(queryPayload)
         // Successful HTTP with a transportable DNS body.
         if (status in 200..299) {
@@ -97,7 +115,8 @@ internal class VidiDoHClient(
                 DohCallOutcome.Success(validated)
             } else {
                 // Missing/malformed/oversized/transaction-mismatched body on a
-                // successful HTTP status: Vidi infrastructure fault.
+                // successful HTTP status: Vidi infrastructure fault. A 204
+                // (no body at all) is NOT a valid user DNS response.
                 when {
                     raw != null && raw.size > DohResponseValidator.MAX_DNS_RESPONSE_BYTES ->
                         DohCallOutcome.EligibleInfrastructure(FailOpenEligibleReason.OVERSIZED_RESPONSE)

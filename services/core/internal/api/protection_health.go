@@ -115,8 +115,21 @@ func persistProtectionHealth(
 	// stamped only when the persisted health transitions from degraded DNS
 	// protection back to monitored (never on every heartbeat), so DNS logs
 	// that land asynchronously after recovery cannot be misread as silence.
+	// The expression reads the OLD persisted JSON from the row being updated
+	// (protection_health) and the NEW payload ($1) so a degraded -> degraded
+	// heartbeat preserves the timestamp, and an old client that omits the
+	// field never fabricates a recovery transition.
+	//
+	// Parameter bindings are stable across every branch:
+	//   $1 = new protection JSON payload
+	//   $2 = reportedAt
+	//   $3 = deviceID
+	// The degraded-health branch additionally uses $4 alertID, $5 alertType,
+	// $6 alertScore for the alert INSERT.
 	dnsResumeExpr := `CASE
-		WHEN COALESCE(protection_health->>'dns_protection', '') = 'degraded' THEN $4
+		WHEN COALESCE(protection_health->>'dns_protection', '') = 'degraded'
+		 AND COALESCE($1::jsonb->>'dns_protection', '') = 'monitored'
+		THEN $2
 		ELSE dns_monitoring_resumed_at
 	END`
 	if IsDevMode(deviceID) {
@@ -124,7 +137,7 @@ func persistProtectionHealth(
 			`UPDATE devices SET protection_health = $1, protection_health_reported_at = $2,
 			       dns_monitoring_resumed_at = `+dnsResumeExpr+`
 			 WHERE id = $3`,
-			payload, reportedAt, deviceID, reportedAt,
+			payload, reportedAt, deviceID,
 		); err != nil {
 			return protectionHealthChange{}, err
 		}
@@ -149,7 +162,7 @@ func persistProtectionHealth(
 			 WHERE resolved_at IS NULL AND type = 'protection_degraded'
 			 DO NOTHING
 			 RETURNING id`,
-			payload, reportedAt, deviceID, reportedAt,
+			payload, reportedAt, deviceID,
 			alertID, protectionAlertType, protectionAlertScore,
 		).Scan(&alertID)
 		switch {
@@ -176,7 +189,7 @@ func persistProtectionHealth(
 			   AND type = 'protection_degraded'
 			   AND resolved_at IS NULL
 			 RETURNING alerts.id`,
-			payload, reportedAt, deviceID, reportedAt,
+			payload, reportedAt, deviceID,
 		).Scan(&alertID)
 		switch {
 		case err == nil:
