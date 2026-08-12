@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -276,6 +277,10 @@ func HandleTeacherUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden: only dev accounts can change dev portal access", http.StatusForbidden)
 		return
 	}
+	if body.Status != nil {
+		http.Error(w, "device status is managed by its lifecycle actions", http.StatusBadRequest)
+		return
+	}
 
 	if _, err := db.Pool.Exec(r.Context(),
 		`UPDATE devices
@@ -326,25 +331,15 @@ func HandleTeacherDeleteDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Delete child rows and the device atomically via a data-modifying CTE.
-	// PostgreSQL defers FK constraint checks to end-of-statement, so the
-	// order of the CTEs does not matter.
-	_, err = db.Pool.Exec(r.Context(),
-		`WITH
-		 del_alerts AS (
-		     DELETE FROM alerts WHERE device_id = $1
-		 ),
-		 del_logs AS (
-		     DELETE FROM dns_logs WHERE device_id = $1
-		 ),
-		 nullify_tokens AS (
-		     UPDATE enrollment_tokens SET device_id = NULL WHERE device_id = $1
-		 )
-		 DELETE FROM devices WHERE id = $1`,
-		deviceID,
-	)
-	if err != nil {
-		slog.Error("delete device: exec failed", "device_id", deviceID, "err", err)
+	var studentID uuid.UUID
+	if err := db.Pool.QueryRow(r.Context(),
+		"SELECT student_id FROM devices WHERE id = $1", deviceID,
+	).Scan(&studentID); err != nil {
+		http.Error(w, "device not found", http.StatusNotFound)
+		return
+	}
+	if err := markDeviceRemoved(r.Context(), deviceID, studentID, "teacher unenroll"); err != nil {
+		slog.Error("unenroll device: removal transition failed", "device_id", deviceID, "err", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
@@ -353,10 +348,45 @@ func HandleTeacherDeleteDevice(w http.ResponseWriter, r *http.Request) {
 	auditDB := db.Pool
 	go auditEventWithDB(
 		context.Background(), auditDB,
-		actorID.String(), actorRole, "device_delete", "device", deviceID.String(),
+		actorID.String(), actorRole, "device_remove", "device", deviceID.String(),
 	)
-	deviceToStudentCache.Delete(deviceID)
-	writeJSON(w, http.StatusOK, map[string]string{"deleted": deviceID.String()})
+	writeJSON(w, http.StatusOK, map[string]string{"status": "removed", "id": deviceID.String()})
+}
+
+// ── POST /api/teacher/devices/{id}/purge ────────────────────────────────────
+
+func HandleTeacherPurgeDevice(w http.ResponseWriter, r *http.Request) {
+	t := teacherFromCtx(r.Context())
+	deviceID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, "invalid device id", http.StatusBadRequest)
+		return
+	}
+	if t.Role != "dev" {
+		http.Error(w, "forbidden: only dev accounts can purge devices", http.StatusForbidden)
+		return
+	}
+
+	err = purgeRemovedDevice(r.Context(), deviceID)
+	switch {
+	case errors.Is(err, errDevicePurgeNotFound):
+		http.Error(w, "device not found", http.StatusNotFound)
+	case errors.Is(err, errDevicePurgeNotRemoved):
+		http.Error(w, "only removed devices can be purged", http.StatusConflict)
+	case err != nil:
+		slog.Error("purge device failed", "device_id", deviceID, "err", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+	default:
+		actorID, actorRole := auditActor(t)
+		auditDB := db.Pool
+		go auditEventWithDB(
+			context.Background(), auditDB,
+			actorID.String(), actorRole, "device_purge", "device", deviceID.String(),
+		)
+		deviceToStudentCache.Delete(deviceID)
+		SetDevMode(deviceID, false)
+		writeJSON(w, http.StatusOK, map[string]string{"purged": deviceID.String()})
+	}
 }
 
 // ── POST /api/teacher/devices/{id}/lock ──────────────────────────────────────

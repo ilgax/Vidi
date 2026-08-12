@@ -599,31 +599,9 @@ func handleCheckOut(ctx context.Context, udid string) error {
 	if err != nil {
 		return fmt.Errorf("find checked-out device: %w", err)
 	}
-
-	now := time.Now()
-	tag, err := db.Pool.Exec(ctx, "UPDATE devices SET status = 'removed' WHERE id = $1", deviceID)
-	if err != nil {
-		slog.Error("mdm checkout: status update failed", "device_id", deviceID, "err", err)
+	if err := markDeviceRemoved(ctx, deviceID, studentID, "mdm checkout"); err != nil {
 		return fmt.Errorf("mark device removed: %w", err)
 	}
-	if tag.RowsAffected() != 1 {
-		return fmt.Errorf("mark device removed: device disappeared")
-	}
-
-	alertID := uuid.New()
-	tag, err = db.Pool.Exec(ctx,
-		"INSERT INTO alerts (id, device_id, type, score, triggered_at, acknowledged) VALUES ($1, $2, 'removed', 4, $3, false)",
-		alertID, deviceID, now,
-	)
-	if err != nil {
-		slog.Error("mdm checkout: alert insert failed", "device_id", deviceID, "err", err)
-		return fmt.Errorf("insert removal alert: %w", err)
-	}
-	if tag.RowsAffected() != 1 {
-		return fmt.Errorf("insert removal alert: no row inserted")
-	}
-
-	BroadcastAlert(ctx, studentID, alertID, deviceID, "removed", 4, now)
 	return nil
 }
 

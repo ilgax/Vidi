@@ -188,6 +188,8 @@ func TestHandleCheckOut_Success(t *testing.T) {
 				case strings.Contains(sql, "SELECT id, student_id FROM devices"):
 					*dest[0].(*uuid.UUID) = devID
 					*dest[1].(*uuid.UUID) = stuID
+				case strings.Contains(sql, "INSERT INTO alerts"):
+					*dest[0].(*uuid.UUID) = uuid.New()
 				case strings.Contains(sql, "SELECT u.id, u.fcm_token"):
 					// BroadcastAlert teacher lookup
 					*dest[0].(*uuid.UUID) = teacherID
@@ -202,6 +204,9 @@ func TestHandleCheckOut_Success(t *testing.T) {
 			execCount++
 			return pgconn.NewCommandTag("UPDATE 1"), nil
 		},
+		QueryFunc: func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+			return &MockRows{}, nil
+		},
 	}
 	defer func() { db.Pool = old }()
 
@@ -211,8 +216,8 @@ func TestHandleCheckOut_Success(t *testing.T) {
 	if queryCount < 1 {
 		t.Errorf("expected at least 1 QueryRow, got %d", queryCount)
 	}
-	if execCount != 2 { // status update + alert insert
-		t.Errorf("expected 2 Execs, got %d", execCount)
+	if execCount != 1 { // status update; alert creation uses INSERT ... RETURNING
+		t.Errorf("expected 1 Exec, got %d", execCount)
 	}
 }
 

@@ -161,6 +161,7 @@ func main() {
 		r.Post("/internal/broadcast", api.HandleInternalBroadcast)
 		r.Post("/internal/device/{id}/lock", api.HandleInternalDeviceLock)
 		r.Post("/internal/device/{id}/unlock", api.HandleInternalDeviceUnlock)
+		r.Post("/internal/device/{id}/invalidate-cache", api.HandleInternalInvalidateDeviceCache)
 	})
 
 	// ── Teacher-facing endpoints (JWT required) ────────────────────────────────
@@ -173,6 +174,7 @@ func main() {
 		r.Get("/api/teacher/devices/{id}", api.HandleTeacherGetDevice)
 		r.Put("/api/teacher/devices/{id}", api.HandleTeacherUpdateDevice)
 		r.Delete("/api/teacher/devices/{id}", api.HandleTeacherDeleteDevice)
+		r.Post("/api/teacher/devices/{id}/purge", api.HandleTeacherPurgeDevice)
 		r.Post("/api/teacher/devices/{id}/lock", api.HandleTeacherLockDevice)
 		r.Post("/api/teacher/devices/{id}/unlock", api.HandleTeacherUnlockDevice)
 		r.Post("/api/teacher/devices/{id}/ios/refresh", api.HandleTeacherRefreshIOSStatus)

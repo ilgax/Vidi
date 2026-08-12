@@ -57,6 +57,7 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 
 	var studentID uuid.UUID
 	var deviceID uuid.UUID
+	var replacedDeviceID *uuid.UUID
 	err := withDBTransaction(ctx, func(executor sqlExecutor) error {
 		var tokenID uuid.UUID
 		var preDeviceID *uuid.UUID
@@ -107,7 +108,10 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 			// selected above can be replaced. Device child rows use the schema's
 			// intentional CASCADE behavior and are removed in this transaction.
 			deleted, err := executor.Exec(ctx,
-				`DELETE FROM devices
+				`WITH del_dns_log_receipts AS (
+					DELETE FROM dns_log_receipts WHERE device_id = $1
+				)
+				DELETE FROM devices
 				 WHERE id = $1
 				   AND udid = $2
 				   AND status = 'removed'`, existingDeviceID, udid,
@@ -118,6 +122,8 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 			if deleted.RowsAffected() != 1 {
 				return errEnrollmentDeviceConflict
 			}
+			retiredID := existingDeviceID
+			replacedDeviceID = &retiredID
 			slog.Info("device enrollment deleted retired device", "udid", udid, "device_id", existingDeviceID, "request_id", requestID)
 		case errors.Is(existingErr, pgx.ErrNoRows):
 			// Normal enrollment: there is no existing device for this UDID.
@@ -172,6 +178,10 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 		slog.Error("device enrollment transaction failed", "udid", udid, "request_id", requestID, "err", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
+	}
+	if replacedDeviceID != nil {
+		deviceToStudentCache.Delete(*replacedDeviceID)
+		SetDevMode(*replacedDeviceID, false)
 	}
 	slog.Info("device enrollment transaction committed", "udid", udid, "student_id", studentID, "device_id", deviceID, "request_id", requestID)
 

@@ -228,6 +228,15 @@ func broadcastAlertResolved(
 	studentID, deviceID, alertID uuid.UUID,
 	resolvedAt time.Time,
 ) {
+	broadcastAlertResolvedType(ctx, studentID, deviceID, alertID, protectionAlertType, resolvedAt)
+}
+
+func broadcastAlertResolvedType(
+	ctx context.Context,
+	studentID, deviceID, alertID uuid.UUID,
+	alertType string,
+	resolvedAt time.Time,
+) {
 	teacherID, ok := teacherIDForStudent(ctx, studentID)
 	if !ok {
 		return
@@ -237,7 +246,7 @@ func broadcastAlertResolved(
 		"data": map[string]interface{}{
 			"id":          alertID.String(),
 			"device_id":   deviceID.String(),
-			"type":        protectionAlertType,
+			"type":        alertType,
 			"resolved_at": resolvedAt.Format(time.RFC3339),
 		},
 	}))
