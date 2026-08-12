@@ -36,7 +36,7 @@
                   >
                     {{ $t('impersonate.btn_impersonate') }}
                   </button>
-                  <span v-else class="text-xs font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/10 px-2 py-1 rounded border border-emerald-100 dark:border-emerald-800/30">{{ $t('impersonate.active') }}</span>
+                  <span v-else class="text-xs font-semibold text-slate-500 dark:text-slate-400">{{ u.is_active ? $t('impersonate.active') : $t('impersonate.disabled') }}</span>
                 </td>
               </tr>
             </tbody>
@@ -57,13 +57,21 @@
                 </td>
                 <td class="px-5 py-3 text-right w-32">
                   <button
-                    v-if="auth.impersonateUser?.id !== u.id"
+                    v-if="u.is_active && auth.impersonateUser?.id !== u.id"
                     @click="impersonate(u)"
                     class="text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 transition-colors"
                   >
                     {{ $t('impersonate.btn_impersonate') }}
                   </button>
-                  <span v-else class="text-xs font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/10 px-2 py-1 rounded border border-emerald-100 dark:border-emerald-800/30">{{ $t('impersonate.active') }}</span>
+                  <button
+                    v-else-if="!u.is_active && auth.effectiveRole === 'dev'"
+                    @click="purgeStudent(u)"
+                    :disabled="purgingStudentId === u.id"
+                    class="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-300 transition-colors disabled:opacity-50"
+                  >
+                    {{ purgingStudentId === u.id ? $t('impersonate.purge.deleting') : $t('impersonate.purge.button') }}
+                  </button>
+                  <span v-else class="text-xs font-semibold text-slate-500 dark:text-slate-400">{{ u.is_active ? $t('impersonate.active') : $t('impersonate.disabled') }}</span>
                 </td>
               </tr>
             </tbody>
@@ -85,6 +93,7 @@ import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useAuthStore } from '../stores/auth'
 import { useToast } from '../composables/useToast'
+import { useConfirm } from '../composables/useConfirm'
 
 interface UserSummary {
   id: string
@@ -97,10 +106,12 @@ interface UserSummary {
 const auth = useAuthStore()
 const router = useRouter()
 const toast = useToast()
+const confirm = useConfirm()
 const { t } = useI18n()
 const users = ref<UserSummary[]>([])
 const loading = ref(true)
 const search = ref('')
+const purgingStudentId = ref<string | null>(null)
 
 const filteredTeachers = computed(() => {
   const q = search.value.trim().toLowerCase()
@@ -124,6 +135,24 @@ function displayName(u: UserSummary): string {
 function impersonate(u: UserSummary) {
   auth.startImpersonating(u)
   router.push('/')
+}
+
+async function purgeStudent(u: UserSummary) {
+  const name = displayName(u)
+  if (!(await confirm.show(
+    t('impersonate.purge.confirm', { name }),
+    t('impersonate.purge.button'),
+  ))) return
+  purgingStudentId.value = u.id
+  try {
+    await api.delete(`/teacher/students/${encodeURIComponent(u.id)}/purge`)
+    users.value = users.value.filter((candidate) => candidate.id !== u.id)
+    toast.add(t('impersonate.purge.success'))
+  } catch {
+    toast.add(t('impersonate.purge.error'))
+  } finally {
+    purgingStudentId.value = null
+  }
 }
 
 onMounted(async () => {

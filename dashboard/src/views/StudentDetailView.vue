@@ -416,7 +416,7 @@ async function unenroll(deviceId: string) {
   actingId.value = deviceId
   try {
     await api.delete(`/teacher/devices/${deviceId}`)
-    devices.value = devices.value.filter(d => d.id !== deviceId)
+    await load()
   } catch (e: any) {
     toast.add(t('student_detail.script.err_unenroll'))
   } finally {

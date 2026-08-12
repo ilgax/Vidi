@@ -148,6 +148,26 @@
         </dl>
       </section>
 
+      <!-- Permanent cleanup is intentionally separate from teacher unenroll. -->
+      <section
+        v-if="isDev && device.status === 'removed'"
+        class="bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/50 shadow-sm rounded-md p-5 md:p-6 space-y-3"
+      >
+        <div>
+          <h3 class="text-xs font-semibold text-rose-700 dark:text-rose-300 uppercase tracking-wider">
+            {{ $t('device_detail.purge.title') }}
+          </h3>
+          <p class="mt-1 text-sm text-rose-700/80 dark:text-rose-300/80">
+            {{ $t('device_detail.purge.description') }}
+          </p>
+        </div>
+        <button
+          @click="purgeDevice"
+          :disabled="purging"
+          class="btn-primary bg-rose-600 hover:bg-rose-700 border-rose-700 dark:border-rose-600 disabled:opacity-50"
+        >{{ purging ? $t('device_detail.purge.deleting') : $t('device_detail.purge.button') }}</button>
+      </section>
+
       <!-- Dev-only: dev portal access control -->
       <section
         v-if="isDev && device.platform === 'android'"
@@ -606,7 +626,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import HorizontalBarChart from '../components/charts/HorizontalBarChart.vue'
@@ -633,6 +653,7 @@ import {
 } from '../userSwitches'
 
 const route = useRoute()
+const router = useRouter()
 const id = route.params.id as string
 const toast = useToast()
 const confirm = useConfirm()
@@ -730,6 +751,7 @@ const requestingScreenTime = ref(false)
 const screenTimeDelivery = ref<'immediate' | 'pending_reconciliation' | null>(null)
 const screenTimeDisconnected = ref(false)
 const selectedScreenTimeChartId = ref<string | null>(null)
+const purging = ref(false)
 
 const locking = ref(false)
 const lockDuration = ref(0)
@@ -1280,6 +1302,24 @@ async function toggleDevPortalBlock() {
     toast.add(t('device_detail.dev_portal.err'))
   } finally {
     togglingDevPortal.value = false
+  }
+}
+
+async function purgeDevice() {
+  if (!device.value) return
+  if (!(await confirm.show(
+    t('device_detail.purge.confirm', { name: deviceTitle.value }),
+    t('device_detail.purge.button'),
+  ))) return
+  purging.value = true
+  try {
+    await api.post(`/teacher/devices/${encodeURIComponent(id)}/purge`)
+    toast.add(t('device_detail.purge.success'))
+    await router.push('/students')
+  } catch {
+    toast.add(t('device_detail.purge.error'))
+  } finally {
+    purging.value = false
   }
 }
 

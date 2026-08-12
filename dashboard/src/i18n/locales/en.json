@@ -220,7 +220,8 @@
       "err_ack": "Failed to acknowledge alert.",
       "confirm_resolve": "Resolve this alert?",
       "err_resolve": "Failed to resolve alert.",
-      "none": "none"
+      "none": "none",
+      "deleted_student": "Deleted student"
     }
   },
   "blocks": {
@@ -525,6 +526,15 @@
       "blocked": "Dev portal blocked for this device.",
       "unblocked": "Dev portal access restored.",
       "err": "Could not update dev portal access."
+    },
+    "purge": {
+      "title": "Permanent device deletion",
+      "description": "This removed device is eligible for permanent deletion. Its device record, DNS history, and device-only alerts/history may be deleted. This cannot be undone.",
+      "button": "Permanently Delete Device",
+      "deleting": "Deleting…",
+      "confirm": "Permanently delete {name}? The device record and related DNS history and alerts may be deleted. This cannot be undone.",
+      "success": "Device permanently deleted.",
+      "error": "Failed to permanently delete device."
     },
     "protection": {
       "title": "Protection Health",
@@ -890,6 +900,13 @@
     "btn_impersonate": "Impersonate",
     "students": "Students",
     "empty": "No users match \"{search}\".",
+    "purge": {
+      "button": "Permanently Delete",
+      "deleting": "Deleting…",
+      "confirm": "Permanently delete disabled test student {name}? Their removed devices and related data will also be permanently deleted. This cannot be undone.",
+      "success": "Student permanently deleted.",
+      "error": "Failed to permanently delete student."
+    },
     "script": {
       "unnamed": "(unnamed)",
       "err_load": "Failed to load users."

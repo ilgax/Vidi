@@ -220,7 +220,8 @@
       "err_ack": "Uyarı onaylanamadı.",
       "confirm_resolve": "Bu uyarı çözüldü olarak işaretlensin mi?",
       "err_resolve": "Uyarı çözülemedi.",
-      "none": "hiçbiri"
+      "none": "hiçbiri",
+      "deleted_student": "Silinmiş öğrenci"
     }
   },
   "blocks": {
@@ -525,6 +526,15 @@
       "blocked": "Bu cihaz için geliştirici portalı engellendi.",
       "unblocked": "Geliştirici portalı erişimi geri verildi.",
       "err": "Geliştirici portalı erişimi güncellenemedi."
+    },
+    "purge": {
+      "title": "Cihazı kalıcı olarak sil",
+      "description": "Bu kaldırılmış cihaz kalıcı silmeye uygundur. Cihaz kaydı, DNS geçmişi ve yalnızca bu cihaza ait uyarı/geçmiş silinebilir. Bu işlem geri alınamaz.",
+      "button": "Cihazı Kalıcı Olarak Sil",
+      "deleting": "Siliniyor…",
+      "confirm": "{name} kalıcı olarak silinsin mi? Cihaz kaydı, ilgili DNS geçmişi ve uyarılar silinebilir. Bu işlem geri alınamaz.",
+      "success": "Cihaz kalıcı olarak silindi.",
+      "error": "Cihaz kalıcı olarak silinemedi."
     },
     "protection": {
       "title": "Koruma Durumu",
@@ -890,6 +900,13 @@
     "btn_impersonate": "Bu Kullanıcıyı Görüntüle",
     "students": "Öğrenciler",
     "empty": "\"{search}\" ile eşleşen kullanıcı yok.",
+    "purge": {
+      "button": "Kalıcı Olarak Sil",
+      "deleting": "Siliniyor…",
+      "confirm": "Devre dışı test öğrencisi {name} kalıcı olarak silinsin mi? Kaldırılmış cihazları ve ilgili verileri de kalıcı olarak silinir. Bu işlem geri alınamaz.",
+      "success": "Öğrenci kalıcı olarak silindi.",
+      "error": "Öğrenci kalıcı olarak silinemedi."
+    },
     "script": {
       "unnamed": "(isimsiz)",
       "err_load": "Kullanıcılar yüklenemedi."
