@@ -709,3 +709,4 @@ B283|2026-08-14|verification invoked a retired deployment-test path rather than 
 B284|2026-08-14|iOS unsupported policy types were rejected only when configured, allowing disabled or inherited rows outside the Phase 1 contract|V267
 B285|2026-08-14|iOS MDM inventory was loaded but hidden before a rule existed by the Android-focused configured-app filter|V268
 B286|2026-08-14|the new inventory-filter helper widened concrete app rows and caused dashboard typecheck failures for fields retained by the panel|none
+B287|2026-08-14|Core APNs token validation used a double-negated allow-list predicate that staticcheck rejects under QF1001|none
