@@ -118,7 +118,7 @@ func TestCheckin_ActiveDeviceUpdatesMetadataOnce(t *testing.T) {
 	if updateCount != 1 {
 		t.Fatalf("metadata update executed %d times, want exactly 1", updateCount)
 	}
-	if !strings.Contains(updateSQL, "status <> 'removed'") {
+	if !strings.Contains(updateSQL, "removed_at IS NULL") {
 		t.Fatalf("metadata UPDATE must carry the removal predicate: %s", updateSQL)
 	}
 }

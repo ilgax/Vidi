@@ -96,7 +96,7 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	// retries without destroying its local enrollment.
 	var studentID uuid.UUID
 	err = db.Pool.QueryRow(r.Context(),
-		"SELECT student_id FROM devices WHERE id = $1 AND status <> 'removed'", deviceID,
+		"SELECT student_id FROM devices WHERE id = $1 AND removed_at IS NULL", deviceID,
 	).Scan(&studentID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -116,7 +116,7 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	// recovers an offline device immediately. DNS traffic never writes this
 	// timestamp, so a working DNS tunnel cannot fake a heartbeat.
 	//
-	// The predicate status <> 'removed' closes the race where the device is
+	// The predicate removed_at IS NULL closes the race where the device is
 	// removed between step 1 and here: if the update affects zero rows the
 	// device became removed (or disappeared), so the request fails closed with
 	// the same 404 removal response and none of the side effects below run.
@@ -126,7 +126,7 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	// are intentionally ordered AFTER this authoritative "device is still
 	// enrolled" guard.
 	updateTag, err := db.Pool.Exec(r.Context(),
-		"UPDATE devices SET last_management_checkin = $1, last_ip = $2, os_version = COALESCE(NULLIF($3, ''), os_version), model = COALESCE(NULLIF($4, ''), model), name = COALESCE(NULLIF($5, ''), name), push_token = COALESCE(NULLIF($6, ''), push_token) WHERE id = $7 AND status <> 'removed'",
+		"UPDATE devices SET last_management_checkin = $1, last_ip = $2, os_version = COALESCE(NULLIF($3, ''), os_version), model = COALESCE(NULLIF($4, ''), model), name = COALESCE(NULLIF($5, ''), name), push_token = COALESCE(NULLIF($6, ''), push_token) WHERE id = $7 AND removed_at IS NULL",
 		now, clientIP, req.OsVersion, req.Model, req.Name, req.PushToken, deviceID,
 	)
 	if err != nil {
@@ -220,9 +220,17 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 
-	// 4. Return status
+	// 4. Return independently derived device state. Keep the response's
+	// historical `status` key as an enrollment-only compatibility alias for
+	// older Android clients; it must never expose DNS silence or VPN risk.
 	var (
-		status           string
+		removedAt        *time.Time
+		lastManagement   *time.Time
+		lastDNS          *time.Time
+		protectionJSON   []byte
+		dnsResumedAt     *time.Time
+		enrolledAt       time.Time
+		vpnSuspected     bool
 		lockedUntil      *time.Time
 		lockMessage      *string
 		lockImageURL     *string
@@ -230,13 +238,33 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 		devPortalBlocked bool
 	)
 	if err := db.Pool.QueryRow(r.Context(),
-		`SELECT status, locked_until, lock_message, lock_image_url, lock_revision, dev_portal_blocked
+		`SELECT removed_at, last_management_checkin, last_dns_at, protection_health,
+		        dns_monitoring_resumed_at, enrolled_at,
+		        EXISTS (SELECT 1 FROM alerts WHERE alerts.device_id = devices.id
+		                AND alerts.type = 'vpn_suspected' AND alerts.resolved_at IS NULL),
+		        locked_until, lock_message, lock_image_url, lock_revision, dev_portal_blocked
 		 FROM devices WHERE id = $1`,
 		deviceID,
-	).Scan(&status, &lockedUntil, &lockMessage, &lockImageURL, &lockRevision, &devPortalBlocked); err != nil {
-		slog.Error("checkin: failed to read status", "device_id", deviceID, "err", err)
-		status = "unknown"
+	).Scan(
+		&removedAt, &lastManagement, &lastDNS, &protectionJSON, &dnsResumedAt,
+		&enrolledAt, &vpnSuspected, &lockedUntil, &lockMessage, &lockImageURL,
+		&lockRevision, &devPortalBlocked,
+	); err != nil {
+		slog.Error("checkin: failed to read derived device state", "device_id", deviceID, "err", err)
 	}
+	var protection *ProtectionHealth
+	if len(protectionJSON) > 0 {
+		var decoded ProtectionHealth
+		if err := json.Unmarshal(protectionJSON, &decoded); err == nil {
+			protection = &decoded
+		}
+	}
+	enrollmentStatus := "enrolled"
+	if removedAt != nil {
+		enrollmentStatus = "removed"
+	}
+	derivedManagement := managementStatus(now, lastManagement, enrolledAt)
+	derivedDNS := dnsStatus(now, lastDNS, protection, dnsResumedAt)
 	lock := normalizeDesiredLock(now, lockedUntil, lockMessage, lockImageURL, lockRevision)
 	pendingScreenTime, pendingErr := PendingScreenTimeRequest(r.Context(), deviceID, now)
 	if pendingErr != nil {
@@ -247,7 +275,11 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	data := map[string]interface{}{
-		"status":             status,
+		"status":             enrollmentStatus,
+		"enrollment_status":  enrollmentStatus,
+		"management_status":  derivedManagement,
+		"dns_status":         derivedDNS,
+		"vpn_suspected":      vpnSuspected,
 		"lock":               lock,
 		"dev_portal_blocked": devPortalBlocked,
 		"server_time":        now.UTC().Format(time.RFC3339Nano),

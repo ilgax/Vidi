@@ -139,6 +139,7 @@ func TestEnrollPostgresHistoryPreserved(t *testing.T) {
 	var (
 		statusValue, name, model, osVersion, pushToken         string
 		enrolledValue                                          time.Time
+		removedAt                                              *time.Time
 		lastCheckin, lastManagement, lastDNS, dnsResumedAt     *time.Time
 		protectionHealth, protectionReported, integrityState   []byte
 		integrityJSON                                          []byte
@@ -150,7 +151,7 @@ func TestEnrollPostgresHistoryPreserved(t *testing.T) {
 		platform                                               string
 	)
 	if err := pool.QueryRow(ctx, `
-		SELECT student_id, platform, status, name, model, os_version, push_token,
+		SELECT student_id, platform, status, removed_at, name, model, os_version, push_token,
 		       enrolled_at, last_checkin, last_management_checkin, last_dns_at,
 		       dns_monitoring_resumed_at, protection_health,
 		       protection_health_reported_at, integrity_state,
@@ -159,7 +160,7 @@ func TestEnrollPostgresHistoryPreserved(t *testing.T) {
 		       integrity_last_error_message, management_ready_at, locked_until,
 		       lock_message, lock_image_url, lock_revision
 		FROM devices WHERE id = $1`, oldDeviceID).Scan(
-		&studentValue, &platform, &statusValue, &name, &model, &osVersion, &pushToken,
+		&studentValue, &platform, &statusValue, &removedAt, &name, &model, &osVersion, &pushToken,
 		&enrolledValue, &lastCheckin, &lastManagement, &lastDNS, &dnsResumedAt,
 		&protectionHealth, &protectionReported, &integrityState, &integrityJSON, &integrityAttempted,
 		&integritySuccess, &integrityCategory, &integrityMessage, &managementReadyAt,
@@ -167,8 +168,8 @@ func TestEnrollPostgresHistoryPreserved(t *testing.T) {
 	); err != nil {
 		t.Fatalf("read reactivated device: %v", err)
 	}
-	if studentValue != studentID || platform != "android" || statusValue != "active" || name != "new name" || model != "new model" || osVersion != "new os" || pushToken != "new push" {
-		t.Fatalf("reactivated device identity/state = %s/%s/%s/%s/%s/%s/%s", studentValue, platform, statusValue, name, model, osVersion, pushToken)
+	if studentValue != studentID || platform != "android" || statusValue != "removed" || removedAt != nil || name != "new name" || model != "new model" || osVersion != "new os" || pushToken != "new push" {
+		t.Fatalf("reactivated device identity/state = %s/%s/%s/%v/%s/%s/%s/%s", studentValue, platform, statusValue, removedAt, name, model, osVersion, pushToken)
 	}
 	if enrolledValue.Before(enrolledAt.Add(-time.Second)) || enrolledValue.After(time.Now().UTC().Add(time.Second)) {
 		t.Fatalf("enrolled_at = %s, want current enrollment time", enrolledValue)
@@ -239,11 +240,15 @@ func TestEnrollPostgresHistoryPreserved(t *testing.T) {
 		t.Fatalf("cross-student re-enrollment = %d/%q", status, body)
 	}
 	var crossStatus string
-	if err := pool.QueryRow(ctx, "SELECT status FROM devices WHERE id = $1", crossDeviceID).Scan(&crossStatus); err != nil {
+	var crossRemovedAt *time.Time
+	if err := pool.QueryRow(ctx, "SELECT status, removed_at FROM devices WHERE id = $1", crossDeviceID).Scan(&crossStatus, &crossRemovedAt); err != nil {
 		t.Fatalf("read cross-student device: %v", err)
 	}
 	if crossStatus != "removed" {
 		t.Fatalf("cross-student device status = %q, want removed", crossStatus)
+	}
+	if crossRemovedAt == nil {
+		t.Fatal("cross-student device must remain removed")
 	}
 	var crossUsedAt *time.Time
 	if err := pool.QueryRow(ctx, "SELECT used_at FROM enrollment_tokens WHERE id = $1", crossTokenID).Scan(&crossUsedAt); err != nil {
@@ -276,7 +281,7 @@ func TestEnrollPostgresHistoryPreserved(t *testing.T) {
 		CREATE OR REPLACE FUNCTION fail_reactivation() RETURNS trigger
 		LANGUAGE plpgsql AS $$
 		BEGIN
-			IF OLD.status = 'removed' AND NEW.status = 'active' THEN
+			IF OLD.removed_at IS NOT NULL AND NEW.removed_at IS NULL THEN
 				RAISE EXCEPTION 'injected reactivation failure';
 			END IF;
 			RETURN NEW;
@@ -294,11 +299,15 @@ func TestEnrollPostgresHistoryPreserved(t *testing.T) {
 		t.Fatalf("remove reactivation failure trigger: %v", err)
 	}
 	var failureStatus string
-	if err := pool.QueryRow(ctx, "SELECT status FROM devices WHERE id = $1", failureDeviceID).Scan(&failureStatus); err != nil {
+	var failureRemovedAt *time.Time
+	if err := pool.QueryRow(ctx, "SELECT status, removed_at FROM devices WHERE id = $1", failureDeviceID).Scan(&failureStatus, &failureRemovedAt); err != nil {
 		t.Fatalf("read failed re-enrollment device: %v", err)
 	}
 	if failureStatus != "removed" {
 		t.Fatalf("failed re-enrollment device status = %q, want removed", failureStatus)
+	}
+	if failureRemovedAt == nil {
+		t.Fatal("failed re-enrollment device must remain removed")
 	}
 	var failureUsedAt *time.Time
 	if err := pool.QueryRow(ctx, "SELECT used_at FROM enrollment_tokens WHERE id = $1", failureTokenID).Scan(&failureUsedAt); err != nil {
@@ -343,6 +352,7 @@ CREATE TABLE devices (
     os_version TEXT,
     push_token TEXT,
     status TEXT NOT NULL,
+    removed_at TIMESTAMPTZ,
     enrolled_at TIMESTAMPTZ NOT NULL,
     last_checkin TIMESTAMPTZ,
     last_ip TEXT,
@@ -414,14 +424,15 @@ func insertEnrollmentIntegrationDevice(t *testing.T, ctx context.Context, pool i
 	_, err := pool.Exec(ctx, `
 INSERT INTO devices (
     id, student_id, udid, platform, name, model, os_version, push_token,
-    status, enrolled_at, last_checkin, last_management_checkin, last_dns_at,
+    status, removed_at, enrolled_at, last_checkin, last_management_checkin, last_dns_at,
     dns_monitoring_resumed_at, protection_health, protection_health_reported_at,
     integrity_state, integrity_verdict_json, integrity_last_attempted_at,
     integrity_last_success_at, integrity_last_error_category,
     integrity_last_error_message, management_ready_at, locked_until,
     lock_message, lock_image_url, lock_revision
 ) VALUES (
-    $1, $2, $3, 'android', $4, $5, $6, $7, $8, $9,
+    $1, $2, $3, 'android', $4, $5, $6, $7, $8,
+    CASE WHEN $8 = 'removed' THEN $9 ELSE NULL END, $9,
     NULLIF($10::timestamptz, '0001-01-01 00:00:00+00'),
     NULLIF($11::timestamptz, '0001-01-01 00:00:00+00'),
     NULLIF($12::timestamptz, '0001-01-01 00:00:00+00'),

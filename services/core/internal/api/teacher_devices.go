@@ -20,23 +20,28 @@ import (
 // ── Shared device response type ───────────────────────────────────────────────
 
 type deviceResponse struct {
-	ID                         string                 `json:"id"`
-	StudentID                  string                 `json:"student_id"`
-	UDID                       string                 `json:"udid"`
-	Platform                   string                 `json:"platform"`
-	Name                       *string                `json:"name"`
-	Model                      *string                `json:"model"`
-	OsVersion                  *string                `json:"os_version"`
-	LastCheckin                *time.Time             `json:"last_checkin"`
-	LastManagementCheckin      *time.Time             `json:"last_management_checkin"`
-	LastDNSAt                  *time.Time             `json:"last_dns_at"`
-	LastIP                     *string                `json:"last_ip"`
-	LastASN                    *string                `json:"last_asn"`
-	LastIPType                 *string                `json:"last_ip_type"`
-	GracePeriodMins            int                    `json:"grace_period_mins,omitempty"`
+	ID                    string     `json:"id"`
+	StudentID             string     `json:"student_id"`
+	UDID                  string     `json:"udid"`
+	Platform              string     `json:"platform"`
+	Name                  *string    `json:"name"`
+	Model                 *string    `json:"model"`
+	OsVersion             *string    `json:"os_version"`
+	LastCheckin           *time.Time `json:"last_checkin"`
+	LastManagementCheckin *time.Time `json:"last_management_checkin"`
+	LastDNSAt             *time.Time `json:"last_dns_at"`
+	LastIP                *string    `json:"last_ip"`
+	LastASN               *string    `json:"last_asn"`
+	LastIPType            *string    `json:"last_ip_type"`
+	GracePeriodMins       int        `json:"grace_period_mins,omitempty"`
+	// Deprecated compatibility alias: strictly enrollment-only. It is derived
+	// from removed_at and never reads the legacy status column.
 	Status                     string                 `json:"status"`
+	EnrollmentStatus           string                 `json:"enrollment_status"`
+	RemovedAt                  *time.Time             `json:"removed_at,omitempty"`
 	ManagementStatus           string                 `json:"management_status"`
 	DNSStatus                  string                 `json:"dns_status"`
+	VPNSuspected               bool                   `json:"vpn_suspected"`
 	DevPortalBlocked           bool                   `json:"dev_portal_blocked"`
 	PushToken                  *string                `json:"push_token,omitempty"`
 	LockedUntil                *time.Time             `json:"locked_until"`
@@ -80,7 +85,9 @@ type DeviceIntegrityDetail struct {
 
 const deviceCols = `d.id, d.student_id, d.udid, d.platform, d.name, d.model, d.os_version,
 	d.last_checkin, d.last_management_checkin, d.last_dns_at, d.last_ip, d.last_asn, d.last_ip_type, d.grace_period_mins,
-	d.status, d.dev_portal_blocked, d.push_token, d.locked_until, d.lock_message, d.lock_image_url,
+	d.removed_at,
+	EXISTS (SELECT 1 FROM alerts a WHERE a.device_id = d.id AND a.type = 'vpn_suspected' AND a.resolved_at IS NULL),
+	d.dev_portal_blocked, d.push_token, d.locked_until, d.lock_message, d.lock_image_url,
 	d.lock_revision, d.protection_health, d.protection_health_reported_at, d.enrolled_at,
 	d.integrity_state, d.integrity_verdict_json, d.integrity_last_attempted_at,
 	d.integrity_last_success_at, d.integrity_last_error_category, d.integrity_last_error_message,
@@ -94,8 +101,8 @@ func scanDevice(s scanner) (*deviceResponse, error) {
 		&id, &studentID, &d.UDID, &d.Platform,
 		&d.Name, &d.Model, &d.OsVersion,
 		&d.LastCheckin, &d.LastManagementCheckin, &d.LastDNSAt, &d.LastIP, &d.LastASN, &d.LastIPType,
-		&d.GracePeriodMins, &d.Status, &d.DevPortalBlocked, &d.PushToken, &d.LockedUntil,
-		&d.LockMessage, &d.LockImageURL, &d.LockRevision,
+		&d.GracePeriodMins, &d.RemovedAt, &d.VPNSuspected, &d.DevPortalBlocked, &d.PushToken,
+		&d.LockedUntil, &d.LockMessage, &d.LockImageURL, &d.LockRevision,
 		&protectionHealthJSON, &d.ProtectionHealthReportedAt, &d.EnrolledAt,
 		&d.integrityState, &d.integrityVerdictJSON, &d.integrityLastAttemptedAt,
 		&d.integrityLastSuccessAt, &d.integrityLastErrorCategory, &d.integrityLastErrorMessage,
@@ -117,6 +124,12 @@ func scanDevice(s scanner) (*deviceResponse, error) {
 	// the management contact timestamp (the pre-separation column was
 	// refreshed by both DNS traffic and contact).
 	d.LastCheckin = d.LastManagementCheckin
+	d.EnrollmentStatus = "enrolled"
+	if d.RemovedAt != nil {
+		d.EnrollmentStatus = "removed"
+	}
+	// Keep the old response key only as an enrollment-only compatibility alias.
+	d.Status = d.EnrollmentStatus
 	d.ManagementStatus = managementStatus(time.Now(), d.LastManagementCheckin, d.EnrolledAt)
 	d.DNSStatus = dnsStatus(time.Now(), d.LastDNSAt, d.ProtectionHealth, d.dnsMonitoringResumedAt)
 	d.ID = id.String()
@@ -243,7 +256,6 @@ func HandleTeacherGetDevice(w http.ResponseWriter, r *http.Request) {
 
 type deviceUpdateRequest struct {
 	Name             *string `json:"name"`
-	Status           *string `json:"status"`
 	DevPortalBlocked *bool   `json:"dev_portal_blocked"`
 }
 
@@ -277,18 +289,12 @@ func HandleTeacherUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden: only dev accounts can change dev portal access", http.StatusForbidden)
 		return
 	}
-	if body.Status != nil {
-		http.Error(w, "device status is managed by its lifecycle actions", http.StatusBadRequest)
-		return
-	}
-
 	if _, err := db.Pool.Exec(r.Context(),
 		`UPDATE devices
 		 SET    name                = COALESCE($1, name),
-		        status              = COALESCE($2, status),
-		        dev_portal_blocked  = COALESCE($3, dev_portal_blocked)
-		 WHERE  id = $4`,
-		body.Name, body.Status, body.DevPortalBlocked, deviceID,
+		        dev_portal_blocked  = COALESCE($2, dev_portal_blocked)
+		 WHERE  id = $3`,
+		body.Name, body.DevPortalBlocked, deviceID,
 	); err != nil {
 		slog.Error("update device: exec failed", "device_id", deviceID, "err", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)

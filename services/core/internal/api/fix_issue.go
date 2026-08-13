@@ -44,13 +44,13 @@ type fixIssuePageState struct {
 
 func healthyPageState(ctx context.Context, deviceID uuid.UUID, token string) fixIssuePageState {
 	state := fixIssuePageState{Status: "checking", Token: token}
-	var deviceStatus string
+	var removedAt *time.Time
 	if err := dbForContext(ctx).QueryRow(ctx,
-		`SELECT status FROM devices WHERE id = $1`, deviceID,
-	).Scan(&deviceStatus); err != nil {
+		`SELECT removed_at FROM devices WHERE id = $1`, deviceID,
+	).Scan(&removedAt); err != nil {
 		return state
 	}
-	if deviceStatus == "removed" {
+	if removedAt != nil {
 		state.Status = RepairStatusManagementRemoved
 		return state
 	}

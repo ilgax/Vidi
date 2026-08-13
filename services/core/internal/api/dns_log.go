@@ -121,7 +121,7 @@ func processDnsLogEntryWithMessageID(
 		studentID = cached.(uuid.UUID)
 	} else {
 		err = dbForContext(ctx).QueryRow(ctx,
-			"SELECT student_id FROM devices WHERE id = $1", deviceID,
+			"SELECT student_id FROM devices WHERE id = $1 AND removed_at IS NULL", deviceID,
 		).Scan(&studentID)
 
 		if err != nil {
@@ -264,7 +264,7 @@ func processDnsLogEntryWithMessageID(
 func recordDNSActivity(ctx context.Context, deviceID uuid.UUID, queriedAt time.Time) error {
 	tag, err := dbForContext(ctx).Exec(ctx,
 		`UPDATE devices SET last_dns_at = GREATEST(COALESCE(last_dns_at, $1), $1)
-		 WHERE id = $2`,
+		 WHERE id = $2 AND removed_at IS NULL`,
 		queriedAt, deviceID,
 	)
 	if err != nil {
@@ -442,8 +442,8 @@ func tryAutoEnroll(ctx context.Context, deviceID uuid.UUID) (uuid.UUID, bool) {
 		      AND expires_at > $2
 		    FOR UPDATE
 		), inserted AS (
-		    INSERT INTO devices (id, student_id, udid, platform, last_management_checkin, status)
-		    SELECT $1, student_id, $3, 'ios', $2, 'active'
+			INSERT INTO devices (id, student_id, udid, platform, last_management_checkin)
+			SELECT $1, student_id, $3, 'ios', $2
 		    FROM eligible
 		    ON CONFLICT DO NOTHING
 		    RETURNING id

@@ -32,7 +32,7 @@ var (
 // removal. It is deliberately not used by timeout/inactivity monitors: those
 // paths may create operational alerts, but can never infer enrollment removal.
 //
-// The status and alert changes share a transaction when the configured DB is a
+// The enrollment and alert changes share a transaction when the configured DB is a
 // pgx pool. The direct-execution fallback exists for the lightweight DB doubles
 // used by the unit tests and preserves the same SQL ordering.
 func markDeviceRemoved(ctx context.Context, deviceID, studentID uuid.UUID, source string) error {
@@ -41,9 +41,12 @@ func markDeviceRemoved(ctx context.Context, deviceID, studentID uuid.UUID, sourc
 	var createdRemoved *uuid.UUID
 
 	err := withDBTransaction(ctx, func(exec sqlExecutor) error {
+		// removed_at is canonical. The legacy status mirror is retained only so
+		// a rollback to the previous binary still sees a terminal device row;
+		// no current code reads it for enrollment, health, or risk semantics.
 		tag, err := exec.Exec(ctx,
-			"UPDATE devices SET status = 'removed' WHERE id = $1",
-			deviceID,
+			"UPDATE devices SET removed_at = COALESCE(removed_at, $2), status = 'removed' WHERE id = $1",
+			deviceID, now,
 		)
 		if err != nil {
 			return fmt.Errorf("update removed device status: %w", err)
@@ -163,16 +166,16 @@ func markDeviceRemoved(ctx context.Context, deviceID, studentID uuid.UUID, sourc
 // device.
 func purgeRemovedDevice(ctx context.Context, deviceID uuid.UUID) error {
 	err := withDBTransaction(ctx, func(exec sqlExecutor) error {
-		var deviceStatus string
+		var removedAt *time.Time
 		if err := exec.QueryRow(ctx,
-			"SELECT status FROM devices WHERE id = $1 FOR UPDATE", deviceID,
-		).Scan(&deviceStatus); err != nil {
+			"SELECT removed_at FROM devices WHERE id = $1 FOR UPDATE", deviceID,
+		).Scan(&removedAt); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errDevicePurgeNotFound
 			}
 			return fmt.Errorf("lock device for purge: %w", err)
 		}
-		if deviceStatus != "removed" {
+		if removedAt == nil {
 			return errDevicePurgeNotRemoved
 		}
 
@@ -189,7 +192,7 @@ func purgeRemovedDevice(ctx context.Context, deviceID uuid.UUID) error {
 			return fmt.Errorf("delete DNS log receipts: %w", err)
 		}
 		tag, err := exec.Exec(ctx,
-			"DELETE FROM devices WHERE id = $1 AND status = 'removed'",
+			"DELETE FROM devices WHERE id = $1 AND removed_at IS NOT NULL",
 			deviceID,
 		)
 		if err != nil {

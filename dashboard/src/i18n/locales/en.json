@@ -27,11 +27,11 @@
     "notification_title": "Vidi",
     "not_available": "N/A",
     "request_failed": "Request failed.",
-    "device_status": {
-      "active": "Active",
-      "silent": "Silent",
-      "vpn_suspected": "VPN suspected",
+    "enrollment": {
       "removed": "Removed"
+    },
+    "risk": {
+      "vpn_suspected": "VPN suspected"
     },
     "management": {
       "online": "Management online",

@@ -58,7 +58,7 @@ const domainRulesPolicyQuery = `
 	JOIN block_rules br
 	  ON br.student_id = d.student_id
 	  OR (br.student_id IS NULL AND br.created_by = student.created_by)
-	WHERE br.active = true AND d.status <> 'removed'`
+	WHERE br.active = true AND d.removed_at IS NULL`
 
 const categoryPolicyQuery = `
 	SELECT d.id::text, cp.category, cp.enabled, (cp.student_id IS NOT NULL) AS student_scope
@@ -67,7 +67,7 @@ const categoryPolicyQuery = `
 	JOIN category_policies cp
 	  ON cp.student_id = d.student_id
 	  OR (cp.student_id IS NULL AND cp.created_by = student.created_by)
-	WHERE d.status <> 'removed'`
+	WHERE d.removed_at IS NULL`
 
 func refreshPolicy() bool {
 	if dbPool == nil {

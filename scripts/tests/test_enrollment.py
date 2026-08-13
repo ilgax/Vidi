@@ -121,7 +121,7 @@ device_data = r.json().get("data", {})
 device_id = device_data.get("id")
 check("Got device id", bool(device_id))
 check("Platform is android", device_data.get("platform") == "android")
-check("Status is active", device_data.get("status") == "active")
+check("Enrollment status is enrolled", device_data.get("enrollment_status") == "enrolled")
 check("Name matches", device_data.get("name") == "Test Android Phone")
 print(f"         Device ID: {device_id}")
 
@@ -134,7 +134,8 @@ r = client.post("/api/mdm/checkin", headers={"X-Device-ID": device_id}, json={
 })
 check("POST /api/mdm/checkin returns 200", r.status_code == 200, r.text)
 checkin_data = r.json().get("data", {})
-check("Status is active", checkin_data.get("status") == "active")
+check("Enrollment status is enrolled", checkin_data.get("enrollment_status") == "enrolled")
+check("DNS status is derived", checkin_data.get("dns_status") in {"active", "silent", "degraded", "unknown"})
 check("Commands list present", isinstance(checkin_data.get("commands"), list))
 
 # ── 8. Verify device in teacher's device list ─────────────────────────────────
@@ -151,8 +152,8 @@ if enrolled:
 # ── 9. Cleanup ────────────────────────────────────────────────────────────────
 section("9. Cleanup")
 if device_id:
-    r = client.put(f"/api/teacher/devices/{device_id}", headers=teacher_headers, json={"status": "removed"})
-    check("PUT /api/teacher/devices/{id} status=removed returns 200", r.status_code == 200, r.text)
+    r = client.delete(f"/api/teacher/devices/{device_id}", headers=teacher_headers)
+    check("DELETE /api/teacher/devices/{id} removes enrollment", r.status_code == 200, r.text)
 
 if student_id:
     r = client.delete(f"/api/teacher/students/{student_id}", headers=teacher_headers)

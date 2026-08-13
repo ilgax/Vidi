@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"core/internal/db"
 
@@ -86,8 +87,9 @@ func TestPurgeRemovedDeviceRequiresTerminalState(t *testing.T) {
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
 			return &MockRow{ScanFunc: func(dest ...any) error {
-				if strings.Contains(sql, "SELECT status") {
-					*dest[0].(*string) = "removed"
+				if strings.Contains(sql, "SELECT removed_at") {
+					removedAt := time.Now().UTC()
+					*dest[0].(**time.Time) = &removedAt
 				}
 				return nil
 			}}
@@ -111,7 +113,7 @@ func TestPurgeRemovedDeviceRejectsActiveDevice(t *testing.T) {
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
 			return &MockRow{ScanFunc: func(dest ...any) error {
-				*dest[0].(*string) = "active"
+				*dest[0].(**time.Time) = nil
 				return nil
 			}}
 		},

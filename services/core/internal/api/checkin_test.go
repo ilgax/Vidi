@@ -49,9 +49,15 @@ func TestHandleCheckinIncludesTrustedServerTimeInSuccessfulResponse(t *testing.T
 			},
 			// 2: ResolveOfflineAlert — no unresolved offline alert
 			noRows,
-			// 3: device status read
+			// 3: derived device state read
 			func(dest ...any) error {
-				*dest[0].(*string) = "ok"
+				*dest[0].(**time.Time) = nil // removed_at
+				*dest[1].(**time.Time) = nil // last_management_checkin
+				*dest[2].(**time.Time) = nil // last_dns_at
+				*dest[3].(*[]byte) = nil     // protection_health
+				*dest[4].(**time.Time) = nil // dns_monitoring_resumed_at
+				*dest[5].(*time.Time) = time.Now().UTC()
+				*dest[6].(*bool) = false // vpn_suspected
 				return nil
 			},
 			// 4+: screen-time pending lookup (no pending request)

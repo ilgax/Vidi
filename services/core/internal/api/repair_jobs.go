@@ -30,13 +30,13 @@ const (
 const repairJobTimeout = 90 * time.Second
 
 func deviceManagementRemoved(ctx context.Context, deviceID uuid.UUID) (bool, error) {
-	var status string
+	var removedAt *time.Time
 	if err := dbForContext(ctx).QueryRow(ctx,
-		`SELECT status FROM devices WHERE id = $1`, deviceID,
-	).Scan(&status); err != nil {
+		`SELECT removed_at FROM devices WHERE id = $1`, deviceID,
+	).Scan(&removedAt); err != nil {
 		return false, err
 	}
-	return status == "removed", nil
+	return removedAt != nil, nil
 }
 
 // createRepairJob opens a new fix-issue job for the device. Opening the page
@@ -242,10 +242,10 @@ func expireRepairJobs(ctx context.Context, now time.Time) {
 	tag, err := dbForContext(ctx).Exec(ctx,
 		`UPDATE repair_jobs
 		 SET status = CASE WHEN EXISTS (
-		       SELECT 1 FROM devices WHERE devices.id = repair_jobs.device_id AND devices.status = 'removed'
+		       SELECT 1 FROM devices WHERE devices.id = repair_jobs.device_id AND devices.removed_at IS NOT NULL
 		     ) THEN $3 ELSE $2 END,
 		     result = CASE WHEN EXISTS (
-		       SELECT 1 FROM devices WHERE devices.id = repair_jobs.device_id AND devices.status = 'removed'
+		       SELECT 1 FROM devices WHERE devices.id = repair_jobs.device_id AND devices.removed_at IS NOT NULL
 		     ) THEN 'management was removed' ELSE 'device did not respond in time' END,
 		     updated_at = now(), completed_at = now()
 		 WHERE status = $1 AND updated_at < now() - $4::interval`,

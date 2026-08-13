@@ -155,7 +155,6 @@ type deviceScanRow struct {
 	enrolledAt            time.Time
 	pushToken             *string
 	studentID             uuid.UUID
-	status                string
 }
 
 type MockRows struct {
@@ -202,9 +201,6 @@ func (r *MockRows) Scan(dest ...any) error {
 	}
 	if d, ok := dest[6].(*uuid.UUID); ok {
 		*d = row.studentID
-	}
-	if d, ok := dest[7].(*string); ok {
-		*d = row.status
 	}
 	return nil
 }
@@ -293,17 +289,17 @@ func TestRunMonitorTaskWithDevices(t *testing.T) {
 		{
 			id: uuid.New(), udid: "00008110-001C2D113C42001E", platform: "ios",
 			lastManagementCheckin: &now, enrolledAt: now, pushToken: &iosToken,
-			studentID: uuid.New(), status: "active",
+			studentID: uuid.New(),
 		},
 		{
 			id: uuid.New(), udid: "ios-device-with-text-udid", platform: "ios",
 			lastManagementCheckin: &oldCheckin, enrolledAt: now, pushToken: &iosToken,
-			studentID: uuid.New(), status: "active",
+			studentID: uuid.New(),
 		},
 		{
 			id: uuid.New(), udid: "android-device-id", platform: "android",
 			lastManagementCheckin: nil, enrolledAt: now, pushToken: nil,
-			studentID: uuid.New(), status: "active",
+			studentID: uuid.New(),
 		},
 	}
 
@@ -429,7 +425,7 @@ func (m *offlineMonitorDB) Query(_ context.Context, _ string, _ ...any) (pgx.Row
 		id: uuid.New(), udid: udid, platform: "android",
 		lastManagementCheckin: &staleContact, enrolledAt: time.Now().Add(-100 * 24 * time.Hour),
 		pushToken: &token,
-		studentID: uuid.New(), status: "active",
+		studentID: uuid.New(),
 	}}}, nil
 }
 

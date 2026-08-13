@@ -40,7 +40,7 @@ STUDENTS = [
         "device_id":  uuid.UUID("00000000-0002-0000-0000-000000000011"),
         "udid":       "DASH-VPN-001",
         "device_name": "Ahmet's iPad",
-        "status":     "vpn_suspected",
+        "state":      "vpn_suspected",
         "last_ip":    "45.33.32.156",
         "last_ip_type": "vpn",
         "alert_type": "vpn_suspected",
@@ -53,7 +53,7 @@ STUDENTS = [
         "device_id":  uuid.UUID("00000000-0002-0000-0000-000000000012"),
         "udid":       "DASH-SILENT-001",
         "device_name": "Elif's iPad",
-        "status":     "silent",
+        "state":      "silent",
         "last_ip":    "78.190.42.11",
         "last_ip_type": "residential",
         "alert_type": "silent",
@@ -66,7 +66,7 @@ STUDENTS = [
         "device_id":  uuid.UUID("00000000-0002-0000-0000-000000000013"),
         "udid":       "DASH-REMOVED-001",
         "device_name": "Mert's iPad",
-        "status":     "removed",
+        "state":      "removed",
         "last_ip":    "78.191.10.5",
         "last_ip_type": "residential",
         "alert_type": "removed",
@@ -79,7 +79,7 @@ STUDENTS = [
         "device_id":  uuid.UUID("00000000-0002-0000-0000-000000000015"),
         "udid":       "DASH-CLEAN-001",
         "device_name": "Zeynep's iPad",
-        "status":     "active",
+        "state":      "active",
         "last_ip":    "78.190.55.77",
         "last_ip_type": "residential",
         "alert_type": None,
@@ -173,7 +173,9 @@ async def seed() -> None:
                 last_checkin=now - timedelta(minutes=5),
                 last_ip=s["last_ip"],
                 last_ip_type=s["last_ip_type"],
-                status=s["status"],
+                removed_at=(now - timedelta(minutes=5)) if s["state"] == "removed" else None,
+                last_management_checkin=now - timedelta(minutes=5),
+                last_dns_at=(now - timedelta(hours=2)) if s["state"] == "silent" else now - timedelta(minutes=5),
             ))
             await session.flush()
 
@@ -187,7 +189,7 @@ async def seed() -> None:
                 ))
 
             # DNS logs — spread over the last 2 hours for the first 3 students
-            if s["status"] != "removed":
+            if s["state"] != "removed":
                 for i, domain in enumerate(DNS_DOMAINS):
                     session.add(DnsLog(
                         device_id=s["device_id"],

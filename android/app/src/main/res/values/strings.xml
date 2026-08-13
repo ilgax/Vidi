@@ -4,8 +4,8 @@
     <!-- Status Screen -->
     <string name="status_active">Aktif</string>
     <string name="status_silent">Sessiz</string>
-    <string name="status_flagged">Uyarı</string>
     <string name="status_monitoring">İzleniyor</string>
+    <string name="status_degraded">Düşük koruma</string>
     <string name="device_not_enrolled">Cihaz Kayıtlı Değil</string>
     <string name="enable_monitoring_vpn">İzlemeyi Başlat (VPN)</string>
     <string name="enroll_device">Cihazı Kaydet</string>

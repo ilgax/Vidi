@@ -42,7 +42,12 @@ func enrollmentDeviceScanFn(deviceID uuid.UUID, status string, studentIDs ...uui
 			studentID = studentIDs[0]
 		}
 		*dest[1].(*uuid.UUID) = studentID
-		*dest[2].(*string) = status
+		if status == "removed" {
+			removedAt := time.Now().UTC()
+			*dest[2].(**time.Time) = &removedAt
+		} else {
+			*dest[2].(**time.Time) = nil
+		}
 		return nil
 	}
 }
@@ -208,7 +213,8 @@ func TestEnroll_ReactivatesRemovedDeviceInPlace(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "v1.")
 	assert.Contains(t, execSQL[0], "pg_advisory_xact_lock")
 	assert.Contains(t, execSQL[1], "UPDATE devices")
-	assert.Contains(t, execSQL[1], "status = 'active'")
+	assert.Contains(t, execSQL[1], "removed_at = NULL")
+	assert.NotContains(t, strings.Join(execSQL, "\n"), "status = 'active'")
 	assert.Contains(t, execSQL[1], "last_dns_at = NULL")
 	assert.NotContains(t, strings.Join(execSQL, "\n"), "DELETE FROM devices")
 	var response struct {

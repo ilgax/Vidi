@@ -156,34 +156,16 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 		return score, err
 	}
 
-	// Update device status
-	var status string
-	if alertType == "vpn_suspected" {
-		status = "vpn_suspected"
-	} else {
-		status = "silent"
-	}
-
-	if _, err := dbForContext(ctx).Exec(ctx, "UPDATE devices SET status = $1 WHERE id = $2", status, deviceID); err != nil {
-		slog.Error("scoring: status update failed after alert", "device_id", deviceID, "status", status, "err", err)
-	}
-
 	// Broadcast alert
 	BroadcastAlert(ctx, studentID, alertID, deviceID, alertType, score, now)
 
 	return score, nil
 }
 
-// recoverVPNDevice clears a derived VPN state only after IP intelligence has
-// confirmed that the current address adds no network-risk score.
+// recoverVPNDevice resolves the derived VPN risk alert only after IP
+// intelligence has confirmed that the current address adds no network-risk
+// score. Enrollment and legacy device columns are never mutated here.
 func recoverVPNDevice(ctx context.Context, deviceID, studentID uuid.UUID) {
-	if _, err := dbForContext(ctx).Exec(ctx,
-		"UPDATE devices SET status = 'active' WHERE id = $1 AND status = 'vpn_suspected'", deviceID,
-	); err != nil {
-		slog.Error("scoring: recover VPN device status failed", "device_id", deviceID, "err", err)
-		return
-	}
-
 	var alertID uuid.UUID
 	now := time.Now()
 	err := dbForContext(ctx).QueryRow(ctx,
@@ -198,16 +180,10 @@ func recoverVPNDevice(ctx context.Context, deviceID, studentID uuid.UUID) {
 	}
 }
 
-// recoverSilentDevice clears the derived silent state as soon as DNS activity
-// returns, allowing a later silence period to create a new alert.
+// recoverSilentDevice resolves the derived silent alert as soon as DNS
+// activity returns, allowing a later silence period to create a new alert.
+// It never mutates devices.status.
 func recoverSilentDevice(ctx context.Context, deviceID, studentID uuid.UUID) {
-	if _, err := dbForContext(ctx).Exec(ctx,
-		"UPDATE devices SET status = 'active' WHERE id = $1 AND status = 'silent'", deviceID,
-	); err != nil {
-		slog.Error("scoring: recover silent device status failed", "device_id", deviceID, "err", err)
-		return
-	}
-
 	var alertID uuid.UUID
 	now := time.Now()
 	err := dbForContext(ctx).QueryRow(ctx,

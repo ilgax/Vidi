@@ -27,11 +27,11 @@
     "notification_title": "Vidi",
     "not_available": "Yok",
     "request_failed": "İstek tamamlanamadı.",
-    "device_status": {
-      "active": "Aktif",
-      "silent": "Sessiz",
-      "vpn_suspected": "VPN şüphesi",
+    "enrollment": {
       "removed": "Kaldırıldı"
+    },
+    "risk": {
+      "vpn_suspected": "VPN şüphesi"
     },
     "management": {
       "online": "Yönetim çevrimiçi",

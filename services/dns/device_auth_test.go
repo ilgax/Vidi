@@ -46,8 +46,8 @@ func TestDeviceAuthAuthorizationPolicy(t *testing.T) {
 // and silent devices.
 func TestDeviceAuthAuthorizationSQLKeepsOnlyRemovedRejected(t *testing.T) {
 	for _, needle := range []string{
-		"status <> 'removed'",
-		"WHERE id = $1 AND status <> 'removed'",
+		"removed_at IS NULL",
+		"WHERE id = $1 AND removed_at IS NULL",
 	} {
 		if !strings.Contains(deviceAuthSQL, needle) {
 			t.Fatalf("deviceAuthSQL %q must contain %q", deviceAuthSQL, needle)

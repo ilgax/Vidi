@@ -50,7 +50,8 @@
                   <span v-if="d.management_status === 'offline'" class="badge-gray">{{ $t('app.management.offline') }}</span>
                   <span v-else class="badge-green">{{ $t('app.management.online') }}</span>
                   <span :class="dnsStatusBadge(d.dns_status)">{{ dnsStatusLabel(d.dns_status) }}</span>
-                  <span :class="statusBadge(d.status)">{{ deviceStatusLabel(d.status) }}</span>
+                  <span v-if="d.vpn_suspected" class="badge-red">{{ $t('app.risk.vpn_suspected') }}</span>
+                  <span v-if="d.enrollment_status === 'removed'" class="badge-gray">{{ $t('app.enrollment.removed') }}</span>
                 </div>
               </div>
               <div class="grid grid-cols-2 gap-y-3 gap-x-2 text-xs">
@@ -262,9 +263,10 @@ interface Device {
   name: string | null
   model: string | null
   platform: string
-  status: string
+  enrollment_status: 'enrolled' | 'removed'
   management_status: 'online' | 'offline'
   dns_status: 'active' | 'silent' | 'degraded' | 'unknown'
+  vpn_suspected: boolean
   last_checkin: string | null
   last_management_checkin: string | null
   last_dns_at: string | null
@@ -508,16 +510,6 @@ function fmtDate(iso: string): string {
   return new Date(iso).toLocaleString()
 }
 
-function statusBadge(status: string): string {
-  const map: Record<string, string> = {
-    active: 'badge-green',
-    silent: 'badge-yellow',
-    vpn_suspected: 'badge-red',
-    removed: 'badge-gray',
-  }
-  return map[status] ?? 'badge-gray'
-}
-
 function dnsStatusBadge(status: string): string {
   const map: Record<string, string> = {
     active: 'badge-green',
@@ -530,10 +522,6 @@ function dnsStatusBadge(status: string): string {
 
 function dnsStatusLabel(status: string): string {
   return t(`app.dns_status.${status}`, status)
-}
-
-function deviceStatusLabel(status: string): string {
-  return t(`app.device_status.${status}`, status)
 }
 
 function ipTypeLabel(ipType: string | null): string {

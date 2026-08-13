@@ -71,11 +71,11 @@ func TestHandleTokenUpdate(t *testing.T) {
 			return pgconn.NewCommandTag("UPDATE 1"), nil
 		},
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			if strings.Contains(sql, "SELECT id, student_id, status, platform") {
+			if strings.Contains(sql, "SELECT id, student_id, removed_at, platform") {
 				return &MockRow{ScanFunc: func(dest ...any) error {
 					*dest[0].(*uuid.UUID) = uuid.New()
 					*dest[1].(*uuid.UUID) = uuid.New()
-					*dest[2].(*string) = "active"
+					*dest[2].(**time.Time) = nil
 					*dest[3].(*string) = "ios"
 					return nil
 				}}
@@ -148,11 +148,11 @@ func TestHandleConnect_NoForwardedIP(t *testing.T) {
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
 			queryCount++
 			return &MockRow{ScanFunc: func(dest ...any) error {
-				if strings.Contains(sql, "SELECT id, student_id, platform, status") {
+				if strings.Contains(sql, "SELECT id, student_id, platform, removed_at") {
 					*dest[0].(*uuid.UUID) = devID
 					*dest[1].(*uuid.UUID) = stuID
 					*dest[2].(*string) = "ios"
-					*dest[3].(*string) = "active"
+					*dest[3].(**time.Time) = nil
 				}
 				return nil
 			}}
