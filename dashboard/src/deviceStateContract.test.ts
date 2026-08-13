@@ -28,4 +28,10 @@ describe('independent device-state dashboard contract', () => {
     expect(appSource).toContain('<main class="min-w-0 flex-1">')
     expect(appSource).not.toContain('<main class="flex-1 overflow-y-auto">')
   })
+
+  it('renders a missing app-recognition verdict as localized Unknown', () => {
+    expect(deviceSource).toContain("function appRecognitionLabel(verdict?: string | null): string")
+    expect(deviceSource).toContain("if (!verdict) return t('device_detail.integrity.app_recognition.UNKNOWN')")
+    expect(deviceSource).not.toContain("device_detail.integrity.app_recognition.')")
+  })
 })

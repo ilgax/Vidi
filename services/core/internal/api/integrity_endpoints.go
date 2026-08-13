@@ -70,6 +70,10 @@ func InitializeIntegrityDecoder(required bool) error {
 type integrityChallengeResponse struct {
 	Challenge        string `json:"challenge"`
 	ExpiresInSeconds int    `json:"expires_in_seconds"`
+	// DeviceID is the canonical UUID extracted from the authenticated signed
+	// X-Device-ID credential. Android uses it only to bind the request hash;
+	// it must never be supplied by the client.
+	DeviceID string `json:"device_id"`
 }
 
 // HandleIntegrityChallenge issues a fresh one-time challenge for the
@@ -97,6 +101,7 @@ func HandleIntegrityChallenge(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, integrityChallengeResponse{
 		Challenge:        challenge,
 		ExpiresInSeconds: int(integrity.DefaultChallengeTTL().Seconds()),
+		DeviceID:         deviceID.String(),
 	})
 }
 

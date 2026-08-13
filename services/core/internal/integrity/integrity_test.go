@@ -2,9 +2,7 @@ package integrity
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"os"
 	"strings"
@@ -210,9 +208,9 @@ func TestCanonicalMessageGolden(t *testing.T) {
 		t.Fatalf("canonical message mismatch:\n got %q\nwant %q", got, expected)
 	}
 
-	sum := sha256.Sum256([]byte(expected))
-	if want := hex.EncodeToString(sum[:]); ComputeRequestHash(deviceID, challenge) != want {
-		t.Fatalf("request hash mismatch")
+	const expectedHash = "af106d3610f161d49a544821efc297a141dd46e92e03d2d04a2efbd1bb7ac047"
+	if got := ComputeRequestHash(deviceID, challenge); got != expectedHash {
+		t.Fatalf("request hash = %q, want cross-platform golden %q", got, expectedHash)
 	}
 }
 
@@ -323,15 +321,21 @@ func TestVerifyPayloadRequestHashMismatch(t *testing.T) {
 		AppRecognition:    "PLAY_RECOGNIZED",
 		DeviceRecognition: []string{"MEETS_DEVICE_INTEGRITY"},
 	}
-	_, err := verifyPayload(deviceID, payload, challenge, now)
+	result, err := verifyPayload(deviceID, payload, challenge, now)
 	if !errors.Is(err, ErrRequestDetails) {
 		t.Fatalf("expected ErrRequestDetails, got %v", err)
 	}
+	if result.ErrorCategory != ErrCatRequestHash {
+		t.Fatalf("wrong hash error category = %q, want %q", result.ErrorCategory, ErrCatRequestHash)
+	}
 	// A missing request hash must also fail.
 	payload.RequestHash = ""
-	_, err = verifyPayload(deviceID, payload, challenge, now)
+	result, err = verifyPayload(deviceID, payload, challenge, now)
 	if !errors.Is(err, ErrRequestDetails) {
 		t.Fatalf("expected ErrRequestDetails for missing hash, got %v", err)
+	}
+	if result.ErrorCategory != ErrCatRequestHash {
+		t.Fatalf("missing hash error category = %q, want %q", result.ErrorCategory, ErrCatRequestHash)
 	}
 }
 

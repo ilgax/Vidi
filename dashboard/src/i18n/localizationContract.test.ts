@@ -140,3 +140,10 @@ describe('V183 product branding contract', () => {
     }
   })
 })
+
+describe('integrity localization contract', () => {
+  it('provides localized Unknown labels when app recognition has no verdict', () => {
+    expect(en.device_detail.integrity.app_recognition.UNKNOWN).toBe('Unknown')
+    expect(tr.device_detail.integrity.app_recognition.UNKNOWN).toBe('Bilinmiyor')
+  })
+})

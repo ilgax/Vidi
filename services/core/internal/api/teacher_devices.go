@@ -73,14 +73,14 @@ type deviceResponse struct {
 // DeviceIntegrityDetail is the server-derived Play Integrity state exposed to
 // the dashboard. It carries only normalized verdict names, never raw tokens.
 type DeviceIntegrityDetail struct {
-	State                   string    `json:"state"`
-	AppRecognitionVerdict   string    `json:"app_recognition_verdict,omitempty"`
-	DeviceIntegrityVerdicts []string  `json:"device_integrity_verdicts,omitempty"`
-	VersionCode             int64     `json:"version_code,omitempty"`
-	LastAttemptedAt         time.Time `json:"last_attempted_at,omitempty"`
-	LastSuccessAt           time.Time `json:"last_success_at,omitempty"`
-	LastErrorCategory       string    `json:"last_error_category,omitempty"`
-	LastErrorMessage        string    `json:"last_error_message,omitempty"`
+	State                   string     `json:"state"`
+	AppRecognitionVerdict   string     `json:"app_recognition_verdict,omitempty"`
+	DeviceIntegrityVerdicts []string   `json:"device_integrity_verdicts,omitempty"`
+	VersionCode             int64      `json:"version_code,omitempty"`
+	LastAttemptedAt         *time.Time `json:"last_attempted_at,omitempty"`
+	LastSuccessAt           *time.Time `json:"last_success_at,omitempty"`
+	LastErrorCategory       string     `json:"last_error_category,omitempty"`
+	LastErrorMessage        string     `json:"last_error_message,omitempty"`
 }
 
 const deviceCols = `d.id, d.student_id, d.udid, d.platform, d.name, d.model, d.os_version,
@@ -146,8 +146,8 @@ func difyIntegrityResponse(d *deviceResponse) {
 	}
 	detail := &DeviceIntegrityDetail{
 		State:             *d.integrityState,
-		LastAttemptedAt:   derefTime(d.integrityLastAttemptedAt),
-		LastSuccessAt:     derefTime(d.integrityLastSuccessAt),
+		LastAttemptedAt:   d.integrityLastAttemptedAt,
+		LastSuccessAt:     d.integrityLastSuccessAt,
 		LastErrorCategory: derefString(d.integrityLastErrorCategory),
 		LastErrorMessage:  derefString(d.integrityLastErrorMessage),
 	}
@@ -164,13 +164,6 @@ func difyIntegrityResponse(d *deviceResponse) {
 		}
 	}
 	d.Integrity = detail
-}
-
-func derefTime(t *time.Time) time.Time {
-	if t == nil {
-		return time.Time{}
-	}
-	return *t
 }
 
 func derefString(s *string) string {

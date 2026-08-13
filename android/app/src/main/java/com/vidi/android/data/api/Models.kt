@@ -174,6 +174,10 @@ data class DesiredLockState(
 data class IntegrityChallengeResponse(
     val challenge: String,
     val expires_in_seconds: Int = 0,
+    // Core derives this canonical UUID exclusively from the signed
+    // X-Device-ID credential that authenticated this request. It is used only
+    // for Play Integrity requestHash binding, never as an auth credential.
+    val device_id: String,
 )
 
 @Serializable
