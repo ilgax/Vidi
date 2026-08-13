@@ -22,21 +22,28 @@ import (
 // response. All values are server-derived; nothing here reads student
 // identifiers or cellular information.
 type iosDeviceStatus struct {
-	MdmState           string           `json:"mdm_state"`
-	LastMdmContact     *time.Time       `json:"last_mdm_contact"`
-	OsVersion          *string          `json:"os_version,omitempty"`
-	Model              *string          `json:"model,omitempty"`
-	BatteryLevel       *float64         `json:"battery_level,omitempty"`
-	AvailableStorage   any              `json:"available_storage,omitempty"`
-	Profiles           []profileSummary `json:"profiles,omitempty"`
-	InventoryTimestamp *time.Time       `json:"inventory_timestamp,omitempty"`
-	InstalledAppsAt    *time.Time       `json:"installed_apps_timestamp,omitempty"`
-	InventoryState     string           `json:"inventory_state"`
-	ProfilesState      string           `json:"profiles_state"`
-	AppsState          string           `json:"apps_state"`
-	DNSState           string           `json:"dns_state"`
-	DNSLastActivity    *time.Time       `json:"dns_last_activity,omitempty"`
-	ManagementRemoved  bool             `json:"management_removed"`
+	MdmState              string           `json:"mdm_state"`
+	LastMdmContact        *time.Time       `json:"last_mdm_contact"`
+	OsVersion             *string          `json:"os_version,omitempty"`
+	Model                 *string          `json:"model,omitempty"`
+	BatteryLevel          *float64         `json:"battery_level,omitempty"`
+	AvailableStorage      any              `json:"available_storage,omitempty"`
+	Profiles              []profileSummary `json:"profiles,omitempty"`
+	InventoryTimestamp    *time.Time       `json:"inventory_timestamp,omitempty"`
+	InstalledAppsAt       *time.Time       `json:"installed_apps_timestamp,omitempty"`
+	InventoryState        string           `json:"inventory_state"`
+	ProfilesState         string           `json:"profiles_state"`
+	AppsState             string           `json:"apps_state"`
+	DNSState              string           `json:"dns_state"`
+	DNSLastActivity       *time.Time       `json:"dns_last_activity,omitempty"`
+	ManagementRemoved     bool             `json:"management_removed"`
+	NativeAppState        string           `json:"native_app_state"`
+	FamilyControls        string           `json:"family_controls_status"`
+	Enforcement           string           `json:"enforcement_status"`
+	AppliedPolicyRevision int64            `json:"applied_policy_revision"`
+	DesiredPolicyRevision int64            `json:"desired_policy_revision"`
+	LastNativeContact     *time.Time       `json:"last_native_contact,omitempty"`
+	APNsRegistered        bool             `json:"apns_registered"`
 }
 
 // attachIOSStatus fills ios fields from the persisted inventory/profiles for
@@ -52,6 +59,9 @@ func attachIOSStatus(ctx context.Context, d *deviceResponse) {
 		ProfilesState:  "not_requested",
 		AppsState:      "not_requested",
 		DNSState:       "not_requested",
+		NativeAppState: "unknown",
+		FamilyControls: "unknown",
+		Enforcement:    "unknown",
 	}
 	if fields, capturedAt, err := loadInventoryFields(ctx, deviceID); err == nil {
 		ios.InventoryTimestamp = capturedAt
@@ -67,6 +77,7 @@ func attachIOSStatus(ctx context.Context, d *deviceResponse) {
 		ios.AvailableStorage = fieldValue(fields, "AvailableDeviceCapacity")
 	}
 	ios.LastMdmContact = d.LastManagementCheckin
+	attachIOSNativeStatus(ctx, deviceID, &ios)
 	summaries, err := collectProfileSummaries(ctx, deviceID)
 	if err == nil {
 		ios.Profiles = summaries
@@ -105,6 +116,57 @@ func attachIOSStatus(ctx context.Context, d *deviceResponse) {
 		ios.ManagementRemoved = true
 	}
 	d.IOS = &ios
+}
+
+// attachIOSNativeStatus exposes only normalized, device-scoped status. It does
+// not select any credential value, and it derives stale enforcement from Core's
+// desired revision rather than trusting a client claim of being up to date.
+func attachIOSNativeStatus(ctx context.Context, deviceID uuid.UUID, ios *iosDeviceStatus) {
+	var (
+		credentialPresent bool
+		familyControls    *string
+		enforcement       *string
+		applied           *int64
+		desired           int64
+		lastContact       *time.Time
+		apnsRegistered    bool
+	)
+	err := dbForContext(ctx).QueryRow(ctx,
+		`SELECT d.app_block_policy_revision,
+		        n.credential_hash IS NOT NULL AND n.credential_revoked_at IS NULL,
+		        n.family_controls_status, n.enforcement_status,
+		        n.applied_policy_revision, n.last_native_contact,
+		        n.apns_token IS NOT NULL AND n.apns_token <> ''
+		 FROM devices d
+		 LEFT JOIN ios_native_clients n ON n.device_id = d.id
+		 WHERE d.id = $1`,
+		deviceID,
+	).Scan(&desired, &credentialPresent, &familyControls, &enforcement, &applied, &lastContact, &apnsRegistered)
+	if err != nil {
+		return
+	}
+	ios.DesiredPolicyRevision = desired
+	if !credentialPresent {
+		return
+	}
+	ios.NativeAppState = "configured"
+	ios.APNsRegistered = apnsRegistered
+	if lastContact != nil {
+		ios.NativeAppState = "installed"
+		ios.LastNativeContact = lastContact
+	}
+	if familyControls != nil && *familyControls != "" {
+		ios.FamilyControls = *familyControls
+	}
+	if applied != nil {
+		ios.AppliedPolicyRevision = *applied
+	}
+	if enforcement != nil && *enforcement != "" {
+		ios.Enforcement = *enforcement
+	}
+	if ios.AppliedPolicyRevision < ios.DesiredPolicyRevision && ios.Enforcement != "error" && ios.Enforcement != "unavailable" {
+		ios.Enforcement = "stale"
+	}
 }
 
 func latestMDMRequestState(ctx context.Context, deviceID uuid.UUID, requestTypes []string) string {

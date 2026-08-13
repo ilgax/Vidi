@@ -118,6 +118,62 @@ func TestRemoveProfilePlist_UsesDocumentedIdentifierOnly(t *testing.T) {
 	assert.NotContains(t, out.Command, "PayloadUUID")
 }
 
+func TestInstallApplicationPlist_UsesOnlyAppStoreLocatorAndFixedBootstrap(t *testing.T) {
+	plist, err := InstallApplicationCommandPlist(
+		123456789,
+		"com.example.vidi",
+		"11111111-1111-1111-1111-111111111111",
+		"https://mdm.example.test",
+		"credential-value",
+	)
+	require.NoError(t, err)
+	var out struct{ Command map[string]any }
+	require.NoError(t, plistUnmarshal(plist, &out))
+	assert.Equal(t, "InstallApplication", out.Command["RequestType"])
+	assert.EqualValues(t, 123456789, out.Command["iTunesStoreID"])
+	assert.NotContains(t, out.Command, "Identifier")
+	assert.NotContains(t, out.Command, "ManifestURL")
+	assert.Equal(t, true, out.Command["InstallAsManaged"])
+	assert.EqualValues(t, 1, out.Command["ManagementFlags"])
+	configuration, ok := out.Command["Configuration"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "11111111-1111-1111-1111-111111111111", configuration["device_id"])
+	assert.Equal(t, "https://mdm.example.test", configuration["server_url"])
+	assert.Equal(t, "credential-value", configuration["native_credential"])
+}
+
+func TestApplicationConfigurationPlist_UsesDocumentedSettingsShape(t *testing.T) {
+	plist, err := ApplicationConfigurationCommandPlist(
+		"com.example.vidi",
+		"11111111-1111-1111-1111-111111111111",
+		"https://mdm.example.test",
+		"credential-value",
+	)
+	require.NoError(t, err)
+	var out struct{ Command map[string]any }
+	require.NoError(t, plistUnmarshal(plist, &out))
+	assert.Equal(t, "Settings", out.Command["RequestType"])
+	settings, ok := out.Command["Settings"].([]any)
+	require.True(t, ok)
+	require.Len(t, settings, 1)
+	setting, ok := settings[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "ApplicationConfiguration", setting["Item"])
+	assert.Equal(t, "com.example.vidi", setting["Identifier"])
+	configuration, ok := setting["Configuration"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "credential-value", configuration["native_credential"])
+}
+
+func TestNativeAppBuilders_RejectArbitraryLocatorOrMalformedConfiguration(t *testing.T) {
+	_, err := InstallApplicationCommandPlist(0, "com.example.vidi", "device", "https://mdm.example.test", "credential")
+	assert.Error(t, err)
+	_, err = ApplicationConfigurationCommandPlist("com.example/evil", "device", "https://mdm.example.test", "credential")
+	assert.Error(t, err)
+	_, err = ApplicationConfigurationCommandPlist("com.example.vidi", "", "https://mdm.example.test", "credential")
+	assert.Error(t, err)
+}
+
 // ── Enqueue + tracking ───────────────────────────────────────────────────────
 
 func TestPlist_UniqueCommandUUIDs(t *testing.T) {

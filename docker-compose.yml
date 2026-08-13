@@ -96,6 +96,9 @@ services:
       CA_KEY_PATH: /app/certs/vidi_ca.key
       WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-https://panel.umitylmz.com}
       MDM_SERVER_URL: ${MDM_SERVER_URL:-https://mdm.umitylmz.com}
+      IOS_NATIVE_APP_STORE_ID: ${IOS_NATIVE_APP_STORE_ID:-}
+      IOS_NATIVE_APP_BUNDLE_ID: ${IOS_NATIVE_APP_BUNDLE_ID:-}
+      IOS_NATIVE_API_BASE: ${IOS_NATIVE_API_BASE:-}
       MDM_PROFILE_SIGN_CERT_PATH: /app/profile-signer/fullchain.pem
       MDM_PROFILE_SIGN_KEY_PATH: /app/profile-signer/privkey.pem
       MDM_PROFILE_SIGNING_REQUIRED: "true"

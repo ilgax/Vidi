@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestResolveAppBlockPolicyUsesMostSpecificNonInheritedRulePerField(t *testing.T) {
@@ -145,4 +147,63 @@ func TestValidateAppBlockRuleRequestCalculatesTemporaryExpiryFromDuration(t *tes
 	}, now); err == nil {
 		t.Fatal("temporary blocks must use a duration rather than a client timestamp")
 	}
+}
+
+func TestValidateAppBlockRuleRequest_SeparatesIOSBundleIDsAndPhaseOneRules(t *testing.T) {
+	now := time.Date(2026, 8, 14, 10, 0, 0, 0, time.UTC)
+	duration := int64(30)
+	identifier, config, err := validateAppBlockRuleRequest(appBlockRuleRequest{
+		Platform:                 appBlockIOS,
+		PackageName:              "com.example.iosapp",
+		RuleType:                 appBlockTemporary,
+		Mode:                     appBlockConfigured,
+		TemporaryDurationMinutes: &duration,
+	}, now)
+	require.NoError(t, err)
+	assert.Equal(t, "com.example.iosapp", identifier)
+	assert.Equal(t, "2026-08-14T10:30:00Z", config["expires_at"])
+
+	_, _, err = validateAppBlockRuleRequest(appBlockRuleRequest{
+		Platform:    appBlockIOS,
+		PackageName: "com.example.iosapp",
+		RuleType:    appBlockDaily,
+		Mode:        appBlockConfigured,
+		Config:      json.RawMessage(`{"limit_minutes":30}`),
+	}, now)
+	assert.Error(t, err)
+
+	_, _, err = validateAppBlockRuleRequest(appBlockRuleRequest{
+		Platform:    appBlockAndroid,
+		PackageName: "com.example.iosapp",
+		RuleType:    appBlockAlways,
+		Mode:        appBlockConfigured,
+	}, now)
+	assert.NoError(t, err)
+	assert.Equal(t, []string{appBlockAlways, appBlockTemporary}, appBlockSupportedRuleTypes(appBlockIOS))
+}
+
+func TestV267_IOSRejectsUnsupportedRuleTypesForEveryMode(t *testing.T) {
+	now := time.Date(2026, 8, 14, 10, 0, 0, 0, time.UTC)
+	for _, mode := range []string{appBlockConfigured, appBlockDisabled, appBlockInherited} {
+		_, _, err := validateAppBlockRuleRequest(appBlockRuleRequest{
+			Platform:    appBlockIOS,
+			PackageName: "com.example.iosapp",
+			RuleType:    appBlockDaily,
+			Mode:        mode,
+			Config:      json.RawMessage(`{"limit_minutes":30}`),
+		}, now)
+		assert.Error(t, err, "mode=%s", mode)
+	}
+}
+
+func TestResolveAppBlockPolicy_DefaultAndroidWireContractIsPreserved(t *testing.T) {
+	policy := resolveAppBlockPolicy(4, "UTC", []appBlockRuleRecord{{
+		PackageName: "com.example.android",
+		RuleType:    appBlockAlways,
+		Mode:        appBlockConfigured,
+		Level:       1,
+	}})
+	assert.Equal(t, appBlockAndroid, policy.Platform)
+	require.Len(t, policy.Apps, 1)
+	assert.Equal(t, "com.example.android", policy.Apps[0].PackageName)
 }

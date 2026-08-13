@@ -44,6 +44,8 @@ const (
 	CommandPurposeDeviceInformation = "ios:DeviceInformation"
 	CommandPurposeInstalledAppList  = "ios:InstalledAppList"
 	CommandPurposeDeviceLock        = "ios:DeviceLock"
+	CommandPurposeInstallNativeApp  = "ios:InstallNativeApp"
+	CommandPurposeNativeAppConfig   = "ios:NativeAppConfiguration"
 	// CommandPurposeInstallProfile is the generic purpose for InstallProfile
 	// commands without a dedicated purpose label; profile_identifier carries
 	// the dedup scope.

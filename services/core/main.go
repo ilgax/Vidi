@@ -128,10 +128,12 @@ func main() {
 	// are keyed on the device ID so a single stolen token cannot flood.
 	enrollLimiter := api.NewIPRateLimiter(30, 60)       // 30 req/s burst 60 per source IP
 	deviceLimiter := api.NewDeviceRateLimiter(120, 300) // 120 req/s burst 300 per device ID
+	nativeLimiter := api.NewIPRateLimiter(30, 60)       // native credential/IP bucket
 
 	// Periodically evict idle limiter keys to bound memory.
 	api.StartRateLimitPruning(enrollLimiter, 5*time.Minute, bgCtx.Done())
 	api.StartRateLimitPruning(deviceLimiter, 5*time.Minute, bgCtx.Done())
+	api.StartRateLimitPruning(nativeLimiter, 5*time.Minute, bgCtx.Done())
 
 	r := chi.NewRouter()
 
@@ -157,6 +159,9 @@ func main() {
 		r.Post("/api/mdm/integrity/verify", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleIntegrityVerify))
 		r.Get("/api/device/update-policy", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDeviceUpdatePolicy))
 		r.Get("/api/mdm/update-policy", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDeviceUpdatePolicy))
+		r.Get("/api/native/ios/policy", api.WithRateLimit(api.RateLimitNativeCredential(nativeLimiter), api.HandleNativeIOSPolicy))
+		r.Post("/api/native/ios/status", api.WithRateLimit(api.RateLimitNativeCredential(nativeLimiter), api.HandleNativeIOSStatus))
+		r.Post("/api/native/ios/policy/ack", api.WithRateLimit(api.RateLimitNativeCredential(nativeLimiter), api.HandleNativeIOSPolicyAck))
 		r.Get("/api/mdm/profile/{token}", api.HandleMdmProfile)
 		r.Post("/internal/broadcast", api.HandleInternalBroadcast)
 		r.Post("/internal/device/{id}/lock", api.HandleInternalDeviceLock)
@@ -181,6 +186,8 @@ func main() {
 		r.Post("/api/teacher/devices/{id}/ios/apps/refresh", api.HandleTeacherRefreshIOSApps)
 		r.Post("/api/teacher/devices/{id}/ios/reconcile", api.HandleTeacherReconcileIOSProfiles)
 		r.Get("/api/teacher/devices/{id}/ios/apps", api.HandleTeacherListIOSApps)
+		r.Post("/api/teacher/devices/{id}/ios/native-app/install", api.HandleTeacherInstallIOSNativeApp)
+		r.Post("/api/teacher/devices/{id}/ios/native-app/rotate-credential", api.HandleTeacherRotateIOSNativeCredential)
 		r.Get("/api/teacher/devices/{id}/screen-time", api.HandleTeacherGetScreenTime)
 		r.Post("/api/teacher/devices/{id}/screen-time/requests", api.HandleTeacherCreateScreenTimeRequest)
 		r.Get("/api/teacher/devices/{id}/user-switches", api.HandleTeacherGetUserSwitches)

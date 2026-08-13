@@ -16,6 +16,7 @@ def _migration_text() -> str:
 def test_app_block_models_expose_scopes_and_attempt_idempotency_contract() -> None:
     assert AppBlockRule.__tablename__ == "app_block_rules"
     assert {
+        "platform",
         "package_name",
         "rule_type",
         "mode",
@@ -37,6 +38,7 @@ def test_app_block_models_expose_scopes_and_attempt_idempotency_contract() -> No
         "ck_app_block_rules_type",
         "ck_app_block_rules_mode",
         "ck_app_block_rules_scope",
+        "ck_app_block_rules_platform",
     } <= {constraint.name for constraint in AppBlockRule.__table__.constraints}
     assert "uq_app_block_attempts_client_event" in {
         constraint.name for constraint in AppBlockAttempt.__table__.constraints
@@ -52,3 +54,17 @@ def test_app_block_migration_is_reversible_and_revision_is_monotonic_storage() -
     assert "def downgrade()" in migration
     assert 'op.drop_table("app_block_attempts")' in migration
     assert 'op.drop_table("app_block_rules")' in migration
+
+
+def test_ios_app_block_migration_separates_platform_unique_keys() -> None:
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "alembic"
+        / "versions"
+        / "9c0d1e2f3a4b_ios_native_app_blocking.py"
+    )
+    migration = path.read_text(encoding="utf-8")
+    assert 'down_revision: str | None = "a1b2c3d4e5f6"' in migration
+    assert "platform IN ('android', 'ios')" in migration
+    assert '"platform", "package_name", "rule_type"' in migration
+    assert "def downgrade()" in migration

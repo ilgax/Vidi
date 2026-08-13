@@ -9,6 +9,7 @@ from app.models.device import Device
 from app.models.dns_log import DnsLog
 from app.models.enrollment_token import EnrollmentToken
 from app.models.mdm import (
+    IOSNativeClient,
     MdmCommand,
     MdmInstalledApp,
     MdmInventory,
@@ -33,6 +34,7 @@ __all__ = [
     "Device",
     "DnsLog",
     "EnrollmentToken",
+    "IOSNativeClient",
     "MdmCommand",
     "MdmInstalledApp",
     "MdmInventory",
