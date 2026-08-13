@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import android.os.UserManager
+import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.vidi.android.R
@@ -58,6 +59,7 @@ internal class AppBlockMonitor(
     private val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
     private val keyguardManager = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
     private val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
+    private val usageAccessChecker = UsageAccessChecker(context)
     private val overlay = AppBlockOverlayController(context)
     private val quotaStore = deviceStore.appBlockQuotaStore()
     private val policyClock = TrustedPolicyClock()
@@ -91,6 +93,7 @@ internal class AppBlockMonitor(
     private var lastEventAt = 0L
     private var needsFreshForeground = true
     private var lastAppliedPolicyRevision: Long? = null
+    private var lastReadiness: AppBlockReadiness? = null
     private var shownPackage: String? = null
     private var shownReason: String? = null
     private val protectedPackages = AppBlockProtectedPackages.resolve(context)
@@ -125,6 +128,7 @@ internal class AppBlockMonitor(
         monitorJob?.cancel()
         monitorJob = null
         lastAppliedPolicyRevision = null
+        lastReadiness = null
         overlay.close()
         shownPackage = null
         shownReason = null
@@ -150,11 +154,24 @@ internal class AppBlockMonitor(
                     lastAppliedPolicyRevision = currentPolicy?.revision
                 }
                 if (currentPolicy == null || currentPolicy.apps.isEmpty()) {
+                    lastReadiness = null
                     pauseAndForgetForeground()
                     awaitWake()
                     continue
                 }
-                if (!isUsableForAppBlocking()) {
+
+                val readiness = AppBlockReadinessPolicy.resolve(
+                    usageAccessState = usageAccessChecker.state(),
+                    overlayAllowed = Settings.canDrawOverlays(context),
+                )
+                if (readiness != lastReadiness) {
+                    lastReadiness = readiness
+                    if (readiness != AppBlockReadiness.READY) {
+                        Log.w("AppBlockMonitor", "App blocking unavailable: $readiness")
+                        HeartbeatWorker.triggerNow(context.applicationContext)
+                    }
+                }
+                if (readiness != AppBlockReadiness.READY || !isUsableForAppBlocking()) {
                     pauseAndForgetForeground()
                     awaitWake()
                     continue

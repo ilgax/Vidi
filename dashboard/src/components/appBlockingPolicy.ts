@@ -1,6 +1,21 @@
 export type AppBlockingScope = 'teacher' | 'student' | 'device'
 export type AppBlockingTargeting = 'all_students' | 'student'
 
+export interface AppBlockingRuleVisibility {
+  mode?: string
+  effective_mode?: string
+}
+
+export function hasAppBlockingRule(
+  rules: Record<string, AppBlockingRuleVisibility | undefined>,
+  pending = false,
+): boolean {
+  if (pending) return true
+  return Object.values(rules).some(rule =>
+    Boolean(rule) && (rule?.mode !== 'inherit' || (rule?.effective_mode ?? 'none') !== 'none')
+  )
+}
+
 export function resolveAppBlockingScope(
   targeting: AppBlockingTargeting,
   applyTo: string,
