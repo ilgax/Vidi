@@ -16,6 +16,8 @@ import (
 
 const dnsPolicyNotifyChannel = "vidi_dns_policy_changed"
 
+const privateRelayBlockReason = "private_relay"
+
 type domainRule struct {
 	action       string
 	studentScope bool
@@ -34,6 +36,13 @@ type policyDecision struct {
 	blocked    bool
 	reason     string
 	categories []string
+}
+
+// shouldLog reports whether a block belongs in teacher-policy telemetry. The
+// Private Relay bootstrap block is a service-level safeguard, not a teacher
+// policy decision, and Core intentionally only persists teacher-policy reasons.
+func (decision policyDecision) shouldLog() bool {
+	return decision.reason != privateRelayBlockReason
 }
 
 var (
@@ -235,6 +244,9 @@ func evaluatePolicy(deviceID, domain string) (policyDecision, error) {
 	if !ok {
 		return policyDecision{}, nil
 	}
+	if isPrivateRelayBootstrapDomain(normalized) {
+		return policyDecision{blocked: true, reason: privateRelayBlockReason}, nil
+	}
 	if categoryDB == nil {
 		if isBlocked(deviceID, normalized) {
 			return policyDecision{blocked: true, reason: "manual"}, nil
@@ -272,6 +284,15 @@ func evaluatePolicy(deviceID, domain string) (policyDecision, error) {
 		return policyDecision{blocked: true, reason: "manual"}, nil
 	}
 	return policyDecision{}, nil
+}
+
+func isPrivateRelayBootstrapDomain(domain string) bool {
+	switch domain {
+	case "mask.icloud.com", "mask-h2.icloud.com":
+		return true
+	default:
+		return false
+	}
 }
 
 func startPolicyListener(ctx context.Context) {
@@ -368,11 +389,14 @@ func validatePolicyDecision(decision policyDecision) error {
 	if !decision.blocked && (decision.reason != "" || len(decision.categories) > 0) {
 		return errors.New("unblocked decisions cannot carry block metadata")
 	}
-	if decision.reason != "" && decision.reason != "manual" && decision.reason != "category" {
+	if decision.reason != "" && decision.reason != "manual" && decision.reason != "category" && decision.reason != privateRelayBlockReason {
 		return fmt.Errorf("invalid block reason %q", decision.reason)
 	}
 	if decision.reason == "category" && len(decision.categories) == 0 {
 		return errors.New("category decisions require categories")
+	}
+	if decision.reason == privateRelayBlockReason && len(decision.categories) > 0 {
+		return errors.New("private relay decisions cannot carry categories")
 	}
 	for _, category := range decision.categories {
 		if !containsCategory(stableCategoryIDs, category) {

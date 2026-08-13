@@ -592,6 +592,92 @@ func TestHandleDoH_BlockedDomain(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 }
 
+func TestHandleDoH_PrivateRelayBootstrapDomains(t *testing.T) {
+	setBlocks(nil, nil)
+	resetDedup()
+
+	var logged int32
+	oldSend := logSender.Load().(func(logPayload))
+	logSender.Store(func(payload logPayload) {
+		if payload.Domain == "mask.icloud.com" || payload.Domain == "mask-h2.icloud.com" {
+			atomic.AddInt32(&logged, 1)
+		}
+	})
+	defer func() { logSender.Store(oldSend) }()
+
+	oldCategoryDB := categoryDB
+	categoryDB = nil
+	defer func() { categoryDB = oldCategoryDB }()
+
+	// A blocked bootstrap name must not depend on a reachable upstream resolver.
+	oldUpstream := upstream
+	upstream = "http://127.0.0.1:1/dns-query"
+	defer func() { upstream = oldUpstream }()
+
+	for _, domain := range []string{
+		"mask.icloud.com",
+		"mask-h2.icloud.com",
+		"MaSk.IcLoUd.CoM",
+		"MASK-H2.ICLOUD.COM",
+	} {
+		msg := new(dns.Msg)
+		dnsutil.SetQuestion(msg, dnsutil.Fqdn(domain), dns.TypeA)
+
+		w := httptest.NewRecorder()
+		handleDoH(w, dohRequest(t, msg, testToken(testDeviceUUID)))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%q: got HTTP %d, want 200", domain, w.Code)
+		}
+
+		reply := new(dns.Msg)
+		reply.Data = w.Body.Bytes()
+		if err := reply.Unpack(); err != nil {
+			t.Fatalf("%q: unpack: %v", domain, err)
+		}
+		if reply.Rcode != dns.RcodeNameError {
+			t.Errorf("%q: got rcode %d, want NXDOMAIN", domain, reply.Rcode)
+		}
+	}
+
+	// The system block must not be recorded as a teacher-policy block.
+	time.Sleep(50 * time.Millisecond)
+	if got := atomic.LoadInt32(&logged); got != 0 {
+		t.Errorf("private relay block logs = %d, want 0", got)
+	}
+}
+
+func TestHandleDoH_PrivateRelaySubdomainForwards(t *testing.T) {
+	setBlocks(nil, nil)
+	resetDedup()
+
+	oldCategoryDB := categoryDB
+	categoryDB = nil
+	defer func() { categoryDB = oldCategoryDB }()
+
+	upURL, upClose := mockUpstream(t)
+	defer upClose()
+	oldUpstream := upstream
+	upstream = upURL
+	defer func() { upstream = oldUpstream }()
+
+	msg := new(dns.Msg)
+	dnsutil.SetQuestion(msg, dnsutil.Fqdn("foo.mask.icloud.com"), dns.TypeA)
+
+	w := httptest.NewRecorder()
+	handleDoH(w, dohRequest(t, msg, testToken(testDeviceUUID)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("got %d, want 200", w.Code)
+	}
+	reply := new(dns.Msg)
+	reply.Data = w.Body.Bytes()
+	if err := reply.Unpack(); err != nil {
+		t.Fatalf("unpack: %v", err)
+	}
+	if reply.Rcode != dns.RcodeSuccess || len(reply.Answer) == 0 {
+		t.Fatalf("subdomain reply = %#v, want upstream success", reply)
+	}
+}
+
 func TestHandleDoH_ForwardQuery(t *testing.T) {
 	setBlocks(nil, nil)
 	resetDedup()
