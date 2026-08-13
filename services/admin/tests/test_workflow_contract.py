@@ -1,7 +1,6 @@
 from pathlib import Path
 from unittest import TestCase
 
-
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CI = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 RELEASE = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(

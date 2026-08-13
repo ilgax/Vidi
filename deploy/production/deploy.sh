@@ -47,6 +47,7 @@ persist_image_tag() {
 }
 
 current_db_revision() {
+  # shellcheck disable=SC2016
   compose exec -T postgres sh -c \
     'psql --tuples-only --no-align --username="$POSTGRES_USER" --dbname="$POSTGRES_DB" --command="SELECT version_num FROM alembic_version"' \
     | tr -d '[:space:]'
