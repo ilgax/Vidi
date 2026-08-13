@@ -197,7 +197,21 @@ func TestHandleDnsLog_Unauthorized(t *testing.T) {
 }
 
 func TestHandleHealth(t *testing.T) {
-	t.Parallel()
+	old := db.Pool
+	db.Pool = &MockDB{
+		PingFunc: func(_ context.Context) error { return nil },
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "information_schema.columns") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*bool) = true
+					return nil
+				}}
+			}
+			return &MockRow{}
+		},
+	}
+	defer func() { db.Pool = old }()
+
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 	w := httptest.NewRecorder()
 

@@ -20,6 +20,15 @@ func TestHandleHealth_DBOK(t *testing.T) {
 	old := db.Pool
 	db.Pool = &MockDB{
 		PingFunc: func(_ context.Context) error { return nil },
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "information_schema.columns") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*bool) = true
+					return nil
+				}}
+			}
+			return &MockRow{}
+		},
 	}
 	defer func() { db.Pool = old }()
 
@@ -43,6 +52,30 @@ func TestHandleHealth_DBDown(t *testing.T) {
 	HandleHealth(w, req)
 	if w.Code != http.StatusServiceUnavailable {
 		t.Errorf("expected 503, got %d", w.Code)
+	}
+}
+
+func TestHandleHealth_SchemaMissing(t *testing.T) {
+	old := db.Pool
+	db.Pool = &MockDB{
+		PingFunc: func(_ context.Context) error { return nil },
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "information_schema.columns") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*bool) = false
+					return nil
+				}}
+			}
+			return &MockRow{}
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	w := httptest.NewRecorder()
+	HandleHealth(w, req)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Errorf("expected 503 for missing application schema, got %d", w.Code)
 	}
 }
 

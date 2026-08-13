@@ -179,3 +179,30 @@ func MigrateSchema(ctx context.Context) error {
 	}
 	return nil
 }
+
+const requiredApplicationSchemaQuery = `
+SELECT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = current_schema()
+      AND table_name = 'devices'
+      AND column_name = 'removed_at'
+)`
+
+// CheckRequiredSchema verifies the minimum Alembic-owned schema required by
+// the current Core binary. Core does not create these columns; Admin's
+// entrypoint must finish `alembic upgrade head` before Core is started.
+func CheckRequiredSchema(ctx context.Context) error {
+	if Pool == nil {
+		return fmt.Errorf("database pool is unavailable")
+	}
+
+	var ready bool
+	if err := Pool.QueryRow(ctx, requiredApplicationSchemaQuery).Scan(&ready); err != nil {
+		return fmt.Errorf("check required application schema: %w", err)
+	}
+	if !ready {
+		return fmt.Errorf("required application schema is not migrated: devices.removed_at is missing")
+	}
+	return nil
+}

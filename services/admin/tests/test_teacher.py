@@ -3,7 +3,9 @@
 import uuid
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from fastapi import status
+from sqlalchemy.dialects import postgresql
 
 from tests.conftest import MockScalarResult, make_device, make_user
 
@@ -38,6 +40,37 @@ def set_dev_override(client, mock_session, user):
 
 
 class TestStudents:
+    @pytest.mark.asyncio
+    async def test_repeated_student_removal_preserves_removed_at(
+        self, mock_session, student_id, monkeypatch
+    ):
+        from app.routers import teacher_students
+
+        monkeypatch.setattr(
+            teacher_students, "_invalidate_core_device_cache", AsyncMock()
+        )
+        locked_devices = MagicMock()
+        locked_devices.scalars.return_value.all.return_value = []
+        mock_session.execute = AsyncMock(
+            side_effect=[
+                MagicMock(),
+                locked_devices,
+                MagicMock(),
+                MagicMock(),
+                MagicMock(),
+                MagicMock(),
+            ]
+        )
+
+        await teacher_students._mark_student_devices_removed(mock_session, student_id)
+
+        removal_update = mock_session.execute.await_args_list[2].args[0]
+        compiled = str(removal_update.compile(dialect=postgresql.dialect()))
+        assert "removed_at=coalesce(devices.removed_at,now())" in compiled.replace(
+            " ", ""
+        )
+        assert "status=%(status)s" in compiled
+
     def test_list_students(self, client, mock_session, teacher_id):
         teacher = make_user(teacher_id, "teacher")
         set_auth_override(client, mock_session, teacher)
