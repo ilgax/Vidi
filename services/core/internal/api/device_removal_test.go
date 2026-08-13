@@ -27,7 +27,7 @@ func TestMarkDeviceRemovedResolvesLiveAlertsAndCreatesOneTerminalAlert(t *testin
 
 	oldPool, oldHub := db.Pool, GlobalHub
 	t.Cleanup(func() { db.Pool, GlobalHub = oldPool, oldHub })
-	deviceToStudentCache.Store(deviceID, studentID)
+	deviceToStudentCache.Store(deviceID, dnsDeviceIdentity{studentID: studentID})
 	SetDevMode(deviceID, true)
 	t.Cleanup(func() {
 		deviceToStudentCache.Delete(deviceID)

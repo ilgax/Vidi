@@ -620,7 +620,8 @@
       "apps_state": "App inventory",
       "dns_state": "DNS activity",
       "private_relay": "Private Relay",
-      "private_relay_attempt_detected": "Attempt detected",
+      "private_relay_recent_attempt_detected": "Recent attempt detected",
+      "private_relay_attempt_detected_previously": "Attempt detected previously",
       "private_relay_no_attempt_detected": "No attempt detected",
       "private_relay_last_detected": "Last detected: {time}",
       "states_by_field": {

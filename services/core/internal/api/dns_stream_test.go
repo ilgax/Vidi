@@ -80,7 +80,7 @@ func TestDnsStreamCarriesForwardedPublicIPToPersistence(t *testing.T) {
 	origPool := db.Pool
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			if strings.Contains(sql, "SELECT student_id FROM devices") {
+			if strings.Contains(sql, "SELECT student_id, platform FROM devices") {
 				return &MockRow{ScanFunc: func(dest ...any) error {
 					*dest[0].(*uuid.UUID) = studentID
 					return nil
@@ -157,7 +157,7 @@ func TestDnsStreamRetriesActivityPersistenceWithSameMessageID(t *testing.T) {
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
 			switch {
-			case strings.Contains(sql, "SELECT student_id FROM devices"):
+			case strings.Contains(sql, "SELECT student_id, platform FROM devices"):
 				return &MockRow{ScanFunc: func(dest ...any) error {
 					*dest[0].(*uuid.UUID) = studentID
 					return nil

@@ -34,9 +34,18 @@ var (
 	// contact write. Production always uses recordDNSActivity directly.
 	recordDNSActivityFunc = recordDNSActivity
 )
+
+// deviceToStudentCache avoids resolving the same authenticated DNS device on
+// every query. The platform belongs with the student ID because DNS telemetry
+// semantics depend on both values.
 var deviceToStudentCache sync.Map
 var dnsReceiptCleanupMu sync.Mutex
 var dnsReceiptLastCleanup time.Time
+
+type dnsDeviceIdentity struct {
+	studentID uuid.UUID
+	platform  string
+}
 
 func nullableBlockReason(reason string) *string {
 	if reason == "" {
@@ -119,14 +128,15 @@ func processDnsLogEntryWithMessageID(
 		return resp, fmt.Errorf("%w: %v", errPermanentDnsLog, err)
 	}
 
-	// 1. Resolve device
-	var studentID uuid.UUID
+	// 1. Resolve device once. The platform determines whether an exact Private
+	// Relay bootstrap query is special telemetry or ordinary DNS activity.
+	var device dnsDeviceIdentity
 	if cached, ok := deviceToStudentCache.Load(deviceID); ok {
-		studentID = cached.(uuid.UUID)
+		device = cached.(dnsDeviceIdentity)
 	} else {
 		err = dbForContext(ctx).QueryRow(ctx,
-			"SELECT student_id FROM devices WHERE id = $1 AND removed_at IS NULL", deviceID,
-		).Scan(&studentID)
+			"SELECT student_id, platform FROM devices WHERE id = $1 AND removed_at IS NULL", deviceID,
+		).Scan(&device.studentID, &device.platform)
 
 		if err != nil {
 			// Device not found — attempt auto-enrollment
@@ -134,12 +144,12 @@ func processDnsLogEntryWithMessageID(
 			if !autoEnrolled {
 				return resp, fmt.Errorf("%w: device not found", errPermanentDnsLog)
 			}
-			studentID = autoStudentID
-			deviceToStudentCache.Store(deviceID, studentID)
-		} else {
-			deviceToStudentCache.Store(deviceID, studentID)
+			device = dnsDeviceIdentity{studentID: autoStudentID, platform: "ios"}
 		}
+		deviceToStudentCache.Store(deviceID, device)
 	}
+	studentID := device.studentID
+	iosPrivateRelayAttempt := isIOSPrivateRelayAttempt(req.Domain, device.platform)
 
 	// 2. Insert once. Stream retries reuse message_id, so the receipt table
 	// returns the original result without repeating broadcasts or scoring.
@@ -164,22 +174,11 @@ func processDnsLogEntryWithMessageID(
 		maybeCleanDnsLogReceipts()
 	}
 
-	// 3. Record durable DNS activity for both new and duplicate deliveries.
-	// A receipt/log can outlive a failed activity write, so a retry must reach
-	// this step before the stream is allowed to acknowledge the message. The
-	// receipt's queried_at is authoritative for duplicates; never use the
-	// retry arrival time.
-	if err := recordDNSActivityFunc(ctx, deviceID, queriedAt); err != nil {
-		slog.Error("dns_log: dns activity update failed",
-			"device_id", deviceID,
-			"message_id", messageID,
-			"queried_at", queriedAt,
-			"err", err,
-		)
-		return resp, fmt.Errorf("dns activity persistence failed: %w", err)
-	}
-	privateRelayAttempt := isPrivateRelayBootstrapDomain(req.Domain)
-	if privateRelayAttempt {
+	// 3. Keep iOS Private Relay bootstrap attempts separate from normal DNS
+	// health. These queries prove an attempted relay bootstrap, not that
+	// browsing DNS is flowing through Vidi. All other events, including the
+	// same domain from Android, remain normal DNS activity.
+	if iosPrivateRelayAttempt {
 		// Run on retry too: a failed update after the receipt was inserted must
 		// be repairable with that receipt's original query timestamp. GREATEST
 		// makes duplicate deliveries harmless.
@@ -187,12 +186,26 @@ func processDnsLogEntryWithMessageID(
 			slog.Error("dns_log: private relay attempt update failed", "device_id", deviceID, "err", err)
 			return resp, fmt.Errorf("private relay attempt persistence failed: %w", err)
 		}
-	}
+	} else {
+		// A receipt/log can outlive a failed activity write, so a retry must
+		// reach this step before the stream is allowed to acknowledge the
+		// message. The receipt's queried_at is authoritative for duplicates;
+		// never use the retry arrival time.
+		if err := recordDNSActivityFunc(ctx, deviceID, queriedAt); err != nil {
+			slog.Error("dns_log: dns activity update failed",
+				"device_id", deviceID,
+				"message_id", messageID,
+				"queried_at", queriedAt,
+				"err", err,
+			)
+			return resp, fmt.Errorf("dns activity persistence failed: %w", err)
+		}
 
-	// DNS activity itself is sufficient evidence that DNS silence ended. This
-	// is deliberately before IP enrichment and independent of req.IP, so a
-	// missing or unusable client IP cannot prevent silent-state recovery.
-	recoverSilentDevice(ctx, deviceID, studentID)
+		// Normal DNS activity is sufficient evidence that DNS silence ended.
+		// This is deliberately before IP enrichment and independent of req.IP,
+		// so a missing or unusable client IP cannot prevent silent-state recovery.
+		recoverSilentDevice(ctx, deviceID, studentID)
+	}
 
 	if !created {
 		return DnsLogResponse{
@@ -209,9 +222,10 @@ func processDnsLogEntryWithMessageID(
 	// 4. Record client IP telemetry. last_dns_at is refreshed independently of
 	// IP data, scoring, or management contact — DNS traffic must never refresh
 	// management online state.
-	// A Private Relay bootstrap attempt is telemetry only. It must not alter
-	// IP-derived risk scoring or be mistaken for a network-risk signal.
-	if req.IP != "" && !privateRelayAttempt {
+	// An iOS Private Relay bootstrap attempt is telemetry only. It must not
+	// alter IP-derived risk scoring or be mistaken for a network-risk signal.
+	// Android queries to the same names retain normal IP telemetry.
+	if req.IP != "" && !iosPrivateRelayAttempt {
 		if _, err := dbForContext(ctx).Exec(ctx,
 			"UPDATE devices SET last_ip = $1 WHERE id = $2",
 			req.IP, deviceID,
@@ -299,6 +313,10 @@ func isPrivateRelayBootstrapDomain(domain string) bool {
 	default:
 		return false
 	}
+}
+
+func isIOSPrivateRelayAttempt(domain, platform string) bool {
+	return platform == "ios" && isPrivateRelayBootstrapDomain(domain)
 }
 
 // recordPrivateRelayAttempt records only the observed bootstrap query. It

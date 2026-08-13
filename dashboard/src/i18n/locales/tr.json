@@ -620,7 +620,8 @@
       "apps_state": "Uygulama envanteri",
       "dns_state": "DNS etkinliği",
       "private_relay": "Özel Geçiş",
-      "private_relay_attempt_detected": "Deneme algılandı",
+      "private_relay_recent_attempt_detected": "Yakın zamanda deneme algılandı",
+      "private_relay_attempt_detected_previously": "Daha önce deneme algılandı",
       "private_relay_no_attempt_detected": "Deneme algılanmadı",
       "private_relay_last_detected": "Son algılama: {time}",
       "states_by_field": {
