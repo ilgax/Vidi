@@ -330,7 +330,7 @@ func nativeAPNSToken(value *string) (*string, error) {
 		return normalized, err
 	}
 	for _, r := range *normalized {
-		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.') {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' && r != '_' && r != '.' {
 			return nil, fmt.Errorf("invalid APNs token")
 		}
 	}
