@@ -1,0 +1,162 @@
+from pathlib import Path
+from unittest import TestCase
+
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+CI = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+RELEASE = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(
+    encoding="utf-8"
+)
+
+
+def _section(text: str, start: str, end: str | None = None) -> str:
+    section = text.split(start, 1)[1]
+    return section if end is None else section.split(end, 1)[0]
+
+
+class WorkflowContractTests(TestCase):
+    def test_ci_exposes_granular_component_scopes(self):
+        for scope in (
+            "core",
+            "dns",
+            "mdm",
+            "admin",
+            "dashboard",
+            "android",
+            "backup",
+            "operations",
+            "ci",
+        ):
+            self.assertIn(f"      {scope}: ${{{{ steps.scope.outputs.{scope} }}}}", CI)
+            self.assertIn(f"            {scope}:\n", CI)
+
+        self.assertNotIn("            go:\n", CI)
+        self.assertNotIn("go-tests:", CI)
+
+    def test_core_and_dns_scopes_do_not_cross_trigger_service_work(self):
+        core = _section(CI, "            core:\n", "            dns:\n")
+        dns = _section(CI, "            dns:\n", "            mdm:\n")
+
+        self.assertIn("services/core/**", core)
+        self.assertNotIn("services/dns/**", core)
+        self.assertNotIn("services/mdm/**", core)
+        self.assertIn("services/dns/**", dns)
+        self.assertNotIn("services/core/**", dns)
+        self.assertNotIn("services/mdm/**", dns)
+
+    def test_race_suites_are_full_verification_only_in_ci_and_mandatory_in_release(self):
+        self.assertIn("Race test Core for full verification", CI)
+        self.assertIn("Race test DNS for full verification", CI)
+        self.assertEqual(CI.count("go test -race ./..."), 2)
+        for job in ("core-test", "dns-test"):
+            section = _section(CI, f"  {job}:\n")
+            self.assertIn("needs.changes.outputs.full == 'true'", section)
+
+        verify_go = _section(RELEASE, "  verify-go:\n", "  verify-dashboard:\n")
+        self.assertIn("CGO_ENABLED=1 go test -race ./...", verify_go)
+        self.assertEqual(verify_go.count("CGO_ENABLED=1 go test -race ./..."), 2)
+
+    def test_admin_checks_share_one_runner_and_install(self):
+        self.assertIn("  admin-check:\n", CI)
+        self.assertNotIn("  admin-test:\n", CI)
+        self.assertNotIn("  admin-lint:\n", CI)
+        admin = _section(CI, "  admin-check:\n", "  dashboard-check:\n")
+        self.assertEqual(admin.count("actions/checkout@v6"), 1)
+        self.assertEqual(admin.count("pip install"), 1)
+        for command in ("python -m pytest", "ruff check .", "mypy app/"):
+            self.assertIn(command, admin)
+
+    def test_dashboard_artifact_is_only_uploaded_for_proxy_consumer(self):
+        dashboard = _section(CI, "  dashboard-check:\n", "  android-verify:\n")
+        self.assertIn("Upload dashboard dist for proxy contract", dashboard)
+        upload = dashboard.split("Upload dashboard dist for proxy contract", 1)[1]
+        self.assertIn("needs.changes.outputs.proxy-image == 'true'", upload)
+        proxy = _section(CI, "  docker-build-proxy:\n", "  docker-build-backup:\n")
+        self.assertIn("actions/download-artifact@v8", proxy)
+        self.assertNotIn("npm ci", proxy)
+
+    def test_image_filters_are_service_specific(self):
+        core_image = _section(CI, "            core-image:\n", "            dns-image:\n")
+        dns_image = _section(CI, "            dns-image:\n", "            mdm-image:\n")
+        self.assertIn("services/core/Dockerfile", core_image)
+        self.assertIn("services/core/go.mod", core_image)
+        self.assertNotIn("services/core/**", core_image)
+        self.assertNotIn("services/dns/", core_image)
+        self.assertIn("services/dns/Dockerfile", dns_image)
+        self.assertIn("services/dns/go.mod", dns_image)
+        self.assertNotIn("services/core/", dns_image)
+        self.assertNotIn("services/mdm/", dns_image)
+
+        for image in (
+            "core-image",
+            "dns-image",
+            "mdm-image",
+            "admin-image",
+            "proxy-image",
+            "backup-image",
+        ):
+            self.assertIn(f"{image}: ${{{{ steps.scope.outputs.{image} }}}}", CI)
+            self.assertIn(f"docker-build-{image.removesuffix('-image')}", CI)
+
+    def test_backup_and_operations_scopes_are_separated(self):
+        backup = _section(CI, "            backup:\n", "            operations:\n")
+        operations = _section(CI, "            operations:\n", "            ci:\n")
+
+        self.assertIn("scripts/backupctl", backup)
+        self.assertIn("deploy/backup-recovery.compose.yml", backup)
+        self.assertNotIn("scripts/**", backup)
+        self.assertNotIn("deploy/**", backup)
+        self.assertIn("deploy/production/**", operations)
+        self.assertIn("scripts/tests/deploy-rollback-rehearsal.sh", operations)
+
+        backup_check = _section(CI, "  backup-check:\n", "  backup-lint:\n")
+        self.assertIn("scripts/tests/backup-compose.yml up --build", backup_check)
+        self.assertIn("if: always()", backup_check)
+        self.assertIn("  backup-lint:\n", CI)
+
+    def test_manual_scope_does_not_enable_everything_unless_full(self):
+        dispatch = _section(CI, "  workflow_dispatch:\n", "\n\nconcurrency:")
+        self.assertIn("scope:", dispatch)
+        for scope in ("core", "dns", "admin", "dashboard", "android", "operations", "full"):
+            self.assertIn(f"          - {scope}", dispatch)
+        resolver = _section(CI, "          if [[ \"$EVENT_NAME\" == \"workflow_dispatch\" ]]", "  core-test:")
+        self.assertIn("case \"$DISPATCH_SCOPE\"", resolver)
+        self.assertIn("full)", resolver)
+        self.assertNotIn('set_scope "core"\n                set_scope "dns"', resolver)
+
+    def test_skipped_image_dependencies_fail_closed(self):
+        for job, output, dependency in (
+            ("core", "core-image", "core-test"),
+            ("dns", "dns-image", "dns-test"),
+            ("admin", "admin-image", "admin-check"),
+            ("proxy", "proxy-image", "dashboard-check"),
+            ("backup", "backup-image", "backup-check"),
+        ):
+            section = _section(
+                CI,
+                f"  docker-build-{job}:\n",
+                "\n  docker-build-" if job != "backup" else None,
+            )
+            self.assertIn("always()", section)
+            self.assertIn(f"needs.changes.outputs.{output} == 'true'", section)
+            self.assertIn(f"needs.{dependency}.result == 'success'", section)
+
+    def test_release_keeps_complete_images_and_production_gates(self):
+        release_matrix = _section(RELEASE, "  release:\n", "  publish-github-release:\n")
+        for service in ("admin", "core", "dns", "mdm", "proxy", "backup"):
+            self.assertIn(f"name: {service}", release_matrix)
+
+        self.assertIn("Verify signed physical backup and restore", RELEASE)
+        self.assertIn("environment: production", RELEASE)
+        self.assertIn("environment: play-internal", RELEASE)
+        self.assertIn("android-release-apk", RELEASE)
+        self.assertIn("signed-apk-acceptance", RELEASE)
+        self.assertIn("production-smoke", RELEASE)
+        self.assertIn("cancel-in-progress: false", RELEASE)
+        self.assertIn("github.ref == 'refs/tags/'", RELEASE)
+
+
+if __name__ == "__main__":
+    import unittest
+
+    unittest.main()

@@ -53,17 +53,24 @@ jobs:
             services/core/go.sum
             services/dns/go.sum
 
+      - name: Install race detector toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc libc6-dev
+
       - name: Verify Core
         working-directory: services/core
         run: |
           go test ./...
           go vet ./...
+          CGO_ENABLED=1 go test -race ./...
 
       - name: Verify DNS
         working-directory: services/dns
         run: |
           go test ./...
           go vet ./...
+          CGO_ENABLED=1 go test -race ./...
 
   verify-dashboard:
     runs-on: ubuntu-latest
@@ -590,7 +597,10 @@ jobs:
     # Private-repository plans cannot enforce the required-reviewer gate used by
     # the former acceptance job. Publish manually only after API 33 and API 35
     # signed-device acceptance has actually been completed.
-    if: ${{ false }}
+    # Keep this lane disabled until the repository can enforce its publication
+    # approval policy; the impossible tag ref makes the disabled state explicit
+    # without relying on a constant condition that actionlint rejects.
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/tags/' }}
     runs-on: ubuntu-latest
     environment: release-publication
     permissions:

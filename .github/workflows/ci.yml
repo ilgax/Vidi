@@ -17,10 +17,39 @@ on:
       - 'pyproject.toml'
       - 'go.work'
       - 'go.work.sum'
-      - '.github/workflows/ci.yml'
+      - '.github/workflows/**'
   pull_request:
     branches: [master]
-  workflow_dispatch: {}
+    paths:
+      - 'android/**'
+      - 'dashboard/**'
+      - 'services/**'
+      - 'scripts/**'
+      - 'deploy/**'
+      - 'docs/**'
+      - '.dockerignore'
+      - '.golangci.yml'
+      - 'docker-compose.yml'
+      - 'docker-compose.dev.yml'
+      - 'pyproject.toml'
+      - 'go.work'
+      - 'go.work.sum'
+      - '.github/workflows/**'
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: 'Verification scope; full also runs release-strength checks'
+        required: true
+        default: core
+        type: choice
+        options:
+          - core
+          - dns
+          - admin
+          - dashboard
+          - android
+          - operations
+          - full
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -36,11 +65,22 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      go: ${{ steps.scope.outputs.go }}
+      core: ${{ steps.scope.outputs.core }}
+      dns: ${{ steps.scope.outputs.dns }}
+      mdm: ${{ steps.scope.outputs.mdm }}
       admin: ${{ steps.scope.outputs.admin }}
       dashboard: ${{ steps.scope.outputs.dashboard }}
-      backup: ${{ steps.scope.outputs.backup }}
       android: ${{ steps.scope.outputs.android }}
+      backup: ${{ steps.scope.outputs.backup }}
+      operations: ${{ steps.scope.outputs.operations }}
+      ci: ${{ steps.scope.outputs.ci }}
+      full: ${{ steps.scope.outputs.full }}
+      core-image: ${{ steps.scope.outputs.core-image }}
+      dns-image: ${{ steps.scope.outputs.dns-image }}
+      mdm-image: ${{ steps.scope.outputs.mdm-image }}
+      admin-image: ${{ steps.scope.outputs.admin-image }}
+      proxy-image: ${{ steps.scope.outputs.proxy-image }}
+      backup-image: ${{ steps.scope.outputs.backup-image }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -49,397 +89,326 @@ jobs:
       - uses: dorny/paths-filter@v4
         id: filter
         with:
-          base: ${{ github.ref }}
+          base: ${{ github.event.pull_request.base.sha || github.ref }}
           filters: |
-            go:
+            core:
               - 'services/core/**'
-              - 'services/dns/**'
-              - 'services/mdm/**'
               - 'go.work'
               - 'go.work.sum'
               - '.golangci.yml'
+            dns:
+              - 'services/dns/**'
+              - 'go.work'
+              - 'go.work.sum'
+              - '.golangci.yml'
+            mdm:
+              - 'services/mdm/**'
             admin:
               - 'services/admin/**'
               - 'pyproject.toml'
               - '.pre-commit-config.yaml'
             dashboard:
               - 'dashboard/**'
+            android:
+              - 'android/**'
             backup:
-              - 'scripts/**'
-              - 'deploy/**'
+              - 'scripts/backupctl'
+              - 'scripts/backup.sh'
+              - 'scripts/backup-entrypoint.sh'
+              - 'scripts/configure-r2-retention.sh'
+              - 'scripts/tests/backup-compose.yml'
+              - 'scripts/tests/backup-integration.sh'
+              - 'scripts/tests/test_backupctl.sh'
+              - 'deploy/backup-recovery.compose.yml'
+              - 'deploy/backup-verifier.compose.yml'
+              - 'deploy/verify-backup.sh'
+              - 'deploy/systemd/vidi-backup.service'
+              - 'deploy/systemd/vidi-backup.timer'
+              - 'deploy/systemd/vidi-backup-verify.service'
+              - 'deploy/systemd/vidi-backup-verify.timer'
+              - 'deploy/systemd/vidi-backup-watchdog.service'
+              - 'deploy/systemd/vidi-backup-watchdog.timer'
+            operations:
+              - 'services/mdm/**'
+              - 'services/mdm/init-db.sh'
+              - 'services/proxy/**'
+              - 'scripts/tests/deploy-rollback-rehearsal.sh'
+              - 'deploy/certbot-renewal-hook.sh'
+              - 'deploy/production/**'
+              - 'deploy/sync-proxy-certificates.sh'
+              - 'deploy/postgres/**'
               - 'docker-compose.yml'
               - 'docker-compose.dev.yml'
               - '.dockerignore'
-            android:
-              - 'android/**'
             ci:
               - '.github/workflows/**'
+            core-image:
+              - 'services/core/Dockerfile'
+              - 'services/core/go.mod'
+              - 'services/core/go.sum'
+              - 'services/core/entrypoint*'
+              - 'services/core/start*'
+              - 'docker-compose.yml'
+              - 'docker-compose.dev.yml'
+              - '.dockerignore'
+            dns-image:
+              - 'services/dns/Dockerfile'
+              - 'services/dns/go.mod'
+              - 'services/dns/go.sum'
+              - 'services/dns/entrypoint*'
+              - 'services/dns/start*'
+              - 'services/dns/data/**'
+              - 'docker-compose.yml'
+              - 'docker-compose.dev.yml'
+              - '.dockerignore'
+            mdm-image:
+              - 'services/mdm/Dockerfile'
+              - 'services/mdm/init-db.sh'
+              - 'docker-compose.yml'
+              - 'docker-compose.dev.yml'
+              - '.dockerignore'
+            admin-image:
+              - 'services/admin/Dockerfile'
+              - 'services/admin/requirements.txt'
+              - 'services/admin/entrypoint.sh'
+              - 'docker-compose.yml'
+              - 'docker-compose.dev.yml'
+              - '.dockerignore'
+            proxy-image:
+              - 'services/proxy/**'
+              - 'dashboard/**'
+              - 'docker-compose.yml'
+              - 'docker-compose.dev.yml'
+              - '.dockerignore'
+            backup-image:
+              - 'scripts/Dockerfile'
+              - 'scripts/backupctl'
+              - 'scripts/backup.sh'
+              - 'scripts/backup-entrypoint.sh'
+              - 'docker-compose.yml'
+              - 'docker-compose.dev.yml'
+              - '.dockerignore'
 
-      - name: Resolve scope for manual and workflow runs
+      - name: Resolve component and image scopes
         id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_SCOPE: ${{ inputs.scope }}
+          FILTER_CORE: ${{ steps.filter.outputs.core }}
+          FILTER_DNS: ${{ steps.filter.outputs.dns }}
+          FILTER_MDM: ${{ steps.filter.outputs.mdm }}
+          FILTER_ADMIN: ${{ steps.filter.outputs.admin }}
+          FILTER_DASHBOARD: ${{ steps.filter.outputs.dashboard }}
+          FILTER_ANDROID: ${{ steps.filter.outputs.android }}
+          FILTER_BACKUP: ${{ steps.filter.outputs.backup }}
+          FILTER_OPERATIONS: ${{ steps.filter.outputs.operations }}
+          FILTER_CI: ${{ steps.filter.outputs.ci }}
+          FILTER_CORE_IMAGE: ${{ steps.filter.outputs.core-image }}
+          FILTER_DNS_IMAGE: ${{ steps.filter.outputs.dns-image }}
+          FILTER_MDM_IMAGE: ${{ steps.filter.outputs.mdm-image }}
+          FILTER_ADMIN_IMAGE: ${{ steps.filter.outputs.admin-image }}
+          FILTER_PROXY_IMAGE: ${{ steps.filter.outputs.proxy-image }}
+          FILTER_BACKUP_IMAGE: ${{ steps.filter.outputs.backup-image }}
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]] \
-             || [[ "${{ steps.filter.outputs.ci }}" == "true" ]]; then
-            {
-              echo "go=true"
-              echo "admin=true"
-              echo "dashboard=true"
-              echo "backup=true"
-              echo "android=true"
-            } >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          declare -A scopes=()
+          for name in core dns admin dashboard android backup operations ci full \
+            core-image dns-image mdm-image admin-image proxy-image backup-image; do
+            scopes["$name"]=false
+          done
+
+          set_scope() {
+            scopes["$1"]=true
+          }
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            case "$DISPATCH_SCOPE" in
+              core|dns|admin|dashboard|android|operations)
+                set_scope "$DISPATCH_SCOPE"
+                ;;
+              full)
+                for name in core dns admin dashboard android backup operations ci full; do
+                  set_scope "$name"
+                done
+                for name in core-image dns-image mdm-image admin-image proxy-image backup-image; do
+                  set_scope "$name"
+                done
+                ;;
+              *)
+                echo "Unsupported manual scope: $DISPATCH_SCOPE" >&2
+                exit 2
+                ;;
+            esac
           else
-            {
-              echo "go=${{ steps.filter.outputs.go }}"
-              echo "admin=${{ steps.filter.outputs.admin }}"
-              echo "dashboard=${{ steps.filter.outputs.dashboard }}"
-              echo "backup=${{ steps.filter.outputs.backup }}"
-              echo "android=${{ steps.filter.outputs.android }}"
-            } >> "$GITHUB_OUTPUT"
+            [[ "$FILTER_CORE" == true ]] && set_scope core
+            [[ "$FILTER_DNS" == true ]] && set_scope dns
+            [[ "$FILTER_ADMIN" == true ]] && set_scope admin
+            [[ "$FILTER_DASHBOARD" == true ]] && set_scope dashboard
+            [[ "$FILTER_ANDROID" == true ]] && set_scope android
+            [[ "$FILTER_BACKUP" == true ]] && set_scope backup
+            [[ "$FILTER_OPERATIONS" == true ]] && set_scope operations
+            [[ "$FILTER_CI" == true ]] && for name in core dns admin dashboard android backup operations ci; do set_scope "$name"; done
+            [[ "$FILTER_CORE_IMAGE" == true ]] && { set_scope core-image; set_scope core; }
+            [[ "$FILTER_DNS_IMAGE" == true ]] && { set_scope dns-image; set_scope dns; }
+            [[ "$FILTER_MDM" == true || "$FILTER_MDM_IMAGE" == true ]] && { set_scope mdm; set_scope mdm-image; }
+            [[ "$FILTER_ADMIN_IMAGE" == true ]] && { set_scope admin-image; set_scope admin; }
+            [[ "$FILTER_PROXY_IMAGE" == true ]] && { set_scope proxy-image; set_scope dashboard; }
+            [[ "$FILTER_BACKUP_IMAGE" == true ]] && { set_scope backup-image; set_scope backup; }
           fi
 
-  go-tests:
+          for name in core dns admin dashboard android backup operations ci full \
+            core-image dns-image mdm-image admin-image proxy-image backup-image; do
+            echo "$name=${scopes[$name]}" >> "$GITHUB_OUTPUT"
+          done
+
+  core-test:
     runs-on: ubuntu-latest
     needs: changes
-    if: ${{ needs.changes.outputs.go == 'true' }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - name: Set up Go
-        uses: actions/setup-go@v6
-        with:
-          go-version-file: services/core/go.mod
-          cache: true
-          cache-dependency-path: services/core/go.sum
-
-      - name: Install race detector toolchain
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc libc6-dev
-
-      - name: Vet DNS
-        run: cd services/dns && go vet ./...
-
-      - name: Test DNS
-        run: cd services/dns && go test ./...
-
-      - name: Race test DNS
-        env:
-          GORACE: halt_on_error=1
-        run: cd services/dns && CGO_ENABLED=1 go test -race ./...
-
-      - name: Vet Core
-        run: cd services/core && go vet ./...
-
-      - name: Test Core
-        run: cd services/core && go test ./...
-
-      - name: Race test Core
-        env:
-          GORACE: halt_on_error=1
-        run: cd services/core && CGO_ENABLED=1 go test -race ./...
-
-  admin-test:
-    runs-on: ubuntu-latest
-    needs: changes
-    if: ${{ needs.changes.outputs.admin == 'true' }}
+    if: ${{ needs.changes.outputs.core == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     defaults:
       run:
-        working-directory: services/admin
+        working-directory: services/core
     steps:
       - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-          cache: pip
-
-      - name: Install dependencies
-        run: pip install -r requirements.txt
-
-      - name: Run tests
-        run: python -m pytest tests/ -v --cov=app --cov-report=term
-
-  backup-integration:
-    runs-on: ubuntu-latest
-    needs: changes
-    if: ${{ needs.changes.outputs.backup == 'true' }}
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Exercise hermetic deployment rollback
-        run: bash scripts/tests/deploy-rollback-rehearsal.sh
-
-      - name: Build and exercise encrypted backup recovery
-        run: docker compose -f scripts/tests/backup-compose.yml up --build --abort-on-container-exit --exit-code-from backup-test
-
-      - name: Remove disposable recovery environment
-        if: always()
-        run: docker compose -f scripts/tests/backup-compose.yml down --volumes --remove-orphans
-
-  backup-lint:
-    runs-on: ubuntu-latest
-    needs: changes
-    if: ${{ needs.changes.outputs.backup == 'true' }}
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Shell syntax and lint
-        run: |
-          bash -n scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/deploy-rollback-rehearsal.sh scripts/tests/test_backupctl.sh
-          shellcheck scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/deploy-rollback-rehearsal.sh scripts/tests/test_backupctl.sh
-
-      - name: Verify systemd units
-        run: systemd-analyze verify deploy/systemd/*.service deploy/systemd/*.timer
-
-  admin-lint:
-    runs-on: ubuntu-latest
-    needs: changes
-    if: ${{ needs.changes.outputs.admin == 'true' }}
-    defaults:
-      run:
-        working-directory: services/admin
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-          cache: pip
-
-      - name: Install dependencies
-        run: pip install ruff==0.16.0 mypy sqlalchemy[mypy] -r requirements.txt
-
-      - name: Lint
-        run: ruff check .
-
-      - name: Typecheck
-        run: mypy app/
-
-  golangci-lint:
-    runs-on: ubuntu-latest
-    needs: changes
-    if: ${{ needs.changes.outputs.go == 'true' }}
-    steps:
-      - uses: actions/checkout@v6
-
       - uses: actions/setup-go@v6
         with:
           go-version-file: services/core/go.mod
           cache: true
           cache-dependency-path: services/core/go.sum
+      - name: Test Core
+        run: go test ./...
+      - name: Vet Core
+        run: go vet ./...
+      - name: Race test Core for full verification
+        if: ${{ needs.changes.outputs.full == 'true' }}
+        env:
+          GORACE: halt_on_error=1
+        run: CGO_ENABLED=1 go test -race ./...
 
+  dns-test:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ needs.changes.outputs.dns == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
+    defaults:
+      run:
+        working-directory: services/dns
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: services/dns/go.mod
+          cache: true
+          cache-dependency-path: services/dns/go.sum
+      - name: Test DNS
+        run: go test ./...
+      - name: Vet DNS
+        run: go vet ./...
+      - name: Race test DNS for full verification
+        if: ${{ needs.changes.outputs.full == 'true' }}
+        env:
+          GORACE: halt_on_error=1
+        run: CGO_ENABLED=1 go test -race ./...
+
+  golangci-lint-core:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ needs.changes.outputs.core == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: services/core/go.mod
+          cache: true
+          cache-dependency-path: services/core/go.sum
       - name: Lint Core
         uses: golangci/golangci-lint-action@v9
         with:
           working-directory: services/core
           args: --timeout=3m
 
+  golangci-lint-dns:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ needs.changes.outputs.dns == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: services/dns/go.mod
+          cache: true
+          cache-dependency-path: services/dns/go.sum
       - name: Lint DNS
         uses: golangci/golangci-lint-action@v9
         with:
           working-directory: services/dns
           args: --timeout=3m
 
+  admin-check:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ needs.changes.outputs.admin == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
+    defaults:
+      run:
+        working-directory: services/admin
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: services/admin/requirements.txt
+      - name: Install dependencies and admin tooling
+        run: python -m pip install -r requirements.txt ruff==0.16.0 mypy sqlalchemy[mypy]
+      - name: Test, lint, and typecheck Admin
+        run: |
+          python -m pytest tests/ -v --cov=app --cov-report=term
+          ruff check .
+          mypy app/
+
   dashboard-check:
     runs-on: ubuntu-latest
     needs: changes
-    if: ${{ needs.changes.outputs.dashboard == 'true' }}
+    if: ${{ needs.changes.outputs.dashboard == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     defaults:
       run:
         working-directory: dashboard
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
-          fetch-depth: 0
-
-      - name: Set up Node
-        uses: actions/setup-node@v6
-        with:
-          node-version: "24"
+          node-version: '24'
           cache: npm
           cache-dependency-path: dashboard/package-lock.json
-
       - name: Install dependencies
         run: npm ci
-
       - name: Typecheck
         run: npx vue-tsc --noEmit
-
       - name: Build
         run: npm run build
-
-      - name: Upload dashboard dist
+      - name: Upload dashboard dist for proxy contract
+        if: ${{ needs.changes.outputs.proxy-image == 'true' }}
         uses: actions/upload-artifact@v7
         with:
           name: dashboard-dist
           path: dashboard/dist
           retention-days: 1
 
-  docker-build-admin:
-    runs-on: ubuntu-latest
-    needs: [admin-test, admin-lint]
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Build admin
-        uses: docker/build-push-action@v7
-        with:
-          context: services/admin
-          file: services/admin/Dockerfile
-          push: false
-          load: true
-          tags: admin:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Trivy scan admin
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: admin:latest
-          format: table
-          exit-code: '1'
-          ignore-unfixed: true
-          severity: CRITICAL
-
-  docker-build-go:
-    runs-on: ubuntu-latest
-    needs: [go-tests, golangci-lint]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { service: core, context: services/core, dockerfile: services/core/Dockerfile }
-          - { service: dns, context: services/dns, dockerfile: services/dns/Dockerfile }
-          - { service: mdm, context: services/mdm, dockerfile: services/mdm/Dockerfile }
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Build ${{ matrix.service }}
-        uses: docker/build-push-action@v7
-        with:
-          context: ${{ matrix.context }}
-          file: ${{ matrix.dockerfile }}
-          push: false
-          load: true
-          tags: ${{ matrix.service }}:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Trivy scan ${{ matrix.service }}
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: ${{ matrix.service }}:latest
-          format: table
-          exit-code: '1'
-          ignore-unfixed: true
-          severity: CRITICAL
-
-  docker-build-proxy:
-    runs-on: ubuntu-latest
-    needs: dashboard-check
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Download dashboard dist
-        uses: actions/download-artifact@v8
-        with:
-          name: dashboard-dist
-          path: dashboard/dist
-
-      - name: Build proxy
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: services/proxy/Dockerfile.ci
-          push: false
-          load: true
-          tags: proxy:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Trivy scan proxy
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: proxy:latest
-          format: table
-          exit-code: '1'
-          ignore-unfixed: true
-          severity: CRITICAL
-
-  docker-build-backup:
-    runs-on: ubuntu-latest
-    needs: [backup-integration, backup-lint]
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Build backup
-        uses: docker/build-push-action@v7
-        with:
-          context: scripts
-          file: scripts/Dockerfile
-          push: false
-          load: true
-          tags: backup:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Trivy scan backup
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: backup:latest
-          format: table
-          exit-code: '1'
-          ignore-unfixed: true
-          severity: CRITICAL
-
   android-verify:
     runs-on: ubuntu-latest
     needs: changes
-    if: ${{ needs.changes.outputs.android == 'true' }}
+    if: ${{ needs.changes.outputs.android == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     defaults:
       run:
         working-directory: android
     steps:
       - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v5
+      - uses: actions/setup-java@v5
         with:
           java-version: '17'
           distribution: zulu
           cache: gradle
-
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
-
       - name: Prepare Firebase Android config
         env:
           ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
@@ -447,13 +416,225 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           python3 -m unittest android.ci.test_prepare_google_services
           python3 android/ci/prepare_google_services.py android/app/google-services.json --allow-placeholder
-
-      - name: Unit tests
-        run: ./gradlew testDebugUnitTest --stacktrace
-
-      - name: Android lint
-        run: ./gradlew lintDebug --stacktrace
-
+      - name: Android unit tests and lint
+        run: |
+          ./gradlew testDebugUnitTest --stacktrace
+          ./gradlew lintDebug --stacktrace
       - name: Remove Firebase Android config
         if: always()
         run: rm -f app/google-services.json
+
+  operations-check:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ needs.changes.outputs.operations == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
+    env:
+      POSTGRES_DB: vidi
+      POSTGRES_USER: vidi
+      POSTGRES_PASSWORD: ci-postgres-password
+      NANOMDM_POSTGRES_PASSWORD: ci-nanomdm-password
+      NANOMDM_READER_PASSWORD: ci-nanomdm-reader-password
+      NANOMDM_WEBHOOK_KEY: ci-nanomdm-webhook-key
+      NANOMDM_API_KEY: ci-nanomdm-api-key
+      VIDI_IMAGE_TAG: ci
+    steps:
+      - uses: actions/checkout@v6
+      - name: Verify shell, rollback, and Compose contracts
+        run: |
+          : > .env
+          bash -n services/mdm/init-db.sh services/proxy/cert-init.sh
+          bash -n deploy/sync-proxy-certificates.sh deploy/certbot-renewal-hook.sh deploy/production/deploy.sh scripts/tests/deploy-rollback-rehearsal.sh
+          shellcheck services/mdm/init-db.sh services/proxy/cert-init.sh deploy/sync-proxy-certificates.sh deploy/certbot-renewal-hook.sh deploy/production/deploy.sh scripts/tests/deploy-rollback-rehearsal.sh
+          bash scripts/tests/deploy-rollback-rehearsal.sh
+          docker compose config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.dev.yml config --quiet
+
+  backup-check:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ needs.changes.outputs.backup == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Full backup and recovery integration
+        run: |
+          docker compose -f scripts/tests/backup-compose.yml up --build --abort-on-container-exit --exit-code-from backup-test
+      - name: Remove disposable recovery environment
+        if: always()
+        run: docker compose -f scripts/tests/backup-compose.yml down --volumes --remove-orphans
+
+  backup-lint:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ needs.changes.outputs.backup == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
+    env:
+      VIDI_IMAGE_TAG: ci
+    steps:
+      - uses: actions/checkout@v6
+      - name: Backup syntax and lint
+        run: |
+          bash -n scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh
+          shellcheck scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh
+          systemd-analyze verify deploy/systemd/*.service deploy/systemd/*.timer
+          docker compose -f deploy/backup-verifier.compose.yml config --quiet
+          docker compose -f deploy/backup-recovery.compose.yml config --quiet
+
+  docker-build-core:
+    runs-on: ubuntu-latest
+    needs: [changes, core-test, golangci-lint-core]
+    if: ${{ always() && needs.changes.outputs.core-image == 'true' && needs.core-test.result == 'success' && needs.golangci-lint-core.result == 'success' }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-buildx-action@v4
+      - name: Build Core
+        uses: docker/build-push-action@v7
+        with:
+          context: services/core
+          file: services/core/Dockerfile
+          push: false
+          load: true
+          tags: core:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Trivy scan Core
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          image-ref: core:ci
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL
+
+  docker-build-dns:
+    runs-on: ubuntu-latest
+    needs: [changes, dns-test, golangci-lint-dns]
+    if: ${{ always() && needs.changes.outputs.dns-image == 'true' && needs.dns-test.result == 'success' && needs.golangci-lint-dns.result == 'success' }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-buildx-action@v4
+      - name: Build DNS
+        uses: docker/build-push-action@v7
+        with:
+          context: services/dns
+          file: services/dns/Dockerfile
+          push: false
+          load: true
+          tags: dns:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Trivy scan DNS
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          image-ref: dns:ci
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL
+
+  docker-build-mdm:
+    runs-on: ubuntu-latest
+    needs: [changes, operations-check]
+    if: ${{ always() && needs.changes.outputs.mdm-image == 'true' && needs.operations-check.result == 'success' }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-buildx-action@v4
+      - name: Build MDM
+        uses: docker/build-push-action@v7
+        with:
+          context: services/mdm
+          file: services/mdm/Dockerfile
+          push: false
+          load: true
+          tags: mdm:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Trivy scan MDM
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          image-ref: mdm:ci
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL
+
+  docker-build-admin:
+    runs-on: ubuntu-latest
+    needs: [changes, admin-check]
+    if: ${{ always() && needs.changes.outputs.admin-image == 'true' && needs.admin-check.result == 'success' }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-buildx-action@v4
+      - name: Build Admin
+        uses: docker/build-push-action@v7
+        with:
+          context: services/admin
+          file: services/admin/Dockerfile
+          push: false
+          load: true
+          tags: admin:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Trivy scan Admin
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          image-ref: admin:ci
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL
+
+  docker-build-proxy:
+    runs-on: ubuntu-latest
+    needs: [changes, dashboard-check]
+    if: ${{ always() && needs.changes.outputs.proxy-image == 'true' && needs.dashboard-check.result == 'success' }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Download dashboard dist
+        uses: actions/download-artifact@v8
+        with:
+          name: dashboard-dist
+          path: dashboard/dist
+      - uses: docker/setup-buildx-action@v4
+      - name: Build Proxy
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: services/proxy/Dockerfile.ci
+          push: false
+          load: true
+          tags: proxy:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Trivy scan Proxy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          image-ref: proxy:ci
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL
+
+  docker-build-backup:
+    runs-on: ubuntu-latest
+    needs: [changes, backup-check]
+    if: ${{ always() && needs.changes.outputs.backup-image == 'true' && needs.backup-check.result == 'success' }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-buildx-action@v4
+      - name: Build Backup
+        uses: docker/build-push-action@v7
+        with:
+          context: scripts
+          file: scripts/Dockerfile
+          push: false
+          load: true
+          tags: backup:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Trivy scan Backup
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          image-ref: backup:ci
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL
