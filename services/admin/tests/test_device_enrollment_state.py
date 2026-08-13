@@ -3,7 +3,6 @@ from pathlib import Path
 
 from app.models.device import Device
 
-
 MIGRATION = (
     Path(__file__).parents[1]
     / "alembic"
