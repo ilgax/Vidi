@@ -189,6 +189,65 @@ func TestExplicitPrecedenceAndCategoryReasons(t *testing.T) {
 	}
 }
 
+func TestPrivateRelayBootstrapPolicyCannotBeOverridden(t *testing.T) {
+	indexPath, manifestPath := writeCategoryFixture(t, nil)
+	index, err := openCategoryIndexWithManifest(indexPath, manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldIndex := categoryDB
+	categoryDB = index
+	t.Cleanup(func() {
+		categoryDB = oldIndex
+		_ = index.close()
+	})
+
+	policyMu.Lock()
+	oldPolicy := activePolicy
+	activePolicy = &policySnapshot{devices: map[string]devicePolicy{
+		"allowing-device": {
+			rules:      map[string]domainRule{"mask.icloud.com": {action: "allow"}},
+			categories: map[string]bool{},
+		},
+	}}
+	policyMu.Unlock()
+	t.Cleanup(func() {
+		policyMu.Lock()
+		activePolicy = oldPolicy
+		policyMu.Unlock()
+	})
+
+	for _, testCase := range []struct {
+		device string
+		domain string
+	}{
+		{device: "allowing-device", domain: "mask.icloud.com"},
+		{device: "other-device", domain: "MASK-H2.ICLOUD.COM."},
+	} {
+		decision, err := evaluatePolicy(testCase.device, testCase.domain)
+		if err != nil {
+			t.Fatalf("evaluate policy for %q: %v", testCase.domain, err)
+		}
+		if !decision.blocked || decision.reason != privateRelayBlockReason {
+			t.Fatalf("decision for %q = %#v, want private relay block", testCase.domain, decision)
+		}
+		if err := validatePolicyDecision(decision); err != nil {
+			t.Fatalf("private relay decision is invalid: %v", err)
+		}
+		if decision.shouldLog() {
+			t.Fatalf("private relay decision for %q must stay out of teacher-policy telemetry", testCase.domain)
+		}
+	}
+
+	decision, err := evaluatePolicy("other-device", "foo.mask.icloud.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision.blocked {
+		t.Fatalf("subdomain was automatically blocked: %#v", decision)
+	}
+}
+
 func TestStudentExplicitRuleWinsAtEqualSpecificity(t *testing.T) {
 	indexPath, manifestPath := writeCategoryFixture(t, map[string][]string{
 		"malware": {"bad.example"},

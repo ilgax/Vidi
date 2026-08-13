@@ -768,7 +768,9 @@ func queueLog(deviceID, domain, ip string, blocked bool) {
 }
 
 func queuePolicyLog(deviceID, domain, ip string, decision policyDecision) {
-	if isShuttingDown.Load() {
+	// Core only accepts persisted teacher-policy reasons. System-only decisions
+	// must never escape this service as DNS log metadata.
+	if !decision.shouldLog() || isShuttingDown.Load() {
 		return
 	}
 	select {
@@ -1180,7 +1182,7 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if decision.blocked {
-		if !seen(deviceID, domain) {
+		if decision.shouldLog() && !seen(deviceID, domain) {
 			queuePolicyLog(deviceID, domain, clientIP, decision)
 		}
 		w.Header().Set("Content-Type", "application/dns-message")
