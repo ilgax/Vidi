@@ -76,12 +76,13 @@ func validateDnsBlockMetadata(req DnsLogRequest) error {
 }
 
 type DnsLogRequest struct {
-	DeviceID        string   `json:"device_id"`
-	Domain          string   `json:"domain"`
-	Blocked         bool     `json:"blocked"`
-	IP              string   `json:"ip"`
-	BlockReason     string   `json:"block_reason,omitempty"`
-	BlockCategories []string `json:"block_categories,omitempty"`
+	DeviceID        string     `json:"device_id"`
+	Domain          string     `json:"domain"`
+	QueriedAt       *time.Time `json:"queried_at,omitempty"`
+	Blocked         bool       `json:"blocked"`
+	IP              string     `json:"ip"`
+	BlockReason     string     `json:"block_reason,omitempty"`
+	BlockCategories []string   `json:"block_categories,omitempty"`
 }
 
 type DnsLogResponse struct {
@@ -110,7 +111,10 @@ func processDnsLogEntryWithMessageID(
 		return resp, fmt.Errorf("%w: invalid device_id: %v", errPermanentDnsLog, err)
 	}
 
-	now := time.Now()
+	queriedAt := time.Now().UTC()
+	if req.QueriedAt != nil && !req.QueriedAt.IsZero() {
+		queriedAt = req.QueriedAt.UTC()
+	}
 	if err := validateDnsBlockMetadata(req); err != nil {
 		return resp, fmt.Errorf("%w: %v", errPermanentDnsLog, err)
 	}
@@ -145,7 +149,7 @@ func processDnsLogEntryWithMessageID(
 		deviceID,
 		req.Domain,
 		req.Blocked,
-		now,
+		queriedAt,
 		req.BlockReason,
 		req.BlockCategories,
 	)
@@ -174,6 +178,16 @@ func processDnsLogEntryWithMessageID(
 		)
 		return resp, fmt.Errorf("dns activity persistence failed: %w", err)
 	}
+	privateRelayAttempt := isPrivateRelayBootstrapDomain(req.Domain)
+	if privateRelayAttempt {
+		// Run on retry too: a failed update after the receipt was inserted must
+		// be repairable with that receipt's original query timestamp. GREATEST
+		// makes duplicate deliveries harmless.
+		if err := recordPrivateRelayAttempt(ctx, deviceID, queriedAt); err != nil {
+			slog.Error("dns_log: private relay attempt update failed", "device_id", deviceID, "err", err)
+			return resp, fmt.Errorf("private relay attempt persistence failed: %w", err)
+		}
+	}
 
 	// DNS activity itself is sufficient evidence that DNS silence ended. This
 	// is deliberately before IP enrichment and independent of req.IP, so a
@@ -195,7 +209,9 @@ func processDnsLogEntryWithMessageID(
 	// 4. Record client IP telemetry. last_dns_at is refreshed independently of
 	// IP data, scoring, or management contact — DNS traffic must never refresh
 	// management online state.
-	if req.IP != "" {
+	// A Private Relay bootstrap attempt is telemetry only. It must not alter
+	// IP-derived risk scoring or be mistaken for a network-risk signal.
+	if req.IP != "" && !privateRelayAttempt {
 		if _, err := dbForContext(ctx).Exec(ctx,
 			"UPDATE devices SET last_ip = $1 WHERE id = $2",
 			req.IP, deviceID,
@@ -272,6 +288,30 @@ func recordDNSActivity(ctx context.Context, deviceID uuid.UUID, queriedAt time.T
 	}
 	if rows := tag.RowsAffected(); rows != 1 {
 		return fmt.Errorf("update last_dns_at affected %d rows", rows)
+	}
+	return nil
+}
+
+func isPrivateRelayBootstrapDomain(domain string) bool {
+	switch strings.TrimSuffix(strings.ToLower(domain), ".") {
+	case "mask.icloud.com", "mask-h2.icloud.com":
+		return true
+	default:
+		return false
+	}
+}
+
+// recordPrivateRelayAttempt records only the observed bootstrap query. It
+// deliberately does not state that the current device setting is enabled.
+func recordPrivateRelayAttempt(ctx context.Context, deviceID uuid.UUID, queriedAt time.Time) error {
+	_, err := dbForContext(ctx).Exec(ctx,
+		`UPDATE devices
+		 SET last_private_relay_attempt_at = GREATEST(COALESCE(last_private_relay_attempt_at, $1), $1)
+		 WHERE id = $2 AND platform = 'ios' AND removed_at IS NULL`,
+		queriedAt, deviceID,
+	)
+	if err != nil {
+		return fmt.Errorf("update last_private_relay_attempt_at: %w", err)
 	}
 	return nil
 }

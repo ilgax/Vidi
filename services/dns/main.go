@@ -542,13 +542,14 @@ func forwardUpstream(msg *dns.Msg) (*dns.Msg, error) {
 // ── Backend logging ───────────────────────────────────────────────────────────
 
 type logPayload struct {
-	MessageID       string   `json:"message_id"`
-	DeviceID        string   `json:"device_id"`
-	Domain          string   `json:"domain"`
-	Blocked         bool     `json:"blocked"`
-	IP              string   `json:"ip,omitempty"`
-	BlockReason     string   `json:"block_reason,omitempty"`
-	BlockCategories []string `json:"block_categories,omitempty"`
+	MessageID       string    `json:"message_id"`
+	DeviceID        string    `json:"device_id"`
+	Domain          string    `json:"domain"`
+	QueriedAt       time.Time `json:"queried_at"`
+	Blocked         bool      `json:"blocked"`
+	IP              string    `json:"ip,omitempty"`
+	BlockReason     string    `json:"block_reason,omitempty"`
+	BlockCategories []string  `json:"block_categories,omitempty"`
 }
 
 var (
@@ -768,16 +769,22 @@ func queueLog(deviceID, domain, ip string, blocked bool) {
 }
 
 func queuePolicyLog(deviceID, domain, ip string, decision policyDecision) {
-	// Core only accepts persisted teacher-policy reasons. System-only decisions
-	// must never escape this service as DNS log metadata.
-	if !decision.shouldLog() || isShuttingDown.Load() {
+	if isShuttingDown.Load() {
 		return
 	}
+	payload := logPayload{
+		MessageID: newLogMessageID(), DeviceID: deviceID, Domain: domain, QueriedAt: time.Now().UTC(),
+		// Private Relay is an observed system event, not a teacher block. Keep
+		// it out of the teacher-policy block analytics while still sending the
+		// DNS event to Core for attempt detection.
+		Blocked: decision.blocked && decision.hasTeacherBlockMetadata(), IP: ip,
+	}
+	if decision.hasTeacherBlockMetadata() {
+		payload.BlockReason = decision.reason
+		payload.BlockCategories = decision.categories
+	}
 	select {
-	case logChan <- logPayload{
-		MessageID: newLogMessageID(), DeviceID: deviceID, Domain: domain, IP: ip,
-		Blocked: decision.blocked, BlockReason: decision.reason, BlockCategories: decision.categories,
-	}:
+	case logChan <- payload:
 	default:
 		slog.Warn("log: buffer full, dropping log", "domain", domain)
 	}
@@ -1182,7 +1189,7 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if decision.blocked {
-		if decision.shouldLog() && !seen(deviceID, domain) {
+		if !seen(deviceID, domain) {
 			queuePolicyLog(deviceID, domain, clientIP, decision)
 		}
 		w.Header().Set("Content-Type", "application/dns-message")

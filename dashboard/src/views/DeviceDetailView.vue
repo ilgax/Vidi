@@ -464,6 +464,21 @@
               <span v-if="device.ios?.dns_last_activity" class="block text-xs font-normal text-slate-500">{{ fmtDate(device.ios.dns_last_activity) }}</span>
             </p>
           </div>
+          <div
+            class="rounded-md border px-4 py-3"
+            :class="device.last_private_relay_attempt_at ? 'border-amber-200 bg-amber-50 dark:border-amber-800/40 dark:bg-amber-900/10' : ''"
+          >
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.private_relay') }}</p>
+            <p
+              class="mt-1 text-sm font-bold"
+              :class="device.last_private_relay_attempt_at ? 'text-amber-700 dark:text-amber-400' : 'text-slate-700 dark:text-slate-300'"
+            >
+              {{ device.last_private_relay_attempt_at ? $t('device_detail.ios.private_relay_attempt_detected') : $t('device_detail.ios.private_relay_no_attempt_detected') }}
+            </p>
+            <p v-if="device.last_private_relay_attempt_at" class="mt-1 text-xs text-amber-700 dark:text-amber-400">
+              {{ $t('device_detail.ios.private_relay_last_detected', { time: fmtDate(device.last_private_relay_attempt_at) }) }}
+            </p>
+          </div>
         </div>
 
         <div class="space-y-2">
@@ -664,6 +679,7 @@ interface Device {
   id: string; student_id: string; udid: string; platform: string
   name: string | null; model: string | null; os_version: string | null
   last_checkin: string | null; last_management_checkin: string | null; last_dns_at: string | null
+  last_private_relay_attempt_at: string | null
   last_ip: string | null; last_asn: string | null
   last_ip_type: string | null; enrollment_status: 'enrolled' | 'removed'
   management_status: 'online' | 'offline'
