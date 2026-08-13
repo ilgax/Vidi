@@ -1,11 +1,27 @@
 import { describe, expect, it } from 'vitest'
-import { isValidAppBlockingDuration, isValidAppBlockingTime, parseAppBlockingDays, resolveAppBlockingScope } from './appBlockingPolicy'
+import { hasAppBlockingRule, isValidAppBlockingDuration, isValidAppBlockingTime, parseAppBlockingDays, resolveAppBlockingScope } from './appBlockingPolicy'
 
 describe('app-blocking targeting and draft validation', () => {
   it('maps all students, all devices, and one device to backend scopes', () => {
     expect(resolveAppBlockingScope('all_students', 'all', ['device-a'])).toBe('teacher')
     expect(resolveAppBlockingScope('student', 'all', ['device-a', 'device-b'])).toBe('student')
     expect(resolveAppBlockingScope('student', 'device-b', ['device-a', 'device-b'])).toBe('device')
+  })
+
+  it('shows only apps that have an explicit, inherited, or pending rule', () => {
+    expect(hasAppBlockingRule({
+      always_block: { mode: 'inherit', effective_mode: 'none' },
+    })).toBe(false)
+    expect(hasAppBlockingRule({
+      always_block: { mode: 'configured', effective_mode: 'configured' },
+    })).toBe(true)
+    expect(hasAppBlockingRule({
+      always_block: { mode: 'inherit', effective_mode: 'configured' },
+    })).toBe(true)
+    expect(hasAppBlockingRule({
+      always_block: { mode: 'disabled', effective_mode: 'disabled' },
+    })).toBe(true)
+    expect(hasAppBlockingRule({}, true)).toBe(true)
   })
 
   it('rejects malformed or duplicate curfew days', () => {
