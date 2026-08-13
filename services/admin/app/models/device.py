@@ -130,6 +130,11 @@ class Device(Base):
     last_dns_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Timestamp of the most recent observed iCloud Private Relay bootstrap
+    # query. It records an attempt, never a claim about the current setting.
+    last_private_relay_attempt_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     # Server-side recovery grace: stamped only when persisted Android
     # protection health transitions dns_protection degraded -> monitored.
     # Suppresses DNS silence until asynchronous DNS logs land after recovery.

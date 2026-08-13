@@ -38,10 +38,11 @@ type policyDecision struct {
 	categories []string
 }
 
-// shouldLog reports whether a block belongs in teacher-policy telemetry. The
-// Private Relay bootstrap block is a service-level safeguard, not a teacher
-// policy decision, and Core intentionally only persists teacher-policy reasons.
-func (decision policyDecision) shouldLog() bool {
+// hasTeacherBlockMetadata reports whether Core may persist this decision as a
+// teacher-policy reason. Private Relay bootstrap blocks are system safeguards:
+// their DNS events are still logged for attempt detection, but never as manual
+// or category policy metadata.
+func (decision policyDecision) hasTeacherBlockMetadata() bool {
 	return decision.reason != privateRelayBlockReason
 }
 

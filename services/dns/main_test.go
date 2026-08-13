@@ -597,10 +597,14 @@ func TestHandleDoH_PrivateRelayBootstrapDomains(t *testing.T) {
 	resetDedup()
 
 	var logged int32
+	var invalidTelemetry int32
 	oldSend := logSender.Load().(func(logPayload))
 	logSender.Store(func(payload logPayload) {
 		if payload.Domain == "mask.icloud.com" || payload.Domain == "mask-h2.icloud.com" {
 			atomic.AddInt32(&logged, 1)
+			if payload.Blocked || payload.BlockReason != "" || len(payload.BlockCategories) != 0 || payload.QueriedAt.IsZero() {
+				atomic.AddInt32(&invalidTelemetry, 1)
+			}
 		}
 	})
 	defer func() { logSender.Store(oldSend) }()
@@ -639,10 +643,14 @@ func TestHandleDoH_PrivateRelayBootstrapDomains(t *testing.T) {
 		}
 	}
 
-	// The system block must not be recorded as a teacher-policy block.
+	// The system NXDOMAIN reaches telemetry once per normalized name without
+	// becoming a teacher-policy block in Core's analytics.
 	time.Sleep(50 * time.Millisecond)
-	if got := atomic.LoadInt32(&logged); got != 0 {
-		t.Errorf("private relay block logs = %d, want 0", got)
+	if got := atomic.LoadInt32(&logged); got != 2 {
+		t.Errorf("private relay bootstrap logs = %d, want 2", got)
+	}
+	if got := atomic.LoadInt32(&invalidTelemetry); got != 0 {
+		t.Errorf("invalid private relay telemetry payloads = %d, want 0", got)
 	}
 }
 

@@ -59,6 +59,7 @@ func deviceScanFn(id, studentID uuid.UUID) func(...any) error {
 		*dest[29].(**string) = nil    // integrity_last_error_category
 		*dest[30].(**string) = nil    // integrity_last_error_message
 		*dest[31].(**time.Time) = nil // dns_monitoring_resumed_at
+		*dest[32].(**time.Time) = nil // last_private_relay_attempt_at
 		return nil
 	}
 }
@@ -99,6 +100,37 @@ func TestScanDeviceSerializesIndependentStates(t *testing.T) {
 	}
 	if strings.Contains(string(payload), `"status":"silent"`) || strings.Contains(string(payload), `"status":"vpn_suspected"`) {
 		t.Fatalf("legacy status alias leaked a health/risk state: %s", payload)
+	}
+	if !strings.Contains(string(payload), `"last_private_relay_attempt_at":null`) {
+		t.Fatalf("device API must serialize no Private Relay attempt as null: %s", payload)
+	}
+}
+
+func TestScanDeviceSerializesPrivateRelayAttemptTimestamp(t *testing.T) {
+	attemptedAt := time.Date(2026, 8, 13, 10, 30, 0, 0, time.UTC)
+	base := deviceScanFn(uuid.New(), uuid.New())
+	scan := func(dest ...any) error {
+		if err := base(dest...); err != nil {
+			return err
+		}
+		*dest[3].(*string) = "ios"
+		*dest[32].(**time.Time) = &attemptedAt
+		return nil
+	}
+
+	device, err := scanDevice(&MockRow{ScanFunc: scan})
+	if err != nil {
+		t.Fatalf("scanDevice returned an error: %v", err)
+	}
+	if device.LastPrivateRelayAttemptAt == nil || !device.LastPrivateRelayAttemptAt.Equal(attemptedAt) {
+		t.Fatalf("private relay attempt = %v, want %s", device.LastPrivateRelayAttemptAt, attemptedAt)
+	}
+	payload, err := json.Marshal(device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(payload), `"last_private_relay_attempt_at":"2026-08-13T10:30:00Z"`) {
+		t.Fatalf("device API omitted private relay attempt timestamp: %s", payload)
 	}
 }
 

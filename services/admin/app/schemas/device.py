@@ -16,6 +16,7 @@ class DeviceRead(BaseModel):
     model: str | None
     os_version: str | None
     last_checkin: datetime | None
+    last_private_relay_attempt_at: datetime | None
     last_ip: str | None
     last_asn: str | None
     last_ip_type: str | None

@@ -234,8 +234,8 @@ func TestPrivateRelayBootstrapPolicyCannotBeOverridden(t *testing.T) {
 		if err := validatePolicyDecision(decision); err != nil {
 			t.Fatalf("private relay decision is invalid: %v", err)
 		}
-		if decision.shouldLog() {
-			t.Fatalf("private relay decision for %q must stay out of teacher-policy telemetry", testCase.domain)
+		if decision.hasTeacherBlockMetadata() {
+			t.Fatalf("private relay decision for %q must not carry teacher-policy metadata", testCase.domain)
 		}
 	}
 

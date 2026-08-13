@@ -20,20 +20,21 @@ import (
 // ── Shared device response type ───────────────────────────────────────────────
 
 type deviceResponse struct {
-	ID                    string     `json:"id"`
-	StudentID             string     `json:"student_id"`
-	UDID                  string     `json:"udid"`
-	Platform              string     `json:"platform"`
-	Name                  *string    `json:"name"`
-	Model                 *string    `json:"model"`
-	OsVersion             *string    `json:"os_version"`
-	LastCheckin           *time.Time `json:"last_checkin"`
-	LastManagementCheckin *time.Time `json:"last_management_checkin"`
-	LastDNSAt             *time.Time `json:"last_dns_at"`
-	LastIP                *string    `json:"last_ip"`
-	LastASN               *string    `json:"last_asn"`
-	LastIPType            *string    `json:"last_ip_type"`
-	GracePeriodMins       int        `json:"grace_period_mins,omitempty"`
+	ID                        string     `json:"id"`
+	StudentID                 string     `json:"student_id"`
+	UDID                      string     `json:"udid"`
+	Platform                  string     `json:"platform"`
+	Name                      *string    `json:"name"`
+	Model                     *string    `json:"model"`
+	OsVersion                 *string    `json:"os_version"`
+	LastCheckin               *time.Time `json:"last_checkin"`
+	LastManagementCheckin     *time.Time `json:"last_management_checkin"`
+	LastDNSAt                 *time.Time `json:"last_dns_at"`
+	LastPrivateRelayAttemptAt *time.Time `json:"last_private_relay_attempt_at"`
+	LastIP                    *string    `json:"last_ip"`
+	LastASN                   *string    `json:"last_asn"`
+	LastIPType                *string    `json:"last_ip_type"`
+	GracePeriodMins           int        `json:"grace_period_mins,omitempty"`
 	// Deprecated compatibility alias: strictly enrollment-only. It is derived
 	// from removed_at and never reads the legacy status column.
 	Status                     string                 `json:"status"`
@@ -91,7 +92,7 @@ const deviceCols = `d.id, d.student_id, d.udid, d.platform, d.name, d.model, d.o
 	d.lock_revision, d.protection_health, d.protection_health_reported_at, d.enrolled_at,
 	d.integrity_state, d.integrity_verdict_json, d.integrity_last_attempted_at,
 	d.integrity_last_success_at, d.integrity_last_error_category, d.integrity_last_error_message,
-	d.dns_monitoring_resumed_at`
+	d.dns_monitoring_resumed_at, d.last_private_relay_attempt_at`
 
 func scanDevice(s scanner) (*deviceResponse, error) {
 	var d deviceResponse
@@ -107,6 +108,7 @@ func scanDevice(s scanner) (*deviceResponse, error) {
 		&d.integrityState, &d.integrityVerdictJSON, &d.integrityLastAttemptedAt,
 		&d.integrityLastSuccessAt, &d.integrityLastErrorCategory, &d.integrityLastErrorMessage,
 		&d.dnsMonitoringResumedAt,
+		&d.LastPrivateRelayAttemptAt,
 	); err != nil {
 		return nil, err
 	}
