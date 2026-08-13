@@ -59,7 +59,7 @@
             <h3 class="font-semibold text-slate-900 dark:text-white">{{ app.app_label || app.package_name }}</h3>
             <p class="font-mono text-xs text-slate-400">{{ app.package_name }}</p>
           </div>
-            <span class="badge-gray">{{ app.observed === false ? $t('blocks.apps.manual') : $t('blocks.apps.observed') }}</span>
+          <span class="badge-gray">{{ app.observed === false ? $t('blocks.apps.manual') : $t('blocks.apps.observed') }}</span>
         </div>
         <div class="grid grid-cols-1 gap-3 xl:grid-cols-2">
           <div v-for="kind in ruleTypes" :key="kind" class="space-y-2 rounded border border-slate-100 p-3 dark:border-slate-800">
@@ -115,7 +115,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useToast } from '../composables/useToast'
-import { isValidAppBlockingDuration, isValidAppBlockingTime, parseAppBlockingDays, resolveAppBlockingScope } from './appBlockingPolicy'
+import { hasAppBlockingRule, isValidAppBlockingDuration, isValidAppBlockingTime, parseAppBlockingDays, resolveAppBlockingScope } from './appBlockingPolicy'
 
 type Scope = 'teacher' | 'student' | 'device'
 type Targeting = 'all_students' | 'student'
@@ -124,7 +124,7 @@ type RuleType = 'always_block' | 'temporary_block' | 'daily_allowance' | 'weekly
 interface Student { id: string; name: string | null; surname: string | null }
 interface Device { id: string; student_id: string; name?: string | null; model?: string | null; platform?: string }
 interface RuleView { mode: RuleMode; effective_mode: RuleMode; source: string; config?: Record<string, unknown> }
-interface AppView { package_name: string; app_label?: string | null; observed?: boolean; rules: Partial<Record<RuleType, RuleView>> }
+interface AppView { package_name: string; app_label?: string | null; observed?: boolean; pending?: boolean; rules: Partial<Record<RuleType, RuleView>> }
 interface Attempt { client_event_id: string; device_id: string; package_name: string; app_label?: string | null; attempted_at: string; reason: string }
 interface RuleDraft { mode: RuleMode; duration_minutes: number | null; limit_minutes: number | null; start: string; end: string; days: string; error: string }
 
@@ -154,9 +154,10 @@ const scope = computed<Scope>(() => resolveAppBlockingScope(
   selectedDevices.value.map(device => device.id),
 ))
 const filteredApps = computed(() => {
+  const ruledApps = apps.value.filter(app => hasAppBlockingRule(app.rules, app.pending === true))
   const needle = search.value.trim().toLowerCase()
-  if (!needle) return apps.value
-  return apps.value.filter(app => `${app.package_name} ${app.app_label || ''}`.toLowerCase().includes(needle))
+  if (!needle) return ruledApps
+  return ruledApps.filter(app => `${app.package_name} ${app.app_label || ''}`.toLowerCase().includes(needle))
 })
 
 function studentName(student: Student): string { return [student.name, student.surname].filter(Boolean).join(' ') || student.id }
@@ -217,8 +218,20 @@ function addManualApp() {
     manualError.value = t('blocks.apps.invalid_package')
     return
   }
-  if (apps.value.some(app => app.package_name === packageName)) return
-  apps.value.unshift({ package_name: packageName, app_label: manualLabel.value.trim() || packageName, rules: {} })
+  const label = manualLabel.value.trim()
+  const existing = apps.value.find(app => app.package_name === packageName)
+  if (existing) {
+    existing.pending = true
+    if (label) existing.app_label = label
+  } else {
+    apps.value.unshift({
+      package_name: packageName,
+      app_label: label || packageName,
+      observed: false,
+      pending: true,
+      rules: {},
+    })
+  }
   search.value = packageName
   manualPackage.value = ''
   manualLabel.value = ''
