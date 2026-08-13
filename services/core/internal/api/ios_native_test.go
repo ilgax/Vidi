@@ -1,0 +1,209 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"core/internal/db"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func nativeRequest(method, target, credential string) *http.Request {
+	req := httptest.NewRequest(method, target, nil)
+	if credential != "" {
+		req.Header.Set("Authorization", "Bearer "+credential)
+	}
+	return req
+}
+
+func TestNativeCredential_IsRandomAndStoredAsHashOnly(t *testing.T) {
+	first, firstHash, err := newNativeCredential()
+	require.NoError(t, err)
+	second, secondHash, err := newNativeCredential()
+	require.NoError(t, err)
+	assert.NotEqual(t, first, second)
+	assert.NotEqual(t, firstHash, secondHash)
+	assert.NotEqual(t, first, firstHash)
+	assert.Equal(t, nativeCredentialHash(first), firstHash)
+	assert.Len(t, firstHash, 64)
+}
+
+func TestNativeCredential_DeviceUUIDAloneIsInsufficient(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/api/native/ios/policy?device_id="+uuid.NewString(), nil)
+	_, err := authenticateIOSNativeClient(context.Background(), request)
+	assert.ErrorIs(t, err, errNativeCredentialInvalid)
+}
+
+func TestNativeCredential_AuthenticatesExactlyResolvedDevice(t *testing.T) {
+	credential, hash, err := newNativeCredential()
+	require.NoError(t, err)
+	deviceA := uuid.New()
+	deviceB := uuid.New()
+	previousPool := db.Pool
+	t.Cleanup(func() { db.Pool = previousPool })
+	db.Pool = &MockDB{QueryRowFunc: func(_ context.Context, sql string, args ...any) pgx.Row {
+		assert.Contains(t, sql, "ios_native_clients")
+		assert.Equal(t, hash, args[0])
+		return &MockRow{ScanFunc: func(dest ...any) error {
+			*dest[0].(*uuid.UUID) = deviceA
+			*dest[1].(*int64) = 12
+			return nil
+		}}
+	}}
+
+	auth, err := authenticateIOSNativeClient(context.Background(), nativeRequest(http.MethodGet, "/api/native/ios/policy?device_id="+deviceB.String(), credential))
+	require.NoError(t, err)
+	assert.Equal(t, deviceA, auth.DeviceID)
+	assert.NotEqual(t, deviceB, auth.DeviceID)
+	assert.EqualValues(t, 12, auth.DesiredRevision)
+}
+
+func TestNativeCredential_RejectsWrongOrRemovedDevice(t *testing.T) {
+	credential, _, err := newNativeCredential()
+	require.NoError(t, err)
+	previousPool := db.Pool
+	t.Cleanup(func() { db.Pool = previousPool })
+	db.Pool = &MockDB{QueryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
+		// The production lookup includes d.removed_at IS NULL, so no row covers
+		// both a wrong credential and a removed native binding.
+		return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
+	}}
+
+	_, err = authenticateIOSNativeClient(context.Background(), nativeRequest(http.MethodGet, "/api/native/ios/policy", credential))
+	assert.ErrorIs(t, err, errNativeCredentialInvalid)
+}
+
+func TestValidateNativeIOSStatus_BoundsClientOwnedFieldsAndRevision(t *testing.T) {
+	desired := int64(8)
+	version := "1.2.3"
+	status := "authorized"
+	enforcement := "active"
+	result := "applied"
+	code := "managed_settings_apply_failed"
+	apns := "0123456789abcdef0123456789abcdef"
+	validated, err := validateNativeIOSStatus(nativeIOSStatusRequest{
+		ClientVersion:             &version,
+		FamilyControlsStatus:      &status,
+		EnforcementStatus:         &enforcement,
+		LastAppliedPolicyRevision: &desired,
+		LastApplyResult:           &result,
+		ErrorCode:                 &code,
+		APNSToken:                 &apns,
+	}, desired)
+	require.NoError(t, err)
+	assert.Equal(t, "1.2.3", *validated.ClientVersion)
+
+	future := desired + 1
+	_, err = validateNativeIOSStatus(nativeIOSStatusRequest{LastAppliedPolicyRevision: &future}, desired)
+	assert.Error(t, err)
+	badStatus := "teacher_override"
+	_, err = validateNativeIOSStatus(nativeIOSStatusRequest{FamilyControlsStatus: &badStatus}, desired)
+	assert.Error(t, err)
+	badAPNS := "not allowed!"
+	_, err = validateNativeIOSStatus(nativeIOSStatusRequest{APNSToken: &badAPNS}, desired)
+	assert.Error(t, err)
+}
+
+func TestNativeStatusUpdate_PersistsOnlyAuthenticatedDeviceState(t *testing.T) {
+	deviceA := uuid.New()
+	version := "1.2.3"
+	applied := int64(4)
+	previousPool := db.Pool
+	t.Cleanup(func() { db.Pool = previousPool })
+	db.Pool = &MockDB{ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+		assert.Contains(t, sql, "UPDATE ios_native_clients")
+		assert.Equal(t, deviceA, args[0])
+		assert.Equal(t, &version, args[1])
+		assert.Equal(t, &applied, args[4])
+		return pgconn.NewCommandTag("UPDATE 1"), nil
+	}}
+	require.NoError(t, nativeStatusUpdate(context.Background(), nativeIOSAuth{DeviceID: deviceA, DesiredRevision: 5}, nativeIOSStatusRequest{
+		ClientVersion:             &version,
+		LastAppliedPolicyRevision: &applied,
+		PolicySyncSucceeded:       true,
+	}))
+}
+
+func TestNativeStatusUpdate_RejectsARevokedBindingRace(t *testing.T) {
+	previousPool := db.Pool
+	t.Cleanup(func() { db.Pool = previousPool })
+	db.Pool = &MockDB{ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+		return pgconn.NewCommandTag("UPDATE 0"), nil
+	}}
+
+	err := nativeStatusUpdate(context.Background(), nativeIOSAuth{DeviceID: uuid.New()}, nativeIOSStatusRequest{})
+	assert.ErrorIs(t, err, errNativeCredentialInvalid)
+}
+
+func TestIOSDeviceStatus_DoesNotSerializeCredentialMaterial(t *testing.T) {
+	status := iosDeviceStatus{
+		NativeAppState:        "installed",
+		FamilyControls:        "authorized",
+		Enforcement:           "active",
+		DesiredPolicyRevision: 7,
+		APNsRegistered:        true,
+	}
+	encoded, err := json.Marshal(status)
+	require.NoError(t, err)
+	assert.Contains(t, string(encoded), `"native_app_state":"installed"`)
+	assert.NotContains(t, string(encoded), "credential")
+	assert.NotContains(t, string(encoded), "apns_token")
+}
+
+func TestNativeIOSPolicy_ExcludesExpiredTemporaryAndUnsupportedRules(t *testing.T) {
+	now := time.Date(2026, 8, 14, 10, 0, 0, 0, time.UTC)
+	past := now.Add(-time.Minute)
+	future := now.Add(time.Hour)
+	policy, err := nativeIOSAppBlockPolicyFromResolved(&AppBlockPolicy{
+		Revision: 9,
+		Platform: appBlockIOS,
+		Apps: []AppBlockAppPolicy{
+			{PackageName: "com.example.always", AlwaysBlock: true},
+			{PackageName: "com.example.future", TemporaryBlockUntil: &future},
+			{PackageName: "com.example.expired", TemporaryBlockUntil: &past},
+			{PackageName: "com.example.unsupported", DailyAllowanceMS: ptrInt64(30000)},
+		},
+	}, now)
+	require.NoError(t, err)
+	assert.EqualValues(t, 9, policy.Revision)
+	require.Len(t, policy.Apps, 2)
+	assert.Equal(t, "com.example.always", policy.Apps[0].Identifier)
+	assert.Equal(t, "com.example.future", policy.Apps[1].Identifier)
+	assert.Equal(t, future, *policy.Apps[1].TemporaryBlockUntil)
+}
+
+func TestIOSNativeAppConfig_IsOptionalUntilBothAppStoreSettingsExist(t *testing.T) {
+	t.Setenv("IOS_NATIVE_APP_STORE_ID", "")
+	t.Setenv("IOS_NATIVE_APP_BUNDLE_ID", "")
+	_, enabled, err := iosNativeAppConfigFromEnv()
+	require.NoError(t, err)
+	assert.False(t, enabled)
+
+	t.Setenv("IOS_NATIVE_APP_STORE_ID", "123456789")
+	_, _, err = iosNativeAppConfigFromEnv()
+	assert.Error(t, err)
+
+	t.Setenv("IOS_NATIVE_APP_BUNDLE_ID", "com.vidi.native")
+	t.Setenv("IOS_NATIVE_API_BASE", "http://core.example.test")
+	_, _, err = iosNativeAppConfigFromEnv()
+	assert.Error(t, err)
+}
+
+func TestNativeCredentialRateLimitKey_HashesBearerCredential(t *testing.T) {
+	credential := strings.Repeat("a", 48)
+	key := nativeCredentialRateLimitKey(nativeRequest(http.MethodGet, "/", credential))
+	assert.Equal(t, "native-credential:"+nativeCredentialHash(credential), key)
+	assert.NotContains(t, key, credential)
+}
+
+func ptrInt64(value int64) *int64 { return &value }

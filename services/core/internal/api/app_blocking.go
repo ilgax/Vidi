@@ -39,6 +39,8 @@ const (
 	appBlockMaxDuration  = 10080
 	appBlockPolicyLimit  = 32 * 1024
 	appBlockAttemptLimit = 32 * 1024
+	appBlockAndroid      = "android"
+	appBlockIOS          = "ios"
 )
 
 var appBlockRuleTypes = []string{
@@ -80,6 +82,7 @@ type AppBlockAppPolicy struct {
 
 type AppBlockPolicy struct {
 	Revision       int64               `json:"revision"`
+	Platform       string              `json:"platform"`
 	SchoolTimezone string              `json:"school_timezone"`
 	Apps           []AppBlockAppPolicy `json:"apps"`
 }
@@ -97,6 +100,7 @@ type appBlockRuleRecord struct {
 }
 
 type appBlockRuleRequest struct {
+	Platform                 string          `json:"platform,omitempty"`
 	PackageName              string          `json:"package_name"`
 	AppLabel                 *string         `json:"app_label"`
 	Scope                    string          `json:"scope"`
@@ -116,10 +120,12 @@ type appBlockRuleView struct {
 }
 
 type appBlockAppView struct {
-	PackageName string                      `json:"package_name"`
-	AppLabel    *string                     `json:"app_label,omitempty"`
-	Observed    bool                        `json:"observed"`
-	Rules       map[string]appBlockRuleView `json:"rules"`
+	Platform           string                      `json:"platform"`
+	PackageName        string                      `json:"package_name"`
+	AppLabel           *string                     `json:"app_label,omitempty"`
+	Observed           bool                        `json:"observed"`
+	SupportedRuleTypes []string                    `json:"supported_rule_types"`
+	Rules              map[string]appBlockRuleView `json:"rules"`
 }
 
 type appBlockAttemptView struct {
@@ -132,8 +138,54 @@ type appBlockAttemptView struct {
 }
 
 type appBlockTeacherResponse struct {
+	Platform string                `json:"platform"`
 	Apps     []appBlockAppView     `json:"apps"`
 	Attempts []appBlockAttemptView `json:"attempts"`
+}
+
+// nativeIOSAppBlockPolicy is intentionally distinct from the Android check-in
+// type. iOS carries MDM inventory bundle identifiers, and Phase 1 exposes only
+// rules the native ManagedSettings client can enforce today.
+type nativeIOSAppBlockPolicy struct {
+	Revision   int64                  `json:"revision"`
+	Platform   string                 `json:"platform"`
+	ServerTime time.Time              `json:"server_time"`
+	Apps       []nativeIOSAppBlockApp `json:"apps"`
+}
+
+type nativeIOSAppBlockApp struct {
+	Identifier          string     `json:"identifier"`
+	DisplayName         *string    `json:"display_name,omitempty"`
+	AlwaysBlock         bool       `json:"always_block"`
+	TemporaryBlockUntil *time.Time `json:"temporary_block_until,omitempty"`
+}
+
+func appBlockPlatform(raw string) (string, error) {
+	platform := strings.ToLower(strings.TrimSpace(raw))
+	if platform == "" {
+		return appBlockAndroid, nil
+	}
+	if platform != appBlockAndroid && platform != appBlockIOS {
+		return "", fmt.Errorf("platform must be android or ios")
+	}
+	return platform, nil
+}
+
+func appBlockSupportedRuleTypes(platform string) []string {
+	if platform == appBlockIOS {
+		return []string{appBlockAlways, appBlockTemporary}
+	}
+	return append([]string(nil), appBlockRuleTypes...)
+}
+
+func appBlockIdentifier(platform, raw string) (string, error) {
+	if platform == appBlockIOS {
+		if err := validIOSBundleID(raw); err != nil {
+			return "", err
+		}
+		return strings.TrimSpace(raw), nil
+	}
+	return appBlockPackageName(raw)
 }
 
 func appBlockPackageName(raw string) (string, error) {
@@ -167,11 +219,15 @@ func isProtectedAppPackage(packageName string) bool {
 }
 
 func validateAppBlockRuleRequest(body appBlockRuleRequest, now time.Time) (string, map[string]any, error) {
-	packageName, err := appBlockPackageName(body.PackageName)
+	platform, err := appBlockPlatform(body.Platform)
 	if err != nil {
 		return "", nil, err
 	}
-	if isProtectedAppPackage(packageName) {
+	packageName, err := appBlockIdentifier(platform, body.PackageName)
+	if err != nil {
+		return "", nil, err
+	}
+	if platform == appBlockAndroid && isProtectedAppPackage(packageName) {
 		return "", nil, fmt.Errorf("protected Android package cannot be blocked")
 	}
 	if !containsString(appBlockRuleTypes, body.RuleType) {
@@ -179,6 +235,9 @@ func validateAppBlockRuleRequest(body appBlockRuleRequest, now time.Time) (strin
 	}
 	if body.Mode != appBlockConfigured && body.Mode != appBlockDisabled && body.Mode != appBlockInherited {
 		return "", nil, fmt.Errorf("invalid app rule mode")
+	}
+	if platform == appBlockIOS && body.RuleType != appBlockAlways && body.RuleType != appBlockTemporary {
+		return "", nil, fmt.Errorf("%s is not supported on iOS", body.RuleType)
 	}
 	if body.AppLabel != nil {
 		label := strings.TrimSpace(*body.AppLabel)
@@ -194,7 +253,6 @@ func validateAppBlockRuleRequest(body appBlockRuleRequest, now time.Time) (strin
 	if body.Mode != appBlockConfigured {
 		return packageName, nil, nil
 	}
-
 	config := map[string]any{}
 	if len(body.Config) > appBlockPolicyLimit {
 		return "", nil, fmt.Errorf("app rule configuration is too large")
@@ -326,21 +384,27 @@ func appBlockPolicyLocation() string {
 func appBlockPolicyForDevice(ctx context.Context, deviceID uuid.UUID) (*AppBlockPolicy, error) {
 	var revision int64
 	var studentID, teacherID uuid.UUID
+	var platform string
 	if err := dbForContext(ctx).QueryRow(ctx,
 		`SELECT d.app_block_policy_revision, d.student_id, u.created_by
+		       , d.platform
 		 FROM devices d JOIN users u ON u.id = d.student_id WHERE d.id = $1`, deviceID,
-	).Scan(&revision, &studentID, &teacherID); err != nil {
+	).Scan(&revision, &studentID, &teacherID, &platform); err != nil {
+		return nil, err
+	}
+	if _, err := appBlockPlatform(platform); err != nil {
 		return nil, err
 	}
 	rows, err := dbForContext(ctx).Query(ctx,
 		`SELECT id, package_name, rule_type, mode, config, app_label, student_id, device_id
 		 FROM app_block_rules
 		 WHERE created_by = $1
+		   AND platform = $4
 		   AND ((student_id IS NULL AND device_id IS NULL)
 		        OR (student_id = $2 AND device_id IS NULL)
 		        OR device_id = $3)
 		 ORDER BY package_name, rule_type`,
-		teacherID, studentID, deviceID,
+		teacherID, studentID, deviceID, platform,
 	)
 	if err != nil {
 		return nil, err
@@ -349,7 +413,7 @@ func appBlockPolicyForDevice(ctx context.Context, deviceID uuid.UUID) (*AppBlock
 	if err != nil {
 		return nil, err
 	}
-	return resolveAppBlockPolicy(revision, appBlockPolicyLocation(), records), nil
+	return resolveAppBlockPolicyForPlatform(revision, platform, appBlockPolicyLocation(), records), nil
 }
 
 func scanAppBlockRules(rows pgx.Rows) ([]appBlockRuleRecord, error) {
@@ -382,6 +446,10 @@ func scanAppBlockRules(rows pgx.Rows) ([]appBlockRuleRecord, error) {
 }
 
 func resolveAppBlockPolicy(revision int64, timezone string, records []appBlockRuleRecord) *AppBlockPolicy {
+	return resolveAppBlockPolicyForPlatform(revision, appBlockAndroid, timezone, records)
+}
+
+func resolveAppBlockPolicyForPlatform(revision int64, platform, timezone string, records []appBlockRuleRecord) *AppBlockPolicy {
 	groups := make(map[string][]appBlockRuleRecord)
 	for _, record := range records {
 		groups[record.PackageName+"\x00"+record.RuleType] = append(groups[record.PackageName+"\x00"+record.RuleType], record)
@@ -448,7 +516,42 @@ func resolveAppBlockPolicy(revision int64, timezone string, records []appBlockRu
 		apps = append(apps, policy)
 	}
 	sort.Slice(apps, func(i, j int) bool { return apps[i].PackageName < apps[j].PackageName })
-	return &AppBlockPolicy{Revision: revision, SchoolTimezone: timezone, Apps: apps}
+	return &AppBlockPolicy{Revision: revision, Platform: platform, SchoolTimezone: timezone, Apps: apps}
+}
+
+func nativeIOSAppBlockPolicyForDevice(ctx context.Context, deviceID uuid.UUID) (*nativeIOSAppBlockPolicy, error) {
+	policy, err := appBlockPolicyForDevice(ctx, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	return nativeIOSAppBlockPolicyFromResolved(policy, time.Now().UTC())
+}
+
+func nativeIOSAppBlockPolicyFromResolved(policy *AppBlockPolicy, now time.Time) (*nativeIOSAppBlockPolicy, error) {
+	if policy == nil {
+		return nil, fmt.Errorf("iOS policy is unavailable")
+	}
+	if policy.Platform != appBlockIOS {
+		return nil, fmt.Errorf("device is not iOS")
+	}
+	apps := make([]nativeIOSAppBlockApp, 0, len(policy.Apps))
+	for _, app := range policy.Apps {
+		var temporary *time.Time
+		if app.TemporaryBlockUntil != nil && app.TemporaryBlockUntil.After(now) {
+			until := app.TemporaryBlockUntil.UTC()
+			temporary = &until
+		}
+		if !app.AlwaysBlock && temporary == nil {
+			continue
+		}
+		apps = append(apps, nativeIOSAppBlockApp{
+			Identifier:          app.PackageName,
+			DisplayName:         app.AppLabel,
+			AlwaysBlock:         app.AlwaysBlock,
+			TemporaryBlockUntil: temporary,
+		})
+	}
+	return &nativeIOSAppBlockPolicy{Revision: policy.Revision, Platform: appBlockIOS, Apps: apps}, nil
 }
 
 func validateAppBlockAttempt(attempt AppBlockAttempt, now time.Time) (AppBlockAttempt, error) {
@@ -556,13 +659,33 @@ func HandleTeacherListAppBlocking(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), status)
 		return
 	}
+	platform, err := appBlockPlatformForTarget(r.Context(), r, deviceID)
+	if err != nil {
+		http.Error(w, err.Error(), statusForAppBlockError(err))
+		return
+	}
 
-	query := `SELECT DISTINCT ON (e.package_name) e.package_name, e.app_label
-		FROM screen_time_entries e
-		JOIN screen_time_requests q ON q.id = e.request_id
-		JOIN devices d ON d.id = q.device_id
-		JOIN users u ON u.id = d.student_id
-		WHERE q.status = 'completed' AND d.platform = 'android' AND q.captured_at > now() - interval '30 days'`
+	query := ""
+	identifierColumn := ""
+	labelOrder := ""
+	if platform == appBlockIOS {
+		query = `SELECT DISTINCT ON (a.bundle_id) a.bundle_id, a.name
+			FROM mdm_installed_apps a
+			JOIN devices d ON d.id = a.device_id
+			JOIN users u ON u.id = d.student_id
+			WHERE d.platform = 'ios'`
+		identifierColumn = "a.bundle_id"
+		labelOrder = "a.name"
+	} else {
+		query = `SELECT DISTINCT ON (e.package_name) e.package_name, e.app_label
+			FROM screen_time_entries e
+			JOIN screen_time_requests q ON q.id = e.request_id
+			JOIN devices d ON d.id = q.device_id
+			JOIN users u ON u.id = d.student_id
+			WHERE q.status = 'completed' AND d.platform = 'android' AND q.captured_at > now() - interval '30 days'`
+		identifierColumn = "e.package_name"
+		labelOrder = "e.app_label"
+	}
 	args := []any{}
 	if t.Role != "dev" {
 		query += " AND u.created_by = $1"
@@ -575,7 +698,11 @@ func HandleTeacherListAppBlocking(w http.ResponseWriter, r *http.Request) {
 		query += fmt.Sprintf(" AND d.student_id = $%d", len(args)+1)
 		args = append(args, *studentID)
 	}
-	query += " ORDER BY e.package_name, (NULLIF(e.app_label, '') IS NOT NULL) DESC, q.captured_at DESC"
+	if platform == appBlockIOS {
+		query += " ORDER BY " + identifierColumn + ", " + labelOrder + " ASC"
+	} else {
+		query += " ORDER BY " + identifierColumn + ", (NULLIF(" + labelOrder + ", '') IS NOT NULL) DESC, q.captured_at DESC"
+	}
 	rows, err := db.Pool.Query(r.Context(), query, args...)
 	if err != nil {
 		http.Error(w, "app catalog unavailable", http.StatusServiceUnavailable)
@@ -590,11 +717,11 @@ func HandleTeacherListAppBlocking(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "app catalog unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		apps[packageName] = &appBlockAppView{PackageName: packageName, AppLabel: label, Observed: true, Rules: make(map[string]appBlockRuleView)}
+		apps[packageName] = &appBlockAppView{Platform: platform, PackageName: packageName, AppLabel: label, Observed: true, SupportedRuleTypes: appBlockSupportedRuleTypes(platform), Rules: make(map[string]appBlockRuleView)}
 	}
 	rows.Close()
 
-	rows, err = appBlockRowsForTarget(r.Context(), t, studentID, deviceID)
+	rows, err = appBlockRowsForTarget(r.Context(), t, studentID, deviceID, platform)
 	if err != nil {
 		http.Error(w, "app policy unavailable", http.StatusServiceUnavailable)
 		return
@@ -607,7 +734,7 @@ func HandleTeacherListAppBlocking(w http.ResponseWriter, r *http.Request) {
 	for _, record := range records {
 		app := apps[record.PackageName]
 		if app == nil {
-			app = &appBlockAppView{PackageName: record.PackageName, AppLabel: record.AppLabel, Rules: make(map[string]appBlockRuleView)}
+			app = &appBlockAppView{Platform: platform, PackageName: record.PackageName, AppLabel: record.AppLabel, SupportedRuleTypes: appBlockSupportedRuleTypes(platform), Rules: make(map[string]appBlockRuleView)}
 			apps[record.PackageName] = app
 		}
 		if app.AppLabel == nil && record.AppLabel != nil {
@@ -615,34 +742,55 @@ func HandleTeacherListAppBlocking(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for _, app := range apps {
-		for _, ruleType := range appBlockRuleTypes {
+		for _, ruleType := range appBlockSupportedRuleTypes(platform) {
 			app.Rules[ruleType] = appBlockRuleView{Mode: appBlockInherited, EffectiveMode: "none", Source: "none"}
 		}
 	}
-	populateAppBlockViews(apps, records, studentID, deviceID)
+	populateAppBlockViews(apps, records, studentID, deviceID, platform)
 
-	attempts, err := listAppBlockAttempts(r.Context(), t, studentID, deviceID)
-	if err != nil {
-		http.Error(w, "app attempt history unavailable", http.StatusServiceUnavailable)
-		return
+	attempts := []appBlockAttemptView{}
+	if platform == appBlockAndroid {
+		attempts, err = listAppBlockAttempts(r.Context(), t, studentID, deviceID)
+		if err != nil {
+			http.Error(w, "app attempt history unavailable", http.StatusServiceUnavailable)
+			return
+		}
 	}
 	appList := make([]appBlockAppView, 0, len(apps))
 	for _, app := range apps {
 		appList = append(appList, *app)
 	}
 	sort.Slice(appList, func(i, j int) bool { return appList[i].PackageName < appList[j].PackageName })
-	writeJSON(w, http.StatusOK, appBlockTeacherResponse{Apps: appList, Attempts: attempts})
+	writeJSON(w, http.StatusOK, appBlockTeacherResponse{Platform: platform, Apps: appList, Attempts: attempts})
 }
 
-func appBlockRowsForTarget(ctx context.Context, t teacherCtx, studentID, deviceID *uuid.UUID) (pgx.Rows, error) {
+func appBlockPlatformForTarget(ctx context.Context, r *http.Request, deviceID *uuid.UUID) (string, error) {
+	platform, err := appBlockPlatform(r.URL.Query().Get("platform"))
+	if err != nil {
+		return "", err
+	}
+	if deviceID == nil {
+		return platform, nil
+	}
+	var devicePlatform string
+	if err := dbForContext(ctx).QueryRow(ctx, "SELECT platform FROM devices WHERE id = $1", *deviceID).Scan(&devicePlatform); err != nil {
+		return "", fmt.Errorf("device not found")
+	}
+	if devicePlatform != platform {
+		return "", fmt.Errorf("device platform does not match app policy platform")
+	}
+	return platform, nil
+}
+
+func appBlockRowsForTarget(ctx context.Context, t teacherCtx, studentID, deviceID *uuid.UUID, platform string) (pgx.Rows, error) {
 	query := `SELECT id, package_name, rule_type, mode, config, app_label, student_id, device_id
-		FROM app_block_rules WHERE created_by = $1`
-	args := []any{t.ID}
+		FROM app_block_rules WHERE created_by = $1 AND platform = $2`
+	args := []any{t.ID, platform}
 	if deviceID != nil {
-		query += " AND ((student_id IS NULL AND device_id IS NULL) OR (student_id = $2 AND device_id IS NULL) OR device_id = $3)"
+		query += " AND ((student_id IS NULL AND device_id IS NULL) OR (student_id = $3 AND device_id IS NULL) OR device_id = $4)"
 		args = append(args, *studentID, *deviceID)
 	} else if studentID != nil {
-		query += " AND ((student_id IS NULL AND device_id IS NULL) OR (student_id = $2 AND device_id IS NULL))"
+		query += " AND ((student_id IS NULL AND device_id IS NULL) OR (student_id = $3 AND device_id IS NULL))"
 		args = append(args, *studentID)
 	} else {
 		query += " AND student_id IS NULL AND device_id IS NULL"
@@ -651,7 +799,7 @@ func appBlockRowsForTarget(ctx context.Context, t teacherCtx, studentID, deviceI
 	return db.Pool.Query(ctx, query, args...)
 }
 
-func populateAppBlockViews(apps map[string]*appBlockAppView, records []appBlockRuleRecord, studentID, deviceID *uuid.UUID) {
+func populateAppBlockViews(apps map[string]*appBlockAppView, records []appBlockRuleRecord, studentID, deviceID *uuid.UUID, platform string) {
 	byKey := make(map[string][]appBlockRuleRecord)
 	for _, record := range records {
 		byKey[record.PackageName+"\x00"+record.RuleType] = append(byKey[record.PackageName+"\x00"+record.RuleType], record)
@@ -664,7 +812,7 @@ func populateAppBlockViews(apps map[string]*appBlockAppView, records []appBlockR
 		maxLevel = 3
 	}
 	for packageName, app := range apps {
-		for _, ruleType := range appBlockRuleTypes {
+		for _, ruleType := range appBlockSupportedRuleTypes(platform) {
 			group := byKey[packageName+"\x00"+ruleType]
 			sort.SliceStable(group, func(i, j int) bool { return group[i].Level > group[j].Level })
 			view := appBlockRuleView{Mode: appBlockInherited, EffectiveMode: "none", Source: "none"}
@@ -734,6 +882,22 @@ func HandleTeacherUpsertAppBlockRule(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), statusForAppBlockError(err))
 		return
 	}
+	platform, err := appBlockPlatform(body.Platform)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if deviceID != nil {
+		var devicePlatform string
+		if err := dbForContext(r.Context()).QueryRow(r.Context(), "SELECT platform FROM devices WHERE id = $1", *deviceID).Scan(&devicePlatform); err != nil {
+			http.Error(w, "device not found", http.StatusNotFound)
+			return
+		}
+		if devicePlatform != platform {
+			http.Error(w, "device platform does not match app policy platform", http.StatusBadRequest)
+			return
+		}
+	}
 	packageName, config, err := validateAppBlockRuleRequest(body, time.Now().UTC())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -755,39 +919,55 @@ func HandleTeacherUpsertAppBlockRule(w http.ResponseWriter, r *http.Request) {
 	var nudgeTokens []string
 	err = withDBTransaction(r.Context(), func(executor sqlExecutor) error {
 		query := `INSERT INTO app_block_rules
-			(id, package_name, rule_type, mode, config, app_label, created_by, student_id, device_id, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, NULLIF($5::jsonb, '{}'::jsonb), $6, $7, $8, $9, now(), now())`
+			(id, platform, package_name, rule_type, mode, config, app_label, created_by, student_id, device_id, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, NULLIF($6::jsonb, '{}'::jsonb), $7, $8, $9, $10, now(), now())`
 		if studentID == nil && deviceID == nil {
-			query += ` ON CONFLICT (created_by, package_name, rule_type) WHERE student_id IS NULL AND device_id IS NULL
+			query += ` ON CONFLICT (created_by, platform, package_name, rule_type) WHERE student_id IS NULL AND device_id IS NULL
 				DO UPDATE SET mode = EXCLUDED.mode, config = EXCLUDED.config, app_label = COALESCE(EXCLUDED.app_label, app_block_rules.app_label), updated_at = now()`
 		} else if deviceID == nil {
-			query += ` ON CONFLICT (created_by, student_id, package_name, rule_type) WHERE student_id IS NOT NULL AND device_id IS NULL
+			query += ` ON CONFLICT (created_by, student_id, platform, package_name, rule_type) WHERE student_id IS NOT NULL AND device_id IS NULL
 				DO UPDATE SET mode = EXCLUDED.mode, config = EXCLUDED.config, app_label = COALESCE(EXCLUDED.app_label, app_block_rules.app_label), updated_at = now()`
 		} else {
-			query += ` ON CONFLICT (created_by, device_id, package_name, rule_type) WHERE device_id IS NOT NULL
+			query += ` ON CONFLICT (created_by, device_id, platform, package_name, rule_type) WHERE device_id IS NOT NULL
 				DO UPDATE SET mode = EXCLUDED.mode, config = EXCLUDED.config, app_label = COALESCE(EXCLUDED.app_label, app_block_rules.app_label), updated_at = now()`
 		}
-		if _, err := executor.Exec(r.Context(), query, uuid.New(), packageName, body.RuleType, body.Mode, configJSON, appLabel, t.ID, studentID, deviceID); err != nil {
+		if _, err := executor.Exec(r.Context(), query, uuid.New(), platform, packageName, body.RuleType, body.Mode, configJSON, appLabel, t.ID, studentID, deviceID); err != nil {
 			return err
 		}
-		condition, args := appBlockAffectedDevices(t, studentID, deviceID)
+		condition, args := appBlockAffectedDevices(t, studentID, deviceID, platform)
 		rows, err := executor.Query(r.Context(),
 			`UPDATE devices d SET app_block_policy_revision = d.app_block_policy_revision + 1
-			 WHERE d.platform = 'android' AND `+condition+` RETURNING d.push_token`, args...)
+			 WHERE `+condition+` RETURNING d.id, d.push_token`, args...)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
+			var id uuid.UUID
 			var token *string
-			if err := rows.Scan(&token); err != nil {
+			if err := rows.Scan(&id, &token); err != nil {
 				return err
 			}
-			if token != nil && strings.TrimSpace(*token) != "" {
+			if platform == appBlockAndroid && token != nil && strings.TrimSpace(*token) != "" {
 				nudgeTokens = append(nudgeTokens, *token)
 			}
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows.Close()
+		if platform == appBlockIOS {
+			if _, err := executor.Exec(r.Context(),
+				`UPDATE ios_native_clients n
+				 SET desired_policy_revision = d.app_block_policy_revision, updated_at = now()
+				 FROM devices d
+				 WHERE n.device_id = d.id AND `+condition,
+				args...,
+			); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		slog.Error("app block rule persistence failed", "err", err)
@@ -804,7 +984,7 @@ func HandleTeacherUpsertAppBlockRule(w http.ResponseWriter, r *http.Request) {
 			}
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"package_name": packageName, "rule_type": body.RuleType, "mode": body.Mode, "student_id": studentID, "device_id": deviceID})
+	writeJSON(w, http.StatusOK, map[string]any{"platform": platform, "package_name": packageName, "rule_type": body.RuleType, "mode": body.Mode, "student_id": studentID, "device_id": deviceID})
 }
 
 func normalizeAppBlockScope(ctx context.Context, t teacherCtx, body appBlockRuleRequest) (*uuid.UUID, *uuid.UUID, error) {
@@ -862,15 +1042,17 @@ func statusForAppBlockError(err error) int {
 	}
 }
 
-func appBlockAffectedDevices(t teacherCtx, studentID, deviceID *uuid.UUID) (string, []any) {
+func appBlockAffectedDevices(t teacherCtx, studentID, deviceID *uuid.UUID, platform string) (string, []any) {
+	condition := "d.platform = $1"
+	args := []any{platform}
 	if deviceID != nil {
-		return "d.id = $1", []any{*deviceID}
+		return condition + " AND d.id = $2", append(args, *deviceID)
 	}
 	if studentID != nil {
-		return "d.student_id = $1", []any{*studentID}
+		return condition + " AND d.student_id = $2", append(args, *studentID)
 	}
 	if t.Role == "dev" {
-		return "d.student_id IN (SELECT id FROM users WHERE role = 'student')", nil
+		return condition + " AND d.student_id IN (SELECT id FROM users WHERE role = 'student')", args
 	}
-	return "d.student_id IN (SELECT id FROM users WHERE role = 'student' AND created_by = $1)", []any{t.ID}
+	return condition + " AND d.student_id IN (SELECT id FROM users WHERE role = 'student' AND created_by = $2)", append(args, t.ID)
 }

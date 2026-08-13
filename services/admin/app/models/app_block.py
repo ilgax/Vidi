@@ -26,6 +26,11 @@ class AppBlockRule(Base):
         default=uuid.uuid4,
         server_default=text("gen_random_uuid()"),
     )
+    # Existing Android rows retain package_name. For iOS rows this stores the
+    # MDM-reported bundle identifier; platform makes the interpretation explicit.
+    platform: Mapped[str] = mapped_column(
+        Text, nullable=False, default="android", server_default=text("'android'")
+    )
     package_name: Mapped[str] = mapped_column(Text, nullable=False)
     rule_type: Mapped[str] = mapped_column(Text, nullable=False)
     mode: Mapped[str] = mapped_column(Text, nullable=False, default="configured")
@@ -54,6 +59,9 @@ class AppBlockRule(Base):
             name="ck_app_block_rules_type",
         ),
         CheckConstraint(
+            "platform IN ('android', 'ios')", name="ck_app_block_rules_platform"
+        ),
+        CheckConstraint(
             "mode IN ('inherit', 'disabled', 'configured')",
             name="ck_app_block_rules_mode",
         ),
@@ -66,6 +74,7 @@ class AppBlockRule(Base):
         Index(
             "uq_app_block_rules_teacher",
             "created_by",
+            "platform",
             "package_name",
             "rule_type",
             unique=True,
@@ -75,6 +84,7 @@ class AppBlockRule(Base):
             "uq_app_block_rules_student",
             "created_by",
             "student_id",
+            "platform",
             "package_name",
             "rule_type",
             unique=True,
@@ -84,6 +94,7 @@ class AppBlockRule(Base):
             "uq_app_block_rules_device",
             "created_by",
             "device_id",
+            "platform",
             "package_name",
             "rule_type",
             unique=True,

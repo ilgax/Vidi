@@ -321,6 +321,8 @@ V263: iOS bootstrap suppresses a missing DeviceInformation/ProfileList report on
 V264: An `mdm.Connect` acknowledge event is a command result only when `CommandUUID` is non-empty after trimming; Idle/raw-only events remain heartbeat check-ins and update check-in/scoring without command lookup.
 V265: The first successful iOS TokenUpdate sets nullable `devices.management_ready_at` with `COALESCE`; later TokenUpdates do not reset it, and Android readiness behavior is unchanged.
 V266: NanoMDM webhook source/proxy IP is never persisted as device `last_ip` or used for IP intelligence; canonical iOS network identity remains supplied by authenticated DoH check-ins.
+V267: iOS app policy accepts only `always_block` and `temporary_block` for every rule mode; Android rule types and behavior remain unchanged.
+V268: iOS MDM-inventory bundle identifiers remain actionable before their first policy rule, while Android retains its existing configured/effective-app filter.
 
 §T
 id|status|task|cites
@@ -700,3 +702,10 @@ B276|2026-08-11|iOS DNS grace began at Authenticate via enrolled_at and scoring/
 B277|2026-08-11|MDM webhook peer or proxy address was persisted as the iPhone public IP and sent to IP intelligence even though only authenticated DoH traffic carries canonical device network identity|V266
 B278|2026-08-11|the first readiness helper compile check retained an unused database import after using the shared dbForContext accessor|none
 B279|2026-08-11|Core regression fixtures still encoded the pre-repair Model hardware field and single-query enrolled_at warm-up contract, causing false failures and a mock type panic after the intended resolver/scoring changes|V261,V262
+B280|2026-08-14|the new native iOS API module retained an unused import and passed a UUID where the existing audit helper requires a string target id|none
+B281|2026-08-14|native credential revocation added a second write to the established device-removal transaction although removed_at already makes native authentication fail closed|none
+B282|2026-08-14|new Turkish iOS app-blocking labels repeated English-visible values and violated the existing localization-contract parity check|none
+B283|2026-08-14|verification invoked a retired deployment-test path rather than the repository's current test layout|none
+B284|2026-08-14|iOS unsupported policy types were rejected only when configured, allowing disabled or inherited rows outside the Phase 1 contract|V267
+B285|2026-08-14|iOS MDM inventory was loaded but hidden before a rule existed by the Android-focused configured-app filter|V268
+B286|2026-08-14|the new inventory-filter helper widened concrete app rows and caused dashboard typecheck failures for fields retained by the panel|none

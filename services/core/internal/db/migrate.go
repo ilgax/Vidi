@@ -121,6 +121,33 @@ CREATE INDEX IF NOT EXISTS idx_mdm_commands_command_uuid       ON mdm_commands(c
     device_id   UUID PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
     captured_at TIMESTAMPTZ NOT NULL
  );`,
+	`CREATE TABLE IF NOT EXISTS ios_native_clients (
+    device_id                    UUID PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+    credential_hash              TEXT NOT NULL UNIQUE,
+    previous_credential_hash     TEXT,
+    previous_credential_expires_at TIMESTAMPTZ,
+    credential_rotated_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    credential_revoked_at        TIMESTAMPTZ,
+    apns_token                   TEXT,
+    client_version               TEXT,
+    family_controls_status       TEXT NOT NULL DEFAULT 'unknown',
+    enforcement_status           TEXT NOT NULL DEFAULT 'unknown',
+    desired_policy_revision      BIGINT NOT NULL DEFAULT 0,
+    applied_policy_revision      BIGINT NOT NULL DEFAULT 0,
+    last_native_contact          TIMESTAMPTZ,
+    last_policy_sync             TIMESTAMPTZ,
+    last_apply_result            TEXT,
+    last_error_code              TEXT,
+    created_at                   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at                   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (family_controls_status IN ('authorized', 'denied', 'not_determined', 'unknown')),
+    CHECK (enforcement_status IN ('active', 'stale', 'error', 'unavailable', 'unknown')),
+    CHECK (applied_policy_revision >= 0),
+    CHECK (desired_policy_revision >= 0)
+ );
+
+ CREATE INDEX IF NOT EXISTS idx_ios_native_clients_apns_token
+     ON ios_native_clients(apns_token) WHERE apns_token IS NOT NULL;`,
 }
 
 // MigrateSchema applies the Core-owned migration steps on the Vidi

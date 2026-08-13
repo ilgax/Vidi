@@ -489,6 +489,34 @@
               {{ $t('device_detail.ios.private_relay_last_detected', { time: fmtDate(device.last_private_relay_attempt_at) }) }}
             </p>
           </div>
+          <div class="rounded-md border px-4 py-3">
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.native_app') }}</p>
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ $t(`device_detail.ios.native_app_states.${device.ios?.native_app_state || 'unknown'}`) }}</p>
+          </div>
+          <div class="rounded-md border px-4 py-3">
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.family_controls') }}</p>
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ $t(`device_detail.ios.family_controls_states.${device.ios?.family_controls || 'unknown'}`) }}</p>
+          </div>
+          <div class="rounded-md border px-4 py-3">
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.enforcement') }}</p>
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ $t(`device_detail.ios.enforcement_states.${device.ios?.enforcement || 'unknown'}`) }}</p>
+          </div>
+          <div class="rounded-md border px-4 py-3">
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.applied_policy_revision') }}</p>
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ device.ios?.applied_policy_revision ?? 0 }}</p>
+          </div>
+          <div class="rounded-md border px-4 py-3">
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.desired_policy_revision') }}</p>
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ device.ios?.desired_policy_revision ?? 0 }}</p>
+          </div>
+          <div class="rounded-md border px-4 py-3">
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.last_native_contact') }}</p>
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ device.ios?.last_native_contact ? fmtDate(device.ios.last_native_contact) : $t('device_detail.info.none') }}</p>
+          </div>
+          <div class="rounded-md border px-4 py-3">
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.apns_registration') }}</p>
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ $t(`device_detail.ios.apns_states.${device.ios?.apns_registered ? 'registered' : 'unregistered'}`) }}</p>
+          </div>
         </div>
 
         <div class="space-y-2">
@@ -750,6 +778,13 @@ interface IOSDeviceStatus {
   dns_state: 'not_requested' | 'waiting' | 'healthy' | 'missing'
   dns_last_activity?: string | null
   management_removed: boolean
+  native_app_state?: 'installed' | 'configured' | 'unknown'
+  family_controls?: 'authorized' | 'denied' | 'not_determined' | 'unknown'
+  enforcement?: 'active' | 'stale' | 'error' | 'unavailable' | 'unknown'
+  applied_policy_revision?: number
+  desired_policy_revision?: number
+  last_native_contact?: string | null
+  apns_registered?: boolean
 }
 interface IOSApp { bundle_id: string; name: string; version: string | null; captured_at: string }
 interface Alert { id: string; device_id: string; type: string; score: number }

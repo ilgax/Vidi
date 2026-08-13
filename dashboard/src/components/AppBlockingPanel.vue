@@ -3,6 +3,13 @@
     <section class="space-y-3 rounded-md border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
       <div class="grid grid-cols-1 gap-3 md:grid-cols-4">
         <label class="space-y-1">
+          <span class="field-label">{{ $t('blocks.apps.platform') }}</span>
+          <select v-model="platform" class="input w-full" @change="onPlatformChange">
+            <option value="android">{{ $t('blocks.apps.platforms.android') }}</option>
+            <option value="ios">{{ $t('blocks.apps.platforms.ios') }}</option>
+          </select>
+        </label>
+        <label class="space-y-1">
           <span class="field-label">{{ $t('blocks.apps.scope') }}</span>
           <select v-model="targeting" class="input w-full" @change="onTargetingChange">
             <option value="all_students">{{ $t('blocks.apps.scopes.all_students') }}</option>
@@ -31,8 +38,8 @@
       <p class="text-xs text-slate-500 dark:text-slate-400">{{ $t('blocks.apps.inheritance_help') }}</p>
       <div class="flex flex-wrap items-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
         <label class="min-w-64 flex-1 space-y-1">
-          <span class="field-label">{{ $t('blocks.apps.manual_package') }}</span>
-          <input v-model="manualPackage" class="input w-full" maxlength="255" :placeholder="$t('blocks.apps.package_placeholder')" @input="manualError = ''" />
+          <span class="field-label">{{ $t('blocks.apps.manual_identifier') }}</span>
+          <input v-model="manualPackage" class="input w-full" maxlength="255" :placeholder="$t('blocks.apps.identifier_placeholder')" @input="manualError = ''" />
         </label>
         <label class="min-w-48 flex-1 space-y-1">
           <span class="field-label">{{ $t('blocks.apps.manual_label') }}</span>
@@ -62,10 +69,10 @@
           <span class="badge-gray">{{ app.observed === false ? $t('blocks.apps.manual') : $t('blocks.apps.observed') }}</span>
         </div>
         <div class="grid grid-cols-1 gap-3 xl:grid-cols-2">
-          <div v-for="kind in ruleTypes" :key="kind" class="space-y-2 rounded border border-slate-100 p-3 dark:border-slate-800">
+          <div v-for="kind in ruleTypes" :key="kind" class="space-y-2 rounded border border-slate-100 p-3 dark:border-slate-800" :class="{ 'opacity-60': !isRuleSupported(kind) }">
             <div class="flex items-center justify-between gap-2">
               <span class="text-sm font-semibold text-slate-700 dark:text-slate-200">{{ $t(`blocks.apps.rules.${kind}`) }}</span>
-              <select v-model="draftFor(app, kind).mode" class="input w-32 py-1 text-xs" @change="onModeChange(app, kind)">
+              <select v-model="draftFor(app, kind).mode" class="input w-32 py-1 text-xs" :disabled="!isRuleSupported(kind)" @change="onModeChange(app, kind)">
                 <option value="inherit">{{ $t('blocks.apps.modes.inherit') }}</option>
                 <option value="disabled">{{ $t('blocks.apps.modes.disabled') }}</option>
                 <option value="configured">{{ $t('blocks.apps.modes.configured') }}</option>
@@ -75,7 +82,8 @@
               {{ $t('blocks.apps.effective') }}: {{ modeLabel(app.rules[kind]?.effective_mode || 'inherit') }}
               <span v-if="app.rules[kind]?.source"> · {{ sourceLabel(app.rules[kind]?.source || 'none') }}</span>
             </p>
-            <div v-if="draftFor(app, kind).mode === 'configured'" class="space-y-2">
+            <p v-if="!isRuleSupported(kind)" class="text-xs text-amber-700 dark:text-amber-300">{{ $t('blocks.apps.ios_rule_unavailable') }}</p>
+            <div v-else-if="draftFor(app, kind).mode === 'configured'" class="space-y-2">
               <select v-if="kind === 'temporary_block'" v-model.number="draftFor(app, kind).duration_minutes" class="input w-full py-1 text-sm">
                 <option :value="null">{{ $t('blocks.apps.choose_duration') }}</option>
                 <option v-for="minutes in temporaryDurations" :key="minutes" :value="minutes">{{ minutes }} {{ $t('blocks.apps.minutes') }}</option>
@@ -115,12 +123,24 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useToast } from '../composables/useToast'
-import { hasAppBlockingRule, isValidAppBlockingDuration, isValidAppBlockingTime, parseAppBlockingDays, resolveAppBlockingScope } from './appBlockingPolicy'
+import {
+  appBlockingRuleTypes,
+  filterAppBlockingCatalog,
+  isAppBlockingRuleSupported,
+  isValidAppBlockingDuration,
+  isValidAppBlockingIdentifier,
+  isValidAppBlockingTime,
+  parseAppBlockingDays,
+  resolveAppBlockingScope,
+  type AppBlockingPlatform,
+  type AppBlockingRuleType,
+} from './appBlockingPolicy'
 
 type Scope = 'teacher' | 'student' | 'device'
 type Targeting = 'all_students' | 'student'
 type RuleMode = 'inherit' | 'disabled' | 'configured'
-type RuleType = 'always_block' | 'temporary_block' | 'daily_allowance' | 'weekly_allowance' | 'curfew'
+type RuleType = AppBlockingRuleType
+type Platform = AppBlockingPlatform
 interface Student { id: string; name: string | null; surname: string | null }
 interface Device { id: string; student_id: string; name?: string | null; model?: string | null; platform?: string }
 interface RuleView { mode: RuleMode; effective_mode: RuleMode; source: string; config?: Record<string, unknown> }
@@ -130,8 +150,9 @@ interface RuleDraft { mode: RuleMode; duration_minutes: number | null; limit_min
 
 const { t } = useI18n()
 const toast = useToast()
-const ruleTypes: RuleType[] = ['always_block', 'temporary_block', 'daily_allowance', 'weekly_allowance', 'curfew']
+const ruleTypes: RuleType[] = appBlockingRuleTypes
 const temporaryDurations = [15, 30, 45, 60, 120, 240, 480, 1440]
+const platform = ref<Platform>('android')
 const targeting = ref<Targeting>('all_students')
 const studentId = ref('')
 const applyTo = ref('all')
@@ -147,17 +168,14 @@ const students = ref<Student[]>([])
 const devices = ref<Device[]>([])
 const drafts = reactive<Record<string, RuleDraft>>({})
 
-const selectedDevices = computed(() => devices.value.filter(device => device.student_id === studentId.value))
+const selectedDevices = computed(() => devices.value.filter(device => device.student_id === studentId.value && (device.platform || 'android') === platform.value))
 const scope = computed<Scope>(() => resolveAppBlockingScope(
   targeting.value,
   applyTo.value,
   selectedDevices.value.map(device => device.id),
 ))
 const filteredApps = computed(() => {
-  const ruledApps = apps.value.filter(app => hasAppBlockingRule(app.rules, app.pending === true))
-  const needle = search.value.trim().toLowerCase()
-  if (!needle) return ruledApps
-  return ruledApps.filter(app => `${app.package_name} ${app.app_label || ''}`.toLowerCase().includes(needle))
+  return filterAppBlockingCatalog(platform.value, apps.value, search.value)
 })
 
 function studentName(student: Student): string { return [student.name, student.surname].filter(Boolean).join(' ') || student.id }
@@ -170,8 +188,9 @@ function reasonLabel(reason: string): string {
   const translated = t(key)
   return translated === key ? t('blocks.apps.reasons.unknown') : translated
 }
-function draftKey(app: AppView, kind: RuleType): string { return `${app.package_name}:${kind}` }
+function draftKey(app: AppView, kind: RuleType): string { return `${platform.value}:${app.package_name}:${kind}` }
 function resetDrafts() { Object.keys(drafts).forEach(key => { delete drafts[key] }) }
+function isRuleSupported(kind: RuleType): boolean { return isAppBlockingRuleSupported(platform.value, kind) }
 
 function draftFor(app: AppView, kind: RuleType): RuleDraft {
   const key = draftKey(app, kind)
@@ -201,6 +220,16 @@ function onTargetingChange() {
   void loadPolicy()
 }
 
+function onPlatformChange() {
+  studentId.value = ''
+  applyTo.value = 'all'
+  manualPackage.value = ''
+  manualLabel.value = ''
+  manualError.value = ''
+  resetDrafts()
+  void loadPolicy()
+}
+
 function onStudentChange() {
   applyTo.value = 'all'
   resetDrafts()
@@ -214,8 +243,8 @@ function onApplyToChange() {
 
 function addManualApp() {
   const packageName = manualPackage.value.trim()
-  if (!/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$/.test(packageName)) {
-    manualError.value = t('blocks.apps.invalid_package')
+  if (!isValidAppBlockingIdentifier(platform.value, packageName)) {
+    manualError.value = t('blocks.apps.invalid_identifier')
     return
   }
   const label = manualLabel.value.trim()
@@ -262,6 +291,7 @@ function onModeChange(app: AppView, kind: RuleType) {
 async function saveRule(app: AppView, kind: RuleType) {
   const key = draftKey(app, kind)
   if (targeting.value === 'student' && !studentId.value) return
+  if (!isRuleSupported(kind)) return
   const draft = draftFor(app, kind)
   const validationError = validateDraft(draft, kind)
   draft.error = validationError || ''
@@ -271,6 +301,7 @@ async function saveRule(app: AppView, kind: RuleType) {
     await api.put('/teacher/app-blocking/rules', {
       package_name: app.package_name,
       app_label: app.app_label,
+      platform: platform.value,
       scope: scope.value,
       student_id: scope.value === 'teacher' ? undefined : studentId.value,
       device_id: scope.value === 'device' ? applyTo.value : undefined,
@@ -297,6 +328,7 @@ async function loadPolicy() {
   loading.value = true
   try {
     const params: Record<string, string> = {}
+    params.platform = platform.value
     if (studentId.value) params.student_id = studentId.value
     if (scope.value === 'device') params.device_id = applyTo.value
     const response = await api.get('/teacher/app-blocking', { params })
@@ -314,7 +346,7 @@ async function loadReferenceData() {
   try {
     const [studentResponse, deviceResponse] = await Promise.all([api.get('/teacher/students'), api.get('/teacher/devices')])
     students.value = studentResponse.data.data || []
-    devices.value = (deviceResponse.data.data || []).filter((device: Device) => !device.platform || device.platform === 'android')
+    devices.value = deviceResponse.data.data || []
   } catch {
     toast.add(t('blocks.apps.err_load'))
   }

@@ -35,6 +35,25 @@ func TestObservedPayloadVersionMigrationAllowsNullWithoutDefault(t *testing.T) {
 	}
 }
 
+func TestIOSNativeClientMigrationStoresOnlyCredentialHashes(t *testing.T) {
+	migration := strings.Join(schemaMigrations, "\n")
+	for _, want := range []string{
+		"CREATE TABLE IF NOT EXISTS ios_native_clients",
+		"credential_hash",
+		"previous_credential_hash",
+		"credential_revoked_at",
+		"applied_policy_revision",
+		"desired_policy_revision",
+	} {
+		if !strings.Contains(migration, want) {
+			t.Fatalf("migration set missing %q", want)
+		}
+	}
+	if strings.Contains(migration, "raw_native_credential") {
+		t.Fatal("native credential schema must not persist raw credentials")
+	}
+}
+
 type schemaCheckRow struct {
 	ready bool
 }
