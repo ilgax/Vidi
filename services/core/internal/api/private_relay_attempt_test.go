@@ -3,10 +3,12 @@ package api
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"core/internal/db"
+	"core/internal/intel"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -31,80 +33,249 @@ func TestPrivateRelayBootstrapDomainMatchesOnlyExactNames(t *testing.T) {
 	}
 }
 
-func TestDnsLogRecordsPrivateRelayAttemptAtDNSQueryTime(t *testing.T) {
-	deviceID := uuid.New()
+func TestDNSLogSeparatesIOSPrivateRelayTelemetryFromDNSHealth(t *testing.T) {
+	iosDeviceID := uuid.New()
+	androidDeviceID := uuid.New()
 	studentID := uuid.New()
-	queriedAt := time.Date(2026, 8, 13, 12, 0, 0, 0, time.FixedZone("UTC+3", 3*60*60))
-	secondAttempt := queriedAt.Add(time.Minute)
-	var attemptTimes []time.Time
-	var ipUpdates int
+	firstAttempt := time.Date(2026, 8, 13, 12, 0, 0, 0, time.FixedZone("UTC+3", 3*60*60))
+	secondAttempt := firstAttempt.Add(time.Minute)
+	normalIOSQuery := secondAttempt.Add(time.Minute)
+	androidBootstrapQuery := normalIOSQuery.Add(time.Minute)
 
 	oldPool := db.Pool
+	oldLookup := intelLookupFunc
+	oldScore := scoreCheckinFunc
+	db.Pool = nil
+	t.Cleanup(func() {
+		db.Pool = oldPool
+		intelLookupFunc = oldLookup
+		scoreCheckinFunc = oldScore
+		deviceToStudentCache.Delete(iosDeviceID)
+		deviceToStudentCache.Delete(androidDeviceID)
+	})
+
+	// Keep receipt cleanup out of this focused telemetry test.
+	dnsReceiptCleanupMu.Lock()
+	oldCleanup := dnsReceiptLastCleanup
+	dnsReceiptLastCleanup = time.Now()
+	dnsReceiptCleanupMu.Unlock()
+	t.Cleanup(func() {
+		dnsReceiptCleanupMu.Lock()
+		dnsReceiptLastCleanup = oldCleanup
+		dnsReceiptCleanupMu.Unlock()
+	})
+
+	var mu sync.Mutex
+	var logID int
+	dnsWrites := map[uuid.UUID]int{}
+	privateRelayWrites := map[uuid.UUID][]time.Time{}
+	ipWrites := map[uuid.UUID]int{}
+	silentRecoveries := map[uuid.UUID]int{}
+	scoreCalls := map[uuid.UUID]int{}
+	platforms := map[uuid.UUID]string{iosDeviceID: "ios", androidDeviceID: "android"}
+
+	intelLookupFunc = func(_ context.Context, ip string) (*intel.IPInfo, error) {
+		return &intel.IPInfo{IP: ip, ASN: "AS12345", IPType: "residential"}, nil
+	}
+	scoreCheckinFunc = func(_ context.Context, deviceID, _ uuid.UUID, _ *intel.IPInfo) (int, error) {
+		mu.Lock()
+		scoreCalls[deviceID]++
+		mu.Unlock()
+		return 0, nil
+	}
+
 	db.Pool = &MockDB{
-		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+		QueryRowFunc: func(_ context.Context, sql string, args ...any) pgx.Row {
 			switch {
-			case strings.Contains(sql, "SELECT student_id FROM devices"):
+			case strings.Contains(sql, "SELECT student_id, platform FROM devices"):
 				return &MockRow{ScanFunc: func(dest ...any) error {
+					deviceID := args[0].(uuid.UUID)
 					*dest[0].(*uuid.UUID) = studentID
+					*dest[1].(*string) = platforms[deviceID]
 					return nil
 				}}
 			case strings.Contains(sql, "INSERT INTO dns_logs"):
 				return &MockRow{ScanFunc: func(dest ...any) error {
-					*dest[0].(*int) = 42
+					logID++
+					*dest[0].(*int) = logID
 					return nil
 				}}
 			case strings.Contains(sql, "UPDATE alerts SET"):
+				return &MockRow{ScanFunc: func(_ ...any) error {
+					mu.Lock()
+					silentRecoveries[args[0].(uuid.UUID)]++
+					mu.Unlock()
+					return pgx.ErrNoRows
+				}}
+			default:
+				return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
+			}
+		},
+		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case strings.Contains(sql, "last_private_relay_attempt_at"):
+				privateRelayWrites[args[1].(uuid.UUID)] = append(privateRelayWrites[args[1].(uuid.UUID)], args[0].(time.Time))
+			case strings.Contains(sql, "last_dns_at"):
+				dnsWrites[args[1].(uuid.UUID)]++
+			case strings.Contains(sql, "UPDATE devices SET last_ip"):
+				ipWrites[args[1].(uuid.UUID)]++
+			}
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+	}
+
+	for _, event := range []struct {
+		deviceID uuid.UUID
+		domain   string
+		queried  time.Time
+	}{
+		{deviceID: iosDeviceID, domain: "MASK.ICLOUD.COM.", queried: firstAttempt},
+		{deviceID: iosDeviceID, domain: "mask-h2.icloud.com", queried: secondAttempt},
+		{deviceID: iosDeviceID, domain: "gateway.icloud.com", queried: normalIOSQuery},
+		{deviceID: androidDeviceID, domain: "mask.icloud.com", queried: androidBootstrapQuery},
+	} {
+		response, err := processDnsLogEntry(context.Background(), DnsLogRequest{
+			DeviceID:  event.deviceID.String(),
+			Domain:    event.domain,
+			QueriedAt: &event.queried,
+			IP:        "176.234.202.218",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !response.QueriedAt.Equal(event.queried.UTC()) {
+			t.Fatalf("DNS log timestamp = %s, want %s", response.QueriedAt, event.queried.UTC())
+		}
+	}
+
+	waitForAsync(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return scoreCalls[iosDeviceID] == 1 && scoreCalls[androidDeviceID] == 1
+	})
+
+	mu.Lock()
+	defer mu.Unlock()
+	if got := privateRelayWrites[iosDeviceID]; len(got) != 2 || !got[0].Equal(firstAttempt.UTC()) || !got[1].Equal(secondAttempt.UTC()) {
+		t.Fatalf("iOS Private Relay timestamps = %v, want DNS query times %s and %s", got, firstAttempt.UTC(), secondAttempt.UTC())
+	}
+	if len(privateRelayWrites[androidDeviceID]) != 0 {
+		t.Fatalf("Android bootstrap query must not record a Private Relay attempt: %v", privateRelayWrites[androidDeviceID])
+	}
+	if dnsWrites[iosDeviceID] != 1 || silentRecoveries[iosDeviceID] != 1 {
+		t.Fatalf("only ordinary iOS DNS must affect DNS health, writes=%d recoveries=%d", dnsWrites[iosDeviceID], silentRecoveries[iosDeviceID])
+	}
+	if ipWrites[iosDeviceID] != 1 || scoreCalls[iosDeviceID] != 1 {
+		t.Fatalf("only ordinary iOS DNS must affect IP telemetry/scoring, IP writes=%d scores=%d", ipWrites[iosDeviceID], scoreCalls[iosDeviceID])
+	}
+	if dnsWrites[androidDeviceID] != 1 || silentRecoveries[androidDeviceID] != 1 {
+		t.Fatalf("Android bootstrap query must retain normal DNS health handling, writes=%d recoveries=%d", dnsWrites[androidDeviceID], silentRecoveries[androidDeviceID])
+	}
+	if ipWrites[androidDeviceID] != 1 || scoreCalls[androidDeviceID] != 1 {
+		t.Fatalf("Android bootstrap query must retain IP telemetry/scoring, IP writes=%d scores=%d", ipWrites[androidDeviceID], scoreCalls[androidDeviceID])
+	}
+}
+
+func TestDNSLogPrivateRelayRetryIsIdempotent(t *testing.T) {
+	deviceID := uuid.New()
+	studentID := uuid.New()
+	messageID := "private-relay-retry"
+	queriedAt := time.Date(2026, 8, 13, 9, 0, 0, 0, time.UTC)
+	claims := 0
+	privateWrites := []time.Time{}
+	dnsWrites := 0
+	silentRecoveries := 0
+	ipWrites := 0
+
+	oldPool := db.Pool
+	db.Pool = nil
+	t.Cleanup(func() {
+		db.Pool = oldPool
+		deviceToStudentCache.Delete(deviceID)
+	})
+	dnsReceiptCleanupMu.Lock()
+	oldCleanup := dnsReceiptLastCleanup
+	dnsReceiptLastCleanup = time.Now()
+	dnsReceiptCleanupMu.Unlock()
+	t.Cleanup(func() {
+		dnsReceiptCleanupMu.Lock()
+		dnsReceiptLastCleanup = oldCleanup
+		dnsReceiptCleanupMu.Unlock()
+	})
+
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			switch {
+			case strings.Contains(sql, "SELECT student_id, platform FROM devices"):
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*uuid.UUID) = studentID
+					*dest[1].(*string) = "ios"
+					return nil
+				}}
+			case strings.Contains(sql, "WITH claimed AS"):
+				claims++
+				if claims == 1 {
+					return &MockRow{ScanFunc: func(dest ...any) error {
+						*dest[0].(*int) = 42
+						*dest[1].(*time.Time) = queriedAt
+						return nil
+					}}
+				}
+				return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
+			case strings.Contains(sql, "FROM dns_log_receipts"):
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*int) = 42
+					*dest[1].(*uuid.UUID) = deviceID
+					*dest[2].(*string) = "mask.icloud.com"
+					*dest[3].(*bool) = false
+					*dest[4].(*time.Time) = queriedAt
+					return nil
+				}}
+			case strings.Contains(sql, "UPDATE alerts SET"):
+				silentRecoveries++
 				return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
 			default:
 				return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
 			}
 		},
 		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-			if strings.Contains(sql, "UPDATE devices SET last_ip") {
-				ipUpdates++
-			}
-			if strings.Contains(sql, "last_private_relay_attempt_at") {
-				attemptTimes = append(attemptTimes, args[0].(time.Time))
-				if !strings.Contains(sql, "platform = 'ios'") || !strings.Contains(sql, "GREATEST(COALESCE") {
-					t.Errorf("private relay update must be monotonic and iOS-only: %s", sql)
-				}
+			switch {
+			case strings.Contains(sql, "last_private_relay_attempt_at"):
+				privateWrites = append(privateWrites, args[0].(time.Time))
+			case strings.Contains(sql, "last_dns_at"):
+				dnsWrites++
+			case strings.Contains(sql, "UPDATE devices SET last_ip"):
+				ipWrites++
 			}
 			return pgconn.NewCommandTag("UPDATE 1"), nil
 		},
 	}
-	t.Cleanup(func() { db.Pool = oldPool })
-	deviceToStudentCache.Delete(deviceID)
 
-	for _, testCase := range []struct {
-		domain string
-		at     time.Time
-	}{
-		{domain: "MASK.ICLOUD.COM.", at: queriedAt},
-		{domain: "mask-h2.icloud.com", at: secondAttempt},
-	} {
-		response, err := processDnsLogEntry(context.Background(), DnsLogRequest{
-			DeviceID:  deviceID.String(),
-			Domain:    testCase.domain,
-			QueriedAt: &testCase.at,
-			Blocked:   false,
-			IP:        "203.0.113.10",
-		})
+	req := DnsLogRequest{DeviceID: deviceID.String(), Domain: "mask.icloud.com", QueriedAt: &queriedAt, IP: "176.234.202.218"}
+	for i := 0; i < 2; i++ {
+		response, err := processDnsLogEntryWithMessageID(context.Background(), req, messageID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !response.QueriedAt.Equal(testCase.at.UTC()) {
-			t.Fatalf("DNS log timestamp = %s, want %s", response.QueriedAt, testCase.at.UTC())
+		if response.ID != 42 || !response.QueriedAt.Equal(queriedAt) {
+			t.Fatalf("retry response = %+v, want log 42 at %s", response, queriedAt)
 		}
 	}
-	if len(attemptTimes) != 2 || !attemptTimes[0].Equal(queriedAt.UTC()) || !attemptTimes[1].Equal(secondAttempt.UTC()) {
-		t.Fatalf("private relay timestamps = %v, want DNS query times %s and %s", attemptTimes, queriedAt.UTC(), secondAttempt.UTC())
+
+	if claims != 2 {
+		t.Fatalf("receipt claims = %d, want one creation attempt and one duplicate lookup", claims)
 	}
-	if ipUpdates != 0 {
-		t.Fatalf("private relay attempt must not update IP telemetry or trigger scoring, got %d IP updates", ipUpdates)
+	if len(privateWrites) != 2 || !privateWrites[0].Equal(queriedAt) || !privateWrites[1].Equal(queriedAt) {
+		t.Fatalf("Private Relay retry timestamps = %v, want two idempotent writes at %s", privateWrites, queriedAt)
+	}
+	if dnsWrites != 0 || silentRecoveries != 0 || ipWrites != 0 {
+		t.Fatalf("Private Relay retry must not affect DNS health or IP telemetry: dns=%d recoveries=%d ip=%d", dnsWrites, silentRecoveries, ipWrites)
 	}
 }
 
-func TestPrivateRelayAttemptUpdateAllowsAndroidNoOpAndAdvancesLaterAttempt(t *testing.T) {
+func TestPrivateRelayAttemptUpdateAdvancesTimestampMonotonically(t *testing.T) {
 	deviceID := uuid.New()
 	first := time.Date(2026, 8, 13, 9, 0, 0, 0, time.UTC)
 	second := first.Add(time.Hour)
@@ -121,7 +292,7 @@ func TestPrivateRelayAttemptUpdateAllowsAndroidNoOpAndAdvancesLaterAttempt(t *te
 			}
 			attempts = append(attempts, args[0].(time.Time))
 			if !strings.Contains(sql, "platform = 'ios'") {
-				t.Fatalf("Private Relay detection must not update Android rows: %s", sql)
+				t.Fatalf("Private Relay update must be iOS-only: %s", sql)
 			}
 			if !iosDevice {
 				return pgconn.NewCommandTag("UPDATE 0"), nil
@@ -145,8 +316,8 @@ func TestPrivateRelayAttemptUpdateAllowsAndroidNoOpAndAdvancesLaterAttempt(t *te
 		t.Fatalf("later iOS attempt did not advance timestamp: %s", lastIOSAttempt)
 	}
 
-	// UPDATE 0 is the normal Android result; it must not turn an Android DNS
-	// event into a persistence failure or incorrectly mark the device.
+	// UPDATE 0 is the defensive SQL result for a non-iOS row. The normal DNS
+	// flow avoids this call for Android altogether, but it must remain harmless.
 	iosDevice = false
 	if err := recordPrivateRelayAttempt(context.Background(), deviceID, androidAttempt); err != nil {
 		t.Fatal(err)

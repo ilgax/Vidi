@@ -201,7 +201,7 @@ func TestEnroll_ReactivatesRemovedDeviceInPlace(t *testing.T) {
 		},
 	})
 
-	deviceToStudentCache.Store(oldDeviceID, studentID)
+	deviceToStudentCache.Store(oldDeviceID, dnsDeviceIdentity{studentID: studentID})
 	SetDevMode(oldDeviceID, true)
 	t.Cleanup(func() {
 		deviceToStudentCache.Delete(oldDeviceID)

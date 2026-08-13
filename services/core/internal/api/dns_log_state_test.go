@@ -79,7 +79,7 @@ func TestDnsLogUpdatesDNSActivityNotManagementContact(t *testing.T) {
 	var sqls []string
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			if strings.Contains(sql, "SELECT student_id FROM devices") {
+			if strings.Contains(sql, "SELECT student_id, platform FROM devices") {
 				return &MockRow{ScanFunc: func(dest ...any) error {
 					*dest[0].(*uuid.UUID) = studentID
 					return nil
@@ -148,7 +148,7 @@ func TestDnsLogRecordsActivityWithoutIP(t *testing.T) {
 	var mu sync.Mutex
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			if strings.Contains(sql, "SELECT student_id FROM devices") {
+			if strings.Contains(sql, "SELECT student_id, platform FROM devices") {
 				return &MockRow{ScanFunc: func(dest ...any) error {
 					*dest[0].(*uuid.UUID) = studentID
 					return nil

@@ -466,16 +466,26 @@
           </div>
           <div
             class="rounded-md border px-4 py-3"
-            :class="device.last_private_relay_attempt_at ? 'border-amber-200 bg-amber-50 dark:border-amber-800/40 dark:bg-amber-900/10' : ''"
+            :class="privateRelayAttemptIsRecent ? 'border-amber-200 bg-amber-50 dark:border-amber-800/40 dark:bg-amber-900/10' : ''"
           >
             <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.private_relay') }}</p>
             <p
               class="mt-1 text-sm font-bold"
-              :class="device.last_private_relay_attempt_at ? 'text-amber-700 dark:text-amber-400' : 'text-slate-700 dark:text-slate-300'"
+              :class="privateRelayAttemptIsRecent ? 'text-amber-700 dark:text-amber-400' : 'text-slate-700 dark:text-slate-300'"
             >
-              {{ device.last_private_relay_attempt_at ? $t('device_detail.ios.private_relay_attempt_detected') : $t('device_detail.ios.private_relay_no_attempt_detected') }}
+              {{
+                privateRelayAttemptState === 'recent'
+                  ? $t('device_detail.ios.private_relay_recent_attempt_detected')
+                  : privateRelayAttemptState === 'previous'
+                    ? $t('device_detail.ios.private_relay_attempt_detected_previously')
+                    : $t('device_detail.ios.private_relay_no_attempt_detected')
+              }}
             </p>
-            <p v-if="device.last_private_relay_attempt_at" class="mt-1 text-xs text-amber-700 dark:text-amber-400">
+            <p
+              v-if="device.last_private_relay_attempt_at"
+              class="mt-1 text-xs"
+              :class="privateRelayAttemptIsRecent ? 'text-amber-700 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'"
+            >
               {{ $t('device_detail.ios.private_relay_last_detected', { time: fmtDate(device.last_private_relay_attempt_at) }) }}
             </p>
           </div>
@@ -661,6 +671,7 @@ import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
 import { iosBatteryPercentage } from '../iosFormatting'
 import { deviceDisplayName } from '../deviceDisplay'
+import { privateRelayAttemptStateFor } from '../privateRelayAttempt'
 import {
   isUserSwitchSummaryForDevice,
   mergeUserSwitchLiveSummary,
@@ -783,6 +794,7 @@ const isDev = computed(() => auth.effectiveRole === 'dev')
 
 let dnsRaf: number | null = null
 let screenTimePoll: ReturnType<typeof setInterval> | null = null
+let privateRelayClock: ReturnType<typeof setInterval> | null = null
 let lastFlush = performance.now()
 const dnsBuffer: (DNSLog & { device_id: string })[] = []
 
@@ -875,6 +887,10 @@ onUnmounted(() => {
     cancelAnimationFrame(dnsRaf)
     dnsRaf = null
   }
+  if (privateRelayClock !== null) {
+    clearInterval(privateRelayClock)
+    privateRelayClock = null
+  }
   stopScreenTimePolling()
 })
 
@@ -938,6 +954,11 @@ function integrityErrorLabel(category?: string): string {
 
 const iosInfo = computed(() => device.value?.ios ?? null)
 const deviceTitle = computed(() => (device.value ? deviceDisplayName(device.value) : id))
+const privateRelayNow = ref(Date.now())
+const privateRelayAttemptState = computed(() => (
+  privateRelayAttemptStateFor(device.value?.last_private_relay_attempt_at ?? null, privateRelayNow.value)
+))
+const privateRelayAttemptIsRecent = computed(() => privateRelayAttemptState.value === 'recent')
 
 function iosStateLabel(state?: string | null): string {
   if (!state) return t('device_detail.info.none')
@@ -1408,6 +1429,7 @@ function ipTypeLabel(ipType: string | null): string {
 }
 
 onMounted(() => {
+  privateRelayClock = setInterval(() => { privateRelayNow.value = Date.now() }, 60_000)
   load()
 })
 </script>
