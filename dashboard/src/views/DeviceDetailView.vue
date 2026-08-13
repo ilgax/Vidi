@@ -690,11 +690,11 @@ interface ProtectionHealth {
 }
 interface DeviceIntegrity {
   state: 'trusted' | 'untrusted' | 'unavailable' | 'unknown'
-  app_recognition_verdict?: string
+  app_recognition_verdict?: string | null
   device_integrity_verdicts?: string[]
   version_code?: number
-  last_attempted_at?: string
-  last_success_at?: string
+  last_attempted_at?: string | null
+  last_success_at?: string | null
   last_error_category?: string
   last_error_message?: string
 }
@@ -910,8 +910,8 @@ function integrityStateColor(state: string): string {
   return cls
 }
 
-function appRecognitionLabel(verdict?: string): string {
-  if (!verdict) return t('device_detail.integrity.app_recognition.')
+function appRecognitionLabel(verdict?: string | null): string {
+  if (!verdict) return t('device_detail.integrity.app_recognition.UNKNOWN')
   return t(`device_detail.integrity.app_recognition.${verdict}`)
 }
 

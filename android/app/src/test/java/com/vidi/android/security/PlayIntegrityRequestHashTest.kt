@@ -15,6 +15,7 @@ class PlayIntegrityRequestHashTest {
 
     private val deviceId = "123e4567-e89b-12d3-a456-426614174000"
     private val challenge = "abc-123-challenge"
+    private val goldenHash = "af106d3610f161d49a544821efc297a141dd46e92e03d2d04a2efbd1bb7ac047"
 
     @Test
     fun canonicalMessageMatchesCoreGoldenFormat() {
@@ -31,6 +32,7 @@ class PlayIntegrityRequestHashTest {
     fun digestIsHexSha256OfCanonicalMessage() {
         val hash = PlayIntegrityRequestHash.compute(deviceId, challenge)
         assertEquals(PlayIntegrityRequestHash.DIGEST_HEX_LENGTH, hash.length)
+        assertEquals(goldenHash, hash)
 
         val manual = MessageDigest.getInstance("SHA-256")
             .digest(
@@ -39,6 +41,16 @@ class PlayIntegrityRequestHashTest {
             )
             .joinToString("") { "%02x".format(it) }
         assertEquals(manual, hash)
+    }
+
+    @Test
+    fun signedDeviceCredentialDoesNotProduceTheCanonicalDeviceHash() {
+        val signedCredential = "v1.$deviceId.example-signature"
+
+        assertNotEquals(
+            PlayIntegrityRequestHash.compute(deviceId, challenge),
+            PlayIntegrityRequestHash.compute(signedCredential, challenge),
+        )
     }
 
     @Test

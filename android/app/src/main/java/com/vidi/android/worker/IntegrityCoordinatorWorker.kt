@@ -12,6 +12,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.vidi.android.data.api.ApiClient
+import com.vidi.android.data.api.IntegrityChallengeResponse
 import com.vidi.android.data.api.IntegrityVerifyRequest
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.security.PlayIntegrityClient
@@ -43,10 +44,27 @@ internal object IntegrityWorkPolicy {
 }
 
 /**
+ * Binds an integrity token to the canonical device UUID authenticated by Core
+ * when it issued the challenge. The stored v1 signed device credential is
+ * deliberately opaque authentication data and must never be hashed here.
+ */
+internal object IntegrityRequestBinding {
+    fun computeRequestHash(challengeResponse: IntegrityChallengeResponse): String? {
+        if (challengeResponse.challenge.isBlank() || challengeResponse.device_id.isBlank()) {
+            return null
+        }
+        return PlayIntegrityRequestHash.compute(
+            challengeResponse.device_id,
+            challengeResponse.challenge,
+        )
+    }
+}
+
+/**
  * IntegrityCoordinator runs the server-verified Play Integrity flow
  * independently of the 15-minute heartbeat:
  *
- *  1. fetch a fresh one-time challenge from Core (device-bound)
+ *  1. fetch a fresh one-time challenge and authenticated canonical UUID from Core
  *  2. compute the canonical request hash (device + challenge)
  *  3. request a Standard Play Integrity token bound to that hash
  *  4. submit the opaque token + challenge to Core, which decodes and verifies
@@ -77,9 +95,8 @@ class IntegrityCoordinatorWorker(
             ApiClient.api.getIntegrityChallenge().body()?.data
         }.getOrNull() ?: return Result.retry()
         val challenge = challengeResponse.challenge
-        if (challenge.isBlank()) return Result.retry()
-
-        val requestHash = PlayIntegrityRequestHash.compute(deviceId, challenge)
+        val requestHash = IntegrityRequestBinding.computeRequestHash(challengeResponse)
+            ?: return Result.retry()
         val tokenResult = integrityClient.requestToken(requestHash)
         val token = (tokenResult as? PlayIntegrityResult.Token)?.token
             ?: return Result.retry() // unavailable or failed; try next periodic run

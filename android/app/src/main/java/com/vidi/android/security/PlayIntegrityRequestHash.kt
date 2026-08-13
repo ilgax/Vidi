@@ -55,8 +55,8 @@ object PlayIntegrityRequestHash {
     }
 
     /**
-     * Normalizes a device UUID string to lowercase canonical form. The id can
-     * come from the enrollment response (already lowercase) but we normalize
+     * Normalizes a device UUID string to lowercase canonical form. The UUID
+     * comes from Core's authenticated integrity challenge response; normalize
      * defensively so the hash is stable regardless of source casing.
      */
     fun normalizeDeviceId(raw: String): String {

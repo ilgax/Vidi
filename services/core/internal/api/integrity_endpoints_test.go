@@ -86,8 +86,12 @@ func TestHandleIntegrityChallengeIssuesDeviceBound(t *testing.T) {
 	withSecrets(t)
 	t.Cleanup(integrity.ClearChallengesForTests)
 	deviceID := uuid.New()
+	clientClaimedDeviceID := uuid.New()
 
-	req := authRequest(http.MethodPost, "/api/mdm/integrity/challenge", "", deviceID)
+	// The body must not choose the UUID used for request-hash binding. The
+	// endpoint derives it solely from the signed credential in the header.
+	req := authRequest(http.MethodPost, "/api/mdm/integrity/challenge",
+		`{"device_id":"`+clientClaimedDeviceID.String()+`"}`, deviceID)
 	w := httptest.NewRecorder()
 	HandleIntegrityChallenge(w, req)
 	if w.Code != http.StatusOK {
@@ -97,6 +101,7 @@ func TestHandleIntegrityChallengeIssuesDeviceBound(t *testing.T) {
 		Data struct {
 			Challenge        string `json:"challenge"`
 			ExpiresInSeconds int    `json:"expires_in_seconds"`
+			DeviceID         string `json:"device_id"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
@@ -107,6 +112,12 @@ func TestHandleIntegrityChallengeIssuesDeviceBound(t *testing.T) {
 	}
 	if resp.Data.ExpiresInSeconds != 120 {
 		t.Fatalf("expected 120s expiry, got %d", resp.Data.ExpiresInSeconds)
+	}
+	if resp.Data.DeviceID != deviceID.String() {
+		t.Fatalf("challenge device_id = %q, want authenticated UUID %q", resp.Data.DeviceID, deviceID)
+	}
+	if resp.Data.DeviceID == clientClaimedDeviceID.String() {
+		t.Fatal("challenge response trusted a client-supplied device_id")
 	}
 
 	// The challenge must be consumable only by the same device.

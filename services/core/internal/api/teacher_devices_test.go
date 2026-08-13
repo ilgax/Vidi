@@ -326,6 +326,8 @@ func TestListDevices_PartialIntegrityData_DoesNotFail(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), `"state":"unavailable"`)
 	assert.Contains(t, rec.Body.String(), `"last_attempted_at"`)
+	assert.NotContains(t, rec.Body.String(), `"last_success_at"`)
+	assert.NotContains(t, rec.Body.String(), "0001-01-01")
 }
 
 func TestListDevices_PopulatedIntegrityData_ReturnsExpectedResponse(t *testing.T) {
@@ -368,6 +370,7 @@ func TestListDevices_PopulatedIntegrityData_ReturnsExpectedResponse(t *testing.T
 	assert.Contains(t, body, `"app_recognition_verdict":"PLAY_RECOGNIZED"`)
 	assert.Contains(t, body, `"device_integrity_verdicts":["MEETS_DEVICE_INTEGRITY","MEETS_BASIC_INTEGRITY"]`)
 	assert.Contains(t, body, `"version_code":1100`)
+	assert.Contains(t, body, `"last_success_at":"2026-08-08T12:00:05Z"`)
 	assert.Contains(t, body, `"last_error_category":"none"`)
 }
 
