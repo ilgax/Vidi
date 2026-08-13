@@ -17,11 +17,12 @@ import (
 // exclusive devices.status column:
 //
 //	management_status: online | offline        (last_management_checkin)
-//	dns_status:        active | silent | unknown  (last_dns_at)
+//	dns_status:        active | silent | degraded | unknown
 //
-// devices.status continues to carry the risk signal (silent /
-// vpn_suspected) and the explicit removal state (removed). Timeouts never
-// write 'removed'; only explicit removal flows do.
+// Enrollment removal is represented by devices.removed_at. DNS silence and
+// VPN suspicion are represented by derived state and alerts; they never use
+// devices.status. The legacy column remains physically present only for
+// rollback compatibility and is not a production source of truth.
 
 const (
 	managementStatusOnline  = "online"

@@ -892,12 +892,12 @@ func TestHandleMdmEvent_CommandResult_ValidFixture(t *testing.T) {
 	old := db.Pool
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			if strings.Contains(sql, "SELECT id, student_id, platform, status") {
+			if strings.Contains(sql, "SELECT id, student_id, platform, removed_at") {
 				return &MockRow{ScanFunc: func(dest ...any) error {
 					*dest[0].(*uuid.UUID) = deviceID
 					*dest[1].(*uuid.UUID) = studentID
 					*dest[2].(*string) = "ios"
-					*dest[3].(*string) = "active"
+					*dest[3].(**time.Time) = nil
 					return nil
 				}}
 			}

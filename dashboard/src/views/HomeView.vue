@@ -325,6 +325,10 @@ interface Device {
   student_id: string
   name: string | null
   udid: string
+  enrollment_status: 'enrolled' | 'removed'
+  management_status: 'online' | 'offline'
+  dns_status: 'active' | 'silent' | 'degraded' | 'unknown'
+  vpn_suspected: boolean
 }
 
 interface Student {

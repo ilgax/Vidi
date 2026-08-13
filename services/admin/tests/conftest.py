@@ -44,6 +44,7 @@ def make_device(device_id, student_id, **kwargs):
         "udid": str(device_id),
         "platform": "ios",
         "status": "active",
+        "removed_at": None,
         "last_checkin": datetime.now(UTC),
         "enrolled_at": datetime.now(UTC),
         "grace_period_mins": 10,
@@ -55,6 +56,11 @@ def make_device(device_id, student_id, **kwargs):
         "last_ip_type": None,
     }
     defaults.update(kwargs)
+    # Existing admin fixtures historically expressed removal through the
+    # rollback-only status column. Keep those fixtures representative of the
+    # Phase 1 schema while production code uses removed_at.
+    if defaults["removed_at"] is None and defaults["status"] == "removed":
+        defaults["removed_at"] = datetime.now(UTC)
     return Device(**defaults)
 
 

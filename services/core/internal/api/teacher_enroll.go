@@ -92,17 +92,17 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 		}
 
 		var existingDeviceID, existingStudentID uuid.UUID
-		var existingStatus string
+		var existingRemovedAt *time.Time
 		existingErr := executor.QueryRow(ctx,
-			`SELECT id, student_id, status
+			`SELECT id, student_id, removed_at
 			 FROM devices
 			 WHERE udid = $1
 			 FOR UPDATE`, udid,
-		).Scan(&existingDeviceID, &existingStudentID, &existingStatus)
+		).Scan(&existingDeviceID, &existingStudentID, &existingRemovedAt)
 		switch {
 		case existingErr == nil:
-			slog.Info("device enrollment found existing device", "udid", udid, "device_id", existingDeviceID, "status", existingStatus, "request_id", requestID)
-			if existingStatus != "removed" {
+			slog.Info("device enrollment found existing device", "udid", udid, "device_id", existingDeviceID, "removed_at", existingRemovedAt, "request_id", requestID)
+			if existingRemovedAt == nil {
 				return errEnrollmentDeviceConflict
 			}
 			if existingStudentID != studentID {
@@ -119,7 +119,7 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 				     model = $3,
 				     os_version = $4,
 				     push_token = $5,
-				     status = 'active',
+				     removed_at = NULL,
 				     enrolled_at = $6,
 				     last_checkin = NULL,
 				     last_ip = NULL,
@@ -144,7 +144,7 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 				 WHERE id = $7
 				   AND student_id = $8
 				   AND udid = $9
-				   AND status = 'removed'`,
+				   AND removed_at IS NOT NULL`,
 				body.Platform, body.Name, body.Model, body.OsVersion, body.PushToken,
 				now, existingDeviceID, studentID, udid,
 			)
@@ -261,17 +261,18 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 
 	// Return the device record with the signed token as its ID.
 	resp := deviceResponse{
-		ID:              signedToken,
-		StudentID:       studentID.String(),
-		UDID:            udid,
-		Platform:        body.Platform,
-		Name:            body.Name,
-		Model:           body.Model,
-		OsVersion:       body.OsVersion,
-		PushToken:       nil,
-		Status:          "active",
-		EnrolledAt:      now,
-		GracePeriodMins: 20,
+		ID:               signedToken,
+		StudentID:        studentID.String(),
+		UDID:             udid,
+		Platform:         body.Platform,
+		Name:             body.Name,
+		Model:            body.Model,
+		OsVersion:        body.OsVersion,
+		PushToken:        nil,
+		Status:           "enrolled",
+		EnrollmentStatus: "enrolled",
+		EnrolledAt:       now,
+		GracePeriodMins:  20,
 	}
 	writeJSON(w, http.StatusCreated, resp)
 }

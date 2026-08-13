@@ -79,9 +79,9 @@ class HeartbeatWorker(
             when (checkinOutcomeFor(response.code(), response.isSuccessful)) {
                 CheckinOutcome.SUCCESS -> {
                     val data = response.body()?.data
-                    val status = data?.status
-                    if (status != null) {
-                        deviceStore.saveStatus(status)
+                    val dnsStatus = data?.dns_status
+                    if (dnsStatus != null) {
+                        deviceStore.saveDnsStatus(dnsStatus)
                     }
                     data?.let { deviceStore.saveDevPortalBlocked(it.dev_portal_blocked) }
                     data?.app_block_policy?.let { policy ->

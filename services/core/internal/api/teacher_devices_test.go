@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -30,34 +31,74 @@ func deviceScanFn(id, studentID uuid.UUID) func(...any) error {
 		*dest[1].(*uuid.UUID) = studentID
 		*dest[2].(*string) = "udid-123"
 		*dest[3].(*string) = "android"
-		*dest[4].(**string) = nil    // name
-		*dest[5].(**string) = nil    // model
-		*dest[6].(**string) = nil    // os_version
-		*dest[7].(**time.Time) = nil // last_checkin (deprecated alias)
-		*dest[8].(**time.Time) = nil // last_management_checkin
-		*dest[9].(**time.Time) = nil // last_dns_at
-		*dest[10].(**string) = nil   // last_ip
-		*dest[11].(**string) = nil   // last_asn
-		*dest[12].(**string) = nil   // last_ip_type
-		*dest[13].(*int) = 20        // grace_period_mins (deprecated)
-		*dest[14].(*string) = "active"
-		*dest[15].(*bool) = false     // dev_portal_blocked
-		*dest[16].(**string) = nil    // push_token
-		*dest[17].(**time.Time) = nil // locked_until
-		*dest[18].(**string) = nil    // lock_message
-		*dest[19].(**string) = nil    // lock_image_url
-		*dest[20].(*int64) = 0        // lock_revision
-		*dest[21].(*[]byte) = nil     // protection_health
-		*dest[22].(**time.Time) = nil // protection_health_reported_at
-		*dest[23].(*time.Time) = time.Now()
-		*dest[24].(**string) = nil    // integrity_state
-		*dest[25].(*[]byte) = nil     // integrity_verdict_json (JSONB)
-		*dest[26].(**time.Time) = nil // integrity_last_attempted_at
-		*dest[27].(**time.Time) = nil // integrity_last_success_at
-		*dest[28].(**string) = nil    // integrity_last_error_category
-		*dest[29].(**string) = nil    // integrity_last_error_message
-		*dest[30].(**time.Time) = nil // dns_monitoring_resumed_at
+		*dest[4].(**string) = nil     // name
+		*dest[5].(**string) = nil     // model
+		*dest[6].(**string) = nil     // os_version
+		*dest[7].(**time.Time) = nil  // last_checkin (deprecated alias)
+		*dest[8].(**time.Time) = nil  // last_management_checkin
+		*dest[9].(**time.Time) = nil  // last_dns_at
+		*dest[10].(**string) = nil    // last_ip
+		*dest[11].(**string) = nil    // last_asn
+		*dest[12].(**string) = nil    // last_ip_type
+		*dest[13].(*int) = 20         // grace_period_mins (deprecated)
+		*dest[14].(**time.Time) = nil // removed_at
+		*dest[15].(*bool) = false     // unresolved vpn_suspected alert
+		*dest[16].(*bool) = false     // dev_portal_blocked
+		*dest[17].(**string) = nil    // push_token
+		*dest[18].(**time.Time) = nil // locked_until
+		*dest[19].(**string) = nil    // lock_message
+		*dest[20].(**string) = nil    // lock_image_url
+		*dest[21].(*int64) = 0        // lock_revision
+		*dest[22].(*[]byte) = nil     // protection_health
+		*dest[23].(**time.Time) = nil // protection_health_reported_at
+		*dest[24].(*time.Time) = time.Now()
+		*dest[25].(**string) = nil    // integrity_state
+		*dest[26].(*[]byte) = nil     // integrity_verdict_json (JSONB)
+		*dest[27].(**time.Time) = nil // integrity_last_attempted_at
+		*dest[28].(**time.Time) = nil // integrity_last_success_at
+		*dest[29].(**string) = nil    // integrity_last_error_category
+		*dest[30].(**string) = nil    // integrity_last_error_message
+		*dest[31].(**time.Time) = nil // dns_monitoring_resumed_at
 		return nil
+	}
+}
+
+func TestScanDeviceSerializesIndependentStates(t *testing.T) {
+	base := deviceScanFn(uuid.New(), uuid.New())
+	oldManagement := time.Now().Add(-49 * time.Hour)
+	recentDNS := time.Now().Add(-5 * time.Minute)
+	scan := func(dest ...any) error {
+		if err := base(dest...); err != nil {
+			return err
+		}
+		*dest[8].(**time.Time) = &oldManagement
+		*dest[9].(**time.Time) = &recentDNS
+		*dest[15].(*bool) = true
+		return nil
+	}
+
+	device, err := scanDevice(&MockRow{ScanFunc: scan})
+	if err != nil {
+		t.Fatalf("scanDevice returned an error: %v", err)
+	}
+	if device.EnrollmentStatus != "enrolled" || device.Status != "enrolled" {
+		t.Fatalf("enrollment state = %q/%q, want enrolled", device.EnrollmentStatus, device.Status)
+	}
+	if device.ManagementStatus != managementStatusOffline {
+		t.Fatalf("management status = %q, want offline", device.ManagementStatus)
+	}
+	if device.DNSStatus != dnsStatusActive {
+		t.Fatalf("DNS status = %q, want active", device.DNSStatus)
+	}
+	if !device.VPNSuspected {
+		t.Fatal("expected unresolved VPN alert to serialize as risk")
+	}
+	payload, err := json.Marshal(device)
+	if err != nil {
+		t.Fatalf("marshal device response: %v", err)
+	}
+	if strings.Contains(string(payload), `"status":"silent"`) || strings.Contains(string(payload), `"status":"vpn_suspected"`) {
+		t.Fatalf("legacy status alias leaked a health/risk state: %s", payload)
 	}
 }
 
@@ -78,22 +119,22 @@ func withIntegrity(base func(...any) error, v integrityScanValues) func(...any) 
 			return err
 		}
 		if v.state != nil {
-			*dest[24].(**string) = v.state
+			*dest[25].(**string) = v.state
 		}
 		if v.verdictJSON != nil {
-			*dest[25].(*[]byte) = v.verdictJSON
+			*dest[26].(*[]byte) = v.verdictJSON
 		}
 		if v.lastAttemptedAt != nil {
-			*dest[26].(**time.Time) = v.lastAttemptedAt
+			*dest[27].(**time.Time) = v.lastAttemptedAt
 		}
 		if v.lastSuccessAt != nil {
-			*dest[27].(**time.Time) = v.lastSuccessAt
+			*dest[28].(**time.Time) = v.lastSuccessAt
 		}
 		if v.lastErrorCategory != nil {
-			*dest[28].(**string) = v.lastErrorCategory
+			*dest[29].(**string) = v.lastErrorCategory
 		}
 		if v.lastErrorMessage != nil {
-			*dest[29].(**string) = v.lastErrorMessage
+			*dest[30].(**string) = v.lastErrorMessage
 		}
 		return nil
 	}
@@ -398,7 +439,7 @@ func TestGetDevice_OK_Dev(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), devID.String())
 	// Independent signals must be present: management and DNS are derived
-	// from separate timestamps and serialize alongside the legacy status.
+	// from separate timestamps and serialize alongside enrollment state.
 	assert.Contains(t, rec.Body.String(), `"management_status"`)
 	assert.Contains(t, rec.Body.String(), `"dns_status"`)
 	assert.Contains(t, rec.Body.String(), `"last_management_checkin"`)

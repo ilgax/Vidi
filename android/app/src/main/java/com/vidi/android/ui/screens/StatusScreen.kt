@@ -63,7 +63,7 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
     val deviceStore = remember { DeviceStore(context) }
     
     val deviceId by deviceStore.deviceIdFlow.collectAsState(initial = null)
-    val status by deviceStore.statusFlow.collectAsState(initial = "unknown")
+    val dnsStatus by deviceStore.dnsStatusFlow.collectAsState(initial = "unknown")
     val devPortalBlocked by deviceStore.devPortalBlockedFlow.collectAsState(initial = false)
     val vpnConnected by VidiVpnService.connectionState.collectAsState()
     
@@ -266,11 +266,11 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
                     if (!vpnConnected) {
                         Color.Gray to stringResource(R.string.status_monitoring_paused)
                     } else {
-                        when (status) {
+                        when (dnsStatus) {
                             "active" -> Color(0xFF4CAF50) to stringResource(R.string.status_active)
                             "silent" -> Color(0xFFFFC107) to stringResource(R.string.status_silent)
-                            "vpn_suspected" -> Color(0xFFF44336) to stringResource(R.string.status_flagged)
-                            else -> Color(0xFF4CAF50) to stringResource(R.string.status_monitoring)
+                            "degraded" -> Color(0xFFF44336) to stringResource(R.string.status_degraded)
+                            else -> Color.Gray to stringResource(R.string.status_monitoring)
                         }
                     }
 

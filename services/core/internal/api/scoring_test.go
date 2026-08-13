@@ -13,7 +13,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestEnvIntDefault(t *testing.T) {
@@ -209,42 +208,45 @@ func TestScoreCheckinNilIPInfo(t *testing.T) {
 	}
 }
 
-func TestRecoverSilentDeviceRestoresActiveStatus(t *testing.T) {
+func TestRecoverSilentDeviceResolvesAlertWithoutStatusMutation(t *testing.T) {
 	origPool := db.Pool
 	defer func() { db.Pool = origPool }()
 
-	var statusUpdate string
+	var queries []string
 	db.Pool = &MockDB{
-		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
-			statusUpdate = sql
-			return pgconn.NewCommandTag("UPDATE 1"), nil
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			queries = append(queries, sql)
+			return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
 		},
-		queryRowScanFn: func(_ ...any) error { return pgx.ErrNoRows },
 	}
 
 	recoverSilentDevice(context.Background(), uuid.New(), uuid.New())
-	if !strings.Contains(statusUpdate, "status = 'active'") {
-		t.Fatalf("expected silent recovery to restore active status, query: %s", statusUpdate)
+	if len(queries) != 1 || !strings.Contains(queries[0], "type = 'silent'") {
+		t.Fatalf("expected silent recovery to resolve the silent alert, queries: %v", queries)
+	}
+	if strings.Contains(strings.Join(queries, "\n"), "UPDATE devices") {
+		t.Fatal("silent recovery must not mutate devices.status")
 	}
 }
 
-func TestRecoverVPNDeviceRestoresActiveStatus(t *testing.T) {
+func TestRecoverVPNDeviceResolvesAlertWithoutStatusMutation(t *testing.T) {
 	origPool := db.Pool
 	defer func() { db.Pool = origPool }()
 
-	var statusUpdate string
+	var queries []string
 	db.Pool = &MockDB{
-		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
-			statusUpdate = sql
-			return pgconn.NewCommandTag("UPDATE 1"), nil
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			queries = append(queries, sql)
+			return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
 		},
-		queryRowScanFn: func(_ ...any) error { return pgx.ErrNoRows },
 	}
 
 	recoverVPNDevice(context.Background(), uuid.New(), uuid.New())
-	if !strings.Contains(statusUpdate, "status = 'vpn_suspected'") ||
-		!strings.Contains(statusUpdate, "status = 'active'") {
-		t.Fatalf("expected VPN recovery to restore active status, query: %s", statusUpdate)
+	if len(queries) != 1 || !strings.Contains(queries[0], "type = 'vpn_suspected'") {
+		t.Fatalf("expected VPN recovery to resolve the VPN alert, queries: %v", queries)
+	}
+	if strings.Contains(strings.Join(queries, "\n"), "UPDATE devices") {
+		t.Fatal("VPN recovery must not mutate devices.status")
 	}
 }
 

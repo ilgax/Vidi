@@ -115,7 +115,7 @@ class DeviceStore internal constructor(
 
     companion object {
         val DEVICE_ID = stringPreferencesKey("device_id")
-        val STATUS = stringPreferencesKey("status")
+        val DNS_STATUS = stringPreferencesKey("dns_status")
         val PUSH_TOKEN = stringPreferencesKey("push_token")
         val LOCKED_UNTIL = stringPreferencesKey("locked_until")
         val LOCK_IMAGE_URL = stringPreferencesKey("lock_image_url")
@@ -135,7 +135,7 @@ class DeviceStore internal constructor(
     }
 
     val deviceIdFlow: Flow<String?> = dataStore.data.map { it[DEVICE_ID] }
-    val statusFlow: Flow<String?> = dataStore.data.map { it[STATUS] }
+    val dnsStatusFlow: Flow<String?> = dataStore.data.map { it[DNS_STATUS] }
     val pushTokenFlow: Flow<String?> = dataStore.data.map { it[PUSH_TOKEN] }
     val lockedUntilFlow: Flow<String?> = dataStore.data.map { it[LOCKED_UNTIL] }
     val lockImageUrlFlow: Flow<String?> = dataStore.data.map { it[LOCK_IMAGE_URL] }
@@ -163,16 +163,16 @@ class DeviceStore internal constructor(
     internal val appBlockAttemptsFlow: Flow<List<AppBlockAttempt>> =
         dataStore.data.map { preferences -> AppBlockAttemptLedger.decode(preferences[APP_BLOCK_ATTEMPTS]) }
 
-    suspend fun saveDeviceData(deviceId: String, status: String) {
+    suspend fun saveDeviceData(deviceId: String) {
         dataStore.edit { prefs ->
             prefs[DEVICE_ID] = deviceId
-            prefs[STATUS] = status
+            prefs[DNS_STATUS] = "unknown"
         }
     }
 
-    suspend fun saveStatus(status: String) {
+    suspend fun saveDnsStatus(status: String) {
         dataStore.edit { prefs ->
-            prefs[STATUS] = status
+            prefs[DNS_STATUS] = status
         }
     }
 

@@ -97,7 +97,7 @@ async def get_metrics(
     total_devices = devices_result.scalar_one()
 
     active_result = await session.execute(
-        select(func.count()).select_from(Device).where(Device.status == "active")
+        select(func.count()).select_from(Device).where(Device.removed_at.is_(None))
     )
     active_devices = active_result.scalar_one()
 

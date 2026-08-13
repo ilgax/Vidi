@@ -35,7 +35,8 @@
               <span v-if="device.management_status === 'offline'" class="badge-gray">{{ $t('app.management.offline') }}</span>
               <span v-else class="badge-green">{{ $t('app.management.online') }}</span>
               <span :class="dnsStatusBadge(device.dns_status)">{{ dnsStatusLabel(device.dns_status) }}</span>
-              <span :class="statusBadge(device.status)">{{ deviceStatusLabel(device.status) }}</span>
+              <span v-if="device.vpn_suspected" class="badge-red">{{ $t('app.risk.vpn_suspected') }}</span>
+              <span v-if="device.enrollment_status === 'removed'" class="badge-gray">{{ $t('app.enrollment.removed') }}</span>
             </div>
         </div>
         <dl class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-5 text-sm pt-2">
@@ -150,7 +151,7 @@
 
       <!-- Permanent cleanup is intentionally separate from teacher unenroll. -->
       <section
-        v-if="isDev && device.status === 'removed'"
+        v-if="isDev && device.enrollment_status === 'removed'"
         class="bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/50 shadow-sm rounded-md p-5 md:p-6 space-y-3"
       >
         <div>
@@ -664,9 +665,10 @@ interface Device {
   name: string | null; model: string | null; os_version: string | null
   last_checkin: string | null; last_management_checkin: string | null; last_dns_at: string | null
   last_ip: string | null; last_asn: string | null
-  last_ip_type: string | null; status: string
+  last_ip_type: string | null; enrollment_status: 'enrolled' | 'removed'
   management_status: 'online' | 'offline'
   dns_status: 'active' | 'silent' | 'degraded' | 'unknown'
+  vpn_suspected: boolean
   enrolled_at: string
   dev_portal_blocked?: boolean
   locked_until: string | null
@@ -1372,20 +1374,6 @@ function dnsStatusBadge(status: string): string {
 
 function dnsStatusLabel(status: string): string {
   return t(`app.dns_status.${status}`, status)
-}
-
-function statusBadge(status: string): string {
-  const map: Record<string, string> = {
-    active: 'badge-green',
-    silent: 'badge-yellow',
-    vpn_suspected: 'badge-red',
-    removed: 'badge-gray',
-  }
-  return map[status] ?? 'badge-gray'
-}
-
-function deviceStatusLabel(status: string): string {
-  return t(`app.device_status.${status}`, status)
 }
 
 function alertTypeBadge(type: string): string {

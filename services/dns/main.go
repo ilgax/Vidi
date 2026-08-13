@@ -174,7 +174,7 @@ type deviceAuthEntry struct {
 // device must exist and must not be explicitly removed. offline, silent, and
 // vpn_suspected devices remain authorized — only explicit removal revokes
 // DNS access.
-const deviceAuthSQL = "SELECT EXISTS(SELECT 1 FROM devices WHERE id = $1 AND status <> 'removed')"
+const deviceAuthSQL = "SELECT EXISTS(SELECT 1 FROM devices WHERE id = $1 AND removed_at IS NULL)"
 
 // deviceAuthLookup is an indirection seam so unit tests can exercise the
 // authorization policy without a live PostgreSQL pool. Production always
@@ -198,7 +198,7 @@ func deviceAuthorized(ctx context.Context, deviceID string) (bool, error) {
 // used by production (deviceAuthLookup) and by unit tests.
 //
 // Result contract:
-//   - (true, nil)  -> AUTHORIZED (device exists, status <> 'removed')
+//   - (true, nil)  -> AUTHORIZED (device exists, removed_at IS NULL)
 //   - (false, nil) -> UNAUTHORIZED (device missing or removed)
 //   - (false, err) -> BACKEND ERROR (authorization DB query failed)
 //

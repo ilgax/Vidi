@@ -333,7 +333,7 @@ if check_response("POST /api/mdm/enroll returns 200", r, 200):
     device = r.json().get("data", {})
     check("platform is ios", device.get("platform") == "ios")
     check("name matches", device.get("name") == "Test iPad")
-    check("status is active", device.get("status") == "active")
+    check("enrollment status is enrolled", device.get("enrollment_status") == "enrolled")
     enrolled_device_id = device.get("id")
 else:
     enrolled_device_id = None
@@ -520,7 +520,7 @@ if check_response("PUT /api/teacher/devices/{id} returns 200", r, 200):
     d = r.json().get("data", {})
     check("name updated", d.get("name") == "Updated iPad")
     check("management_status present", d.get("management_status") in ("online", "offline"))
-    check("dns_status present", d.get("dns_status") in ("active", "silent", "unknown"))
+    check("dns_status present", d.get("dns_status") in ("active", "silent", "degraded", "unknown"))
 
 r = client.get("/api/teacher/devices/00000000-0000-0000-0000-999999999999", headers=auth_headers)
 check_response("GET /api/teacher/devices unknown returns 404", r, 404)
@@ -841,7 +841,8 @@ if android_id:
     )
     if check_response("POST /api/mdm/checkin returns 200", r, 200):
         data = r.json().get("data", {})
-        check("status is active", data.get("status") == "active")
+        check("enrollment status is enrolled", data.get("enrollment_status") == "enrolled")
+        check("DNS status is derived", data.get("dns_status") in {"active", "silent", "degraded", "unknown"})
         check("commands is a list", isinstance(data.get("commands"), list))
 
     # Verify device update in DB

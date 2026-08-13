@@ -64,7 +64,7 @@ async def _mark_student_devices_removed(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:student_id, 0))"),
         {"student_id": str(student_id)},
     )
-    # Lock the device rows before changing status or creating the terminal
+    # Lock the device rows before changing enrollment state or creating the terminal
     # alert. Core's single-device removal transition takes the same row lock,
     # so a concurrent teacher/MDM removal cannot create a second unresolved
     # removed alert for one device.
@@ -73,10 +73,12 @@ async def _mark_student_devices_removed(
     )
     for device_id in locked_devices.scalars().all():
         await _invalidate_core_device_cache(device_id)
+    # removed_at is canonical. Keep the legacy terminal value only as a
+    # rollback mirror for an older binary; current readers ignore it.
     await session.execute(
         update(Device)
         .where(Device.student_id == student_id)
-        .values(status="removed")
+        .values(removed_at=func.now(), status="removed")
     )
     await session.execute(
         update(Alert)
@@ -286,7 +288,7 @@ async def purge_student(
         select(Device).where(Device.student_id == student_id).with_for_update()
     )
     devices = device_result.scalars().all()
-    active_devices = [device for device in devices if device.status != "removed"]
+    active_devices = [device for device in devices if device.removed_at is None]
     if active_devices:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

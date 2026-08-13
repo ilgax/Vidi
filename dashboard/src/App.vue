@@ -1,5 +1,5 @@
 <template>
-  <div v-if="showNav" class="flex h-screen bg-slate-50 dark:bg-slate-900">
+  <div v-if="showNav" class="flex min-h-screen bg-slate-50 dark:bg-slate-900">
     <!-- Mobile overlay -->
     <div
       v-if="sidebarOpen"
@@ -9,7 +9,7 @@
 
     <!-- Sidebar -->
     <aside
-      class="fixed lg:static inset-y-0 left-0 z-50 w-64 lg:w-56 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col shrink-0 transition-transform lg:translate-x-0 shadow-lg lg:shadow-none"
+      class="fixed inset-y-0 left-0 z-50 w-64 lg:sticky lg:top-0 lg:inset-y-auto lg:h-screen lg:w-56 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col shrink-0 transition-transform lg:translate-x-0 shadow-lg lg:shadow-none"
       :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full'"
     >
       <div class="px-5 py-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
@@ -74,7 +74,7 @@
     </aside>
 
     <!-- Main content -->
-    <main class="flex-1 overflow-y-auto">
+    <main class="min-w-0 flex-1">
       <!-- Impersonation banner -->
       <div v-if="auth.impersonateUser" class="bg-amber-50 dark:bg-amber-900/30 border-b border-amber-200 dark:border-amber-800 px-6 py-3 flex flex-wrap gap-2 items-center justify-between text-sm shadow-sm">
         <span class="text-amber-800 dark:text-amber-300">

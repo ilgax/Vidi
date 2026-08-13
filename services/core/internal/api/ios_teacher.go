@@ -100,7 +100,7 @@ func attachIOSStatus(ctx context.Context, d *deviceResponse) {
 	} else {
 		ios.DNSState = dnsStateForActivity(activity, graceInfo, time.Now())
 	}
-	if d.Status == "removed" {
+	if d.EnrollmentStatus == "removed" {
 		ios.MdmState = "removed"
 		ios.ManagementRemoved = true
 	}

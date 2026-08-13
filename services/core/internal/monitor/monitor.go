@@ -66,7 +66,6 @@ type deviceRow struct {
 	enrolledAt            time.Time
 	pushToken             *string
 	studentID             uuid.UUID
-	status                string
 }
 
 func runMonitorTask(ctx context.Context) {
@@ -76,7 +75,7 @@ func runMonitorTask(ctx context.Context) {
 	}
 
 	rows, err := db.Pool.Query(ctx,
-		"SELECT id, udid, platform, last_management_checkin, enrolled_at, push_token, student_id, status FROM devices WHERE status != 'removed'",
+		"SELECT id, udid, platform, last_management_checkin, enrolled_at, push_token, student_id FROM devices WHERE removed_at IS NULL",
 	)
 	if err != nil {
 		slog.Error("monitor: fetch devices failed", "err", err)
@@ -89,7 +88,7 @@ func runMonitorTask(ctx context.Context) {
 	var devices []deviceRow
 	for rows.Next() {
 		var d deviceRow
-		if err := rows.Scan(&d.id, &d.udid, &d.platform, &d.lastManagementCheckin, &d.enrolledAt, &d.pushToken, &d.studentID, &d.status); err != nil {
+		if err := rows.Scan(&d.id, &d.udid, &d.platform, &d.lastManagementCheckin, &d.enrolledAt, &d.pushToken, &d.studentID); err != nil {
 			continue
 		}
 		devices = append(devices, d)

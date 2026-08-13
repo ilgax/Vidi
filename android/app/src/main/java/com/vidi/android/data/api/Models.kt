@@ -58,12 +58,21 @@ data class DeviceRead(
     val student_id: String,
     val udid: String,
     val platform: String,
-    val status: String
+    val enrollment_status: String = "enrolled",
+    // Deprecated compatibility alias. The server defines this as enrollment
+    // only; it never carries DNS silence or VPN risk.
+    val status: String = "enrolled",
 )
 
 @Serializable
 data class CheckinResponseData(
-    val status: String,
+    // Deprecated compatibility alias. This is enrollment-only, not a health
+    // or risk state.
+    val status: String = "enrolled",
+    val enrollment_status: String = "enrolled",
+    val management_status: String = "unknown",
+    val dns_status: String = "unknown",
+    val vpn_suspected: Boolean = false,
     val lock: DesiredLockState? = null,
     val screen_time_request: ScreenTimeRequest? = null,
     val user_switch_ack: UserSwitchAck? = null,

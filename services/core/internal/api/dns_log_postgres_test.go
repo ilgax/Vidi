@@ -166,8 +166,8 @@ func TestDNSLogPostgresActivityPersistence(t *testing.T) {
 	).Scan(&status, &silentLastDNS); err != nil {
 		t.Fatalf("read recovered silent device: %v", err)
 	}
-	if status != "active" || silentLastDNS.IsZero() {
-		t.Fatalf("silent device recovery = status %q, last_dns_at %s", status, silentLastDNS)
+	if status != "silent" || silentLastDNS.IsZero() {
+		t.Fatalf("silent device recovery mutated legacy status = %q, last_dns_at %s", status, silentLastDNS)
 	}
 	if err := pool.QueryRow(ctx, "SELECT resolved_at FROM alerts WHERE id = $1", alertID).Scan(&resolvedAt); err != nil {
 		t.Fatalf("read resolved silent alert: %v", err)
@@ -194,6 +194,7 @@ CREATE TABLE devices (
     udid TEXT NOT NULL,
     platform TEXT NOT NULL,
     status TEXT NOT NULL,
+    removed_at TIMESTAMPTZ,
     last_checkin TIMESTAMPTZ,
     last_management_checkin TIMESTAMPTZ,
     last_dns_at TIMESTAMPTZ
@@ -249,8 +250,8 @@ func insertIntegrationDevice(t *testing.T, ctx context.Context, pool interface {
 }, deviceID, studentID uuid.UUID, status string, managementAt, legacyAt time.Time) {
 	t.Helper()
 	if _, err := pool.Exec(ctx, `INSERT INTO devices
-		(id, student_id, udid, platform, status, last_management_checkin, last_checkin)
-		VALUES ($1, $2, $3, 'ios', $4, $5, $6)`,
+		(id, student_id, udid, platform, status, removed_at, last_management_checkin, last_checkin)
+		VALUES ($1, $2, $3, 'ios', $4, CASE WHEN $4 = 'removed' THEN now() ELSE NULL END, $5, $6)`,
 		deviceID, studentID, deviceID.String(), status, managementAt, legacyAt,
 	); err != nil {
 		t.Fatalf("insert integration device: %v", err)

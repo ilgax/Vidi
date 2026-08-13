@@ -50,12 +50,20 @@ class Device(Base):
         default=20,
         server_default=text("20"),
     )
-    # 'active' | 'silent' | 'vpn_suspected' | 'removed'
+    # Deprecated rollback-compatibility column. Production enrollment state is
+    # derived from removed_at; health and risk are derived independently. The
+    # database default remains only so an older binary can still insert rows;
+    # new code does not provide a value for this column.
     status: Mapped[str] = mapped_column(
         Text,
         nullable=False,
-        default="active",
         server_default=text("'active'"),
+    )
+    # Canonical enrollment lifecycle: NULL means enrolled, non-NULL means
+    # explicitly removed. Kept separate from the legacy status column so
+    # management, DNS, and network-risk dimensions cannot overwrite it.
+    removed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
     # When true, the Android dev portal (dev-mode toggle) is denied for this
     # device. Only a dev-role account can set this.
@@ -129,3 +137,6 @@ class Device(Base):
         DateTime(timezone=True), nullable=True
     )
 
+    @property
+    def enrollment_status(self) -> str:
+        return "removed" if self.removed_at is not None else "enrolled"

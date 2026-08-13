@@ -338,8 +338,8 @@ func handleAuthenticate(ctx context.Context, udid string, events ...*MdmEnrollme
 		    WHERE token.id = eligible.id
 		    RETURNING eligible.student_id, eligible.pre_device_id
 		), ensured AS (
-		    INSERT INTO devices (id, student_id, udid, platform, last_management_checkin, status)
-		    SELECT pre_device_id, student_id, $2, 'ios', $3, 'active'
+			INSERT INTO devices (id, student_id, udid, platform, last_management_checkin)
+			SELECT pre_device_id, student_id, $2, 'ios', $3
 		    FROM consumed
 		    ON CONFLICT DO NOTHING
 		)
@@ -367,19 +367,20 @@ func handleAuthenticate(ctx context.Context, udid string, events ...*MdmEnrollme
 
 func handleTokenUpdate(ctx context.Context, udid string) error {
 	var deviceID, studentID uuid.UUID
-	var deviceStatus, platform string
+	var removedAt *time.Time
+	var platform string
 	err := db.Pool.QueryRow(ctx,
-		`SELECT id, student_id, status, platform FROM devices WHERE udid = $1`, udid,
-	).Scan(&deviceID, &studentID, &deviceStatus, &platform)
+		`SELECT id, student_id, removed_at, platform FROM devices WHERE udid = $1`, udid,
+	).Scan(&deviceID, &studentID, &removedAt, &platform)
 	if err != nil {
 		return fmt.Errorf("find device for token update: %w", err)
 	}
-	if deviceStatus == "removed" {
+	if removedAt != nil {
 		return nil
 	}
 
 	tag, err := db.Pool.Exec(ctx,
-		"UPDATE devices SET last_management_checkin = $1, management_ready_at = CASE WHEN platform = 'ios' THEN COALESCE(management_ready_at, $1) ELSE management_ready_at END WHERE udid = $2 AND status <> 'removed'",
+		"UPDATE devices SET last_management_checkin = $1, management_ready_at = CASE WHEN platform = 'ios' THEN COALESCE(management_ready_at, $1) ELSE management_ready_at END WHERE udid = $2 AND removed_at IS NULL",
 		time.Now(), udid,
 	)
 	if err != nil {
@@ -544,10 +545,11 @@ var waitForMDMRetry = func(ctx context.Context, delay time.Duration) error {
 func handleConnect(ctx context.Context, udid string) (iosConnectContact, error) {
 	var contact iosConnectContact
 	var deviceID, studentID uuid.UUID
-	var platform, status string
+	var platform string
+	var removedAt *time.Time
 	err := db.Pool.QueryRow(ctx,
-		"SELECT id, student_id, platform, status FROM devices WHERE udid = $1", udid,
-	).Scan(&deviceID, &studentID, &platform, &status)
+		"SELECT id, student_id, platform, removed_at FROM devices WHERE udid = $1", udid,
+	).Scan(&deviceID, &studentID, &platform, &removedAt)
 	if err != nil {
 		return contact, fmt.Errorf("find connected device: %w", err)
 	}
@@ -556,14 +558,14 @@ func handleConnect(ctx context.Context, udid string) (iosConnectContact, error) 
 	}
 	contact.deviceID = deviceID
 	contact.studentID = studentID
-	if status == "removed" {
+	if removedAt != nil {
 		contact.removed = true
 		return contact, nil
 	}
 
 	now := time.Now()
 	tag, err := db.Pool.Exec(ctx,
-		"UPDATE devices SET last_management_checkin = $1, management_ready_at = COALESCE(management_ready_at, $1) WHERE id = $2 AND platform = 'ios' AND status <> 'removed'",
+		"UPDATE devices SET last_management_checkin = $1, management_ready_at = COALESCE(management_ready_at, $1) WHERE id = $2 AND platform = 'ios' AND removed_at IS NULL",
 		now, deviceID,
 	)
 	if err != nil {
