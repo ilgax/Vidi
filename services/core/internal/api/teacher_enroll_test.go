@@ -214,7 +214,7 @@ func TestEnroll_ReactivatesRemovedDeviceInPlace(t *testing.T) {
 	assert.Contains(t, execSQL[0], "pg_advisory_xact_lock")
 	assert.Contains(t, execSQL[1], "UPDATE devices")
 	assert.Contains(t, execSQL[1], "removed_at = NULL")
-	assert.NotContains(t, strings.Join(execSQL, "\n"), "status = 'active'")
+	assert.Contains(t, execSQL[1], "status = 'active'")
 	assert.Contains(t, execSQL[1], "last_dns_at = NULL")
 	assert.NotContains(t, strings.Join(execSQL, "\n"), "DELETE FROM devices")
 	var response struct {

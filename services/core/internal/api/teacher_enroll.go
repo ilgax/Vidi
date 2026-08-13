@@ -120,6 +120,7 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 				     os_version = $4,
 				     push_token = $5,
 				     removed_at = NULL,
+				     status = 'active',
 				     enrolled_at = $6,
 				     last_checkin = NULL,
 				     last_ip = NULL,

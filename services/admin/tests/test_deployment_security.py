@@ -22,6 +22,8 @@ PROXY_DOCKERFILE = REPO_ROOT / "services" / "proxy" / "Dockerfile"
 PROXY_CI_DOCKERFILE = REPO_ROOT / "services" / "proxy" / "Dockerfile.ci"
 CERT_INIT_SCRIPT = REPO_ROOT / "services" / "proxy" / "cert-init.sh"
 ADMIN_ENTRYPOINT = REPO_ROOT / "services" / "admin" / "entrypoint.sh"
+CORE_DB = REPO_ROOT / "services" / "core" / "internal" / "db" / "migrate.go"
+CORE_HEALTH = REPO_ROOT / "services" / "core" / "internal" / "api" / "health.go"
 CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 RELEASE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
 BACKUP_DOCKERFILE = REPO_ROOT / "scripts" / "Dockerfile"
@@ -234,6 +236,37 @@ def test_admin_migration_failure_prevents_server_start():
     assert "exit 1" in entrypoint
     assert "exec uvicorn" in entrypoint
     assert entrypoint.index("exit 1") < entrypoint.index("exec uvicorn")
+
+
+def test_core_waits_for_admin_migrations_and_checks_required_schema():
+    compose = COMPOSE_FILE.read_text(encoding="utf-8")
+    core = compose.split("\n  core:\n", 1)[1].split("\n  dns:\n", 1)[0]
+    core_db = CORE_DB.read_text(encoding="utf-8")
+    core_health = CORE_HEALTH.read_text(encoding="utf-8")
+
+    assert "      admin:\n        condition: service_healthy" in core
+    assert "      postgres:\n        condition: service_healthy" in core
+    assert "      mdm-init:\n        condition: service_completed_successfully" in core
+    assert "func CheckRequiredSchema" in core_db
+    assert "column_name = 'removed_at'" in core_db
+    assert "CheckRequiredSchema" in core_health
+
+
+def test_production_rollback_downgrades_before_old_images_start():
+    deploy = PRODUCTION_DEPLOY_SCRIPT.read_text(encoding="utf-8")
+    rollback = deploy.split("rollback() {", 1)[1].split("\n}\n", 1)[0]
+
+    assert "previous_db_revision" in rollback
+    assert "alembic downgrade \"$previous_db_revision\"" in rollback
+    assert rollback.index("compose stop admin core dns mdm") < rollback.index(
+        "alembic downgrade"
+    )
+    assert rollback.index("alembic downgrade") < rollback.index(
+        "compose pull admin core dns mdm proxy backup"
+    )
+    assert rollback.index("compose pull admin core dns mdm proxy backup") < rollback.index(
+        "compose up -d --remove-orphans --wait --wait-timeout 180"
+    )
 
 
 def test_proxy_overwrites_untrusted_forwarded_for_and_waits_for_core():

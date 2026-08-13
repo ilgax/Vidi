@@ -168,8 +168,25 @@ func TestEnrollPostgresHistoryPreserved(t *testing.T) {
 	); err != nil {
 		t.Fatalf("read reactivated device: %v", err)
 	}
-	if studentValue != studentID || platform != "android" || statusValue != "removed" || removedAt != nil || name != "new name" || model != "new model" || osVersion != "new os" || pushToken != "new push" {
+	if studentValue != studentID || platform != "android" || statusValue != "active" || removedAt != nil || name != "new name" || model != "new model" || osVersion != "new os" || pushToken != "new push" {
 		t.Fatalf("reactivated device identity/state = %s/%s/%s/%v/%s/%s/%s/%s", studentValue, platform, statusValue, removedAt, name, model, osVersion, pushToken)
+	}
+	var oldCoreStudent uuid.UUID
+	if err := pool.QueryRow(ctx,
+		"SELECT student_id FROM devices WHERE id = $1 AND status <> 'removed'",
+		oldDeviceID,
+	).Scan(&oldCoreStudent); err != nil {
+		t.Fatalf("evaluate old Core authorization contract: %v", err)
+	}
+	oldDNSAuthorized := false
+	if err := pool.QueryRow(ctx,
+		"SELECT EXISTS(SELECT 1 FROM devices WHERE id = $1 AND status <> 'removed')",
+		oldDeviceID,
+	).Scan(&oldDNSAuthorized); err != nil {
+		t.Fatalf("evaluate old DNS authorization contract: %v", err)
+	}
+	if oldCoreStudent != studentID || !oldDNSAuthorized {
+		t.Fatalf("re-enrolled device must satisfy old status authorization contracts: core student=%s dns=%t", oldCoreStudent, oldDNSAuthorized)
 	}
 	if enrolledValue.Before(enrolledAt.Add(-time.Second)) || enrolledValue.After(time.Now().UTC().Add(time.Second)) {
 		t.Fatalf("enrolled_at = %s, want current enrollment time", enrolledValue)

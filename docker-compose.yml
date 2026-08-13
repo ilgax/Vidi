@@ -112,6 +112,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      admin:
+        condition: service_healthy
       mdm-init:
         condition: service_completed_successfully
     networks:

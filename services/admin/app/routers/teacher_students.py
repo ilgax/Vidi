@@ -78,7 +78,10 @@ async def _mark_student_devices_removed(
     await session.execute(
         update(Device)
         .where(Device.student_id == student_id)
-        .values(removed_at=func.now(), status="removed")
+        .values(
+            removed_at=func.coalesce(Device.removed_at, func.now()),
+            status="removed",
+        )
     )
     await session.execute(
         update(Alert)

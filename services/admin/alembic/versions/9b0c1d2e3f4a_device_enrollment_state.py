@@ -22,6 +22,40 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
+# Backfill only rows that are still marked removed in the legacy schema. The
+# correlated lookups preserve the most recent lifecycle: an open removed
+# alert wins, with the oldest duplicate open alert treated as canonical. If
+# there is no open alert, the latest historical removal is the best evidence.
+BACKFILL_SQL = """
+UPDATE devices AS d
+SET removed_at = COALESCE(
+    (
+        SELECT a.triggered_at
+        FROM alerts AS a
+        WHERE a.device_id = d.id
+          AND a.type = 'removed'
+          AND a.resolved_at IS NULL
+        ORDER BY a.triggered_at ASC, a.id ASC
+        LIMIT 1
+    ),
+    (
+        SELECT a.triggered_at
+        FROM alerts AS a
+        WHERE a.device_id = d.id
+          AND a.type = 'removed'
+        ORDER BY a.triggered_at DESC, a.id DESC
+        LIMIT 1
+    ),
+    d.last_management_checkin,
+    d.last_checkin,
+    d.enrolled_at,
+    CURRENT_TIMESTAMP
+)
+WHERE d.status = 'removed'
+  AND d.removed_at IS NULL
+"""
+
+
 def upgrade() -> None:
     op.add_column(
         "devices",
@@ -29,29 +63,18 @@ def upgrade() -> None:
     )
     op.create_index("ix_devices_removed_at", "devices", ["removed_at"])
 
-    # Prefer the first terminal removal alert because it records the closest
-    # available removal-time evidence. Older rows may not have that alert, so
-    # fall back to the last known contact, enrollment time, and finally the
-    # migration transaction time. This is a deterministic backfill per row and
-    # does not change device IDs or any historical child records.
+    op.execute(sa.text(BACKFILL_SQL))
+    # Normalize the retained rollback mirror once during migration. After
+    # this point, application transitions maintain the same invariant: NULL
+    # removed_at mirrors active and non-NULL removed_at mirrors removed.
     op.execute(
         sa.text(
             """
-            UPDATE devices AS d
-            SET removed_at = COALESCE(
-                (
-                    SELECT MIN(a.triggered_at)
-                    FROM alerts AS a
-                    WHERE a.device_id = d.id
-                      AND a.type = 'removed'
-                ),
-                d.last_management_checkin,
-                d.last_checkin,
-                d.enrolled_at,
-                CURRENT_TIMESTAMP
-            )
-            WHERE d.status = 'removed'
-              AND d.removed_at IS NULL
+            UPDATE devices
+            SET status = CASE WHEN removed_at IS NULL THEN 'active' ELSE 'removed' END
+            WHERE status IS DISTINCT FROM CASE
+                WHEN removed_at IS NULL THEN 'active' ELSE 'removed'
+            END
             """
         )
     )
