@@ -60,7 +60,7 @@ permissions:
 
 jobs:
   changes:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, vidi-light]
     permissions:
       contents: read
       pull-requests: read
@@ -262,7 +262,7 @@ jobs:
           done
 
   core-test:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, vidi-medium]
     needs: changes
     if: ${{ needs.changes.outputs.core == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     defaults:
@@ -273,8 +273,6 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: services/core/go.mod
-          cache: true
-          cache-dependency-path: services/core/go.sum
       - name: Test Core
         run: go test ./...
       - name: Vet Core
@@ -286,7 +284,7 @@ jobs:
         run: CGO_ENABLED=1 go test -race ./...
 
   dns-test:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, vidi-medium]
     needs: changes
     if: ${{ needs.changes.outputs.dns == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     defaults:
@@ -297,8 +295,6 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: services/dns/go.mod
-          cache: true
-          cache-dependency-path: services/dns/go.sum
       - name: Test DNS
         run: go test ./...
       - name: Vet DNS
@@ -310,7 +306,7 @@ jobs:
         run: CGO_ENABLED=1 go test -race ./...
 
   golangci-lint-core:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, vidi-medium]
     needs: changes
     if: ${{ needs.changes.outputs.core == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     steps:
@@ -318,8 +314,6 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: services/core/go.mod
-          cache: true
-          cache-dependency-path: services/core/go.sum
       - name: Lint Core
         uses: golangci/golangci-lint-action@v9
         with:
@@ -327,7 +321,7 @@ jobs:
           args: --timeout=3m
 
   golangci-lint-dns:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, vidi-light-fast]
     needs: changes
     if: ${{ needs.changes.outputs.dns == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     steps:
@@ -335,8 +329,6 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: services/dns/go.mod
-          cache: true
-          cache-dependency-path: services/dns/go.sum
       - name: Lint DNS
         uses: golangci/golangci-lint-action@v9
         with:
@@ -344,7 +336,7 @@ jobs:
           args: --timeout=3m
 
   admin-check:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, vidi-medium]
     needs: changes
     if: ${{ needs.changes.outputs.admin == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     defaults:
@@ -355,8 +347,6 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-          cache: pip
-          cache-dependency-path: services/admin/requirements.txt
       - name: Install dependencies and admin tooling
         run: python -m pip install -r requirements.txt ruff==0.16.0 mypy sqlalchemy[mypy]
       - name: Test, lint, and typecheck Admin
@@ -366,7 +356,7 @@ jobs:
           mypy app/
 
   dashboard-check:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, vidi-medium]
     needs: changes
     if: ${{ needs.changes.outputs.dashboard == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     defaults:
@@ -377,8 +367,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-          cache: npm
-          cache-dependency-path: dashboard/package-lock.json
       - name: Install dependencies
         run: npm ci
       - name: Typecheck
@@ -394,7 +382,7 @@ jobs:
           retention-days: 1
 
   android-verify:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, vidi-heavy]
     needs: changes
     if: ${{ needs.changes.outputs.android == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     env:
@@ -409,7 +397,6 @@ jobs:
         with:
           java-version: '17'
           distribution: zulu
-          cache: gradle
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
       - name: Prepare Firebase Android config
@@ -428,7 +415,7 @@ jobs:
         run: rm -f app/google-services.json
 
   operations-check:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, vidi-light]
     needs: changes
     if: ${{ needs.changes.outputs.operations == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     env:
@@ -453,7 +440,7 @@ jobs:
           docker compose -f docker-compose.yml -f docker-compose.dev.yml config --quiet
 
   backup-check:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, vidi-medium]
     needs: changes
     if: ${{ needs.changes.outputs.backup == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     steps:
@@ -466,7 +453,7 @@ jobs:
         run: docker compose -f scripts/tests/backup-compose.yml down --volumes --remove-orphans
 
   backup-lint:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, vidi-light]
     needs: changes
     if: ${{ needs.changes.outputs.backup == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     env:
@@ -482,7 +469,7 @@ jobs:
           docker compose -f deploy/backup-recovery.compose.yml config --quiet
 
   docker-build-core:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, vidi-heavy]
     needs: [changes, core-test, golangci-lint-core]
     if: ${{ always() && needs.changes.outputs.core-image == 'true' && needs.core-test.result == 'success' && needs.golangci-lint-core.result == 'success' }}
     steps:
@@ -508,7 +495,7 @@ jobs:
           severity: CRITICAL
 
   docker-build-dns:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, vidi-heavy]
     needs: [changes, dns-test, golangci-lint-dns]
     if: ${{ always() && needs.changes.outputs.dns-image == 'true' && needs.dns-test.result == 'success' && needs.golangci-lint-dns.result == 'success' }}
     steps:
@@ -534,7 +521,7 @@ jobs:
           severity: CRITICAL
 
   docker-build-mdm:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, vidi-heavy]
     needs: [changes, operations-check]
     if: ${{ always() && needs.changes.outputs.mdm-image == 'true' && needs.operations-check.result == 'success' }}
     steps:
@@ -560,7 +547,7 @@ jobs:
           severity: CRITICAL
 
   docker-build-admin:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, vidi-heavy]
     needs: [changes, admin-check]
     if: ${{ always() && needs.changes.outputs.admin-image == 'true' && needs.admin-check.result == 'success' }}
     steps:
@@ -586,7 +573,7 @@ jobs:
           severity: CRITICAL
 
   docker-build-proxy:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, vidi-heavy]
     needs: [changes, dashboard-check]
     if: ${{ always() && needs.changes.outputs.proxy-image == 'true' && needs.dashboard-check.result == 'success' }}
     steps:
@@ -617,7 +604,7 @@ jobs:
           severity: CRITICAL
 
   docker-build-backup:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, vidi-heavy]
     needs: [changes, backup-check]
     if: ${{ always() && needs.changes.outputs.backup-image == 'true' && needs.backup-check.result == 'success' }}
     steps:
