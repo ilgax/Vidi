@@ -22,7 +22,7 @@ env:
 
 jobs:
   verify-admin:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, vidi-medium]
     steps:
       - uses: actions/checkout@v6
 
@@ -30,8 +30,6 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-          cache: pip
-          cache-dependency-path: services/admin/requirements.txt
 
       - name: Verify Admin and deployment contracts
         working-directory: services/admin
@@ -40,7 +38,7 @@ jobs:
           python -m pytest
 
   verify-go:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, vidi-heavy]
     steps:
       - uses: actions/checkout@v6
 
@@ -48,10 +46,6 @@ jobs:
         uses: actions/setup-go@v6
         with:
           go-version-file: services/core/go.mod
-          cache: true
-          cache-dependency-path: |
-            services/core/go.sum
-            services/dns/go.sum
 
       - name: Install race detector toolchain
         run: |
@@ -73,7 +67,7 @@ jobs:
           CGO_ENABLED=1 go test -race ./...
 
   verify-dashboard:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, vidi-medium]
     steps:
       - uses: actions/checkout@v6
 
@@ -81,8 +75,6 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: '24'
-          cache: npm
-          cache-dependency-path: dashboard/package-lock.json
 
       - name: Verify Dashboard
         working-directory: dashboard
@@ -98,7 +90,10 @@ jobs:
           retention-days: 1
 
   verify-android:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, vidi-heavy]
+    env:
+      ANDROID_HOME: /opt/android-sdk
+      ANDROID_SDK_ROOT: /opt/android-sdk
     steps:
       - uses: actions/checkout@v6
 
@@ -107,7 +102,6 @@ jobs:
         with:
           java-version: '17'
           distribution: temurin
-          cache: gradle
 
       - name: Prepare Firebase Android config
         env:
@@ -126,7 +120,7 @@ jobs:
         run: rm -f android/app/google-services.json
 
   verify-operations:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, vidi-medium]
     env:
       POSTGRES_DB: vidi
       POSTGRES_USER: vidi
@@ -168,7 +162,7 @@ jobs:
         run: docker compose -f scripts/tests/backup-compose.yml down --volumes --remove-orphans
 
   verification:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, vidi-light]
     if: always()
     needs:
       - verify-admin
@@ -184,7 +178,10 @@ jobs:
 
   android-build:
     needs: verification
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, vidi-heavy]
+    env:
+      ANDROID_HOME: /opt/android-sdk
+      ANDROID_SDK_ROOT: /opt/android-sdk
     outputs:
       aab_available: ${{ steps.play_aab_prerequisites.outputs.aab_available }}
     permissions:
@@ -225,7 +222,6 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
-          cache: gradle
 
       - name: Grant execute permission for gradlew
         run: chmod +x android/gradlew
@@ -479,7 +475,7 @@ jobs:
     if: >-
       ${{ always() && startsWith(github.ref, 'refs/tags/v')
           && needs.android-build.outputs.aab_available == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, vidi-light]
     permissions:
       contents: read
     steps:
@@ -500,7 +496,7 @@ jobs:
     name: Publish Android AAB to Play Internal Testing
     needs: play-internal-gate
     if: ${{ needs.play-internal-gate.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, vidi-light]
     environment: play-internal
     permissions:
       contents: read
@@ -533,7 +529,7 @@ jobs:
 
   release:
     needs: verification
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, vidi-heavy]
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: read
@@ -601,7 +597,7 @@ jobs:
     # approval policy; the impossible tag ref makes the disabled state explicit
     # without relying on a constant condition that actionlint rejects.
     if: ${{ github.event_name == 'push' && github.ref == 'refs/tags/' }}
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, vidi-light]
     environment: release-publication
     permissions:
       contents: write
@@ -633,7 +629,7 @@ jobs:
     name: Deploy production
     needs: [android-build, release]
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, vidi-medium]
     environment: production
     concurrency:
       group: production
@@ -666,7 +662,7 @@ jobs:
     name: Public production smoke checks
     needs: deploy-production
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, vidi-light]
     steps:
       - name: Check public API, MDM, and DoH health responses are uncached
         run: |
@@ -707,7 +703,7 @@ jobs:
     name: Manual signed APK acceptance
     needs: production-smoke
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, vidi-light]
     environment: signed-apk-acceptance
     steps:
       - name: Download signed APK and checksum
