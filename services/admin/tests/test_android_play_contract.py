@@ -257,7 +257,8 @@ def test_update_coordinator_recovers_downloads_and_deduplicates_foreground_refre
     assert "fun onResume()" in coordinator
     assert "refreshPolicy(allowImmediateStart = true)" in coordinator
     assert "info.installStatus()" in coordinator
-    assert "flexibleUpdateReady = downloaded" in coordinator
+    assert "val downloaded = flexibleUpdateReady(info.installStatus())" in coordinator
+    assert "downloaded -> FlexibleUpdateState.READY_TO_INSTALL" in coordinator
     assert "policyRequestInFlight" in coordinator
     assert "shouldRefreshUpdatePolicy" in coordinator
     assert "retaining the valid cache" in coordinator
@@ -279,7 +280,22 @@ def test_update_coordinator_recovers_downloads_and_deduplicates_foreground_refre
             / "AppUpdatePolicy.kt"
         ).read_text(encoding="utf-8")
     )
-    assert "shouldSuppressFlexiblePromptAfterResult" in coordinator
+    assert "shouldSuppressFlexiblePromptAfterResult" in coordinator or (
+        "shouldSuppressFlexiblePromptAfterResult"
+        in (
+            REPO_ROOT
+            / "android"
+            / "app"
+            / "src"
+            / "main"
+            / "java"
+            / "com"
+            / "vidi"
+            / "android"
+            / "update"
+            / "AppUpdatePolicy.kt"
+        ).read_text(encoding="utf-8")
+    )
     assert '"flexible update flow failed"' in coordinator
     assert "readFlexiblePromptSuppressedUntil" in cache
     assert "FLEXIBLE_SUPPRESSED_UNTIL_KEY" in cache
