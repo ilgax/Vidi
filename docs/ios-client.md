@@ -196,6 +196,13 @@ credentials are always scoped to the same device and never authenticate a
 different device; a removed device fails closed regardless of whether it still
 holds a copied credential.
 
+A device holds at most one active pending credential. If a pending credential
+already exists (for example, the MDM command has been delivered but the app has
+not yet authenticated with it), a further rotation is refused and reported as
+already pending rather than overwriting the existing pending credential. This
+guarantees a delivered credential can never be silently replaced by a newer
+one that has not yet reached the device.
+
 **Secret storage is accurate, not "hash only".** Identity tables store hashes,
 but the plaintext credential necessarily exists transiently inside the
 credential-bearing MDM command body (`native_credential` key). When that

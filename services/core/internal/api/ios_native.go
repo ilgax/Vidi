@@ -34,6 +34,11 @@ const (
 
 var errNativeCredentialInvalid = errors.New("invalid native credential")
 
+// errNativeCredentialRotationPending signals that a device already has an
+// active pending native credential. A rotation must never overwrite it, so the
+// caller reports "already pending" instead of staging a replacement.
+var errNativeCredentialRotationPending = errors.New("native credential rotation already pending")
+
 type iosNativeAppConfiguration struct {
 	AppStoreID int64
 	BundleID   string
@@ -115,6 +120,11 @@ func nativeCredentialHash(raw string) string {
 // hash is stored in the pending slot, and the previous-credential grace slot is
 // left untouched until the app proves possession of the pending credential.
 //
+// A device may hold at most ONE active pending credential. If a pending
+// credential already exists, the rotation refuses to stage a replacement and
+// returns errNativeCredentialRotationPending, leaving the existing pending
+// credential intact.
+//
 // A failed or delayed MDM command therefore strands nothing: the current
 // credential remains valid until the native app authenticates with the pending
 // credential and Core atomically promotes it. The raw value exists only in the
@@ -126,6 +136,21 @@ func rotateIOSNativeCredential(ctx context.Context, deviceID uuid.UUID) (string,
 		return "", err
 	}
 	err = withDBTransaction(ctx, func(exec sqlExecutor) error {
+		var hasPending bool
+		if err := exec.QueryRow(ctx,
+			`SELECT EXISTS(
+				SELECT 1 FROM ios_native_clients
+				WHERE device_id = $1
+				  AND pending_credential_hash IS NOT NULL
+				  AND credential_revoked_at IS NULL
+			)`,
+			deviceID,
+		).Scan(&hasPending); err != nil {
+			return fmt.Errorf("check pending native credential: %w", err)
+		}
+		if hasPending {
+			return errNativeCredentialRotationPending
+		}
 		tag, err := exec.Exec(ctx,
 			`INSERT INTO ios_native_clients
 			 (device_id, pending_credential_hash, pending_credential_rotated_at, desired_policy_revision, created_at, updated_at)
@@ -137,14 +162,15 @@ func rotateIOSNativeCredential(ctx context.Context, deviceID uuid.UUID) (string,
 			     pending_credential_rotated_at = now(),
 			     desired_policy_revision = EXCLUDED.desired_policy_revision,
 			     updated_at = now()
-			 WHERE ios_native_clients.credential_revoked_at IS NULL`,
+			 WHERE ios_native_clients.credential_revoked_at IS NULL
+			   AND ios_native_clients.pending_credential_hash IS NULL`,
 			deviceID, hash,
 		)
 		if err != nil {
 			return fmt.Errorf("store native credential hash: %w", err)
 		}
 		if tag.RowsAffected() != 1 {
-			return errNativeCredentialInvalid
+			return errNativeCredentialRotationPending
 		}
 		return nil
 	})
@@ -174,6 +200,11 @@ func associateIOSNativeCredentialCommand(ctx context.Context, deviceID, cmdUUID 
 // when the pending hash differs from the current hash, so concurrent or
 // repeated authentications are safe and idempotent. The row is never left with
 // a partially-promoted credential because the write is a single UPDATE.
+//
+// If no row matches (for example a concurrent request already cleared or
+// replaced the pending slot between the authentication SELECT and this write),
+// it returns errNativeCredentialInvalid so the caller cannot report a
+// successful authentication for a credential that was never actually promoted.
 func promoteIOSNativeCredential(ctx context.Context, deviceID uuid.UUID, pendingHash string) error {
 	return withDBTransaction(ctx, func(exec sqlExecutor) error {
 		if _, err := exec.Exec(ctx,
@@ -181,7 +212,7 @@ func promoteIOSNativeCredential(ctx context.Context, deviceID uuid.UUID, pending
 		); err != nil {
 			return fmt.Errorf("lock native credential promotion: %w", err)
 		}
-		if _, err := exec.Exec(ctx,
+		tag, err := exec.Exec(ctx,
 			`UPDATE ios_native_clients
 			 SET previous_credential_hash = credential_hash,
 			     previous_credential_expires_at = now() + interval '15 minutes',
@@ -197,8 +228,12 @@ func promoteIOSNativeCredential(ctx context.Context, deviceID uuid.UUID, pending
 			   AND pending_credential_hash = $2
 			   AND credential_hash IS DISTINCT FROM pending_credential_hash`,
 			deviceID, pendingHash,
-		); err != nil {
+		)
+		if err != nil {
 			return fmt.Errorf("promote native credential: %w", err)
+		}
+		if tag.RowsAffected() != 1 {
+			return errNativeCredentialInvalid
 		}
 		return nil
 	})
@@ -244,6 +279,10 @@ func HandleTeacherInstallIOSNativeApp(w http.ResponseWriter, r *http.Request) {
 	}
 	credential, err := rotateIOSNativeCredential(r.Context(), deviceID)
 	if err != nil {
+		if errors.Is(err, errNativeCredentialRotationPending) {
+			writeJSON(w, http.StatusAccepted, map[string]string{"delivery": "pending_reconciliation"})
+			return
+		}
 		http.Error(w, "native app binding unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -298,6 +337,10 @@ func HandleTeacherRotateIOSNativeCredential(w http.ResponseWriter, r *http.Reque
 	}
 	credential, err := rotateIOSNativeCredential(r.Context(), deviceID)
 	if err != nil {
+		if errors.Is(err, errNativeCredentialRotationPending) {
+			writeJSON(w, http.StatusAccepted, map[string]string{"delivery": "pending_reconciliation"})
+			return
+		}
 		http.Error(w, "native app binding unavailable", http.StatusServiceUnavailable)
 		return
 	}
