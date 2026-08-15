@@ -11,13 +11,13 @@ final class PolicyReconciliationCoordinator: ObservableObject {
     private var isReconciling = false
 
     init(
-        credentialStore: any NativeCredentialStoring = KeychainNativeCredentialStore(),
-        authorization: any FamilyControlsAuthorizing = FamilyControlsAuthorizationService(),
-        enforcer: any ManagedSettingsEnforcing = ManagedSettingsEnforcer()
+        credentialStore: (any NativeCredentialStoring)? = nil,
+        authorization: (any FamilyControlsAuthorizing)? = nil,
+        enforcer: (any ManagedSettingsEnforcing)? = nil
     ) {
-        self.credentialStore = credentialStore
-        self.authorization = authorization
-        self.enforcer = enforcer
+        self.credentialStore = credentialStore ?? KeychainNativeCredentialStore()
+        self.authorization = authorization ?? FamilyControlsAuthorizationService()
+        self.enforcer = enforcer ?? ManagedSettingsEnforcer()
     }
 
     func requestAuthorizationAndReconcile() async {
