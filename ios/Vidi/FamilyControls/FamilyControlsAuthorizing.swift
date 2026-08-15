@@ -29,10 +29,14 @@ final class FamilyControlsAuthorizationService: FamilyControlsAuthorizing {
         #if canImport(FamilyControls)
         if #available(iOS 16.0, *) {
             switch AuthorizationCenter.shared.authorizationStatus {
-            case .approved: return .authorized
-            case .denied: return .denied
-            case .notDetermined: return .notDetermined
-            @unknown default: return .unknown
+            case .approved, .approvedWithDataAccess:
+                return .authorized
+            case .denied:
+                return .denied
+            case .notDetermined:
+                return .notDetermined
+            @unknown default:
+                return .unknown
             }
         }
         #endif
