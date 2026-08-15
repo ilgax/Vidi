@@ -351,7 +351,7 @@ func TestAuthenticateIOSNativeClient_PromotesPendingCredential(t *testing.T) {
 	assert.Equal(t, pendingHash, updateArgs[1])
 }
 
-func TestAuthenticateIOSNativeClient_PromotionZeroRowsFailsClosed(t *testing.T) {
+func TestAuthenticateIOSNativeClient_PromotionZeroRowsRereadsCurrentAndSucceeds(t *testing.T) {
 	deviceID := uuid.New()
 	pending := "pending-credential-value-abcdefghijklmnop"
 	pendingHash := nativeCredentialHash(pending)
@@ -359,12 +359,62 @@ func TestAuthenticateIOSNativeClient_PromotionZeroRowsFailsClosed(t *testing.T) 
 	previousPool := db.Pool
 	t.Cleanup(func() { db.Pool = previousPool })
 	db.Pool = &MockDB{
-		QueryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "pending_credential_hash") {
+				// Initial lookup: seen as pending.
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*uuid.UUID) = deviceID
+					*dest[1].(*int64) = 7
+					*dest[2].(**string) = nil
+					*dest[3].(**string) = &pendingHash
+					return nil
+				}}
+			}
+			// Re-read after promotion affected zero rows: now current.
 			return &MockRow{ScanFunc: func(dest ...any) error {
-				*dest[0].(*uuid.UUID) = deviceID
-				*dest[1].(*int64) = 7
-				*dest[2].(**string) = nil
-				*dest[3].(**string) = &pendingHash
+				*dest[0].(**string) = &pendingHash
+				*dest[1].(*bool) = false
+				return nil
+			}}
+		},
+		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+			if strings.Contains(sql, "pg_advisory_xact_lock") {
+				return pgconn.NewCommandTag("SELECT 1"), nil
+			}
+			return pgconn.NewCommandTag("UPDATE 0"), nil
+		},
+	}
+
+	auth, err := authenticateIOSNativeClient(context.Background(), nativeRequest(http.MethodGet, "/api/native/ios/policy", pending))
+	require.NoError(t, err)
+	assert.Equal(t, deviceID, auth.DeviceID)
+	assert.EqualValues(t, 7, auth.DesiredRevision)
+}
+
+func TestAuthenticateIOSNativeClient_PromotionZeroRowsRereadsAndRejectsIfNotCurrent(t *testing.T) {
+	deviceID := uuid.New()
+	pending := "pending-credential-value-abcdefghijklmnop"
+	pendingHash := nativeCredentialHash(pending)
+	other := "other-credential-value-abcdefghijklmnop"
+	otherHash := nativeCredentialHash(other)
+
+	previousPool := db.Pool
+	t.Cleanup(func() { db.Pool = previousPool })
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "pending_credential_hash") {
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*uuid.UUID) = deviceID
+					*dest[1].(*int64) = 7
+					*dest[2].(**string) = nil
+					*dest[3].(**string) = &pendingHash
+					return nil
+				}}
+			}
+			// Re-read shows a different hash is now current (or none).
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				*dest[0].(**string) = &otherHash
+				*dest[1].(*bool) = false
 				return nil
 			}}
 		},
@@ -408,4 +458,156 @@ func TestAuthenticateIOSNativeClient_CurrentCredentialDoesNotPromote(t *testing.
 	require.NoError(t, err)
 	assert.Equal(t, deviceID, auth.DeviceID)
 	assert.False(t, promotionCalled, "current credential must not trigger promotion")
+}
+
+func TestAssociateIOSNativeCredentialCommand_TiedToExactHash(t *testing.T) {
+	deviceID := uuid.New()
+	cmdUUID := uuid.New()
+	hash := nativeCredentialHash("pending")
+
+	var capturedArgs []any
+	previousPool := db.Pool
+	t.Cleanup(func() { db.Pool = previousPool })
+	db.Pool = &MockDB{ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+		assert.Contains(t, sql, "pending_credential_hash = $2")
+		assert.Contains(t, sql, "pending_credential_command_uuid IS NULL")
+		capturedArgs = args
+		return pgconn.NewCommandTag("UPDATE 1"), nil
+	}}
+
+	require.NoError(t, associateIOSNativeCredentialCommand(context.Background(), deviceID, hash, cmdUUID))
+	assert.Equal(t, deviceID, capturedArgs[0])
+	assert.Equal(t, hash, capturedArgs[1])
+	assert.Equal(t, cmdUUID, capturedArgs[2])
+}
+
+func TestAssociateIOSNativeCredentialCommand_ZeroRowsReported(t *testing.T) {
+	deviceID := uuid.New()
+	cmdUUID := uuid.New()
+	hash := nativeCredentialHash("pending")
+
+	previousPool := db.Pool
+	t.Cleanup(func() { db.Pool = previousPool })
+	db.Pool = &MockDB{ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+		return pgconn.NewCommandTag("UPDATE 0"), nil
+	}}
+
+	err := associateIOSNativeCredentialCommand(context.Background(), deviceID, hash, cmdUUID)
+	assert.ErrorIs(t, err, errNativeCredentialPendingStateChanged)
+}
+
+func TestClearIOSNativePendingCredential_ExactHashOnly(t *testing.T) {
+	deviceID := uuid.New()
+	hash := nativeCredentialHash("pending")
+	wrongHash := nativeCredentialHash("other")
+
+	var capturedArgs []any
+	previousPool := db.Pool
+	t.Cleanup(func() { db.Pool = previousPool })
+	db.Pool = &MockDB{ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "pg_advisory_xact_lock") {
+			return pgconn.NewCommandTag("SELECT 1"), nil
+		}
+		assert.NotContains(t, sql, "SET credential_hash")
+		assert.NotContains(t, sql, "previous_credential_hash")
+		assert.Contains(t, sql, "pending_credential_hash = NULL")
+		capturedArgs = args
+		return pgconn.NewCommandTag("UPDATE 1"), nil
+	}}
+
+	require.NoError(t, clearIOSNativePendingCredential(context.Background(), deviceID, hash, nil))
+	assert.Equal(t, deviceID, capturedArgs[0])
+	assert.Equal(t, hash, capturedArgs[1])
+
+	// Wrong hash must not clear.
+	db.Pool = &MockDB{ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "pg_advisory_xact_lock") {
+			return pgconn.NewCommandTag("SELECT 1"), nil
+		}
+		return pgconn.NewCommandTag("UPDATE 0"), nil
+	}}
+	err := clearIOSNativePendingCredential(context.Background(), deviceID, wrongHash, nil)
+	assert.ErrorIs(t, err, errNativeCredentialPendingStateChanged)
+}
+
+func TestClearIOSNativePendingCredential_WithCommandUUIDGuard(t *testing.T) {
+	deviceID := uuid.New()
+	hash := nativeCredentialHash("pending")
+	cmdUUID := uuid.New()
+
+	var capturedArgs []any
+	previousPool := db.Pool
+	t.Cleanup(func() { db.Pool = previousPool })
+	db.Pool = &MockDB{ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "pg_advisory_xact_lock") {
+			return pgconn.NewCommandTag("SELECT 1"), nil
+		}
+		assert.Contains(t, sql, "pending_credential_command_uuid = $3")
+		capturedArgs = args
+		return pgconn.NewCommandTag("UPDATE 1"), nil
+	}}
+
+	require.NoError(t, clearIOSNativePendingCredential(context.Background(), deviceID, hash, &cmdUUID))
+	assert.Equal(t, cmdUUID, capturedArgs[2])
+}
+
+func TestClearIOSNativePendingCredentialByCommand_StaleCommandDoesNotClear(t *testing.T) {
+	deviceID := uuid.New()
+	cmdUUID := uuid.New()
+
+	previousPool := db.Pool
+	t.Cleanup(func() { db.Pool = previousPool })
+	db.Pool = &MockDB{ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "pg_advisory_xact_lock") {
+			return pgconn.NewCommandTag("SELECT 1"), nil
+		}
+		assert.Contains(t, sql, "pending_credential_command_uuid = $2")
+		// The associated command UUID does not match cmdUUID.
+		return pgconn.NewCommandTag("UPDATE 0"), nil
+	}}
+
+	err := clearIOSNativePendingCredentialByCommand(context.Background(), deviceID, cmdUUID)
+	assert.ErrorIs(t, err, errNativeCredentialPendingStateChanged)
+}
+
+func TestClearIOSNativePendingForFailedCommand_ClearsMatchingPurpose(t *testing.T) {
+	deviceID := uuid.New()
+	cmdUUID := uuid.New()
+
+	previousPool := db.Pool
+	t.Cleanup(func() { db.Pool = previousPool })
+	var cleared bool
+	db.Pool = &MockDB{ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "pg_advisory_xact_lock") {
+			return pgconn.NewCommandTag("SELECT 1"), nil
+		}
+		if strings.Contains(sql, "pending_credential_command_uuid = $2") {
+			cleared = true
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		}
+		return pgconn.NewCommandTag("OK"), nil
+	}}
+
+	cmd := mdmCommandRow{DeviceID: deviceID, CommandUUID: cmdUUID, Purpose: CommandPurposeNativeAppConfig}
+	require.NoError(t, clearNativePendingForFailedCommand(context.Background(), cmd))
+	assert.True(t, cleared)
+}
+
+func TestClearIOSNativePendingForFailedCommand_NonCredentialPurposeNoop(t *testing.T) {
+	deviceID := uuid.New()
+	cmdUUID := uuid.New()
+
+	previousPool := db.Pool
+	t.Cleanup(func() { db.Pool = previousPool })
+	mutated := false
+	db.Pool = &MockDB{ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "pending_credential_hash") {
+			mutated = true
+		}
+		return pgconn.NewCommandTag("OK"), nil
+	}}
+
+	cmd := mdmCommandRow{DeviceID: deviceID, CommandUUID: cmdUUID, Purpose: CommandPurposeProfileList}
+	require.NoError(t, clearNativePendingForFailedCommand(context.Background(), cmd))
+	assert.False(t, mutated)
 }

@@ -39,6 +39,21 @@ var errNativeCredentialInvalid = errors.New("invalid native credential")
 // caller reports "already pending" instead of staging a replacement.
 var errNativeCredentialRotationPending = errors.New("native credential rotation already pending")
 
+// errNativeCredentialPendingStateChanged signals that a credential-state write
+// (association or clear) matched zero rows: the pending credential was already
+// promoted, cleared, or replaced by a concurrent request. It is distinct from
+// errNativeCredentialInvalid so callers can react to a lost race without
+// treating a genuinely unknown credential the same way.
+var errNativeCredentialPendingStateChanged = errors.New("native credential pending state changed")
+
+// stagedNativeCredential carries both the raw credential (only ever entered
+// into the trusted MDM command body) and its hash (used purely for internal
+// correlation and never exposed to a teacher API).
+type stagedNativeCredential struct {
+	Raw  string
+	Hash string
+}
+
 type iosNativeAppConfiguration struct {
 	AppStoreID int64
 	BundleID   string
@@ -130,10 +145,10 @@ func nativeCredentialHash(raw string) string {
 // credential and Core atomically promotes it. The raw value exists only in the
 // trusted MDM command body sent for this rotation and is never returned to a
 // teacher API.
-func rotateIOSNativeCredential(ctx context.Context, deviceID uuid.UUID) (string, error) {
+func rotateIOSNativeCredential(ctx context.Context, deviceID uuid.UUID) (stagedNativeCredential, error) {
 	credential, hash, err := newNativeCredential()
 	if err != nil {
-		return "", err
+		return stagedNativeCredential{}, err
 	}
 	err = withDBTransaction(ctx, func(exec sqlExecutor) error {
 		var hasPending bool
@@ -175,23 +190,110 @@ func rotateIOSNativeCredential(ctx context.Context, deviceID uuid.UUID) (string,
 		return nil
 	})
 	if err != nil {
-		return "", err
+		return stagedNativeCredential{}, err
 	}
-	return credential, nil
+	return stagedNativeCredential{Raw: credential, Hash: hash}, nil
 }
 
 // associateIOSNativeCredentialCommand links the staged pending credential to the
-// MDM command that carries it. It is best-effort auditing only: promotion is
-// driven by proof of possession (authentication), never by this link or by a
-// NanoMDM enqueue acceptance.
-func associateIOSNativeCredentialCommand(ctx context.Context, deviceID, cmdUUID uuid.UUID) error {
-	_, err := dbForContext(ctx).Exec(ctx,
+// MDM command that carries it. The association is tied to the exact pending
+// credential hash that produced the command, so a command can never be linked
+// to a different (newer) pending credential. It is best-effort auditing only:
+// promotion is driven by proof of possession (authentication), never by this
+// link or by a NanoMDM enqueue acceptance.
+func associateIOSNativeCredentialCommand(ctx context.Context, deviceID uuid.UUID, pendingHash string, cmdUUID uuid.UUID) error {
+	tag, err := dbForContext(ctx).Exec(ctx,
 		`UPDATE ios_native_clients
-		 SET pending_credential_command_uuid = $2
-		 WHERE device_id = $1 AND pending_credential_hash IS NOT NULL AND credential_revoked_at IS NULL`,
-		deviceID, cmdUUID,
+		 SET pending_credential_command_uuid = $3
+		 WHERE device_id = $1
+		   AND pending_credential_hash = $2
+		   AND pending_credential_command_uuid IS NULL
+		   AND credential_revoked_at IS NULL`,
+		deviceID, pendingHash, cmdUUID,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return errNativeCredentialPendingStateChanged
+	}
+	return nil
+}
+
+// clearIOSNativePendingCredential safely clears a pending native credential for
+// the specified device. It runs under the same per-device advisory transaction
+// lock used for promotion and clears nothing unless the pending credential hash
+// exactly matches the supplied expected pending hash (and, when provided, the
+// associated command UUID matches). The current and previous-credential grace
+// slots are never touched. The supplied expected pending hash is the hash of
+// the credential this caller intends to clear; using the wrong hash affects
+// nothing.
+func clearIOSNativePendingCredential(ctx context.Context, deviceID uuid.UUID, expectedPendingHash string, expectedCommandUUID *uuid.UUID) error {
+	return withDBTransaction(ctx, func(exec sqlExecutor) error {
+		if _, err := exec.Exec(ctx,
+			`SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, deviceID.String(),
+		); err != nil {
+			return fmt.Errorf("lock native credential clear: %w", err)
+		}
+
+		query := `UPDATE ios_native_clients
+			 SET pending_credential_hash = NULL,
+			     pending_credential_rotated_at = NULL,
+			     pending_credential_command_uuid = NULL,
+			     updated_at = now()
+			 WHERE device_id = $1
+			   AND credential_revoked_at IS NULL
+			   AND pending_credential_hash = $2`
+		args := []any{deviceID, expectedPendingHash}
+		if expectedCommandUUID != nil {
+			query += ` AND pending_credential_command_uuid = $3`
+			args = append(args, *expectedCommandUUID)
+		}
+		tag, err := exec.Exec(ctx, query, args...)
+		if err != nil {
+			return fmt.Errorf("clear native pending credential: %w", err)
+		}
+		if tag.RowsAffected() != 1 {
+			return errNativeCredentialPendingStateChanged
+		}
+		return nil
+	})
+}
+
+// clearIOSNativePendingCredentialByCommand safely clears a pending native
+// credential whose associated command UUID matches the supplied UUID. It is the
+// device-reported-failure counterpart to clearIOSNativePendingCredential: it
+// runs under the same per-device advisory lock and clears nothing unless the
+// stored pending_credential_command_uuid equals the failed command's UUID, so a
+// stale/old failed command can never clear a newer pending credential. The
+// current and previous-credential grace slots are never touched.
+func clearIOSNativePendingCredentialByCommand(ctx context.Context, deviceID uuid.UUID, cmdUUID uuid.UUID) error {
+	return withDBTransaction(ctx, func(exec sqlExecutor) error {
+		if _, err := exec.Exec(ctx,
+			`SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, deviceID.String(),
+		); err != nil {
+			return fmt.Errorf("lock native credential clear: %w", err)
+		}
+		tag, err := exec.Exec(ctx,
+			`UPDATE ios_native_clients
+			 SET pending_credential_hash = NULL,
+			     pending_credential_rotated_at = NULL,
+			     pending_credential_command_uuid = NULL,
+			     updated_at = now()
+			 WHERE device_id = $1
+			   AND credential_revoked_at IS NULL
+			   AND pending_credential_command_uuid = $2
+			   AND pending_credential_hash IS NOT NULL`,
+			deviceID, cmdUUID,
+		)
+		if err != nil {
+			return fmt.Errorf("clear native pending credential by command: %w", err)
+		}
+		if tag.RowsAffected() != 1 {
+			return errNativeCredentialPendingStateChanged
+		}
+		return nil
+	})
 }
 
 // promoteIOSNativeCredential atomically moves the pending hash into the current
@@ -277,7 +379,7 @@ func HandleTeacherInstallIOSNativeApp(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusAccepted, map[string]string{"delivery": "pending_reconciliation"})
 		return
 	}
-	credential, err := rotateIOSNativeCredential(r.Context(), deviceID)
+	staged, err := rotateIOSNativeCredential(r.Context(), deviceID)
 	if err != nil {
 		if errors.Is(err, errNativeCredentialRotationPending) {
 			writeJSON(w, http.StatusAccepted, map[string]string{"delivery": "pending_reconciliation"})
@@ -286,7 +388,7 @@ func HandleTeacherInstallIOSNativeApp(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "native app binding unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	plist, err := InstallApplicationCommandPlist(config.AppStoreID, config.BundleID, deviceID.String(), config.ServerURL, credential)
+	plist, err := InstallApplicationCommandPlist(config.AppStoreID, config.BundleID, deviceID.String(), config.ServerURL, staged.Raw)
 	if err != nil {
 		http.Error(w, "native app configuration is invalid", http.StatusServiceUnavailable)
 		return
@@ -294,13 +396,19 @@ func HandleTeacherInstallIOSNativeApp(w http.ResponseWriter, r *http.Request) {
 	result, err := enqueueCommand(r.Context(), deviceID, enrollmentID, plist, CommandPurposeInstallNativeApp, config.BundleID)
 	if err != nil {
 		if errors.Is(err, errCommandDuplicatePending) {
+			if clearErr := clearIOSNativePendingCredential(r.Context(), deviceID, staged.Hash, nil); clearErr != nil {
+				slog.Warn("native app install: could not clear orphaned pending credential after duplicate", "device_id", deviceID, "err", clearErr)
+			}
 			writeJSON(w, http.StatusAccepted, map[string]string{"delivery": "pending_reconciliation"})
 			return
+		}
+		if clearErr := clearIOSNativePendingCredential(r.Context(), deviceID, staged.Hash, nil); clearErr != nil {
+			slog.Warn("native app install: could not clear pending credential after enqueue failure", "device_id", deviceID, "err", clearErr)
 		}
 		http.Error(w, "mdm command failed", http.StatusServiceUnavailable)
 		return
 	}
-	if err := associateIOSNativeCredentialCommand(r.Context(), deviceID, result.CommandUUID); err != nil {
+	if err := associateIOSNativeCredentialCommand(r.Context(), deviceID, staged.Hash, result.CommandUUID); err != nil {
 		slog.Warn("native app install: could not associate pending credential command", "device_id", deviceID, "err", err)
 	}
 	auditActorID, auditActorRole := auditActor(t)
@@ -335,7 +443,7 @@ func HandleTeacherRotateIOSNativeCredential(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusAccepted, map[string]string{"delivery": "pending_reconciliation"})
 		return
 	}
-	credential, err := rotateIOSNativeCredential(r.Context(), deviceID)
+	staged, err := rotateIOSNativeCredential(r.Context(), deviceID)
 	if err != nil {
 		if errors.Is(err, errNativeCredentialRotationPending) {
 			writeJSON(w, http.StatusAccepted, map[string]string{"delivery": "pending_reconciliation"})
@@ -344,7 +452,7 @@ func HandleTeacherRotateIOSNativeCredential(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "native app binding unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	plist, err := ApplicationConfigurationCommandPlist(config.BundleID, deviceID.String(), config.ServerURL, credential)
+	plist, err := ApplicationConfigurationCommandPlist(config.BundleID, deviceID.String(), config.ServerURL, staged.Raw)
 	if err != nil {
 		http.Error(w, "native app configuration is invalid", http.StatusServiceUnavailable)
 		return
@@ -352,13 +460,19 @@ func HandleTeacherRotateIOSNativeCredential(w http.ResponseWriter, r *http.Reque
 	result, err := enqueueCommand(r.Context(), deviceID, enrollmentID, plist, CommandPurposeNativeAppConfig, config.BundleID)
 	if err != nil {
 		if errors.Is(err, errCommandDuplicatePending) {
+			if clearErr := clearIOSNativePendingCredential(r.Context(), deviceID, staged.Hash, nil); clearErr != nil {
+				slog.Warn("native app rotate: could not clear orphaned pending credential after duplicate", "device_id", deviceID, "err", clearErr)
+			}
 			writeJSON(w, http.StatusAccepted, map[string]string{"delivery": "pending_reconciliation"})
 			return
+		}
+		if clearErr := clearIOSNativePendingCredential(r.Context(), deviceID, staged.Hash, nil); clearErr != nil {
+			slog.Warn("native app rotate: could not clear pending credential after enqueue failure", "device_id", deviceID, "err", clearErr)
 		}
 		http.Error(w, "mdm command failed", http.StatusServiceUnavailable)
 		return
 	}
-	if err := associateIOSNativeCredentialCommand(r.Context(), deviceID, result.CommandUUID); err != nil {
+	if err := associateIOSNativeCredentialCommand(r.Context(), deviceID, staged.Hash, result.CommandUUID); err != nil {
 		slog.Warn("native app rotate: could not associate pending credential command", "device_id", deviceID, "err", err)
 	}
 	auditActorID, auditActorRole := auditActor(t)
@@ -408,7 +522,30 @@ func authenticateIOSNativeClient(ctx context.Context, r *http.Request) (nativeIO
 	// current credential (and its grace predecessor) otherwise remain valid.
 	if pendingHash != nil && hash == *pendingHash && (currentHash == nil || *currentHash != hash) {
 		if err := promoteIOSNativeCredential(ctx, auth.DeviceID, hash); err != nil {
-			return nativeIOSAuth{}, fmt.Errorf("promote native credential: %w", err)
+			if !errors.Is(err, errNativeCredentialInvalid) {
+				return nativeIOSAuth{}, fmt.Errorf("promote native credential: %w", err)
+			}
+			// Promotion affected zero rows: either another request already
+			// promoted the same credential, or the pending slot changed. Re-read
+			// THIS SAME device and accept only if the supplied hash is now the
+			// current credential. Never re-search globally by hash.
+			var currentNow *string
+			var removed bool
+			if err := dbForContext(ctx).QueryRow(ctx,
+				`SELECT n.credential_hash, d.removed_at IS NOT NULL
+				 FROM ios_native_clients n
+				 JOIN devices d ON d.id = n.device_id
+				 WHERE n.device_id = $1 AND n.credential_revoked_at IS NULL`,
+				auth.DeviceID,
+			).Scan(&currentNow, &removed); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nativeIOSAuth{}, errNativeCredentialInvalid
+				}
+				return nativeIOSAuth{}, fmt.Errorf("re-read native credential: %w", err)
+			}
+			if removed || currentNow == nil || *currentNow != hash {
+				return nativeIOSAuth{}, errNativeCredentialInvalid
+			}
 		}
 	}
 	return auth, nil

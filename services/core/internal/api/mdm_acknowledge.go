@@ -207,7 +207,24 @@ func failCommand(ctx context.Context, cmd mdmCommandRow, message string) error {
 	if err := scrubCredentialCommand(ctx, cmd.CommandUUID, cmd.Purpose, cmd.Plist); err != nil {
 		slog.Warn("mdm webhook: could not scrub credential command", "command_uuid", cmd.CommandUUID, "err", err)
 	}
+	if err := clearNativePendingForFailedCommand(ctx, cmd); err != nil {
+		slog.Warn("mdm webhook: could not clear pending native credential after failed delivery", "command_uuid", cmd.CommandUUID, "err", err)
+	}
 	return nil
+}
+
+// clearNativePendingForFailedCommand clears a pending native credential when a
+// credential-bearing MDM command terminally fails. It only acts on the native
+// credential purposes, and only when the failed command UUID matches the
+// currently associated pending command UUID, so a stale/old failed command can
+// never clear a newer pending credential. Acknowledged and NotNow outcomes
+// deliberately do not reach this path.
+func clearNativePendingForFailedCommand(ctx context.Context, cmd mdmCommandRow) error {
+	if !nativeCredentialPurposes[cmd.Purpose] {
+		return nil
+	}
+	cmdUUID := cmd.CommandUUID
+	return clearIOSNativePendingCredentialByCommand(ctx, cmd.DeviceID, cmdUUID)
 }
 
 // recordNotNow persists a device-reported NotNow without treating it as

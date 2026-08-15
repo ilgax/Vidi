@@ -203,6 +203,17 @@ already pending rather than overwriting the existing pending credential. This
 guarantees a delivered credential can never be silently replaced by a newer
 one that has not yet reached the device.
 
+A pending credential is cleared (leaving the current credential untouched) only
+on one of three conditions: the associated credential-bearing MDM command
+terminally fails, the enqueue itself fails immediately with no usable delivery,
+or the app proves possession and the credential is promoted to current. An
+`Acknowledged` or `NotNow` outcome keeps the pending credential in place, so the
+credential is never cleared merely because the device briefly delayed applying
+it. Command association is tied to the exact pending credential hash, and a
+terminal failure only clears the pending credential whose associated command
+UUID matches, so a stale/old failed command cannot clear a newer pending
+credential.
+
 **Secret storage is accurate, not "hash only".** Identity tables store hashes,
 but the plaintext credential necessarily exists transiently inside the
 credential-bearing MDM command body (`native_credential` key). When that
