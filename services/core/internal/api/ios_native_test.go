@@ -214,19 +214,71 @@ func TestRotateIOSNativeCredential_StagesPendingWithoutReplacingCurrent(t *testi
 	var capturedArgs []any
 	previousPool := db.Pool
 	t.Cleanup(func() { db.Pool = previousPool })
-	db.Pool = &MockDB{ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-		capturedSQL = sql
-		capturedArgs = args
-		return pgconn.NewCommandTag("INSERT 0 1"), nil
-	}}
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, args ...any) pgx.Row {
+			assert.Contains(t, sql, "pending_credential_hash IS NOT NULL")
+			var hasPending bool
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				*dest[0].(*bool) = hasPending
+				return nil
+			}}
+		},
+		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			capturedSQL = sql
+			capturedArgs = args
+			return pgconn.NewCommandTag("INSERT 0 1"), nil
+		},
+	}
 
 	_, err := rotateIOSNativeCredential(context.Background(), deviceID)
 	require.NoError(t, err)
 
 	assert.Contains(t, capturedSQL, "pending_credential_hash")
+	assert.Contains(t, capturedSQL, "pending_credential_hash IS NULL")
 	assert.NotContains(t, capturedSQL, "previous_credential_hash")
 	assert.Equal(t, deviceID, capturedArgs[0])
 	assert.Len(t, capturedArgs[1].(string), 64)
+}
+
+func TestRotateIOSNativeCredential_RefusesToOverwriteExistingPending(t *testing.T) {
+	deviceID := uuid.New()
+	previousPool := db.Pool
+	t.Cleanup(func() { db.Pool = previousPool })
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				*dest[0].(*bool) = true
+				return nil
+			}}
+		},
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			t.Fatal("must not stage a replacement when a pending credential already exists")
+			return pgconn.NewCommandTag("INSERT 0 1"), nil
+		},
+	}
+
+	_, err := rotateIOSNativeCredential(context.Background(), deviceID)
+	assert.ErrorIs(t, err, errNativeCredentialRotationPending)
+}
+
+func TestRotateIOSNativeCredential_NoPendingButInsertAffectedZeroRows(t *testing.T) {
+	deviceID := uuid.New()
+	previousPool := db.Pool
+	t.Cleanup(func() { db.Pool = previousPool })
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				*dest[0].(*bool) = false
+				return nil
+			}}
+		},
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			return pgconn.NewCommandTag("INSERT 0 0"), nil
+		},
+	}
+
+	_, err := rotateIOSNativeCredential(context.Background(), deviceID)
+	assert.ErrorIs(t, err, errNativeCredentialRotationPending)
 }
 
 func TestPromoteIOSNativeCredential_MovesCurrentToPreviousGrace(t *testing.T) {
@@ -246,6 +298,21 @@ func TestPromoteIOSNativeCredential_MovesCurrentToPreviousGrace(t *testing.T) {
 	assert.Contains(t, joined, "credential_hash = pending_credential_hash")
 	assert.Contains(t, joined, "pending_credential_hash = NULL")
 	assert.Contains(t, joined, "pg_advisory_xact_lock")
+}
+
+func TestPromoteIOSNativeCredential_ZeroRowsAffectedReturnsInvalid(t *testing.T) {
+	deviceID := uuid.New()
+	previousPool := db.Pool
+	t.Cleanup(func() { db.Pool = previousPool })
+	db.Pool = &MockDB{ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "pg_advisory_xact_lock") {
+			return pgconn.NewCommandTag("SELECT 1"), nil
+		}
+		return pgconn.NewCommandTag("UPDATE 0"), nil
+	}}
+
+	err := promoteIOSNativeCredential(context.Background(), deviceID, nativeCredentialHash("pending"))
+	assert.ErrorIs(t, err, errNativeCredentialInvalid)
 }
 
 func TestAuthenticateIOSNativeClient_PromotesPendingCredential(t *testing.T) {
@@ -282,6 +349,35 @@ func TestAuthenticateIOSNativeClient_PromotesPendingCredential(t *testing.T) {
 	assert.EqualValues(t, 7, auth.DesiredRevision)
 	assert.Contains(t, updateSQL, "credential_hash = pending_credential_hash")
 	assert.Equal(t, pendingHash, updateArgs[1])
+}
+
+func TestAuthenticateIOSNativeClient_PromotionZeroRowsFailsClosed(t *testing.T) {
+	deviceID := uuid.New()
+	pending := "pending-credential-value-abcdefghijklmnop"
+	pendingHash := nativeCredentialHash(pending)
+
+	previousPool := db.Pool
+	t.Cleanup(func() { db.Pool = previousPool })
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				*dest[0].(*uuid.UUID) = deviceID
+				*dest[1].(*int64) = 7
+				*dest[2].(**string) = nil
+				*dest[3].(**string) = &pendingHash
+				return nil
+			}}
+		},
+		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+			if strings.Contains(sql, "pg_advisory_xact_lock") {
+				return pgconn.NewCommandTag("SELECT 1"), nil
+			}
+			return pgconn.NewCommandTag("UPDATE 0"), nil
+		},
+	}
+
+	_, err := authenticateIOSNativeClient(context.Background(), nativeRequest(http.MethodGet, "/api/native/ios/policy", pending))
+	assert.ErrorIs(t, err, errNativeCredentialInvalid)
 }
 
 func TestAuthenticateIOSNativeClient_CurrentCredentialDoesNotPromote(t *testing.T) {
