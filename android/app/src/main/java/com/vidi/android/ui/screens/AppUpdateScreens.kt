@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -58,6 +59,38 @@ fun AppUpdateRequiredScreen(
             }
         }
     }
+}
+
+@Composable
+fun FlexibleUpdatePromptDialog(
+    onLater: () -> Unit,
+    onUpdate: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onLater,
+        title = {
+            Text(
+                text = stringResource(R.string.update_available_title),
+                style = MaterialTheme.typography.headlineSmall,
+            )
+        },
+        text = {
+            Text(
+                text = stringResource(R.string.update_available_message),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        },
+        confirmButton = {
+            Button(onClick = onUpdate) {
+                Text(stringResource(R.string.update_available_update))
+            }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onLater) {
+                Text(stringResource(R.string.update_available_later))
+            }
+        },
+    )
 }
 
 @Composable

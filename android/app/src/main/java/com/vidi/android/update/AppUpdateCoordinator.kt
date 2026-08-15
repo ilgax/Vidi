@@ -41,13 +41,21 @@ enum class AppUpdateGate {
 data class AppUpdateUiState(
     val requirement: UpdateRequirement = UpdateRequirement.NONE,
     val gate: AppUpdateGate = AppUpdateGate.OPEN,
-    val flexibleUpdateInProgress: Boolean = false,
-    val flexibleUpdateReady: Boolean = false,
+    val flexibleUpdateState: FlexibleUpdateState = FlexibleUpdateState.IDLE,
     val playUpdateAvailable: Boolean = false,
     val diagnostic: String? = null,
 ) {
     val isRequired: Boolean
         get() = gate == AppUpdateGate.REQUIRED
+
+    val flexiblePromptAvailable: Boolean
+        get() = flexibleUpdateState == FlexibleUpdateState.PROMPT_AVAILABLE
+
+    val flexibleUpdateInProgress: Boolean
+        get() = flexibleUpdateState == FlexibleUpdateState.DOWNLOADING
+
+    val flexibleUpdateReady: Boolean
+        get() = flexibleUpdateState == FlexibleUpdateState.READY_TO_INSTALL
 }
 
 /**
@@ -82,6 +90,8 @@ class AppUpdateCoordinator(
     private var flexibleFlowStarted = false
     private var immediateFlowStarted = false
     private var immediateFlowCanceled = false
+    private var activeUpdateType: Int? = null
+    private var pendingFlexibleInfo: AppUpdateInfo? = null
     private var lastPlayCheckAt = 0L
     private var closed = false
     private var policyJob: Job? = null
@@ -109,7 +119,37 @@ class AppUpdateCoordinator(
         if (closed) return
         immediateFlowCanceled = false
         immediateFlowStarted = false
+        if (activeUpdateType == AppUpdateType.IMMEDIATE) {
+            activeUpdateType = null
+        }
         refreshPolicy(allowImmediateStart = true)
+    }
+
+    /** Starts a user-approved flexible Play flow; the UI never touches Play APIs directly. */
+    fun acceptFlexibleUpdate() {
+        if (closed) return
+        val transition = applyFlexibleEvent(FlexibleUpdateEvent.USER_ACCEPTED)
+        if (!transition.startPlayFlow) return
+
+        val info = pendingFlexibleInfo
+        pendingFlexibleInfo = null
+        if (info == null) {
+            flexibleFlowStarted = false
+            applyFlexibleEvent(
+                FlexibleUpdateEvent.PLAY_FLOW_NOT_STARTED,
+                diagnostic = "flexible update information expired",
+            )
+            checkPlayInfo(allowImmediateStart = false)
+            return
+        }
+        startUpdateFlow(info, AppUpdateType.FLEXIBLE)
+    }
+
+    /** Treats closing the app-owned prompt exactly like choosing Later. */
+    fun dismissFlexibleUpdate() {
+        if (closed || !_state.value.flexiblePromptAvailable) return
+        pendingFlexibleInfo = null
+        applyFlexibleEvent(FlexibleUpdateEvent.USER_DISMISSED)
     }
 
     fun completeFlexibleUpdate() {
@@ -130,8 +170,14 @@ class AppUpdateCoordinator(
     }
 
     fun onUpdateResult(resultCode: Int) {
-        when (requirement) {
-            UpdateRequirement.IMMEDIATE -> {
+        val updateType = activeUpdateType ?: when (requirement) {
+            UpdateRequirement.IMMEDIATE -> AppUpdateType.IMMEDIATE
+            UpdateRequirement.FLEXIBLE -> AppUpdateType.FLEXIBLE
+            UpdateRequirement.NONE -> null
+        }
+        activeUpdateType = null
+        when (updateType) {
+            AppUpdateType.IMMEDIATE -> {
                 immediateFlowStarted = false
                 if (resultCode != Activity.RESULT_OK) {
                     immediateFlowCanceled = true
@@ -140,15 +186,18 @@ class AppUpdateCoordinator(
                     immediateFlowCanceled = false
                 }
             }
-            UpdateRequirement.FLEXIBLE -> {
+            AppUpdateType.FLEXIBLE -> {
                 flexibleFlowStarted = false
+                pendingFlexibleInfo = null
                 if (resultCode != Activity.RESULT_OK) {
-                    if (shouldSuppressFlexiblePromptAfterResult(resultCode)) {
-                        cache.suppressFlexiblePrompt(System.currentTimeMillis())
-                    }
-                    _state.value = _state.value.copy(
-                        flexibleUpdateInProgress = false,
-                        diagnostic = when (classifyFlexibleUpdateResult(resultCode)) {
+                    val flexibleResult = classifyFlexibleUpdateResult(resultCode)
+                    applyFlexibleEvent(
+                        event = if (flexibleResult == FlexibleUpdateResult.CANCELED) {
+                            FlexibleUpdateEvent.PLAY_FLOW_CANCELED
+                        } else {
+                            FlexibleUpdateEvent.PLAY_FLOW_FAILED
+                        },
+                        diagnostic = when (flexibleResult) {
                             FlexibleUpdateResult.CANCELED -> "flexible update canceled"
                             FlexibleUpdateResult.FAILED -> "flexible update flow failed"
                             FlexibleUpdateResult.SUCCESS -> null
@@ -156,7 +205,7 @@ class AppUpdateCoordinator(
                     )
                 }
             }
-            UpdateRequirement.NONE -> Unit
+            else -> Unit
         }
     }
 
@@ -257,6 +306,10 @@ class AppUpdateCoordinator(
             latestVersionCode = newPolicy?.latestVersionCode,
             minimumVersionCode = newPolicy?.minimumVersionCode,
         )
+        if (requirement != UpdateRequirement.FLEXIBLE) {
+            pendingFlexibleInfo = null
+            flexibleFlowStarted = false
+        }
         _state.value = _state.value.copy(
             requirement = requirement,
             gate = if (requirement == UpdateRequirement.IMMEDIATE) {
@@ -264,15 +317,10 @@ class AppUpdateCoordinator(
             } else {
                 AppUpdateGate.OPEN
             },
-            flexibleUpdateInProgress = if (requirement == UpdateRequirement.FLEXIBLE) {
-                _state.value.flexibleUpdateInProgress
+            flexibleUpdateState = if (requirement == UpdateRequirement.FLEXIBLE) {
+                _state.value.flexibleUpdateState
             } else {
-                false
-            },
-            flexibleUpdateReady = if (requirement == UpdateRequirement.FLEXIBLE) {
-                _state.value.flexibleUpdateReady
-            } else {
-                false
+                FlexibleUpdateState.IDLE
             },
             diagnostic = null,
         )
@@ -311,8 +359,12 @@ class AppUpdateCoordinator(
         val immediateInProgress =
             info.updateAvailability() == UpdateAvailability.DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS
         val downloaded = flexibleUpdateReady(info.installStatus())
+        val downloading = flexibleUpdateInProgress(info.installStatus())
         if (downloaded) {
             flexibleFlowStarted = false
+            pendingFlexibleInfo = null
+        } else if (downloading) {
+            pendingFlexibleInfo = null
         }
         val flexibleAllowed = runCatching {
             info.isUpdateTypeAllowed(AppUpdateType.FLEXIBLE)
@@ -321,14 +373,20 @@ class AppUpdateCoordinator(
             info.isUpdateTypeAllowed(AppUpdateType.IMMEDIATE)
         }.getOrDefault(false)
 
+        val flexibleState = when {
+            requirement != UpdateRequirement.FLEXIBLE -> FlexibleUpdateState.IDLE
+            downloaded -> FlexibleUpdateState.READY_TO_INSTALL
+            downloading -> FlexibleUpdateState.DOWNLOADING
+            _state.value.flexiblePromptAvailable && (!updateAvailable || !flexibleAllowed) -> {
+                pendingFlexibleInfo = null
+                FlexibleUpdateState.IDLE
+            }
+            else -> _state.value.flexibleUpdateState
+        }
+
         _state.value = _state.value.copy(
             playUpdateAvailable = updateAvailable || immediateInProgress,
-            flexibleUpdateInProgress = if (downloaded) {
-                false
-            } else {
-                _state.value.flexibleUpdateInProgress
-            },
-            flexibleUpdateReady = downloaded || _state.value.flexibleUpdateReady,
+            flexibleUpdateState = flexibleState,
             diagnostic = null,
         )
 
@@ -342,9 +400,12 @@ class AppUpdateCoordinator(
                 nowMillis = System.currentTimeMillis(),
                 suppressedUntilMillis = cache.readFlexiblePromptSuppressedUntil(),
             ),
+            flexibleUpdateState = _state.value.flexibleUpdateState,
+            flexibleFlowActive = flexibleFlowStarted,
         )) {
-            PlayUpdateAction.START_FLEXIBLE -> {
-                if (!flexibleFlowStarted) startUpdateFlow(info, AppUpdateType.FLEXIBLE)
+            PlayUpdateAction.SHOW_FLEXIBLE_PROMPT -> {
+                pendingFlexibleInfo = info
+                applyFlexibleEvent(FlexibleUpdateEvent.PLAY_UPDATE_AVAILABLE)
             }
             PlayUpdateAction.START_IMMEDIATE -> {
                 if (allowImmediateStart && !immediateFlowCanceled && !immediateFlowStarted) {
@@ -371,8 +432,9 @@ class AppUpdateCoordinator(
             immediateFlowStarted = true
         } else {
             flexibleFlowStarted = true
-            _state.value = _state.value.copy(flexibleUpdateInProgress = true)
+            applyFlexibleEvent(FlexibleUpdateEvent.DOWNLOAD_STARTED)
         }
+        activeUpdateType = updateType
 
         val started = runCatching {
             activeManager.startUpdateFlowForResult(
@@ -383,15 +445,18 @@ class AppUpdateCoordinator(
         }.getOrDefault(false)
         if (started) return
 
+        activeUpdateType = null
+
         if (isImmediate) {
             immediateFlowStarted = false
             showRequired("Play could not start the required update")
         } else {
             flexibleFlowStarted = false
-            _state.value = _state.value.copy(
-                flexibleUpdateInProgress = false,
+            applyFlexibleEvent(
+                FlexibleUpdateEvent.PLAY_FLOW_NOT_STARTED,
                 diagnostic = "Play could not start the flexible update",
             )
+            checkPlayInfo(allowImmediateStart = false)
         }
     }
 
@@ -412,30 +477,42 @@ class AppUpdateCoordinator(
         )
     }
 
+    private fun applyFlexibleEvent(
+        event: FlexibleUpdateEvent,
+        diagnostic: String? = null,
+    ): FlexibleUpdateTransition {
+        val transition = transitionFlexibleUpdate(_state.value.flexibleUpdateState, event)
+        if (transition.suppressPrompt) {
+            cache.suppressFlexiblePrompt(System.currentTimeMillis())
+        }
+        _state.value = _state.value.copy(
+            flexibleUpdateState = transition.state,
+            diagnostic = diagnostic,
+        )
+        return transition
+    }
+
     private fun handleInstallState(installState: InstallState) {
         when {
             flexibleUpdateReady(installState.installStatus()) -> {
                 flexibleFlowStarted = false
-                _state.value = _state.value.copy(
-                    flexibleUpdateInProgress = false,
-                    flexibleUpdateReady = true,
-                    diagnostic = null,
-                )
+                pendingFlexibleInfo = null
+                applyFlexibleEvent(FlexibleUpdateEvent.DOWNLOAD_READY)
             }
-            installState.installStatus() == InstallStatus.DOWNLOADING -> {
-                _state.value = _state.value.copy(flexibleUpdateInProgress = true)
+            flexibleUpdateInProgress(installState.installStatus()) -> {
+                pendingFlexibleInfo = null
+                applyFlexibleEvent(FlexibleUpdateEvent.DOWNLOAD_STARTED)
             }
             installState.installStatus() == InstallStatus.INSTALLED -> {
                 flexibleFlowStarted = false
-                _state.value = _state.value.copy(
-                    flexibleUpdateInProgress = false,
-                    flexibleUpdateReady = false,
-                )
+                pendingFlexibleInfo = null
+                applyFlexibleEvent(FlexibleUpdateEvent.INSTALLED)
             }
             installState.installStatus() == InstallStatus.FAILED ||
                 installState.installStatus() == InstallStatus.CANCELED -> {
                 flexibleFlowStarted = false
-                _state.value = _state.value.copy(flexibleUpdateInProgress = false)
+                pendingFlexibleInfo = null
+                applyFlexibleEvent(FlexibleUpdateEvent.DOWNLOAD_FAILED)
             }
         }
     }

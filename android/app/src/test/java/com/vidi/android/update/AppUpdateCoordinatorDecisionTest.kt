@@ -7,9 +7,9 @@ import org.junit.Test
 
 class AppUpdateCoordinatorDecisionTest {
     @Test
-    fun flexibleUpdateStartsOnlyWhenPlayAllowsIt() {
+    fun flexibleUpdateShowsAppOwnedPromptOnlyWhenPlayAllowsIt() {
         assertEquals(
-            PlayUpdateAction.START_FLEXIBLE,
+            PlayUpdateAction.SHOW_FLEXIBLE_PROMPT,
             decidePlayUpdateAction(
                 requirement = UpdateRequirement.FLEXIBLE,
                 updateAvailable = true,
@@ -28,6 +28,57 @@ class AppUpdateCoordinatorDecisionTest {
                 immediateAllowed = false,
             ),
         )
+    }
+
+    @Test
+    fun flexiblePromptDoesNotRepeatWhileItIsVisibleOrTheUpdateIsActive() {
+        listOf(
+            FlexibleUpdateState.PROMPT_AVAILABLE,
+            FlexibleUpdateState.DOWNLOADING,
+            FlexibleUpdateState.READY_TO_INSTALL,
+        ).forEach { flexibleUpdateState ->
+            assertEquals(
+                PlayUpdateAction.NONE,
+                decidePlayUpdateAction(
+                    requirement = UpdateRequirement.FLEXIBLE,
+                    updateAvailable = true,
+                    immediateInProgress = false,
+                    flexibleAllowed = true,
+                    immediateAllowed = false,
+                    flexibleUpdateState = flexibleUpdateState,
+                ),
+            )
+        }
+        assertEquals(
+            PlayUpdateAction.NONE,
+            decidePlayUpdateAction(
+                requirement = UpdateRequirement.FLEXIBLE,
+                updateAvailable = true,
+                immediateInProgress = false,
+                flexibleAllowed = true,
+                immediateAllowed = false,
+                flexibleFlowActive = true,
+            ),
+        )
+    }
+
+    @Test
+    fun acceptingOrDismissingFlexiblePromptHasDeterministicEffects() {
+        val accepted = transitionFlexibleUpdate(
+            FlexibleUpdateState.PROMPT_AVAILABLE,
+            FlexibleUpdateEvent.USER_ACCEPTED,
+        )
+        assertEquals(FlexibleUpdateState.DOWNLOADING, accepted.state)
+        assertTrue(accepted.startPlayFlow)
+        assertEquals(false, accepted.suppressPrompt)
+
+        val dismissed = transitionFlexibleUpdate(
+            FlexibleUpdateState.PROMPT_AVAILABLE,
+            FlexibleUpdateEvent.USER_DISMISSED,
+        )
+        assertEquals(FlexibleUpdateState.IDLE, dismissed.state)
+        assertEquals(false, dismissed.startPlayFlow)
+        assertTrue(dismissed.suppressPrompt)
     }
 
     @Test
@@ -81,6 +132,27 @@ class AppUpdateCoordinatorDecisionTest {
     @Test
     fun flexibleDownloadCompletionIsRecognized() {
         assertTrue(com.vidi.android.update.flexibleUpdateReady(InstallStatus.DOWNLOADED))
+        assertEquals(
+            FlexibleUpdateState.READY_TO_INSTALL,
+            transitionFlexibleUpdate(
+                FlexibleUpdateState.DOWNLOADING,
+                FlexibleUpdateEvent.DOWNLOAD_READY,
+            ).state,
+        )
+    }
+
+    @Test
+    fun flexibleCancellationReturnsToOpenStateWithoutCreatingRequiredGate() {
+        val canceled = transitionFlexibleUpdate(
+            FlexibleUpdateState.DOWNLOADING,
+            FlexibleUpdateEvent.PLAY_FLOW_CANCELED,
+        )
+        assertEquals(FlexibleUpdateState.IDLE, canceled.state)
+        assertTrue(canceled.suppressPrompt)
+        assertEquals(
+            AppUpdateGate.OPEN,
+            AppUpdateUiState(flexibleUpdateState = canceled.state).gate,
+        )
     }
 
     @Test

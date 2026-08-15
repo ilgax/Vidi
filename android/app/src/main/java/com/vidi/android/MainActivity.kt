@@ -24,6 +24,7 @@ import com.vidi.android.data.local.StoredLockState
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.ui.LockActivity
 import com.vidi.android.ui.navigation.NavGraph
+import com.vidi.android.ui.screens.FlexibleUpdatePromptDialog
 import com.vidi.android.ui.screens.AppUpdateRequiredScreen
 import com.vidi.android.ui.screens.FlexibleUpdateReadyBanner
 import com.vidi.android.update.AppUpdateCoordinator
@@ -111,6 +112,12 @@ class MainActivity : ComponentActivity() {
                             if (updateState.flexibleUpdateReady) {
                                 FlexibleUpdateReadyBanner(
                                     onComplete = appUpdateCoordinator::completeFlexibleUpdate,
+                                )
+                            }
+                            if (updateState.flexiblePromptAvailable) {
+                                FlexibleUpdatePromptDialog(
+                                    onLater = appUpdateCoordinator::dismissFlexibleUpdate,
+                                    onUpdate = appUpdateCoordinator::acceptFlexibleUpdate,
                                 )
                             }
                         }

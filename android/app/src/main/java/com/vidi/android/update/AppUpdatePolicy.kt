@@ -12,6 +12,81 @@ enum class UpdateRequirement {
     IMMEDIATE,
 }
 
+/** The user-visible phase of a flexible Play update. */
+enum class FlexibleUpdateState {
+    IDLE,
+    PROMPT_AVAILABLE,
+    DOWNLOADING,
+    READY_TO_INSTALL,
+}
+
+/** Events that change the coordinator's flexible-update presentation state. */
+enum class FlexibleUpdateEvent {
+    PLAY_UPDATE_AVAILABLE,
+    USER_ACCEPTED,
+    USER_DISMISSED,
+    DOWNLOAD_STARTED,
+    DOWNLOAD_READY,
+    PLAY_FLOW_CANCELED,
+    PLAY_FLOW_FAILED,
+    PLAY_FLOW_NOT_STARTED,
+    DOWNLOAD_FAILED,
+    INSTALLED,
+}
+
+/**
+ * A deterministic flexible-update state transition. The coordinator performs
+ * the corresponding Play operation only when [startPlayFlow] is true.
+ */
+data class FlexibleUpdateTransition(
+    val state: FlexibleUpdateState,
+    val startPlayFlow: Boolean = false,
+    val suppressPrompt: Boolean = false,
+)
+
+fun transitionFlexibleUpdate(
+    current: FlexibleUpdateState,
+    event: FlexibleUpdateEvent,
+): FlexibleUpdateTransition = when (event) {
+    FlexibleUpdateEvent.PLAY_UPDATE_AVAILABLE -> {
+        if (current == FlexibleUpdateState.IDLE) {
+            FlexibleUpdateTransition(FlexibleUpdateState.PROMPT_AVAILABLE)
+        } else {
+            FlexibleUpdateTransition(current)
+        }
+    }
+    FlexibleUpdateEvent.USER_ACCEPTED -> {
+        if (current == FlexibleUpdateState.PROMPT_AVAILABLE) {
+            FlexibleUpdateTransition(
+                state = FlexibleUpdateState.DOWNLOADING,
+                startPlayFlow = true,
+            )
+        } else {
+            FlexibleUpdateTransition(current)
+        }
+    }
+    FlexibleUpdateEvent.USER_DISMISSED -> {
+        if (current == FlexibleUpdateState.PROMPT_AVAILABLE) {
+            FlexibleUpdateTransition(
+                state = FlexibleUpdateState.IDLE,
+                suppressPrompt = true,
+            )
+        } else {
+            FlexibleUpdateTransition(current)
+        }
+    }
+    FlexibleUpdateEvent.DOWNLOAD_STARTED -> FlexibleUpdateTransition(FlexibleUpdateState.DOWNLOADING)
+    FlexibleUpdateEvent.DOWNLOAD_READY -> FlexibleUpdateTransition(FlexibleUpdateState.READY_TO_INSTALL)
+    FlexibleUpdateEvent.PLAY_FLOW_CANCELED,
+    FlexibleUpdateEvent.PLAY_FLOW_FAILED -> FlexibleUpdateTransition(
+        state = FlexibleUpdateState.IDLE,
+        suppressPrompt = true,
+    )
+    FlexibleUpdateEvent.PLAY_FLOW_NOT_STARTED,
+    FlexibleUpdateEvent.DOWNLOAD_FAILED,
+    FlexibleUpdateEvent.INSTALLED -> FlexibleUpdateTransition(FlexibleUpdateState.IDLE)
+}
+
 /** Server policy cached by the foreground coordinator. */
 data class AppUpdatePolicy(
     val latestVersionCode: Long?,
@@ -122,7 +197,7 @@ fun shouldSuppressFlexiblePromptAfterResult(resultCode: Int): Boolean =
 /** Framework-independent actions after AppUpdateManager reports its state. */
 enum class PlayUpdateAction {
     NONE,
-    START_FLEXIBLE,
+    SHOW_FLEXIBLE_PROMPT,
     START_IMMEDIATE,
     RESUME_IMMEDIATE,
     SHOW_REQUIRED,
@@ -140,11 +215,19 @@ fun decidePlayUpdateAction(
     flexibleAllowed: Boolean,
     immediateAllowed: Boolean,
     flexiblePromptSuppressed: Boolean = false,
+    flexibleUpdateState: FlexibleUpdateState = FlexibleUpdateState.IDLE,
+    flexibleFlowActive: Boolean = false,
 ): PlayUpdateAction = when (requirement) {
     UpdateRequirement.NONE -> PlayUpdateAction.NONE
     UpdateRequirement.FLEXIBLE -> {
-        if (updateAvailable && flexibleAllowed && !flexiblePromptSuppressed) {
-            PlayUpdateAction.START_FLEXIBLE
+        if (
+            updateAvailable &&
+                flexibleAllowed &&
+                !flexiblePromptSuppressed &&
+                flexibleUpdateState == FlexibleUpdateState.IDLE &&
+                !flexibleFlowActive
+        ) {
+            PlayUpdateAction.SHOW_FLEXIBLE_PROMPT
         } else {
             PlayUpdateAction.NONE
         }
@@ -159,3 +242,7 @@ fun decidePlayUpdateAction(
 /** Extracted for JVM coverage of the flexible-download completion edge. */
 fun flexibleUpdateReady(installStatus: Int): Boolean =
     installStatus == InstallStatus.DOWNLOADED
+
+/** Extracted for foreground recovery when a flexible update is already downloading. */
+fun flexibleUpdateInProgress(installStatus: Int): Boolean =
+    installStatus == InstallStatus.PENDING || installStatus == InstallStatus.DOWNLOADING
