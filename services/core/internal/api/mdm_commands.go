@@ -172,6 +172,13 @@ func nativeAppConfigurationDictXML(deviceID, serverURL, credential string) strin
 		"</dict>\n"
 }
 
+// validIOSBundleID enforces Apple's documented bundle identifier syntax:
+// a reverse-DNS string of dot-separated components, where each component is a
+// non-empty run of the documented alphanumeric-plus-hyphen character set.
+// Apple's rule permits alphanumerics (A–Z, a–z, 0–9), hyphens, and periods; it
+// does not require a leading letter, so a numeric-leading component such as
+// "com.vendor.3dapp" is legitimate. Whitespace, slashes, empty components, and
+// other punctuation are rejected.
 func validIOSBundleID(value string) error {
 	value = strings.TrimSpace(value)
 	if len(value) == 0 || len(value) > 255 || strings.ContainsAny(value, " \t\r\n/") || !strings.Contains(value, ".") {
@@ -181,8 +188,8 @@ func validIOSBundleID(value string) error {
 		if part == "" {
 			return fmt.Errorf("invalid iOS bundle identifier")
 		}
-		for i, r := range part {
-			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '-' || (i > 0 && r >= '0' && r <= '9') {
+		for _, r := range part {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' {
 				continue
 			}
 			return fmt.Errorf("invalid iOS bundle identifier")

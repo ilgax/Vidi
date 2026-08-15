@@ -25,6 +25,44 @@ func plistBodyHas(b []byte, want string) bool {
 	return bytes.Contains(b, []byte(want))
 }
 
+func TestValidIOSBundleID_AcceptsDocumentedIdentifierSyntax(t *testing.T) {
+	for _, ok := range []string{
+		"com.example.vidi",
+		"com.vendor.3dapp",
+		"com.example.ios-app",
+		"com.example.with-2-hyphens",
+		"com.2.3d",
+		"tv.example.app",
+		"org.example",
+	} {
+		if err := validIOSBundleID(ok); err != nil {
+			t.Errorf("bundle id %q should be valid: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{
+		"",
+		"com",
+		"com..example",
+		".com.example",
+		"com.example.",
+		"com.example app",
+		"com.example\tapp",
+		"com.example/app",
+		"com.example/app.x",
+		"com.example.app!",
+		"com.example.ap_p",
+		"com.ex_ample.app",
+		"com.#foo.bar",
+	} {
+		if err := validIOSBundleID(bad); err == nil {
+			t.Errorf("bundle id %q should be rejected", bad)
+		}
+	}
+	if err := validIOSBundleID(strings.Repeat("a", 255)); err == nil {
+		t.Error("overlength bundle id must be rejected")
+	}
+}
+
 func TestPlist_ParsableByPListDecoder(t *testing.T) {
 	// Every Vidi command plist must decode as a valid Apple XML plist.
 	cases := map[string][]byte{
@@ -172,6 +210,50 @@ func TestNativeAppBuilders_RejectArbitraryLocatorOrMalformedConfiguration(t *tes
 	assert.Error(t, err)
 	_, err = ApplicationConfigurationCommandPlist("com.example.vidi", "", "https://mdm.example.test", "credential")
 	assert.Error(t, err)
+}
+
+func TestRedactNativeCredentialInPlist_RemovesOnlyCredentialValue(t *testing.T) {
+	plist, err := ApplicationConfigurationCommandPlist(
+		"com.example.vidi",
+		"11111111-1111-1111-1111-111111111111",
+		"https://mdm.example.test",
+		"super-secret-credential",
+	)
+	require.NoError(t, err)
+
+	redacted, changed := redactNativeCredentialInPlist(string(plist))
+	assert.True(t, changed)
+	assert.NotContains(t, redacted, "super-secret-credential")
+	assert.Contains(t, redacted, "REDACTED")
+	assert.Contains(t, redacted, "com.example.vidi")
+	assert.Contains(t, redacted, "11111111-1111-1111-1111-111111111111")
+	assert.Contains(t, redacted, "https://mdm.example.test")
+
+	// The redacted body still decodes as a plist.
+	var out struct{ Command map[string]any }
+	require.NoError(t, plistUnmarshal([]byte(redacted), &out))
+	settings := out.Command["Settings"].([]any)
+	setting := settings[0].(map[string]any)
+	configuration := setting["Configuration"].(map[string]any)
+	assert.Equal(t, "REDACTED", configuration["native_credential"])
+
+	// Idempotent: redacting again is a no-op.
+	again, changedAgain := redactNativeCredentialInPlist(redacted)
+	assert.False(t, changedAgain)
+	assert.Equal(t, redacted, again)
+}
+
+func TestRedactNativeCredentialInPlist_NonNativePlistIsUntouched(t *testing.T) {
+	plist := DeviceLockCommandPlist("Hands off", "555-0100")
+	redacted, changed := redactNativeCredentialInPlist(string(plist))
+	assert.False(t, changed)
+	assert.Equal(t, string(plist), redacted)
+
+	// Repair-token-bearing InstallProfile is unchanged.
+	profile := InstallProfileCommandPlist([]byte("<plist version=\"1.0\"><dict/></plist>"))
+	redactedProfile, changedProfile := redactNativeCredentialInPlist(string(profile))
+	assert.False(t, changedProfile)
+	assert.Equal(t, string(profile), redactedProfile)
 }
 
 // ── Enqueue + tracking ───────────────────────────────────────────────────────
@@ -634,6 +716,81 @@ func TestCommandStateTransitions_AreMonotonic(t *testing.T) {
 			assert.Equal(t, tc.want, commandStateTransitionAllowed(tc.from, tc.to))
 		})
 	}
+}
+
+func TestScrubCredentialCommand_RemovesSecretOnlyAtTerminalState(t *testing.T) {
+	cmdUUID := uuid.New()
+	plist, err := ApplicationConfigurationCommandPlist(
+		"com.example.vidi",
+		"11111111-1111-1111-1111-111111111111",
+		"https://mdm.example.test",
+		"super-secret-credential",
+	)
+	require.NoError(t, err)
+
+	var updatedPlist string
+	var updated bool
+	previousPool := db.Pool
+	t.Cleanup(func() { db.Pool = previousPool })
+	db.Pool = &MockDB{
+		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			updated = true
+			updatedPlist = args[1].(string)
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+	}
+
+	require.NoError(t, scrubCredentialCommand(context.Background(), cmdUUID, CommandPurposeNativeAppConfig, string(plist)))
+	assert.True(t, updated)
+	assert.NotContains(t, updatedPlist, "super-secret-credential")
+	assert.Contains(t, updatedPlist, "REDACTED")
+}
+
+func TestScrubCredentialCommand_LeavesNonNativeAlone(t *testing.T) {
+	cmdUUID := uuid.New()
+	var updated bool
+	previousPool := db.Pool
+	t.Cleanup(func() { db.Pool = previousPool })
+	for _, tc := range []struct {
+		purpose string
+		plist   []byte
+	}{
+		{CommandPurposeInstallProfile, InstallProfileCommandPlist([]byte("<plist/>"))},
+		{CommandPurposeProfileList, ProfileListCommandPlist()},
+	} {
+		db.Pool = &MockDB{
+			ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+				updated = true
+				return pgconn.NewCommandTag("UPDATE 1"), nil
+			},
+		}
+		require.NoError(t, scrubCredentialCommand(context.Background(), cmdUUID, tc.purpose, string(tc.plist)), "purpose=%s", tc.purpose)
+		assert.False(t, updated, "must not scrub purpose=%s", tc.purpose)
+	}
+}
+
+func TestCompleteCommand_ScrubsCredentialOnAck(t *testing.T) {
+	cmdUUID := uuid.New()
+	plist, _ := ApplicationConfigurationCommandPlist("com.example.vidi", "dev", "https://mdm.example.test", "secret")
+	scrubbed := false
+	previousPool := db.Pool
+	t.Cleanup(func() { db.Pool = previousPool })
+	db.Pool = &MockDB{
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+	}
+
+	cmd := mdmCommandRow{CommandUUID: cmdUUID, RequestType: "Settings", Purpose: CommandPurposeNativeAppConfig, Plist: string(plist)}
+	// Override Exec to detect the scrub UPDATE (plist redaction) vs the state UPDATE.
+	db.Pool.(*MockDB).ExecFunc = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "SET plist") {
+			scrubbed = true
+		}
+		return pgconn.NewCommandTag("UPDATE 1"), nil
+	}
+	require.NoError(t, completeCommand(context.Background(), cmd, CommandStateAcked, ""))
+	assert.True(t, scrubbed)
 }
 
 // helpers

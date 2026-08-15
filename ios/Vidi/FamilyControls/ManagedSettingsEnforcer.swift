@@ -38,6 +38,18 @@ struct UnavailableApplicationTokenResolver: ApplicationTokenResolving {
 }
 #endif
 
+// ApplicationTokenResolving is a TEMPORARY feasibility boundary, not a
+// permanent part of the enforcement design. It exists only because the
+// Windows phase cannot verify Apple's SDK. The macOS/Xcode phase will
+// investigate using Apple's public APIs resembling
+// `Application(bundleIdentifier:)` with
+// `ManagedSettingsStore.application.blockedApplications`, which would remove
+// the need for token-based `ManagedSettingsStore.shield.applications`. If that
+// direct bundle-ID path is confirmed against the actual Xcode SDK, this
+// protocol can be removed entirely. It is retained here only because removing
+// it now would invent an unverified replacement; do not treat token resolution
+// as a production-enforcement mechanism.
+
 // This service intentionally has no string-to-ApplicationToken conversion. A
 // future resolver must be validated against the deployed Family Controls
 // entitlement model on macOS/Xcode and real devices before it is injected.

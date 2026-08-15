@@ -162,6 +162,11 @@ func completeCommand(ctx context.Context, cmd mdmCommandRow, status, message str
 	if err := updateCommandState(ctx, cmd.CommandUUID, CommandStateAcked, message); err != nil {
 		return err
 	}
+	// Credential-bearing commands no longer need their plaintext secret once
+	// the device has acknowledged them; scrub it from retained history.
+	if err := scrubCredentialCommand(ctx, cmd.CommandUUID, cmd.Purpose, cmd.Plist); err != nil {
+		slog.Warn("mdm webhook: could not scrub credential command", "command_uuid", cmd.CommandUUID, "err", err)
+	}
 	// Inventory and profile-list reporting are handled by the follow-up
 	// persistence below; no additional column state changes here.
 	return nil
@@ -196,7 +201,13 @@ func parseCommandReport(rawBase64 string) (commandReport, error) {
 
 // failCommand records a device-reported Error state.
 func failCommand(ctx context.Context, cmd mdmCommandRow, message string) error {
-	return updateCommandState(ctx, cmd.CommandUUID, CommandStateFailed, message)
+	if err := updateCommandState(ctx, cmd.CommandUUID, CommandStateFailed, message); err != nil {
+		return err
+	}
+	if err := scrubCredentialCommand(ctx, cmd.CommandUUID, cmd.Purpose, cmd.Plist); err != nil {
+		slog.Warn("mdm webhook: could not scrub credential command", "command_uuid", cmd.CommandUUID, "err", err)
+	}
+	return nil
 }
 
 // recordNotNow persists a device-reported NotNow without treating it as

@@ -323,6 +323,10 @@ V265: The first successful iOS TokenUpdate sets nullable `devices.management_rea
 V266: NanoMDM webhook source/proxy IP is never persisted as device `last_ip` or used for IP intelligence; canonical iOS network identity remains supplied by authenticated DoH check-ins.
 V267: iOS app policy accepts only `always_block` and `temporary_block` for every rule mode; Android rule types and behavior remain unchanged.
 V268: iOS MDM-inventory bundle identifiers remain actionable before their first policy rule, while Android retains its existing configured/effective-app filter.
+V269: Native credential rotation is staged, not in-place: staging a pending credential never invalidates the current one; the app proves possession of the pending credential by authenticating, and only then does Core atomically promote pending → current and demote the old current into the previous-credential grace slot; a failed or delayed MDM delivery strands nothing and a removed device still fails closed.
+V270: Plaintext native credentials exist transiently only inside credential-bearing MDM command bodies, and are scrubbed to a fixed placeholder once the command reaches `acknowledged` or `failed`; redaction is narrowly scoped to native credential-bearing purposes and never touches InstallProfile repair-token bodies or other non-native command plists.
+V271: iOS bundle identifiers are validated against Apple's documented alphanumeric/hyphen/period character set (numeric-leading later components are legal) and remain fully separate from Android package validation in both Core and Dashboard.
+V272: The native client reconciles policy on initial launch, on return to foreground, and on manual refresh with single-flight semantics, never auto-prompting Family Controls authorization; a missing managed configuration is surfaced as state rather than a crash.
 
 §T
 id|status|task|cites
@@ -710,3 +714,7 @@ B284|2026-08-14|iOS unsupported policy types were rejected only when configured,
 B285|2026-08-14|iOS MDM inventory was loaded but hidden before a rule existed by the Android-focused configured-app filter|V268
 B286|2026-08-14|the new inventory-filter helper widened concrete app rows and caused dashboard typecheck failures for fields retained by the panel|none
 B287|2026-08-14|Core APNs token validation used a double-negated allow-list predicate that staticcheck rejects under QF1001|none
+B288|2026-08-15|native credential rotation replaced the current hash in place before MDM delivered the replacement, so an offline/delayed/NotNow command could expire the old credential while the app had never received the new one and permanently strand API authentication|V269
+B289|2026-08-15|plaintext native credentials persisted indefinitely in retained InstallApplication/ApplicationConfiguration command plists, contradicting the "Core stores only the hash" documentation and leaving durable secret material in command history|V270
+B290|2026-08-15|the iOS bundle-ID validator required each component to start with a letter and incorrectly rejected legitimate numeric-leading identifiers such as com.vendor.3dapp|V271
+B291|2026-08-15|the native Swift skeleton reconciled only through explicit button actions and would remain blocked indefinitely after a temporary block expired without startup/foreground reconciliation or correct policy revision handling|V272

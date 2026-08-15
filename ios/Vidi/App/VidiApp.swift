@@ -2,15 +2,25 @@ import SwiftUI
 
 @main
 struct VidiApp: App {
+    @StateObject private var coordinator = PolicyReconciliationCoordinator()
+    @Environment(\.scenePhase) private var scenePhase
+
     var body: some Scene {
         WindowGroup {
-            NativePolicyStatusView()
+            NativePolicyStatusView(coordinator: coordinator)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Reconcile on initial launch and whenever the app returns to the
+            // foreground, so policy correctness does not depend on APNs. A
+            // future APNs nudge will call coordinator.reconcile() directly.
+            guard phase == .active else { return }
+            Task { await coordinator.reconcile() }
         }
     }
 }
 
 private struct NativePolicyStatusView: View {
-    @StateObject private var coordinator = PolicyReconciliationCoordinator()
+    @ObservedObject var coordinator: PolicyReconciliationCoordinator
 
     var body: some View {
         VStack(spacing: 16) {

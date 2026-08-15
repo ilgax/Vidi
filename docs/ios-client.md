@@ -161,10 +161,51 @@ migration ledger `publish_schema_migrations`):
   and are never logged.
 - `repair_jobs` — the Fix Issue workflow state machine.
 - `ios_native_clients` — one Core-owned row per configured native app:
-  SHA-256 hashes of the current and short-lived previous device credential,
-  native contact/status/revision state, and an optional APNs token. It never
-  stores a plaintext native credential and no teacher/dashboard response
-  includes a credential hash or command configuration secret.
+  SHA-256 hashes of the current, pending, and short-lived previous device
+  credential, native contact/status/revision state, and an optional APNs
+  token. It never stores a plaintext native credential and no teacher/dashboard
+  response includes a credential hash or command configuration secret. See
+  §5.1 for the staged-credential lifecycle and the treatment of the plaintext
+  that exists transiently in MDM command bodies.
+
+### 5.1 Native credential lifecycle and secret storage
+
+The native per-device credential is staged, not replaced in place, so a delayed
+or failed MDM delivery can never strand a running client. The lifecycle is:
+
+1. **current** — one hash stored in `ios_native_clients.credential_hash`,
+   authoritative for authentication.
+2. **pending delivery** — `rotateIOSNativeCredential` generates a new random
+   value and stores *only its hash* in `pending_credential_hash`, leaving the
+   current hash untouched. The raw value exists only in the trusted MDM
+   `InstallApplication` / `ApplicationConfiguration` command body queued to
+   deliver it.
+3. **pending possession proof** — the command is delivered through NanoMDM.
+   NanoMDM accepting the enqueue does **not** mark the credential delivered.
+4. **promoted** — the native app authenticates with the pending credential;
+   Core atomically (under an advisory lock) moves `pending_credential_hash`
+   into `credential_hash` and clears the pending slot.
+5. **previous grace** — on promotion, the prior current hash moves into
+   `previous_credential_hash` with a short `previous_credential_expires_at`
+   grace so an already-running app that still holds the old value is not
+   stranded mid-rotation.
+
+A failed or NotNow command leaves the current credential valid; a replacement
+can be staged again through the explicit teacher rotation action. Pending
+credentials are always scoped to the same device and never authenticate a
+different device; a removed device fails closed regardless of whether it still
+holds a copied credential.
+
+**Secret storage is accurate, not "hash only".** Identity tables store hashes,
+but the plaintext credential necessarily exists transiently inside the
+credential-bearing MDM command body (`native_credential` key). When that
+command reaches a terminal state (`acknowledged` or `failed`), Core
+scrubs/redacts the plaintext value from the retained `mdm_commands.plist`,
+replacing it with a fixed placeholder while preserving command UUID, device ID,
+request type, purpose, state, timing, and bundle-identifier metadata. This
+redaction is applied narrowly to native credential-bearing commands only; the
+InstallProfile repair-token body and every other command plist are left
+untouched.
 
 The SQLAlchemy models in `services/admin/app/models/mdm.py` mirror these
 tables so Admin tooling and Alembic autogenerate never drift; Core remains
@@ -280,10 +321,12 @@ Actions (teacher-owned, via the existing ownership checks):
   exposed across teachers).
 - `POST /api/teacher/devices/{id}/ios/native-app/install` — enqueue only the
   trusted Vidi `InstallApplication` builder for a configured native app.
-- `POST /api/teacher/devices/{id}/ios/native-app/rotate-credential` — rotate
-  the per-device capability and enqueue only the trusted application
-  configuration builder. The raw capability is present only in the sensitive
-  MDM command body needed to deliver it; Core stores only its hash.
+- `POST /api/teacher/devices/{id}/ios/native-app/rotate-credential` — stage a
+  new per-device capability and enqueue only the trusted application
+  configuration builder. The current credential stays valid until the app
+  proves possession of the new one; the raw capability is present only in the
+  sensitive MDM command body needed to deliver it, and that body is redacted
+  once the command reaches a terminal state.
 
 Teachers cannot submit arbitrary MDM plists or profiles.
 
@@ -304,18 +347,33 @@ validated. Android policy and telemetry behavior are unchanged.
 Native installation is opt-in: Core requires both `IOS_NATIVE_APP_STORE_ID`
 and `IOS_NATIVE_APP_BUNDLE_ID`, validates those values, delivers only fixed
 managed configuration keys (`device_id`, `server_url`, `native_credential`),
-and refuses arbitrary plist content. Rotation keeps the immediately previous
-credential hash valid only for the short Core-controlled grace period. A
-removed device fails native authentication even if it still holds a copied
-capability.
+and refuses arbitrary plist content. Credential rotation uses the staged
+lifecycle in §5.1: the current hash stays valid until the app proves possession
+of the pending value, and only the immediately previous hash remains valid for
+the short Core-controlled grace period. A removed device fails native
+authentication even if it still holds a copied capability.
+
+The Swift client reconciles policy on initial launch, on return to foreground,
+and on manual refresh (APNs remains a future nudge, never the only path to
+convergence). Reconciliation is single-flight (no duplicate concurrent runs)
+and never prompts for Family Controls authorization automatically — that stays
+an explicit user action. A missing managed configuration (before the first MDM
+ApplicationConfiguration delivery) is surfaced as state, not a crash.
 
 There is an explicit feasibility boundary: MDM inventory provides bundle IDs,
 whereas Family Controls / ManagedSettings can use opaque application tokens.
 Vidi does not fake a conversion, use a private API, or state that enforcement
 works before Xcode validation confirms a supported entitlement-compatible
-resolution path. The skeleton reports this condition as `unavailable` rather
-than claiming policy is active. Core stores APNs registration data only; it
-does not provision or send APNs notifications in this phase.
+resolution path. The `ApplicationTokenResolving` abstraction in the Swift
+skeleton is a **temporary feasibility boundary**, not a production mechanism:
+the macOS/Xcode phase will investigate Apple's public APIs resembling
+`Application(bundleIdentifier:)` with
+`ManagedSettingsStore.application.blockedApplications` instead of token-based
+shields, and `ApplicationTokenResolving` may be removed once that path is
+verified against the actual SDK. The skeleton reports this condition as
+`unavailable` rather than claiming policy is active. Core stores APNs
+registration data only; it does not provision or send APNs notifications in
+this phase.
 
 Required macOS/Xcode acceptance before enabling production installation:
 

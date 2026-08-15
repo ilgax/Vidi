@@ -207,3 +207,109 @@ func TestNativeCredentialRateLimitKey_HashesBearerCredential(t *testing.T) {
 }
 
 func ptrInt64(value int64) *int64 { return &value }
+
+func TestRotateIOSNativeCredential_StagesPendingWithoutReplacingCurrent(t *testing.T) {
+	deviceID := uuid.New()
+	var capturedSQL string
+	var capturedArgs []any
+	previousPool := db.Pool
+	t.Cleanup(func() { db.Pool = previousPool })
+	db.Pool = &MockDB{ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+		capturedSQL = sql
+		capturedArgs = args
+		return pgconn.NewCommandTag("INSERT 0 1"), nil
+	}}
+
+	_, err := rotateIOSNativeCredential(context.Background(), deviceID)
+	require.NoError(t, err)
+
+	assert.Contains(t, capturedSQL, "pending_credential_hash")
+	assert.NotContains(t, capturedSQL, "previous_credential_hash")
+	assert.Equal(t, deviceID, capturedArgs[0])
+	assert.Len(t, capturedArgs[1].(string), 64)
+}
+
+func TestPromoteIOSNativeCredential_MovesCurrentToPreviousGrace(t *testing.T) {
+	deviceID := uuid.New()
+	var capturedSQLs []string
+	previousPool := db.Pool
+	t.Cleanup(func() { db.Pool = previousPool })
+	db.Pool = &MockDB{ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+		capturedSQLs = append(capturedSQLs, sql)
+		return pgconn.NewCommandTag("UPDATE 1"), nil
+	}}
+
+	require.NoError(t, promoteIOSNativeCredential(context.Background(), deviceID, nativeCredentialHash("pending")))
+
+	joined := strings.Join(capturedSQLs, "\n")
+	assert.Contains(t, joined, "previous_credential_hash = credential_hash")
+	assert.Contains(t, joined, "credential_hash = pending_credential_hash")
+	assert.Contains(t, joined, "pending_credential_hash = NULL")
+	assert.Contains(t, joined, "pg_advisory_xact_lock")
+}
+
+func TestAuthenticateIOSNativeClient_PromotesPendingCredential(t *testing.T) {
+	deviceID := uuid.New()
+	pending := "pending-credential-value-abcdefghijklmnop"
+	pendingHash := nativeCredentialHash(pending)
+
+	var updateSQL string
+	var updateArgs []any
+	previousPool := db.Pool
+	t.Cleanup(func() { db.Pool = previousPool })
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, args ...any) pgx.Row {
+			assert.Contains(t, sql, "pending_credential_hash")
+			assert.Equal(t, pendingHash, args[0])
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				*dest[0].(*uuid.UUID) = deviceID
+				*dest[1].(*int64) = 7
+				*dest[2].(**string) = nil // current hash nil
+				*dest[3].(**string) = &pendingHash
+				return nil
+			}}
+		},
+		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			updateSQL = sql
+			updateArgs = args
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+	}
+
+	auth, err := authenticateIOSNativeClient(context.Background(), nativeRequest(http.MethodGet, "/api/native/ios/policy", pending))
+	require.NoError(t, err)
+	assert.Equal(t, deviceID, auth.DeviceID)
+	assert.EqualValues(t, 7, auth.DesiredRevision)
+	assert.Contains(t, updateSQL, "credential_hash = pending_credential_hash")
+	assert.Equal(t, pendingHash, updateArgs[1])
+}
+
+func TestAuthenticateIOSNativeClient_CurrentCredentialDoesNotPromote(t *testing.T) {
+	deviceID := uuid.New()
+	current := "current-credential-value-abcdefghijklmn"
+	currentHash := nativeCredentialHash(current)
+
+	promotionCalled := false
+	previousPool := db.Pool
+	t.Cleanup(func() { db.Pool = previousPool })
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				*dest[0].(*uuid.UUID) = deviceID
+				*dest[1].(*int64) = 7
+				*dest[2].(**string) = &currentHash
+				*dest[3].(**string) = nil // no pending
+				return nil
+			}}
+		},
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			promotionCalled = true
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+	}
+
+	auth, err := authenticateIOSNativeClient(context.Background(), nativeRequest(http.MethodGet, "/api/native/ios/policy", current))
+	require.NoError(t, err)
+	assert.Equal(t, deviceID, auth.DeviceID)
+	assert.False(t, promotionCalled, "current credential must not trigger promotion")
+}
