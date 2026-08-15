@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 @MainActor
@@ -7,6 +8,7 @@ final class PolicyReconciliationCoordinator: ObservableObject {
     private let credentialStore: any NativeCredentialStoring
     private let authorization: any FamilyControlsAuthorizing
     private let enforcer: any ManagedSettingsEnforcing
+    private var isReconciling = false
 
     init(
         credentialStore: any NativeCredentialStoring = KeychainNativeCredentialStore(),
@@ -27,7 +29,15 @@ final class PolicyReconciliationCoordinator: ObservableObject {
         }
     }
 
+    // reconcile is safe to call from launch, foreground, manual refresh, and a
+    // future APNs nudge. A single-flight guard prevents duplicate concurrent
+    // reconciliations, and it never prompts for Family Controls authorization:
+    // authorization remains an explicit user action (requestAuthorizationAndReconcile).
     func reconcile() async {
+        guard !isReconciling else { return }
+        isReconciling = true
+        defer { isReconciling = false }
+
         do {
             let configuration = try ManagedConfigurationReader.load()
             let client = try NativeAPIClient(configuration: configuration, credentialStore: credentialStore)
@@ -76,6 +86,9 @@ final class PolicyReconciliationCoordinator: ObservableObject {
                 lastMessage = error.localizedDescription
             }
         } catch {
+            // Managed configuration may legitimately be missing before the
+            // first MDM ApplicationConfiguration delivery; keep the failure
+            // visible as state rather than crashing.
             lastMessage = error.localizedDescription
         }
     }

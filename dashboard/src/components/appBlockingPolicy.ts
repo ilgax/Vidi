@@ -16,7 +16,11 @@ export function isAppBlockingRuleSupported(platform: AppBlockingPlatform, ruleTy
 export function isValidAppBlockingIdentifier(platform: AppBlockingPlatform, value: string): boolean {
   const identifier = value.trim()
   if (platform === 'android') return /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$/.test(identifier)
-  return identifier.split('.').length >= 2 && identifier.split('.').every(part => /^[A-Za-z-][A-Za-z0-9-]*$/.test(part))
+  // iOS bundle identifiers: reverse-DNS, dot-separated components of the
+  // documented alphanumeric-plus-hyphen character set. Apple does not require a
+  // leading letter, so a numeric-leading component (com.vendor.3dapp) is valid.
+  const parts = identifier.split('.')
+  return parts.length >= 2 && parts.every(part => /^[A-Za-z0-9-]+$/.test(part))
 }
 
 export interface AppBlockingRuleVisibility {

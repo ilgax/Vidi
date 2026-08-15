@@ -132,7 +132,16 @@ class IOSNativeClient(Base):
         ForeignKey("devices.id", ondelete="CASCADE"),
         primary_key=True,
     )
-    credential_hash: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    credential_hash: Mapped[str | None] = mapped_column(
+        Text, unique=True, nullable=True
+    )
+    pending_credential_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
+    pending_credential_rotated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    pending_credential_command_uuid: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
     previous_credential_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
     previous_credential_expires_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True

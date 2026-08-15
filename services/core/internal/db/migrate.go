@@ -148,6 +148,14 @@ CREATE INDEX IF NOT EXISTS idx_mdm_commands_command_uuid       ON mdm_commands(c
 
  CREATE INDEX IF NOT EXISTS idx_ios_native_clients_apns_token
      ON ios_native_clients(apns_token) WHERE apns_token IS NOT NULL;`,
+	`ALTER TABLE ios_native_clients
+    ALTER COLUMN credential_hash DROP NOT NULL;
+ ALTER TABLE ios_native_clients
+     ADD COLUMN IF NOT EXISTS pending_credential_hash TEXT;
+ ALTER TABLE ios_native_clients
+     ADD COLUMN IF NOT EXISTS pending_credential_rotated_at TIMESTAMPTZ;
+ ALTER TABLE ios_native_clients
+     ADD COLUMN IF NOT EXISTS pending_credential_command_uuid UUID;`,
 }
 
 // MigrateSchema applies the Core-owned migration steps on the Vidi

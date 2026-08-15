@@ -91,6 +91,9 @@ def test_ios_native_client_model_keeps_only_device_scoped_state() -> None:
     expected = {
         "device_id",
         "credential_hash",
+        "pending_credential_hash",
+        "pending_credential_rotated_at",
+        "pending_credential_command_uuid",
         "previous_credential_hash",
         "previous_credential_expires_at",
         "credential_rotated_at",
@@ -108,6 +111,7 @@ def test_ios_native_client_model_keeps_only_device_scoped_state() -> None:
     }
     assert expected <= columns
     assert "credential" not in columns
+    assert IOSNativeClient.__table__.columns["credential_hash"].nullable is True
 
 
 def test_management_readiness_migration_backfills_legacy_ios_rows() -> None:

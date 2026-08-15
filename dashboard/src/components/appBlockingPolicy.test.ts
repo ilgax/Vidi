@@ -51,7 +51,13 @@ describe('app-blocking targeting and draft validation', () => {
 
   it('validates iOS bundle identifiers separately from Android packages', () => {
     expect(isValidAppBlockingIdentifier('ios', 'com.example.ios-app')).toBe(true)
-    expect(isValidAppBlockingIdentifier('ios', 'com.example/invalid')).toBe(false)
+    expect(isValidAppBlockingIdentifier('ios', 'com.vendor.3dapp')).toBe(true)
+    expect(isValidAppBlockingIdentifier('ios', 'com.example.no-dot')).toBe(true)
+    expect(isValidAppBlockingIdentifier('ios', 'no-dot')).toBe(false)
+    expect(isValidAppBlockingIdentifier('ios', 'com..example.app')).toBe(false)
+    expect(isValidAppBlockingIdentifier('ios', 'com.example app')).toBe(false)
+    expect(isValidAppBlockingIdentifier('ios', 'com.example/app')).toBe(false)
+    expect(isValidAppBlockingIdentifier('ios', 'com.example.ap_p')).toBe(false)
     expect(isValidAppBlockingIdentifier('android', 'com.example.android_app')).toBe(true)
   })
 

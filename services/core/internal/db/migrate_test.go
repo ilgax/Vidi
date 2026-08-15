@@ -40,6 +40,9 @@ func TestIOSNativeClientMigrationStoresOnlyCredentialHashes(t *testing.T) {
 	for _, want := range []string{
 		"CREATE TABLE IF NOT EXISTS ios_native_clients",
 		"credential_hash",
+		"pending_credential_hash",
+		"pending_credential_rotated_at",
+		"pending_credential_command_uuid",
 		"previous_credential_hash",
 		"credential_revoked_at",
 		"applied_policy_revision",
@@ -51,6 +54,31 @@ func TestIOSNativeClientMigrationStoresOnlyCredentialHashes(t *testing.T) {
 	}
 	if strings.Contains(migration, "raw_native_credential") {
 		t.Fatal("native credential schema must not persist raw credentials")
+	}
+}
+
+func TestIOSNativeCredentialStagingMigrationIsIdempotentAppend(t *testing.T) {
+	var stagingStep string
+	for _, step := range schemaMigrations {
+		if strings.Contains(step, "pending_credential_hash") {
+			stagingStep = step
+			break
+		}
+	}
+	if stagingStep == "" {
+		t.Fatal("credential staging migration missing")
+	}
+	// The staging columns are ADD COLUMN IF NOT EXISTS, so re-running against
+	// an existing ios_native_clients database is safe and does not rewrite prior
+	// migration history.
+	if !strings.Contains(stagingStep, "ADD COLUMN IF NOT EXISTS pending_credential_hash") {
+		t.Fatal("pending_credential_hash must be added idempotently")
+	}
+	if !strings.Contains(stagingStep, "ADD COLUMN IF NOT EXISTS pending_credential_command_uuid") {
+		t.Fatal("pending_credential_command_uuid must be added idempotently")
+	}
+	if !strings.Contains(stagingStep, "ALTER COLUMN credential_hash DROP NOT NULL") {
+		t.Fatal("credential_hash must become nullable so current credentials are never dropped")
 	}
 }
 

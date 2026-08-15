@@ -26,12 +26,15 @@ commands provide exactly these fields under the app's managed configuration:
 | --- | --- |
 | `device_id` | Existing MDM device UUID; routing metadata only, not authentication. |
 | `server_url` | Public HTTPS Core API base URL. |
-| `native_credential` | Per-device random bearer capability. The server keeps only its SHA-256 hash. |
+| `native_credential` | Per-device random bearer capability. The server keeps only its SHA-256 hash in identity tables; the plaintext exists transiently in the MDM command body and is redacted once that command reaches a terminal state. |
 
-The client never constructs a device credential from its UUID. The managed
-configuration refresh path replaces the Keychain copy when Core rotates the
-credential; Core accepts the immediately previous hash only for its short
-server-controlled rotation grace period.
+The client never constructs a device credential from its UUID. Rotation is
+staged: Core stores only hashes of a current, a pending, and a short-lived
+previous credential. The current credential stays valid until the app proves
+possession of the pending credential (by authenticating with it), at which point
+Core atomically promotes pending → current and moves the old current into the
+previous-credential grace slot. A failed or delayed MDM delivery strands
+nothing.
 
 ## ManagedSettings feasibility boundary
 
@@ -41,8 +44,13 @@ does **not** manufacture a token from a bundle ID, use a private API, or claim
 that the two identifiers are interchangeable. `ManagedSettingsEnforcer` ships
 with an unavailable resolver and reports enforcement as unavailable until a
 macOS/Xcode validation establishes an authorized public resolution route for
-the deployed entitlement model. That validation must cover authorization,
-bundle-ID-to-token feasibility, shield removal, policy refresh, and real-device
+the deployed entitlement model. `ApplicationTokenResolving` is a temporary
+feasibility boundary; the macOS/Xcode phase will investigate Apple's public
+APIs resembling `Application(bundleIdentifier:)` with
+`ManagedSettingsStore.application.blockedApplications` (instead of token-based
+shields), and the abstraction may be removed once that is verified against the
+actual Xcode SDK. That validation must cover authorization, bundle-ID
+resolution feasibility, shield removal, policy refresh, and real-device
 enforcement before enabling native installation in production.
 
 ## Endpoint contract
@@ -53,6 +61,8 @@ The skeleton calls these capability-authenticated endpoints:
 - `POST /api/native/ios/status`
 - `POST /api/native/ios/policy/ack`
 
-It reconciles on launch and exposes explicit user actions for Family Controls
-authorization and manual refresh. APNs is a later nudge mechanism, never the
-only path to policy convergence.
+It reconciles on launch, on return to foreground, and on manual refresh
+(explicit user action); a future APNs nudge is a later mechanism, never the
+only path to policy convergence. Reconciliation is single-flight, and Family
+Controls authorization remains an explicit user action — it is never prompted
+automatically.
