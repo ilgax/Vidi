@@ -469,7 +469,7 @@ jobs:
           docker compose -f deploy/backup-recovery.compose.yml config --quiet
 
   docker-build-core:
-    runs-on: [self-hosted, Linux, X64, vidi-heavy]
+    runs-on: [self-hosted, Linux, X64, vidi-docker]
     needs: [changes, core-test, golangci-lint-core]
     if: ${{ always() && needs.changes.outputs.core-image == 'true' && needs.core-test.result == 'success' && needs.golangci-lint-core.result == 'success' }}
     steps:
@@ -495,7 +495,7 @@ jobs:
           severity: CRITICAL
 
   docker-build-dns:
-    runs-on: [self-hosted, Linux, X64, vidi-heavy]
+    runs-on: [self-hosted, Linux, X64, vidi-docker]
     needs: [changes, dns-test, golangci-lint-dns]
     if: ${{ always() && needs.changes.outputs.dns-image == 'true' && needs.dns-test.result == 'success' && needs.golangci-lint-dns.result == 'success' }}
     steps:
@@ -521,7 +521,7 @@ jobs:
           severity: CRITICAL
 
   docker-build-mdm:
-    runs-on: [self-hosted, Linux, X64, vidi-heavy]
+    runs-on: [self-hosted, Linux, X64, vidi-docker]
     needs: [changes, operations-check]
     if: ${{ always() && needs.changes.outputs.mdm-image == 'true' && needs.operations-check.result == 'success' }}
     steps:
@@ -547,7 +547,7 @@ jobs:
           severity: CRITICAL
 
   docker-build-admin:
-    runs-on: [self-hosted, Linux, X64, vidi-heavy]
+    runs-on: [self-hosted, Linux, X64, vidi-docker]
     needs: [changes, admin-check]
     if: ${{ always() && needs.changes.outputs.admin-image == 'true' && needs.admin-check.result == 'success' }}
     steps:
@@ -573,7 +573,7 @@ jobs:
           severity: CRITICAL
 
   docker-build-proxy:
-    runs-on: [self-hosted, Linux, X64, vidi-heavy]
+    runs-on: [self-hosted, Linux, X64, vidi-docker]
     needs: [changes, dashboard-check]
     if: ${{ always() && needs.changes.outputs.proxy-image == 'true' && needs.dashboard-check.result == 'success' }}
     steps:
@@ -604,7 +604,7 @@ jobs:
           severity: CRITICAL
 
   docker-build-backup:
-    runs-on: [self-hosted, Linux, X64, vidi-heavy]
+    runs-on: [self-hosted, Linux, X64, vidi-docker]
     needs: [changes, backup-check]
     if: ${{ always() && needs.changes.outputs.backup-image == 'true' && needs.backup-check.result == 'success' }}
     steps:
