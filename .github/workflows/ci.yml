@@ -483,8 +483,6 @@ jobs:
           push: false
           load: true
           tags: core:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
       - name: Trivy scan Core
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
@@ -493,6 +491,7 @@ jobs:
           exit-code: '1'
           ignore-unfixed: true
           severity: CRITICAL
+          cache: false
 
   docker-build-dns:
     runs-on: [self-hosted, Linux, X64, vidi-docker]
@@ -509,8 +508,6 @@ jobs:
           push: false
           load: true
           tags: dns:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
       - name: Trivy scan DNS
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
@@ -519,6 +516,7 @@ jobs:
           exit-code: '1'
           ignore-unfixed: true
           severity: CRITICAL
+          cache: false
 
   docker-build-mdm:
     runs-on: [self-hosted, Linux, X64, vidi-docker]
@@ -535,8 +533,6 @@ jobs:
           push: false
           load: true
           tags: mdm:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
       - name: Trivy scan MDM
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
@@ -545,6 +541,7 @@ jobs:
           exit-code: '1'
           ignore-unfixed: true
           severity: CRITICAL
+          cache: false
 
   docker-build-admin:
     runs-on: [self-hosted, Linux, X64, vidi-docker]
@@ -561,8 +558,6 @@ jobs:
           push: false
           load: true
           tags: admin:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
       - name: Trivy scan Admin
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
@@ -571,6 +566,7 @@ jobs:
           exit-code: '1'
           ignore-unfixed: true
           severity: CRITICAL
+          cache: false
 
   docker-build-proxy:
     runs-on: [self-hosted, Linux, X64, vidi-docker]
@@ -592,8 +588,6 @@ jobs:
           push: false
           load: true
           tags: proxy:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
       - name: Trivy scan Proxy
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
@@ -602,6 +596,7 @@ jobs:
           exit-code: '1'
           ignore-unfixed: true
           severity: CRITICAL
+          cache: false
 
   docker-build-backup:
     runs-on: [self-hosted, Linux, X64, vidi-docker]
@@ -618,8 +613,6 @@ jobs:
           push: false
           load: true
           tags: backup:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
       - name: Trivy scan Backup
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
@@ -628,3 +621,4 @@ jobs:
           exit-code: '1'
           ignore-unfixed: true
           severity: CRITICAL
+          cache: false
