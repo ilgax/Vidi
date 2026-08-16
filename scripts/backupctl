@@ -184,7 +184,7 @@ write_manifest() {
         --arg postgres_user "$POSTGRES_USER" \
         --arg app_schema "$app_schema" \
         --arg nanomdm_schema "$mdm_schema" \
-        '{format_version:$format_version,backup_format:$backup_format,postgres_major:$postgres_major,created_at:$created_at,snapshot_id:$snapshot_id,release:$release,databases:{application:$postgres_db,nanomdm:$nanomdm_db},postgres_user:$postgres_user,schema:{alembic:$app_schema,nanomdm:$nanomdm_schema}}' \
+        '{format_version:$format_version,backup_format:$backup_format,postgres_major:$postgres_major,created_at:$created_at,snapshot_id:$snapshot_id,release:$release,databases:{application:$postgres_db,nanomdm:$nanomdm_db},postgres_user:$postgres_user,schema:{alembic:$app_schema,nanomdm:$mdm_schema}}' \
         > "$payload/manifest.json"
 }
 
@@ -232,7 +232,12 @@ upload_unique() {
     local local_file=$1 remote_file=$2
     local parent=${remote_file%/*}
     local leaf=${remote_file##*/}
-    if rclone lsf "$parent" --files-only --max-depth 1 2>/dev/null | grep -Fxq "$leaf"; then
+    local listing
+    if ! listing=$(rclone lsf "$parent" --files-only --max-depth 1); then
+        die "failed to list snapshot destination: $parent"
+        return 1
+    fi
+    if grep -Fxq "$leaf" <<< "$listing"; then
         die "snapshot already exists: $remote_file"
     fi
     rclone copyto "$local_file" "$remote_file" --immutable --retries 3
@@ -245,9 +250,12 @@ upload_signed_snapshot() {
 }
 
 monthly_snapshot_exists() {
-    local remote_dir=$1
-    rclone lsf "$remote_dir" --files-only --max-depth 1 2>/dev/null \
-        | grep -Eq '\.tar\.age$'
+    local remote_dir=$1 listing
+    if ! listing=$(rclone lsf "$remote_dir" --files-only --max-depth 1); then
+        die "failed to list monthly recovery points: $remote_dir"
+        return 2
+    fi
+    grep -Eq '\.tar\.age$' <<< "$listing"
 }
 
 create_snapshot() {
@@ -305,7 +313,7 @@ create_snapshot() {
     age --recipient "$BACKUP_AGE_RECIPIENT" --output "$encrypted_temp" "$plain_archive"
     rm -f -- "$plain_archive"
 
-    local encrypted_sha object_name signature remote rolling_key monthly_key roundtrip roundtrip_signature
+    local encrypted_sha object_name signature remote rolling_key monthly_key roundtrip roundtrip_signature monthly_status
     encrypted_sha=$(sha256sum "$encrypted_temp" | awk '{print $1}')
     object_name="vidi-${snapshot_id}-sha256_${encrypted_sha}.tar.age"
     mv "$encrypted_temp" "$CURRENT_TEMP/$object_name"
@@ -322,13 +330,21 @@ create_snapshot() {
     verify_round_trip "$remote/$rolling_key" "$encrypted_sha" "$roundtrip" "$roundtrip_signature"
 
     monthly_key="monthly/${year}/${month}/${object_name}"
-    if ! monthly_snapshot_exists "$remote/monthly/${year}/${month}"; then
-        log info monthly "creating monthly recovery point"
-        upload_signed_snapshot "$encrypted_temp" "$signature" "$remote/$monthly_key"
-        verify_round_trip "$remote/$monthly_key" "$encrypted_sha" "$roundtrip" "$roundtrip_signature"
-    else
-        log info monthly "monthly recovery point already exists"
-    fi
+    monthly_status=0
+    monthly_snapshot_exists "$remote/monthly/${year}/${month}" || monthly_status=$?
+    case "$monthly_status" in
+        0)
+            log info monthly "monthly recovery point already exists"
+            ;;
+        1)
+            log info monthly "creating monthly recovery point"
+            upload_signed_snapshot "$encrypted_temp" "$signature" "$remote/$monthly_key"
+            verify_round_trip "$remote/$monthly_key" "$encrypted_sha" "$roundtrip" "$roundtrip_signature"
+            ;;
+        *)
+            return "$monthly_status"
+            ;;
+    esac
 
     local success_tmp=$CURRENT_TEMP/last-success
     printf '%s\n%s\n' "$(date -u +%s)" "$rolling_key" > "$success_tmp"
