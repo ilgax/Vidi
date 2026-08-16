@@ -184,7 +184,7 @@ write_manifest() {
         --arg postgres_user "$POSTGRES_USER" \
         --arg app_schema "$app_schema" \
         --arg nanomdm_schema "$mdm_schema" \
-        '{format_version:$format_version,backup_format:$backup_format,postgres_major:$postgres_major,created_at:$created_at,snapshot_id:$snapshot_id,release:$release,databases:{application:$postgres_db,nanomdm:$nanomdm_db},postgres_user:$postgres_user,schema:{alembic:$app_schema,nanomdm:$mdm_schema}}' \
+        '{format_version:$format_version,backup_format:$backup_format,postgres_major:$postgres_major,created_at:$created_at,snapshot_id:$snapshot_id,release:$release,databases:{application:$postgres_db,nanomdm:$nanomdm_db},postgres_user:$postgres_user,schema:{alembic:$app_schema,nanomdm:$nanomdm_schema}}' \
         > "$payload/manifest.json"
 }
 
