@@ -46,11 +46,12 @@ jobs:
         uses: actions/setup-go@v6
         with:
           go-version-file: services/core/go.mod
+          cache: false
 
-      - name: Install race detector toolchain
+      - name: Verify race detector toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc libc6-dev
+          command -v gcc
+          gcc --version
 
       - name: Verify Core
         working-directory: services/core
@@ -584,8 +585,6 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
   publish-github-release:
     name: Publish GitHub release
