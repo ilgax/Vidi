@@ -136,8 +136,6 @@ jobs:
 
       - name: Verify shell and Compose contracts
         run: |
-          # Service-level env_file entries must exist even though Compose
-          # interpolation values are provided by the job environment.
           : > .env
           bash -n services/mdm/init-db.sh
           bash -n scripts/backupctl
@@ -260,7 +258,6 @@ jobs:
 
       - name: Verify signed production APK
         env:
-          # Repository Actions secret: this job runs before production environments are approved.
           EXPECTED_ANDROID_CERT_SHA256: ${{ secrets.ANDROID_RELEASE_CERT_SHA256 }}
           VERSION: ${{ steps.version.outputs.version }}
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
@@ -325,11 +322,6 @@ jobs:
           ANDROID_PLAY_UPLOAD_CERT_SHA256: ${{ secrets.ANDROID_PLAY_UPLOAD_CERT_SHA256 }}
         run: |
           set -euo pipefail
-          # Play publication is a repository-variable opt-in, not a version or
-          # tag-specific behavior. Releases publish to Google Play only after
-          # PLAY_PUBLISH_ENABLED is set to "true" (today no release publishes,
-          # including v1.1.0 and v1.1.1); flipping the variable enables the
-          # normal lane for any subsequent release, whenever we are ready.
           if [[ "${PLAY_PUBLISH_ENABLED:-false}" != "true" ]]; then
             echo "aab_available=false" >> "$GITHUB_OUTPUT"
             echo "Play AAB skipped: PLAY_PUBLISH_ENABLED is not set to \"true\"." >> "$GITHUB_STEP_SUMMARY"
@@ -469,10 +461,6 @@ jobs:
   play-internal-gate:
     name: Gate Play Internal Testing publication
     needs: [verification, android-build, release]
-    # Play publication is opt-in through the PLAY_PUBLISH_ENABLED repository
-    # variable (evaluated in android-build). When Play is disabled the gate
-    # skips itself so the release stays green without Play credentials; when
-    # enabled it fails closed unless every prerequisite passed.
     if: >-
       ${{ always() && startsWith(github.ref, 'refs/tags/v')
           && needs.android-build.outputs.aab_available == 'true' }}
@@ -565,8 +553,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+      - name: Verify Docker Buildx
+        run: docker buildx version
 
       - name: Extract metadata (tags, labels) for Docker
         id: meta
@@ -589,12 +577,6 @@ jobs:
   publish-github-release:
     name: Publish GitHub release
     needs: [android-build, release, signed-apk-acceptance]
-    # Private-repository plans cannot enforce the required-reviewer gate used by
-    # the former acceptance job. Publish manually only after API 33 and API 35
-    # signed-device acceptance has actually been completed.
-    # Keep this lane disabled until the repository can enforce its publication
-    # approval policy; the impossible tag ref makes the disabled state explicit
-    # without relying on a constant condition that actionlint rejects.
     if: ${{ github.event_name == 'push' && github.ref == 'refs/tags/' }}
     runs-on: [self-hosted, Linux, X64, vidi-light]
     environment: release-publication
