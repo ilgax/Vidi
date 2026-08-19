@@ -3,6 +3,7 @@ package com.vidi.android.update
 import android.content.Context
 import android.util.Log
 import com.vidi.android.data.api.ApiClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 
 /** The outcome of a policy refresh attempt, kept separate from policy meaning. */
@@ -36,6 +37,27 @@ internal class UpdatePolicyRefreshLock {
     }
 }
 
+/** Records an attempt only after a response or genuine transport failure. */
+internal class UpdatePolicyRequestRunner(
+    private val recordAttempt: (Long) -> Unit,
+) {
+    suspend fun <T> execute(
+        nowMillis: Long,
+        request: suspend () -> T,
+    ): T {
+        val response = try {
+            request()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (exception: Exception) {
+            recordAttempt(nowMillis)
+            throw exception
+        }
+        recordAttempt(nowMillis)
+        return response
+    }
+}
+
 /**
  * Shared policy/cache access for foreground and background callers.
  *
@@ -49,6 +71,7 @@ internal class AppUpdatePolicyRepository(context: Context) {
     }
 
     internal val cache = AppUpdatePolicyCache(context.applicationContext)
+    private val requestRunner = UpdatePolicyRequestRunner(cache::writePolicyRefreshAttemptAt)
 
     fun cachedPolicy(): AppUpdatePolicy? = cache.read()
 
@@ -71,9 +94,11 @@ internal class AppUpdatePolicyRepository(context: Context) {
             )
         }
 
-        cache.writePolicyRefreshAttemptAt(nowMillis)
-        val response = runCatching { ApiClient.api.getUpdatePolicy() }
-        if (response.isFailure) {
+        val response = try {
+            requestRunner.execute(nowMillis) { ApiClient.api.getUpdatePolicy() }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (exception: Exception) {
             logRefreshFailure(cachedPolicy)
             return@withLock UpdatePolicyRefreshResult(
                 policy = cachedPolicy,
@@ -81,7 +106,7 @@ internal class AppUpdatePolicyRepository(context: Context) {
             )
         }
 
-        val httpResponse = response.getOrThrow()
+        val httpResponse = response
         if (!httpResponse.isSuccessful) {
             logRefreshFailure(cachedPolicy)
             return@withLock UpdatePolicyRefreshResult(

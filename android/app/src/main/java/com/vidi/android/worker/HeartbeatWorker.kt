@@ -14,6 +14,7 @@ import com.vidi.android.update.MandatoryUpdateNotification
 import com.vidi.android.update.MandatoryUpdatePolicyChecker
 import com.vidi.android.worker.AppBlockMonitor
 import com.vidi.android.worker.TrustedPolicyClock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import android.util.Log
 import androidx.work.*
@@ -180,8 +181,10 @@ class HeartbeatWorker(
                     Result.retry()
                 }
             }
-        } catch (e: Exception) {
-            Log.e("HeartbeatWorker", "Checkin failed", e)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (exception: Exception) {
+            Log.e("HeartbeatWorker", "Checkin failed", exception)
             Result.retry()
         }
     }

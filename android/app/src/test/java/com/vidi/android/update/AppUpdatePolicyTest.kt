@@ -3,6 +3,7 @@ package com.vidi.android.update
 import android.app.Activity
 import com.google.android.play.core.install.model.ActivityResult as PlayActivityResult
 import com.vidi.android.data.api.UpdatePolicyBody
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -198,5 +199,27 @@ class AppUpdatePolicyTest {
         assertTrue(first.await())
         assertFalse(second.await())
         assertEquals(1, networkRequests)
+    }
+
+    @Test
+    fun canceledPolicyRequestDoesNotConsumeRefreshCooldown() {
+        val nowMillis = 2_000L
+        var lastAttemptMillis: Long? = null
+        val runner = UpdatePolicyRequestRunner { lastAttemptMillis = it }
+        var cancellationEscaped = false
+
+        try {
+            runBlocking {
+                runner.execute(nowMillis) {
+                    throw CancellationException("coordinator stopped")
+                }
+            }
+        } catch (_: CancellationException) {
+            cancellationEscaped = true
+        }
+
+        assertTrue(cancellationEscaped)
+        assertEquals(null, lastAttemptMillis)
+        assertTrue(shouldRefreshUpdatePolicy(nowMillis, lastAttemptMillis))
     }
 }

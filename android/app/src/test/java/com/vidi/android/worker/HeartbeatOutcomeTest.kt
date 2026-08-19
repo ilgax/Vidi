@@ -1,5 +1,6 @@
 package com.vidi.android.worker
 
+import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -75,5 +76,23 @@ class HeartbeatOutcomeTest {
         }
         assertFalse(completed)
         assertEquals(1, failures)
+    }
+
+    @Test
+    fun canceledMandatoryUpdateRefreshEscapesWithoutFailureCallback() {
+        var failures = 0
+        var cancellationEscaped = false
+        try {
+            kotlinx.coroutines.runBlocking {
+                runBestEffortMandatoryUpdateRefresh(
+                    refresh = { throw CancellationException("worker stopped") },
+                    onFailure = { failures += 1 },
+                )
+            }
+        } catch (_: CancellationException) {
+            cancellationEscaped = true
+        }
+        assertTrue(cancellationEscaped)
+        assertEquals(0, failures)
     }
 }
