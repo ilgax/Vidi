@@ -536,7 +536,6 @@ func TestProtectionHealthResumeExpressionTransitionOnly(t *testing.T) {
 	})
 }
 
-
 func TestProtectionHealthNotificationAccessSerialized(t *testing.T) {
 	health := healthyProtection()
 	if err := health.normalize(); err != nil {
