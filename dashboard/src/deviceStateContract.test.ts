@@ -37,8 +37,13 @@ describe('independent device-state dashboard contract', () => {
 
   it('renders notification blocking as a protection capability', () => {
     expect(deviceSource).toContain("notification_access?: 'allowed' | 'denied' | 'unknown'")
-    expect(deviceSource).toContain("health.notification_access === 'allowed'")
+    expect(deviceSource).toContain(
+      "health.notification_access === undefined || health.notification_access === 'allowed'",
+    )
+    expect(deviceSource).toContain("health.notification_access === 'denied'")
+    expect(deviceSource).toContain("health.notification_access ?")
     expect(deviceSource).toContain("device_detail.protection.notification_access_required")
     expect(deviceSource).toContain("device_detail.protection.checks.notification_access")
+    expect(deviceSource).toContain("device_detail.protection.not_reported")
   })
 })

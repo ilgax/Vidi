@@ -14,9 +14,9 @@ import java.time.ZoneId
 /**
  * The locally available inputs needed to make a notification decision.
  *
- * [trustedNow] is intentionally part of the snapshot. Notification
- * suppression fails open when trusted policy time is unavailable, even though
- * the foreground app blocker has its own conservative behavior in that case.
+ * [trustedNow] is intentionally part of the snapshot. The notification
+ * decision delegates trusted-time semantics to [AppBlockPolicyEngine], including
+ * its conservative blocked result when trusted policy time is unavailable.
  */
 internal data class NotificationSuppressionState(
     val policy: AppBlockPolicy,
@@ -33,7 +33,6 @@ internal fun shouldSuppressNotification(
     if (packageName.isBlank() || packageName == ownPackageName) return false
     val current = state ?: return false
     if (packageName in current.protectedPackages) return false
-    if (current.trustedNow !is TrustedPolicyTime.Available) return false
 
     val zone = runCatching { ZoneId.of(current.policy.school_timezone) }
         .getOrDefault(ZoneId.of("UTC"))
@@ -86,6 +85,10 @@ internal class NotificationSuppressionStateCache(
                 // so quota, trusted-time, and policy writes all refresh the
                 // local snapshot without polling or network work.
                 deviceStore.appBlockPolicyFlow.collectLatest { policy ->
+                    // Do not expose a stale policy while the next local
+                    // snapshot is being rebuilt. Notification suppression
+                    // fails open during this small transition window.
+                    cachedInputs = null
                     cachedInputs = try {
                         buildInputs(policy)
                     } catch (cancellation: CancellationException) {
@@ -133,7 +136,6 @@ internal class NotificationSuppressionStateCache(
         val clock = TrustedPolicyClock()
         clock.reload(deviceStore.trustedTimeAnchor())
         val trustedNow = clock.currentNow()
-        if (trustedNow !is TrustedPolicyTime.Available) return null
 
         val zone = runCatching { ZoneId.of(policy.school_timezone) }
             .getOrDefault(ZoneId.of("UTC"))
@@ -144,8 +146,11 @@ internal class NotificationSuppressionStateCache(
             .distinct()
             .toList()
         val usageByPackage = mutableMapOf<String, AppBlockUsage>()
-        for (packageName in packageNames) {
-            usageByPackage[packageName] = quotaStore.usage(packageName, trustedNow.instant, zone)
+        if (trustedNow is TrustedPolicyTime.Available) {
+            for (packageName in packageNames) {
+                usageByPackage[packageName] =
+                    quotaStore.usage(packageName, trustedNow.instant, zone)
+            }
         }
         return CachedInputs(policy, clock, usageByPackage)
     }

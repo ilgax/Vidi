@@ -951,7 +951,7 @@ const protectionChecks = computed(() => {
         : health.notification_access
           ? t(`device_detail.protection.states.${health.notification_access}`)
           : t('device_detail.protection.not_reported'),
-      healthy: health.notification_access === 'allowed',
+      healthy: health.notification_access === undefined || health.notification_access === 'allowed',
     },
     { key: 'full_screen_intent', label: t('device_detail.protection.checks.full_screen_intent'), value: t(`device_detail.protection.states.${health.full_screen_intent}`), healthy: health.full_screen_intent !== 'denied' },
     { key: 'private_dns', label: t('device_detail.protection.checks.private_dns'), value: t(`device_detail.protection.states.${health.private_dns}`), healthy: health.private_dns === 'off' },

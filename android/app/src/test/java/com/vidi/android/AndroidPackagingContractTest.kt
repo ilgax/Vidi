@@ -143,6 +143,29 @@ class AndroidPackagingContractTest {
     }
 
     @Test
+    fun notificationCacheInvalidatesBeforeRebuildingPolicyState() {
+        val source = appFile(
+            "src/main/java/com/vidi/android/worker/NotificationSuppression.kt",
+        ).readText()
+
+        val flowStart = source.indexOf("deviceStore.appBlockPolicyFlow.collectLatest")
+        val invalidation = source.indexOf("cachedInputs = null", flowStart)
+        val rebuild = source.indexOf("cachedInputs = try", invalidation)
+        val build = source.indexOf("buildInputs(policy)", rebuild)
+
+        assertTrue(flowStart >= 0)
+        assertTrue(invalidation > flowStart)
+        assertTrue(rebuild > invalidation)
+        assertTrue(build > rebuild)
+
+        assertFalse(
+            source.contains(
+                "if (trustedNow !is TrustedPolicyTime.Available) return null",
+            ),
+        )
+    }
+
+    @Test
     fun diagnosticUiTextIsDeveloperOnlyAndDoesNotAutoClose() {
         val diagnostic = appFile("src/main/java/com/vidi/android/ui/DiagnosticActivity.kt").readText()
         val api = appFile("src/main/java/com/vidi/android/data/api/VidiApi.kt").readText()

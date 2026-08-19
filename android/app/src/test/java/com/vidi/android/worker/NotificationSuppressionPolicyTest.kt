@@ -3,6 +3,8 @@ package com.vidi.android.worker
 import com.vidi.android.data.api.AppBlockAppPolicy
 import com.vidi.android.data.api.AppBlockPolicy
 import java.time.Instant
+import java.time.ZoneId
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -64,20 +66,36 @@ class NotificationSuppressionPolicyTest {
     }
 
     @Test
-    fun unavailableStateFailsOpen() {
+    fun unavailableTrustedTimeUsesConservativePolicyDecision() {
         val policy = policy(
             AppBlockAppPolicy(
                 package_name = blockedPackage,
-                always_block = true,
+                always_block = false,
             ),
         )
+        val unavailable = TrustedPolicyTime.Unavailable("reboot")
 
+        val decision = AppBlockPolicyEngine.evaluate(
+            policy = policy,
+            packageName = blockedPackage,
+            now = unavailable,
+            zone = ZoneId.of("UTC"),
+        )
+
+        assertTrue(decision.blocked)
+        assertEquals("blocked_conservative", decision.reason)
+        assertTrue(
+            NotificationSuppressionPolicy(vidiPackage) {
+                NotificationSuppressionState(policy, unavailable)
+            }.shouldSuppressNotification(blockedPackage),
+        )
+    }
+
+    @Test
+    fun genuinelyUnavailableStateFailsOpen() {
         assertFalse(
             NotificationSuppressionPolicy(vidiPackage) {
-                NotificationSuppressionState(
-                    policy,
-                    TrustedPolicyTime.Unavailable("state unavailable"),
-                )
+                null
             }.shouldSuppressNotification(blockedPackage),
         )
         assertFalse(
