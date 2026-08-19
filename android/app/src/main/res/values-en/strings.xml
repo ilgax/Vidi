@@ -43,6 +43,10 @@
     <string name="update_required_open_play">Open Google Play</string>
     <string name="update_ready_title">Update ready</string>
     <string name="update_ready_action">Restart</string>
+    <string name="mandatory_update_notification_channel_name">Required app updates</string>
+    <string name="mandatory_update_notification_channel_description">Notifications about required app updates.</string>
+    <string name="mandatory_update_notification_title">This app needs an update</string>
+    <string name="mandatory_update_notification_text">Update the app to continue using it.</string>
 
     <!-- Lock Screen -->
     <string name="focus_mode_active">Focus Mode Active</string>

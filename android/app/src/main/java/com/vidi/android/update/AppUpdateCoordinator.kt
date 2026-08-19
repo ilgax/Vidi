@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
-import android.util.Log
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.IntentSenderRequest
@@ -20,8 +19,6 @@ import com.google.android.play.core.install.model.AppUpdateType
 import com.google.android.play.core.install.model.InstallStatus
 import com.google.android.play.core.install.model.UpdateAvailability
 import com.vidi.android.BuildConfig
-import com.vidi.android.data.api.ApiClient
-import com.vidi.android.data.api.UpdatePolicyBody
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -68,7 +65,6 @@ class AppUpdateCoordinator(
     private val manager: AppUpdateManager? = createManager(context),
 ) : AutoCloseable {
     private companion object {
-        const val TAG = "AppUpdateCoordinator"
         const val PLAY_CHECK_COOLDOWN_MS = 1_000L
 
         fun createManager(context: Context): AppUpdateManager? = runCatching {
@@ -77,7 +73,8 @@ class AppUpdateCoordinator(
     }
 
     private val applicationContext = context.applicationContext
-    private val cache = AppUpdatePolicyCache(applicationContext)
+    private val policyRepository = AppUpdatePolicyRepository(applicationContext)
+    private val cache = policyRepository.cache
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(AppUpdateUiState())
 
@@ -242,70 +239,33 @@ class AppUpdateCoordinator(
     }
 
     private fun refreshPolicy(allowImmediateStart: Boolean) {
-        val cachedPolicy = cache.read()
+        val cachedPolicy = policyRepository.cachedPolicy()
         cachedPolicy?.let { applyPolicy(it, allowImmediateStart) }
 
         if (policyRequestInFlight) return
-        val now = System.currentTimeMillis()
-        if (!shouldRefreshUpdatePolicy(
-                nowMillis = now,
-                lastAttemptMillis = cache.readLastPolicyRefreshAttemptAt(),
-            )
-        ) {
-            if (cachedPolicy == null) {
-                checkPlayInfo(allowImmediateStart)
-            }
-            return
-        }
-
-        cache.writePolicyRefreshAttemptAt(now)
         policyRequestInFlight = true
 
         policyJob = scope.launch(Dispatchers.IO) {
-            val response = runCatching { ApiClient.api.getUpdatePolicy() }
-            val resolvedPolicy = withContext(Dispatchers.Main.immediate) {
-                resolvePolicyResponse(response)
-            }
+            val refreshedPolicy = policyRepository.refreshIfDue().policy
             withContext(Dispatchers.Main.immediate) {
                 policyRequestInFlight = false
-                applyPolicy(resolvedPolicy, allowImmediateStart)
+                // A null result is meaningful: it represents disabled policy,
+                // malformed data without a valid cache, or a failed request
+                // without a valid cache. Apply it so stale notifications are
+                // reconciled deterministically, matching the old foreground
+                // fail-safe behavior.
+                applyPolicy(refreshedPolicy, allowImmediateStart)
             }
         }
-    }
-
-    private fun resolvePolicyResponse(
-        response: Result<retrofit2.Response<com.vidi.android.data.api.DataResponse<UpdatePolicyBody>>>,
-    ): AppUpdatePolicy? {
-        if (response.isFailure) {
-            return cache.read()
-        }
-
-        val httpResponse = response.getOrThrow()
-        if (!httpResponse.isSuccessful) {
-            return cache.read()
-        }
-
-        val resolution = resolveUpdatePolicyResponse(
-            body = httpResponse.body()?.data,
-            cachedPolicy = cache.read(),
-        )
-        when (resolution.kind) {
-            UpdatePolicyResponseKind.DISABLED -> cache.clear()
-            UpdatePolicyResponseKind.VALID -> cache.write(resolution.policy!!)
-            UpdatePolicyResponseKind.MALFORMED -> {
-                Log.w(TAG, "Core returned an invalid update policy; retaining the valid cache")
-            }
-        }
-        return resolution.policy
     }
 
     private fun applyPolicy(newPolicy: AppUpdatePolicy?, allowImmediateStart: Boolean) {
         policy = newPolicy
         requirement = decideUpdateRequirement(
             currentVersionCode = BuildConfig.VERSION_CODE.toLong(),
-            latestVersionCode = newPolicy?.latestVersionCode,
-            minimumVersionCode = newPolicy?.minimumVersionCode,
+            policy = newPolicy,
         )
+        MandatoryUpdateNotification.sync(applicationContext, requirement)
         if (requirement != UpdateRequirement.FLEXIBLE) {
             pendingFlexibleInfo = null
             flexibleFlowStarted = false

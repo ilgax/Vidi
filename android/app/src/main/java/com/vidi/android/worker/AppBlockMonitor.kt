@@ -47,7 +47,7 @@ internal class AppBlockMonitor(
             instance?.policyClock?.reanchor(serverTime, anchorElapsed)
         }
 
-        const val POLL_INTERVAL_MS = 1_000L
+        const val POLL_INTERVAL_MS = 500L
         const val EVENT_LOOKBACK_MS = 2_000L
         const val INITIAL_LOOKBACK_MS = 30_000L
         const val WAKE_RECHECK_MS = 30_000L
@@ -301,7 +301,7 @@ internal class AppBlockMonitor(
         quota.discard()
         val reason = decision.reason ?: "blocked"
         val label = app.app_label ?: resolveAppLabel(packageName)
-        if (shownPackage != packageName || shownReason != reason) {
+        if (shouldQueueAppBlockAttempt(shownPackage, shownReason, packageName, reason)) {
             deviceStore.queueAppBlockAttempt(
                 AppBlockAttempt(
                     client_event_id = UUID.randomUUID().toString(),

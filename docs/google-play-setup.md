@@ -167,3 +167,41 @@ a mandatory foreground block for normal positive Android version codes.
 Real Play installation, Play Integrity verdicts, and update-flow behavior are
 not verified by local repository tests; they require Play Console access and a
 physical or Play-managed test device.
+
+## 8. Background mandatory-update notification acceptance test
+
+Run this on a physical device installed from the Internal Testing track. The
+device must already be enrolled so the authenticated heartbeat can refresh the
+update policy.
+
+### Optional policy
+
+```text
+installed versionCode = 1101
+ANDROID_LATEST_VERSION_CODE=1102
+ANDROID_MINIMUM_VERSION_CODE=1101
+```
+
+Expected: the background worker does not show a mandatory-update notification.
+Opening the app may show the normal flexible update flow.
+
+### Forced policy
+
+```text
+ANDROID_LATEST_VERSION_CODE=1102
+ANDROID_MINIMUM_VERSION_CODE=1102
+```
+
+Without manually opening the app, wait for the existing heartbeat WorkManager
+cycle to run. A persistent **This app needs an update** notification should
+appear. Tapping it opens `MainActivity`; the existing coordinator starts the
+immediate Play update when available, or shows the required-update gate when
+the Play flow cannot start.
+
+Cancel the immediate update and verify that the app remains on the Update
+required screen with Retry and Open Google Play actions. Confirm heartbeat,
+VPN/DNS, WorkManager, FCM, and device-management monitoring remain operational.
+
+Install versionCode 1102 from Google Play. On the next foreground or background
+policy evaluation, the required notification should disappear and normal
+foreground navigation should return.
