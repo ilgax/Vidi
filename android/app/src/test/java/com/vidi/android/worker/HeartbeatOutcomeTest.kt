@@ -1,6 +1,8 @@
 package com.vidi.android.worker
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -53,5 +55,25 @@ class HeartbeatOutcomeTest {
         )
         kotlinx.coroutines.runBlocking { shutdown.run() }
         assertEquals(listOf("clear_identity", "cancel_heartbeat", "stop_vpn"), actions)
+    }
+
+    @Test
+    fun mandatoryUpdateRefreshOnlyFollowsSuccessfulCheckin() {
+        assertTrue(shouldRefreshMandatoryUpdatePolicy(CheckinOutcome.SUCCESS))
+        assertFalse(shouldRefreshMandatoryUpdatePolicy(CheckinOutcome.DEVICE_REMOVED))
+        assertFalse(shouldRefreshMandatoryUpdatePolicy(CheckinOutcome.RETRY))
+    }
+
+    @Test
+    fun failedMandatoryUpdateRefreshIsBestEffort() {
+        var failures = 0
+        val completed = kotlinx.coroutines.runBlocking {
+            runBestEffortMandatoryUpdateRefresh(
+                refresh = { throw IllegalStateException("temporary failure") },
+                onFailure = { failures += 1 },
+            )
+        }
+        assertFalse(completed)
+        assertEquals(1, failures)
     }
 }

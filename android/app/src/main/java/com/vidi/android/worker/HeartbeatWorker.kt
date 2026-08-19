@@ -10,6 +10,7 @@ import com.vidi.android.data.api.ApiClient
 import com.vidi.android.data.api.CheckinRequestBody
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.util.DeviceInfo
+import com.vidi.android.update.MandatoryUpdateNotification
 import com.vidi.android.update.MandatoryUpdatePolicyChecker
 import com.vidi.android.worker.AppBlockMonitor
 import com.vidi.android.worker.TrustedPolicyClock
@@ -57,19 +58,11 @@ class HeartbeatWorker(
         val deviceId = deviceStore.deviceIdFlow.first()
         
         if (deviceId.isNullOrEmpty()) {
-            MandatoryUpdatePolicyChecker.refreshAndSync(applicationContext, deviceId)
+            MandatoryUpdateNotification.cancel(applicationContext)
             Log.w("HeartbeatWorker", "No device ID, skipping checkin")
             return Result.failure()
         }
         ApiClient.updateDeviceId(deviceId)
-
-        // Update awareness is deliberately best-effort and cannot change the
-        // heartbeat result or stop monitoring if its endpoint is unavailable.
-        try {
-            MandatoryUpdatePolicyChecker.refreshAndSync(applicationContext, deviceId)
-        } catch (exception: Exception) {
-            Log.w("HeartbeatWorker", "Background update-policy check failed", exception)
-        }
 
         return try {
             val pushToken = deviceStore.pushTokenFlow.first()
@@ -86,7 +79,8 @@ class HeartbeatWorker(
                 app_block_attempts = pendingAppBlockAttempts,
             )
             val response = ApiClient.api.checkin(body)
-            when (checkinOutcomeFor(response.code(), response.isSuccessful)) {
+            val outcome = checkinOutcomeFor(response.code(), response.isSuccessful)
+            when (outcome) {
                 CheckinOutcome.SUCCESS -> {
                     val data = response.body()?.data
                     val dnsStatus = data?.dns_status
@@ -145,13 +139,28 @@ class HeartbeatWorker(
                     data?.user_switch_ack?.let { ack ->
                         userSwitchRecorder.acknowledge(userSwitchUpload, ack)
                     }
+                    if (shouldRefreshMandatoryUpdatePolicy(outcome)) {
+                        runBestEffortMandatoryUpdateRefresh(
+                            refresh = {
+                                MandatoryUpdatePolicyChecker.refreshAndSync(
+                                    applicationContext,
+                                    deviceId,
+                                )
+                            },
+                            onFailure = { exception ->
+                                Log.w(
+                                    "HeartbeatWorker",
+                                    "Background update-policy check failed",
+                                    exception,
+                                )
+                            },
+                        )
+                    }
                     Result.success()
                 }
                 CheckinOutcome.DEVICE_REMOVED -> {
                     // Device removed server-side (authoritative 404 only).
-                    com.vidi.android.update.MandatoryUpdateNotification.cancel(
-                        applicationContext,
-                    )
+                    MandatoryUpdateNotification.cancel(applicationContext)
                     MonitoringShutdown(
                         clearIdentity = { deviceStore.clear() },
                         cancelHeartbeatWork = {

@@ -1,5 +1,7 @@
 package com.vidi.android.worker
 
+import kotlinx.coroutines.CancellationException
+
 /**
  * Decisions for Android heartbeat check-in responses.
  *
@@ -21,4 +23,25 @@ internal enum class CheckinOutcome {
     SUCCESS,
     DEVICE_REMOVED,
     RETRY,
+}
+
+/** Only an authoritative successful check-in may trigger policy awareness. */
+internal fun shouldRefreshMandatoryUpdatePolicy(outcome: CheckinOutcome): Boolean =
+    outcome == CheckinOutcome.SUCCESS
+
+/**
+ * Keeps update awareness subordinate to monitoring. A failed policy request
+ * is reported to the caller but never escapes into the heartbeat result.
+ */
+internal suspend fun runBestEffortMandatoryUpdateRefresh(
+    refresh: suspend () -> Unit,
+    onFailure: (Exception) -> Unit,
+): Boolean = try {
+    refresh()
+    true
+} catch (cancellation: CancellationException) {
+    throw cancellation
+} catch (exception: Exception) {
+    onFailure(exception)
+    false
 }

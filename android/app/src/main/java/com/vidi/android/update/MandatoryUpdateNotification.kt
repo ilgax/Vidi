@@ -36,7 +36,10 @@ internal object MandatoryUpdateNotification {
         val notificationPresent = isNotificationPresent(manager)
         val action = reconcileMandatoryUpdateNotification(requirement, notificationPresent)
 
-        if (requirement == UpdateRequirement.IMMEDIATE && !notificationsAllowed(appContext)) {
+        if (
+            requirement == UpdateRequirement.IMMEDIATE &&
+            notificationAvailability(appContext, manager) == NotificationAvailability.BLOCKED
+        ) {
             if (notificationPresent) {
                 manager.cancel(NOTIFICATION_ID)
                 Log.i(TAG, "Mandatory update notification cleared")
@@ -65,6 +68,9 @@ internal object MandatoryUpdateNotification {
     @SuppressLint("MissingPermission")
     private fun post(context: Context, manager: NotificationManager) {
         createChannel(context, manager)
+        if (notificationAvailability(context, manager) == NotificationAvailability.BLOCKED) {
+            return
+        }
         val tapIntent = Intent(context, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -123,10 +129,31 @@ internal object MandatoryUpdateNotification {
             manager.activeNotifications.any { it.id == NOTIFICATION_ID }
         }.getOrDefault(false)
 
-    private fun notificationsAllowed(context: Context): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
+    private enum class NotificationAvailability {
+        AVAILABLE,
+        BLOCKED,
+    }
+
+    private fun notificationAvailability(
+        context: Context,
+        manager: NotificationManager,
+    ): NotificationAvailability = runCatching {
+        val permissionAllowed =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) == PackageManager.PERMISSION_GRANTED
+        if (!permissionAllowed || !manager.areNotificationsEnabled()) {
+            return@runCatching NotificationAvailability.BLOCKED
+        }
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            manager.getNotificationChannel(CHANNEL_ID)?.importance ==
+                NotificationManager.IMPORTANCE_NONE
+        ) {
+            return@runCatching NotificationAvailability.BLOCKED
+        }
+        NotificationAvailability.AVAILABLE
+    }.getOrDefault(NotificationAvailability.BLOCKED)
 }

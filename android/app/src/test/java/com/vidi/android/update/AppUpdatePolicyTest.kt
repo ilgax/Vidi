@@ -3,6 +3,11 @@ package com.vidi.android.update
 import android.app.Activity
 import com.google.android.play.core.install.model.ActivityResult as PlayActivityResult
 import com.vidi.android.data.api.UpdatePolicyBody
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -158,5 +163,40 @@ class AppUpdatePolicyTest {
         )
         assertEquals(UpdatePolicyResponseKind.MALFORMED, malformed.kind)
         assertEquals(cached, malformed.policy)
+    }
+
+    @Test
+    fun concurrentRefreshCallersCoalesceWithinTheSerializedRefreshLock() = runBlocking {
+        val lock = UpdatePolicyRefreshLock()
+        val nowMillis = 1_000L
+        var lastAttemptMillis: Long? = null
+        var networkRequests = 0
+        val firstRefreshStarted = CompletableDeferred<Unit>()
+        val releaseFirstRefresh = CompletableDeferred<Unit>()
+
+        suspend fun refreshCaller(): Boolean = lock.withLock {
+            if (!shouldRefreshUpdatePolicy(nowMillis, lastAttemptMillis)) {
+                return@withLock false
+            }
+            lastAttemptMillis = nowMillis
+            networkRequests += 1
+            if (networkRequests == 1) {
+                firstRefreshStarted.complete(Unit)
+                releaseFirstRefresh.await()
+            }
+            true
+        }
+
+        val first = async(start = CoroutineStart.LAZY) { refreshCaller() }
+        val second = async(start = CoroutineStart.LAZY) { refreshCaller() }
+        first.start()
+        firstRefreshStarted.await()
+        second.start()
+        yield()
+        releaseFirstRefresh.complete(Unit)
+
+        assertTrue(first.await())
+        assertFalse(second.await())
+        assertEquals(1, networkRequests)
     }
 }
