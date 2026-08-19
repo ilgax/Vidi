@@ -1,7 +1,12 @@
 package com.vidi.android.worker
 
 import android.app.AppOpsManager
+import com.vidi.android.data.api.CheckinRequestBody
+import com.vidi.android.data.api.ProtectionHealthBody
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProtectionHealthCollectorTest {
@@ -19,6 +24,37 @@ class ProtectionHealthCollectorTest {
             "allowed",
             ProtectionHealthCollector.notificationState(35, granted = true),
         )
+    }
+
+    @Test
+    fun notificationAccessMapsToHealthyOrMissingCapability() {
+        assertEquals(
+            "allowed",
+            ProtectionHealthCollector.notificationAccessState(enabled = true),
+        )
+        assertEquals(
+            "denied",
+            ProtectionHealthCollector.notificationAccessState(enabled = false),
+        )
+        assertEquals("allowed", NotificationAccessPolicy.state(enabled = true))
+        assertEquals("denied", NotificationAccessPolicy.state(enabled = false))
+    }
+
+    @Test
+    fun checkinSerializationIncludesNotificationAccessCapability() {
+        val body = CheckinRequestBody(
+            protection_health = ProtectionHealthBody(
+                vpn = "active",
+                device_admin = "active",
+                notifications = "allowed",
+                full_screen_intent = "allowed",
+                private_dns = "off",
+                notification_access = NotificationAccessPolicy.ALLOWED,
+            ),
+        )
+        val encoded = Json { encodeDefaults = true }.encodeToString(body)
+
+        assertTrue(encoded.contains("\"notification_access\":\"allowed\""))
     }
 
     @Test

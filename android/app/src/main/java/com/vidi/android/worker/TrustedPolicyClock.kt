@@ -21,6 +21,7 @@ internal class TrustedPolicyClock(
     internal val hasAnchor: Boolean
         get() = anchor != null
 
+    @Volatile
     private var anchor: Anchor? = null
 
     fun reload(anchor: Anchor?) {

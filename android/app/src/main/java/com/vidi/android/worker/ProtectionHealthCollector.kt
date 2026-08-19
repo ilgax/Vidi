@@ -18,6 +18,7 @@ internal class ProtectionHealthCollector(
     private val usageAccess: () -> String = { UsageAccessChecker(context).state() },
     private val devModeActive: () -> Boolean = { devModeOverride },
     private val dnsProtection: () -> String = { VidiVpnService.dnsProtectionState.value },
+    private val notificationAccess: () -> String = { NotificationAccessChecker(context).state() },
 ) {
     fun collect(): ProtectionHealthBody {
         val devicePolicyManager =
@@ -33,6 +34,7 @@ internal class ProtectionHealthCollector(
                     Manifest.permission.POST_NOTIFICATIONS,
                 ) == PackageManager.PERMISSION_GRANTED,
             ),
+            notification_access = notificationAccess(),
             full_screen_intent = fullScreenIntentState(
                 sdkInt,
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -70,6 +72,9 @@ internal class ProtectionHealthCollector(
             } else {
                 "denied"
             }
+
+        internal fun notificationAccessState(enabled: Boolean): String =
+            NotificationAccessPolicy.state(enabled)
 
         internal fun fullScreenIntentState(sdkInt: Int, allowed: Boolean): String =
             if (sdkInt < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {

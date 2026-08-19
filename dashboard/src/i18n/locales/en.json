@@ -550,6 +550,7 @@
       "reported": "Last reported {time}",
       "not_reported": "Not reported",
       "compatibility": "This Android agent has not reported protection health yet.",
+      "notification_access_required": "Notification access required",
       "browser_dns_boundary": "Chrome Secure DNS is not observable on an unmanaged device and must remain disabled manually.",
       "overall": {
         "healthy": "Healthy",
@@ -562,7 +563,8 @@
         "full_screen_intent": "Full-screen lock alerts",
         "private_dns": "System Private DNS",
         "usage_access": "Usage Access",
-        "overlay_permission": "App blocking overlay"
+        "overlay_permission": "App blocking overlay",
+        "notification_access": "Notification blocking"
       },
       "states": {
         "active": "Active",
