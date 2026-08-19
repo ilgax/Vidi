@@ -19,6 +19,9 @@ class AndroidPackagingContractTest {
         assertTrue(manifest.contains("android:icon=\"@mipmap/ic_launcher\""))
         assertTrue(manifest.contains("android:roundIcon=\"@mipmap/ic_launcher_round\""))
         assertTrue(manifest.contains("android:label=\"@string/app_name\""))
+        assertTrue(manifest.contains("android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"))
+        assertTrue(manifest.contains(".worker.VidiNotificationListenerService"))
+        assertTrue(manifest.contains("android.service.notification.NotificationListenerService"))
     }
 
     @Test
@@ -38,6 +41,9 @@ class AndroidPackagingContractTest {
         assertTrue(fallback.readText().contains("device_locked_title"))
         assertTrue(fallback.readText().contains("device_locked_fallback"))
         assertTrue(fallback.readText().contains("vpn_consent_denied"))
+        assertTrue(fallback.readText().contains("protection_notification_blocking"))
+        assertTrue(english.readText().contains("protection_notification_blocking"))
+        assertTrue(turkish.readText().contains("protection_notification_blocking"))
     }
 
     @Test
@@ -122,6 +128,18 @@ class AndroidPackagingContractTest {
         assertTrue(boot.contains("LockNotification.show"))
         assertTrue(boot.contains("clearLockStateAtRevision(cleanupRevision)"))
         assertFalse(boot.contains("startActivity"))
+        assertTrue(status.contains("NotificationAccessChecker(context).isEnabled()"))
+        assertTrue(status.contains("NotificationAccessPolicy.settingsIntent(context)"))
+        assertTrue(status.contains("R.string.protection_notification_blocking"))
+
+        val listener = appFile(
+            "src/main/java/com/vidi/android/worker/VidiNotificationListenerService.kt",
+        ).readText()
+        assertTrue(listener.contains("onNotificationPosted"))
+        assertTrue(listener.contains("cancelNotification(sbn.key)"))
+        assertFalse(listener.contains("activeNotifications"))
+        assertFalse(listener.contains("sbn.notification"))
+        assertFalse(listener.contains("ApiClient"))
     }
 
     @Test

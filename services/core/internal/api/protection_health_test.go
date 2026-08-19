@@ -19,6 +19,7 @@ func healthyProtection() ProtectionHealth {
 		VPN:               "active",
 		DeviceAdmin:       "active",
 		Notifications:     "allowed",
+		NotificationAccess: "allowed",
 		FullScreenIntent:  "allowed",
 		PrivateDNS:        "off",
 		OverlayPermission: "allowed",
@@ -36,6 +37,12 @@ func TestProtectionHealthNormalize(t *testing.T) {
 			h.Notifications = "not_required"
 			h.FullScreenIntent = "not_required"
 		}, overall: "healthy"},
+		{name: "notification access denied", mutate: func(h *ProtectionHealth) {
+			h.NotificationAccess = "denied"
+		}, overall: "degraded"},
+		{name: "notification access unknown", mutate: func(h *ProtectionHealth) {
+			h.NotificationAccess = "unknown"
+		}, overall: "degraded"},
 		{name: "vpn inactive", mutate: func(h *ProtectionHealth) {
 			h.VPN = "inactive"
 		}, overall: "degraded"},
@@ -527,4 +534,30 @@ func TestProtectionHealthResumeExpressionTransitionOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+
+func TestProtectionHealthNotificationAccessSerialized(t *testing.T) {
+	health := healthyProtection()
+	if err := health.normalize(); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(health)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(payload), `"notification_access":"allowed"`) {
+		t.Fatalf("expected notification access in serialized health: %s", payload)
+	}
+}
+
+func TestProtectionHealthNotificationAccessOptionalForOldClients(t *testing.T) {
+	health := healthyProtection()
+	health.NotificationAccess = ""
+	if err := health.normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if health.Overall != "healthy" {
+		t.Fatalf("old clients that omit notification_access must retain legacy semantics, got %s", health.Overall)
+	}
 }

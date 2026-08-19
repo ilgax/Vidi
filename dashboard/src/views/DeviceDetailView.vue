@@ -737,6 +737,7 @@ interface ProtectionHealth {
   vpn: 'active' | 'inactive' | 'unknown'
   device_admin: 'active' | 'inactive'
   notifications: 'allowed' | 'denied' | 'not_required'
+  notification_access?: 'allowed' | 'denied' | 'unknown'
   full_screen_intent: 'allowed' | 'denied' | 'not_required'
   private_dns: 'off' | 'opportunistic' | 'hostname' | 'unknown'
   usage_access?: 'allowed' | 'denied' | 'unknown'
@@ -942,6 +943,16 @@ const protectionChecks = computed(() => {
     { key: 'vpn', label: t('device_detail.protection.checks.vpn'), value: t(`device_detail.protection.states.${health.vpn}`), healthy: health.vpn === 'active' },
     { key: 'device_admin', label: t('device_detail.protection.checks.device_admin'), value: t(`device_detail.protection.states.${health.device_admin}`), healthy: health.device_admin === 'active' },
     { key: 'notifications', label: t('device_detail.protection.checks.notifications'), value: t(`device_detail.protection.states.${health.notifications}`), healthy: health.notifications !== 'denied' },
+    {
+      key: 'notification_access',
+      label: t('device_detail.protection.checks.notification_access'),
+      value: health.notification_access === 'denied'
+        ? t('device_detail.protection.notification_access_required')
+        : health.notification_access
+          ? t(`device_detail.protection.states.${health.notification_access}`)
+          : t('device_detail.protection.not_reported'),
+      healthy: health.notification_access === 'allowed',
+    },
     { key: 'full_screen_intent', label: t('device_detail.protection.checks.full_screen_intent'), value: t(`device_detail.protection.states.${health.full_screen_intent}`), healthy: health.full_screen_intent !== 'denied' },
     { key: 'private_dns', label: t('device_detail.protection.checks.private_dns'), value: t(`device_detail.protection.states.${health.private_dns}`), healthy: health.private_dns === 'off' },
     { key: 'usage_access', label: t('device_detail.protection.checks.usage_access'), value: health.usage_access ? t(`device_detail.protection.states.${health.usage_access}`) : t('device_detail.protection.not_reported'), healthy: health.usage_access === undefined || health.usage_access === 'allowed' },

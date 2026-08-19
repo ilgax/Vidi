@@ -20,6 +20,8 @@ type ProtectionHealth struct {
 	VPN               string `json:"vpn"`
 	DeviceAdmin       string `json:"device_admin"`
 	Notifications     string `json:"notifications"`
+	// Android NotificationListenerService access. Empty is accepted for old clients.
+	NotificationAccess string `json:"notification_access,omitempty"`
 	FullScreenIntent  string `json:"full_screen_intent"`
 	PrivateDNS        string `json:"private_dns"`
 	UsageAccess       string `json:"usage_access,omitempty"`
@@ -49,6 +51,9 @@ func (h *ProtectionHealth) normalize() error {
 	if !oneOf(h.Notifications, "allowed", "denied", "not_required") {
 		return fmt.Errorf("invalid notification health")
 	}
+	if h.NotificationAccess != "" && !oneOf(h.NotificationAccess, "allowed", "denied", "unknown") {
+		return fmt.Errorf("invalid notification access health")
+	}
 	if !oneOf(h.FullScreenIntent, "allowed", "denied", "not_required") {
 		return fmt.Errorf("invalid full-screen intent health")
 	}
@@ -67,6 +72,7 @@ func (h *ProtectionHealth) normalize() error {
 	if h.VPN == "active" &&
 		h.DeviceAdmin == "active" &&
 		h.Notifications != "denied" &&
+		(h.NotificationAccess == "" || h.NotificationAccess == "allowed") &&
 		h.FullScreenIntent != "denied" &&
 		h.PrivateDNS == "off" &&
 		(h.UsageAccess == "" || h.UsageAccess == "allowed") &&

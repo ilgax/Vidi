@@ -55,6 +55,8 @@ import com.vidi.android.ui.LockAlertReadinessPolicy
 import com.vidi.android.util.DeviceInfo
 import com.vidi.android.worker.HeartbeatWorker
 import com.vidi.android.worker.IntegrityCoordinatorWorker
+import com.vidi.android.worker.NotificationAccessChecker
+import com.vidi.android.worker.NotificationAccessPolicy
 import com.vidi.android.worker.OverlayAccessPolicy
 import com.vidi.android.worker.UsageAccessChecker
 import com.vidi.android.worker.UsageAccessPolicy
@@ -336,6 +338,30 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
         }
     }
 
+    val notificationAccessLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) {
+        if (!NotificationAccessChecker(context).isEnabled()) {
+            // Notification access is a supplemental protection capability. Do
+            // not block enrollment or normal app blocking when the user skips
+            // it; the status checklist keeps the repair action available.
+            Toast.makeText(
+                context,
+                context.getString(R.string.notification_access_required),
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+        checkAndRequestUsageAccess()
+    }
+
+    fun checkAndRequestNotificationAccess() {
+        if (!NotificationAccessChecker(context).isEnabled()) {
+            notificationAccessLauncher.launch(NotificationAccessPolicy.settingsIntent(context))
+        } else {
+            checkAndRequestUsageAccess()
+        }
+    }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -345,7 +371,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                 Manifest.permission.POST_NOTIFICATIONS,
             ) == PackageManager.PERMISSION_GRANTED
         ) {
-            checkAndRequestUsageAccess()
+            checkAndRequestNotificationAccess()
         } else {
             isProcessing = false
             Toast.makeText(
@@ -367,7 +393,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
         if (permissionRequired) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            checkAndRequestUsageAccess()
+            checkAndRequestNotificationAccess()
         }
     }
 
