@@ -143,6 +143,26 @@ class AndroidPackagingContractTest {
     }
 
     @Test
+    fun notificationAccessDetailIntentUsesFlattenedComponentName() {
+        val source = appFile(
+            "src/main/java/com/vidi/android/worker/NotificationAccess.kt",
+        ).readText()
+
+        assertTrue(
+            source.contains(
+                "putExtra(\n" +
+                    "                Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,\n" +
+                    "                component.flattenToString(),",
+            ),
+        )
+        assertFalse(
+            source.contains(
+                "Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, component",
+            ),
+        )
+    }
+
+    @Test
     fun notificationCacheInvalidatesBeforeRebuildingPolicyState() {
         val source = appFile(
             "src/main/java/com/vidi/android/worker/NotificationSuppression.kt",

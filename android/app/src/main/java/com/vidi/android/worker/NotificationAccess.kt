@@ -19,7 +19,10 @@ internal object NotificationAccessPolicy {
             VidiNotificationListenerService::class.java,
         )
         val detail = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).apply {
-            putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, component)
+            putExtra(
+                Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                component.flattenToString(),
+            )
         }
         return if (detail.resolveActivity(context.packageManager) != null) {
             detail
