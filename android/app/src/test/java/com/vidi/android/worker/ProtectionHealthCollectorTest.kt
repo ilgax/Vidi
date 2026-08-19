@@ -73,7 +73,7 @@ class ProtectionHealthCollectorTest {
         )
         val encoded = Json { encodeDefaults = true }.encodeToString(body)
 
-        assertTrue(encoded.contains(""android_profile_count":1"))
+        assertTrue(encoded.contains("\"android_profile_count\":1"))
     }
 
     @Test
