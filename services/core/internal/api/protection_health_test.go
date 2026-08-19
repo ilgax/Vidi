@@ -16,13 +16,13 @@ import (
 
 func healthyProtection() ProtectionHealth {
 	return ProtectionHealth{
-		VPN:               "active",
-		DeviceAdmin:       "active",
-		Notifications:     "allowed",
+		VPN:                "active",
+		DeviceAdmin:        "active",
+		Notifications:      "allowed",
 		NotificationAccess: "allowed",
-		FullScreenIntent:  "allowed",
-		PrivateDNS:        "off",
-		OverlayPermission: "allowed",
+		FullScreenIntent:   "allowed",
+		PrivateDNS:         "off",
+		OverlayPermission:  "allowed",
 	}
 }
 

@@ -22,10 +22,10 @@ type ProtectionHealth struct {
 	Notifications     string `json:"notifications"`
 	// Android NotificationListenerService access. Empty is accepted for old clients.
 	NotificationAccess string `json:"notification_access,omitempty"`
-	FullScreenIntent  string `json:"full_screen_intent"`
-	PrivateDNS        string `json:"private_dns"`
-	UsageAccess       string `json:"usage_access,omitempty"`
-	OverlayPermission string `json:"overlay_permission,omitempty"`
+	FullScreenIntent   string `json:"full_screen_intent"`
+	PrivateDNS         string `json:"private_dns"`
+	UsageAccess        string `json:"usage_access,omitempty"`
+	OverlayPermission  string `json:"overlay_permission,omitempty"`
 	// Android DNS protection mode: "monitored" (Vidi DoH) or "degraded"
 	// (emergency underlying-network fallback). Old clients omit the field;
 	// empty means the device never reported it and legacy semantics apply.
