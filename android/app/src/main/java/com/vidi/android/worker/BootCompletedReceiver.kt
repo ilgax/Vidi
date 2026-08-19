@@ -11,6 +11,7 @@ import com.vidi.android.R
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.startupLockAction
 import com.vidi.android.startupLockCleanupRevision
+import com.vidi.android.update.MandatoryUpdateNotification
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -73,6 +74,12 @@ class BootCompletedReceiver : BroadcastReceiver() {
         }
 
         val enrolled = !deviceStore.deviceIdFlow.first().isNullOrEmpty()
+        if (!enrolled) {
+            // Do not leave a notification from an identity that no longer
+            // exists, and never fetch update policy without authentication.
+            MandatoryUpdateNotification.cancel(context)
+            return
+        }
         val vpnConsentGranted = runCatching { VpnService.prepare(context) == null }
             .getOrElse {
                 Log.w("BootCompletedReceiver", "Could not check VPN consent", it)

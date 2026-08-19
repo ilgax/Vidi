@@ -87,7 +87,7 @@ fun transitionFlexibleUpdate(
     FlexibleUpdateEvent.INSTALLED -> FlexibleUpdateTransition(FlexibleUpdateState.IDLE)
 }
 
-/** Server policy cached by the foreground coordinator. */
+/** Server policy cached for foreground and background update evaluation. */
 data class AppUpdatePolicy(
     val latestVersionCode: Long?,
     val minimumVersionCode: Long?,
@@ -120,6 +120,39 @@ fun decideUpdateRequirement(
         currentVersionCode < minimum -> UpdateRequirement.IMMEDIATE
         else -> UpdateRequirement.FLEXIBLE
     }
+}
+
+/** Evaluates a cached or freshly fetched policy using the same shared rules. */
+fun decideUpdateRequirement(
+    currentVersionCode: Long,
+    policy: AppUpdatePolicy?,
+): UpdateRequirement = decideUpdateRequirement(
+    currentVersionCode = currentVersionCode,
+    latestVersionCode = policy?.latestVersionCode,
+    minimumVersionCode = policy?.minimumVersionCode,
+)
+
+/** The side effect required to reconcile the deterministic update notification. */
+internal enum class MandatoryUpdateNotificationAction {
+    SHOW,
+    CLEAR,
+    KEEP,
+}
+
+/**
+ * Keeps notification lifecycle decisions framework-independent. A mandatory
+ * requirement is shown only when its notification is absent; all other
+ * requirements clear an existing mandatory notification.
+ */
+internal fun reconcileMandatoryUpdateNotification(
+    requirement: UpdateRequirement,
+    notificationPresent: Boolean,
+): MandatoryUpdateNotificationAction = when {
+    requirement == UpdateRequirement.IMMEDIATE && !notificationPresent ->
+        MandatoryUpdateNotificationAction.SHOW
+    requirement == UpdateRequirement.IMMEDIATE -> MandatoryUpdateNotificationAction.KEEP
+    notificationPresent -> MandatoryUpdateNotificationAction.CLEAR
+    else -> MandatoryUpdateNotificationAction.KEEP
 }
 
 enum class UpdatePolicyResponseKind {

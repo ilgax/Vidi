@@ -10,8 +10,11 @@ import com.vidi.android.data.api.ApiClient
 import com.vidi.android.data.api.CheckinRequestBody
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.util.DeviceInfo
+import com.vidi.android.update.MandatoryUpdateNotification
+import com.vidi.android.update.MandatoryUpdatePolicyChecker
 import com.vidi.android.worker.AppBlockMonitor
 import com.vidi.android.worker.TrustedPolicyClock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import android.util.Log
 import androidx.work.*
@@ -56,6 +59,7 @@ class HeartbeatWorker(
         val deviceId = deviceStore.deviceIdFlow.first()
         
         if (deviceId.isNullOrEmpty()) {
+            MandatoryUpdateNotification.cancel(applicationContext)
             Log.w("HeartbeatWorker", "No device ID, skipping checkin")
             return Result.failure()
         }
@@ -76,7 +80,8 @@ class HeartbeatWorker(
                 app_block_attempts = pendingAppBlockAttempts,
             )
             val response = ApiClient.api.checkin(body)
-            when (checkinOutcomeFor(response.code(), response.isSuccessful)) {
+            val outcome = checkinOutcomeFor(response.code(), response.isSuccessful)
+            when (outcome) {
                 CheckinOutcome.SUCCESS -> {
                     val data = response.body()?.data
                     val dnsStatus = data?.dns_status
@@ -135,10 +140,28 @@ class HeartbeatWorker(
                     data?.user_switch_ack?.let { ack ->
                         userSwitchRecorder.acknowledge(userSwitchUpload, ack)
                     }
+                    if (shouldRefreshMandatoryUpdatePolicy(outcome)) {
+                        runBestEffortMandatoryUpdateRefresh(
+                            refresh = {
+                                MandatoryUpdatePolicyChecker.refreshAndSync(
+                                    applicationContext,
+                                    deviceId,
+                                )
+                            },
+                            onFailure = { exception ->
+                                Log.w(
+                                    "HeartbeatWorker",
+                                    "Background update-policy check failed",
+                                    exception,
+                                )
+                            },
+                        )
+                    }
                     Result.success()
                 }
                 CheckinOutcome.DEVICE_REMOVED -> {
                     // Device removed server-side (authoritative 404 only).
+                    MandatoryUpdateNotification.cancel(applicationContext)
                     MonitoringShutdown(
                         clearIdentity = { deviceStore.clear() },
                         cancelHeartbeatWork = {
@@ -158,8 +181,10 @@ class HeartbeatWorker(
                     Result.retry()
                 }
             }
-        } catch (e: Exception) {
-            Log.e("HeartbeatWorker", "Checkin failed", e)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (exception: Exception) {
+            Log.e("HeartbeatWorker", "Checkin failed", exception)
             Result.retry()
         }
     }
