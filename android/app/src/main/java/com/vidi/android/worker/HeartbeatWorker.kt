@@ -10,6 +10,7 @@ import com.vidi.android.data.api.ApiClient
 import com.vidi.android.data.api.CheckinRequestBody
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.util.DeviceInfo
+import com.vidi.android.update.MandatoryUpdatePolicyChecker
 import com.vidi.android.worker.AppBlockMonitor
 import com.vidi.android.worker.TrustedPolicyClock
 import kotlinx.coroutines.flow.first
@@ -56,10 +57,19 @@ class HeartbeatWorker(
         val deviceId = deviceStore.deviceIdFlow.first()
         
         if (deviceId.isNullOrEmpty()) {
+            MandatoryUpdatePolicyChecker.refreshAndSync(applicationContext, deviceId)
             Log.w("HeartbeatWorker", "No device ID, skipping checkin")
             return Result.failure()
         }
         ApiClient.updateDeviceId(deviceId)
+
+        // Update awareness is deliberately best-effort and cannot change the
+        // heartbeat result or stop monitoring if its endpoint is unavailable.
+        try {
+            MandatoryUpdatePolicyChecker.refreshAndSync(applicationContext, deviceId)
+        } catch (exception: Exception) {
+            Log.w("HeartbeatWorker", "Background update-policy check failed", exception)
+        }
 
         return try {
             val pushToken = deviceStore.pushTokenFlow.first()
@@ -139,6 +149,9 @@ class HeartbeatWorker(
                 }
                 CheckinOutcome.DEVICE_REMOVED -> {
                     // Device removed server-side (authoritative 404 only).
+                    com.vidi.android.update.MandatoryUpdateNotification.cancel(
+                        applicationContext,
+                    )
                     MonitoringShutdown(
                         clearIdentity = { deviceStore.clear() },
                         cancelHeartbeatWork = {

@@ -39,6 +39,7 @@ import java.time.ZonedDateTime
 class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_REPAIR_VPN = "com.vidi.android.extra.REPAIR_VPN"
+        const val EXTRA_REQUIRED_UPDATE = "com.vidi.android.extra.REQUIRED_UPDATE"
         private const val VPN_REPAIR_REQUEST_CODE = 4101
     }
 
@@ -170,6 +171,13 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_REQUIRED_UPDATE, false) &&
+            ::appUpdateCoordinator.isInitialized
+        ) {
+            // The notification only brings the Activity forward. The existing
+            // coordinator remains the sole owner of policy/Play decisions.
+            appUpdateCoordinator.onResume()
+        }
         handleVpnRepairIntent(intent)
     }
 
