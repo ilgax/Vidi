@@ -34,7 +34,7 @@ type ProtectionHealth struct {
 	// Number of Android profiles associated with the current user, including
 	// the current profile. A nil pointer means the client did not report it.
 	AndroidProfileCount *int `json:"android_profile_count,omitempty"`
-	Overall              string `json:"overall"`
+	Overall             string `json:"overall"`
 }
 
 const (
