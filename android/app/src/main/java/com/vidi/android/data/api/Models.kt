@@ -43,6 +43,7 @@ data class ProtectionHealthBody(
     // POST_NOTIFICATIONS runtime permission above: it controls whether Vidi
     // can dismiss notifications posted by blocked apps.
     val notification_access: String = "unknown",
+    val android_profile_count: Int? = null,
 )
 
 object DnsProtectionStates {

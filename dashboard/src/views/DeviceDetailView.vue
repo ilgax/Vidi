@@ -245,6 +245,12 @@
             </p>
           </div>
         </div>
+        <p
+          v-if="device.protection_health?.android_profile_count !== undefined && device.protection_health.android_profile_count > 1"
+          class="text-xs text-rose-600 dark:text-rose-400"
+        >
+          {{ $t('device_detail.protection.android_profile_warning') }}
+        </p>
         <p class="text-xs text-slate-400">{{ $t('device_detail.protection.browser_dns_boundary') }}</p>
       </section>
 
@@ -738,6 +744,7 @@ interface ProtectionHealth {
   device_admin: 'active' | 'inactive'
   notifications: 'allowed' | 'denied' | 'not_required'
   notification_access?: 'allowed' | 'denied' | 'unknown'
+  android_profile_count?: number
   full_screen_intent: 'allowed' | 'denied' | 'not_required'
   private_dns: 'off' | 'opportunistic' | 'hostname' | 'unknown'
   usage_access?: 'allowed' | 'denied' | 'unknown'
@@ -943,6 +950,18 @@ const protectionChecks = computed(() => {
     { key: 'vpn', label: t('device_detail.protection.checks.vpn'), value: t(`device_detail.protection.states.${health.vpn}`), healthy: health.vpn === 'active' },
     { key: 'device_admin', label: t('device_detail.protection.checks.device_admin'), value: t(`device_detail.protection.states.${health.device_admin}`), healthy: health.device_admin === 'active' },
     { key: 'notifications', label: t('device_detail.protection.checks.notifications'), value: t(`device_detail.protection.states.${health.notifications}`), healthy: health.notifications !== 'denied' },
+    {
+      key: 'android_profile_count',
+      label: t('device_detail.protection.checks.android_profiles'),
+      value: health.android_profile_count === undefined
+        ? t('device_detail.protection.not_reported')
+        : health.android_profile_count === 1
+          ? t('device_detail.protection.no_additional_profiles')
+          : health.android_profile_count === 2
+            ? t('device_detail.protection.one_additional_profile')
+            : t('device_detail.protection.additional_profiles', { count: health.android_profile_count - 1 }),
+      healthy: health.android_profile_count === undefined || health.android_profile_count === 1,
+    },
     {
       key: 'notification_access',
       label: t('device_detail.protection.checks.notification_access'),

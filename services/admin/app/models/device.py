@@ -85,7 +85,7 @@ class Device(Base):
     app_block_policy_revision: Mapped[int] = mapped_column(
         BigInteger, nullable=False, default=0, server_default=text("0")
     )
-    protection_health: Mapped[dict[str, str] | None] = mapped_column(
+    protection_health: Mapped[dict[str, object] | None] = mapped_column(
         JSONB, nullable=True
     )
     protection_health_reported_at: Mapped[datetime | None] = mapped_column(

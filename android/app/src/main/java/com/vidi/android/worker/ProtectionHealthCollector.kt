@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.UserManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.vidi.android.data.api.ProtectionHealthBody
@@ -19,6 +20,7 @@ internal class ProtectionHealthCollector(
     private val devModeActive: () -> Boolean = { devModeOverride },
     private val dnsProtection: () -> String = { VidiVpnService.dnsProtectionState.value },
     private val notificationAccess: () -> String = { NotificationAccessChecker(context).state() },
+    private val androidProfileCountProvider: () -> Int? = { userManagerProfileCount(context) },
 ) {
     fun collect(): ProtectionHealthBody {
         val devicePolicyManager =
@@ -35,6 +37,7 @@ internal class ProtectionHealthCollector(
                 ) == PackageManager.PERMISSION_GRANTED,
             ),
             notification_access = notificationAccess(),
+            android_profile_count = androidProfileCountOrUnknown(androidProfileCountProvider),
             full_screen_intent = fullScreenIntentState(
                 sdkInt,
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -75,6 +78,18 @@ internal class ProtectionHealthCollector(
 
         internal fun notificationAccessState(enabled: Boolean): String =
             NotificationAccessPolicy.state(enabled)
+
+        internal fun androidProfileCountOrUnknown(provider: () -> Int?): Int? =
+            runCatching { provider() }
+                .getOrNull()
+                ?.takeIf { it >= 1 }
+
+        private fun userManagerProfileCount(context: Context): Int? =
+            androidProfileCountOrUnknown {
+                context.getSystemService(UserManager::class.java)
+                    ?.userProfiles
+                    ?.size
+            }
 
         internal fun fullScreenIntentState(sdkInt: Int, allowed: Boolean): String =
             if (sdkInt < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {

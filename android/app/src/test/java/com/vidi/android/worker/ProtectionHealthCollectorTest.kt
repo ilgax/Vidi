@@ -6,6 +6,7 @@ import com.vidi.android.data.api.ProtectionHealthBody
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -38,6 +39,41 @@ class ProtectionHealthCollectorTest {
         )
         assertEquals("allowed", NotificationAccessPolicy.state(enabled = true))
         assertEquals("denied", NotificationAccessPolicy.state(enabled = false))
+    }
+
+    @Test
+    fun androidProfileCountProviderReportsValidCountsAndUnknownFailures() {
+        assertEquals(
+            1,
+            ProtectionHealthCollector.androidProfileCountOrUnknown { 1 },
+        )
+        assertEquals(
+            2,
+            ProtectionHealthCollector.androidProfileCountOrUnknown { 2 },
+        )
+        assertNull(ProtectionHealthCollector.androidProfileCountOrUnknown { 0 })
+        assertNull(
+            ProtectionHealthCollector.androidProfileCountOrUnknown {
+                throw IllegalStateException("profile enumeration failed")
+            },
+        )
+    }
+
+    @Test
+    fun checkinSerializationIncludesAndroidProfileCount() {
+        val body = CheckinRequestBody(
+            protection_health = ProtectionHealthBody(
+                vpn = "active",
+                device_admin = "active",
+                notifications = "allowed",
+                full_screen_intent = "allowed",
+                private_dns = "off",
+                android_profile_count = 1,
+            ),
+        )
+        val encoded = Json { encodeDefaults = true }.encodeToString(body)
+
+        assertTrue(encoded.contains(""android_profile_count":1"))
     }
 
     @Test
