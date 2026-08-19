@@ -33,7 +33,7 @@ type ProtectionHealth struct {
 	DNSProtection string `json:"dns_protection,omitempty"`
 	// Number of Android profiles associated with the current user, including
 	// the current profile. A nil pointer means the client did not report it.
-	AndroidProfileCount *int `json:"android_profile_count,omitempty"`
+	AndroidProfileCount *int   `json:"android_profile_count,omitempty"`
 	Overall             string `json:"overall"`
 }
 
