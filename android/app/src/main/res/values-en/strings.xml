@@ -89,6 +89,8 @@
     <string name="protection_vpn">Monitoring VPN</string>
     <string name="protection_device_admin">Device Admin</string>
     <string name="protection_notifications">Notifications</string>
+    <string name="protection_notification_blocking">Notification blocking</string>
+    <string name="notification_access_required">Allow Notification Access so Vidi can dismiss notifications from blocked apps.</string>
     <string name="protection_full_screen">Full-screen lock alerts</string>
     <string name="protection_private_dns">System Private DNS</string>
     <string name="protection_usage_access">Usage Access</string>

@@ -46,6 +46,8 @@ import com.vidi.android.ui.LockAlertSettingsPolicy
 import com.vidi.android.worker.VidiVpnService
 import com.vidi.android.worker.VidiAdminReceiver
 import com.vidi.android.worker.HeartbeatWorker
+import com.vidi.android.worker.NotificationAccessChecker
+import com.vidi.android.worker.NotificationAccessPolicy
 import com.vidi.android.worker.ProtectionHealthCollector
 import com.vidi.android.worker.OverlayAccessPolicy
 import com.vidi.android.worker.UsageAccessChecker
@@ -110,6 +112,16 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
         notificationPermissionAllowed = hasNotificationPermission()
     }
 
+    var notificationAccessAllowed by remember {
+        mutableStateOf(NotificationAccessChecker(context).isEnabled())
+    }
+    val notificationAccessSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) {
+        notificationAccessAllowed = NotificationAccessChecker(context).isEnabled()
+        if (isEnrolled) HeartbeatWorker.triggerNow(context.applicationContext)
+    }
+
     fun canUseFullScreenIntent(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             return true
@@ -157,6 +169,7 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 notificationPermissionAllowed = hasNotificationPermission()
+                notificationAccessAllowed = NotificationAccessChecker(context).isEnabled()
                 fullScreenIntentAllowed = canUseFullScreenIntent()
                 deviceAdminActive = isDeviceAdminActive()
                 privateDnsMode = currentPrivateDnsMode()
@@ -321,6 +334,24 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
                         ProtectionCheckRow(
                             label = stringResource(R.string.protection_notifications),
                             healthy = notificationPermissionAllowed,
+                        )
+                        ProtectionCheckRow(
+                            label = stringResource(R.string.protection_notification_blocking),
+                            healthy = notificationAccessAllowed,
+                            detail = if (notificationAccessAllowed) {
+                                null
+                            } else {
+                                stringResource(R.string.notification_access_required)
+                            },
+                            onRepair = if (!notificationAccessAllowed) {
+                                {
+                                    notificationAccessSettingsLauncher.launch(
+                                        NotificationAccessPolicy.settingsIntent(context),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
                         )
                         ProtectionCheckRow(
                             label = stringResource(R.string.protection_full_screen),

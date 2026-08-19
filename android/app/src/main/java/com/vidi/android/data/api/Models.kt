@@ -39,6 +39,10 @@ data class ProtectionHealthBody(
     // (emergency underlying-network fallback). Old clients omit the field;
     // "monitored" is the safe default.
     val dns_protection: String = DnsProtectionStates.MONITORED,
+    // Android NotificationListenerService access. This is distinct from the
+    // POST_NOTIFICATIONS runtime permission above: it controls whether Vidi
+    // can dismiss notifications posted by blocked apps.
+    val notification_access: String = "unknown",
 )
 
 object DnsProtectionStates {
