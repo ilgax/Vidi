@@ -30,7 +30,7 @@ type ProtectionHealth struct {
 	// Android DNS protection mode: "monitored" (Vidi DoH) or "degraded"
 	// (emergency underlying-network fallback). Old clients omit the field;
 	// empty means the device never reported it and legacy semantics apply.
-	DNSProtection       string `json:"dns_protection,omitempty"`
+	DNSProtection string `json:"dns_protection,omitempty"`
 	// Number of Android profiles associated with the current user, including
 	// the current profile. A nil pointer means the client did not report it.
 	AndroidProfileCount *int `json:"android_profile_count,omitempty"`
