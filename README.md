@@ -217,7 +217,7 @@ CI includes language-specific linting/tests, Android verification, container che
 ```text
 android/          Android client
 ios/              Native iOS client
- dashboard/       Teacher web dashboard
+dashboard/        Teacher web dashboard
 services/admin/   FastAPI control-plane service
 services/core/    Go device/policy/event service
 services/dns/     Go monitored DNS service
