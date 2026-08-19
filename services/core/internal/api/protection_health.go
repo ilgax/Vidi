@@ -17,9 +17,9 @@ const (
 )
 
 type ProtectionHealth struct {
-	VPN               string `json:"vpn"`
-	DeviceAdmin       string `json:"device_admin"`
-	Notifications     string `json:"notifications"`
+	VPN           string `json:"vpn"`
+	DeviceAdmin   string `json:"device_admin"`
+	Notifications string `json:"notifications"`
 
 	// Android NotificationListenerService access. Empty is accepted for old clients.
 	NotificationAccess string `json:"notification_access,omitempty"`
