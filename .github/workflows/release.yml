@@ -518,7 +518,7 @@ jobs:
 
   release:
     needs: verification
-    runs-on: [self-hosted, Linux, X64, vidi-heavy]
+    runs-on: [self-hosted, Linux, X64, vidi-docker]
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: read
