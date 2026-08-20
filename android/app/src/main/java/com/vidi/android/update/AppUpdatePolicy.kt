@@ -135,25 +135,53 @@ fun decideUpdateRequirement(
 /** The side effect required to reconcile the deterministic update notification. */
 internal enum class MandatoryUpdateNotificationAction {
     SHOW,
+    MIGRATE,
     CLEAR,
     KEEP,
 }
 
+/** The channel state of the notification with [MandatoryUpdateNotification.NOTIFICATION_ID]. */
+internal enum class MandatoryUpdateNotificationState {
+    ABSENT,
+    CURRENT_CHANNEL,
+    LEGACY_CHANNEL,
+}
+
 /**
  * Keeps notification lifecycle decisions framework-independent. A mandatory
- * requirement is shown only when its notification is absent; all other
- * requirements clear an existing mandatory notification.
+ * requirement is shown when absent, migrated when it is still on the legacy
+ * quiet channel, and otherwise left untouched. All other requirements clear
+ * an existing mandatory notification.
  */
 internal fun reconcileMandatoryUpdateNotification(
     requirement: UpdateRequirement,
-    notificationPresent: Boolean,
+    notificationState: MandatoryUpdateNotificationState,
 ): MandatoryUpdateNotificationAction = when {
-    requirement == UpdateRequirement.IMMEDIATE && !notificationPresent ->
+    requirement == UpdateRequirement.IMMEDIATE &&
+        notificationState == MandatoryUpdateNotificationState.ABSENT ->
         MandatoryUpdateNotificationAction.SHOW
-    requirement == UpdateRequirement.IMMEDIATE -> MandatoryUpdateNotificationAction.KEEP
-    notificationPresent -> MandatoryUpdateNotificationAction.CLEAR
+    requirement == UpdateRequirement.IMMEDIATE &&
+        notificationState == MandatoryUpdateNotificationState.LEGACY_CHANNEL ->
+        MandatoryUpdateNotificationAction.MIGRATE
+    requirement == UpdateRequirement.IMMEDIATE ->
+        MandatoryUpdateNotificationAction.KEEP
+    notificationState != MandatoryUpdateNotificationState.ABSENT ->
+        MandatoryUpdateNotificationAction.CLEAR
     else -> MandatoryUpdateNotificationAction.KEEP
 }
+
+/** Backwards-compatible convenience for callers that only know presence. */
+internal fun reconcileMandatoryUpdateNotification(
+    requirement: UpdateRequirement,
+    notificationPresent: Boolean,
+): MandatoryUpdateNotificationAction = reconcileMandatoryUpdateNotification(
+    requirement = requirement,
+    notificationState = if (notificationPresent) {
+        MandatoryUpdateNotificationState.CURRENT_CHANNEL
+    } else {
+        MandatoryUpdateNotificationState.ABSENT
+    },
+)
 
 enum class UpdatePolicyResponseKind {
     VALID,

@@ -1,5 +1,6 @@
 package com.vidi.android.update
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -27,29 +28,82 @@ class MandatoryUpdateNotificationPolicyTest {
     fun notificationStateReconciliationIsIdempotent() {
         assertEquals(
             MandatoryUpdateNotificationAction.CLEAR,
-            reconcileMandatoryUpdateNotification(UpdateRequirement.NONE, notificationPresent = true),
+            reconcileMandatoryUpdateNotification(
+                UpdateRequirement.NONE,
+                MandatoryUpdateNotificationState.CURRENT_CHANNEL,
+            ),
         )
         assertEquals(
             MandatoryUpdateNotificationAction.CLEAR,
             reconcileMandatoryUpdateNotification(
                 UpdateRequirement.FLEXIBLE,
-                notificationPresent = true,
+                MandatoryUpdateNotificationState.LEGACY_CHANNEL,
             ),
         )
         assertEquals(
             MandatoryUpdateNotificationAction.SHOW,
             reconcileMandatoryUpdateNotification(
                 UpdateRequirement.IMMEDIATE,
-                notificationPresent = false,
+                MandatoryUpdateNotificationState.ABSENT,
             ),
         )
         assertEquals(
             MandatoryUpdateNotificationAction.KEEP,
             reconcileMandatoryUpdateNotification(
                 UpdateRequirement.IMMEDIATE,
-                notificationPresent = true,
+                MandatoryUpdateNotificationState.CURRENT_CHANNEL,
             ),
         )
+        assertEquals(
+            MandatoryUpdateNotificationAction.MIGRATE,
+            reconcileMandatoryUpdateNotification(
+                UpdateRequirement.IMMEDIATE,
+                MandatoryUpdateNotificationState.LEGACY_CHANNEL,
+            ),
+        )
+    }
+
+    @Test
+    fun blockedNotificationsDoNotChangeForegroundRequirementEvaluation() {
+        assertEquals(
+            UpdateRequirement.IMMEDIATE,
+            decideUpdateRequirement(
+                currentVersionCode = 1101,
+                latestVersionCode = 1102,
+                minimumVersionCode = 1102,
+            ),
+        )
+
+        val source = notificationSource()
+        assertTrue(source.contains("NotificationAvailability.BLOCKED"))
+        assertTrue(source.contains("manager.areNotificationsEnabled()"))
+        assertTrue(source.contains("catch (_: SecurityException)"))
+    }
+
+    @Test
+    fun mandatoryNotificationUsesAnAlertingPersistentConfiguration() {
+        val source = notificationSource()
+
+        assertTrue(source.contains("LEGACY_CHANNEL_ID = \"app_update_required\""))
+        assertTrue(source.contains("CHANNEL_ID = \"app_update_required_v2\""))
+        assertTrue(source.contains("NotificationManager.IMPORTANCE_HIGH"))
+        assertTrue(source.contains("NotificationCompat.PRIORITY_HIGH"))
+        assertFalse(source.contains("NotificationManager.IMPORTANCE_LOW"))
+        assertFalse(source.contains("NotificationCompat.PRIORITY_LOW"))
+        assertFalse(source.contains(".setSilent(true)"))
+        assertTrue(source.contains(".setOngoing(true)"))
+        assertTrue(source.contains(".setAutoCancel(false)"))
+        assertTrue(source.contains(".setOnlyAlertOnce(true)"))
+    }
+
+    @Test
+    fun mandatoryNotificationStillOpensMainActivityWithRequiredUpdateExtra() {
+        val source = notificationSource()
+
+        assertTrue(source.contains("Intent(context, MainActivity::class.java)"))
+        assertTrue(source.contains("putExtra(MainActivity.EXTRA_REQUIRED_UPDATE, true)"))
+        assertFalse(source.contains("market://details"))
+        assertFalse(source.contains("play.google.com/store/apps/details"))
     }
 
     private fun notificationRequired(
@@ -58,6 +112,26 @@ class MandatoryUpdateNotificationPolicyTest {
         minimum: Long?,
     ): Boolean = reconcileMandatoryUpdateNotification(
         requirement = decideUpdateRequirement(current, latest, minimum),
-        notificationPresent = false,
+        notificationState = MandatoryUpdateNotificationState.ABSENT,
     ) == MandatoryUpdateNotificationAction.SHOW
+
+    private fun notificationSource(): String {
+        var current = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(10) {
+            val direct = File(
+                current,
+                "app/src/main/java/com/vidi/android/update/MandatoryUpdateNotification.kt",
+            )
+            if (direct.isFile) return direct.readText()
+
+            val nested = File(
+                current,
+                "android/app/src/main/java/com/vidi/android/update/MandatoryUpdateNotification.kt",
+            )
+            if (nested.isFile) return nested.readText()
+
+            current = current.parentFile ?: return@repeat
+        }
+        error("Android notification source not found")
+    }
 }
