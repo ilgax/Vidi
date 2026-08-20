@@ -44,7 +44,7 @@
     <string name="update_ready_title">Update ready</string>
     <string name="update_ready_action">Restart</string>
     <string name="mandatory_update_notification_channel_name">Required app updates</string>
-    <string name="mandatory_update_notification_channel_description">Notifications about required app updates.</string>
+    <string name="mandatory_update_notification_channel_description">Alerts when Vidi must be updated to continue using the app.</string>
     <string name="mandatory_update_notification_title">This app needs an update</string>
     <string name="mandatory_update_notification_text">Update the app to continue using it.</string>
 
