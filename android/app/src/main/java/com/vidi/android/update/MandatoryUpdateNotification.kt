@@ -23,7 +23,8 @@ internal object MandatoryUpdateNotification {
     const val NOTIFICATION_ID = 2001
 
     private const val TAG = "MandatoryUpdateNotification"
-    private const val CHANNEL_ID = "app_update_required"
+    private const val LEGACY_CHANNEL_ID = "app_update_required"
+    private const val CHANNEL_ID = "app_update_required_v2"
     private const val PENDING_INTENT_REQUEST_CODE = 2001
 
     fun sync(
@@ -33,14 +34,20 @@ internal object MandatoryUpdateNotification {
         val appContext = context.applicationContext
         val manager = appContext.getSystemService(NotificationManager::class.java)
             ?: return MandatoryUpdateNotificationAction.KEEP
-        val notificationPresent = isNotificationPresent(manager)
-        val action = reconcileMandatoryUpdateNotification(requirement, notificationPresent)
+        val notificationState = currentNotificationState(manager)
+
+        // The v2 channel is intentionally created once. Android will preserve
+        // any user-selected channel settings instead of allowing a later sync
+        // to silently raise or otherwise override them.
+        if (requirement == UpdateRequirement.IMMEDIATE) {
+            createChannel(appContext, manager)
+        }
 
         if (
             requirement == UpdateRequirement.IMMEDIATE &&
             notificationAvailability(appContext, manager) == NotificationAvailability.BLOCKED
         ) {
-            if (notificationPresent) {
+            if (notificationState != MandatoryUpdateNotificationState.ABSENT) {
                 manager.cancel(NOTIFICATION_ID)
                 Log.i(TAG, "Mandatory update notification cleared")
                 return MandatoryUpdateNotificationAction.CLEAR
@@ -48,8 +55,14 @@ internal object MandatoryUpdateNotification {
             return MandatoryUpdateNotificationAction.KEEP
         }
 
+        val action = reconcileMandatoryUpdateNotification(requirement, notificationState)
         when (action) {
             MandatoryUpdateNotificationAction.SHOW -> post(appContext, manager)
+            MandatoryUpdateNotificationAction.MIGRATE -> {
+                manager.cancel(NOTIFICATION_ID)
+                post(appContext, manager)
+                Log.i(TAG, "Migrated mandatory update notification to alerting channel")
+            }
             MandatoryUpdateNotificationAction.CLEAR -> {
                 manager.cancel(NOTIFICATION_ID)
                 Log.i(TAG, "Mandatory update notification cleared")
@@ -90,8 +103,7 @@ internal object MandatoryUpdateNotification {
             .setOngoing(true)
             .setAutoCancel(false)
             .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .build()
@@ -112,22 +124,35 @@ internal object MandatoryUpdateNotification {
             NotificationChannel(
                 CHANNEL_ID,
                 context.getString(R.string.mandatory_update_notification_channel_name),
-                NotificationManager.IMPORTANCE_LOW,
+                NotificationManager.IMPORTANCE_HIGH,
             ).apply {
                 description = context.getString(
                     R.string.mandatory_update_notification_channel_description,
                 )
-                setSound(null, null)
-                enableVibration(false)
                 setShowBadge(false)
             },
         )
     }
 
-    private fun isNotificationPresent(manager: NotificationManager): Boolean =
+    private fun currentNotificationState(
+        manager: NotificationManager,
+    ): MandatoryUpdateNotificationState =
         runCatching {
-            manager.activeNotifications.any { it.id == NOTIFICATION_ID }
-        }.getOrDefault(false)
+            val active = manager.activeNotifications.firstOrNull { it.id == NOTIFICATION_ID }
+                ?: return@runCatching MandatoryUpdateNotificationState.ABSENT
+
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                MandatoryUpdateNotificationState.CURRENT_CHANNEL
+            } else {
+                when (active.notification.channelId) {
+                    CHANNEL_ID -> MandatoryUpdateNotificationState.CURRENT_CHANNEL
+                    LEGACY_CHANNEL_ID -> MandatoryUpdateNotificationState.LEGACY_CHANNEL
+                    // An unexpected channel is stale by definition. Repost it
+                    // on the current channel so no orphaned notification is kept.
+                    else -> MandatoryUpdateNotificationState.LEGACY_CHANNEL
+                }
+            }
+        }.getOrDefault(MandatoryUpdateNotificationState.ABSENT)
 
     private enum class NotificationAvailability {
         AVAILABLE,

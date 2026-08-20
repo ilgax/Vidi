@@ -44,7 +44,7 @@
     <string name="update_ready_title">Güncelleme hazır</string>
     <string name="update_ready_action">Yeniden başlat</string>
     <string name="mandatory_update_notification_channel_name">Gerekli uygulama güncellemeleri</string>
-    <string name="mandatory_update_notification_channel_description">Uygulamayı kullanmaya devam etmek için gerekli güncellemeler.</string>
+    <string name="mandatory_update_notification_channel_description">Vidi’nin kullanıma devam edebilmesi için güncellenmesi gerektiğinde uyarır.</string>
     <string name="mandatory_update_notification_title">Bu uygulamanın güncellenmesi gerekiyor</string>
     <string name="mandatory_update_notification_text">Uygulamayı kullanmaya devam etmek için güncelleyin.</string>
 
