@@ -6,7 +6,7 @@ from typing import Annotated
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import audit
@@ -342,6 +342,14 @@ async def update_teacher(
         teacher.is_active = body.is_active
         if not body.is_active:
             teacher.auth_version += 1
+            await session.execute(
+                update(EnrollmentToken)
+                .where(
+                    EnrollmentToken.created_by == teacher.id,
+                    EnrollmentToken.used_at.is_(None),
+                )
+                .values(expires_at=func.now())
+            )
 
     await commit_login_identity(session)
     await session.refresh(teacher)
@@ -378,6 +386,14 @@ async def delete_teacher(
     teacher = await _get_teacher(teacher_id, dev.id, session)
     teacher.is_active = False
     teacher.auth_version += 1
+    await session.execute(
+        update(EnrollmentToken)
+        .where(
+            EnrollmentToken.created_by == teacher.id,
+            EnrollmentToken.used_at.is_(None),
+        )
+        .values(expires_at=func.now())
+    )
     await session.commit()
     logger.info("Dev deactivated teacher %s", teacher.id)
     await audit(

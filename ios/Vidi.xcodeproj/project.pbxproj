@@ -8,6 +8,7 @@
 
 /* Begin PBXFileReference section */
 		E07F1DB83031233700C52386 /* Vidi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Vidi.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F10000010000000000000001 /* VidiTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = VidiTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -16,10 +17,22 @@
 			path = Vidi;
 			sourceTree = "<group>";
 		};
+		F10000020000000000000002 /* VidiTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = VidiTests;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		E07F1DB53031233700C52386 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F10000040000000000000004 /* Test Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -33,6 +46,7 @@
 			isa = PBXGroup;
 			children = (
 				E07F1DBA3031233700C52386 /* Vidi */,
+				F10000020000000000000002 /* VidiTests */,
 				E07F1DB93031233700C52386 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -41,11 +55,30 @@
 			isa = PBXGroup;
 			children = (
 				E07F1DB83031233700C52386 /* Vidi.app */,
+				F10000010000000000000001 /* VidiTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
+
+/* Begin PBXContainerItemProxy section */
+		F10000100000000000000010 /* Proxy for Vidi target */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = E07F1DB03031233700C52386 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E07F1DB73031233700C52386;
+			remoteInfo = Vidi;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXTargetDependency section */
+		F10000110000000000000011 /* Vidi target dependency */ = {
+			isa = PBXTargetDependency;
+			target = E07F1DB73031233700C52386 /* Vidi */;
+			targetProxy = F10000100000000000000010 /* Proxy for Vidi target */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin PBXNativeTarget section */
 		E07F1DB73031233700C52386 /* Vidi */ = {
@@ -70,6 +103,29 @@
 			productReference = E07F1DB83031233700C52386 /* Vidi.app */;
 			productType = "com.apple.product-type.application";
 		};
+		F10000060000000000000006 /* VidiTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F10000090000000000000009 /* Build configuration list for PBXNativeTarget "VidiTests" */;
+			buildPhases = (
+				F10000030000000000000003 /* Test Sources */,
+				F10000040000000000000004 /* Test Frameworks */,
+				F10000050000000000000005 /* Test Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				F10000110000000000000011 /* Vidi target dependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				F10000020000000000000002 /* VidiTests */,
+			);
+			name = VidiTests;
+			packageProductDependencies = (
+			);
+			productName = VidiTests;
+			productReference = F10000010000000000000001 /* VidiTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -81,6 +137,9 @@
 				LastUpgradeCheck = 2660;
 				TargetAttributes = {
 					E07F1DB73031233700C52386 = {
+						CreatedOnToolsVersion = 26.6;
+					};
+					F10000060000000000000006 = {
 						CreatedOnToolsVersion = 26.6;
 					};
 				};
@@ -100,6 +159,7 @@
 			projectRoot = "";
 			targets = (
 				E07F1DB73031233700C52386 /* Vidi */,
+				F10000060000000000000006 /* VidiTests */,
 			);
 		};
 /* End PBXProject section */
@@ -112,10 +172,24 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F10000050000000000000005 /* Test Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		E07F1DB43031233700C52386 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F10000030000000000000003 /* Test Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -314,6 +388,34 @@
 			};
 			name = Release;
 		};
+		F10000070000000000000007 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.ilgax.vidi.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Vidi.app/Vidi";
+			};
+			name = Debug;
+		};
+		F10000080000000000000008 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.ilgax.vidi.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Vidi.app/Vidi";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -331,6 +433,15 @@
 			buildConfigurations = (
 				E07F1DC43031233900C52386 /* Debug */,
 				E07F1DC53031233900C52386 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F10000090000000000000009 /* Build configuration list for PBXNativeTarget "VidiTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F10000070000000000000007 /* Debug */,
+				F10000080000000000000008 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

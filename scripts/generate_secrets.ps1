@@ -32,6 +32,7 @@ $secrets = @{
     "NANOMDM_POSTGRES_PASSWORD" = Get-RandomHex 16
     "NANOMDM_READER_PASSWORD" = Get-RandomHex 16
     "DNS_API_KEY"         = Get-RandomHex 16
+    "DNS_PROXY_AUTH_KEY"  = Get-RandomHex 32
     "NANOMDM_API_KEY"     = Get-RandomHex 16
     "NANOMDM_WEBHOOK_KEY" = Get-RandomHex 16
     "DEV_PASSWORD"        = Get-RandomHex 16

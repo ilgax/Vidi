@@ -23,10 +23,21 @@ import (
 
 const testSecret = "test-secret-key-for-dns"
 const testDeviceUUID = "c64ec066-3df5-4082-8bb9-8a016a4772f1"
+const testProxyAuthKey = "test-dns-proxy-auth-key-with-32-bytes!!"
 
 func init() {
 	_ = os.Setenv("SECRET_KEY", testSecret)
+	_ = os.Setenv("DNS_PROXY_AUTH_KEY", testProxyAuthKey)
 	startLogWorker()
+}
+
+func TestValidateDNSProxyAuthKeyRequiresHighEntropyLength(t *testing.T) {
+	if err := validateDNSProxyAuthKey("too-short"); err == nil {
+		t.Fatal("short DNS proxy credentials must be rejected")
+	}
+	if err := validateDNSProxyAuthKey(testProxyAuthKey); err != nil {
+		t.Fatalf("test DNS proxy credential rejected: %v", err)
+	}
 }
 
 // testToken returns a valid v1 HMAC-signed token for the given device UUID.
@@ -539,6 +550,38 @@ func TestHandleDoH_InvalidBody(t *testing.T) {
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("got %d, want 400", w.Code)
 	}
+}
+
+func TestHandleDoH_RejectsMultiQuestionRequestsBeforePolicy(t *testing.T) {
+	cases := []struct {
+		name   string
+		first  string
+		second string
+	}{
+		{name: "allowed then blocked", first: "allowed.example", second: "blocked.example"},
+		{name: "blocked then allowed", first: "blocked.example", second: "allowed.example"},
+		{name: "multiple allowed", first: "one.example", second: "two.example"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			msg := new(dns.Msg)
+			dnsutil.SetQuestion(msg, dnsutil.Fqdn(tc.first), dns.TypeA)
+			msg.Question = append(msg.Question, &dns.A{Hdr: dns.Header{Name: dnsutil.Fqdn(tc.second), Class: dns.ClassINET}})
+
+			w := httptest.NewRecorder()
+			handleDoH(w, dohRequest(t, msg, testToken(testDeviceUUID)))
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("multi-question request = %d, want 400", w.Code)
+			}
+		})
+	}
+	t.Run("zero questions", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		handleDoH(w, dohRequest(t, new(dns.Msg), testToken(testDeviceUUID)))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("zero-question request = %d, want 400", w.Code)
+		}
+	})
 }
 
 func TestHandleDoH_Canary(t *testing.T) {

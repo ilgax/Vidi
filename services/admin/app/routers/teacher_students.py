@@ -83,6 +83,18 @@ async def _mark_student_devices_removed(
             status="removed",
         )
     )
+    # Enrollment capabilities belong to the student lifecycle. Expire every
+    # still-unused token in the same transaction as device deactivation so a
+    # deactivated student cannot be enrolled through a stale Android or iOS
+    # link.
+    await session.execute(
+        update(EnrollmentToken)
+        .where(
+            EnrollmentToken.student_id == student_id,
+            EnrollmentToken.used_at.is_(None),
+        )
+        .values(expires_at=func.now())
+    )
     await session.execute(
         update(Alert)
         .where(
@@ -222,7 +234,13 @@ async def update_student(
     teacher: Annotated[User, Depends(require_teacher)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[UserRead]:
-    student = await _get_owned_student(student_id, teacher, session)
+    # The update route is also the controlled reactivation path. Ownership and
+    # the student role are still enforced by the helper; inactive students are
+    # not exposed by list/get routes and cannot consume enrollment tokens until
+    # they are explicitly active again.
+    student = await _get_owned_student(
+        student_id, teacher, session, include_inactive=True
+    )
     if body.name is not None:
         student.name = body.name
     if body.surname is not None:

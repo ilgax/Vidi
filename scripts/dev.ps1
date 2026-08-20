@@ -124,6 +124,7 @@ function Initialize-Environment {
         "SECRET_KEY",
         "DEV_PASSWORD",
         "DNS_API_KEY",
+        "DNS_PROXY_AUTH_KEY",
         "INTERNAL_API_KEY",
         "NANOMDM_WEBHOOK_KEY",
         "NANOMDM_API_KEY"

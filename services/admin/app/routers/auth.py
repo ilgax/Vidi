@@ -1,10 +1,11 @@
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
-from pydantic import BaseModel
-from sqlalchemy import func, select
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.limiter import limiter
@@ -17,6 +18,7 @@ from app.core.permissions import get_current_user
 from app.core.security import create_access_token, hash_password, verify_password
 from app.database import get_session
 from app.models.user import User
+from app.models.user_fcm_token import UserFcmToken
 from app.schemas import DataResponse
 from app.schemas.token import TokenRead
 from app.schemas.user import UserRead
@@ -77,13 +79,14 @@ class AccountUpdate(BaseModel):
 
 
 class FcmTokenUpdate(BaseModel):
-    token: str
+    token: str = Field(min_length=1, max_length=4096)
 
 
 @router.put("/account", response_model=DataResponse[UserRead])
 @limiter.limit("20/minute")
 async def update_account(
     request: Request,
+    response: Response,
     body: AccountUpdate,
     user: Annotated[User, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -115,6 +118,15 @@ async def update_account(
 
     await commit_login_identity(session)
     await session.refresh(user)
+    if body.new_password:
+        # auth_version invalidates every previous session. Return a token only
+        # on this successfully authenticated request, after the new version is
+        # committed, so the current dashboard can continue without ever using
+        # the revoked JWT again.
+        response.headers["X-New-Token"] = create_access_token(
+            subject=str(user.id),
+            auth_version=user.auth_version,
+        )
     logger.info("Account updated for user %s", user.id)
     return DataResponse(data=UserRead.model_validate(user))
 
@@ -133,7 +145,53 @@ async def update_fcm_token(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Students cannot register FCM tokens",
         )
+    # Keep the legacy single-token column safe during a rolling deployment as
+    # well: a shared browser token may have moved from another account.
+    await session.execute(
+        update(User)
+        .where(User.fcm_token == body.token, User.id != user.id)
+        .values(fcm_token=None)
+    )
+    await session.execute(
+        pg_insert(UserFcmToken)
+        .values(user_id=user.id, token=body.token, last_seen_at=func.now())
+        .on_conflict_do_update(
+            index_elements=[UserFcmToken.token],
+            set_={"user_id": user.id, "last_seen_at": func.now()},
+        )
+    )
+    # Keep the legacy column populated during the rollout; Core uses it as a
+    # compatibility fallback while also reading the per-device table.
     user.fcm_token = body.token
     await session.commit()
     logger.info("FCM token registered for user %s", user.id)
+    return DataResponse(data=None)
+
+
+@router.delete("/fcm-token", response_model=DataResponse[None])
+@limiter.limit("30/minute")
+async def unregister_fcm_token(
+    request: Request,
+    body: FcmTokenUpdate,
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[None]:
+    if user.role == "student":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Students cannot unregister FCM tokens",
+        )
+    # Scope deletion by both the authenticated owner and the exact token. A
+    # logout from account A can therefore never delete account B's token if a
+    # shared browser has already changed accounts.
+    await session.execute(
+        delete(UserFcmToken).where(
+            UserFcmToken.user_id == user.id,
+            UserFcmToken.token == body.token,
+        )
+    )
+    if user.fcm_token == body.token:
+        user.fcm_token = None
+    await session.commit()
+    logger.info("FCM token unregistered for user %s", user.id)
     return DataResponse(data=None)

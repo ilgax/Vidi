@@ -92,7 +92,7 @@ async function submit() {
   try {
     await auth.login(name.value, password.value)
     if (auth.user?.role === 'student') {
-      auth.logout()
+      await auth.logout()
       error.value = t('login.script.err_teacher_only')
       return
     }
@@ -110,7 +110,7 @@ async function submitPasskey() {
   try {
     await auth.loginWithPasskey()
     if (auth.user?.role === 'student') {
-      auth.logout()
+      await auth.logout()
       error.value = t('login.script.err_teacher_only')
       return
     }

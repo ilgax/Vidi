@@ -6,5 +6,6 @@ After=docker.service
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/vidi
-ExecStart=/usr/bin/docker compose --profile backup run --rm backup backupctl freshness 25200
+Environment=VIDI_DEPLOYMENT_ENV_FILE=/opt/vidi/.deploy/image-tag.env
+ExecStart=/usr/bin/bash /opt/vidi/deploy/backup-watchdog.sh
 TimeoutStartSec=5min

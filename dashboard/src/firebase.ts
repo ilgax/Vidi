@@ -73,7 +73,12 @@ export async function requestFcmToken(): Promise<string | null> {
  * Register a foreground message handler. FCM only delivers foreground messages
  * when the tab is active; background messages go to the service worker.
  */
-export function onForegroundMessage(handler: (payload: { notification?: { title?: string; body?: string } }) => void): void {
+export interface ForegroundMessagePayload {
+  notification?: { title?: string; body?: string }
+  data?: Record<string, string>
+}
+
+export function onForegroundMessage(handler: (payload: ForegroundMessagePayload) => void): void {
   if (!messaging) return
   onMessage(messaging, handler)
 }

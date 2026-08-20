@@ -99,6 +99,22 @@ func TestEnroll_TokenNotFound(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "invalid enrollment token")
 }
 
+func TestEnroll_TokenLookupRequiresActiveStudent(t *testing.T) {
+	var query string
+	setEnrollmentDB(t, &MockDB{
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			query = sql
+			return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
+		},
+	})
+
+	rec := httptest.NewRecorder()
+	HandleEnroll(rec, enrollmentRequest())
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+	assert.Contains(t, query, "users.role = 'student'")
+	assert.Contains(t, query, "users.is_active = TRUE")
+}
+
 func TestEnroll_TokenAlreadyUsed(t *testing.T) {
 	studentID := uuid.New()
 	usedAt := time.Now().UTC().Add(-time.Hour)

@@ -43,6 +43,7 @@ final class PolicyReconciliationCoordinator: ObservableObject {
             let client = try NativeAPIClient(configuration: configuration, credentialStore: credentialStore)
             let familyControlsStatus = authorization.currentStatus()
             guard familyControlsStatus == .authorized else {
+                try? enforcer.clearTemporaryBlocks()
                 try await client.reportStatus(NativeClientStatusReport(
                     clientVersion: clientVersion,
                     familyControlsStatus: familyControlsStatus,
@@ -88,7 +89,10 @@ final class PolicyReconciliationCoordinator: ObservableObject {
         } catch {
             // Managed configuration may legitimately be missing before the
             // first MDM ApplicationConfiguration delivery; keep the failure
-            // visible as state rather than crashing.
+            // visible as state rather than crashing. Leave an already-applied
+            // policy alone while a transient fetch fails: its monotonic
+            // expiration task remains responsible for temporary blocks, and
+            // ManagedSettingsEnforcer clears temporary state on relaunch.
             lastMessage = error.localizedDescription
         }
     }

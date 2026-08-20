@@ -75,6 +75,10 @@ internal class AppUpdatePolicyRepository(context: Context) {
 
     fun cachedPolicy(): AppUpdatePolicy? = cache.read()
 
+    fun clearForUnenrollment() {
+        cache.clearForUnenrollment()
+    }
+
     suspend fun refreshIfDue(
         nowMillis: Long = System.currentTimeMillis(),
     ): UpdatePolicyRefreshResult = refreshLock.withLock {

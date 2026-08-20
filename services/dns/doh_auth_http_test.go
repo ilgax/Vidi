@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -187,6 +188,55 @@ func TestDoHAuth_ValidSignedTokenAuthorizes(t *testing.T) {
 	}
 	if gotDevice != device {
 		t.Fatalf("authenticated device = %q, want %q", gotDevice, device)
+	}
+}
+
+func TestDoHAuth_RejectsSpoofedCertificateAssertionsWithoutProxyCredential(t *testing.T) {
+	for name, proxyCredential := range map[string]string{
+		"missing": "",
+		"wrong":   "wrong-proxy-secret",
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := newDoHRequest(t, "")
+			req.Header.Set("X-Vidi-MTLS-Required", "1")
+			req.Header.Set("X-Vidi-Client-Verify", "SUCCESS")
+			req.Header.Set("X-Vidi-Client-Cert", clientCertificateHeader(t, "c64ec066-3df5-4082-8bb9-8a016a4772f1"))
+			if proxyCredential != "" {
+				req.Header.Set(dnsProxyAuthHeader, proxyCredential)
+			}
+
+			if _, err := authenticateDoH(req); !errors.Is(err, errAuthCertificate) {
+				t.Fatalf("spoofed certificate assertions = %v, want errAuthCertificate", err)
+			}
+		})
+	}
+}
+
+func TestDoHAuth_TrustedProxyCredentialAuthorizesCertificate(t *testing.T) {
+	installAuthSeam(t, func(_ context.Context, _ string) (bool, error) { return true, nil })
+	req := newDoHRequest(t, "")
+	req.Header.Set("X-Vidi-MTLS-Required", "1")
+	req.Header.Set("X-Vidi-Client-Verify", "SUCCESS")
+	req.Header.Set("X-Vidi-Client-Cert", clientCertificateHeader(t, "c64ec066-3df5-4082-8bb9-8a016a4772f1"))
+	req.Header.Set(dnsProxyAuthHeader, testProxyAuthKey)
+
+	deviceID, err := authenticateDoH(req)
+	if err != nil || deviceID != "c64ec066-3df5-4082-8bb9-8a016a4772f1" {
+		t.Fatalf("trusted proxy certificate auth = (%q, %v)", deviceID, err)
+	}
+}
+
+func TestDoHAuth_InvalidCredentialFloodUsesBoundedPreAuthLimiter(t *testing.T) {
+	oldLimiter := dohPreAuthLimiter
+	dohPreAuthLimiter = newTokenBucketLimiter(0, 100000)
+	t.Cleanup(func() { dohPreAuthLimiter = oldLimiter })
+
+	for i := 0; i < dnsLimiterMaxBuckets*3; i++ {
+		req := newDoHRequest(t, fmt.Sprintf("invalid-%d", i))
+		_, _ = authenticateDoH(req)
+	}
+	if got := dohPreAuthLimiter.size(); got > dnsLimiterMaxBuckets {
+		t.Fatalf("pre-auth limiter buckets = %d, want <= %d", got, dnsLimiterMaxBuckets)
 	}
 }
 

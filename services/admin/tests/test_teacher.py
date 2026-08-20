@@ -59,6 +59,7 @@ class TestStudents:
                 MagicMock(),
                 MagicMock(),
                 MagicMock(),
+                MagicMock(),
             ]
         )
 
@@ -70,6 +71,10 @@ class TestStudents:
             " ", ""
         )
         assert "status=%(status)s" in compiled
+        token_update = mock_session.execute.await_args_list[3].args[0]
+        token_sql = str(token_update.compile(dialect=postgresql.dialect()))
+        assert "enrollment_tokens" in token_sql
+        assert "used_at IS NULL" in token_sql
 
     def test_list_students(self, client, mock_session, teacher_id):
         teacher = make_user(teacher_id, "teacher")
@@ -105,6 +110,25 @@ class TestStudents:
         assert response.status_code == status.HTTP_200_OK
         assert student.is_active is False
         assert mock_session.commit.await_count == 1
+
+    def test_teacher_can_reactivate_owned_student_without_reviving_old_tokens(
+        self, client, mock_session, teacher_id, student_id
+    ):
+        teacher = make_user(teacher_id, "teacher")
+        student = make_user(
+            student_id, "student", created_by=teacher_id, is_active=False
+        )
+        set_auth_override(client, mock_session, teacher)
+        mock_session.execute = AsyncMock(return_value=MockScalarResult(student))
+
+        response = client.put(
+            f"/api/teacher/students/{student_id}",
+            json={"is_active": True},
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert student.is_active is True
+        mock_session.commit.assert_awaited_once()
 
     def test_purge_student_dev_only_and_disabled(
         self, client, mock_session, student_id, monkeypatch

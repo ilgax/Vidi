@@ -151,6 +151,7 @@ services:
     environment:
       BACKEND_URL: http://core:8002
       CATEGORY_INDEX_PATH: /app/data/categories.db
+      DNS_PROXY_AUTH_KEY: ${DNS_PROXY_AUTH_KEY:?DNS_PROXY_AUTH_KEY is required}
     depends_on:
       postgres:
         condition: service_healthy
@@ -290,6 +291,8 @@ services:
       - ALL
     tmpfs:
       - /tmp:size=32m,mode=1777
+    environment:
+      DNS_PROXY_AUTH_KEY: ${DNS_PROXY_AUTH_KEY:?DNS_PROXY_AUTH_KEY is required}
     ports:
       - "80:8080"
       - "443:8443"

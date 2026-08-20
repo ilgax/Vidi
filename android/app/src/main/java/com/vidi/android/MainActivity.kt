@@ -28,6 +28,7 @@ import com.vidi.android.ui.screens.FlexibleUpdatePromptDialog
 import com.vidi.android.ui.screens.AppUpdateRequiredScreen
 import com.vidi.android.ui.screens.FlexibleUpdateReadyBanner
 import com.vidi.android.update.AppUpdateCoordinator
+import com.vidi.android.update.hasEnrolledDeviceIdentity
 import com.vidi.android.worker.LockNotification
 import com.vidi.android.worker.HeartbeatWorker
 import com.vidi.android.worker.VidiVpnService
@@ -131,19 +132,28 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         resumeMonitoringIfReady()
-        lifecycleScope.launch {
-            val lockState = DeviceStore(this@MainActivity).lockStateFlow.first()
-            if (startupLockAction(lockState, ZonedDateTime.now()) != StartupLockAction.SHOW) {
-                appUpdateCoordinator.onStart()
-            }
-        }
+        reconcileUpdatePolicyLifecycle(onStart = true)
     }
 
     override fun onResume() {
         super.onResume()
+        reconcileUpdatePolicyLifecycle(onStart = false)
+    }
+
+    private fun reconcileUpdatePolicyLifecycle(onStart: Boolean) {
         lifecycleScope.launch {
-            val lockState = DeviceStore(this@MainActivity).lockStateFlow.first()
-            if (startupLockAction(lockState, ZonedDateTime.now()) != StartupLockAction.SHOW) {
+            val deviceStore = DeviceStore(this@MainActivity)
+            val lockState = deviceStore.lockStateFlow.first()
+            if (!hasEnrolledDeviceIdentity(deviceStore.deviceIdFlow.first())) {
+                appUpdateCoordinator.clearForUnenrollment()
+                return@launch
+            }
+            if (startupLockAction(lockState, ZonedDateTime.now()) == StartupLockAction.SHOW) {
+                return@launch
+            }
+            if (onStart) {
+                appUpdateCoordinator.onStart()
+            } else {
                 appUpdateCoordinator.onResume()
             }
         }
@@ -176,7 +186,7 @@ class MainActivity : ComponentActivity() {
         ) {
             // The notification only brings the Activity forward. The existing
             // coordinator remains the sole owner of policy/Play decisions.
-            appUpdateCoordinator.onResume()
+            reconcileUpdatePolicyLifecycle(onStart = false)
         }
         handleVpnRepairIntent(intent)
     }

@@ -132,6 +132,7 @@ import { useWsStore } from './stores/ws'
 import { TOKEN_REFRESHED_EVENT } from './api'
 import { useTheme } from './composables/useTheme'
 import { onForegroundMessage } from './firebase'
+import { shouldDisplayForegroundNotification } from './fcmOwnership'
 import ToastContainer from './components/ToastContainer.vue'
 import ConfirmModal from './components/ConfirmModal.vue'
 
@@ -164,6 +165,8 @@ const fcmToast = ref<{ title: string; body: string } | null>(null)
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 
 onForegroundMessage((payload) => {
+  const recipientUserID = payload.data?.recipient_user_id
+  if (!shouldDisplayForegroundNotification(auth.user?.id ?? null, recipientUserID)) return
   if (toastTimer) clearTimeout(toastTimer)
   fcmToast.value = {
     title: payload.notification?.title ?? t('app.notification_title'),
@@ -184,8 +187,8 @@ const impersonateName = computed(() => {
   return u.name ?? u.surname ?? '(unnamed)'
 })
 
-function handleLogout() {
-  auth.logout()
+async function handleLogout() {
+  await auth.logout()
   router.push('/login')
 }
 </script>

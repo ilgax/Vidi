@@ -162,6 +162,7 @@ func TestIOSDeviceStatus_DoesNotSerializeCredentialMaterial(t *testing.T) {
 
 func TestNativeIOSPolicy_ExcludesExpiredTemporaryAndUnsupportedRules(t *testing.T) {
 	now := time.Date(2026, 8, 14, 10, 0, 0, 0, time.UTC)
+	t.Setenv("IOS_NATIVE_APP_BUNDLE_ID", "com.vidi.native")
 	past := now.Add(-time.Minute)
 	future := now.Add(time.Hour)
 	policy, err := nativeIOSAppBlockPolicyFromResolved(&AppBlockPolicy{
@@ -169,6 +170,8 @@ func TestNativeIOSPolicy_ExcludesExpiredTemporaryAndUnsupportedRules(t *testing.
 		Platform: appBlockIOS,
 		Apps: []AppBlockAppPolicy{
 			{PackageName: "com.example.always", AlwaysBlock: true},
+			{PackageName: "dev.ilgax.vidi", AlwaysBlock: true},
+			{PackageName: "com.vidi.native", AlwaysBlock: true},
 			{PackageName: "com.example.future", TemporaryBlockUntil: &future},
 			{PackageName: "com.example.expired", TemporaryBlockUntil: &past},
 			{PackageName: "com.example.unsupported", DailyAllowanceMS: ptrInt64(30000)},
@@ -176,6 +179,7 @@ func TestNativeIOSPolicy_ExcludesExpiredTemporaryAndUnsupportedRules(t *testing.
 	}, now)
 	require.NoError(t, err)
 	assert.EqualValues(t, 9, policy.Revision)
+	assert.Equal(t, now, policy.ServerTime)
 	require.Len(t, policy.Apps, 2)
 	assert.Equal(t, "com.example.always", policy.Apps[0].Identifier)
 	assert.Equal(t, "com.example.future", policy.Apps[1].Identifier)

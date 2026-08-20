@@ -11,13 +11,91 @@ struct NativePolicy: Decodable, Sendable, Equatable {
         case serverTime = "server_time"
     }
 
-    func blockedBundleIdentifiers(at date: Date = .now) -> Set<String> {
+    static var nativeBundleIdentifier: String {
+        Bundle.main.bundleIdentifier ?? "dev.ilgax.vidi"
+    }
+
+    func blockedBundleIdentifiers(
+        at date: Date = .now,
+        protectedBundleIdentifier: String = NativePolicy.nativeBundleIdentifier
+    ) -> Set<String> {
         Set(apps.compactMap { app in
             guard app.alwaysBlock || (app.temporaryBlockUntil?.addingTimeInterval(0) ?? .distantPast) > date else {
                 return nil
             }
+            guard !app.identifier.caseInsensitiveCompare(protectedBundleIdentifier).isOrderedSame else {
+                return nil
+            }
             return app.identifier
         })
+    }
+
+    func blockedBundleIdentifiers(
+        using clock: TrustedPolicyClock,
+        protectedBundleIdentifier: String = NativePolicy.nativeBundleIdentifier
+    ) -> Set<String> {
+        blockedBundleIdentifiers(
+            at: clock.now(),
+            protectedBundleIdentifier: protectedBundleIdentifier
+        )
+    }
+
+    func blockedBundleIdentifiers(
+        using clock: TrustedPolicyClock,
+        localDate: Date,
+        uptime: TimeInterval,
+        protectedBundleIdentifier: String = NativePolicy.nativeBundleIdentifier
+    ) -> Set<String> {
+        blockedBundleIdentifiers(
+            at: clock.date(localDate: localDate, uptime: uptime),
+            protectedBundleIdentifier: protectedBundleIdentifier
+        )
+    }
+}
+
+/// A policy clock anchored to the server timestamp and the device's monotonic
+/// uptime. Wall-clock changes after receipt therefore cannot extend or shorten
+/// a temporary block, while the monotonic anchor still lets it expire offline.
+struct TrustedPolicyClock: Sendable, Equatable {
+    let serverReference: Date
+    let localReference: Date
+    let uptimeReference: TimeInterval
+
+    init(
+        serverTime: Date,
+        localReference: Date,
+        uptimeReference: TimeInterval
+    ) {
+        self.serverReference = serverTime
+        self.localReference = localReference
+        self.uptimeReference = uptimeReference
+    }
+
+    init(serverTime: Date) {
+        self.init(
+            serverTime: serverTime,
+            localReference: Date(),
+            uptimeReference: ProcessInfo.processInfo.systemUptime
+        )
+    }
+
+    func date(localDate: Date, uptime: TimeInterval) -> Date {
+        let monotonicElapsed = uptime - uptimeReference
+        if monotonicElapsed >= 0 {
+            return serverReference.addingTimeInterval(monotonicElapsed)
+        }
+        // A negative uptime delta indicates a reboot or an invalid test
+        // anchor. Re-anchor to the local delta only for that exceptional
+        // case; the next server policy refresh establishes a new trusted
+        // reference.
+        return serverReference.addingTimeInterval(localDate.timeIntervalSince(localReference))
+    }
+
+    func now() -> Date {
+        date(
+            localDate: Date(),
+            uptime: ProcessInfo.processInfo.systemUptime
+        )
     }
 }
 

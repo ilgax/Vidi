@@ -30,6 +30,16 @@ internal class AppUpdatePolicyCache(context: Context) {
             .apply()
     }
 
+    /** Clears all policy state owned by the enrollment that just disappeared. */
+    fun clearForUnenrollment() {
+        preferences.edit()
+            .remove(LATEST_KEY)
+            .remove(MINIMUM_KEY)
+            .remove(POLICY_REFRESH_ATTEMPT_KEY)
+            .remove(FLEXIBLE_SUPPRESSED_UNTIL_KEY)
+            .apply()
+    }
+
     fun readLastPolicyRefreshAttemptAt(): Long? =
         if (preferences.contains(POLICY_REFRESH_ATTEMPT_KEY)) {
             preferences.getLong(POLICY_REFRESH_ATTEMPT_KEY, 0L)
