@@ -240,6 +240,19 @@ def test_update_coordinator_recovers_downloads_and_deduplicates_foreground_refre
         / "update"
         / "AppUpdateCoordinator.kt"
     ).read_text(encoding="utf-8")
+    repository = (
+        REPO_ROOT
+        / "android"
+        / "app"
+        / "src"
+        / "main"
+        / "java"
+        / "com"
+        / "vidi"
+        / "android"
+        / "update"
+        / "AppUpdatePolicyRepository.kt"
+    ).read_text(encoding="utf-8")
     cache = (
         REPO_ROOT
         / "android"
@@ -260,7 +273,8 @@ def test_update_coordinator_recovers_downloads_and_deduplicates_foreground_refre
     assert "val downloaded = flexibleUpdateReady(info.installStatus())" in coordinator
     assert "downloaded -> FlexibleUpdateState.READY_TO_INSTALL" in coordinator
     assert "policyRequestInFlight" in coordinator
-    assert "shouldRefreshUpdatePolicy" in coordinator
+    assert "policyRepository.refreshIfDue()" in coordinator
+    assert "shouldRefreshUpdatePolicy" in repository
     assert "retaining the valid cache" in coordinator
     assert "cache.suppressFlexiblePrompt(System.currentTimeMillis())" in coordinator
     assert (
