@@ -26,6 +26,10 @@ func healthyProtection() ProtectionHealth {
 	}
 }
 
+func intPointer(value int) *int {
+	return &value
+}
+
 func TestProtectionHealthNormalize(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -33,6 +37,18 @@ func TestProtectionHealthNormalize(t *testing.T) {
 		overall string
 	}{
 		{name: "healthy", mutate: func(*ProtectionHealth) {}, overall: "healthy"},
+		{name: "legacy Android profile count omitted", mutate: func(h *ProtectionHealth) {
+			h.AndroidProfileCount = nil
+		}, overall: "healthy"},
+		{name: "one Android profile", mutate: func(h *ProtectionHealth) {
+			h.AndroidProfileCount = intPointer(1)
+		}, overall: "healthy"},
+		{name: "one additional Android profile", mutate: func(h *ProtectionHealth) {
+			h.AndroidProfileCount = intPointer(2)
+		}, overall: "degraded"},
+		{name: "multiple additional Android profiles", mutate: func(h *ProtectionHealth) {
+			h.AndroidProfileCount = intPointer(3)
+		}, overall: "degraded"},
 		{name: "notification not required", mutate: func(h *ProtectionHealth) {
 			h.Notifications = "not_required"
 			h.FullScreenIntent = "not_required"
@@ -70,6 +86,14 @@ func TestProtectionHealthNormalize(t *testing.T) {
 				t.Fatalf("expected %s, got %s", tc.overall, health.Overall)
 			}
 		})
+	}
+}
+
+func TestProtectionHealthRejectsInvalidAndroidProfileCount(t *testing.T) {
+	health := healthyProtection()
+	health.AndroidProfileCount = intPointer(0)
+	if err := health.normalize(); err == nil {
+		t.Fatal("expected invalid Android profile count")
 	}
 }
 

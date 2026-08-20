@@ -551,6 +551,7 @@
       "not_reported": "Not reported",
       "compatibility": "This Android agent has not reported protection health yet.",
       "notification_access_required": "Notification access required",
+      "android_profile_warning": "Apps inside additional Android profiles may not be covered by app restrictions.",
       "browser_dns_boundary": "Chrome Secure DNS is not observable on an unmanaged device and must remain disabled manually.",
       "overall": {
         "healthy": "Healthy",
@@ -564,8 +565,12 @@
         "private_dns": "System Private DNS",
         "usage_access": "Usage Access",
         "overlay_permission": "App blocking overlay",
-        "notification_access": "Notification blocking"
+        "notification_access": "Notification blocking",
+        "android_profiles": "Android profiles"
       },
+      "no_additional_profiles": "No additional profiles",
+      "one_additional_profile": "1 additional profile detected",
+      "additional_profiles": "{count} additional profiles detected",
       "states": {
         "active": "Active",
         "inactive": "Inactive",

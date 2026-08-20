@@ -551,6 +551,7 @@
       "not_reported": "Bildirilmedi",
       "compatibility": "Bu Android aracısı henüz koruma durumu bildirmedi.",
       "notification_access_required": "Bildirim erişimi gerekli",
+      "android_profile_warning": "Ek Android profillerindeki uygulamalar uygulama kısıtlamaları kapsamında olmayabilir.",
       "browser_dns_boundary": "Yönetilmeyen cihazda Chrome Güvenli DNS görülemez ve elle kapalı tutulmalıdır.",
       "overall": {
         "healthy": "Sağlıklı",
@@ -564,8 +565,12 @@
         "private_dns": "Sistem Özel DNS’i",
         "usage_access": "Kullanım Erişimi",
         "overlay_permission": "Uygulama engelleme katmanı",
-        "notification_access": "Bildirim engelleme"
+        "notification_access": "Bildirim engelleme",
+        "android_profiles": "Android profilleri"
       },
+      "no_additional_profiles": "Ek profil yok",
+      "one_additional_profile": "1 ek profil algılandı",
+      "additional_profiles": "{count} ek profil algılandı",
       "states": {
         "active": "Aktif",
         "inactive": "Pasif",
