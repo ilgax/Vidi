@@ -121,6 +121,9 @@ Health currently covers relevant signals such as:
 - System Private DNS
 - Usage Access
 - Application overlay permission
+- Associated Android profile count, including the current profile
+
+The heartbeat may also include the optional `android_profile_count` field: the number of Android profiles associated with the current user as reported by `UserManager.userProfiles`, including the current profile itself. Values greater than 1 indicate that app-blocking coverage may be incomplete in additional profiles. Legacy clients omit the field, and the signal does not identify a vendor-specific profile such as Samsung Secure Folder.
 
 Protection degradation creates a dedicated alert that automatically resolves when all required checks recover.
 

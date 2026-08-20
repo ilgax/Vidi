@@ -31,7 +31,10 @@ type ProtectionHealth struct {
 	// (emergency underlying-network fallback). Old clients omit the field;
 	// empty means the device never reported it and legacy semantics apply.
 	DNSProtection string `json:"dns_protection,omitempty"`
-	Overall       string `json:"overall"`
+	// Number of Android profiles associated with the current user, including
+	// the current profile. A nil pointer means the client did not report it.
+	AndroidProfileCount *int   `json:"android_profile_count,omitempty"`
+	Overall             string `json:"overall"`
 }
 
 const (
@@ -70,6 +73,9 @@ func (h *ProtectionHealth) normalize() error {
 	if h.DNSProtection != "" && !oneOf(h.DNSProtection, dnsProtectionMonitored, dnsProtectionDegraded) {
 		return fmt.Errorf("invalid DNS protection health")
 	}
+	if h.AndroidProfileCount != nil && *h.AndroidProfileCount < 1 {
+		return fmt.Errorf("invalid Android profile count")
+	}
 	if h.VPN == "active" &&
 		h.DeviceAdmin == "active" &&
 		h.Notifications != "denied" &&
@@ -81,7 +87,10 @@ func (h *ProtectionHealth) normalize() error {
 		// Emergency DNS fallback is unfiltered traffic: it must force the
 		// overall protection signal to degraded. Omitted by old clients => no
 		// new constraint.
-		(h.DNSProtection == "" || h.DNSProtection == dnsProtectionMonitored) {
+		(h.DNSProtection == "" || h.DNSProtection == dnsProtectionMonitored) &&
+		// Legacy clients omit the profile count. A reported count greater than
+		// one means app-blocking coverage may be incomplete in another profile.
+		(h.AndroidProfileCount == nil || *h.AndroidProfileCount == 1) {
 		h.Overall = "healthy"
 	} else {
 		h.Overall = "degraded"

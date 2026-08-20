@@ -317,6 +317,7 @@ jobs:
       - name: Lint Core
         uses: golangci/golangci-lint-action@v9
         with:
+          version: v2.12.2
           working-directory: services/core
           args: --timeout=3m
 
@@ -332,6 +333,7 @@ jobs:
       - name: Lint DNS
         uses: golangci/golangci-lint-action@v9
         with:
+          version: v2.12.2
           working-directory: services/dns
           args: --timeout=3m
 
