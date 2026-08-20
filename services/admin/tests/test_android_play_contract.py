@@ -275,7 +275,7 @@ def test_update_coordinator_recovers_downloads_and_deduplicates_foreground_refre
     assert "policyRequestInFlight" in coordinator
     assert "policyRepository.refreshIfDue()" in coordinator
     assert "shouldRefreshUpdatePolicy" in repository
-    assert "retaining the valid cache" in coordinator
+    assert "retaining the valid cache" in repository
     assert "cache.suppressFlexiblePrompt(System.currentTimeMillis())" in coordinator
     assert (
         "RESULT_IN_APP_UPDATE_FAILED" in coordinator
