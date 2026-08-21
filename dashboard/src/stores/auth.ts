@@ -2,7 +2,7 @@ import {startAuthentication, startRegistration} from '@simplewebauthn/browser'
 import {defineStore} from 'pinia'
 import {ref, computed} from 'vue'
 import api from '../api'
-import {requestFcmToken} from '../firebase'
+import {requestFcmToken, revokeFcmToken} from '../firebase'
 import {useWsStore} from './ws'
 
 interface User {
@@ -63,7 +63,10 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function unregisterFcmToken(): Promise<void> {
     const fcmToken = localStorage.getItem('fcm_token')
-    if (!fcmToken) return
+    if (!fcmToken) {
+      await revokeFcmToken()
+      return
+    }
     try {
       await api.delete('/auth/fcm-token', { data: { token: fcmToken } })
     } catch (e) {
@@ -71,6 +74,9 @@ export const useAuthStore = defineStore('auth', () => {
       // leave the old JWT or account state in the browser.
       console.warn('[FCM] failed to unregister token during logout:', e)
     } finally {
+      // Delete the local Firebase registration even when backend unregistration
+      // failed. This stops background browser delivery for the old account.
+      await revokeFcmToken()
       localStorage.removeItem('fcm_token')
     }
   }
