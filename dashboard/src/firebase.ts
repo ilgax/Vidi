@@ -14,7 +14,7 @@
  */
 
 import { initializeApp, type FirebaseApp } from 'firebase/app'
-import { getMessaging, getToken, onMessage, type Messaging } from 'firebase/messaging'
+import { deleteToken, getMessaging, getToken, onMessage, type Messaging } from 'firebase/messaging'
 
 const {
   VITE_FIREBASE_API_KEY,
@@ -66,6 +66,20 @@ export async function requestFcmToken(): Promise<string | null> {
   } catch (e) {
     console.warn('[FCM] token request failed:', e)
     return null
+  }
+}
+
+/**
+ * Delete this browser's Firebase registration and underlying push subscription.
+ * This is intentionally independent of backend unregistration so a logout can
+ * stop future browser delivery even when the server is temporarily unreachable.
+ */
+export async function revokeFcmToken(): Promise<void> {
+  if (!messaging) return
+  try {
+    await deleteToken(messaging)
+  } catch (e) {
+    console.warn('[FCM] failed to delete local Firebase registration:', e)
   }
 }
 
