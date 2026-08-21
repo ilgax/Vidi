@@ -130,6 +130,7 @@ jobs:
       NANOMDM_READER_PASSWORD: ci-nanomdm-reader-password
       NANOMDM_WEBHOOK_KEY: ci-nanomdm-webhook-key
       NANOMDM_API_KEY: ci-nanomdm-api-key
+      DNS_PROXY_AUTH_KEY: ci-dns-proxy-auth-key-000000000000000000000000
       VIDI_IMAGE_TAG: ci
     steps:
       - uses: actions/checkout@v6
