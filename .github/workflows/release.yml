@@ -652,7 +652,7 @@ jobs:
 
   finalize-production-release:
     name: Finalize production release
-    needs: [android-build, deploy-production, publish-play-internal]
+    needs: [android-build, production-smoke, publish-play-internal]
     if: >-
       ${{ always() && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: [self-hosted, Linux, X64, vidi-light]
@@ -667,24 +667,26 @@ jobs:
         id: convergence
         env:
           ANDROID_BUILD_RESULT: ${{ needs.android-build.result }}
-          DEPLOY_RESULT: ${{ needs.deploy-production.result }}
+          PRODUCTION_SMOKE_RESULT: ${{ needs.production-smoke.result }}
           PLAY_RESULT: ${{ needs.publish-play-internal.result }}
           PLAY_PUBLISH_ENABLED: ${{ needs.android-build.outputs.play_publish_enabled }}
         run: |
           set -euo pipefail
-          if [[ "$DEPLOY_RESULT" != success ]]; then
-            echo "Production deployment did not succeed; Android latest metadata remains unchanged." >&2
+          if [[ "$PRODUCTION_SMOKE_RESULT" != success ]]; then
+            echo "Public production smoke checks did not succeed; Android latest metadata remains unchanged." >&2
             exit 1
           fi
           if [[ "$PLAY_PUBLISH_ENABLED" == false ]]; then
             test "$ANDROID_BUILD_RESULT" = success
             test "$PLAY_RESULT" = skipped
+            test "$PRODUCTION_SMOKE_RESULT" = success
             echo "finalize_android=false" >> "$GITHUB_OUTPUT"
             echo "Play publication is disabled; leaving Android latest metadata unchanged." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           test "$ANDROID_BUILD_RESULT" = success
           test "$PLAY_RESULT" = success
+          test "$PRODUCTION_SMOKE_RESULT" = success
           echo "finalize_android=true" >> "$GITHUB_OUTPUT"
 
       - name: Advance Android latest-version metadata
@@ -701,7 +703,7 @@ jobs:
 
   production-smoke:
     name: Public production smoke checks
-    needs: finalize-production-release
+    needs: deploy-production
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: [self-hosted, Linux, X64, vidi-light]
     steps:
@@ -742,7 +744,7 @@ jobs:
 
   signed-apk-acceptance:
     name: Manual signed APK acceptance
-    needs: production-smoke
+    needs: finalize-production-release
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: [self-hosted, Linux, X64, vidi-light]
     environment: signed-apk-acceptance

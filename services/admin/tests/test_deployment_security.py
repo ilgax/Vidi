@@ -641,9 +641,16 @@ def test_tagged_release_requires_signed_production_android_artifact():
     assert (
         "  finalize-production-release:\n"
         "    name: Finalize production release\n"
-        "    needs: [android-build, deploy-production, publish-play-internal]"
+        "    needs: [android-build, production-smoke, publish-play-internal]"
         in workflow
     )
+    finalizer = workflow.split("  finalize-production-release:", 1)[1].split(
+        "  production-smoke:", 1
+    )[0]
+    assert '[[ "$PRODUCTION_SMOKE_RESULT" != success ]]' in finalizer
+    assert 'test "$PRODUCTION_SMOKE_RESULT" = success' in finalizer
+    assert "DEPLOY_RESULT" not in finalizer
+    assert "needs.deploy-production.result" not in finalizer
     assert "environment: production" in workflow
     assert "environment: release-publication" in workflow
     assert "ANDROID_KEYSTORE_PATH" in gradle
@@ -764,11 +771,11 @@ def test_tagged_release_verifies_every_module_before_signing_or_publication():
     for service in ("admin", "core", "dns", "mdm", "proxy", "backup"):
         assert f"name: {service}" in release_matrix
     assert (
-        "  production-smoke:\n    name: Public production smoke checks\n    needs: finalize-production-release"
+        "  production-smoke:\n    name: Public production smoke checks\n    needs: deploy-production"
         in workflow
     )
     assert (
-        "  signed-apk-acceptance:\n    name: Manual signed APK acceptance\n    needs: production-smoke"
+        "  signed-apk-acceptance:\n    name: Manual signed APK acceptance\n    needs: finalize-production-release"
         in workflow
     )
     assert (

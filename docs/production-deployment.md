@@ -99,8 +99,9 @@ After the Compose health gate succeeds, `deploy.sh` stores only the active
 application release, image tag, and database revision. It does not write
 Android metadata. The server deployment and Play Internal Testing publication
 run as parallel release branches; `finalize-android-release.sh` advances the
-Android latest release and canonical version code only after both branches
-succeed and the server's active-release tracking matches the requested tag.
+Android latest release and canonical version code only after Play publication
+succeeds, the production deployment's public smoke checks succeed, and the
+server's active-release tracking matches the requested tag.
 If Play publishing is disabled, production deployment remains possible but the
 Android latest value stays at the last known Play-installable release. No
 Android version values belong in the production `.env`. The dev-only dashboard
@@ -118,9 +119,9 @@ the Play AAB lane for any tagged release only after the repository variable
 configured. Today no release publishes (including v1.1.0, v1.1.1, and v1.1.2); when the
 Play Console bootstrap and credentials are ready, set the variable and the
 next release publishes in parallel with production deployment. Finalization
-waits for both branches; if publication fails, the server version may remain
-deployed, but an unpublished version cannot become the Android latest policy
-value.
+waits for Play publication and the deployment's public smoke gate; if either
+fails, the server version may remain deployed, but an unpublished or
+publicly unhealthy version cannot become the Android latest policy value.
 
 pre-deploy backup: before approving `production`, create and verify a fresh encrypted database backup and record its snapshot ID. Do not approve a deployment without a recoverable backup, a matching release tag, and a registered signing certificate.
 

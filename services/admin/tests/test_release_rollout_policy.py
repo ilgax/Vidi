@@ -217,16 +217,19 @@ def test_finalizer_is_the_only_release_metadata_writer_and_requires_convergence(
     assert (
         "  finalize-production-release:\n"
         "    name: Finalize production release\n"
-        "    needs: [android-build, deploy-production, publish-play-internal]"
+        "    needs: [android-build, production-smoke, publish-play-internal]"
         in workflow
     )
     assert "always()" in finalizer
-    assert "DEPLOY_RESULT" in finalizer
+    assert "PRODUCTION_SMOKE_RESULT" in finalizer
+    assert "DEPLOY_RESULT" not in finalizer
     assert "PLAY_RESULT" in finalizer
-    assert '[[ "$DEPLOY_RESULT" != success ]]' in finalizer
+    assert '[[ "$PRODUCTION_SMOKE_RESULT" != success ]]' in finalizer
     assert 'test "$PLAY_RESULT" = success' in finalizer
     assert 'PLAY_PUBLISH_ENABLED" == false' in finalizer
     assert 'test "$PLAY_RESULT" = skipped' in finalizer
+    assert 'test "$PRODUCTION_SMOKE_RESULT" = success' in finalizer
+    assert "needs.deploy-production.result" not in finalizer
     assert "finalize-android-release.sh '${{ github.ref_name }}'" in finalizer
     assert "source \"$repo_root/deploy/production/android-version-code.sh\"" in script
     assert ".deploy/active-release" in script
@@ -299,7 +302,8 @@ def test_release_pipeline_parallel_shape():
         in workflow
     )
     finalizer = _finalize_production_section(workflow)
-    assert "deploy-production" in finalizer
+    assert "production-smoke" in finalizer
+    assert "deploy-production" not in finalizer
     assert "publish-play-internal" in finalizer
 
 
@@ -313,11 +317,11 @@ def test_release_dependency_graph_converges_without_cycles():
         "deploy-production": ["release"],
         "finalize-production-release": [
             "android-build",
-            "deploy-production",
+            "production-smoke",
             "publish-play-internal",
         ],
-        "production-smoke": ["finalize-production-release"],
-        "signed-apk-acceptance": ["production-smoke"],
+        "production-smoke": ["deploy-production"],
+        "signed-apk-acceptance": ["finalize-production-release"],
         "publish-github-release": [
             "android-build",
             "release",
@@ -361,11 +365,11 @@ def test_deploy_chain_converges_before_release_completion():
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
 
     assert (
-        "  production-smoke:\n    name: Public production smoke checks\n    needs: finalize-production-release"
+        "  production-smoke:\n    name: Public production smoke checks\n    needs: deploy-production"
         in workflow
     )
     assert (
-        "  signed-apk-acceptance:\n    name: Manual signed APK acceptance\n    needs: production-smoke"
+        "  signed-apk-acceptance:\n    name: Manual signed APK acceptance\n    needs: finalize-production-release"
         in workflow
     )
     assert "PLAY_PUBLISH_ENABLED:-false}" in workflow
