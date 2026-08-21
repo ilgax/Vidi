@@ -21,13 +21,17 @@ const harness = vi.hoisted(() => {
       put: vi.fn(),
     },
     requestFcmToken: vi.fn(),
+    revokeFcmToken: vi.fn(),
     ws: {connect: vi.fn(), disconnect: vi.fn()},
     storage,
   }
 })
 
 vi.mock('../api', () => ({default: harness.api}))
-vi.mock('../firebase', () => ({requestFcmToken: harness.requestFcmToken}))
+vi.mock('../firebase', () => ({
+  requestFcmToken: harness.requestFcmToken,
+  revokeFcmToken: harness.revokeFcmToken,
+}))
 vi.mock('./ws', () => ({useWsStore: () => harness.ws}))
 vi.mock('@simplewebauthn/browser', () => ({
   startAuthentication: vi.fn(),
@@ -56,6 +60,7 @@ describe('browser FCM session ownership', () => {
       data: {access_token: body.get('username') === 'teacher-b' ? 'token-b' : 'token-a'},
     }))
     harness.requestFcmToken.mockReset().mockResolvedValue('browser-token')
+    harness.revokeFcmToken.mockReset().mockResolvedValue(undefined)
     harness.ws.connect.mockReset()
     harness.ws.disconnect.mockReset()
   })
@@ -71,6 +76,7 @@ describe('browser FCM session ownership', () => {
     expect(harness.api.delete).toHaveBeenCalledWith('/auth/fcm-token', {
       data: {token: 'browser-token'},
     })
+    expect(harness.revokeFcmToken).toHaveBeenCalled()
     expect(harness.storage.getItem('fcm_token')).toBeNull()
     expect(auth.user).toBeNull()
     expect(auth.token).toBeNull()
@@ -81,13 +87,14 @@ describe('browser FCM session ownership', () => {
     expect(harness.api.put).toHaveBeenLastCalledWith('/auth/fcm-token', {token: 'browser-token'})
   })
 
-  it('clears the session even when exact-token unregistration fails', async () => {
+  it('revokes the local Firebase registration even when backend unregistration fails', async () => {
     const auth = useAuthStore()
     await auth.login('teacher-a', 'password')
     harness.api.delete.mockRejectedValueOnce(new Error('backend unavailable'))
 
     await auth.logout()
 
+    expect(harness.revokeFcmToken).toHaveBeenCalled()
     expect(auth.user).toBeNull()
     expect(auth.token).toBeNull()
     expect(harness.storage.getItem('fcm_token')).toBeNull()
