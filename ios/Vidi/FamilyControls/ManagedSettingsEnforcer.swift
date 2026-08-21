@@ -210,12 +210,13 @@ final class ManagedSettingsEnforcer: ManagedSettingsEnforcing {
     @available(iOS 16.0, *)
     private func scheduleExpiration(for policy: NativePolicy, clock: TrustedPolicyClock) {
         let now = clock.now()
-        guard let expiration = policy.apps
+        let expiration = policy.apps
             .filter { !$0.alwaysBlock }
             .compactMap(\.temporaryBlockUntil)
-            .filter({ $0 > now })
+            .filter { $0 > now }
             .min()
-        else {
+
+        guard let expiration else {
             expirationTask = nil
             return
         }
