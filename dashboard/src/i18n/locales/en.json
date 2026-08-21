@@ -7,7 +7,8 @@
     "tokens": "Tokens",
     "teachers": "Teachers",
     "metrics": "Metrics",
-    "impersonate": "Impersonate"
+    "impersonate": "Impersonate",
+    "android_updates": "Android Updates"
   },
   "app": {
     "account": "Account",
@@ -71,6 +72,7 @@
     "refresh": "Refresh",
     "save_changes": "Save Changes",
     "close": "Close",
+    "retry": "Retry",
     "qr_link": "QR / Link"
   },
   "pagination": {
@@ -1036,6 +1038,41 @@
     },
     "script": {
       "err_load": "Failed to load metrics"
+    }
+  },
+  "android_updates": {
+    "title": "Android Updates",
+    "description": "Manage the live Android update policy without rebuilding or restarting Core.",
+    "latest": {
+      "label": "Latest production version",
+      "unknown": "No healthy production release has been recorded yet.",
+      "automatic": "Automatically managed from healthy production deployments."
+    },
+    "minimum": {
+      "label": "Minimum supported version",
+      "description": "Versions below this code require an immediate update; versions at or above it can update normally when a newer release is available."
+    },
+    "summary": {
+      "no_latest": "A minimum above 0 cannot be selected until a healthy production Android release is recorded.",
+      "minimum_disabled": "{latest} is current. Versions below it may update flexibly; mandatory minimum-version enforcement is disabled.",
+      "minimum_is_latest": "{latest} is current. Versions below {minimum} require an immediate update.",
+      "minimum_range": "{latest} is current. {flexible_from}–{flexible_to} may update normally. Versions below {minimum} require an immediate update."
+    },
+    "validation": {
+      "required": "Enter a minimum version code.",
+      "integer": "Use a whole, non-negative version code.",
+      "negative": "The minimum version code cannot be negative.",
+      "above_latest": "The minimum cannot exceed the latest production version.",
+      "latest_unavailable": "A positive minimum requires a known healthy production release."
+    },
+    "confirm": {
+      "message": "Minimum supported Android version: {from} → {to}. Devices running versions below {to} will require an immediate update.",
+      "ok": "Increase minimum"
+    },
+    "script": {
+      "err_load": "Failed to load the Android update policy.",
+      "err_save": "Failed to save the Android minimum version.",
+      "saved": "Android minimum version updated."
     }
   }
 }
