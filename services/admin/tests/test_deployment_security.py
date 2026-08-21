@@ -604,9 +604,9 @@ def test_tagged_release_requires_signed_production_android_artifact():
     assert "android/app/build/outputs/apk/release/app-release.apk" in workflow
     assert "  android-build:\n    needs: verification" in workflow
     assert "  release:\n    needs: verification" in workflow
-    # deploy-production waits for BOTH the Android artifact and the images.
+    # deploy-production waits for the Android artifact, images, and Play gate.
     assert (
-        "  deploy-production:\n    name: Deploy production\n    needs: [android-build, release]"
+        "  deploy-production:\n    name: Deploy production\n    needs: [android-build, release, publish-play-internal]"
         in workflow
     )
     assert "needs: [android-build, release, signed-apk-acceptance]" in workflow
@@ -718,7 +718,7 @@ def test_tagged_release_verifies_every_module_before_signing_or_publication():
         not in workflow.split("  release:\n", 1)[1].split("    runs-on:", 1)[0]
     )
     assert (
-        "  deploy-production:\n    name: Deploy production\n    needs: [android-build, release]"
+        "  deploy-production:\n    name: Deploy production\n    needs: [android-build, release, publish-play-internal]"
         in workflow
     )
 

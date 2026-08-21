@@ -97,10 +97,13 @@ The authoritative production version is the `vMAJOR.MINOR.PATCH` Git tag. The re
 
 After the Compose health gate succeeds, `deploy.sh` stores the active release
 name and its canonical Android version code in the existing `system_settings`
-table as deployment-owned metadata. No Android version values belong in the
-production `.env`. The dev-only dashboard control changes only the minimum
-supported version at runtime; Core reads it on each device-policy request, so
-changing the minimum does not restart or recreate Core.
+table as deployment-owned metadata only when the matching Android artifact has
+already been published to Play Internal Testing. If Play publishing is
+disabled, production deployment remains possible but the Android latest value
+stays at the last known Play-installable release. No Android version values
+belong in the production `.env`. The dev-only dashboard control changes only
+the minimum supported version at runtime; Core reads it on each device-policy
+request, so changing the minimum does not restart or recreate Core.
 
 ### Play rollout policy
 
@@ -111,7 +114,9 @@ the Play AAB lane for any tagged release only after the repository variable
 `PLAY_PUBLISH_ENABLED` is set to `true` and the Play credentials are
 configured. Today no release publishes (including v1.1.0, v1.1.1, and v1.1.2); when the
 Play Console bootstrap and credentials are ready, set the variable and the
-next release publishes normally.
+next release publishes before production deployment. If publication fails,
+production is not started for that release, so an unpublished version cannot
+become the Android latest policy value.
 
 pre-deploy backup: before approving `production`, create and verify a fresh encrypted database backup and record its snapshot ID. Do not approve a deployment without a recoverable backup, a matching release tag, and a registered signing certificate.
 

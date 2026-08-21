@@ -188,6 +188,7 @@ jobs:
       ANDROID_SDK_ROOT: /opt/android-sdk
     outputs:
       aab_available: ${{ steps.play_aab_prerequisites.outputs.aab_available }}
+      play_publish_enabled: ${{ steps.play_aab_prerequisites.outputs.play_publish_enabled }}
     permissions:
       contents: read
     steps:
@@ -329,10 +330,12 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${PLAY_PUBLISH_ENABLED:-false}" != "true" ]]; then
+            echo "play_publish_enabled=false" >> "$GITHUB_OUTPUT"
             echo "aab_available=false" >> "$GITHUB_OUTPUT"
             echo "Play AAB skipped: PLAY_PUBLISH_ENABLED is not set to \"true\"." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          echo "play_publish_enabled=true" >> "$GITHUB_OUTPUT"
           if [[ -z "${PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER:-}" ]]; then
             echo "aab_available=false" >> "$GITHUB_OUTPUT"
             echo "Play AAB skipped: PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER is not configured." >> "$GITHUB_STEP_SUMMARY"
@@ -614,8 +617,18 @@ jobs:
 
   deploy-production:
     name: Deploy production
-    needs: [android-build, release]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [android-build, release, publish-play-internal]
+    if: >-
+      ${{ always() && startsWith(github.ref, 'refs/tags/v')
+          && needs.android-build.result == 'success'
+          && needs.release.result == 'success'
+          && (
+            needs.publish-play-internal.result == 'success'
+            || (
+              needs.android-build.outputs.play_publish_enabled == 'false'
+              && needs.publish-play-internal.result == 'skipped'
+            )
+          ) }}
     runs-on: [self-hosted, Linux, X64, vidi-medium]
     environment: production
     concurrency:
@@ -643,6 +656,7 @@ jobs:
           fingerprint: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
           script: |
             cd /opt/vidi
+            export ANDROID_LATEST_POLICY_READY='${{ needs.publish-play-internal.result == 'success' }}'
             bash ./deploy/production/deploy.sh '${{ github.ref_name }}'
 
   production-smoke:
