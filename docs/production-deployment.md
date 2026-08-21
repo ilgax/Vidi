@@ -95,6 +95,13 @@ git push origin vX.Y.Z
 
 The authoritative production version is the `vMAJOR.MINOR.PATCH` Git tag. The release workflow strips the leading `v`, calculates `versionCode` as `major×1000 + minor×100 + patch`, and injects both values into every Android release build through `VIDI_VERSION_NAME` and `VIDI_VERSION_CODE`. Do not manually bump the Gradle version for each Vidi release: the checked-in `1.1.1`/`1101` values are local-development fallbacks only. For example, tag `v1.1.2` produces Android version name `1.1.2` and version code `1102`; the finished APK and AAB are verified against those tag-derived values. Manual dispatches supply the `version` input instead. The workflow verifies the signed APK and Firebase package, publishes immutable semver/SHA image tags, deploys, and runs public smoke checks. On private-repository plans without required-reviewer protection, the workflow checksum-verifies the APK but does not publish a GitHub Release. After installing and testing that exact artifact on API 33, API 35, and API 36 devices, publish it manually with its recorded checksum; deployment never counts as device acceptance.
 
+After the Compose health gate succeeds, `deploy.sh` stores the active release
+name and its canonical Android version code in the existing `system_settings`
+table as deployment-owned metadata. No Android version values belong in the
+production `.env`. The dev-only dashboard control changes only the minimum
+supported version at runtime; Core reads it on each device-policy request, so
+changing the minimum does not restart or recreate Core.
+
 ### Play rollout policy
 
 `v1.1.0` is the direct-APK release: signed APK plus production backend plus
@@ -108,7 +115,7 @@ next release publishes normally.
 
 pre-deploy backup: before approving `production`, create and verify a fresh encrypted database backup and record its snapshot ID. Do not approve a deployment without a recoverable backup, a matching release tag, and a registered signing certificate.
 
-If health checks fail, the deployment script returns containers to the preceding tagged release and restores the database revision only when it can prove the target is safe. To intentionally roll back server code, re-run deployment for the older tag. APK rollback is forward-only: Android does not accept a lower version code, so ship and distribute a newer repair APK; do not attempt to downgrade an installed `1.1.2` APK.
+If health checks fail, the deployment script returns containers to the preceding tagged release, restores the database revision only when it can prove the target is safe, and restores the preceding deployment-owned Android latest-release metadata. To intentionally roll back server code, re-run deployment for the older tag. APK rollback is forward-only: Android does not accept a lower version code, so ship and distribute a newer repair APK; do not attempt to downgrade an installed `1.1.2` APK.
 
 ## Public domains, WebAuthn, and edge settings
 

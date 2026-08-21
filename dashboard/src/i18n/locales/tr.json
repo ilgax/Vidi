@@ -7,7 +7,8 @@
     "tokens": "Kayıt Kodları",
     "teachers": "Öğretmenler",
     "metrics": "Metrikler",
-    "impersonate": "Kullanıcı Görünümü"
+    "impersonate": "Kullanıcı Görünümü",
+    "android_updates": "Android Güncellemeleri"
   },
   "app": {
     "account": "Hesap",
@@ -71,6 +72,7 @@
     "refresh": "Yenile",
     "save_changes": "Değişiklikleri Kaydet",
     "close": "Kapat",
+    "retry": "Yeniden dene",
     "qr_link": "QR / Bağlantı"
   },
   "pagination": {
@@ -1036,6 +1038,41 @@
     },
     "script": {
       "err_load": "Metrikler yüklenemedi."
+    }
+  },
+  "android_updates": {
+    "title": "Android Güncellemeleri",
+    "description": "Core'u yeniden oluşturmadan veya yeniden başlatmadan canlı Android güncelleme politikasını yönetin.",
+    "latest": {
+      "label": "En son üretim sürümü",
+      "unknown": "Henüz sağlıklı bir üretim sürümü kaydedilmedi.",
+      "automatic": "Sağlıklı üretim dağıtımlarından otomatik olarak yönetilir."
+    },
+    "minimum": {
+      "label": "Desteklenen en düşük sürüm",
+      "description": "Bu kodun altındaki sürümler hemen güncellenmelidir; bu sürüm ve üzeri sürümler, daha yeni bir sürüm varsa normal şekilde güncellenebilir."
+    },
+    "summary": {
+      "no_latest": "Sağlıklı bir üretim Android sürümü kaydedilene kadar 0'dan büyük bir alt sınır seçilemez.",
+      "minimum_disabled": "{latest} güncel sürümdür. Altındaki sürümler esnek şekilde güncellenebilir; zorunlu alt sürüm denetimi kapalıdır.",
+      "minimum_is_latest": "{latest} güncel sürümdür. {minimum} altındaki sürümler hemen güncellenmelidir.",
+      "minimum_range": "{latest} günceldir. {flexible_from}–{flexible_to} aralığı normal şekilde güncellenebilir. {minimum} altındaki sürümler hemen güncellenmelidir."
+    },
+    "validation": {
+      "required": "Bir alt sürüm kodu girin.",
+      "integer": "Negatif olmayan tam bir sürüm kodu kullanın.",
+      "negative": "Alt sürüm kodu negatif olamaz.",
+      "above_latest": "Alt sürüm, en son üretim sürümünü aşamaz.",
+      "latest_unavailable": "Pozitif bir alt sürüm için bilinen sağlıklı bir üretim sürümü gerekir."
+    },
+    "confirm": {
+      "message": "Desteklenen en düşük Android sürümü: {from} → {to}. {to} altındaki sürümleri kullanan cihazlar hemen güncellenmek zorunda kalacak.",
+      "ok": "Alt sınırı artır"
+    },
+    "script": {
+      "err_load": "Android güncelleme politikası yüklenemedi.",
+      "err_save": "Android alt sürümü kaydedilemedi.",
+      "saved": "Android alt sürümü güncellendi."
     }
   }
 }

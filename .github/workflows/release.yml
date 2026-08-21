@@ -145,10 +145,15 @@ jobs:
           bash -n deploy/sync-proxy-certificates.sh
           bash -n deploy/certbot-renewal-hook.sh
           bash -n deploy/production/deploy.sh
+          bash -n deploy/production/android-version-code.sh
           bash -n scripts/tests/backup-integration.sh
           bash -n scripts/tests/deploy-rollback-rehearsal.sh
+          bash -n scripts/tests/test_android_version_code.sh
+          bash -n scripts/tests/deploy-android-policy-rehearsal.sh
           bash scripts/tests/test_backupctl.sh
+          bash scripts/tests/test_android_version_code.sh
           bash scripts/tests/deploy-rollback-rehearsal.sh
+          bash scripts/tests/deploy-android-policy-rehearsal.sh
           docker compose config --quiet
           docker compose -f deploy/backup-verifier.compose.yml config --quiet
           docker compose -f deploy/backup-recovery.compose.yml config --quiet
@@ -203,12 +208,13 @@ jobs:
               exit 2
             fi
           fi
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          # Keep the release artifact and production deployment on one
+          # canonical Android version-code implementation.
+          source deploy/production/android-version-code.sh
+          if ! version_code="$(android_version_code_for_version "$version")"; then
             echo "Release version must be MAJOR.MINOR.PATCH, got: $version" >&2
             exit 2
           fi
-          IFS=. read -r major minor patch <<< "$version"
-          version_code=$((major * 1000 + minor * 100 + patch))
           {
             echo "version=${version}"
             echo "version_code=${version_code}"
@@ -625,7 +631,7 @@ jobs:
           username: ${{ secrets.PRODUCTION_USER }}
           key: ${{ secrets.PRODUCTION_SSH_KEY }}
           fingerprint: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
-          source: "docker-compose.yml,deploy/production/deploy.sh,deploy/postgres/pg_hba.conf,deploy/sync-proxy-certificates.sh,deploy/certbot-renewal-hook.sh"
+          source: "docker-compose.yml,deploy/production/deploy.sh,deploy/production/android-version-code.sh,deploy/postgres/pg_hba.conf,deploy/sync-proxy-certificates.sh,deploy/certbot-renewal-hook.sh"
           target: /opt/vidi
 
       - name: Deploy the published release
