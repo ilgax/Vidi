@@ -289,6 +289,10 @@ services:
       - ALL
     tmpfs:
       - /tmp:size=32m,mode=1777
+      # The nginx entrypoint renders /etc/nginx/templates/default.conf.template
+      # into conf.d at startup. Keep the container read-only except for this
+      # bounded, unprivileged runtime configuration directory.
+      - /etc/nginx/conf.d:size=1m,mode=0755,uid=101,gid=101
     environment:
       DNS_PROXY_AUTH_KEY: ${DNS_PROXY_AUTH_KEY:?DNS_PROXY_AUTH_KEY is required}
     ports:

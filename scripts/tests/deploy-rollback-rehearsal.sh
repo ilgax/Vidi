@@ -12,7 +12,6 @@ android_policy_state="$work_dir/android-policy"
 mkdir -p "$repo_dir/deploy/production" "$repo_dir/.deploy" "$fake_bin"
 
 cp deploy/production/deploy.sh "$repo_dir/deploy/production/deploy.sh"
-cp deploy/production/android-version-code.sh "$repo_dir/deploy/production/android-version-code.sh"
 : >"$repo_dir/.env"
 : >"$repo_dir/docker-compose.yml"
 printf 'v1.2.3\n' >"$repo_dir/.deploy/active-release"
@@ -31,16 +30,9 @@ set -euo pipefail
 
 printf '%s|docker %s\n' "${VIDI_IMAGE_TAG:-unset}" "$*" >>"$REHEARSAL_COMMAND_LOG"
 
-if [[ "$*" == *"jsonb_object_agg"* ]]; then
-  cat "$REHEARSAL_ANDROID_POLICY_STATE"
-  exit 0
-fi
-
-if [[ "$*" == *"jsonb_each"* ]]; then
-  snapshot="$(sed -n 's/.*--set=snapshot=\([^ ]*\).*/\1/p' <<<"$*")"
-  test -n "$snapshot"
-  printf '%s\n' "$snapshot" >"$REHEARSAL_ANDROID_POLICY_STATE"
-  exit 0
+if [[ "$*" == *"jsonb_each"* || "$*" == *"system_settings"* || "$*" == *"ANDROID_LATEST"* ]]; then
+  echo "deploy.sh attempted to mutate Android metadata" >&2
+  exit 91
 fi
 
 case "$*" in
@@ -66,7 +58,6 @@ PATH="$fake_bin:$PATH" \
   ANDROID_LATEST_POLICY_READY=true \
   REHEARSAL_COMMAND_LOG="$command_log" \
   REHEARSAL_DB_STATE="$db_state" \
-  REHEARSAL_ANDROID_POLICY_STATE="$android_policy_state" \
   bash "$repo_dir/deploy/production/deploy.sh" v2.0.0 \
   >"$work_dir/stdout.log" 2>"$work_dir/stderr.log"
 status=$?
@@ -74,6 +65,7 @@ set -e
 
 if [[ "$status" -ne 42 ]]; then
   echo "Expected the simulated deployment failure status 42, got $status" >&2
+  cat "$work_dir/stderr.log" >&2
   exit 1
 fi
 
@@ -91,6 +83,10 @@ require_command '2.0.0|docker compose -f docker-compose.yml up -d --remove-orpha
 require_command '2.0.0|docker compose -f docker-compose.yml run --rm --no-deps admin alembic downgrade oldrev'
 require_command '1.2.3|docker compose -f docker-compose.yml pull admin core dns mdm proxy backup'
 require_command '1.2.3|docker compose -f docker-compose.yml up -d --remove-orphans --wait --wait-timeout 180'
+require_command '2.0.0|docker compose -f docker-compose.yml ps'
+for service in proxy dns core admin mdm; do
+  require_command "2.0.0|docker compose -f docker-compose.yml logs --no-color --tail=150 $service"
+done
 grep -Fq 'Deployment failed; restoring v1.2.3' "$work_dir/stderr.log"
 
 test "$(<"$db_state")" = oldrev
@@ -98,5 +94,9 @@ test "$(<"$repo_dir/.deploy/db-revision")" = oldrev
 test "$(<"$repo_dir/.deploy/active-release")" = v1.2.3
 grep -Fxq 'VIDI_IMAGE_TAG=1.2.3' "$repo_dir/.deploy/image-tag.env"
 test "$(<"$android_policy_state")" = '{"android_latest_release":"v1.2.3","android_latest_version_code":1203}'
+if grep -Eq 'jsonb_each|system_settings|ANDROID_LATEST' "$command_log"; then
+  echo "Application rollback contacted the removed Android metadata path" >&2
+  exit 1
+fi
 
 echo "Deployment rollback rehearsal completed without contacting production."
