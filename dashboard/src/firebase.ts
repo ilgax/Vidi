@@ -14,7 +14,7 @@
  */
 
 import { initializeApp, type FirebaseApp } from 'firebase/app'
-import { getMessaging, getToken, onMessage, type Messaging } from 'firebase/messaging'
+import { deleteToken, getMessaging, getToken, onMessage, type Messaging } from 'firebase/messaging'
 
 const {
   VITE_FIREBASE_API_KEY,
@@ -70,10 +70,29 @@ export async function requestFcmToken(): Promise<string | null> {
 }
 
 /**
+ * Delete this browser's Firebase registration and underlying push subscription.
+ * This is intentionally independent of backend unregistration so a logout can
+ * stop future browser delivery even when the server is temporarily unreachable.
+ */
+export async function revokeFcmToken(): Promise<void> {
+  if (!messaging) return
+  try {
+    await deleteToken(messaging)
+  } catch (e) {
+    console.warn('[FCM] failed to delete local Firebase registration:', e)
+  }
+}
+
+/**
  * Register a foreground message handler. FCM only delivers foreground messages
  * when the tab is active; background messages go to the service worker.
  */
-export function onForegroundMessage(handler: (payload: { notification?: { title?: string; body?: string } }) => void): void {
+export interface ForegroundMessagePayload {
+  notification?: { title?: string; body?: string }
+  data?: Record<string, string>
+}
+
+export function onForegroundMessage(handler: (payload: ForegroundMessagePayload) => void): void {
   if (!messaging) return
   onMessage(messaging, handler)
 }

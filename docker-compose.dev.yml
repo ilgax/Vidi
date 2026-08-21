@@ -64,10 +64,12 @@ services:
       - ALL
     tmpfs:
       - /tmp:size=32m,mode=1777
+    environment:
+      DNS_PROXY_AUTH_KEY: ${DNS_PROXY_AUTH_KEY:?DNS_PROXY_AUTH_KEY is required}
     ports:
       - "127.0.0.1:8000:8080"
     volumes:
-      - ./services/proxy/vidi.dev.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./services/proxy/vidi.dev.conf:/etc/nginx/templates/default.conf.template:ro
     depends_on:
       admin:
         condition: service_healthy

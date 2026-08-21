@@ -7,6 +7,7 @@ Vidi deploys only release tags. A `vX.Y.Z` tag builds the six GHCR images, then 
 On the production server, create a dedicated non-root deploy user with access to Docker, then create `/opt/vidi` owned by that user. The server does not need a Git checkout or GitHub repository access. Keep only these production-only runtime files there:
 
 - `.env`
+- `.deploy/image-tag.env` (written by the release deployment and consumed by operational backup jobs)
 - `fcm_credentials.json`
 - `certs/vidi_ca.crt`
 - `certs/vidi_ca.key`
@@ -32,6 +33,13 @@ docker login ghcr.io
 ```
 
 The server needs Docker Engine, Docker Compose v2 with `docker compose up --wait`, Bash, and `flock` (normally provided by `util-linux`). GitHub Actions uploads `docker-compose.yml` and the deployment script for every release.
+
+Generate `DNS_PROXY_AUTH_KEY` once with `openssl rand -hex 32` and store it only
+in `/opt/vidi/.env`. Compose injects the same high-entropy value into nginx and
+the private DNS service. The production iOS `/dns-query` route sends the value
+alongside its mTLS certificate assertion; DNS rejects certificate headers from
+any caller that cannot prove this internal proxy credential. The panel DoH route
+clears all certificate assertion headers and cannot use this internal path.
 
 ## GitHub setup
 
@@ -70,10 +78,10 @@ Do not omit the fingerprint: it prevents the CI job from accepting an unexpected
 ## Release and rollback
 
 Use the deployment script for every production service recreation. Plain
-`docker compose up` does not load `.deploy/image-tag.env`; it falls back to
-`VIDI_IMAGE_TAG=latest` and can combine an old image with the release Compose
-file. For diagnostics that require Compose, export the active release tag
-first:
+`docker compose up` does not load `.deploy/image-tag.env`; it uses the local
+development convenience default and can combine a mutable image with the
+release Compose file. For production diagnostics and all recovery/watchdog
+operations, load the active release tag first and never substitute `latest`:
 
 ```bash
 export VIDI_IMAGE_TAG="$(sed -n 's/^VIDI_IMAGE_TAG=//p' .deploy/image-tag.env)"

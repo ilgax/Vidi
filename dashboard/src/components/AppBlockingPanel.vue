@@ -135,6 +135,11 @@ import {
   type AppBlockingPlatform,
   type AppBlockingRuleType,
 } from './appBlockingPolicy'
+import {
+  appBlockingPolicyKey,
+  policyResponseOwnsCurrentSelection,
+  policySaveTargetsCurrentSelection,
+} from './appBlockingRequest'
 
 type Scope = 'teacher' | 'student' | 'device'
 type Targeting = 'all_students' | 'student'
@@ -144,7 +149,7 @@ type Platform = AppBlockingPlatform
 interface Student { id: string; name: string | null; surname: string | null }
 interface Device { id: string; student_id: string; name?: string | null; model?: string | null; platform?: string }
 interface RuleView { mode: RuleMode; effective_mode: RuleMode; source: string; config?: Record<string, unknown> }
-interface AppView { package_name: string; app_label?: string | null; observed?: boolean; pending?: boolean; rules: Partial<Record<RuleType, RuleView>> }
+interface AppView { package_name: string; app_label?: string | null; observed?: boolean; pending?: boolean; policyKey?: string; rules: Partial<Record<RuleType, RuleView>> }
 interface Attempt { client_event_id: string; device_id: string; package_name: string; app_label?: string | null; attempted_at: string; reason: string }
 interface RuleDraft { mode: RuleMode; duration_minutes: number | null; limit_minutes: number | null; start: string; end: string; days: string; error: string }
 
@@ -167,6 +172,9 @@ const attempts = ref<Attempt[]>([])
 const students = ref<Student[]>([])
 const devices = ref<Device[]>([])
 const drafts = reactive<Record<string, RuleDraft>>({})
+const loadedPolicyKey = ref('')
+let policyGeneration = 0
+let activePolicyController: AbortController | null = null
 
 const selectedDevices = computed(() => devices.value.filter(device => device.student_id === studentId.value && (device.platform || 'android') === platform.value))
 const scope = computed<Scope>(() => resolveAppBlockingScope(
@@ -192,6 +200,21 @@ function draftKey(app: AppView, kind: RuleType): string { return `${platform.val
 function resetDrafts() { Object.keys(drafts).forEach(key => { delete drafts[key] }) }
 function isRuleSupported(kind: RuleType): boolean { return isAppBlockingRuleSupported(platform.value, kind) }
 
+function currentPolicyKey(): string {
+  return appBlockingPolicyKey({
+    platform: platform.value,
+    targeting: targeting.value,
+    studentId: studentId.value,
+    applyTo: applyTo.value,
+    scope: scope.value,
+  })
+}
+
+function invalidateLoadedPolicy() {
+  loadedPolicyKey.value = ''
+  resetDrafts()
+}
+
 function draftFor(app: AppView, kind: RuleType): RuleDraft {
   const key = draftKey(app, kind)
   if (!drafts[key]) {
@@ -216,7 +239,7 @@ function draftFor(app: AppView, kind: RuleType): RuleDraft {
 function onTargetingChange() {
   studentId.value = ''
   applyTo.value = 'all'
-  resetDrafts()
+  invalidateLoadedPolicy()
   void loadPolicy()
 }
 
@@ -226,18 +249,18 @@ function onPlatformChange() {
   manualPackage.value = ''
   manualLabel.value = ''
   manualError.value = ''
-  resetDrafts()
+  invalidateLoadedPolicy()
   void loadPolicy()
 }
 
 function onStudentChange() {
   applyTo.value = 'all'
-  resetDrafts()
+  invalidateLoadedPolicy()
   void loadPolicy()
 }
 
 function onApplyToChange() {
-  resetDrafts()
+  invalidateLoadedPolicy()
   void loadPolicy()
 }
 
@@ -258,6 +281,7 @@ function addManualApp() {
       app_label: label || packageName,
       observed: false,
       pending: true,
+      policyKey: currentPolicyKey(),
       rules: {},
     })
   }
@@ -292,6 +316,19 @@ async function saveRule(app: AppView, kind: RuleType) {
   const key = draftKey(app, kind)
   if (targeting.value === 'student' && !studentId.value) return
   if (!isRuleSupported(kind)) return
+  // A selector change can leave the old cards visible while the new request
+  // is in flight. Never let a click on an old card submit against the new
+  // selector (or vice versa).
+  if (
+    loading.value ||
+    !policySaveTargetsCurrentSelection(
+      loadedPolicyKey.value,
+      currentPolicyKey(),
+      app.policyKey || '',
+    )
+  ) {
+    return
+  }
   const draft = draftFor(app, kind)
   const validationError = validateDraft(draft, kind)
   draft.error = validationError || ''
@@ -319,26 +356,47 @@ async function saveRule(app: AppView, kind: RuleType) {
 }
 
 async function loadPolicy() {
+  const generation = ++policyGeneration
+  activePolicyController?.abort()
+  activePolicyController = null
+  const snapshot = {
+    platform: platform.value,
+    targeting: targeting.value,
+    studentId: studentId.value,
+    applyTo: applyTo.value,
+    scope: scope.value,
+  }
+  const policyKey = appBlockingPolicyKey(snapshot)
   if (targeting.value === 'student' && !studentId.value) {
     apps.value = []
     attempts.value = []
+    loadedPolicyKey.value = ''
+    loading.value = false
     resetDrafts()
     return
   }
+  const controller = new AbortController()
+  activePolicyController = controller
   loading.value = true
   try {
     const params: Record<string, string> = {}
-    params.platform = platform.value
-    if (studentId.value) params.student_id = studentId.value
-    if (scope.value === 'device') params.device_id = applyTo.value
-    const response = await api.get('/teacher/app-blocking', { params })
-    apps.value = response.data.data?.apps || []
+    params.platform = snapshot.platform
+    if (snapshot.studentId) params.student_id = snapshot.studentId
+    if (snapshot.scope === 'device') params.device_id = snapshot.applyTo
+    const response = await api.get('/teacher/app-blocking', { params, signal: controller.signal })
+    if (!policyResponseOwnsCurrentSelection(generation, policyGeneration, policyKey, currentPolicyKey())) return
+    apps.value = (response.data.data?.apps || []).map((app: AppView) => ({ ...app, policyKey }))
     attempts.value = response.data.data?.attempts || []
+    loadedPolicyKey.value = policyKey
     resetDrafts()
   } catch {
+    if (controller.signal.aborted || generation !== policyGeneration) return
     toast.add(t('blocks.apps.err_load'))
   } finally {
-    loading.value = false
+    if (generation === policyGeneration) {
+      loading.value = false
+      activePolicyController = null
+    }
   }
 }
 

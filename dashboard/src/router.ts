@@ -30,7 +30,7 @@ router.beforeEach(async (to) => {
       await auth.fetchPasskeyStatus()
       await auth.registerFcmToken()
     } catch {
-      auth.logout()
+      await auth.logout()
     }
   }
 
@@ -39,7 +39,7 @@ router.beforeEach(async (to) => {
   }
 
   if (auth.user?.role === 'student') {
-    auth.logout()
+    await auth.logout()
     return '/login'
   }
 

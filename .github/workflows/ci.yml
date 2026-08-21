@@ -5,6 +5,7 @@ on:
     branches: [master]
     paths:
       - 'android/**'
+      - 'ios/**'
       - 'dashboard/**'
       - 'services/**'
       - 'scripts/**'
@@ -18,10 +19,13 @@ on:
       - 'go.work'
       - 'go.work.sum'
       - '.github/workflows/**'
-  pull_request:
+  # This base-controlled trigger is intentional: the PR cannot replace the
+  # runner trust policy before it is evaluated.
+  pull_request_target:
     branches: [master]
     paths:
       - 'android/**'
+      - 'ios/**'
       - 'dashboard/**'
       - 'services/**'
       - 'scripts/**'
@@ -48,6 +52,7 @@ on:
           - admin
           - dashboard
           - android
+          - ios
           - operations
           - full
 
@@ -60,7 +65,9 @@ permissions:
 
 jobs:
   changes:
-    runs-on: [self-hosted, Linux, X64, vidi-light]
+    # Path resolution checks out PR content, so it must never run on the
+    # persistent production runner fleet.
+    runs-on: ${{ github.event_name == 'pull_request_target' && 'ubuntu-24.04' || 'vidi-light' }}
     permissions:
       contents: read
       pull-requests: read
@@ -71,6 +78,7 @@ jobs:
       admin: ${{ steps.scope.outputs.admin }}
       dashboard: ${{ steps.scope.outputs.dashboard }}
       android: ${{ steps.scope.outputs.android }}
+      ios: ${{ steps.scope.outputs.ios }}
       backup: ${{ steps.scope.outputs.backup }}
       operations: ${{ steps.scope.outputs.operations }}
       ci: ${{ steps.scope.outputs.ci }}
@@ -84,6 +92,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
       - uses: dorny/paths-filter@v4
@@ -111,6 +120,8 @@ jobs:
               - 'dashboard/**'
             android:
               - 'android/**'
+            ios:
+              - 'ios/**'
             backup:
               - 'scripts/backupctl'
               - 'scripts/backup.sh'
@@ -122,6 +133,8 @@ jobs:
               - 'deploy/backup-recovery.compose.yml'
               - 'deploy/backup-verifier.compose.yml'
               - 'deploy/verify-backup.sh'
+              - 'deploy/load-deployed-image-tag.sh'
+              - 'deploy/backup-watchdog.sh'
               - 'deploy/systemd/vidi-backup.service'
               - 'deploy/systemd/vidi-backup.timer'
               - 'deploy/systemd/vidi-backup-verify.service'
@@ -200,6 +213,7 @@ jobs:
           FILTER_ADMIN: ${{ steps.filter.outputs.admin }}
           FILTER_DASHBOARD: ${{ steps.filter.outputs.dashboard }}
           FILTER_ANDROID: ${{ steps.filter.outputs.android }}
+          FILTER_IOS: ${{ steps.filter.outputs.ios }}
           FILTER_BACKUP: ${{ steps.filter.outputs.backup }}
           FILTER_OPERATIONS: ${{ steps.filter.outputs.operations }}
           FILTER_CI: ${{ steps.filter.outputs.ci }}
@@ -212,7 +226,7 @@ jobs:
         run: |
           set -euo pipefail
           declare -A scopes=()
-          for name in core dns admin dashboard android backup operations ci full \
+          for name in core dns admin dashboard android ios backup operations ci full \
             core-image dns-image mdm-image admin-image proxy-image backup-image; do
             scopes["$name"]=false
           done
@@ -223,11 +237,11 @@ jobs:
 
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             case "$DISPATCH_SCOPE" in
-              core|dns|admin|dashboard|android|operations)
+              core|dns|admin|dashboard|android|ios|operations)
                 set_scope "$DISPATCH_SCOPE"
                 ;;
               full)
-                for name in core dns admin dashboard android backup operations ci full; do
+                for name in core dns admin dashboard android ios backup operations ci full; do
                   set_scope "$name"
                 done
                 for name in core-image dns-image mdm-image admin-image proxy-image backup-image; do
@@ -245,9 +259,10 @@ jobs:
             [[ "$FILTER_ADMIN" == true ]] && set_scope admin
             [[ "$FILTER_DASHBOARD" == true ]] && set_scope dashboard
             [[ "$FILTER_ANDROID" == true ]] && set_scope android
+            [[ "$FILTER_IOS" == true ]] && set_scope ios
             [[ "$FILTER_BACKUP" == true ]] && set_scope backup
             [[ "$FILTER_OPERATIONS" == true ]] && set_scope operations
-            [[ "$FILTER_CI" == true ]] && for name in core dns admin dashboard android backup operations ci; do set_scope "$name"; done
+            [[ "$FILTER_CI" == true ]] && for name in core dns admin dashboard android ios backup operations ci; do set_scope "$name"; done
             [[ "$FILTER_CORE_IMAGE" == true ]] && { set_scope core-image; set_scope core; }
             [[ "$FILTER_DNS_IMAGE" == true ]] && { set_scope dns-image; set_scope dns; }
             [[ "$FILTER_MDM" == true || "$FILTER_MDM_IMAGE" == true ]] && { set_scope mdm; set_scope mdm-image; }
@@ -256,13 +271,13 @@ jobs:
             [[ "$FILTER_BACKUP_IMAGE" == true ]] && { set_scope backup-image; set_scope backup; }
           fi
 
-          for name in core dns admin dashboard android backup operations ci full \
+          for name in core dns admin dashboard android ios backup operations ci full \
             core-image dns-image mdm-image admin-image proxy-image backup-image; do
             echo "$name=${scopes[$name]}" >> "$GITHUB_OUTPUT"
           done
 
   core-test:
-    runs-on: [self-hosted, Linux, X64, vidi-medium]
+    runs-on: ${{ github.event_name == 'pull_request_target' && 'ubuntu-24.04' || 'vidi-medium' }}
     needs: changes
     if: ${{ needs.changes.outputs.core == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     defaults:
@@ -270,6 +285,8 @@ jobs:
         working-directory: services/core
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-go@v6
         with:
           go-version-file: services/core/go.mod
@@ -284,7 +301,7 @@ jobs:
         run: CGO_ENABLED=1 go test -race ./...
 
   dns-test:
-    runs-on: [self-hosted, Linux, X64, vidi-medium]
+    runs-on: ${{ github.event_name == 'pull_request_target' && 'ubuntu-24.04' || 'vidi-medium' }}
     needs: changes
     if: ${{ needs.changes.outputs.dns == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     defaults:
@@ -292,6 +309,8 @@ jobs:
         working-directory: services/dns
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-go@v6
         with:
           go-version-file: services/dns/go.mod
@@ -306,11 +325,13 @@ jobs:
         run: CGO_ENABLED=1 go test -race ./...
 
   golangci-lint-core:
-    runs-on: [self-hosted, Linux, X64, vidi-medium]
+    runs-on: ${{ github.event_name == 'pull_request_target' && 'ubuntu-24.04' || 'vidi-medium' }}
     needs: changes
     if: ${{ needs.changes.outputs.core == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-go@v6
         with:
           go-version-file: services/core/go.mod
@@ -322,11 +343,13 @@ jobs:
           args: --timeout=3m
 
   golangci-lint-dns:
-    runs-on: [self-hosted, Linux, X64, vidi-light-fast]
+    runs-on: ${{ github.event_name == 'pull_request_target' && 'ubuntu-24.04' || 'vidi-light-fast' }}
     needs: changes
     if: ${{ needs.changes.outputs.dns == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-go@v6
         with:
           go-version-file: services/dns/go.mod
@@ -338,7 +361,7 @@ jobs:
           args: --timeout=3m
 
   admin-check:
-    runs-on: [self-hosted, Linux, X64, vidi-medium]
+    runs-on: ${{ github.event_name == 'pull_request_target' && 'ubuntu-24.04' || 'vidi-medium' }}
     needs: changes
     if: ${{ needs.changes.outputs.admin == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     defaults:
@@ -346,6 +369,8 @@ jobs:
         working-directory: services/admin
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -358,7 +383,7 @@ jobs:
           mypy app/
 
   dashboard-check:
-    runs-on: [self-hosted, Linux, X64, vidi-medium]
+    runs-on: ${{ github.event_name == 'pull_request_target' && 'ubuntu-24.04' || 'vidi-medium' }}
     needs: changes
     if: ${{ needs.changes.outputs.dashboard == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     defaults:
@@ -366,6 +391,8 @@ jobs:
         working-directory: dashboard
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
@@ -384,29 +411,40 @@ jobs:
           retention-days: 1
 
   android-verify:
-    runs-on: [self-hosted, Linux, X64, vidi-heavy]
+    runs-on: ${{ github.event_name == 'pull_request_target' && 'ubuntu-24.04' || 'vidi-heavy' }}
     needs: changes
     if: ${{ needs.changes.outputs.android == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
-    env:
-      ANDROID_HOME: /opt/android-sdk
-      ANDROID_SDK_ROOT: /opt/android-sdk
     defaults:
       run:
         working-directory: android
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-java@v5
         with:
           java-version: '17'
           distribution: zulu
+      - uses: android-actions/setup-android@v3
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
-      - name: Prepare Firebase Android config
+      - name: Test Firebase Android config helper
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          python3 -m unittest android.ci.test_prepare_google_services
+
+      - name: Prepare Firebase Android config for an untrusted PR
+        if: ${{ github.event_name == 'pull_request_target' }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          python3 android/ci/prepare_google_services.py android/app/google-services.json --allow-placeholder
+
+      - name: Prepare Firebase Android config for a trusted event
+        if: ${{ github.event_name != 'pull_request_target' }}
         env:
           ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           cd "$GITHUB_WORKSPACE"
-          python3 -m unittest android.ci.test_prepare_google_services
           python3 android/ci/prepare_google_services.py android/app/google-services.json --allow-placeholder
       - name: Android unit tests and lint
         run: |
@@ -416,8 +454,29 @@ jobs:
         if: always()
         run: rm -f app/google-services.json
 
+  ios-check:
+    runs-on: macos-26
+    needs: changes
+    if: ${{ needs.changes.outputs.ios == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Build native Vidi target against the supported deployment target
+        run: >-
+          xcodebuild -project ios/Vidi.xcodeproj -scheme Vidi
+          -sdk iphonesimulator -configuration Debug
+          -destination 'generic/platform=iOS Simulator'
+          CODE_SIGNING_ALLOWED=NO build
+      - name: Run native policy unit tests
+        run: >-
+          xcodebuild -project ios/Vidi.xcodeproj -scheme Vidi
+          -sdk iphonesimulator -configuration Debug
+          -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest'
+          CODE_SIGNING_ALLOWED=NO test
+
   operations-check:
-    runs-on: [self-hosted, Linux, X64, vidi-light]
+    runs-on: ${{ github.event_name == 'pull_request_target' && 'ubuntu-24.04' || 'vidi-light' }}
     needs: changes
     if: ${{ needs.changes.outputs.operations == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     env:
@@ -429,24 +488,29 @@ jobs:
       NANOMDM_WEBHOOK_KEY: ci-nanomdm-webhook-key
       NANOMDM_API_KEY: ci-nanomdm-api-key
       VIDI_IMAGE_TAG: ci
+      DNS_PROXY_AUTH_KEY: ci-dns-proxy-auth-key-0123456789abcdef
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Verify shell, rollback, and Compose contracts
         run: |
           : > .env
           bash -n services/mdm/init-db.sh services/proxy/cert-init.sh
-          bash -n deploy/sync-proxy-certificates.sh deploy/certbot-renewal-hook.sh deploy/production/deploy.sh scripts/tests/deploy-rollback-rehearsal.sh
-          shellcheck services/mdm/init-db.sh services/proxy/cert-init.sh deploy/sync-proxy-certificates.sh deploy/certbot-renewal-hook.sh deploy/production/deploy.sh scripts/tests/deploy-rollback-rehearsal.sh
+          bash -n deploy/sync-proxy-certificates.sh deploy/certbot-renewal-hook.sh deploy/production/deploy.sh scripts/tests/deploy-rollback-rehearsal.sh deploy/load-deployed-image-tag.sh deploy/backup-watchdog.sh
+          shellcheck services/mdm/init-db.sh services/proxy/cert-init.sh deploy/sync-proxy-certificates.sh deploy/certbot-renewal-hook.sh deploy/production/deploy.sh scripts/tests/deploy-rollback-rehearsal.sh deploy/load-deployed-image-tag.sh deploy/backup-watchdog.sh
           bash scripts/tests/deploy-rollback-rehearsal.sh
           docker compose config --quiet
           docker compose -f docker-compose.yml -f docker-compose.dev.yml config --quiet
 
   backup-check:
-    runs-on: [self-hosted, Linux, X64, vidi-medium]
+    runs-on: ${{ github.event_name == 'pull_request_target' && 'ubuntu-24.04' || 'vidi-medium' }}
     needs: changes
     if: ${{ needs.changes.outputs.backup == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Full backup and recovery integration
         run: |
           docker compose -f scripts/tests/backup-compose.yml up --build --abort-on-container-exit --exit-code-from backup-test
@@ -455,17 +519,19 @@ jobs:
         run: docker compose -f scripts/tests/backup-compose.yml down --volumes --remove-orphans
 
   backup-lint:
-    runs-on: [self-hosted, Linux, X64, vidi-light]
+    runs-on: ${{ github.event_name == 'pull_request_target' && 'ubuntu-24.04' || 'vidi-light' }}
     needs: changes
     if: ${{ needs.changes.outputs.backup == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     env:
       VIDI_IMAGE_TAG: ci
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Backup syntax and lint
         run: |
-          bash -n scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh
-          shellcheck scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh
+          bash -n scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh deploy/load-deployed-image-tag.sh deploy/verify-backup.sh deploy/backup-watchdog.sh
+          shellcheck scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh deploy/load-deployed-image-tag.sh deploy/verify-backup.sh deploy/backup-watchdog.sh
           systemd-analyze verify deploy/systemd/*.service deploy/systemd/*.timer
           docker compose -f deploy/backup-verifier.compose.yml config --quiet
           docker compose -f deploy/backup-recovery.compose.yml config --quiet
@@ -473,9 +539,11 @@ jobs:
   docker-build-core:
     runs-on: [self-hosted, Linux, X64, vidi-docker]
     needs: [changes, core-test, golangci-lint-core]
-    if: ${{ always() && needs.changes.outputs.core-image == 'true' && needs.core-test.result == 'success' && needs.golangci-lint-core.result == 'success' }}
+    if: ${{ always() && github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && needs.changes.outputs.core-image == 'true' && needs.core-test.result == 'success' && needs.golangci-lint-core.result == 'success' }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Verify Docker Buildx
         run: docker buildx version
       - name: Build Core
@@ -499,9 +567,11 @@ jobs:
   docker-build-dns:
     runs-on: [self-hosted, Linux, X64, vidi-docker]
     needs: [changes, dns-test, golangci-lint-dns]
-    if: ${{ always() && needs.changes.outputs.dns-image == 'true' && needs.dns-test.result == 'success' && needs.golangci-lint-dns.result == 'success' }}
+    if: ${{ always() && github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && needs.changes.outputs.dns-image == 'true' && needs.dns-test.result == 'success' && needs.golangci-lint-dns.result == 'success' }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Verify Docker Buildx
         run: docker buildx version
       - name: Build DNS
@@ -525,9 +595,11 @@ jobs:
   docker-build-mdm:
     runs-on: [self-hosted, Linux, X64, vidi-docker]
     needs: [changes, operations-check]
-    if: ${{ always() && needs.changes.outputs.mdm-image == 'true' && needs.operations-check.result == 'success' }}
+    if: ${{ always() && github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && needs.changes.outputs.mdm-image == 'true' && needs.operations-check.result == 'success' }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Verify Docker Buildx
         run: docker buildx version
       - name: Build MDM
@@ -551,9 +623,11 @@ jobs:
   docker-build-admin:
     runs-on: [self-hosted, Linux, X64, vidi-docker]
     needs: [changes, admin-check]
-    if: ${{ always() && needs.changes.outputs.admin-image == 'true' && needs.admin-check.result == 'success' }}
+    if: ${{ always() && github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && needs.changes.outputs.admin-image == 'true' && needs.admin-check.result == 'success' }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Verify Docker Buildx
         run: docker buildx version
       - name: Build Admin
@@ -577,9 +651,11 @@ jobs:
   docker-build-proxy:
     runs-on: [self-hosted, Linux, X64, vidi-docker]
     needs: [changes, dashboard-check]
-    if: ${{ always() && needs.changes.outputs.proxy-image == 'true' && needs.dashboard-check.result == 'success' }}
+    if: ${{ always() && github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && needs.changes.outputs.proxy-image == 'true' && needs.dashboard-check.result == 'success' }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Download dashboard dist
         uses: actions/download-artifact@v8
         with:
@@ -608,9 +684,11 @@ jobs:
   docker-build-backup:
     runs-on: [self-hosted, Linux, X64, vidi-docker]
     needs: [changes, backup-check]
-    if: ${{ always() && needs.changes.outputs.backup-image == 'true' && needs.backup-check.result == 'success' }}
+    if: ${{ always() && github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && needs.changes.outputs.backup-image == 'true' && needs.backup-check.result == 'success' }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Verify Docker Buildx
         run: docker buildx version
       - name: Build Backup

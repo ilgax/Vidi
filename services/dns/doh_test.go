@@ -139,6 +139,7 @@ func TestHandleDoH_MTLSCanary(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/dns-query?dns="+base64.RawURLEncoding.EncodeToString(body), nil)
 	req.Header.Set("X-Vidi-Client-Verify", "SUCCESS")
 	req.Header.Set("X-Vidi-Client-Cert", clientCertificateHeader(t, testDeviceUUID))
+	req.Header.Set(dnsProxyAuthHeader, testProxyAuthKey)
 
 	w := httptest.NewRecorder()
 	handleDoH(w, req)

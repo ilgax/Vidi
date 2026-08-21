@@ -22,6 +22,7 @@ class WorkflowContractTests(TestCase):
             "admin",
             "dashboard",
             "android",
+            "ios",
             "backup",
             "operations",
             "ci",
@@ -116,12 +117,68 @@ class WorkflowContractTests(TestCase):
     def test_manual_scope_does_not_enable_everything_unless_full(self):
         dispatch = _section(CI, "  workflow_dispatch:\n", "\n\nconcurrency:")
         self.assertIn("scope:", dispatch)
-        for scope in ("core", "dns", "admin", "dashboard", "android", "operations", "full"):
+        for scope in (
+            "core",
+            "dns",
+            "admin",
+            "dashboard",
+            "android",
+            "ios",
+            "operations",
+            "full",
+        ):
             self.assertIn(f"          - {scope}", dispatch)
         resolver = _section(CI, "          if [[ \"$EVENT_NAME\" == \"workflow_dispatch\" ]]", "  core-test:")
         self.assertIn("case \"$DISPATCH_SCOPE\"", resolver)
         self.assertIn("full)", resolver)
         self.assertNotIn('set_scope "core"\n                set_scope "dns"', resolver)
+
+    def test_untrusted_pull_requests_do_not_run_repository_code_on_persistent_runners(self):
+        self.assertIn("  pull_request_target:\n", CI)
+        self.assertNotIn("\n  pull_request:\n", CI)
+        checkout_ref = "ref: ${{ github.event.pull_request.head.sha || github.sha }}"
+        job_order = (
+            "changes",
+            "core-test",
+            "dns-test",
+            "golangci-lint-core",
+            "golangci-lint-dns",
+            "admin-check",
+            "dashboard-check",
+            "android-verify",
+            "ios-check",
+            "operations-check",
+            "backup-check",
+            "backup-lint",
+        )
+        for index, job in enumerate(job_order):
+            next_job = job_order[index + 1] if index + 1 < len(job_order) else "docker-build-core"
+            section = _section(CI, f"  {job}:\n", f"\n  {next_job}:")
+            self.assertIn(checkout_ref, section)
+            if job == "ios-check":
+                self.assertIn("runs-on: macos-26", section)
+            else:
+                self.assertIn("github.event_name == 'pull_request_target' && 'ubuntu-24.04'", section)
+
+        for job in (
+            "core",
+            "dns",
+            "mdm",
+            "admin",
+            "proxy",
+            "backup",
+        ):
+            section = _section(CI, f"  docker-build-{job}:\n", "\n  docker-build-" if job != "backup" else None)
+            self.assertIn("github.event_name != 'pull_request'", section)
+            self.assertIn("github.event_name != 'pull_request_target'", section)
+            self.assertIn(checkout_ref, section)
+            self.assertIn("self-hosted", section)
+
+        changes = _section(CI, "  changes:\n", "\n  core-test:")
+        self.assertNotIn("runs-on: [self-hosted", changes)
+        self.assertNotIn("github.event_name == 'pull_request_target' && '' || secrets.", CI)
+        self.assertIn("Prepare Firebase Android config for an untrusted PR", CI)
+        self.assertIn("if: ${{ github.event_name != 'pull_request_target' }}", CI)
 
     def test_skipped_image_dependencies_fail_closed(self):
         for job, output, dependency in (

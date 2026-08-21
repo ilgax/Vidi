@@ -1,10 +1,23 @@
 """Tests for auth router — login, me, account update, FCM token."""
 
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
 from fastapi import status
 
-from tests.conftest import MockScalarResult
+from tests.conftest import MockScalarResult, make_user
+
+
+def set_current_user_override(client, user):
+    from app import main as app_module
+    from app.core import permissions
+
+    async def mock_get_current_user():
+        return user
+
+    app_module.app.dependency_overrides[permissions.get_current_user] = (
+        mock_get_current_user
+    )
 
 
 def test_long_password_round_trip_uses_bcrypt_sha256():
@@ -89,6 +102,81 @@ class TestAccountUpdate:
             json={"current_password": "old", "new_name": "New"},
         )
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+    @patch("app.routers.auth.verify_password", return_value=True)
+    @patch("app.routers.auth.create_access_token", return_value="fresh-token")
+    @patch("app.routers.auth.commit_login_identity", new_callable=AsyncMock)
+    def test_password_change_returns_fresh_token_for_current_session(
+        self,
+        commit_identity,
+        create_token,
+        verify_password,
+        client,
+        mock_session,
+        teacher_id,
+    ):
+        user = make_user(
+            teacher_id,
+            "teacher",
+            auth_version=4,
+            created_at=datetime.now(UTC),
+        )
+        set_current_user_override(client, user)
+
+        response = client.put(
+            "/api/auth/account",
+            json={"current_password": "old", "new_password": "new"},
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.headers["x-new-token"] == "fresh-token"
+        assert user.auth_version == 5
+        commit_identity.assert_awaited_once_with(mock_session)
+        create_token.assert_called_once_with(subject=str(user.id), auth_version=5)
+
+    @patch("app.routers.auth.verify_password", return_value=False)
+    @patch("app.routers.auth.commit_login_identity", new_callable=AsyncMock)
+    def test_failed_password_change_does_not_rotate_session(
+        self,
+        commit_identity,
+        verify_password,
+        client,
+        mock_session,
+        teacher_id,
+    ):
+        user = make_user(teacher_id, "teacher", auth_version=7)
+        set_current_user_override(client, user)
+
+        response = client.put(
+            "/api/auth/account",
+            json={"current_password": "wrong", "new_password": "new"},
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+        assert user.auth_version == 7
+        commit_identity.assert_not_awaited()
+
+    def test_fcm_registration_and_exact_owner_unregistration(
+        self, client, mock_session, teacher_id
+    ):
+        user = make_user(teacher_id, "teacher", fcm_token="browser-a")
+        set_current_user_override(client, user)
+
+        register = client.put(
+            "/api/auth/fcm-token", json={"token": "browser-b"}
+        )
+        assert register.status_code == status.HTTP_200_OK
+        assert mock_session.commit.await_count == 1
+
+        unregister = client.request(
+            "DELETE", "/api/auth/fcm-token", json={"token": "browser-b"}
+        )
+        assert unregister.status_code == status.HTTP_200_OK
+        assert mock_session.commit.await_count == 2
+        assert user.fcm_token is None
+        statement = mock_session.execute.await_args_list[-1].args[0]
+        assert "user_fcm_tokens" in str(statement)
+        assert "user_id" in str(statement)
 
 
 class TestFcmToken:

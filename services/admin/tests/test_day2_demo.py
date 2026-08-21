@@ -51,6 +51,7 @@ def _render_day2_compose() -> dict:
         "SECRET_KEY=test-secret-key",
         "DEV_PASSWORD=test-dev-password",
         "DNS_API_KEY=test-dns-api-key",
+        "DNS_PROXY_AUTH_KEY=test-dns-proxy-auth-key-0123456789abcdef",
         "INTERNAL_API_KEY=test-internal-api-key",
         "NANOMDM_WEBHOOK_KEY=test-webhook-key",
         "NANOMDM_API_KEY=test-nanomdm-api-key",

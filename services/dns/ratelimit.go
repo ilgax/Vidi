@@ -5,12 +5,18 @@ import (
 	"time"
 )
 
+const (
+	dnsLimiterMaxBuckets = 4096
+	dnsLimiterIdleTTL    = 10 * time.Minute
+)
+
 // tokenBucketLimiter is a simple in-memory token-bucket rate limiter.
 type tokenBucketLimiter struct {
-	mu      sync.Mutex
-	buckets map[string]*tokenBucket
-	rate    float64
-	burst   float64
+	mu         sync.Mutex
+	buckets    map[string]*tokenBucket
+	rate       float64
+	burst      float64
+	maxBuckets int
 }
 
 type tokenBucket struct {
@@ -20,9 +26,10 @@ type tokenBucket struct {
 
 func newTokenBucketLimiter(rate, burst float64) *tokenBucketLimiter {
 	return &tokenBucketLimiter{
-		buckets: make(map[string]*tokenBucket),
-		rate:    rate,
-		burst:   burst,
+		buckets:    make(map[string]*tokenBucket),
+		rate:       rate,
+		burst:      burst,
+		maxBuckets: dnsLimiterMaxBuckets,
 	}
 }
 
@@ -34,6 +41,7 @@ func (l *tokenBucketLimiter) allow(key string) bool {
 	now := time.Now()
 	b, ok := l.buckets[key]
 	if !ok {
+		l.evictOldestIfFull()
 		b = &tokenBucket{tokens: l.burst, last: now}
 		l.buckets[key] = b
 	}
@@ -46,6 +54,7 @@ func (l *tokenBucketLimiter) allow(key string) bool {
 		}
 		b.last = now
 	}
+	b.last = now
 
 	if b.tokens < 1 {
 		return false
@@ -59,10 +68,34 @@ func (l *tokenBucketLimiter) prune() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	cutoff := time.Now().Add(-10 * time.Minute)
+	cutoff := time.Now().Add(-dnsLimiterIdleTTL)
 	for key, b := range l.buckets {
 		if b.last.Before(cutoff) {
 			delete(l.buckets, key)
 		}
 	}
+}
+
+func (l *tokenBucketLimiter) evictOldestIfFull() {
+	if l.maxBuckets <= 0 || len(l.buckets) < l.maxBuckets {
+		return
+	}
+	var oldestKey string
+	var oldest time.Time
+	for key, bucket := range l.buckets {
+		if oldestKey == "" || bucket.last.Before(oldest) ||
+			(bucket.last.Equal(oldest) && key < oldestKey) {
+			oldestKey = key
+			oldest = bucket.last
+		}
+	}
+	if oldestKey != "" {
+		delete(l.buckets, oldestKey)
+	}
+}
+
+func (l *tokenBucketLimiter) size() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.buckets)
 }

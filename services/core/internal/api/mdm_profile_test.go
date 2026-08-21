@@ -28,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/smallstep/pkcs7"
+	"github.com/stretchr/testify/assert"
 	"software.sslmate.com/src/go-pkcs12"
 )
 
@@ -762,6 +763,25 @@ func TestHandleMdmProfile_InvalidToken(t *testing.T) {
 	if w.Code != http.StatusNotFound {
 		t.Errorf("expected 404, got %d", w.Code)
 	}
+}
+
+func TestHandleMdmProfile_TokenLookupRequiresActiveStudent(t *testing.T) {
+	resetMdmProfileEnv()
+	var query string
+	originalPool := db.Pool
+	t.Cleanup(func() { db.Pool = originalPool })
+	db.Pool = &MockDB{QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+		query = sql
+		return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
+	}}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/mdm/profile/inactive-token", nil)
+	w := httptest.NewRecorder()
+	HandleMdmProfile(w, req)
+
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	assert.Contains(t, query, "users.role = 'student'")
+	assert.Contains(t, query, "users.is_active = TRUE")
 }
 
 func TestHandleMdmProfile_TokenExpired(t *testing.T) {

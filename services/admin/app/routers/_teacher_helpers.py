@@ -19,12 +19,12 @@ async def _get_owned_student(
     student_id: uuid.UUID,
     teacher: User,
     session: Annotated[AsyncSession, Depends(get_session)],
+    include_inactive: bool = False,
 ) -> User:
-    result = await session.execute(
-        select(User).where(
-            User.id == student_id, User.role == "student", User.is_active
-        )
-    )
+    query = select(User).where(User.id == student_id, User.role == "student")
+    if not include_inactive:
+        query = query.where(User.is_active)
+    result = await session.execute(query)
     student = result.scalar_one_or_none()
     if student is None:
         raise HTTPException(

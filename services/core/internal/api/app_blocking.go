@@ -21,26 +21,27 @@ import (
 )
 
 const (
-	appBlockAlways       = "always_block"
-	appBlockTemporary    = "temporary_block"
-	appBlockDaily        = "daily_allowance"
-	appBlockWeekly       = "weekly_allowance"
-	appBlockCurfew       = "curfew"
-	appBlockConfigured   = "configured"
-	appBlockDisabled     = "disabled"
-	appBlockInherited    = "inherit"
-	appBlockMaxAttempts  = 100
-	appBlockMaxPackage   = 255
-	appBlockMaxAppLabel  = 200
-	appBlockMaxReason    = 120
-	appBlockFutureSkew   = 5 * time.Minute
-	appBlockAttemptAge   = 90 * 24 * time.Hour
-	appBlockMinDuration  = 1
-	appBlockMaxDuration  = 10080
-	appBlockPolicyLimit  = 32 * 1024
-	appBlockAttemptLimit = 32 * 1024
-	appBlockAndroid      = "android"
-	appBlockIOS          = "ios"
+	appBlockAlways           = "always_block"
+	appBlockTemporary        = "temporary_block"
+	appBlockDaily            = "daily_allowance"
+	appBlockWeekly           = "weekly_allowance"
+	appBlockCurfew           = "curfew"
+	appBlockConfigured       = "configured"
+	appBlockDisabled         = "disabled"
+	appBlockInherited        = "inherit"
+	appBlockMaxAttempts      = 100
+	appBlockMaxPackage       = 255
+	appBlockMaxAppLabel      = 200
+	appBlockMaxReason        = 120
+	appBlockFutureSkew       = 5 * time.Minute
+	appBlockAttemptAge       = 90 * 24 * time.Hour
+	appBlockMinDuration      = 1
+	appBlockMaxDuration      = 10080
+	appBlockPolicyLimit      = 32 * 1024
+	appBlockAttemptLimit     = 32 * 1024
+	defaultNativeIOSBundleID = "dev.ilgax.vidi"
+	appBlockAndroid          = "android"
+	appBlockIOS              = "ios"
 )
 
 var appBlockRuleTypes = []string{
@@ -218,6 +219,15 @@ func isProtectedAppPackage(packageName string) bool {
 	}
 }
 
+func isProtectedIOSBundleID(bundleID string) bool {
+	value := strings.TrimSpace(bundleID)
+	if strings.EqualFold(value, defaultNativeIOSBundleID) {
+		return true
+	}
+	configured := strings.TrimSpace(os.Getenv("IOS_NATIVE_APP_BUNDLE_ID"))
+	return configured != "" && strings.EqualFold(value, configured)
+}
+
 func validateAppBlockRuleRequest(body appBlockRuleRequest, now time.Time) (string, map[string]any, error) {
 	platform, err := appBlockPlatform(body.Platform)
 	if err != nil {
@@ -229,6 +239,9 @@ func validateAppBlockRuleRequest(body appBlockRuleRequest, now time.Time) (strin
 	}
 	if platform == appBlockAndroid && isProtectedAppPackage(packageName) {
 		return "", nil, fmt.Errorf("protected Android package cannot be blocked")
+	}
+	if platform == appBlockIOS && isProtectedIOSBundleID(packageName) {
+		return "", nil, fmt.Errorf("protected iOS bundle identifier cannot be blocked")
 	}
 	if !containsString(appBlockRuleTypes, body.RuleType) {
 		return "", nil, fmt.Errorf("unknown app rule type")
@@ -452,6 +465,9 @@ func resolveAppBlockPolicy(revision int64, timezone string, records []appBlockRu
 func resolveAppBlockPolicyForPlatform(revision int64, platform, timezone string, records []appBlockRuleRecord) *AppBlockPolicy {
 	groups := make(map[string][]appBlockRuleRecord)
 	for _, record := range records {
+		if platform == appBlockIOS && isProtectedIOSBundleID(record.PackageName) {
+			continue
+		}
 		groups[record.PackageName+"\x00"+record.RuleType] = append(groups[record.PackageName+"\x00"+record.RuleType], record)
 	}
 	byPackage := make(map[string]AppBlockAppPolicy)
@@ -536,6 +552,9 @@ func nativeIOSAppBlockPolicyFromResolved(policy *AppBlockPolicy, now time.Time) 
 	}
 	apps := make([]nativeIOSAppBlockApp, 0, len(policy.Apps))
 	for _, app := range policy.Apps {
+		if isProtectedIOSBundleID(app.PackageName) {
+			continue
+		}
 		var temporary *time.Time
 		if app.TemporaryBlockUntil != nil && app.TemporaryBlockUntil.After(now) {
 			until := app.TemporaryBlockUntil.UTC()
@@ -551,7 +570,7 @@ func nativeIOSAppBlockPolicyFromResolved(policy *AppBlockPolicy, now time.Time) 
 			TemporaryBlockUntil: temporary,
 		})
 	}
-	return &nativeIOSAppBlockPolicy{Revision: policy.Revision, Platform: appBlockIOS, Apps: apps}, nil
+	return &nativeIOSAppBlockPolicy{Revision: policy.Revision, Platform: appBlockIOS, ServerTime: now.UTC(), Apps: apps}, nil
 }
 
 func validateAppBlockAttempt(attempt AppBlockAttempt, now time.Time) (AppBlockAttempt, error) {
@@ -717,6 +736,9 @@ func HandleTeacherListAppBlocking(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "app catalog unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		if platform == appBlockIOS && isProtectedIOSBundleID(packageName) {
+			continue
+		}
 		apps[packageName] = &appBlockAppView{Platform: platform, PackageName: packageName, AppLabel: label, Observed: true, SupportedRuleTypes: appBlockSupportedRuleTypes(platform), Rules: make(map[string]appBlockRuleView)}
 	}
 	rows.Close()
@@ -732,6 +754,9 @@ func HandleTeacherListAppBlocking(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, record := range records {
+		if platform == appBlockIOS && isProtectedIOSBundleID(record.PackageName) {
+			continue
+		}
 		app := apps[record.PackageName]
 		if app == nil {
 			app = &appBlockAppView{Platform: platform, PackageName: record.PackageName, AppLabel: record.AppLabel, SupportedRuleTypes: appBlockSupportedRuleTypes(platform), Rules: make(map[string]appBlockRuleView)}

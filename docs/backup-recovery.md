@@ -26,7 +26,7 @@ minisign -G -W -s backup-signing.key -p backup-signing.pub
 
 1. Put only the age public recipient in production `.env` as `BACKUP_AGE_RECIPIENT`.
 2. Install the signing private key as `/etc/vidi/backup-signing.key`, mode `0600`, and its public key as `/etc/vidi/backup-signing.pub`.
-3. Configure production `.env` with writer-only R2 credentials, `BACKUP_R2_PREFIX=prod`, `BACKUP_PING_URL`, and the immutable deployed `VIDI_RELEASE`.
+3. Configure production `.env` with writer-only R2 credentials, `BACKUP_R2_PREFIX=prod`, `BACKUP_PING_URL`, and the immutable deployed `VIDI_RELEASE`. A successful `deploy/production/deploy.sh` also writes the exact Docker image tag to `/opt/vidi/.deploy/image-tag.env`; the scheduled backup and watchdog services require that file and never resolve `latest`.
 4. Deploy the repository PostgreSQL HBA configuration; it permits password-authenticated replication connections needed by `pg_basebackup` on the private data network.
 5. Run `scripts/configure-r2-retention.sh` from an operator machine with bucket-configuration credentials, not from production.
 6. Install and enable `deploy/systemd/vidi-backup.service`, `vidi-backup.timer`, `vidi-backup-watchdog.service`, and `vidi-backup-watchdog.timer`.
@@ -40,8 +40,8 @@ The verifier is a separate trusted host with read-only R2 credentials, the age i
 
 1. Copy `docs/backup-verifier.env.example` to `/etc/vidi/backup-verifier.env` and fill the read-only R2 values plus `BACKUP_VERIFY_PING_URL`.
 2. Install `/etc/vidi/backup-age.identity` mode `0600` and `/etc/vidi/backup-signing.pub` mode `0644` after checking its fingerprint.
-3. Install `deploy/backup-verifier.compose.yml`, `deploy/verify-backup.sh`, and `deploy/systemd/vidi-backup-verify.*` with the repository at `/opt/vidi`.
-4. Run once manually: `sudo BACKUP_VERIFY_COMPOSE_FILE=/opt/vidi/deploy/backup-verifier.compose.yml BACKUP_VERIFY_ENV_FILE=/etc/vidi/backup-verifier.env BACKUP_AGE_IDENTITY_HOST_FILE=/etc/vidi/backup-age.identity BACKUP_SIGNING_PUBLIC_KEY_HOST_FILE=/etc/vidi/backup-signing.pub bash /opt/vidi/deploy/verify-backup.sh`.
+3. Install `deploy/backup-verifier.compose.yml`, `deploy/load-deployed-image-tag.sh`, `deploy/verify-backup.sh`, and `deploy/systemd/vidi-backup-verify.*` with the repository at `/opt/vidi`, and copy the active deployment's `.deploy/image-tag.env` there.
+4. Run once manually: `sudo VIDI_DEPLOYMENT_ENV_FILE=/opt/vidi/.deploy/image-tag.env BACKUP_VERIFY_COMPOSE_FILE=/opt/vidi/deploy/backup-verifier.compose.yml BACKUP_VERIFY_ENV_FILE=/etc/vidi/backup-verifier.env BACKUP_AGE_IDENTITY_HOST_FILE=/etc/vidi/backup-age.identity BACKUP_SIGNING_PUBLIC_KEY_HOST_FILE=/etc/vidi/backup-signing.pub bash /opt/vidi/deploy/verify-backup.sh`. The script loads the tag before Compose parses the file and fails if it is absent or mutable.
 5. Enable the timer with `systemctl enable --now vidi-backup-verify.timer`.
 
 The verifier downloads the newest signed object, authenticates it before age decryption, checks the signed manifest against the R2 key, validates payload checksums, runs `pg_verifybackup`, boots the restored whole cluster in an isolated TimescaleDB/PostgreSQL 16 container, checks both schema markers and critical tables, and validates foreign-key state. Its disposable volume is removed after every run.
@@ -62,7 +62,8 @@ Target completion: four hours from incident declaration.
    BACKUP_RECOVERY_SIGNING_PUBLIC_KEY_HOST_FILE=/etc/vidi/backup-signing.pub \
    BACKUP_RECOVERY_OUTPUT_HOST_DIR=/var/lib/vidi-recovery \
    RECOVERED_POSTGRES_VOLUME=vidi-recovered-postgres \
-   docker compose -f /opt/vidi/deploy/backup-recovery.compose.yml run --rm backup-recovery
+   docker compose --env-file /opt/vidi/.deploy/image-tag.env \
+     -f /opt/vidi/deploy/backup-recovery.compose.yml run --rm backup-recovery
    ```
 
 6. Review `/var/lib/vidi-recovery/manifest.json` and `snapshot-key`. The command has already authenticated the ciphertext, matched the manifest to its object key, checked payload checksums, and run `pg_verifybackup` against the materialized cluster.

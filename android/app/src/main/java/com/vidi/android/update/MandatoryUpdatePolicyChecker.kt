@@ -13,13 +13,19 @@ import com.vidi.android.data.api.ApiClient
 internal object MandatoryUpdatePolicyChecker {
     private const val TAG = "MandatoryUpdatePolicy"
 
+    fun clearForUnenrollment(context: Context) {
+        val appContext = context.applicationContext
+        AppUpdatePolicyRepository(appContext).clearForUnenrollment()
+        MandatoryUpdateNotification.cancel(appContext)
+    }
+
     suspend fun refreshAndSync(
         context: Context,
         deviceId: String?,
     ) {
         val appContext = context.applicationContext
         if (deviceId.isNullOrBlank()) {
-            MandatoryUpdateNotification.cancel(appContext)
+            clearForUnenrollment(appContext)
             return
         }
 

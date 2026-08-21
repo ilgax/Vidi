@@ -98,7 +98,13 @@ func HandleMdmProfile(w http.ResponseWriter, r *http.Request) {
 
 	err := db.Pool.QueryRow(ctx,
 		`SELECT id, student_id, used_at, expires_at, pre_device_id, identity_p12
-		 FROM enrollment_tokens WHERE token = $1`, token,
+		 FROM enrollment_tokens WHERE token = $1
+		   AND EXISTS (
+			 SELECT 1 FROM users
+			 WHERE users.id = enrollment_tokens.student_id
+			   AND users.role = 'student'
+			   AND users.is_active = TRUE
+		   )`, token,
 	).Scan(&tokenID, &studentID, &usedAt, &expiresAt, &preDeviceID, &identityP12)
 	if err != nil {
 		http.Error(w, "invalid enrollment token", http.StatusNotFound)
@@ -152,10 +158,16 @@ func HandleMdmProfile(w http.ResponseWriter, r *http.Request) {
 
 	if err := db.Pool.QueryRow(ctx,
 		`UPDATE enrollment_tokens
-		 SET pre_device_id = COALESCE(pre_device_id, $2),
-		     identity_p12 = COALESCE(identity_p12, $3),
-		     reserved_at = COALESCE(reserved_at, $4)
+			 SET pre_device_id = COALESCE(pre_device_id, $2),
+			     identity_p12 = COALESCE(identity_p12, $3),
+			     reserved_at = COALESCE(reserved_at, $4)
 		 WHERE id = $1 AND used_at IS NULL AND expires_at > $4
+		   AND EXISTS (
+			 SELECT 1 FROM users
+			 WHERE users.id = enrollment_tokens.student_id
+			   AND users.role = 'student'
+			   AND users.is_active = TRUE
+		   )
 		 RETURNING pre_device_id, identity_p12`,
 		tokenID, candidateDeviceID, candidateP12, now,
 	).Scan(&preDeviceID, &identityP12); err != nil {
