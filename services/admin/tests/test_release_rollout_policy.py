@@ -236,10 +236,9 @@ def test_finalizer_is_the_only_release_metadata_writer_and_requires_convergence(
     assert "--single-transaction" in script
     assert "--set=release_tag=$release" in script
     assert "--set=version_code=$version_code" in script
-    assert "--command=$sql" in script
+    assert "printf '%s\\n' \"$sql\" | compose exec -T postgres" in script
+    assert "--command=$sql" not in script
     sql_write = script.split("psql_in_postgres \\\n", 1)[1]
-    helper = script.split("psql_in_postgres() {", 1)[1].split("\n}", 1)[0]
-    assert helper.index('sh "$@"') < helper.index('"--command=$sql"')
     assert "android_minimum_version_code" not in sql_write
     assert "jsonb_each" not in script
     assert "android_latest_release" in script
