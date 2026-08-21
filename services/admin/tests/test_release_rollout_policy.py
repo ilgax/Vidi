@@ -22,6 +22,12 @@ def _publish_play_internal_section(workflow: str) -> str:
     return workflow.split("  publish-play-internal:", 1)[1].split("  release:", 1)[0]
 
 
+def _deploy_production_section(workflow: str) -> str:
+    return workflow.split("  deploy-production:", 1)[1].split(
+        "  production-smoke:", 1
+    )[0]
+
+
 def test_android_source_version_uses_local_fallback_and_environment_overrides():
     gradle = ANDROID_GRADLE.read_text(encoding="utf-8")
 
@@ -109,7 +115,7 @@ def test_tagged_production_deployment_remains_enabled():
 
     assert "  deploy-production:" in workflow
     assert "environment: production" in workflow
-    assert "needs: [android-build, release]" in workflow
+    assert "needs: [android-build, release, publish-play-internal]" in workflow
     assert "  production-smoke:" in workflow
     assert "  signed-apk-acceptance:" in workflow
     assert "  release:" in workflow
@@ -142,6 +148,45 @@ def test_play_publish_is_opt_in_through_repository_variable():
     assert "needs: play-internal-gate" in publish
     assert "environment: play-internal" in publish
     assert "GOOGLE_PLAY_PUBLISHER_SERVICE_ACCOUNT_JSON" in publish
+
+
+def test_android_build_reports_play_mode_to_the_production_gate():
+    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    android_build = _android_build_section(workflow)
+
+    assert (
+        "play_publish_enabled: ${{ steps.play_aab_prerequisites.outputs.play_publish_enabled }}"
+        in android_build
+    )
+    prerequisites = android_build.split(
+        "      - name: Check Play AAB prerequisites", 1
+    )[1]
+    assert 'echo "play_publish_enabled=false" >> "$GITHUB_OUTPUT"' in prerequisites
+    assert 'echo "play_publish_enabled=true" >> "$GITHUB_OUTPUT"' in prerequisites
+
+
+def test_production_waits_for_play_or_explicitly_preserves_latest_when_disabled():
+    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    deploy = _deploy_production_section(workflow)
+
+    assert "needs: [android-build, release, publish-play-internal]" in deploy
+    assert "always()" in deploy
+    assert "needs.publish-play-internal.result == 'success'" in deploy
+    assert "needs.publish-play-internal.result == 'skipped'" in deploy
+    assert "needs.android-build.outputs.play_publish_enabled == 'false'" in deploy
+    assert (
+        "export ANDROID_LATEST_POLICY_READY='${{ needs.publish-play-internal.result == 'success' }}'"
+        in deploy
+    )
+
+    production_deploy = PRODUCTION_DEPLOY.read_text(encoding="utf-8")
+    health_gate = production_deploy.rindex(
+        "compose up -d --remove-orphans --wait --wait-timeout 180"
+    )
+    latest_write = production_deploy.index('persist_android_latest_settings "$release"')
+    assert health_gate < latest_write
+    assert 'android_latest_policy_ready="${ANDROID_LATEST_POLICY_READY:-false}"' in production_deploy
+    assert 'if [[ "$android_latest_policy_ready" == true ]]; then' in production_deploy
 
 
 def test_play_lane_is_not_bound_to_any_release_version():
@@ -188,7 +233,7 @@ def test_release_pipeline_parallel_shape():
     assert "android-build" not in release_header
 
     assert (
-        "  deploy-production:\n    name: Deploy production\n    needs: [android-build, release]"
+        "  deploy-production:\n    name: Deploy production\n    needs: [android-build, release, publish-play-internal]"
         in workflow
     )
 

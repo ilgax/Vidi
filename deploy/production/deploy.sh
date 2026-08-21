@@ -18,6 +18,19 @@ if ! android_latest_version_code="$(android_version_code_for_release "$release")
   exit 64
 fi
 
+# The release workflow sets this only after the matching Android artifact has
+# been published to the configured Play track. Keep direct/manual invocations
+# fail-safe: they may deploy the application, but must not advertise an
+# Android version that has not been confirmed installable.
+android_latest_policy_ready="${ANDROID_LATEST_POLICY_READY:-false}"
+case "$android_latest_policy_ready" in
+  true|false) ;;
+  *)
+    echo "ANDROID_LATEST_POLICY_READY must be true or false" >&2
+    exit 64
+    ;;
+esac
+
 if [[ ! -f .env ]]; then
   echo "Missing production .env in $repo_root" >&2
   exit 66
@@ -186,7 +199,12 @@ compose up --no-deps --force-recreate cert-init
 compose up -d --remove-orphans --wait --wait-timeout 180
 
 deployed_db_revision="$(current_db_revision)"
-persist_android_latest_settings "$release" "$android_latest_version_code"
+# This remains after the Compose health gate. The workflow passes true only
+# after Play publication succeeds; false keeps the last known Play-installable
+# version while allowing non-Android production services to deploy.
+if [[ "$android_latest_policy_ready" == true ]]; then
+  persist_android_latest_settings "$release" "$android_latest_version_code"
+fi
 persist_image_tag "$VIDI_IMAGE_TAG"
 persist_db_revision "$deployed_db_revision"
 printf '%s\n' "$release" >.deploy/active-release

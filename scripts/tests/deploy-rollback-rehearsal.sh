@@ -37,6 +37,9 @@ if [[ "$*" == *"jsonb_object_agg"* ]]; then
 fi
 
 if [[ "$*" == *"jsonb_each"* ]]; then
+  snapshot="$(sed -n 's/.*--set=snapshot=\([^ ]*\).*/\1/p' <<<"$*")"
+  test -n "$snapshot"
+  printf '%s\n' "$snapshot" >"$REHEARSAL_ANDROID_POLICY_STATE"
   exit 0
 fi
 
@@ -60,6 +63,7 @@ chmod +x "$fake_bin/docker" "$fake_bin/flock"
 
 set +e
 PATH="$fake_bin:$PATH" \
+  ANDROID_LATEST_POLICY_READY=true \
   REHEARSAL_COMMAND_LOG="$command_log" \
   REHEARSAL_DB_STATE="$db_state" \
   REHEARSAL_ANDROID_POLICY_STATE="$android_policy_state" \
