@@ -146,6 +146,8 @@ jobs:
               - 'services/mdm/init-db.sh'
               - 'services/proxy/**'
               - 'scripts/tests/deploy-rollback-rehearsal.sh'
+              - 'scripts/tests/test_android_version_code.sh'
+              - 'scripts/tests/deploy-android-policy-rehearsal.sh'
               - 'deploy/certbot-renewal-hook.sh'
               - 'deploy/production/**'
               - 'deploy/sync-proxy-certificates.sh'
@@ -497,9 +499,11 @@ jobs:
         run: |
           : > .env
           bash -n services/mdm/init-db.sh services/proxy/cert-init.sh
-          bash -n deploy/sync-proxy-certificates.sh deploy/certbot-renewal-hook.sh deploy/production/deploy.sh scripts/tests/deploy-rollback-rehearsal.sh deploy/load-deployed-image-tag.sh deploy/backup-watchdog.sh
-          shellcheck services/mdm/init-db.sh services/proxy/cert-init.sh deploy/sync-proxy-certificates.sh deploy/certbot-renewal-hook.sh deploy/production/deploy.sh scripts/tests/deploy-rollback-rehearsal.sh deploy/load-deployed-image-tag.sh deploy/backup-watchdog.sh
+          bash -n deploy/sync-proxy-certificates.sh deploy/certbot-renewal-hook.sh deploy/production/deploy.sh deploy/production/android-version-code.sh scripts/tests/deploy-rollback-rehearsal.sh scripts/tests/test_android_version_code.sh scripts/tests/deploy-android-policy-rehearsal.sh deploy/load-deployed-image-tag.sh deploy/backup-watchdog.sh
+          shellcheck services/mdm/init-db.sh services/proxy/cert-init.sh deploy/sync-proxy-certificates.sh deploy/certbot-renewal-hook.sh deploy/production/deploy.sh deploy/production/android-version-code.sh scripts/tests/deploy-rollback-rehearsal.sh scripts/tests/test_android_version_code.sh scripts/tests/deploy-android-policy-rehearsal.sh deploy/load-deployed-image-tag.sh deploy/backup-watchdog.sh
           bash scripts/tests/deploy-rollback-rehearsal.sh
+          bash scripts/tests/test_android_version_code.sh
+          bash scripts/tests/deploy-android-policy-rehearsal.sh
           docker compose config --quiet
           docker compose -f docker-compose.yml -f docker-compose.dev.yml config --quiet
 

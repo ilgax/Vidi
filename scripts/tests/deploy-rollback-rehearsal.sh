@@ -8,14 +8,17 @@ repo_dir="$work_dir/repo"
 fake_bin="$work_dir/bin"
 command_log="$work_dir/docker.log"
 db_state="$work_dir/db-revision"
+android_policy_state="$work_dir/android-policy"
 mkdir -p "$repo_dir/deploy/production" "$repo_dir/.deploy" "$fake_bin"
 
 cp deploy/production/deploy.sh "$repo_dir/deploy/production/deploy.sh"
+cp deploy/production/android-version-code.sh "$repo_dir/deploy/production/android-version-code.sh"
 : >"$repo_dir/.env"
 : >"$repo_dir/docker-compose.yml"
 printf 'v1.2.3\n' >"$repo_dir/.deploy/active-release"
 printf 'oldrev\n' >"$repo_dir/.deploy/db-revision"
 printf 'oldrev\n' >"$db_state"
+printf '{"android_latest_release":"v1.2.3","android_latest_version_code":1203}\n' >"$android_policy_state"
 
 cat >"$fake_bin/flock" <<'EOF'
 #!/usr/bin/env bash
@@ -27,6 +30,15 @@ cat >"$fake_bin/docker" <<'EOF'
 set -euo pipefail
 
 printf '%s|docker %s\n' "${VIDI_IMAGE_TAG:-unset}" "$*" >>"$REHEARSAL_COMMAND_LOG"
+
+if [[ "$*" == *"jsonb_object_agg"* ]]; then
+  cat "$REHEARSAL_ANDROID_POLICY_STATE"
+  exit 0
+fi
+
+if [[ "$*" == *"jsonb_each"* ]]; then
+  exit 0
+fi
 
 case "$*" in
   *"exec -T postgres"*)
@@ -50,6 +62,7 @@ set +e
 PATH="$fake_bin:$PATH" \
   REHEARSAL_COMMAND_LOG="$command_log" \
   REHEARSAL_DB_STATE="$db_state" \
+  REHEARSAL_ANDROID_POLICY_STATE="$android_policy_state" \
   bash "$repo_dir/deploy/production/deploy.sh" v2.0.0 \
   >"$work_dir/stdout.log" 2>"$work_dir/stderr.log"
 status=$?
@@ -80,5 +93,6 @@ test "$(<"$db_state")" = oldrev
 test "$(<"$repo_dir/.deploy/db-revision")" = oldrev
 test "$(<"$repo_dir/.deploy/active-release")" = v1.2.3
 grep -Fxq 'VIDI_IMAGE_TAG=1.2.3' "$repo_dir/.deploy/image-tag.env"
+test "$(<"$android_policy_state")" = '{"android_latest_release":"v1.2.3","android_latest_version_code":1203}'
 
 echo "Deployment rollback rehearsal completed without contacting production."

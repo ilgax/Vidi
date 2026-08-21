@@ -33,6 +33,7 @@
         <RouterLink v-if="effectiveRole === 'dev'" to="/teachers" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.teachers') }}</RouterLink>
         <RouterLink v-if="effectiveRole === 'dev'" to="/impersonate" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.impersonate') }}</RouterLink>
         <RouterLink v-if="effectiveRole === 'dev'" to="/metrics" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.metrics') }}</RouterLink>
+        <RouterLink v-if="effectiveRole === 'dev'" to="/android-updates" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.android_updates') }}</RouterLink>
         <RouterLink to="/students" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.students') }}</RouterLink>
         <RouterLink to="/tokens" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.tokens') }}</RouterLink>
         <RouterLink to="/alerts" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.alerts') }}</RouterLink>

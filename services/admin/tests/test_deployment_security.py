@@ -546,7 +546,7 @@ def test_proxy_routes_teacher_apis_to_their_owning_services():
     proxy = PROXY_CONFIG.read_text(encoding="utf-8")
 
     core_routes = proxy.split(
-        "location ~ ^/api/teacher/(devices|blocks|app-blocking|categories|alerts|maintenance)(?:/|$)",
+        "location ~ ^/api/teacher/(devices|blocks|app-blocking|categories|alerts|maintenance|android-update-policy)(?:/|$)",
         1,
     )[1].split("}", 1)[0]
     admin_routes = proxy.split("location /api/teacher", 1)[1].split("}", 1)[0]
@@ -622,7 +622,8 @@ def test_tagged_release_requires_signed_production_android_artifact():
     assert '.orElse("1.1.1")' in gradle
     assert ".orElse(1101)" in gradle
     assert "${GITHUB_REF_NAME#v}" in workflow
-    assert "version_code=$((major * 1000 + minor * 100 + patch))" in workflow
+    assert "source deploy/production/android-version-code.sh" in workflow
+    assert "android_version_code_for_version" in workflow
     assert 'grep -Fq "versionCode = ${VERSION_CODE}"' not in workflow
     assert 'grep -Fq "versionName = \\"${VERSION}\\""' not in workflow
     assert "VIDI_VERSION_NAME: ${{ steps.version.outputs.version }}" in workflow

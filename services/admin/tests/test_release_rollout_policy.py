@@ -3,6 +3,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RELEASE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
 ANDROID_GRADLE = REPO_ROOT / "android" / "app" / "build.gradle.kts"
+ANDROID_VERSION_HELPER = REPO_ROOT / "deploy" / "production" / "android-version-code.sh"
+PRODUCTION_DEPLOY = REPO_ROOT / "deploy" / "production" / "deploy.sh"
+COMPOSE_FILE = REPO_ROOT / "docker-compose.yml"
 
 
 def _android_build_section(workflow: str) -> str:
@@ -48,6 +51,33 @@ def test_release_tag_injects_version_into_apk_and_aab_builds():
 
     assert 'grep -Fq "versionCode = ${VERSION_CODE}"' not in workflow
     assert 'grep -Fq "versionName = \\"${VERSION}\\""' not in workflow
+
+
+def test_android_version_code_rule_is_shared_with_production_deployment():
+    helper = ANDROID_VERSION_HELPER.read_text(encoding="utf-8")
+    deploy = PRODUCTION_DEPLOY.read_text(encoding="utf-8")
+    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+
+    assert "major * 1000 + minor * 100 + patch" in helper
+    assert "source deploy/production/android-version-code.sh" in workflow
+    assert "android_version_code_for_version" in workflow
+    assert 'source "$repo_root/deploy/production/android-version-code.sh"' in deploy
+    assert "android_version_code_for_release" in deploy
+    assert "deploy/production/android-version-code.sh" in workflow.split(
+        "name: Deploy production", 1
+    )[1]
+
+
+def test_android_update_policy_is_not_an_operator_environment_setting():
+    compose = COMPOSE_FILE.read_text(encoding="utf-8")
+    env_example = (REPO_ROOT / "docs" / ".env.example").read_text(encoding="utf-8")
+    play_setup = (REPO_ROOT / "docs" / "google-play-setup.md").read_text(encoding="utf-8")
+
+    for source in (compose, env_example, play_setup):
+        assert "ANDROID_LATEST_VERSION_CODE" not in source
+        assert "ANDROID_MINIMUM_VERSION_CODE" not in source
+    assert "system_settings" in play_setup
+    assert "Android Updates" in play_setup
 
 
 def test_release_artifact_verification_uses_tag_derived_metadata():
