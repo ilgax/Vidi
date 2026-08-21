@@ -56,7 +56,7 @@ psql_in_postgres() {
   shift
   # SQL containing psql variables must be read by psql from stdin so psql can
   # interpolate tokens such as :'release_tag' before sending SQL to PostgreSQL.
-  # The broken shape was: sh "$@" "--command=$sql". Do not reintroduce it.
+  # Do not pass parameterized SQL through psql's command-string option.
   # shellcheck disable=SC2016
   printf '%s\n' "$sql" | compose exec -T postgres sh -c \
     'psql --single-transaction --set=ON_ERROR_STOP=1 --tuples-only --no-align --username="$POSTGRES_USER" --dbname="$POSTGRES_DB" "$@"' \
