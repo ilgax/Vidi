@@ -18,11 +18,7 @@ type androidUpdatePolicySetRequest struct {
 }
 
 func androidUpdatePolicyManagementResponseFor(settings androidUpdatePolicySettings) androidUpdatePolicyManagementResponse {
-	return androidUpdatePolicyManagementResponse{
-		LatestRelease:      settings.LatestRelease,
-		LatestVersionCode:  settings.LatestVersionCode,
-		MinimumVersionCode: settings.MinimumVersionCode,
-	}
+	return androidUpdatePolicyManagementResponse(settings)
 }
 
 // HandleTeacherGetAndroidUpdatePolicy returns deployment-owned latest metadata
