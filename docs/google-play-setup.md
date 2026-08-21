@@ -144,13 +144,15 @@ PLAY_INTEGRITY_CREDENTIALS_JSON_BASE64=<production secret value>
 ```
 
 Android version policy is not configured in `.env`. When Play publication is
-enabled, the release workflow waits for the matching AAB to succeed on the
-Internal Testing track before running the health-gated production deployment;
-only then does `deploy.sh` write the release name and canonical Android version
-code to `system_settings`. For example, a healthy `v1.1.2` deployment records
-`v1.1.2` / `1102`. If Play publication is disabled, production deployment still
-proceeds but Android latest metadata remains at the last known Play-installable
-release. A failed deployment and its rollback do not advance that metadata.
+enabled, the release workflow publishes the matching AAB to the Internal
+Testing track in parallel with the health-gated production deployment. Only the
+finalization step, after Play publication and the public production smoke gate
+succeed and `.deploy/active-release` matches, writes the release name and
+canonical Android version code to
+`system_settings`. For example, a healthy `v1.1.2` release records `v1.1.2` /
+`1102`. If Play publication is disabled, production deployment still proceeds
+but Android latest metadata remains at the last known Play-installable release.
+A failed deployment or Play publication does not advance that metadata.
 
 The minimum supported version is changed live by a `dev` user in the dashboard's
 **Android Updates** section. It defaults to `0`, which disables mandatory

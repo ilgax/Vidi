@@ -147,14 +147,17 @@ jobs:
           bash -n deploy/certbot-renewal-hook.sh
           bash -n deploy/production/deploy.sh
           bash -n deploy/production/android-version-code.sh
+          bash -n deploy/production/finalize-android-release.sh
           bash -n scripts/tests/backup-integration.sh
           bash -n scripts/tests/deploy-rollback-rehearsal.sh
           bash -n scripts/tests/test_android_version_code.sh
           bash -n scripts/tests/deploy-android-policy-rehearsal.sh
+          bash -n scripts/tests/finalize-android-release-rehearsal.sh
           bash scripts/tests/test_backupctl.sh
           bash scripts/tests/test_android_version_code.sh
           bash scripts/tests/deploy-rollback-rehearsal.sh
           bash scripts/tests/deploy-android-policy-rehearsal.sh
+          bash scripts/tests/finalize-android-release-rehearsal.sh
           docker compose config --quiet
           docker compose -f deploy/backup-verifier.compose.yml config --quiet
           docker compose -f deploy/backup-recovery.compose.yml config --quiet
@@ -470,7 +473,7 @@ jobs:
 
   play-internal-gate:
     name: Gate Play Internal Testing publication
-    needs: [verification, android-build, release]
+    needs: [verification, android-build]
     if: >-
       ${{ always() && startsWith(github.ref, 'refs/tags/v')
           && needs.android-build.outputs.aab_available == 'true' }}
@@ -478,17 +481,15 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Require verification, image build, and Play AAB
+      - name: Require verification and Play AAB
         env:
           VERIFICATION_RESULT: ${{ needs.verification.result }}
           ANDROID_RESULT: ${{ needs.android-build.result }}
-          RELEASE_RESULT: ${{ needs.release.result }}
           AAB_AVAILABLE: ${{ needs.android-build.outputs.aab_available }}
         run: |
           set -euo pipefail
           test "$VERIFICATION_RESULT" = success
           test "$ANDROID_RESULT" = success
-          test "$RELEASE_RESULT" = success
           test "$AAB_AVAILABLE" = true
 
   publish-play-internal:
@@ -586,8 +587,8 @@ jobs:
 
   publish-github-release:
     name: Publish GitHub release
-    needs: [android-build, release, signed-apk-acceptance]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/tags/' }}
+    needs: [android-build, release, signed-apk-acceptance, finalize-production-release]
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: [self-hosted, Linux, X64, vidi-light]
     environment: release-publication
     permissions:
@@ -618,18 +619,8 @@ jobs:
 
   deploy-production:
     name: Deploy production
-    needs: [android-build, release, publish-play-internal]
-    if: >-
-      ${{ always() && startsWith(github.ref, 'refs/tags/v')
-          && needs.android-build.result == 'success'
-          && needs.release.result == 'success'
-          && (
-            needs.publish-play-internal.result == 'success'
-            || (
-              needs.android-build.outputs.play_publish_enabled == 'false'
-              && needs.publish-play-internal.result == 'skipped'
-            )
-          ) }}
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: [self-hosted, Linux, X64, vidi-medium]
     environment: production
     concurrency:
@@ -645,7 +636,7 @@ jobs:
           username: ${{ secrets.PRODUCTION_USER }}
           key: ${{ secrets.PRODUCTION_SSH_KEY }}
           fingerprint: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
-          source: "docker-compose.yml,deploy/production/deploy.sh,deploy/production/android-version-code.sh,deploy/postgres/pg_hba.conf,deploy/sync-proxy-certificates.sh,deploy/certbot-renewal-hook.sh"
+          source: "docker-compose.yml,deploy/production/deploy.sh,deploy/production/finalize-android-release.sh,deploy/production/android-version-code.sh,deploy/postgres/pg_hba.conf,deploy/sync-proxy-certificates.sh,deploy/certbot-renewal-hook.sh"
           target: /opt/vidi
 
       - name: Deploy the published release
@@ -657,8 +648,58 @@ jobs:
           fingerprint: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
           script: |
             cd /opt/vidi
-            export ANDROID_LATEST_POLICY_READY='${{ needs.publish-play-internal.result == 'success' }}'
             bash ./deploy/production/deploy.sh '${{ github.ref_name }}'
+
+  finalize-production-release:
+    name: Finalize production release
+    needs: [android-build, production-smoke, publish-play-internal]
+    if: >-
+      ${{ always() && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: [self-hosted, Linux, X64, vidi-light]
+    environment: production
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: Require converged release branches
+        id: convergence
+        env:
+          ANDROID_BUILD_RESULT: ${{ needs.android-build.result }}
+          PRODUCTION_SMOKE_RESULT: ${{ needs.production-smoke.result }}
+          PLAY_RESULT: ${{ needs.publish-play-internal.result }}
+          PLAY_PUBLISH_ENABLED: ${{ needs.android-build.outputs.play_publish_enabled }}
+        run: |
+          set -euo pipefail
+          if [[ "$PRODUCTION_SMOKE_RESULT" != success ]]; then
+            echo "Public production smoke checks did not succeed; Android latest metadata remains unchanged." >&2
+            exit 1
+          fi
+          if [[ "$PLAY_PUBLISH_ENABLED" == false ]]; then
+            test "$ANDROID_BUILD_RESULT" = success
+            test "$PLAY_RESULT" = skipped
+            test "$PRODUCTION_SMOKE_RESULT" = success
+            echo "finalize_android=false" >> "$GITHUB_OUTPUT"
+            echo "Play publication is disabled; leaving Android latest metadata unchanged." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          test "$ANDROID_BUILD_RESULT" = success
+          test "$PLAY_RESULT" = success
+          test "$PRODUCTION_SMOKE_RESULT" = success
+          echo "finalize_android=true" >> "$GITHUB_OUTPUT"
+
+      - name: Advance Android latest-version metadata
+        if: steps.convergence.outputs.finalize_android == 'true'
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ secrets.PRODUCTION_HOST }}
+          username: ${{ secrets.PRODUCTION_USER }}
+          key: ${{ secrets.PRODUCTION_SSH_KEY }}
+          fingerprint: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
+          script: |
+            cd /opt/vidi
+            bash ./deploy/production/finalize-android-release.sh '${{ github.ref_name }}'
 
   production-smoke:
     name: Public production smoke checks
@@ -703,7 +744,7 @@ jobs:
 
   signed-apk-acceptance:
     name: Manual signed APK acceptance
-    needs: production-smoke
+    needs: finalize-production-release
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: [self-hosted, Linux, X64, vidi-light]
     environment: signed-apk-acceptance

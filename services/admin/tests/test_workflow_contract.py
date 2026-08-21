@@ -209,7 +209,49 @@ class WorkflowContractTests(TestCase):
         self.assertIn("signed-apk-acceptance", RELEASE)
         self.assertIn("production-smoke", RELEASE)
         self.assertIn("cancel-in-progress: false", RELEASE)
-        self.assertIn("github.ref == 'refs/tags/'", RELEASE)
+        self.assertIn("startsWith(github.ref, 'refs/tags/v')", RELEASE)
+
+    def test_release_finalization_waits_for_public_smoke(self):
+        finalizer = _section(
+            RELEASE, "  finalize-production-release:\n", "  production-smoke:\n"
+        )
+        smoke = _section(
+            RELEASE, "  production-smoke:\n", "  signed-apk-acceptance:\n"
+        )
+        signed_acceptance = _section(
+            RELEASE, "  signed-apk-acceptance:\n", "  publish-github-release:\n"
+        )
+        deploy = _section(
+            RELEASE, "  deploy-production:\n", "  finalize-production-release:\n"
+        )
+
+        self.assertIn(
+            "needs: [android-build, production-smoke, publish-play-internal]",
+            finalizer,
+        )
+        self.assertIn("needs: deploy-production", smoke)
+        self.assertIn('[[ "$PRODUCTION_SMOKE_RESULT" != success ]]', finalizer)
+        self.assertNotIn("DEPLOY_RESULT", finalizer)
+        self.assertNotIn("needs.deploy-production.result", finalizer)
+        self.assertIn("needs: finalize-production-release", signed_acceptance)
+        self.assertIn(
+            "needs: [android-build, release, signed-apk-acceptance, finalize-production-release]",
+            RELEASE,
+        )
+
+        # The Play and Docker/server lanes start independently and only meet at
+        # finalization after the public production gate has completed.
+        self.assertIn("needs: [verification, android-build]", RELEASE)
+        self.assertIn("  release:\n    needs: verification", RELEASE)
+        self.assertIn("needs: release", deploy)
+        self.assertNotIn("publish-play-internal", deploy)
+
+        # Play-disabled releases remain successful no-ops only after healthy
+        # public smoke checks; they are not treated as Play publication.
+        self.assertIn('PLAY_PUBLISH_ENABLED" == false', finalizer)
+        self.assertIn('test "$PLAY_RESULT" = skipped', finalizer)
+        self.assertIn('test "$PRODUCTION_SMOKE_RESULT" = success', finalizer)
+        self.assertIn("finalize_android=false", finalizer)
 
 
 if __name__ == "__main__":

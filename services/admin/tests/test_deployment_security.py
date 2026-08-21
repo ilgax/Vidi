@@ -183,6 +183,9 @@ def test_proxy_runs_unprivileged_with_isolated_tls_material():
     assert "EXPOSE 8080 8443" in ci_dockerfile
     assert 'user: "101:101"' in proxy_service
     assert "read_only: true" in proxy_service
+    assert "/etc/nginx/conf.d:size=1m,mode=0755,uid=101,gid=101" in proxy_service
+    assert "/etc/nginx/templates/default.conf.template" in dockerfile
+    assert "/etc/nginx/conf.d" not in dockerfile
     assert '      - "80:8080"' in proxy_service
     assert '      - "443:8443"' in proxy_service
     assert "      - ALL" in proxy_service
@@ -572,6 +575,32 @@ def test_proxy_healthcheck_does_not_require_public_tls():
     assert "http://127.0.0.1:8080/healthz" in proxy_service
 
 
+def test_proxy_template_rendering_has_a_bounded_readonly_runtime_contract():
+    compose = COMPOSE_FILE.read_text(encoding="utf-8")
+    dockerfile = PROXY_DOCKERFILE.read_text(encoding="utf-8")
+    ci_dockerfile = PROXY_CI_DOCKERFILE.read_text(encoding="utf-8")
+    proxy_config = PROXY_CONFIG.read_text(encoding="utf-8")
+    proxy_service = compose.split("\n  proxy:\n", 1)[1].split("\n  backup:\n", 1)[0]
+
+    assert "read_only: true" in proxy_service
+    assert "      - /tmp:size=32m,mode=1777\n" in proxy_service
+    assert (
+        "      - /etc/nginx/conf.d:size=1m,mode=0755,uid=101,gid=101\n"
+        in proxy_service
+    )
+    assert "default.conf.template" in dockerfile
+    assert "default.conf.template" in ci_dockerfile
+    assert "DNS_PROXY_AUTH_KEY" in proxy_service
+    assert 'proxy_set_header X-Vidi-Proxy-Auth "${DNS_PROXY_AUTH_KEY}";' in proxy_config
+    assert "ci-dns-proxy-auth-key" not in dockerfile
+    assert "ci-dns-proxy-auth-key" not in proxy_config
+    assert (
+        'test: ["CMD-SHELL", "wget --spider -q '
+        'http://127.0.0.1:8080/healthz || exit 1"]'
+        in proxy_service
+    )
+
+
 def test_tagged_release_requires_signed_production_android_artifact():
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
     smoke = workflow.split("production-smoke:", 1)[1].split(
@@ -604,12 +633,24 @@ def test_tagged_release_requires_signed_production_android_artifact():
     assert "android/app/build/outputs/apk/release/app-release.apk" in workflow
     assert "  android-build:\n    needs: verification" in workflow
     assert "  release:\n    needs: verification" in workflow
-    # deploy-production waits for the Android artifact, images, and Play gate.
+    # Server deployment is independent; finalization is the convergence point.
     assert (
-        "  deploy-production:\n    name: Deploy production\n    needs: [android-build, release, publish-play-internal]"
+        "  deploy-production:\n    name: Deploy production\n    needs: release"
         in workflow
     )
-    assert "needs: [android-build, release, signed-apk-acceptance]" in workflow
+    assert (
+        "  finalize-production-release:\n"
+        "    name: Finalize production release\n"
+        "    needs: [android-build, production-smoke, publish-play-internal]"
+        in workflow
+    )
+    finalizer = workflow.split("  finalize-production-release:", 1)[1].split(
+        "  production-smoke:", 1
+    )[0]
+    assert '[[ "$PRODUCTION_SMOKE_RESULT" != success ]]' in finalizer
+    assert 'test "$PRODUCTION_SMOKE_RESULT" = success' in finalizer
+    assert "DEPLOY_RESULT" not in finalizer
+    assert "needs.deploy-production.result" not in finalizer
     assert "environment: production" in workflow
     assert "environment: release-publication" in workflow
     assert "ANDROID_KEYSTORE_PATH" in gradle
@@ -718,7 +759,7 @@ def test_tagged_release_verifies_every_module_before_signing_or_publication():
         not in workflow.split("  release:\n", 1)[1].split("    runs-on:", 1)[0]
     )
     assert (
-        "  deploy-production:\n    name: Deploy production\n    needs: [android-build, release, publish-play-internal]"
+        "  deploy-production:\n    name: Deploy production\n    needs: release"
         in workflow
     )
 
@@ -734,11 +775,11 @@ def test_tagged_release_verifies_every_module_before_signing_or_publication():
         in workflow
     )
     assert (
-        "  signed-apk-acceptance:\n    name: Manual signed APK acceptance\n    needs: production-smoke"
+        "  signed-apk-acceptance:\n    name: Manual signed APK acceptance\n    needs: finalize-production-release"
         in workflow
     )
     assert (
-        "  publish-github-release:\n    name: Publish GitHub release\n    needs: [android-build, release, signed-apk-acceptance]"
+        "  publish-github-release:\n    name: Publish GitHub release\n    needs: [android-build, release, signed-apk-acceptance, finalize-production-release]"
         in workflow
     )
     assert "needs: publish-github-release" not in workflow
