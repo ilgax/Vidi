@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Advertise a Play-published Android release after its application deployment
-# has completed the production health gate.
+# has completed the public production smoke gate.
 set -Eeuo pipefail
 
 release="${1:?usage: finalize-android-release.sh vX.Y.Z}"
@@ -54,12 +54,13 @@ compose() {
 psql_in_postgres() {
   local sql=$1
   shift
-  # Keep every --set argument before --command. psql expands variables while
-  # parsing the command, so reversing this order leaves placeholders literal.
+  # SQL containing psql variables must be read by psql from stdin so psql can
+  # interpolate tokens such as :'release_tag' before sending SQL to PostgreSQL.
+  # The broken shape was: sh "$@" "--command=$sql". Do not reintroduce it.
   # shellcheck disable=SC2016
-  compose exec -T postgres sh -c \
+  printf '%s\n' "$sql" | compose exec -T postgres sh -c \
     'psql --single-transaction --set=ON_ERROR_STOP=1 --tuples-only --no-align --username="$POSTGRES_USER" --dbname="$POSTGRES_DB" "$@"' \
-    sh "$@" "--command=$sql"
+    sh "$@"
 }
 
 # This is the only release-owned write to Android latest-version metadata.
