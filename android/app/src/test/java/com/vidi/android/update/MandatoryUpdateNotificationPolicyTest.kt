@@ -106,6 +106,34 @@ class MandatoryUpdateNotificationPolicyTest {
         assertFalse(source.contains("play.google.com/store/apps/details"))
     }
 
+    @Test
+    fun authoritativeUnenrollmentClearsCachedPolicyAndCoordinatorState() {
+        val cache = appSource(
+            "app/src/main/java/com/vidi/android/update/AppUpdatePolicyCache.kt",
+        )
+        val coordinator = appSource(
+            "app/src/main/java/com/vidi/android/update/AppUpdateCoordinator.kt",
+        )
+        val heartbeat = appSource(
+            "app/src/main/java/com/vidi/android/worker/HeartbeatWorker.kt",
+        )
+        val activity = appSource("app/src/main/java/com/vidi/android/MainActivity.kt")
+
+        assertTrue(cache.contains("POLICY_REFRESH_ATTEMPT_KEY"))
+        assertTrue(cache.contains("FLEXIBLE_SUPPRESSED_UNTIL_KEY"))
+        assertTrue(coordinator.contains("policyRepository.clearForUnenrollment()"))
+        assertTrue(coordinator.contains("MandatoryUpdateNotification.cancel"))
+        assertTrue(coordinator.contains("installFlowGeneration != policyGeneration"))
+        assertTrue(heartbeat.contains("CheckinOutcome.DEVICE_REMOVED"))
+        assertTrue(heartbeat.contains("clearForUnenrollment(applicationContext)"))
+        assertTrue(activity.contains("hasEnrolledDeviceIdentity"))
+        assertTrue(activity.contains("appUpdateCoordinator.clearForUnenrollment()"))
+        assertTrue(
+            activity.indexOf("if (!hasEnrolledDeviceIdentity") <
+                activity.indexOf("if (startupLockAction(lockState, ZonedDateTime.now())"),
+        )
+    }
+
     private fun notificationRequired(
         current: Long,
         latest: Long?,
@@ -133,5 +161,17 @@ class MandatoryUpdateNotificationPolicyTest {
             current = current.parentFile ?: return@repeat
         }
         error("Android notification source not found")
+    }
+
+    private fun appSource(relativePath: String): String {
+        var current = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(10) {
+            val direct = File(current, relativePath)
+            if (direct.isFile) return direct.readText()
+            val nested = File(current, "android/$relativePath")
+            if (nested.isFile) return nested.readText()
+            current = current.parentFile ?: return@repeat
+        }
+        error("Android source not found: $relativePath")
     }
 }

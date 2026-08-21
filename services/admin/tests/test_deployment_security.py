@@ -1,4 +1,7 @@
+import os
 import re
+import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -34,6 +37,8 @@ BACKUP_VERIFIER_COMPOSE = REPO_ROOT / "deploy" / "backup-verifier.compose.yml"
 BACKUP_RECOVERY_COMPOSE = REPO_ROOT / "deploy" / "backup-recovery.compose.yml"
 BACKUP_INTEGRATION_COMPOSE = REPO_ROOT / "scripts" / "tests" / "backup-compose.yml"
 BACKUP_VERIFY_SCRIPT = REPO_ROOT / "deploy" / "verify-backup.sh"
+IMAGE_TAG_LOADER = REPO_ROOT / "deploy" / "load-deployed-image-tag.sh"
+BACKUP_WATCHDOG_SCRIPT = REPO_ROOT / "deploy" / "backup-watchdog.sh"
 POSTGRES_HBA = REPO_ROOT / "deploy" / "postgres" / "pg_hba.conf"
 BACKUP_RUNBOOK = REPO_ROOT / "docs" / "backup-recovery.md"
 CERT_SYNC_SCRIPT = REPO_ROOT / "deploy" / "sync-proxy-certificates.sh"
@@ -117,6 +122,25 @@ def test_proxy_uses_production_domains_and_certificate_paths():
     assert "ssl_certificate /etc/nginx/tls/fullchain.pem;" in proxy
     assert "ssl_certificate_key /etc/nginx/tls/privkey.pem;" in proxy
     assert "/etc/letsencrypt" not in proxy
+
+
+def test_dns_certificate_assertions_require_authenticated_proxy_provenance():
+    compose = COMPOSE_FILE.read_text(encoding="utf-8")
+    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    env_example = (REPO_ROOT / "docs" / ".env.example").read_text(encoding="utf-8")
+    dns = compose.split("\n  dns:\n", 1)[1].split("\n  mdm-init:\n", 1)[0]
+    panel = proxy.split("    server_name panel.umitylmz.com;", 1)[1].split(
+        "    server_name mdm.umitylmz.com;", 1
+    )[0]
+    mdm = proxy.split("    server_name mdm.umitylmz.com;", 1)[1]
+
+    assert "DNS_PROXY_AUTH_KEY: ${DNS_PROXY_AUTH_KEY:?DNS_PROXY_AUTH_KEY is required}" in dns
+    assert "ports:" not in dns
+    assert "proxy_set_header X-Vidi-Proxy-Auth \"${DNS_PROXY_AUTH_KEY}\";" in mdm
+    assert 'proxy_set_header X-Vidi-Proxy-Auth "";' in panel
+    assert 'proxy_set_header X-Vidi-Client-Cert "";' in panel
+    assert "DNS_PROXY_AUTH_KEY=" in env_example
+
 
 
 def test_core_websocket_origin_contract_has_production_default_and_dev_override():
@@ -855,7 +879,9 @@ def test_backup_systemd_schedule_is_bounded_persistent_and_serialized():
     assert "StartLimitBurst=3" in service
     assert "OnCalendar=*-*-* 00,06,12,18:15:00 UTC" in timer
     assert "Persistent=true" in timer
-    assert "backupctl freshness 25200" in watchdog
+    watchdog_script = BACKUP_WATCHDOG_SCRIPT.read_text(encoding="utf-8")
+    assert "ExecStart=/usr/bin/bash /opt/vidi/deploy/backup-watchdog.sh" in watchdog
+    assert "backupctl freshness 25200" in watchdog_script
 
 
 def test_r2_retention_policy_matches_recovery_contract():
@@ -909,3 +935,95 @@ def test_backup_verifier_and_recovery_runbook_match_restore_contract():
     assert "recovered-postgres:/postgres-data" in recovery
     assert "Reissue public TLS certificates" in runbook
     assert "Rotate production R2 writer credentials" in runbook
+
+
+def test_scheduled_backup_verification_resolves_a_pinned_tag_before_compose():
+    loader = IMAGE_TAG_LOADER.read_text(encoding="utf-8")
+    verify = BACKUP_VERIFY_SCRIPT.read_text(encoding="utf-8")
+    watchdog = BACKUP_WATCHDOG_SCRIPT.read_text(encoding="utf-8")
+    recovery = BACKUP_RECOVERY_COMPOSE.read_text(encoding="utf-8")
+    verifier = BACKUP_VERIFIER_COMPOSE.read_text(encoding="utf-8")
+    verify_service = (SYSTEMD_DIR / "vidi-backup-verify.service").read_text(
+        encoding="utf-8"
+    )
+    watchdog_service = (SYSTEMD_DIR / "vidi-backup-watchdog.service").read_text(
+        encoding="utf-8"
+    )
+
+    assert '"latest"' in loader
+    assert "VIDI_IMAGE_TAG=latest" not in recovery
+    assert "${VIDI_IMAGE_TAG:?VIDI_IMAGE_TAG is required}" in recovery
+    assert "${VIDI_IMAGE_TAG:?VIDI_IMAGE_TAG is required}" in verifier
+    assert "load-deployed-image-tag.sh" in verify
+    assert "load-deployed-image-tag.sh" in watchdog
+    assert 'docker compose --env-file "$VIDI_DEPLOYMENT_ENV_FILE"' in verify
+    assert "--env-file .env" in watchdog
+    assert "Environment=VIDI_DEPLOYMENT_ENV_FILE=/opt/vidi/.deploy/image-tag.env" in verify_service
+    assert "Environment=VIDI_DEPLOYMENT_ENV_FILE=/opt/vidi/.deploy/image-tag.env" in watchdog_service
+    assert "--env-file /opt/vidi/.deploy/image-tag.env" in verify_service
+
+    with tempfile.TemporaryDirectory() as temp_dir:
+        temp = Path(temp_dir)
+        tag_file = temp / "image-tag.env"
+        tag_file.write_text("VIDI_IMAGE_TAG=1.2.3\n", encoding="utf-8")
+        compose_file = temp / "compose.yml"
+        compose_file.write_text("services: {}\n", encoding="utf-8")
+        log_file = temp / "docker.log"
+        fake_bin = temp / "bin"
+        fake_bin.mkdir()
+        fake_docker = fake_bin / "docker"
+        fake_docker.write_text(
+            "#!/usr/bin/env bash\n"
+            "printf '%s\\n' \"$*\" >> \"$FAKE_DOCKER_LOG\"\n",
+            encoding="utf-8",
+        )
+        fake_docker.chmod(0o755)
+        env = os.environ.copy()
+        env.update(
+            {
+                "PATH": f"{fake_bin}:{env['PATH']}",
+                "FAKE_DOCKER_LOG": str(log_file),
+                "VIDI_DEPLOYMENT_ENV_FILE": str(tag_file),
+                "BACKUP_VERIFY_COMPOSE_FILE": str(compose_file),
+            }
+        )
+        result = subprocess.run(
+            ["bash", str(BACKUP_VERIFY_SCRIPT)],
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        calls = log_file.read_text(encoding="utf-8").splitlines()
+        assert calls
+        assert all(f"--env-file {tag_file}" in call for call in calls)
+
+        bad_tag = temp / "bad-image-tag.env"
+        bad_tag.write_text("VIDI_IMAGE_TAG=latest\n", encoding="utf-8")
+        bad_env = {**env, "VIDI_DEPLOYMENT_ENV_FILE": str(bad_tag)}
+        rejected = subprocess.run(
+            ["bash", str(BACKUP_VERIFY_SCRIPT)],
+            cwd=REPO_ROOT,
+            env=bad_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert rejected.returncode != 0
+        assert "mutable deployed image tag" in rejected.stderr
+
+        missing_tag = temp / "missing-image-tag.env"
+        missing_tag.write_text("OTHER=value\n", encoding="utf-8")
+        missing_env = {**env, "VIDI_DEPLOYMENT_ENV_FILE": str(missing_tag)}
+        missing = subprocess.run(
+            ["bash", str(BACKUP_VERIFY_SCRIPT)],
+            cwd=REPO_ROOT,
+            env=missing_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert missing.returncode != 0
+        assert "must contain exactly one VIDI_IMAGE_TAG" in missing.stderr

@@ -92,6 +92,8 @@ class AppUpdateCoordinator(
     private var lastPlayCheckAt = 0L
     private var closed = false
     private var policyJob: Job? = null
+    private var policyGeneration = 0L
+    private var installFlowGeneration = 0L
 
     private val installStateListener = InstallStateUpdatedListener { installState ->
         handleInstallState(installState)
@@ -120,6 +122,31 @@ class AppUpdateCoordinator(
             activeUpdateType = null
         }
         refreshPolicy(allowImmediateStart = true)
+    }
+
+    /**
+     * Removes every update side effect owned by an enrollment that no longer
+     * exists. The generation guard prevents a late network/Play callback from
+     * reintroducing a gate into the setup UI.
+     */
+    fun clearForUnenrollment() {
+        if (closed) return
+        policyGeneration += 1
+        policyJob?.cancel()
+        policyJob = null
+        policyRequestInFlight = false
+        playInfoRequestInFlight = false
+        policy = null
+        requirement = UpdateRequirement.NONE
+        flexibleFlowStarted = false
+        immediateFlowStarted = false
+        immediateFlowCanceled = false
+        activeUpdateType = null
+        pendingFlexibleInfo = null
+        lastPlayCheckAt = 0L
+        policyRepository.clearForUnenrollment()
+        MandatoryUpdateNotification.cancel(applicationContext)
+        _state.value = AppUpdateUiState()
     }
 
     /** Starts a user-approved flexible Play flow; the UI never touches Play APIs directly. */
@@ -239,8 +266,9 @@ class AppUpdateCoordinator(
     }
 
     private fun refreshPolicy(allowImmediateStart: Boolean) {
+        val generation = policyGeneration
         val cachedPolicy = policyRepository.cachedPolicy()
-        cachedPolicy?.let { applyPolicy(it, allowImmediateStart) }
+        cachedPolicy?.let { applyPolicy(it, allowImmediateStart, generation) }
 
         if (policyRequestInFlight) return
         policyRequestInFlight = true
@@ -248,19 +276,26 @@ class AppUpdateCoordinator(
         policyJob = scope.launch(Dispatchers.IO) {
             val refreshedPolicy = policyRepository.refreshIfDue().policy
             withContext(Dispatchers.Main.immediate) {
+                if (generation != policyGeneration || closed) return@withContext
                 policyRequestInFlight = false
                 // A null result is meaningful: it represents disabled policy,
                 // malformed data without a valid cache, or a failed request
                 // without a valid cache. Apply it so stale notifications are
                 // reconciled deterministically, matching the old foreground
                 // fail-safe behavior.
-                applyPolicy(refreshedPolicy, allowImmediateStart)
+                applyPolicy(refreshedPolicy, allowImmediateStart, generation)
             }
         }
     }
 
-    private fun applyPolicy(newPolicy: AppUpdatePolicy?, allowImmediateStart: Boolean) {
+    private fun applyPolicy(
+        newPolicy: AppUpdatePolicy?,
+        allowImmediateStart: Boolean,
+        generation: Long,
+    ) {
+        if (generation != policyGeneration || closed) return
         policy = newPolicy
+        installFlowGeneration = generation
         requirement = decideUpdateRequirement(
             currentVersionCode = BuildConfig.VERSION_CODE.toLong(),
             policy = newPolicy,
@@ -284,25 +319,30 @@ class AppUpdateCoordinator(
             },
             diagnostic = null,
         )
-        checkPlayInfo(allowImmediateStart)
+        checkPlayInfo(allowImmediateStart, generation)
     }
 
-    private fun checkPlayInfo(allowImmediateStart: Boolean) {
+    private fun checkPlayInfo(
+        allowImmediateStart: Boolean,
+        generation: Long = policyGeneration,
+    ) {
         if (closed || playInfoRequestInFlight) return
         lastPlayCheckAt = SystemClock.elapsedRealtime()
         val activeManager = manager
         if (activeManager == null) {
-            handlePlayUnavailable()
+            handlePlayUnavailable(generation)
             return
         }
 
         playInfoRequestInFlight = true
         activeManager.appUpdateInfo
             .addOnSuccessListener { info ->
+                if (generation != policyGeneration || closed) return@addOnSuccessListener
                 playInfoRequestInFlight = false
                 handlePlayInfo(info, allowImmediateStart)
             }
             .addOnFailureListener { error ->
+                if (generation != policyGeneration || closed) return@addOnFailureListener
                 playInfoRequestInFlight = false
                 _state.value = _state.value.copy(
                     playUpdateAvailable = false,
@@ -388,6 +428,7 @@ class AppUpdateCoordinator(
             return
         }
         val isImmediate = updateType == AppUpdateType.IMMEDIATE
+        installFlowGeneration = policyGeneration
         if (isImmediate) {
             immediateFlowStarted = true
         } else {
@@ -420,7 +461,8 @@ class AppUpdateCoordinator(
         }
     }
 
-    private fun handlePlayUnavailable() {
+    private fun handlePlayUnavailable(generation: Long = policyGeneration) {
+        if (generation != policyGeneration || closed) return
         _state.value = _state.value.copy(
             playUpdateAvailable = false,
             diagnostic = "Play update APIs unavailable",
@@ -453,6 +495,7 @@ class AppUpdateCoordinator(
     }
 
     private fun handleInstallState(installState: InstallState) {
+        if (closed || installFlowGeneration != policyGeneration) return
         when {
             flexibleUpdateReady(installState.installStatus()) -> {
                 flexibleFlowStarted = false

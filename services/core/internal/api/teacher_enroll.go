@@ -70,8 +70,13 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 		// device replacement, and token consumption in the same transaction.
 		if err := executor.QueryRow(ctx,
 			`SELECT id, student_id, used_at, expires_at, pre_device_id
-			 FROM enrollment_tokens
-			 WHERE token = $1
+			 FROM enrollment_tokens WHERE token = $1
+			   AND EXISTS (
+				 SELECT 1 FROM users
+				 WHERE users.id = enrollment_tokens.student_id
+				   AND users.role = 'student'
+				   AND users.is_active = TRUE
+			   )
 			 FOR UPDATE`, body.Token,
 		).Scan(&tokenID, &studentID, &usedAt, &expiresAt, &preDeviceID); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -211,9 +216,18 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 			 WHERE id = $3
 			   AND used_at IS NULL
 			   AND expires_at > $1
+			   AND EXISTS (
+				 SELECT 1 FROM users
+				 WHERE users.id = enrollment_tokens.student_id
+				   AND users.role = 'student'
+				   AND users.is_active = TRUE
+			   )
 			 RETURNING student_id`,
 			now, deviceID, tokenID,
 		).Scan(&consumedStudentID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errEnrollmentTokenUsed
+			}
 			return fmt.Errorf("consume enrollment token: %w", err)
 		}
 		if consumedStudentID != studentID {

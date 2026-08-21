@@ -2,7 +2,7 @@ name: vidi-backup-recovery
 
 services:
   backup-recovery:
-    image: ghcr.io/ilgax/vidi-backup:${VIDI_IMAGE_TAG:-latest}
+    image: ghcr.io/ilgax/vidi-backup:${VIDI_IMAGE_TAG:?VIDI_IMAGE_TAG is required}
     user: "70:70"
     entrypoint: ["backupctl"]
     command:

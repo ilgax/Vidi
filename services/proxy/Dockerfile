@@ -14,7 +14,7 @@ USER root
 RUN apk add --no-cache --upgrade curl openssl
 
 # Copy Nginx config
-COPY services/proxy/vidi.conf /etc/nginx/conf.d/default.conf
+COPY services/proxy/vidi.conf /etc/nginx/templates/default.conf.template
 COPY services/proxy/cert-init.sh /usr/local/bin/vidi-cert-init
 RUN chmod 0555 /usr/local/bin/vidi-cert-init
 

@@ -2,9 +2,17 @@ package api
 
 import (
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
+
+	"core/internal/security"
+)
+
+const (
+	defaultLimiterMaxBuckets = 8192
+	limiterIdleTTL           = 10 * time.Minute
 )
 
 // Limiter is a token-bucket rate limiter keyed by arbitrary strings.
@@ -29,15 +37,17 @@ type rateLimiter struct {
 	mu      sync.Mutex
 	buckets map[string]*tokenBucket
 
-	rate  float64 // tokens added per second
-	burst float64 // maximum bucket size (short burst allowance)
+	rate       float64 // tokens added per second
+	burst      float64 // maximum bucket size (short burst allowance)
+	maxBuckets int
 }
 
 func newRateLimiter(rate, burst float64) *rateLimiter {
 	return &rateLimiter{
-		buckets: make(map[string]*tokenBucket),
-		rate:    rate,
-		burst:   burst,
+		buckets:    make(map[string]*tokenBucket),
+		rate:       rate,
+		burst:      burst,
+		maxBuckets: defaultLimiterMaxBuckets,
 	}
 }
 
@@ -53,10 +63,10 @@ func (l *rateLimiter) Allow(key string) bool {
 	now := time.Now()
 	b, ok := l.buckets[key]
 	if !ok {
+		l.evictOldestIfFull()
 		b = &tokenBucket{tokens: l.burst, lastRefill: now}
 		l.buckets[key] = b
 	}
-
 	elapsed := now.Sub(b.lastRefill).Seconds()
 	if elapsed > 0 {
 		b.tokens += elapsed * l.rate
@@ -65,6 +75,9 @@ func (l *rateLimiter) Allow(key string) bool {
 		}
 		b.lastRefill = now
 	}
+	// Treat every request as activity for idle eviction, including requests
+	// that arrive before a refill interval has elapsed.
+	b.lastRefill = now
 
 	if b.tokens < 1 {
 		return false
@@ -73,7 +86,7 @@ func (l *rateLimiter) Allow(key string) bool {
 	return true
 }
 
-// Prune removes buckets that have not been used for 30 days, so a
+// Prune removes buckets that have not been used for the idle TTL, so a
 // firehose of distinct keys (e.g. spoofed IPs) cannot grow memory forever.
 func (l *rateLimiter) Prune() {
 	if l == nil {
@@ -83,11 +96,33 @@ func (l *rateLimiter) Prune() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	cutoff := time.Now().Add(-30 * 24 * time.Hour)
+	cutoff := time.Now().Add(-limiterIdleTTL)
 	for key, b := range l.buckets {
 		if b.lastRefill.Before(cutoff) {
 			delete(l.buckets, key)
 		}
+	}
+}
+
+// evictOldestIfFull gives every limiter a hard memory ceiling even when the
+// periodic pruning goroutine has not run yet. The oldest bucket is evicted
+// deterministically so attacker-controlled keys cannot grow this map without
+// bound during a sustained flood.
+func (l *rateLimiter) evictOldestIfFull() {
+	if l.maxBuckets <= 0 || len(l.buckets) < l.maxBuckets {
+		return
+	}
+	var oldestKey string
+	var oldest time.Time
+	for key, bucket := range l.buckets {
+		if oldestKey == "" || bucket.lastRefill.Before(oldest) ||
+			(bucket.lastRefill.Equal(oldest) && key < oldestKey) {
+			oldestKey = key
+			oldest = bucket.lastRefill
+		}
+	}
+	if oldestKey != "" {
+		delete(l.buckets, oldestKey)
 	}
 }
 
@@ -96,7 +131,10 @@ func NewIPRateLimiter(rate, burst float64) Limiter {
 	return newRateLimiter(rate, burst)
 }
 
-// NewDeviceRateLimiter limits requests per device ID from X-Device-ID header.
+// NewDeviceRateLimiter limits signed device requests. Valid signed tokens are
+// keyed by their canonical UUID; invalid or missing credentials fall back to
+// the normalized source IP and therefore cannot allocate one bucket per
+// attacker-controlled header value before endpoint authentication.
 func NewDeviceRateLimiter(rate, burst float64) Limiter {
 	return newRateLimiter(rate, burst)
 }
@@ -106,7 +144,8 @@ func RateLimitIP(l Limiter) func(http.Handler) http.Handler {
 	return rateLimitMiddleware(l, clientIPKey)
 }
 
-// RateLimitDevice returns middleware that limits by X-Device-ID.
+// RateLimitDevice returns middleware that uses a verified device UUID when the
+// request carries a valid signed device token, otherwise the source IP.
 func RateLimitDevice(l Limiter) func(http.Handler) http.Handler {
 	return rateLimitMiddleware(l, deviceIDKey)
 }
@@ -137,9 +176,17 @@ func clientIPKey(r *http.Request) string {
 	return requestClientIP(r)
 }
 
-// deviceIDKey returns a rate-limit key from the X-Device-ID header.
+// deviceIDKey authenticates the signed credential before allowing it to become
+// a persistent limiter identity. This is deliberately a best-effort pre-auth
+// check: the endpoint still performs its authoritative authentication.
 func deviceIDKey(r *http.Request) string {
-	return r.Header.Get("X-Device-ID")
+	raw := strings.TrimSpace(r.Header.Get("X-Device-ID"))
+	if raw != "" {
+		if deviceID, err := security.VerifyDeviceToken(raw, jwtSecret(), strings.TrimSpace(os.Getenv("SECRET_KEY_K1"))); err == nil {
+			return "device:" + deviceID.String()
+		}
+	}
+	return "device-ip:" + clientIPKey(r)
 }
 
 func repairTokenKey(r *http.Request) string {

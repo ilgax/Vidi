@@ -3,21 +3,23 @@ package com.vidi.android.worker
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.util.Log
 import android.os.UserManager
 import androidx.work.CoroutineWorker
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.vidi.android.data.api.ApiClient
 import com.vidi.android.data.api.CheckinRequestBody
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.util.DeviceInfo
-import com.vidi.android.update.MandatoryUpdateNotification
 import com.vidi.android.update.MandatoryUpdatePolicyChecker
-import com.vidi.android.worker.AppBlockMonitor
-import com.vidi.android.worker.TrustedPolicyClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
-import android.util.Log
-import androidx.work.*
 
 class HeartbeatWorker(
     private val context: Context,
@@ -59,7 +61,7 @@ class HeartbeatWorker(
         val deviceId = deviceStore.deviceIdFlow.first()
         
         if (deviceId.isNullOrEmpty()) {
-            MandatoryUpdateNotification.cancel(applicationContext)
+            MandatoryUpdatePolicyChecker.clearForUnenrollment(applicationContext)
             Log.w("HeartbeatWorker", "No device ID, skipping checkin")
             return Result.failure()
         }
@@ -161,7 +163,7 @@ class HeartbeatWorker(
                 }
                 CheckinOutcome.DEVICE_REMOVED -> {
                     // Device removed server-side (authoritative 404 only).
-                    MandatoryUpdateNotification.cancel(applicationContext)
+                    MandatoryUpdatePolicyChecker.clearForUnenrollment(applicationContext)
                     MonitoringShutdown(
                         clearIdentity = { deviceStore.clear() },
                         cancelHeartbeatWork = {

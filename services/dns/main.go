@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
@@ -46,12 +47,22 @@ var (
 	dbUrl      = envOr("DATABASE_URL", "")
 )
 
+const dnsProxyAuthHeader = "X-Vidi-Proxy-Auth"
+
 // dohLimiter throttles DNS queries per signed device ID so a single
 // compromised token cannot saturate the upstream resolver. Rate/​burst
 // are deliberately generous for normal device traffic but cap abuse.
 var dohLimiter = newTokenBucketLimiter(
 	envFloat("DNS_RATE_LIMIT_RATE", 10),  // 10 token refill per second
 	envFloat("DNS_RATE_LIMIT_BURST", 60), // allow a short burst of 60
+)
+
+// Invalid X-Device-ID values are keyed only by the normalized source address
+// until their signature has been verified. This prevents attacker-controlled
+// credentials from becoming persistent limiter identities.
+var dohPreAuthLimiter = newTokenBucketLimiter(
+	envFloat("DNS_PREAUTH_RATE_LIMIT_RATE", 2),
+	envFloat("DNS_PREAUTH_RATE_LIMIT_BURST", 20),
 )
 
 // Typed DoH authentication classifications. handleDoH maps these via
@@ -893,6 +904,13 @@ func validateSecretKey(secret string) error {
 	return nil
 }
 
+func validateDNSProxyAuthKey(secret string) error {
+	if len(strings.TrimSpace(secret)) < 32 {
+		return errors.New("DNS_PROXY_AUTH_KEY must be at least 32 characters")
+	}
+	return nil
+}
+
 func isUUIDString(value string) bool {
 	if len(value) != 36 || value[8] != '-' || value[13] != '-' || value[18] != '-' || value[23] != '-' {
 		return false
@@ -969,6 +987,19 @@ func dnsCertificateFailureReason(err error) string {
 }
 
 func authenticateDoH(r *http.Request) (string, error) {
+	proxyAuth := strings.TrimSpace(r.Header.Get(dnsProxyAuthHeader))
+	hasProxyAssertion := proxyAuth != "" ||
+		strings.TrimSpace(r.Header.Get(mtlsRequiredHeader)) != "" ||
+		strings.TrimSpace(r.Header.Get("X-Vidi-Client-Verify")) != "" ||
+		strings.TrimSpace(r.Header.Get("X-Vidi-Client-Cert")) != ""
+	configuredProxyKey := strings.TrimSpace(os.Getenv("DNS_PROXY_AUTH_KEY"))
+	trustedProxy := proxyAuth != "" && configuredProxyKey != "" && len(proxyAuth) == len(configuredProxyKey) &&
+		subtle.ConstantTimeCompare([]byte(proxyAuth), []byte(configuredProxyKey)) == 1
+	if hasProxyAssertion && !trustedProxy {
+		logDNSAuthFailure(r, "untrusted proxy certificate assertion", "")
+		return "", errAuthCertificate
+	}
+
 	mtlsRequired := strings.EqualFold(strings.TrimSpace(r.Header.Get(mtlsRequiredHeader)), "1")
 	if mtlsRequired && strings.TrimSpace(r.Header.Get("X-Vidi-Client-Verify")) != "SUCCESS" {
 		verify := strings.TrimSpace(r.Header.Get("X-Vidi-Client-Verify"))
@@ -979,7 +1010,12 @@ func authenticateDoH(r *http.Request) (string, error) {
 		logDNSAuthFailure(r, reason, "")
 		return "", errAuthCertificate
 	}
-	if deviceID, present, err := verifiedClientCertificateDeviceID(r); present {
+	if trustedProxy {
+		deviceID, present, err := verifiedClientCertificateDeviceID(r)
+		if !present {
+			logDNSAuthFailure(r, "trusted proxy did not provide a client certificate", "")
+			return "", errAuthCertificate
+		}
 		if err != nil {
 			logDNSAuthFailure(r, dnsCertificateFailureReason(err), deviceID)
 			return "", errAuthCertificate
@@ -1000,21 +1036,25 @@ func authenticateDoH(r *http.Request) (string, error) {
 		return deviceID, nil
 	}
 
-	rawHeader := r.Header.Get("X-Device-ID")
+	rawHeader := strings.TrimSpace(r.Header.Get("X-Device-ID"))
 	if rawHeader == "" {
 		logDNSAuthFailure(r, "missing device token", "")
 		return "", errAuthMissingDeviceID
 	}
-	// Per-device token bucket: a single stolen device token cannot flood the
-	// upstream resolver. The bucket is keyed on the raw (signed) device token.
-	if !dohLimiter.allow(rawHeader) {
-		logDNSAuthFailure(r, "rate limit exceeded", "")
-		return "", errAuthRateLimit
-	}
 	deviceID, err := verifyDeviceToken(rawHeader, os.Getenv("SECRET_KEY"), os.Getenv("SECRET_KEY_K1"))
 	if err != nil {
+		// Invalid credentials share a bounded source-address bucket. They are
+		// never inserted into the authenticated per-device map.
+		if !dohPreAuthLimiter.allow("preauth:" + getClientIP(r)) {
+			logDNSAuthFailure(r, "pre-auth rate limit exceeded", "")
+			return "", errAuthRateLimit
+		}
 		logDNSAuthFailure(r, "invalid device token", "")
 		return "", errAuthInvalidToken
+	}
+	if !dohLimiter.allow(deviceID) {
+		logDNSAuthFailure(r, "rate limit exceeded", deviceID)
+		return "", errAuthRateLimit
 	}
 	authorized, authErr := deviceAuthorized(r.Context(), deviceID)
 	if authErr != nil {
@@ -1132,8 +1172,8 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid dns message", http.StatusBadRequest)
 		return
 	}
-	if len(msg.Question) == 0 {
-		http.Error(w, "no question", http.StatusBadRequest)
+	if len(msg.Question) != 1 {
+		http.Error(w, "exactly one question is required", http.StatusBadRequest)
 		return
 	}
 
@@ -1251,6 +1291,10 @@ func main() {
 		slog.Error("invalid configuration", "err", err)
 		os.Exit(1)
 	}
+	if err := validateDNSProxyAuthKey(os.Getenv("DNS_PROXY_AUTH_KEY")); err != nil {
+		slog.Error("invalid configuration", "err", err)
+		os.Exit(1)
+	}
 
 	slog.Info("Vidi DNS proxy starting", "addr", listenAddr)
 
@@ -1309,6 +1353,7 @@ func main() {
 			select {
 			case <-ticker.C:
 				dohLimiter.prune()
+				dohPreAuthLimiter.prune()
 			case <-stopRatePruner:
 				return
 			}

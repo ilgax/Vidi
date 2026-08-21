@@ -345,7 +345,8 @@ func BroadcastAlert(ctx context.Context, studentID, alertID, deviceID uuid.UUID,
 	GlobalHub.Broadcast(teacherID.String(), MustMarshal(payload))
 
 	// 4. Trigger FCM push for high-score alerts
-	if score >= fcmThreshold && teacherFcmToken != nil && *teacherFcmToken != "" {
+	if score >= fcmThreshold {
+		teacherFcmTokens := loadTeacherFCMTokens(ctx, teacherID, teacherFcmToken)
 		alertNames := map[string]string{
 			"vpn_suspected": "VPN Şüphesi",
 			"silent":        "Sessizlik",
@@ -365,16 +366,63 @@ func BroadcastAlert(ctx context.Context, studentID, alertID, deviceID uuid.UUID,
 			deviceName = deviceID.String()
 		}
 
-		SafeGo(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			fcm.SendPush(ctx,
-				*teacherFcmToken,
-				"Vidi — Yüksek Risk Uyarısı",
-				fmt.Sprintf("%s isimli cihaz %d puan aldı (%s)", deviceName, score, alertName),
-			)
-		})
+		for _, token := range teacherFcmTokens {
+			token := token
+			SafeGo(func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				fcm.SendPushWithData(ctx,
+					token,
+					"Vidi — Yüksek Risk Uyarısı",
+					fmt.Sprintf("%s isimli cihaz %d puan aldı (%s)", deviceName, score, alertName),
+					map[string]string{"recipient_user_id": teacherID.String()},
+				)
+			})
+		}
 	}
+}
+
+func loadTeacherFCMTokens(ctx context.Context, teacherID uuid.UUID, legacy *string) []string {
+	seen := make(map[string]struct{})
+	tokens := make([]string, 0, 2)
+	add := func(token string) {
+		if token == "" {
+			return
+		}
+		if _, ok := seen[token]; ok {
+			return
+		}
+		seen[token] = struct{}{}
+		tokens = append(tokens, token)
+	}
+	rows, err := dbForContext(ctx).Query(ctx,
+		"SELECT token FROM user_fcm_tokens WHERE user_id = $1",
+		teacherID,
+	)
+	if err != nil || rows == nil {
+		// The legacy column keeps a rolling deployment safe if Core starts just
+		// before the Admin migration has completed.
+		if legacy != nil {
+			add(*legacy)
+		}
+		return tokens
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var token string
+		if err := rows.Scan(&token); err != nil {
+			slog.Warn("broadcast: failed to read teacher FCM registrations", "user_id", teacherID, "err", err)
+			break
+		}
+		add(token)
+	}
+	if err := rows.Err(); err != nil {
+		slog.Warn("broadcast: FCM registration query failed", "user_id", teacherID, "err", err)
+	}
+	// A successful table query is authoritative. Do not fall back to the
+	// mutable legacy column: a token may have moved to another account during a
+	// shared-browser login, and sending it here would cross account ownership.
+	return tokens
 }
 
 func MustMarshal(v interface{}) []byte {

@@ -23,6 +23,7 @@ from app.models.schedule import Schedule
 from app.models.screen_time import ScreenTimeEntry, ScreenTimeRequest
 from app.models.system_setting import SystemSetting
 from app.models.user import User
+from app.models.user_fcm_token import UserFcmToken
 
 __all__ = [
     "Alert",
@@ -48,4 +49,5 @@ __all__ = [
     "ScreenTimeRequest",
     "SystemSetting",
     "User",
+    "UserFcmToken",
 ]

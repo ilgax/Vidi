@@ -12,6 +12,9 @@ enum class UpdateRequirement {
     IMMEDIATE,
 }
 
+/** Update policy is meaningful only while a verified device identity exists. */
+fun hasEnrolledDeviceIdentity(deviceId: String?): Boolean = !deviceId.isNullOrBlank()
+
 /** The user-visible phase of a flexible Play update. */
 enum class FlexibleUpdateState {
     IDLE,

@@ -2,7 +2,7 @@ import {startAuthentication, startRegistration} from '@simplewebauthn/browser'
 import {defineStore} from 'pinia'
 import {ref, computed} from 'vue'
 import api from '../api'
-import {requestFcmToken} from '../firebase'
+import {requestFcmToken, revokeFcmToken} from '../firebase'
 import {useWsStore} from './ws'
 
 interface User {
@@ -55,12 +55,36 @@ export const useAuthStore = defineStore('auth', () => {
     if (!fcmToken) return
     try {
       await api.put('/auth/fcm-token', { token: fcmToken })
+      localStorage.setItem('fcm_token', fcmToken)
     } catch (e) {
       console.warn('[FCM] failed to register token with backend:', e)
     }
   }
 
+  async function unregisterFcmToken(): Promise<void> {
+    const fcmToken = localStorage.getItem('fcm_token')
+    if (!fcmToken) {
+      await revokeFcmToken()
+      return
+    }
+    try {
+      await api.delete('/auth/fcm-token', { data: { token: fcmToken } })
+    } catch (e) {
+      // Logout is local-session critical. An unavailable backend must not
+      // leave the old JWT or account state in the browser.
+      console.warn('[FCM] failed to unregister token during logout:', e)
+    } finally {
+      // Delete the local Firebase registration even when backend unregistration
+      // failed. This stops background browser delivery for the old account.
+      await revokeFcmToken()
+      localStorage.removeItem('fcm_token')
+    }
+  }
+
   async function login(name: string, password: string): Promise<void> {
+    // If a shared browser still has a registration from its previous account,
+    // remove that exact token while the previous bearer is still available.
+    await unregisterFcmToken()
     const form = new URLSearchParams({ username: name, password })
     const { data } = await api.post('/auth/login', form)
     setToken(data.access_token)
@@ -70,6 +94,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function loginWithPasskey(): Promise<void> {
+    await unregisterFcmToken()
     const beginResp = await api.post('/auth/passkey/auth/begin')
     const { options, session_key } = beginResp.data.data
     const credential = await startAuthentication(options)
@@ -117,7 +142,8 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = data.data
   }
 
-  function logout(): void {
+  async function logout(): Promise<void> {
+    await unregisterFcmToken()
     user.value = null
     setToken(null)
     hasPasskey.value = false
@@ -130,5 +156,5 @@ export const useAuthStore = defineStore('auth', () => {
     wsStore.disconnect()
   }
 
-  return { user, token, hasPasskey, impersonateUser, effectiveRole, setToken, login, loginWithPasskey, registerPasskey, updateAccount, deletePasskey, fetchPasskeyStatus, fetchMe, logout, startImpersonating, stopImpersonating, registerFcmToken }
+  return { user, token, hasPasskey, impersonateUser, effectiveRole, setToken, login, loginWithPasskey, registerPasskey, updateAccount, deletePasskey, fetchPasskeyStatus, fetchMe, logout, startImpersonating, stopImpersonating, registerFcmToken, unregisterFcmToken }
 })

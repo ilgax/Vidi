@@ -330,6 +330,12 @@ func handleAuthenticate(ctx context.Context, udid string, events ...*MdmEnrollme
 		      AND reserved_at IS NOT NULL
 		      AND used_at IS NULL
 		      AND expires_at > $3
+		      AND EXISTS (
+			      SELECT 1 FROM users
+			      WHERE users.id = enrollment_tokens.student_id
+			        AND users.role = 'student'
+			        AND users.is_active = TRUE
+		      )
 		    FOR UPDATE
 		), consumed AS (
 		    UPDATE enrollment_tokens AS token

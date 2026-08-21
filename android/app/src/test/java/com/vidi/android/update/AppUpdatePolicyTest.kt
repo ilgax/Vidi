@@ -16,6 +16,14 @@ import org.junit.Test
 
 class AppUpdatePolicyTest {
     @Test
+    fun updatePolicyRequiresAnEnrolledDeviceIdentity() {
+        assertFalse(hasEnrolledDeviceIdentity(null))
+        assertFalse(hasEnrolledDeviceIdentity(""))
+        assertFalse(hasEnrolledDeviceIdentity("   "))
+        assertTrue(hasEnrolledDeviceIdentity("device-id"))
+    }
+
+    @Test
     fun currentVersionAtLatestDoesNotPrompt() {
         assertEquals(
             UpdateRequirement.NONE,
