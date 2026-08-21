@@ -134,20 +134,29 @@ The Android release workflow skips the Play AAB when `PLAY_PUBLISH_ENABLED`
 is not `true`, when Play-only signing or project metadata is absent; its
 publication gate then fails closed without publishing anything.
 
-## 6. Production Core values
+## 6. Production Core and Android update-policy values
 
 Set these in the Core runtime environment after the credentials are ready:
 
 ```text
 PLAY_INTEGRITY_REQUIRED=true
 PLAY_INTEGRITY_CREDENTIALS_JSON_BASE64=<production secret value>
-ANDROID_LATEST_VERSION_CODE=<latest Play version code>
-ANDROID_MINIMUM_VERSION_CODE=<minimum supported version code>
 ```
 
-Unset both Android version variables to disable remote update policy. If only
-`ANDROID_LATEST_VERSION_CODE` is set, Core uses minimum `0`, which cannot create
-a mandatory foreground block for normal positive Android version codes.
+Android version policy is not configured in `.env`. When Play publication is
+enabled, the release workflow waits for the matching AAB to succeed on the
+Internal Testing track before running the health-gated production deployment;
+only then does `deploy.sh` write the release name and canonical Android version
+code to `system_settings`. For example, a healthy `v1.1.2` deployment records
+`v1.1.2` / `1102`. If Play publication is disabled, production deployment still
+proceeds but Android latest metadata remains at the last known Play-installable
+release. A failed deployment and its rollback do not advance that metadata.
+
+The minimum supported version is changed live by a `dev` user in the dashboard's
+**Android Updates** section. It defaults to `0`, which disables mandatory
+minimum-version enforcement while flexible updates to the latest release remain
+available. Changing it does not restart Core, recreate containers, or require a
+redeployment. A value above the automatically managed latest version is rejected.
 
 ## 7. First Play-installed acceptance test
 
@@ -178,8 +187,8 @@ update policy.
 
 ```text
 installed versionCode = 1101
-ANDROID_LATEST_VERSION_CODE=1102
-ANDROID_MINIMUM_VERSION_CODE=1101
+latest production release = v1.1.2 / 1102
+dashboard minimum = 1101
 ```
 
 Expected: the background worker does not show a mandatory-update notification.
@@ -188,8 +197,8 @@ Opening the app may show the normal flexible update flow.
 ### Forced policy
 
 ```text
-ANDROID_LATEST_VERSION_CODE=1102
-ANDROID_MINIMUM_VERSION_CODE=1102
+latest production release = v1.1.2 / 1102
+dashboard minimum = 1102
 ```
 
 Without manually opening the app, wait for the existing heartbeat WorkManager

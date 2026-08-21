@@ -210,6 +210,10 @@ func main() {
 		// Maintenance mode
 		r.Get("/api/teacher/maintenance", api.HandleTeacherGetMaintenance)
 		r.Post("/api/teacher/maintenance", api.HandleTeacherSetMaintenance)
+
+		// Android update policy (dev-only management)
+		r.Get("/api/teacher/android-update-policy", api.HandleTeacherGetAndroidUpdatePolicy)
+		r.Put("/api/teacher/android-update-policy", api.HandleTeacherSetAndroidUpdatePolicy)
 	})
 
 	// Enrollment — no auth; short-lived token is the credential

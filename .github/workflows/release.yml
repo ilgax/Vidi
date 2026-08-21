@@ -145,10 +145,15 @@ jobs:
           bash -n deploy/sync-proxy-certificates.sh
           bash -n deploy/certbot-renewal-hook.sh
           bash -n deploy/production/deploy.sh
+          bash -n deploy/production/android-version-code.sh
           bash -n scripts/tests/backup-integration.sh
           bash -n scripts/tests/deploy-rollback-rehearsal.sh
+          bash -n scripts/tests/test_android_version_code.sh
+          bash -n scripts/tests/deploy-android-policy-rehearsal.sh
           bash scripts/tests/test_backupctl.sh
+          bash scripts/tests/test_android_version_code.sh
           bash scripts/tests/deploy-rollback-rehearsal.sh
+          bash scripts/tests/deploy-android-policy-rehearsal.sh
           docker compose config --quiet
           docker compose -f deploy/backup-verifier.compose.yml config --quiet
           docker compose -f deploy/backup-recovery.compose.yml config --quiet
@@ -183,6 +188,7 @@ jobs:
       ANDROID_SDK_ROOT: /opt/android-sdk
     outputs:
       aab_available: ${{ steps.play_aab_prerequisites.outputs.aab_available }}
+      play_publish_enabled: ${{ steps.play_aab_prerequisites.outputs.play_publish_enabled }}
     permissions:
       contents: read
     steps:
@@ -203,12 +209,13 @@ jobs:
               exit 2
             fi
           fi
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          # Keep the release artifact and production deployment on one
+          # canonical Android version-code implementation.
+          source deploy/production/android-version-code.sh
+          if ! version_code="$(android_version_code_for_version "$version")"; then
             echo "Release version must be MAJOR.MINOR.PATCH, got: $version" >&2
             exit 2
           fi
-          IFS=. read -r major minor patch <<< "$version"
-          version_code=$((major * 1000 + minor * 100 + patch))
           {
             echo "version=${version}"
             echo "version_code=${version_code}"
@@ -323,10 +330,12 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${PLAY_PUBLISH_ENABLED:-false}" != "true" ]]; then
+            echo "play_publish_enabled=false" >> "$GITHUB_OUTPUT"
             echo "aab_available=false" >> "$GITHUB_OUTPUT"
             echo "Play AAB skipped: PLAY_PUBLISH_ENABLED is not set to \"true\"." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          echo "play_publish_enabled=true" >> "$GITHUB_OUTPUT"
           if [[ -z "${PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER:-}" ]]; then
             echo "aab_available=false" >> "$GITHUB_OUTPUT"
             echo "Play AAB skipped: PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER is not configured." >> "$GITHUB_STEP_SUMMARY"
@@ -608,8 +617,18 @@ jobs:
 
   deploy-production:
     name: Deploy production
-    needs: [android-build, release]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [android-build, release, publish-play-internal]
+    if: >-
+      ${{ always() && startsWith(github.ref, 'refs/tags/v')
+          && needs.android-build.result == 'success'
+          && needs.release.result == 'success'
+          && (
+            needs.publish-play-internal.result == 'success'
+            || (
+              needs.android-build.outputs.play_publish_enabled == 'false'
+              && needs.publish-play-internal.result == 'skipped'
+            )
+          ) }}
     runs-on: [self-hosted, Linux, X64, vidi-medium]
     environment: production
     concurrency:
@@ -625,7 +644,7 @@ jobs:
           username: ${{ secrets.PRODUCTION_USER }}
           key: ${{ secrets.PRODUCTION_SSH_KEY }}
           fingerprint: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
-          source: "docker-compose.yml,deploy/production/deploy.sh,deploy/postgres/pg_hba.conf,deploy/sync-proxy-certificates.sh,deploy/certbot-renewal-hook.sh"
+          source: "docker-compose.yml,deploy/production/deploy.sh,deploy/production/android-version-code.sh,deploy/postgres/pg_hba.conf,deploy/sync-proxy-certificates.sh,deploy/certbot-renewal-hook.sh"
           target: /opt/vidi
 
       - name: Deploy the published release
@@ -637,6 +656,7 @@ jobs:
           fingerprint: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
           script: |
             cd /opt/vidi
+            export ANDROID_LATEST_POLICY_READY='${{ needs.publish-play-internal.result == 'success' }}'
             bash ./deploy/production/deploy.sh '${{ github.ref_name }}'
 
   production-smoke:

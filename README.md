@@ -185,6 +185,14 @@ The deployment flow includes:
 - rollback when the new release fails to become healthy
 - public smoke verification
 
+Android update policy follows the installable production release lifecycle: a
+healthy deployment records the release name and canonical Android version code
+in `system_settings` only after the matching Play publication succeeds. When
+Play publishing is disabled, production can still deploy while the latest
+Android policy value remains unchanged. A `dev` user changes the minimum
+supported version live from the dashboard. The minimum defaults to `0` and can
+be changed without restarting Core, recreating containers, or redeploying.
+
 See [`docs/production-deployment.md`](docs/production-deployment.md).
 
 ## Backups and recovery
