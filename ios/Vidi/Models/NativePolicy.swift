@@ -1,6 +1,6 @@
 import Foundation
 
-struct NativePolicy: Decodable, Sendable, Equatable {
+struct NativePolicy: Codable, Sendable, Equatable {
     let revision: Int
     let platform: String
     let serverTime: Date
@@ -19,11 +19,11 @@ struct NativePolicy: Decodable, Sendable, Equatable {
         at date: Date = .now,
         protectedBundleIdentifier: String = NativePolicy.nativeBundleIdentifier
     ) -> Set<String> {
-        Set(apps.compactMap { app in
-            guard app.alwaysBlock || (app.temporaryBlockUntil?.addingTimeInterval(0) ?? .distantPast) > date else {
+        Set(apps.compactMap { app -> String? in
+            guard app.alwaysBlock || (app.temporaryBlockUntil ?? .distantPast) > date else {
                 return nil
             }
-            guard !app.identifier.caseInsensitiveCompare(protectedBundleIdentifier).isOrderedSame else {
+            guard app.identifier.caseInsensitiveCompare(protectedBundleIdentifier) != .orderedSame else {
                 return nil
             }
             return app.identifier
@@ -55,7 +55,7 @@ struct NativePolicy: Decodable, Sendable, Equatable {
 
 /// A policy clock anchored to the server timestamp and the device's monotonic
 /// uptime. Wall-clock changes after receipt therefore cannot extend or shorten
-/// a temporary block, while the monotonic anchor still lets it expire offline.
+/// a temporary block while the current boot remains active.
 struct TrustedPolicyClock: Sendable, Equatable {
     let serverReference: Date
     let localReference: Date
@@ -79,16 +79,28 @@ struct TrustedPolicyClock: Sendable, Equatable {
         )
     }
 
+    /// Restore a persisted trusted clock without trusting the current wall
+    /// clock. If uptime moved backwards, the device rebooted; conservatively
+    /// restart the remaining monotonic countdown from this boot rather than
+    /// allowing a user-controlled wall clock to expire a restriction early.
+    func restored(currentUptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> TrustedPolicyClock {
+        guard currentUptime < uptimeReference else { return self }
+        return TrustedPolicyClock(
+            serverTime: serverReference,
+            localReference: Date(),
+            uptimeReference: currentUptime
+        )
+    }
+
     func date(localDate: Date, uptime: TimeInterval) -> Date {
         let monotonicElapsed = uptime - uptimeReference
         if monotonicElapsed >= 0 {
             return serverReference.addingTimeInterval(monotonicElapsed)
         }
-        // A negative uptime delta indicates a reboot or an invalid test
-        // anchor. Re-anchor to the local delta only for that exceptional
-        // case; the next server policy refresh establishes a new trusted
-        // reference.
-        return serverReference.addingTimeInterval(localDate.timeIntervalSince(localReference))
+        // A negative uptime delta can only occur before a persisted clock is
+        // explicitly restored after reboot. Never let that path advance the
+        // trusted clock from a user-controlled wall-clock jump.
+        return serverReference
     }
 
     func now() -> Date {
@@ -99,7 +111,7 @@ struct TrustedPolicyClock: Sendable, Equatable {
     }
 }
 
-struct NativePolicyApp: Decodable, Sendable, Equatable {
+struct NativePolicyApp: Codable, Sendable, Equatable {
     let identifier: String
     let displayName: String?
     let alwaysBlock: Bool
