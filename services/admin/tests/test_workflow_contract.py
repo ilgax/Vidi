@@ -209,7 +209,7 @@ class WorkflowContractTests(TestCase):
         self.assertIn("signed-apk-acceptance", RELEASE)
         self.assertIn("production-smoke", RELEASE)
         self.assertIn("cancel-in-progress: false", RELEASE)
-        self.assertIn("github.ref == 'refs/tags/'", RELEASE)
+        self.assertIn("startsWith(github.ref, 'refs/tags/v')", RELEASE)
 
 
 if __name__ == "__main__":
