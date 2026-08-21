@@ -22,9 +22,16 @@ protocol ManagedSettingsEnforcing: AnyObject {
     func clear() throws
 }
 
+private struct PersistedManagedSettingsState: Codable {
+    let policy: NativePolicy
+    let serverReference: Date
+    let uptimeReference: TimeInterval
+}
+
 @MainActor
 final class ManagedSettingsEnforcer: ManagedSettingsEnforcing {
     private let persistedAlwaysBlockKey = "vidi.always-blocked-bundle-identifiers"
+    private let persistedEnforcementStateKey = "vidi.managed-settings-enforcement-state"
     private var alwaysBlockedIdentifiers: Set<String>
     private var expirationTask: Task<Void, Never>?
 
@@ -34,12 +41,16 @@ final class ManagedSettingsEnforcer: ManagedSettingsEnforcing {
     @available(iOS 16.0, *)
     init() {
         self.store = ManagedSettingsStore()
-        self.alwaysBlockedIdentifiers = Set(UserDefaults.standard.stringArray(forKey: persistedAlwaysBlockKey) ?? [])
-        self.store.application.blockedApplications = self.alwaysBlockedApplications()
+        self.alwaysBlockedIdentifiers = Set(
+            UserDefaults.standard.stringArray(forKey: persistedAlwaysBlockKey) ?? []
+        )
+        restorePersistedTemporaryPolicy()
     }
     #else
     init() {
-        self.alwaysBlockedIdentifiers = Set(UserDefaults.standard.stringArray(forKey: persistedAlwaysBlockKey) ?? [])
+        self.alwaysBlockedIdentifiers = Set(
+            UserDefaults.standard.stringArray(forKey: persistedAlwaysBlockKey) ?? []
+        )
     }
     #endif
 
@@ -50,15 +61,22 @@ final class ManagedSettingsEnforcer: ManagedSettingsEnforcing {
         }
 
         expirationTask?.cancel()
+        expirationTask = nil
         let clock = TrustedPolicyClock(serverTime: policy.serverTime)
         alwaysBlockedIdentifiers = Set(
             policy.apps
                 .filter { $0.alwaysBlock }
                 .map(\.identifier)
-                .filter { !$0.caseInsensitiveCompare(NativePolicy.nativeBundleIdentifier).isOrderedSame }
+                .filter {
+                    $0.caseInsensitiveCompare(NativePolicy.nativeBundleIdentifier) != .orderedSame
+                }
         )
-        UserDefaults.standard.set(Array(alwaysBlockedIdentifiers), forKey: persistedAlwaysBlockKey)
+        UserDefaults.standard.set(
+            Array(alwaysBlockedIdentifiers),
+            forKey: persistedAlwaysBlockKey
+        )
         apply(policy, clock: clock)
+        persistTemporaryState(policy, clock: clock)
         scheduleExpiration(for: policy, clock: clock)
         #else
         throw ManagedSettingsEnforcementError.frameworkUnavailable
@@ -71,6 +89,8 @@ final class ManagedSettingsEnforcer: ManagedSettingsEnforcing {
             throw ManagedSettingsEnforcementError.frameworkUnavailable
         }
         expirationTask?.cancel()
+        expirationTask = nil
+        UserDefaults.standard.removeObject(forKey: persistedEnforcementStateKey)
         store.application.blockedApplications = alwaysBlockedApplications()
         #else
         throw ManagedSettingsEnforcementError.frameworkUnavailable
@@ -87,6 +107,7 @@ final class ManagedSettingsEnforcer: ManagedSettingsEnforcing {
         expirationTask = nil
         alwaysBlockedIdentifiers = []
         UserDefaults.standard.removeObject(forKey: persistedAlwaysBlockKey)
+        UserDefaults.standard.removeObject(forKey: persistedEnforcementStateKey)
         store.application.blockedApplications = nil
         #else
         throw ManagedSettingsEnforcementError.frameworkUnavailable
@@ -98,7 +119,9 @@ final class ManagedSettingsEnforcer: ManagedSettingsEnforcing {
     private func alwaysBlockedApplications() -> Set<Application>? {
         let applications = Set(
             alwaysBlockedIdentifiers
-                .filter { !$0.caseInsensitiveCompare(NativePolicy.nativeBundleIdentifier).isOrderedSame }
+                .filter {
+                    $0.caseInsensitiveCompare(NativePolicy.nativeBundleIdentifier) != .orderedSame
+                }
                 .map { Application(bundleIdentifier: $0) }
         )
         return applications.isEmpty ? nil : applications
@@ -115,20 +138,99 @@ final class ManagedSettingsEnforcer: ManagedSettingsEnforcing {
     }
 
     @available(iOS 16.0, *)
-    private func scheduleExpiration(for policy: NativePolicy, clock: TrustedPolicyClock) {
-        guard let expiration = policy.apps.compactMap(\.temporaryBlockUntil).filter({ $0 > clock.now() }).min() else {
+    private func restorePersistedTemporaryPolicy() {
+        guard
+            let data = UserDefaults.standard.data(forKey: persistedEnforcementStateKey),
+            let state = try? JSONDecoder().decode(PersistedManagedSettingsState.self, from: data)
+        else {
             return
         }
-        let delay = max(0, expiration.timeIntervalSince(clock.now()))
+
+        let persistedClock = TrustedPolicyClock(
+            serverTime: state.serverReference,
+            localReference: Date(),
+            uptimeReference: state.uptimeReference
+        )
+        let clock = persistedClock.restored()
+
+        alwaysBlockedIdentifiers = Set(
+            state.policy.apps
+                .filter { $0.alwaysBlock }
+                .map(\.identifier)
+                .filter {
+                    $0.caseInsensitiveCompare(NativePolicy.nativeBundleIdentifier) != .orderedSame
+                }
+        )
+        UserDefaults.standard.set(
+            Array(alwaysBlockedIdentifiers),
+            forKey: persistedAlwaysBlockKey
+        )
+
+        // Re-apply the still-active policy using only trusted monotonic time.
+        // If the process merely relaunched, the original uptime anchor remains
+        // exact. If the device rebooted, TrustedPolicyClock conservatively
+        // re-anchors the finite countdown to the new boot rather than trusting
+        // a user-controlled wall clock and expiring the block early.
+        apply(state.policy, clock: clock)
+        persistTemporaryState(state.policy, clock: clock)
+        scheduleExpiration(for: state.policy, clock: clock)
+    }
+
+    @available(iOS 16.0, *)
+    private func persistTemporaryState(_ policy: NativePolicy, clock: TrustedPolicyClock) {
+        let now = clock.now()
+        let activeApps = policy.apps.filter { app in
+            app.alwaysBlock || (app.temporaryBlockUntil ?? .distantPast) > now
+        }
+        let hasActiveTemporaryBlock = activeApps.contains { app in
+            !app.alwaysBlock && (app.temporaryBlockUntil ?? .distantPast) > now
+        }
+
+        guard hasActiveTemporaryBlock else {
+            UserDefaults.standard.removeObject(forKey: persistedEnforcementStateKey)
+            return
+        }
+
+        let persistedPolicy = NativePolicy(
+            revision: policy.revision,
+            platform: policy.platform,
+            serverTime: policy.serverTime,
+            apps: activeApps
+        )
+        let state = PersistedManagedSettingsState(
+            policy: persistedPolicy,
+            serverReference: clock.serverReference,
+            uptimeReference: clock.uptimeReference
+        )
+        if let data = try? JSONEncoder().encode(state) {
+            UserDefaults.standard.set(data, forKey: persistedEnforcementStateKey)
+        }
+    }
+
+    @available(iOS 16.0, *)
+    private func scheduleExpiration(for policy: NativePolicy, clock: TrustedPolicyClock) {
+        let now = clock.now()
+        guard let expiration = policy.apps
+            .filter { !$0.alwaysBlock }
+            .compactMap(\.temporaryBlockUntil)
+            .filter({ $0 > now })
+            .min()
+        else {
+            expirationTask = nil
+            return
+        }
+
+        let delay = max(0, expiration.timeIntervalSince(now))
         expirationTask = Task { [weak self] in
             do {
                 try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             } catch {
                 return
             }
-            guard !Task.isCancelled else { return }
-            self?.apply(policy, clock: clock)
-            self?.scheduleExpiration(for: policy, clock: clock)
+            guard !Task.isCancelled, let self else { return }
+            self.apply(policy, clock: clock)
+            self.persistTemporaryState(policy, clock: clock)
+            self.scheduleExpiration(for: policy, clock: clock)
         }
     }
     #endif
