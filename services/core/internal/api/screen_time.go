@@ -64,6 +64,7 @@ type screenTimeEntryResponse struct {
 type screenTimeSnapshotResponse struct {
 	RequestID         string                    `json:"request_id"`
 	CapturedAt        time.Time                 `json:"captured_at"`
+	CompletedAt       time.Time                 `json:"completed_at"`
 	DeviceTimezone    *string                   `json:"device_timezone,omitempty"`
 	TotalForegroundMS int64                     `json:"total_foreground_ms"`
 	Entries           []screenTimeEntryResponse `json:"entries"`
@@ -329,13 +330,14 @@ func HandleTeacherGetScreenTime(w http.ResponseWriter, r *http.Request) {
 	var snapshotTimezone *string
 	var snapshotTotal int64
 	var snapshotRequestID uuid.UUID
+	var snapshotCompleted time.Time
 	snapshotErr := db.Pool.QueryRow(r.Context(),
-		`SELECT id, device_id, captured_at, device_timezone, total_foreground_ms
+		`SELECT id, device_id, captured_at, device_timezone, total_foreground_ms, completed_at
 		 FROM screen_time_requests
 		 WHERE device_id = $1 AND status = 'completed'
 		   AND completed_at > $2 AND captured_at IS NOT NULL
 		 ORDER BY completed_at DESC LIMIT 1`, deviceID, now.Add(-screenTimeRetention),
-	).Scan(&snapshotRequestID, &snapshotDeviceID, &snapshotCaptured, &snapshotTimezone, &snapshotTotal)
+	).Scan(&snapshotRequestID, &snapshotDeviceID, &snapshotCaptured, &snapshotTimezone, &snapshotTotal, &snapshotCompleted)
 	if snapshotErr == nil {
 		if snapshotDeviceID != deviceID {
 			http.Error(w, "screen-time read unavailable", http.StatusInternalServerError)
@@ -349,6 +351,7 @@ func HandleTeacherGetScreenTime(w http.ResponseWriter, r *http.Request) {
 		snapshot = screenTimeSnapshotResponse{
 			RequestID:         snapshotRequestID.String(),
 			CapturedAt:        snapshotCaptured,
+			CompletedAt:       snapshotCompleted,
 			DeviceTimezone:    snapshotTimezone,
 			TotalForegroundMS: snapshotTotal,
 			Entries:           entries,

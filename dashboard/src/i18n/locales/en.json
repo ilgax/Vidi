@@ -505,6 +505,12 @@
       "ip_type": "IP type",
       "asn": "ASN"
     },
+    "relative": {
+      "just_now": "Just now",
+      "minutes": "{minutes} min ago",
+      "hours": "{hours}h ago",
+      "days": "{days}d ago"
+    },
     "remote": {
       "title": "Remote Management",
       "locked": "Locked",
@@ -765,7 +771,9 @@
       "blocked": "Blocked",
       "rate": "Block rate",
       "top_domains": "Top Domains",
-      "blocked_count": "{count} blocked"
+      "blocked_count": "{count} blocked",
+      "view_all_domains": "View all domains",
+      "show_less": "Show less"
     },
     "logs": {
       "title": "DNS Logs",

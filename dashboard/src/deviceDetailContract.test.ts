@@ -10,8 +10,10 @@ const turkishLocale = readFileSync(new URL('./i18n/locales/tr.json', import.meta
 describe('compact device detail contract', () => {
   it('uses date-only enrollment and minute-only device timestamps', () => {
     expect(deviceSource).toContain('formatDeviceDate(device.enrolled_at)')
-    expect(deviceSource).toContain('formatDeviceTime(device.last_management_checkin ?? device.last_checkin!)')
-    expect(deviceSource).toContain('formatDeviceTime(device.protection_health_reported_at)')
+    expect(deviceSource).toContain('fmtRelative(lastCheckinTimestamp(device))')
+    expect(deviceSource).toContain('fmtRelative(device.protection_health_reported_at)')
+    expect(deviceSource).toContain('formatDeviceLogTime(l.queried_at)')
+    expect(deviceSource).not.toContain('{{ device.platform }} Device · {{ deviceTitle }}')
     expect(formatDeviceDate('2026-08-13T15:31:42Z')).not.toContain(':')
     expect(formatDeviceTime('2026-08-13T15:31:42Z')).toMatch(/^\d{1,2}:\d{2}$/)
   })
@@ -25,6 +27,8 @@ describe('compact device detail contract', () => {
 
   it('automatically requests a missing snapshot and guards page-visit duplicates', () => {
     expect(deviceSource).toContain('shouldAutoRequestScreenTime(')
+    expect(deviceSource).toContain('snapshotServerObservedAt')
+    expect(deviceSource).toContain('completed_at')
     expect(deviceSource).toContain('screenTimeAutoRefreshAttempted.value = true')
     expect(shouldAutoRequestScreenTime(null, false, true, Date.now())).toBe(false)
   })
@@ -33,11 +37,22 @@ describe('compact device detail contract', () => {
     expect(deviceSource).toContain('screenTimeRequestFailed.value = true')
     expect(deviceSource).toContain("$t('device_detail.screen_time.retry')")
     expect(deviceSource).not.toContain('screenTime.value = null')
+    expect(deviceSource).toContain('if (requestingScreenTime.value || screenTime.value?.pending_request) return')
   })
 
   it('deduplicates overlapping Screen Time reads', () => {
     expect(deviceSource).toContain('if (screenTimeFetchInFlight) return screenTimeFetchInFlight')
     expect(deviceSource).toContain('if (screenTimeFetchInFlight === request) screenTimeFetchInFlight = null')
+  })
+
+  it('uses one shared relative clock and preserves expandable DNS data', () => {
+    expect(deviceSource).toContain('relativeClock = setInterval')
+    expect(deviceSource).toContain('clearInterval(relativeClock)')
+    expect(deviceSource).toContain('dnsDomainsExpanded')
+    expect(deviceSource).toContain('visibleOverviewItems(')
+    expect(deviceSource).toContain("$t('device_detail.stats.view_all_domains')")
+    expect(deviceSource).toContain('dnsLogs.value = [...dnsLogs.value, ...items]')
+    expect(deviceSource).toContain('@click="dnsLogsExpanded = false"')
   })
 
   it('removes obsolete collection-only copy from both locales and the page', () => {
