@@ -507,6 +507,7 @@
     },
     "remote": {
       "title": "Uzaktan Yönetim",
+      "locked": "Kilitli",
       "locked_until": "{time} tarihine kadar kilitli",
       "unlocking": "Kilit açılıyor…",
       "unlock": "Kilidi Aç",
@@ -554,7 +555,10 @@
       "compatibility": "Bu Android aracısı henüz koruma durumu bildirmedi.",
       "notification_access_required": "Bildirim erişimi gerekli",
       "android_profile_warning": "Ek Android profillerindeki uygulamalar uygulama kısıtlamaları kapsamında olmayabilir.",
-      "browser_dns_boundary": "Yönetilmeyen cihazda Chrome Güvenli DNS görülemez ve elle kapalı tutulmalıdır.",
+      "issues_title": "Sorunlar",
+      "issue": "{count} sorun",
+      "issues": "{count} sorun",
+      "active_count": "{count} koruma etkin",
       "overall": {
         "healthy": "Sağlıklı",
         "degraded": "Zayıfladı"
@@ -589,8 +593,8 @@
       "title": "Bütünlük",
       "description": "Sunucuda doğrulanan Google Play Integrity durumu. Bu, uygulamanın kendisinin bildirdiği koruma durumundan ayrı bir güven sinyalidir.",
       "never_ran": "Bu cihaz için henüz bütünlük doğrulaması kaydedilmedi.",
-      "app_label": "Uygulama",
-      "device_label": "Cihaz",
+      "app_label": "Uygulama doğrulaması",
+      "device_label": "Cihaz güveni",
       "last_verified": "Son doğrulama",
       "last_attempted": "Son deneme",
       "error_category": "Son hata",
@@ -703,10 +707,16 @@
     },
     "screen_time": {
       "title": "Ekran Süresi",
-      "privacy": "Yalnızca siz istediğinizde toplanır; Vidi ham kullanım olaylarını değil, toplu ön plan süresini yükler.",
       "request": "Ekran Süresi İste",
       "refresh": "Ekran Süresini Yenile",
       "requesting": "İsteniyor…",
+      "requesting_current": "Güncel ekran süresi isteniyor…",
+      "loading": "Ekran süresi yükleniyor…",
+      "updated": "Güncellendi: {time}",
+      "refreshing": "Yenileniyor…",
+      "total_usage": "Toplam kullanım",
+      "apps_used": "uygulama kullanıldı",
+      "retry": "Yeniden dene",
       "sent": "Ekran süresi isteği cihaza iletildi.",
       "pending_reconciliation": "İstek kaydedildi; cihazın yeniden bağlanması bekleniyor.",
       "expires": "İsteğin son geçerlilik zamanı: {time}",
@@ -714,7 +724,7 @@
       "app": "Uygulama",
       "foreground": "Ön plan süresi",
       "no_usage": "Bu okul günü için ön plan uygulama kullanımı bildirilmedi.",
-      "empty": "Yakın tarihli ekran süresi ölçümü yok. Siz istemeden hiçbir şey toplanmaz.",
+      "empty": "Güncel ekran süresi ölçümü yok.",
       "analytics": {
         "title": "Ekran süresi analizi",
         "description": "Son istenen ölçümü gösterir; en uzun sekiz kayıt ve kalan kullanım diğer uygulamalar olarak gruplanır.",
@@ -744,11 +754,14 @@
     "alerts": {
       "title": "Çözülmemiş Uyarılar",
       "score": "Puan {score}",
-      "acknowledge": "Onayla"
+      "acknowledge": "Onayla",
+      "view_all": "Tüm uyarıları gör"
     },
     "stats": {
       "title": "DNS İstatistikleri",
       "total": "Toplam sorgular",
+      "domain": "Alan adı",
+      "queries": "Sorgular",
       "blocked": "Engellenen",
       "rate": "Engelleme oranı",
       "top_domains": "En Çok Ziyaret Edilenler",
@@ -756,15 +769,19 @@
     },
     "logs": {
       "title": "DNS Kayıtları",
+      "recent": "Son kayıtlar",
       "empty": "Mevcut DNS kaydı yok.",
       "blocked": "Engellendi",
+      "allowed": "İzin verildi",
       "manual": "Alan adı kuralı",
       "columns": {
         "domain": "Alan Adı",
         "status": "Durum",
         "time": "Zaman"
       },
-      "load_more": "Daha Fazla Yükle"
+      "load_more": "Daha fazla yükle",
+      "view_all": "Tüm DNS kayıtlarını gör",
+      "collapse": "Son kayıtları göster"
     },
     "script": {
       "confirm_lock": "Cihaz kilitlensin mi?",

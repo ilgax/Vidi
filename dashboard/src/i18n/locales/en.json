@@ -507,6 +507,7 @@
     },
     "remote": {
       "title": "Remote Management",
+      "locked": "Locked",
       "locked_until": "Locked until {time}",
       "unlocking": "Unlocking…",
       "unlock": "Unlock Now",
@@ -554,7 +555,10 @@
       "compatibility": "This Android agent has not reported protection health yet.",
       "notification_access_required": "Notification access required",
       "android_profile_warning": "Apps inside additional Android profiles may not be covered by app restrictions.",
-      "browser_dns_boundary": "Chrome Secure DNS is not observable on an unmanaged device and must remain disabled manually.",
+      "issues_title": "Issues",
+      "issue": "{count} issue",
+      "issues": "{count} issues",
+      "active_count": "{count} protections active",
       "overall": {
         "healthy": "Healthy",
         "degraded": "Degraded"
@@ -589,8 +593,8 @@
       "title": "Integrity",
       "description": "Server-verified Google Play Integrity state. This is a separate trust signal from the protection health reported by the app itself.",
       "never_ran": "No integrity verification has been recorded for this device yet.",
-      "app_label": "App",
-      "device_label": "Device",
+      "app_label": "App verified",
+      "device_label": "Device trusted",
       "last_verified": "Last verified",
       "last_attempted": "Last attempt",
       "error_category": "Recent failure",
@@ -703,10 +707,16 @@
     },
     "screen_time": {
       "title": "Screen Time",
-      "privacy": "Collected only when you request it; Vidi uploads aggregate foreground duration, never raw usage events.",
       "request": "Request Screen Time",
       "refresh": "Refresh Screen Time",
       "requesting": "Requesting…",
+      "requesting_current": "Requesting current screen time…",
+      "loading": "Loading screen time…",
+      "updated": "Updated {time}",
+      "refreshing": "Refreshing…",
+      "total_usage": "Total usage",
+      "apps_used": "apps used",
+      "retry": "Retry",
       "sent": "Screen-time request delivered to the device.",
       "pending_reconciliation": "Request saved; waiting for the device to reconnect.",
       "expires": "Expires {time}",
@@ -714,7 +724,7 @@
       "app": "App",
       "foreground": "Foreground time",
       "no_usage": "No foreground app usage was reported for this school day.",
-      "empty": "No recent screen-time snapshot. Nothing is collected until you request one.",
+      "empty": "No current screen-time snapshot.",
       "analytics": {
         "title": "Screen-time analytics",
         "description": "The latest requested snapshot, showing the eight longest entries and the remaining usage as other apps.",
@@ -744,11 +754,14 @@
     "alerts": {
       "title": "Unresolved Alerts",
       "score": "Score {score}",
-      "acknowledge": "Acknowledge"
+      "acknowledge": "Acknowledge",
+      "view_all": "View all alerts"
     },
     "stats": {
       "title": "DNS Statistics",
       "total": "Total queries",
+      "domain": "Domain",
+      "queries": "Queries",
       "blocked": "Blocked",
       "rate": "Block rate",
       "top_domains": "Top Domains",
@@ -756,15 +769,19 @@
     },
     "logs": {
       "title": "DNS Logs",
+      "recent": "Recent",
       "empty": "No DNS logs available.",
       "blocked": "Blocked",
+      "allowed": "Allowed",
       "manual": "Domain rule",
       "columns": {
         "domain": "Domain",
         "status": "Status",
         "time": "Time"
       },
-      "load_more": "Load More Logs"
+      "load_more": "Load More Logs",
+      "view_all": "View full DNS logs",
+      "collapse": "Show recent"
     },
     "script": {
       "confirm_lock": "Lock this device?",
