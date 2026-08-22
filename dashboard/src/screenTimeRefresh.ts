@@ -1,22 +1,22 @@
 export const SCREEN_TIME_FRESHNESS_MS = 5 * 60 * 1000
 
 export function isScreenTimeSnapshotFresh(
-  capturedAt: string | null | undefined,
+  serverObservedAt: string | null | undefined,
   now = Date.now(),
   freshnessMs = SCREEN_TIME_FRESHNESS_MS,
 ): boolean {
-  if (!capturedAt) return false
-  const capturedAtMs = new Date(capturedAt).getTime()
-  if (!Number.isFinite(capturedAtMs)) return false
-  return now - capturedAtMs < freshnessMs
+  if (!serverObservedAt) return false
+  const serverObservedAtMs = new Date(serverObservedAt).getTime()
+  if (!Number.isFinite(serverObservedAtMs)) return false
+  return now - serverObservedAtMs < freshnessMs
 }
 
 export function shouldAutoRequestScreenTime(
-  capturedAt: string | null | undefined,
+  serverObservedAt: string | null | undefined,
   hasPendingRequest: boolean,
   autoRefreshAttempted: boolean,
   now = Date.now(),
 ): boolean {
   if (hasPendingRequest || autoRefreshAttempted) return false
-  return !isScreenTimeSnapshotFresh(capturedAt, now)
+  return !isScreenTimeSnapshotFresh(serverObservedAt, now)
 }

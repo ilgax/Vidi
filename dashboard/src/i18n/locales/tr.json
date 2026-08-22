@@ -505,6 +505,12 @@
       "ip_type": "IP Türü",
       "asn": "ASN"
     },
+    "relative": {
+      "just_now": "Şimdi",
+      "minutes": "{minutes} dk önce",
+      "hours": "{hours} sa önce",
+      "days": "{days} gün önce"
+    },
     "remote": {
       "title": "Uzaktan Yönetim",
       "locked": "Kilitli",
@@ -765,7 +771,9 @@
       "blocked": "Engellenen",
       "rate": "Engelleme oranı",
       "top_domains": "En Çok Ziyaret Edilenler",
-      "blocked_count": "{count} engellendi"
+      "blocked_count": "{count} engellendi",
+      "view_all_domains": "Tüm alan adlarını gör",
+      "show_less": "Daha az göster"
     },
     "logs": {
       "title": "DNS Kayıtları",

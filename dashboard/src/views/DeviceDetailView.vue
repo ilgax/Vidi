@@ -27,13 +27,12 @@
     </template>
 
     <template v-else-if="device">
-      <div class="grid gap-3 lg:grid-cols-[minmax(0,1.65fr)_minmax(20rem,0.85fr)]">
+      <div class="grid items-start gap-3 lg:grid-cols-[minmax(0,1.65fr)_minmax(20rem,0.85fr)]">
         <!-- Compact device overview -->
         <section class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
             <div class="min-w-0">
-              <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">{{ device.platform }} Device · {{ deviceTitle }}</p>
-              <h1 class="mt-1 truncate text-base font-semibold text-slate-900 dark:text-white">{{ deviceTitle }}</h1>
+              <h1 class="truncate text-base font-semibold text-slate-900 dark:text-white">{{ deviceTitle }}</h1>
             </div>
             <div class="flex flex-wrap items-center justify-end gap-1.5">
               <span v-if="device.management_status === 'offline'" class="badge-gray">{{ $t('app.management.offline') }}</span>
@@ -79,17 +78,14 @@
             </div>
             <div>
               <dt class="compact-label">{{ $t('device_detail.info.last_dns') }}</dt>
-              <dd class="compact-value">{{ device.last_dns_at ? formatDeviceDate(device.last_dns_at) : $t('device_detail.info.none') }}</dd>
+              <dd class="compact-value" :title="timestampTitle(device.last_dns_at)">{{ fmtRelative(device.last_dns_at) }}</dd>
             </div>
           </dl>
 
           <div class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-slate-100 pt-2 text-xs dark:border-slate-800">
-            <span class="text-slate-500 dark:text-slate-400">{{ $t('device_detail.info.last_checkin') }} <strong class="font-semibold text-slate-800 dark:text-slate-200">{{ (device.last_management_checkin ?? device.last_checkin) ? formatDeviceTime(device.last_management_checkin ?? device.last_checkin!) : $t('device_detail.info.none') }}</strong></span>
+            <span class="text-slate-500 dark:text-slate-400">{{ $t('device_detail.info.last_checkin') }} <strong class="font-semibold text-slate-800 dark:text-slate-200" :title="timestampTitle(lastCheckinTimestamp(device))">{{ fmtRelative(lastCheckinTimestamp(device)) }}</strong></span>
             <span v-if="device.protection_health" :class="device.protection_health.overall === 'healthy' ? 'badge-green' : 'badge-red'">
               {{ $t(`device_detail.protection.overall.${device.protection_health.overall}`) }}
-            </span>
-            <span v-else :class="device.management_status === 'online' ? 'badge-green' : 'badge-yellow'">
-              {{ device.management_status === 'online' ? $t('app.management.online') : $t('app.management.offline') }}
             </span>
           </div>
         </section>
@@ -246,14 +242,9 @@
             <h2 class="compact-heading">
               {{ $t('device_detail.protection.title') }}
             </h2>
-            <p class="mt-1 text-xs text-slate-400">{{ device.protection_health_reported_at ? $t('device_detail.protection.reported', { time: formatDeviceTime(device.protection_health_reported_at) }) : $t('device_detail.protection.not_reported') }}</p>
+            <p class="mt-1 text-xs text-slate-400" :title="timestampTitle(device.protection_health_reported_at)">{{ device.protection_health_reported_at ? $t('device_detail.protection.reported', { time: fmtRelative(device.protection_health_reported_at) }) : $t('device_detail.protection.not_reported') }}</p>
           </div>
-          <div class="flex flex-wrap items-center gap-1.5">
-            <span v-if="device.protection_health" :class="device.protection_health.overall === 'healthy' ? 'badge-green' : 'badge-red'">
-              {{ $t(`device_detail.protection.overall.${device.protection_health.overall}`) }}
-            </span>
-            <span v-if="protectionIssues.length" class="badge-red">{{ protectionIssueLabel(protectionIssues.length) }}</span>
-          </div>
+          <span v-if="protectionIssues.length" class="badge-red">{{ protectionIssueLabel(protectionIssues.length) }}</span>
         </div>
 
         <div v-if="!device.protection_health" class="pt-3 text-sm italic text-slate-500 dark:text-slate-400">
@@ -321,8 +312,8 @@
           </div>
           <div>
             <dt class="compact-label">{{ $t('device_detail.integrity.last_verified') }}</dt>
-            <dd class="mt-0.5 font-medium text-slate-900 dark:text-slate-100">
-              {{ integrity.last_success_at ? fmtDate(integrity.last_success_at) : $t('device_detail.info.none') }}
+            <dd class="mt-0.5 font-medium text-slate-900 dark:text-slate-100" :title="timestampTitle(integrity.last_success_at)">
+              {{ fmtRelative(integrity.last_success_at) }}
             </dd>
           </div>
           <div v-if="integrity.last_error_category || integrity.last_attempted_at">
@@ -333,7 +324,7 @@
           </div>
           <div v-if="integrity.last_attempted_at">
             <dt class="compact-label">{{ $t('device_detail.integrity.last_attempted') }}</dt>
-            <dd class="mt-0.5 font-medium text-slate-900 dark:text-slate-100">{{ fmtDate(integrity.last_attempted_at) }}</dd>
+            <dd class="mt-0.5 font-medium text-slate-900 dark:text-slate-100" :title="timestampTitle(integrity.last_attempted_at)">{{ fmtRelative(integrity.last_attempted_at) }}</dd>
           </div>
         </dl>
         <p
@@ -347,7 +338,7 @@
       </section>
 
 
-      <!-- On-demand Android screen time -->
+      <!-- Android screen time -->
       <section
         v-if="device.platform === 'android'"
         class="order-1 rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 xl:col-span-2"
@@ -355,7 +346,7 @@
         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
           <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
             <h2 class="compact-heading">{{ $t('device_detail.screen_time.title') }}</h2>
-            <span v-if="screenTime?.snapshot" class="text-xs text-slate-400">{{ $t('device_detail.screen_time.updated', { time: formatDeviceTime(screenTime.snapshot.captured_at) }) }}</span>
+            <span v-if="screenTime?.snapshot" class="text-xs text-slate-400" :title="screenTimeSnapshotTitle">{{ screenTimeSnapshotFreshness }}</span>
             <span v-if="screenTimeRefreshing" class="text-xs font-medium text-blue-600 dark:text-blue-400">· {{ $t('device_detail.screen_time.refreshing') }}</span>
           </div>
           <button type="button" class="btn-secondary px-3 py-1.5 text-xs" :disabled="requestingScreenTime || !!screenTime?.pending_request" @click="requestScreenTimeFromUi">
@@ -438,6 +429,7 @@
         :summary="userSwitchHistory"
         :loading="userSwitchLoading"
         :error="userSwitchError"
+        :now="relativeNow"
         class="order-3"
         @retry="fetchUserSwitchHistory"
       />
@@ -462,8 +454,8 @@
         <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
           <div class="rounded-md border px-4 py-3">
             <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.last_mdm_contact') }}</p>
-            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">
-              {{ device.ios?.last_mdm_contact ? fmtDate(device.ios.last_mdm_contact) : $t('device_detail.info.none') }}
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100" :title="timestampTitle(device.ios?.last_mdm_contact)">
+              {{ fmtRelative(device.ios?.last_mdm_contact) }}
             </p>
           </div>
           <div class="rounded-md border px-4 py-3">
@@ -484,8 +476,8 @@
           </div>
           <div class="rounded-md border px-4 py-3">
             <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.inventory_timestamp') }}</p>
-            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">
-              {{ device.ios?.inventory_timestamp ? fmtDate(device.ios.inventory_timestamp) : iosStateLabel(device.ios?.inventory_state) }}
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100" :title="timestampTitle(device.ios?.inventory_timestamp)">
+              {{ device.ios?.inventory_timestamp ? fmtRelative(device.ios.inventory_timestamp) : iosStateLabel(device.ios?.inventory_state) }}
             </p>
           </div>
           <div class="rounded-md border px-4 py-3">
@@ -500,7 +492,7 @@
             <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.dns_state') }}</p>
             <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">
               {{ iosStateLabel(device.ios?.dns_state) }}
-              <span v-if="device.ios?.dns_last_activity" class="block text-xs font-normal text-slate-500">{{ fmtDate(device.ios.dns_last_activity) }}</span>
+              <span v-if="device.ios?.dns_last_activity" class="block text-xs font-normal text-slate-500" :title="timestampTitle(device.ios.dns_last_activity)">{{ fmtRelative(device.ios.dns_last_activity) }}</span>
             </p>
           </div>
           <div
@@ -550,7 +542,7 @@
           </div>
           <div class="rounded-md border px-4 py-3">
             <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.last_native_contact') }}</p>
-            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ device.ios?.last_native_contact ? fmtDate(device.ios.last_native_contact) : $t('device_detail.info.none') }}</p>
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100" :title="timestampTitle(device.ios?.last_native_contact)">{{ fmtRelative(device.ios?.last_native_contact) }}</p>
           </div>
           <div class="rounded-md border px-4 py-3">
             <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.apns_registration') }}</p>
@@ -627,7 +619,15 @@
           </div>
 
           <div v-if="dnsStats.top_domains.length" class="mt-3 overflow-hidden rounded-md border border-slate-200 dark:border-slate-800">
-            <p class="border-b border-slate-100 bg-slate-50 px-3 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-400">{{ $t('device_detail.stats.top_domains') }}</p>
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/50">
+              <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{{ $t('device_detail.stats.top_domains') }}</p>
+              <button
+                v-if="dnsStats.top_domains.length > DNS_OVERVIEW_LIMIT || dnsDomainsExpanded"
+                type="button"
+                class="text-xs font-semibold text-blue-700 hover:text-blue-900 dark:text-blue-400 dark:hover:text-blue-300"
+                @click="dnsDomainsExpanded = !dnsDomainsExpanded"
+              >{{ dnsDomainsExpanded ? $t('device_detail.stats.show_less') : $t('device_detail.stats.view_all_domains') }}</button>
+            </div>
             <div class="overflow-x-auto">
               <table class="w-full text-left text-xs">
                 <thead class="border-b border-slate-100 text-[10px] uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:text-slate-400">
@@ -669,7 +669,7 @@
               </thead>
               <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
                 <tr v-for="l in visibleDnsLogs" :key="l.id" class="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                  <td class="whitespace-nowrap px-3 py-2 text-slate-500 dark:text-slate-400">{{ formatDeviceTime(l.queried_at) }}</td>
+                  <td class="whitespace-nowrap px-3 py-2 text-slate-500 dark:text-slate-400">{{ formatDeviceLogTime(l.queried_at) }}</td>
                   <td class="max-w-[15rem] truncate px-3 py-2 font-medium text-slate-700 dark:text-slate-300" :title="l.domain">{{ l.domain }}</td>
                   <td class="px-3 py-2">
                     <div v-if="l.blocked" class="flex flex-wrap items-center gap-1.5">
@@ -715,7 +715,14 @@ import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
 import { iosBatteryPercentage } from '../iosFormatting'
 import { deviceDisplayName } from '../deviceDisplay'
-import { formatDeviceDate, formatDeviceTime } from '../deviceDetailFormatting'
+import {
+  formatDeviceDate,
+  formatDeviceDateTime,
+  formatDeviceLogTime,
+  formatRelativeTime,
+  type RelativeTimeLabels,
+} from '../deviceDetailFormatting'
+import { visibleOverviewItems } from '../deviceDetailCollections'
 import { privateRelayAttemptStateFor } from '../privateRelayAttempt'
 import { shouldAutoRequestScreenTime } from '../screenTimeRefresh'
 import {
@@ -812,7 +819,7 @@ interface DNSLog { id: number; domain: string; blocked: boolean; queried_at: str
 interface DomainStat { domain: string; count: number; blocked_count: number }
 interface DNSStats { total: number; blocked: number; top_domains: DomainStat[] }
 interface ScreenTimeRequest { id: string; status: string; expires_at: string; requested_at: string }
-interface ScreenTimeSnapshot { request_id: string; captured_at: string; device_timezone?: string; total_foreground_ms: number; entries: ScreenTimeEntry[] }
+interface ScreenTimeSnapshot { request_id: string; captured_at: string; completed_at?: string | null; device_timezone?: string; total_foreground_ms: number; entries: ScreenTimeEntry[] }
 interface ScreenTimeResult { request_id: string; device_id: string; status: 'completed' | 'permission_denied' | 'failed' | 'expired'; failure_code?: string; completed_at?: string }
 interface ScreenTimeRead { pending_request: ScreenTimeRequest | null; snapshot: ScreenTimeSnapshot | null; latest_result: ScreenTimeResult | null }
 
@@ -831,6 +838,7 @@ const actingAlertId = ref<string | null>(null)
 const dnsLogs = ref<DNSLog[]>([])
 const dnsCursor = ref<number | null>(null)
 const dnsLogsExpanded = ref(false)
+const dnsDomainsExpanded = ref(false)
 const screenTime = ref<ScreenTimeRead | null>(null)
 const screenTimeLoading = ref(false)
 const requestingScreenTime = ref(false)
@@ -854,7 +862,7 @@ const isDev = computed(() => auth.effectiveRole === 'dev')
 let dnsRaf: number | null = null
 let screenTimePoll: ReturnType<typeof setInterval> | null = null
 let screenTimeFetchInFlight: Promise<boolean> | null = null
-let privateRelayClock: ReturnType<typeof setInterval> | null = null
+let relativeClock: ReturnType<typeof setInterval> | null = null
 let lastFlush = performance.now()
 const dnsBuffer: (DNSLog & { device_id: string })[] = []
 
@@ -947,9 +955,9 @@ onUnmounted(() => {
     cancelAnimationFrame(dnsRaf)
     dnsRaf = null
   }
-  if (privateRelayClock !== null) {
-    clearInterval(privateRelayClock)
-    privateRelayClock = null
+  if (relativeClock !== null) {
+    clearInterval(relativeClock)
+    relativeClock = null
   }
   stopScreenTimePolling()
 })
@@ -1043,11 +1051,31 @@ function integrityErrorLabel(category?: string): string {
 
 const iosInfo = computed(() => device.value?.ios ?? null)
 const deviceTitle = computed(() => (device.value ? deviceDisplayName(device.value) : id))
-const privateRelayNow = ref(Date.now())
+const relativeNow = ref(Date.now())
+const relativeTimeLabels = computed<RelativeTimeLabels>(() => ({
+  justNow: t('device_detail.relative.just_now'),
+  minutesAgo: (minutes) => t('device_detail.relative.minutes', { minutes }),
+  hoursAgo: (hours) => t('device_detail.relative.hours', { hours }),
+  daysAgo: (days) => t('device_detail.relative.days', { days }),
+  unavailable: t('device_detail.info.none'),
+}))
 const privateRelayAttemptState = computed(() => (
-  privateRelayAttemptStateFor(device.value?.last_private_relay_attempt_at ?? null, privateRelayNow.value)
+  privateRelayAttemptStateFor(device.value?.last_private_relay_attempt_at ?? null, relativeNow.value)
 ))
 const privateRelayAttemptIsRecent = computed(() => privateRelayAttemptState.value === 'recent')
+
+function fmtRelative(value: string | null | undefined): string {
+  return formatRelativeTime(value, relativeNow.value, relativeTimeLabels.value)
+}
+
+function timestampTitle(value: string | null | undefined): string | undefined {
+  if (!value || !Number.isFinite(new Date(value).getTime())) return undefined
+  return formatDeviceDateTime(value)
+}
+
+function lastCheckinTimestamp(value: Device): string | null {
+  return value.last_management_checkin ?? value.last_checkin
+}
 
 function iosStateLabel(state?: string | null): string {
   if (!state) return t('device_detail.info.none')
@@ -1157,6 +1185,20 @@ const screenTimeState = computed(() => {
 })
 
 const screenTimeRefreshing = computed(() => requestingScreenTime.value || Boolean(screenTime.value?.pending_request))
+
+const screenTimeSnapshotFreshness = computed(() => {
+  const snapshot = screenTime.value?.snapshot
+  if (!snapshot) return ''
+  if (snapshot.completed_at) {
+    return t('device_detail.screen_time.updated', { time: fmtRelative(snapshot.completed_at) })
+  }
+  return t('device_detail.screen_time.captured', { time: formatDeviceDateTime(snapshot.captured_at) })
+})
+
+const screenTimeSnapshotTitle = computed(() => {
+  const snapshot = screenTime.value?.snapshot
+  return timestampTitle(snapshot?.completed_at ?? snapshot?.captured_at)
+})
 
 const screenTimeStateClass = computed(() => {
   if (screenTimeState.value === 'completed') return 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/40 dark:bg-emerald-900/10 dark:text-emerald-400'
@@ -1299,8 +1341,16 @@ const blockRate = computed(() => {
   return ((dnsStats.value.blocked / dnsStats.value.total) * 100).toFixed(1)
 })
 
-const visibleTopDomains = computed(() => dnsStats.value?.top_domains.slice(0, DNS_OVERVIEW_LIMIT) ?? [])
-const visibleDnsLogs = computed(() => dnsLogsExpanded.value ? dnsLogs.value : dnsLogs.value.slice(0, DNS_OVERVIEW_LIMIT))
+const visibleTopDomains = computed(() => visibleOverviewItems(
+  dnsStats.value?.top_domains ?? [],
+  DNS_OVERVIEW_LIMIT,
+  dnsDomainsExpanded.value,
+))
+const visibleDnsLogs = computed(() => visibleOverviewItems(
+  dnsLogs.value,
+  DNS_OVERVIEW_LIMIT,
+  dnsLogsExpanded.value,
+))
 
 function expandDnsLogs(): void {
   dnsLogsExpanded.value = true
@@ -1387,9 +1437,9 @@ function requestScreenTimeFromUi(): void {
 }
 
 async function maybeAutoRefreshScreenTime(): Promise<void> {
-  const snapshotCapturedAt = screenTime.value?.snapshot?.captured_at
+  const snapshotServerObservedAt = screenTime.value?.snapshot?.completed_at ?? null
   if (!shouldAutoRequestScreenTime(
-    snapshotCapturedAt,
+    snapshotServerObservedAt,
     Boolean(screenTime.value?.pending_request),
     screenTimeAutoRefreshAttempted.value,
   )) return
@@ -1567,7 +1617,7 @@ function ipTypeLabel(ipType: string | null): string {
 }
 
 onMounted(() => {
-  privateRelayClock = setInterval(() => { privateRelayNow.value = Date.now() }, 60_000)
+  relativeClock = setInterval(() => { relativeNow.value = Date.now() }, 60_000)
   load()
 })
 </script>
