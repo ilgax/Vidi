@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"html"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -22,7 +21,7 @@ import (
 const (
 	iosDNSDiagnosticSettingKey = "ios_dns_diagnostic_session"
 	iosDNSDiagnosticTTL        = 15 * time.Minute
-	iosDNSDiagnosticTLSPort    = "4443"
+	iosDNSDiagnosticPanelURL   = "https://panel.umitylmz.com"
 )
 
 type iosDNSDiagnosticSession struct {
@@ -189,12 +188,15 @@ func HandleTeacherIOSDNSDiagnosticStop(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, iosDNSDiagnosticStatus{Active: false})
 }
 
-func diagnosticDoHURL(token string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(mdmServerURL))
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
-		return "", fmt.Errorf("MDM_SERVER_URL is not a valid HTTPS URL")
+func diagnosticDoHURL(token string, withIdentity bool) (string, error) {
+	baseURL := iosDNSDiagnosticPanelURL
+	if withIdentity {
+		baseURL = strings.TrimSpace(mdmServerURL)
 	}
-	u.Host = net.JoinHostPort(u.Hostname(), iosDNSDiagnosticTLSPort)
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+		return "", fmt.Errorf("diagnostic base URL is not a valid HTTPS URL")
+	}
 	u.Path = "/dns-diagnostic/" + token + "/dns-query"
 	u.RawPath = ""
 	u.RawQuery = ""
@@ -203,7 +205,7 @@ func diagnosticDoHURL(token string) (string, error) {
 }
 
 func diagnosticProfileXML(token string, withIdentity bool) ([]byte, error) {
-	serverURL, err := diagnosticDoHURL(token)
+	serverURL, err := diagnosticDoHURL(token, withIdentity)
 	if err != nil {
 		return nil, err
 	}
