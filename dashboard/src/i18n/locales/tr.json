@@ -800,6 +800,7 @@
       "err_lock_push_token": "Bu Android cihaz uzaktan komutlar için kaydedilmemiş. Cihaz çevrimiçiyken Vidi'yi açın ve tekrar deneyin.",
       "err_lock_firebase": "Sunucuda Firebase mesajlaşması yapılandırılmadığı için uzaktan komutlar kullanılamıyor.",
       "err_upload": "Görsel yüklenemedi.",
+      "upload_success": "Kilit ekranı görseli yüklendi.",
       "confirm_unlock": "Cihaz kilidi açılsın mı?",
       "unlocked": "Cihaz kilidi açıldı.",
       "unlock_sent": "Kilit açma komutu gönderildi; cihazın uygulaması bekleniyor.",

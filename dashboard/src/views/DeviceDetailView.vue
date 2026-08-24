@@ -133,15 +133,17 @@
                 />
                 <button
                   @click="triggerFileUpload"
+                  :disabled="uploadingLockImage"
                   class="absolute right-2 p-1 text-slate-400 transition-colors hover:text-slate-600 dark:hover:text-slate-300"
                   :title="$t('device_detail.remote.upload_image')"
                   :aria-label="$t('device_detail.remote.upload_image')"
+                  :aria-busy="uploadingLockImage"
                 >
                   <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
                   </svg>
                 </button>
-                <input type="file" ref="fileInput" class="hidden" accept="image/*" @change="handleFileUpload" />
+                <input type="file" ref="fileInput" class="hidden" accept="image/png,image/jpeg,image/gif,image/webp" @change="handleFileUpload" :disabled="uploadingLockImage" />
               </div>
               <button
                 @click="lockDevice"
@@ -850,6 +852,7 @@ const selectedScreenTimeChartId = ref<string | null>(null)
 const purging = ref(false)
 
 const locking = ref(false)
+const uploadingLockImage = ref(false)
 const lockDuration = ref(0)
 const lockMessage = ref('')
 const lockImageUrl = ref('')
@@ -1286,26 +1289,30 @@ async function lockDevice() {
 }
 
 async function handleFileUpload(event: Event) {
-  const file = (event.target as HTMLInputElement).files?.[0]
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  // Reset immediately so selecting the same file again still emits change.
+  input.value = ''
   if (!file) return
+  if (uploadingLockImage.value) return
 
   const formData = new FormData()
   formData.append('file', file)
 
-  locking.value = true
+  uploadingLockImage.value = true
   try {
-    const { data } = await api.post('/teacher/lock-image', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' }
-    })
+    const { data } = await api.post('/teacher/lock-image', formData)
     lockImageUrl.value = data.data
+    toast.add(t('device_detail.script.upload_success'), 'success')
   } catch (e: any) {
     toast.add(t('device_detail.script.err_upload'))
   } finally {
-    locking.value = false
+    uploadingLockImage.value = false
   }
 }
 
 function triggerFileUpload() {
+  if (uploadingLockImage.value) return
   fileInput.value?.click()
 }
 

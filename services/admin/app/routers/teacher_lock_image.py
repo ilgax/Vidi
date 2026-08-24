@@ -1,12 +1,17 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 
 from app.core.limiter import limiter
 from app.core.permissions import require_teacher
 from app.models.user import User
 from app.schemas import DataResponse
-from app.services.storage import upload_lock_image
+from app.services.storage import (
+    LockImageStorageNotConfiguredError,
+    LockImageUploadError,
+    LockImageValidationError,
+    upload_lock_image,
+)
 
 router = APIRouter(prefix="/api/teacher", tags=["teacher-lock-image"])
 
@@ -18,11 +23,22 @@ async def upload_device_lock_image(
     teacher: Annotated[User, Depends(require_teacher)],
     file: Annotated[UploadFile, File()],
 ) -> DataResponse[str]:
-    url = await upload_lock_image(file.file, file.filename or "lock.png")
-    if not url:
+    try:
+        url = await upload_lock_image(file.file, file.filename)
+    except LockImageValidationError as exc:
         raise HTTPException(
-            status_code=400,
-            detail="File must be a supported image smaller than 5 MiB",
-        )
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File must be a supported image no larger than 5 MiB",
+        ) from exc
+    except LockImageStorageNotConfiguredError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Lock-image storage is not configured",
+        ) from exc
+    except LockImageUploadError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Lock image could not be stored",
+        ) from exc
 
     return DataResponse(data=url)
