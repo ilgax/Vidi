@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Generate a temporary Apple DNS diagnostic .mobileconfig.
 
-The profile targets Vidi's isolated diagnostic DoH listener on port 4443.
-It can be generated either without an identity (activation test) or with a
-PKCS#12 identity referenced by PayloadCertificateUUID (client-cert test).
-The bearer token comes from a dev-only Vidi Maintenance Mode diagnostic session.
+The profile targets Vidi's maintenance-only diagnostic DoH route on standard
+HTTPS port 443. Test A defaults to panel.umitylmz.com and carries no identity.
+Test B should use mdm.umitylmz.com with a PKCS#12 identity referenced by
+PayloadCertificateUUID. The bearer token comes from a dev-only Vidi Maintenance
+Mode diagnostic session.
 """
 
 from __future__ import annotations
@@ -43,10 +44,9 @@ def main() -> int:
     parser.add_argument("--token", required=True, help="active Vidi maintenance DNS diagnostic session token")
     parser.add_argument(
         "--host",
-        default="mdm.umitylmz.com",
-        help="diagnostic TLS hostname (default: mdm.umitylmz.com)",
+        default="panel.umitylmz.com",
+        help="diagnostic HTTPS hostname (default: panel.umitylmz.com)",
     )
-    parser.add_argument("--port", type=int, default=4443)
     parser.add_argument("--p12", type=Path, help="optional PKCS#12 identity file")
     parser.add_argument("--p12-password", default="", help="PKCS#12 password")
     parser.add_argument("--output", type=Path, required=True)
@@ -55,8 +55,6 @@ def main() -> int:
     token = args.token.strip()
     if len(token) < 32 or "/" in token:
         parser.error("--token must be at least 32 characters and must not contain '/' ")
-    if args.port < 1 or args.port > 65535:
-        parser.error("--port must be between 1 and 65535")
     if bool(args.p12) != bool(args.p12_password):
         parser.error("--p12 and --p12-password must be supplied together")
 
@@ -76,9 +74,7 @@ def main() -> int:
     )
     dns_settings = {
         "DNSProtocol": "HTTPS",
-        "ServerURL": (
-            f"https://{args.host}:{args.port}/dns-diagnostic/{token}/dns-query"
-        ),
+        "ServerURL": f"https://{args.host}/dns-diagnostic/{token}/dns-query",
     }
     dns_payload["DNSSettings"] = dns_settings
 
