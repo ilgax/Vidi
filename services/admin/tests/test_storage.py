@@ -15,41 +15,11 @@ from app.services.storage import (
 )
 
 
-class FakeR2Client:
-    def __init__(self, calls, error=None):
-        self.calls = calls
-        self.error = error
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, exc_type, exc, traceback):
-        return None
-
-    async def put_object(self, **kwargs):
-        if self.error is not None:
-            raise self.error
-        self.calls.append(kwargs)
-
-
-class FakeR2Session:
-    def __init__(self, calls, error=None):
-        self.calls = calls
-        self.error = error
-        self.client_args = None
-
-    def create_client(self, service_name, **kwargs):
-        self.client_args = (service_name, kwargs)
-        return FakeR2Client(self.calls, self.error)
-
-
-def _configure_lock_image_storage(monkeypatch, **overrides):
+def _configure_cloudinary(monkeypatch, **overrides):
     values = {
-        "R2_ACCESS_KEY_ID": "test-access-key",
-        "R2_SECRET_ACCESS_KEY": "test-secret-key",
-        "R2_ENDPOINT": "https://account-id.r2.cloudflarestorage.com",
-        "LOCK_IMAGE_R2_BUCKET_NAME": "vidi-lock-images",
-        "LOCK_IMAGE_PUBLIC_BASE_URL": "https://lock-images.example.com",
+        "CLOUDINARY_CLOUD_NAME": "test-cloud",
+        "CLOUDINARY_API_KEY": "test-api-key",
+        "CLOUDINARY_API_SECRET": "test-api-secret",
     }
     values.update(overrides)
     for name, value in values.items():
@@ -58,6 +28,25 @@ def _configure_lock_image_storage(monkeypatch, **overrides):
 
 def _valid_png():
     return BytesIO(b"\x89PNG\r\n\x1a\nimage-data")
+
+
+@pytest.fixture(autouse=True)
+def block_real_cloudinary(monkeypatch):
+    def unexpected_upload(*args, **kwargs):
+        raise AssertionError("tests must not contact Cloudinary")
+
+    monkeypatch.setattr(storage.cloudinary.uploader, "upload", unexpected_upload)
+
+
+def _mock_cloudinary_upload(monkeypatch, response):
+    calls = []
+
+    def fake_upload(file, **options):
+        calls.append({"content": file.read(), "options": options})
+        return response
+
+    monkeypatch.setattr(storage.cloudinary.uploader, "upload", fake_upload)
+    return calls
 
 
 def test_validated_lock_image_uses_detected_png_type():
@@ -99,105 +88,164 @@ def test_validated_lock_image_rejects_oversized_content():
 
 
 @pytest.mark.asyncio
-async def test_upload_uses_generated_key_dedicated_bucket_and_public_base(monkeypatch):
-    _configure_lock_image_storage(
+async def test_upload_uses_generated_cloudinary_public_id_and_image_namespace(monkeypatch):
+    _configure_cloudinary(monkeypatch)
+    calls = _mock_cloudinary_upload(
         monkeypatch,
-        LOCK_IMAGE_PUBLIC_BASE_URL="https://lock-images.example.com///",
+        {"secure_url": "https://res.cloudinary.com/test-cloud/image/upload/v1/lock"},
     )
-    put_calls = []
-    session = FakeR2Session(put_calls)
-    monkeypatch.setattr(storage.aiobotocore.session, "get_session", lambda: session)
 
     public_url = await upload_lock_image(_valid_png(), "../../backup.sql")
 
-    assert len(put_calls) == 1
-    uploaded = put_calls[0]
-    assert re.fullmatch(r"lock-images/[0-9a-f-]{36}\.png", uploaded["Key"])
-    assert uploaded["Bucket"] == "vidi-lock-images"
-    assert uploaded["ContentType"] == "image/png"
-    assert uploaded["Body"] == b"\x89PNG\r\n\x1a\nimage-data"
-    assert public_url.startswith("https://lock-images.example.com/lock-images/")
-    assert "example.com//" not in public_url
-    assert "r2.cloudflarestorage.com" not in public_url
-    assert session.client_args[0] == "s3"
-    assert session.client_args[1]["endpoint_url"] == (
-        "https://account-id.r2.cloudflarestorage.com"
+    assert public_url == "https://res.cloudinary.com/test-cloud/image/upload/v1/lock"
+    assert len(calls) == 1
+    uploaded = calls[0]
+    assert uploaded["content"] == b"\x89PNG\r\n\x1a\nimage-data"
+    options = uploaded["options"]
+    assert options["resource_type"] == "image"
+    assert options["overwrite"] is False
+    assert options["use_filename"] is False
+    assert options["unique_filename"] is False
+    assert re.fullmatch(
+        r"vidi/lock-images/[0-9a-f-]{36}", options["public_id"]
     )
+    assert "backup.sql" not in options["public_id"]
+    assert options["cloud_name"] == "test-cloud"
+    assert options["api_key"] == "test-api-key"
+    assert options["api_secret"] == "test-api-secret"
 
 
 @pytest.mark.asyncio
-async def test_upload_requires_lock_image_storage_configuration(monkeypatch):
-    _configure_lock_image_storage(monkeypatch, LOCK_IMAGE_PUBLIC_BASE_URL=None)
-
-    with pytest.raises(LockImageStorageNotConfiguredError):
-        await upload_lock_image(_valid_png())
-
-
-@pytest.mark.asyncio
-async def test_upload_rejects_public_base_equal_to_s3_endpoint(monkeypatch):
-    _configure_lock_image_storage(
+async def test_upload_uses_async_thread_offload(monkeypatch):
+    _configure_cloudinary(monkeypatch)
+    calls = _mock_cloudinary_upload(
         monkeypatch,
-        LOCK_IMAGE_PUBLIC_BASE_URL="https://account-id.r2.cloudflarestorage.com/",
+        {"secure_url": "https://res.cloudinary.com/test-cloud/image/upload/v1/lock"},
     )
+    thread_calls = []
+    original_to_thread = storage.asyncio.to_thread
+
+    async def record_to_thread(function, *args, **kwargs):
+        thread_calls.append(function)
+        return await original_to_thread(function, *args, **kwargs)
+
+    monkeypatch.setattr(storage.asyncio, "to_thread", record_to_thread)
+
+    await upload_lock_image(_valid_png())
+
+    assert thread_calls == [storage.cloudinary.uploader.upload]
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_upload_requires_cloudinary_storage_configuration(monkeypatch):
+    _configure_cloudinary(monkeypatch, CLOUDINARY_API_SECRET=None)
 
     with pytest.raises(LockImageStorageNotConfiguredError):
         await upload_lock_image(_valid_png())
 
 
 @pytest.mark.asyncio
-async def test_upload_rejects_backup_bucket_as_lock_image_bucket(monkeypatch):
-    _configure_lock_image_storage(
-        monkeypatch,
-        LOCK_IMAGE_R2_BUCKET_NAME="vidi-backups",
-    )
-
-    with pytest.raises(LockImageStorageNotConfiguredError):
-        await upload_lock_image(_valid_png())
-
-
-@pytest.mark.asyncio
-async def test_upload_wraps_r2_failures_without_returning_an_api_url(monkeypatch):
-    _configure_lock_image_storage(monkeypatch)
-    session = FakeR2Session([], RuntimeError("internal credentials and endpoint details"))
-    monkeypatch.setattr(storage.aiobotocore.session, "get_session", lambda: session)
+@pytest.mark.parametrize(
+    "response",
+    [
+        {},
+        {"url": "https://res.cloudinary.com/test-cloud/image/upload/v1/lock"},
+        {"secure_url": ""},
+    ],
+)
+async def test_upload_requires_non_empty_secure_url(monkeypatch, response):
+    _configure_cloudinary(monkeypatch)
+    _mock_cloudinary_upload(monkeypatch, response)
 
     with pytest.raises(LockImageUploadError):
         await upload_lock_image(_valid_png())
 
 
 @pytest.mark.asyncio
-async def test_route_returns_503_for_missing_storage_and_hides_upload_failures(
+@pytest.mark.parametrize(
+    "secure_url",
+    [
+        "http://res.cloudinary.com/test-cloud/image/upload/v1/lock",
+        "not-a-url",
+    ],
+)
+async def test_upload_rejects_non_https_delivery_url(monkeypatch, secure_url):
+    _configure_cloudinary(monkeypatch)
+    _mock_cloudinary_upload(monkeypatch, {"secure_url": secure_url})
+
+    with pytest.raises(LockImageUploadError):
+        await upload_lock_image(_valid_png())
+
+
+@pytest.mark.asyncio
+async def test_upload_wraps_cloudinary_failures_without_provider_details(monkeypatch):
+    _configure_cloudinary(monkeypatch)
+
+    def fail_upload(*args, **kwargs):
+        raise RuntimeError("internal API secret and provider response details")
+
+    monkeypatch.setattr(storage.cloudinary.uploader, "upload", fail_upload)
+
+    with pytest.raises(LockImageUploadError) as error:
+        await upload_lock_image(_valid_png())
+
+    assert "API secret" not in str(error.value)
+    assert "provider response" not in str(error.value)
+
+
+@pytest.mark.asyncio
+async def test_route_maps_invalid_image_to_400(client):
+    from app import main as app_module
+
+    app_module.app.dependency_overrides[require_teacher] = lambda: None
+
+    response = client.post(
+        "/api/teacher/lock-image",
+        files={"file": ("lock.svg", b"<svg></svg>", "image/svg+xml")},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == (
+        "File must be a supported image no larger than 5 MiB"
+    )
+
+
+@pytest.mark.asyncio
+async def test_route_maps_missing_configuration_to_503(client, monkeypatch):
+    from app import main as app_module
+
+    app_module.app.dependency_overrides[require_teacher] = lambda: None
+    _configure_cloudinary(monkeypatch, CLOUDINARY_CLOUD_NAME=None)
+
+    response = client.post(
+        "/api/teacher/lock-image",
+        files={"file": ("lock.png", _valid_png().read(), "image/png")},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Lock-image storage is not configured"
+
+
+@pytest.mark.asyncio
+async def test_route_maps_cloudinary_failure_to_502_without_provider_details(
     client, monkeypatch
 ):
     from app import main as app_module
 
     app_module.app.dependency_overrides[require_teacher] = lambda: None
 
-    invalid_image = client.post(
-        "/api/teacher/lock-image",
-        files={"file": ("lock.svg", b"<svg></svg>", "image/svg+xml")},
-    )
-    assert invalid_image.status_code == 400
-    assert invalid_image.json()["detail"] == (
-        "File must be a supported image no larger than 5 MiB"
-    )
-
-    _configure_lock_image_storage(monkeypatch, LOCK_IMAGE_PUBLIC_BASE_URL=None)
-    missing_config = client.post(
-        "/api/teacher/lock-image",
-        files={"file": ("lock.png", _valid_png().read(), "image/png")},
-    )
-    assert missing_config.status_code == 503
-    assert missing_config.json()["detail"] == "Lock-image storage is not configured"
-
     async def fail_upload(*args, **kwargs):
-        raise LockImageUploadError("internal provider details")
+        raise LockImageUploadError("internal provider API secret details")
 
     monkeypatch.setattr(lock_image_router, "upload_lock_image", fail_upload)
-    upload_failure = client.post(
+
+    response = client.post(
         "/api/teacher/lock-image",
         files={"file": ("lock.png", _valid_png().read(), "image/png")},
     )
-    assert upload_failure.status_code == 502
-    assert upload_failure.json()["detail"] == "Lock image could not be stored"
-    assert "internal provider details" not in upload_failure.text
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == "Lock image could not be stored"
+    assert "internal provider" not in response.text
+    assert "API secret" not in response.text

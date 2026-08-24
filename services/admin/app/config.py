@@ -51,12 +51,12 @@ class Settings(BaseSettings):
     R2_ACCESS_KEY_ID: str | None = None
     R2_SECRET_ACCESS_KEY: str | None = None
     R2_ENDPOINT: str | None = None
-    # Deliberately do not fall back to R2_BUCKET_NAME: that bucket stores
-    # private database backups and must never become the lock-image bucket.
-    LOCK_IMAGE_R2_BUCKET_NAME: str | None = None
-    # Public/custom-domain origin for the dedicated lock-image bucket, not the
-    # R2 S3 API endpoint. Android receives URLs built from this setting.
-    LOCK_IMAGE_PUBLIC_BASE_URL: str | None = None
+
+    # Server-side Cloudinary credentials for authenticated lock-image uploads.
+    # These are intentionally separate from the backup-only R2 settings above.
+    CLOUDINARY_CLOUD_NAME: str | None = None
+    CLOUDINARY_API_KEY: str | None = None
+    CLOUDINARY_API_SECRET: str | None = None
 
     # WebAuthn / Passkey settings
     # RP_ID must match the domain the dashboard is served from (no port, no protocol)

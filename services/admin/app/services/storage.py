@@ -1,15 +1,20 @@
+import asyncio
 import logging
 import uuid
-from typing import BinaryIO
+from collections.abc import Mapping
+from io import BytesIO
+from typing import Any, BinaryIO
 from urllib.parse import urlsplit
 
-import aiobotocore.session
+import cloudinary
+import cloudinary.uploader
 
 from app.config import settings
 
 logger = logging.getLogger(__name__)
 
 MAX_LOCK_IMAGE_BYTES = 5 * 1024 * 1024
+CLOUDINARY_LOCK_IMAGE_NAMESPACE = "vidi/lock-images"
 
 
 class LockImageValidationError(ValueError):
@@ -17,11 +22,11 @@ class LockImageValidationError(ValueError):
 
 
 class LockImageStorageNotConfiguredError(RuntimeError):
-    """The dedicated lock-image storage settings are incomplete or unsafe."""
+    """The required server-side Cloudinary settings are incomplete."""
 
 
 class LockImageUploadError(RuntimeError):
-    """The image could not be uploaded to the configured object storage."""
+    """The image could not be uploaded or delivered by Cloudinary."""
 
 
 def _validated_lock_image(file: BinaryIO) -> tuple[bytes, str, str] | None:
@@ -41,14 +46,12 @@ def _validated_lock_image(file: BinaryIO) -> tuple[bytes, str, str] | None:
     return None
 
 
-def _lock_image_storage_config() -> tuple[str, str, str, str, str]:
-    """Return lock-image storage settings without ever falling back to backups."""
+def _cloudinary_storage_config() -> tuple[str, str, str]:
+    """Read explicit Cloudinary settings without consulting global env state."""
     required = {
-        "R2_ACCESS_KEY_ID": settings.R2_ACCESS_KEY_ID,
-        "R2_SECRET_ACCESS_KEY": settings.R2_SECRET_ACCESS_KEY,
-        "R2_ENDPOINT": settings.R2_ENDPOINT,
-        "LOCK_IMAGE_R2_BUCKET_NAME": settings.LOCK_IMAGE_R2_BUCKET_NAME,
-        "LOCK_IMAGE_PUBLIC_BASE_URL": settings.LOCK_IMAGE_PUBLIC_BASE_URL,
+        "CLOUDINARY_CLOUD_NAME": settings.CLOUDINARY_CLOUD_NAME,
+        "CLOUDINARY_API_KEY": settings.CLOUDINARY_API_KEY,
+        "CLOUDINARY_API_SECRET": settings.CLOUDINARY_API_SECRET,
     }
     missing = [name for name, value in required.items() if not str(value or "").strip()]
     if missing:
@@ -58,87 +61,73 @@ def _lock_image_storage_config() -> tuple[str, str, str, str, str]:
         )
         raise LockImageStorageNotConfiguredError
 
-    access_key = str(settings.R2_ACCESS_KEY_ID).strip()
-    secret_key = str(settings.R2_SECRET_ACCESS_KEY).strip()
-    endpoint = str(settings.R2_ENDPOINT).strip()
-    bucket = str(settings.LOCK_IMAGE_R2_BUCKET_NAME).strip()
-    public_base = str(settings.LOCK_IMAGE_PUBLIC_BASE_URL).strip()
+    return (
+        str(settings.CLOUDINARY_CLOUD_NAME).strip(),
+        str(settings.CLOUDINARY_API_KEY).strip(),
+        str(settings.CLOUDINARY_API_SECRET).strip(),
+    )
 
-    # Never allow an explicit misconfiguration to turn the private backup
-    # bucket into the public lock-image bucket.
-    if bucket == str(settings.R2_BUCKET_NAME).strip():
-        logger.error(
-            "Lock-image storage is not configured: "
-            "LOCK_IMAGE_R2_BUCKET_NAME must be separate from R2_BUCKET_NAME"
-        )
-        raise LockImageStorageNotConfiguredError
+
+def _cloudinary_upload_options(
+    cloud_name: str,
+    api_key: str,
+    api_secret: str,
+) -> dict[str, Any]:
+    """Build authenticated upload options with a server-generated public ID."""
+    return {
+        "cloud_name": cloud_name,
+        "api_key": api_key,
+        "api_secret": api_secret,
+        "public_id": f"{CLOUDINARY_LOCK_IMAGE_NAMESPACE}/{uuid.uuid4()}",
+        "resource_type": "image",
+        "overwrite": False,
+        "use_filename": False,
+        "unique_filename": False,
+    }
+
+
+def _secure_cloudinary_url(upload_result: object) -> str:
+    """Extract the provider's HTTPS delivery URL without constructing one."""
+    if not isinstance(upload_result, Mapping):
+        logger.error("Cloudinary lock-image upload returned an invalid response")
+        raise LockImageUploadError
+
+    secure_url = upload_result.get("secure_url")
+    if not isinstance(secure_url, str) or not secure_url.strip():
+        logger.error("Cloudinary lock-image upload returned no secure_url")
+        raise LockImageUploadError
+    secure_url = secure_url.strip()
 
     try:
-        public_parts = urlsplit(public_base)
-        endpoint_parts = urlsplit(endpoint)
-    except ValueError as exc:
-        logger.error(
-            "Lock-image storage is not configured: "
-            "R2_ENDPOINT or LOCK_IMAGE_PUBLIC_BASE_URL is not a valid URL"
-        )
-        raise LockImageStorageNotConfiguredError from exc
+        parsed_url = urlsplit(secure_url)
+    except ValueError:
+        logger.error("Cloudinary lock-image upload returned an invalid secure_url")
+        raise LockImageUploadError from None
 
-    if (
-        endpoint_parts.scheme.lower() != "https"
-        or not endpoint_parts.netloc
-        or endpoint_parts.username is not None
-        or endpoint_parts.password is not None
-        or endpoint_parts.query
-        or endpoint_parts.fragment
-    ):
-        logger.error(
-            "Lock-image storage is not configured: "
-            "R2_ENDPOINT must be an HTTPS API endpoint without embedded credentials"
-        )
-        raise LockImageStorageNotConfiguredError
+    if parsed_url.scheme.lower() != "https" or not parsed_url.netloc:
+        logger.error("Cloudinary lock-image upload returned a non-HTTPS secure_url")
+        raise LockImageUploadError
 
-    if (
-        public_parts.scheme.lower() != "https"
-        or not public_parts.netloc
-        or public_parts.username is not None
-        or public_parts.password is not None
-        or public_parts.query
-        or public_parts.fragment
-    ):
-        logger.error(
-            "Lock-image storage is not configured: "
-            "LOCK_IMAGE_PUBLIC_BASE_URL must be an HTTPS public base without credentials or query data"
-        )
-        raise LockImageStorageNotConfiguredError
-
-    # A public base accidentally copied from the S3 API endpoint would recreate
-    # the original bug. Fail closed instead of handing that URL to Android.
-    if (
-        endpoint.rstrip("/") == public_base.rstrip("/")
-        or (
-            endpoint_parts.scheme.lower() == public_parts.scheme.lower()
-            and endpoint_parts.netloc.lower() == public_parts.netloc.lower()
-        )
-    ):
-        logger.error(
-            "Lock-image storage is not configured: "
-            "LOCK_IMAGE_PUBLIC_BASE_URL must be separate from R2_ENDPOINT"
-        )
-        raise LockImageStorageNotConfiguredError
-
-    return access_key, secret_key, endpoint, bucket, public_base
+    return secure_url
 
 
-def _lock_image_public_url(public_base: str, s3_key: str) -> str:
-    """Join a configured public object origin and generated key safely."""
-    return f"{public_base.rstrip('/')}/{s3_key.lstrip('/')}"
+async def _upload_to_cloudinary(
+    content: bytes,
+    options: dict[str, Any],
+) -> object:
+    """Run the blocking Cloudinary SDK call outside the FastAPI event loop."""
+    return await asyncio.to_thread(
+        cloudinary.uploader.upload,
+        BytesIO(content),
+        **options,
+    )
 
 
 async def upload_lock_image(file: BinaryIO, _filename: str | None = None) -> str:
-    """Upload a validated lock image and return its public delivery URL.
+    """Validate, upload to Cloudinary, and return its HTTPS secure_url.
 
-    The filename is intentionally ignored. Object keys are generated server-side
-    so user-controlled names/extensions cannot select an object path.
+    The filename is intentionally ignored. The Cloudinary public ID is generated
+    server-side so user-controlled names/extensions cannot select an asset path.
     """
     try:
         validated = _validated_lock_image(file)
@@ -150,27 +139,15 @@ async def upload_lock_image(file: BinaryIO, _filename: str | None = None) -> str
         logger.warning("Rejected invalid, unsupported, or oversized lock image")
         raise LockImageValidationError
 
-    content, ext, content_type = validated
-    s3_key = f"lock-images/{uuid.uuid4()}{ext}"
-    access_key, secret_key, endpoint, bucket, public_base = _lock_image_storage_config()
+    content, _extension, _content_type = validated
+    cloud_name, api_key, api_secret = _cloudinary_storage_config()
+    options = _cloudinary_upload_options(cloud_name, api_key, api_secret)
 
     try:
-        session = aiobotocore.session.get_session()
-        async with session.create_client(
-            "s3",
-            endpoint_url=endpoint,
-            aws_access_key_id=access_key,
-            aws_secret_access_key=secret_key,
-            region_name="auto",
-        ) as client:
-            await client.put_object(
-                Bucket=bucket,
-                Key=s3_key,
-                Body=content,
-                ContentType=content_type,
-            )
+        upload_result = await _upload_to_cloudinary(content, options)
+        return _secure_cloudinary_url(upload_result)
+    except LockImageUploadError:
+        raise
     except Exception as exc:
-        logger.exception("Failed to upload lock image to configured R2 storage")
+        logger.exception("Failed to upload lock image to Cloudinary")
         raise LockImageUploadError from exc
-
-    return _lock_image_public_url(public_base, s3_key)
