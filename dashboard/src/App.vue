@@ -34,6 +34,7 @@
         <RouterLink v-if="effectiveRole === 'dev'" to="/impersonate" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.impersonate') }}</RouterLink>
         <RouterLink v-if="effectiveRole === 'dev'" to="/metrics" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.metrics') }}</RouterLink>
         <RouterLink v-if="effectiveRole === 'dev'" to="/android-updates" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.android_updates') }}</RouterLink>
+        <RouterLink v-if="effectiveRole === 'dev'" to="/maintenance" class="nav-link" @click="sidebarOpen = false">Maintenance</RouterLink>
         <RouterLink to="/students" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.students') }}</RouterLink>
         <RouterLink to="/tokens" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.tokens') }}</RouterLink>
         <RouterLink to="/alerts" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.alerts') }}</RouterLink>
@@ -50,7 +51,7 @@
             <span v-if="wsStore.status === 'connected'" class="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" :title="$t('app.connected')"></span>
             <svg v-else-if="wsStore.status === 'connecting'" class="animate-spin h-3 w-3 text-amber-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" :title="$t('app.connecting')">
               <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 5.373 0 0 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
             </svg>
             <span v-else class="h-2 w-2 rounded-full bg-rose-500" :title="$t('app.disconnected')"></span>
             <span class="text-xs text-slate-500 dark:text-slate-400 capitalize font-medium">{{ $t('app.' + wsStore.status) }}</span>
