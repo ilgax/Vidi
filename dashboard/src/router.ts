@@ -13,6 +13,7 @@ const router = createRouter({
     { path: '/impersonate', component: () => import('./views/ImpersonateView.vue'), meta: { requiresRole: 'dev' } },
     { path: '/metrics', component: () => import('./views/MetricsView.vue'), meta: { requiresRole: 'dev' } },
     { path: '/android-updates', component: () => import('./views/AndroidUpdatesView.vue'), meta: { requiresRole: 'dev' } },
+    { path: '/maintenance', component: () => import('./views/MaintenanceView.vue'), meta: { requiresRole: 'dev' } },
     { path: '/tokens', component: () => import('./views/TokensView.vue') },
     { path: '/alerts', component: () => import('./views/AlertsView.vue') },
     { path: '/blocks', component: () => import('./views/BlocksView.vue') },
