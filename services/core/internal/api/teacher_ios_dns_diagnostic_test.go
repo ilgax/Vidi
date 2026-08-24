@@ -1,6 +1,7 @@
 package api
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -47,5 +48,35 @@ func TestIOSDNSDiagnosticStatusDoesNotExposeTokenHash(t *testing.T) {
 	}
 	if !status.ClientCertificatePresent || status.ClientCertificateVerify != "SUCCESS" {
 		t.Fatal("certificate observation was not preserved")
+	}
+}
+
+func TestIOSDNSDiagnosticUsesStandardHTTPSHosts(t *testing.T) {
+	const token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+	testA, err := diagnosticDoHURL(token, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if testA != "https://panel.umitylmz.com/dns-diagnostic/"+token+"/dns-query" {
+		t.Fatalf("Test A URL = %q", testA)
+	}
+	if strings.Contains(testA, ":4443") {
+		t.Fatalf("Test A must use standard HTTPS: %q", testA)
+	}
+
+	oldMDMServerURL := mdmServerURL
+	mdmServerURL = "https://mdm.umitylmz.com"
+	t.Cleanup(func() { mdmServerURL = oldMDMServerURL })
+
+	testB, err := diagnosticDoHURL(token, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if testB != "https://mdm.umitylmz.com/dns-diagnostic/"+token+"/dns-query" {
+		t.Fatalf("Test B URL = %q", testB)
+	}
+	if strings.Contains(testB, ":4443") {
+		t.Fatalf("Test B must use standard HTTPS: %q", testB)
 	}
 }
