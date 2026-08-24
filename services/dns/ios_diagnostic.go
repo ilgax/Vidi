@@ -1,12 +1,13 @@
 package main
 
 import (
+	"context"
+	"crypto/sha256"
 	"crypto/subtle"
-	"errors"
-	"fmt"
+	"encoding/hex"
+	"encoding/json"
 	"log/slog"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -14,11 +15,21 @@ import (
 )
 
 const (
-	iosDNSDiagnosticTokenEnv = "IOS_DNS_DIAGNOSTIC_TOKEN"
-	iosDNSDiagnosticAddr     = ":8054"
-	iosDNSDiagnosticPrefix   = "/dns-diagnostic/"
-	iosDNSDiagnosticSuffix   = "/dns-query"
+	iosDNSDiagnosticSettingKey = "ios_dns_diagnostic_session"
+	maintenanceSettingKey      = "maintenance_mode"
+	iosDNSDiagnosticPrefix     = "/dns-diagnostic/"
+	iosDNSDiagnosticSuffix     = "/dns-query"
 )
+
+type iosDNSDiagnosticSession struct {
+	TokenHash                    string     `json:"token_hash"`
+	StartedAt                    time.Time  `json:"started_at"`
+	ExpiresAt                    time.Time  `json:"expires_at"`
+	LastRequestAt                *time.Time `json:"last_request_at,omitempty"`
+	ClientCertificatePresent     bool       `json:"client_certificate_present"`
+	ClientCertificateVerify      string     `json:"client_certificate_verify,omitempty"`
+	ClientCertificateFingerprint string     `json:"client_certificate_fingerprint,omitempty"`
+}
 
 var (
 	iosDNSDiagnosticLimiter = newTokenBucketLimiter(50, 200)
@@ -36,16 +47,48 @@ func iosDNSDiagnosticTokenFromPath(path string) (string, bool) {
 	return token, true
 }
 
-func iosDNSDiagnosticAuthorized(path string) bool {
-	configured := strings.TrimSpace(os.Getenv(iosDNSDiagnosticTokenEnv))
-	if len(configured) < 32 {
+func iosDNSDiagnosticTokenMatches(token, expectedHash string) bool {
+	if token == "" || expectedHash == "" {
 		return false
 	}
-	provided, ok := iosDNSDiagnosticTokenFromPath(path)
-	if !ok || len(provided) != len(configured) {
+	sum := sha256.Sum256([]byte(token))
+	actual := hex.EncodeToString(sum[:])
+	if len(actual) != len(expectedHash) {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(provided), []byte(configured)) == 1
+	return subtle.ConstantTimeCompare([]byte(actual), []byte(expectedHash)) == 1
+}
+
+func loadIOSDNSDiagnosticSession(ctx context.Context, token string) (iosDNSDiagnosticSession, bool) {
+	if dbPool == nil {
+		return iosDNSDiagnosticSession{}, false
+	}
+
+	var maintenanceRaw json.RawMessage
+	if err := dbPool.QueryRow(ctx,
+		`SELECT value FROM system_settings WHERE key = $1`, maintenanceSettingKey,
+	).Scan(&maintenanceRaw); err != nil {
+		return iosDNSDiagnosticSession{}, false
+	}
+	var maintenance bool
+	if err := json.Unmarshal(maintenanceRaw, &maintenance); err != nil || !maintenance {
+		return iosDNSDiagnosticSession{}, false
+	}
+
+	var raw json.RawMessage
+	if err := dbPool.QueryRow(ctx,
+		`SELECT value FROM system_settings WHERE key = $1`, iosDNSDiagnosticSettingKey,
+	).Scan(&raw); err != nil {
+		return iosDNSDiagnosticSession{}, false
+	}
+	var session iosDNSDiagnosticSession
+	if err := json.Unmarshal(raw, &session); err != nil {
+		return iosDNSDiagnosticSession{}, false
+	}
+	if !time.Now().Before(session.ExpiresAt) || !iosDNSDiagnosticTokenMatches(token, session.TokenHash) {
+		return iosDNSDiagnosticSession{}, false
+	}
+	return session, true
 }
 
 func iosDNSDiagnosticCertificateState(r *http.Request) (verify string, present bool, fingerprint string) {
@@ -58,11 +101,36 @@ func iosDNSDiagnosticCertificateState(r *http.Request) (verify string, present b
 	return verify, present, fingerprint
 }
 
+func recordIOSDNSDiagnosticObservation(ctx context.Context, session iosDNSDiagnosticSession, verify string, present bool, fingerprint string) {
+	if dbPool == nil {
+		return
+	}
+	now := time.Now().UTC()
+	session.LastRequestAt = &now
+	session.ClientCertificatePresent = present
+	session.ClientCertificateVerify = verify
+	session.ClientCertificateFingerprint = fingerprint
+	value, err := json.Marshal(session)
+	if err != nil {
+		return
+	}
+	if _, err := dbPool.Exec(ctx,
+		`UPDATE system_settings SET value = $2 WHERE key = $1`,
+		iosDNSDiagnosticSettingKey,
+		string(value),
+	); err != nil {
+		slog.Warn("iOS DNS diagnostic observation update failed", "err", err)
+	}
+}
+
 func handleIOSDNSDiagnostic(w http.ResponseWriter, r *http.Request) {
-	// The diagnostic path is a bearer capability. Return 404 for disabled,
-	// malformed, or incorrect tokens so this temporary resolver is invisible
-	// unless the caller already holds the profile URL.
-	if !iosDNSDiagnosticAuthorized(r.URL.Path) {
+	token, ok := iosDNSDiagnosticTokenFromPath(r.URL.Path)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	session, active := loadIOSDNSDiagnosticSession(r.Context(), token)
+	if !active {
 		http.NotFound(w, r)
 		return
 	}
@@ -78,15 +146,10 @@ func handleIOSDNSDiagnostic(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), status)
 		return
 	}
-
 	msg := new(dns.Msg)
 	msg.Data = body
-	if err := msg.Unpack(); err != nil {
+	if err := msg.Unpack(); err != nil || len(msg.Question) != 1 {
 		http.Error(w, "invalid dns message", http.StatusBadRequest)
-		return
-	}
-	if len(msg.Question) != 1 {
-		http.Error(w, "exactly one question is required", http.StatusBadRequest)
 		return
 	}
 	if _, ok := normalizeDNSName(msg.Question[0].Header().Name); !ok {
@@ -95,6 +158,7 @@ func handleIOSDNSDiagnostic(w http.ResponseWriter, r *http.Request) {
 	}
 
 	verify, certPresent, fingerprint := iosDNSDiagnosticCertificateState(r)
+	recordIOSDNSDiagnosticObservation(r.Context(), session, verify, certPresent, fingerprint)
 	slog.Info(
 		"iOS DNS diagnostic request",
 		"client_ip", clientIP,
@@ -104,18 +168,11 @@ func handleIOSDNSDiagnostic(w http.ResponseWriter, r *http.Request) {
 		"client_cert_fingerprint", fingerprint,
 	)
 
-	// This endpoint intentionally bypasses Vidi policy, device authentication,
-	// DNS activity state, Core logging, WebSocket telemetry, and the shared DNS
-	// response cache. It exists only to answer whether Apple's system resolver
-	// activates the profile and whether it presents PayloadCertificateUUID.
+	// Diagnostic traffic intentionally bypasses Vidi policy, device auth,
+	// normal DNS telemetry, WebSocket logging, and the shared response cache.
 	reply, err := iosDNSDiagnosticForward(msg)
-	if err != nil {
-		slog.Error("iOS DNS diagnostic upstream error", "err", err)
+	if err != nil || reply == nil {
 		http.Error(w, "upstream error", http.StatusBadGateway)
-		return
-	}
-	if reply == nil {
-		http.Error(w, "empty upstream response", http.StatusBadGateway)
 		return
 	}
 	if err := reply.Pack(); err != nil {
@@ -126,41 +183,4 @@ func handleIOSDNSDiagnostic(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/dns-message")
 	_, _ = w.Write(reply.Data)
-}
-
-func startIOSDNSDiagnosticServer() {
-	configured := strings.TrimSpace(os.Getenv(iosDNSDiagnosticTokenEnv))
-	if configured == "" {
-		return
-	}
-	if len(configured) < 32 {
-		slog.Error("iOS DNS diagnostic disabled", "err", fmt.Errorf("%s must be at least 32 characters", iosDNSDiagnosticTokenEnv))
-		return
-	}
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", handleIOSDNSDiagnostic)
-	server := &http.Server{
-		Addr:              iosDNSDiagnosticAddr,
-		Handler:           mux,
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       120 * time.Second,
-	}
-
-	go func() {
-		slog.Info("iOS DNS diagnostic endpoint enabled", "addr", iosDNSDiagnosticAddr)
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			// The primary DNS service remains authoritative. A diagnostic-listener
-			// failure must be visible, but must not take production DNS down.
-			slog.Error("iOS DNS diagnostic server failed", "err", err)
-		}
-	}()
-}
-
-func init() {
-	// Keep the harness completely dormant unless an operator explicitly places
-	// an ephemeral bearer token in the DNS service environment and recreates it.
-	startIOSDNSDiagnosticServer()
 }
