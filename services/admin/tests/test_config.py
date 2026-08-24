@@ -94,3 +94,18 @@ def test_school_timezone_required_when_country_has_no_safe_default():
             _env_file=None,
             _secrets_dir=None,
         )
+
+
+def test_lock_image_storage_has_no_backup_bucket_fallback(monkeypatch):
+    monkeypatch.delenv("LOCK_IMAGE_R2_BUCKET_NAME", raising=False)
+    monkeypatch.delenv("LOCK_IMAGE_PUBLIC_BASE_URL", raising=False)
+
+    settings = Settings(
+        **REQUIRED_SETTINGS,
+        _env_file=None,
+        _secrets_dir=None,
+    )
+
+    assert settings.R2_BUCKET_NAME == "vidi-backups"
+    assert settings.LOCK_IMAGE_R2_BUCKET_NAME is None
+    assert settings.LOCK_IMAGE_PUBLIC_BASE_URL is None

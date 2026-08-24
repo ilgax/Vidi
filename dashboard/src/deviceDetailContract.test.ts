@@ -84,4 +84,23 @@ describe('compact device detail contract', () => {
     }
     expect(deviceSource).toContain('android_profile_warning')
   })
+
+  it('keeps lock-image upload state separate from lock-command state', () => {
+    const uploadHandler = deviceSource
+      .split('async function handleFileUpload')[1]
+      .split('function triggerFileUpload')[0]
+
+    expect(deviceSource).toContain('accept="image/png,image/jpeg,image/gif,image/webp"')
+    expect(deviceSource).toContain('const uploadingLockImage = ref(false)')
+    expect(deviceSource).toContain(':disabled="uploadingLockImage"')
+    expect(uploadHandler).toContain("input.value = ''")
+    expect(uploadHandler).toContain('uploadingLockImage.value = true')
+    expect(uploadHandler).toContain('uploadingLockImage.value = false')
+    expect(uploadHandler).not.toContain('locking.value')
+    expect(uploadHandler).toContain("formData.append('file', file)")
+    expect(uploadHandler).toContain("toast.add(t('device_detail.script.err_upload'))")
+    expect(uploadHandler).toContain('lockImageUrl.value = data.data')
+    expect(uploadHandler).toContain("toast.add(t('device_detail.script.upload_success'), 'success')")
+    expect(uploadHandler).not.toContain("'Content-Type': 'multipart/form-data'")
+  })
 })
