@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -19,6 +20,7 @@ const (
 	maintenanceSettingKey      = "maintenance_mode"
 	iosDNSDiagnosticPrefix     = "/dns-diagnostic/"
 	iosDNSDiagnosticSuffix     = "/dns-query"
+	iosDNSDiagnosticAddr       = ":8054"
 )
 
 type iosDNSDiagnosticSession struct {
@@ -183,4 +185,27 @@ func handleIOSDNSDiagnostic(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/dns-message")
 	_, _ = w.Write(reply.Data)
+}
+
+func startIOSDNSDiagnosticServer() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", handleIOSDNSDiagnostic)
+	server := &http.Server{
+		Addr:              iosDNSDiagnosticAddr,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	go func() {
+		slog.Info("iOS DNS maintenance diagnostic listener ready", "addr", iosDNSDiagnosticAddr)
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("iOS DNS diagnostic server failed", "err", err)
+		}
+	}()
+}
+
+func init() {
+	startIOSDNSDiagnosticServer()
 }
