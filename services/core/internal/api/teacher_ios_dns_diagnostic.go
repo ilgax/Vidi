@@ -4,17 +4,13 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/xml"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 const (
@@ -184,133 +180,4 @@ func HandleTeacherIOSDNSDiagnosticStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, iosDNSDiagnosticStatus{Active: false})
-}
-
-func validateIOSDNSDiagnosticProfileToken(r *http.Request, token string) bool {
-	session, active, err := loadIOSDNSDiagnosticSession(r)
-	return err == nil && active && iosDNSDiagnosticTokenMatches(token, session.TokenHash)
-}
-
-func generateIOSDNSDiagnosticProfile(token string, withIdentity bool) ([]byte, error) {
-	profileUUID := uuid.New().String()
-	dnsUUID := uuid.New().String()
-	serverURL := fmt.Sprintf(
-		"%s/dns-diagnostic/%s/dns-query",
-		strings.TrimRight(mdmServerURL, "/"),
-		token,
-	)
-
-	identityPayload := ""
-	certificateReference := ""
-	if withIdentity {
-		identityID := uuid.New()
-		p12Bytes, err := generateDeviceP12(identityID)
-		if err != nil {
-			return nil, err
-		}
-		identityUUID := uuid.New().String()
-		certificateReference = fmt.Sprintf(`
-				<key>PayloadCertificateUUID</key>
-				<string>%s</string>`, identityUUID)
-		identityPayload = fmt.Sprintf(`
-		<dict>
-			<key>PayloadType</key>
-			<string>com.apple.security.pkcs12</string>
-			<key>PayloadVersion</key>
-			<integer>1</integer>
-			<key>PayloadIdentifier</key>
-			<string>com.vidi.dnsdiagnostic.identity.%s</string>
-			<key>PayloadUUID</key>
-			<string>%s</string>
-			<key>PayloadDisplayName</key>
-			<string>Vidi Diagnostic Identity</string>
-			<key>PayloadContent</key>
-			<data>%s</data>
-			<key>Password</key>
-			<string>%s</string>
-		</dict>`, identityUUID, identityUUID,
-			base64.StdEncoding.EncodeToString(p12Bytes),
-			xmlEscape(p12PasswordFor(identityID.String())))
-	}
-
-	profile := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>PayloadType</key><string>Configuration</string>
-	<key>PayloadVersion</key><integer>1</integer>
-	<key>PayloadIdentifier</key><string>com.vidi.dnsdiagnostic.%s</string>
-	<key>PayloadUUID</key><string>%s</string>
-	<key>PayloadDisplayName</key><string>Vidi DNS Diagnostic</string>
-	<key>PayloadDescription</key><string>Temporary Vidi DNS diagnostic profile. Remove it immediately after testing.</string>
-	<key>PayloadOrganization</key><string>Vidi</string>
-	<key>PayloadRemovalDisallowed</key><false/>
-	<key>PayloadContent</key>
-	<array>
-		<dict>
-			<key>PayloadType</key><string>com.apple.dnsSettings.managed</string>
-			<key>PayloadVersion</key><integer>1</integer>
-			<key>PayloadIdentifier</key><string>com.vidi.dnsdiagnostic.dns.%s</string>
-			<key>PayloadUUID</key><string>%s</string>
-			<key>PayloadDisplayName</key><string>Vidi Diagnostic DNS</string>
-			<key>DNSSettings</key>
-			<dict>
-				<key>DNSProtocol</key><string>HTTPS</string>
-				<key>ServerURL</key><string>%s</string>%s
-			</dict>
-		</dict>%s
-	</array>
-</dict>
-</plist>`, profileUUID, profileUUID, dnsUUID, dnsUUID, xmlEscape(serverURL), certificateReference, identityPayload)
-
-	body := []byte(profile)
-	if profileSigningRequired() {
-		var err error
-		body, err = signConfigurationProfile(body)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return body, nil
-}
-
-func xmlEscape(value string) string {
-	var out strings.Builder
-	_ = xml.EscapeText(&out, []byte(value))
-	return out.String()
-}
-
-func handleTeacherIOSDNSDiagnosticProfile(w http.ResponseWriter, r *http.Request, withIdentity bool) {
-	if !requireDevDiagnostic(w, r) {
-		return
-	}
-	token := strings.TrimSpace(r.URL.Query().Get("token"))
-	if !validateIOSDNSDiagnosticProfileToken(r, token) {
-		http.NotFound(w, r)
-		return
-	}
-	body, err := generateIOSDNSDiagnosticProfile(token, withIdentity)
-	if err != nil {
-		slog.Error("maintenance DNS diagnostic profile generation failed", "identity", withIdentity, "err", err)
-		http.Error(w, "failed to generate diagnostic profile", http.StatusServiceUnavailable)
-		return
-	}
-
-	name := "vidi-dns-diagnostic-a.mobileconfig"
-	if withIdentity {
-		name = "vidi-dns-diagnostic-b.mobileconfig"
-	}
-	w.Header().Set("Content-Type", "application/x-apple-aspen-config")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
-}
-
-func HandleTeacherIOSDNSDiagnosticProfileA(w http.ResponseWriter, r *http.Request) {
-	handleTeacherIOSDNSDiagnosticProfile(w, r, false)
-}
-
-func HandleTeacherIOSDNSDiagnosticProfileB(w http.ResponseWriter, r *http.Request) {
-	handleTeacherIOSDNSDiagnosticProfile(w, r, true)
 }
