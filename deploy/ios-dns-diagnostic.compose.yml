@@ -1,8 +1,4 @@
 services:
-  dns:
-    environment:
-      IOS_DNS_DIAGNOSTIC_TOKEN: ${IOS_DNS_DIAGNOSTIC_TOKEN:?IOS_DNS_DIAGNOSTIC_TOKEN is required}
-
   ios-dns-diagnostic-proxy:
     container_name: ios-dns-diagnostic-proxy
     image: ghcr.io/ilgax/vidi-proxy:${VIDI_IMAGE_TAG:-latest}
