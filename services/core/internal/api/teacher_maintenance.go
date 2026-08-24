@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"core/internal/db"
 )
@@ -27,7 +28,6 @@ func HandleTeacherGetMaintenance(w http.ResponseWriter, r *http.Request) {
 
 	enabled := false
 	if err == nil {
-		// value is a JSON boolean stored in the JSONB column
 		_ = json.Unmarshal(raw, &enabled)
 	}
 	writeJSON(w, http.StatusOK, maintenanceResponse{Enabled: enabled})
@@ -36,7 +36,9 @@ func HandleTeacherGetMaintenance(w http.ResponseWriter, r *http.Request) {
 // ── POST /api/teacher/maintenance ────────────────────────────────────────────
 
 type maintenanceSetRequest struct {
-	Enabled bool `json:"enabled"`
+	Enabled *bool  `json:"enabled,omitempty"`
+	Action  string `json:"action,omitempty"`
+	Token   string `json:"token,omitempty"`
 }
 
 func HandleTeacherSetMaintenance(w http.ResponseWriter, r *http.Request) {
@@ -52,7 +54,39 @@ func HandleTeacherSetMaintenance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	value, _ := json.Marshal(body.Enabled)
+	switch strings.TrimSpace(body.Action) {
+	case "ios_dns_status":
+		HandleTeacherIOSDNSDiagnosticStatus(w, r)
+		return
+	case "ios_dns_start":
+		HandleTeacherIOSDNSDiagnosticStart(w, r)
+		return
+	case "ios_dns_stop":
+		HandleTeacherIOSDNSDiagnosticStop(w, r)
+		return
+	case "ios_dns_profile_a", "ios_dns_profile_b":
+		q := r.URL.Query()
+		q.Set("token", strings.TrimSpace(body.Token))
+		r.URL.RawQuery = q.Encode()
+		if body.Action == "ios_dns_profile_b" {
+			HandleTeacherIOSDNSDiagnosticProfileB(w, r)
+		} else {
+			HandleTeacherIOSDNSDiagnosticProfileA(w, r)
+		}
+		return
+	case "":
+		// Normal maintenance toggle below.
+	default:
+		http.Error(w, "unknown maintenance action", http.StatusBadRequest)
+		return
+	}
+
+	if body.Enabled == nil {
+		http.Error(w, "enabled is required", http.StatusBadRequest)
+		return
+	}
+
+	value, _ := json.Marshal(*body.Enabled)
 	if _, err := db.Pool.Exec(r.Context(),
 		`INSERT INTO system_settings (key, value)
 		 VALUES ('maintenance_mode', $1)
@@ -64,10 +98,7 @@ func HandleTeacherSetMaintenance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Diagnostic sessions are valid only while maintenance mode is active.
-	// Delete the session when maintenance ends so a later maintenance window
-	// cannot accidentally revive an old bearer token.
-	if !body.Enabled {
+	if !*body.Enabled {
 		if _, err := db.Pool.Exec(r.Context(),
 			`DELETE FROM system_settings WHERE key = $1`,
 			iosDNSDiagnosticSettingKey,
@@ -83,5 +114,5 @@ func HandleTeacherSetMaintenance(w http.ResponseWriter, r *http.Request) {
 	go auditEventWithDB(context.Background(), pool, actorID.String(), actorRole,
 		"maintenance_set", "system", "maintenance_mode")
 
-	writeJSON(w, http.StatusOK, maintenanceResponse(body))
+	writeJSON(w, http.StatusOK, maintenanceResponse{Enabled: *body.Enabled})
 }
