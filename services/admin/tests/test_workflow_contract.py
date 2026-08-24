@@ -128,7 +128,11 @@ class WorkflowContractTests(TestCase):
             "full",
         ):
             self.assertIn(f"          - {scope}", dispatch)
-        resolver = _section(CI, "          if [[ \"$EVENT_NAME\" == \"workflow_dispatch\" ]]", "  core-test:")
+        resolver = _section(
+            CI,
+            "          if [[ \"$EVENT_NAME\" == \"workflow_dispatch\" ]]",
+            "  core-test:",
+        )
         self.assertIn("case \"$DISPATCH_SCOPE\"", resolver)
         self.assertIn("full)", resolver)
         self.assertNotIn('set_scope "core"\n                set_scope "dns"', resolver)
@@ -173,15 +177,12 @@ class WorkflowContractTests(TestCase):
             if job != "ios-check":
                 self.assertNotIn("ubuntu-24.04", section)
 
-        for job in (
-            "core",
-            "dns",
-            "mdm",
-            "admin",
-            "proxy",
-            "backup",
-        ):
-            section = _section(CI, f"  docker-build-{job}:\n", "\n  docker-build-" if job != "backup" else None)
+        for job in ("core", "dns", "mdm", "admin", "proxy", "backup"):
+            section = _section(
+                CI,
+                f"  docker-build-{job}:\n",
+                "\n  docker-build-" if job != "backup" else None,
+            )
             self.assertIn("github.event_name != 'pull_request'", section)
             self.assertIn("github.event_name != 'pull_request_target'", section)
             self.assertIn(checkout_ref, section)
@@ -210,15 +211,18 @@ class WorkflowContractTests(TestCase):
             self.assertIn(f"needs.{dependency}.result == 'success'", section)
 
     def test_release_keeps_complete_images_and_production_gates(self):
-        release_matrix = _section(RELEASE, "  release:\n", "  publish-github-release:\n")
+        release_matrix = _section(RELEASE, "  release:\n", "  deploy-production:\n")
         for service in ("admin", "core", "dns", "mdm", "proxy", "backup"):
             self.assertIn(f"name: {service}", release_matrix)
 
         self.assertIn("Verify signed physical backup and restore", RELEASE)
         self.assertIn("environment: production", RELEASE)
         self.assertIn("environment: play-internal", RELEASE)
-        self.assertIn("android-release-apk", RELEASE)
-        self.assertIn("signed-apk-acceptance", RELEASE)
+        self.assertIn("android-play-aab", RELEASE)
+        self.assertNotIn("android-release-apk", RELEASE)
+        self.assertNotIn("signed-apk-acceptance:", RELEASE)
+        self.assertNotIn("publish-github-release:", RELEASE)
+        self.assertNotIn("softprops/action-gh-release", RELEASE)
         self.assertIn("production-smoke", RELEASE)
         self.assertIn("cancel-in-progress: false", RELEASE)
         self.assertIn("startsWith(github.ref, 'refs/tags/v')", RELEASE)
@@ -227,12 +231,7 @@ class WorkflowContractTests(TestCase):
         finalizer = _section(
             RELEASE, "  finalize-production-release:\n", "  production-smoke:\n"
         )
-        smoke = _section(
-            RELEASE, "  production-smoke:\n", "  signed-apk-acceptance:\n"
-        )
-        signed_acceptance = _section(
-            RELEASE, "  signed-apk-acceptance:\n", "  publish-github-release:\n"
-        )
+        smoke = _section(RELEASE, "  production-smoke:\n")
         deploy = _section(
             RELEASE, "  deploy-production:\n", "  finalize-production-release:\n"
         )
@@ -245,21 +244,14 @@ class WorkflowContractTests(TestCase):
         self.assertIn('[[ "$PRODUCTION_SMOKE_RESULT" != success ]]', finalizer)
         self.assertNotIn("DEPLOY_RESULT", finalizer)
         self.assertNotIn("needs.deploy-production.result", finalizer)
-        self.assertIn("needs: finalize-production-release", signed_acceptance)
-        self.assertIn(
-            "needs: [android-build, release, signed-apk-acceptance, finalize-production-release]",
-            RELEASE,
-        )
+        self.assertNotIn("signed-apk-acceptance:", RELEASE)
+        self.assertNotIn("publish-github-release:", RELEASE)
 
-        # The Play and Docker/server lanes start independently and only meet at
-        # finalization after the public production gate has completed.
         self.assertIn("needs: [verification, android-build]", RELEASE)
         self.assertIn("  release:\n    needs: verification", RELEASE)
         self.assertIn("needs: release", deploy)
         self.assertNotIn("publish-play-internal", deploy)
 
-        # Play-disabled releases remain successful no-ops only after healthy
-        # public smoke checks; they are not treated as Play publication.
         self.assertIn('PLAY_PUBLISH_ENABLED" == false', finalizer)
         self.assertIn('test "$PLAY_RESULT" = skipped', finalizer)
         self.assertIn('test "$PRODUCTION_SMOKE_RESULT" = success', finalizer)

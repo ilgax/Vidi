@@ -14,30 +14,30 @@ def _play_publish_section(workflow: str) -> str:
     return workflow.split("  publish-play-internal:", 1)[1].split("  release:", 1)[0]
 
 
-def test_apk_and_play_aab_use_distinct_signing_contracts():
+def test_play_aab_is_the_only_release_android_artifact():
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
     android_build = _android_build_section(workflow)
 
-    assert "ANDROID_KEYSTORE_BASE64" in android_build
+    assert "ANDROID_KEYSTORE_BASE64" not in android_build
+    assert "ANDROID_RELEASE_CERT_SHA256" not in android_build
     assert "ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64" in android_build
     assert "ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD" in android_build
     assert "ANDROID_PLAY_UPLOAD_KEY_ALIAS" in android_build
     assert "ANDROID_PLAY_UPLOAD_KEY_PASSWORD" in android_build
     assert "ANDROID_PLAY_UPLOAD_CERT_SHA256" in android_build
     assert (
-        "ANDROID_KEYSTORE_BASE64"
-        not in android_build.split("      - name: Check Play AAB prerequisites", 1)[1]
-    )
-    assert (
         "ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/vidi-play-upload.jks"
         in android_build
     )
-    assert "./gradlew assembleRelease" in android_build
+    assert "./gradlew assembleRelease" not in android_build
     assert "./gradlew bundleRelease" in android_build
-    assert "vidi-${GITHUB_REF_NAME}.apk" in android_build
+    assert "vidi-${GITHUB_REF_NAME}.apk" not in android_build
+    assert "vidi-${GITHUB_REF_NAME}.apk.sha256" not in android_build
     assert "vidi-${GITHUB_REF_NAME}.aab" in android_build
-    assert "vidi-${GITHUB_REF_NAME}.apk.sha256" in android_build
     assert "vidi-${GITHUB_REF_NAME}.aab.sha256" in android_build
+    assert "android-release-apk" not in workflow
+    assert "signed-apk-acceptance:" not in workflow
+    assert "publish-github-release:" not in workflow
 
 
 def test_play_aab_fails_closed_without_public_project_metadata():

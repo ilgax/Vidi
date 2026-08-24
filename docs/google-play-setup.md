@@ -1,98 +1,81 @@
 # Google Play setup checklist
 
-This checklist is the operator work that remains after the code-side release
-changes. No real project number, credential, key, or Play Console identifier
-belongs in the repository.
+Vidi distributes Android releases through Google Play Internal Testing. The
+release workflow no longer builds or publishes a sideload APK and no longer
+creates GitHub Releases for Android binaries.
+
+No real project number, credential, key, or Play Console identifier belongs in
+the repository.
 
 ## Release rollout policy
 
-The `vMAJOR.MINOR.PATCH` Git tag is the authoritative release version. CI injects
-the tag-derived `versionName` and `versionCode` into both the APK and optional
-AAB; developers must not manually bump Gradle for each release. The checked-in
-`1.1.1`/`1101` values are local-development fallbacks only.
+The `vMAJOR.MINOR.PATCH` Git tag is the authoritative Android release version.
+CI strips the leading `v`, derives the canonical `versionCode`, and injects both
+values into the release AAB through `VIDI_VERSION_NAME` and
+`VIDI_VERSION_CODE`. The checked-in Gradle version remains a local-development
+fallback only.
 
-`v1.1.0` is the direct-APK release: signed APK + production backend + iOS MDM,
-with **no Google Play publication**. Google Play distribution is an **opt-in**,
-not a version or tag-specific behavior: the release workflow runs the Play AAB
-lane for any tagged release only after the repository variable
-`PLAY_PUBLISH_ENABLED` is set to `true` and the Play credentials are
-configured. Today no release publishes (including v1.1.0, v1.1.1, and v1.1.2); when the
-Play Console bootstrap below and the credentials are ready, set the variable
-and the next release publishes normally.
+Play publication is controlled by repository variable `PLAY_PUBLISH_ENABLED`.
+When it is not `true`, the server release may still deploy, but no Android
+artifact is published and Android latest-version metadata remains unchanged.
 
-## 1. First Play Console bootstrap (manual, once)
+## 1. Play Console bootstrap
 
 - Create `dev.ilgax.vidi` in Play Console.
 - Enroll the app in Play App Signing.
-- Import the **existing Vidi app-signing key** through Play Console's PEPK
-  flow; do not generate an unrelated app-signing key.
-- Register the separate Play upload certificate/key.
+- Register the Play upload certificate/key.
 - Configure Internal Testing.
-- Manually upload the first AAB through Play Console.
-- Complete the required Play legal and account setup steps.
+- Complete the required Play legal and account setup.
+- If Play requires a first manual artifact before Publisher API automation can
+  operate, upload the first AAB manually before enabling automated publishing.
 
-The Android Publisher API cannot create/bootstrap a completely new app before
-Play Console has received at least one artifact. Do not enable the automated
-publisher job until this first manual upload is complete.
+## 2. Tagged Android releases
 
-## 2. Subsequent internal releases
-
-After the first artifact exists, the normal path is:
+With Play publication enabled, the release path is:
 
 ```text
-GitHub release -> Play upload-signed AAB -> play-internal approval
--> Android Publisher API -> internal track
+vX.Y.Z tag
+-> Play upload-signed AAB
+-> package/version/debuggable verification
+-> 16 KB page-size verification
+-> checksum-protected Actions artifact
+-> play-internal environment
+-> Android Publisher API
+-> Internal Testing track
 ```
 
-The workflow never publishes to a production track or starts a staged public
-rollout.
+The workflow never targets the Play production track. It also has no parallel
+APK, manual APK acceptance, or GitHub Release publication lane.
 
-The directly distributed APK continues to use the existing `ANDROID_KEYSTORE_*`
-credentials. Play AAB uploads use the separate `ANDROID_PLAY_UPLOAD_*` key.
-
-Before the first Play Console upload, CI verifies the built Play AAB for Android
-16 KB page-size compatibility. If no native `.so` libraries are present, CI
-records that no native ELF check is required; if native libraries are present,
-incompatible ZIP or ELF alignment fails the Play artifact before staging or
-upload.
+Before staging the AAB, CI checks Android 16 KB page-size compatibility. If no
+native `.so` libraries are present, CI records that no native ELF check is
+required. If native libraries are present, incompatible ZIP or ELF alignment
+fails the artifact before upload.
 
 ## 3. Play Integrity
 
-- Choose or create the Google Cloud project linked from Play Console → Play
+- Choose or create the Google Cloud project linked from Play Console to Play
   Integrity.
 - Record its numeric cloud project number.
-- Configure the Android build variable
-  `PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER` with that public number.
-- Create a least-privilege Integrity service account for Core's runtime token
-  decoding and retain its credential only in the production Core environment.
+- Set repository variable `PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER` to that public
+  number.
+- Create a least-privilege Integrity service account for Core runtime token
+  decoding and keep its credential only in the production Core environment.
 - Keep the runtime Integrity service account separate from the Play publisher
   service account.
 
-Core accepts credentials in this order:
+Core accepts Integrity credentials in this order:
 
 1. `PLAY_INTEGRITY_CREDENTIALS_JSON`
 2. `PLAY_INTEGRITY_CREDENTIALS_PATH`
 3. `PLAY_INTEGRITY_CREDENTIALS_JSON_BASE64`
 
 Set `PLAY_INTEGRITY_REQUIRED=true` only after a valid credential is available.
-The setting validates parsing/client construction at startup without contacting
-Google. Play Integrity remains informational: failed verdicts do not stop
-enrollment, heartbeat, DNS/VPN, lock handling, monitoring, or background work.
+Play Integrity remains informational: unavailable or negative verdicts do not
+stop enrollment, heartbeat, DNS/VPN, lock handling, monitoring, or background
+work.
 
-## 4. Play publishing
-
-- Create a second service account dedicated to Google Play publishing.
-- Grant only the Play Console permissions needed for Internal Testing uploads.
-- Enable the Android Publisher API as required.
-- Obtain its JSON credential and store it only as the protected
-  `GOOGLE_PLAY_PUBLISHER_SERVICE_ACCOUNT_JSON` secret in the `play-internal`
-  GitHub environment.
-- Do not mount the publisher credential into Core or production containers.
-
-The workflow uploads only to the `internal` track and never configures a
-production-track upload or staged rollout.
-
-## 5. GitHub variables and secrets
+## 4. GitHub variables and secrets
 
 Repository variables:
 
@@ -101,118 +84,88 @@ PLAY_PUBLISH_ENABLED
 PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER
 ```
 
-`PLAY_PUBLISH_ENABLED` is the Play lane opt-in. Set it to `true` only when the
-Play Console bootstrap and the credentials below are ready; keep it empty or
-`false` otherwise. The release workflow skips the Play AAB for every release
-while it is unset — no version or tag is special-cased.
-
-Play upload signing secrets are consumed by the release build job and should be
-protected as repository or organization secrets with the narrowest build access
-available; the publisher credential is separately protected by the
-`play-internal` environment:
+Repository Actions secrets consumed by the Play AAB build:
 
 ```text
+ANDROID_GOOGLE_SERVICES_JSON_BASE64
 ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64
 ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD
 ANDROID_PLAY_UPLOAD_KEY_ALIAS
 ANDROID_PLAY_UPLOAD_KEY_PASSWORD
 ANDROID_PLAY_UPLOAD_CERT_SHA256
+```
+
+The protected `play-internal` GitHub environment holds:
+
+```text
 GOOGLE_PLAY_PUBLISHER_SERVICE_ACCOUNT_JSON
 ```
 
-Existing direct APK secrets remain unchanged:
+The old direct-APK secrets are no longer consumed by the release workflow. Once
+this Play-only workflow is merged and validated with a tagged release, the
+obsolete APK keystore/certificate secrets can be removed from GitHub Actions
+secret storage.
+
+## 5. Android update-policy values
+
+Android version policy is not configured in `.env`. Play publication and the
+health-gated production deployment run as independent release branches.
+`finalize-production-release` is their convergence point.
+
+Only after the Play upload succeeds, public production smoke checks succeed,
+and `.deploy/active-release` matches the requested tag does
+`finalize-android-release.sh` write these `system_settings` values:
 
 ```text
-ANDROID_KEYSTORE_BASE64
-ANDROID_KEYSTORE_PASSWORD
-ANDROID_KEY_ALIAS
-ANDROID_KEY_PASSWORD
-ANDROID_RELEASE_CERT_SHA256
+android_latest_release
+android_latest_version_code
 ```
 
-The Android release workflow skips the Play AAB when `PLAY_PUBLISH_ENABLED`
-is not `true`, when Play-only signing or project metadata is absent; its
-publication gate then fails closed without publishing anything.
+If Play publication is disabled or fails, the latest Android metadata stays at
+the last known Play-installable release.
 
-## 6. Production Core and Android update-policy values
+The minimum supported version is changed live by a `dev` user in the
+Dashboard's **Android Updates** section. It defaults to `0`, which disables
+mandatory minimum-version enforcement. Changing it does not restart Core,
+recreate containers, or require a redeployment.
 
-Set these in the Core runtime environment after the credentials are ready:
+## 6. Play-installed acceptance test
 
-```text
-PLAY_INTEGRITY_REQUIRED=true
-PLAY_INTEGRITY_CREDENTIALS_JSON_BASE64=<production secret value>
-```
+Run release acceptance from the Internal Testing track:
 
-Android version policy is not configured in `.env`. When Play publication is
-enabled, the release workflow publishes the matching AAB to the Internal
-Testing track in parallel with the health-gated production deployment. Only the
-finalization step, after Play publication and the public production smoke gate
-succeed and `.deploy/active-release` matches, writes the release name and
-canonical Android version code to
-`system_settings`. For example, a healthy `v1.1.2` release records `v1.1.2` /
-`1102`. If Play publication is disabled, production deployment still proceeds
-but Android latest metadata remains at the last known Play-installable release.
-A failed deployment or Play publication does not advance that metadata.
-
-The minimum supported version is changed live by a `dev` user in the dashboard's
-**Android Updates** section. It defaults to `0`, which disables mandatory
-minimum-version enforcement while flexible updates to the latest release remain
-available. Changing it does not restart Core, recreate containers, or require a
-redeployment. A value above the automatically managed latest version is rejected.
-
-## 7. First Play-installed acceptance test
-
-- Upload the signed AAB to Internal Testing.
-- Install Vidi from Google Play on one test Android device.
+- Install Vidi from Google Play on a physical test Android device.
 - Verify the Core update-policy request and Play Integrity check run.
-- Verify the stored verdicts include `PLAY_RECOGNIZED` and
-  `MEETS_DEVICE_INTEGRITY`.
+- Verify expected Play Integrity verdicts for the test device/account.
 - Publish a newer internal version and confirm a flexible update.
 - Raise the minimum version and confirm an immediate update.
 - Cancel the immediate flow and confirm the foreground remains in
   **Update required** with Retry and Open Google Play actions.
-- While the foreground gate is shown, confirm heartbeat, VPN/DNS, WorkManager,
-  FCM, and device-management background protection continue.
+- Confirm heartbeat, VPN/DNS, WorkManager, FCM, and device-management
+  background protection continue while the foreground update gate is shown.
 - Complete the update and confirm normal foreground navigation returns.
 
-Real Play installation, Play Integrity verdicts, and update-flow behavior are
+Real Play installation, Play Integrity verdicts, and in-app update behavior are
 not verified by local repository tests; they require Play Console access and a
 physical or Play-managed test device.
 
-## 8. Background mandatory-update notification acceptance test
+## 7. Background mandatory-update notification acceptance test
 
 Run this on a physical device installed from the Internal Testing track. The
-device must already be enrolled so the authenticated heartbeat can refresh the
+device must already be enrolled so authenticated heartbeat work can refresh the
 update policy.
 
-### Optional policy
+For an optional update, keep `minimumVersionCode <= installedVersionCode` and
+set `latestVersionCode` above the installed version. The background worker must
+not show a mandatory-update notification; opening the app may offer the normal
+flexible update.
 
-```text
-installed versionCode = 1101
-latest production release = v1.1.2 / 1102
-dashboard minimum = 1101
-```
+For a required update, set `minimumVersionCode` above the installed version.
+Without manually opening the app, wait for the normal heartbeat WorkManager
+cycle. A persistent **This app needs an update** notification should appear.
+Tapping it opens `MainActivity`; the foreground coordinator starts the immediate
+Play update when available, or shows the required-update gate when the Play flow
+cannot start.
 
-Expected: the background worker does not show a mandatory-update notification.
-Opening the app may show the normal flexible update flow.
-
-### Forced policy
-
-```text
-latest production release = v1.1.2 / 1102
-dashboard minimum = 1102
-```
-
-Without manually opening the app, wait for the existing heartbeat WorkManager
-cycle to run. A persistent **This app needs an update** notification should
-appear. Tapping it opens `MainActivity`; the existing coordinator starts the
-immediate Play update when available, or shows the required-update gate when
-the Play flow cannot start.
-
-Cancel the immediate update and verify that the app remains on the Update
-required screen with Retry and Open Google Play actions. Confirm heartbeat,
-VPN/DNS, WorkManager, FCM, and device-management monitoring remain operational.
-
-Install versionCode 1102 from Google Play. On the next foreground or background
-policy evaluation, the required notification should disappear and normal
-foreground navigation should return.
+After installing the required version from Google Play, the next foreground or
+background policy evaluation should clear the required notification and restore
+normal foreground navigation.

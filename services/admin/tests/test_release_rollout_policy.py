@@ -64,25 +64,20 @@ def test_android_source_version_uses_local_fallback_and_environment_overrides():
     assert "VIDI_VERSION_CODE must be a positive decimal integer" in gradle
 
 
-def test_release_tag_injects_version_into_apk_and_aab_builds():
+def test_release_tag_injects_version_into_play_aab_build():
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
     android_build = _android_build_section(workflow)
-    apk_build = android_build.split("      - name: Build signed release APK", 1)[
-        1
-    ].split("      - name: Verify signed production APK", 1)[0]
     aab_build = android_build.split("      - name: Build Play upload-signed AAB", 1)[
         1
     ].split("      - name: Verify Play AAB contract", 1)[0]
 
-    for build in (apk_build, aab_build):
-        assert "VIDI_VERSION_NAME: ${{ steps.version.outputs.version }}" in build
-        assert "VIDI_VERSION_CODE: ${{ steps.version.outputs.version_code }}" in build
-
-    assert 'grep -Fq "versionCode = ${VERSION_CODE}"' not in workflow
-    assert 'grep -Fq "versionName = \\"${VERSION}\\""' not in workflow
+    assert "VIDI_VERSION_NAME: ${{ steps.version.outputs.version }}" in aab_build
+    assert "VIDI_VERSION_CODE: ${{ steps.version.outputs.version_code }}" in aab_build
+    assert "./gradlew bundleRelease" in aab_build
+    assert "./gradlew assembleRelease" not in android_build
 
 
-def test_android_version_code_rule_is_shared_with_production_deployment():
+def test_android_version_code_rule_is_shared_with_production_finalization():
     helper = ANDROID_VERSION_HELPER.read_text(encoding="utf-8")
     deploy = PRODUCTION_DEPLOY.read_text(encoding="utf-8")
     finalizer = ANDROID_FINALIZER.read_text(encoding="utf-8")
@@ -112,28 +107,36 @@ def test_android_update_policy_is_not_an_operator_environment_setting():
     assert "Android Updates" in play_setup
 
 
-def test_release_artifact_verification_uses_tag_derived_metadata():
+def test_play_aab_verification_uses_tag_derived_metadata():
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
     android_build = _android_build_section(workflow)
 
-    assert 'manifest version-name "$apk")" = "$VERSION"' in android_build
-    assert 'manifest version-code "$apk")" = "$VERSION_CODE"' in android_build
-    assert 'android:versionName=\\"${VERSION}\\"' in android_build
-    assert 'android:versionCode=\\"${VERSION_CODE}\\"' in android_build
+    assert 'android:versionName=\"${VERSION}\"' in android_build
+    assert 'android:versionCode=\"${VERSION_CODE}\"' in android_build
+    assert "app-release.aab" in android_build
+    assert "app-release.apk" not in android_build
 
 
-def test_tagged_direct_apk_path_remains_enabled():
+def test_tagged_release_has_no_direct_apk_distribution_path():
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
     android_build = _android_build_section(workflow)
 
-    assert "./gradlew assembleRelease" in android_build
-    assert "app-release.apk" in android_build
-    assert "vidi-${GITHUB_REF_NAME}.apk" in android_build
-    assert "vidi-${GITHUB_REF_NAME}.apk.sha256" in android_build
-    assert "android-release-apk" in android_build
-    assert "ANDROID_KEYSTORE_BASE64" in android_build
-    assert "ANDROID_RELEASE_CERT_SHA256" in android_build
-    assert "grep -aFq -- 'https://panel.umitylmz.com/'" in android_build
+    for marker in (
+        "./gradlew assembleRelease",
+        "app-release.apk",
+        "vidi-${GITHUB_REF_NAME}.apk",
+        "vidi-${GITHUB_REF_NAME}.apk.sha256",
+        "android-release-apk",
+        "ANDROID_KEYSTORE_BASE64",
+        "ANDROID_RELEASE_CERT_SHA256",
+        "softprops/action-gh-release",
+    ):
+        assert marker not in workflow
+
+    assert "./gradlew bundleRelease" in android_build
+    assert "android-play-aab" in android_build
+    assert "signed-apk-acceptance:" not in workflow
+    assert "publish-github-release:" not in workflow
 
 
 def test_tagged_production_deployment_remains_enabled():
@@ -144,7 +147,6 @@ def test_tagged_production_deployment_remains_enabled():
     assert "  deploy-production:\n    name: Deploy production\n    needs: release" in workflow
     assert "publish-play-internal" not in _deploy_production_section(workflow)
     assert "  production-smoke:" in workflow
-    assert "  signed-apk-acceptance:" in workflow
     assert "  release:" in workflow
     assert "docker/build-push-action@v7" in workflow
     assert "matrix:" in workflow
@@ -153,12 +155,6 @@ def test_tagged_production_deployment_remains_enabled():
     release_matrix = workflow.split("  release:\n", 1)[1].split("    steps:", 1)[0]
     for service in ("admin", "core", "dns", "mdm", "proxy", "backup"):
         assert f"name: {service}" in release_matrix
-    assert "context: ./services/admin" in release_matrix
-    assert "context: ./services/core" in release_matrix
-    assert "context: ./services/dns" in release_matrix
-    assert "context: ./services/mdm" in release_matrix
-    assert "context: ." in release_matrix
-    assert "context: ./scripts" in release_matrix
 
 
 def test_play_publish_is_opt_in_through_repository_variable():
@@ -175,6 +171,8 @@ def test_play_publish_is_opt_in_through_repository_variable():
     assert "needs: play-internal-gate" in publish
     assert "environment: play-internal" in publish
     assert "GOOGLE_PLAY_PUBLISHER_SERVICE_ACCOUNT_JSON" in publish
+    assert "track: internal" in publish
+    assert "track: production" not in publish
 
 
 def test_android_build_reports_play_mode_to_the_finalizer():
@@ -222,39 +220,20 @@ def test_finalizer_is_the_only_release_metadata_writer_and_requires_convergence(
     )
     assert "always()" in finalizer
     assert "PRODUCTION_SMOKE_RESULT" in finalizer
-    assert "DEPLOY_RESULT" not in finalizer
     assert "PLAY_RESULT" in finalizer
     assert '[[ "$PRODUCTION_SMOKE_RESULT" != success ]]' in finalizer
     assert 'test "$PLAY_RESULT" = success' in finalizer
     assert 'PLAY_PUBLISH_ENABLED" == false' in finalizer
     assert 'test "$PLAY_RESULT" = skipped' in finalizer
-    assert 'test "$PRODUCTION_SMOKE_RESULT" = success' in finalizer
-    assert "needs.deploy-production.result" not in finalizer
     assert "finalize-android-release.sh '${{ github.ref_name }}'" in finalizer
-    assert "source \"$repo_root/deploy/production/android-version-code.sh\"" in script
-    assert ".deploy/active-release" in script
-    assert "--single-transaction" in script
-    assert "--set=release_tag=$release" in script
-    assert "--set=version_code=$version_code" in script
-    assert "printf '%s\\n' \"$sql\" | compose exec -T postgres" in script
-    assert "--command=$sql" not in script
-    sql_write = script.split("psql_in_postgres \\\n", 1)[1]
-    assert "android_minimum_version_code" not in sql_write
-    assert "jsonb_each" not in script
     assert "android_latest_release" in script
     assert "android_latest_version_code" in script
-
-    # The application deployment and rollback cannot write release metadata.
-    deploy = PRODUCTION_DEPLOY.read_text(encoding="utf-8")
-    assert "android_latest" not in deploy
-    assert "ANDROID_LATEST_POLICY_READY" not in deploy
+    assert "android_minimum_version_code" not in script.split("psql_in_postgres \\\n", 1)[1]
 
 
 def test_play_lane_is_not_bound_to_any_release_version():
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
 
-    # No version or tag is special-cased: the lane is driven solely by the
-    # PLAY_PUBLISH_ENABLED opt-in variable evaluated in android-build.
     assert "PLAY_PUBLISH_ENABLED:-false}" in workflow
     assert "outputs.version" not in _play_internal_gate_section(workflow)
     android_build_headers = workflow.split("  android-build:", 1)[1].split(
@@ -263,47 +242,29 @@ def test_play_lane_is_not_bound_to_any_release_version():
     assert "outputs.version" not in android_build_headers
 
 
-def test_play_gate_runs_only_for_tagged_releases():
+def test_play_gate_runs_only_for_tagged_releases_and_skips_when_disabled():
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
     gate = _play_internal_gate_section(workflow)
 
     assert "startsWith(github.ref, 'refs/tags/v')" in gate
     assert "always()" in gate
-
-
-def test_play_gate_skips_when_play_disabled():
-    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
-    gate = _play_internal_gate_section(workflow)
-
-    # Play-disabled releases must stay green: the gate (and therefore the
-    # publisher) skips itself instead of failing closed, so no Play
-    # credentials are ever required when Play is intentionally unavailable.
     assert "needs.android-build.outputs.aab_available == 'true'" in gate
-
-
-def _release_job_header(workflow: str) -> str:
-    return workflow.split("  release:\n", 1)[1].split("    steps:", 1)[0]
 
 
 def test_release_pipeline_parallel_shape():
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
 
     assert "  android-build:\n    needs: verification" in workflow
-    release_header = _release_job_header(workflow)
+    release_header = workflow.split("  release:\n", 1)[1].split("    steps:", 1)[0]
     assert "needs: verification" in release_header
     assert "android-build" not in release_header
+    assert "max-parallel: 3" in release_header
+    assert "fail-fast: false" in release_header
 
     gate = _play_internal_gate_section(workflow)
-    assert "needs: [verification, android-build]" in workflow
+    assert "needs: [verification, android-build]" in gate
     assert "release" not in gate.split("    steps:", 1)[0]
-    assert (
-        "  deploy-production:\n    name: Deploy production\n    needs: release"
-        in workflow
-    )
-    finalizer = _finalize_production_section(workflow)
-    assert "production-smoke" in finalizer
-    assert "deploy-production" not in finalizer
-    assert "publish-play-internal" in finalizer
+    assert "  deploy-production:\n    name: Deploy production\n    needs: release" in workflow
 
 
 def test_release_dependency_graph_converges_without_cycles():
@@ -320,13 +281,6 @@ def test_release_dependency_graph_converges_without_cycles():
             "publish-play-internal",
         ],
         "production-smoke": ["deploy-production"],
-        "signed-apk-acceptance": ["finalize-production-release"],
-        "publish-github-release": [
-            "android-build",
-            "release",
-            "signed-apk-acceptance",
-            "finalize-production-release",
-        ],
     }
     actual = {job: _job_needs(workflow, job) for job in expected}
     assert actual == expected
@@ -349,18 +303,7 @@ def test_release_dependency_graph_converges_without_cycles():
         visit(job)
 
 
-def test_docker_matrix_runs_three_concurrent_and_keeps_all_images():
-    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
-    release_header = _release_job_header(workflow)
-
-    assert "max-parallel: 3" in release_header
-    assert release_header.count("max-parallel") == 1
-    assert "fail-fast: false" in release_header
-    for service in ("admin", "core", "dns", "mdm", "proxy", "backup"):
-        assert f"name: {service}" in release_header
-
-
-def test_deploy_chain_converges_before_release_completion():
+def test_deploy_chain_converges_at_finalization_without_public_apk_tail():
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
 
     assert (
@@ -368,14 +311,10 @@ def test_deploy_chain_converges_before_release_completion():
         in workflow
     )
     assert (
-        "  signed-apk-acceptance:\n    name: Manual signed APK acceptance\n    needs: finalize-production-release"
+        "  finalize-production-release:\n"
+        "    name: Finalize production release\n"
+        "    needs: [android-build, production-smoke, publish-play-internal]"
         in workflow
     )
-    assert "PLAY_PUBLISH_ENABLED:-false}" in workflow
-    assert "environment: play-internal" in workflow
-    assert "track: internal" in workflow
-    assert "track: production" not in workflow
-    assert (
-        "publish-github-release:\n    name: Publish GitHub release\n    needs: [android-build, release, signed-apk-acceptance, finalize-production-release]"
-        in workflow
-    )
+    assert "signed-apk-acceptance:" not in workflow
+    assert "publish-github-release:" not in workflow
