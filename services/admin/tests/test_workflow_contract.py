@@ -133,7 +133,7 @@ class WorkflowContractTests(TestCase):
         self.assertIn("full)", resolver)
         self.assertNotIn('set_scope "core"\n                set_scope "dns"', resolver)
 
-    def test_untrusted_pull_requests_do_not_run_repository_code_on_persistent_runners(self):
+    def test_private_repo_ci_uses_self_hosted_linux_runners(self):
         self.assertIn("  pull_request_target:\n", CI)
         self.assertNotIn("\n  pull_request:\n", CI)
         checkout_ref = "ref: ${{ github.event.pull_request.head.sha || github.sha }}"
@@ -151,14 +151,27 @@ class WorkflowContractTests(TestCase):
             "backup-check",
             "backup-lint",
         )
+        expected_runners = {
+            "changes": "vidi-light",
+            "core-test": "vidi-medium",
+            "dns-test": "vidi-medium",
+            "golangci-lint-core": "vidi-medium",
+            "golangci-lint-dns": "vidi-light-fast",
+            "admin-check": "vidi-medium",
+            "dashboard-check": "vidi-medium",
+            "android-verify": "vidi-heavy",
+            "ios-check": "macos-26",
+            "operations-check": "vidi-light",
+            "backup-check": "vidi-medium",
+            "backup-lint": "vidi-light",
+        }
         for index, job in enumerate(job_order):
             next_job = job_order[index + 1] if index + 1 < len(job_order) else "docker-build-core"
             section = _section(CI, f"  {job}:\n", f"\n  {next_job}:")
             self.assertIn(checkout_ref, section)
-            if job == "ios-check":
-                self.assertIn("runs-on: macos-26", section)
-            else:
-                self.assertIn("github.event_name == 'pull_request_target' && 'ubuntu-24.04'", section)
+            self.assertIn(f"runs-on: {expected_runners[job]}", section)
+            if job != "ios-check":
+                self.assertNotIn("ubuntu-24.04", section)
 
         for job in (
             "core",
@@ -174,8 +187,7 @@ class WorkflowContractTests(TestCase):
             self.assertIn(checkout_ref, section)
             self.assertIn("self-hosted", section)
 
-        changes = _section(CI, "  changes:\n", "\n  core-test:")
-        self.assertNotIn("runs-on: [self-hosted", changes)
+        self.assertNotIn("github.event_name == 'pull_request_target' && 'ubuntu-24.04'", CI)
         self.assertNotIn("github.event_name == 'pull_request_target' && '' || secrets.", CI)
         self.assertIn("Prepare Firebase Android config for an untrusted PR", CI)
         self.assertIn("if: ${{ github.event_name != 'pull_request_target' }}", CI)
