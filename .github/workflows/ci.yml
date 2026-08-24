@@ -65,9 +65,7 @@ permissions:
 
 jobs:
   changes:
-    # Path resolution checks out PR content, so it must never run on the
-    # persistent production runner fleet.
-    runs-on: ${{ github.event_name == 'pull_request_target' && 'ubuntu-24.04' || 'vidi-light' }}
+    runs-on: vidi-light
     permissions:
       contents: read
       pull-requests: read
@@ -279,7 +277,7 @@ jobs:
           done
 
   core-test:
-    runs-on: ${{ github.event_name == 'pull_request_target' && 'ubuntu-24.04' || 'vidi-medium' }}
+    runs-on: vidi-medium
     needs: changes
     if: ${{ needs.changes.outputs.core == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     defaults:
@@ -303,7 +301,7 @@ jobs:
         run: CGO_ENABLED=1 go test -race ./...
 
   dns-test:
-    runs-on: ${{ github.event_name == 'pull_request_target' && 'ubuntu-24.04' || 'vidi-medium' }}
+    runs-on: vidi-medium
     needs: changes
     if: ${{ needs.changes.outputs.dns == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     defaults:
@@ -327,7 +325,7 @@ jobs:
         run: CGO_ENABLED=1 go test -race ./...
 
   golangci-lint-core:
-    runs-on: ${{ github.event_name == 'pull_request_target' && 'ubuntu-24.04' || 'vidi-medium' }}
+    runs-on: vidi-medium
     needs: changes
     if: ${{ needs.changes.outputs.core == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     steps:
@@ -345,7 +343,7 @@ jobs:
           args: --timeout=3m
 
   golangci-lint-dns:
-    runs-on: ${{ github.event_name == 'pull_request_target' && 'ubuntu-24.04' || 'vidi-light-fast' }}
+    runs-on: vidi-light-fast
     needs: changes
     if: ${{ needs.changes.outputs.dns == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     steps:
@@ -363,7 +361,7 @@ jobs:
           args: --timeout=3m
 
   admin-check:
-    runs-on: ${{ github.event_name == 'pull_request_target' && 'ubuntu-24.04' || 'vidi-medium' }}
+    runs-on: vidi-medium
     needs: changes
     if: ${{ needs.changes.outputs.admin == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     defaults:
@@ -385,7 +383,7 @@ jobs:
           mypy app/
 
   dashboard-check:
-    runs-on: ${{ github.event_name == 'pull_request_target' && 'ubuntu-24.04' || 'vidi-medium' }}
+    runs-on: vidi-medium
     needs: changes
     if: ${{ needs.changes.outputs.dashboard == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     defaults:
@@ -413,7 +411,7 @@ jobs:
           retention-days: 1
 
   android-verify:
-    runs-on: ${{ github.event_name == 'pull_request_target' && 'ubuntu-24.04' || 'vidi-heavy' }}
+    runs-on: vidi-heavy
     needs: changes
     if: ${{ needs.changes.outputs.android == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     defaults:
@@ -478,7 +476,7 @@ jobs:
           CODE_SIGNING_ALLOWED=NO test
 
   operations-check:
-    runs-on: ${{ github.event_name == 'pull_request_target' && 'ubuntu-24.04' || 'vidi-light' }}
+    runs-on: vidi-light
     needs: changes
     if: ${{ needs.changes.outputs.operations == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     env:
@@ -508,7 +506,7 @@ jobs:
           docker compose -f docker-compose.yml -f docker-compose.dev.yml config --quiet
 
   backup-check:
-    runs-on: ${{ github.event_name == 'pull_request_target' && 'ubuntu-24.04' || 'vidi-medium' }}
+    runs-on: vidi-medium
     needs: changes
     if: ${{ needs.changes.outputs.backup == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     steps:
@@ -523,7 +521,7 @@ jobs:
         run: docker compose -f scripts/tests/backup-compose.yml down --volumes --remove-orphans
 
   backup-lint:
-    runs-on: ${{ github.event_name == 'pull_request_target' && 'ubuntu-24.04' || 'vidi-light' }}
+    runs-on: vidi-light
     needs: changes
     if: ${{ needs.changes.outputs.backup == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     env:
