@@ -18,6 +18,7 @@ services:
       - "4443:8444"
     volumes:
       - ./deploy/ios-dns-diagnostic.nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./certs/vidi_ca.crt:/etc/nginx/certs/vidi_ca.crt:ro
       - proxy_tls:/etc/nginx/tls:ro
     depends_on:
       dns:
