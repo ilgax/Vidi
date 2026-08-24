@@ -63,6 +63,25 @@ persist_db_revision() {
   mv -f "$temp_file" "$revision_file"
 }
 
+cleanup_legacy_ios_dns_diagnostic() {
+  local legacy_container="ios-dns-diagnostic-proxy"
+
+  # PR #16 briefly used a manually staged :4443 sidecar. The diagnostic now
+  # lives on the normal production HTTPS listeners, so clean up any leftover
+  # runtime artifacts after the new release is healthy. Cleanup is deliberately
+  # best-effort and must never roll back an otherwise healthy deployment.
+  if docker container inspect "$legacy_container" >/dev/null 2>&1; then
+    echo "Removing legacy iOS DNS diagnostic sidecar"
+    docker rm -f "$legacy_container" >/dev/null 2>&1 || \
+      echo "Warning: could not remove $legacy_container" >&2
+  fi
+
+  rm -f \
+    deploy/ios-dns-diagnostic.compose.yml \
+    deploy/ios-dns-diagnostic.nginx.conf \
+    || echo "Warning: could not remove legacy iOS DNS diagnostic files" >&2
+}
+
 capture_failure_diagnostics() {
   echo "Deployment health gate failed; collecting container diagnostics before rollback" >&2
   compose ps >&2 || true
@@ -131,6 +150,10 @@ trap rollback ERR
 compose pull admin core dns mdm proxy backup
 compose up --no-deps --force-recreate cert-init
 compose up -d --remove-orphans --wait --wait-timeout 180
+
+# The standard 443 proxy now owns Apple DNS diagnostics. Remove the temporary
+# sidecar/files only after the replacement stack has passed its health gate.
+cleanup_legacy_ios_dns_diagnostic
 
 deployed_db_revision="$(current_db_revision)"
 persist_image_tag "$VIDI_IMAGE_TAG"
