@@ -34,7 +34,7 @@
         <RouterLink v-if="effectiveRole === 'dev'" to="/impersonate" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.impersonate') }}</RouterLink>
         <RouterLink v-if="effectiveRole === 'dev'" to="/metrics" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.metrics') }}</RouterLink>
         <RouterLink v-if="effectiveRole === 'dev'" to="/android-updates" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.android_updates') }}</RouterLink>
-        <RouterLink v-if="effectiveRole === 'dev'" to="/maintenance" class="nav-link" @click="sidebarOpen = false">Maintenance</RouterLink>
+        <RouterLink v-if="effectiveRole === 'dev'" to="/maintenance" class="nav-link" @click="sidebarOpen = false">{{ $t('home.maintenance.title') }}</RouterLink>
         <RouterLink to="/students" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.students') }}</RouterLink>
         <RouterLink to="/tokens" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.tokens') }}</RouterLink>
         <RouterLink to="/alerts" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.alerts') }}</RouterLink>
@@ -149,9 +149,6 @@ function handleTokenRefreshed(event: Event): void {
   auth.setToken((event as CustomEvent<string>).detail)
 }
 
-// Drive the single shared WebSocket connection from here.
-// When a token is available (login or page-refresh restore), connect.
-// When it disappears (logout), the auth store already calls wsStore.disconnect().
 watch(
   () => auth.token,
   (token) => {
@@ -162,7 +159,6 @@ watch(
 
 const sidebarOpen = ref(false)
 
-// Simple foreground notification toast
 const fcmToast = ref<{ title: string; body: string } | null>(null)
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 
