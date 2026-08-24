@@ -38,6 +38,7 @@ func HandleTeacherGetMaintenance(w http.ResponseWriter, r *http.Request) {
 type maintenanceSetRequest struct {
 	Enabled *bool  `json:"enabled,omitempty"`
 	Action  string `json:"action,omitempty"`
+	Token   string `json:"token,omitempty"`
 }
 
 func HandleTeacherSetMaintenance(w http.ResponseWriter, r *http.Request) {
@@ -62,6 +63,12 @@ func HandleTeacherSetMaintenance(w http.ResponseWriter, r *http.Request) {
 		return
 	case "ios_dns_stop":
 		HandleTeacherIOSDNSDiagnosticStop(w, r)
+		return
+	case "ios_dns_profile_a":
+		HandleTeacherIOSDNSDiagnosticProfileA(w, r, body.Token)
+		return
+	case "ios_dns_profile_b":
+		HandleTeacherIOSDNSDiagnosticProfileB(w, r, body.Token)
 		return
 	case "":
 		// Normal maintenance toggle below.
