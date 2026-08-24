@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"core/internal/db"
 )
@@ -27,7 +28,6 @@ func HandleTeacherGetMaintenance(w http.ResponseWriter, r *http.Request) {
 
 	enabled := false
 	if err == nil {
-		// value is a JSON boolean stored in the JSONB column
 		_ = json.Unmarshal(raw, &enabled)
 	}
 	writeJSON(w, http.StatusOK, maintenanceResponse{Enabled: enabled})
@@ -36,7 +36,9 @@ func HandleTeacherGetMaintenance(w http.ResponseWriter, r *http.Request) {
 // ── POST /api/teacher/maintenance ────────────────────────────────────────────
 
 type maintenanceSetRequest struct {
-	Enabled bool `json:"enabled"`
+	Enabled *bool  `json:"enabled,omitempty"`
+	Action  string `json:"action,omitempty"`
+	Token   string `json:"token,omitempty"`
 }
 
 func HandleTeacherSetMaintenance(w http.ResponseWriter, r *http.Request) {
@@ -52,7 +54,35 @@ func HandleTeacherSetMaintenance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	value, _ := json.Marshal(body.Enabled)
+	switch strings.TrimSpace(body.Action) {
+	case "ios_dns_status":
+		HandleTeacherIOSDNSDiagnosticStatus(w, r)
+		return
+	case "ios_dns_start":
+		HandleTeacherIOSDNSDiagnosticStart(w, r)
+		return
+	case "ios_dns_stop":
+		HandleTeacherIOSDNSDiagnosticStop(w, r)
+		return
+	case "ios_dns_profile_a":
+		HandleTeacherIOSDNSDiagnosticProfileA(w, r, body.Token)
+		return
+	case "ios_dns_profile_b":
+		HandleTeacherIOSDNSDiagnosticProfileB(w, r, body.Token)
+		return
+	case "":
+		// Normal maintenance toggle below.
+	default:
+		http.Error(w, "unknown maintenance action", http.StatusBadRequest)
+		return
+	}
+
+	if body.Enabled == nil {
+		http.Error(w, "enabled is required", http.StatusBadRequest)
+		return
+	}
+
+	value, _ := json.Marshal(*body.Enabled)
 	if _, err := db.Pool.Exec(r.Context(),
 		`INSERT INTO system_settings (key, value)
 		 VALUES ('maintenance_mode', $1)
@@ -64,10 +94,21 @@ func HandleTeacherSetMaintenance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !*body.Enabled {
+		if _, err := db.Pool.Exec(r.Context(),
+			`DELETE FROM system_settings WHERE key = $1`,
+			iosDNSDiagnosticSettingKey,
+		); err != nil {
+			slog.Error("set maintenance: failed to clear DNS diagnostic session", "err", err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+	}
+
 	actorID, actorRole := auditActor(t)
 	pool := dbForContext(r.Context())
 	go auditEventWithDB(context.Background(), pool, actorID.String(), actorRole,
 		"maintenance_set", "system", "maintenance_mode")
 
-	writeJSON(w, http.StatusOK, maintenanceResponse(body))
+	writeJSON(w, http.StatusOK, maintenanceResponse{Enabled: *body.Enabled})
 }
