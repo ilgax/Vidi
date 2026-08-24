@@ -4,6 +4,7 @@
 The profile targets Vidi's isolated diagnostic DoH listener on port 4443.
 It can be generated either without an identity (activation test) or with a
 PKCS#12 identity referenced by PayloadCertificateUUID (client-cert test).
+The bearer token comes from a dev-only Vidi Maintenance Mode diagnostic session.
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ def child_base(payload_type: str, identifier: str, display_name: str) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--token", required=True, help="IOS_DNS_DIAGNOSTIC_TOKEN")
+    parser.add_argument("--token", required=True, help="active Vidi maintenance DNS diagnostic session token")
     parser.add_argument(
         "--host",
         default="mdm.umitylmz.com",
