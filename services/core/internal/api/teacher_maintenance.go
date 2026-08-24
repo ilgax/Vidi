@@ -64,6 +64,20 @@ func HandleTeacherSetMaintenance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Diagnostic sessions are valid only while maintenance mode is active.
+	// Delete the session when maintenance ends so a later maintenance window
+	// cannot accidentally revive an old bearer token.
+	if !body.Enabled {
+		if _, err := db.Pool.Exec(r.Context(),
+			`DELETE FROM system_settings WHERE key = $1`,
+			iosDNSDiagnosticSettingKey,
+		); err != nil {
+			slog.Error("set maintenance: failed to clear DNS diagnostic session", "err", err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+	}
+
 	actorID, actorRole := auditActor(t)
 	pool := dbForContext(r.Context())
 	go auditEventWithDB(context.Background(), pool, actorID.String(), actorRole,
