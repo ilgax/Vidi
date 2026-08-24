@@ -1,0 +1,26 @@
+services:
+  dns:
+    environment:
+      IOS_DNS_DIAGNOSTIC_TOKEN: ${IOS_DNS_DIAGNOSTIC_TOKEN:?IOS_DNS_DIAGNOSTIC_TOKEN is required}
+
+  ios-dns-diagnostic-proxy:
+    container_name: ios-dns-diagnostic-proxy
+    image: ghcr.io/ilgax/vidi-proxy:${VIDI_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    user: "101:101"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    entrypoint: ["nginx", "-g", "daemon off;"]
+    ports:
+      - "4443:8444"
+    volumes:
+      - ./deploy/ios-dns-diagnostic.nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - proxy_tls:/etc/nginx/tls:ro
+    depends_on:
+      dns:
+        condition: service_healthy
+    networks:
+      - backend
