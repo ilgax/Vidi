@@ -89,9 +89,7 @@ func handleIOSDNSDiagnostic(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "exactly one question is required", http.StatusBadRequest)
 		return
 	}
-
-	domain, ok := normalizeDNSName(msg.Question[0].Header().Name)
-	if !ok {
+	if _, ok := normalizeDNSName(msg.Question[0].Header().Name); !ok {
 		http.Error(w, "invalid dns question name", http.StatusBadRequest)
 		return
 	}
@@ -101,7 +99,6 @@ func handleIOSDNSDiagnostic(w http.ResponseWriter, r *http.Request) {
 		"iOS DNS diagnostic request",
 		"client_ip", clientIP,
 		"method", r.Method,
-		"domain", domain,
 		"client_cert_verify", verify,
 		"client_cert_present", certPresent,
 		"client_cert_fingerprint", fingerprint,
@@ -113,7 +110,7 @@ func handleIOSDNSDiagnostic(w http.ResponseWriter, r *http.Request) {
 	// activates the profile and whether it presents PayloadCertificateUUID.
 	reply, err := iosDNSDiagnosticForward(msg)
 	if err != nil {
-		slog.Error("iOS DNS diagnostic upstream error", "domain", domain, "err", err)
+		slog.Error("iOS DNS diagnostic upstream error", "err", err)
 		http.Error(w, "upstream error", http.StatusBadGateway)
 		return
 	}
