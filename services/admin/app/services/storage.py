@@ -1,14 +1,32 @@
+import asyncio
 import logging
 import uuid
-from typing import BinaryIO
+from collections.abc import Mapping
+from io import BytesIO
+from typing import Any, BinaryIO
+from urllib.parse import urlsplit
 
-import aiobotocore.session
+import cloudinary
+import cloudinary.uploader
 
 from app.config import settings
 
 logger = logging.getLogger(__name__)
 
 MAX_LOCK_IMAGE_BYTES = 5 * 1024 * 1024
+CLOUDINARY_LOCK_IMAGE_NAMESPACE = "vidi/lock-images"
+
+
+class LockImageValidationError(ValueError):
+    """The upload is not one of the supported lock-image formats/sizes."""
+
+
+class LockImageStorageNotConfiguredError(RuntimeError):
+    """The required server-side Cloudinary settings are incomplete."""
+
+
+class LockImageUploadError(RuntimeError):
+    """The image could not be uploaded or delivered by Cloudinary."""
 
 
 def _validated_lock_image(file: BinaryIO) -> tuple[bytes, str, str] | None:
@@ -28,41 +46,108 @@ def _validated_lock_image(file: BinaryIO) -> tuple[bytes, str, str] | None:
     return None
 
 
-async def upload_lock_image(file: BinaryIO, filename: str) -> str | None:
-    """Upload a validated lock image to R2 and return its public URL."""
-    if not all(
-        [
-            settings.R2_ACCESS_KEY_ID,
-            settings.R2_SECRET_ACCESS_KEY,
-            settings.R2_ENDPOINT,
-        ]
-    ):
-        logger.warning("R2 not configured for image uploads")
-        return None
+def _cloudinary_storage_config() -> tuple[str, str, str]:
+    """Read explicit Cloudinary settings without consulting global env state."""
+    required = {
+        "CLOUDINARY_CLOUD_NAME": settings.CLOUDINARY_CLOUD_NAME,
+        "CLOUDINARY_API_KEY": settings.CLOUDINARY_API_KEY,
+        "CLOUDINARY_API_SECRET": settings.CLOUDINARY_API_SECRET,
+    }
+    missing = [name for name, value in required.items() if not str(value or "").strip()]
+    if missing:
+        logger.error(
+            "Lock-image storage is not configured; missing: %s",
+            ", ".join(missing),
+        )
+        raise LockImageStorageNotConfiguredError
 
-    validated = _validated_lock_image(file)
+    return (
+        str(settings.CLOUDINARY_CLOUD_NAME).strip(),
+        str(settings.CLOUDINARY_API_KEY).strip(),
+        str(settings.CLOUDINARY_API_SECRET).strip(),
+    )
+
+
+def _cloudinary_upload_options(
+    cloud_name: str,
+    api_key: str,
+    api_secret: str,
+) -> dict[str, Any]:
+    """Build authenticated upload options with a server-generated public ID."""
+    return {
+        "cloud_name": cloud_name,
+        "api_key": api_key,
+        "api_secret": api_secret,
+        "public_id": f"{CLOUDINARY_LOCK_IMAGE_NAMESPACE}/{uuid.uuid4()}",
+        "resource_type": "image",
+        "overwrite": False,
+        "use_filename": False,
+        "unique_filename": False,
+    }
+
+
+def _secure_cloudinary_url(upload_result: object) -> str:
+    """Extract the provider's HTTPS delivery URL without constructing one."""
+    if not isinstance(upload_result, Mapping):
+        logger.error("Cloudinary lock-image upload returned an invalid response")
+        raise LockImageUploadError
+
+    secure_url = upload_result.get("secure_url")
+    if not isinstance(secure_url, str) or not secure_url.strip():
+        logger.error("Cloudinary lock-image upload returned no secure_url")
+        raise LockImageUploadError
+    secure_url = secure_url.strip()
+
+    try:
+        parsed_url = urlsplit(secure_url)
+    except ValueError:
+        logger.error("Cloudinary lock-image upload returned an invalid secure_url")
+        raise LockImageUploadError from None
+
+    if parsed_url.scheme.lower() != "https" or not parsed_url.netloc:
+        logger.error("Cloudinary lock-image upload returned a non-HTTPS secure_url")
+        raise LockImageUploadError
+
+    return secure_url
+
+
+async def _upload_to_cloudinary(
+    content: bytes,
+    options: dict[str, Any],
+) -> object:
+    """Run the blocking Cloudinary SDK call outside the FastAPI event loop."""
+    return await asyncio.to_thread(
+        cloudinary.uploader.upload,
+        BytesIO(content),
+        **options,
+    )
+
+
+async def upload_lock_image(file: BinaryIO, _filename: str | None = None) -> str:
+    """Validate, upload to Cloudinary, and return its HTTPS secure_url.
+
+    The filename is intentionally ignored. The Cloudinary public ID is generated
+    server-side so user-controlled names/extensions cannot select an asset path.
+    """
+    try:
+        validated = _validated_lock_image(file)
+    except Exception as exc:
+        logger.exception("Failed to read lock-image upload")
+        raise LockImageUploadError from exc
+
     if validated is None:
-        logger.warning("Rejected invalid or oversized lock image")
-        return None
-    content, ext, content_type = validated
-    s3_key = f"lock-images/{uuid.uuid4()}{ext}"
+        logger.warning("Rejected invalid, unsupported, or oversized lock image")
+        raise LockImageValidationError
 
-    session = aiobotocore.session.get_session()
-    async with session.create_client(
-        "s3",
-        endpoint_url=settings.R2_ENDPOINT,
-        aws_access_key_id=settings.R2_ACCESS_KEY_ID,
-        aws_secret_access_key=settings.R2_SECRET_ACCESS_KEY,
-        region_name="auto",
-    ) as client:
-        try:
-            await client.put_object(
-                Bucket=settings.R2_BUCKET_NAME,
-                Key=s3_key,
-                Body=content,
-                ContentType=content_type,
-            )
-            return f"{settings.R2_ENDPOINT}/{settings.R2_BUCKET_NAME}/{s3_key}"
-        except Exception:
-            logger.exception("Failed to upload image to R2")
-            return None
+    content, _extension, _content_type = validated
+    cloud_name, api_key, api_secret = _cloudinary_storage_config()
+    options = _cloudinary_upload_options(cloud_name, api_key, api_secret)
+
+    try:
+        upload_result = await _upload_to_cloudinary(content, options)
+        return _secure_cloudinary_url(upload_result)
+    except LockImageUploadError:
+        raise
+    except Exception as exc:
+        logger.exception("Failed to upload lock image to Cloudinary")
+        raise LockImageUploadError from exc

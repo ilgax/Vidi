@@ -21,6 +21,7 @@ REPO_ROOT = _repo_root()
 COMPOSE_FILE = REPO_ROOT / "docker-compose.yml"
 DOCKERIGNORE = REPO_ROOT / ".dockerignore"
 PROXY_CONFIG = REPO_ROOT / "services" / "proxy" / "vidi.conf"
+DEV_PROXY_CONFIG = REPO_ROOT / "services" / "proxy" / "vidi.dev.conf"
 PROXY_DOCKERFILE = REPO_ROOT / "services" / "proxy" / "Dockerfile"
 PROXY_CI_DOCKERFILE = REPO_ROOT / "services" / "proxy" / "Dockerfile.ci"
 CERT_INIT_SCRIPT = REPO_ROOT / "services" / "proxy" / "cert-init.sh"
@@ -310,13 +311,17 @@ def test_proxy_overwrites_untrusted_forwarded_for_and_waits_for_core():
 
 
 def test_proxy_limits_lock_image_uploads_before_admin_parses_them():
-    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
-
-    lock_image = proxy.split("location = /api/teacher/lock-image", 1)[1].split("}", 1)[
-        0
-    ]
-    assert "client_max_body_size 5m" in lock_image
-    assert "proxy_pass http://admin:8000" in lock_image
+    for proxy_path in (PROXY_CONFIG, DEV_PROXY_CONFIG):
+        proxy = proxy_path.read_text(encoding="utf-8")
+        lock_image = proxy.split(
+            "location = /api/teacher/lock-image", 1
+        )[1].split("}", 1)[0]
+        assert "client_max_body_size 6m" in lock_image
+        assert (
+            "proxy_pass http://day2_admin" in lock_image
+            if proxy_path == DEV_PROXY_CONFIG
+            else "proxy_pass http://admin:8000" in lock_image
+        )
 
 
 def test_critical_container_vulnerabilities_fail_build_workflow():

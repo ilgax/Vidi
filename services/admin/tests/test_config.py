@@ -94,3 +94,23 @@ def test_school_timezone_required_when_country_has_no_safe_default():
             _env_file=None,
             _secrets_dir=None,
         )
+
+
+def test_cloudinary_lock_image_settings_are_unset_by_default(monkeypatch):
+    for field in (
+        "CLOUDINARY_CLOUD_NAME",
+        "CLOUDINARY_API_KEY",
+        "CLOUDINARY_API_SECRET",
+    ):
+        monkeypatch.delenv(field, raising=False)
+
+    settings = Settings(
+        **REQUIRED_SETTINGS,
+        _env_file=None,
+        _secrets_dir=None,
+    )
+
+    assert settings.R2_BUCKET_NAME == "vidi-backups"
+    assert settings.CLOUDINARY_CLOUD_NAME is None
+    assert settings.CLOUDINARY_API_KEY is None
+    assert settings.CLOUDINARY_API_SECRET is None

@@ -52,6 +52,12 @@ class Settings(BaseSettings):
     R2_SECRET_ACCESS_KEY: str | None = None
     R2_ENDPOINT: str | None = None
 
+    # Server-side Cloudinary credentials for authenticated lock-image uploads.
+    # These are intentionally separate from the backup-only R2 settings above.
+    CLOUDINARY_CLOUD_NAME: str | None = None
+    CLOUDINARY_API_KEY: str | None = None
+    CLOUDINARY_API_SECRET: str | None = None
+
     # WebAuthn / Passkey settings
     # RP_ID must match the domain the dashboard is served from (no port, no protocol)
     RP_ID: str = "panel.umitylmz.com"

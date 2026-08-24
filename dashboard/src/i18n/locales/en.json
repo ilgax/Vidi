@@ -800,6 +800,7 @@
       "err_lock_push_token": "This Android device has not registered for remote commands. Open Vidi on the device while it is online, then try again.",
       "err_lock_firebase": "Remote commands are unavailable because Firebase messaging is not configured on the server.",
       "err_upload": "Failed to upload image.",
+      "upload_success": "Lock-screen image uploaded.",
       "confirm_unlock": "Unlock this device?",
       "unlocked": "Device unlocked.",
       "unlock_sent": "Unlock command sent; waiting for the device to apply it.",
