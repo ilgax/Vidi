@@ -1,23 +1,23 @@
 <template>
-  <div class="space-y-6">
+  <div class="space-y-4">
     <!-- Breadcrumbs -->
-    <div class="flex items-center gap-2">
-      <RouterLink to="/students" class="text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition-colors">&larr; {{ $t('device_detail.breadcrumbs.students') }}</RouterLink>
+    <div class="flex flex-wrap items-center gap-1.5 text-xs">
+      <RouterLink to="/students" class="font-medium text-slate-500 transition-colors hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200">&larr; {{ $t('device_detail.breadcrumbs.students') }}</RouterLink>
       <span class="text-slate-300 dark:text-slate-600">/</span>
       <RouterLink
         v-if="device"
         :to="`/students/${device.student_id}`"
-        class="text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
+        class="font-medium text-slate-500 transition-colors hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
       >{{ studentName }}</RouterLink>
       <span class="text-slate-300 dark:text-slate-600">/</span>
-      <span class="text-sm font-semibold text-slate-900 dark:text-slate-100">{{ deviceTitle }}</span>
+      <span class="font-semibold text-slate-900 dark:text-slate-100">{{ deviceTitle }}</span>
     </div>
 
     <!-- Skeleton loading -->
     <template v-if="loading">
-      <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 space-y-4">
+      <div class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div class="skeleton h-4 w-16"></div>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
+        <div class="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 md:grid-cols-4">
           <div v-for="i in 8" :key="i" class="space-y-2">
             <div class="skeleton h-3 w-16"></div>
             <div class="skeleton h-4 w-32"></div>
@@ -27,132 +27,136 @@
     </template>
 
     <template v-else-if="device">
-      <!-- Device info -->
-      <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 md:p-6 space-y-4">
-        <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-              <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('device_detail.title') }}</h3>
-            <div class="flex flex-wrap items-center gap-2">
+      <div class="grid items-start gap-3 lg:grid-cols-[minmax(0,1.65fr)_minmax(20rem,0.85fr)]">
+        <!-- Compact device overview -->
+        <section class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
+            <div class="min-w-0">
+              <h1 class="truncate text-base font-semibold text-slate-900 dark:text-white">{{ deviceTitle }}</h1>
+            </div>
+            <div class="flex flex-wrap items-center justify-end gap-1.5">
               <span v-if="device.management_status === 'offline'" class="badge-gray">{{ $t('app.management.offline') }}</span>
               <span v-else class="badge-green">{{ $t('app.management.online') }}</span>
               <span :class="dnsStatusBadge(device.dns_status)">{{ dnsStatusLabel(device.dns_status) }}</span>
               <span v-if="device.vpn_suspected" class="badge-red">{{ $t('app.risk.vpn_suspected') }}</span>
               <span v-if="device.enrollment_status === 'removed'" class="badge-gray">{{ $t('app.enrollment.removed') }}</span>
             </div>
-        </div>
-        <dl class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-5 text-sm pt-2">
-          <div>
-            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.name') }}</dt>
-            <dd class="font-medium text-slate-900 dark:text-slate-100">{{ deviceTitle }}</dd>
           </div>
-          <div>
-            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.platform') }}</dt>
-            <dd class="font-medium text-slate-900 dark:text-slate-100 capitalize">{{ device.platform }}</dd>
+
+          <dl class="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3 xl:grid-cols-4">
+            <div>
+              <dt class="compact-label">{{ $t('device_detail.info.platform') }}</dt>
+              <dd class="compact-value capitalize">{{ device.platform }}</dd>
+            </div>
+            <div>
+              <dt class="compact-label">{{ $t('device_detail.info.model') }}</dt>
+              <dd class="compact-value truncate" :title="device.model ?? undefined">{{ device.model ?? $t('device_detail.info.none') }}</dd>
+            </div>
+            <div>
+              <dt class="compact-label">{{ $t('device_detail.info.os_version') }}</dt>
+              <dd class="compact-value">{{ device.os_version ?? $t('device_detail.info.none') }}</dd>
+            </div>
+            <div>
+              <dt class="compact-label">{{ $t('device_detail.info.enrolled') }}</dt>
+              <dd class="compact-value">{{ formatDeviceDate(device.enrolled_at) }}</dd>
+            </div>
+            <div class="min-w-0">
+              <dt class="compact-label">{{ $t('device_detail.info.udid') }}</dt>
+              <dd class="compact-value break-all text-xs">{{ device.udid }}</dd>
+            </div>
+            <div>
+              <dt class="compact-label">{{ $t('device_detail.info.last_ip') }}</dt>
+              <dd class="compact-value text-xs">{{ device.last_ip ?? $t('device_detail.info.none') }}</dd>
+            </div>
+            <div>
+              <dt class="compact-label">{{ $t('device_detail.info.ip_type') }}</dt>
+              <dd class="compact-value">{{ ipTypeLabel(device.last_ip_type) }}</dd>
+            </div>
+            <div>
+              <dt class="compact-label">{{ $t('device_detail.info.asn') }}</dt>
+              <dd class="compact-value text-xs">{{ device.last_asn ?? $t('device_detail.info.none') }}</dd>
+            </div>
+            <div>
+              <dt class="compact-label">{{ $t('device_detail.info.last_dns') }}</dt>
+              <dd class="compact-value" :title="timestampTitle(device.last_dns_at)">{{ fmtRelative(device.last_dns_at) }}</dd>
+            </div>
+          </dl>
+
+          <div class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-slate-100 pt-2 text-xs dark:border-slate-800">
+            <span class="text-slate-500 dark:text-slate-400">{{ $t('device_detail.info.last_checkin') }} <strong class="font-semibold text-slate-800 dark:text-slate-200" :title="timestampTitle(lastCheckinTimestamp(device))">{{ fmtRelative(lastCheckinTimestamp(device)) }}</strong></span>
+            <span v-if="device.protection_health" :class="device.protection_health.overall === 'healthy' ? 'badge-green' : 'badge-red'">
+              {{ $t(`device_detail.protection.overall.${device.protection_health.overall}`) }}
+            </span>
           </div>
-          <div>
-            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.model') }}</dt>
-            <dd class="font-medium text-slate-900 dark:text-slate-100">{{ device.model ?? $t('device_detail.info.none') }}</dd>
+        </section>
+
+        <!-- Remote management remains available, but uses the overview's compact rhythm. -->
+        <section class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
+            <h2 class="compact-heading">{{ $t('device_detail.remote.title') }}</h2>
+            <span v-if="device.locked_until && isCurrentlyLocked(device.locked_until)" class="badge-red">{{ $t('device_detail.remote.locked') }}</span>
           </div>
-          <div>
-            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.os_version') }}</dt>
-            <dd class="font-medium text-slate-900 dark:text-slate-100">{{ device.os_version ?? $t('device_detail.info.none') }}</dd>
-          </div>
-          <div>
-            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.udid') }}</dt>
-            <dd class="font-medium text-slate-700 dark:text-slate-300 break-all text-xs">{{ device.udid }}</dd>
-          </div>
-          <div>
-            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.enrolled') }}</dt>
-            <dd class="font-medium text-slate-900 dark:text-slate-100">{{ fmtDate(device.enrolled_at) }}</dd>
-          </div>
-          <div>
-            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.last_checkin') }}</dt>
-            <dd class="font-medium text-slate-900 dark:text-slate-100">{{ device.last_management_checkin ? fmtDate(device.last_management_checkin) : $t('device_detail.info.none') }}</dd>
-          </div>
-          <div>
-            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.last_dns') }}</dt>
-            <dd class="font-medium text-slate-900 dark:text-slate-100">{{ device.last_dns_at ? fmtDate(device.last_dns_at) : $t('device_detail.info.none') }}</dd>
-          </div>
-          <div>
-            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.last_ip') }}</dt>
-            <dd class="font-medium text-slate-700 dark:text-slate-300 text-xs">{{ device.last_ip ?? $t('device_detail.info.none') }}</dd>
-          </div>
-          <div>
-            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.ip_type') }}</dt>
-            <dd class="font-medium text-slate-900 dark:text-slate-100">{{ ipTypeLabel(device.last_ip_type) }}</dd>
-          </div>
-          <div>
-            <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('device_detail.info.asn') }}</dt>
-            <dd class="font-medium text-slate-700 dark:text-slate-300 text-xs">{{ device.last_asn ?? $t('device_detail.info.none') }}</dd>
-          </div>
-          
-          <div class="col-span-1 md:col-span-2 lg:col-span-3 pt-4 border-t border-slate-100 dark:border-slate-800 mt-2">
-            <dt class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-3">{{ $t('device_detail.remote.title') }}</dt>
-            <dd class="flex flex-wrap items-center gap-3">
-              <template v-if="device.locked_until && isCurrentlyLocked(device.locked_until)">
-                <div class="flex-1 text-sm font-medium text-rose-600 dark:text-rose-400 flex items-center gap-2 bg-rose-50 dark:bg-rose-900/10 px-4 py-2 rounded-md border border-rose-100 dark:border-rose-800/30">
-                  <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-                  </svg>
-                  {{ $t('device_detail.remote.locked_until', { time: fmtDate(device.locked_until) }) }}
-                </div>
+          <template v-if="device.locked_until && isCurrentlyLocked(device.locked_until)">
+            <div class="mt-3 flex items-center gap-2 rounded-md border border-rose-100 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:border-rose-800/30 dark:bg-rose-900/10 dark:text-rose-400">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+              </svg>
+              <span>{{ $t('device_detail.remote.locked_until', { time: fmtDate(device.locked_until) }) }}</span>
+            </div>
+            <button @click="unlockDevice" :disabled="locking" class="btn-secondary mt-2 w-full py-1.5 text-xs">
+              {{ locking ? $t('device_detail.remote.unlocking') : $t('device_detail.remote.unlock') }}
+            </button>
+          </template>
+          <template v-else>
+            <div class="mt-3 space-y-2">
+              <select
+                v-model="lockDuration"
+                class="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 shadow-sm outline-none transition-shadow focus:border-blue-500 focus:ring-2 focus:ring-blue-500/50 dark:border-slate-600 dark:bg-slate-800 dark:text-white"
+              >
+                <option :value="0">{{ $t('device_detail.remote.until_unlocked') }}</option>
+                <option :value="15">{{ $t('device_detail.remote.durations.m15') }}</option>
+                <option :value="30">{{ $t('device_detail.remote.durations.m30') }}</option>
+                <option :value="60">{{ $t('device_detail.remote.durations.h1') }}</option>
+                <option :value="120">{{ $t('device_detail.remote.durations.h2') }}</option>
+                <option :value="240">{{ $t('device_detail.remote.durations.h4') }}</option>
+              </select>
+              <input
+                v-model="lockMessage"
+                :placeholder="$t('device_detail.remote.msg_placeholder')"
+                class="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 shadow-sm outline-none transition-shadow focus:border-blue-500 focus:ring-2 focus:ring-blue-500/50 dark:border-slate-600 dark:bg-slate-800 dark:text-white"
+              />
+              <div class="relative flex items-center">
+                <input
+                  v-model="lockImageUrl"
+                  :placeholder="$t('device_detail.remote.img_placeholder')"
+                  class="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 pr-9 text-xs text-slate-900 shadow-sm outline-none transition-shadow focus:border-blue-500 focus:ring-2 focus:ring-blue-500/50 dark:border-slate-600 dark:bg-slate-800 dark:text-white"
+                />
                 <button
-                  @click="unlockDevice"
-                  :disabled="locking"
-                  class="btn-secondary whitespace-nowrap"
-                >{{ locking ? $t('device_detail.remote.unlocking') : $t('device_detail.remote.unlock') }}</button>
-              </template>
-              <template v-else>
-                <div class="flex flex-wrap items-center gap-2 w-full max-w-3xl">
-                  <select
-                    v-model="lockDuration"
-                    class="text-sm border border-slate-300 dark:border-slate-600 shadow-sm rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 w-full sm:w-auto focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500 outline-none transition-shadow"
-                  >
-                    <option :value="0">{{ $t('device_detail.remote.until_unlocked') }}</option>
-                    <option :value="15">{{ $t('device_detail.remote.durations.m15') }}</option>
-                    <option :value="30">{{ $t('device_detail.remote.durations.m30') }}</option>
-                    <option :value="60">{{ $t('device_detail.remote.durations.h1') }}</option>
-                    <option :value="120">{{ $t('device_detail.remote.durations.h2') }}</option>
-                    <option :value="240">{{ $t('device_detail.remote.durations.h4') }}</option>
-                  </select>
-                  <input
-                    v-model="lockMessage"
-                    :placeholder="$t('device_detail.remote.msg_placeholder')"
-                    class="flex-1 text-sm border border-slate-300 dark:border-slate-600 shadow-sm rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 min-w-[200px] focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500 outline-none transition-shadow"
-                  />
-                  <div class="relative flex-1 min-w-[200px] flex items-center">
-                    <input
-                      v-model="lockImageUrl"
-                      :placeholder="$t('device_detail.remote.img_placeholder')"
-                      class="w-full text-sm border border-slate-300 dark:border-slate-600 shadow-sm rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 pr-10 focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500 outline-none transition-shadow"
-                    />
-                    <button
-                      @click="triggerFileUpload"
-                      class="absolute right-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition-colors p-1"
-                      :title="$t('device_detail.remote.upload_image')"
-                      :aria-label="$t('device_detail.remote.upload_image')"
-                    >
-                      <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
-                      </svg>
-                    </button>
-                    <input type="file" ref="fileInput" class="hidden" accept="image/*" @change="handleFileUpload" />
-                  </div>
-                  <button
-                    @click="lockDevice"
-                    :disabled="locking"
-                    class="btn-primary bg-rose-600 hover:bg-rose-700 border-rose-700 dark:border-rose-600 focus:ring-rose-500/50 whitespace-nowrap px-5"
-                  >{{ locking ? $t('device_detail.remote.locking') : $t('device_detail.remote.lock_device') }}</button>
-                </div>
-              </template>
-            </dd>
-          </div>
-        </dl>
-      </section>
+                  @click="triggerFileUpload"
+                  class="absolute right-2 p-1 text-slate-400 transition-colors hover:text-slate-600 dark:hover:text-slate-300"
+                  :title="$t('device_detail.remote.upload_image')"
+                  :aria-label="$t('device_detail.remote.upload_image')"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                  </svg>
+                </button>
+                <input type="file" ref="fileInput" class="hidden" accept="image/*" @change="handleFileUpload" />
+              </div>
+              <button
+                @click="lockDevice"
+                :disabled="locking"
+                class="btn-primary w-full bg-rose-600 py-1.5 text-xs hover:bg-rose-700"
+              >{{ locking ? $t('device_detail.remote.locking') : $t('device_detail.remote.lock_device') }}</button>
+            </div>
+          </template>
+        </section>
+      </div>
 
       <!-- Permanent cleanup is intentionally separate from teacher unenroll. -->
       <section
         v-if="isDev && device.enrollment_status === 'removed'"
-        class="bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/50 shadow-sm rounded-md p-5 md:p-6 space-y-3"
+        class="space-y-2 rounded-md border border-rose-200 bg-rose-50 p-3 shadow-sm dark:border-rose-900/50 dark:bg-rose-950/20 md:p-4"
       >
         <div>
           <h3 class="text-xs font-semibold text-rose-700 dark:text-rose-300 uppercase tracking-wider">
@@ -165,18 +169,18 @@
         <button
           @click="purgeDevice"
           :disabled="purging"
-          class="btn-primary bg-rose-600 hover:bg-rose-700 border-rose-700 dark:border-rose-600 disabled:opacity-50"
+          class="btn-primary bg-rose-600 py-1.5 text-xs hover:bg-rose-700 disabled:opacity-50"
         >{{ purging ? $t('device_detail.purge.deleting') : $t('device_detail.purge.button') }}</button>
       </section>
 
       <!-- Dev-only: dev portal access control -->
       <section
         v-if="isDev && device.platform === 'android'"
-        class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 md:p-6 space-y-4"
+        class="space-y-2 rounded-md border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-800 dark:bg-slate-900"
       >
-        <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+        <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-2 dark:border-slate-800">
           <div>
-            <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+            <h3 class="compact-heading">
               {{ $t('device_detail.dev_portal.title') }}
             </h3>
             <p class="mt-1 text-xs text-slate-400">
@@ -208,155 +212,178 @@
         </p>
       </section>
 
+      <!-- Unresolved alerts stay near the top so operational problems are visible first. -->
+      <section v-if="alerts.length" class="rounded-md border border-rose-200 bg-rose-50/70 p-3 dark:border-rose-800/30 dark:bg-rose-900/10">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="compact-heading text-rose-700 dark:text-rose-300">{{ $t('device_detail.alerts.title') }}</h2>
+          <RouterLink to="/alerts" class="text-xs font-semibold text-rose-700 underline decoration-dotted underline-offset-2 hover:text-rose-900 dark:text-rose-300 dark:hover:text-rose-100">{{ $t('device_detail.alerts.view_all') }}</RouterLink>
+        </div>
+        <div class="mt-2 divide-y divide-rose-200/70 dark:divide-rose-800/30">
+          <div v-for="a in alerts" :key="a.id" class="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+            <div class="flex flex-wrap items-center gap-2">
+              <span :class="alertTypeBadge(a.type)">{{ alertTypeLabel(a.type) }}</span>
+              <span class="rounded-full border border-rose-100 bg-white px-2 py-0.5 text-xs font-medium text-rose-500/80 dark:border-rose-800/50 dark:bg-slate-800 dark:text-rose-400/70">{{ $t('device_detail.alerts.score', { score: a.score }) }}</span>
+            </div>
+            <div class="flex flex-wrap justify-end gap-1.5">
+              <button @click="acknowledgeAlert(a.id)" class="rounded border border-rose-200 bg-white px-2.5 py-1 text-xs font-semibold text-rose-600 transition-colors hover:text-rose-800 dark:border-rose-800/50 dark:bg-slate-800 dark:text-rose-400 dark:hover:text-rose-300">{{ $t('device_detail.alerts.acknowledge') }}</button>
+              <button @click="resolveAlert(a.id)" :disabled="actingAlertId === a.id" class="rounded border border-rose-200 bg-white px-2.5 py-1 text-xs font-semibold text-rose-600 transition-colors hover:text-rose-800 dark:border-rose-800/50 dark:bg-slate-800 dark:text-rose-400 dark:hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-50">{{ $t('alerts.actions.resolve') }}</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- Android protection health -->
       <section
         v-if="device.platform === 'android'"
-        class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 md:p-6 space-y-4"
+        class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
       >
-        <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+        <div class="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
           <div>
-            <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+            <h2 class="compact-heading">
               {{ $t('device_detail.protection.title') }}
-            </h3>
-            <p class="mt-1 text-xs text-slate-400">
-              {{ device.protection_health_reported_at ? $t('device_detail.protection.reported', { time: fmtDate(device.protection_health_reported_at) }) : $t('device_detail.protection.not_reported') }}
-            </p>
+            </h2>
+            <p class="mt-1 text-xs text-slate-400" :title="timestampTitle(device.protection_health_reported_at)">{{ device.protection_health_reported_at ? $t('device_detail.protection.reported', { time: fmtRelative(device.protection_health_reported_at) }) : $t('device_detail.protection.not_reported') }}</p>
           </div>
-          <span
-            v-if="device.protection_health"
-            :class="device.protection_health.overall === 'healthy' ? 'badge-green' : 'badge-red'"
-          >
-            {{ $t(`device_detail.protection.overall.${device.protection_health.overall}`) }}
-          </span>
+          <span v-if="protectionIssues.length" class="badge-red">{{ protectionIssueLabel(protectionIssues.length) }}</span>
         </div>
-        <div v-if="!device.protection_health" class="text-sm text-slate-500 dark:text-slate-400 italic">
+
+        <div v-if="!device.protection_health" class="pt-3 text-sm italic text-slate-500 dark:text-slate-400">
           {{ $t('device_detail.protection.compatibility') }}
         </div>
-        <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          <div
-            v-for="check in protectionChecks"
-            :key="check.key"
-            class="rounded-md border px-4 py-3"
-            :class="check.healthy ? 'border-emerald-200 bg-emerald-50 dark:border-emerald-800/40 dark:bg-emerald-900/10' : 'border-rose-200 bg-rose-50 dark:border-rose-800/40 dark:bg-rose-900/10'"
-          >
-            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ check.label }}</p>
-            <p class="mt-1 text-sm font-bold" :class="check.healthy ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'">
-              {{ check.value }}
-            </p>
+        <div v-else class="grid gap-3 pt-3 md:grid-cols-[minmax(15rem,0.7fr)_minmax(0,1.3fr)]">
+          <div v-if="protectionIssues.length" class="rounded-md border border-rose-200 bg-rose-50/70 p-3 dark:border-rose-800/40 dark:bg-rose-900/10">
+            <p class="text-xs font-semibold uppercase tracking-wider text-rose-700 dark:text-rose-400">{{ $t('device_detail.protection.issues_title') }}</p>
+            <div class="mt-2 space-y-2">
+              <div v-for="check in protectionIssues" :key="check.key" class="flex gap-2">
+                <span class="mt-1 h-2 w-2 shrink-0 rounded-full bg-rose-500" aria-hidden="true"></span>
+                <div class="min-w-0">
+                  <p class="text-xs font-semibold text-slate-800 dark:text-slate-100">{{ check.label }}</p>
+                  <p class="text-sm font-bold text-rose-700 dark:text-rose-400">{{ check.value }}</p>
+                  <p v-if="check.key === 'android_profile_count' && device.protection_health.android_profile_count !== undefined && device.protection_health.android_profile_count > 1" class="mt-1 text-xs leading-4 text-rose-700/80 dark:text-rose-300/80">
+                    {{ $t('device_detail.protection.android_profile_warning') }}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="rounded-md border border-emerald-200 bg-emerald-50/60 p-3 dark:border-emerald-800/40 dark:bg-emerald-900/10" :class="protectionIssues.length ? '' : 'md:col-span-2'">
+            <p class="text-xs font-semibold text-emerald-700 dark:text-emerald-400">✓ {{ $t('device_detail.protection.active_count', { count: healthyProtectionChecks.length }) }}</p>
+            <div class="mt-2 flex flex-wrap gap-1.5">
+              <span v-for="check in healthyProtectionChecks" :key="check.key" class="inline-flex max-w-full items-center gap-1 rounded-full border border-emerald-200 bg-white/70 px-2 py-1 text-xs text-emerald-800 dark:border-emerald-800/50 dark:bg-slate-900/40 dark:text-emerald-300" :title="`${check.label}: ${check.value}`">
+                <span aria-hidden="true">✓</span>
+                <span class="truncate">{{ check.label }}</span>
+                <span class="text-emerald-700/70 dark:text-emerald-300/70">· {{ check.value }}</span>
+              </span>
+            </div>
           </div>
         </div>
-        <p
-          v-if="device.protection_health?.android_profile_count !== undefined && device.protection_health.android_profile_count > 1"
-          class="text-xs text-rose-600 dark:text-rose-400"
-        >
-          {{ $t('device_detail.protection.android_profile_warning') }}
-        </p>
-        <p class="text-xs text-slate-400">{{ $t('device_detail.protection.browser_dns_boundary') }}</p>
       </section>
 
+      <div class="grid items-start gap-4 xl:grid-cols-2">
       <!-- Android server-verified Play Integrity (separate trust source) -->
       <section
         v-if="device.platform === 'android'"
-        class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 md:p-6 space-y-4"
+        class="order-2 rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
       >
-        <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-          <div>
-            <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-              {{ $t('device_detail.integrity.title') }}
-            </h3>
-            <p class="mt-1 text-xs text-slate-400">{{ $t('device_detail.integrity.description') }}</p>
-          </div>
-          <span
-            v-if="integrity"
-            :class="integrityBadge"
-          >
-            {{ integrityStateLabel(integrity.state) }}
-          </span>
+        <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
+          <h2 class="compact-heading">{{ $t('device_detail.integrity.title') }}</h2>
+          <span v-if="integrity" :class="integrityBadge">{{ integrityStateLabel(integrity.state) }}</span>
         </div>
 
-        <div v-if="!integrity" class="text-sm text-slate-500 dark:text-slate-400 italic">
+        <div v-if="!integrity" class="pt-3 text-sm italic text-slate-500 dark:text-slate-400">
           {{ $t('device_detail.integrity.never_ran') }}
         </div>
-        <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          <div class="rounded-md border px-4 py-3">
-            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.integrity.app_label') }}</p>
-            <p class="mt-1 text-sm font-bold" :class="integrity.app_recognition_verdict === 'PLAY_RECOGNIZED' ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'">
+        <dl v-else class="grid grid-cols-2 gap-x-4 gap-y-2 pt-3 text-sm sm:grid-cols-3 xl:grid-cols-5">
+          <div>
+            <dt class="compact-label">{{ $t('device_detail.integrity.app_label') }}</dt>
+            <dd class="mt-0.5 font-semibold" :class="integrity.app_recognition_verdict === 'PLAY_RECOGNIZED' ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'">
               {{ appRecognitionLabel(integrity.app_recognition_verdict) }}
-            </p>
+            </dd>
           </div>
-          <div class="rounded-md border px-4 py-3">
-            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.integrity.device_label') }}</p>
-            <p class="mt-1 text-sm font-bold" :class="integrityStateColor(integrity.state)">
+          <div>
+            <dt class="compact-label">{{ $t('device_detail.integrity.device_label') }}</dt>
+            <dd class="mt-0.5 font-semibold" :class="integrityStateColor(integrity.state)">
               {{ $t(`device_detail.integrity.states.${integrity.state}`, integrity.state) }}
-            </p>
-            <p v-if="integrity.device_integrity_verdicts?.length" class="mt-1 text-[11px] text-slate-400 break-all">
+              <span v-if="integrity.device_integrity_verdicts?.length" class="block break-all text-[11px] font-normal text-slate-400">
               {{ integrity.device_integrity_verdicts.join(', ') }}
-            </p>
+              </span>
+            </dd>
           </div>
-          <div class="rounded-md border px-4 py-3">
-            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.integrity.last_verified') }}</p>
-            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">
-              {{ integrity.last_success_at ? fmtDate(integrity.last_success_at) : $t('device_detail.info.none') }}
-            </p>
+          <div>
+            <dt class="compact-label">{{ $t('device_detail.integrity.last_verified') }}</dt>
+            <dd class="mt-0.5 font-medium text-slate-900 dark:text-slate-100" :title="timestampTitle(integrity.last_success_at)">
+              {{ fmtRelative(integrity.last_success_at) }}
+            </dd>
           </div>
-          <div class="rounded-md border px-4 py-3" v-if="integrity.last_error_category || integrity.last_attempted_at">
-            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.integrity.error_category') }}</p>
-            <p class="mt-1 text-sm text-amber-700 dark:text-amber-400">
+          <div v-if="integrity.last_error_category || integrity.last_attempted_at">
+            <dt class="compact-label">{{ $t('device_detail.integrity.error_category') }}</dt>
+            <dd class="mt-0.5 text-sm text-amber-700 dark:text-amber-400">
               {{ integrityErrorLabel(integrity.last_error_category) }}
-            </p>
+            </dd>
           </div>
-          <div class="rounded-md border px-4 py-3" v-if="integrity.last_attempted_at">
-            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.integrity.last_attempted') }}</p>
-            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ fmtDate(integrity.last_attempted_at) }}</p>
+          <div v-if="integrity.last_attempted_at">
+            <dt class="compact-label">{{ $t('device_detail.integrity.last_attempted') }}</dt>
+            <dd class="mt-0.5 font-medium text-slate-900 dark:text-slate-100" :title="timestampTitle(integrity.last_attempted_at)">{{ fmtRelative(integrity.last_attempted_at) }}</dd>
           </div>
-        </div>
+        </dl>
         <p
           v-if="integrity?.state === 'untrusted'"
-          class="text-xs text-rose-600 dark:text-rose-400"
+          class="mt-3 text-xs text-rose-600 dark:text-rose-400"
         >{{ $t('device_detail.integrity.untrusted_note') }}</p>
         <p
           v-else-if="integrity?.state === 'unavailable'"
-          class="text-xs text-amber-600 dark:text-amber-400"
+          class="mt-3 text-xs text-amber-600 dark:text-amber-400"
         >{{ $t('device_detail.integrity.unavailable_note') }}</p>
       </section>
 
 
-      <!-- On-demand Android screen time -->
+      <!-- Android screen time -->
       <section
         v-if="device.platform === 'android'"
-        class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 md:p-6 space-y-4"
+        class="order-1 rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 xl:col-span-2"
       >
-        <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
-          <div>
-            <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('device_detail.screen_time.title') }}</h3>
-            <p class="mt-1 text-xs text-slate-400">{{ $t('device_detail.screen_time.privacy') }}</p>
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
+          <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+            <h2 class="compact-heading">{{ $t('device_detail.screen_time.title') }}</h2>
+            <span v-if="screenTime?.snapshot" class="text-xs text-slate-400" :title="screenTimeSnapshotTitle">{{ screenTimeSnapshotFreshness }}</span>
+            <span v-if="screenTimeRefreshing" class="text-xs font-medium text-blue-600 dark:text-blue-400">· {{ $t('device_detail.screen_time.refreshing') }}</span>
           </div>
-          <button class="btn-primary" :disabled="requestingScreenTime || !!screenTime?.pending_request" @click="requestScreenTime">
-            {{ requestingScreenTime ? $t('device_detail.screen_time.requesting') : $t(screenTime?.snapshot ? 'device_detail.screen_time.refresh' : 'device_detail.screen_time.request') }}
+          <button type="button" class="btn-secondary px-3 py-1.5 text-xs" :disabled="requestingScreenTime || !!screenTime?.pending_request" @click="requestScreenTimeFromUi">
+            {{ requestingScreenTime ? $t('device_detail.screen_time.requesting') : $t('device_detail.screen_time.refresh') }}
           </button>
         </div>
 
-        <div v-if="screenTimeLoading && !screenTime" class="skeleton h-20 w-full rounded-md"></div>
-        <div v-else class="space-y-4">
-          <div v-if="screenTimeState !== 'idle'" class="flex items-center gap-2 rounded-md border px-4 py-3 text-sm" :class="screenTimeStateClass">
+        <div v-if="screenTimeRequestFailed" class="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800/50 dark:bg-amber-950/20 dark:text-amber-200" role="alert">
+          <span>{{ $t('device_detail.screen_time.err_request') }}</span>
+          <button type="button" class="btn-secondary px-2.5 py-1 text-xs" :disabled="requestingScreenTime" @click="requestScreenTimeFromUi">{{ $t('device_detail.screen_time.retry') }}</button>
+        </div>
+
+        <div v-if="screenTimeLoading && !screenTime" class="mt-3 flex items-center gap-2 rounded-md border border-dashed border-slate-200 px-3 py-3 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400" role="status">
+          <span class="skeleton h-2 w-2 rounded-full"></span>
+          {{ requestingScreenTime ? $t('device_detail.screen_time.requesting_current') : $t('device_detail.screen_time.loading') }}
+        </div>
+        <div v-else class="mt-3 space-y-3">
+          <div v-if="screenTimeState !== 'idle' && screenTimeState !== 'completed'" class="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border px-3 py-2 text-sm" :class="screenTimeStateClass">
             <span class="font-semibold">{{ $t(`device_detail.screen_time.states.${screenTimeState}`) }}</span>
             <span v-if="screenTime?.pending_request" class="text-xs opacity-75">{{ $t('device_detail.screen_time.expires', { time: fmtDate(screenTime.pending_request.expires_at) }) }}</span>
           </div>
 
           <div v-if="screenTime?.snapshot" class="space-y-3">
-            <div class="flex flex-wrap items-end justify-between gap-3">
+            <div class="flex flex-wrap items-end gap-x-8 gap-y-2">
               <div>
-                <p class="text-3xl font-bold text-slate-900 dark:text-white">{{ fmtDuration(screenTime.snapshot.total_foreground_ms) }}</p>
-                <p class="text-xs text-slate-400">{{ $t('device_detail.screen_time.captured', { time: fmtDate(screenTime.snapshot.captured_at) }) }}</p>
+                <p class="text-3xl font-bold tabular-nums text-slate-900 dark:text-white">{{ fmtDuration(screenTime.snapshot.total_foreground_ms) }}</p>
+                <p class="text-xs text-slate-400">{{ $t('device_detail.screen_time.total_usage') }}</p>
               </div>
-              <span v-if="screenTime.snapshot.device_timezone" class="badge-gray">{{ screenTime.snapshot.device_timezone }}</span>
+              <div>
+                <p class="text-xl font-semibold tabular-nums text-slate-900 dark:text-white">{{ sortedScreenTimeEntries.length }}</p>
+                <p class="text-xs text-slate-400">{{ $t('device_detail.screen_time.apps_used') }}</p>
+              </div>
+              <span v-if="screenTime.snapshot.device_timezone" class="badge-gray sm:ml-auto">{{ screenTime.snapshot.device_timezone }}</span>
             </div>
-            <div v-if="sortedScreenTimeEntries.length" class="space-y-4">
-              <div class="rounded-lg border border-slate-200 bg-slate-50/70 p-4 shadow-sm dark:border-slate-800 dark:bg-slate-800/30 sm:p-5">
-                <div class="mb-4">
-                  <h4 class="text-sm font-semibold text-slate-800 dark:text-slate-100">{{ $t('device_detail.screen_time.analytics.title') }}</h4>
-                  <p class="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">{{ $t('device_detail.screen_time.analytics.description') }}</p>
-                </div>
+            <div v-if="sortedScreenTimeEntries.length" class="grid items-start gap-3 xl:grid-cols-[minmax(0,1.15fr)_minmax(18rem,0.85fr)]">
+              <div class="rounded-md border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/30">
+                <h3 class="mb-2 text-sm font-semibold text-slate-800 dark:text-slate-100">{{ $t('device_detail.screen_time.analytics.title') }}</h3>
                 <HorizontalBarChart
                   :items="screenTimeChartItems"
                   :labels="screenTimeChartLabels"
@@ -364,33 +391,28 @@
                   :format-duration="fmtDuration"
                   @select="selectScreenTimeChartItem"
                 />
-                <div class="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 text-xs dark:border-slate-700">
+                <div class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2 text-xs dark:border-slate-700">
                   <p aria-live="polite" class="font-medium text-slate-600 dark:text-slate-300">
                     <template v-if="selectedScreenTimeChartItem">
                       {{ $t('device_detail.screen_time.analytics.selected') }}: {{ selectedScreenTimeChartItem.label }}
                     </template>
                     <template v-else>{{ $t('device_detail.screen_time.analytics.all_apps') }}</template>
                   </p>
-                  <button
-                    v-if="selectedScreenTimeChartItem"
-                    type="button"
-                    class="btn-secondary px-3 py-1.5 text-xs"
-                    @click="clearScreenTimeChartSelection"
-                  >
+                  <button v-if="selectedScreenTimeChartItem" type="button" class="btn-secondary px-2.5 py-1 text-xs" @click="clearScreenTimeChartSelection">
                     {{ $t('device_detail.screen_time.analytics.clear') }} · {{ $t('device_detail.screen_time.analytics.all_apps') }}
                   </button>
                 </div>
               </div>
 
-              <div class="overflow-x-auto rounded-md border border-slate-200 dark:border-slate-800">
-                <table class="w-full text-sm text-left">
-                  <thead class="bg-slate-50 dark:bg-slate-800/50 text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    <tr><th class="px-4 py-2">{{ $t('device_detail.screen_time.app') }}</th><th class="px-4 py-2 text-right">{{ $t('device_detail.screen_time.foreground') }}</th></tr>
+              <div class="max-h-96 overflow-auto rounded-md border border-slate-200 dark:border-slate-800">
+                <table class="w-full text-left text-sm">
+                  <thead class="sticky top-0 bg-slate-50 text-xs uppercase tracking-wider text-slate-500 dark:bg-slate-800/95 dark:text-slate-400">
+                    <tr><th class="px-3 py-2">{{ $t('device_detail.screen_time.app') }}</th><th class="px-3 py-2 text-right">{{ $t('device_detail.screen_time.foreground') }}</th></tr>
                   </thead>
                   <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
                     <tr v-for="entry in visibleScreenTimeEntries" :key="entry.package_name">
-                      <td class="px-4 py-2"><p class="font-medium text-slate-800 dark:text-slate-200">{{ screenTimeEntryLabel(entry) }}</p><p v-if="screenTimeEntryLabel(entry) !== entry.package_name" class="text-xs text-slate-400">{{ entry.package_name }}</p></td>
-                      <td class="px-4 py-2 text-right font-semibold text-slate-700 dark:text-slate-300">{{ fmtDuration(entry.foreground_ms) }}</td>
+                      <td class="px-3 py-2"><p class="font-medium text-slate-800 dark:text-slate-200">{{ screenTimeEntryLabel(entry) }}</p><p v-if="screenTimeEntryLabel(entry) !== entry.package_name" class="text-xs text-slate-400">{{ entry.package_name }}</p></td>
+                      <td class="px-3 py-2 text-right font-semibold text-slate-700 dark:text-slate-300">{{ fmtDuration(entry.foreground_ms) }}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -398,25 +420,28 @@
             </div>
             <p v-else class="text-sm italic text-slate-500 dark:text-slate-400">{{ $t('device_detail.screen_time.no_usage') }}</p>
           </div>
+          <p v-else-if="requestingScreenTime" class="rounded-md border border-dashed border-slate-200 px-3 py-3 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">{{ $t('device_detail.screen_time.requesting_current') }}</p>
           <p v-else-if="!screenTime?.pending_request" class="text-sm italic text-slate-500 dark:text-slate-400">{{ $t('device_detail.screen_time.empty') }}</p>
         </div>
       </section>
-
       <UserSwitchPanel
         v-if="device.platform === 'android'"
         :summary="userSwitchHistory"
         :loading="userSwitchLoading"
         :error="userSwitchError"
+        :now="relativeNow"
+        class="order-3"
         @retry="fetchUserSwitchHistory"
       />
+      </div>
 
 
       <!-- iOS management status (MDM-installed profiles, inventory, apps) -->
       <section
         v-if="device && device.platform === 'ios'"
-        class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 md:p-6 space-y-4"
+        class="space-y-3 rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
       >
-        <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+        <div class="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-2 dark:border-slate-800">
           <div>
             <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
               {{ $t('device_detail.ios.title') }}
@@ -426,11 +451,11 @@
           <span :class="iosMdmBadge">{{ iosMdmLabel }}</span>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
           <div class="rounded-md border px-4 py-3">
             <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.last_mdm_contact') }}</p>
-            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">
-              {{ device.ios?.last_mdm_contact ? fmtDate(device.ios.last_mdm_contact) : $t('device_detail.info.none') }}
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100" :title="timestampTitle(device.ios?.last_mdm_contact)">
+              {{ fmtRelative(device.ios?.last_mdm_contact) }}
             </p>
           </div>
           <div class="rounded-md border px-4 py-3">
@@ -451,8 +476,8 @@
           </div>
           <div class="rounded-md border px-4 py-3">
             <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.inventory_timestamp') }}</p>
-            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">
-              {{ device.ios?.inventory_timestamp ? fmtDate(device.ios.inventory_timestamp) : iosStateLabel(device.ios?.inventory_state) }}
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100" :title="timestampTitle(device.ios?.inventory_timestamp)">
+              {{ device.ios?.inventory_timestamp ? fmtRelative(device.ios.inventory_timestamp) : iosStateLabel(device.ios?.inventory_state) }}
             </p>
           </div>
           <div class="rounded-md border px-4 py-3">
@@ -467,7 +492,7 @@
             <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.dns_state') }}</p>
             <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">
               {{ iosStateLabel(device.ios?.dns_state) }}
-              <span v-if="device.ios?.dns_last_activity" class="block text-xs font-normal text-slate-500">{{ fmtDate(device.ios.dns_last_activity) }}</span>
+              <span v-if="device.ios?.dns_last_activity" class="block text-xs font-normal text-slate-500" :title="timestampTitle(device.ios.dns_last_activity)">{{ fmtRelative(device.ios.dns_last_activity) }}</span>
             </p>
           </div>
           <div
@@ -517,7 +542,7 @@
           </div>
           <div class="rounded-md border px-4 py-3">
             <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.last_native_contact') }}</p>
-            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ device.ios?.last_native_contact ? fmtDate(device.ios.last_native_contact) : $t('device_detail.info.none') }}</p>
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100" :title="timestampTitle(device.ios?.last_native_contact)">{{ fmtRelative(device.ios?.last_native_contact) }}</p>
           </div>
           <div class="rounded-md border px-4 py-3">
             <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.apns_registration') }}</p>
@@ -572,114 +597,99 @@
         </div>
       </section>
 
-
-      <!-- Alerts -->
-      <section v-if="alerts.length" class="space-y-3">
-        <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('device_detail.alerts.title') }}</h3>
-        <div class="space-y-2">
-          <div
-            v-for="a in alerts"
-            :key="a.id"
-            class="flex items-center justify-between bg-rose-50 dark:bg-rose-900/10 border border-rose-200 dark:border-rose-800/30 shadow-sm rounded-md px-5 py-3 text-sm"
-          >
-            <div class="flex items-center gap-3">
-              <span :class="alertTypeBadge(a.type)">{{ alertTypeLabel(a.type) }}</span>
-              <span class="text-rose-500/80 dark:text-rose-400/70 text-xs font-medium bg-white dark:bg-slate-800 border border-rose-100 dark:border-rose-800/50 px-2 py-0.5 rounded-full">{{ $t('device_detail.alerts.score', { score: a.score }) }}</span>
+      <div class="grid items-start gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
+        <!-- DNS statistics -->
+        <section v-if="dnsStats" class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
+            <h2 class="compact-heading">{{ $t('device_detail.stats.title') }}</h2>
+          </div>
+          <div class="mt-3 grid grid-cols-3 divide-x divide-slate-200 rounded-md border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
+            <div class="px-2 py-2.5 text-center sm:px-3">
+              <p class="text-lg font-bold tabular-nums text-slate-900 dark:text-white">{{ dnsStats.total.toLocaleString() }}</p>
+              <p class="compact-label mt-0.5">{{ $t('device_detail.stats.total') }}</p>
             </div>
-            <div class="flex flex-wrap justify-end gap-2">
-              <button
-                @click="acknowledgeAlert(a.id)"
-                class="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-300 transition-colors bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-800/50 px-3 py-1.5 rounded shadow-sm"
-              >{{ $t('device_detail.alerts.acknowledge') }}</button>
-              <button
-                @click="resolveAlert(a.id)"
-                :disabled="actingAlertId === a.id"
-                class="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-300 transition-colors bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-800/50 px-3 py-1.5 rounded shadow-sm disabled:cursor-not-allowed disabled:opacity-50"
-              >{{ $t('alerts.actions.resolve') }}</button>
+            <div class="px-2 py-2.5 text-center sm:px-3">
+              <p class="text-lg font-bold tabular-nums text-rose-600 dark:text-rose-400">{{ dnsStats.blocked.toLocaleString() }}</p>
+              <p class="compact-label mt-0.5">{{ $t('device_detail.stats.blocked') }}</p>
+            </div>
+            <div class="px-2 py-2.5 text-center sm:px-3">
+              <p class="text-lg font-bold tabular-nums text-slate-900 dark:text-white">{{ blockRate }}%</p>
+              <p class="compact-label mt-0.5">{{ $t('device_detail.stats.rate') }}</p>
             </div>
           </div>
-        </div>
-      </section>
 
-      <!-- DNS stats -->
-      <section v-if="dnsStats" class="space-y-4 pt-2">
-        <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('device_detail.stats.title') }}</h3>
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-4 text-center">
-            <p class="text-3xl font-bold text-slate-900 dark:text-white">{{ dnsStats.total.toLocaleString() }}</p>
-            <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mt-1">{{ $t('device_detail.stats.total') }}</p>
+          <div v-if="dnsStats.top_domains.length" class="mt-3 overflow-hidden rounded-md border border-slate-200 dark:border-slate-800">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/50">
+              <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{{ $t('device_detail.stats.top_domains') }}</p>
+              <button
+                v-if="dnsStats.top_domains.length > DNS_OVERVIEW_LIMIT || dnsDomainsExpanded"
+                type="button"
+                class="text-xs font-semibold text-blue-700 hover:text-blue-900 dark:text-blue-400 dark:hover:text-blue-300"
+                @click="dnsDomainsExpanded = !dnsDomainsExpanded"
+              >{{ dnsDomainsExpanded ? $t('device_detail.stats.show_less') : $t('device_detail.stats.view_all_domains') }}</button>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-xs">
+                <thead class="border-b border-slate-100 text-[10px] uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                  <tr>
+                    <th class="px-3 py-2">{{ $t('device_detail.stats.domain') }}</th>
+                    <th class="px-3 py-2 text-right">{{ $t('device_detail.stats.queries') }}</th>
+                    <th class="px-3 py-2 text-right">{{ $t('device_detail.stats.blocked') }}</th>
+                    <th class="px-3 py-2 text-right">{{ $t('device_detail.stats.rate') }}</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
+                  <tr v-for="d in visibleTopDomains" :key="d.domain" class="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                    <td class="max-w-[16rem] truncate px-3 py-2 font-medium text-slate-700 dark:text-slate-300" :title="d.domain">{{ d.domain }}</td>
+                    <td class="px-3 py-2 text-right tabular-nums text-slate-700 dark:text-slate-300">{{ d.count.toLocaleString() }}</td>
+                    <td class="px-3 py-2 text-right tabular-nums" :class="d.blocked_count ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'">{{ d.blocked_count.toLocaleString() }}</td>
+                    <td class="px-3 py-2 text-right tabular-nums text-slate-600 dark:text-slate-300">{{ d.count ? ((d.blocked_count / d.count) * 100).toFixed(1) : '0.0' }}%</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </div>
-          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-4 text-center">
-            <p class="text-3xl font-bold text-rose-600 dark:text-rose-400">{{ dnsStats.blocked.toLocaleString() }}</p>
-            <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mt-1">{{ $t('device_detail.stats.blocked') }}</p>
-          </div>
-          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-4 text-center">
-            <p class="text-3xl font-bold text-slate-900 dark:text-white">{{ blockRate }}%</p>
-            <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mt-1">{{ $t('device_detail.stats.rate') }}</p>
-          </div>
-        </div>
-        
-        <div v-if="dnsStats.top_domains.length" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md overflow-hidden">
-          <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider px-5 py-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">{{ $t('device_detail.stats.top_domains') }}</p>
-          <div class="overflow-x-auto">
-            <table class="w-full text-sm text-left">
-              <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
-                <tr v-for="d in dnsStats.top_domains" :key="d.domain" class="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-                  <td class="px-5 py-2.5 font-medium text-slate-700 dark:text-slate-300">{{ d.domain }}</td>
-                  <td class="px-5 py-2.5 text-right font-semibold text-slate-900 dark:text-slate-100">{{ d.count.toLocaleString() }}</td>
-                  <td class="px-5 py-2.5 text-right w-32">
-                    <span v-if="d.blocked_count > 0" class="badge-red">{{ $t('device_detail.stats.blocked_count', { count: d.blocked_count }) }}</span>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </section>
+        </section>
 
-      <!-- DNS logs -->
-      <section class="space-y-3 pt-2">
-        <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('device_detail.logs.title') }}</h3>
-        <div v-if="dnsLogs.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('device_detail.logs.empty') }}</div>
-        <div v-else class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md overflow-hidden">
-          <div class="overflow-x-auto">
-            <table class="w-full text-sm text-left">
-              <thead class="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-slate-700/50">
+        <!-- Recent DNS logs stay useful without expanding the overview by 100 rows. -->
+        <section class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
+            <h2 class="compact-heading">{{ $t('device_detail.logs.title') }}</h2>
+            <span class="text-xs text-slate-400">{{ $t('device_detail.logs.recent') }}</span>
+          </div>
+          <div v-if="dnsLogs.length === 0" class="mt-3 rounded-md border border-dashed border-slate-200 px-3 py-4 text-center text-sm italic text-slate-500 dark:border-slate-700 dark:text-slate-400">{{ $t('device_detail.logs.empty') }}</div>
+          <div v-else class="mt-3 overflow-x-auto rounded-md border border-slate-200 dark:border-slate-800">
+            <table class="w-full min-w-[28rem] text-left text-xs">
+              <thead class="border-b border-slate-200 bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500 dark:border-slate-700/50 dark:bg-slate-800/50 dark:text-slate-400">
                 <tr>
-                  <th class="px-5 py-3">{{ $t('device_detail.logs.columns.domain') }}</th>
-                  <th class="px-5 py-3 w-28">{{ $t('device_detail.logs.columns.status') }}</th>
-                  <th class="px-5 py-3 w-40">{{ $t('device_detail.logs.columns.time') }}</th>
+                  <th class="px-3 py-2">{{ $t('device_detail.logs.columns.time') }}</th>
+                  <th class="px-3 py-2">{{ $t('device_detail.logs.columns.domain') }}</th>
+                  <th class="px-3 py-2">{{ $t('device_detail.logs.columns.status') }}</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
-                <tr v-for="l in dnsLogs" :key="l.id" class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-                  <td class="px-5 py-2.5 font-medium text-slate-700 dark:text-slate-300 break-all">{{ l.domain }}</td>
-                  <td class="px-5 py-2.5">
-                    <div v-if="l.blocked" class="flex flex-wrap items-center gap-2">
+                <tr v-for="l in visibleDnsLogs" :key="l.id" class="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                  <td class="whitespace-nowrap px-3 py-2 text-slate-500 dark:text-slate-400">{{ formatDeviceLogTime(l.queried_at) }}</td>
+                  <td class="max-w-[15rem] truncate px-3 py-2 font-medium text-slate-700 dark:text-slate-300" :title="l.domain">{{ l.domain }}</td>
+                  <td class="px-3 py-2">
+                    <div v-if="l.blocked" class="flex flex-wrap items-center gap-1.5">
                       <span class="badge-red">{{ $t('device_detail.logs.blocked') }}</span>
-                      <span
-                        v-if="l.block_categories?.length"
-                        class="badge-yellow"
-                        :title="l.block_categories.map(category => $t(`blocks.categories.names.${category}`)).join(', ')"
-                      >{{ $t(`blocks.categories.names.${l.block_categories[0]}`) }}</span>
+                      <span v-if="l.block_categories?.length" class="badge-yellow" :title="l.block_categories.map(category => $t(`blocks.categories.names.${category}`)).join(', ')">{{ $t(`blocks.categories.names.${l.block_categories[0]}`) }}</span>
                       <span v-else-if="l.block_reason === 'manual'" class="badge-gray">{{ $t('device_detail.logs.manual') }}</span>
-
-
                     </div>
+                    <span v-else class="badge-green">{{ $t('device_detail.logs.allowed') }}</span>
                   </td>
-                  <td class="px-5 py-2.5 text-slate-500 dark:text-slate-400 text-xs whitespace-nowrap">{{ fmtDate(l.queried_at) }}</td>
                 </tr>
               </tbody>
             </table>
           </div>
-        </div>
-        <div class="flex justify-center pt-2" v-if="dnsCursor !== null">
-          <button
-            @click="loadMoreDns"
-            class="btn-secondary text-xs px-4 py-1.5"
-          >{{ $t('device_detail.logs.load_more') }}</button>
-        </div>
-      </section>
+          <div v-if="dnsLogs.length > DNS_OVERVIEW_LIMIT || dnsCursor !== null || dnsLogsExpanded" class="mt-2 flex flex-wrap justify-center gap-2">
+            <button v-if="!dnsLogsExpanded" type="button" class="btn-secondary px-3 py-1.5 text-xs" @click="expandDnsLogs">{{ $t('device_detail.logs.view_all') }}</button>
+            <button v-else-if="dnsCursor !== null" type="button" class="btn-secondary px-3 py-1.5 text-xs" @click="loadMoreDns">{{ $t('device_detail.logs.load_more') }}</button>
+            <button v-if="dnsLogsExpanded" type="button" class="px-3 py-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200" @click="dnsLogsExpanded = false">{{ $t('device_detail.logs.collapse') }}</button>
+          </div>
+        </section>
+      </div>
     </template>
   </div>
 </template>
@@ -705,7 +715,16 @@ import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
 import { iosBatteryPercentage } from '../iosFormatting'
 import { deviceDisplayName } from '../deviceDisplay'
+import {
+  formatDeviceDate,
+  formatDeviceDateTime,
+  formatDeviceLogTime,
+  formatRelativeTime,
+  type RelativeTimeLabels,
+} from '../deviceDetailFormatting'
+import { visibleOverviewItems } from '../deviceDetailCollections'
 import { privateRelayAttemptStateFor } from '../privateRelayAttempt'
+import { shouldAutoRequestScreenTime } from '../screenTimeRefresh'
 import {
   isUserSwitchSummaryForDevice,
   mergeUserSwitchLiveSummary,
@@ -800,11 +819,12 @@ interface DNSLog { id: number; domain: string; blocked: boolean; queried_at: str
 interface DomainStat { domain: string; count: number; blocked_count: number }
 interface DNSStats { total: number; blocked: number; top_domains: DomainStat[] }
 interface ScreenTimeRequest { id: string; status: string; expires_at: string; requested_at: string }
-interface ScreenTimeSnapshot { request_id: string; captured_at: string; device_timezone?: string; total_foreground_ms: number; entries: ScreenTimeEntry[] }
+interface ScreenTimeSnapshot { request_id: string; captured_at: string; completed_at?: string | null; device_timezone?: string; total_foreground_ms: number; entries: ScreenTimeEntry[] }
 interface ScreenTimeResult { request_id: string; device_id: string; status: 'completed' | 'permission_denied' | 'failed' | 'expired'; failure_code?: string; completed_at?: string }
 interface ScreenTimeRead { pending_request: ScreenTimeRequest | null; snapshot: ScreenTimeSnapshot | null; latest_result: ScreenTimeResult | null }
 
 const DNS_PAGE = 100
+const DNS_OVERVIEW_LIMIT = 5
 
 const loading = ref(true)
 const device = ref<Device | null>(null)
@@ -817,11 +837,15 @@ const userSwitchError = ref(false)
 const actingAlertId = ref<string | null>(null)
 const dnsLogs = ref<DNSLog[]>([])
 const dnsCursor = ref<number | null>(null)
+const dnsLogsExpanded = ref(false)
+const dnsDomainsExpanded = ref(false)
 const screenTime = ref<ScreenTimeRead | null>(null)
 const screenTimeLoading = ref(false)
 const requestingScreenTime = ref(false)
 const screenTimeDelivery = ref<'immediate' | 'pending_reconciliation' | null>(null)
 const screenTimeDisconnected = ref(false)
+const screenTimeRequestFailed = ref(false)
+const screenTimeAutoRefreshAttempted = ref(false)
 const selectedScreenTimeChartId = ref<string | null>(null)
 const purging = ref(false)
 
@@ -837,7 +861,8 @@ const isDev = computed(() => auth.effectiveRole === 'dev')
 
 let dnsRaf: number | null = null
 let screenTimePoll: ReturnType<typeof setInterval> | null = null
-let privateRelayClock: ReturnType<typeof setInterval> | null = null
+let screenTimeFetchInFlight: Promise<boolean> | null = null
+let relativeClock: ReturnType<typeof setInterval> | null = null
 let lastFlush = performance.now()
 const dnsBuffer: (DNSLog & { device_id: string })[] = []
 
@@ -930,9 +955,9 @@ onUnmounted(() => {
     cancelAnimationFrame(dnsRaf)
     dnsRaf = null
   }
-  if (privateRelayClock !== null) {
-    clearInterval(privateRelayClock)
-    privateRelayClock = null
+  if (relativeClock !== null) {
+    clearInterval(relativeClock)
+    relativeClock = null
   }
   stopScreenTimePolling()
 })
@@ -979,6 +1004,13 @@ const protectionChecks = computed(() => {
   ]
 })
 
+const protectionIssues = computed(() => protectionChecks.value.filter((check) => !check.healthy))
+const healthyProtectionChecks = computed(() => protectionChecks.value.filter((check) => check.healthy))
+
+function protectionIssueLabel(count: number): string {
+  return t(`device_detail.protection.${count === 1 ? 'issue' : 'issues'}`, { count })
+}
+
 const integrity = computed(() => device.value?.integrity ?? null)
 
 const integrityBadge = computed(() => {
@@ -1019,11 +1051,31 @@ function integrityErrorLabel(category?: string): string {
 
 const iosInfo = computed(() => device.value?.ios ?? null)
 const deviceTitle = computed(() => (device.value ? deviceDisplayName(device.value) : id))
-const privateRelayNow = ref(Date.now())
+const relativeNow = ref(Date.now())
+const relativeTimeLabels = computed<RelativeTimeLabels>(() => ({
+  justNow: t('device_detail.relative.just_now'),
+  minutesAgo: (minutes) => t('device_detail.relative.minutes', { minutes }),
+  hoursAgo: (hours) => t('device_detail.relative.hours', { hours }),
+  daysAgo: (days) => t('device_detail.relative.days', { days }),
+  unavailable: t('device_detail.info.none'),
+}))
 const privateRelayAttemptState = computed(() => (
-  privateRelayAttemptStateFor(device.value?.last_private_relay_attempt_at ?? null, privateRelayNow.value)
+  privateRelayAttemptStateFor(device.value?.last_private_relay_attempt_at ?? null, relativeNow.value)
 ))
 const privateRelayAttemptIsRecent = computed(() => privateRelayAttemptState.value === 'recent')
+
+function fmtRelative(value: string | null | undefined): string {
+  return formatRelativeTime(value, relativeNow.value, relativeTimeLabels.value)
+}
+
+function timestampTitle(value: string | null | undefined): string | undefined {
+  if (!value || !Number.isFinite(new Date(value).getTime())) return undefined
+  return formatDeviceDateTime(value)
+}
+
+function lastCheckinTimestamp(value: Device): string | null {
+  return value.last_management_checkin ?? value.last_checkin
+}
 
 function iosStateLabel(state?: string | null): string {
   if (!state) return t('device_detail.info.none')
@@ -1130,6 +1182,22 @@ const screenTimeState = computed(() => {
   const status = screenTime.value?.latest_result?.status
   if (status === 'permission_denied' || status === 'failed' || status === 'expired' || status === 'completed') return status
   return 'idle'
+})
+
+const screenTimeRefreshing = computed(() => requestingScreenTime.value || Boolean(screenTime.value?.pending_request))
+
+const screenTimeSnapshotFreshness = computed(() => {
+  const snapshot = screenTime.value?.snapshot
+  if (!snapshot) return ''
+  if (snapshot.completed_at) {
+    return t('device_detail.screen_time.updated', { time: fmtRelative(snapshot.completed_at) })
+  }
+  return t('device_detail.screen_time.captured', { time: formatDeviceDateTime(snapshot.captured_at) })
+})
+
+const screenTimeSnapshotTitle = computed(() => {
+  const snapshot = screenTime.value?.snapshot
+  return timestampTitle(snapshot?.completed_at ?? snapshot?.captured_at)
 })
 
 const screenTimeStateClass = computed(() => {
@@ -1273,6 +1341,21 @@ const blockRate = computed(() => {
   return ((dnsStats.value.blocked / dnsStats.value.total) * 100).toFixed(1)
 })
 
+const visibleTopDomains = computed(() => visibleOverviewItems(
+  dnsStats.value?.top_domains ?? [],
+  DNS_OVERVIEW_LIMIT,
+  dnsDomainsExpanded.value,
+))
+const visibleDnsLogs = computed(() => visibleOverviewItems(
+  dnsLogs.value,
+  DNS_OVERVIEW_LIMIT,
+  dnsLogsExpanded.value,
+))
+
+function expandDnsLogs(): void {
+  dnsLogsExpanded.value = true
+}
+
 function stopScreenTimePolling() {
   if (screenTimePoll !== null) {
     clearInterval(screenTimePoll)
@@ -1291,40 +1374,78 @@ function syncScreenTimePolling() {
   }
 }
 
-async function fetchScreenTime(showError = true) {
-  screenTimeLoading.value = true
+async function fetchScreenTime(showError = true): Promise<boolean> {
+  if (screenTimeFetchInFlight) return screenTimeFetchInFlight
+
+  const request = (async () => {
+    screenTimeLoading.value = true
+    const previousSnapshotId = screenTime.value?.snapshot?.request_id
+    try {
+      const response = await api.get(`/teacher/devices/${id}/screen-time`)
+      const next = response.data.data as ScreenTimeRead
+      screenTime.value = next
+      screenTimeDisconnected.value = false
+      if (next.snapshot && next.snapshot.request_id !== previousSnapshotId) screenTimeRequestFailed.value = false
+      return true
+    } catch (error: any) {
+      if (screenTime.value?.pending_request) screenTimeDisconnected.value = true
+      if (showError) toast.add(t('device_detail.screen_time.err_load'))
+      return false
+    } finally {
+      screenTimeLoading.value = false
+      syncScreenTimePolling()
+    }
+  })()
+
+  screenTimeFetchInFlight = request
   try {
-    const response = await api.get(`/teacher/devices/${id}/screen-time`)
-    screenTime.value = response.data.data as ScreenTimeRead
-    screenTimeDisconnected.value = false
-  } catch (error: any) {
-    if (screenTime.value?.pending_request) screenTimeDisconnected.value = true
-    if (showError) toast.add(t('device_detail.screen_time.err_load'))
+    return await request
   } finally {
-    screenTimeLoading.value = false
-    syncScreenTimePolling()
+    if (screenTimeFetchInFlight === request) screenTimeFetchInFlight = null
   }
 }
 
-async function requestScreenTime() {
+async function requestScreenTime(options: { silent?: boolean } = {}): Promise<void> {
   if (requestingScreenTime.value || screenTime.value?.pending_request) return
+  const silent = options.silent ?? false
   requestingScreenTime.value = true
+  screenTimeRequestFailed.value = false
   try {
     const response = await api.post(`/teacher/devices/${id}/screen-time/requests`)
     screenTimeDelivery.value = response.data.data.delivery
     screenTimeDisconnected.value = false
-    toast.add(
-      screenTimeDelivery.value === 'immediate'
-        ? t('device_detail.screen_time.sent')
-        : t('device_detail.screen_time.pending_reconciliation'),
-      screenTimeDelivery.value === 'immediate' ? 'success' : 'info',
-    )
-    await fetchScreenTime(false)
+    if (!silent) {
+      toast.add(
+        screenTimeDelivery.value === 'immediate'
+          ? t('device_detail.screen_time.sent')
+          : t('device_detail.screen_time.pending_reconciliation'),
+        screenTimeDelivery.value === 'immediate' ? 'success' : 'info',
+      )
+    }
+    const loaded = await fetchScreenTime(false)
+    if (!loaded && !screenTime.value?.pending_request) screenTimeRequestFailed.value = true
   } catch (error: any) {
-    toast.add(t('device_detail.screen_time.err_request'))
+    screenTimeRequestFailed.value = true
+    if (!silent) toast.add(t('device_detail.screen_time.err_request'))
   } finally {
     requestingScreenTime.value = false
   }
+}
+
+function requestScreenTimeFromUi(): void {
+  void requestScreenTime()
+}
+
+async function maybeAutoRefreshScreenTime(): Promise<void> {
+  const snapshotServerObservedAt = screenTime.value?.snapshot?.completed_at ?? null
+  if (!shouldAutoRequestScreenTime(
+    snapshotServerObservedAt,
+    Boolean(screenTime.value?.pending_request),
+    screenTimeAutoRefreshAttempted.value,
+  )) return
+
+  screenTimeAutoRefreshAttempted.value = true
+  await requestScreenTime({ silent: true })
 }
 
 function fmtDuration(milliseconds: number): string {
@@ -1362,6 +1483,7 @@ async function load() {
     dnsStats.value = statsRes.data.data as DNSStats
     if (device.value.platform === 'android') {
       await Promise.all([fetchScreenTime(false), fetchUserSwitchHistory(false)])
+      void maybeAutoRefreshScreenTime()
     }
     if (device.value.platform === 'ios') {
       void loadIOSApps()
@@ -1429,6 +1551,7 @@ async function purgeDevice() {
 
 async function loadMoreDns() {
   if (!dnsCursor.value) return
+  dnsLogsExpanded.value = true
   try {
     const { items, next_cursor } = await fetchDnsPage(dnsCursor.value)
     dnsLogs.value = [...dnsLogs.value, ...items]
@@ -1494,10 +1617,23 @@ function ipTypeLabel(ipType: string | null): string {
 }
 
 onMounted(() => {
-  privateRelayClock = setInterval(() => { privateRelayNow.value = Date.now() }, 60_000)
+  relativeClock = setInterval(() => { relativeNow.value = Date.now() }, 60_000)
   load()
 })
 </script>
 
 <style scoped>
+@reference "tailwindcss";
+
+.compact-heading {
+  @apply text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400;
+}
+
+.compact-label {
+  @apply text-[10px] font-semibold uppercase tracking-wider text-slate-400;
+}
+
+.compact-value {
+  @apply mt-0.5 font-medium text-slate-800 dark:text-slate-200;
+}
 </style>
