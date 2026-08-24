@@ -18,7 +18,7 @@
             type="button"
             role="switch"
             :aria-checked="maintenanceOn"
-            :aria-label="mt('mode.title')"
+            :aria-label="$t('home.maintenance.title')"
             :disabled="maintenanceLoading"
             class="relative inline-flex h-7 w-12 shrink-0 rounded-full border p-0.5 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
             :class="maintenanceOn ? 'border-amber-500 bg-amber-500' : 'border-slate-300 bg-slate-200 dark:border-slate-600 dark:bg-slate-700'"
