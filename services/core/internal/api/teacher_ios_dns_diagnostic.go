@@ -14,8 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"core/internal/db"
-
 	"github.com/google/uuid"
 )
 
@@ -43,6 +41,14 @@ type iosDNSDiagnosticStatus struct {
 	ClientCertificateVerify      string     `json:"client_certificate_verify,omitempty"`
 	ClientCertificateFingerprint string     `json:"client_certificate_fingerprint,omitempty"`
 	Token                        string     `json:"token,omitempty"`
+}
+
+func requireDevDiagnostic(w http.ResponseWriter, r *http.Request) bool {
+	if teacherFromCtx(r.Context()).Role != "dev" {
+		http.Error(w, "dev role required", http.StatusForbidden)
+		return false
+	}
+	return true
 }
 
 func newIOSDNSDiagnosticToken() (string, string, error) {
@@ -110,7 +116,10 @@ func iosDNSDiagnosticStatusFromSession(session iosDNSDiagnosticSession, active b
 	return status
 }
 
-func handleIOSDNSDiagnosticStatus(w http.ResponseWriter, r *http.Request) {
+func HandleTeacherIOSDNSDiagnosticStatus(w http.ResponseWriter, r *http.Request) {
+	if !requireDevDiagnostic(w, r) {
+		return
+	}
 	session, active, err := loadIOSDNSDiagnosticSession(r)
 	if err != nil {
 		slog.Warn("maintenance DNS diagnostic status failed", "err", err)
@@ -120,7 +129,10 @@ func handleIOSDNSDiagnosticStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, iosDNSDiagnosticStatusFromSession(session, active))
 }
 
-func handleIOSDNSDiagnosticStart(w http.ResponseWriter, r *http.Request) {
+func HandleTeacherIOSDNSDiagnosticStart(w http.ResponseWriter, r *http.Request) {
+	if !requireDevDiagnostic(w, r) {
+		return
+	}
 	on, err := IsMaintenanceMode(r.Context())
 	if err != nil || !on {
 		http.Error(w, "maintenance mode must be enabled", http.StatusConflict)
@@ -158,7 +170,10 @@ func handleIOSDNSDiagnosticStart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, status)
 }
 
-func handleIOSDNSDiagnosticStop(w http.ResponseWriter, r *http.Request) {
+func HandleTeacherIOSDNSDiagnosticStop(w http.ResponseWriter, r *http.Request) {
+	if !requireDevDiagnostic(w, r) {
+		return
+	}
 	if _, err := dbForContext(r.Context()).Exec(
 		r.Context(),
 		`DELETE FROM system_settings WHERE key = $1`,
@@ -171,12 +186,9 @@ func handleIOSDNSDiagnosticStop(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, iosDNSDiagnosticStatus{Active: false})
 }
 
-func validateIOSDNSDiagnosticProfileToken(r *http.Request, token string) (iosDNSDiagnosticSession, bool) {
+func validateIOSDNSDiagnosticProfileToken(r *http.Request, token string) bool {
 	session, active, err := loadIOSDNSDiagnosticSession(r)
-	if err != nil || !active || !iosDNSDiagnosticTokenMatches(token, session.TokenHash) {
-		return iosDNSDiagnosticSession{}, false
-	}
-	return session, true
+	return err == nil && active && iosDNSDiagnosticTokenMatches(token, session.TokenHash)
 }
 
 func generateIOSDNSDiagnosticProfile(token string, withIdentity bool) ([]byte, error) {
@@ -216,66 +228,40 @@ func generateIOSDNSDiagnosticProfile(token string, withIdentity bool) ([]byte, e
 			<data>%s</data>
 			<key>Password</key>
 			<string>%s</string>
-		</dict>`,
-			identityUUID,
-			identityUUID,
+		</dict>`, identityUUID, identityUUID,
 			base64.StdEncoding.EncodeToString(p12Bytes),
-			xmlEscape(p12PasswordFor(identityID.String())),
-		)
+			xmlEscape(p12PasswordFor(identityID.String())))
 	}
 
 	profile := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>PayloadType</key>
-	<string>Configuration</string>
-	<key>PayloadVersion</key>
-	<integer>1</integer>
-	<key>PayloadIdentifier</key>
-	<string>com.vidi.dnsdiagnostic.%s</string>
-	<key>PayloadUUID</key>
-	<string>%s</string>
-	<key>PayloadDisplayName</key>
-	<string>Vidi DNS Diagnostic</string>
-	<key>PayloadDescription</key>
-	<string>Temporary Vidi DNS diagnostic profile. Remove it immediately after testing.</string>
-	<key>PayloadOrganization</key>
-	<string>Vidi</string>
-	<key>PayloadRemovalDisallowed</key>
-	<false/>
+	<key>PayloadType</key><string>Configuration</string>
+	<key>PayloadVersion</key><integer>1</integer>
+	<key>PayloadIdentifier</key><string>com.vidi.dnsdiagnostic.%s</string>
+	<key>PayloadUUID</key><string>%s</string>
+	<key>PayloadDisplayName</key><string>Vidi DNS Diagnostic</string>
+	<key>PayloadDescription</key><string>Temporary Vidi DNS diagnostic profile. Remove it immediately after testing.</string>
+	<key>PayloadOrganization</key><string>Vidi</string>
+	<key>PayloadRemovalDisallowed</key><false/>
 	<key>PayloadContent</key>
 	<array>
 		<dict>
-			<key>PayloadType</key>
-			<string>com.apple.dnsSettings.managed</string>
-			<key>PayloadVersion</key>
-			<integer>1</integer>
-			<key>PayloadIdentifier</key>
-			<string>com.vidi.dnsdiagnostic.dns.%s</string>
-			<key>PayloadUUID</key>
-			<string>%s</string>
-			<key>PayloadDisplayName</key>
-			<string>Vidi Diagnostic DNS</string>
+			<key>PayloadType</key><string>com.apple.dnsSettings.managed</string>
+			<key>PayloadVersion</key><integer>1</integer>
+			<key>PayloadIdentifier</key><string>com.vidi.dnsdiagnostic.dns.%s</string>
+			<key>PayloadUUID</key><string>%s</string>
+			<key>PayloadDisplayName</key><string>Vidi Diagnostic DNS</string>
 			<key>DNSSettings</key>
 			<dict>
-				<key>DNSProtocol</key>
-				<string>HTTPS</string>
-				<key>ServerURL</key>
-				<string>%s</string>%s
+				<key>DNSProtocol</key><string>HTTPS</string>
+				<key>ServerURL</key><string>%s</string>%s
 			</dict>
 		</dict>%s
 	</array>
 </dict>
-</plist>`,
-		profileUUID,
-		profileUUID,
-		dnsUUID,
-		dnsUUID,
-		xmlEscape(serverURL),
-		certificateReference,
-		identityPayload,
-	)
+</plist>`, profileUUID, profileUUID, dnsUUID, dnsUUID, xmlEscape(serverURL), certificateReference, identityPayload)
 
 	body := []byte(profile)
 	if profileSigningRequired() {
@@ -294,8 +280,12 @@ func xmlEscape(value string) string {
 	return out.String()
 }
 
-func handleIOSDNSDiagnosticProfile(w http.ResponseWriter, r *http.Request, token string, withIdentity bool) {
-	if _, ok := validateIOSDNSDiagnosticProfileToken(r, token); !ok {
+func handleTeacherIOSDNSDiagnosticProfile(w http.ResponseWriter, r *http.Request, withIdentity bool) {
+	if !requireDevDiagnostic(w, r) {
+		return
+	}
+	token := strings.TrimSpace(r.URL.Query().Get("token"))
+	if !validateIOSDNSDiagnosticProfileToken(r, token) {
 		http.NotFound(w, r)
 		return
 	}
@@ -317,6 +307,10 @@ func handleIOSDNSDiagnosticProfile(w http.ResponseWriter, r *http.Request, token
 	_, _ = w.Write(body)
 }
 
-// Silence the package import checker when db.Pool is only reached through
-// dbForContext in production and tests substitute the package pool.
-var _ = db.Pool
+func HandleTeacherIOSDNSDiagnosticProfileA(w http.ResponseWriter, r *http.Request) {
+	handleTeacherIOSDNSDiagnosticProfile(w, r, false)
+}
+
+func HandleTeacherIOSDNSDiagnosticProfileB(w http.ResponseWriter, r *http.Request) {
+	handleTeacherIOSDNSDiagnosticProfile(w, r, true)
+}
