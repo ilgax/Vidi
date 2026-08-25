@@ -27,9 +27,9 @@ _BACKUP_ACTIONS = {
 }
 _RUNTIME_KEY = "backup_runtime"
 _RUNTIME_ONLINE_WINDOW = timedelta(minutes=3)
-_FRESHNESS_LIMIT = timedelta(hours=7)
+_FRESHNESS_LIMIT = timedelta(hours=18)
 _RUNNING_WINDOW = timedelta(hours=2)
-_SCHEDULE_HOURS_UTC = (0, 6, 12, 18)
+_SCHEDULE_HOURS_UTC = (0, 12)
 
 
 class BackupStatus(BaseModel):
@@ -52,7 +52,7 @@ class BackupStatus(BaseModel):
     running: bool = False
     freshness_seconds: int | None = None
     next_scheduled_at: datetime
-    schedule_utc: str = "00:15, 06:15, 12:15, 18:15 UTC"
+    schedule_utc: str = "00:15, 12:15 UTC"
 
 
 class BackupRequestResponse(BaseModel):
