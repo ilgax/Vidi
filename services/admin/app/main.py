@@ -22,6 +22,7 @@ from app.config import settings
 from app.core.limiter import limiter
 from app.core.security import hash_password, verify_password
 from app.database import async_session_factory, engine
+from app.models.audit_event import AuditEvent
 from app.models.user import User
 from app.routers import (
     auth,
@@ -98,7 +99,7 @@ class RequestIDMiddleware:
 
 
 class AccessLogMiddleware(BaseHTTPMiddleware):
-    """Log every request with structured fields: method, path, status, duration, request_id."""
+    """Log requests and persist successful teacher-side mutations."""
 
     async def dispatch(self, request: Request, call_next):
         start = time.monotonic()
@@ -118,6 +119,36 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
             if new_token:
                 response.headers["X-New-Token"] = new_token
 
+        # Audit at the API boundary so every current and future successful
+        # teacher mutation is covered even if a route forgets an explicit
+        # audit() call. GET/HEAD/OPTIONS remain ordinary access logs, not
+        # teacher activity events.
+        if (
+            request.url.path.startswith("/api/teacher/")
+            and request.method in {"POST", "PUT", "PATCH", "DELETE"}
+            and response.status_code < 400
+            and auth_user is not None
+            and auth_user.role in {"teacher", "dev"}
+        ):
+            try:
+                async with async_session_factory() as audit_session:
+                    audit_session.add(
+                        AuditEvent(
+                            actor_id=str(auth_user.id),
+                            actor_role=auth_user.role,
+                            action=f"teacher.http.{request.method.lower()}",
+                            target_type="teacher_api",
+                            target_id=request.url.path,
+                        )
+                    )
+                    await audit_session.commit()
+            except Exception:
+                logger.exception(
+                    "Teacher mutation audit failed: %s %s",
+                    request.method,
+                    request.url.path,
+                )
+
         record = logging.LogRecord(
             name="vidi.access",
             level=logging.INFO,
@@ -135,12 +166,11 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
         if req_id:
             record.request_id = req_id
 
-        logger = logging.getLogger("vidi.access")
-        logger.handle(record)
+        access_logger.handle(record)
         return response
 
 
-# ── Startup ───────────────────────────────────────────────────────────────────
+# ── Startup ────────────────────────────────────────────────────────────────────
 
 
 async def _seed_dev_account() -> User:
