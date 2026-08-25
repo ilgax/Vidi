@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+if (( $# != 0 )); then
+  echo "usage: vidi-install-backup-runtime" >&2
+  exit 64
+fi
+
+if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
+  echo "vidi-install-backup-runtime must run as root" >&2
+  exit 77
+fi
+
+root=/opt/vidi
+tag_file="$root/.deploy/image-tag.env"
+release_file="$root/.deploy/active-release"
+
+[[ -s "$tag_file" ]] || {
+  echo "Missing immutable image tag: $tag_file" >&2
+  exit 66
+}
+[[ -s "$release_file" ]] || {
+  echo "Missing active release marker: $release_file" >&2
+  exit 66
+}
+
+mapfile -t tag_lines < <(grep -E '^VIDI_IMAGE_TAG=' "$tag_file" || true)
+if [[ ${#tag_lines[@]} -ne 1 ]]; then
+  echo "$tag_file must contain exactly one VIDI_IMAGE_TAG entry" >&2
+  exit 65
+fi
+image_tag=${tag_lines[0]#VIDI_IMAGE_TAG=}
+if [[ ! "$image_tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "Invalid immutable Vidi image tag: $image_tag" >&2
+  exit 65
+fi
+
+release=$(tr -d '\r\n' <"$release_file")
+if [[ "$release" != "v$image_tag" ]]; then
+  echo "Active release $release does not match image tag $image_tag" >&2
+  exit 65
+fi
+
+backup_image="ghcr.io/ilgax/vidi-backup:$image_tag"
+tmp=$(mktemp -d)
+container_id=""
+cleanup() {
+  rm -rf "$tmp"
+  if [[ -n "$container_id" ]]; then
+    docker rm -f "$container_id" >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup EXIT
+
+container_id=$(docker create --entrypoint /bin/true "$backup_image")
+docker cp \
+  "$container_id:/usr/local/share/vidi/install-production-backup-runtime" \
+  "$tmp/install-production-backup-runtime"
+docker cp \
+  "$container_id:/usr/local/share/vidi/vidi-install-backup-runtime" \
+  "$tmp/vidi-install-backup-runtime"
+chmod 0500 "$tmp/install-production-backup-runtime"
+chmod 0555 "$tmp/vidi-install-backup-runtime"
+
+"$tmp/install-production-backup-runtime" "$release"
