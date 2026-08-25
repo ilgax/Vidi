@@ -81,6 +81,29 @@ publish_runtime_status() {
   " >/dev/null
 }
 
+reconcile_interrupted_runs() {
+  local interrupted_ids
+  interrupted_ids=$(psql_app --tuples-only --no-align --command "
+    SELECT started.target_id
+    FROM audit_events started
+    WHERE started.action = 'backup.started'
+      AND started.target_id IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM audit_events terminal
+        WHERE terminal.target_id = started.target_id
+          AND terminal.action IN ('backup.succeeded', 'backup.failed')
+      )
+    ORDER BY started.created_at
+  ")
+
+  local request_id
+  while IFS= read -r request_id; do
+    [[ -n "$request_id" ]] || continue
+    record_event "backup.failed" "$request_id" '{"reason":"interrupted"}'
+    log "reconciled interrupted backup $request_id"
+  done <<<"$interrupted_ids"
+}
+
 next_request() {
   psql_app --tuples-only --no-align --command "
     SELECT requested.target_id
@@ -102,9 +125,14 @@ request_id=""
 trigger="scheduled"
 case "$mode" in
   scheduled)
+    reconcile_interrupted_runs
     request_id=$(psql_app --tuples-only --no-align --command "SELECT gen_random_uuid()" | tr -d '[:space:]')
     ;;
   requested)
+    # The host worker only reaches this process after acquiring the global
+    # backup flock. Therefore any started run without a terminal event is no
+    # longer alive and can be safely reconciled as interrupted.
+    reconcile_interrupted_runs
     request_id=$(next_request)
     trigger="manual"
     if [[ -z "$request_id" ]]; then
