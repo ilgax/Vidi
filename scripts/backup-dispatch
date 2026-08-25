@@ -31,6 +31,40 @@ record_event() {
   psql_app --command "INSERT INTO audit_events (id, actor_id, actor_role, action, target_type, target_id, details, created_at) VALUES (gen_random_uuid(), 'system', 'system', ${action_sql}, 'backup', ${request_sql}, ${details_sql}, now())" >/dev/null
 }
 
+publish_runtime_status() {
+  local missing=()
+  local name
+  for name in \
+    BACKUP_AGE_RECIPIENT \
+    BACKUP_PING_URL \
+    R2_BUCKET_NAME \
+    R2_ACCESS_KEY_ID \
+    R2_SECRET_ACCESS_KEY \
+    R2_ENDPOINT \
+    VIDI_RELEASE; do
+    [[ -n "${!name:-}" ]] || missing+=("$name")
+  done
+
+  [[ -s "${BACKUP_SIGNING_KEY_FILE:-}" ]] || missing+=("backup-signing.key")
+  [[ -s "${BACKUP_SIGNING_PUBLIC_KEY_FILE:-}" ]] || missing+=("backup-signing.pub")
+
+  local configured=false
+  [[ ${#missing[@]} -eq 0 ]] && configured=true
+
+  local details details_sql
+  details=$(printf '%s\n' "${missing[@]:-}" | jq -Rsc \
+    --argjson configured "$configured" \
+    'split("\n") | map(select(length > 0)) as $missing | {configured:$configured, missing_configuration:$missing}')
+  details_sql=$(sql_literal "$details")
+  psql_app --command "
+    INSERT INTO system_settings (key, value, updated_at)
+    VALUES ('backup_runtime', ${details_sql}::jsonb, now())
+    ON CONFLICT (key) DO UPDATE
+      SET value = EXCLUDED.value,
+          updated_at = now()
+  " >/dev/null
+}
+
 next_request() {
   psql_app --tuples-only --no-align --command "
     SELECT requested.target_id
@@ -45,6 +79,8 @@ next_request() {
     LIMIT 1
   " | tr -d '[:space:]'
 }
+
+publish_runtime_status
 
 request_id=""
 trigger="scheduled"
@@ -81,10 +117,12 @@ if [[ $rc -eq 0 ]]; then
   fi
   details=$(jq -cn --arg trigger "$trigger" --arg snapshot_key "$snapshot_key" '{trigger:$trigger,snapshot_key:$snapshot_key}')
   record_event "backup.succeeded" "$request_id" "$details"
+  publish_runtime_status
   log "backup $request_id succeeded"
   exit 0
 fi
 
 record_event "backup.failed" "$request_id" "{\"trigger\":\"$trigger\",\"exit_code\":$rc}"
+publish_runtime_status
 log "backup $request_id failed with exit code $rc"
 exit "$rc"
