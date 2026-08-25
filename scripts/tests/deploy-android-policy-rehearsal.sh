@@ -59,6 +59,15 @@ INSTALLER
   rm)
     exit 0
     ;;
+  run)
+    # Production's deploy user intentionally has Docker access but not
+    # passwordless sudo. The fallback must therefore use the pinned backup
+    # image as a one-shot nsenter bridge into the host namespaces.
+    [[ "$*" == *"--privileged --pid=host --entrypoint /usr/bin/nsenter"* ]]
+    [[ "$*" == *"ghcr.io/ilgax/vidi-backup:"* ]]
+    [[ "$*" == *"--target 1 --mount --uts --ipc --net --pid --root=/proc/1/root --"* ]]
+    exit 0
+    ;;
 esac
 
 case "$*" in
@@ -73,9 +82,8 @@ EOF
 
 cat >"$fake_bin/sudo" <<'EOF'
 #!/usr/bin/env bash
-set -euo pipefail
-[[ ${1:-} == -n ]] && shift
-exec "$@"
+# Match production: deploy user does not have passwordless sudo.
+exit 1
 EOF
 
 chmod +x "$fake_bin/docker" "$fake_bin/flock" "$fake_bin/sudo"
@@ -118,10 +126,14 @@ if ! grep -Fq 'docker cp fake-backup-runtime-container:/usr/local/share/vidi/ins
   echo "deploy.sh did not copy the packaged backup runtime installer" >&2
   exit 1
 fi
+if ! grep -Fq 'docker run --rm --privileged --pid=host --entrypoint /usr/bin/nsenter ghcr.io/ilgax/vidi-backup:1.2.3' "$command_log"; then
+  echo "deploy.sh did not use the Docker privilege bridge when passwordless sudo was unavailable" >&2
+  exit 1
+fi
 
 if PATH="$fake_bin:$PATH" bash "$repo_dir/deploy/production/deploy.sh" v1.2.4-rc1 >/dev/null 2>&1; then
   echo "Invalid prerelease tag was accepted" >&2
   exit 1
 fi
 
-echo "Application deployment leaves Android latest metadata unchanged."
+echo "Application deployment leaves Android latest metadata unchanged and installs backup runtime without interactive sudo."
