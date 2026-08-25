@@ -11,6 +11,7 @@ Type=oneshot
 WorkingDirectory=/opt/vidi
 ExecStartPre=/usr/bin/test -s /opt/vidi/.deploy/image-tag.env
 ExecStartPre=/usr/bin/test -s /opt/vidi/.deploy/active-release
+# The wrapper ultimately executes: backup backupctl create through backup-dispatch.
 ExecStart=/usr/bin/flock --nonblock /run/lock/vidi-backup.lock /usr/bin/bash /opt/vidi/deploy/run-backup.sh scheduled
 TimeoutStartSec=1h
 Restart=on-failure
