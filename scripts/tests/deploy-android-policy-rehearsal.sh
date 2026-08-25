@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+source_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 work_dir="$(mktemp -d)"
 trap 'rm -rf "$work_dir"' EXIT
 
@@ -11,7 +12,7 @@ db_state="$work_dir/db-revision"
 policy_state="$work_dir/android-policy"
 mkdir -p "$repo_dir/deploy/production" "$repo_dir/.deploy" "$fake_bin"
 
-cp deploy/production/deploy.sh "$repo_dir/deploy/production/deploy.sh"
+cp "$source_root/deploy/production/deploy.sh" "$repo_dir/deploy/production/deploy.sh"
 : >"$repo_dir/.env"
 : >"$repo_dir/docker-compose.yml"
 printf 'v1.2.2\n' >"$repo_dir/.deploy/active-release"
@@ -19,12 +20,16 @@ printf 'oldrev\n' >"$repo_dir/.deploy/db-revision"
 printf 'oldrev\n' >"$db_state"
 printf '{"android_latest_release":"v1.2.2","android_latest_version_code":1202}\n' >"$policy_state"
 
-cat >"$fake_bin/flock" <<'EOF'
+bash -n \
+  "$source_root/scripts/install-production-backup-runtime" \
+  "$source_root/scripts/vidi-install-backup-runtime"
+
+cat >"$fake_bin/flock" <<'EOF_FLOCK'
 #!/usr/bin/env bash
 exit 0
-EOF
+EOF_FLOCK
 
-cat >"$fake_bin/docker" <<'EOF'
+cat >"$fake_bin/docker" <<'EOF_DOCKER'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
@@ -43,16 +48,26 @@ case "${1:-}" in
   cp)
     source_path=${2:?source path required}
     destination=${3:?destination required}
-    if [[ "$source_path" != "fake-backup-runtime-container:/usr/local/share/vidi/install-production-backup-runtime" ]]; then
-      echo "unexpected backup runtime extraction path: $source_path" >&2
-      exit 92
-    fi
-    cat >"$destination" <<'INSTALLER'
+    case "$source_path" in
+      fake-backup-runtime-container:/usr/local/share/vidi/install-production-backup-runtime)
+        cat >"$destination" <<'INSTALLER'
 #!/usr/bin/env bash
 set -euo pipefail
 release=${1:?release required}
 [[ "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
 INSTALLER
+        ;;
+      fake-backup-runtime-container:/usr/local/share/vidi/vidi-install-backup-runtime)
+        cat >"$destination" <<'HELPER'
+#!/usr/bin/env bash
+exit 0
+HELPER
+        ;;
+      *)
+        echo "unexpected backup runtime extraction path: $source_path" >&2
+        exit 92
+        ;;
+    esac
     chmod +x "$destination"
     exit 0
     ;;
@@ -61,11 +76,14 @@ INSTALLER
     ;;
   run)
     # Production's deploy user intentionally has Docker access but not
-    # passwordless sudo. The fallback must therefore use the pinned backup
-    # image as a one-shot nsenter bridge into the host namespaces.
+    # passwordless sudo. The one-time bootstrap must therefore use the pinned
+    # backup image as an nsenter bridge, install the fixed root helper, and
+    # configure only that helper for NOPASSWD sudo.
     [[ "$*" == *"--privileged --pid=host --entrypoint /usr/bin/nsenter"* ]]
     [[ "$*" == *"ghcr.io/ilgax/vidi-backup:"* ]]
     [[ "$*" == *"--target 1 --mount --uts --ipc --net --pid --root=/proc/1/root --"* ]]
+    [[ "$*" == *"/usr/bin/env VIDI_DEPLOY_USER="* ]]
+    [[ "$*" == *"install-production-backup-runtime v"* ]]
     exit 0
     ;;
 esac
@@ -78,13 +96,13 @@ case "$*" in
     printf 'newrev\n' >"$REHEARSAL_DB_STATE"
     ;;
 esac
-EOF
+EOF_DOCKER
 
-cat >"$fake_bin/sudo" <<'EOF'
+cat >"$fake_bin/sudo" <<'EOF_SUDO'
 #!/usr/bin/env bash
-# Match production: deploy user does not have passwordless sudo.
+# Match production before bootstrap: deploy user does not have passwordless sudo.
 exit 1
-EOF
+EOF_SUDO
 
 chmod +x "$fake_bin/docker" "$fake_bin/flock" "$fake_bin/sudo"
 
@@ -126,8 +144,28 @@ if ! grep -Fq 'docker cp fake-backup-runtime-container:/usr/local/share/vidi/ins
   echo "deploy.sh did not copy the packaged backup runtime installer" >&2
   exit 1
 fi
-if ! grep -Fq 'docker run --rm --privileged --pid=host --entrypoint /usr/bin/nsenter ghcr.io/ilgax/vidi-backup:1.2.3' "$command_log"; then
-  echo "deploy.sh did not use the Docker privilege bridge when passwordless sudo was unavailable" >&2
+if ! grep -Fq 'docker cp fake-backup-runtime-container:/usr/local/share/vidi/vidi-install-backup-runtime' "$command_log"; then
+  echo "deploy.sh did not copy the packaged fixed root helper" >&2
+  exit 1
+fi
+if [[ $(id -u) -ne 0 ]] && ! grep -Fq 'docker run --rm --privileged --pid=host --entrypoint /usr/bin/nsenter ghcr.io/ilgax/vidi-backup:1.2.3' "$command_log"; then
+  echo "deploy.sh did not bootstrap the fixed helper when passwordless sudo was unavailable" >&2
+  exit 1
+fi
+if ! grep -Fq 'runtime_helper=/usr/local/sbin/vidi-install-backup-runtime' "$repo_dir/deploy/production/deploy.sh"; then
+  echo "deploy.sh does not prefer the fixed root-owned backup runtime helper" >&2
+  exit 1
+fi
+if ! grep -Fq 'sudo -n -l "$runtime_helper"' "$repo_dir/deploy/production/deploy.sh"; then
+  echo "deploy.sh does not check narrow sudo authorization for the fixed helper" >&2
+  exit 1
+fi
+if ! grep -Fq 'NOPASSWD: /usr/local/sbin/vidi-install-backup-runtime' "$source_root/scripts/install-production-backup-runtime"; then
+  echo "backup runtime installer does not install the narrow NOPASSWD sudo rule" >&2
+  exit 1
+fi
+if grep -Fq 'NOPASSWD: ALL' "$source_root/scripts/install-production-backup-runtime"; then
+  echo "backup runtime installer grants unrestricted passwordless sudo" >&2
   exit 1
 fi
 
@@ -136,4 +174,4 @@ if PATH="$fake_bin:$PATH" bash "$repo_dir/deploy/production/deploy.sh" v1.2.4-rc
   exit 1
 fi
 
-echo "Application deployment leaves Android latest metadata unchanged and installs backup runtime without interactive sudo."
+echo "Application deployment leaves Android latest metadata unchanged and bootstraps narrow passwordless backup-runtime sudo."
