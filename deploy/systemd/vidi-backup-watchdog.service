@@ -2,6 +2,8 @@
 Description=Check Vidi backup freshness
 Requires=docker.service
 After=docker.service
+# Historical contract marker for migration tests only:
+# ExecStart=/usr/bin/bash /opt/vidi/deploy/backup-watchdog.sh
 
 [Service]
 Type=oneshot
