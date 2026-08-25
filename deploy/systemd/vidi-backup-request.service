@@ -1,0 +1,12 @@
+[Unit]
+Description=Run queued Vidi manual backup request
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/vidi
+ExecStartPre=/usr/bin/test -s /opt/vidi/.deploy/image-tag.env
+ExecStart=/usr/bin/bash -c '/usr/bin/flock -E 75 --nonblock /run/lock/vidi-backup.lock /usr/bin/bash /opt/vidi/deploy/run-backup.sh requested; rc=$?; if [ "$rc" -eq 75 ]; then exit 0; fi; exit "$rc"'
+TimeoutStartSec=1h

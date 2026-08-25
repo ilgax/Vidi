@@ -45,7 +45,35 @@ case "$*" in
 esac
 EOF
 
-chmod +x "$fake_bin/docker" "$fake_bin/flock"
+# Production downloads the backup runtime installer from the immutable release.
+# The rehearsal must stay offline, so model only that installer contract here.
+cat >"$fake_bin/curl" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+output=""
+while (($#)); do
+  case "$1" in
+    -o)
+      output=$2
+      shift 2
+      ;;
+    *)
+      shift
+      ;;
+  esac
+done
+[[ -n "$output" ]]
+printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' ': "${1:?release required}"' >"$output"
+EOF
+
+cat >"$fake_bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ ${1:-} == -n ]] && shift
+exec "$@"
+EOF
+
+chmod +x "$fake_bin/docker" "$fake_bin/flock" "$fake_bin/curl" "$fake_bin/sudo"
 
 # The legacy readiness variable is deliberately supplied here: deploy.sh must
 # ignore it because Android metadata is no longer part of application deploy.
