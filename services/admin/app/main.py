@@ -27,6 +27,7 @@ from app.models.user import User
 from app.routers import (
     auth,
     dev,
+    dev_backups,
     passkey,
     teacher_dns,
     teacher_lock_image,
@@ -244,6 +245,7 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(passkey.router)
 app.include_router(dev.router)
+app.include_router(dev_backups.router)
 app.include_router(ws.router)
 app.include_router(teacher_students.router)
 app.include_router(teacher_student_groups.router)

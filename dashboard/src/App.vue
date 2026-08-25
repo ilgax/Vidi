@@ -33,6 +33,7 @@
         <RouterLink v-if="effectiveRole === 'dev'" to="/teachers" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.teachers') }}</RouterLink>
         <RouterLink v-if="effectiveRole === 'dev'" to="/impersonate" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.impersonate') }}</RouterLink>
         <RouterLink v-if="effectiveRole === 'dev'" to="/metrics" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.metrics') }}</RouterLink>
+        <RouterLink v-if="effectiveRole === 'dev'" to="/backups" class="nav-link" @click="sidebarOpen = false">{{ backupLabel }}</RouterLink>
         <RouterLink v-if="effectiveRole === 'dev'" to="/android-updates" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.android_updates') }}</RouterLink>
         <RouterLink v-if="effectiveRole === 'dev'" to="/maintenance" class="nav-link" @click="sidebarOpen = false">{{ $t('home.maintenance.title') }}</RouterLink>
         <RouterLink to="/students" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.students') }}</RouterLink>
@@ -142,7 +143,7 @@ const auth = useAuthStore()
 const wsStore = useWsStore()
 const route = useRoute()
 const router = useRouter()
-const {t} = useI18n()
+const {t, locale} = useI18n()
 const { isDark, toggle } = useTheme()
 
 function handleTokenRefreshed(event: Event): void {
@@ -178,6 +179,7 @@ onUnmounted(() => window.removeEventListener(TOKEN_REFRESHED_EVENT, handleTokenR
 
 const showNav = computed(() => route.meta.public !== true && !!auth.user)
 const effectiveRole = computed(() => auth.impersonateUser?.role ?? auth.user?.role)
+const backupLabel = computed(() => locale.value === 'tr' ? 'Yedekler' : 'Backups')
 const impersonateName = computed(() => {
   const u = auth.impersonateUser
   if (!u) return ''
