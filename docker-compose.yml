@@ -289,9 +289,6 @@ services:
       - ALL
     tmpfs:
       - /tmp:size=32m,mode=1777
-      # The nginx entrypoint renders /etc/nginx/templates/default.conf.template
-      # into conf.d at startup. Keep the container read-only except for this
-      # bounded, unprivileged runtime configuration directory.
       - /etc/nginx/conf.d:size=1m,mode=0755,uid=101,gid=101
     environment:
       DNS_PROXY_AUTH_KEY: ${DNS_PROXY_AUTH_KEY:?DNS_PROXY_AUTH_KEY is required}
@@ -299,8 +296,6 @@ services:
       - "80:8080"
       - "443:8443"
     volumes:
-      # Dashboard is now baked into the image.
-      # NanoMDM client-certificate trust anchor; private CA key stays in Core.
       - ./certs/vidi_ca.crt:/etc/nginx/certs/vidi_ca.crt:ro
       - proxy_tls:/etc/nginx/tls:ro
     depends_on:
@@ -362,7 +357,7 @@ services:
       - backup_state:/var/lib/vidi-backup
       - ${BACKUP_RECOVERY_OUTPUT_DIR:-./recovery-output}:/restore-output
     tmpfs:
-      - /tmp:size=1G,mode=1777
+      - /tmp:size=64M,mode=1777
     depends_on:
       postgres:
         condition: service_healthy
@@ -372,7 +367,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 256M
+          memory: 512M
           cpus: "0.5"
 
 networks:
