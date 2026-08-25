@@ -1,8 +1,8 @@
 [Unit]
-Description=Run Vidi backup every six hours
+Description=Run Vidi backup every twelve hours
 
 [Timer]
-OnCalendar=*-*-* 00,06,12,18:15:00 UTC
+OnCalendar=*-*-* 00,12:15:00 UTC
 Persistent=true
 AccuracySec=1min
 Unit=vidi-backup.service
