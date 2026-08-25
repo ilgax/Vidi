@@ -22,6 +22,7 @@ from app.config import settings
 from app.core.limiter import limiter
 from app.core.security import hash_password, verify_password
 from app.database import async_session_factory, engine
+from app.models.audit_event import AuditEvent
 from app.models.user import User
 from app.routers import (
     auth,
@@ -36,8 +37,6 @@ from app.routers import (
     ws,
 )
 from app.schemas import DataResponse
-
-# ── Sentry ────────────────────────────────────────────────────────────────────
 
 logger = logging.getLogger(__name__)
 
@@ -64,11 +63,7 @@ if os.environ.get("SENTRY_DSN"):
 else:
     logger.info("Sentry disabled: SENTRY_DSN not set")
 
-
 access_logger = logging.getLogger("vidi.access")
-
-
-# ── Middleware ────────────────────────────────────────────────────────────────
 
 
 class RequestIDMiddleware:
@@ -98,14 +93,13 @@ class RequestIDMiddleware:
 
 
 class AccessLogMiddleware(BaseHTTPMiddleware):
-    """Log every request with structured fields: method, path, status, duration, request_id."""
+    """Log requests and persist successful teacher-side mutations."""
 
     async def dispatch(self, request: Request, call_next):
         start = time.monotonic()
         response = await call_next(request)
         duration_ms = (time.monotonic() - start) * 1000
 
-        # Sliding session: refresh token if it expires within 1 hour
         auth = request.headers.get("authorization", "")
         auth_user = getattr(request.state, "auth_user", None)
         if auth.startswith("Bearer ") and auth_user is not None:
@@ -117,6 +111,32 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
             )
             if new_token:
                 response.headers["X-New-Token"] = new_token
+
+        if (
+            request.url.path.startswith("/api/teacher/")
+            and request.method in {"POST", "PUT", "PATCH", "DELETE"}
+            and response.status_code < 400
+            and auth_user is not None
+            and auth_user.role in {"teacher", "dev"}
+        ):
+            try:
+                async with async_session_factory() as audit_session:
+                    audit_session.add(
+                        AuditEvent(
+                            actor_id=str(auth_user.id),
+                            actor_role=auth_user.role,
+                            action=f"teacher.http.{request.method.lower()}",
+                            target_type="teacher_api",
+                            target_id=request.url.path,
+                        )
+                    )
+                    await audit_session.commit()
+            except Exception:
+                logger.exception(
+                    "Teacher mutation audit failed: %s %s",
+                    request.method,
+                    request.url.path,
+                )
 
         record = logging.LogRecord(
             name="vidi.access",
@@ -135,12 +155,8 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
         if req_id:
             record.request_id = req_id
 
-        logger = logging.getLogger("vidi.access")
-        logger.handle(record)
+        access_logger.handle(record)
         return response
-
-
-# ── Startup ───────────────────────────────────────────────────────────────────
 
 
 async def _seed_dev_account() -> User:
@@ -177,8 +193,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info("Backend shutting down")
 
 
-# ── App ───────────────────────────────────────────────────────────────────────
-
 app = FastAPI(
     title="Vidi",
     description="Student device monitoring platform",
@@ -213,8 +227,6 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
 app.add_exception_handler(RequestValidationError, validation_exception_handler)  # type: ignore[arg-type]
 app.add_exception_handler(Exception, global_exception_handler)  # type: ignore[arg-type]
 
-# Order matters: RequestIDMiddleware first so request_id is in scope
-# before AccessLogMiddleware records it.
 app.add_middleware(RequestIDMiddleware)
 app.add_middleware(AccessLogMiddleware)
 
