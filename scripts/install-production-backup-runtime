@@ -7,6 +7,11 @@ if [[ ! "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   exit 64
 fi
 
+if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
+  echo "install-production-backup-runtime must run as root" >&2
+  exit 77
+fi
+
 root=${VIDI_ROOT:-/opt/vidi}
 [[ -s "$root/.deploy/image-tag.env" ]] || {
   echo "Missing immutable image tag: $root/.deploy/image-tag.env" >&2
@@ -23,7 +28,14 @@ if [[ "$active_release" != "$release" ]]; then
   exit 65
 fi
 
-install -d -m 0755 "$root/deploy" /etc/systemd/system
+runtime_source_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+helper_source="$runtime_source_dir/vidi-install-backup-runtime"
+[[ -s "$helper_source" ]] || {
+  echo "Missing packaged root helper: $helper_source" >&2
+  exit 66
+}
+
+install -d -m 0755 "$root/deploy" /etc/systemd/system /usr/local/sbin
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -134,6 +146,7 @@ After=docker.service
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/vidi
+Environment=VIDI_DEPLOYMENT_ENV_FILE=/opt/vidi/.deploy/image-tag.env
 ExecStartPre=/usr/bin/test -s /opt/vidi/.deploy/image-tag.env
 ExecStartPre=/usr/bin/test -s /opt/vidi/.deploy/active-release
 ExecStart=/usr/bin/bash /opt/vidi/deploy/run-backup.sh freshness 64800
@@ -196,6 +209,36 @@ for unit in \
   vidi-backup-request.timer; do
   install -m 0644 "$tmp/$unit" "/etc/systemd/system/$unit"
 done
+
+install -o root -g root -m 0755 \
+  "$helper_source" \
+  /usr/local/sbin/vidi-install-backup-runtime
+
+if [[ -n "${VIDI_DEPLOY_USER:-}" ]]; then
+  deploy_user=$VIDI_DEPLOY_USER
+  if [[ ! "$deploy_user" =~ ^[a-z_][a-z0-9_-]*\$?$ ]]; then
+    echo "Invalid VIDI_DEPLOY_USER: $deploy_user" >&2
+    exit 64
+  fi
+  if ! getent passwd "$deploy_user" >/dev/null; then
+    echo "VIDI_DEPLOY_USER does not exist: $deploy_user" >&2
+    exit 65
+  fi
+  visudo_bin=$(command -v visudo || true)
+  if [[ -z "$visudo_bin" ]]; then
+    echo "visudo is required to install the narrow deploy sudo rule" >&2
+    exit 69
+  fi
+  sudoers_tmp=$(mktemp)
+  printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/vidi-install-backup-runtime\n' \
+    "$deploy_user" >"$sudoers_tmp"
+  chmod 0440 "$sudoers_tmp"
+  "$visudo_bin" -cf "$sudoers_tmp" >/dev/null
+  install -o root -g root -m 0440 \
+    "$sudoers_tmp" \
+    /etc/sudoers.d/vidi-deploy-backup-runtime
+  "$visudo_bin" -cf /etc/sudoers >/dev/null
+fi
 
 systemctl daemon-reload
 systemctl enable --now vidi-backup.timer vidi-backup-watchdog.timer vidi-backup-request.timer
