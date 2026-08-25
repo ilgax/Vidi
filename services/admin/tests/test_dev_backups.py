@@ -15,11 +15,14 @@ def event(action: str, target_id: str, at: datetime) -> AuditEvent:
     )
 
 
-def test_next_scheduled_backup_uses_six_hour_utc_contract():
-    assert _next_scheduled_at(datetime(2026, 8, 25, 6, 14, tzinfo=UTC)) == datetime(
-        2026, 8, 25, 6, 15, tzinfo=UTC
+def test_next_scheduled_backup_uses_twelve_hour_utc_contract():
+    assert _next_scheduled_at(datetime(2026, 8, 25, 0, 14, tzinfo=UTC)) == datetime(
+        2026, 8, 25, 0, 15, tzinfo=UTC
     )
-    assert _next_scheduled_at(datetime(2026, 8, 25, 18, 16, tzinfo=UTC)) == datetime(
+    assert _next_scheduled_at(datetime(2026, 8, 25, 0, 16, tzinfo=UTC)) == datetime(
+        2026, 8, 25, 12, 15, tzinfo=UTC
+    )
+    assert _next_scheduled_at(datetime(2026, 8, 25, 12, 16, tzinfo=UTC)) == datetime(
         2026, 8, 26, 0, 15, tzinfo=UTC
     )
 
