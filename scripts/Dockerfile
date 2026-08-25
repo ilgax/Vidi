@@ -21,10 +21,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 COPY backupctl /usr/local/bin/backupctl
+COPY backup-dispatch /usr/local/bin/backup-dispatch
 COPY backup-entrypoint.sh /usr/local/bin/backup-entrypoint
 COPY backup.sh .
-RUN sed -i 's/\r$//' /usr/local/bin/backupctl /usr/local/bin/backup-entrypoint backup.sh \
-    && chmod +x /usr/local/bin/backupctl /usr/local/bin/backup-entrypoint backup.sh \
+RUN sed -i 's/\r$//' /usr/local/bin/backupctl /usr/local/bin/backup-dispatch /usr/local/bin/backup-entrypoint backup.sh \
+    && chmod +x /usr/local/bin/backupctl /usr/local/bin/backup-dispatch /usr/local/bin/backup-entrypoint backup.sh \
     && mkdir -p /var/lib/vidi-backup /restore-output /postgres-data \
     && chown -R 1000:1000 /var/lib/vidi-backup /restore-output \
     && chown 70:70 /postgres-data \
