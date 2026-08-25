@@ -37,7 +37,7 @@ case "$mode" in
     command=(backup-dispatch requested)
     ;;
   freshness)
-    command=(backupctl freshness "${1:-25200}")
+    command=(backupctl freshness "${1:-64800}")
     ;;
   *)
     echo "usage: run-backup.sh scheduled|requested|freshness [MAX_AGE_SECONDS]" >&2
