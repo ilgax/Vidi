@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = ""
     SECRET_KEY: str = ""
     ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 120
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 10080
     IPAPI_KEY: str = ""
     DEV_PASSWORD: str = ""
     EXPECTED_COUNTRY: str = (

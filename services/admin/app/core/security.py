@@ -10,6 +10,8 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 _BCRYPT_SHA256_PREFIX = "bcrypt-sha256$"
+_MIN_SESSION_LIFETIME = timedelta(days=7)
+_SESSION_REFRESH_WINDOW = timedelta(days=1)
 
 
 def _prehash_password(plain: str) -> bytes:
@@ -38,9 +40,10 @@ def create_access_token(
     expires_delta: timedelta | None = None,
     auth_version: int = 0,
 ) -> str:
-    expire = datetime.now(UTC) + (
-        expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-    )
+    if expires_delta is None:
+        configured_lifetime = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+        expires_delta = max(configured_lifetime, _MIN_SESSION_LIFETIME)
+    expire = datetime.now(UTC) + expires_delta
     payload = {"sub": subject, "exp": expire, "ver": auth_version}
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
@@ -67,7 +70,7 @@ def verify_token(token: str) -> dict | None:
 
 
 def maybe_refresh_token(token: str, expected_auth_version: int) -> str | None:
-    """Return a fresh JWT if the current one expires within 1 hour, else None."""
+    """Return a fresh JWT if the current one expires within 1 day, else None."""
     payload = verify_token(token)
     if payload is None:
         return None
@@ -76,10 +79,8 @@ def maybe_refresh_token(token: str, expected_auth_version: int) -> str | None:
     exp = payload.get("exp")
     if exp is None:
         return None
-    remaining = datetime.fromtimestamp(exp, tz=UTC) - datetime.now(
-        UTC
-    )
-    if remaining < timedelta(hours=1):
+    remaining = datetime.fromtimestamp(exp, tz=UTC) - datetime.now(UTC)
+    if remaining < _SESSION_REFRESH_WINDOW:
         sub = payload.get("sub")
         if sub:
             return create_access_token(
