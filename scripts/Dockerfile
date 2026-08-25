@@ -24,18 +24,21 @@ COPY backupctl /usr/local/bin/backupctl
 COPY backup-dispatch /usr/local/bin/backup-dispatch
 COPY backup-entrypoint.sh /usr/local/bin/backup-entrypoint
 COPY install-production-backup-runtime /usr/local/share/vidi/install-production-backup-runtime
+COPY vidi-install-backup-runtime /usr/local/share/vidi/vidi-install-backup-runtime
 COPY backup.sh .
 RUN sed -i 's/\r$//' \
       /usr/local/bin/backupctl \
       /usr/local/bin/backup-dispatch \
       /usr/local/bin/backup-entrypoint \
       /usr/local/share/vidi/install-production-backup-runtime \
+      /usr/local/share/vidi/vidi-install-backup-runtime \
       backup.sh \
     && chmod +x \
       /usr/local/bin/backupctl \
       /usr/local/bin/backup-dispatch \
       /usr/local/bin/backup-entrypoint \
       /usr/local/share/vidi/install-production-backup-runtime \
+      /usr/local/share/vidi/vidi-install-backup-runtime \
       backup.sh \
     && mkdir -p /var/lib/vidi-backup /restore-output /postgres-data \
     && chown -R 1000:1000 /var/lib/vidi-backup /restore-output \
