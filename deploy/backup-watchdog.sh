@@ -12,4 +12,4 @@ exec docker compose \
     --env-file .env \
     --env-file "$VIDI_DEPLOYMENT_ENV_FILE" \
     --profile backup \
-    run --rm backup backupctl freshness 25200
+    run --rm backup backupctl freshness 64800
