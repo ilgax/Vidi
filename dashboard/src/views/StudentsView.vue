@@ -2,16 +2,24 @@
   <div class="space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-4">
       <h2 class="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">{{ $t('students.title') }}</h2>
-      <button @click="showCreate = true" class="btn-primary whitespace-nowrap">{{ $t('students.btn.add') }}</button>
+      <div class="flex gap-2">
+        <button @click="openGroups" class="btn-secondary whitespace-nowrap">Manage groups</button>
+        <button @click="showCreate = true" class="btn-primary whitespace-nowrap">{{ $t('students.btn.add') }}</button>
+      </div>
     </div>
 
-    <div class="bg-white dark:bg-slate-900 p-5 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm">
+    <div class="bg-white dark:bg-slate-900 p-5 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm flex flex-wrap gap-3">
       <input
         v-model="search"
         type="search"
         :placeholder="$t('students.filter.search_placeholder')"
         class="input w-full max-w-md shadow-sm"
       />
+      <select v-model="groupFilter" class="input w-full sm:w-52 shadow-sm">
+        <option value="all">All groups</option>
+        <option value="ungrouped">Ungrouped</option>
+        <option v-for="group in groups" :key="group.id" :value="group.id">{{ group.name }}</option>
+      </select>
     </div>
 
     <div v-if="loading" class="space-y-3">
@@ -19,7 +27,7 @@
       <div v-for="i in 5" :key="i" class="skeleton h-12 w-full rounded-md shadow-sm"></div>
     </div>
     <div v-else-if="students.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('students.empty.no_students') }}</div>
-    <div v-else-if="filtered.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('students.empty.no_match', { search }) }}</div>
+    <div v-else-if="filtered.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">No students match these filters.</div>
 
     <template v-else>
       <div class="overflow-x-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md shadow-sm">
@@ -27,6 +35,7 @@
           <thead class="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-slate-700/50">
             <tr>
               <th class="px-5 py-3">{{ $t('students.columns.name') }}</th>
+              <th class="px-5 py-3">Groups</th>
               <th class="px-5 py-3 w-32">{{ $t('students.columns.status') }}</th>
               <th class="px-5 py-3 text-right w-24">{{ $t('students.columns.actions') }}</th>
             </tr>
@@ -37,6 +46,12 @@
                 <RouterLink :to="`/students/${s.id}`" class="font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors">
                   {{ displayName(s) }}
                 </RouterLink>
+              </td>
+              <td class="px-5 py-3">
+                <div v-if="groupsForStudent(s.id).length" class="flex flex-wrap gap-1.5">
+                  <span v-for="group in groupsForStudent(s.id)" :key="group.id" class="badge-gray">{{ group.name }}</span>
+                </div>
+                <span v-else class="text-xs text-slate-400 dark:text-slate-500">Ungrouped</span>
               </td>
               <td class="px-5 py-3">
                 <span :class="s.is_active ? 'badge-green' : 'badge-gray'">
@@ -53,7 +68,6 @@
         </table>
       </div>
 
-      <!-- Pagination -->
       <div v-if="filtered.length > PAGE_SIZE" class="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400 px-1 pt-2">
         <span>{{ $t('home.live.showing', { start: page * PAGE_SIZE + 1, end: Math.min((page + 1) * PAGE_SIZE, filtered.length), total: filtered.length }) }}</span>
         <div class="flex gap-2">
@@ -63,7 +77,42 @@
       </div>
     </template>
 
-    <!-- Create modal -->
+    <div v-if="showGroups" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+      <div class="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-xl p-6 w-full max-w-3xl space-y-5 max-h-[85vh] overflow-y-auto">
+        <div class="flex items-center justify-between gap-4">
+          <div>
+            <h3 class="font-semibold text-lg text-slate-900 dark:text-white tracking-tight">Manage groups</h3>
+            <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">Groups only organize the dashboard. They do not apply policies or change enrollment.</p>
+          </div>
+          <button @click="showGroups = false" class="btn-secondary">Close</button>
+        </div>
+
+        <div class="flex gap-2">
+          <input v-model="newGroupName" class="input flex-1" maxlength="80" placeholder="New group name" @keyup.enter="createGroup" />
+          <button class="btn-primary" :disabled="groupSaving || !newGroupName.trim()" @click="createGroup">Create group</button>
+        </div>
+
+        <div v-if="groups.length === 0" class="text-sm text-slate-500 dark:text-slate-400 border border-dashed border-slate-300 dark:border-slate-700 rounded-md p-5 text-center">No groups yet.</div>
+
+        <div v-for="group in groups" :key="group.id" class="border border-slate-200 dark:border-slate-800 rounded-md p-4 space-y-4">
+          <div class="flex flex-wrap gap-2 items-center">
+            <input v-model="group.name" class="input flex-1 min-w-48" maxlength="80" />
+            <button class="btn-secondary" :disabled="groupSaving" @click="saveGroupName(group)">Rename</button>
+            <button class="text-sm font-medium text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 px-2" :disabled="groupSaving" @click="deleteGroup(group)">Delete</button>
+          </div>
+          <div class="grid sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
+            <label v-for="student in students" :key="student.id" class="flex items-center gap-2 px-3 py-2 rounded-md bg-slate-50 dark:bg-slate-800/50 text-sm text-slate-700 dark:text-slate-300">
+              <input type="checkbox" :checked="group.member_ids.includes(student.id)" @change="toggleGroupMember(group, student.id)" />
+              <span>{{ displayName(student) }}</span>
+            </label>
+          </div>
+          <div class="flex justify-end">
+            <button class="btn-primary" :disabled="groupSaving" @click="saveGroupMembers(group)">Save members</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div v-if="showCreate" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
       <div class="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-xl p-6 w-full max-w-sm space-y-5">
         <h3 class="font-semibold text-lg text-slate-900 dark:text-white tracking-tight">{{ $t('students.modal.title') }}</h3>
@@ -103,25 +152,44 @@ interface Student {
   is_active: boolean
 }
 
-const PAGE_SIZE = 15
+interface StudentGroup {
+  id: string
+  name: string
+  member_ids: string[]
+}
 
+const PAGE_SIZE = 15
 const students = ref<Student[]>([])
+const groups = ref<StudentGroup[]>([])
 const search = ref('')
+const groupFilter = ref('all')
 const page = ref(0)
 const toast = useToast()
 const confirm = useConfirm()
 const { t } = useI18n()
+
+function groupsForStudent(studentId: string): StudentGroup[] {
+  return groups.value.filter(group => group.member_ids.includes(studentId))
+}
+
 const filtered = computed(() => {
   const q = search.value.trim().toLowerCase()
-  if (!q) return students.value
-  return students.value.filter(s => displayName(s).toLowerCase().includes(q))
+  return students.value.filter(student => {
+    if (q && !displayName(student).toLowerCase().includes(q)) return false
+    if (groupFilter.value === 'ungrouped') return groupsForStudent(student.id).length === 0
+    if (groupFilter.value !== 'all') {
+      return groups.value.some(group => group.id === groupFilter.value && group.member_ids.includes(student.id))
+    }
+    return true
+  })
 })
+
 const paged = computed(() => {
   const start = page.value * PAGE_SIZE
   return filtered.value.slice(start, start + PAGE_SIZE)
 })
 
-watch(search, () => { page.value = 0 })
+watch([search, groupFilter], () => { page.value = 0 })
 
 function displayName(s: Student): string {
   if (s.name && s.surname) return `${s.name} ${s.surname}`
@@ -129,24 +197,104 @@ function displayName(s: Student): string {
   if (s.surname) return s.surname
   return t('students.script.unnamed')
 }
-const loading = ref(true)
 
+const loading = ref(true)
 const showCreate = ref(false)
 const newName = ref('')
 const newSurname = ref('')
 const creating = ref(false)
 const createError = ref('')
 const deleting = ref<string | null>(null)
+const showGroups = ref(false)
+const newGroupName = ref('')
+const groupSaving = ref(false)
 
 async function load() {
   loading.value = true
   try {
-    const { data } = await api.get('/teacher/students')
-    students.value = data.data
+    const [studentResponse, groupResponse] = await Promise.all([
+      api.get('/teacher/students'),
+      api.get('/teacher/student-groups'),
+    ])
+    students.value = studentResponse.data.data
+    groups.value = groupResponse.data.data
   } catch (e: any) {
     toast.add(t('students.script.err_load'))
   } finally {
     loading.value = false
+  }
+}
+
+function openGroups() {
+  newGroupName.value = ''
+  showGroups.value = true
+}
+
+async function createGroup() {
+  const name = newGroupName.value.trim()
+  if (!name) return
+  groupSaving.value = true
+  try {
+    const { data } = await api.post('/teacher/student-groups', { name })
+    groups.value.push(data.data)
+    groups.value.sort((a, b) => a.name.localeCompare(b.name))
+    newGroupName.value = ''
+  } catch (e: any) {
+    toast.add(e?.response?.data?.detail || 'Could not create group')
+  } finally {
+    groupSaving.value = false
+  }
+}
+
+async function saveGroupName(group: StudentGroup) {
+  const name = group.name.trim()
+  if (!name) return
+  groupSaving.value = true
+  try {
+    const { data } = await api.put(`/teacher/student-groups/${group.id}`, { name })
+    Object.assign(group, data.data)
+    groups.value.sort((a, b) => a.name.localeCompare(b.name))
+  } catch (e: any) {
+    toast.add(e?.response?.data?.detail || 'Could not rename group')
+  } finally {
+    groupSaving.value = false
+  }
+}
+
+function toggleGroupMember(group: StudentGroup, studentId: string) {
+  if (group.member_ids.includes(studentId)) {
+    group.member_ids = group.member_ids.filter(id => id !== studentId)
+  } else {
+    group.member_ids = [...group.member_ids, studentId]
+  }
+}
+
+async function saveGroupMembers(group: StudentGroup) {
+  groupSaving.value = true
+  try {
+    const { data } = await api.put(`/teacher/student-groups/${group.id}/members`, {
+      student_ids: group.member_ids,
+    })
+    Object.assign(group, data.data)
+  } catch (e: any) {
+    toast.add(e?.response?.data?.detail || 'Could not save group members')
+    await load()
+  } finally {
+    groupSaving.value = false
+  }
+}
+
+async function deleteGroup(group: StudentGroup) {
+  if (!(await confirm.show(`Delete group “${group.name}”? Students will not be deleted.`))) return
+  groupSaving.value = true
+  try {
+    await api.delete(`/teacher/student-groups/${group.id}`)
+    groups.value = groups.value.filter(item => item.id !== group.id)
+    if (groupFilter.value === group.id) groupFilter.value = 'all'
+  } catch (e: any) {
+    toast.add(e?.response?.data?.detail || 'Could not delete group')
+  } finally {
+    groupSaving.value = false
   }
 }
 

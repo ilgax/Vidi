@@ -30,6 +30,7 @@ from app.routers import (
     teacher_dns,
     teacher_lock_image,
     teacher_schedules,
+    teacher_student_groups,
     teacher_students,
     teacher_tokens,
     ws,
@@ -233,6 +234,7 @@ app.include_router(passkey.router)
 app.include_router(dev.router)
 app.include_router(ws.router)
 app.include_router(teacher_students.router)
+app.include_router(teacher_student_groups.router)
 app.include_router(teacher_tokens.router)
 app.include_router(teacher_dns.router)
 app.include_router(teacher_schedules.router)

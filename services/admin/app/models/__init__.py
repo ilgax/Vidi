@@ -21,6 +21,7 @@ from app.models.passkey_challenge import PasskeyChallenge
 from app.models.passkey_credential import PasskeyCredential
 from app.models.schedule import Schedule
 from app.models.screen_time import ScreenTimeEntry, ScreenTimeRequest
+from app.models.student_group import StudentGroup, StudentGroupMember
 from app.models.system_setting import SystemSetting
 from app.models.user import User
 from app.models.user_fcm_token import UserFcmToken
@@ -47,6 +48,8 @@ __all__ = [
     "Schedule",
     "ScreenTimeEntry",
     "ScreenTimeRequest",
+    "StudentGroup",
+    "StudentGroupMember",
     "SystemSetting",
     "User",
     "UserFcmToken",
