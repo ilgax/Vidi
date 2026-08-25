@@ -23,8 +23,9 @@ internal fun interface MonotonicClock {
  *               service-lifetime probe loop re-probes Vidi every 30s.
  *
  *  RECOVERING — two consecutive successful probes have been observed; a
- *               single real user query becomes the recovery trial through
- *               Vidi. Other concurrent queries keep using fallback.
+ *               single real user query may confirm recovery immediately.
+ *               If the device is idle, the next successful background probe
+ *               automatically returns the circuit to MONITORED.
  *
  * Opening rule (BOTH required):
  *   - at least [OPEN_FAILURE_COUNT] consecutive eligible failures
@@ -38,7 +39,8 @@ internal fun interface MonotonicClock {
  *     mode)
  *   - 429 NEVER opens the circuit
  *   - CancellationException never counts (handled by callers; not fed here)
- *   - probe successes: 1 -> remain DEGRADED, 2 consecutive -> RECOVERING
+ *   - probe successes: 1 -> remain DEGRADED, 2 consecutive -> RECOVERING,
+ *     next successful idle probe -> MONITORED
  *   - probe eligible failure resets recovery successes, remains DEGRADED
  *   - network changes only re-arm probing; they never directly mark Vidi
  *     healthy
@@ -223,19 +225,34 @@ internal class DnsCircuitBreaker(
     // ── Probes ──────────────────────────────────────────────────────────────
 
     /**
-     * Feed a background probe outcome while DEGRADED. Two consecutive probe
-     * successes move to RECOVERING; an eligible probe failure resets the
-     * count; a FailClosed probe disables fallback immediately.
+     * Feed a background probe outcome while DEGRADED/RECOVERING. Two
+     * consecutive probe successes move DEGRADED -> RECOVERING. If no real
+     * recovery trial is in flight, the next successful background probe
+     * completes recovery automatically. Eligible probe failures return to or
+     * remain DEGRADED; a FailClosed probe disables fallback immediately.
      */
     fun onProbeOutcome(outcome: DohCallOutcome): State {
         synchronized(lock) {
             if (state == State.MONITORED) return state
             when (outcome) {
                 is DohCallOutcome.Success -> {
-                    recoverySuccesses++
-                    if (recoverySuccesses >= RECOVERY_PROBE_SUCCESSES_REQUIRED) {
-                        recoverySuccesses = 0
-                        transitionLocked(State.RECOVERING)
+                    if (state == State.RECOVERING) {
+                        // Do not race a real user recovery trial. If the
+                        // device is idle, however, a further successful probe
+                        // is sufficient evidence that Vidi is reachable again
+                        // and recovery must not remain stuck waiting for user
+                        // DNS activity.
+                        if (!recoveryTrialInFlight) {
+                            resetFailureSequenceLocked()
+                            recoverySuccesses = 0
+                            transitionLocked(State.MONITORED)
+                        }
+                    } else {
+                        recoverySuccesses++
+                        if (recoverySuccesses >= RECOVERY_PROBE_SUCCESSES_REQUIRED) {
+                            recoverySuccesses = 0
+                            transitionLocked(State.RECOVERING)
+                        }
                     }
                 }
                 is DohCallOutcome.EligibleInfrastructure -> {
