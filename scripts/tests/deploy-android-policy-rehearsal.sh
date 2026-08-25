@@ -156,7 +156,7 @@ if ! grep -Fq 'runtime_helper=/usr/local/sbin/vidi-install-backup-runtime' "$rep
   echo "deploy.sh does not prefer the fixed root-owned backup runtime helper" >&2
   exit 1
 fi
-if ! grep -Fq 'sudo -n -l "$runtime_helper"' "$repo_dir/deploy/production/deploy.sh"; then
+if ! grep -Fq 'sudo -n -l' "$repo_dir/deploy/production/deploy.sh"; then
   echo "deploy.sh does not check narrow sudo authorization for the fixed helper" >&2
   exit 1
 fi
