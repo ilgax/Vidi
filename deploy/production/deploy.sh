@@ -46,6 +46,15 @@ persist_image_tag() {
   mv -f "$temp_file" "$tag_file"
 }
 
+persist_active_release() {
+  local active_release=$1
+  local release_file=.deploy/active-release
+  local temp_file=.deploy/active-release.tmp
+  umask 077
+  printf '%s\n' "$active_release" >"$temp_file"
+  mv -f "$temp_file" "$release_file"
+}
+
 current_db_revision() {
   # shellcheck disable=SC2016
   compose exec -T postgres sh -c \
@@ -140,7 +149,9 @@ rollback() {
     compose up -d --remove-orphans --wait --wait-timeout 180
     persist_image_tag "$VIDI_IMAGE_TAG"
     persist_db_revision "$previous_db_revision"
+    persist_active_release "$previous_release"
   else
+    rm -f .deploy/active-release
     echo "Deployment failed before a tagged release was active; existing containers were left unchanged where possible" >&2
   fi
 
@@ -175,7 +186,9 @@ cleanup_legacy_ios_dns_diagnostic
 deployed_db_revision="$(current_db_revision)"
 persist_image_tag "$VIDI_IMAGE_TAG"
 persist_db_revision "$deployed_db_revision"
+# Persist the immutable release before enabling timers. Any timer that fires as
+# soon as systemd activates it can now derive the correct backup manifest release.
+persist_active_release "$release"
 install_backup_runtime
-printf '%s\n' "$release" >.deploy/active-release
 trap - ERR
 echo "Vidi $release is healthy."
