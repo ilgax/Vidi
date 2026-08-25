@@ -19,8 +19,6 @@ import (
 // service refuses to start (see main.go), so checks below can fail closed.
 var internalApiKey = os.Getenv("INTERNAL_API_KEY")
 
-// requireInternalAuth verifies the X-Internal-Key header against the shared
-// inter-service secret. Fails closed when the secret is unset.
 func requireInternalAuth(w http.ResponseWriter, r *http.Request) bool {
 	if internalApiKey == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Internal-Key")), []byte(internalApiKey)) != 1 {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -29,8 +27,6 @@ func requireInternalAuth(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// requireDnsKeyAuth verifies the X-DNS-Key header for DNS ingestion endpoints.
-// Fails closed when the secret is unset.
 func requireDnsKeyAuth(w http.ResponseWriter, r *http.Request) bool {
 	if dnsApiKey == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("X-DNS-Key")), []byte(dnsApiKey)) != 1 {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -39,30 +35,53 @@ func requireDnsKeyAuth(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// ── Context types ─────────────────────────────────────────────────────────────
-
 type ctxTeacherKey struct{}
 
-// teacherCtx holds the authenticated teacher's identity.
 type teacherCtx struct {
 	ID        uuid.UUID
-	Role      string // effective role: "teacher" | "dev"
+	Role      string
 	ActorID   uuid.UUID
 	ActorRole string
 }
 
-// teacherFromCtx retrieves the teacher context injected by RequireTeacher.
 func teacherFromCtx(ctx context.Context) teacherCtx {
 	v, _ := ctx.Value(ctxTeacherKey{}).(teacherCtx)
 	return v
 }
 
-// ── Middleware ────────────────────────────────────────────────────────────────
+type auditResponseWriter struct {
+	http.ResponseWriter
+	status int
+}
 
-// RequireTeacher is a chi middleware that:
-//  1. Validates the Bearer JWT in the Authorization header.
-//  2. Checks the user is active and has role "teacher" or "dev".
-//  3. Injects teacherCtx into the request context.
+func (w *auditResponseWriter) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *auditResponseWriter) Write(body []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(body)
+}
+
+func isTeacherMutation(r *http.Request) bool {
+	if !strings.HasPrefix(r.URL.Path, "/api/teacher/") {
+		return false
+	}
+	switch r.Method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		return true
+	default:
+		return false
+	}
+}
+
+// RequireTeacher validates teacher/dev JWTs, supports dev impersonation, and
+// records every successful state-changing teacher API request at the boundary.
+// This makes audit coverage fail-safe for new mutation endpoints: a route must
+// deliberately opt out rather than remembering to opt in.
 func RequireTeacher(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth := r.Header.Get("Authorization")
@@ -129,13 +148,29 @@ func RequireTeacher(next http.Handler) http.Handler {
 			effectiveRole = targetRole
 		}
 
-		ctx := context.WithValue(r.Context(), ctxTeacherKey{}, teacherCtx{
+		t := teacherCtx{
 			ID:        effectiveID,
 			Role:      effectiveRole,
 			ActorID:   identity.UserID,
 			ActorRole: role,
-		})
-		next.ServeHTTP(w, r.WithContext(ctx))
+		}
+		ctx := context.WithValue(r.Context(), ctxTeacherKey{}, t)
+		recorder := &auditResponseWriter{ResponseWriter: w}
+		next.ServeHTTP(recorder, r.WithContext(ctx))
+
+		status := recorder.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		if isTeacherMutation(r) && status < http.StatusBadRequest {
+			actorID, actorRole := auditActor(t)
+			go auditEventWithDB(
+				context.Background(), db.Pool,
+				actorID.String(), actorRole,
+				"teacher.http."+strings.ToLower(r.Method),
+				"teacher_api", r.URL.Path,
+			)
+		}
 	})
 }
 
@@ -146,17 +181,12 @@ func auditActor(t teacherCtx) (uuid.UUID, string) {
 	return t.ID, t.Role
 }
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
-// writeJSON writes the standard {"data": v} envelope.
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{"data": v})
 }
 
-// auditEvent inserts a row into audit_events. Errors are only logged so that a
-// missing or misconfigured audit table never breaks the happy path.
 func auditEvent(ctx context.Context, actorID, actorRole, action, targetType, targetID string) {
 	auditEventWithDB(ctx, db.Pool, actorID, actorRole, action, targetType, targetID)
 }
@@ -176,9 +206,6 @@ func auditEventWithDB(
 	}
 }
 
-// deviceOwned returns true when the teacher (or dev) may manage this device.
-// For dev accounts this is always true; for teachers it checks that the
-// device's student was created by the teacher.
 func deviceOwned(ctx context.Context, pool db.DB, deviceID uuid.UUID, t teacherCtx) (bool, error) {
 	if t.Role == "dev" {
 		return true, nil
@@ -197,7 +224,6 @@ func deviceOwned(ctx context.Context, pool db.DB, deviceID uuid.UUID, t teacherC
 	return createdBy == t.ID, nil
 }
 
-// scanner is the common interface shared by pgx.Row and pgx.Rows.
 type scanner interface {
 	Scan(dest ...any) error
 }
