@@ -51,10 +51,26 @@ publish_runtime_status() {
   local configured=false
   [[ ${#missing[@]} -eq 0 ]] && configured=true
 
+  local scheduler_enabled=${BACKUP_SCHEDULER_ENABLED:-false}
+  local watchdog_enabled=${BACKUP_WATCHDOG_ENABLED:-false}
+  local request_worker_enabled=${BACKUP_REQUEST_WORKER_ENABLED:-false}
+  [[ "$scheduler_enabled" == true ]] || scheduler_enabled=false
+  [[ "$watchdog_enabled" == true ]] || watchdog_enabled=false
+  [[ "$request_worker_enabled" == true ]] || request_worker_enabled=false
+
   local details details_sql
   details=$(printf '%s\n' "${missing[@]:-}" | jq -Rsc \
     --argjson configured "$configured" \
-    'split("\n") | map(select(length > 0)) as $missing | {configured:$configured, missing_configuration:$missing}')
+    --argjson scheduler_enabled "$scheduler_enabled" \
+    --argjson watchdog_enabled "$watchdog_enabled" \
+    --argjson request_worker_enabled "$request_worker_enabled" \
+    'split("\n") | map(select(length > 0)) as $missing | {
+      configured:$configured,
+      missing_configuration:$missing,
+      scheduler_enabled:$scheduler_enabled,
+      watchdog_enabled:$watchdog_enabled,
+      request_worker_enabled:$request_worker_enabled
+    }')
   details_sql=$(sql_literal "$details")
   psql_app --command "
     INSERT INTO system_settings (key, value, updated_at)
