@@ -1,7 +1,7 @@
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
@@ -163,7 +163,10 @@ async def get_backup_status(
         if isinstance(raw_missing, list)
         else []
     )
-    worker_last_seen_at = runtime.updated_at if runtime is not None else None
+    worker_last_seen_at = cast(
+        datetime | None,
+        runtime.updated_at if runtime is not None else None,
+    )
     worker_online = bool(
         worker_last_seen_at is not None
         and now - worker_last_seen_at.astimezone(UTC) <= _RUNTIME_ONLINE_WINDOW
