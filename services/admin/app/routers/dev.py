@@ -1,4 +1,5 @@
 import logging
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
@@ -19,7 +20,7 @@ from app.core.login_identity import (
 from app.core.permissions import require_dev
 from app.core.security import hash_password
 from app.database import get_session
-from app.models.block_rule import BlockRule
+from app.models.audit_event import AuditEvent
 from app.models.device import Device
 from app.models.enrollment_token import EnrollmentToken
 from app.models.user import User
@@ -27,9 +28,6 @@ from app.schemas import DataResponse
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/dev", tags=["dev"])
-
-
-# ── Metrics schemas ────────────────────────────────────────────────────────
 
 
 class DNSMetrics(BaseModel):
@@ -57,9 +55,6 @@ class MetricsResponse(BaseModel):
     upstream: str = ""
 
 
-# ── Metrics endpoint ───────────────────────────────────────────────────────
-
-
 @router.get("/metrics", response_model=DataResponse[MetricsResponse])
 @limiter.limit("30/minute")
 async def get_metrics(
@@ -73,7 +68,6 @@ async def get_metrics(
     dns_metrics = DNSMetrics()
     upstream_url = _settings.DNS_PLUGIN_URL
 
-    # Fetch DNS plugin metrics
     try:
         async with httpx.AsyncClient(timeout=3.0) as client:
             resp = await client.get(f"{upstream_url}/metrics")
@@ -89,7 +83,6 @@ async def get_metrics(
     except (httpx.HTTPError, ValueError) as exc:
         logger.warning("Failed to fetch DNS metrics: %s", exc)
 
-    # Backend metrics
     now = datetime.now(UTC)
     last_24h = now - timedelta(hours=24)
 
@@ -118,8 +111,6 @@ async def get_metrics(
     )
     open_alerts = alerts_result.scalar_one()
 
-    from app.models.enrollment_token import EnrollmentToken
-
     logins_result = await session.execute(
         select(func.count())
         .select_from(EnrollmentToken)
@@ -127,19 +118,17 @@ async def get_metrics(
     )
     recent_logins = logins_result.scalar_one()
 
-    backend_metrics = BackendMetrics(
-        total_devices=total_devices,
-        active_devices=active_devices,
-        total_students=total_students,
-        total_teachers=total_teachers,
-        open_alerts=open_alerts,
-        recent_logins=recent_logins,
-    )
-
     return DataResponse(
         data=MetricsResponse(
             dns=dns_metrics,
-            backend=backend_metrics,
+            backend=BackendMetrics(
+                total_devices=total_devices,
+                active_devices=active_devices,
+                total_students=total_students,
+                total_teachers=total_teachers,
+                open_alerts=open_alerts,
+                recent_logins=recent_logins,
+            ),
             upstream=upstream_url,
         )
     )
@@ -153,9 +142,6 @@ class UserSummary(BaseModel):
     surname: str | None
     role: str
     is_active: bool
-
-
-# ── Schemas ───────────────────────────────────────────────────────────────────
 
 
 class TeacherCreate(BaseModel):
@@ -183,12 +169,9 @@ class TeacherRead(BaseModel):
 
 
 class ActivityItem(BaseModel):
-    type: str  # 'student_created' | 'token_issued' | 'block_added'
+    type: str
     description: str
     at: datetime
-
-
-# ── Helpers ───────────────────────────────────────────────────────────────────
 
 
 async def _get_teacher(
@@ -209,7 +192,89 @@ async def _get_teacher(
     return teacher
 
 
-# ── Routes ────────────────────────────────────────────────────────────────────
+def _short_id(value: str) -> str:
+    return value[:8]
+
+
+def _activity_from_http(event: AuditEvent) -> ActivityItem:
+    path = event.target_id or ""
+    method = event.action.removeprefix("teacher.http.").upper()
+    parts = [part for part in path.split("/") if part]
+    description: str
+    activity_type = "audit"
+
+    if path == "/api/teacher/students" and method == "POST":
+        activity_type, description = "student_created", "Created a student"
+    elif re.fullmatch(r"/api/teacher/students/[^/]+", path):
+        student = _short_id(parts[-1])
+        if method == "PUT":
+            activity_type, description = "student_updated", f"Updated student {student}"
+        elif method == "DELETE":
+            activity_type, description = "student_deleted", f"Deactivated student {student}"
+        else:
+            description = f"{method} {path}"
+    elif re.fullmatch(r"/api/teacher/students/[^/]+/purge", path):
+        activity_type, description = "student_purged", f"Purged student {_short_id(parts[-2])}"
+    elif path == "/api/teacher/tokens" and method == "POST":
+        activity_type, description = "token_issued", "Issued an enrollment token"
+    elif re.fullmatch(r"/api/teacher/tokens/[^/]+", path) and method == "DELETE":
+        activity_type, description = "token_revoked", "Revoked an enrollment token"
+    elif path == "/api/teacher/schedules" and method == "POST":
+        activity_type, description = "schedule_created", "Created a schedule"
+    elif re.fullmatch(r"/api/teacher/schedules/[^/]+", path):
+        if method == "PUT":
+            activity_type, description = "schedule_updated", "Updated a schedule"
+        elif method == "DELETE":
+            activity_type, description = "schedule_deleted", "Deleted a schedule"
+        else:
+            description = f"{method} {path}"
+    elif path == "/api/teacher/lock-image" and method == "POST":
+        activity_type, description = "lock_image_uploaded", "Uploaded a lock-screen image"
+    elif re.fullmatch(r"/api/teacher/devices/[^/]+", path):
+        device = _short_id(parts[-1])
+        if method == "PUT":
+            activity_type, description = "device_updated", f"Updated device {device}"
+        elif method == "DELETE":
+            activity_type, description = "device_removed", f"Removed device {device}"
+        else:
+            description = f"{method} {path}"
+    elif re.fullmatch(r"/api/teacher/devices/[^/]+/purge", path):
+        activity_type, description = "device_purged", f"Purged device {_short_id(parts[-2])}"
+    elif re.fullmatch(r"/api/teacher/devices/[^/]+/lock", path):
+        activity_type, description = "device_locked", f"Locked device {_short_id(parts[-2])}"
+    elif re.fullmatch(r"/api/teacher/devices/[^/]+/unlock", path):
+        activity_type, description = "device_unlocked", f"Unlocked device {_short_id(parts[-2])}"
+    elif "/ios/refresh" in path:
+        activity_type, description = "ios_refreshed", "Requested an iOS device-status refresh"
+    elif "/ios/apps/refresh" in path:
+        activity_type, description = "ios_apps_refreshed", "Requested an iOS app inventory refresh"
+    elif "/ios/reconcile" in path:
+        activity_type, description = "ios_reconciled", "Reconciled iOS management profiles"
+    elif "/ios/native-app/install" in path:
+        activity_type, description = "ios_app_installed", "Requested iOS Vidi app installation"
+    elif "/ios/native-app/rotate-credential" in path:
+        activity_type, description = "ios_credential_rotated", "Rotated the iOS native-app credential"
+    elif path.endswith("/screen-time/requests"):
+        activity_type, description = "screen_time_requested", "Requested fresh Screen Time data"
+    elif path == "/api/teacher/blocks" and method == "POST":
+        activity_type, description = "domain_rule_added", "Added or updated a domain rule"
+    elif re.fullmatch(r"/api/teacher/blocks/[^/]+", path) and method == "DELETE":
+        activity_type, description = "domain_rule_removed", "Removed a domain rule"
+    elif path == "/api/teacher/app-blocking/rules" and method == "PUT":
+        activity_type, description = "app_rule_updated", "Changed an app-blocking rule"
+    elif path.startswith("/api/teacher/categories/") and method == "PUT":
+        activity_type = "category_policy_updated"
+        description = f"Changed category policy for {parts[-1]}"
+    elif path.startswith("/api/teacher/alerts/") and method == "PUT":
+        activity_type, description = "alert_updated", "Acknowledged or resolved an alert"
+    elif path == "/api/teacher/maintenance" and method == "POST":
+        activity_type, description = "maintenance_updated", "Changed a maintenance setting"
+    elif path == "/api/teacher/android-update-policy" and method == "PUT":
+        activity_type, description = "android_update_policy_updated", "Changed Android update policy"
+    else:
+        description = f"{method} {path}"
+
+    return ActivityItem(type=activity_type, description=description, at=event.created_at)
 
 
 @router.get("/users", response_model=DataResponse[list[UserSummary]])
@@ -219,7 +284,6 @@ async def list_users(
     dev: Annotated[User, Depends(require_dev)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[list[UserSummary]]:
-    """All non-dev users, for the impersonation picker."""
     result = await session.execute(
         select(User).where(User.role != "dev").order_by(User.role, User.name)
     )
@@ -234,7 +298,6 @@ async def list_teachers(
     dev: Annotated[User, Depends(require_dev)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[list[TeacherRead]]:
-    # Count students per teacher in one query
     counts_result = await session.execute(
         select(User.created_by, func.count(User.id))
         .where(User.role == "student", User.created_by.isnot(None))
@@ -321,11 +384,7 @@ async def update_teacher(
     teacher = await _get_teacher(teacher_id, dev.id, session)
 
     if body.name is not None:
-        await ensure_login_name_available(
-            session,
-            body.name,
-            exclude_user_id=teacher.id,
-        )
+        await ensure_login_name_available(session, body.name, exclude_user_id=teacher.id)
         teacher.name = normalize_login_name(body.name)
     if body.surname is not None:
         teacher.surname = body.surname
@@ -335,9 +394,7 @@ async def update_teacher(
     if body.is_active is not None:
         if body.is_active and not teacher.is_active:
             await ensure_login_name_available(
-                session,
-                teacher.name or "",
-                exclude_user_id=teacher.id,
+                session, teacher.name or "", exclude_user_id=teacher.id
             )
         teacher.is_active = body.is_active
         if not body.is_active:
@@ -374,7 +431,6 @@ async def update_teacher(
     )
 
 
-# noinspection PyTypeChecker
 @router.delete("/teachers/{teacher_id}", response_model=DataResponse[None])
 @limiter.limit("100/minute")
 async def delete_teacher(
@@ -387,9 +443,6 @@ async def delete_teacher(
     teacher.is_active = False
     teacher.auth_version += 1
     teacher.fcm_token = None
-    # Users are soft-deleted in Vidi. Detaching the teacher from the creating
-    # dev account removes it from teacher management while preserving all
-    # historical foreign-key references (students, devices, blocks, audits).
     teacher.created_by = None
     await session.execute(
         update(EnrollmentToken)
@@ -422,66 +475,17 @@ async def get_teacher_activity(
     dev: Annotated[User, Depends(require_dev)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[list[ActivityItem]]:
+    """Return the teacher's immutable state-changing API audit trail."""
     await _get_teacher(teacher_id, dev.id, session)
 
-    events: list[ActivityItem] = []
-
-    # Students created
-    students_result = await session.execute(
-        select(User.name, User.surname, User.created_at)
-        .where(User.role == "student", User.created_by == teacher_id)
-        .order_by(User.created_at.desc())
+    result = await session.execute(
+        select(AuditEvent)
+        .where(
+            AuditEvent.actor_id == str(teacher_id),
+            AuditEvent.action.like("teacher.http.%"),
+        )
+        .order_by(AuditEvent.created_at.desc())
         .limit(200)
     )
-    for name, surname, created_at in students_result.all():
-        display = " ".join(p for p in [name, surname] if p) or "(unnamed)"
-        events.append(
-            ActivityItem(
-                type="student_created",
-                description=f"Created student {display}",
-                at=created_at,
-            )
-        )
-
-    # Enrollment tokens issued — use created_at for the issue timestamp
-    tokens_result = await session.execute(
-        select(EnrollmentToken.created_at, User.name, User.surname)
-        .join(User, User.id == EnrollmentToken.student_id)
-        .where(EnrollmentToken.created_by == teacher_id)
-        .order_by(EnrollmentToken.created_at.desc())
-        .limit(200)
-    )
-    for issued_at, name, surname in tokens_result.all():
-        display = " ".join(p for p in [name, surname] if p) or "(unnamed)"
-        events.append(
-            ActivityItem(
-                type="token_issued",
-                description=f"Issued enrollment token for {display}",
-                at=issued_at,
-            )
-        )
-
-    # Block rules added
-    blocks_result = await session.execute(
-        select(BlockRule.domain, BlockRule.created_at, User.name, User.surname)
-        .outerjoin(User, User.id == BlockRule.student_id)
-        .where(BlockRule.created_by == teacher_id)
-        .order_by(BlockRule.created_at.desc())
-        .limit(200)
-    )
-    for domain, created_at, name, surname in blocks_result.all():
-        if name or surname:
-            target = " ".join(p for p in [name, surname] if p)
-            desc = f"Blocked {domain} for {target}"
-        else:
-            desc = f"Blocked {domain} globally"
-        events.append(
-            ActivityItem(
-                type="block_added",
-                description=desc,
-                at=created_at,
-            )
-        )
-
-    events.sort(key=lambda e: e.at, reverse=True)
-    return DataResponse(data=events[:200])
+    events = result.scalars().all()
+    return DataResponse(data=[_activity_from_http(event) for event in events])
