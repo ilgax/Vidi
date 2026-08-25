@@ -1,0 +1,12 @@
+[Unit]
+Description=Check for queued Vidi manual backup requests
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+Persistent=true
+AccuracySec=15s
+Unit=vidi-backup-request.service
+
+[Install]
+WantedBy=timers.target
