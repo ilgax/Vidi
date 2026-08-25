@@ -6,7 +6,7 @@ After=docker.service
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/vidi
-Environment=VIDI_DEPLOYMENT_ENV_FILE=/opt/vidi/.deploy/image-tag.env
 ExecStartPre=/usr/bin/test -s /opt/vidi/.deploy/image-tag.env
-ExecStart=/usr/bin/bash /opt/vidi/deploy/backup-watchdog.sh
+ExecStartPre=/usr/bin/test -s /opt/vidi/.deploy/active-release
+ExecStart=/usr/bin/bash /opt/vidi/deploy/run-backup.sh freshness 64800
 TimeoutStartSec=5min
