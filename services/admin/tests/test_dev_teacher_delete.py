@@ -39,7 +39,7 @@ def test_dev_can_delete_teacher_account(client, mock_session):
     response = client.delete(f"/api/dev/teachers/{teacher.id}")
 
     assert response.status_code == status.HTTP_200_OK
-    assert response.json() == {"data": None}
+    assert response.json() == {"data": None, "error": None}
     assert teacher.is_active is False
     assert teacher.auth_version == 1
     assert teacher.fcm_token is None
