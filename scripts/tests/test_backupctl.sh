@@ -114,7 +114,7 @@ done
 
 grep -Fq 'backup-dispatch scheduled' "$ROOT/deploy/run-backup.sh" || fail "scheduled backups do not use audited dispatcher"
 grep -Fq 'backup-dispatch requested' "$ROOT/deploy/run-backup.sh" || fail "manual backups do not use audited dispatcher"
-grep -Fq 'VIDI_RELEASE=$release' "$ROOT/deploy/run-backup.sh" || fail "backup release is not derived from active deployment"
+grep -Fq "VIDI_RELEASE=\$release" "$ROOT/deploy/run-backup.sh" || fail "backup release is not derived from active deployment"
 grep -Fq "'backup_runtime'" "$ROOT/scripts/backup-dispatch" || fail "backup worker heartbeat is not persisted"
 grep -Fq 'backup.requested' "$ROOT/scripts/backup-dispatch" || fail "manual backup queue is not consumed"
 grep -Fq 'backup.succeeded' "$ROOT/scripts/backup-dispatch" || fail "successful backup event is not recorded"
