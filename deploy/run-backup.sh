@@ -16,6 +16,19 @@ if [[ ! -s .deploy/active-release ]]; then
 fi
 
 release=$(<.deploy/active-release)
+unit_enabled() {
+  local unit=$1
+  if command -v systemctl >/dev/null 2>&1 && systemctl is-enabled --quiet "$unit" 2>/dev/null; then
+    printf 'true'
+  else
+    printf 'false'
+  fi
+}
+
+scheduler_enabled=$(unit_enabled vidi-backup.timer)
+watchdog_enabled=$(unit_enabled vidi-backup-watchdog.timer)
+request_worker_enabled=$(unit_enabled vidi-backup-request.timer)
+
 case "$mode" in
   scheduled)
     command=(backup-dispatch scheduled)
@@ -38,4 +51,7 @@ exec docker compose \
   --profile backup \
   run --rm \
   -e "VIDI_RELEASE=$release" \
+  -e "BACKUP_SCHEDULER_ENABLED=$scheduler_enabled" \
+  -e "BACKUP_WATCHDOG_ENABLED=$watchdog_enabled" \
+  -e "BACKUP_REQUEST_WORKER_ENABLED=$request_worker_enabled" \
   backup "${command[@]}"
