@@ -74,34 +74,58 @@ persist_db_revision() {
 
 install_backup_runtime() {
   local backup_image="ghcr.io/ilgax/vidi-backup:${VIDI_IMAGE_TAG:?VIDI_IMAGE_TAG is required}"
-  local container_id installer
-  installer=$(mktemp)
-  container_id=$(docker create --entrypoint /bin/true "$backup_image")
+  local runtime_helper=/usr/local/sbin/vidi-install-backup-runtime
+
+  if [[ ${EUID:-$(id -u)} -eq 0 && -x "$runtime_helper" ]]; then
+    "$runtime_helper"
+    return
+  fi
+  if [[ -x "$runtime_helper" ]] \
+    && command -v sudo >/dev/null 2>&1 \
+    && sudo -n -l "$runtime_helper" >/dev/null 2>&1; then
+    sudo -n "$runtime_helper"
+    return
+  fi
+
+  # Bootstrap the fixed root-owned helper once. The deploy account already has
+  # rootful Docker access, so this does not expand its effective privilege. The
+  # bootstrap installs a sudoers rule for only /usr/local/sbin/vidi-install-backup-runtime;
+  # subsequent releases use that narrow command instead of this fallback.
+  local container_id temp_dir installer packaged_helper deploy_user
+  container_id=""
+  temp_dir=$(mktemp -d)
+  installer="$temp_dir/install-production-backup-runtime"
+  packaged_helper="$temp_dir/vidi-install-backup-runtime"
+  deploy_user=""
+  if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
+    deploy_user=$(id -un)
+  fi
+
   cleanup_backup_runtime_extract() {
-    rm -f "$installer"
+    rm -rf "$temp_dir"
     if [[ -n "${container_id:-}" ]]; then
       docker rm -f "$container_id" >/dev/null 2>&1 || true
     fi
   }
   trap cleanup_backup_runtime_extract RETURN
 
+  container_id=$(docker create --entrypoint /bin/true "$backup_image")
   docker cp \
     "$container_id:/usr/local/share/vidi/install-production-backup-runtime" \
     "$installer"
+  docker cp \
+    "$container_id:/usr/local/share/vidi/vidi-install-backup-runtime" \
+    "$packaged_helper"
   test -s "$installer"
-  chmod 0755 "$installer"
+  test -s "$packaged_helper"
+  chmod 0500 "$installer"
+  chmod 0555 "$packaged_helper"
 
   if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
     "$installer" "$release"
   elif command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
-    sudo -n "$installer" "$release"
+    sudo -n /usr/bin/env "VIDI_DEPLOY_USER=$deploy_user" "$installer" "$release"
   else
-    # The production deploy account already has access to the rootful Docker
-    # daemon. Use the immutable release backup image as a one-shot privilege
-    # bridge rather than requiring an interactive sudo password. nsenter joins
-    # PID 1's host namespaces/root so systemctl operates on the host, not the
-    # temporary container. No Docker socket or host namespace is exposed to any
-    # long-running Vidi service.
     docker run --rm \
       --privileged \
       --pid=host \
@@ -115,7 +139,7 @@ install_backup_runtime() {
       --pid \
       --root=/proc/1/root \
       -- \
-      "$installer" "$release"
+      /usr/bin/env "VIDI_DEPLOY_USER=$deploy_user" "$installer" "$release"
   fi
 
   cleanup_backup_runtime_extract
