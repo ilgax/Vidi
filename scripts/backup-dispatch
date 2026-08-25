@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+mode=${1:-scheduled}
+shift || true
+
+log() {
+  printf '{"time":"%s","event":"dispatch","message":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"
+}
+
+psql_app() {
+  PGPASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required} psql \
+    --host "${POSTGRES_HOST:-postgres}" \
+    --port "${POSTGRES_PORT:-5432}" \
+    --username "${POSTGRES_USER:?POSTGRES_USER is required}" \
+    --dbname "${POSTGRES_DB:?POSTGRES_DB is required}" \
+    --no-psqlrc --set ON_ERROR_STOP=1 "$@"
+}
+
+sql_literal() {
+  local value=${1//\'/\'\'}
+  printf "'%s'" "$value"
+}
+
+record_event() {
+  local action=$1 request_id=$2 details=$3
+  local action_sql request_sql details_sql
+  action_sql=$(sql_literal "$action")
+  request_sql=$(sql_literal "$request_id")
+  details_sql=$(sql_literal "$details")
+  psql_app --command "INSERT INTO audit_events (id, actor_id, actor_role, action, target_type, target_id, details, created_at) VALUES (gen_random_uuid(), 'system', 'system', ${action_sql}, 'backup', ${request_sql}, ${details_sql}, now())" >/dev/null
+}
+
+next_request() {
+  psql_app --tuples-only --no-align --command "
+    SELECT requested.target_id
+    FROM audit_events requested
+    WHERE requested.action = 'backup.requested'
+      AND NOT EXISTS (
+        SELECT 1 FROM audit_events started
+        WHERE started.action = 'backup.started'
+          AND started.target_id = requested.target_id
+      )
+    ORDER BY requested.created_at
+    LIMIT 1
+  " | tr -d '[:space:]'
+}
+
+request_id=""
+trigger="scheduled"
+case "$mode" in
+  scheduled)
+    request_id=$(psql_app --tuples-only --no-align --command "SELECT gen_random_uuid()" | tr -d '[:space:]')
+    ;;
+  requested)
+    request_id=$(next_request)
+    trigger="manual"
+    if [[ -z "$request_id" ]]; then
+      log "no queued manual backup request"
+      exit 0
+    fi
+    ;;
+  *)
+    echo "usage: backup-dispatch [scheduled|requested]" >&2
+    exit 64
+    ;;
+esac
+
+record_event "backup.started" "$request_id" "{\"trigger\":\"$trigger\"}"
+log "starting $trigger backup $request_id"
+
+set +e
+backupctl create "$@"
+rc=$?
+set -e
+
+if [[ $rc -eq 0 ]]; then
+  snapshot_key=""
+  if [[ -s "${BACKUP_LAST_SUCCESS_FILE:-/var/lib/vidi-backup/last-success}" ]]; then
+    snapshot_key=$(sed -n '2p' "${BACKUP_LAST_SUCCESS_FILE:-/var/lib/vidi-backup/last-success}")
+  fi
+  details=$(jq -cn --arg trigger "$trigger" --arg snapshot_key "$snapshot_key" '{trigger:$trigger,snapshot_key:$snapshot_key}')
+  record_event "backup.succeeded" "$request_id" "$details"
+  log "backup $request_id succeeded"
+  exit 0
+fi
+
+record_event "backup.failed" "$request_id" "{\"trigger\":\"$trigger\",\"exit_code\":$rc}"
+log "backup $request_id failed with exit code $rc"
+exit "$rc"
