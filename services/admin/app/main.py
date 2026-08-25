@@ -38,8 +38,6 @@ from app.routers import (
 )
 from app.schemas import DataResponse
 
-# ── Sentry ────────────────────────────────────────────────────────────────────
-
 logger = logging.getLogger(__name__)
 
 sentry_sdk.init(
@@ -65,11 +63,7 @@ if os.environ.get("SENTRY_DSN"):
 else:
     logger.info("Sentry disabled: SENTRY_DSN not set")
 
-
 access_logger = logging.getLogger("vidi.access")
-
-
-# ── Middleware ────────────────────────────────────────────────────────────────
 
 
 class RequestIDMiddleware:
@@ -106,7 +100,6 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
         response = await call_next(request)
         duration_ms = (time.monotonic() - start) * 1000
 
-        # Sliding session: refresh token if it expires within 1 hour
         auth = request.headers.get("authorization", "")
         auth_user = getattr(request.state, "auth_user", None)
         if auth.startswith("Bearer ") and auth_user is not None:
@@ -119,10 +112,6 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
             if new_token:
                 response.headers["X-New-Token"] = new_token
 
-        # Audit at the API boundary so every current and future successful
-        # teacher mutation is covered even if a route forgets an explicit
-        # audit() call. GET/HEAD/OPTIONS remain ordinary access logs, not
-        # teacher activity events.
         if (
             request.url.path.startswith("/api/teacher/")
             and request.method in {"POST", "PUT", "PATCH", "DELETE"}
@@ -170,9 +159,6 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
         return response
 
 
-# ── Startup ────────────────────────────────────────────────────────────────────
-
-
 async def _seed_dev_account() -> User:
     async with async_session_factory() as session:
         result = await session.execute(select(User).where(User.role == "dev"))
@@ -206,8 +192,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await engine.dispose()
     logger.info("Backend shutting down")
 
-
-# ── App ───────────────────────────────────────────────────────────────────────
 
 app = FastAPI(
     title="Vidi",
@@ -243,8 +227,6 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
 app.add_exception_handler(RequestValidationError, validation_exception_handler)  # type: ignore[arg-type]
 app.add_exception_handler(Exception, global_exception_handler)  # type: ignore[arg-type]
 
-# Order matters: RequestIDMiddleware first so request_id is in scope
-# before AccessLogMiddleware records it.
 app.add_middleware(RequestIDMiddleware)
 app.add_middleware(AccessLogMiddleware)
 
