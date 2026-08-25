@@ -23,7 +23,7 @@
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
-            <tr v-for="t in paged" :key="t.id" 
+            <tr v-for="t in paged" :key="t.id"
                 class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
                 :class="!t.is_active ? 'opacity-60 grayscale-[30%]' : ''">
               <td class="px-5 py-3 font-medium text-slate-900 dark:text-slate-100">{{ displayName(t) }}</td>
@@ -40,6 +40,7 @@
                 <button @click="toggleActive(t)" class="text-xs font-medium transition-colors" :class="t.is_active ? 'text-amber-600 hover:text-amber-800 dark:text-amber-500 dark:hover:text-amber-400' : 'text-emerald-600 hover:text-emerald-800 dark:text-emerald-500 dark:hover:text-emerald-400'">
                   {{ t.is_active ? $t('btn.disable') : $t('btn.enable') }}
                 </button>
+                <button @click="deleteTeacher(t)" class="text-xs font-medium text-rose-600 hover:text-rose-800 dark:text-rose-400 dark:hover:text-rose-300 transition-colors">{{ $t('btn.delete') }}</button>
               </td>
             </tr>
           </tbody>
@@ -317,6 +318,16 @@ async function toggleActive(teacher: Teacher) {
     await load()
   } catch (e: any) {
     toast.add(t('teachers.script.err_toggle'))
+  }
+}
+
+async function deleteTeacher(teacher: Teacher) {
+  if (!(await confirm.show(`${t('btn.delete')} ${displayName(teacher)}?`))) return
+  try {
+    await api.delete(`/dev/teachers/${teacher.id}`)
+    await load()
+  } catch (e: any) {
+    toast.add(t('app.request_failed'))
   }
 }
 
