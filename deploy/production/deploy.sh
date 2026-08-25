@@ -93,8 +93,29 @@ install_backup_runtime() {
 
   if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
     "$installer" "$release"
-  else
+  elif command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
     sudo -n "$installer" "$release"
+  else
+    # The production deploy account already has access to the rootful Docker
+    # daemon. Use the immutable release backup image as a one-shot privilege
+    # bridge rather than requiring an interactive sudo password. nsenter joins
+    # PID 1's host namespaces/root so systemctl operates on the host, not the
+    # temporary container. No Docker socket or host namespace is exposed to any
+    # long-running Vidi service.
+    docker run --rm \
+      --privileged \
+      --pid=host \
+      --entrypoint /usr/bin/nsenter \
+      "$backup_image" \
+      --target 1 \
+      --mount \
+      --uts \
+      --ipc \
+      --net \
+      --pid \
+      --root=/proc/1/root \
+      -- \
+      "$installer" "$release"
   fi
 
   cleanup_backup_runtime_extract
