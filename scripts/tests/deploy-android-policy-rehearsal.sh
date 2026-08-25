@@ -35,6 +35,32 @@ if [[ "$*" == *"jsonb_each"* || "$*" == *"system_settings"* || "$*" == *"to_json
   exit 91
 fi
 
+case "${1:-}" in
+  create)
+    echo "fake-backup-runtime-container"
+    exit 0
+    ;;
+  cp)
+    source_path=${2:?source path required}
+    destination=${3:?destination required}
+    if [[ "$source_path" != "fake-backup-runtime-container:/usr/local/share/vidi/install-production-backup-runtime" ]]; then
+      echo "unexpected backup runtime extraction path: $source_path" >&2
+      exit 92
+    fi
+    cat >"$destination" <<'INSTALLER'
+#!/usr/bin/env bash
+set -euo pipefail
+release=${1:?release required}
+[[ "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+INSTALLER
+    chmod +x "$destination"
+    exit 0
+    ;;
+  rm)
+    exit 0
+    ;;
+esac
+
 case "$*" in
   *"exec -T postgres"*)
     cat "$REHEARSAL_DB_STATE"
@@ -45,27 +71,6 @@ case "$*" in
 esac
 EOF
 
-# Production downloads the backup runtime installer from the immutable release.
-# The rehearsal must stay offline, so model only that installer contract here.
-cat >"$fake_bin/curl" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-output=""
-while (($#)); do
-  case "$1" in
-    -o)
-      output=$2
-      shift 2
-      ;;
-    *)
-      shift
-      ;;
-  esac
-done
-[[ -n "$output" ]]
-printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' ': "${1:?release required}"' >"$output"
-EOF
-
 cat >"$fake_bin/sudo" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -73,7 +78,7 @@ set -euo pipefail
 exec "$@"
 EOF
 
-chmod +x "$fake_bin/docker" "$fake_bin/flock" "$fake_bin/curl" "$fake_bin/sudo"
+chmod +x "$fake_bin/docker" "$fake_bin/flock" "$fake_bin/sudo"
 
 # The legacy readiness variable is deliberately supplied here: deploy.sh must
 # ignore it because Android metadata is no longer part of application deploy.
@@ -103,6 +108,14 @@ if grep -Eq 'jsonb_each|system_settings|to_json\(|ANDROID_LATEST' "$command_log"
 fi
 if grep -Fq 'ANDROID_LATEST_POLICY_READY' "$repo_dir/deploy/production/deploy.sh"; then
   echo "deploy.sh still inspects the removed Android readiness variable" >&2
+  exit 1
+fi
+if ! grep -Fq 'docker create --entrypoint /bin/true ghcr.io/ilgax/vidi-backup:1.2.3' "$command_log"; then
+  echo "deploy.sh did not extract backup runtime from the release backup image" >&2
+  exit 1
+fi
+if ! grep -Fq 'docker cp fake-backup-runtime-container:/usr/local/share/vidi/install-production-backup-runtime' "$command_log"; then
+  echo "deploy.sh did not copy the packaged backup runtime installer" >&2
   exit 1
 fi
 
