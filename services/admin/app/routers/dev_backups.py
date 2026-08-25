@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,6 +28,7 @@ _BACKUP_ACTIONS = {
 _RUNTIME_KEY = "backup_runtime"
 _RUNTIME_ONLINE_WINDOW = timedelta(minutes=3)
 _FRESHNESS_LIMIT = timedelta(hours=7)
+_RUNNING_WINDOW = timedelta(hours=2)
 _SCHEDULE_HOURS_UTC = (0, 6, 12, 18)
 
 
@@ -36,7 +37,10 @@ class BackupStatus(BaseModel):
     configured: bool = False
     worker_online: bool = False
     worker_last_seen_at: datetime | None = None
-    missing_configuration: list[str] = []
+    scheduler_enabled: bool = False
+    watchdog_enabled: bool = False
+    request_worker_enabled: bool = False
+    missing_configuration: list[str] = Field(default_factory=list)
     latest_success_at: datetime | None = None
     latest_snapshot_key: str | None = None
     latest_success_trigger: str | None = None
@@ -76,7 +80,7 @@ def _next_scheduled_at(now: datetime) -> datetime:
     return tomorrow.replace(hour=0, minute=15, second=0, microsecond=0)
 
 
-def _event_state(events: list[AuditEvent]) -> tuple[int, bool]:
+def _event_state(events: list[AuditEvent], now: datetime) -> tuple[int, bool]:
     started_ids = {
         event.target_id
         for event in events
@@ -98,6 +102,7 @@ def _event_state(events: list[AuditEvent]) -> tuple[int, bool]:
         event.action == "backup.started"
         and event.target_id
         and event.target_id not in terminal_ids
+        and now - event.created_at.astimezone(UTC) <= _RUNNING_WINDOW
         for event in events
     )
     return queued, running
@@ -120,6 +125,12 @@ async def _runtime_setting(session: AsyncSession) -> SystemSetting | None:
     return result.scalar_one_or_none()
 
 
+def _runtime_value(runtime: SystemSetting | None) -> dict[str, Any]:
+    if runtime is None or not isinstance(runtime.value, dict):
+        return {}
+    return runtime.value
+
+
 @router.get("", response_model=DataResponse[BackupStatus])
 @limiter.limit("60/minute")
 async def get_backup_status(
@@ -139,10 +150,13 @@ async def get_backup_status(
     latest_failure = next(
         (event for event in events if event.action == "backup.failed"), None
     )
-    queued, running = _event_state(events)
+    queued, running = _event_state(events, now)
 
-    runtime_value = runtime.value if runtime is not None and isinstance(runtime.value, dict) else {}
+    runtime_value = _runtime_value(runtime)
     configured = bool(runtime_value.get("configured", False))
+    scheduler_enabled = bool(runtime_value.get("scheduler_enabled", False))
+    watchdog_enabled = bool(runtime_value.get("watchdog_enabled", False))
+    request_worker_enabled = bool(runtime_value.get("request_worker_enabled", False))
     raw_missing = runtime_value.get("missing_configuration", [])
     missing_configuration = (
         [str(item) for item in raw_missing if str(item)]
@@ -178,6 +192,9 @@ async def get_backup_status(
     healthy = bool(
         configured
         and worker_online
+        and scheduler_enabled
+        and watchdog_enabled
+        and request_worker_enabled
         and freshness_seconds is not None
         and freshness_seconds <= int(_FRESHNESS_LIMIT.total_seconds())
     )
@@ -188,6 +205,9 @@ async def get_backup_status(
             configured=configured,
             worker_online=worker_online,
             worker_last_seen_at=worker_last_seen_at,
+            scheduler_enabled=scheduler_enabled,
+            watchdog_enabled=watchdog_enabled,
+            request_worker_enabled=request_worker_enabled,
             missing_configuration=missing_configuration,
             latest_success_at=latest_success.created_at if latest_success else None,
             latest_snapshot_key=latest_snapshot_key,
@@ -215,8 +235,9 @@ async def request_backup(
     dev: Annotated[User, Depends(require_dev)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[BackupRequestResponse]:
+    now = datetime.now(UTC)
     events = await _recent_events(session)
-    queued, running = _event_state(events)
+    queued, running = _event_state(events, now)
     if running:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -229,17 +250,16 @@ async def request_backup(
         )
 
     runtime = await _runtime_setting(session)
-    runtime_value = runtime.value if runtime is not None and isinstance(runtime.value, dict) else {}
-    now = datetime.now(UTC)
+    runtime_value = _runtime_value(runtime)
     worker_online = bool(
         runtime is not None
         and runtime.updated_at is not None
         and now - runtime.updated_at.astimezone(UTC) <= _RUNTIME_ONLINE_WINDOW
     )
-    if not worker_online:
+    if not worker_online or not bool(runtime_value.get("request_worker_enabled", False)):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The backup worker is offline",
+            detail="The backup request worker is offline",
         )
 
     configured = bool(runtime_value.get("configured", False))
