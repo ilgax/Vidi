@@ -7,28 +7,32 @@ if [[ ! "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   exit 64
 fi
 
-base="https://raw.githubusercontent.com/ilgax/Vidi/${release}"
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+repo_root=${VIDI_ROOT:-/opt/vidi}
+systemd_dir="$repo_root/deploy/systemd"
 
-files=(
-  deploy/run-backup.sh
-  deploy/systemd/vidi-backup.service
-  deploy/systemd/vidi-backup.timer
-  deploy/systemd/vidi-backup-watchdog.service
-  deploy/systemd/vidi-backup-watchdog.timer
-  deploy/systemd/vidi-backup-request.service
-  deploy/systemd/vidi-backup-request.timer
+required=(
+  "$repo_root/deploy/run-backup.sh"
+  "$systemd_dir/vidi-backup.service"
+  "$systemd_dir/vidi-backup.timer"
+  "$systemd_dir/vidi-backup-watchdog.service"
+  "$systemd_dir/vidi-backup-watchdog.timer"
+  "$systemd_dir/vidi-backup-request.service"
+  "$systemd_dir/vidi-backup-request.timer"
 )
-
-for path in "${files[@]}"; do
-  curl -fsSL "$base/$path" -o "$tmp/${path##*/}"
+for path in "${required[@]}"; do
+  [[ -s "$path" ]] || {
+    echo "Missing staged backup runtime file: $path" >&2
+    exit 66
+  }
 done
 
-install -d -m 0755 /opt/vidi/deploy
-install -m 0755 "$tmp/run-backup.sh" /opt/vidi/deploy/run-backup.sh
-for unit in "$tmp"/*.service "$tmp"/*.timer; do
-  install -m 0644 "$unit" "/etc/systemd/system/${unit##*/}"
+chmod 0755 "$repo_root/deploy/run-backup.sh"
+for unit in "$systemd_dir"/*.service "$systemd_dir"/*.timer; do
+  case "${unit##*/}" in
+    vidi-backup.service|vidi-backup.timer|vidi-backup-watchdog.service|vidi-backup-watchdog.timer|vidi-backup-request.service|vidi-backup-request.timer)
+      install -m 0644 "$unit" "/etc/systemd/system/${unit##*/}"
+      ;;
+  esac
 done
 
 systemctl daemon-reload
