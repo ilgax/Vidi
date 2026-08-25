@@ -73,19 +73,31 @@ persist_db_revision() {
 }
 
 install_backup_runtime() {
-  local installer
+  local backup_image="ghcr.io/ilgax/vidi-backup:${VIDI_IMAGE_TAG:?VIDI_IMAGE_TAG is required}"
+  local container_id installer
   installer=$(mktemp)
-  trap 'rm -f "$installer"' RETURN
-  curl -fsSL \
-    "https://raw.githubusercontent.com/ilgax/Vidi/${release}/deploy/install-backup-runtime.sh" \
-    -o "$installer"
-  chmod +x "$installer"
+  container_id=$(docker create --entrypoint /bin/true "$backup_image")
+  cleanup_backup_runtime_extract() {
+    rm -f "$installer"
+    if [[ -n "${container_id:-}" ]]; then
+      docker rm -f "$container_id" >/dev/null 2>&1 || true
+    fi
+  }
+  trap cleanup_backup_runtime_extract RETURN
+
+  docker cp \
+    "$container_id:/usr/local/share/vidi/install-production-backup-runtime" \
+    "$installer"
+  test -s "$installer"
+  chmod 0755 "$installer"
+
   if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
     "$installer" "$release"
   else
     sudo -n "$installer" "$release"
   fi
-  rm -f "$installer"
+
+  cleanup_backup_runtime_extract
   trap - RETURN
 }
 
