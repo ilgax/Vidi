@@ -1,0 +1,203 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+release=${1:?usage: install-production-backup-runtime vX.Y.Z}
+if [[ ! "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "Release must be a v-prefixed MAJOR.MINOR.PATCH tag" >&2
+  exit 64
+fi
+
+root=${VIDI_ROOT:-/opt/vidi}
+[[ -s "$root/.deploy/image-tag.env" ]] || {
+  echo "Missing immutable image tag: $root/.deploy/image-tag.env" >&2
+  exit 66
+}
+[[ -s "$root/.deploy/active-release" ]] || {
+  echo "Missing active release marker: $root/.deploy/active-release" >&2
+  exit 66
+}
+
+active_release=$(<"$root/.deploy/active-release")
+if [[ "$active_release" != "$release" ]]; then
+  echo "Active release $active_release does not match installer release $release" >&2
+  exit 65
+fi
+
+install -d -m 0755 "$root/deploy" /etc/systemd/system
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+cat >"$tmp/run-backup.sh" <<'SCRIPT'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+mode=${1:-scheduled}
+shift || true
+repo_root=${VIDI_ROOT:-/opt/vidi}
+cd "$repo_root"
+
+if [[ ! -s .deploy/image-tag.env ]]; then
+  echo "Missing immutable deployed image tag: $repo_root/.deploy/image-tag.env" >&2
+  exit 66
+fi
+if [[ ! -s .deploy/active-release ]]; then
+  echo "Missing active release marker: $repo_root/.deploy/active-release" >&2
+  exit 66
+fi
+
+release=$(<.deploy/active-release)
+unit_enabled() {
+  local unit=$1
+  if command -v systemctl >/dev/null 2>&1 && systemctl is-enabled --quiet "$unit" 2>/dev/null; then
+    printf 'true'
+  else
+    printf 'false'
+  fi
+}
+
+scheduler_enabled=$(unit_enabled vidi-backup.timer)
+watchdog_enabled=$(unit_enabled vidi-backup-watchdog.timer)
+request_worker_enabled=$(unit_enabled vidi-backup-request.timer)
+
+case "$mode" in
+  scheduled)
+    command=(backup-dispatch scheduled)
+    ;;
+  requested)
+    command=(backup-dispatch requested)
+    ;;
+  freshness)
+    command=(backupctl freshness "${1:-64800}")
+    ;;
+  *)
+    echo "usage: run-backup.sh scheduled|requested|freshness [MAX_AGE_SECONDS]" >&2
+    exit 64
+    ;;
+esac
+
+exec docker compose \
+  --env-file .env \
+  --env-file .deploy/image-tag.env \
+  --profile backup \
+  run --rm \
+  -e "VIDI_RELEASE=$release" \
+  -e "BACKUP_SCHEDULER_ENABLED=$scheduler_enabled" \
+  -e "BACKUP_WATCHDOG_ENABLED=$watchdog_enabled" \
+  -e "BACKUP_REQUEST_WORKER_ENABLED=$request_worker_enabled" \
+  backup "${command[@]}"
+SCRIPT
+
+cat >"$tmp/vidi-backup.service" <<'UNIT'
+[Unit]
+Description=Vidi encrypted production backup
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=1h
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/vidi
+ExecStartPre=/usr/bin/test -s /opt/vidi/.deploy/image-tag.env
+ExecStartPre=/usr/bin/test -s /opt/vidi/.deploy/active-release
+ExecStart=/usr/bin/flock --nonblock /run/lock/vidi-backup.lock /usr/bin/bash /opt/vidi/deploy/run-backup.sh scheduled
+TimeoutStartSec=1h
+Restart=on-failure
+RestartSec=5m
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+cat >"$tmp/vidi-backup.timer" <<'UNIT'
+[Unit]
+Description=Run Vidi backup every twelve hours
+
+[Timer]
+OnCalendar=*-*-* 00,12:15:00 UTC
+Persistent=true
+AccuracySec=1min
+Unit=vidi-backup.service
+
+[Install]
+WantedBy=timers.target
+UNIT
+
+cat >"$tmp/vidi-backup-watchdog.service" <<'UNIT'
+[Unit]
+Description=Check Vidi backup freshness
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/vidi
+ExecStartPre=/usr/bin/test -s /opt/vidi/.deploy/image-tag.env
+ExecStartPre=/usr/bin/test -s /opt/vidi/.deploy/active-release
+ExecStart=/usr/bin/bash /opt/vidi/deploy/run-backup.sh freshness 64800
+TimeoutStartSec=5min
+UNIT
+
+cat >"$tmp/vidi-backup-watchdog.timer" <<'UNIT'
+[Unit]
+Description=Alert when no Vidi backup succeeds for eighteen hours
+
+[Timer]
+OnBootSec=10min
+OnCalendar=hourly
+Persistent=true
+AccuracySec=5min
+Unit=vidi-backup-watchdog.service
+
+[Install]
+WantedBy=timers.target
+UNIT
+
+cat >"$tmp/vidi-backup-request.service" <<'UNIT'
+[Unit]
+Description=Run queued Vidi manual backup request
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/vidi
+ExecStartPre=/usr/bin/test -s /opt/vidi/.deploy/image-tag.env
+ExecStartPre=/usr/bin/test -s /opt/vidi/.deploy/active-release
+ExecStart=/usr/bin/bash -c '/usr/bin/flock -E 75 --nonblock /run/lock/vidi-backup.lock /usr/bin/bash /opt/vidi/deploy/run-backup.sh requested; rc=$?; if [ "$rc" -eq 75 ]; then exit 0; fi; exit "$rc"'
+TimeoutStartSec=1h
+UNIT
+
+cat >"$tmp/vidi-backup-request.timer" <<'UNIT'
+[Unit]
+Description=Check for queued Vidi manual backup requests
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+Persistent=true
+AccuracySec=15s
+Unit=vidi-backup-request.service
+
+[Install]
+WantedBy=timers.target
+UNIT
+
+install -m 0755 "$tmp/run-backup.sh" "$root/deploy/run-backup.sh"
+for unit in \
+  vidi-backup.service \
+  vidi-backup.timer \
+  vidi-backup-watchdog.service \
+  vidi-backup-watchdog.timer \
+  vidi-backup-request.service \
+  vidi-backup-request.timer; do
+  install -m 0644 "$tmp/$unit" "/etc/systemd/system/$unit"
+done
+
+systemctl daemon-reload
+systemctl enable --now vidi-backup.timer vidi-backup-watchdog.timer vidi-backup-request.timer
+
+echo "Installed Vidi backup runtime for $release"
