@@ -10,6 +10,18 @@ from app.core.security import create_access_token, maybe_refresh_token
 
 
 class TestMaybeRefreshToken:
+    def test_default_session_lasts_at_least_seven_days_with_legacy_short_setting(
+        self, monkeypatch
+    ):
+        monkeypatch.setattr(settings, "ACCESS_TOKEN_EXPIRE_MINUTES", 120)
+        issued_at = datetime.now(UTC)
+        token = create_access_token(subject="user-abc", auth_version=3)
+        payload = jwt.decode(
+            token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM]
+        )
+        expires_at = datetime.fromtimestamp(payload["exp"], tz=UTC)
+        assert expires_at >= issued_at + timedelta(days=7) - timedelta(seconds=1)
+
     def test_refreshes_valid_token_near_expiry(self):
         sub = "user-abc"
         token = create_access_token(
@@ -35,7 +47,7 @@ class TestMaybeRefreshToken:
 
     def test_no_refresh_when_far_from_expiry(self):
         sub = "user-abc"
-        token = create_access_token(subject=sub, expires_delta=timedelta(hours=2))
+        token = create_access_token(subject=sub, expires_delta=timedelta(days=2))
         assert maybe_refresh_token(token, expected_auth_version=0) is None
 
     def test_rejects_unsigned_token(self):
