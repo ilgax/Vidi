@@ -4,6 +4,7 @@ set -Eeuo pipefail
 mode=${1:-scheduled}
 shift || true
 repo_root=${VIDI_ROOT:-/opt/vidi}
+backup_work_host=${BACKUP_WORK_HOST_DIR:-/var/lib/vidi-backup-work}
 cd "$repo_root"
 
 if [[ ! -s .deploy/image-tag.env ]]; then
@@ -12,6 +13,10 @@ if [[ ! -s .deploy/image-tag.env ]]; then
 fi
 if [[ ! -s .deploy/active-release ]]; then
   echo "Missing active release marker: $repo_root/.deploy/active-release" >&2
+  exit 66
+fi
+if [[ ! -d "$backup_work_host" ]]; then
+  echo "Missing disk-backed backup work directory: $backup_work_host" >&2
   exit 66
 fi
 
@@ -50,8 +55,12 @@ exec docker compose \
   --env-file .deploy/image-tag.env \
   --profile backup \
   run --rm \
+  --volume "$backup_work_host:/work" \
   -e "VIDI_RELEASE=$release" \
   -e "BACKUP_SCHEDULER_ENABLED=$scheduler_enabled" \
   -e "BACKUP_WATCHDOG_ENABLED=$watchdog_enabled" \
   -e "BACKUP_REQUEST_WORKER_ENABLED=$request_worker_enabled" \
+  -e BACKUP_WORK_DIR=/work \
+  -e TMPDIR=/work \
+  -e HOME=/work \
   backup "${command[@]}"
