@@ -545,6 +545,8 @@ func generateProfileXML(preDeviceID uuid.UUID, studentName string, identityP12 [
 	<string>%[4]s</string>
 	<key>PayloadOrganization</key>
 	<string>Vidi</string>
+	<key>PayloadScope</key>
+	<string>System</string>
 	<key>PayloadRemovalDisallowed</key>
 	<false/>
 	<key>PayloadContent</key>
