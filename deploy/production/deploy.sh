@@ -63,6 +63,23 @@ persist_db_revision() {
   mv -f "$temp_file" "$revision_file"
 }
 
+install_backup_runtime() {
+  local installer
+  installer=$(mktemp)
+  trap 'rm -f "$installer"' RETURN
+  curl -fsSL \
+    "https://raw.githubusercontent.com/ilgax/Vidi/${release}/deploy/install-backup-runtime.sh" \
+    -o "$installer"
+  chmod +x "$installer"
+  if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+    "$installer" "$release"
+  else
+    sudo -n "$installer" "$release"
+  fi
+  rm -f "$installer"
+  trap - RETURN
+}
+
 cleanup_legacy_ios_dns_diagnostic() {
   local legacy_container="ios-dns-diagnostic-proxy"
 
@@ -158,6 +175,7 @@ cleanup_legacy_ios_dns_diagnostic
 deployed_db_revision="$(current_db_revision)"
 persist_image_tag "$VIDI_IMAGE_TAG"
 persist_db_revision "$deployed_db_revision"
+install_backup_runtime
 printf '%s\n' "$release" >.deploy/active-release
 trap - ERR
 echo "Vidi $release is healthy."
