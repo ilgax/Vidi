@@ -105,6 +105,23 @@ if grep -Eq 'rclone[[:space:]]+delete|rclone[[:space:]]+purge' "$ROOT/scripts/ba
     fail "runtime backup CLI contains client-side deletion"
 fi
 
+for script in \
+    "$ROOT/scripts/backup-dispatch" \
+    "$ROOT/deploy/run-backup.sh" \
+    "$ROOT/deploy/install-backup-runtime.sh"; do
+    bash -n "$script" || fail "shell syntax invalid: $script"
+done
+
+grep -Fq 'backup-dispatch scheduled' "$ROOT/deploy/run-backup.sh" || fail "scheduled backups do not use audited dispatcher"
+grep -Fq 'backup-dispatch requested' "$ROOT/deploy/run-backup.sh" || fail "manual backups do not use audited dispatcher"
+grep -Fq 'VIDI_RELEASE=$release' "$ROOT/deploy/run-backup.sh" || fail "backup release is not derived from active deployment"
+grep -Fq "'backup_runtime'" "$ROOT/scripts/backup-dispatch" || fail "backup worker heartbeat is not persisted"
+grep -Fq 'backup.requested' "$ROOT/scripts/backup-dispatch" || fail "manual backup queue is not consumed"
+grep -Fq 'backup.succeeded' "$ROOT/scripts/backup-dispatch" || fail "successful backup event is not recorded"
+grep -Fq 'backup.failed' "$ROOT/scripts/backup-dispatch" || fail "failed backup event is not recorded"
+grep -Fq 'flock -E 75' "$ROOT/deploy/systemd/vidi-backup-request.service" || fail "manual worker cannot distinguish lock contention from backup failure"
+grep -Fq 'OnUnitActiveSec=1min' "$ROOT/deploy/systemd/vidi-backup-request.timer" || fail "manual request worker is not polled every minute"
+
 marker=$(mktemp)
 trap 'rm -f -- "$marker"; rm -rf -- "$restore_dir"' EXIT
 export BACKUP_PING_URL=https://monitor.invalid
