@@ -9,6 +9,7 @@
 - Confidentiality: production has only `BACKUP_AGE_RECIPIENT`; the age identity exists only on the verifier and one offline recovery location.
 - Authenticity: production signs each encrypted object with `/etc/vidi/backup-signing.key`. Verifier and recovery hosts hold only `/etc/vidi/backup-signing.pub` and verify the detached `.minisig` object before decryption.
 - Server-side retention: configure R2 bucket locks and lifecycle outside production with `scripts/configure-r2-retention.sh`.
+- Operations visibility: the dev-only **Backups** page reports runtime configuration, worker heartbeat, scheduler/watchdog state, latest success/failure, next scheduled run, queue state, and latest snapshot key.
 
 ## Provision signing and encryption keys
 
@@ -25,14 +26,26 @@ minisign -G -W -s backup-signing.key -p backup-signing.pub
 ## Enable production backups
 
 1. Put only the age public recipient in production `.env` as `BACKUP_AGE_RECIPIENT`.
-2. Install the signing private key as `/etc/vidi/backup-signing.key`, mode `0600`, and its public key as `/etc/vidi/backup-signing.pub`.
-3. Configure production `.env` with writer-only R2 credentials, `BACKUP_R2_PREFIX=prod`, `BACKUP_PING_URL`, and the immutable deployed `VIDI_RELEASE`. A successful `deploy/production/deploy.sh` also writes the exact Docker image tag to `/opt/vidi/.deploy/image-tag.env`; the scheduled backup and watchdog services require that file and never resolve `latest`.
+2. Install the signing private key as `/etc/vidi/backup-signing.key`, mode `0600`, and its public key as `/etc/vidi/backup-signing.pub`, mode `0644`.
+3. Configure production `.env` with writer-only R2 credentials, `BACKUP_R2_PREFIX=prod`, and `BACKUP_PING_URL`. `VIDI_RELEASE` is not maintained manually: `deploy/run-backup.sh` derives it from `/opt/vidi/.deploy/active-release`, while `/opt/vidi/.deploy/image-tag.env` pins the exact backup container image. Neither path resolves `latest`.
 4. Deploy the repository PostgreSQL HBA configuration; it permits password-authenticated replication connections needed by `pg_basebackup` on the private data network.
 5. Run `scripts/configure-r2-retention.sh` from an operator machine with bucket-configuration credentials, not from production.
-6. Install and enable `deploy/systemd/vidi-backup.service`, `vidi-backup.timer`, `vidi-backup-watchdog.service`, and `vidi-backup-watchdog.timer`.
-7. Do not enable the timer until an initial real R2 snapshot has completed the isolated verifier flow.
+6. Deploy a tagged release. `deploy/production/deploy.sh` installs/updates the production backup runtime and enables `vidi-backup.timer`, `vidi-backup-watchdog.timer`, and `vidi-backup-request.timer`. A deployment fails rather than silently succeeding if the runtime cannot be installed.
+7. Open the dev-only **Backups** page. Until all backup secrets are configured and a verified snapshot succeeds, the page deliberately reports that backup health needs attention and lists only the names of missing configuration values.
+8. Trigger the first real snapshot either with **Back up now** in the dev page or with `sudo systemctl start vidi-backup.service`. Confirm that the page records a successful snapshot and that the R2 object exists.
+9. Complete an isolated restore verification on the verifier host before treating the backup system as disaster-recovery ready.
 
-Each successful snapshot contains `base.tar.gz`, `pg_wal.tar.gz`, PostgreSQL's `backup_manifest`, encrypted recovery configuration, and payload checksums. The encrypted `.tar.age` object becomes selectable only after its detached signature is uploaded.
+Each successful snapshot contains `base.tar.gz`, `pg_wal.tar.gz`, PostgreSQL's `backup_manifest`, encrypted recovery configuration, and payload checksums. The encrypted `.tar.age` object becomes selectable only after its detached signature is uploaded. A successful backup also performs an R2 download round trip, signature verification, and ciphertext SHA-256 comparison before recording success.
+
+## Dev backup operations
+
+The Admin service never receives Docker, systemd, or host-root access. The dev API writes a durable `backup.requested` audit event. A host systemd timer polls for queued requests once per minute, obtains the same backup lock used by scheduled backups, and runs the request through the normal backup container.
+
+The backup dispatcher records `backup.started`, `backup.succeeded`, and `backup.failed` events. It also publishes a `backup_runtime` heartbeat into `system_settings` with configuration completeness and the enabled state of the scheduled backup, watchdog, and request-worker timers. The dev page uses this heartbeat to distinguish a genuinely healthy runtime from stale database history.
+
+Only one manual request can be queued at a time, and a request is rejected while another backup is running. Lock contention with a scheduled backup is treated as a retry condition rather than a successful manual backup. The request remains queued and is picked up by a later one-minute poll.
+
+The **Back up now** action creates a new recovery point only. Restore is intentionally not exposed as a dashboard action.
 
 ## Weekly verifier
 
