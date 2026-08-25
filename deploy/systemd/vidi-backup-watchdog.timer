@@ -1,5 +1,5 @@
 [Unit]
-Description=Alert when no Vidi backup succeeds for seven hours
+Description=Alert when no Vidi backup succeeds for eighteen hours
 
 [Timer]
 OnBootSec=10min
