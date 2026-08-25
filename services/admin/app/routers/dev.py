@@ -386,6 +386,11 @@ async def delete_teacher(
     teacher = await _get_teacher(teacher_id, dev.id, session)
     teacher.is_active = False
     teacher.auth_version += 1
+    teacher.fcm_token = None
+    # Users are soft-deleted in Vidi. Detaching the teacher from the creating
+    # dev account removes it from teacher management while preserving all
+    # historical foreign-key references (students, devices, blocks, audits).
+    teacher.created_by = None
     await session.execute(
         update(EnrollmentToken)
         .where(
@@ -395,13 +400,14 @@ async def delete_teacher(
         .values(expires_at=func.now())
     )
     await session.commit()
-    logger.info("Dev deactivated teacher %s", teacher.id)
+    logger.info("Dev deleted teacher account %s", teacher.id)
     await audit(
         session,
         actor=dev,
-        action="teacher.deactivated",
+        action="teacher.deleted",
         target_type="user",
         target_id=str(teacher.id),
+        details={"students_preserved": True},
     )
     return DataResponse(data=None)
 
