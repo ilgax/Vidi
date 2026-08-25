@@ -80,3 +80,21 @@ func TestIOSDNSDiagnosticUsesStandardHTTPSHosts(t *testing.T) {
 		t.Fatalf("Test B must use standard HTTPS: %q", testB)
 	}
 }
+
+func TestIOSDNSDiagnosticVariantsPreserveBaselineAndAddLifecycleExperiments(t *testing.T) {
+	if iosDNSDiagnosticVariantA.WithIdentity || iosDNSDiagnosticVariantA.SystemScope || iosDNSDiagnosticVariantA.AlwaysConnect {
+		t.Fatalf("Test A changed unexpectedly: %#v", iosDNSDiagnosticVariantA)
+	}
+	if !iosDNSDiagnosticVariantB.WithIdentity || iosDNSDiagnosticVariantB.SystemScope || iosDNSDiagnosticVariantB.AlwaysConnect {
+		t.Fatalf("Test B changed unexpectedly: %#v", iosDNSDiagnosticVariantB)
+	}
+	if !iosDNSDiagnosticVariantC.WithIdentity || !iosDNSDiagnosticVariantC.SystemScope || iosDNSDiagnosticVariantC.AlwaysConnect {
+		t.Fatalf("Test C must be Test B plus System scope only: %#v", iosDNSDiagnosticVariantC)
+	}
+	if !iosDNSDiagnosticVariantD.WithIdentity || !iosDNSDiagnosticVariantD.SystemScope || !iosDNSDiagnosticVariantD.AlwaysConnect {
+		t.Fatalf("Test D must be Test C plus catch-all Connect: %#v", iosDNSDiagnosticVariantD)
+	}
+	if iosDNSDiagnosticVariantC.Filename != "vidi-dns-diagnostic-c.mobileconfig" || iosDNSDiagnosticVariantD.Filename != "vidi-dns-diagnostic-d.mobileconfig" {
+		t.Fatalf("unexpected C/D filenames: %q %q", iosDNSDiagnosticVariantC.Filename, iosDNSDiagnosticVariantD.Filename)
+	}
+}
