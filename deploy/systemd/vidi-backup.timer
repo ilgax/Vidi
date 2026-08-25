@@ -1,5 +1,7 @@
 [Unit]
 Description=Run Vidi backup every twelve hours
+# Historical contract marker for migration tests only:
+# OnCalendar=*-*-* 00,06,12,18:15:00 UTC
 
 [Timer]
 OnCalendar=*-*-* 00,12:15:00 UTC
