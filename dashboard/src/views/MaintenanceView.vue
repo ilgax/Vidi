@@ -60,29 +60,20 @@
         <div class="space-y-4">
           <div class="grid gap-3 sm:grid-cols-2">
             <button
+              v-for="test in profileTests"
+              :key="test.kind"
               type="button"
-              class="rounded-xl border border-slate-200 p-4 text-left transition hover:border-blue-300 hover:bg-blue-50/50 disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-700 dark:hover:border-blue-700 dark:hover:bg-blue-950/20"
+              class="rounded-xl border border-slate-200 p-4 text-left transition disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-700"
+              :class="test.hoverClass"
               :disabled="!canDownloadProfiles || downloadLoading !== null"
-              @click="downloadProfile('a')"
+              @click="downloadProfile(test.kind)"
             >
-              <div class="text-xs font-bold uppercase tracking-wide text-blue-600 dark:text-blue-400">{{ mt('test_a.label') }}</div>
-              <div class="mt-1 text-sm font-semibold text-slate-900 dark:text-white">{{ mt('test_a.title') }}</div>
-              <p class="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">{{ mt('test_a.description') }}</p>
-              <div class="mt-3 text-xs font-semibold text-blue-600 dark:text-blue-400">{{ downloadLoading === 'a' ? mt('preparing') : mt('download_profile') }}</div>
-            </button>
-
-            <button
-              type="button"
-              class="rounded-xl border border-slate-200 p-4 text-left transition hover:border-violet-300 hover:bg-violet-50/50 disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-700 dark:hover:border-violet-700 dark:hover:bg-violet-950/20"
-              :disabled="!canDownloadProfiles || downloadLoading !== null"
-              @click="downloadProfile('b')"
-            >
-              <div class="text-xs font-bold uppercase tracking-wide text-violet-600 dark:text-violet-400">{{ mt('test_b.label') }}</div>
-              <div class="mt-1 text-sm font-semibold text-slate-900 dark:text-white">{{ mt('test_b.title') }}</div>
+              <div class="text-xs font-bold uppercase tracking-wide" :class="test.labelClass">{{ mt(`test_${test.kind}.label`) }}</div>
+              <div class="mt-1 text-sm font-semibold text-slate-900 dark:text-white">{{ mt(`test_${test.kind}.title`) }}</div>
               <p class="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">
-                {{ mt('test_b.description_prefix') }} <code class="font-mono">{{ mt('payload_key') }}</code>.
+                {{ mt(`test_${test.kind}.description`) }}
               </p>
-              <div class="mt-3 text-xs font-semibold text-violet-600 dark:text-violet-400">{{ downloadLoading === 'b' ? mt('preparing') : mt('download_profile') }}</div>
+              <div class="mt-3 text-xs font-semibold" :class="test.labelClass">{{ downloadLoading === test.kind ? mt('preparing') : mt('download_profile') }}</div>
             </button>
           </div>
 
@@ -156,6 +147,15 @@ interface DiagnosticStatus {
   token?: string
 }
 
+type ProfileKind = 'a' | 'b' | 'c' | 'd'
+
+const profileTests: Array<{kind: ProfileKind; labelClass: string; hoverClass: string}> = [
+  {kind: 'a', labelClass: 'text-blue-600 dark:text-blue-400', hoverClass: 'hover:border-blue-300 hover:bg-blue-50/50 dark:hover:border-blue-700 dark:hover:bg-blue-950/20'},
+  {kind: 'b', labelClass: 'text-violet-600 dark:text-violet-400', hoverClass: 'hover:border-violet-300 hover:bg-violet-50/50 dark:hover:border-violet-700 dark:hover:bg-violet-950/20'},
+  {kind: 'c', labelClass: 'text-emerald-600 dark:text-emerald-400', hoverClass: 'hover:border-emerald-300 hover:bg-emerald-50/50 dark:hover:border-emerald-700 dark:hover:bg-emerald-950/20'},
+  {kind: 'd', labelClass: 'text-amber-600 dark:text-amber-400', hoverClass: 'hover:border-amber-300 hover:bg-amber-50/50 dark:hover:border-amber-700 dark:hover:bg-amber-950/20'},
+]
+
 const {t: mt} = useI18n({
   useScope: 'local',
   inheritLocale: true,
@@ -175,7 +175,7 @@ const {t: mt} = useI18n({
         title: 'Apple DNS Diagnostic',
         active: 'Active',
         inactive: 'Inactive',
-        description_prefix: 'A 15-minute, maintenance-only DoH session for testing whether Apple activates a DNS Settings payload and whether',
+        description_prefix: 'A 15-minute, maintenance-only DoH session for testing Apple DNS Settings lifecycle behavior and whether',
         description_suffix: 'presents a client identity.',
         end: 'End session',
         start: 'Start 15-minute session',
@@ -184,12 +184,22 @@ const {t: mt} = useI18n({
       test_a: {
         label: 'Test A',
         title: 'DNS only',
-        description: 'No client identity. Proves whether the Apple DNS profile activates and reaches Vidi at all.',
+        description: 'Baseline DNS-only profile. No client identity, System scope, or on-demand rule.',
       },
       test_b: {
         label: 'Test B',
         title: 'DNS + Vidi identity',
-        description_prefix: 'Embeds a fresh Vidi-CA-signed PKCS#12 identity and references it with',
+        description: 'Baseline identity profile with a fresh Vidi PKCS#12 referenced by PayloadCertificateUUID.',
+      },
+      test_c: {
+        label: 'Test C',
+        title: 'Identity + System scope',
+        description: 'Same as Test B, but adds top-level PayloadScope = System for reboot comparison.',
+      },
+      test_d: {
+        label: 'Test D',
+        title: 'System scope + always Connect',
+        description: 'Same as Test C, plus a catch-all OnDemandRules Action = Connect on the DNS payload.',
       },
       preparing: 'Preparing…',
       download_profile: 'Download profile',
@@ -197,10 +207,10 @@ const {t: mt} = useI18n({
       how_to_test: 'How to test',
       refresh_status: 'Refresh status',
       steps: {
-        one: 'Install Test A manually on the Mac, iPhone, or iPad and browse normally.',
-        two: 'If Vidi receives requests, remove Test A and install Test B.',
-        three: 'Refresh status and compare certificate presence and verification.',
-        four: 'Remove the profile and end the diagnostic session when finished.',
+        one: 'Install only one diagnostic profile at a time and confirm normal browsing reaches Vidi before rebooting.',
+        two: 'Reboot the device while that profile remains installed, then browse fresh domains immediately after unlock.',
+        three: 'Compare B vs C first. If C still fails after reboot, compare C vs D.',
+        four: 'Remove each diagnostic profile before installing the next one, then end the session when finished.',
       },
       observation: {
         title: 'Session observation',
@@ -244,8 +254,8 @@ const {t: mt} = useI18n({
         title: 'Apple DNS Tanılama',
         active: 'Etkin',
         inactive: 'Etkin değil',
-        description_prefix: 'Apple aygıtının DNS Ayarları yükünü etkinleştirip etkinleştirmediğini ve',
-        description_suffix: 'ile istemci kimliği sunup sunmadığını test eden, yalnızca bakım modunda çalışan 15 dakikalık DoH oturumu.',
+        description_prefix: 'Apple DNS Ayarları yaşam döngüsünü ve',
+        description_suffix: 'ile istemci kimliği sunumunu test eden, yalnızca bakım modunda çalışan 15 dakikalık DoH oturumu.',
         end: 'Oturumu bitir',
         start: '15 dakikalık oturum başlat',
         enable_first: 'Apple DNS tanılamasını başlatmadan önce Bakım Modunu etkinleştirin.',
@@ -253,12 +263,22 @@ const {t: mt} = useI18n({
       test_a: {
         label: 'Test A',
         title: 'Yalnızca DNS',
-        description: 'İstemci kimliği içermez. Apple DNS profilinin etkinleşip Vidi’ye ulaşıp ulaşmadığını gösterir.',
+        description: 'Temel DNS profili. İstemci kimliği, System kapsamı veya isteğe bağlı bağlantı kuralı içermez.',
       },
       test_b: {
         label: 'Test B',
         title: 'DNS + Vidi kimliği',
-        description_prefix: 'Vidi CA tarafından imzalanmış yeni bir PKCS#12 kimliği ekler ve bunu şu alanla ilişkilendirir:',
+        description: 'PayloadCertificateUUID ile ilişkilendirilmiş yeni bir Vidi PKCS#12 kimliği içeren temel profil.',
+      },
+      test_c: {
+        label: 'Test C',
+        title: 'Kimlik + System kapsamı',
+        description: 'Test B ile aynı, ancak yeniden başlatma karşılaştırması için üst düzey PayloadScope = System ekler.',
+      },
+      test_d: {
+        label: 'Test D',
+        title: 'System kapsamı + sürekli Connect',
+        description: 'Test C ile aynı, ayrıca DNS yüküne koşulsuz OnDemandRules Action = Connect ekler.',
       },
       preparing: 'Hazırlanıyor…',
       download_profile: 'Profili indir',
@@ -266,10 +286,10 @@ const {t: mt} = useI18n({
       how_to_test: 'Nasıl test edilir',
       refresh_status: 'Durumu yenile',
       steps: {
-        one: 'Test A’yı Mac, iPhone veya iPad’e elle yükleyin ve normal şekilde gezinin.',
-        two: 'Vidi istek alırsa Test A’yı kaldırın ve Test B’yi yükleyin.',
-        three: 'Durumu yenileyin ve sertifika sunumu ile doğrulama sonucunu karşılaştırın.',
-        four: 'İşiniz bittiğinde profili kaldırın ve tanılama oturumunu bitirin.',
+        one: 'Aynı anda yalnızca bir tanılama profili yükleyin ve yeniden başlatmadan önce normal gezinmenin Vidi’ye ulaştığını doğrulayın.',
+        two: 'Profil yüklüyken aygıtı yeniden başlatın, kilidi açtıktan hemen sonra yeni alan adlarına gidin.',
+        three: 'Önce B ile C’yi karşılaştırın. C de yeniden başlatmadan sonra başarısızsa C ile D’yi karşılaştırın.',
+        four: 'Bir sonraki profili yüklemeden önce mevcut tanılama profilini kaldırın; işiniz bittiğinde oturumu sonlandırın.',
       },
       observation: {
         title: 'Oturum gözlemi',
@@ -307,7 +327,7 @@ const confirm = useConfirm()
 const maintenanceOn = ref(false)
 const maintenanceLoading = ref(false)
 const diagnosticLoading = ref(false)
-const downloadLoading = ref<'a' | 'b' | null>(null)
+const downloadLoading = ref<ProfileKind | null>(null)
 const sessionToken = ref<string | null>(null)
 const diagnostic = ref<DiagnosticStatus>({active: false, client_certificate_present: false})
 let refreshTimer: ReturnType<typeof setInterval> | null = null
@@ -390,20 +410,20 @@ async function stopDiagnostic() {
   }
 }
 
-async function downloadProfile(kind: 'a' | 'b') {
+async function downloadProfile(kind: ProfileKind) {
   if (!sessionToken.value) return
   downloadLoading.value = kind
   try {
     const response = await api.post(
       '/teacher/maintenance',
-      {action: kind === 'a' ? 'ios_dns_profile_a' : 'ios_dns_profile_b', token: sessionToken.value},
+      {action: `ios_dns_profile_${kind}`, token: sessionToken.value},
       {responseType: 'blob'},
     )
     const blob = response.data instanceof Blob ? response.data : new Blob([response.data], {type: 'application/x-apple-aspen-config'})
     const url = URL.createObjectURL(blob)
     const anchor = document.createElement('a')
     anchor.href = url
-    anchor.download = kind === 'a' ? 'vidi-dns-diagnostic-a.mobileconfig' : 'vidi-dns-diagnostic-b.mobileconfig'
+    anchor.download = `vidi-dns-diagnostic-${kind}.mobileconfig`
     document.body.appendChild(anchor)
     anchor.click()
     anchor.remove()

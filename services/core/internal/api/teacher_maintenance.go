@@ -70,6 +70,12 @@ func HandleTeacherSetMaintenance(w http.ResponseWriter, r *http.Request) {
 	case "ios_dns_profile_b":
 		HandleTeacherIOSDNSDiagnosticProfileB(w, r, body.Token)
 		return
+	case "ios_dns_profile_c":
+		HandleTeacherIOSDNSDiagnosticProfileC(w, r, body.Token)
+		return
+	case "ios_dns_profile_d":
+		HandleTeacherIOSDNSDiagnosticProfileD(w, r, body.Token)
+		return
 	case "":
 		// Normal maintenance toggle below.
 	default:

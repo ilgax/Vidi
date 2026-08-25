@@ -45,6 +45,20 @@ type iosDNSDiagnosticStatus struct {
 	Token                        string     `json:"token,omitempty"`
 }
 
+type iosDNSDiagnosticProfileVariant struct {
+	WithIdentity  bool
+	SystemScope   bool
+	AlwaysConnect bool
+	Filename      string
+}
+
+var (
+	iosDNSDiagnosticVariantA = iosDNSDiagnosticProfileVariant{Filename: "vidi-dns-diagnostic-a.mobileconfig"}
+	iosDNSDiagnosticVariantB = iosDNSDiagnosticProfileVariant{WithIdentity: true, Filename: "vidi-dns-diagnostic-b.mobileconfig"}
+	iosDNSDiagnosticVariantC = iosDNSDiagnosticProfileVariant{WithIdentity: true, SystemScope: true, Filename: "vidi-dns-diagnostic-c.mobileconfig"}
+	iosDNSDiagnosticVariantD = iosDNSDiagnosticProfileVariant{WithIdentity: true, SystemScope: true, AlwaysConnect: true, Filename: "vidi-dns-diagnostic-d.mobileconfig"}
+)
+
 func requireDevDiagnostic(w http.ResponseWriter, r *http.Request) bool {
 	if teacherFromCtx(r.Context()).Role != "dev" {
 		http.Error(w, "dev role required", http.StatusForbidden)
@@ -204,8 +218,8 @@ func diagnosticDoHURL(token string, withIdentity bool) (string, error) {
 	return u.String(), nil
 }
 
-func diagnosticProfileXML(token string, withIdentity bool) ([]byte, error) {
-	serverURL, err := diagnosticDoHURL(token, withIdentity)
+func diagnosticProfileXML(token string, variant iosDNSDiagnosticProfileVariant) ([]byte, error) {
+	serverURL, err := diagnosticDoHURL(token, variant.WithIdentity)
 	if err != nil {
 		return nil, err
 	}
@@ -214,8 +228,26 @@ func diagnosticProfileXML(token string, withIdentity bool) ([]byte, error) {
 	dnsUUID := strings.ToUpper(uuid.NewString())
 	identityPayload := ""
 	certificateReference := ""
+	payloadScope := ""
+	onDemandRules := ""
 
-	if withIdentity {
+	if variant.SystemScope {
+		payloadScope = `
+    <key>PayloadScope</key>
+    <string>System</string>`
+	}
+	if variant.AlwaysConnect {
+		onDemandRules = `
+            <key>OnDemandRules</key>
+            <array>
+                <dict>
+                    <key>Action</key>
+                    <string>Connect</string>
+                </dict>
+            </array>`
+	}
+
+	if variant.WithIdentity {
 		identityID := uuid.New()
 		p12Bytes, err := generateDeviceP12(identityID)
 		if err != nil {
@@ -264,7 +296,7 @@ func diagnosticProfileXML(token string, withIdentity bool) ([]byte, error) {
     <key>PayloadOrganization</key>
     <string>Vidi</string>
     <key>PayloadRemovalDisallowed</key>
-    <false/>
+    <false/>%s
     <key>PayloadContent</key>
     <array>%s
         <dict>
@@ -284,11 +316,11 @@ func diagnosticProfileXML(token string, withIdentity bool) ([]byte, error) {
                 <string>HTTPS</string>
                 <key>ServerURL</key>
                 <string>%s</string>%s
-            </dict>
+            </dict>%s
         </dict>
     </array>
 </dict>
-</plist>`, profileUUID, profileUUID, identityPayload, dnsUUID, dnsUUID, html.EscapeString(serverURL), certificateReference)
+</plist>`, profileUUID, profileUUID, payloadScope, identityPayload, dnsUUID, dnsUUID, html.EscapeString(serverURL), certificateReference, onDemandRules)
 
 	body := []byte(profile)
 	if profileSigningRequired() {
@@ -300,7 +332,7 @@ func diagnosticProfileXML(token string, withIdentity bool) ([]byte, error) {
 	return body, nil
 }
 
-func handleTeacherIOSDNSDiagnosticProfile(w http.ResponseWriter, r *http.Request, token string, withIdentity bool) {
+func handleTeacherIOSDNSDiagnosticProfile(w http.ResponseWriter, r *http.Request, token string, variant iosDNSDiagnosticProfileVariant) {
 	if !requireDevDiagnostic(w, r) {
 		return
 	}
@@ -310,28 +342,32 @@ func handleTeacherIOSDNSDiagnosticProfile(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	body, err := diagnosticProfileXML(token, withIdentity)
+	body, err := diagnosticProfileXML(token, variant)
 	if err != nil {
-		slog.Error("maintenance DNS diagnostic profile generation failed", "with_identity", withIdentity, "err", err)
+		slog.Error("maintenance DNS diagnostic profile generation failed", "with_identity", variant.WithIdentity, "system_scope", variant.SystemScope, "always_connect", variant.AlwaysConnect, "err", err)
 		http.Error(w, "failed to generate diagnostic profile", http.StatusServiceUnavailable)
 		return
 	}
 
-	filename := "vidi-dns-diagnostic-a.mobileconfig"
-	if withIdentity {
-		filename = "vidi-dns-diagnostic-b.mobileconfig"
-	}
 	w.Header().Set("Content-Type", "application/x-apple-aspen-config")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, variant.Filename))
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
 }
 
 func HandleTeacherIOSDNSDiagnosticProfileA(w http.ResponseWriter, r *http.Request, token string) {
-	handleTeacherIOSDNSDiagnosticProfile(w, r, strings.TrimSpace(token), false)
+	handleTeacherIOSDNSDiagnosticProfile(w, r, strings.TrimSpace(token), iosDNSDiagnosticVariantA)
 }
 
 func HandleTeacherIOSDNSDiagnosticProfileB(w http.ResponseWriter, r *http.Request, token string) {
-	handleTeacherIOSDNSDiagnosticProfile(w, r, strings.TrimSpace(token), true)
+	handleTeacherIOSDNSDiagnosticProfile(w, r, strings.TrimSpace(token), iosDNSDiagnosticVariantB)
+}
+
+func HandleTeacherIOSDNSDiagnosticProfileC(w http.ResponseWriter, r *http.Request, token string) {
+	handleTeacherIOSDNSDiagnosticProfile(w, r, strings.TrimSpace(token), iosDNSDiagnosticVariantC)
+}
+
+func HandleTeacherIOSDNSDiagnosticProfileD(w http.ResponseWriter, r *http.Request, token string) {
+	handleTeacherIOSDNSDiagnosticProfile(w, r, strings.TrimSpace(token), iosDNSDiagnosticVariantD)
 }
