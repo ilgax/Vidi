@@ -76,7 +76,7 @@
 		F10000110000000000000011 /* Vidi target dependency */ = {
 			isa = PBXTargetDependency;
 			target = E07F1DB73031233700C52386 /* Vidi */;
-			targetProxy = F10000100000000000010 /* Proxy for Vidi target */;
+			targetProxy = F10000100000000000000010 /* Proxy for Vidi target */;
 		};
 /* End PBXTargetDependency section */
 
@@ -421,7 +421,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		E07F1DB33031233900C52386 /* Build configuration list for PBXProject "Vidi" */ = {
+		E07F1DB33031233700C52386 /* Build configuration list for PBXProject "Vidi" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				E07F1DC13031233900C52386 /* Debug */,
