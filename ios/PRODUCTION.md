@@ -12,7 +12,7 @@ Vidi's first production iOS release keeps the existing `.mobileconfig` + NanoMDM
 - [x] Required-reason privacy manifest included for UserDefaults and system boot-time access.
 - [x] Companion app registers for APNs, persists the device token, reports it to Core, and reconciles a `policy_sync` background nudge.
 - [x] Core sends collapsed APNs background nudges while desired policy is ahead of applied policy, retries while the device remains stale, and clears invalid tokens returned by APNs.
-- [ ] Enable **Background Modes → Remote notifications** for the Vidi target before archiving. The resulting Release Info.plist must contain `UIBackgroundModes = [remote-notification]`.
+- [x] Background remote notifications are enabled in both Vidi target configurations through `UIBackgroundModes = [remote-notification]`.
 - [ ] Add signed Release archive/TestFlight verification once distribution credentials are available to the release environment.
 
 ## Apple Developer gates
