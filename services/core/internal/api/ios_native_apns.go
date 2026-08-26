@@ -106,8 +106,8 @@ func nativeAPNSConfigFromEnv() (nativeAPNSConfig, bool, error) {
 
 func newNativeAPNSSender(config nativeAPNSConfig) *nativeAPNSSender {
 	return &nativeAPNSSender{
-		config:     config,
-		client:     &http.Client{Timeout: 10 * time.Second},
+		config:    config,
+		client:    &http.Client{Timeout: 10 * time.Second},
 		lastNudge: make(map[uuid.UUID]time.Time),
 	}
 }
@@ -170,7 +170,11 @@ func (s *nativeAPNSSender) sendPolicyNudge(ctx context.Context, target nativeAPN
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			slog.Debug("close native APNs response body failed", "err", err)
+		}
+	}()
 	payload, _ := io.ReadAll(io.LimitReader(resp.Body, 4*1024))
 	if resp.StatusCode == http.StatusOK {
 		return nil
