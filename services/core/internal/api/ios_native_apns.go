@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -49,21 +50,38 @@ type nativeAPNSSender struct {
 	lastNudge   map[uuid.UUID]time.Time
 }
 
+func nativeAPNSPrivateKeyPEM() ([]byte, error) {
+	if encoded := strings.TrimSpace(os.Getenv("IOS_NATIVE_APNS_PRIVATE_KEY_BASE64")); encoded != "" {
+		decoded, err := base64.StdEncoding.DecodeString(encoded)
+		if err != nil {
+			return nil, fmt.Errorf("decode IOS_NATIVE_APNS_PRIVATE_KEY_BASE64: %w", err)
+		}
+		return decoded, nil
+	}
+	path := strings.TrimSpace(os.Getenv("IOS_NATIVE_APNS_PRIVATE_KEY_PATH"))
+	if path == "" {
+		return nil, nil
+	}
+	keyPEM, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read native APNs private key: %w", err)
+	}
+	return keyPEM, nil
+}
+
 func nativeAPNSConfigFromEnv() (nativeAPNSConfig, bool, error) {
 	keyID := strings.TrimSpace(os.Getenv("IOS_NATIVE_APNS_KEY_ID"))
 	teamID := strings.TrimSpace(os.Getenv("IOS_NATIVE_APNS_TEAM_ID"))
-	keyPath := strings.TrimSpace(os.Getenv("IOS_NATIVE_APNS_PRIVATE_KEY_PATH"))
 	bundleID := strings.TrimSpace(os.Getenv("IOS_NATIVE_APP_BUNDLE_ID"))
-
-	if keyID == "" && teamID == "" && keyPath == "" {
+	keyPEM, err := nativeAPNSPrivateKeyPEM()
+	if err != nil {
+		return nativeAPNSConfig{}, false, err
+	}
+	if keyID == "" && teamID == "" && len(keyPEM) == 0 {
 		return nativeAPNSConfig{}, false, nil
 	}
-	if keyID == "" || teamID == "" || keyPath == "" || bundleID == "" {
-		return nativeAPNSConfig{}, false, fmt.Errorf("IOS_NATIVE_APNS_KEY_ID, IOS_NATIVE_APNS_TEAM_ID, IOS_NATIVE_APNS_PRIVATE_KEY_PATH, and IOS_NATIVE_APP_BUNDLE_ID must be configured together")
-	}
-	keyPEM, err := os.ReadFile(keyPath)
-	if err != nil {
-		return nativeAPNSConfig{}, false, fmt.Errorf("read native APNs private key: %w", err)
+	if keyID == "" || teamID == "" || len(keyPEM) == 0 || bundleID == "" {
+		return nativeAPNSConfig{}, false, fmt.Errorf("IOS_NATIVE_APNS_KEY_ID, IOS_NATIVE_APNS_TEAM_ID, IOS_NATIVE_APP_BUNDLE_ID, and an APNs private key must be configured together")
 	}
 	block, _ := pem.Decode(keyPEM)
 	if block == nil {
@@ -88,8 +106,8 @@ func nativeAPNSConfigFromEnv() (nativeAPNSConfig, bool, error) {
 
 func newNativeAPNSSender(config nativeAPNSConfig) *nativeAPNSSender {
 	return &nativeAPNSSender{
-		config: config,
-		client: &http.Client{Timeout: 10 * time.Second},
+		config:     config,
+		client:     &http.Client{Timeout: 10 * time.Second},
 		lastNudge: make(map[uuid.UUID]time.Time),
 	}
 }
@@ -157,13 +175,16 @@ func (s *nativeAPNSSender) sendPolicyNudge(ctx context.Context, target nativeAPN
 	if resp.StatusCode == http.StatusOK {
 		return nil
 	}
-	if resp.StatusCode == http.StatusGone || resp.StatusCode == http.StatusBadRequest && strings.Contains(string(payload), "BadDeviceToken") {
+	if resp.StatusCode == http.StatusGone || (resp.StatusCode == http.StatusBadRequest && strings.Contains(string(payload), "BadDeviceToken")) {
 		return fmt.Errorf("invalid_device_token: APNs returned %d: %s", resp.StatusCode, strings.TrimSpace(string(payload)))
 	}
 	return fmt.Errorf("APNs returned %d: %s", resp.StatusCode, strings.TrimSpace(string(payload)))
 }
 
 func pendingNativeAPNSTargets(ctx context.Context) ([]nativeAPNSTarget, error) {
+	if db.Pool == nil {
+		return nil, nil
+	}
 	rows, err := db.Pool.Query(ctx,
 		`SELECT n.device_id, n.apns_token
 		 FROM ios_native_clients n
@@ -191,6 +212,9 @@ func pendingNativeAPNSTargets(ctx context.Context) ([]nativeAPNSTarget, error) {
 }
 
 func clearNativeAPNSToken(ctx context.Context, deviceID uuid.UUID, token string) error {
+	if db.Pool == nil {
+		return nil
+	}
 	_, err := db.Pool.Exec(ctx,
 		`UPDATE ios_native_clients SET apns_token = NULL, updated_at = now()
 		 WHERE device_id = $1 AND apns_token = $2`, deviceID, token,
@@ -204,7 +228,6 @@ func StartNativeIOSPolicyNudges(ctx context.Context) error {
 		return err
 	}
 	if !enabled {
-		slog.Info("native iOS APNs policy nudges disabled")
 		return nil
 	}
 	sender := newNativeAPNSSender(config)
@@ -212,13 +235,13 @@ func StartNativeIOSPolicyNudges(ctx context.Context) error {
 		ticker := time.NewTicker(nativeAPNSPollInterval)
 		defer ticker.Stop()
 		for {
-			if err := runNativeAPNSNudgePass(ctx, sender); err != nil && !errors.Is(err, context.Canceled) {
-				slog.Warn("native iOS APNs nudge pass failed", "err", err)
-			}
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				if err := runNativeAPNSNudgePass(ctx, sender); err != nil && !errors.Is(err, context.Canceled) {
+					slog.Warn("native iOS APNs nudge pass failed", "err", err)
+				}
 			}
 		}
 	})
@@ -253,4 +276,10 @@ func runNativeAPNSNudgePass(ctx context.Context, sender *nativeAPNSSender) error
 		})
 	}
 	return nil
+}
+
+func init() {
+	if err := StartNativeIOSPolicyNudges(context.Background()); err != nil {
+		slog.Warn("native iOS APNs policy nudges disabled by invalid configuration", "err", err)
+	}
 }
