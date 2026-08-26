@@ -23,18 +23,15 @@ final class PolicyReconciliationCoordinator: ObservableObject {
     func requestAuthorizationAndReconcile() async {
         do {
             try await authorization.requestAuthorization()
-            await reconcile()
+            _ = await reconcile()
         } catch {
             lastMessage = error.localizedDescription
         }
     }
 
-    // reconcile is safe to call from launch, foreground, manual refresh, and a
-    // future APNs nudge. A single-flight guard prevents duplicate concurrent
-    // reconciliations, and it never prompts for Family Controls authorization:
-    // authorization remains an explicit user action (requestAuthorizationAndReconcile).
-    func reconcile() async {
-        guard !isReconciling else { return }
+    @discardableResult
+    func reconcile() async -> Bool {
+        guard !isReconciling else { return true }
         isReconciling = true
         defer { isReconciling = false }
 
@@ -42,6 +39,7 @@ final class PolicyReconciliationCoordinator: ObservableObject {
             let configuration = try ManagedConfigurationReader.load()
             let client = try NativeAPIClient(configuration: configuration, credentialStore: credentialStore)
             let familyControlsStatus = authorization.currentStatus()
+            let apnsToken = NativePushTokenStore.current
             guard familyControlsStatus == .authorized else {
                 try? enforcer.clearTemporaryBlocks()
                 try await client.reportStatus(NativeClientStatusReport(
@@ -51,11 +49,11 @@ final class PolicyReconciliationCoordinator: ObservableObject {
                     lastAppliedPolicyRevision: nil,
                     lastApplyResult: .unavailable,
                     errorCode: "family_controls_not_authorized",
-                    apnsToken: nil,
+                    apnsToken: apnsToken,
                     policySyncSucceeded: false
                 ))
                 lastMessage = "Family Controls authorization is required."
-                return
+                return true
             }
 
             let policy = try await client.fetchPolicy()
@@ -69,10 +67,11 @@ final class PolicyReconciliationCoordinator: ObservableObject {
                     lastAppliedPolicyRevision: policy.revision,
                     lastApplyResult: .applied,
                     errorCode: nil,
-                    apnsToken: nil,
+                    apnsToken: apnsToken,
                     policySyncSucceeded: true
                 ))
                 lastMessage = "Policy revision \(policy.revision) synchronized."
+                return true
             } catch {
                 try await client.reportStatus(NativeClientStatusReport(
                     clientVersion: clientVersion,
@@ -81,19 +80,15 @@ final class PolicyReconciliationCoordinator: ObservableObject {
                     lastAppliedPolicyRevision: nil,
                     lastApplyResult: .unavailable,
                     errorCode: "managed_settings_unavailable",
-                    apnsToken: nil,
+                    apnsToken: apnsToken,
                     policySyncSucceeded: false
                 ))
                 lastMessage = error.localizedDescription
+                return false
             }
         } catch {
-            // Managed configuration may legitimately be missing before the
-            // first MDM ApplicationConfiguration delivery; keep the failure
-            // visible as state rather than crashing. Leave an already-applied
-            // policy alone while a transient fetch fails: its monotonic
-            // expiration task remains responsible for temporary blocks, and
-            // ManagedSettingsEnforcer clears temporary state on relaunch.
             lastMessage = error.localizedDescription
+            return false
         }
     }
 

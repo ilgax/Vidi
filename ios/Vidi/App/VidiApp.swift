@@ -3,6 +3,7 @@ import SwiftUI
 @main
 @MainActor
 struct VidiApp: App {
+    @UIApplicationDelegateAdaptor(NativePushAppDelegate.self) private var appDelegate
     @StateObject private var coordinator = PolicyReconciliationCoordinator()
     @Environment(\.scenePhase) private var scenePhase
 
@@ -11,6 +12,9 @@ struct VidiApp: App {
             NativePolicyStatusView(coordinator: coordinator)
                 .task {
                     await coordinator.reconcile()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .nativePushTokenDidChange)) { _ in
+                    Task { await coordinator.reconcile() }
                 }
         }
         .onChange(of: scenePhase) { phase in
