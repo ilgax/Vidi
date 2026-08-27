@@ -15,29 +15,13 @@ import javax.net.ssl.SSLException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
-/**
- * Vidi DoH client with typed outcomes (3A/3C/3H).
- *
- * The old `ByteArray?` return conflated every failure; this class classifies
- * every response into:
- *
- *   Success(raw)                      — valid transportable DNS response
- *   EligibleInfrastructure(reason)    — transport/infra failure (may open
- *                                        the fail-open circuit)
- *   FailClosed(status)                — client/auth/policy rejection (never
- *                                        opens the circuit; disables it)
- *
- * CancellationException propagates (never classified, never counted).
- *
- * 429 is classified FailClosed: rate limiting must NEVER open the circuit
- * (prevents flooding the resolver to force unfiltered DNS).
- */
 internal class VidiDoHClient(
     private val callFactory: (Request) -> Call,
     private val authHeader: () -> String?,
     private val baseUrl: String = com.vidi.android.BuildConfig.API_BASE_URL,
+    @Suppress("UNUSED_PARAMETER")
     private val browserAwareDnsMetadata: (String) -> BrowserAwareDnsMetadata? = { null },
-) : VidiDoHGateway {
+) : BrowserMetadataAwareDoHGateway {
     companion object {
         const val PROBE_HEADER = "X-Vidi-DNS-Probe"
         const val CLASSIFICATION_HEADER = "X-Vidi-DNS-Classification"
@@ -50,9 +34,13 @@ internal class VidiDoHClient(
         const val CLUSTER_QUERY_COUNT_HEADER = "X-Vidi-DNS-Cluster-Query-Count"
     }
 
-    override suspend fun query(dnsPayload: ByteArray, isProbe: Boolean): DohCallOutcome {
+    override suspend fun query(
+        dnsPayload: ByteArray,
+        isProbe: Boolean,
+        browserMetadata: BrowserAwareDnsMetadata?,
+    ): DohCallOutcome {
         val deviceId = authHeader()
-            ?: return DohCallOutcome.FailClosed(statusCode = 0) // missing identity
+            ?: return DohCallOutcome.FailClosed(statusCode = 0)
 
         val requestBuilder = Request.Builder()
             .url(VpnRoutingPolicy.endpoint(baseUrl, "dns-query"))
@@ -62,13 +50,10 @@ internal class VidiDoHClient(
         if (isProbe) {
             requestBuilder.addHeader(PROBE_HEADER, "1")
         } else {
-            // Classification happens in the bounded DNS worker after the TUN
-            // reader has already accepted the packet. The metadata is derived
-            // from the DNS question plus a fresh foreground snapshot only.
-            runCatching {
-                DnsQuestionNameExtractor.hostnameFromQuery(dnsPayload)
-                    ?.let(browserAwareDnsMetadata)
-            }.getOrNull()?.let { metadata ->
+            // Metadata was captured in TUN packet-arrival order before the
+            // request entered the concurrent DoH worker pool. Never re-sample
+            // foreground state here: queue delay must not change attribution.
+            browserMetadata?.let { metadata ->
                 addBrowserAwareHeaders(requestBuilder, metadata)
             }
         }
@@ -99,9 +84,6 @@ internal class VidiDoHClient(
             .addHeader(CLASSIFICATION_HEADER, metadata.classification.wireValue)
             .addHeader(CONFIDENCE_HEADER, metadata.confidencePercent().toString())
 
-        // Only confirmed browsing sends foreground/package and cluster data
-        // upstream. Unknown/background DNS remains ordinary DNS telemetry and
-        // cannot create a teacher-facing visit.
         if (metadata.classification != DnsTrafficClassification.BROWSING) return
         metadata.foregroundPackage?.let { requestBuilder.addHeader(FOREGROUND_PACKAGE_HEADER, it) }
         metadata.foregroundObservedAtWallClockMs?.let {
@@ -143,10 +125,6 @@ internal class VidiDoHClient(
 
     private fun classifyResponse(response: Response, queryPayload: ByteArray, isProbe: Boolean): DohCallOutcome {
         val status = response.code
-        // The reserved health probe has a dedicated success contract: the
-        // server answers HTTP 204 (no DNS body) only for a validated probe.
-        // Another 2xx for a probe is not part of the protocol and must not
-        // be accepted as success (fail closed on the probe side).
         if (isProbe) {
             if (status == 204) {
                 return DohCallOutcome.Success(ByteArray(0))
@@ -157,21 +135,15 @@ internal class VidiDoHClient(
             if (status >= 500) {
                 return DohCallOutcome.EligibleInfrastructure(FailOpenEligibleReason.HTTP_5XX)
             }
-            // Any other status (including other 2xx and all 4xx): permanent
-            // rejection of the probe — never an infrastructure opening.
             return DohCallOutcome.FailClosed(statusCode = status)
         }
         val queryId = DohResponseValidator.queryId(queryPayload)
-        // Successful HTTP with a transportable DNS body.
         if (status in 200..299) {
             val raw = runCatching { response.body?.bytes() }.getOrNull()
             val validated = DohResponseValidator.validate(raw, queryPayload, queryId)
             return if (validated != null) {
                 DohCallOutcome.Success(validated)
             } else {
-                // Missing/malformed/oversized/transaction-mismatched body on a
-                // successful HTTP status: Vidi infrastructure fault. A 204
-                // (no body at all) is NOT a valid user DNS response.
                 when {
                     raw != null && raw.size > DohResponseValidator.MAX_DNS_RESPONSE_BYTES ->
                         DohCallOutcome.EligibleInfrastructure(FailOpenEligibleReason.OVERSIZED_RESPONSE)
@@ -182,14 +154,12 @@ internal class VidiDoHClient(
                 }
             }
         }
-        // 408 / 5xx: infrastructure trouble, eligible.
         if (status == 408) {
             return DohCallOutcome.EligibleInfrastructure(FailOpenEligibleReason.HTTP_408)
         }
         if (status >= 500) {
             return DohCallOutcome.EligibleInfrastructure(FailOpenEligibleReason.HTTP_5XX)
         }
-        // Any other 4xx (incl. 429): auth/client/policy rejection.
         return DohCallOutcome.FailClosed(statusCode = status)
     }
 }
