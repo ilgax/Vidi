@@ -1,5 +1,6 @@
 package com.vidi.android.worker
 
+import android.util.Log
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
@@ -35,9 +36,18 @@ internal class VidiDoHClient(
     private val callFactory: (Request) -> Call,
     private val authHeader: () -> String?,
     private val baseUrl: String = com.vidi.android.BuildConfig.API_BASE_URL,
+    private val browserAwareDnsMetadata: (String) -> BrowserAwareDnsMetadata? = { null },
 ) : VidiDoHGateway {
     companion object {
         const val PROBE_HEADER = "X-Vidi-DNS-Probe"
+        const val CLASSIFICATION_HEADER = "X-Vidi-DNS-Classification"
+        const val CONFIDENCE_HEADER = "X-Vidi-DNS-Confidence"
+        const val FOREGROUND_PACKAGE_HEADER = "X-Vidi-Foreground-Package"
+        const val FOREGROUND_OBSERVED_AT_HEADER = "X-Vidi-Foreground-Observed-At"
+        const val ROOT_DOMAIN_HEADER = "X-Vidi-DNS-Root-Domain"
+        const val BROWSING_SITE_HEADER = "X-Vidi-Browsing-Site"
+        const val CLUSTER_STARTED_AT_HEADER = "X-Vidi-DNS-Cluster-Started-At"
+        const val CLUSTER_QUERY_COUNT_HEADER = "X-Vidi-DNS-Cluster-Query-Count"
     }
 
     override suspend fun query(dnsPayload: ByteArray, isProbe: Boolean): DohCallOutcome {
@@ -51,6 +61,16 @@ internal class VidiDoHClient(
             .addHeader("Accept", "application/dns-message")
         if (isProbe) {
             requestBuilder.addHeader(PROBE_HEADER, "1")
+        } else {
+            // Classification happens in the bounded DNS worker after the TUN
+            // reader has already accepted the packet. The metadata is derived
+            // from the DNS question plus a fresh foreground snapshot only.
+            runCatching {
+                DnsQuestionNameExtractor.hostnameFromQuery(dnsPayload)
+                    ?.let(browserAwareDnsMetadata)
+            }.getOrNull()?.let { metadata ->
+                addBrowserAwareHeaders(requestBuilder, metadata)
+            }
         }
 
         return try {
@@ -68,6 +88,41 @@ internal class VidiDoHClient(
             DohCallOutcome.EligibleInfrastructure(FailOpenEligibleReason.TLS_FAILURE)
         } catch (e: IOException) {
             DohCallOutcome.EligibleInfrastructure(FailOpenEligibleReason.UNKNOWN)
+        }
+    }
+
+    private fun addBrowserAwareHeaders(
+        requestBuilder: Request.Builder,
+        metadata: BrowserAwareDnsMetadata,
+    ) {
+        requestBuilder
+            .addHeader(CLASSIFICATION_HEADER, metadata.classification.wireValue)
+            .addHeader(CONFIDENCE_HEADER, metadata.confidencePercent().toString())
+
+        // Only confirmed browsing sends foreground/package and cluster data
+        // upstream. Unknown/background DNS remains ordinary DNS telemetry and
+        // cannot create a teacher-facing visit.
+        if (metadata.classification != DnsTrafficClassification.BROWSING) return
+        metadata.foregroundPackage?.let { requestBuilder.addHeader(FOREGROUND_PACKAGE_HEADER, it) }
+        metadata.foregroundObservedAtWallClockMs?.let {
+            requestBuilder.addHeader(FOREGROUND_OBSERVED_AT_HEADER, it.toString())
+        }
+        metadata.registrableDomain?.let { requestBuilder.addHeader(ROOT_DOMAIN_HEADER, it) }
+        metadata.site?.let { requestBuilder.addHeader(BROWSING_SITE_HEADER, it) }
+        metadata.clusterStartedAtWallClockMs?.let {
+            requestBuilder.addHeader(CLUSTER_STARTED_AT_HEADER, it.toString())
+        }
+        requestBuilder.addHeader(CLUSTER_QUERY_COUNT_HEADER, metadata.dnsQueryCount.toString())
+
+        if (com.vidi.android.BuildConfig.DEBUG) {
+            runCatching {
+                Log.d(
+                    "BrowserAwareDns",
+                    "classification=${metadata.classification.wireValue} " +
+                        "browser_foreground=${metadata.foregroundIsBrowser} " +
+                        "cluster_size=${metadata.dnsQueryCount} score=${metadata.confidencePercent()}",
+                )
+            }
         }
     }
 

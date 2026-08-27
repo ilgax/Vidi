@@ -189,6 +189,9 @@ dependencies {
 
     // DNS Parsing
     implementation(libs.dnsjava)
+    // Public-suffix-aware registrable-domain normalization for conservative
+    // browser-aware DNS classification.
+    implementation(libs.guava.android)
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)

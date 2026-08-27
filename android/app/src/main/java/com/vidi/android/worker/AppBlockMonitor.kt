@@ -1,7 +1,6 @@
 package com.vidi.android.worker
 
 import android.app.KeyguardManager
-import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -38,6 +37,7 @@ internal class AppBlockMonitor(
     private val context: Context,
     private val deviceStore: DeviceStore,
     private val parentScope: CoroutineScope,
+    private val foregroundAppTracker: ForegroundAppTracker,
 ) {
     companion object {
         @Volatile
@@ -47,15 +47,16 @@ internal class AppBlockMonitor(
             instance?.policyClock?.reanchor(serverTime, anchorElapsed)
         }
 
-        const val POLL_INTERVAL_MS = 500L
-        const val EVENT_LOOKBACK_MS = 2_000L
-        const val INITIAL_LOOKBACK_MS = 30_000L
+        // Compatibility aliases for existing app-block timing contracts. The
+        // shared tracker is now the single owner of foreground discovery.
+        const val POLL_INTERVAL_MS = ForegroundAppTracker.POLL_INTERVAL_MS
+        const val EVENT_LOOKBACK_MS = ForegroundAppTracker.EVENT_LOOKBACK_MS
+        const val INITIAL_LOOKBACK_MS = ForegroundAppTracker.INITIAL_LOOKBACK_MS
         const val WAKE_RECHECK_MS = 30_000L
         const val QUOTA_FLUSH_INTERVAL_MS = 30_000L
         val availabilityFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
     }
 
-    private val usageStats = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
     private val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
     private val keyguardManager = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
     private val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
@@ -63,19 +64,6 @@ internal class AppBlockMonitor(
     private val overlay = AppBlockOverlayController(context)
     private val quotaStore = deviceStore.appBlockQuotaStore()
     private val policyClock = TrustedPolicyClock()
-    private val foregroundSelector = ForegroundCandidateSelector(
-        queryEvents = { begin, end -> parseForegroundEvents(usageStats.queryEvents(begin, end)) },
-        queryStats = { begin, end ->
-            usageStats.queryUsageStats(
-                UsageStatsManager.INTERVAL_DAILY,
-                begin,
-                end,
-            ).map { stat ->
-                ForegroundStatObservation(stat.packageName, stat.lastTimeUsed)
-            }
-        },
-        elapsedRealtime = { SystemClock.elapsedRealtime() },
-    )
     private val quota = QuotaSessionTracker(
         nowElapsed = { SystemClock.elapsedRealtime() },
     )
@@ -90,14 +78,15 @@ internal class AppBlockMonitor(
     private var wakeReceiverRegistered = false
     @Volatile
     private var policy: AppBlockPolicy? = null
-    private var lastEventAt = 0L
-    private var needsFreshForeground = true
     private var lastAppliedPolicyRevision: Long? = null
     private var lastReadiness: AppBlockReadiness? = null
     private var shownPackage: String? = null
     private var shownReason: String? = null
     private val protectedPackages = AppBlockProtectedPackages.resolve(context)
-    private var foregroundPackage: String? = null
+    // This is app-block session state only. The reusable tracker remains live
+    // when no policy applies so DNS classification never depends on policy
+    // lifecycle.
+    private var appBlockForegroundPackage: String? = null
 
     fun start() {
         if (policyJob != null) return
@@ -143,8 +132,6 @@ internal class AppBlockMonitor(
     }
 
     private suspend fun runLoop() {
-        lastEventAt = System.currentTimeMillis() - INITIAL_LOOKBACK_MS
-        needsFreshForeground = true
         try {
             while (parentScope.isActive) {
                 val currentPolicy = policy
@@ -155,7 +142,7 @@ internal class AppBlockMonitor(
                 }
                 if (currentPolicy == null || currentPolicy.apps.isEmpty()) {
                     lastReadiness = null
-                    pauseAndForgetForeground()
+                    pauseAppBlocking()
                     awaitWake()
                     continue
                 }
@@ -172,42 +159,24 @@ internal class AppBlockMonitor(
                     }
                 }
                 if (readiness != AppBlockReadiness.READY || !isUsableForAppBlocking()) {
-                    pauseAndForgetForeground()
+                    pauseAppBlocking()
                     awaitWake()
                     continue
                 }
 
-                val nowWall = System.currentTimeMillis()
-                // Fresh discovery (startup, unlock, screen-on) must query a
-                // window that can actually contain old events; reusing
-                // lastEventAt (which pauseAndForgetForeground pinned to "now")
-                // would produce a begin >= end window that finds nothing.
-                val queryStart = if (needsFreshForeground) {
-                    nowWall - INITIAL_LOOKBACK_MS
-                } else {
-                    maxOf(lastEventAt + 1L, nowWall - EVENT_LOOKBACK_MS)
-                }
-                val candidate = foregroundSelector.select(
-                    knownForegroundPackage = foregroundPackage,
-                    needsFreshForeground = needsFreshForeground,
-                    queryStart = queryStart,
-                    queryEnd = nowWall,
-                )
-                if (candidate.packageName != null) {
-                    needsFreshForeground = false
-                }
-                if (candidate.lastForegroundElapsedMs >= lastSessionStartElapsed) {
-                    lastSessionStartElapsed = candidate.lastForegroundElapsedMs
-                    onCandidateChanged(candidate.packageName, candidate.lastForegroundElapsedMs)
-                }
-                if (candidate.packageName == null) {
-                    pauseAndForgetForeground()
+                val snapshot = foregroundAppTracker.snapshot()
+                if (snapshot?.packageName == null) {
+                    pauseAppBlocking()
                     delay(POLL_INTERVAL_MS)
                     continue
                 }
+                if (snapshot.observedAtElapsedRealtimeMs >= lastSessionStartElapsed) {
+                    lastSessionStartElapsed = snapshot.observedAtElapsedRealtimeMs
+                    onCandidateChanged(snapshot.packageName, snapshot.observedAtElapsedRealtimeMs)
+                }
 
                 try {
-                    evaluateForeground(currentPolicy, candidate.packageName)
+                    evaluateForeground(currentPolicy, snapshot.packageName)
                 } catch (failure: CancellationException) {
                     throw failure
                 } catch (failure: Exception) {
@@ -229,9 +198,9 @@ internal class AppBlockMonitor(
     private var sessionStartedAt: Instant? = null
 
     private suspend fun onCandidateChanged(packageName: String?, candidateElapsed: Long) {
-        if (packageName == foregroundPackage) return
+        if (packageName == appBlockForegroundPackage) return
         flushQuota(resume = false)
-        foregroundPackage = packageName
+        appBlockForegroundPackage = packageName
         sessionBoundaryElapsed = candidateElapsed
         sessionStartedAt = try {
             trustedNow().asInstantOrNull() ?: bestEffortNow()
@@ -346,12 +315,10 @@ internal class AppBlockMonitor(
         quota.discard()
     }
 
-    private suspend fun pauseAndForgetForeground() {
+    private suspend fun pauseAppBlocking() {
         flushQuota(resume = false)
         quota.discard()
-        foregroundPackage = null
-        needsFreshForeground = true
-        lastEventAt = System.currentTimeMillis()
+        appBlockForegroundPackage = null
         clearBlocker()
     }
 

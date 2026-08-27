@@ -133,7 +133,15 @@ class VidiVpnService : VpnService() {
     @Volatile
     private var cachedHiddenPackages: Set<String> = emptySet()
     private lateinit var connectivityManager: ConnectivityManager
-    private val appBlockMonitor by lazy { AppBlockMonitor(this, deviceStore, scope) }
+    private val foregroundAppTracker by lazy { ForegroundAppTracker(this, scope) }
+    private val appBlockMonitor by lazy { AppBlockMonitor(this, deviceStore, scope, foregroundAppTracker) }
+    private val browserAwareDnsClassifier by lazy {
+        BrowserAwareDnsClassifier(
+            foregroundSnapshot = foregroundAppTracker::snapshot,
+            nowElapsedRealtimeMs = { SystemClock.elapsedRealtime() },
+            nowWallClockMs = { System.currentTimeMillis() },
+        )
+    }
     @Volatile
     private var lastRecoveryCheckinAt = 0L
     private var userSwitchReceiver: BroadcastReceiver? = null
@@ -155,6 +163,7 @@ class VidiVpnService : VpnService() {
             dohGateway = VidiDoHClient(
                 callFactory = { ApiClient.dnsDoHClient.newCall(it) },
                 authHeader = { cachedDeviceId },
+                browserAwareDnsMetadata = browserAwareDnsClassifier::observe,
             ),
             fallbackResolver = dnsFallbackResolver,
             networkProvider = UnderlyingNetworkTracker(connectivityManagerForController),
@@ -216,6 +225,7 @@ class VidiVpnService : VpnService() {
         scope.launch {
             deviceStore.hiddenScreenTimePackagesFlow.collect { cachedHiddenPackages = it }
         }
+        foregroundAppTracker.start()
         appBlockMonitor.start()
         connectivityManager = getSystemService(ConnectivityManager::class.java)
         connectivityManager.registerDefaultNetworkCallback(networkCallback)
@@ -538,6 +548,7 @@ class VidiVpnService : VpnService() {
     private fun stopVpn() {
         stopTunnel()
         appBlockMonitor.stop()
+        foregroundAppTracker.stop()
         dnsFailOpenController.stop()
         lifecycle.stopService()
         scope.cancel()

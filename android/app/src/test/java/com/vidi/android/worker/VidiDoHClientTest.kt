@@ -10,6 +10,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.MediaType.Companion.toMediaType
 import okio.Timeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.xbill.DNS.DClass
@@ -79,6 +80,52 @@ class VidiDoHClientTest {
             FailOpenEligibleReason.MALFORMED_RESPONSE,
             (malformed as DohCallOutcome.EligibleInfrastructure).reason,
         )
+    }
+
+    @Test
+    fun confirmedBrowsingCarriesMinimalClusterMetadataButProbeCarriesNone() = runBlocking {
+        var normalRequest: Request? = null
+        val metadata = BrowserAwareDnsMetadata(
+            classification = DnsTrafficClassification.BROWSING,
+            confidence = 0.9,
+            hostname = "www.reddit.com",
+            registrableDomain = "reddit.com",
+            site = "reddit.com",
+            foregroundPackage = "com.android.chrome",
+            foregroundObservedAtWallClockMs = 1_000L,
+            foregroundIsBrowser = true,
+            clusterStartedAtWallClockMs = 900L,
+            dnsQueryCount = 3,
+        )
+        val client = VidiDoHClient(
+            callFactory = { request ->
+                normalRequest = request
+                FixedResponseCall(
+                    Response.Builder()
+                        .request(request)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(204)
+                        .message("test")
+                        .body(ByteArray(0).toResponseBody("application/dns-message".toMediaType()))
+                        .build(),
+                )
+            },
+            authHeader = { "device-id" },
+            baseUrl = "https://example.test/",
+            browserAwareDnsMetadata = { metadata },
+        )
+
+        client.query(query())
+        assertEquals("browsing", normalRequest?.header(VidiDoHClient.CLASSIFICATION_HEADER))
+        assertEquals("90", normalRequest?.header(VidiDoHClient.CONFIDENCE_HEADER))
+        assertEquals("com.android.chrome", normalRequest?.header(VidiDoHClient.FOREGROUND_PACKAGE_HEADER))
+        assertEquals("reddit.com", normalRequest?.header(VidiDoHClient.BROWSING_SITE_HEADER))
+
+        normalRequest = null
+        client.query(query(), isProbe = true)
+        assertEquals("1", normalRequest?.header(VidiDoHClient.PROBE_HEADER))
+        assertNull(normalRequest?.header(VidiDoHClient.CLASSIFICATION_HEADER))
+        assertNull(normalRequest?.header(VidiDoHClient.FOREGROUND_PACKAGE_HEADER))
     }
 
     private fun client(status: Int, body: ByteArray = ByteArray(0)): VidiDoHClient =
