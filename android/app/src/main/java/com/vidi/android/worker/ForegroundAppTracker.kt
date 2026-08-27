@@ -20,36 +20,47 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * The latest foreground-app observation produced from Android Usage Access.
+ * The latest foreground-app state produced from Android Usage Access.
  *
- * The two clocks intentionally travel together: elapsed realtime is used for
- * short-lived local correlation, while wall clock makes diagnostics and
- * server-side representations understandable without uploading usage events.
+ * Transition timestamps identify when Android last reported the package moving
+ * to the foreground. Confirmation timestamps identify the last successful
+ * foreground query that found no replacement package. DNS freshness uses the
+ * confirmation clock, while app-block session boundaries keep the transition
+ * clock so polling never manufactures app switches.
  */
 internal data class ForegroundAppSnapshot(
     val packageName: String?,
-    val observedAtElapsedRealtimeMs: Long,
-    val observedAtWallClockMs: Long,
-)
+    val transitionObservedAtElapsedRealtimeMs: Long,
+    val transitionObservedAtWallClockMs: Long,
+    val confirmedAtElapsedRealtimeMs: Long,
+    val confirmedAtWallClockMs: Long,
+) {
+    // Compatibility aliases for app-block consumers that need the real
+    // foreground transition rather than the rolling confirmation time.
+    val observedAtElapsedRealtimeMs: Long
+        get() = transitionObservedAtElapsedRealtimeMs
+    val observedAtWallClockMs: Long
+        get() = transitionObservedAtWallClockMs
+}
 
-/** Returns a snapshot only when it is fresh enough for correlation. */
+/** Returns a snapshot only when its foreground state was recently confirmed. */
 internal fun ForegroundAppSnapshot?.freshAt(
     nowElapsedRealtimeMs: Long,
     maxAgeMs: Long,
 ): ForegroundAppSnapshot? {
     val snapshot = this ?: return null
-    val age = nowElapsedRealtimeMs - snapshot.observedAtElapsedRealtimeMs
+    val age = nowElapsedRealtimeMs - snapshot.confirmedAtElapsedRealtimeMs
     return snapshot.takeIf { age in 0..maxAgeMs }
 }
 
 /**
- * Retains the real timestamp of a Usage Access observation. A retained
- * package remains useful to app blocking, but it is never turned into a new
- * DNS-correlatable observation merely because the tracker polled again.
+ * Retains the real timestamp of a Usage Access foreground transition while
+ * allowing successful empty event queries to confirm that the same package is
+ * still current. Failed queries never extend confirmation freshness.
  *
  * A lifecycle invalidation records a boundary. Observations from before that
  * boundary cannot revive a browser after screen-off, keyguard lock, or user
- * lock; a genuinely new Usage Access event/stat is required.
+ * lock; a genuinely new Usage Access event/stat is required first.
  */
 internal class ForegroundSnapshotState {
     private var latest: ForegroundAppSnapshot? = null
@@ -71,29 +82,44 @@ internal class ForegroundSnapshotState {
     }
 
     @Synchronized
-    fun acceptFreshCandidate(
+    fun acceptCandidate(
         candidate: ForegroundCandidate,
         nowElapsedRealtimeMs: Long,
         nowWallClockMs: Long,
     ): Boolean {
-        if (!candidate.fresh || candidate.packageName.isNullOrBlank()) return false
-        val observedAtWallClockMs = candidate.observedAtWallClockMs ?: return false
-        // Usage events normally fall inside the requested window. Reject an
-        // impossible future timestamp and, after an unlock boundary, every
-        // event/stat that belongs to the locked interval.
-        if (observedAtWallClockMs > nowWallClockMs ||
-            observedAtWallClockMs <= invalidatedAtWallClockMs
-        ) {
-            return false
+        if (candidate.fresh && !candidate.packageName.isNullOrBlank()) {
+            val observedAtWallClockMs = candidate.observedAtWallClockMs ?: return false
+            if (observedAtWallClockMs > nowWallClockMs ||
+                observedAtWallClockMs <= invalidatedAtWallClockMs
+            ) {
+                return false
+            }
+            val transitionElapsed =
+                (nowElapsedRealtimeMs - (nowWallClockMs - observedAtWallClockMs)).coerceAtLeast(0L)
+            latest = ForegroundAppSnapshot(
+                packageName = candidate.packageName,
+                transitionObservedAtElapsedRealtimeMs = transitionElapsed,
+                transitionObservedAtWallClockMs = observedAtWallClockMs,
+                confirmedAtElapsedRealtimeMs = nowElapsedRealtimeMs,
+                confirmedAtWallClockMs = nowWallClockMs,
+            )
+            return true
         }
-        val observedAtElapsedRealtimeMs =
-            (nowElapsedRealtimeMs - (nowWallClockMs - observedAtWallClockMs)).coerceAtLeast(0L)
-        latest = ForegroundAppSnapshot(
-            packageName = candidate.packageName,
-            observedAtElapsedRealtimeMs = observedAtElapsedRealtimeMs,
-            observedAtWallClockMs = observedAtWallClockMs,
-        )
-        return true
+
+        if (candidate.confirmsRetainedForeground) {
+            val current = latest ?: return false
+            if (current.packageName != candidate.packageName ||
+                current.transitionObservedAtWallClockMs <= invalidatedAtWallClockMs
+            ) {
+                return false
+            }
+            latest = current.copy(
+                confirmedAtElapsedRealtimeMs = nowElapsedRealtimeMs,
+                confirmedAtWallClockMs = nowWallClockMs,
+            )
+            return true
+        }
+        return false
     }
 }
 
@@ -148,8 +174,6 @@ internal class ForegroundAppTracker(
                 Intent.ACTION_USER_UNLOCKED,
                 -> invalidateForLifecycle()
             }
-            // The next discovery happens immediately after the relevant
-            // lifecycle transition rather than waiting for the 500 ms poll.
             lifecycleWake.trySend(Unit)
         }
     }
@@ -173,8 +197,6 @@ internal class ForegroundAppTracker(
     }
 
     fun snapshot(): ForegroundAppSnapshot? {
-        // A DNS request can arrive between polls. Check readiness here too so
-        // a just-locked device cannot borrow a pre-lock browser snapshot.
         if (!isDeviceUsableForForeground()) {
             invalidateForLifecycle()
             return null
@@ -182,10 +204,6 @@ internal class ForegroundAppTracker(
         return snapshots.snapshot()
     }
 
-    /**
-     * Poll exactly once. Internal for focused JVM tests; production invokes it
-     * only from the single tracker loop above.
-     */
     @Synchronized
     internal fun refresh() {
         if (!isDeviceUsableForForeground()) {
@@ -211,12 +229,12 @@ internal class ForegroundAppTracker(
             onWarning = { message, failure -> Log.w("ForegroundAppTracker", message, failure) },
         )
         lastQueryEndWallClockMs = nowWall
-        val acceptedFreshCandidate = snapshots.acceptFreshCandidate(
+        val acceptedCandidate = snapshots.acceptCandidate(
             candidate = candidate,
             nowElapsedRealtimeMs = elapsedRealtimeMs(),
             nowWallClockMs = nowWall,
         )
-        if (acceptedFreshCandidate) {
+        if (acceptedCandidate && candidate.packageName != null) {
             knownForegroundPackage = candidate.packageName
             needsFreshForeground = false
         }
