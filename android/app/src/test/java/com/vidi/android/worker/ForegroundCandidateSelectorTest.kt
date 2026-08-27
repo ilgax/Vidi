@@ -19,6 +19,7 @@ class ForegroundCandidateSelectorTest {
         val candidate = selector.select("com.known", false, 0L, 4000L)
         assertEquals("com.two", candidate.packageName)
         assertTrue(candidate.fresh)
+        assertTrue(candidate.eventsQuerySucceeded)
     }
 
     @Test
@@ -28,11 +29,12 @@ class ForegroundCandidateSelectorTest {
         assertEquals("com.still-foreground", candidate.packageName)
         assertEquals(ForegroundCandidateSource.RETAINED_CONFIRMED, candidate.source)
         assertTrue(candidate.confirmsRetainedForeground)
+        assertTrue(candidate.eventsQuerySucceeded)
         assertFalse(candidate.fresh)
     }
 
     @Test
-    fun failedEventQueryRetainsPackageWithoutConfirmingFreshness() {
+    fun failedEventQueryRetainsPackageWithoutConfirmingOrAdvancingCursor() {
         val selector = selector(
             events = emptyList(),
             stats = emptyList(),
@@ -42,6 +44,7 @@ class ForegroundCandidateSelectorTest {
         assertEquals("com.still-foreground", candidate.packageName)
         assertEquals(ForegroundCandidateSource.RETAINED_UNCONFIRMED, candidate.source)
         assertFalse(candidate.confirmsRetainedForeground)
+        assertFalse(candidate.eventsQuerySucceeded)
         assertFalse(candidate.fresh)
     }
 
@@ -54,6 +57,7 @@ class ForegroundCandidateSelectorTest {
         val candidate = selector.select(null, true, 0L, 2000L)
         assertEquals("com.recovered", candidate.packageName)
         assertTrue(candidate.fresh)
+        assertTrue(candidate.eventsQuerySucceeded)
     }
 
     @Test
@@ -104,13 +108,15 @@ class ForegroundCandidateSelectorTest {
     }
 
     @Test
-    fun eventsExceptionDuringFreshDiscoveryFallsBackToStats() {
+    fun eventsExceptionDuringFreshDiscoveryFallsBackToStatsWithoutSuccessfulEventCursor() {
         val selector = selector(
             events = emptyList(),
             stats = listOf(stat("com.recovered", 7000L)),
             eventsFailure = RuntimeException("usage api unavailable"),
         )
-        assertEquals("com.recovered", selector.select(null, true, 0L, 2000L).packageName)
+        val candidate = selector.select(null, true, 0L, 2000L)
+        assertEquals("com.recovered", candidate.packageName)
+        assertFalse(candidate.eventsQuerySucceeded)
     }
 
     @Test
