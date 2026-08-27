@@ -24,11 +24,6 @@ internal object AndroidBrowserPackages {
     fun isBrowser(packageName: String?): Boolean = packageName in knownPackages
 }
 
-/**
- * DNS hostname normalization is intentionally separate from packet routing:
- * an invalid name never affects DNS resolution or protection. Guava's
- * public-suffix-aware InternetDomainName avoids a naive last-two-label rule.
- */
 internal object DnsDomainNormalizer {
     private const val MAX_CACHE_ENTRIES = 1_024
     private val hostnameLabel = Regex("[a-z0-9](?:[a-z0-9-]*[a-z0-9])?")
@@ -52,12 +47,9 @@ internal object DnsDomainNormalizer {
             ?.takeIf { it.isNotEmpty() && it.length <= 253 }
             ?: return null
         if (hostname.split('.').any { label ->
-                label.isEmpty() || label.length > 63 ||
-                    !hostnameLabel.matches(label)
+                label.isEmpty() || label.length > 63 || !hostnameLabel.matches(label)
             }
-        ) {
-            return null
-        }
+        ) return null
 
         synchronized(cacheLock) {
             if (cache.containsKey(hostname)) return cache[hostname]
@@ -79,7 +71,6 @@ internal object DnsDomainNormalizer {
     internal fun cacheSizeForTest(): Int = synchronized(cacheLock) { cache.size }
 }
 
-/** Extracts only the DNS question hostname; it never examines response or application payloads. */
 internal object DnsQuestionNameExtractor {
     fun hostnameFromQuery(payload: ByteArray): String? = runCatching {
         Message(payload).question?.name?.toString()
@@ -92,7 +83,6 @@ internal enum class DnsTrafficClassification(val wireValue: String) {
     UNKNOWN("unknown"),
 }
 
-/** Metadata emitted only from a normal authenticated DNS query. */
 internal data class BrowserAwareDnsMetadata(
     val classification: DnsTrafficClassification,
     val confidence: Double,
@@ -106,12 +96,6 @@ internal data class BrowserAwareDnsMetadata(
     val dnsQueryCount: Int,
 )
 
-/**
- * Conservative, local-only DNS correlation. It never reads HTTP, TLS, URLs,
- * browser history, or Android accessibility data. A browsing result requires
- * a fresh recognized browser observation plus a multi-query burst and a
- * plausible navigation root; DNS alone cannot yield a browsing result.
- */
 internal class BrowserAwareDnsClassifier(
     private val foregroundSnapshot: () -> ForegroundAppSnapshot?,
     private val nowElapsedRealtimeMs: () -> Long,
@@ -119,10 +103,8 @@ internal class BrowserAwareDnsClassifier(
 ) {
     companion object {
         const val FOREGROUND_CORRELATION_WINDOW_MS = 2_000L
-        /** Maximum absolute cluster lifetime, not an idle timeout. */
         const val CLUSTER_WINDOW_MS = 4_000L
         const val CLUSTER_MAX_IDLE_GAP_MS = 1_500L
-        private const val DIFFERENT_ROOT_BOUNDARY_GAP_MS = 750L
         const val MAX_CLUSTER_HOSTNAMES = 32
         const val MAX_CLUSTER_ROOT_DOMAINS = 16
         const val MAX_TRACKED_HOSTS = 512
@@ -150,8 +132,6 @@ internal class BrowserAwareDnsClassifier(
     )
 
     private val stateLock = Any()
-    // Access-ordered so defensive capacity eviction removes the least-recently
-    // used hostname without an O(N) scan on every DNS observation.
     private val queryHistoryByHostname = java.util.LinkedHashMap<String, HostHistory>(
         MAX_TRACKED_HOSTS,
         0.75f,
@@ -202,13 +182,7 @@ internal class BrowserAwareDnsClassifier(
         else if (DnsBackgroundHostnameSignals.isApiLike(domain.hostname)) score -= 1
         if (periodic) score -= 4
 
-        // High-confidence browsing requires every one of the primary safety
-        // conditions. A browser in the foreground by itself is never enough.
         val classification = when {
-            // Usage Access unavailable (or an aged-out tracker snapshot) is
-            // deliberately a full classification downgrade. Even a familiar
-            // telemetry hostname is not promoted to a background/app verdict
-            // without a current foreground observation.
             freshForeground == null -> DnsTrafficClassification.UNKNOWN
             browserForeground && !negativeSignal && !periodic &&
                 cluster?.navigationRootDomain != null &&
@@ -233,7 +207,9 @@ internal class BrowserAwareDnsClassifier(
                 classification == DnsTrafficClassification.BROWSING
             },
             foregroundPackage = packageName,
-            foregroundObservedAtWallClockMs = freshForeground?.observedAtWallClockMs,
+            // Server metadata should describe the most recent successful
+            // foreground confirmation, not pretend it was a new transition.
+            foregroundObservedAtWallClockMs = freshForeground?.confirmedAtWallClockMs,
             foregroundIsBrowser = browserForeground,
             clusterStartedAtWallClockMs = cluster?.startedAtWallClockMs,
             dnsQueryCount = cluster?.hostnames?.size ?: 1,
@@ -252,14 +228,12 @@ internal class BrowserAwareDnsClassifier(
             nowElapsed - current.latestAtElapsedRealtimeMs in 0..CLUSTER_MAX_IDLE_GAP_MS
         val withinLifetime = current != null &&
             nowElapsed - current.startedAtElapsedRealtimeMs in 0..CLUSTER_WINDOW_MS
-        // A new bare/www navigation root is a strong enough boundary to
-        // avoid attributing google.com or youtube.com to an earlier reddit
-        // cluster. Supporting CDN domains do not trigger this split.
+        // Bare/www roots are already conservative strong navigation signals.
+        // A different strong root therefore ends the old navigation
+        // immediately, regardless of how quickly the student navigated.
         val startsDifferentNavigation = current != null && navigationRoot != null &&
             current.navigationRootDomain != null &&
-            navigationRoot != current.navigationRootDomain &&
-            (domain.hostname == "www.$navigationRoot" ||
-                nowElapsed - current.latestAtElapsedRealtimeMs > DIFFERENT_ROOT_BOUNDARY_GAP_MS)
+            navigationRoot != current.navigationRootDomain
         val cluster = if (current != null && current.browserPackage == browserPackage &&
             withinIdleGap && withinLifetime && !startsDifferentNavigation
         ) {
@@ -325,7 +299,6 @@ internal class BrowserAwareDnsClassifier(
         }
     }
 
-    /** Bare and www hostnames are plausible human navigation roots; API/CDN hosts are not. */
     private fun navigationRootFor(domain: DnsDomainNormalizer.NormalizedDomain): String? {
         val root = domain.registrableDomain ?: return null
         return root.takeIf {
@@ -342,7 +315,6 @@ internal class BrowserAwareDnsClassifier(
     }
 }
 
-/** Deliberately small, high-signal hostname registry; prefixes are weak only. */
 internal object DnsBackgroundHostnameSignals {
     private val knownSuffixes = setOf(
         "firebaseinstallations.googleapis.com",
