@@ -33,15 +33,10 @@ class BrowserAwareDnsClassifierTest {
     }
 
     @Test
-    fun freshForegroundSnapshotAcceptsChromeFirefoxAndNonBrowserPackages() {
-        val chrome = snapshot("com.android.chrome", observedAtElapsed = 1_000L)
-        val firefox = snapshot("org.mozilla.firefox", observedAtElapsed = 1_000L)
-        val instagram = snapshot("com.instagram.android", observedAtElapsed = 1_000L)
-        assertEquals("com.android.chrome", chrome.freshAt(2_999L, 2_000L)?.packageName)
-        assertEquals("org.mozilla.firefox", firefox.freshAt(2_999L, 2_000L)?.packageName)
-        assertEquals("com.instagram.android", instagram.freshAt(2_999L, 2_000L)?.packageName)
-        assertNull(chrome.freshAt(3_001L, 2_000L))
-        // A null snapshot is the expected Usage Access unavailable state.
+    fun freshForegroundSnapshotUsesConfirmationTime() {
+        val chrome = snapshot("com.android.chrome", transitionAtElapsed = 1_000L, confirmedAtElapsed = 2_000L)
+        assertEquals("com.android.chrome", chrome.freshAt(3_999L, 2_000L)?.packageName)
+        assertNull(chrome.freshAt(4_001L, 2_000L))
         assertNull((null as ForegroundAppSnapshot?).freshAt(1_000L, 2_000L))
     }
 
@@ -95,10 +90,7 @@ class BrowserAwareDnsClassifierTest {
     }
 
     @Test
-    fun browserCorrelationUsesTheSharedTrackerSnapshotWithoutAnAppBlockPolicy() {
-        // The classifier has no policy dependency; VidiVpnService starts the
-        // shared tracker for the whole VPN lifetime before app blocking reads
-        // it. This models an enrolled device with app blocking disabled.
+    fun browserCorrelationUsesSharedTrackerSnapshotWithoutAppBlockPolicy() {
         val harness = harness("com.android.chrome")
         harness.observe("example.com")
         harness.advance(100)
@@ -142,14 +134,14 @@ class BrowserAwareDnsClassifierTest {
         repeat(3) {
             periodic.observe("poll.example.com")
             periodic.advance(10_000L)
-            periodic.refreshForeground()
+            periodic.confirmForeground()
         }
         assertEquals(
             DnsTrafficClassification.BACKGROUND,
             periodic.observe("poll.example.com").classification,
         )
 
-        val stale = harness("com.android.chrome", snapshotAgeMs = 2_001L)
+        val stale = harness("com.android.chrome", confirmationAgeMs = 2_001L)
         val result = stale.observe("example.com")
         assertEquals(DnsTrafficClassification.UNKNOWN, result.classification)
         assertFalse(result.foregroundIsBrowser)
@@ -162,8 +154,6 @@ class BrowserAwareDnsClassifierTest {
         harness.advance(100)
         assertEquals(2, harness.observe("www.example.com").dnsQueryCount)
         harness.advance(100)
-        // Retransmission keeps the same unique hostname count and cannot make
-        // an additional browsing activity by itself.
         assertEquals(2, harness.observe("www.example.com").dnsQueryCount)
         harness.advance(BrowserAwareDnsClassifier.CLUSTER_WINDOW_MS + 1)
         val separate = harness.observe("unrelated.example.net")
@@ -177,17 +167,47 @@ class BrowserAwareDnsClassifierTest {
         val first = harness.observe("reddit.com")
         repeat(4) {
             harness.advance(1_000L)
-            harness.refreshForeground()
+            harness.confirmForeground()
             harness.observe("static$it.redditstatic.com")
         }
         harness.advance(100)
-        harness.refreshForeground()
+        harness.confirmForeground()
         val google = harness.observe("www.google.com")
 
         assertEquals(DnsTrafficClassification.UNKNOWN, google.classification)
         assertEquals(1, google.dnsQueryCount)
         assertTrue(google.clusterStartedAtWallClockMs!! > first.clusterStartedAtWallClockMs!!)
         assertNull(google.site)
+    }
+
+    @Test
+    fun rapidDifferentBareNavigationRootSplitsImmediately() {
+        val harness = harness("com.android.chrome")
+        harness.observe("reddit.com")
+        harness.advance(100)
+        assertEquals("reddit.com", harness.observe("www.reddit.com").site)
+
+        harness.advance(100)
+        val googleRoot = harness.observe("google.com")
+        assertEquals(DnsTrafficClassification.UNKNOWN, googleRoot.classification)
+        assertEquals(1, googleRoot.dnsQueryCount)
+        assertNull(googleRoot.site)
+
+        harness.advance(100)
+        val google = harness.observe("www.google.com")
+        assertEquals(DnsTrafficClassification.BROWSING, google.classification)
+        assertEquals("google.com", google.site)
+    }
+
+    @Test
+    fun supportingDomainsDoNotSplitNavigationCluster() {
+        val harness = harness("com.android.chrome")
+        harness.observe("reddit.com")
+        harness.advance(100)
+        val assets = harness.observe("redditstatic.com")
+        assertEquals(DnsTrafficClassification.BROWSING, assets.classification)
+        assertEquals("reddit.com", assets.site)
+        assertEquals(2, assets.dnsQueryCount)
     }
 
     @Test
@@ -232,9 +252,6 @@ class BrowserAwareDnsClassifierTest {
         val result = harness.observe("assets.example.net")
         assertEquals(DnsTrafficClassification.UNKNOWN, result.classification)
         assertNull(result.site)
-
-        // Usage Access unavailable has no foreground snapshot: classification
-        // degrades to unknown even for a normally strong telemetry signal.
         assertEquals(
             DnsTrafficClassification.UNKNOWN,
             harness.observe("firebaseinstallations.googleapis.com").classification,
@@ -243,29 +260,34 @@ class BrowserAwareDnsClassifierTest {
 
     private fun snapshot(
         packageName: String,
-        observedAtElapsed: Long,
+        transitionAtElapsed: Long,
+        confirmedAtElapsed: Long = transitionAtElapsed,
     ) = ForegroundAppSnapshot(
         packageName = packageName,
-        observedAtElapsedRealtimeMs = observedAtElapsed,
-        observedAtWallClockMs = 1_000_000L,
+        transitionObservedAtElapsedRealtimeMs = transitionAtElapsed,
+        transitionObservedAtWallClockMs = 1_000_000L,
+        confirmedAtElapsedRealtimeMs = confirmedAtElapsed,
+        confirmedAtWallClockMs = 1_000_000L + (confirmedAtElapsed - transitionAtElapsed),
     )
 
     private fun harness(
         packageName: String?,
-        snapshotAgeMs: Long = 0L,
-    ): ClassifierHarness = ClassifierHarness(packageName, snapshotAgeMs)
+        confirmationAgeMs: Long = 0L,
+    ): ClassifierHarness = ClassifierHarness(packageName, confirmationAgeMs)
 
     private class ClassifierHarness(
         private val packageName: String?,
-        private val snapshotAgeMs: Long,
+        private val confirmationAgeMs: Long,
     ) {
         private var elapsed = 10_000L
         private var wall = 1_000_000L
         private var foreground = packageName?.let {
             ForegroundAppSnapshot(
                 packageName = it,
-                observedAtElapsedRealtimeMs = elapsed - snapshotAgeMs,
-                observedAtWallClockMs = wall - snapshotAgeMs,
+                transitionObservedAtElapsedRealtimeMs = elapsed - confirmationAgeMs,
+                transitionObservedAtWallClockMs = wall - confirmationAgeMs,
+                confirmedAtElapsedRealtimeMs = elapsed - confirmationAgeMs,
+                confirmedAtWallClockMs = wall - confirmationAgeMs,
             )
         }
         val classifier = BrowserAwareDnsClassifier(
@@ -279,15 +301,12 @@ class BrowserAwareDnsClassifierTest {
             wall += ms
         }
 
-        /** Models a genuinely new Usage Access event, never mere polling retention. */
-        fun refreshForeground() {
-            if (packageName != null) {
-                foreground = ForegroundAppSnapshot(
-                    packageName = packageName,
-                    observedAtElapsedRealtimeMs = elapsed,
-                    observedAtWallClockMs = wall,
-                )
-            }
+        fun confirmForeground() {
+            val current = foreground ?: return
+            foreground = current.copy(
+                confirmedAtElapsedRealtimeMs = elapsed,
+                confirmedAtWallClockMs = wall,
+            )
         }
 
         fun observe(hostname: String): BrowserAwareDnsMetadata =
