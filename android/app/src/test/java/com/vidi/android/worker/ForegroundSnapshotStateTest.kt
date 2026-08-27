@@ -54,6 +54,32 @@ class ForegroundSnapshotStateTest {
     }
 
     @Test
+    fun temporaryUsageAccessLossPreservesUnlockBoundary() {
+        val state = ForegroundSnapshotState()
+        assertTrue(state.acceptCandidate(chromeEvent(1_000L), 1_000L, 1_000L))
+        state.invalidate(2_000L)
+
+        // Temporary Usage Access loss clears the current snapshot but must not
+        // erase the lifecycle boundary that rejects pre-unlock observations.
+        state.clearPreservingBoundary()
+        assertFalse(state.acceptCandidate(chromeEvent(1_900L), 2_100L, 2_100L))
+        assertNull(state.snapshot())
+
+        assertTrue(state.acceptCandidate(chromeEvent(2_101L), 2_101L, 2_101L))
+        assertTrue(state.snapshot()?.packageName == "com.android.chrome")
+    }
+
+    @Test
+    fun fullResetIsReservedForServiceLifetimeReset() {
+        val state = ForegroundSnapshotState()
+        state.invalidate(2_000L)
+        state.reset()
+
+        assertTrue(state.acceptCandidate(chromeEvent(1_900L), 2_100L, 2_100L))
+        assertTrue(state.snapshot()?.packageName == "com.android.chrome")
+    }
+
+    @Test
     fun freshForegroundChangesRemainAvailableToAppBlockingAfterUnlock() {
         val state = ForegroundSnapshotState()
         assertTrue(state.acceptCandidate(chromeEvent(1_000L), 1_000L, 1_000L))
