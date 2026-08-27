@@ -94,6 +94,10 @@ type DnsLogRequest struct {
 	BlockReason     string                    `json:"block_reason,omitempty"`
 	BlockCategories []string                  `json:"block_categories,omitempty"`
 	Browsing        *BrowsingActivityMetadata `json:"browsing,omitempty"`
+	// BrowsingOnly is used when the DNS proxy's raw domain dedup has already
+	// recorded diagnostics, but a new confirmed browsing cluster still needs
+	// Core's idempotent activity upsert.
+	BrowsingOnly bool `json:"browsing_only,omitempty"`
 }
 
 // BrowsingActivityMetadata is sent only for a locally high-confidence Android
@@ -143,7 +147,10 @@ func processDnsLogEntryWithMessageID(
 	if err := validateDnsBlockMetadata(req); err != nil {
 		return resp, fmt.Errorf("%w: %v", errPermanentDnsLog, err)
 	}
-	if err := validateBrowsingActivityMetadata(req.Browsing); err != nil {
+	if req.BrowsingOnly && (req.Browsing == nil || req.Blocked || req.BlockReason != "" || len(req.BlockCategories) > 0) {
+		return resp, fmt.Errorf("%w: invalid browsing-only DNS log", errPermanentDnsLog)
+	}
+	if err := validateBrowsingActivityMetadata(req.Browsing, queriedAt); err != nil {
 		return resp, fmt.Errorf("%w: %v", errPermanentDnsLog, err)
 	}
 
@@ -170,6 +177,17 @@ func processDnsLogEntryWithMessageID(
 	studentID := device.studentID
 	if req.Browsing != nil && device.platform != "android" {
 		return resp, fmt.Errorf("%w: browser-aware DNS metadata is Android-only", errPermanentDnsLog)
+	}
+	if req.BrowsingOnly {
+		if err := upsertBrowsingActivity(ctx, deviceID, req.Browsing, queriedAt); err != nil {
+			slog.Error("dns_log: browsing-only activity persistence failed", "device_id", deviceID, "err", err)
+			return resp, fmt.Errorf("browsing activity persistence failed: %w", err)
+		}
+		return DnsLogResponse{
+			DeviceID:  deviceID.String(),
+			Domain:    req.Domain,
+			QueriedAt: queriedAt,
+		}, nil
 	}
 	iosPrivateRelayAttempt := isIOSPrivateRelayAttempt(req.Domain, device.platform)
 
@@ -318,7 +336,13 @@ func processDnsLogEntryWithMessageID(
 	return resp, nil
 }
 
-func validateBrowsingActivityMetadata(metadata *BrowsingActivityMetadata) error {
+const (
+	browsingMetadataMaxFutureSkew = 10 * time.Minute
+	browsingMetadataMaxAge        = 24 * time.Hour
+	browsingForegroundClusterGap  = 30 * time.Second
+)
+
+func validateBrowsingActivityMetadata(metadata *BrowsingActivityMetadata, observedAt time.Time) error {
 	if metadata == nil {
 		return nil
 	}
@@ -331,6 +355,13 @@ func validateBrowsingActivityMetadata(metadata *BrowsingActivityMetadata) error 
 	if metadata.ForegroundObservedAtUnixMillis <= 0 || metadata.ClusterStartedAtUnixMillis <= 0 {
 		return fmt.Errorf("invalid browsing timestamp")
 	}
+	if !validBrowsingMetadataTimestamps(
+		metadata.ForegroundObservedAtUnixMillis,
+		metadata.ClusterStartedAtUnixMillis,
+		observedAt,
+	) {
+		return fmt.Errorf("browsing timestamp is outside accepted correlation bounds")
+	}
 	if metadata.DNSQueryCount < 2 || metadata.DNSQueryCount > 50 {
 		return fmt.Errorf("invalid browsing DNS query count")
 	}
@@ -340,6 +371,19 @@ func validateBrowsingActivityMetadata(metadata *BrowsingActivityMetadata) error 
 		return fmt.Errorf("invalid browsing domain")
 	}
 	return nil
+}
+
+func validBrowsingMetadataTimestamps(foregroundAtMillis, clusterStartedAtMillis int64, observedAt time.Time) bool {
+	nowMillis := observedAt.UTC().UnixMilli()
+	oldestAllowed := nowMillis - browsingMetadataMaxAge.Milliseconds()
+	latestAllowed := nowMillis + browsingMetadataMaxFutureSkew.Milliseconds()
+	if foregroundAtMillis < oldestAllowed || clusterStartedAtMillis < oldestAllowed ||
+		foregroundAtMillis > latestAllowed || clusterStartedAtMillis > latestAllowed {
+		return false
+	}
+	gap := foregroundAtMillis - clusterStartedAtMillis
+	return gap >= -browsingForegroundClusterGap.Milliseconds() &&
+		gap <= browsingForegroundClusterGap.Milliseconds()
 }
 
 func safeAndroidPackageName(value string) bool {

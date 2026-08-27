@@ -111,7 +111,6 @@ class ForegroundCandidateSelectorTest {
                 emptyList()
             },
             queryStats = { _, _ -> listOf(stat("com.unlocked-app", 9000L)) },
-            elapsedRealtime = { 10_000L },
         )
         val candidate = selector.select(null, true, 9_000L, 9_000L)
         assertEquals(beginOf(lastEventsCall!!), 9_000L)
@@ -134,7 +133,6 @@ class ForegroundCandidateSelectorTest {
             statsFailure?.let { throw it }
             stats
         },
-        elapsedRealtime = { 10_000L },
     )
 
     private fun foregroundEvent(packageName: String, atMillis: Long) =

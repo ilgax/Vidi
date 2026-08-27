@@ -42,7 +42,6 @@ internal data class ForegroundStatObservation(
 internal class ForegroundCandidateSelector(
     private val queryEvents: (beginTime: Long, endTime: Long) -> List<ForegroundCandidateObservation>,
     private val queryStats: (beginTime: Long, endTime: Long) -> List<ForegroundStatObservation>,
-    private val elapsedRealtime: () -> Long = { android.os.SystemClock.elapsedRealtime() },
 ) {
     fun select(
         knownForegroundPackage: String?,
@@ -63,29 +62,55 @@ internal class ForegroundCandidateSelector(
                 latestTimestamp = observation.timestamp
             }
         }
-        var candidate = if (latestPackage != null || needsFreshForeground) {
-            latestPackage
-        } else {
-            // Steady state without a fresh foreground event: retain the known
-            // foreground package instead of demanding a new device event.
-            knownForegroundPackage
+        if (latestPackage != null) {
+            return ForegroundCandidate(
+                packageName = latestPackage,
+                observedAtWallClockMs = latestTimestamp,
+                source = ForegroundCandidateSource.USAGE_EVENT,
+            )
         }
-        if (candidate == null && needsFreshForeground) {
-            candidate = runCatching { queryStats(queryStart, queryEnd) }.getOrElse { failure ->
-                onWarning("Unable to query foreground usage stats", failure)
-                emptyList()
-            }.maxByOrNull { it.lastTimeUsed }?.packageName?.takeIf(String::isNotBlank)
+
+        if (!needsFreshForeground) {
+            // App-block policy can continue using a retained package between
+            // usage events. Crucially, this is not a new observation: the
+            // tracker must preserve its original timestamp for DNS freshness.
+            return ForegroundCandidate(
+                packageName = knownForegroundPackage,
+                observedAtWallClockMs = null,
+                source = ForegroundCandidateSource.RETAINED,
+            )
         }
+
+        val stat = runCatching { queryStats(queryStart, queryEnd) }.getOrElse { failure ->
+            onWarning("Unable to query foreground usage stats", failure)
+            emptyList()
+        }.maxByOrNull { it.lastTimeUsed }
         return ForegroundCandidate(
-            packageName = candidate,
-            lastForegroundElapsedMs = elapsedRealtime(),
-            fresh = candidate != null,
+            packageName = stat?.packageName?.takeIf(String::isNotBlank),
+            observedAtWallClockMs = stat?.lastTimeUsed,
+            source = if (stat?.packageName.isNullOrBlank()) {
+                ForegroundCandidateSource.NONE
+            } else {
+                ForegroundCandidateSource.USAGE_STATS
+            },
         )
     }
 }
 
+internal enum class ForegroundCandidateSource {
+    USAGE_EVENT,
+    USAGE_STATS,
+    RETAINED,
+    NONE,
+}
+
 internal data class ForegroundCandidate(
     val packageName: String?,
-    val lastForegroundElapsedMs: Long,
-    val fresh: Boolean = false,
-)
+    /** Android wall-clock timestamp from the event/stat that produced this candidate. */
+    val observedAtWallClockMs: Long?,
+    val source: ForegroundCandidateSource,
+) {
+    val fresh: Boolean
+        get() = packageName != null && source != ForegroundCandidateSource.RETAINED &&
+            source != ForegroundCandidateSource.NONE
+}

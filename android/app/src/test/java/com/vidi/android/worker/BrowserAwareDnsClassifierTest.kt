@@ -75,6 +75,26 @@ class BrowserAwareDnsClassifierTest {
     }
 
     @Test
+    fun wwwNavigationRootsAreAcceptedButApiAndTelemetrySubdomainsAreNot() {
+        val youtube = harness("com.android.chrome")
+        assertEquals(DnsTrafficClassification.UNKNOWN, youtube.observe("www.youtube.com").classification)
+        youtube.advance(100)
+        val browsing = youtube.observe("i.ytimg.com")
+        assertEquals(DnsTrafficClassification.BROWSING, browsing.classification)
+        assertEquals("youtube.com", browsing.site)
+
+        val api = harness("com.android.chrome")
+        api.observe("api.reddit.com")
+        api.advance(100)
+        assertEquals(DnsTrafficClassification.UNKNOWN, api.observe("assets.reddit.com").classification)
+
+        val telemetry = harness("com.android.chrome")
+        telemetry.observe("telemetry.example.com")
+        telemetry.advance(100)
+        assertEquals(DnsTrafficClassification.UNKNOWN, telemetry.observe("assets.example.com").classification)
+    }
+
+    @Test
     fun browserCorrelationUsesTheSharedTrackerSnapshotWithoutAnAppBlockPolicy() {
         // The classifier has no policy dependency; VidiVpnService starts the
         // shared tracker for the whole VPN lifetime before app blocking reads
@@ -122,6 +142,7 @@ class BrowserAwareDnsClassifierTest {
         repeat(3) {
             periodic.observe("poll.example.com")
             periodic.advance(10_000L)
+            periodic.refreshForeground()
         }
         assertEquals(
             DnsTrafficClassification.BACKGROUND,
@@ -148,6 +169,59 @@ class BrowserAwareDnsClassifierTest {
         val separate = harness.observe("unrelated.example.net")
         assertEquals(1, separate.dnsQueryCount)
         assertEquals(DnsTrafficClassification.UNKNOWN, separate.classification)
+    }
+
+    @Test
+    fun clustersHaveAbsoluteLifetimeAndDoNotInheritLaterNavigationRoots() {
+        val harness = harness("com.android.chrome")
+        val first = harness.observe("reddit.com")
+        repeat(4) {
+            harness.advance(1_000L)
+            harness.refreshForeground()
+            harness.observe("static$it.redditstatic.com")
+        }
+        harness.advance(100)
+        harness.refreshForeground()
+        val google = harness.observe("www.google.com")
+
+        assertEquals(DnsTrafficClassification.UNKNOWN, google.classification)
+        assertEquals(1, google.dnsQueryCount)
+        assertTrue(google.clusterStartedAtWallClockMs!! > first.clusterStartedAtWallClockMs!!)
+        assertNull(google.site)
+    }
+
+    @Test
+    fun clusterAndHistoryCollectionsRemainBoundedDuringLargeBursts() {
+        val cluster = harness("com.android.chrome")
+        cluster.observe("reddit.com")
+        repeat(40) {
+            cluster.advance(10)
+            cluster.observe("asset$it.example$it.com")
+        }
+        val sizes = requireNotNull(cluster.classifier.activeClusterSizeForTest())
+        assertEquals(BrowserAwareDnsClassifier.MAX_CLUSTER_HOSTNAMES, sizes.first)
+        assertEquals(BrowserAwareDnsClassifier.MAX_CLUSTER_ROOT_DOMAINS, sizes.second)
+
+        val history = harness(null)
+        repeat(BrowserAwareDnsClassifier.MAX_TRACKED_HOSTS + 100) {
+            history.observe("host$it.example.com")
+        }
+        assertEquals(BrowserAwareDnsClassifier.MAX_TRACKED_HOSTS, history.classifier.trackedHostnameCountForTest())
+        history.advance(BrowserAwareDnsClassifier.HISTORY_IDLE_TTL_MS + 30_001L)
+        history.observe("new.example.com")
+        assertEquals(1, history.classifier.trackedHostnameCountForTest())
+    }
+
+    @Test
+    fun largeObservationBurstIsDeterministicAndNormalizationCacheIsBounded() {
+        val first = harness("com.android.chrome")
+        val second = harness("com.android.chrome")
+        repeat(1_100) {
+            val hostname = "burst$it.example.com"
+            assertEquals(first.observe(hostname).classification, second.observe(hostname).classification)
+        }
+        assertTrue(DnsDomainNormalizer.cacheSizeForTest() <= 1_024)
+        assertTrue(first.classifier.trackedHostnameCountForTest() <= BrowserAwareDnsClassifier.MAX_TRACKED_HOSTS)
     }
 
     @Test
@@ -194,7 +268,7 @@ class BrowserAwareDnsClassifierTest {
                 observedAtWallClockMs = wall - snapshotAgeMs,
             )
         }
-        private val classifier = BrowserAwareDnsClassifier(
+        val classifier = BrowserAwareDnsClassifier(
             foregroundSnapshot = { foreground },
             nowElapsedRealtimeMs = { elapsed },
             nowWallClockMs = { wall },
@@ -203,9 +277,11 @@ class BrowserAwareDnsClassifierTest {
         fun advance(ms: Long) {
             elapsed += ms
             wall += ms
-            // A running tracker refreshes its observation timestamp every
-            // poll. Only the explicit stale test freezes the old snapshot.
-            if (packageName != null && snapshotAgeMs == 0L) {
+        }
+
+        /** Models a genuinely new Usage Access event, never mere polling retention. */
+        fun refreshForeground() {
+            if (packageName != null) {
                 foreground = ForegroundAppSnapshot(
                     packageName = packageName,
                     observedAtElapsedRealtimeMs = elapsed,

@@ -14,6 +14,14 @@ tracker using the existing Usage Access (`UsageStatsManager` and
 it continues even if no app-block policy is configured, and app blocking reads
 from it rather than owning another poller.
 
+Foreground state is readiness-gated with Android's interactive, keyguard, and
+user-unlocked signals. Screen-off, keyguard-lock, and locked-user/profile
+transitions invalidate the DNS-correlatable snapshot immediately. Screen-on,
+user-present, and unlock transitions trigger a new discovery, but a retained
+package from before the transition is never re-timestamped or accepted as
+fresh. This makes the safe post-lock state `unknown` until Usage Access reports
+a genuinely new foreground observation.
+
 For a normal DNS question, the bounded DNS worker reads only the DNS hostname,
 normalizes it, and checks whether the latest foreground snapshot is less than
 two seconds old. Recognized browser packages include Chrome channels, Firefox,
@@ -29,7 +37,8 @@ timestamp with the already-authenticated DNS request.
 Each local DNS observation is classified as one of:
 
 - `browsing`: only with a fresh recognized browser foreground signal, a
-  short (four-second) multi-hostname cluster, a plausible registrable
+  short multi-hostname cluster (four-second absolute maximum lifetime and
+  1.5-second idle maximum), a plausible registrable
   navigation root, and a score of at least 80/100.
 - `background`: strong telemetry/push/analytics signals, periodic polling, or
   a fresh non-browser foreground application.
@@ -43,6 +52,9 @@ foreground alone cannot produce a browsing result.
 The classifier uses public-suffix-aware registrable-domain handling, so it
 keeps an individual hostname such as `www.reddit.com` while associating it with
 `reddit.com`; `api.example.co.uk` similarly associates with `example.co.uk`.
+Bare registrable domains and `www.<root>` can establish a navigation root;
+arbitrary `api.` and telemetry subdomains cannot. Cluster hostname/root sets,
+periodic-host history, and normalization cache entries are bounded.
 
 ## Server representation and privacy
 
@@ -52,6 +64,13 @@ classification, confidence, browser package, server-visible activity time, and
 deduplicated DNS query count. The authenticated teacher API exposes these
 records at `GET /api/teacher/browsing-activities`; it is intentionally separate
 from raw DNS history so background hosts cannot be rendered as visits.
+
+Raw DNS's five-minute device/domain deduplication is separate from browsing
+activity delivery. A newly classified cluster is sent through an independent,
+idempotent upsert keyed by device, site, foreground package, and cluster start,
+so a later visit to the same domain is not lost while retransmissions cannot
+create another activity row. The server rejects implausible future, stale, or
+grossly unrelated foreground/cluster timestamps with a clock-skew tolerance.
 
 This first delivery does not change the teacher activity feed. The API is the
 complete backend boundary for a later feed integration, which must render only
