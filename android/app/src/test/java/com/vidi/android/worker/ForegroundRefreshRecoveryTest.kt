@@ -7,6 +7,80 @@ import org.junit.Test
 
 class ForegroundRefreshRecoveryTest {
     @Test
+    fun successfulQueryEndIsReusedAsNextInclusiveBegin() {
+        val previousEnd = 1_000_000L
+        val nextNow = previousEnd + 500L
+        assertEquals(
+            previousEnd,
+            foregroundQueryStartWallClockMs(
+                nowWallClockMs = nextNow,
+                needsFreshForeground = false,
+                lastSuccessfulQueryEndWallClockMs = previousEnd,
+            ),
+        )
+    }
+
+    @Test
+    fun eventExactlyAtPreviousExclusiveEndIsRecovered() {
+        val previousEnd = 1_000_000L
+        val nextNow = previousEnd + 500L
+        val queryStart = foregroundQueryStartWallClockMs(
+            nowWallClockMs = nextNow,
+            needsFreshForeground = false,
+            lastSuccessfulQueryEndWallClockMs = previousEnd,
+        )
+        val selector = ForegroundCandidateSelector(
+            queryEvents = { begin, end ->
+                if (previousEnd >= begin && previousEnd < end) {
+                    listOf(ForegroundCandidateObservation("com.instagram.android", previousEnd))
+                } else {
+                    emptyList()
+                }
+            },
+            queryStats = { _, _ -> emptyList() },
+        )
+        val candidate = selector.select(
+            knownForegroundPackage = "com.android.chrome",
+            needsFreshForeground = false,
+            queryStart = queryStart,
+            queryEnd = nextNow,
+        )
+        assertEquals("com.instagram.android", candidate.packageName)
+        assertEquals(ForegroundCandidateSource.USAGE_EVENT, candidate.source)
+    }
+
+    @Test
+    fun backwardWallClockRequiresFreshDiscovery() {
+        assertTrue(
+            foregroundWallClockMovedBackward(
+                nowWallClockMs = 900_000L,
+                lastSuccessfulQueryEndWallClockMs = 1_000_000L,
+            ),
+        )
+        assertFalse(
+            foregroundWallClockMovedBackward(
+                nowWallClockMs = 1_000_000L,
+                lastSuccessfulQueryEndWallClockMs = 1_000_000L,
+            ),
+        )
+    }
+
+    @Test
+    fun clockDiscontinuityBoundaryRejectsPreRollbackState() {
+        val state = ForegroundSnapshotState()
+        val chrome = ForegroundCandidate(
+            packageName = "com.android.chrome",
+            observedAtWallClockMs = 1_000_000L,
+            source = ForegroundCandidateSource.USAGE_EVENT,
+        )
+        assertTrue(state.acceptCandidate(chrome, 1_000L, 1_000_000L))
+
+        state.invalidateForClockDiscontinuity(900_000L)
+        val stale = chrome.copy(observedAtWallClockMs = 899_999L)
+        assertFalse(state.acceptCandidate(stale, 1_500L, 900_100L))
+    }
+
+    @Test
     fun failedSteadyStateQueryForcesWideFreshDiscoveryWindow() {
         val failed = ForegroundCandidate(
             packageName = "com.android.chrome",
@@ -47,7 +121,7 @@ class ForegroundRefreshRecoveryTest {
 
         val selector = ForegroundCandidateSelector(
             queryEvents = { begin, end ->
-                if (switchAt in begin..end) {
+                if (switchAt >= begin && switchAt < end) {
                     listOf(ForegroundCandidateObservation("com.instagram.android", switchAt))
                 } else {
                     emptyList()
