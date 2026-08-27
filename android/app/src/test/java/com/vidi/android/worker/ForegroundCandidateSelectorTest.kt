@@ -22,14 +22,27 @@ class ForegroundCandidateSelectorTest {
     }
 
     @Test
-    fun steadyStateRetainsKnownForegroundWithoutNewEvent() {
+    fun successfulEmptyEventQueryConfirmsRetainedForeground() {
         val selector = selector(events = emptyList(), stats = listOf(stat("com.old", 100L)))
-        val first = selector.select("com.still-foreground", false, 0L, 2000L)
-        assertEquals("com.still-foreground", first.packageName)
-        assertEquals(
-            "com.still-foreground",
-            selector.select("com.still-foreground", false, 0L, 2000L).packageName,
+        val candidate = selector.select("com.still-foreground", false, 0L, 2000L)
+        assertEquals("com.still-foreground", candidate.packageName)
+        assertEquals(ForegroundCandidateSource.RETAINED_CONFIRMED, candidate.source)
+        assertTrue(candidate.confirmsRetainedForeground)
+        assertFalse(candidate.fresh)
+    }
+
+    @Test
+    fun failedEventQueryRetainsPackageWithoutConfirmingFreshness() {
+        val selector = selector(
+            events = emptyList(),
+            stats = emptyList(),
+            eventsFailure = RuntimeException("usage api unavailable"),
         )
+        val candidate = selector.select("com.still-foreground", false, 0L, 2000L)
+        assertEquals("com.still-foreground", candidate.packageName)
+        assertEquals(ForegroundCandidateSource.RETAINED_UNCONFIRMED, candidate.source)
+        assertFalse(candidate.confirmsRetainedForeground)
+        assertFalse(candidate.fresh)
     }
 
     @Test
@@ -91,7 +104,7 @@ class ForegroundCandidateSelectorTest {
     }
 
     @Test
-    fun eventsExceptionSafelyFallsBackToStats() {
+    fun eventsExceptionDuringFreshDiscoveryFallsBackToStats() {
         val selector = selector(
             events = emptyList(),
             stats = listOf(stat("com.recovered", 7000L)),
@@ -102,8 +115,6 @@ class ForegroundCandidateSelectorTest {
 
     @Test
     fun freshDiscoveryQueriesTheRecoveryWindowEvenWhenBeginExceedsEnd() {
-        // After screen-off/pause, lastEventAt == now so a naive
-        // begin = lastEventAt+1 would exceed end and find nothing.
         var lastEventsCall: Pair<Long, Long>? = null
         val selector = ForegroundCandidateSelector(
             queryEvents = { begin, end ->
