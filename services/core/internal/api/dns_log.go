@@ -150,6 +150,9 @@ func processDnsLogEntryWithMessageID(
 	if req.BrowsingOnly && (req.Browsing == nil || req.Blocked || req.BlockReason != "" || len(req.BlockCategories) > 0) {
 		return resp, fmt.Errorf("%w: invalid browsing-only DNS log", errPermanentDnsLog)
 	}
+	if err := sanitizeBrowsingAttachment(&req); err != nil {
+		return resp, fmt.Errorf("%w: %v", errPermanentDnsLog, err)
+	}
 	if err := validateBrowsingActivityMetadata(req.Browsing, queriedAt); err != nil {
 		return resp, fmt.Errorf("%w: %v", errPermanentDnsLog, err)
 	}
@@ -313,7 +316,6 @@ func processDnsLogEntryWithMessageID(
 							slog.Error("dns_log: score failed (no info)", "device_id", deviceID, "err", scerr)
 						}
 					}
-				}
 			})
 		default:
 			// Drop lookup if overloaded (graceful degradation)
