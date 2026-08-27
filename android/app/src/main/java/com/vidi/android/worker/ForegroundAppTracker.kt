@@ -69,14 +69,15 @@ internal fun foregroundQueryStartWallClockMs(
     lastSuccessfulQueryEndWallClockMs: Long,
 ): Long = if (needsFreshForeground) {
     nowWallClockMs - ForegroundAppTracker.INITIAL_LOOKBACK_MS
-} else {
+} else if (lastSuccessfulQueryEndWallClockMs > 0L) {
     // UsageStatsManager.queryEvents(begin, end) is begin-inclusive and
-    // end-exclusive. Reusing the previous successful end as the next begin
-    // provides continuous coverage; adding 1 ms would create a real gap.
-    maxOf(
-        lastSuccessfulQueryEndWallClockMs,
-        nowWallClockMs - ForegroundAppTracker.EVENT_LOOKBACK_MS,
-    )
+    // end-exclusive. Keep the previous successful end as an actual coverage
+    // cursor instead of truncating delayed polls to the normal 2-second
+    // lookback. The caller resets to fresh discovery before this can exceed
+    // INITIAL_LOOKBACK_MS.
+    lastSuccessfulQueryEndWallClockMs
+} else {
+    nowWallClockMs - ForegroundAppTracker.EVENT_LOOKBACK_MS
 }
 
 internal fun foregroundWallClockMovedBackward(
@@ -84,6 +85,13 @@ internal fun foregroundWallClockMovedBackward(
     lastSuccessfulQueryEndWallClockMs: Long,
 ): Boolean = lastSuccessfulQueryEndWallClockMs > 0L &&
     nowWallClockMs < lastSuccessfulQueryEndWallClockMs
+
+internal fun foregroundCoverageGapExceeded(
+    nowWallClockMs: Long,
+    lastSuccessfulQueryEndWallClockMs: Long,
+): Boolean = lastSuccessfulQueryEndWallClockMs > 0L &&
+    nowWallClockMs >= lastSuccessfulQueryEndWallClockMs &&
+    nowWallClockMs - lastSuccessfulQueryEndWallClockMs > ForegroundAppTracker.INITIAL_LOOKBACK_MS
 
 internal fun needsFreshForegroundAfterRefresh(
     currentNeedsFreshForeground: Boolean,
@@ -258,8 +266,11 @@ internal class ForegroundAppTracker(
         }
 
         val nowWall = wallClockMs()
-        if (foregroundWallClockMovedBackward(nowWall, lastSuccessfulQueryEndWallClockMs)) {
-            invalidateForClockDiscontinuity(nowWall)
+        when {
+            foregroundWallClockMovedBackward(nowWall, lastSuccessfulQueryEndWallClockMs) ->
+                invalidateForClockDiscontinuity(nowWall)
+            foregroundCoverageGapExceeded(nowWall, lastSuccessfulQueryEndWallClockMs) ->
+                invalidateForCoverageGap()
         }
         val queryStart = foregroundQueryStartWallClockMs(
             nowWallClockMs = nowWall,
@@ -305,6 +316,18 @@ internal class ForegroundAppTracker(
         needsFreshForeground = true
         lastSuccessfulQueryEndWallClockMs = 0L
         snapshots.invalidateForClockDiscontinuity(nowWallClockMs)
+    }
+
+    @Synchronized
+    private fun invalidateForCoverageGap() {
+        // We lost too much UsageEvents coverage to safely retain the old
+        // package. Clear the snapshot without creating a lifecycle boundary so
+        // fresh discovery may still use trustworthy events from the bounded
+        // 30-second recovery window.
+        knownForegroundPackage = null
+        needsFreshForeground = true
+        lastSuccessfulQueryEndWallClockMs = 0L
+        snapshots.clearPreservingBoundary()
     }
 
     private fun isDeviceUsableForForeground(): Boolean =
