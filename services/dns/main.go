@@ -275,7 +275,6 @@ func startDedupCleaner(stop <-chan struct{}) {
 					if now.After(exp) {
 						delete(dedup, k)
 					}
-				}
 				dedupMu.Unlock()
 			case <-stop:
 				return
@@ -848,6 +847,7 @@ func queueDnsObservation(
 	decision policyDecision,
 	browsing *browsingLogMetadata,
 ) {
+	browsing = browsingMetadataForDecision(decision, browsing)
 	rawAlreadySeen := seen(deviceID, domain)
 	if !rawAlreadySeen {
 		queuePolicyLog(deviceID, domain, ip, decision, browsing)
