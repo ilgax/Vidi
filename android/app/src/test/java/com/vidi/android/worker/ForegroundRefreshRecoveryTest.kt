@@ -21,6 +21,64 @@ class ForegroundRefreshRecoveryTest {
     }
 
     @Test
+    fun delayedSuccessfulPollKeepsContinuousCoverage() {
+        val previousEnd = 1_000_000L
+        val nextNow = previousEnd + 5_000L
+        val switchAt = previousEnd + 1_000L
+        assertFalse(foregroundCoverageGapExceeded(nextNow, previousEnd))
+
+        val queryStart = foregroundQueryStartWallClockMs(
+            nowWallClockMs = nextNow,
+            needsFreshForeground = false,
+            lastSuccessfulQueryEndWallClockMs = previousEnd,
+        )
+        assertEquals(previousEnd, queryStart)
+
+        val selector = ForegroundCandidateSelector(
+            queryEvents = { begin, end ->
+                if (switchAt >= begin && switchAt < end) {
+                    listOf(ForegroundCandidateObservation("com.instagram.android", switchAt))
+                } else {
+                    emptyList()
+                }
+            },
+            queryStats = { _, _ -> emptyList() },
+        )
+        val candidate = selector.select(
+            knownForegroundPackage = "com.android.chrome",
+            needsFreshForeground = false,
+            queryStart = queryStart,
+            queryEnd = nextNow,
+        )
+        assertEquals("com.instagram.android", candidate.packageName)
+        assertEquals(ForegroundCandidateSource.USAGE_EVENT, candidate.source)
+    }
+
+    @Test
+    fun coverageGapBeyondRecoveryBudgetRequiresFreshDiscovery() {
+        val previousEnd = 1_000_000L
+        val nextNow = previousEnd + ForegroundAppTracker.INITIAL_LOOKBACK_MS + 1L
+        assertTrue(foregroundCoverageGapExceeded(nextNow, previousEnd))
+
+        assertEquals(
+            nextNow - ForegroundAppTracker.INITIAL_LOOKBACK_MS,
+            foregroundQueryStartWallClockMs(
+                nowWallClockMs = nextNow,
+                needsFreshForeground = true,
+                lastSuccessfulQueryEndWallClockMs = 0L,
+            ),
+        )
+    }
+
+    @Test
+    fun largeForwardClockJumpIsTreatedAsCoverageLoss() {
+        val previousEnd = 1_000_000L
+        val jumpedNow = previousEnd + 5 * ForegroundAppTracker.INITIAL_LOOKBACK_MS
+        assertTrue(foregroundCoverageGapExceeded(jumpedNow, previousEnd))
+        assertFalse(foregroundWallClockMovedBackward(jumpedNow, previousEnd))
+    }
+
+    @Test
     fun eventExactlyAtPreviousExclusiveEndIsRecovered() {
         val previousEnd = 1_000_000L
         val nextNow = previousEnd + 500L
