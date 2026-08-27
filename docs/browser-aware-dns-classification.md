@@ -29,12 +29,21 @@ Usage Access queries never refresh confirmation freshness. App blocking uses
 the real transition time for session boundaries; DNS correlation uses the last
 successful confirmation time.
 
+A `UsageStats` fallback remains available to app blocking for best-effort
+foreground recovery, but it does not by itself authorize DNS browsing
+correlation. DNS trust requires the current package to have been established by
+an actual foreground `UsageEvent`; later empty successful event queries may
+keep that event-established package confirmed. This prevents an old browser
+from becoming teacher-visible browsing evidence merely because it is the most
+recent item in aggregated usage stats.
+
 For a normal DNS question, the bounded DNS worker reads only the DNS hostname,
-normalizes it, and checks whether foreground state was successfully confirmed
-within the two-second correlation window. Recognized browser packages include
-Chrome channels, Firefox, Edge, Brave, and Samsung Internet. Usage Access
-unavailable, a missing snapshot, a failed-query-aged snapshot, or a locked
-device leaves the foreground association unavailable.
+normalizes it, and checks whether DNS-eligible foreground state was successfully
+confirmed within the two-second correlation window. Recognized browser packages
+include Chrome channels, Firefox, Edge, Brave, and Samsung Internet. Usage
+Access unavailable, a missing snapshot, a failed-query-aged snapshot, a
+UsageStats-only fallback, or a locked device leaves the DNS foreground
+association unavailable.
 
 No Android usage-event timeline is sent to the server. Only a completed,
 high-confidence browsing cluster includes its browser package and confirmation
@@ -63,8 +72,16 @@ keeps an individual hostname such as `www.reddit.com` while associating it with
 Bare registrable domains and `www.<root>` can establish a navigation root;
 arbitrary `api.` and telemetry subdomains cannot. A different strong navigation
 root immediately starts a new cluster, so a rapid `reddit.com` to `google.com`
-navigation cannot inherit the previous site's attribution. Cluster
-hostname/root sets, periodic-host history, and normalization cache entries are
+navigation cannot inherit the previous site's attribution.
+
+Once a navigation root exists, only hostnames under that registrable domain or
+small explicit support aliases for that site may contribute evidence toward a
+confirmed browsing cluster. Unrelated cross-root DNS remains diagnostic only:
+it cannot supply the second hostname/root needed to confirm a visit, cannot
+extend the site's evidence idle window, and cannot inherit an already-confirmed
+site label. Support aliases also cannot seed browsing evidence before their
+canonical navigation root has appeared. Cluster hostname/root sets,
+site-evidence sets, periodic-host history, and normalization cache entries are
 bounded.
 
 ## Server representation and privacy
@@ -95,6 +112,8 @@ attribution. It does not install a certificate or intercept HTTPS.
 
 This signal can miss real visits (for example cached DNS, Secure DNS bypass,
 or unavailable Usage Access) and can never prove a page was viewed. Device
-clock changes and DNS retries can reduce cluster fidelity. The conservative
-fallback is always `unknown`, never a confirmed visit. DNS resolution and DNS
-protection continue normally if classification or Usage Access is unavailable.
+clock changes and DNS retries can reduce cluster fidelity. Conservative
+fallbacks, including UsageStats-only foreground recovery and unrelated
+cross-root DNS, remain `unknown` rather than confirmed visits. DNS resolution
+and DNS protection continue normally if classification or Usage Access is
+unavailable.
