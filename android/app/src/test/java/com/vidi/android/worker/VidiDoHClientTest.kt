@@ -3,11 +3,11 @@ package com.vidi.android.worker
 import kotlinx.coroutines.runBlocking
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
-import okhttp3.MediaType.Companion.toMediaType
 import okio.Timeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -22,9 +22,7 @@ import org.xbill.DNS.Record
 import org.xbill.DNS.Section
 import org.xbill.DNS.Type
 
-/** Direct contract tests for the production VidiDoHClient classifier. */
 class VidiDoHClientTest {
-
     @Test
     fun probe204IsSuccess() = runBlocking {
         val outcome = client(status = 204).query(query(), isProbe = true)
@@ -83,20 +81,10 @@ class VidiDoHClientTest {
     }
 
     @Test
-    fun confirmedBrowsingCarriesMinimalClusterMetadataButProbeCarriesNone() = runBlocking {
+    fun confirmedBrowsingCarriesFrozenArrivalMetadataButProbeCarriesNone() = runBlocking {
         var normalRequest: Request? = null
-        val metadata = BrowserAwareDnsMetadata(
-            classification = DnsTrafficClassification.BROWSING,
-            confidence = 0.9,
-            hostname = "www.reddit.com",
-            registrableDomain = "reddit.com",
-            site = "reddit.com",
-            foregroundPackage = "com.android.chrome",
-            foregroundObservedAtWallClockMs = 1_000L,
-            foregroundIsBrowser = true,
-            clusterStartedAtWallClockMs = 900L,
-            dnsQueryCount = 3,
-        )
+        val arrivedAsReddit = browsingMetadata("reddit.com", 1_000L)
+        val newerWorkerTimeGoogle = browsingMetadata("google.com", 2_000L)
         val client = VidiDoHClient(
             callFactory = { request ->
                 normalRequest = request
@@ -112,21 +100,45 @@ class VidiDoHClientTest {
             },
             authHeader = { "device-id" },
             baseUrl = "https://example.test/",
-            browserAwareDnsMetadata = { metadata },
+            // This represents foreground state that changed while the DNS work
+            // item waited in the queue. Production must never consult it.
+            browserAwareDnsMetadata = { newerWorkerTimeGoogle },
         )
 
-        client.query(query())
+        (client as BrowserMetadataAwareDoHGateway).query(
+            query(),
+            isProbe = false,
+            browserMetadata = arrivedAsReddit,
+        )
         assertEquals("browsing", normalRequest?.header(VidiDoHClient.CLASSIFICATION_HEADER))
         assertEquals("90", normalRequest?.header(VidiDoHClient.CONFIDENCE_HEADER))
         assertEquals("com.android.chrome", normalRequest?.header(VidiDoHClient.FOREGROUND_PACKAGE_HEADER))
         assertEquals("reddit.com", normalRequest?.header(VidiDoHClient.BROWSING_SITE_HEADER))
+        assertEquals("1000", normalRequest?.header(VidiDoHClient.FOREGROUND_OBSERVED_AT_HEADER))
 
         normalRequest = null
-        client.query(query(), isProbe = true)
+        (client as BrowserMetadataAwareDoHGateway).query(
+            query(),
+            isProbe = true,
+            browserMetadata = arrivedAsReddit,
+        )
         assertEquals("1", normalRequest?.header(VidiDoHClient.PROBE_HEADER))
         assertNull(normalRequest?.header(VidiDoHClient.CLASSIFICATION_HEADER))
         assertNull(normalRequest?.header(VidiDoHClient.FOREGROUND_PACKAGE_HEADER))
     }
+
+    private fun browsingMetadata(site: String, observedAt: Long) = BrowserAwareDnsMetadata(
+        classification = DnsTrafficClassification.BROWSING,
+        confidence = 0.9,
+        hostname = "www.$site",
+        registrableDomain = site,
+        site = site,
+        foregroundPackage = "com.android.chrome",
+        foregroundObservedAtWallClockMs = observedAt,
+        foregroundIsBrowser = true,
+        clusterStartedAtWallClockMs = observedAt - 100L,
+        dnsQueryCount = 3,
+    )
 
     private fun client(status: Int, body: ByteArray = ByteArray(0)): VidiDoHClient =
         VidiDoHClient(
@@ -185,12 +197,8 @@ private class FixedResponseCall(
     }
 
     override fun cancel() = Unit
-
     override fun isExecuted(): Boolean = executed
-
     override fun isCanceled(): Boolean = false
-
     override fun timeout(): Timeout = Timeout.NONE
-
     override fun clone(): Call = FixedResponseCall(response)
 }
