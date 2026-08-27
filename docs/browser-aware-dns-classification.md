@@ -17,29 +17,37 @@ from it rather than owning another poller.
 Foreground state is readiness-gated with Android's interactive, keyguard, and
 user-unlocked signals. Screen-off, keyguard-lock, and locked-user/profile
 transitions invalidate the DNS-correlatable snapshot immediately. Screen-on,
-user-present, and unlock transitions trigger a new discovery, but a retained
-package from before the transition is never re-timestamped or accepted as
-fresh. This makes the safe post-lock state `unknown` until Usage Access reports
-a genuinely new foreground observation.
+user-present, and unlock transitions trigger a new discovery, and pre-lock
+state cannot revive until a valid post-boundary Usage Access result establishes
+the foreground package again.
+
+The tracker distinguishes the actual foreground transition timestamp from the
+last successful confirmation timestamp. A successful steady-state Usage Access
+query with no newer foreground transition can confirm that the known package is
+still current without pretending that a new app transition occurred. Failed
+Usage Access queries never refresh confirmation freshness. App blocking uses
+the real transition time for session boundaries; DNS correlation uses the last
+successful confirmation time.
 
 For a normal DNS question, the bounded DNS worker reads only the DNS hostname,
-normalizes it, and checks whether the latest foreground snapshot is less than
-two seconds old. Recognized browser packages include Chrome channels, Firefox,
-Edge, Brave, and Samsung Internet. Usage Access unavailable, a missing snapshot,
-or a stale snapshot leaves the foreground association unavailable.
+normalizes it, and checks whether foreground state was successfully confirmed
+within the two-second correlation window. Recognized browser packages include
+Chrome channels, Firefox, Edge, Brave, and Samsung Internet. Usage Access
+unavailable, a missing snapshot, a failed-query-aged snapshot, or a locked
+device leaves the foreground association unavailable.
 
 No Android usage-event timeline is sent to the server. Only a completed,
-high-confidence browsing cluster includes its browser package and observation
+high-confidence browsing cluster includes its browser package and confirmation
 timestamp with the already-authenticated DNS request.
 
 ## Categories and confidence
 
 Each local DNS observation is classified as one of:
 
-- `browsing`: only with a fresh recognized browser foreground signal, a
-  short multi-hostname cluster (four-second absolute maximum lifetime and
-  1.5-second idle maximum), a plausible registrable
-  navigation root, and a score of at least 80/100.
+- `browsing`: only with a recently confirmed recognized browser foreground
+  signal, a short multi-hostname cluster (four-second absolute maximum lifetime
+  and 1.5-second idle maximum), a plausible registrable navigation root, and a
+  score of at least 80/100.
 - `background`: strong telemetry/push/analytics signals, periodic polling, or
   a fresh non-browser foreground application.
 - `unknown`: everything else, including DNS with no fresh foreground signal.
@@ -53,8 +61,11 @@ The classifier uses public-suffix-aware registrable-domain handling, so it
 keeps an individual hostname such as `www.reddit.com` while associating it with
 `reddit.com`; `api.example.co.uk` similarly associates with `example.co.uk`.
 Bare registrable domains and `www.<root>` can establish a navigation root;
-arbitrary `api.` and telemetry subdomains cannot. Cluster hostname/root sets,
-periodic-host history, and normalization cache entries are bounded.
+arbitrary `api.` and telemetry subdomains cannot. A different strong navigation
+root immediately starts a new cluster, so a rapid `reddit.com` to `google.com`
+navigation cannot inherit the previous site's attribution. Cluster
+hostname/root sets, periodic-host history, and normalization cache entries are
+bounded.
 
 ## Server representation and privacy
 
