@@ -70,11 +70,20 @@ internal fun foregroundQueryStartWallClockMs(
 ): Long = if (needsFreshForeground) {
     nowWallClockMs - ForegroundAppTracker.INITIAL_LOOKBACK_MS
 } else {
+    // UsageStatsManager.queryEvents(begin, end) is begin-inclusive and
+    // end-exclusive. Reusing the previous successful end as the next begin
+    // provides continuous coverage; adding 1 ms would create a real gap.
     maxOf(
-        lastSuccessfulQueryEndWallClockMs + 1L,
+        lastSuccessfulQueryEndWallClockMs,
         nowWallClockMs - ForegroundAppTracker.EVENT_LOOKBACK_MS,
     )
 }
+
+internal fun foregroundWallClockMovedBackward(
+    nowWallClockMs: Long,
+    lastSuccessfulQueryEndWallClockMs: Long,
+): Boolean = lastSuccessfulQueryEndWallClockMs > 0L &&
+    nowWallClockMs < lastSuccessfulQueryEndWallClockMs
 
 internal fun needsFreshForegroundAfterRefresh(
     currentNeedsFreshForeground: Boolean,
@@ -97,6 +106,15 @@ internal class ForegroundSnapshotState {
     fun invalidate(atWallClockMs: Long) {
         latest = null
         invalidatedAtWallClockMs = maxOf(invalidatedAtWallClockMs, atWallClockMs)
+    }
+
+    @Synchronized
+    fun invalidateForClockDiscontinuity(atWallClockMs: Long) {
+        latest = null
+        // Wall-clock timestamps before and after a manual/NTP rollback are not
+        // comparable. Start a new boundary in the new clock domain and require
+        // a genuinely newer observation before foreground trust resumes.
+        invalidatedAtWallClockMs = atWallClockMs
     }
 
     @Synchronized
@@ -240,6 +258,9 @@ internal class ForegroundAppTracker(
         }
 
         val nowWall = wallClockMs()
+        if (foregroundWallClockMovedBackward(nowWall, lastSuccessfulQueryEndWallClockMs)) {
+            invalidateForClockDiscontinuity(nowWall)
+        }
         val queryStart = foregroundQueryStartWallClockMs(
             nowWallClockMs = nowWall,
             needsFreshForeground = needsFreshForeground,
@@ -276,6 +297,14 @@ internal class ForegroundAppTracker(
         needsFreshForeground = true
         lastSuccessfulQueryEndWallClockMs = 0L
         snapshots.invalidate(wallClockMs())
+    }
+
+    @Synchronized
+    private fun invalidateForClockDiscontinuity(nowWallClockMs: Long) {
+        knownForegroundPackage = null
+        needsFreshForeground = true
+        lastSuccessfulQueryEndWallClockMs = 0L
+        snapshots.invalidateForClockDiscontinuity(nowWallClockMs)
     }
 
     private fun isDeviceUsableForForeground(): Boolean =
