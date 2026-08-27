@@ -275,6 +275,7 @@ func startDedupCleaner(stop <-chan struct{}) {
 					if now.After(exp) {
 						delete(dedup, k)
 					}
+				}
 				dedupMu.Unlock()
 			case <-stop:
 				return
