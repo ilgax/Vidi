@@ -37,3 +37,67 @@ func TestValidateBrowsingQuestionBindingAllowsMissingMetadata(t *testing.T) {
 		t.Fatalf("raw DNS without browsing metadata was rejected: %v", err)
 	}
 }
+
+func TestSanitizeBrowsingAttachmentStripsMismatchFromOrdinaryDns(t *testing.T) {
+	req := DnsLogRequest{
+		Domain: "google.com",
+		Browsing: &BrowsingActivityMetadata{
+			RootDomain: "reddit.com",
+			Site:       "reddit.com",
+		},
+	}
+	if err := sanitizeBrowsingAttachment(&req); err != nil {
+		t.Fatalf("ordinary DNS mismatch should be stripped, not rejected: %v", err)
+	}
+	if req.Browsing != nil {
+		t.Fatal("mismatched browsing metadata was not stripped")
+	}
+}
+
+func TestSanitizeBrowsingAttachmentRejectsBrowsingOnlyMismatch(t *testing.T) {
+	req := DnsLogRequest{
+		Domain:       "google.com",
+		BrowsingOnly: true,
+		Browsing: &BrowsingActivityMetadata{
+			RootDomain: "reddit.com",
+			Site:       "reddit.com",
+		},
+	}
+	if err := sanitizeBrowsingAttachment(&req); err == nil {
+		t.Fatal("expected browsing-only mismatch rejection")
+	}
+}
+
+func TestSanitizeBrowsingAttachmentPreservesValidSupportBinding(t *testing.T) {
+	metadata := &BrowsingActivityMetadata{
+		RootDomain: "redditstatic.com",
+		Site:       "reddit.com",
+	}
+	req := DnsLogRequest{
+		Domain:   "cdn.redditstatic.com",
+		Browsing: metadata,
+	}
+	if err := sanitizeBrowsingAttachment(&req); err != nil {
+		t.Fatalf("valid support binding rejected: %v", err)
+	}
+	if req.Browsing != metadata {
+		t.Fatal("valid support browsing metadata was stripped")
+	}
+}
+
+func TestSanitizeBrowsingAttachmentStripsBlockedVisitMetadata(t *testing.T) {
+	req := DnsLogRequest{
+		Domain:  "reddit.com",
+		Blocked: true,
+		Browsing: &BrowsingActivityMetadata{
+			RootDomain: "reddit.com",
+			Site:       "reddit.com",
+		},
+	}
+	if err := sanitizeBrowsingAttachment(&req); err != nil {
+		t.Fatalf("blocked raw DNS should keep diagnostics: %v", err)
+	}
+	if req.Browsing != nil {
+		t.Fatal("blocked DNS retained successful-visit browsing metadata")
+	}
+}
