@@ -51,6 +51,29 @@ internal fun ForegroundAppSnapshot?.freshAt(
     return snapshot.takeIf { age in 0..maxAgeMs }
 }
 
+internal fun foregroundQueryStartWallClockMs(
+    nowWallClockMs: Long,
+    needsFreshForeground: Boolean,
+    lastSuccessfulQueryEndWallClockMs: Long,
+): Long = if (needsFreshForeground) {
+    nowWallClockMs - ForegroundAppTracker.INITIAL_LOOKBACK_MS
+} else {
+    maxOf(
+        lastSuccessfulQueryEndWallClockMs + 1L,
+        nowWallClockMs - ForegroundAppTracker.EVENT_LOOKBACK_MS,
+    )
+}
+
+internal fun needsFreshForegroundAfterRefresh(
+    currentNeedsFreshForeground: Boolean,
+    candidate: ForegroundCandidate,
+    acceptedCandidate: Boolean,
+): Boolean = when {
+    acceptedCandidate && candidate.packageName != null -> false
+    !candidate.eventsQuerySucceeded -> true
+    else -> currentNeedsFreshForeground
+}
+
 internal class ForegroundSnapshotState {
     private var latest: ForegroundAppSnapshot? = null
     private var invalidatedAtWallClockMs = Long.MIN_VALUE
@@ -204,11 +227,11 @@ internal class ForegroundAppTracker(
         }
 
         val nowWall = wallClockMs()
-        val queryStart = if (needsFreshForeground) {
-            nowWall - INITIAL_LOOKBACK_MS
-        } else {
-            maxOf(lastSuccessfulQueryEndWallClockMs + 1L, nowWall - EVENT_LOOKBACK_MS)
-        }
+        val queryStart = foregroundQueryStartWallClockMs(
+            nowWallClockMs = nowWall,
+            needsFreshForeground = needsFreshForeground,
+            lastSuccessfulQueryEndWallClockMs = lastSuccessfulQueryEndWallClockMs,
+        )
         val candidate = selector.select(
             knownForegroundPackage = knownForegroundPackage,
             needsFreshForeground = needsFreshForeground,
@@ -226,8 +249,12 @@ internal class ForegroundAppTracker(
         )
         if (acceptedCandidate && candidate.packageName != null) {
             knownForegroundPackage = candidate.packageName
-            needsFreshForeground = false
         }
+        needsFreshForeground = needsFreshForegroundAfterRefresh(
+            currentNeedsFreshForeground = needsFreshForeground,
+            candidate = candidate,
+            acceptedCandidate = acceptedCandidate,
+        )
     }
 
     @Synchronized
