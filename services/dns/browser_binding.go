@@ -28,6 +28,19 @@ func browsingMetadataMatchesDNSQuestion(domain string, browsing *browsingLogMeta
 	return browsing.Site == expectedSite
 }
 
+// browsingMetadataForDecision keeps blocked policy attempts out of the
+// successful-visit stream. The blocked raw DNS event is still logged with its
+// policy reason; only teacher-facing browsing-cluster metadata is suppressed.
+func browsingMetadataForDecision(
+	decision policyDecision,
+	browsing *browsingLogMetadata,
+) *browsingLogMetadata {
+	if decision.blocked {
+		return nil
+	}
+	return browsing
+}
+
 // MarshalJSON is the final proxy-side trust boundary before a DNS observation
 // leaves for Core. Invalid browsing metadata is stripped while ordinary raw DNS
 // diagnostics remain deliverable. Browsing-only messages intentionally retain
