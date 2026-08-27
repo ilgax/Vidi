@@ -33,11 +33,14 @@ class BrowserAwareDnsClassifierTest {
     }
 
     @Test
-    fun freshForegroundSnapshotUsesConfirmationTime() {
+    fun freshForegroundSnapshotUsesConfirmationTimeAndDnsEligibility() {
         val chrome = snapshot("com.android.chrome", transitionAtElapsed = 1_000L, confirmedAtElapsed = 2_000L)
-        assertEquals("com.android.chrome", chrome.freshAt(3_999L, 2_000L)?.packageName)
-        assertNull(chrome.freshAt(4_001L, 2_000L))
-        assertNull((null as ForegroundAppSnapshot?).freshAt(1_000L, 2_000L))
+        assertEquals("com.android.chrome", chrome.freshForDnsAt(3_999L, 2_000L)?.packageName)
+        assertNull(chrome.freshForDnsAt(4_001L, 2_000L))
+        val statsOnly = chrome.copy(dnsCorrelationEligible = false)
+        assertEquals("com.android.chrome", statsOnly.freshAt(2_000L, 2_000L)?.packageName)
+        assertNull(statsOnly.freshForDnsAt(2_000L, 2_000L))
+        assertNull((null as ForegroundAppSnapshot?).freshForDnsAt(1_000L, 2_000L))
     }
 
     @Test
@@ -101,6 +104,17 @@ class BrowserAwareDnsClassifierTest {
     }
 
     @Test
+    fun usageStatsOnlyBrowserSnapshotCannotProduceBrowsing() {
+        val harness = harness("com.android.chrome", dnsCorrelationEligible = false)
+        assertEquals(DnsTrafficClassification.UNKNOWN, harness.observe("reddit.com").classification)
+        harness.advance(100)
+        val result = harness.observe("www.reddit.com")
+        assertEquals(DnsTrafficClassification.UNKNOWN, result.classification)
+        assertNull(result.site)
+        assertFalse(result.foregroundIsBrowser)
+    }
+
+    @Test
     fun appApiAndLauncherTelemetryAreNeverBrowsing() {
         val instagram = harness("com.instagram.android")
         assertEquals(
@@ -159,6 +173,47 @@ class BrowserAwareDnsClassifierTest {
         val separate = harness.observe("unrelated.example.net")
         assertEquals(1, separate.dnsQueryCount)
         assertEquals(DnsTrafficClassification.UNKNOWN, separate.classification)
+    }
+
+    @Test
+    fun unrelatedCrossRootCannotConfirmNavigationOrInheritConfirmedSite() {
+        val harness = harness("com.android.chrome")
+        assertEquals(DnsTrafficClassification.UNKNOWN, harness.observe("reddit.com").classification)
+
+        harness.advance(100)
+        val unrelatedBeforeConfirmation = harness.observe("cdn.unrelated.net")
+        assertEquals(DnsTrafficClassification.UNKNOWN, unrelatedBeforeConfirmation.classification)
+        assertNull(unrelatedBeforeConfirmation.site)
+        assertEquals(1, unrelatedBeforeConfirmation.dnsQueryCount)
+
+        harness.advance(100)
+        val reddit = harness.observe("www.reddit.com")
+        assertEquals(DnsTrafficClassification.BROWSING, reddit.classification)
+        assertEquals("reddit.com", reddit.site)
+        assertEquals(2, reddit.dnsQueryCount)
+
+        harness.advance(100)
+        val unrelatedAfterConfirmation = harness.observe("assets.other-example.net")
+        assertEquals(DnsTrafficClassification.UNKNOWN, unrelatedAfterConfirmation.classification)
+        assertNull(unrelatedAfterConfirmation.site)
+        assertEquals(2, unrelatedAfterConfirmation.dnsQueryCount)
+    }
+
+    @Test
+    fun supportTrafficBeforeNavigationDoesNotSeedBrowsingEvidence() {
+        val harness = harness("com.android.chrome")
+        assertEquals(DnsTrafficClassification.UNKNOWN, harness.observe("redditstatic.com").classification)
+        harness.advance(100)
+        val root = harness.observe("reddit.com")
+        assertEquals(DnsTrafficClassification.UNKNOWN, root.classification)
+        assertNull(root.site)
+        assertEquals(1, root.dnsQueryCount)
+
+        harness.advance(100)
+        val confirmed = harness.observe("www.reddit.com")
+        assertEquals(DnsTrafficClassification.BROWSING, confirmed.classification)
+        assertEquals("reddit.com", confirmed.site)
+        assertEquals(2, confirmed.dnsQueryCount)
     }
 
     @Test
@@ -262,22 +317,26 @@ class BrowserAwareDnsClassifierTest {
         packageName: String,
         transitionAtElapsed: Long,
         confirmedAtElapsed: Long = transitionAtElapsed,
+        dnsCorrelationEligible: Boolean = true,
     ) = ForegroundAppSnapshot(
         packageName = packageName,
         transitionObservedAtElapsedRealtimeMs = transitionAtElapsed,
         transitionObservedAtWallClockMs = 1_000_000L,
         confirmedAtElapsedRealtimeMs = confirmedAtElapsed,
         confirmedAtWallClockMs = 1_000_000L + (confirmedAtElapsed - transitionAtElapsed),
+        dnsCorrelationEligible = dnsCorrelationEligible,
     )
 
     private fun harness(
         packageName: String?,
         confirmationAgeMs: Long = 0L,
-    ): ClassifierHarness = ClassifierHarness(packageName, confirmationAgeMs)
+        dnsCorrelationEligible: Boolean = true,
+    ): ClassifierHarness = ClassifierHarness(packageName, confirmationAgeMs, dnsCorrelationEligible)
 
     private class ClassifierHarness(
         private val packageName: String?,
         private val confirmationAgeMs: Long,
+        private val dnsCorrelationEligible: Boolean,
     ) {
         private var elapsed = 10_000L
         private var wall = 1_000_000L
@@ -288,6 +347,7 @@ class BrowserAwareDnsClassifierTest {
                 transitionObservedAtWallClockMs = wall - confirmationAgeMs,
                 confirmedAtElapsedRealtimeMs = elapsed - confirmationAgeMs,
                 confirmedAtWallClockMs = wall - confirmationAgeMs,
+                dnsCorrelationEligible = dnsCorrelationEligible,
             )
         }
         val classifier = BrowserAwareDnsClassifier(
