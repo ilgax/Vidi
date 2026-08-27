@@ -30,3 +30,30 @@ func validateBrowsingQuestionBinding(domain string, metadata *BrowsingActivityMe
 	}
 	return nil
 }
+
+// sanitizeBrowsingAttachment is the shared Core trust boundary used before any
+// DNS persistence path. Ordinary raw DNS remains useful diagnostics even when
+// a client supplies mismatched teacher-facing metadata, so those attachments
+// are stripped. Browsing-only messages have no raw diagnostic purpose and are
+// permanently rejected when their metadata is not bound to the DNS question.
+// Blocked DNS represents an attempted navigation rather than a successful
+// visit, so a normal blocked log never persists a browsing activity attachment.
+func sanitizeBrowsingAttachment(req *DnsLogRequest) error {
+	if req == nil || req.Browsing == nil {
+		return nil
+	}
+	if req.Blocked {
+		if req.BrowsingOnly {
+			return fmt.Errorf("blocked browsing-only DNS log")
+		}
+		req.Browsing = nil
+		return nil
+	}
+	if err := validateBrowsingQuestionBinding(req.Domain, req.Browsing); err != nil {
+		if req.BrowsingOnly {
+			return err
+		}
+		req.Browsing = nil
+	}
+	return nil
+}
