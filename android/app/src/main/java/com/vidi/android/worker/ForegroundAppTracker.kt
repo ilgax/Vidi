@@ -35,8 +35,6 @@ internal data class ForegroundAppSnapshot(
     val confirmedAtElapsedRealtimeMs: Long,
     val confirmedAtWallClockMs: Long,
 ) {
-    // Compatibility aliases for app-block consumers that need the real
-    // foreground transition rather than the rolling confirmation time.
     val observedAtElapsedRealtimeMs: Long
         get() = transitionObservedAtElapsedRealtimeMs
     val observedAtWallClockMs: Long
@@ -53,15 +51,6 @@ internal fun ForegroundAppSnapshot?.freshAt(
     return snapshot.takeIf { age in 0..maxAgeMs }
 }
 
-/**
- * Retains the real timestamp of a Usage Access foreground transition while
- * allowing successful empty event queries to confirm that the same package is
- * still current. Failed queries never extend confirmation freshness.
- *
- * A lifecycle invalidation records a boundary. Observations from before that
- * boundary cannot revive a browser after screen-off, keyguard lock, or user
- * lock; a genuinely new Usage Access event/stat is required first.
- */
 internal class ForegroundSnapshotState {
     private var latest: ForegroundAppSnapshot? = null
     private var invalidatedAtWallClockMs = Long.MIN_VALUE
@@ -76,7 +65,12 @@ internal class ForegroundSnapshotState {
     }
 
     @Synchronized
-    fun clear() {
+    fun clearPreservingBoundary() {
+        latest = null
+    }
+
+    @Synchronized
+    fun reset() {
         latest = null
         invalidatedAtWallClockMs = Long.MIN_VALUE
     }
@@ -123,12 +117,6 @@ internal class ForegroundSnapshotState {
     }
 }
 
-/**
- * Single service-lifetime source of foreground state for both app blocking
- * and browser-aware DNS classification. It deliberately owns the existing
- * UsageStatsManager / ForegroundCandidateSelector behavior rather than adding
- * a second foreground-discovery strategy or poller.
- */
 internal class ForegroundAppTracker(
     private val context: Context,
     private val parentScope: CoroutineScope,
@@ -162,7 +150,7 @@ internal class ForegroundAppTracker(
     private var pollingJob: Job? = null
     private var knownForegroundPackage: String? = null
     private var needsFreshForeground = true
-    private var lastQueryEndWallClockMs = 0L
+    private var lastSuccessfulQueryEndWallClockMs = 0L
     private val lifecycleWake = Channel<Unit>(Channel.CONFLATED)
     private var lifecycleReceiverRegistered = false
     private val lifecycleReceiver = object : BroadcastReceiver() {
@@ -193,7 +181,7 @@ internal class ForegroundAppTracker(
         pollingJob?.cancel()
         pollingJob = null
         unregisterLifecycleReceiver()
-        clear()
+        reset()
     }
 
     fun snapshot(): ForegroundAppSnapshot? {
@@ -211,7 +199,7 @@ internal class ForegroundAppTracker(
             return
         }
         if (usageAccessChecker.state() != "allowed") {
-            clear()
+            clearForUnavailableUsageAccess()
             return
         }
 
@@ -219,7 +207,7 @@ internal class ForegroundAppTracker(
         val queryStart = if (needsFreshForeground) {
             nowWall - INITIAL_LOOKBACK_MS
         } else {
-            maxOf(lastQueryEndWallClockMs + 1L, nowWall - EVENT_LOOKBACK_MS)
+            maxOf(lastSuccessfulQueryEndWallClockMs + 1L, nowWall - EVENT_LOOKBACK_MS)
         }
         val candidate = selector.select(
             knownForegroundPackage = knownForegroundPackage,
@@ -228,7 +216,9 @@ internal class ForegroundAppTracker(
             queryEnd = nowWall,
             onWarning = { message, failure -> Log.w("ForegroundAppTracker", message, failure) },
         )
-        lastQueryEndWallClockMs = nowWall
+        if (candidate.eventsQuerySucceeded) {
+            lastSuccessfulQueryEndWallClockMs = nowWall
+        }
         val acceptedCandidate = snapshots.acceptCandidate(
             candidate = candidate,
             nowElapsedRealtimeMs = elapsedRealtimeMs(),
@@ -244,7 +234,7 @@ internal class ForegroundAppTracker(
     private fun invalidateForLifecycle() {
         knownForegroundPackage = null
         needsFreshForeground = true
-        lastQueryEndWallClockMs = 0L
+        lastSuccessfulQueryEndWallClockMs = 0L
         snapshots.invalidate(wallClockMs())
     }
 
@@ -254,11 +244,19 @@ internal class ForegroundAppTracker(
             (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || userManager?.isUserUnlocked == true)
 
     @Synchronized
-    private fun clear() {
+    private fun clearForUnavailableUsageAccess() {
         knownForegroundPackage = null
         needsFreshForeground = true
-        lastQueryEndWallClockMs = 0L
-        snapshots.clear()
+        lastSuccessfulQueryEndWallClockMs = 0L
+        snapshots.clearPreservingBoundary()
+    }
+
+    @Synchronized
+    private fun reset() {
+        knownForegroundPackage = null
+        needsFreshForeground = true
+        lastSuccessfulQueryEndWallClockMs = 0L
+        snapshots.reset()
     }
 
     private fun registerLifecycleReceiver() {
