@@ -27,6 +27,32 @@ class ForegroundSnapshotStateTest {
         assertTrue(snapshot?.transitionObservedAtWallClockMs == 1_000L)
         assertTrue(snapshot?.confirmedAtWallClockMs == 4_000L)
         assertTrue(snapshot?.freshAt(5_999L, 2_000L)?.packageName == "com.android.chrome")
+        assertTrue(snapshot?.freshForDnsAt(5_999L, 2_000L)?.packageName == "com.android.chrome")
+    }
+
+    @Test
+    fun usageStatsFallbackRemainsAvailableToBlockingButNeverElevatesDnsTrust() {
+        val state = ForegroundSnapshotState()
+        val statsChrome = ForegroundCandidate(
+            packageName = "com.android.chrome",
+            observedAtWallClockMs = 1_000L,
+            source = ForegroundCandidateSource.USAGE_STATS,
+            eventsQuerySucceeded = false,
+        )
+
+        assertTrue(state.acceptCandidate(statsChrome, 1_000L, 1_000L))
+        assertTrue(state.snapshot()?.freshAt(1_000L, 2_000L)?.packageName == "com.android.chrome")
+        assertNull(state.snapshot()?.freshForDnsAt(1_000L, 2_000L))
+
+        // A later successful empty UsageEvents poll may keep the fallback
+        // useful for app blocking, but cannot manufacture DNS trust.
+        assertTrue(state.acceptCandidate(confirmedChrome(), 1_500L, 1_500L))
+        assertTrue(state.snapshot()?.freshAt(1_500L, 2_000L)?.packageName == "com.android.chrome")
+        assertNull(state.snapshot()?.freshForDnsAt(1_500L, 2_000L))
+
+        // Only a genuine foreground UsageEvent elevates the package for DNS.
+        assertTrue(state.acceptCandidate(chromeEvent(2_000L), 2_000L, 2_000L))
+        assertTrue(state.snapshot()?.freshForDnsAt(2_000L, 2_000L)?.packageName == "com.android.chrome")
     }
 
     @Test
@@ -34,7 +60,7 @@ class ForegroundSnapshotStateTest {
         val state = ForegroundSnapshotState()
         assertTrue(state.acceptCandidate(chromeEvent(1_000L), 1_000L, 1_000L))
         assertFalse(state.acceptCandidate(unconfirmedChrome(), 2_500L, 2_500L))
-        assertNull(state.snapshot()?.freshAt(3_001L, 2_000L))
+        assertNull(state.snapshot()?.freshForDnsAt(3_001L, 2_000L))
     }
 
     @Test
@@ -50,7 +76,7 @@ class ForegroundSnapshotStateTest {
         assertNull(state.snapshot())
 
         assertTrue(state.acceptCandidate(chromeEvent(2_101L), 2_101L, 2_101L))
-        assertTrue(state.snapshot()?.freshAt(2_101L, 2_000L)?.packageName == "com.android.chrome")
+        assertTrue(state.snapshot()?.freshForDnsAt(2_101L, 2_000L)?.packageName == "com.android.chrome")
     }
 
     @Test
