@@ -36,8 +36,10 @@ internal data class ForegroundStatObservation(
  * that falls back to usage-stat aggregation when recent events cannot
  * identify the foreground app.
  *
- * Steady-state callers pass [knownForegroundPackage]; fresh-state callers pass
- * null so the fallback can run.
+ * Steady-state callers pass [knownForegroundPackage]. A successful event query
+ * with no newer foreground transition confirms that package is still current;
+ * a failed event query only retains it for app-block continuity and must not
+ * extend DNS-correlation freshness.
  */
 internal class ForegroundCandidateSelector(
     private val queryEvents: (beginTime: Long, endTime: Long) -> List<ForegroundCandidateObservation>,
@@ -50,7 +52,8 @@ internal class ForegroundCandidateSelector(
         queryEnd: Long,
         onWarning: (String, Throwable) -> Unit = { _, _ -> },
     ): ForegroundCandidate {
-        val observations = runCatching { queryEvents(queryStart, queryEnd) }.getOrElse { failure ->
+        val eventsResult = runCatching { queryEvents(queryStart, queryEnd) }
+        val observations = eventsResult.getOrElse { failure ->
             onWarning("Unable to query foreground usage events", failure)
             emptyList()
         }
@@ -71,13 +74,15 @@ internal class ForegroundCandidateSelector(
         }
 
         if (!needsFreshForeground) {
-            // App-block policy can continue using a retained package between
-            // usage events. Crucially, this is not a new observation: the
-            // tracker must preserve its original timestamp for DNS freshness.
+            val retained = knownForegroundPackage?.takeIf(String::isNotBlank)
             return ForegroundCandidate(
-                packageName = knownForegroundPackage,
+                packageName = retained,
                 observedAtWallClockMs = null,
-                source = ForegroundCandidateSource.RETAINED,
+                source = when {
+                    retained == null -> ForegroundCandidateSource.NONE
+                    eventsResult.isSuccess -> ForegroundCandidateSource.RETAINED_CONFIRMED
+                    else -> ForegroundCandidateSource.RETAINED_UNCONFIRMED
+                },
             )
         }
 
@@ -100,7 +105,8 @@ internal class ForegroundCandidateSelector(
 internal enum class ForegroundCandidateSource {
     USAGE_EVENT,
     USAGE_STATS,
-    RETAINED,
+    RETAINED_CONFIRMED,
+    RETAINED_UNCONFIRMED,
     NONE,
 }
 
@@ -111,6 +117,10 @@ internal data class ForegroundCandidate(
     val source: ForegroundCandidateSource,
 ) {
     val fresh: Boolean
-        get() = packageName != null && source != ForegroundCandidateSource.RETAINED &&
-            source != ForegroundCandidateSource.NONE
+        get() = packageName != null &&
+            (source == ForegroundCandidateSource.USAGE_EVENT ||
+                source == ForegroundCandidateSource.USAGE_STATS)
+
+    val confirmsRetainedForeground: Boolean
+        get() = packageName != null && source == ForegroundCandidateSource.RETAINED_CONFIRMED
 }
