@@ -26,9 +26,8 @@ internal object AndroidBrowserPackages {
 
 /**
  * Small, explicit aliases for registrable domains that are commonly supporting
- * infrastructure for a canonical site. An alias can keep an already-active
- * canonical navigation cluster together, but it must never create a browsing
- * navigation root by itself.
+ * infrastructure for a canonical site. An alias can strengthen an established
+ * canonical navigation cluster, but it never establishes browsing by itself.
  */
 internal object DnsSiteSupportAliases {
     private val supportRootToSite = mapOf(
@@ -139,9 +138,20 @@ internal class BrowserAwareDnsClassifier(
         val startedAtWallClockMs: Long,
         val startedAtElapsedRealtimeMs: Long,
         var latestAtElapsedRealtimeMs: Long,
+        // Bounded diagnostic membership. These never directly determine
+        // teacher-visible browsing confidence.
         val hostnames: LinkedHashSet<String> = linkedSetOf(),
         val rootDomains: LinkedHashSet<String> = linkedSetOf(),
+        // Only domains attributable to the established navigation site are
+        // allowed to contribute browsing evidence.
+        val evidenceHostnames: LinkedHashSet<String> = linkedSetOf(),
+        val evidenceRootDomains: LinkedHashSet<String> = linkedSetOf(),
         var navigationRootDomain: String? = null,
+    )
+
+    private data class ClusterObservation(
+        val cluster: Cluster,
+        val belongsToNavigation: Boolean,
     )
 
     private data class HostHistory(
@@ -162,7 +172,7 @@ internal class BrowserAwareDnsClassifier(
         val domain = DnsDomainNormalizer.normalize(rawHostname) ?: return null
         val nowElapsed = nowElapsedRealtimeMs()
         val nowWall = nowWallClockMs()
-        val freshForeground = foregroundSnapshot().freshAt(
+        val freshForeground = foregroundSnapshot().freshForDnsAt(
             nowElapsedRealtimeMs = nowElapsed,
             maxAgeMs = FOREGROUND_CORRELATION_WINDOW_MS,
         )
@@ -182,29 +192,31 @@ internal class BrowserAwareDnsClassifier(
         val periodic = isPeriodic(domain.hostname, nowElapsed)
         remember(domain.hostname, nowElapsed)
 
-        val cluster = if (browserForeground && packageName != null) {
+        val clusterObservation = if (browserForeground && packageName != null) {
             clusterFor(packageName, domain, nowElapsed, nowWall)
         } else {
             activeCluster = null
             null
         }
+        val cluster = clusterObservation?.cluster
+        val belongsToNavigation = clusterObservation?.belongsToNavigation == true
 
         val negativeSignal = DnsBackgroundHostnameSignals.isKnownBackground(domain.hostname)
         var score = 0
         if (browserForeground) score += 5
         if (freshForeground != null && !browserForeground) score -= 4
         if (cluster?.navigationRootDomain != null) score += 2
-        if ((cluster?.hostnames?.size ?: 0) >= 2) score += 1
-        if ((cluster?.rootDomains?.size ?: 0) >= 2) score += 1
+        if ((cluster?.evidenceHostnames?.size ?: 0) >= 2) score += 1
+        if ((cluster?.evidenceRootDomains?.size ?: 0) >= 2) score += 1
         if (negativeSignal) score -= 6
         else if (DnsBackgroundHostnameSignals.isApiLike(domain.hostname)) score -= 1
         if (periodic) score -= 4
 
         val classification = when {
             freshForeground == null -> DnsTrafficClassification.UNKNOWN
-            browserForeground && !negativeSignal && !periodic &&
+            browserForeground && belongsToNavigation && !negativeSignal && !periodic &&
                 cluster?.navigationRootDomain != null &&
-                cluster.hostnames.size >= 2 && score >= BROWSING_THRESHOLD ->
+                cluster.evidenceHostnames.size >= 2 && score >= BROWSING_THRESHOLD ->
                 DnsTrafficClassification.BROWSING
             negativeSignal || periodic || !browserForeground ->
                 DnsTrafficClassification.BACKGROUND
@@ -230,7 +242,7 @@ internal class BrowserAwareDnsClassifier(
             foregroundObservedAtWallClockMs = freshForeground?.confirmedAtWallClockMs,
             foregroundIsBrowser = browserForeground,
             clusterStartedAtWallClockMs = cluster?.startedAtWallClockMs,
-            dnsQueryCount = cluster?.hostnames?.size ?: 1,
+            dnsQueryCount = cluster?.evidenceHostnames?.size ?: 1,
         )
     }
 
@@ -239,12 +251,12 @@ internal class BrowserAwareDnsClassifier(
         domain: DnsDomainNormalizer.NormalizedDomain,
         nowElapsed: Long,
         nowWall: Long,
-    ): Cluster {
+    ): ClusterObservation {
         val current = activeCluster
         val rawNavigationRoot = navigationRootFor(domain)
         val supportingSite = DnsSiteSupportAliases.siteFor(domain.registrableDomain)
-        // A known support root may strengthen an existing canonical site but
-        // cannot establish navigation on its own.
+        // A known support root can strengthen an established canonical site,
+        // but cannot establish navigation on its own.
         val navigationRoot = rawNavigationRoot.takeIf { supportingSite == null }
         val withinIdleGap = current != null &&
             nowElapsed - current.latestAtElapsedRealtimeMs in 0..CLUSTER_MAX_IDLE_GAP_MS
@@ -268,19 +280,52 @@ internal class BrowserAwareDnsClassifier(
                 latestAtElapsedRealtimeMs = nowElapsed,
             ).also { activeCluster = it }
         }
-        cluster.latestAtElapsedRealtimeMs = nowElapsed
+
+        // Establish the canonical navigation only from a bare registrable root
+        // or www.<root>. Pre-navigation support/CDN traffic is diagnostic only.
+        if (cluster.navigationRootDomain == null && navigationRoot != null) {
+            cluster.navigationRootDomain = navigationRoot
+        }
+
+        val root = domain.registrableDomain
+        val belongsToNavigation = cluster.navigationRootDomain?.let { site ->
+            root == site || supportingSite == site
+        } == true
+
+        // Keep all observation sets bounded for diagnostics, but use separate
+        // evidence sets for classification. An unrelated cross-root query can
+        // neither confirm a site nor inherit a previously confirmed site label.
         if (domain.hostname in cluster.hostnames || cluster.hostnames.size < MAX_CLUSTER_HOSTNAMES) {
             cluster.hostnames += domain.hostname
         }
-        domain.registrableDomain?.let { root ->
-            if (root in cluster.rootDomains || cluster.rootDomains.size < MAX_CLUSTER_ROOT_DOMAINS) {
-                cluster.rootDomains += root
-            }
-            if (navigationRoot == root && cluster.navigationRootDomain == null) {
-                cluster.navigationRootDomain = navigationRoot
+        root?.let {
+            if (it in cluster.rootDomains || cluster.rootDomains.size < MAX_CLUSTER_ROOT_DOMAINS) {
+                cluster.rootDomains += it
             }
         }
-        return cluster
+
+        if (belongsToNavigation) {
+            cluster.latestAtElapsedRealtimeMs = nowElapsed
+            if (domain.hostname in cluster.evidenceHostnames ||
+                cluster.evidenceHostnames.size < MAX_CLUSTER_HOSTNAMES
+            ) {
+                cluster.evidenceHostnames += domain.hostname
+            }
+            root?.let {
+                if (it in cluster.evidenceRootDomains ||
+                    cluster.evidenceRootDomains.size < MAX_CLUSTER_ROOT_DOMAINS
+                ) {
+                    cluster.evidenceRootDomains += it
+                }
+            }
+        } else if (cluster.navigationRootDomain == null) {
+            // Before a navigation root exists, bounded diagnostic observations
+            // may keep the tentative cluster contiguous without becoming
+            // browsing evidence.
+            cluster.latestAtElapsedRealtimeMs = nowElapsed
+        }
+
+        return ClusterObservation(cluster, belongsToNavigation)
     }
 
     private fun remember(hostname: String, timestamp: Long) {
