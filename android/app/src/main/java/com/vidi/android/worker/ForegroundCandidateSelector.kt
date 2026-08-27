@@ -39,7 +39,7 @@ internal data class ForegroundStatObservation(
  * Steady-state callers pass [knownForegroundPackage]. A successful event query
  * with no newer foreground transition confirms that package is still current;
  * a failed event query only retains it for app-block continuity and must not
- * extend DNS-correlation freshness.
+ * extend DNS-correlation freshness or advance the successful event cursor.
  */
 internal class ForegroundCandidateSelector(
     private val queryEvents: (beginTime: Long, endTime: Long) -> List<ForegroundCandidateObservation>,
@@ -70,6 +70,7 @@ internal class ForegroundCandidateSelector(
                 packageName = latestPackage,
                 observedAtWallClockMs = latestTimestamp,
                 source = ForegroundCandidateSource.USAGE_EVENT,
+                eventsQuerySucceeded = true,
             )
         }
 
@@ -83,6 +84,7 @@ internal class ForegroundCandidateSelector(
                     eventsResult.isSuccess -> ForegroundCandidateSource.RETAINED_CONFIRMED
                     else -> ForegroundCandidateSource.RETAINED_UNCONFIRMED
                 },
+                eventsQuerySucceeded = eventsResult.isSuccess,
             )
         }
 
@@ -98,6 +100,7 @@ internal class ForegroundCandidateSelector(
             } else {
                 ForegroundCandidateSource.USAGE_STATS
             },
+            eventsQuerySucceeded = eventsResult.isSuccess,
         )
     }
 }
@@ -115,6 +118,8 @@ internal data class ForegroundCandidate(
     /** Android wall-clock timestamp from the event/stat that produced this candidate. */
     val observedAtWallClockMs: Long?,
     val source: ForegroundCandidateSource,
+    /** Whether the UsageEvents window was actually queried successfully. */
+    val eventsQuerySucceeded: Boolean = source != ForegroundCandidateSource.RETAINED_UNCONFIRMED,
 ) {
     val fresh: Boolean
         get() = packageName != null &&
