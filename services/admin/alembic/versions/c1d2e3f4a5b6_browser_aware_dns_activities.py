@@ -51,7 +51,7 @@ def upgrade() -> None:
     op.create_index(
         "ix_browsing_activities_device_started_at",
         "browsing_activities",
-        ["device_id", sa.literal_column("started_at DESC")],
+        ["device_id", "started_at"],
         unique=False,
     )
 
