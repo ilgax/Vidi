@@ -31,6 +31,20 @@ func TestBrowsingMetadataMatchesDNSQuestion(t *testing.T) {
 	}
 }
 
+func TestBrowsingMetadataForDecisionSuppressesBlockedAttempts(t *testing.T) {
+	metadata := &browsingLogMetadata{RootDomain: "reddit.com", Site: "reddit.com"}
+	if got := browsingMetadataForDecision(policyDecision{blocked: true, reason: "manual"}, metadata); got != nil {
+		t.Fatal("blocked DNS decision retained successful-visit metadata")
+	}
+}
+
+func TestBrowsingMetadataForDecisionPreservesAllowedVisits(t *testing.T) {
+	metadata := &browsingLogMetadata{RootDomain: "reddit.com", Site: "reddit.com"}
+	if got := browsingMetadataForDecision(policyDecision{}, metadata); got != metadata {
+		t.Fatal("allowed DNS decision stripped browsing metadata")
+	}
+}
+
 func TestLogPayloadMarshalStripsMismatchedBrowsingMetadata(t *testing.T) {
 	payload := logPayload{
 		MessageID: "message-1",
