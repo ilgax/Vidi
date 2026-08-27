@@ -24,9 +24,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  * Transition timestamps identify when Android last reported the package moving
  * to the foreground. Confirmation timestamps identify the last successful
- * foreground query that found no replacement package. DNS freshness uses the
- * confirmation clock, while app-block session boundaries keep the transition
- * clock so polling never manufactures app switches.
+ * foreground query that found no replacement package. App blocking can use a
+ * best-effort UsageStats fallback, while DNS correlation additionally requires
+ * that the current package was established by an actual UsageEvent.
  */
 internal data class ForegroundAppSnapshot(
     val packageName: String?,
@@ -34,6 +34,7 @@ internal data class ForegroundAppSnapshot(
     val transitionObservedAtWallClockMs: Long,
     val confirmedAtElapsedRealtimeMs: Long,
     val confirmedAtWallClockMs: Long,
+    val dnsCorrelationEligible: Boolean = true,
 ) {
     val observedAtElapsedRealtimeMs: Long
         get() = transitionObservedAtElapsedRealtimeMs
@@ -50,6 +51,17 @@ internal fun ForegroundAppSnapshot?.freshAt(
     val age = nowElapsedRealtimeMs - snapshot.confirmedAtElapsedRealtimeMs
     return snapshot.takeIf { age in 0..maxAgeMs }
 }
+
+/**
+ * DNS correlation is stricter than app blocking: a UsageStats fallback remains
+ * usable for blocking but cannot become teacher-visible browsing evidence until
+ * a real foreground UsageEvent establishes that package.
+ */
+internal fun ForegroundAppSnapshot?.freshForDnsAt(
+    nowElapsedRealtimeMs: Long,
+    maxAgeMs: Long,
+): ForegroundAppSnapshot? =
+    freshAt(nowElapsedRealtimeMs, maxAgeMs)?.takeIf { it.dnsCorrelationEligible }
 
 internal fun foregroundQueryStartWallClockMs(
     nowWallClockMs: Long,
@@ -119,6 +131,7 @@ internal class ForegroundSnapshotState {
                 transitionObservedAtWallClockMs = observedAtWallClockMs,
                 confirmedAtElapsedRealtimeMs = nowElapsedRealtimeMs,
                 confirmedAtWallClockMs = nowWallClockMs,
+                dnsCorrelationEligible = candidate.source == ForegroundCandidateSource.USAGE_EVENT,
             )
             return true
         }
