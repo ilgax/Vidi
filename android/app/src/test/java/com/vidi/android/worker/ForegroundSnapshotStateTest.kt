@@ -16,39 +16,47 @@ class ForegroundSnapshotStateTest {
     fun userLockInvalidatesChromeForDnsCorrelation() = assertLifecycleInvalidation()
 
     @Test
+    fun successfulRetainedConfirmationKeepsChromeCorrelatableBeyondTransitionWindow() {
+        val state = ForegroundSnapshotState()
+        assertTrue(state.acceptCandidate(chromeEvent(1_000L), 1_000L, 1_000L))
+
+        assertTrue(state.acceptCandidate(confirmedChrome(), 2_500L, 2_500L))
+        assertTrue(state.acceptCandidate(confirmedChrome(), 4_000L, 4_000L))
+
+        val snapshot = state.snapshot()
+        assertTrue(snapshot?.transitionObservedAtWallClockMs == 1_000L)
+        assertTrue(snapshot?.confirmedAtWallClockMs == 4_000L)
+        assertTrue(snapshot?.freshAt(5_999L, 2_000L)?.packageName == "com.android.chrome")
+    }
+
+    @Test
+    fun unconfirmedRetentionDoesNotExtendDnsFreshness() {
+        val state = ForegroundSnapshotState()
+        assertTrue(state.acceptCandidate(chromeEvent(1_000L), 1_000L, 1_000L))
+        assertFalse(state.acceptCandidate(unconfirmedChrome(), 2_500L, 2_500L))
+        assertNull(state.snapshot()?.freshAt(3_001L, 2_000L))
+    }
+
+    @Test
     fun unlockDoesNotReviveRetainedChromeButFreshDiscoveryDoes() {
         val state = ForegroundSnapshotState()
-        assertTrue(state.acceptFreshCandidate(chromeEvent(1_000L), 1_000L, 1_000L))
-        state.invalidate(2_000L) // screen-on/user-present boundary
+        assertTrue(state.acceptCandidate(chromeEvent(1_000L), 1_000L, 1_000L))
+        state.invalidate(2_000L)
 
-        // ForegroundCandidateSelector's steady-state retention remains useful
-        // to app blocking but must never re-enter the DNS-correlatable state.
-        assertFalse(
-            state.acceptFreshCandidate(
-                ForegroundCandidate(
-                    packageName = "com.android.chrome",
-                    observedAtWallClockMs = null,
-                    source = ForegroundCandidateSource.RETAINED,
-                ),
-                nowElapsedRealtimeMs = 2_100L,
-                nowWallClockMs = 2_100L,
-            ),
-        )
+        assertFalse(state.acceptCandidate(confirmedChrome(), 2_100L, 2_100L))
         assertNull(state.snapshot())
 
-        // A Usage Access record from before unlock is also rejected.
-        assertFalse(state.acceptFreshCandidate(chromeEvent(1_999L), 2_100L, 2_100L))
+        assertFalse(state.acceptCandidate(chromeEvent(1_999L), 2_100L, 2_100L))
         assertNull(state.snapshot())
 
-        // App blocking and DNS can both consume the new foreground change.
-        assertTrue(state.acceptFreshCandidate(chromeEvent(2_101L), 2_101L, 2_101L))
+        assertTrue(state.acceptCandidate(chromeEvent(2_101L), 2_101L, 2_101L))
         assertTrue(state.snapshot()?.freshAt(2_101L, 2_000L)?.packageName == "com.android.chrome")
     }
 
     @Test
     fun freshForegroundChangesRemainAvailableToAppBlockingAfterUnlock() {
         val state = ForegroundSnapshotState()
-        assertTrue(state.acceptFreshCandidate(chromeEvent(1_000L), 1_000L, 1_000L))
+        assertTrue(state.acceptCandidate(chromeEvent(1_000L), 1_000L, 1_000L))
         state.invalidate(2_000L)
 
         val blockedApp = ForegroundCandidate(
@@ -56,19 +64,16 @@ class ForegroundSnapshotStateTest {
             observedAtWallClockMs = 2_100L,
             source = ForegroundCandidateSource.USAGE_EVENT,
         )
-        assertTrue(state.acceptFreshCandidate(blockedApp, 2_100L, 2_100L))
-        // AppBlockMonitor consumes this same shared snapshot, so no separate
-        // policy-owned foreground state needs to survive the lock boundary.
+        assertTrue(state.acceptCandidate(blockedApp, 2_100L, 2_100L))
         assertTrue(state.snapshot()?.packageName == "com.example.blocked")
+        assertTrue(state.snapshot()?.observedAtWallClockMs == 2_100L)
     }
 
     private fun assertLifecycleInvalidation() {
         val state = ForegroundSnapshotState()
-        assertTrue(state.acceptFreshCandidate(chromeEvent(1_000L), 1_000L, 1_000L))
+        assertTrue(state.acceptCandidate(chromeEvent(1_000L), 1_000L, 1_000L))
         state.invalidate(1_100L)
 
-        // Browser-aware classification sees no foreground after a lifecycle
-        // gate, so lock-state DNS is necessarily UNKNOWN rather than browsing.
         val classifier = BrowserAwareDnsClassifier(
             foregroundSnapshot = state::snapshot,
             nowElapsedRealtimeMs = { 1_100L },
@@ -82,5 +87,17 @@ class ForegroundSnapshotStateTest {
         packageName = "com.android.chrome",
         observedAtWallClockMs = atWallClockMs,
         source = ForegroundCandidateSource.USAGE_EVENT,
+    )
+
+    private fun confirmedChrome() = ForegroundCandidate(
+        packageName = "com.android.chrome",
+        observedAtWallClockMs = null,
+        source = ForegroundCandidateSource.RETAINED_CONFIRMED,
+    )
+
+    private fun unconfirmedChrome() = ForegroundCandidate(
+        packageName = "com.android.chrome",
+        observedAtWallClockMs = null,
+        source = ForegroundCandidateSource.RETAINED_UNCONFIRMED,
     )
 }
