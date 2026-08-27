@@ -24,6 +24,24 @@ internal object AndroidBrowserPackages {
     fun isBrowser(packageName: String?): Boolean = packageName in knownPackages
 }
 
+/**
+ * Small, explicit aliases for registrable domains that are commonly supporting
+ * infrastructure for a canonical site. An alias can keep an already-active
+ * canonical navigation cluster together, but it must never create a browsing
+ * navigation root by itself.
+ */
+internal object DnsSiteSupportAliases {
+    private val supportRootToSite = mapOf(
+        "redditstatic.com" to "reddit.com",
+        "redd.it" to "reddit.com",
+        "ytimg.com" to "youtube.com",
+        "googlevideo.com" to "youtube.com",
+    )
+
+    fun siteFor(registrableDomain: String?): String? =
+        registrableDomain?.let(supportRootToSite::get)
+}
+
 internal object DnsDomainNormalizer {
     private const val MAX_CACHE_ENTRIES = 1_024
     private val hostnameLabel = Regex("[a-z0-9](?:[a-z0-9-]*[a-z0-9])?")
@@ -223,17 +241,21 @@ internal class BrowserAwareDnsClassifier(
         nowWall: Long,
     ): Cluster {
         val current = activeCluster
-        val navigationRoot = navigationRootFor(domain)
+        val rawNavigationRoot = navigationRootFor(domain)
+        val supportingSite = DnsSiteSupportAliases.siteFor(domain.registrableDomain)
+        // A known support root may strengthen an existing canonical site but
+        // cannot establish navigation on its own.
+        val navigationRoot = rawNavigationRoot.takeIf { supportingSite == null }
         val withinIdleGap = current != null &&
             nowElapsed - current.latestAtElapsedRealtimeMs in 0..CLUSTER_MAX_IDLE_GAP_MS
         val withinLifetime = current != null &&
             nowElapsed - current.startedAtElapsedRealtimeMs in 0..CLUSTER_WINDOW_MS
-        // Bare/www roots are already conservative strong navigation signals.
-        // A different strong root therefore ends the old navigation
-        // immediately, regardless of how quickly the student navigated.
-        val startsDifferentNavigation = current != null && navigationRoot != null &&
-            current.navigationRootDomain != null &&
-            navigationRoot != current.navigationRootDomain
+        val startsDifferentNavigation = when {
+            current?.navigationRootDomain == null -> false
+            supportingSite != null -> supportingSite != current.navigationRootDomain
+            navigationRoot != null -> navigationRoot != current.navigationRootDomain
+            else -> false
+        }
         val cluster = if (current != null && current.browserPackage == browserPackage &&
             withinIdleGap && withinLifetime && !startsDifferentNavigation
         ) {
