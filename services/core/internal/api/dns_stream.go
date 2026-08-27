@@ -81,6 +81,28 @@ func HandleDnsStream(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
+		if bindingErr := validateBrowsingQuestionBinding(req.Domain, req.Browsing); bindingErr != nil {
+			slog.Warn(
+				"dns stream: rejecting mismatched browsing metadata",
+				"message_id", req.MessageID,
+				"domain", req.Domain,
+				"err", bindingErr,
+			)
+			if req.BrowsingOnly {
+				if writeErr := conn.WriteJSON(dnsStreamAck{
+					MessageID: req.MessageID,
+					OK:        false,
+					Retryable: false,
+				}); writeErr != nil {
+					return
+				}
+				continue
+			}
+			// Preserve ordinary raw DNS diagnostics while discarding only the
+			// untrusted teacher-facing browsing attachment.
+			req.Browsing = nil
+		}
+
 		if _, err := processDnsLogEntryWithMessageID(
 			r.Context(),
 			req.DnsLogRequest,
