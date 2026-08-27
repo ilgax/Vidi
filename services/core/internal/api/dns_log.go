@@ -316,6 +316,7 @@ func processDnsLogEntryWithMessageID(
 							slog.Error("dns_log: score failed (no info)", "device_id", deviceID, "err", scerr)
 						}
 					}
+				}
 			})
 		default:
 			// Drop lookup if overloaded (graceful degradation)
