@@ -275,6 +275,7 @@ func startDedupCleaner(stop <-chan struct{}) {
 					if now.After(exp) {
 						delete(dedup, k)
 					}
+				}
 				dedupMu.Unlock()
 			case <-stop:
 				return
@@ -596,7 +597,7 @@ func startLogWorker() {
 				sendSingleLog(item)
 			}
 		}()
-}
+	}
 }
 
 type dnsStreamAck struct {
@@ -1623,7 +1624,7 @@ func main() {
 
 	if dbPool != nil {
 		dbPool.Close()
-		slog.Info("dns-proxy database pool closed")
+		slog.Info("database pool closed")
 	}
 
 	if sentryFlushed {
