@@ -50,6 +50,9 @@ func Start(ctx context.Context) {
 				if err := api.CleanupUserSwitchEvents(ctx, now.UTC()); err != nil {
 					slog.Error("monitor: user-switch cleanup failed", "err", err)
 				}
+				if err := api.CleanupBrowsingActivities(ctx, now.UTC()); err != nil {
+					slog.Error("monitor: browsing-activity cleanup failed", "err", err)
+				}
 			case <-ctx.Done():
 				slog.Info("monitor service stopping")
 				return

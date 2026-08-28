@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+	"golang.org/x/net/publicsuffix"
 )
 
 var dnsApiKey = os.Getenv("DNS_API_KEY")
@@ -85,13 +86,32 @@ func validateDnsBlockMetadata(req DnsLogRequest) error {
 }
 
 type DnsLogRequest struct {
-	DeviceID        string     `json:"device_id"`
-	Domain          string     `json:"domain"`
-	QueriedAt       *time.Time `json:"queried_at,omitempty"`
-	Blocked         bool       `json:"blocked"`
-	IP              string     `json:"ip"`
-	BlockReason     string     `json:"block_reason,omitempty"`
-	BlockCategories []string   `json:"block_categories,omitempty"`
+	DeviceID        string                    `json:"device_id"`
+	Domain          string                    `json:"domain"`
+	QueriedAt       *time.Time                `json:"queried_at,omitempty"`
+	Blocked         bool                      `json:"blocked"`
+	IP              string                    `json:"ip"`
+	BlockReason     string                    `json:"block_reason,omitempty"`
+	BlockCategories []string                  `json:"block_categories,omitempty"`
+	Browsing        *BrowsingActivityMetadata `json:"browsing,omitempty"`
+	// BrowsingOnly is used when the DNS proxy's raw domain dedup has already
+	// recorded diagnostics, but a new confirmed browsing cluster still needs
+	// Core's idempotent activity upsert.
+	BrowsingOnly bool `json:"browsing_only,omitempty"`
+}
+
+// BrowsingActivityMetadata is sent only for a locally high-confidence Android
+// browser DNS cluster. It intentionally excludes full URLs, URL paths,
+// titles, payloads, and raw foreground-app event histories.
+type BrowsingActivityMetadata struct {
+	Classification                 string `json:"classification"`
+	Confidence                     int    `json:"confidence"`
+	ForegroundPackage              string `json:"foreground_package"`
+	ForegroundObservedAtUnixMillis int64  `json:"foreground_observed_at_unix_ms"`
+	RootDomain                     string `json:"root_domain"`
+	Site                           string `json:"site"`
+	ClusterStartedAtUnixMillis     int64  `json:"cluster_started_at_unix_ms"`
+	DNSQueryCount                  int    `json:"dns_query_count"`
 }
 
 type DnsLogResponse struct {
@@ -127,6 +147,15 @@ func processDnsLogEntryWithMessageID(
 	if err := validateDnsBlockMetadata(req); err != nil {
 		return resp, fmt.Errorf("%w: %v", errPermanentDnsLog, err)
 	}
+	if req.BrowsingOnly && (req.Browsing == nil || req.Blocked || req.BlockReason != "" || len(req.BlockCategories) > 0) {
+		return resp, fmt.Errorf("%w: invalid browsing-only DNS log", errPermanentDnsLog)
+	}
+	if err := sanitizeBrowsingAttachment(&req); err != nil {
+		return resp, fmt.Errorf("%w: %v", errPermanentDnsLog, err)
+	}
+	if err := validateBrowsingActivityMetadata(req.Browsing, queriedAt); err != nil {
+		return resp, fmt.Errorf("%w: %v", errPermanentDnsLog, err)
+	}
 
 	// 1. Resolve device once. The platform determines whether an exact Private
 	// Relay bootstrap query is special telemetry or ordinary DNS activity.
@@ -149,6 +178,20 @@ func processDnsLogEntryWithMessageID(
 		deviceToStudentCache.Store(deviceID, device)
 	}
 	studentID := device.studentID
+	if req.Browsing != nil && device.platform != "android" {
+		return resp, fmt.Errorf("%w: browser-aware DNS metadata is Android-only", errPermanentDnsLog)
+	}
+	if req.BrowsingOnly {
+		if err := upsertBrowsingActivity(ctx, deviceID, req.Browsing, queriedAt); err != nil {
+			slog.Error("dns_log: browsing-only activity persistence failed", "device_id", deviceID, "err", err)
+			return resp, fmt.Errorf("browsing activity persistence failed: %w", err)
+		}
+		return DnsLogResponse{
+			DeviceID:  deviceID.String(),
+			Domain:    req.Domain,
+			QueriedAt: queriedAt,
+		}, nil
+	}
 	iosPrivateRelayAttempt := isIOSPrivateRelayAttempt(req.Domain, device.platform)
 
 	// 2. Insert once. Stream retries reuse message_id, so the receipt table
@@ -205,6 +248,16 @@ func processDnsLogEntryWithMessageID(
 		// This is deliberately before IP enrichment and independent of req.IP,
 		// so a missing or unusable client IP cannot prevent silent-state recovery.
 		recoverSilentDevice(ctx, deviceID, studentID)
+	}
+
+	// A successful raw DNS receipt may outlive a transient browsing-activity
+	// write failure. The activity upsert is deliberately idempotent, so retry
+	//ing the same DNS stream message repairs it without duplicate visits.
+	if req.Browsing != nil {
+		if err := upsertBrowsingActivity(ctx, deviceID, req.Browsing, queriedAt); err != nil {
+			slog.Error("dns_log: browsing activity persistence failed", "device_id", deviceID, "err", err)
+			return resp, fmt.Errorf("browsing activity persistence failed: %w", err)
+		}
 	}
 
 	if !created {
@@ -284,6 +337,124 @@ func processDnsLogEntryWithMessageID(
 	}
 
 	return resp, nil
+}
+
+const (
+	browsingMetadataMaxFutureSkew = 10 * time.Minute
+	browsingMetadataMaxAge        = 24 * time.Hour
+	browsingForegroundClusterGap  = 30 * time.Second
+)
+
+func validateBrowsingActivityMetadata(metadata *BrowsingActivityMetadata, observedAt time.Time) error {
+	if metadata == nil {
+		return nil
+	}
+	if metadata.Classification != "browsing" || metadata.Confidence < 80 || metadata.Confidence > 100 {
+		return fmt.Errorf("invalid browsing classification")
+	}
+	if !safeAndroidPackageName(metadata.ForegroundPackage) {
+		return fmt.Errorf("invalid browsing foreground package")
+	}
+	if metadata.ForegroundObservedAtUnixMillis <= 0 || metadata.ClusterStartedAtUnixMillis <= 0 {
+		return fmt.Errorf("invalid browsing timestamp")
+	}
+	if !validBrowsingMetadataTimestamps(
+		metadata.ForegroundObservedAtUnixMillis,
+		metadata.ClusterStartedAtUnixMillis,
+		observedAt,
+	) {
+		return fmt.Errorf("browsing timestamp is outside accepted correlation bounds")
+	}
+	if metadata.DNSQueryCount < 2 || metadata.DNSQueryCount > 50 {
+		return fmt.Errorf("invalid browsing DNS query count")
+	}
+	root, rootOK := normalizedRegistrableDomain(metadata.RootDomain)
+	site, siteOK := normalizedRegistrableDomain(metadata.Site)
+	if !rootOK || !siteOK || root != metadata.RootDomain || site != metadata.Site {
+		return fmt.Errorf("invalid browsing domain")
+	}
+	return nil
+}
+
+func validBrowsingMetadataTimestamps(foregroundAtMillis, clusterStartedAtMillis int64, observedAt time.Time) bool {
+	nowMillis := observedAt.UTC().UnixMilli()
+	oldestAllowed := nowMillis - browsingMetadataMaxAge.Milliseconds()
+	latestAllowed := nowMillis + browsingMetadataMaxFutureSkew.Milliseconds()
+	if foregroundAtMillis < oldestAllowed || clusterStartedAtMillis < oldestAllowed ||
+		foregroundAtMillis > latestAllowed || clusterStartedAtMillis > latestAllowed {
+		return false
+	}
+	gap := foregroundAtMillis - clusterStartedAtMillis
+	return gap >= -browsingForegroundClusterGap.Milliseconds() &&
+		gap <= browsingForegroundClusterGap.Milliseconds()
+}
+
+func safeAndroidPackageName(value string) bool {
+	if len(value) < 3 || len(value) > 255 || !strings.Contains(value, ".") {
+		return false
+	}
+	for _, label := range strings.Split(value, ".") {
+		if label == "" || len(label) > 63 {
+			return false
+		}
+		for _, char := range label {
+			allowed := (char >= 'a' && char <= 'z') ||
+				(char >= 'A' && char <= 'Z') ||
+				(char >= '0' && char <= '9') || char == '_'
+			if !allowed {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func normalizedRegistrableDomain(value string) (string, bool) {
+	normalized := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(value), "."))
+	if normalized == "" || len(normalized) > 253 {
+		return "", false
+	}
+	for _, label := range strings.Split(normalized, ".") {
+		if label == "" || len(label) > 63 || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return "", false
+		}
+		for _, char := range label {
+			allowed := (char >= 'a' && char <= 'z') ||
+				(char >= '0' && char <= '9') || char == '-'
+			if !allowed {
+				return "", false
+			}
+		}
+	}
+	registrable, err := publicsuffix.EffectiveTLDPlusOne(normalized)
+	return registrable, err == nil
+}
+
+func upsertBrowsingActivity(
+	ctx context.Context,
+	deviceID uuid.UUID,
+	metadata *BrowsingActivityMetadata,
+	observedAt time.Time,
+) error {
+	startedAt := time.UnixMilli(metadata.ClusterStartedAtUnixMillis).UTC()
+	_, err := dbForContext(ctx).Exec(ctx,
+		`INSERT INTO browsing_activities
+		 (device_id, site, classification, confidence, foreground_package, started_at, last_observed_at, dns_query_count)
+		 VALUES ($1, $2, 'browsing', $3, $4, $5, $6, $7)
+		 ON CONFLICT (device_id, site, foreground_package, started_at)
+		 DO UPDATE SET
+		   confidence = GREATEST(browsing_activities.confidence, EXCLUDED.confidence),
+		   last_observed_at = GREATEST(browsing_activities.last_observed_at, EXCLUDED.last_observed_at),
+		   dns_query_count = GREATEST(browsing_activities.dns_query_count, EXCLUDED.dns_query_count)`,
+		deviceID,
+		metadata.Site,
+		metadata.Confidence,
+		metadata.ForegroundPackage,
+		startedAt,
+		observedAt,
+		metadata.DNSQueryCount,
+	)
+	return err
 }
 
 // recordDNSActivity durably records the timestamp of an accepted DNS event.

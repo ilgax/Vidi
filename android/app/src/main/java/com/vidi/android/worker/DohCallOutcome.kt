@@ -30,10 +30,6 @@ internal sealed interface DohCallOutcome {
     ) : DohCallOutcome
 }
 
-/**
- * Coarse infrastructure-failure reasons for degraded-mode diagnostics.
- * Never includes queried domain names.
- */
 internal enum class FailOpenEligibleReason {
     CONNECT_TIMEOUT,
     READ_TIMEOUT,
@@ -50,10 +46,22 @@ internal enum class FailOpenEligibleReason {
     UNKNOWN,
 }
 
-/**
- * Gateway to the Vidi DoH endpoint producing typed [DohCallOutcome]s.
- * Implemented by [VidiDoHClient] in production; faked in JVM tests.
- */
 internal interface VidiDoHGateway {
     suspend fun query(dnsPayload: ByteArray, isProbe: Boolean = false): DohCallOutcome
+}
+
+/**
+ * Production-capable extension that accepts browser metadata captured before a
+ * DNS request enters the concurrent DoH worker pool. Test gateways that do not
+ * care about browsing metadata can keep implementing [VidiDoHGateway].
+ */
+internal interface BrowserMetadataAwareDoHGateway : VidiDoHGateway {
+    suspend fun query(
+        dnsPayload: ByteArray,
+        isProbe: Boolean,
+        browserMetadata: BrowserAwareDnsMetadata?,
+    ): DohCallOutcome
+
+    override suspend fun query(dnsPayload: ByteArray, isProbe: Boolean): DohCallOutcome =
+        query(dnsPayload, isProbe, browserMetadata = null)
 }
