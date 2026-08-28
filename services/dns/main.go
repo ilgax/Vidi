@@ -275,7 +275,6 @@ func startDedupCleaner(stop <-chan struct{}) {
 					if now.After(exp) {
 						delete(dedup, k)
 					}
-				}
 				dedupMu.Unlock()
 			case <-stop:
 				return
@@ -597,7 +596,7 @@ func startLogWorker() {
 				sendSingleLog(item)
 			}
 		}()
-	}
+}
 }
 
 type dnsStreamAck struct {
@@ -848,7 +847,7 @@ func queueDnsObservation(
 	decision policyDecision,
 	browsing *browsingLogMetadata,
 ) {
-	browsing = browsingMetadataForDecision(decision, browsing)
+	browsing = browsingMetadataForDecision(domain, decision, browsing)
 	rawAlreadySeen := seen(deviceID, domain)
 	if !rawAlreadySeen {
 		queuePolicyLog(deviceID, domain, ip, decision, browsing)
@@ -1624,7 +1623,7 @@ func main() {
 
 	if dbPool != nil {
 		dbPool.Close()
-		slog.Info("database pool closed")
+		slog.Info("dns-proxy database pool closed")
 	}
 
 	if sentryFlushed {
