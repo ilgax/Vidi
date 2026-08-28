@@ -5,6 +5,13 @@ import (
 	"strings"
 )
 
+var browsingSupportRootToSite = map[string]string{
+	"redditstatic.com": "reddit.com",
+	"redd.it":          "reddit.com",
+	"ytimg.com":        "youtube.com",
+	"googlevideo.com":  "youtube.com",
+}
+
 func browsingQuestionIsNavigationHost(domain, site string) bool {
 	hostname := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".")
 	return hostname != "" && (hostname == site || hostname == "www."+site)
@@ -15,7 +22,8 @@ func browsingQuestionIsNavigationHost(domain, site string) bool {
 // registrable root must equal the canonical site, and the exact question must
 // be either that bare site or www.site. Same-root assets/API hosts and explicit
 // cross-root support aliases are classification evidence only and cannot emit a
-// teacher-facing visit.
+// teacher-facing visit. Known support roots are rejected even if a caller tries
+// to relabel the support domain itself as the canonical site.
 func validateBrowsingQuestionBinding(domain string, metadata *BrowsingActivityMetadata) error {
 	if metadata == nil {
 		return nil
@@ -23,6 +31,9 @@ func validateBrowsingQuestionBinding(domain string, metadata *BrowsingActivityMe
 	actualRoot, ok := normalizedRegistrableDomain(domain)
 	if !ok || actualRoot != metadata.RootDomain {
 		return fmt.Errorf("browsing root does not match DNS question")
+	}
+	if _, supportAlias := browsingSupportRootToSite[actualRoot]; supportAlias {
+		return fmt.Errorf("browsing support-domain question cannot emit a visit")
 	}
 	if metadata.RootDomain != metadata.Site || actualRoot != metadata.Site {
 		return fmt.Errorf("browsing site does not match canonical DNS root")
