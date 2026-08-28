@@ -80,27 +80,30 @@ confirmed browsing cluster. Unrelated cross-root DNS remains diagnostic only:
 it cannot supply the second hostname/root needed to confirm a visit, cannot
 extend the site's evidence idle window, and cannot inherit an already-confirmed
 site label. Support aliases also cannot seed browsing evidence before their
-canonical navigation root has appeared. They may strengthen local Android
-classification, but a support-alias DNS question is never itself eligible to
-emit a teacher-facing visit; server delivery requires a confirmed DNS question
-whose registrable root is the canonical site. This intentionally trades some
-recall for deterministic policy enforcement. Cluster hostname/root sets,
-site-evidence sets, periodic-host history, and normalization cache entries are
-bounded.
+canonical navigation root has appeared. Support aliases and ordinary same-root
+asset/API hostnames may strengthen local Android classification, but they are
+never themselves eligible to emit a teacher-facing visit. Server delivery
+requires the actual confirmed DNS question to be the bare canonical site or
+`www.<site>`. This intentionally trades some recall for deterministic policy
+enforcement. Cluster hostname/root sets, site-evidence sets, periodic-host
+history, and normalization cache entries are bounded.
 
 ## Server representation and privacy
 
 Raw DNS logs remain available for diagnostics. Only a high-confidence local
-cluster is inserted into `browsing_activities`, carrying site/root domain,
-classification, confidence, browser package, server-visible activity time, and
-deduplicated DNS query count. The authenticated teacher API exposes these
-records at `GET /api/teacher/browsing-activities`; it is intentionally separate
-from raw DNS history so background hosts cannot be rendered as visits.
+cluster attached to an allowed bare/`www` canonical DNS question is inserted
+into `browsing_activities`, carrying site/root domain, classification,
+confidence, browser package, server-visible activity time, and deduplicated DNS
+query count. The authenticated teacher API exposes these records at
+`GET /api/teacher/browsing-activities`; it is intentionally separate from raw
+DNS history so background hosts cannot be rendered as visits.
 
-The DNS proxy freezes successful-visit eligibility at DNS-observation time,
-before asynchronous log queueing. Serialization and delivery retries do not
-re-evaluate mutable teacher policy, so an already-captured event cannot change
-meaning if policy is edited while the log is waiting to be acknowledged.
+The DNS proxy freezes the teacher-policy result for a DNS observation before
+asynchronous log queueing. Serialization and delivery retries never re-evaluate
+mutable teacher policy, so an already-captured event cannot change meaning if
+policy is edited while the log is waiting to be acknowledged. The proxy and
+Core also independently require the immutable DNS question carrying a visit to
+be the canonical bare site or `www.<site>`.
 
 Raw DNS's five-minute device/domain deduplication is separate from browsing
 activity delivery. A newly classified cluster is sent through an independent,
@@ -125,9 +128,10 @@ attribution. It does not install a certificate or intercept HTTPS.
 ## Limitations
 
 This signal can miss real visits (for example cached DNS, Secure DNS bypass,
-unavailable Usage Access, or a cluster confirmed only on a cross-root support
-alias) and can never prove a page was viewed. Device clock changes and DNS
-retries can reduce cluster fidelity. Conservative fallbacks, including
-UsageStats-only foreground recovery and unrelated cross-root DNS, remain
-`unknown` rather than confirmed visits. DNS resolution and DNS protection
-continue normally if classification or Usage Access is unavailable.
+unavailable Usage Access, or a cluster that reaches confidence only on an asset
+or support-domain query and has no later bare/`www` canonical query) and can
+never prove a page was viewed. Device clock changes and DNS retries can reduce
+cluster fidelity. Conservative fallbacks, including UsageStats-only foreground
+recovery and unrelated cross-root DNS, remain `unknown` rather than confirmed
+visits. DNS resolution and DNS protection continue normally if classification
+or Usage Access is unavailable.

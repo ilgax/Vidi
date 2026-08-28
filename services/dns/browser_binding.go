@@ -1,6 +1,9 @@
 package main
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 var browsingSupportRootToSite = map[string]string{
 	"redditstatic.com": "reddit.com",
@@ -10,9 +13,9 @@ var browsingSupportRootToSite = map[string]string{
 }
 
 // browsingMetadataMatchesDNSQuestion binds client-provided browsing metadata to
-// the DNS question that the proxy actually parsed. Canonical-site queries must
-// name their own registrable root; only the same small, explicit support-domain
-// aliases accepted by Android may map that root to a different canonical site.
+// the DNS question that the proxy actually parsed. This remains a structural
+// binding check: explicit support aliases may map their registrable root to the
+// canonical site because Android may use them as local cluster evidence.
 func browsingMetadataMatchesDNSQuestion(domain string, browsing *browsingLogMetadata) bool {
 	if browsing == nil {
 		return true
@@ -28,14 +31,22 @@ func browsingMetadataMatchesDNSQuestion(domain string, browsing *browsingLogMeta
 	return browsing.Site == expectedSite
 }
 
-// browsingMetadataForDecision freezes the teacher-facing browsing decision at
-// DNS-observation time, before the asynchronous log queue. Blocked queries are
-// attempts, never successful visits. Cross-root support aliases remain useful
-// Android-side cluster evidence but cannot themselves emit a visit: the proxy
-// has a policy decision for the actual alias question, not a frozen decision for
-// the canonical navigation host. Requiring RootDomain == Site deliberately
-// favors false negatives while preventing later policy changes or a blocked
-// canonical/www seed from escaping through an allowed support-domain query.
+// browsingQuestionIsNavigationHost requires the DNS question that actually
+// emits a teacher-facing visit to be one of the same strong navigation names
+// Android permits to establish a cluster: the bare registrable site or www.site.
+// Same-root assets/API hosts and cross-root support aliases may strengthen local
+// classification, but they cannot turn a blocked navigation seed into a visit.
+func browsingQuestionIsNavigationHost(domain, site string) bool {
+	hostname := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".")
+	return hostname != "" && (hostname == site || hostname == "www."+site)
+}
+
+// browsingMetadataForDecision freezes the policy result that belongs to the
+// current DNS observation before asynchronous queueing. Blocked queries are
+// attempts, never successful visits. Cross-root support aliases are also
+// stripped here because the policy decision belongs to the alias question, not
+// to its canonical navigation site. Final delivery additionally requires the
+// actual question to be a bare/www navigation hostname.
 func browsingMetadataForDecision(
 	decision policyDecision,
 	browsing *browsingLogMetadata,
@@ -47,12 +58,15 @@ func browsingMetadataForDecision(
 }
 
 // browsingMetadataEligibleForDelivery is the final proxy-side structural trust
-// boundary. Production queueing already strips support-alias activities before
-// enqueueing; repeat the same invariant here so no alternate caller can emit a
-// cross-root teacher-facing visit.
+// boundary. Only a canonical bare/www DNS question may emit teacher-facing
+// browsing metadata. This immutable check is safe to repeat during retries.
 func browsingMetadataEligibleForDelivery(domain string, browsing *browsingLogMetadata) bool {
+	if browsing == nil {
+		return true
+	}
 	return browsingMetadataMatchesDNSQuestion(domain, browsing) &&
-		(browsing == nil || browsing.RootDomain == browsing.Site)
+		browsing.RootDomain == browsing.Site &&
+		browsingQuestionIsNavigationHost(domain, browsing.Site)
 }
 
 // MarshalJSON is deliberately policy-free. The policy result was frozen when

@@ -14,6 +14,7 @@ func TestBrowsingMetadataMatchesDNSQuestion(t *testing.T) {
 		expected bool
 	}{
 		{name: "canonical", domain: "www.reddit.com", root: "reddit.com", site: "reddit.com", expected: true},
+		{name: "same-root asset", domain: "static.reddit.com", root: "reddit.com", site: "reddit.com", expected: true},
 		{name: "support alias", domain: "cdn.redditstatic.com", root: "redditstatic.com", site: "reddit.com", expected: true},
 		{name: "youtube support alias", domain: "r1.googlevideo.com", root: "googlevideo.com", site: "youtube.com", expected: true},
 		{name: "wrong root", domain: "google.com", root: "reddit.com", site: "reddit.com", expected: false},
@@ -26,6 +27,29 @@ func TestBrowsingMetadataMatchesDNSQuestion(t *testing.T) {
 			metadata := &browsingLogMetadata{RootDomain: test.root, Site: test.site}
 			if got := browsingMetadataMatchesDNSQuestion(test.domain, metadata); got != test.expected {
 				t.Fatalf("binding result = %v, want %v", got, test.expected)
+			}
+		})
+	}
+}
+
+func TestBrowsingQuestionIsNavigationHost(t *testing.T) {
+	tests := []struct {
+		name     string
+		domain   string
+		site     string
+		expected bool
+	}{
+		{name: "bare", domain: "reddit.com", site: "reddit.com", expected: true},
+		{name: "www", domain: "www.reddit.com", site: "reddit.com", expected: true},
+		{name: "normalized www", domain: " WWW.Reddit.COM. ", site: "reddit.com", expected: true},
+		{name: "same-root asset", domain: "static.reddit.com", site: "reddit.com", expected: false},
+		{name: "same-root api", domain: "api.reddit.com", site: "reddit.com", expected: false},
+		{name: "support alias", domain: "redditstatic.com", site: "reddit.com", expected: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := browsingQuestionIsNavigationHost(test.domain, test.site); got != test.expected {
+				t.Fatalf("navigation-host result = %v, want %v", got, test.expected)
 			}
 		})
 	}
@@ -89,6 +113,58 @@ func TestAllowedCanonicalDecisionIsFrozenBeforeSerialization(t *testing.T) {
 	}
 }
 
+func TestLogPayloadMarshalKeepsBareAndWWWNavigationQuestions(t *testing.T) {
+	for _, domain := range []string{"reddit.com", "www.reddit.com"} {
+		payload := logPayload{
+			MessageID: "message-navigation",
+			DeviceID:  "device-1",
+			Domain:    domain,
+			Browsing: &browsingLogMetadata{
+				Classification: "browsing",
+				RootDomain:     "reddit.com",
+				Site:           "reddit.com",
+			},
+		}
+		encoded, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded struct {
+			Browsing *browsingLogMetadata `json:"browsing"`
+		}
+		if err := json.Unmarshal(encoded, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if decoded.Browsing == nil {
+			t.Fatalf("navigation question %q was stripped: %s", domain, encoded)
+		}
+	}
+}
+
+func TestLogPayloadMarshalStripsSameRootSubdomainBrowsingMetadata(t *testing.T) {
+	payload := logPayload{
+		MessageID: "message-same-root",
+		DeviceID:  "device-1",
+		Domain:    "static.reddit.com",
+		Browsing: &browsingLogMetadata{
+			Classification: "browsing",
+			RootDomain:     "reddit.com",
+			Site:           "reddit.com",
+		},
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := decoded["browsing"]; ok {
+		t.Fatalf("same-root asset escaped the navigation-question invariant: %s", encoded)
+	}
+}
+
 func TestLogPayloadMarshalStripsMismatchedBrowsingMetadata(t *testing.T) {
 	payload := logPayload{
 		MessageID: "message-1",
@@ -146,7 +222,7 @@ func TestInvalidBrowsingOnlyPayloadRemainsBrowsingOnlyAfterSanitization(t *testi
 	payload := logPayload{
 		MessageID:    "message-3",
 		DeviceID:     "device-1",
-		Domain:       "google.com",
+		Domain:       "static.reddit.com",
 		BrowsingOnly: true,
 		Browsing: &browsingLogMetadata{
 			Classification: "browsing",
@@ -164,7 +240,7 @@ func TestInvalidBrowsingOnlyPayloadRemainsBrowsingOnlyAfterSanitization(t *testi
 		t.Fatal(err)
 	}
 	if _, ok := decoded["browsing"]; ok {
-		t.Fatalf("mismatched browsing-only metadata was serialized: %s", encoded)
+		t.Fatalf("same-root browsing-only metadata was serialized: %s", encoded)
 	}
 	if decoded["browsing_only"] != true {
 		t.Fatalf("browsing-only marker was lost: %s", encoded)
