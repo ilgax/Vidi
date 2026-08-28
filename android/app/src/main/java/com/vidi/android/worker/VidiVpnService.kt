@@ -66,11 +66,6 @@ class VidiVpnService : VpnService() {
             _dnsProtectionState.value = protection
         }
 
-        /**
-         * Initializes process-visible DNS health for a genuinely new service
-         * lifetime. Tunnel RESTART never calls this path, so it cannot erase
-         * a live controller's DEGRADED/RECOVERING state.
-         */
         internal fun resetDnsProtectionStateForNewService() {
             updateDnsProtectionState(DnsFailOpenController.DNS_PROTECTION_MONITORED)
         }
@@ -122,8 +117,6 @@ class VidiVpnService : VpnService() {
         }
     }
 
-    // ── Service-lifetime state (created once in onCreate; torn down only by
-    // the final stop path, never by RESTART) ────────────────────────────────
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val deviceStore by lazy { DeviceStore(this) }
     @Volatile
@@ -133,16 +126,21 @@ class VidiVpnService : VpnService() {
     @Volatile
     private var cachedHiddenPackages: Set<String> = emptySet()
     private lateinit var connectivityManager: ConnectivityManager
-    private val appBlockMonitor by lazy { AppBlockMonitor(this, deviceStore, scope) }
+    private val foregroundAppTracker by lazy { ForegroundAppTracker(this, scope) }
+    private val appBlockMonitor by lazy { AppBlockMonitor(this, deviceStore, scope, foregroundAppTracker) }
+    private val browserAwareDnsClassifier by lazy {
+        BrowserAwareDnsClassifier(
+            foregroundSnapshot = foregroundAppTracker::snapshot,
+            nowElapsedRealtimeMs = { SystemClock.elapsedRealtime() },
+            nowWallClockMs = { System.currentTimeMillis() },
+        )
+    }
     @Volatile
     private var lastRecoveryCheckinAt = 0L
     private var userSwitchReceiver: BroadcastReceiver? = null
 
-    // ── Tunnel-lifetime state (rebuilt on every start/restart) ─────────────
     private val lifecycle = VpnLifecycleController()
 
-    // ── Service-lifetime DNS fail-open controller (survives tunnel RESTART,
-    // reset only on full service start) ─────────────────────────────────────
     private val connectivityManagerForController by lazy {
         getSystemService(ConnectivityManager::class.java)
     }
@@ -155,23 +153,17 @@ class VidiVpnService : VpnService() {
             dohGateway = VidiDoHClient(
                 callFactory = { ApiClient.dnsDoHClient.newCall(it) },
                 authHeader = { cachedDeviceId },
+                browserAwareDnsMetadata = browserAwareDnsClassifier::observe,
             ),
             fallbackResolver = dnsFallbackResolver,
             networkProvider = UnderlyingNetworkTracker(connectivityManagerForController),
             breaker = DnsCircuitBreaker(MonotonicClock { SystemClock.elapsedRealtime() }),
             scope = scope,
             onProtectionChanged = { controller ->
-                // Expose the DNS protection mode to the heartbeat health
-                // payload and expedite a heartbeat only on mode transitions
-                // (controller debounces; a single transition fires once).
                 updateDnsProtectionState(controller.currentProtection())
                 HeartbeatWorker.triggerNow(applicationContext)
             },
-            // Emergency fallback is only legitimate while the local device
-            // identity exists; losing it while degraded disables fallback.
             localIdentityPresent = { cachedDeviceId != null },
-            // Full service stop only (not tunnel RESTART): release the
-            // fallback executor so no thread leaks per service recreation.
             onFullStop = { dnsFallbackResolver.close() },
         )
     }
@@ -184,9 +176,6 @@ class VidiVpnService : VpnService() {
             ) {
                 return
             }
-            // A physical (non-VPN) network appeared: re-arm degraded probing
-            // so a new network can be probed promptly (never directly marks
-            // Vidi healthy — the probe must still succeed).
             dnsFailOpenController.onNetworkChange()
             val now = SystemClock.elapsedRealtime()
             if (now - lastRecoveryCheckinAt < NETWORK_CHECKIN_DEBOUNCE_MS) return
@@ -201,10 +190,6 @@ class VidiVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
-        // dnsProtectionState is process-static. A newly created service is a
-        // fresh service lifetime, so clear a stale degraded value before any
-        // heartbeat collector can observe it. Tunnel RESTART never calls
-        // onCreate and therefore preserves the live controller state.
         resetDnsProtectionStateForNewService()
         createNotificationChannel()
         scope.launch {
@@ -216,6 +201,7 @@ class VidiVpnService : VpnService() {
         scope.launch {
             deviceStore.hiddenScreenTimePackagesFlow.collect { cachedHiddenPackages = it }
         }
+        foregroundAppTracker.start()
         appBlockMonitor.start()
         connectivityManager = getSystemService(ConnectivityManager::class.java)
         connectivityManager.registerDefaultNetworkCallback(networkCallback)
@@ -227,9 +213,6 @@ class VidiVpnService : VpnService() {
             return START_NOT_STICKY
         }
         if (intent?.action == "RESTART") {
-            // Rebuild only the tunnel: fresh TUN, fresh DNS worker queue and
-            // workers, fresh read loop — while the foreground service and all
-            // service-lifetime resources stay alive. Never calls stopSelf().
             stopTunnel()
             startVpn()
             return START_STICKY
@@ -241,14 +224,8 @@ class VidiVpnService : VpnService() {
             startForeground(1, createNotification())
         }
 
-        // Fresh service start (not RESTART): start DNS protection MONITORED
-        // and boot the single service-lifetime network tracker + probe loop.
         if (intent?.action != "RESTART") {
             dnsFailOpenController.start()
-            // Reflect the controller's current state. This remains monitored
-            // for a fresh service, but does not overwrite degraded/recovering
-            // health when Android delivers another ordinary start intent to
-            // the same running service instance.
             updateDnsProtectionState(dnsFailOpenController.currentProtection())
         }
 
@@ -265,22 +242,15 @@ class VidiVpnService : VpnService() {
             selfPackage = packageName,
         )
 
-        // Prefer IPv4+IPv6 DNS-only capture, but fall back to IPv4-only when
-        // the device network stack rejects the IPv6 address/route — some
-        // carriers and VPN-aware devices cannot establish a tunnel with IPv6.
         val vpnInterface = establishTunnel(ipv6 = true, exclusions)
             ?: establishTunnel(ipv6 = false, exclusions)
         if (vpnInterface == null) {
             Log.e("VidiVpn", "VPN interface establishment returned null")
             _connectionState.value = false
-            // Use the full-stop path so service-lifetime resources, including
-            // the fallback resolver executor, are released on setup failure.
             stopVpn()
             return
         }
 
-        // Fresh per-tunnel runtime: owns the TUN fd, reader, writer, scope,
-        // bounded DNS queue, and worker pool for this generation only.
         val runtime = lifecycle.newTunnel(ParcelTunnelFd(vpnInterface))
         runtime.markActive()
         _connectionState.value = true
@@ -329,16 +299,10 @@ class VidiVpnService : VpnService() {
             }
 
             builder.addRoute(VpnRoutingPolicy.DNS_ADDRESS, 32)
-
             exclusions.forEach(builder::addDisallowedApplication)
-
             builder.establish()
         } catch (e: Exception) {
-            Log.e(
-                "VidiVpn",
-                "VPN establishment failed (ipv6=$ipv6)",
-                e,
-            )
+            Log.e("VidiVpn", "VPN establishment failed (ipv6=$ipv6)", e)
             null
         }
     }
@@ -352,14 +316,9 @@ class VidiVpnService : VpnService() {
     }
 
     /**
-     * Blocks reading the TUN fd, classifying every packet without doing
-     * network I/O, and hands DNS queries to the bounded worker-pool channel.
-     * A full channel drops the newest query (resolver retransmits) instead of
-     * blocking the reader, so one slow DoH call can never stall all DNS.
-     * Non-DNS packets are answered inline. All I/O goes through the
-     * generation-owned runtime: the reader stream and the writer belong to
-     * this tunnel instance alone, so cleanup can never touch a newer
-     * generation's resources.
+     * TUN arrival is the ordering boundary for browser-aware DNS. The reader
+     * performs only local parsing/classification, freezes metadata onto the
+     * work item, then hands network I/O to the concurrent worker pool.
      */
     private fun readPackets(runtime: VpnTunnelRuntime) {
         val inputStream = runtime.openReader()
@@ -372,7 +331,13 @@ class VidiVpnService : VpnService() {
                 val packet = buffer.copyOf(length)
                 when (val action = DnsPacketClassifier.classify(packet)) {
                     is DnsPacketAction.ForwardDns -> {
-                        if (!runtime.channel.trySend(action).isSuccess && BuildConfig.DEBUG) {
+                        val browserMetadata = runCatching {
+                            DnsPacketClassifier.dnsPayload(action)
+                                ?.let(DnsQuestionNameExtractor::hostnameFromQuery)
+                                ?.let(browserAwareDnsClassifier::observe)
+                        }.getOrNull()
+                        val annotated = action.copy(browserMetadata = browserMetadata)
+                        if (!runtime.channel.trySend(annotated).isSuccess && BuildConfig.DEBUG) {
                             Log.d("VidiVpn", "DNS queue full; dropping newest query")
                         }
                     }
@@ -411,12 +376,6 @@ class VidiVpnService : VpnService() {
     private fun dnsPayloadOf(packet: ByteArray, ihl: Int): ByteArray =
         packet.copyOfRange(ihl + 8, packet.size)
 
-    /**
-     * Worker pool loop: consume DNS queries from the bounded channel, run the
-     * DoH round-trip concurrently, and write either the resolved response or a
-     * SERVFAIL (fail-closed) back to the TUN fd. One slow query can never block
-     * the reader or other queries.
-     */
     private suspend fun dohWorkerLoop(runtime: VpnTunnelRuntime) {
         for (forward in runtime.channel) {
             if (!runtime.active) return
@@ -429,34 +388,27 @@ class VidiVpnService : VpnService() {
                     ipHeaderLen(packet)
                 }
                 val dnsPayload = dnsPayloadOf(packet, headerOffset)
-                // Fail-open routing: Vidi DoH in MONITORED, Android
-                // underlying-network resolver in DEGRADED, recovery trial in
-                // RECOVERING. null => fail closed (SERVFAIL).
-                val responsePayload = dnsFailOpenController.handleUserDns(dnsPayload)
+                val responsePayload = dnsFailOpenController.handleUserDns(
+                    dnsPayload,
+                    forward.browserMetadata,
+                )
                 val responsePacket = when {
                     version == 6 -> buildDnsResponseV6(
                         original = packet,
                         srcPort = srcPort(packet, headerOffset),
                         dstPort = dstPort(packet, headerOffset),
-                        dnsResponse = responsePayload
-                            ?: failClosedResponse(dnsPayload),
+                        dnsResponse = responsePayload ?: failClosedResponse(dnsPayload),
                     )
                     else -> buildDnsResponse(
                         original = packet,
                         ihl = headerOffset,
                         srcPort = srcPort(packet, headerOffset),
                         dstPort = dstPort(packet, headerOffset),
-                        dnsResponse = responsePayload
-                            ?: failClosedResponse(dnsPayload),
+                        dnsResponse = responsePayload ?: failClosedResponse(dnsPayload),
                     )
                 }
-                // The runtime re-checks active under its own write lock so a
-                // stale DoH response from an old generation can never land in
-                // a newer tunnel's writer.
                 runtime.write(responsePacket)
             } catch (e: kotlinx.coroutines.CancellationException) {
-                // Tunnel shutdown/restart cancellation must never be counted
-                // as a Vidi DNS outage by the circuit breaker.
                 throw e
             } catch (e: Exception) {
                 Log.e("VidiVpn", "Error forwarding DNS", e)
@@ -468,9 +420,6 @@ class VidiVpnService : VpnService() {
         Log.w("VidiVpn", "Monitored DNS unavailable; responding SERVFAIL (fail closed)")
         return PacketBuilder.buildServFail(dnsPayload)
     }
-
-    // ── DNS Response Builder ───────────────────────────────────────────────
-    // Packet manipulation is delegated to PacketBuilder for unit testability.
 
     private fun buildDnsResponse(
         original: ByteArray, ihl: Int,
@@ -490,13 +439,10 @@ class VidiVpnService : VpnService() {
         dnsResponse = dnsResponse,
     )
 
-    // Reject TCP queries to the virtual resolver so the caller fails fast
-    // instead of waiting for a response that will never arrive.
     private fun buildTcpReset(
         original: ByteArray, ihl: Int, srcPort: Int, dstPort: Int
     ): ByteArray = PacketBuilder.buildTcpReset(original, ihl, srcPort, dstPort)
 
-    // Reject non-DNS UDP queries to the virtual resolver with ICMP port unreachable.
     private fun buildIcmpPortUnreachable(original: ByteArray, ihl: Int): ByteArray =
         PacketBuilder.buildIcmpPortUnreachable(original, ihl)
 
@@ -514,14 +460,6 @@ class VidiVpnService : VpnService() {
         )
     }
 
-    /**
-     * Tunnel-only teardown. Used by RESTART. Closes the current generation's
-     * TUN fd (waking its blocked reader), cancels its scope (reader + DNS
-     * workers), closes its DNS queue, and resets connection state. Every
-     * resource closed here belongs to the generation being torn down — the
-     * foreground service, the app-block monitor policy job, and the service
-     * scope keep running so a fresh tunnel can follow.
-     */
     private fun stopTunnel() {
         appBlockMonitor.stopMonitoring()
         unregisterUserSwitchReceiver()
@@ -529,15 +467,10 @@ class VidiVpnService : VpnService() {
         _connectionState.value = false
     }
 
-    /**
-     * Full service stop. Tears the tunnel down, then permanently cancels
-     * service-lifetime resources: the service scope, the app-block monitor,
-     * the foreground service, and the process. stopSelf() is only ever
-     * reached through this path — never through RESTART.
-     */
     private fun stopVpn() {
         stopTunnel()
         appBlockMonitor.stop()
+        foregroundAppTracker.stop()
         dnsFailOpenController.stop()
         lifecycle.stopService()
         scope.cancel()
@@ -619,5 +552,4 @@ class VidiVpnService : VpnService() {
             .setOngoing(true)
             .build()
     }
-
 }

@@ -4,6 +4,7 @@ from app.models.alert import Alert
 from app.models.app_block import AppBlockAttempt, AppBlockRule
 from app.models.audit_event import AuditEvent
 from app.models.block_rule import BlockRule
+from app.models.browsing_activity import BrowsingActivity
 from app.models.category_policy import CategoryPolicy
 from app.models.device import Device
 from app.models.dns_log import DnsLog
@@ -32,6 +33,7 @@ __all__ = [
     "AppBlockRule",
     "AuditEvent",
     "BlockRule",
+    "BrowsingActivity",
     "CategoryPolicy",
     "Device",
     "DnsLog",

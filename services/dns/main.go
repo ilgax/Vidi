@@ -553,14 +553,33 @@ func forwardUpstream(msg *dns.Msg) (*dns.Msg, error) {
 // ── Backend logging ───────────────────────────────────────────────────────────
 
 type logPayload struct {
-	MessageID       string    `json:"message_id"`
-	DeviceID        string    `json:"device_id"`
-	Domain          string    `json:"domain"`
-	QueriedAt       time.Time `json:"queried_at"`
-	Blocked         bool      `json:"blocked"`
-	IP              string    `json:"ip,omitempty"`
-	BlockReason     string    `json:"block_reason,omitempty"`
-	BlockCategories []string  `json:"block_categories,omitempty"`
+	MessageID       string               `json:"message_id"`
+	DeviceID        string               `json:"device_id"`
+	Domain          string               `json:"domain"`
+	QueriedAt       time.Time            `json:"queried_at"`
+	Blocked         bool                 `json:"blocked"`
+	IP              string               `json:"ip,omitempty"`
+	BlockReason     string               `json:"block_reason,omitempty"`
+	BlockCategories []string             `json:"block_categories,omitempty"`
+	Browsing        *browsingLogMetadata `json:"browsing,omitempty"`
+	// BrowsingOnly keeps high-confidence navigation delivery independent from
+	// raw DNS's five-minute domain deduplication. Core persists only the
+	// idempotent browsing cluster for these messages.
+	BrowsingOnly bool `json:"browsing_only,omitempty"`
+}
+
+// browsingLogMetadata is derived by the Android client from a short-lived DNS
+// burst plus a fresh browser foreground observation. It contains no URL,
+// request content, usage-event timeline, or browser history.
+type browsingLogMetadata struct {
+	Classification           string `json:"classification"`
+	Confidence               int    `json:"confidence"`
+	ForegroundPackage        string `json:"foreground_package"`
+	ForegroundObservedAtUnix int64  `json:"foreground_observed_at_unix_ms"`
+	RootDomain               string `json:"root_domain"`
+	Site                     string `json:"site"`
+	ClusterStartedAtUnix     int64  `json:"cluster_started_at_unix_ms"`
+	DNSQueryCount            int    `json:"dns_query_count"`
 }
 
 var (
@@ -776,10 +795,14 @@ func startDnsLogStream() {
 }
 
 func queueLog(deviceID, domain, ip string, blocked bool) {
-	queuePolicyLog(deviceID, domain, ip, policyDecision{blocked: blocked})
+	queuePolicyLog(deviceID, domain, ip, policyDecision{blocked: blocked}, nil)
 }
 
-func queuePolicyLog(deviceID, domain, ip string, decision policyDecision) {
+func queuePolicyLog(
+	deviceID, domain, ip string,
+	decision policyDecision,
+	browsing *browsingLogMetadata,
+) {
 	if isShuttingDown.Load() {
 		return
 	}
@@ -789,6 +812,7 @@ func queuePolicyLog(deviceID, domain, ip string, decision policyDecision) {
 		// it out of the teacher-policy block analytics while still sending the
 		// DNS event to Core for attempt detection.
 		Blocked: decision.blocked && decision.hasTeacherBlockMetadata(), IP: ip,
+		Browsing: browsing,
 	}
 	if decision.hasTeacherBlockMetadata() {
 		payload.BlockReason = decision.reason
@@ -799,6 +823,147 @@ func queuePolicyLog(deviceID, domain, ip string, decision policyDecision) {
 	default:
 		slog.Warn("log: buffer full, dropping log", "domain", domain)
 	}
+}
+
+func queueBrowsingMetadata(deviceID, domain, ip string, browsing *browsingLogMetadata) {
+	if browsing == nil || isShuttingDown.Load() {
+		return
+	}
+	payload := logPayload{
+		MessageID: newLogMessageID(), DeviceID: deviceID, Domain: domain, QueriedAt: time.Now().UTC(),
+		IP: ip, Browsing: browsing, BrowsingOnly: true,
+	}
+	select {
+	case logChan <- payload:
+	default:
+		slog.Warn("log: buffer full, dropping browsing activity", "domain", domain)
+	}
+}
+
+// queueDnsObservation deliberately has two deduplication boundaries. Raw DNS
+// remains deduplicated by device/domain for existing diagnostics, while every
+// confirmed cluster is delivered to Core's cluster-idempotent upsert path.
+func queueDnsObservation(
+	deviceID, domain, ip string,
+	decision policyDecision,
+	browsing *browsingLogMetadata,
+) {
+	browsing = browsingMetadataForDecision(domain, decision, browsing)
+	rawAlreadySeen := seen(deviceID, domain)
+	if !rawAlreadySeen {
+		queuePolicyLog(deviceID, domain, ip, decision, browsing)
+		return
+	}
+	if shouldDeliverBrowsingOnly(rawAlreadySeen, browsing) {
+		queueBrowsingMetadata(deviceID, domain, ip, browsing)
+	}
+}
+
+func shouldDeliverBrowsingOnly(rawAlreadySeen bool, browsing *browsingLogMetadata) bool {
+	return rawAlreadySeen && browsing != nil
+}
+
+const (
+	browserClassificationHeader       = "X-Vidi-DNS-Classification"
+	browserConfidenceHeader           = "X-Vidi-DNS-Confidence"
+	browserForegroundPackageHeader    = "X-Vidi-Foreground-Package"
+	browserForegroundObservedAtHeader = "X-Vidi-Foreground-Observed-At"
+	browserRootDomainHeader           = "X-Vidi-DNS-Root-Domain"
+	browserSiteHeader                 = "X-Vidi-Browsing-Site"
+	browserClusterStartedAtHeader     = "X-Vidi-DNS-Cluster-Started-At"
+	browserClusterQueryCountHeader    = "X-Vidi-DNS-Cluster-Query-Count"
+)
+
+const (
+	browsingMetadataMaxFutureSkew = 10 * time.Minute
+	browsingMetadataMaxAge        = 24 * time.Hour
+	browsingForegroundClusterGap  = 30 * time.Second
+)
+
+// browserMetadataFromHeaders accepts only a completed high-confidence browsing
+// classification. Unknown/background metadata remains local diagnostics and
+// ordinary raw DNS logging; it can never create a teacher-facing activity.
+func browserMetadataFromHeaders(r *http.Request) *browsingLogMetadata {
+	return browserMetadataFromHeadersAt(r, time.Now().UTC())
+}
+
+func browserMetadataFromHeadersAt(r *http.Request, receivedAt time.Time) *browsingLogMetadata {
+	if strings.TrimSpace(r.Header.Get(browserClassificationHeader)) != "browsing" {
+		return nil
+	}
+	confidence, err := strconv.Atoi(strings.TrimSpace(r.Header.Get(browserConfidenceHeader)))
+	if err != nil || confidence < 80 || confidence > 100 {
+		return nil
+	}
+	foregroundPackage := strings.TrimSpace(r.Header.Get(browserForegroundPackageHeader))
+	if !safeAndroidPackageName(foregroundPackage) {
+		return nil
+	}
+	root, rootOK := normalizeDNSName(strings.TrimSpace(r.Header.Get(browserRootDomainHeader)))
+	site, siteOK := normalizeDNSName(strings.TrimSpace(r.Header.Get(browserSiteHeader)))
+	if !rootOK || !siteOK || root == "." || site == "." || rootDomain(site) != site {
+		return nil
+	}
+	foregroundAt, foregroundErr := strconv.ParseInt(
+		strings.TrimSpace(r.Header.Get(browserForegroundObservedAtHeader)), 10, 64,
+	)
+	clusterStartedAt, clusterErr := strconv.ParseInt(
+		strings.TrimSpace(r.Header.Get(browserClusterStartedAtHeader)), 10, 64,
+	)
+	queryCount, countErr := strconv.Atoi(strings.TrimSpace(r.Header.Get(browserClusterQueryCountHeader)))
+	if foregroundErr != nil || clusterErr != nil || countErr != nil ||
+		foregroundAt <= 0 || clusterStartedAt <= 0 || queryCount < 2 || queryCount > 50 {
+		return nil
+	}
+	if !validBrowsingMetadataTimestamps(foregroundAt, clusterStartedAt, receivedAt) {
+		return nil
+	}
+	return &browsingLogMetadata{
+		Classification:           "browsing",
+		Confidence:               confidence,
+		ForegroundPackage:        foregroundPackage,
+		ForegroundObservedAtUnix: foregroundAt,
+		RootDomain:               root,
+		Site:                     site,
+		ClusterStartedAtUnix:     clusterStartedAt,
+		DNSQueryCount:            queryCount,
+	}
+}
+
+func validBrowsingMetadataTimestamps(foregroundAtMillis, clusterStartedAtMillis int64, receivedAt time.Time) bool {
+	nowMillis := receivedAt.UTC().UnixMilli()
+	oldestAllowed := nowMillis - browsingMetadataMaxAge.Milliseconds()
+	latestAllowed := nowMillis + browsingMetadataMaxFutureSkew.Milliseconds()
+	if foregroundAtMillis < oldestAllowed || clusterStartedAtMillis < oldestAllowed ||
+		foregroundAtMillis > latestAllowed || clusterStartedAtMillis > latestAllowed {
+		return false
+	}
+	// Android records these two fields from the same local clock. They need not
+	// match exactly, but a foreground observation far from the DNS-cluster
+	// start is not trustworthy enough for teacher-facing browsing activity.
+	gap := foregroundAtMillis - clusterStartedAtMillis
+	return gap >= -browsingForegroundClusterGap.Milliseconds() &&
+		gap <= browsingForegroundClusterGap.Milliseconds()
+}
+
+func safeAndroidPackageName(value string) bool {
+	if len(value) < 3 || len(value) > 255 || !strings.Contains(value, ".") {
+		return false
+	}
+	for _, label := range strings.Split(value, ".") {
+		if label == "" || len(label) > 63 {
+			return false
+		}
+		for _, char := range label {
+			allowed := (char >= 'a' && char <= 'z') ||
+				(char >= 'A' && char <= 'Z') ||
+				(char >= '0' && char <= '9') || char == '_'
+			if !allowed {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // ── DoH handler ───────────────────────────────────────────────────────────────
@@ -1228,10 +1393,9 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	browsing := browserMetadataFromHeaders(r)
 	if decision.blocked {
-		if !seen(deviceID, domain) {
-			queuePolicyLog(deviceID, domain, clientIP, decision)
-		}
+		queueDnsObservation(deviceID, domain, clientIP, decision, browsing)
 		w.Header().Set("Content-Type", "application/dns-message")
 		_, _ = w.Write(nxdomain(msg))
 		return
@@ -1247,9 +1411,7 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 				delete(cache, cKey)
 				cacheMu.Unlock()
 			} else {
-				if !seen(deviceID, domain) {
-					queuePolicyLog(deviceID, domain, clientIP, policyDecision{})
-				}
+				queueDnsObservation(deviceID, domain, clientIP, policyDecision{}, browsing)
 				w.Header().Set("Content-Type", "application/dns-message")
 				_, _ = w.Write(prepared)
 				return
@@ -1268,9 +1430,7 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 		storeCache(cKey, reply.Data, ttl)
 	}
 
-	if !seen(deviceID, domain) {
-		queuePolicyLog(deviceID, domain, clientIP, policyDecision{})
-	}
+	queueDnsObservation(deviceID, domain, clientIP, policyDecision{}, browsing)
 
 	if err := reply.Pack(); err != nil {
 		http.Error(w, "pack error", http.StatusInternalServerError)

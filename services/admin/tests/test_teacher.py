@@ -326,3 +326,19 @@ class TestDNS:
 
         response = client.get("/api/teacher/dns-logs")
         assert response.status_code == status.HTTP_200_OK
+
+    def test_list_browsing_activities_is_separate_from_raw_dns_logs(
+        self, client, mock_session, teacher_id
+    ):
+        teacher = make_user(teacher_id, "teacher")
+        set_auth_override(client, mock_session, teacher)
+
+        mock_result = MagicMock()
+        mock_scalars = MagicMock()
+        mock_scalars.all.return_value = []
+        mock_result.scalars.return_value = mock_scalars
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        response = client.get("/api/teacher/browsing-activities")
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["data"] == {"items": [], "next_cursor": None}

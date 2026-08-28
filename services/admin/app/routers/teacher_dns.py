@@ -13,11 +13,13 @@ from app.config import settings
 from app.core.limiter import limiter
 from app.core.permissions import require_teacher
 from app.database import get_session
+from app.models.browsing_activity import BrowsingActivity
 from app.models.device import Device
 from app.models.dns_log import DnsLog
 from app.models.user import User
 from app.routers._teacher_helpers import _get_owned_device, _get_owned_student
 from app.schemas import DataResponse
+from app.schemas.browsing_activity import BrowsingActivityPage, BrowsingActivityRead
 from app.schemas.dns_log import (
     DNSActivityBucket,
     DNSBlockBreakdown,
@@ -180,6 +182,54 @@ def _row_value(row: object, name: str) -> object:
     if mapping is not None:
         return mapping[name]
     return getattr(row, name)
+
+
+@router.get("/browsing-activities", response_model=DataResponse[BrowsingActivityPage])
+@limiter.limit("100/minute")
+async def list_browsing_activities(
+    request: Request,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    device_id: Annotated[uuid.UUID | None, Query()] = None,
+    student_id: Annotated[uuid.UUID | None, Query()] = None,
+    since: Annotated[datetime | None, Query()] = None,
+    until: Annotated[datetime | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    before: Annotated[int | None, Query()] = None,
+) -> DataResponse[BrowsingActivityPage]:
+    """Return only confirmed browsing clusters, never raw DNS background traffic."""
+    if teacher.role != "dev":
+        if device_id is not None:
+            await _get_owned_device(device_id, teacher, session)
+        if student_id is not None:
+            await _get_owned_student(student_id, teacher, session)
+
+    query = (
+        select(BrowsingActivity)
+        .join(Device, Device.id == BrowsingActivity.device_id)
+        .join(User, User.id == Device.student_id)
+        .order_by(BrowsingActivity.id.desc())
+    )
+    if teacher.role != "dev":
+        query = query.where(User.created_by == teacher.id)
+    if before is not None:
+        query = query.where(BrowsingActivity.id < before)
+    if device_id is not None:
+        query = query.where(BrowsingActivity.device_id == device_id)
+    if student_id is not None:
+        query = query.where(User.id == student_id)
+    if since is not None:
+        query = query.where(BrowsingActivity.started_at >= since)
+    if until is not None:
+        query = query.where(BrowsingActivity.started_at <= until)
+
+    activities = (await session.execute(query.limit(limit))).scalars().all()
+    return DataResponse(
+        data=BrowsingActivityPage(
+            items=[BrowsingActivityRead.model_validate(item) for item in activities],
+            next_cursor=activities[-1].id if len(activities) == limit else None,
+        )
+    )
 
 
 @router.get("/dns-logs", response_model=DataResponse[DNSLogPage])

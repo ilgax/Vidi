@@ -60,6 +60,7 @@ firebase-bom = { module = "com.google.firebase:firebase-bom", version.ref = "fir
 firebase-messaging = { module = "com.google.firebase:firebase-messaging-ktx" }
 coil-compose = { module = "io.coil-kt:coil-compose", version = "2.6.0" }
 dnsjava = { module = "dnsjava:dnsjava", version = "3.5.3" }
+guava-android = { module = "com.google.guava:guava", version = "33.3.1-android" }
 play-integrity = { module = "com.google.android.play:integrity", version.ref = "playIntegrity" }
 play-app-update = { module = "com.google.android.play:app-update", version.ref = "playAppUpdate" }
 play-app-update-ktx = { module = "com.google.android.play:app-update-ktx", version.ref = "playAppUpdate" }
