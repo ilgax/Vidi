@@ -59,9 +59,16 @@ def upgrade() -> None:
         ["device_id", "started_at"],
         unique=False,
     )
+    op.create_index(
+        "ix_browsing_activities_started_at",
+        "browsing_activities",
+        ["started_at"],
+        unique=False,
+    )
 
 
 def downgrade() -> None:
+    op.drop_index("ix_browsing_activities_started_at", table_name="browsing_activities")
     op.drop_index(
         "ix_browsing_activities_device_started_at", table_name="browsing_activities"
     )

@@ -58,4 +58,5 @@ class BrowsingActivity(Base):
             "device_id",
             "started_at",
         ),
+        Index("ix_browsing_activities_started_at", "started_at"),
     )

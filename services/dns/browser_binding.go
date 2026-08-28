@@ -12,7 +12,7 @@ var browsingSupportRootToSite = map[string]string{
 // browsingMetadataMatchesDNSQuestion binds client-provided browsing metadata to
 // the DNS question that the proxy actually parsed. Canonical-site queries must
 // name their own registrable root; only the same small, explicit support-domain
-// aliases accepted by Android may map a different root to the canonical site.
+// aliases accepted by Android may map that root to a different canonical site.
 func browsingMetadataMatchesDNSQuestion(domain string, browsing *browsingLogMetadata) bool {
 	if browsing == nil {
 		return true
@@ -28,50 +28,44 @@ func browsingMetadataMatchesDNSQuestion(domain string, browsing *browsingLogMeta
 	return browsing.Site == expectedSite
 }
 
-// browsingMetadataForDecision keeps blocked policy attempts out of the
-// successful-visit stream. The blocked raw DNS event is still logged with its
-// policy reason; only teacher-facing browsing-cluster metadata is suppressed.
+// browsingMetadataForDecision freezes the teacher-facing browsing decision at
+// DNS-observation time, before the asynchronous log queue. Blocked queries are
+// attempts, never successful visits. Cross-root support aliases remain useful
+// Android-side cluster evidence but cannot themselves emit a visit: the proxy
+// has a policy decision for the actual alias question, not a frozen decision for
+// the canonical navigation host. Requiring RootDomain == Site deliberately
+// favors false negatives while preventing later policy changes or a blocked
+// canonical/www seed from escaping through an allowed support-domain query.
 func browsingMetadataForDecision(
 	decision policyDecision,
 	browsing *browsingLogMetadata,
 ) *browsingLogMetadata {
-	if decision.blocked {
+	if browsing == nil || decision.blocked || browsing.RootDomain != browsing.Site {
 		return nil
 	}
 	return browsing
 }
 
-type browsingPolicyEvaluator func(deviceID, domain string) (policyDecision, error)
-
-// browsingMetadataAllowedByPolicy independently evaluates the canonical site
-// carried by teacher-facing browsing metadata. This matters for support aliases:
-// redditstatic.com may be allowed as infrastructure while reddit.com itself is
-// teacher-blocked. A policy lookup failure is treated conservatively and strips
-// only browsing metadata; it never changes DNS resolution for the current query.
-func browsingMetadataAllowedByPolicy(
-	deviceID string,
-	browsing *browsingLogMetadata,
-	evaluate browsingPolicyEvaluator,
-) bool {
-	if browsing == nil {
-		return true
-	}
-	decision, err := evaluate(deviceID, browsing.Site)
-	return err == nil && !decision.blocked
+// browsingMetadataEligibleForDelivery is the final proxy-side structural trust
+// boundary. Production queueing already strips support-alias activities before
+// enqueueing; repeat the same invariant here so no alternate caller can emit a
+// cross-root teacher-facing visit.
+func browsingMetadataEligibleForDelivery(domain string, browsing *browsingLogMetadata) bool {
+	return browsingMetadataMatchesDNSQuestion(domain, browsing) &&
+		(browsing == nil || browsing.RootDomain == browsing.Site)
 }
 
-// MarshalJSON is the final proxy-side trust boundary before a DNS observation
-// leaves for Core. Invalid or policy-blocked browsing metadata is stripped while
-// ordinary raw DNS diagnostics remain deliverable. Browsing-only messages
-// intentionally retain BrowsingOnly=true; with Browsing removed, Core
-// permanently rejects that malformed activity instead of converting it into a
-// raw duplicate.
+// MarshalJSON is deliberately policy-free. The policy result was frozen when
+// the DNS observation was queued, so retries of one immutable message cannot
+// change meaning when a teacher edits policy later. Invalid browsing metadata is
+// stripped while ordinary raw DNS diagnostics remain deliverable. Browsing-only
+// messages retain BrowsingOnly=true; with Browsing removed, Core permanently
+// rejects that malformed activity instead of converting it into a raw duplicate.
 func (payload logPayload) MarshalJSON() ([]byte, error) {
 	type plainLogPayload logPayload
 	sanitized := payload
 	if sanitized.Browsing != nil &&
-		(!browsingMetadataMatchesDNSQuestion(sanitized.Domain, sanitized.Browsing) ||
-			!browsingMetadataAllowedByPolicy(sanitized.DeviceID, sanitized.Browsing, evaluatePolicy)) {
+		!browsingMetadataEligibleForDelivery(sanitized.Domain, sanitized.Browsing) {
 		sanitized.Browsing = nil
 	}
 	return json.Marshal(plainLogPayload(sanitized))

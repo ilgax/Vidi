@@ -80,7 +80,11 @@ confirmed browsing cluster. Unrelated cross-root DNS remains diagnostic only:
 it cannot supply the second hostname/root needed to confirm a visit, cannot
 extend the site's evidence idle window, and cannot inherit an already-confirmed
 site label. Support aliases also cannot seed browsing evidence before their
-canonical navigation root has appeared. Cluster hostname/root sets,
+canonical navigation root has appeared. They may strengthen local Android
+classification, but a support-alias DNS question is never itself eligible to
+emit a teacher-facing visit; server delivery requires a confirmed DNS question
+whose registrable root is the canonical site. This intentionally trades some
+recall for deterministic policy enforcement. Cluster hostname/root sets,
 site-evidence sets, periodic-host history, and normalization cache entries are
 bounded.
 
@@ -93,12 +97,22 @@ deduplicated DNS query count. The authenticated teacher API exposes these
 records at `GET /api/teacher/browsing-activities`; it is intentionally separate
 from raw DNS history so background hosts cannot be rendered as visits.
 
+The DNS proxy freezes successful-visit eligibility at DNS-observation time,
+before asynchronous log queueing. Serialization and delivery retries do not
+re-evaluate mutable teacher policy, so an already-captured event cannot change
+meaning if policy is edited while the log is waiting to be acknowledged.
+
 Raw DNS's five-minute device/domain deduplication is separate from browsing
 activity delivery. A newly classified cluster is sent through an independent,
 idempotent upsert keyed by device, site, foreground package, and cluster start,
 so a later visit to the same domain is not lost while retransmissions cannot
 create another activity row. The server rejects implausible future, stale, or
 grossly unrelated foreground/cluster timestamps with a clock-skew tolerance.
+
+Browsing activities use the same 30-day retention horizon as raw DNS. Core's
+existing hourly maintenance loop deletes rows whose cluster `started_at` is
+older than 30 days, backed by a dedicated timestamp index so cleanup does not
+turn into a full-table scan as the activity table grows.
 
 This first delivery does not change the teacher activity feed. The API is the
 complete backend boundary for a later feed integration, which must render only
@@ -111,9 +125,9 @@ attribution. It does not install a certificate or intercept HTTPS.
 ## Limitations
 
 This signal can miss real visits (for example cached DNS, Secure DNS bypass,
-or unavailable Usage Access) and can never prove a page was viewed. Device
-clock changes and DNS retries can reduce cluster fidelity. Conservative
-fallbacks, including UsageStats-only foreground recovery and unrelated
-cross-root DNS, remain `unknown` rather than confirmed visits. DNS resolution
-and DNS protection continue normally if classification or Usage Access is
-unavailable.
+unavailable Usage Access, or a cluster confirmed only on a cross-root support
+alias) and can never prove a page was viewed. Device clock changes and DNS
+retries can reduce cluster fidelity. Conservative fallbacks, including
+UsageStats-only foreground recovery and unrelated cross-root DNS, remain
+`unknown` rather than confirmed visits. DNS resolution and DNS protection
+continue normally if classification or Usage Access is unavailable.
