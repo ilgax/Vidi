@@ -41,17 +41,18 @@ func browsingQuestionIsNavigationHost(domain, site string) bool {
 	return hostname != "" && (hostname == site || hostname == "www."+site)
 }
 
-// browsingMetadataForDecision freezes the policy result that belongs to the
-// current DNS observation before asynchronous queueing. Blocked queries are
-// attempts, never successful visits. Cross-root support aliases are also
-// stripped here because the policy decision belongs to the alias question, not
-// to its canonical navigation site. Final delivery additionally requires the
-// actual question to be a bare/www navigation hostname.
+// browsingMetadataForDecision freezes the policy and structural result that
+// belongs to the current DNS observation before raw-DNS deduplication and
+// asynchronous queueing. Blocked queries are attempts, never successful visits.
+// Same-root assets/API hosts and cross-root support aliases remain local Android
+// evidence only; they are stripped before they can create a browsing-only queue
+// item. Serialization repeats the structural check as defense in depth.
 func browsingMetadataForDecision(
+	domain string,
 	decision policyDecision,
 	browsing *browsingLogMetadata,
 ) *browsingLogMetadata {
-	if browsing == nil || decision.blocked || browsing.RootDomain != browsing.Site {
+	if browsing == nil || decision.blocked || !browsingMetadataEligibleForDelivery(domain, browsing) {
 		return nil
 	}
 	return browsing
