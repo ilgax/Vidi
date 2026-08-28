@@ -57,27 +57,42 @@ func TestBrowsingQuestionIsNavigationHost(t *testing.T) {
 
 func TestBrowsingMetadataForDecisionSuppressesBlockedAttempts(t *testing.T) {
 	metadata := &browsingLogMetadata{RootDomain: "reddit.com", Site: "reddit.com"}
-	if got := browsingMetadataForDecision(policyDecision{blocked: true, reason: "manual"}, metadata); got != nil {
+	if got := browsingMetadataForDecision("www.reddit.com", policyDecision{blocked: true, reason: "manual"}, metadata); got != nil {
 		t.Fatal("blocked DNS decision retained successful-visit metadata")
 	}
 }
 
 func TestBrowsingMetadataForDecisionPreservesAllowedCanonicalVisits(t *testing.T) {
 	metadata := &browsingLogMetadata{RootDomain: "reddit.com", Site: "reddit.com"}
-	if got := browsingMetadataForDecision(policyDecision{}, metadata); got != metadata {
-		t.Fatal("allowed canonical DNS decision stripped browsing metadata")
+	for _, domain := range []string{"reddit.com", "www.reddit.com"} {
+		if got := browsingMetadataForDecision(domain, policyDecision{}, metadata); got != metadata {
+			t.Fatalf("allowed canonical DNS decision stripped browsing metadata for %q", domain)
+		}
+	}
+}
+
+func TestBrowsingMetadataForDecisionSuppressesSameRootAssetsBeforeDedup(t *testing.T) {
+	metadata := &browsingLogMetadata{RootDomain: "reddit.com", Site: "reddit.com"}
+	for _, domain := range []string{"static.reddit.com", "api.reddit.com"} {
+		if got := browsingMetadataForDecision(domain, policyDecision{}, metadata); got != nil {
+			t.Fatalf("same-root non-navigation question %q survived pre-dedup browsing filtering", domain)
+		}
 	}
 }
 
 func TestBrowsingMetadataForDecisionSuppressesCrossRootSupportAliases(t *testing.T) {
-	for _, metadata := range []*browsingLogMetadata{
-		{RootDomain: "redditstatic.com", Site: "reddit.com"},
-		{RootDomain: "redd.it", Site: "reddit.com"},
-		{RootDomain: "ytimg.com", Site: "youtube.com"},
-		{RootDomain: "googlevideo.com", Site: "youtube.com"},
-	} {
-		if got := browsingMetadataForDecision(policyDecision{}, metadata); got != nil {
-			t.Fatalf("support alias %q -> %q emitted teacher-facing browsing metadata", metadata.RootDomain, metadata.Site)
+	tests := []struct {
+		domain   string
+		metadata *browsingLogMetadata
+	}{
+		{domain: "cdn.redditstatic.com", metadata: &browsingLogMetadata{RootDomain: "redditstatic.com", Site: "reddit.com"}},
+		{domain: "redd.it", metadata: &browsingLogMetadata{RootDomain: "redd.it", Site: "reddit.com"}},
+		{domain: "i.ytimg.com", metadata: &browsingLogMetadata{RootDomain: "ytimg.com", Site: "youtube.com"}},
+		{domain: "r1.googlevideo.com", metadata: &browsingLogMetadata{RootDomain: "googlevideo.com", Site: "youtube.com"}},
+	}
+	for _, test := range tests {
+		if got := browsingMetadataForDecision(test.domain, policyDecision{}, test.metadata); got != nil {
+			t.Fatalf("support alias %q -> %q emitted teacher-facing browsing metadata", test.metadata.RootDomain, test.metadata.Site)
 		}
 	}
 }
@@ -88,7 +103,7 @@ func TestAllowedCanonicalDecisionIsFrozenBeforeSerialization(t *testing.T) {
 		RootDomain:     "reddit.com",
 		Site:           "reddit.com",
 	}
-	frozen := browsingMetadataForDecision(policyDecision{}, metadata)
+	frozen := browsingMetadataForDecision("www.reddit.com", policyDecision{}, metadata)
 	if frozen == nil {
 		t.Fatal("allowed canonical visit was not frozen at observation time")
 	}
