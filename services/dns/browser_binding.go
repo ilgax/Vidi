@@ -41,16 +41,37 @@ func browsingMetadataForDecision(
 	return browsing
 }
 
+type browsingPolicyEvaluator func(deviceID, domain string) (policyDecision, error)
+
+// browsingMetadataAllowedByPolicy independently evaluates the canonical site
+// carried by teacher-facing browsing metadata. This matters for support aliases:
+// redditstatic.com may be allowed as infrastructure while reddit.com itself is
+// teacher-blocked. A policy lookup failure is treated conservatively and strips
+// only browsing metadata; it never changes DNS resolution for the current query.
+func browsingMetadataAllowedByPolicy(
+	deviceID string,
+	browsing *browsingLogMetadata,
+	evaluate browsingPolicyEvaluator,
+) bool {
+	if browsing == nil {
+		return true
+	}
+	decision, err := evaluate(deviceID, browsing.Site)
+	return err == nil && !decision.blocked
+}
+
 // MarshalJSON is the final proxy-side trust boundary before a DNS observation
-// leaves for Core. Invalid browsing metadata is stripped while ordinary raw DNS
-// diagnostics remain deliverable. Browsing-only messages intentionally retain
-// BrowsingOnly=true; with Browsing removed, Core permanently rejects that
-// malformed activity instead of converting it into a raw duplicate.
+// leaves for Core. Invalid or policy-blocked browsing metadata is stripped while
+// ordinary raw DNS diagnostics remain deliverable. Browsing-only messages
+// intentionally retain BrowsingOnly=true; with Browsing removed, Core
+// permanently rejects that malformed activity instead of converting it into a
+// raw duplicate.
 func (payload logPayload) MarshalJSON() ([]byte, error) {
 	type plainLogPayload logPayload
 	sanitized := payload
 	if sanitized.Browsing != nil &&
-		!browsingMetadataMatchesDNSQuestion(sanitized.Domain, sanitized.Browsing) {
+		(!browsingMetadataMatchesDNSQuestion(sanitized.Domain, sanitized.Browsing) ||
+			!browsingMetadataAllowedByPolicy(sanitized.DeviceID, sanitized.Browsing, evaluatePolicy)) {
 		sanitized.Browsing = nil
 	}
 	return json.Marshal(plainLogPayload(sanitized))

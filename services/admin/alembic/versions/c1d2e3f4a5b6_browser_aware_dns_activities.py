@@ -26,7 +26,12 @@ def upgrade() -> None:
         sa.Column("confidence", sa.Integer(), nullable=False),
         sa.Column("foreground_package", sa.Text(), nullable=False),
         sa.Column("started_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("last_observed_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column(
+            "last_observed_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.Column("dns_query_count", sa.Integer(), nullable=False),
         sa.CheckConstraint(
             "classification = 'browsing'", name="ck_browsing_activities_classification"
