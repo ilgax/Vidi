@@ -66,6 +66,12 @@ describe('V182 dashboard localization contract', () => {
       'device_detail.info.udid',
       'device_detail.info.asn',
       'login.title',
+      'web_activity.browser.chrome',
+      'web_activity.browser.firefox',
+      'web_activity.browser.edge',
+      'web_activity.browser.brave',
+      'web_activity.browser.samsung_internet',
+      'web_activity.visited',
     ])
     const unexpectedIdenticalValues = Object.keys(english).filter((key) => (
       english[key] === turkish[key] && !allowedIdenticalValues.has(key)

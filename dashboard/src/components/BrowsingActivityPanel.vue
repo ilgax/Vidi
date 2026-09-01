@@ -42,8 +42,8 @@
           </span>
           <div class="min-w-0 flex-1">
             <p class="truncate font-semibold text-slate-900 dark:text-slate-100" :title="activity.site">{{ activity.site }}</p>
-            <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400" :title="formatAbsolute(activity.last_observed_at)">
-              {{ $t('web_activity.visited', { time: formatRelative(activity.last_observed_at), browser: browserLabel(activity) }) }}
+            <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400" :title="formatAbsolute(activity.started_at)">
+              {{ $t('web_activity.visited', { time: formatRelative(activity.started_at), browser: browserLabel(activity) }) }}
             </p>
             <details v-if="isDev" class="mt-2 rounded-md border border-slate-200 px-2.5 py-2 text-xs dark:border-slate-700">
               <summary class="cursor-pointer font-semibold text-slate-500 dark:text-slate-400">{{ $t('web_activity.diagnostics.title') }}</summary>
@@ -111,7 +111,7 @@ const auth = useAuthStore()
 const wsStore = useWsStore()
 
 const activities = ref<BrowsingActivity[]>([])
-const nextCursor = ref<number | null>(null)
+const nextCursor = ref<string | null>(null)
 const loading = ref(true)
 const loadingMore = ref(false)
 const loadError = ref(false)
@@ -123,12 +123,20 @@ const visibleActivities = computed(() => expanded.value ? activities.value : act
 const shouldShowControls = computed(() => activities.value.length > 8 || nextCursor.value !== null || expanded.value)
 const relativeLabels = computed<RelativeTimeLabels>(() => ({
   justNow: t('web_activity.just_now'),
-  minutesAgo: (minutes) => t('web_activity.minutes_ago', {minutes}),
-  hoursAgo: (hours) => t('web_activity.hours_ago', {hours}),
-  daysAgo: (days) => t('web_activity.days_ago', {days}),
+  minutesAgo: (minutes) => minutes === 1
+    ? t('web_activity.minute_ago')
+    : t('web_activity.minutes_ago', {minutes}),
+  hoursAgo: (hours) => hours === 1
+    ? t('web_activity.hour_ago')
+    : t('web_activity.hours_ago', {hours}),
+  daysAgo: (days) => days === 1
+    ? t('web_activity.day_ago')
+    : t('web_activity.days_ago', {days}),
   unavailable: t('app.not_available'),
 }))
 
+const relativeNow = ref(Date.now())
+let relativeClock: ReturnType<typeof setInterval> | null = null
 let mounted = false
 let refreshInFlight: Promise<void> | null = null
 
@@ -146,7 +154,7 @@ function scopedPage(page: BrowsingActivityPage): BrowsingActivityPage {
   }
 }
 
-async function fetchPage(before: number | null = null): Promise<BrowsingActivityPage> {
+async function fetchPage(before: string | null = null): Promise<BrowsingActivityPage> {
   const response = await api.get('/teacher/browsing-activities', {
     params: browsingActivityRequestParams({
       deviceId: props.deviceId,
@@ -182,7 +190,7 @@ async function refreshNewest(): Promise<void> {
       activities.value = mergeBrowsingActivities(activities.value, page.items)
       // Keep the cursor for the oldest already-loaded row. A reconnect refresh
       // must not move it forward and skip older history.
-      if (!hadLoadedRows) nextCursor.value = page.next_cursor
+      if (!hadLoadedRows || nextCursor.value === null) nextCursor.value = page.next_cursor
       loadError.value = false
     } catch {
       loadError.value = true
@@ -215,7 +223,7 @@ function handleWsBrowsingActivity(data: unknown): void {
 }
 
 function formatRelative(iso: string): string {
-  return formatRelativeTime(iso, Date.now(), relativeLabels.value)
+  return formatRelativeTime(iso, relativeNow.value, relativeLabels.value)
 }
 
 function formatAbsolute(iso: string): string {
@@ -233,11 +241,18 @@ watch(() => wsStore.status, (status, previousStatus) => {
 
 onMounted(() => {
   mounted = true
+  relativeClock = setInterval(() => {
+    relativeNow.value = Date.now()
+  }, 60_000)
   void loadInitial()
 })
 
 onUnmounted(() => {
   mounted = false
+  if (relativeClock !== null) {
+    clearInterval(relativeClock)
+    relativeClock = null
+  }
   wsStore.off('browsing_activity', handleWsBrowsingActivity)
 })
 </script>

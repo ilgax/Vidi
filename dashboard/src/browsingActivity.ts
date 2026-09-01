@@ -12,7 +12,7 @@ export interface BrowsingActivity {
 
 export interface BrowsingActivityPage {
   items: BrowsingActivity[]
-  next_cursor: number | null
+  next_cursor: string | null
 }
 
 export type BrowsingBrowserKey =
@@ -54,6 +54,10 @@ function nonEmptyString(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null
 }
 
+function validTimestamp(value: string): boolean {
+  return Number.isFinite(Date.parse(value))
+}
+
 export function normalizeBrowsingActivity(value: unknown): BrowsingActivity | null {
   if (!isRecord(value)) return null
 
@@ -76,7 +80,9 @@ export function normalizeBrowsingActivity(value: unknown): BrowsingActivity | nu
     foregroundPackage === null ||
     startedAt === null ||
     lastObservedAt === null ||
-    dnsQueryCount === null
+    dnsQueryCount === null ||
+    !validTimestamp(startedAt) ||
+    !validTimestamp(lastObservedAt)
   ) return null
 
   return {
@@ -97,16 +103,28 @@ export function normalizeBrowsingActivityPage(value: unknown): BrowsingActivityP
   const items = Array.isArray(page.items)
     ? page.items.map(normalizeBrowsingActivity).filter((item): item is BrowsingActivity => item !== null)
     : []
-  const nextCursor = finiteInteger(page.next_cursor)
+  const nextCursor = nonEmptyString(page.next_cursor)
 
   return {
     items: sortBrowsingActivities(items),
-    next_cursor: nextCursor !== null && nextCursor > 0 ? nextCursor : null,
+    next_cursor: nextCursor,
   }
 }
 
 export function sortBrowsingActivities(activities: readonly BrowsingActivity[]): BrowsingActivity[] {
-  return [...activities].sort((left, right) => right.id - left.id)
+  return [...activities].sort(compareBrowsingActivities)
+}
+
+export function compareBrowsingActivities(left: BrowsingActivity, right: BrowsingActivity): number {
+  const leftTime = Date.parse(left.started_at)
+  const rightTime = Date.parse(right.started_at)
+  if (Number.isFinite(leftTime) && Number.isFinite(rightTime) && leftTime !== rightTime) {
+    return rightTime - leftTime
+  }
+  if (Number.isFinite(leftTime) !== Number.isFinite(rightTime)) {
+    return Number.isFinite(rightTime) ? 1 : -1
+  }
+  return right.id - left.id
 }
 
 /** Merge persisted rows by their stable database identity. */
@@ -139,7 +157,7 @@ export function browsingActivityBelongsToScope(
 export function browsingActivityRequestParams(scope: {
   deviceId?: string
   studentId?: string
-  before?: number | null
+  before?: string | null
 }): Record<string, string | number> {
   const params: Record<string, string | number> = {limit: 20}
   if (scope.deviceId) params.device_id = scope.deviceId

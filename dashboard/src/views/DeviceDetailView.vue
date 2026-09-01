@@ -709,6 +709,7 @@ import { useI18n } from 'vue-i18n'
 import api from '../api'
 import HorizontalBarChart from '../components/charts/HorizontalBarChart.vue'
 import BrowsingActivityPanel from '../components/BrowsingActivityPanel.vue'
+import {isBrowsingVisibilityLimited} from '../browsingVisibility'
 import UserSwitchPanel from '../components/UserSwitchPanel.vue'
 import {
   buildScreenTimeChartItems,
@@ -776,6 +777,7 @@ interface ProtectionHealth {
   full_screen_intent: 'allowed' | 'denied' | 'not_required'
   private_dns: 'off' | 'opportunistic' | 'hostname' | 'unknown'
   usage_access?: 'allowed' | 'denied' | 'unknown'
+  dns_protection?: 'monitored' | 'degraded'
   overlay_permission?: 'allowed' | 'denied' | 'unknown'
   overall: 'healthy' | 'degraded'
 }
@@ -1021,9 +1023,10 @@ const healthyProtectionChecks = computed(() => protectionChecks.value.filter((ch
 // Other protection-health issues remain visible in their existing panel
 // without implying that browsing activity coverage is incomplete.
 const browsingVisibilityLimited = computed(() => {
-  const health = device.value?.protection_health
-  if (!health) return false
-  return health.usage_access === 'denied' || health.vpn !== 'active' || health.private_dns !== 'off'
+  return isBrowsingVisibilityLimited(
+    device.value?.protection_health,
+    device.value?.dns_status,
+  )
 })
 
 function protectionIssueLabel(count: number): string {
