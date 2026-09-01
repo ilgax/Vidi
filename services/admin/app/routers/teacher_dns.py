@@ -1,3 +1,6 @@
+import base64
+import binascii
+import json
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -67,6 +70,53 @@ class DNSChartRange:
     range_end: datetime
     generated_at: datetime
     granularity: DNSChartGranularity
+
+
+def _encode_browsing_activity_cursor(activity: BrowsingActivity) -> str:
+    """Encode the stable chronological position of a browsing activity."""
+    payload = json.dumps(
+        {
+            "id": activity.id,
+            "started_at": activity.started_at.astimezone(UTC).isoformat(),
+        },
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+    return base64.urlsafe_b64encode(payload).rstrip(b"=").decode("ascii")
+
+
+def _decode_browsing_activity_cursor(value: str) -> tuple[datetime, int]:
+    """Decode and validate an untrusted browsing activity pagination cursor."""
+    try:
+        if not value or len(value) > 512:
+            raise ValueError("invalid cursor length")
+        padded = value + "=" * (-len(value) % 4)
+        payload = json.loads(
+            base64.b64decode(padded, altchars=b"-_", validate=True).decode("utf-8")
+        )
+        if not isinstance(payload, dict):
+            raise TypeError("cursor payload is not an object")
+
+        activity_id = payload.get("id")
+        started_at_value = payload.get("started_at")
+        if (
+            isinstance(activity_id, bool)
+            or not isinstance(activity_id, int)
+            or activity_id < 1
+            or activity_id > 2**63 - 1
+            or not isinstance(started_at_value, str)
+        ):
+            raise ValueError("invalid cursor fields")
+
+        started_at = datetime.fromisoformat(started_at_value)
+        if started_at.tzinfo is None or not 2000 <= started_at.year <= 2100:
+            raise ValueError("invalid cursor timestamp")
+        return started_at.astimezone(UTC), activity_id
+    except (binascii.Error, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid browsing activity cursor",
+        ) from None
 
 
 def _build_chart_range(
@@ -195,7 +245,7 @@ async def list_browsing_activities(
     since: Annotated[datetime | None, Query()] = None,
     until: Annotated[datetime | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    before: Annotated[int | None, Query()] = None,
+    before: Annotated[str | None, Query()] = None,
 ) -> DataResponse[BrowsingActivityPage]:
     """Return only confirmed browsing clusters, never raw DNS background traffic."""
     if teacher.role != "dev":
@@ -208,12 +258,19 @@ async def list_browsing_activities(
         select(BrowsingActivity)
         .join(Device, Device.id == BrowsingActivity.device_id)
         .join(User, User.id == Device.student_id)
-        .order_by(BrowsingActivity.id.desc())
+        .order_by(BrowsingActivity.started_at.desc(), BrowsingActivity.id.desc())
     )
     if teacher.role != "dev":
         query = query.where(User.created_by == teacher.id)
     if before is not None:
-        query = query.where(BrowsingActivity.id < before)
+        cursor_started_at, cursor_id = _decode_browsing_activity_cursor(before)
+        query = query.where(
+            (BrowsingActivity.started_at < cursor_started_at)
+            | (
+                (BrowsingActivity.started_at == cursor_started_at)
+                & (BrowsingActivity.id < cursor_id)
+            )
+        )
     if device_id is not None:
         query = query.where(BrowsingActivity.device_id == device_id)
     if student_id is not None:
@@ -227,7 +284,11 @@ async def list_browsing_activities(
     return DataResponse(
         data=BrowsingActivityPage(
             items=[BrowsingActivityRead.model_validate(item) for item in activities],
-            next_cursor=activities[-1].id if len(activities) == limit else None,
+            next_cursor=(
+                _encode_browsing_activity_cursor(activities[-1])
+                if len(activities) == limit
+                else None
+            ),
         )
     )
 
