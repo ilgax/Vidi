@@ -51,6 +51,15 @@ internal interface VidiDoHGateway {
 }
 
 /**
+ * Optional transport reset used only by the fail-open controller's
+ * ten-minute last-resort recovery. It must not alter VPN, enrollment, or DNS
+ * protection state.
+ */
+internal interface VidiDoHTransportResettable {
+    fun resetTransport()
+}
+
+/**
  * Production-capable extension that accepts browser metadata captured before a
  * DNS request enters the concurrent DoH worker pool. Test gateways that do not
  * care about browsing metadata can keep implementing [VidiDoHGateway].
