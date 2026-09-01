@@ -21,4 +21,4 @@ class BrowsingActivityRead(BaseModel):
 
 class BrowsingActivityPage(BaseModel):
     items: list[BrowsingActivityRead]
-    next_cursor: int | None
+    next_cursor: str | None
