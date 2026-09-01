@@ -426,6 +426,12 @@
           <p v-else-if="!screenTime?.pending_request" class="text-sm italic text-slate-500 dark:text-slate-400">{{ $t('device_detail.screen_time.empty') }}</p>
         </div>
       </section>
+      <BrowsingActivityPanel
+        v-if="device.platform === 'android'"
+        :device-id="id"
+        :limited-visibility="browsingVisibilityLimited"
+        class="order-2 xl:col-span-2"
+      />
       <UserSwitchPanel
         v-if="device.platform === 'android'"
         :summary="userSwitchHistory"
@@ -702,6 +708,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import HorizontalBarChart from '../components/charts/HorizontalBarChart.vue'
+import BrowsingActivityPanel from '../components/BrowsingActivityPanel.vue'
 import UserSwitchPanel from '../components/UserSwitchPanel.vue'
 import {
   buildScreenTimeChartItems,
@@ -1009,6 +1016,15 @@ const protectionChecks = computed(() => {
 
 const protectionIssues = computed(() => protectionChecks.value.filter((check) => !check.healthy))
 const healthyProtectionChecks = computed(() => protectionChecks.value.filter((check) => check.healthy))
+
+// Only signals that directly affect browser observability participate here.
+// Other protection-health issues remain visible in their existing panel
+// without implying that browsing activity coverage is incomplete.
+const browsingVisibilityLimited = computed(() => {
+  const health = device.value?.protection_health
+  if (!health) return false
+  return health.usage_access === 'denied' || health.vpn !== 'active' || health.private_dns !== 'off'
+})
 
 function protectionIssueLabel(count: number): string {
   return t(`device_detail.protection.${count === 1 ? 'issue' : 'issues'}`, { count })

@@ -57,6 +57,46 @@
       "student": "Student"
     }
   },
+  "web_activity": {
+    "title": "Web activity",
+    "description": "Only confidently observed website visits are shown here.",
+    "supported_android_note": "Only confirmed activity from supported Android devices is shown.",
+    "visited": "Visited {time} · {browser}",
+    "empty": "No confirmed web activity in this period.",
+    "loading": "Loading web activity…",
+    "error": "Couldn't load web activity.",
+    "retry": "Retry",
+    "view_all": "View all",
+    "show_less": "Show less",
+    "load_more": "Load more",
+    "loading_more": "Loading…",
+    "load_more_error": "Couldn't load more web activity.",
+    "loaded_count": "{count} loaded",
+    "just_now": "just now",
+    "minutes_ago": "{minutes} minutes ago",
+    "hours_ago": "{hours} hours ago",
+    "days_ago": "{days} days ago",
+    "browser": {
+      "chrome": "Chrome",
+      "firefox": "Firefox",
+      "edge": "Edge",
+      "brave": "Brave",
+      "samsung_internet": "Samsung Internet",
+      "generic": "Browser"
+    },
+    "limited": {
+      "title": "Browsing visibility is limited",
+      "description": "Some web activity may not appear while device protection is degraded."
+    },
+    "diagnostics": {
+      "title": "Diagnostics",
+      "confidence": "Confidence:",
+      "dns_queries": "DNS queries:",
+      "package": "Package:",
+      "started": "Started:",
+      "last_observed": "Last observed:"
+    }
+  },
   "btn": {
     "prev": "Previous",
     "next": "Next",

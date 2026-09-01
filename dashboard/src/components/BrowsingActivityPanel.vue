@@ -1,0 +1,243 @@
+<template>
+  <section v-if="hasScope" class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+    <div class="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
+      <div>
+        <h2 class="compact-heading">{{ $t('web_activity.title') }}</h2>
+        <p class="mt-1 text-xs text-slate-400">{{ $t('web_activity.description') }}</p>
+        <p v-if="studentId" class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ $t('web_activity.supported_android_note') }}</p>
+      </div>
+      <span v-if="expanded" class="text-xs text-slate-400">{{ $t('web_activity.loaded_count', { count: activities.length }) }}</span>
+    </div>
+
+    <div v-if="limitedVisibility" class="mt-3 flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800/50 dark:bg-amber-950/20 dark:text-amber-200" role="status">
+      <svg xmlns="http://www.w3.org/2000/svg" class="mt-0.5 h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v3.75m0 3.75h.008M10.29 3.86l-8.1 14A2 2 0 003.92 21h16.16a2 2 0 001.73-3.14l-8.1-14a2 2 0 00-3.42 0z" />
+      </svg>
+      <div>
+        <p class="font-semibold">{{ $t('web_activity.limited.title') }}</p>
+        <p class="mt-0.5 leading-4">{{ $t('web_activity.limited.description') }}</p>
+      </div>
+    </div>
+
+    <div v-if="loading" class="mt-3 space-y-2" role="status" :aria-label="$t('web_activity.loading')">
+      <div v-for="item in 3" :key="item" class="rounded-md border border-slate-100 px-3 py-2.5 dark:border-slate-800">
+        <div class="skeleton h-3 w-32"></div>
+        <div class="mt-2 skeleton h-2.5 w-48"></div>
+      </div>
+    </div>
+
+    <div v-else class="mt-3">
+      <div v-if="loadError" class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-800/50 dark:bg-rose-950/20 dark:text-rose-300" role="alert">
+        <span>{{ $t('web_activity.error') }}</span>
+        <button type="button" class="btn-secondary px-2.5 py-1 text-xs" @click="loadInitial">{{ $t('web_activity.retry') }}</button>
+      </div>
+
+      <ul v-if="activities.length" class="divide-y divide-slate-100 dark:divide-slate-800">
+        <li v-for="activity in visibleActivities" :key="activity.id" class="flex gap-3 py-3 first:pt-0 last:pb-0">
+          <span class="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-200 text-slate-500 dark:border-slate-700 dark:text-slate-400" aria-hidden="true">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <circle cx="12" cy="12" r="9" stroke-width="1.6" />
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" d="M3 12h18M12 3c2.2 2.4 3.3 5.4 3.3 9s-1.1 6.6-3.3 9c-2.2-2.4-3.3-5.4-3.3-9S9.8 5.4 12 3z" />
+            </svg>
+          </span>
+          <div class="min-w-0 flex-1">
+            <p class="truncate font-semibold text-slate-900 dark:text-slate-100" :title="activity.site">{{ activity.site }}</p>
+            <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400" :title="formatAbsolute(activity.last_observed_at)">
+              {{ $t('web_activity.visited', { time: formatRelative(activity.last_observed_at), browser: browserLabel(activity) }) }}
+            </p>
+            <details v-if="isDev" class="mt-2 rounded-md border border-slate-200 px-2.5 py-2 text-xs dark:border-slate-700">
+              <summary class="cursor-pointer font-semibold text-slate-500 dark:text-slate-400">{{ $t('web_activity.diagnostics.title') }}</summary>
+              <dl class="mt-2 grid grid-cols-1 gap-1 text-slate-500 dark:text-slate-400 sm:grid-cols-2">
+                <div><dt class="inline">{{ $t('web_activity.diagnostics.confidence') }} </dt><dd class="inline font-medium text-slate-700 dark:text-slate-300">{{ activity.confidence }}%</dd></div>
+                <div><dt class="inline">{{ $t('web_activity.diagnostics.dns_queries') }} </dt><dd class="inline font-medium text-slate-700 dark:text-slate-300">{{ activity.dns_query_count }}</dd></div>
+                <div class="break-all"><dt class="inline">{{ $t('web_activity.diagnostics.package') }} </dt><dd class="inline font-medium text-slate-700 dark:text-slate-300">{{ activity.foreground_package }}</dd></div>
+                <div><dt class="inline">{{ $t('web_activity.diagnostics.started') }} </dt><dd class="inline font-medium text-slate-700 dark:text-slate-300">{{ formatAbsolute(activity.started_at) }}</dd></div>
+                <div><dt class="inline">{{ $t('web_activity.diagnostics.last_observed') }} </dt><dd class="inline font-medium text-slate-700 dark:text-slate-300">{{ formatAbsolute(activity.last_observed_at) }}</dd></div>
+              </dl>
+            </details>
+          </div>
+        </li>
+      </ul>
+
+      <p v-else-if="!loadError" class="rounded-md border border-dashed border-slate-200 px-3 py-4 text-center text-sm italic text-slate-500 dark:border-slate-700 dark:text-slate-400">{{ $t('web_activity.empty') }}</p>
+
+      <div v-if="loadMoreError" class="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800/50 dark:bg-amber-950/20 dark:text-amber-200" role="alert">
+        <span>{{ $t('web_activity.load_more_error') }}</span>
+        <button type="button" class="btn-secondary px-2.5 py-1 text-xs" :disabled="loadingMore" @click="loadMore">{{ $t('web_activity.retry') }}</button>
+      </div>
+
+      <div v-if="shouldShowControls" class="mt-3 flex flex-wrap justify-center gap-2">
+        <button v-if="!expanded" type="button" class="btn-secondary px-3 py-1.5 text-xs" @click="expanded = true">{{ $t('web_activity.view_all') }}</button>
+        <button v-else-if="nextCursor !== null" type="button" class="btn-secondary px-3 py-1.5 text-xs" :disabled="loadingMore" @click="loadMore">
+          {{ loadingMore ? $t('web_activity.loading_more') : $t('web_activity.load_more') }}
+        </button>
+        <button v-if="expanded" type="button" class="px-3 py-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200" @click="expanded = false">{{ $t('web_activity.show_less') }}</button>
+      </div>
+    </div>
+  </section>
+</template>
+
+<script setup lang="ts">
+import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
+import {useI18n} from 'vue-i18n'
+import api from '../api'
+import {useAuthStore} from '../stores/auth'
+import {useWsStore} from '../stores/ws'
+import {formatDeviceDateTime, formatRelativeTime, type RelativeTimeLabels} from '../deviceDetailFormatting'
+import {
+  browserKeyForPackage,
+  browsingActivityBelongsToScope,
+  browsingActivityRequestParams,
+  mergeBrowsingActivities,
+  normalizeBrowsingActivity,
+  normalizeBrowsingActivityPage,
+  upsertBrowsingActivity,
+  type BrowsingActivity,
+  type BrowsingActivityPage,
+} from '../browsingActivity'
+
+const props = withDefaults(defineProps<{
+  deviceId?: string
+  studentId?: string
+  deviceIds?: readonly string[]
+  limitedVisibility?: boolean
+}>(), {
+  deviceIds: () => [],
+  limitedVisibility: false,
+})
+
+const {t} = useI18n()
+const auth = useAuthStore()
+const wsStore = useWsStore()
+
+const activities = ref<BrowsingActivity[]>([])
+const nextCursor = ref<number | null>(null)
+const loading = ref(true)
+const loadingMore = ref(false)
+const loadError = ref(false)
+const loadMoreError = ref(false)
+const expanded = ref(false)
+const isDev = computed(() => auth.effectiveRole === 'dev')
+const hasScope = computed(() => Boolean(props.deviceId || props.studentId))
+const visibleActivities = computed(() => expanded.value ? activities.value : activities.value.slice(0, 8))
+const shouldShowControls = computed(() => activities.value.length > 8 || nextCursor.value !== null || expanded.value)
+const relativeLabels = computed<RelativeTimeLabels>(() => ({
+  justNow: t('web_activity.just_now'),
+  minutesAgo: (minutes) => t('web_activity.minutes_ago', {minutes}),
+  hoursAgo: (hours) => t('web_activity.hours_ago', {hours}),
+  daysAgo: (days) => t('web_activity.days_ago', {days}),
+  unavailable: t('app.not_available'),
+}))
+
+let mounted = false
+let refreshInFlight: Promise<void> | null = null
+
+function inScope(activity: BrowsingActivity): boolean {
+  return browsingActivityBelongsToScope(activity, {
+    deviceId: props.deviceId,
+    deviceIds: props.deviceIds,
+  })
+}
+
+function scopedPage(page: BrowsingActivityPage): BrowsingActivityPage {
+  return {
+    items: page.items.filter(inScope),
+    next_cursor: page.next_cursor,
+  }
+}
+
+async function fetchPage(before: number | null = null): Promise<BrowsingActivityPage> {
+  const response = await api.get('/teacher/browsing-activities', {
+    params: browsingActivityRequestParams({
+      deviceId: props.deviceId,
+      studentId: props.studentId,
+      before,
+    }),
+  })
+  return scopedPage(normalizeBrowsingActivityPage(response.data?.data))
+}
+
+async function loadInitial(): Promise<void> {
+  if (!hasScope.value) return
+  loading.value = true
+  loadError.value = false
+  loadMoreError.value = false
+  try {
+    const page = await fetchPage()
+    activities.value = mergeBrowsingActivities(activities.value, page.items)
+    nextCursor.value = page.next_cursor
+  } catch {
+    loadError.value = true
+  } finally {
+    loading.value = false
+  }
+}
+
+async function refreshNewest(): Promise<void> {
+  if (!hasScope.value || refreshInFlight) return refreshInFlight ?? Promise.resolve()
+  refreshInFlight = (async () => {
+    try {
+      const page = await fetchPage()
+      const hadLoadedRows = activities.value.length > 0
+      activities.value = mergeBrowsingActivities(activities.value, page.items)
+      // Keep the cursor for the oldest already-loaded row. A reconnect refresh
+      // must not move it forward and skip older history.
+      if (!hadLoadedRows) nextCursor.value = page.next_cursor
+      loadError.value = false
+    } catch {
+      loadError.value = true
+    } finally {
+      refreshInFlight = null
+    }
+  })()
+  return refreshInFlight
+}
+
+async function loadMore(): Promise<void> {
+  if (nextCursor.value === null || loadingMore.value) return
+  loadingMore.value = true
+  loadMoreError.value = false
+  try {
+    const page = await fetchPage(nextCursor.value)
+    activities.value = mergeBrowsingActivities(activities.value, page.items)
+    nextCursor.value = page.next_cursor
+  } catch {
+    loadMoreError.value = true
+  } finally {
+    loadingMore.value = false
+  }
+}
+
+function handleWsBrowsingActivity(data: unknown): void {
+  const activity = normalizeBrowsingActivity(data)
+  if (!activity || !inScope(activity)) return
+  activities.value = upsertBrowsingActivity(activities.value, activity)
+}
+
+function formatRelative(iso: string): string {
+  return formatRelativeTime(iso, Date.now(), relativeLabels.value)
+}
+
+function formatAbsolute(iso: string): string {
+  return formatDeviceDateTime(iso)
+}
+
+function browserLabel(activity: BrowsingActivity): string {
+  return t(`web_activity.browser.${browserKeyForPackage(activity.foreground_package)}`)
+}
+
+wsStore.on('browsing_activity', handleWsBrowsingActivity)
+watch(() => wsStore.status, (status, previousStatus) => {
+  if (mounted && status === 'connected' && previousStatus !== 'connected') void refreshNewest()
+})
+
+onMounted(() => {
+  mounted = true
+  void loadInitial()
+})
+
+onUnmounted(() => {
+  mounted = false
+  wsStore.off('browsing_activity', handleWsBrowsingActivity)
+})
+</script>

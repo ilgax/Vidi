@@ -128,6 +128,12 @@
           </div>
         </div>
 
+        <BrowsingActivityPanel
+          v-if="androidDeviceIds.length"
+          :student-id="id"
+          :device-ids="androidDeviceIds"
+        />
+
         <!-- DNS Logs -->
         <div class="space-y-3 pt-2">
           <div class="flex items-center justify-between">
@@ -246,6 +252,7 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
+import BrowsingActivityPanel from '../components/BrowsingActivityPanel.vue'
 import { deviceDisplayName } from '../deviceDisplay'
 import { useWsStore } from '../stores/ws'
 import { useToast } from '../composables/useToast'
@@ -324,6 +331,7 @@ const stats = ref<DNSStats | null>(null)
 const dnsLogs = ref<DNSLog[]>([])
 const alerts = ref<Alert[]>([])
 const actingId = ref<string | null>(null)
+const androidDeviceIds = computed(() => devices.value.filter((device) => device.platform === 'android').map((device) => device.id))
 
 const wsStore = useWsStore()
 
