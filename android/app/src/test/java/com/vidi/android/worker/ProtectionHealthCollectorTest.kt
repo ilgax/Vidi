@@ -94,6 +94,27 @@ class ProtectionHealthCollectorTest {
     }
 
     @Test
+    fun checkinSerializationIncludesCoarseDnsDegradedDiagnostics() {
+        val body = CheckinRequestBody(
+            protection_health = ProtectionHealthBody(
+                vpn = "active",
+                device_admin = "active",
+                notifications = "allowed",
+                full_screen_intent = "allowed",
+                private_dns = "off",
+                dns_protection = "degraded",
+                dns_protection_degraded_reason = "read_timeout",
+                dns_protection_degraded_duration_ms = 600_000L,
+            ),
+        )
+        val encoded = Json { encodeDefaults = true }.encodeToString(body)
+
+        assertTrue(encoded.contains("\"dns_protection\":\"degraded\""))
+        assertTrue(encoded.contains("\"dns_protection_degraded_reason\":\"read_timeout\""))
+        assertTrue(encoded.contains("\"dns_protection_degraded_duration_ms\":600000"))
+    }
+
+    @Test
     fun fullScreenIntentUsesApiLevel() {
         assertEquals(
             "not_required",

@@ -37,6 +37,7 @@ internal class DnsFailOpenController(
     val dnsProtection: StateFlow<String> = _dnsProtection.asStateFlow()
     private var probeJob: Job? = null
     private var lastProtectionReportMs = 0L
+    private val transportResettable = dohGateway as? VidiDoHTransportResettable
 
     private enum class LifecycleState { NEW, STARTED, STOPPED }
     private val lifecycleLock = Any()
@@ -205,6 +206,11 @@ internal class DnsFailOpenController(
     }
 
     private suspend fun runProbe() {
+        if (breaker.claimLastResortTransportRecovery(clock.elapsedMillis())) {
+            logger.w("DNS protection degraded for 10 minutes; resetting DoH transport before probe")
+            runCatching { transportResettable?.resetTransport() }
+                .onFailure { logger.w("DoH transport reset failed; continuing normal degraded recovery") }
+        }
         val outcome = queryVidi(DnsProbePayload.build(), isProbe = true)
         breaker.onProbeOutcome(outcome)
     }
@@ -214,4 +220,6 @@ internal class DnsFailOpenController(
     }
 
     fun currentProtection(): String = _dnsProtection.value
+
+    fun diagnostics(): DnsCircuitBreaker.Diagnostics = breaker.diagnostics(clock.elapsedMillis())
 }

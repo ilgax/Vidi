@@ -31,6 +31,11 @@ type ProtectionHealth struct {
 	// (emergency underlying-network fallback). Old clients omit the field;
 	// empty means the device never reported it and legacy semantics apply.
 	DNSProtection string `json:"dns_protection,omitempty"`
+	// Coarse Android DNS diagnostics. These are optional so old clients and
+	// existing persisted health records remain compatible; they never contain
+	// domains, URLs, or DNS query contents.
+	DNSProtectionDegradedReason     string `json:"dns_protection_degraded_reason,omitempty"`
+	DNSProtectionDegradedDurationMS *int64 `json:"dns_protection_degraded_duration_ms,omitempty"`
 	// Number of Android profiles associated with the current user, including
 	// the current profile. A nil pointer means the client did not report it.
 	AndroidProfileCount *int   `json:"android_profile_count,omitempty"`
@@ -41,6 +46,22 @@ const (
 	dnsProtectionMonitored = "monitored"
 	dnsProtectionDegraded  = "degraded"
 )
+
+var dnsProtectionDegradedReasons = map[string]struct{}{
+	"connect_timeout":         {},
+	"read_timeout":            {},
+	"call_timeout":            {},
+	"connection_failure":      {},
+	"tls_failure":             {},
+	"http_408":                {},
+	"http_5xx":                {},
+	"malformed_response":      {},
+	"oversized_response":      {},
+	"missing_response_body":   {},
+	"invalid_dns_transaction": {},
+	"unreachable_endpoint":    {},
+	"unknown":                 {},
+}
 
 func (h *ProtectionHealth) normalize() error {
 	if h == nil {
@@ -72,6 +93,22 @@ func (h *ProtectionHealth) normalize() error {
 	}
 	if h.DNSProtection != "" && !oneOf(h.DNSProtection, dnsProtectionMonitored, dnsProtectionDegraded) {
 		return fmt.Errorf("invalid DNS protection health")
+	}
+	if h.DNSProtectionDegradedReason != "" {
+		if _, ok := dnsProtectionDegradedReasons[h.DNSProtectionDegradedReason]; !ok {
+			return fmt.Errorf("invalid DNS protection degraded reason")
+		}
+		if h.DNSProtection != dnsProtectionDegraded {
+			return fmt.Errorf("DNS protection degraded reason requires degraded protection")
+		}
+	}
+	if h.DNSProtectionDegradedDurationMS != nil {
+		if *h.DNSProtectionDegradedDurationMS < 0 {
+			return fmt.Errorf("invalid DNS protection degraded duration")
+		}
+		if h.DNSProtection != dnsProtectionDegraded {
+			return fmt.Errorf("DNS protection degraded duration requires degraded protection")
+		}
 	}
 	if h.AndroidProfileCount != nil && *h.AndroidProfileCount < 1 {
 		return fmt.Errorf("invalid Android profile count")

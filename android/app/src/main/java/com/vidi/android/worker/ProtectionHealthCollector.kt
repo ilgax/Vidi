@@ -19,10 +19,14 @@ internal class ProtectionHealthCollector(
     private val usageAccess: () -> String = { UsageAccessChecker(context).state() },
     private val devModeActive: () -> Boolean = { devModeOverride },
     private val dnsProtection: () -> String = { VidiVpnService.dnsProtectionState.value },
+    private val dnsProtectionDiagnostics: () -> DnsCircuitBreaker.Diagnostics = {
+        VidiVpnService.dnsProtectionDiagnostics()
+    },
     private val notificationAccess: () -> String = { NotificationAccessChecker(context).state() },
     private val androidProfileCountProvider: () -> Int? = { userManagerProfileCount(context) },
 ) {
     fun collect(): ProtectionHealthBody {
+        val dnsDiagnostics = dnsProtectionDiagnostics()
         val devicePolicyManager =
             context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         val admin = ComponentName(context, VidiAdminReceiver::class.java)
@@ -53,6 +57,11 @@ internal class ProtectionHealthCollector(
             usage_access = usageAccess(),
             overlay_permission = OverlayAccessChecker(context).state(),
             dns_protection = dnsProtection(),
+            dns_protection_degraded_reason = dnsDiagnostics.lastEligibleReason
+                ?.name
+                ?.lowercase()
+                ?.takeIf { dnsDiagnostics.state != DnsCircuitBreaker.State.MONITORED },
+            dns_protection_degraded_duration_ms = dnsDiagnostics.degradedDurationMs,
         )
     }
 

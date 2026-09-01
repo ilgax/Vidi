@@ -91,12 +91,14 @@ class DnsCircuitBreakerTest {
         assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
     }
 
-    // 3. Three failures in 2 seconds -> MONITORED
+    // 3. Four eligible failures do not open the circuit.
     @Test
-    fun threeFailuresInTwoSecondsStaysMonitored() {
+    fun fourEligibleFailuresStayMonitored() {
         val clock = FakeClock()
         val breaker = DnsCircuitBreaker(clock)
         clock.advance(1_000)
+        breaker.onUserVidiOutcome(eligible())
+        clock.advance(500)
         breaker.onUserVidiOutcome(eligible())
         clock.advance(500)
         breaker.onUserVidiOutcome(eligible())
@@ -105,9 +107,9 @@ class DnsCircuitBreakerTest {
         assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
     }
 
-    // 4. Failures continue past 10s -> DEGRADED
+    // 4. Five failures spanning 15s -> DEGRADED.
     @Test
-    fun failuresPastTenSecondsOpens() {
+    fun fiveFailuresSpanningFifteenSecondsOpens() {
         val clock = FakeClock()
         val breaker = DnsCircuitBreaker(clock)
         clock.advance(1_000)
@@ -116,8 +118,10 @@ class DnsCircuitBreakerTest {
         breaker.onUserVidiOutcome(eligible())
         clock.advance(500)
         breaker.onUserVidiOutcome(eligible())
+        clock.advance(500)
+        breaker.onUserVidiOutcome(eligible())
         assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
-        clock.advance(10_000) // past the 10s window
+        clock.advance(13_500) // the fifth failure is exactly 15s after the first
         breaker.onUserVidiOutcome(eligible())
         assertEquals(DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
     }
@@ -129,10 +133,14 @@ class DnsCircuitBreakerTest {
         breaker.onUserVidiOutcome(eligible())
         clock.advance(5_000)
         breaker.onUserVidiOutcome(eligible())
+        clock.advance(4_000)
+        breaker.onUserVidiOutcome(eligible())
+        clock.advance(1_000)
+        breaker.onUserVidiOutcome(eligible())
         clock.advance(5_000)
         breaker.onUserVidiOutcome(eligible())
         assertEquals(
-            "three eligible failures spanning ten seconds must open",
+            "five eligible failures spanning fifteen seconds must open",
             DnsCircuitBreaker.State.DEGRADED,
             breaker.currentState(),
         )
@@ -146,7 +154,9 @@ class DnsCircuitBreakerTest {
         clock.advance(1_000)
         breaker.onUserVidiOutcome(eligible())
         breaker.onUserVidiOutcome(success())
-        clock.advance(10_000)
+        clock.advance(15_000)
+        breaker.onUserVidiOutcome(eligible())
+        breaker.onUserVidiOutcome(eligible())
         breaker.onUserVidiOutcome(eligible())
         breaker.onUserVidiOutcome(eligible())
         assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
@@ -200,8 +210,10 @@ class DnsCircuitBreakerTest {
             breaker.onUserVidiOutcome(eligible(reason))
             clock.advance(500)
             breaker.onUserVidiOutcome(eligible(reason))
+            clock.advance(500)
+            breaker.onUserVidiOutcome(eligible(reason))
             assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
-            clock.advance(10_000)
+            clock.advance(13_500)
             breaker.onUserVidiOutcome(eligible(reason))
             assertEquals("reason $reason must open the circuit", DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
         }
@@ -212,20 +224,22 @@ class DnsCircuitBreakerTest {
     fun malformedSuccessfulBodyIsEligible() {
         val clock = FakeClock()
         val breaker = DnsCircuitBreaker(clock)
-        // Same timestamps as the canonical opening sequence (failures at
-        // 1s/1.5s/2s, then one at/after the 10s window).
+        // Four failures inside the 15s window remain monitored; the fifth
+        // failure at/after the window opens the circuit.
         clock.advance(1_000)
         breaker.onUserVidiOutcome(eligible(FailOpenEligibleReason.MALFORMED_RESPONSE))
         clock.advance(500)
         breaker.onUserVidiOutcome(eligible(FailOpenEligibleReason.MALFORMED_RESPONSE))
         clock.advance(500)
         breaker.onUserVidiOutcome(eligible(FailOpenEligibleReason.MALFORMED_RESPONSE))
+        clock.advance(500)
+        breaker.onUserVidiOutcome(eligible(FailOpenEligibleReason.MALFORMED_RESPONSE))
         assertEquals(
-            "3 failures inside the 10s window must stay monitored",
+            "4 failures inside the 15s window must stay monitored",
             DnsCircuitBreaker.State.MONITORED,
             breaker.currentState(),
         )
-        clock.advance(10_000)
+        clock.advance(13_500)
         breaker.onUserVidiOutcome(eligible(FailOpenEligibleReason.MALFORMED_RESPONSE))
         assertEquals("malformed 2xx body must open the circuit", DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
     }
@@ -242,12 +256,14 @@ class DnsCircuitBreakerTest {
         breaker.onUserVidiOutcome(eligible(FailOpenEligibleReason.MISSING_RESPONSE_BODY))
         clock.advance(500)
         breaker.onUserVidiOutcome(eligible(FailOpenEligibleReason.MISSING_RESPONSE_BODY))
+        clock.advance(500)
+        breaker.onUserVidiOutcome(eligible(FailOpenEligibleReason.MISSING_RESPONSE_BODY))
         assertEquals(
-            "3 failures inside the 10s window must stay monitored",
+            "4 failures inside the 15s window must stay monitored",
             DnsCircuitBreaker.State.MONITORED,
             breaker.currentState(),
         )
-        clock.advance(10_000)
+        clock.advance(13_500)
         breaker.onUserVidiOutcome(eligible(FailOpenEligibleReason.MISSING_RESPONSE_BODY))
         assertEquals("missing 2xx body must open the circuit", DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
     }
@@ -264,7 +280,8 @@ class DnsCircuitBreakerTest {
         }
         // The valid responses reset the failure sequence; failures afterwards
         // must restart from zero with a fresh window.
-        clock.advance(10_000)
+        clock.advance(15_000)
+        breaker.onUserVidiOutcome(eligible())
         breaker.onUserVidiOutcome(eligible())
         breaker.onUserVidiOutcome(eligible())
         breaker.onUserVidiOutcome(eligible())
@@ -306,30 +323,29 @@ class DnsCircuitBreakerTest {
         assertEquals(DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
     }
 
-    // 20/21. Probes: 1 success keeps DEGRADED; 2 successes -> RECOVERING
+    // 20/21. Probes: first success -> RECOVERING; next -> MONITORED.
     @Test
-    fun firstProbeSuccessStaysDegradedSecondEntersRecovering() = runBlocking {
+    fun firstProbeSuccessEntersRecoveringAndSecondRestoresMonitored() = runBlocking {
         val clock = FakeClock()
         val breaker = DnsCircuitBreaker(clock)
         clock.advance(60_000)
         openCircuit(clock, breaker)
 
         breaker.onProbeOutcome(success())
-        assertEquals(DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
-        breaker.onProbeOutcome(success())
         assertEquals(DnsCircuitBreaker.State.RECOVERING, breaker.currentState())
+        breaker.onProbeOutcome(success())
+        assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
     }
 
-    // 22. probe success then failure resets recovery count
+    // 22. probe success then failure returns to DEGRADED and re-arms recovery
     @Test
-    fun probeSuccessThenFailureResetsRecoveryCount() = runBlocking {
+    fun probeSuccessThenFailureReturnsToDegraded() = runBlocking {
         val clock = FakeClock()
         val breaker = DnsCircuitBreaker(clock)
         openCircuit(clock, breaker)
 
         breaker.onProbeOutcome(success())
         breaker.onProbeOutcome(eligible())
-        breaker.onProbeOutcome(success())
         assertEquals(DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
         breaker.onProbeOutcome(success())
         assertEquals(DnsCircuitBreaker.State.RECOVERING, breaker.currentState())
@@ -343,7 +359,6 @@ class DnsCircuitBreakerTest {
         val dohClient = ScriptedDohClient()
         val controller = testController(clock, breaker, dohClient, FakeFallbackResolver(), FakeNetworkProvider())
         openCircuit(clock, breaker)
-        breaker.onProbeOutcome(success())
         breaker.onProbeOutcome(success())
         assertEquals(DnsCircuitBreaker.State.RECOVERING, breaker.currentState())
 
@@ -363,7 +378,6 @@ class DnsCircuitBreakerTest {
         val controller = testController(clock, breaker, dohClient, fallback, FakeNetworkProvider())
         openCircuit(clock, breaker)
         breaker.onProbeOutcome(success())
-        breaker.onProbeOutcome(success())
 
         dohClient.nextOutcome = eligible()
         val result = controller.handleUserDns(byteArrayOf(5))
@@ -381,7 +395,6 @@ class DnsCircuitBreakerTest {
         val controller = testController(clock, breaker, dohClient, fallback, FakeNetworkProvider())
         openCircuit(clock, breaker)
         breaker.onProbeOutcome(success())
-        breaker.onProbeOutcome(success())
 
         dohClient.nextOutcome = failClosed(401)
         val result = controller.handleUserDns(byteArrayOf(5))
@@ -397,7 +410,6 @@ class DnsCircuitBreakerTest {
             val breaker = DnsCircuitBreaker(clock)
             openCircuit(clock, breaker)
             breaker.onProbeOutcome(success())
-            breaker.onProbeOutcome(success())
             assertEquals(DnsCircuitBreaker.State.RECOVERING, breaker.currentState())
 
             breaker.onProbeOutcome(eligible(reason))
@@ -412,7 +424,6 @@ class DnsCircuitBreakerTest {
             val clock = FakeClock()
             val breaker = DnsCircuitBreaker(clock)
             openCircuit(clock, breaker)
-            breaker.onProbeOutcome(success())
             breaker.onProbeOutcome(success())
             assertEquals(DnsCircuitBreaker.State.RECOVERING, breaker.currentState())
 
@@ -444,7 +455,6 @@ class DnsCircuitBreakerTest {
         val fallback = FakeFallbackResolver()
         val controller = testController(clock, breaker, dohClient, fallback, FakeNetworkProvider())
         openCircuit(clock, breaker)
-        breaker.onProbeOutcome(success())
         breaker.onProbeOutcome(success())
         assertEquals(DnsCircuitBreaker.State.RECOVERING, breaker.currentState())
 
@@ -545,14 +555,18 @@ class DnsCircuitBreakerTest {
     fun concurrentFailuresOpenCircuitOnce() = runBlocking {
         val clock = FakeClock()
         val breaker = DnsCircuitBreaker(clock)
-        // Prime the sequence with time passing: two eligible failures inside
-        // the window, then advance past the 10s boundary. Any further
+        // Prime the sequence with time passing: four eligible failures inside
+        // the window, then advance past the 15s boundary. Any further
         // concurrent failure reports then open the circuit exactly once.
         clock.advance(1_000)
         breaker.onUserVidiOutcome(eligible())
         clock.advance(500)
         breaker.onUserVidiOutcome(eligible())
-        clock.advance(10_000)
+        clock.advance(500)
+        breaker.onUserVidiOutcome(eligible())
+        clock.advance(500)
+        breaker.onUserVidiOutcome(eligible())
+        clock.advance(13_500)
         val transitions = AtomicInteger(0)
         breaker.onTransition = { _, next ->
             if (next == DnsCircuitBreaker.State.DEGRADED) transitions.incrementAndGet()
@@ -573,7 +587,6 @@ class DnsCircuitBreakerTest {
         val breaker = DnsCircuitBreaker(clock)
         openCircuit(clock, breaker)
         breaker.onProbeOutcome(success())
-        breaker.onProbeOutcome(success())
         assertEquals(DnsCircuitBreaker.State.RECOVERING, breaker.currentState())
 
         var claims = 0
@@ -586,7 +599,6 @@ class DnsCircuitBreakerTest {
         val clock = FakeClock()
         val breaker = DnsCircuitBreaker(clock)
         openCircuit(clock, breaker)
-        breaker.onProbeOutcome(success())
         breaker.onProbeOutcome(success())
 
         val routes = (1..32).map {
@@ -620,7 +632,6 @@ class DnsCircuitBreakerTest {
             FakeNetworkProvider(),
         )
         openCircuit(clock, breaker)
-        breaker.onProbeOutcome(success())
         breaker.onProbeOutcome(success())
 
         var cancelled = false
@@ -681,7 +692,9 @@ class DnsCircuitBreakerTest {
         breaker.onUserVidiOutcome(eligible())
         clock.advance(500)
         breaker.onUserVidiOutcome(eligible())
-        clock.advance(10_000)
+        clock.advance(500)
+        breaker.onUserVidiOutcome(eligible())
+        clock.advance(13_500)
         breaker.onUserVidiOutcome(eligible())
         assertEquals(DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
     }

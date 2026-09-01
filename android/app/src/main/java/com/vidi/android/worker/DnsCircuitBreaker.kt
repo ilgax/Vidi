@@ -2,7 +2,7 @@ package com.vidi.android.worker
 
 /**
  * Monotonic clock source. Production uses SystemClock.elapsedRealtime();
- * tests inject a fake. Circuit rules (the 10-second failure window) must
+ * tests inject a fake. Circuit rules (the 15-second failure window) must
  * NEVER depend on wall-clock time, which can jump.
  */
 internal fun interface MonotonicClock {
@@ -22,10 +22,10 @@ internal fun interface MonotonicClock {
  *               resolver (no Vidi attempt, no per-query timeout). A single
  *               service-lifetime probe loop re-probes Vidi every 30s.
  *
- *  RECOVERING — two consecutive successful probes have been observed; a
- *               single real user query may confirm recovery immediately.
- *               If the device is idle, the next successful background probe
- *               automatically returns the circuit to MONITORED.
+ *  RECOVERING — one successful probe has been observed; a single real user
+ *               query may confirm recovery immediately. If the device is
+ *               idle, the next successful background probe automatically
+ *               returns the circuit to MONITORED.
  *
  * Opening rule (BOTH required):
  *   - at least [OPEN_FAILURE_COUNT] consecutive eligible failures
@@ -39,8 +39,8 @@ internal fun interface MonotonicClock {
  *     mode)
  *   - 429 NEVER opens the circuit
  *   - CancellationException never counts (handled by callers; not fed here)
- *   - probe successes: 1 -> remain DEGRADED, 2 consecutive -> RECOVERING,
- *     next successful idle probe -> MONITORED
+ *   - probe successes: 1 -> RECOVERING, next successful idle probe ->
+ *     MONITORED
  *   - probe eligible failure resets recovery successes, remains DEGRADED
  *   - network changes only re-arm probing; they never directly mark Vidi
  *     healthy
@@ -77,6 +77,17 @@ internal class DnsCircuitBreaker(
     var degradedSinceElapsed: Long = 0L
         private set
 
+    /**
+     * Coarse, operational snapshot for the heartbeat path. Duration is
+     * computed from the same monotonic clock that starts the episode; no DNS
+     * query data is included.
+     */
+    data class Diagnostics(
+        val state: State,
+        val lastEligibleReason: FailOpenEligibleReason?,
+        val degradedDurationMs: Long?,
+    )
+
     /** Monotonic time of the last probe schedule reset (probe cadence). */
     @Volatile
     private var lastProbeElapsed = 0L
@@ -92,13 +103,17 @@ internal class DnsCircuitBreaker(
     /** Aggregate diagnostics: number of fallback queries (no domains). */
     private val fallbackQueryCount = java.util.concurrent.atomic.AtomicLong(0)
 
+    /** At most one last-resort transport reset is allowed per episode. */
+    private var lastResortTransportRecoveryAttempted = false
+
     fun fallbackQueryCount(): Long = fallbackQueryCount.get()
 
     companion object {
-        const val OPEN_FAILURE_COUNT = 3
-        const val OPEN_FAILURE_WINDOW_MS = 10_000L
+        const val OPEN_FAILURE_COUNT = 5
+        const val OPEN_FAILURE_WINDOW_MS = 15_000L
         const val PROBE_INTERVAL_MS = 30_000L
-        const val RECOVERY_PROBE_SUCCESSES_REQUIRED = 2
+        const val RECOVERY_PROBE_SUCCESSES_REQUIRED = 1
+        const val LAST_RESORT_TRANSPORT_RECOVERY_MS = 10 * 60 * 1_000L
     }
 
     private val lock = Object()
@@ -225,8 +240,8 @@ internal class DnsCircuitBreaker(
     // ── Probes ──────────────────────────────────────────────────────────────
 
     /**
-     * Feed a background probe outcome while DEGRADED/RECOVERING. Two
-     * consecutive probe successes move DEGRADED -> RECOVERING. If no real
+     * Feed a background probe outcome while DEGRADED/RECOVERING. One
+     * successful probe moves DEGRADED -> RECOVERING. If no real
      * recovery trial is in flight, the next successful background probe
      * completes recovery automatically. Eligible probe failures return to or
      * remain DEGRADED; a FailClosed probe disables fallback immediately.
@@ -293,6 +308,43 @@ internal class DnsCircuitBreaker(
         }
     }
 
+    /**
+     * Claims the one last-resort transport reset for the current continuous
+     * degraded/recovering episode. The caller must immediately re-probe after
+     * performing the reset; resetting transport never changes [state].
+     */
+    fun claimLastResortTransportRecovery(nowElapsed: Long): Boolean {
+        synchronized(lock) {
+            if (state == State.MONITORED || lastResortTransportRecoveryAttempted) {
+                return false
+            }
+            val episodeDuration = nowElapsed - degradedSinceElapsed
+            if (episodeDuration < LAST_RESORT_TRANSPORT_RECOVERY_MS) {
+                return false
+            }
+            lastResortTransportRecoveryAttempted = true
+            return true
+        }
+    }
+
+    /** Returns coarse, operational DNS protection diagnostics atomically. */
+    fun diagnostics(nowElapsed: Long = clock.elapsedMillis()): Diagnostics {
+        synchronized(lock) {
+            if (state == State.MONITORED) {
+                return Diagnostics(
+                    state = state,
+                    lastEligibleReason = null,
+                    degradedDurationMs = null,
+                )
+            }
+            return Diagnostics(
+                state = state,
+                lastEligibleReason = lastEligibleReason,
+                degradedDurationMs = (nowElapsed - degradedSinceElapsed).coerceAtLeast(0L),
+            )
+        }
+    }
+
     // ── Lifecycle / network ─────────────────────────────────────────────────
 
     /** Network change: re-arm probing. NEVER marks Vidi healthy directly. */
@@ -315,6 +367,8 @@ internal class DnsCircuitBreaker(
             recoverySuccesses = 0
             recoveryTrialInFlight = false
             lastEligibleReason = null
+            degradedSinceElapsed = 0L
+            lastResortTransportRecoveryAttempted = false
         }
     }
 
@@ -351,11 +405,21 @@ internal class DnsCircuitBreaker(
         if (previous == next) return
         state = next
         if (next == State.DEGRADED) {
-            degradedSinceElapsed = clock.elapsedMillis()
+            val transitionElapsed = clock.elapsedMillis()
+            if (previous == State.MONITORED) {
+                // A RECOVERING failure is still the same continuous degraded
+                // episode. Preserve its start so the ten-minute last resort
+                // cannot be postponed by intermittent recovery probes.
+                degradedSinceElapsed = transitionElapsed
+                lastResortTransportRecoveryAttempted = false
+            }
             // Fire the first probe promptly: mark the previous probe as
             // overdue so shouldProbeNow() is immediately true; the loop then
             // settles into the 30s cadence via markProbePerformed().
-            lastProbeElapsed = degradedSinceElapsed - PROBE_INTERVAL_MS
+            lastProbeElapsed = transitionElapsed - PROBE_INTERVAL_MS
+        } else if (next == State.MONITORED) {
+            degradedSinceElapsed = 0L
+            lastResortTransportRecoveryAttempted = false
         }
         onTransition(previous, next)
     }

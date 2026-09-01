@@ -21,7 +21,8 @@ internal class VidiDoHClient(
     private val baseUrl: String = com.vidi.android.BuildConfig.API_BASE_URL,
     @Suppress("UNUSED_PARAMETER")
     private val browserAwareDnsMetadata: (String) -> BrowserAwareDnsMetadata? = { null },
-) : BrowserMetadataAwareDoHGateway {
+    private val transportReset: () -> Unit = {},
+) : BrowserMetadataAwareDoHGateway, VidiDoHTransportResettable {
     companion object {
         const val PROBE_HEADER = "X-Vidi-DNS-Probe"
         const val CLASSIFICATION_HEADER = "X-Vidi-DNS-Classification"
@@ -32,6 +33,11 @@ internal class VidiDoHClient(
         const val BROWSING_SITE_HEADER = "X-Vidi-Browsing-Site"
         const val CLUSTER_STARTED_AT_HEADER = "X-Vidi-DNS-Cluster-Started-At"
         const val CLUSTER_QUERY_COUNT_HEADER = "X-Vidi-DNS-Cluster-Query-Count"
+    }
+
+    /** Evicts pooled DoH connections without cancelling the VPN or active calls. */
+    override fun resetTransport() {
+        transportReset()
     }
 
     override suspend fun query(
