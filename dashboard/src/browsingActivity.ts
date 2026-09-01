@@ -23,9 +23,9 @@ export type BrowsingBrowserKey =
   | 'samsung_internet'
   | 'generic'
 
-// Keep this registry aligned with AndroidBrowserPackages in the classifier.
-// The fallback is intentional: new recognized packages should not leak their
-// package name to normal teacher accounts until a friendly label is added.
+// Keep this mapping intentionally small. Android may discover additional
+// browser packages at runtime; unknown packages use the generic browser label
+// so package names never leak to normal teacher accounts.
 const browserKeys: Record<string, Exclude<BrowsingBrowserKey, 'generic'>> = {
   'com.android.chrome': 'chrome',
   'com.chrome.beta': 'chrome',
