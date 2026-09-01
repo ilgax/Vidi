@@ -145,6 +145,21 @@ class DeviceStoreLockPersistenceTest {
     }
 
     @Test
+    fun blockingBypassDefaultsOffPersistsAndSurvivesStoreRecreation() = runBlocking {
+        val backingStore = InMemoryPreferencesDataStore()
+        val store = DeviceStore(backingStore)
+
+        assertFalse(store.bypassBlockingFlow.first())
+
+        store.saveBypassBlocking(true)
+        assertTrue(store.bypassBlockingFlow.first())
+        assertTrue(DeviceStore(backingStore).bypassBlockingFlow.first())
+
+        DeviceStore(backingStore).saveBypassBlocking(false)
+        assertFalse(store.bypassBlockingFlow.first())
+    }
+
+    @Test
     fun stealthModeDefaultsOffAndPersists() = runBlocking {
         val store = DeviceStore(InMemoryPreferencesDataStore())
 

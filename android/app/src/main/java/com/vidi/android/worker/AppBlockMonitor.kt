@@ -24,6 +24,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -78,6 +79,8 @@ internal class AppBlockMonitor(
     private var wakeReceiverRegistered = false
     @Volatile
     private var policy: AppBlockPolicy? = null
+    @Volatile
+    private var bypassBlocking = false
     private var lastAppliedPolicyRevision: Long? = null
     private var lastReadiness: AppBlockReadiness? = null
     private var shownPackage: String? = null
@@ -94,10 +97,15 @@ internal class AppBlockMonitor(
         registerWakeReceiver()
         policyJob = parentScope.launch {
             policyClock.reload(deviceStore.trustedTimeAnchor())
-            deviceStore.appBlockPolicyFlow.collectLatest { updated ->
-                policy = updated
-                wake.trySend(Unit)
-            }
+            deviceStore.appBlockPolicyFlow
+                .combine(deviceStore.bypassBlockingFlow) { updated, bypass ->
+                    updated to bypass
+                }
+                .collectLatest { (updated, bypass) ->
+                    policy = updated
+                    bypassBlocking = bypass
+                    wake.trySend(Unit)
+                }
         }
     }
 
@@ -256,7 +264,11 @@ internal class AppBlockMonitor(
             stagedUsage,
             zone,
         )
-        if (!decision.blocked) {
+        val enforcementDecision = BlockingBypassPolicy.finalAppBlockDecision(
+            decision = decision,
+            bypassBlocking = bypassBlocking,
+        )
+        if (!enforcementDecision.blocked) {
             if (!quotaCounting()) {
                 quota.begin(packageName, activeSessionStartedAt(), zone)
             } else {

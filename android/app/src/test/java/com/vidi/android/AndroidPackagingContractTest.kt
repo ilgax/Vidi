@@ -168,12 +168,13 @@ class AndroidPackagingContractTest {
             "src/main/java/com/vidi/android/worker/NotificationSuppression.kt",
         ).readText()
 
-        val flowStart = source.indexOf("deviceStore.appBlockPolicyFlow.collectLatest")
+        val flowStart = source.indexOf("deviceStore.appBlockPolicyFlow")
         val invalidation = source.indexOf("cachedInputs = null", flowStart)
         val rebuild = source.indexOf("cachedInputs = try", invalidation)
-        val build = source.indexOf("buildInputs(policy)", rebuild)
+        val build = source.indexOf("buildInputs(policy, bypass)", rebuild)
 
         assertTrue(flowStart >= 0)
+        assertTrue(source.contains("deviceStore.bypassBlockingFlow"))
         assertTrue(invalidation > flowStart)
         assertTrue(rebuild > invalidation)
         assertTrue(build > rebuild)
