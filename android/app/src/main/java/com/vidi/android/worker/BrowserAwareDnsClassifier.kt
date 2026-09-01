@@ -7,23 +7,6 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** A small, auditable registry. Add browser package names here, not at call sites. */
-internal object AndroidBrowserPackages {
-    private val knownPackages = setOf(
-        "com.android.chrome",
-        "com.chrome.beta",
-        "com.chrome.dev",
-        "com.chrome.canary",
-        "org.mozilla.firefox",
-        "org.mozilla.firefox_beta",
-        "com.microsoft.emmx",
-        "com.brave.browser",
-        "com.sec.android.app.sbrowser",
-    )
-
-    fun isBrowser(packageName: String?): Boolean = packageName in knownPackages
-}
-
 /**
  * Small, explicit aliases for registrable domains that are commonly supporting
  * infrastructure for a canonical site. An alias can strengthen an established
@@ -117,6 +100,8 @@ internal class BrowserAwareDnsClassifier(
     private val foregroundSnapshot: () -> ForegroundAppSnapshot?,
     private val nowElapsedRealtimeMs: () -> Long,
     private val nowWallClockMs: () -> Long,
+    private val isBrowserPackage: (String?) -> Boolean =
+        { packageName -> packageName in BrowserPackageRegistry.FALLBACK_BROWSER_PACKAGES },
 ) {
     companion object {
         const val FOREGROUND_CORRELATION_WINDOW_MS = 2_000L
@@ -188,7 +173,7 @@ internal class BrowserAwareDnsClassifier(
         freshForeground: ForegroundAppSnapshot?,
     ): BrowserAwareDnsMetadata {
         val packageName = freshForeground?.packageName
-        val browserForeground = AndroidBrowserPackages.isBrowser(packageName)
+        val browserForeground = isBrowserPackage(packageName)
         val periodic = isPeriodic(domain.hostname, nowElapsed)
         remember(domain.hostname, nowElapsed)
 
