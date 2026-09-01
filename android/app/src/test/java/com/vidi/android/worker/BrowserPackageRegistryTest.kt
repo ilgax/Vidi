@@ -1,5 +1,7 @@
 package com.vidi.android.worker
 
+import android.content.Intent
+import android.content.pm.PackageManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -93,12 +95,41 @@ class BrowserPackageRegistryTest {
     }
 
     @Test
+    fun laterDiscoveryFailurePreservesLastKnownGoodDynamicSnapshot() {
+        var shouldFail = false
+        val registry = registry {
+            if (shouldFail) throw IllegalStateException("query failed")
+            listOf("com.vivaldi.browser")
+        }
+
+        registry.refresh()
+        shouldFail = true
+        registry.refresh()
+
+        assertTrue(registry.isBrowser("com.vivaldi.browser"))
+    }
+
+    @Test
+    fun successfulEmptyRefreshClearsThePreviousDynamicSnapshot() {
+        var discovered = listOf("com.vivaldi.browser")
+        val registry = registry { discovered }
+
+        registry.refresh()
+        discovered = emptyList()
+        registry.refresh()
+
+        assertFalse(registry.isBrowser("com.vivaldi.browser"))
+        assertEquals(emptySet<String>(), registry.discoveredPackagesForTest())
+    }
+
+    @Test
     fun packageManagerExceptionDoesNotEscapeRefresh() {
         val registry = registry {
             throw IllegalStateException("query failed")
         }
 
         registry.refresh()
+        assertEquals(emptySet<String>(), registry.discoveredPackagesForTest())
     }
 
     @Test
@@ -173,6 +204,39 @@ class BrowserPackageRegistryTest {
             ),
             BrowserPackageRegistry.browserPackageChangeActions(),
         )
+    }
+
+    @Test
+    fun productionDiscoveryProbesGenericHttpAndHttpsWithConservativeFlags() {
+        val probes = browserDiscoveryProbes()
+
+        assertEquals(listOf("http", "https"), probes.map { it.scheme })
+        assertTrue(probes.all { it.action == Intent.ACTION_VIEW })
+        assertTrue(probes.all { it.category == Intent.CATEGORY_BROWSABLE })
+        assertTrue(probes.all { it.host.endsWith(".invalid") })
+        assertTrue(probes.all { it.uri == "${it.scheme}://${it.host}/" })
+        assertTrue(probes.all { it.flags == PackageManager.MATCH_ALL.toLong() })
+    }
+
+    @Test
+    fun productionDiscoveryBuildsConservativePackageManagerQueries() {
+        val calls = mutableListOf<BrowserDiscoveryProbe>()
+
+        val discovered = BrowserPackageDiscovery { probe ->
+            calls += probe
+            when (probe.scheme) {
+                "http" -> listOf("browser.shared", "browser.http-only")
+                "https" -> listOf("browser.shared", "browser.https-only")
+                else -> error("unexpected probe scheme")
+            }
+        }.discover()
+
+        assertEquals(listOf("http", "https"), calls.map { it.scheme })
+        assertTrue(calls.all { it.action == Intent.ACTION_VIEW })
+        assertTrue(calls.all { it.category == Intent.CATEGORY_BROWSABLE })
+        assertTrue(calls.all { it.host == "vidi-browser-probe.invalid" })
+        assertTrue(calls.all { it.flags == PackageManager.MATCH_ALL.toLong() })
+        assertEquals(setOf("browser.shared"), discovered)
     }
 
     private fun registry(discover: () -> Iterable<String>): BrowserPackageRegistry =
