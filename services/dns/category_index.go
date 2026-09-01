@@ -60,10 +60,12 @@ func (index *categoryIndex) validate() error {
 	if index == nil || index.index == nil || !index.healthy.Load() {
 		return errors.New("category index is unhealthy")
 	}
-	if err := index.index.ValidateMetadata(); err != nil {
-		index.healthy.Store(false)
-		return err
-	}
+	// OpenIndex performs a full immutable-index validation before the DNS
+	// listener is started. Runtime lookups mark the atomic health flag false
+	// on any bbolt/index error. Docker health probes therefore only need this
+	// in-memory readiness check; reopening a bbolt read transaction on every
+	// probe can make health checks contend with live DNS traffic on constrained
+	// production containers and trigger a false rollback.
 	return nil
 }
 
