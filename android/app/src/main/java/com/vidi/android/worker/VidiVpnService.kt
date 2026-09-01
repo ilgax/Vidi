@@ -147,6 +147,7 @@ class VidiVpnService : VpnService() {
     @Volatile
     private var cachedHiddenPackages: Set<String> = emptySet()
     private lateinit var connectivityManager: ConnectivityManager
+    private val browserPackageRegistry by lazy { BrowserPackageRegistry(packageManager) }
     private val foregroundAppTracker by lazy { ForegroundAppTracker(this, scope) }
     private val appBlockMonitor by lazy { AppBlockMonitor(this, deviceStore, scope, foregroundAppTracker) }
     private val browserAwareDnsClassifier by lazy {
@@ -154,11 +155,24 @@ class VidiVpnService : VpnService() {
             foregroundSnapshot = foregroundAppTracker::snapshot,
             nowElapsedRealtimeMs = { SystemClock.elapsedRealtime() },
             nowWallClockMs = { System.currentTimeMillis() },
+            isBrowserPackage = browserPackageRegistry::isBrowser,
         )
     }
     @Volatile
     private var lastRecoveryCheckinAt = 0L
     private var userSwitchReceiver: BroadcastReceiver? = null
+    private var browserPackageReceiverRegistered = false
+    private val browserPackageRefreshCoordinator = BrowserPackageRefreshCoordinator {
+        refreshBrowserPackagesAsync()
+    }
+    private val browserPackageReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            browserPackageRefreshCoordinator.onPackageChange(
+                action = intent.action,
+                dataScheme = intent.data?.scheme,
+            )
+        }
+    }
 
     private val lifecycle = VpnLifecycleController()
 
@@ -224,6 +238,8 @@ class VidiVpnService : VpnService() {
         scope.launch {
             deviceStore.hiddenScreenTimePackagesFlow.collect { cachedHiddenPackages = it }
         }
+        registerBrowserPackageReceiver()
+        refreshBrowserPackagesAsync()
         foregroundAppTracker.start()
         appBlockMonitor.start()
         connectivityManager = getSystemService(ConnectivityManager::class.java)
@@ -492,6 +508,7 @@ class VidiVpnService : VpnService() {
 
     private fun stopVpn() {
         stopTunnel()
+        unregisterBrowserPackageReceiver()
         appBlockMonitor.stop()
         foregroundAppTracker.stop()
         dnsFailOpenController.stop()
@@ -499,6 +516,37 @@ class VidiVpnService : VpnService() {
         scope.cancel()
         stopForeground(true)
         stopSelf()
+    }
+
+    private fun refreshBrowserPackagesAsync() {
+        scope.launch(Dispatchers.IO) {
+            browserPackageRegistry.refresh()
+        }
+    }
+
+    private fun registerBrowserPackageReceiver() {
+        if (browserPackageReceiverRegistered) return
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                browserPackageReceiver,
+                browserPackageIntentFilter(),
+                // Package broadcasts originate from the system, outside Vidi.
+                ContextCompat.RECEIVER_EXPORTED,
+            )
+            browserPackageReceiverRegistered = true
+        }.onFailure { failure ->
+            Log.w("VidiVpn", "Failed to register browser package receiver", failure)
+        }
+    }
+
+    private fun unregisterBrowserPackageReceiver() {
+        if (!browserPackageReceiverRegistered) return
+        runCatching { unregisterReceiver(browserPackageReceiver) }
+            .onFailure { failure ->
+                Log.w("VidiVpn", "Failed to unregister browser package receiver", failure)
+            }
+        browserPackageReceiverRegistered = false
     }
 
     private fun registerUserSwitchReceiver() {

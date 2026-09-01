@@ -8,13 +8,32 @@ import org.junit.Test
 
 class BrowserAwareDnsClassifierTest {
     @Test
-    fun recognizedBrowserPackagesAreMaintainedInOneRegistry() {
-        assertTrue(AndroidBrowserPackages.isBrowser("com.android.chrome"))
-        assertTrue(AndroidBrowserPackages.isBrowser("org.mozilla.firefox"))
-        assertTrue(AndroidBrowserPackages.isBrowser("com.brave.browser"))
-        assertFalse(AndroidBrowserPackages.isBrowser("com.instagram.android"))
-        assertFalse(AndroidBrowserPackages.isBrowser("com.example.unknown"))
-        assertFalse(AndroidBrowserPackages.isBrowser(null))
+    fun recognizedFallbackBrowserPackagesRemainInDedicatedRegistry() {
+        val registry = BrowserPackageRegistry(
+            discoverBrowserPackages = { emptyList<String>() },
+        )
+
+        registry.refresh()
+
+        assertTrue(registry.isBrowser("com.android.chrome"))
+        assertTrue(registry.isBrowser("org.mozilla.firefox"))
+        assertTrue(registry.isBrowser("com.brave.browser"))
+        assertFalse(registry.isBrowser("com.instagram.android"))
+        assertFalse(registry.isBrowser("com.example.unknown"))
+        assertFalse(registry.isBrowser(null))
+    }
+
+    @Test
+    fun dynamicallyDiscoveredBrowserUsesTheExistingClassifierSemantics() {
+        val registry = BrowserPackageRegistry(
+            discoverBrowserPackages = { listOf("com.vivaldi.browser") },
+        )
+        registry.refresh()
+        val harness = harness("com.vivaldi.browser", isBrowserPackage = registry::isBrowser)
+
+        assertEquals(DnsTrafficClassification.UNKNOWN, harness.observe("reddit.com").classification)
+        harness.advance(100)
+        assertEquals(DnsTrafficClassification.BROWSING, harness.observe("www.reddit.com").classification)
     }
 
     @Test
@@ -331,12 +350,21 @@ class BrowserAwareDnsClassifierTest {
         packageName: String?,
         confirmationAgeMs: Long = 0L,
         dnsCorrelationEligible: Boolean = true,
-    ): ClassifierHarness = ClassifierHarness(packageName, confirmationAgeMs, dnsCorrelationEligible)
+        isBrowserPackage: (String?) -> Boolean = { candidate ->
+            candidate in BrowserPackageRegistry.FALLBACK_BROWSER_PACKAGES
+        },
+    ): ClassifierHarness = ClassifierHarness(
+        packageName,
+        confirmationAgeMs,
+        dnsCorrelationEligible,
+        isBrowserPackage,
+    )
 
     private class ClassifierHarness(
         private val packageName: String?,
         private val confirmationAgeMs: Long,
         private val dnsCorrelationEligible: Boolean,
+        private val isBrowserPackage: (String?) -> Boolean,
     ) {
         private var elapsed = 10_000L
         private var wall = 1_000_000L
@@ -354,6 +382,7 @@ class BrowserAwareDnsClassifierTest {
             foregroundSnapshot = { foreground },
             nowElapsedRealtimeMs = { elapsed },
             nowWallClockMs = { wall },
+            isBrowserPackage = isBrowserPackage,
         )
 
         fun advance(ms: Long) {
