@@ -57,6 +57,49 @@
       "student": "Öğrenci"
     }
   },
+  "web_activity": {
+    "title": "Web etkinliği",
+    "description": "Burada yalnızca güvenle gözlemlenen web sitesi ziyaretleri gösterilir.",
+    "supported_android_note": "Yalnızca desteklenen Android cihazlardan doğrulanan etkinlik gösterilir.",
+    "visited": "{time} · {browser}",
+    "empty": "Bu dönemde doğrulanmış web etkinliği yok.",
+    "loading": "Web etkinliği yükleniyor…",
+    "error": "Web etkinliği yüklenemedi.",
+    "retry": "Yeniden dene",
+    "view_all": "Tümünü gör",
+    "show_less": "Daha az göster",
+    "load_more": "Daha fazla yükle",
+    "loading_more": "Yükleniyor…",
+    "load_more_error": "Daha fazla web etkinliği yüklenemedi.",
+    "loaded_count": "{count} kayıt yüklendi",
+    "just_now": "az önce",
+    "minute_ago": "1 dakika önce",
+    "minutes_ago": "{minutes} dakika önce",
+    "hour_ago": "1 saat önce",
+    "hours_ago": "{hours} saat önce",
+    "day_ago": "1 gün önce",
+    "days_ago": "{days} gün önce",
+    "browser": {
+      "chrome": "Chrome",
+      "firefox": "Firefox",
+      "edge": "Edge",
+      "brave": "Brave",
+      "samsung_internet": "Samsung Internet",
+      "generic": "Tarayıcı"
+    },
+    "limited": {
+      "title": "Tarama görünürlüğü sınırlı",
+      "description": "Cihaz koruması düşükken bazı web etkinlikleri görünmeyebilir."
+    },
+    "diagnostics": {
+      "title": "Tanılama",
+      "confidence": "Güven:",
+      "dns_queries": "DNS sorguları:",
+      "package": "Paket:",
+      "started": "Başlangıç:",
+      "last_observed": "Son gözlem:"
+    }
+  },
   "btn": {
     "prev": "Önceki",
     "next": "Sonraki",

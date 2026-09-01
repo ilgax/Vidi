@@ -1,12 +1,15 @@
 """Tests for teacher router endpoints — students, tokens, schedules, DNS."""
 
 import uuid
+from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import status
 from sqlalchemy.dialects import postgresql
 
+from app.routers.teacher_dns import _decode_browsing_activity_cursor
 from tests.conftest import MockScalarResult, make_device, make_user
 
 
@@ -314,6 +317,20 @@ class TestSchedules:
 
 
 class TestDNS:
+    @staticmethod
+    def _activity(activity_id: int, started_at: datetime) -> SimpleNamespace:
+        return SimpleNamespace(
+            id=activity_id,
+            device_id=uuid.uuid4(),
+            site=f"site-{activity_id}.com",
+            classification="browsing",
+            confidence=94,
+            foreground_package="com.android.chrome",
+            started_at=started_at,
+            last_observed_at=started_at,
+            dns_query_count=7,
+        )
+
     def test_list_dns_logs(self, client, mock_session, teacher_id):
         teacher = make_user(teacher_id, "teacher")
         set_auth_override(client, mock_session, teacher)
@@ -342,3 +359,125 @@ class TestDNS:
         response = client.get("/api/teacher/browsing-activities")
         assert response.status_code == status.HTTP_200_OK
         assert response.json()["data"] == {"items": [], "next_cursor": None}
+
+    def test_browsing_activity_endpoint_uses_chronological_composite_cursor(
+        self, client, mock_session, teacher_id
+    ):
+        teacher = make_user(teacher_id, "dev")
+        set_auth_override(client, mock_session, teacher)
+        newer = self._activity(100, datetime(2026, 9, 1, 6, 0, 5, tzinfo=UTC))
+        older = self._activity(101, datetime(2026, 9, 1, 6, 0, tzinfo=UTC))
+        final = self._activity(99, datetime(2026, 9, 1, 5, 59, tzinfo=UTC))
+
+        def result(rows):
+            value = MagicMock()
+            value.scalars.return_value.all.return_value = rows
+            return value
+
+        mock_session.execute = AsyncMock(side_effect=[result([newer, older]), result([final])])
+
+        first = client.get("/api/teacher/browsing-activities", params={"limit": 2})
+        assert first.status_code == status.HTTP_200_OK
+        first_data = first.json()["data"]
+        assert [item["id"] for item in first_data["items"]] == [100, 101]
+        cursor = first_data["next_cursor"]
+        assert isinstance(cursor, str)
+        assert _decode_browsing_activity_cursor(cursor) == (older.started_at, older.id)
+
+        second = client.get(
+            "/api/teacher/browsing-activities",
+            params={"limit": 2, "before": cursor},
+        )
+        assert second.status_code == status.HTTP_200_OK
+        assert [item["id"] for item in second.json()["data"]["items"]] == [99]
+        assert second.json()["data"]["next_cursor"] is None
+
+        first_sql = str(
+            mock_session.execute.await_args_list[0].args[0].compile(
+                dialect=postgresql.dialect()
+            )
+        )
+        second_sql = str(
+            mock_session.execute.await_args_list[1].args[0].compile(
+                dialect=postgresql.dialect()
+            )
+        )
+        assert "browsing_activities.started_at DESC" in first_sql
+        assert "browsing_activities.id DESC" in first_sql
+        assert "browsing_activities.started_at <" in second_sql
+        assert "browsing_activities.id <" in second_sql
+
+    def test_browsing_activity_equal_timestamps_use_id_descending(self):
+        from app.routers.teacher_dns import _encode_browsing_activity_cursor
+
+        timestamp = datetime(2026, 9, 1, 6, 0, tzinfo=UTC)
+        high = self._activity(101, timestamp)
+        low = self._activity(100, timestamp)
+        assert _decode_browsing_activity_cursor(_encode_browsing_activity_cursor(high)) == (
+            timestamp,
+            high.id,
+        )
+        assert high.id > low.id
+
+    def test_browsing_activity_filters_and_teacher_ownership_remain_in_query(
+        self, client, mock_session, teacher_id, student_id, device_id
+    ):
+        teacher = make_user(teacher_id, "dev")
+        set_auth_override(client, mock_session, teacher)
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = []
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        response = client.get(
+            "/api/teacher/browsing-activities",
+            params={
+                "device_id": str(device_id),
+                "student_id": str(student_id),
+                "since": "2026-08-01T00:00:00Z",
+                "until": "2026-09-01T00:00:00Z",
+            },
+        )
+        assert response.status_code == status.HTTP_200_OK
+        sql = str(
+            mock_session.execute.await_args.args[0].compile(
+                dialect=postgresql.dialect()
+            )
+        )
+        assert "browsing_activities.device_id" in sql
+        assert "users.id" in sql
+        assert "browsing_activities.started_at >=" in sql
+        assert "browsing_activities.started_at <=" in sql
+
+    def test_browsing_activity_query_keeps_teacher_ownership_filter(
+        self, client, mock_session, teacher_id
+    ):
+        teacher = make_user(teacher_id, "teacher")
+        set_auth_override(client, mock_session, teacher)
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = []
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        response = client.get("/api/teacher/browsing-activities")
+
+        assert response.status_code == status.HTTP_200_OK
+        sql = str(
+            mock_session.execute.await_args.args[0].compile(
+                dialect=postgresql.dialect()
+            )
+        )
+        assert "users.created_by" in sql
+
+    def test_browsing_activity_malformed_cursor_is_bad_request(
+        self, client, mock_session, teacher_id
+    ):
+        teacher = make_user(teacher_id, "dev")
+        set_auth_override(client, mock_session, teacher)
+
+        response = client.get(
+            "/api/teacher/browsing-activities",
+            params={"before": "not-a-valid-cursor"},
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["detail"] == "Invalid browsing activity cursor"
+        mock_session.execute.assert_not_awaited()

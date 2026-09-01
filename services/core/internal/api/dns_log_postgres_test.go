@@ -73,6 +73,53 @@ func TestDNSLogPostgresActivityPersistence(t *testing.T) {
 	legacyCheckinAt := managementAt.Add(-time.Hour)
 	insertIntegrationDevice(t, ctx, pool, deviceID, studentID, "active", managementAt, legacyCheckinAt)
 
+	// Browser-aware activity uses its own semantic row and remains idempotent
+	// when the same cluster is observed again with stronger mutable fields.
+	browsingDeviceID := uuid.New()
+	insertIntegrationAndroidDevice(t, ctx, pool, browsingDeviceID, studentID, "active", managementAt, legacyCheckinAt)
+	clusterStartedAt := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Second)
+	browsingRequest := func(observedAt time.Time, confidence, queryCount int) DnsLogRequest {
+		return DnsLogRequest{
+			DeviceID:     browsingDeviceID.String(),
+			Domain:       "reddit.com",
+			BrowsingOnly: true,
+			QueriedAt:    &observedAt,
+			Browsing: &BrowsingActivityMetadata{
+				Classification:                 "browsing",
+				Confidence:                     confidence,
+				ForegroundPackage:              "com.android.chrome",
+				ForegroundObservedAtUnixMillis: clusterStartedAt.UnixMilli(),
+				RootDomain:                     "reddit.com",
+				Site:                           "reddit.com",
+				ClusterStartedAtUnixMillis:     clusterStartedAt.UnixMilli(),
+				DNSQueryCount:                  queryCount,
+			},
+		}
+	}
+	if _, err := processDnsLogEntryWithMessageID(ctx, browsingRequest(clusterStartedAt.Add(time.Second), 94, 4), "postgres-browsing-1"); err != nil {
+		t.Fatalf("first browsing activity delivery failed: %v", err)
+	}
+	if _, err := processDnsLogEntryWithMessageID(ctx, browsingRequest(clusterStartedAt.Add(2*time.Second), 98, 7), "postgres-browsing-2"); err != nil {
+		t.Fatalf("browsing activity update failed: %v", err)
+	}
+	var browsingID, confidence, queryCount int
+	var browsingLastObserved time.Time
+	if err := pool.QueryRow(ctx, `SELECT id, confidence, dns_query_count, last_observed_at
+		FROM browsing_activities WHERE device_id = $1`, browsingDeviceID).Scan(&browsingID, &confidence, &queryCount, &browsingLastObserved); err != nil {
+		t.Fatalf("read browsing activity: %v", err)
+	}
+	if browsingID < 1 || confidence != 98 || queryCount != 7 || !browsingLastObserved.Equal(clusterStartedAt.Add(2*time.Second)) {
+		t.Fatalf("browsing activity row = id %d, confidence %d, queries %d, observed %s", browsingID, confidence, queryCount, browsingLastObserved)
+	}
+	var browsingRows int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM browsing_activities WHERE device_id = $1", browsingDeviceID).Scan(&browsingRows); err != nil {
+		t.Fatalf("count browsing activities: %v", err)
+	}
+	if browsingRows != 1 {
+		t.Fatalf("browsing activity rows = %d, want one idempotent cluster", browsingRows)
+	}
+	assertIntegrationCounts(t, ctx, pool, browsingDeviceID, 0, 0)
+
 	firstReq := DnsLogRequest{DeviceID: deviceID.String(), Domain: "example.com"}
 	firstResp, err := processDnsLogEntryWithMessageID(ctx, firstReq, "postgres-fresh-1")
 	if err != nil {
@@ -227,12 +274,24 @@ CREATE TABLE dns_log_receipts (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     block_reason TEXT,
     block_categories JSONB
+);
+CREATE TABLE browsing_activities (
+    id BIGSERIAL PRIMARY KEY,
+    device_id UUID NOT NULL REFERENCES devices(id),
+    site TEXT NOT NULL,
+    classification TEXT NOT NULL,
+    confidence INTEGER NOT NULL,
+    foreground_package TEXT NOT NULL,
+    started_at TIMESTAMPTZ NOT NULL,
+    last_observed_at TIMESTAMPTZ NOT NULL,
+    dns_query_count INTEGER NOT NULL,
+    UNIQUE (device_id, site, foreground_package, started_at)
 );`)
 	if err != nil {
 		t.Fatalf("create PostgreSQL fixture schema: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), "DROP TABLE IF EXISTS dns_log_receipts, dns_logs, alerts, devices, users")
+		_, _ = pool.Exec(context.Background(), "DROP TABLE IF EXISTS browsing_activities, dns_log_receipts, dns_logs, alerts, devices, users")
 	})
 }
 
@@ -255,6 +314,19 @@ func insertIntegrationDevice(t *testing.T, ctx context.Context, pool interface {
 		deviceID, studentID, deviceID.String(), status, managementAt, legacyAt,
 	); err != nil {
 		t.Fatalf("insert integration device: %v", err)
+	}
+}
+
+func insertIntegrationAndroidDevice(t *testing.T, ctx context.Context, pool interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}, deviceID, studentID uuid.UUID, status string, managementAt, legacyAt time.Time) {
+	t.Helper()
+	if _, err := pool.Exec(ctx, `INSERT INTO devices
+		(id, student_id, udid, platform, status, removed_at, last_management_checkin, last_checkin)
+		VALUES ($1, $2, $3, 'android', $4, NULL, $5, $6)`,
+		deviceID, studentID, deviceID.String(), status, managementAt, legacyAt,
+	); err != nil {
+		t.Fatalf("insert Android integration device: %v", err)
 	}
 }
 

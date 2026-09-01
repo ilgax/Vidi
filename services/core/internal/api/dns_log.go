@@ -114,6 +114,21 @@ type BrowsingActivityMetadata struct {
 	DNSQueryCount                  int    `json:"dns_query_count"`
 }
 
+// BrowsingActivityEvent is the authoritative persisted browsing cluster sent
+// to teacher dashboards. The ID comes from browsing_activities, so repeated
+// observations of one cluster retain one event identity.
+type BrowsingActivityEvent struct {
+	ID                int       `json:"id"`
+	DeviceID          uuid.UUID `json:"device_id"`
+	Site              string    `json:"site"`
+	Classification    string    `json:"classification"`
+	Confidence        int       `json:"confidence"`
+	ForegroundPackage string    `json:"foreground_package"`
+	StartedAt         time.Time `json:"started_at"`
+	LastObservedAt    time.Time `json:"last_observed_at"`
+	DNSQueryCount     int       `json:"dns_query_count"`
+}
+
 type DnsLogResponse struct {
 	ID              int       `json:"id"`
 	DeviceID        string    `json:"device_id"`
@@ -182,10 +197,12 @@ func processDnsLogEntryWithMessageID(
 		return resp, fmt.Errorf("%w: browser-aware DNS metadata is Android-only", errPermanentDnsLog)
 	}
 	if req.BrowsingOnly {
-		if err := upsertBrowsingActivity(ctx, deviceID, req.Browsing, queriedAt); err != nil {
+		activity, err := upsertBrowsingActivity(ctx, deviceID, req.Browsing, queriedAt)
+		if err != nil {
 			slog.Error("dns_log: browsing-only activity persistence failed", "device_id", deviceID, "err", err)
 			return resp, fmt.Errorf("browsing activity persistence failed: %w", err)
 		}
+		broadcastBrowsingActivity(ctx, studentID, activity)
 		return DnsLogResponse{
 			DeviceID:  deviceID.String(),
 			Domain:    req.Domain,
@@ -254,10 +271,12 @@ func processDnsLogEntryWithMessageID(
 	// write failure. The activity upsert is deliberately idempotent, so retry
 	//ing the same DNS stream message repairs it without duplicate visits.
 	if req.Browsing != nil {
-		if err := upsertBrowsingActivity(ctx, deviceID, req.Browsing, queriedAt); err != nil {
+		activity, err := upsertBrowsingActivity(ctx, deviceID, req.Browsing, queriedAt)
+		if err != nil {
 			slog.Error("dns_log: browsing activity persistence failed", "device_id", deviceID, "err", err)
 			return resp, fmt.Errorf("browsing activity persistence failed: %w", err)
 		}
+		broadcastBrowsingActivity(ctx, studentID, activity)
 	}
 
 	if !created {
@@ -435,17 +454,23 @@ func upsertBrowsingActivity(
 	deviceID uuid.UUID,
 	metadata *BrowsingActivityMetadata,
 	observedAt time.Time,
-) error {
+) (BrowsingActivityEvent, error) {
+	var activity BrowsingActivityEvent
+	if metadata == nil {
+		return activity, errors.New("browsing activity metadata is required")
+	}
 	startedAt := time.UnixMilli(metadata.ClusterStartedAtUnixMillis).UTC()
-	_, err := dbForContext(ctx).Exec(ctx,
+	err := dbForContext(ctx).QueryRow(ctx,
 		`INSERT INTO browsing_activities
-		 (device_id, site, classification, confidence, foreground_package, started_at, last_observed_at, dns_query_count)
-		 VALUES ($1, $2, 'browsing', $3, $4, $5, $6, $7)
+			 (device_id, site, classification, confidence, foreground_package, started_at, last_observed_at, dns_query_count)
+			 VALUES ($1, $2, 'browsing', $3, $4, $5, $6, $7)
 		 ON CONFLICT (device_id, site, foreground_package, started_at)
-		 DO UPDATE SET
-		   confidence = GREATEST(browsing_activities.confidence, EXCLUDED.confidence),
-		   last_observed_at = GREATEST(browsing_activities.last_observed_at, EXCLUDED.last_observed_at),
-		   dns_query_count = GREATEST(browsing_activities.dns_query_count, EXCLUDED.dns_query_count)`,
+			 DO UPDATE SET
+			   confidence = GREATEST(browsing_activities.confidence, EXCLUDED.confidence),
+			   last_observed_at = GREATEST(browsing_activities.last_observed_at, EXCLUDED.last_observed_at),
+			   dns_query_count = GREATEST(browsing_activities.dns_query_count, EXCLUDED.dns_query_count)
+			 RETURNING id, device_id, site, classification, confidence, foreground_package,
+			           started_at, last_observed_at, dns_query_count`,
 		deviceID,
 		metadata.Site,
 		metadata.Confidence,
@@ -453,8 +478,18 @@ func upsertBrowsingActivity(
 		startedAt,
 		observedAt,
 		metadata.DNSQueryCount,
+	).Scan(
+		&activity.ID,
+		&activity.DeviceID,
+		&activity.Site,
+		&activity.Classification,
+		&activity.Confidence,
+		&activity.ForegroundPackage,
+		&activity.StartedAt,
+		&activity.LastObservedAt,
+		&activity.DNSQueryCount,
 	)
-	return err
+	return activity, err
 }
 
 // recordDNSActivity durably records the timestamp of an accepted DNS event.
@@ -707,16 +742,6 @@ func broadcastDnsLog(
 	blockCategories []string,
 	ts time.Time,
 ) {
-	// Find the teacher (created_by of the student)
-	var teacherID uuid.UUID
-	err := dbForContext(ctx).QueryRow(ctx,
-		"SELECT created_by FROM users WHERE id = $1", studentID,
-	).Scan(&teacherID)
-	if err != nil {
-		slog.Error("broadcast dns_log: failed to find teacher", "student_id", studentID, "err", err)
-		return
-	}
-
 	data := map[string]interface{}{
 		"id":         logID,
 		"device_id":  deviceID.String(),
@@ -730,10 +755,29 @@ func broadcastDnsLog(
 	if blockCategories != nil {
 		data["block_categories"] = blockCategories
 	}
-	payload := map[string]interface{}{
-		"type": "dns_log",
-		"data": data,
+	broadcastToOwningTeacher(ctx, studentID, "dns_log", data)
+}
+
+func broadcastBrowsingActivity(ctx context.Context, studentID uuid.UUID, activity BrowsingActivityEvent) {
+	broadcastToOwningTeacher(ctx, studentID, "browsing_activity", activity)
+}
+
+func broadcastToOwningTeacher(ctx context.Context, studentID uuid.UUID, eventType string, data any) {
+	// The student's created_by account is the same ownership boundary used by
+	// the existing raw DNS event. Keep semantic event delivery behind one path
+	// so a new event cannot accidentally broaden teacher visibility.
+	var teacherID uuid.UUID
+	err := dbForContext(ctx).QueryRow(ctx,
+		"SELECT created_by FROM users WHERE id = $1", studentID,
+	).Scan(&teacherID)
+	if err != nil {
+		slog.Error("broadcast event: failed to find teacher", "event_type", eventType, "student_id", studentID, "err", err)
+		return
 	}
 
+	payload := map[string]any{
+		"type": eventType,
+		"data": data,
+	}
 	GlobalHub.Broadcast(teacherID.String(), MustMarshal(payload))
 }

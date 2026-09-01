@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -10,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestBrowsingActivityMetadataValidationIsConservative(t *testing.T) {
@@ -69,10 +70,25 @@ func TestBrowsingActivityMetadataRejectsAbsurdTimestamps(t *testing.T) {
 
 func TestBrowsingActivityUpsertDeduplicatesClusterActivity(t *testing.T) {
 	var statements []string
+	activityID := 1234
+	deviceID := uuid.New()
+	startedAt := time.Now().UTC().Truncate(time.Millisecond)
+	observedAt := startedAt.Add(3 * time.Second)
 	mock := &MockDB{
-		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
 			statements = append(statements, sql)
-			return pgconn.CommandTag{}, nil
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				*dest[0].(*int) = activityID
+				*dest[1].(*uuid.UUID) = deviceID
+				*dest[2].(*string) = "reddit.com"
+				*dest[3].(*string) = "browsing"
+				*dest[4].(*int) = 96
+				*dest[5].(*string) = "com.android.chrome"
+				*dest[6].(*time.Time) = startedAt
+				*dest[7].(*time.Time) = observedAt
+				*dest[8].(*int) = 7
+				return nil
+			}}
 		},
 	}
 	original := db.Pool
@@ -83,17 +99,27 @@ func TestBrowsingActivityUpsertDeduplicatesClusterActivity(t *testing.T) {
 		Classification:                 "browsing",
 		Confidence:                     94,
 		ForegroundPackage:              "com.android.chrome",
-		ForegroundObservedAtUnixMillis: time.Now().Add(-100 * time.Millisecond).UnixMilli(),
+		ForegroundObservedAtUnixMillis: startedAt.Add(-100 * time.Millisecond).UnixMilli(),
 		RootDomain:                     "reddit.com",
 		Site:                           "reddit.com",
-		ClusterStartedAtUnixMillis:     time.Now().UnixMilli(),
+		ClusterStartedAtUnixMillis:     startedAt.UnixMilli(),
 		DNSQueryCount:                  4,
 	}
-	if err := upsertBrowsingActivity(context.Background(), uuid.New(), metadata, time.Now().UTC()); err != nil {
+	activity, err := upsertBrowsingActivity(context.Background(), deviceID, metadata, observedAt)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(statements) != 1 || !strings.Contains(statements[0], "ON CONFLICT (device_id, site, foreground_package, started_at)") ||
-		!strings.Contains(statements[0], "GREATEST(browsing_activities.dns_query_count") {
+	updatedActivity, err := upsertBrowsingActivity(context.Background(), deviceID, metadata, observedAt.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if activity.ID != activityID || activity.DeviceID != deviceID || activity.Confidence != 96 ||
+		activity.DNSQueryCount != 7 || !activity.LastObservedAt.Equal(observedAt) || updatedActivity.ID != activity.ID {
+		t.Fatalf("upsert returned %+v, want authoritative row %d", activity, activityID)
+	}
+	if len(statements) != 2 || !strings.Contains(statements[0], "ON CONFLICT (device_id, site, foreground_package, started_at)") ||
+		!strings.Contains(statements[0], "GREATEST(browsing_activities.dns_query_count") ||
+		!strings.Contains(statements[0], "RETURNING id, device_id, site") {
 		t.Fatalf("browsing cluster upsert lost its duplicate-event guard: %q", statements)
 	}
 }
@@ -102,21 +128,58 @@ func TestBrowsingOnlyDeliveryPersistsNewClustersWithoutRawDnsRows(t *testing.T) 
 	deviceID := uuid.New()
 	studentID := uuid.New()
 	now := time.Now().UTC()
-	var statements []string
+	teacherID := uuid.New()
+	activityRows := 0
+	oldHub := GlobalHub
+	GlobalHub = NewHub()
+	t.Cleanup(func() { GlobalHub = oldHub })
+	client := &Client{TeacherID: teacherID.String(), send: make(chan []byte, 8)}
+	GlobalHub.Register(client)
+	t.Cleanup(func() { GlobalHub.Unregister(client) })
+	otherClient := &Client{TeacherID: uuid.New().String(), send: make(chan []byte, 8)}
+	GlobalHub.Register(otherClient)
+	t.Cleanup(func() { GlobalHub.Unregister(otherClient) })
 	mock := &MockDB{
-		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			if !strings.Contains(sql, "SELECT student_id, platform FROM devices") {
+		QueryRowFunc: func(_ context.Context, sql string, args ...any) pgx.Row {
+			switch {
+			case strings.Contains(sql, "SELECT student_id, platform FROM devices"):
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*uuid.UUID) = studentID
+					*dest[1].(*string) = "android"
+					return nil
+				}}
+			case strings.Contains(sql, "INSERT INTO browsing_activities"):
+				activityRows++
+				rowID := 100
+				if activityRows == 2 {
+					rowID = 101
+				}
+				if activityRows == 3 {
+					if started, ok := args[4].(time.Time); ok && started.Equal(now.Truncate(time.Millisecond)) {
+						rowID = 100
+					}
+				}
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*int) = rowID
+					*dest[1].(*uuid.UUID) = deviceID
+					*dest[2].(*string) = "reddit.com"
+					*dest[3].(*string) = "browsing"
+					*dest[4].(*int) = 94
+					*dest[5].(*string) = "com.android.chrome"
+					*dest[6].(*time.Time) = now
+					*dest[7].(*time.Time) = now.Add(3 * time.Second)
+					*dest[8].(*int) = 4
+					return nil
+				}}
+			case strings.Contains(sql, "SELECT created_by FROM users"):
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(*uuid.UUID) = teacherID
+					return nil
+				}}
+			default:
 				t.Fatalf("unexpected browsing-only query: %s", sql)
+				return &MockRow{}
 			}
-			return &MockRow{ScanFunc: func(dest ...any) error {
-				*dest[0].(*uuid.UUID) = studentID
-				*dest[1].(*string) = "android"
-				return nil
-			}}
-		},
-		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
-			statements = append(statements, sql)
-			return pgconn.NewCommandTag("INSERT 0 1"), nil
 		},
 	}
 	original := db.Pool
@@ -157,14 +220,57 @@ func TestBrowsingOnlyDeliveryPersistsNewClustersWithoutRawDnsRows(t *testing.T) 
 		t.Fatalf("browsing-only retry failed: %v", err)
 	}
 
-	if len(statements) != 3 {
-		t.Fatalf("browsing upserts = %d, want two clusters plus one idempotent retry", len(statements))
+	if activityRows != 3 {
+		t.Fatalf("browsing upserts = %d, want two clusters plus one idempotent retry", activityRows)
 	}
-	for _, statement := range statements {
-		if strings.Contains(statement, "INSERT INTO dns_logs") ||
-			!strings.Contains(statement, "INSERT INTO browsing_activities") ||
-			!strings.Contains(statement, "ON CONFLICT (device_id, site, foreground_package, started_at)") {
-			t.Fatalf("browsing-only delivery did not use idempotent activity upsert: %s", statement)
+	if len(client.send) != 3 {
+		t.Fatalf("browsing activity broadcasts = %d, want one per successful upsert", len(client.send))
+	}
+	if len(otherClient.send) != 0 {
+		t.Fatal("browsing activity was broadcast to a non-owning teacher")
+	}
+	var payloads []struct {
+		Type string `json:"type"`
+		Data struct {
+			ID                int       `json:"id"`
+			DeviceID          string    `json:"device_id"`
+			Site              string    `json:"site"`
+			Classification    string    `json:"classification"`
+			Confidence        int       `json:"confidence"`
+			ForegroundPackage string    `json:"foreground_package"`
+			StartedAt         time.Time `json:"started_at"`
+			LastObservedAt    time.Time `json:"last_observed_at"`
+			DNSQueryCount     int       `json:"dns_query_count"`
+		} `json:"data"`
+	}
+	for range 3 {
+		var payload struct {
+			Type string `json:"type"`
+			Data struct {
+				ID                int       `json:"id"`
+				DeviceID          string    `json:"device_id"`
+				Site              string    `json:"site"`
+				Classification    string    `json:"classification"`
+				Confidence        int       `json:"confidence"`
+				ForegroundPackage string    `json:"foreground_package"`
+				StartedAt         time.Time `json:"started_at"`
+				LastObservedAt    time.Time `json:"last_observed_at"`
+				DNSQueryCount     int       `json:"dns_query_count"`
+			} `json:"data"`
 		}
+		if err := json.Unmarshal(<-client.send, &payload); err != nil {
+			t.Fatalf("decode browsing activity event: %v", err)
+		}
+		payloads = append(payloads, payload)
+	}
+	if got := []int{payloads[0].Data.ID, payloads[1].Data.ID, payloads[2].Data.ID}; !reflect.DeepEqual(got, []int{100, 101, 100}) {
+		t.Fatalf("browsing activity IDs = %v, want [100 101 100]", got)
+	}
+	payload := payloads[0]
+	if payload.Type != "browsing_activity" || payload.Data.DeviceID != deviceID.String() ||
+		payload.Data.Site != "reddit.com" || payload.Data.Classification != "browsing" ||
+		payload.Data.Confidence != 94 || payload.Data.ForegroundPackage != "com.android.chrome" ||
+		payload.Data.DNSQueryCount != 4 || payload.Data.StartedAt.IsZero() || payload.Data.LastObservedAt.IsZero() {
+		t.Fatalf("unexpected browsing activity event: %+v", payload)
 	}
 }
