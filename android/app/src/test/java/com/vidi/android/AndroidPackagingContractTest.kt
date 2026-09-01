@@ -28,7 +28,10 @@ class AndroidPackagingContractTest {
     fun manifestUsesNarrowBrowserPackageVisibilityWithoutBroadInventoryAccess() {
         val manifest = appFile("src/main/AndroidManifest.xml").readText()
 
-        assertTrue(manifest.contains("android.intent.category.APP_BROWSER"))
+        assertTrue(manifest.contains("android.intent.action.VIEW"))
+        assertTrue(manifest.contains("android.intent.category.BROWSABLE"))
+        assertTrue(manifest.contains("android:scheme=\"http\""))
+        assertTrue(manifest.contains("android:scheme=\"https\""))
         assertFalse(manifest.contains("android.permission.QUERY_ALL_PACKAGES"))
         assertFalse(manifest.contains("QUERY_ALL_PACKAGES"))
     }
@@ -42,9 +45,16 @@ class AndroidPackagingContractTest {
             "src/main/java/com/vidi/android/worker/VidiVpnService.kt",
         ).readText()
 
-        assertTrue(registry.contains("Intent.makeMainSelectorActivity"))
-        assertTrue(registry.contains("Intent.CATEGORY_APP_BROWSER"))
-        assertTrue(registry.contains("PackageManager.ResolveInfoFlags.of(0L)"))
+        assertTrue(registry.contains("Intent.ACTION_VIEW"))
+        assertTrue(registry.contains("Intent.CATEGORY_BROWSABLE"))
+        assertTrue(registry.contains("PackageManager.MATCH_ALL.toLong()"))
+        assertTrue(registry.contains("packageManager.queryIntentActivities"))
+        assertTrue(registry.contains("PackageManager.ResolveInfoFlags.of(probe.flags)"))
+        assertTrue(registry.contains("probe.toIntent()"))
+        assertTrue(registry.contains("Uri.parse(uri)"))
+        assertFalse(registry.contains("getInstalledApplications"))
+        assertFalse(registry.contains("getInstalledPackages"))
+        assertFalse(registry.contains("com.vivaldi.browser"))
         assertTrue(service.contains("registerBrowserPackageReceiver()"))
         assertTrue(service.contains("refreshBrowserPackagesAsync()"))
         assertTrue(service.contains("unregisterBrowserPackageReceiver()"))
