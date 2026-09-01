@@ -13,6 +13,26 @@ internal data class AppBlockDecision(
     val reason: String? = null,
 )
 
+/**
+ * Applies the local developer override only at the final enforcement layer.
+ * The policy engine still evaluates the complete downloaded policy normally.
+ */
+internal object BlockingBypassPolicy {
+    fun finalAppBlockDecision(
+        decision: AppBlockDecision,
+        bypassBlocking: Boolean,
+    ): AppBlockDecision = if (bypassBlocking) {
+        AppBlockDecision(blocked = false)
+    } else {
+        decision
+    }
+
+    fun shouldSuppressNotification(
+        shouldSuppress: Boolean,
+        bypassBlocking: Boolean,
+    ): Boolean = shouldSuppress && !bypassBlocking
+}
+
 internal object AppBlockPolicyEngine {
     fun evaluate(
         policy: AppBlockPolicy,

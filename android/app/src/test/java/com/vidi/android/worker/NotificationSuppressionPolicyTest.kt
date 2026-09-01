@@ -34,6 +34,33 @@ class NotificationSuppressionPolicyTest {
     }
 
     @Test
+    fun blockedPackageIsKeptWhenBypassIsOn() {
+        val policy = policy(
+            AppBlockAppPolicy(
+                package_name = blockedPackage,
+                always_block = true,
+            ),
+        )
+
+        assertFalse(
+            NotificationSuppressionPolicy(vidiPackage) {
+                NotificationSuppressionState(policy, trustedNow, bypassBlocking = true)
+            }.shouldSuppressNotification(blockedPackage),
+        )
+    }
+
+    @Test
+    fun notificationSuppressionRemainsActiveWhenBypassIsOff() {
+        assertTrue(BlockingBypassPolicy.shouldSuppressNotification(true, false))
+    }
+
+    @Test
+    fun noMatchingNotificationIsKeptWhenBypassIsOnOrOff() {
+        assertFalse(BlockingBypassPolicy.shouldSuppressNotification(false, true))
+        assertFalse(BlockingBypassPolicy.shouldSuppressNotification(false, false))
+    }
+
+    @Test
     fun allowedPackageIsKept() {
         val policy = policy(
             AppBlockAppPolicy(

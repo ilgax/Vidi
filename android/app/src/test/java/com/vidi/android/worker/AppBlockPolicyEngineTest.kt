@@ -17,6 +17,32 @@ class AppBlockPolicyEngineTest {
     private fun trusted(at: String) = TrustedPolicyTime.Available(Instant.parse(at))
 
     @Test
+    fun bypassAllowsANormallyBlockedAppAtTheFinalEnforcementLayer() {
+        val policy = AppBlockPolicy(
+            school_timezone = "UTC",
+            apps = listOf(AppBlockAppPolicy(package_name = packageName, always_block = true)),
+        )
+        val policyDecision = AppBlockPolicyEngine.evaluate(
+            policy,
+            packageName,
+            trusted("2026-01-01T12:00:00Z"),
+        )
+
+        assertTrue(policyDecision.blocked)
+        assertFalse(BlockingBypassPolicy.finalAppBlockDecision(policyDecision, true).blocked)
+    }
+
+    @Test
+    fun appBlockingRemainsEnforcedWhenBypassIsOff() {
+        val blocked = AppBlockDecision(blocked = true, reason = "always_blocked")
+
+        assertEquals(
+            blocked,
+            BlockingBypassPolicy.finalAppBlockDecision(blocked, false),
+        )
+    }
+
+    @Test
     fun precedenceIsTemporaryThenAlwaysThenCurfewThenQuota() {
         val policy = AppBlockPolicy(
             school_timezone = "UTC",

@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -86,6 +87,9 @@ private object DiagnosticText {
     const val consoleTitle = "Vidi Developer Console"
     const val devModeTitle = "Dev Mode"
     const val devModeSubtitle = "Bypass Vidi VPN and suppress scoring alerts"
+    const val bypassBlockingTitle = "Bypass blocking"
+    const val bypassBlockingSubtitle =
+        "Temporarily disables app and notification blocking on this device."
     const val stealthModeTitle = "Stealth Mode"
     const val stealthModeSubtitle = "Exclude selected apps from DNS monitoring and screen-time"
     const val hiddenAppsLabel = "Hidden apps"
@@ -539,6 +543,7 @@ class DiagnosticActivity : ComponentActivity() {
         val deviceStore = remember { DeviceStore(this@DiagnosticActivity) }
         // Read persisted state
         var devMode by remember { mutableStateOf(false) }
+        var bypassBlocking by remember { mutableStateOf(false) }
         var stealthMode by remember { mutableStateOf(false) }
         var hiddenPackages by remember { mutableStateOf<Set<String>>(emptySet()) }
         var initialized by remember { mutableStateOf(false) }
@@ -546,6 +551,7 @@ class DiagnosticActivity : ComponentActivity() {
         // Sync from DataStore on first load
         LaunchedEffect(Unit) {
             devMode = deviceStore.devModeFlow.first()
+            bypassBlocking = deviceStore.bypassBlockingFlow.first()
             stealthMode = deviceStore.stealthModeFlow.first()
             hiddenPackages = deviceStore.hiddenScreenTimePackagesFlow.first()
             initialized = true
@@ -692,6 +698,62 @@ class DiagnosticActivity : ComponentActivity() {
                     }
                 }
 
+                // Local developer-only enforcement override
+                DevCard(
+                    title = DiagnosticText.bypassBlockingTitle,
+                    subtitle = DiagnosticText.bypassBlockingSubtitle,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                if (bypassBlocking) {
+                                    "ACTIVE - enforcement bypassed"
+                                } else {
+                                    "INACTIVE - blocking enforced"
+                                },
+                                color = if (bypassBlocking) AccentGreen else TextMuted,
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        Switch(
+                            checked = bypassBlocking,
+                            onCheckedChange = { newValue ->
+                                if (!isLoading) {
+                                    scope.launch {
+                                        isLoading = true
+                                        statusMessage = ""
+                                        try {
+                                            deviceStore.saveBypassBlocking(newValue)
+                                            bypassBlocking = newValue
+                                            statusMessage = if (newValue) {
+                                                "OK App and notification blocking bypassed"
+                                            } else {
+                                                "OK App and notification blocking restored"
+                                            }
+                                        } catch (e: Exception) {
+                                            statusMessage =
+                                                "ERROR Could not save bypass: ${e.message ?: "unknown"}"
+                                        } finally {
+                                            isLoading = false
+                                        }
+                                    }
+                                }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = AccentGreen,
+                                checkedTrackColor = AccentGreen.copy(alpha = 0.3f),
+                                uncheckedThumbColor = TextMuted,
+                                uncheckedTrackColor = TextMuted.copy(alpha = 0.2f)
+                            )
+                        )
+                    }
+                }
+
                 // Stealth Mode card
                 DevCard(
                     title = DiagnosticText.stealthModeTitle,
@@ -812,42 +874,98 @@ class DiagnosticActivity : ComponentActivity() {
         hiddenPackages: Set<String>,
         onToggle: (packageName: String, checked: Boolean) -> Unit,
     ) {
-        val apps = remember {
+        var searchQuery by remember { mutableStateOf("") }
+        val allApps = remember {
             packageManager.getInstalledApplications(0)
                 .filter { it.packageName.isNotBlank() && it.packageName != packageName }
-                .sortedBy { appLabelFor(it.packageName).lowercase() }
+                .map { app ->
+                    StealthAppOption(
+                        packageName = app.packageName,
+                        displayName = appLabelFor(app.packageName),
+                    )
+                }
+                .sortedBy { it.displayName.lowercase() }
         }
-        LazyColumn(modifier = Modifier.fillMaxWidth().height(280.dp)) {
-            items(apps, key = { it.packageName }) { app ->
-                val hidden = app.packageName in hiddenPackages
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
+        val apps = remember(allApps, searchQuery) {
+            StealthAppPickerPolicy.filter(allApps, searchQuery)
+        }
+
+        BasicTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .background(Color(0xFF0D1526), RoundedCornerShape(6.dp))
+                .border(1.dp, TextMuted, RoundedCornerShape(6.dp))
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            singleLine = true,
+            textStyle = TextStyle(
+                color = TextPrim,
+                fontSize = 13.sp,
+                fontFamily = FontFamily.Monospace,
+            ),
+            cursorBrush = SolidColor(AccentBlue),
+            decorationBox = { innerTextField ->
+                Box {
+                    if (searchQuery.isEmpty()) {
                         Text(
-                            appLabelFor(app.packageName),
-                            color = TextPrim,
-                            fontSize = 13.sp,
-                            maxLines = 1
-                        )
-                        Text(
-                            app.packageName,
+                            "Search by app name or package",
                             color = TextMuted,
-                            fontSize = 10.sp,
+                            fontSize = 13.sp,
                             fontFamily = FontFamily.Monospace,
-                            maxLines = 1
                         )
                     }
-                    Checkbox(
-                        checked = hidden,
-                        onCheckedChange = { checked -> onToggle(app.packageName, checked) },
-                        colors = CheckboxDefaults.colors(
-                            checkedColor = AccentGreen,
-                            uncheckedColor = TextMuted
+                    innerTextField()
+                }
+            },
+        )
+
+        if (apps.isEmpty()) {
+            Text(
+                if (searchQuery.isBlank()) {
+                    "No installed apps found."
+                } else {
+                    "No installed apps match this search."
+                },
+                color = TextMuted,
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier.padding(vertical = 16.dp),
+            )
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxWidth().height(280.dp)) {
+                items(apps, key = { it.packageName }) { app ->
+                    val hidden = app.packageName in hiddenPackages
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                app.displayName,
+                                color = TextPrim,
+                                fontSize = 13.sp,
+                                maxLines = 1
+                            )
+                            Text(
+                                app.packageName,
+                                color = TextMuted,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1
+                            )
+                        }
+                        Checkbox(
+                            checked = hidden,
+                            onCheckedChange = { checked -> onToggle(app.packageName, checked) },
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = AccentGreen,
+                                uncheckedColor = TextMuted
+                            )
                         )
-                    )
+                    }
                 }
             }
         }
