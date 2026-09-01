@@ -25,6 +25,33 @@ class AndroidPackagingContractTest {
     }
 
     @Test
+    fun manifestUsesNarrowBrowserPackageVisibilityWithoutBroadInventoryAccess() {
+        val manifest = appFile("src/main/AndroidManifest.xml").readText()
+
+        assertTrue(manifest.contains("android.intent.category.APP_BROWSER"))
+        assertFalse(manifest.contains("android.permission.QUERY_ALL_PACKAGES"))
+        assertFalse(manifest.contains("QUERY_ALL_PACKAGES"))
+    }
+
+    @Test
+    fun browserDiscoveryUsesCategoryQueryAndServiceOwnedRefreshLifecycle() {
+        val registry = appFile(
+            "src/main/java/com/vidi/android/worker/BrowserPackageRegistry.kt",
+        ).readText()
+        val service = appFile(
+            "src/main/java/com/vidi/android/worker/VidiVpnService.kt",
+        ).readText()
+
+        assertTrue(registry.contains("Intent.makeMainSelectorActivity"))
+        assertTrue(registry.contains("Intent.CATEGORY_APP_BROWSER"))
+        assertTrue(registry.contains("PackageManager.ResolveInfoFlags.of(0L)"))
+        assertTrue(service.contains("registerBrowserPackageReceiver()"))
+        assertTrue(service.contains("refreshBrowserPackagesAsync()"))
+        assertTrue(service.contains("unregisterBrowserPackageReceiver()"))
+        assertTrue(service.contains("scope.launch(Dispatchers.IO)"))
+    }
+
+    @Test
     fun localizationUsesTurkishFallbackAndMatchingEnglishKeys() {
         val fallback = appFile("src/main/res/values/strings.xml")
         val english = appFile("src/main/res/values-en/strings.xml")
