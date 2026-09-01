@@ -127,6 +127,32 @@ class VidiDoHClientTest {
         assertNull(normalRequest?.header(VidiDoHClient.FOREGROUND_PACKAGE_HEADER))
     }
 
+    @Test
+    fun transportResetDelegatesWithoutChangingQueryBehavior() = runBlocking {
+        var resetCalls = 0
+        val client = VidiDoHClient(
+            callFactory = { request ->
+                FixedResponseCall(
+                    Response.Builder()
+                        .request(request)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(204)
+                        .message("test")
+                        .body(ByteArray(0).toResponseBody("application/dns-message".toMediaType()))
+                        .build(),
+                )
+            },
+            authHeader = { "device-id" },
+            baseUrl = "https://example.test/",
+            transportReset = { resetCalls++ },
+        )
+
+        client.resetTransport()
+
+        assertEquals(1, resetCalls)
+        assertTrue(client.query(query(), isProbe = true) is DohCallOutcome.Success)
+    }
+
     private fun browsingMetadata(site: String, observedAt: Long) = BrowserAwareDnsMetadata(
         classification = DnsTrafficClassification.BROWSING,
         confidence = 0.9,

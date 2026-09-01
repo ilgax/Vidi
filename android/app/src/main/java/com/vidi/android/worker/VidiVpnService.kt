@@ -62,12 +62,33 @@ class VidiVpnService : VpnService() {
         private val _dnsProtectionState = MutableStateFlow(DnsFailOpenController.DNS_PROTECTION_MONITORED)
         val dnsProtectionState: StateFlow<String> = _dnsProtectionState.asStateFlow()
 
+        private val monitoredDnsDiagnostics = DnsCircuitBreaker.Diagnostics(
+            state = DnsCircuitBreaker.State.MONITORED,
+            lastEligibleReason = null,
+            degradedDurationMs = null,
+        )
+
+        @Volatile
+        private var dnsDiagnosticsProvider: () -> DnsCircuitBreaker.Diagnostics = {
+            monitoredDnsDiagnostics
+        }
+
         internal fun updateDnsProtectionState(protection: String) {
             _dnsProtectionState.value = protection
         }
 
+        internal fun dnsProtectionDiagnostics(): DnsCircuitBreaker.Diagnostics =
+            dnsDiagnosticsProvider()
+
+        internal fun setDnsProtectionDiagnosticsProvider(
+            provider: () -> DnsCircuitBreaker.Diagnostics,
+        ) {
+            dnsDiagnosticsProvider = provider
+        }
+
         internal fun resetDnsProtectionStateForNewService() {
             updateDnsProtectionState(DnsFailOpenController.DNS_PROTECTION_MONITORED)
+            setDnsProtectionDiagnosticsProvider { monitoredDnsDiagnostics }
         }
 
         private const val NETWORK_CHECKIN_DEBOUNCE_MS = 30_000L
@@ -154,6 +175,7 @@ class VidiVpnService : VpnService() {
                 callFactory = { ApiClient.dnsDoHClient.newCall(it) },
                 authHeader = { cachedDeviceId },
                 browserAwareDnsMetadata = browserAwareDnsClassifier::observe,
+                transportReset = { ApiClient.dnsDoHClient.connectionPool.evictAll() },
             ),
             fallbackResolver = dnsFallbackResolver,
             networkProvider = UnderlyingNetworkTracker(connectivityManagerForController),
@@ -191,6 +213,7 @@ class VidiVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         resetDnsProtectionStateForNewService()
+        setDnsProtectionDiagnosticsProvider { dnsFailOpenController.diagnostics() }
         createNotificationChannel()
         scope.launch {
             deviceStore.deviceIdFlow.collect { cachedDeviceId = it }

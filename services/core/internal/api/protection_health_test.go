@@ -439,6 +439,55 @@ func TestProtectionHealthDNSPprotectionOptionalForOldClients(t *testing.T) {
 	}
 }
 
+func TestProtectionHealthAcceptsCoarseDNSDegradedDiagnostics(t *testing.T) {
+	duration := int64(10 * time.Minute / time.Millisecond)
+	health := healthyProtection()
+	health.DNSProtection = dnsProtectionDegraded
+	health.DNSProtectionDegradedReason = "read_timeout"
+	health.DNSProtectionDegradedDurationMS = &duration
+
+	if err := health.normalize(); err != nil {
+		t.Fatalf("valid DNS degraded diagnostics must normalize, got %v", err)
+	}
+	if health.Overall != "degraded" {
+		t.Fatalf("degraded DNS diagnostics must remain degraded, got %s", health.Overall)
+	}
+}
+
+func TestProtectionHealthRejectsDNSDiagnosticsOutsideDegradedState(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*ProtectionHealth)
+	}{
+		{name: "reason", mutate: func(h *ProtectionHealth) {
+			h.DNSProtectionDegradedReason = "read_timeout"
+		}},
+		{name: "duration", mutate: func(h *ProtectionHealth) {
+			duration := int64(1)
+			h.DNSProtectionDegradedDurationMS = &duration
+		}},
+		{name: "negative duration", mutate: func(h *ProtectionHealth) {
+			h.DNSProtection = dnsProtectionDegraded
+			duration := int64(-1)
+			h.DNSProtectionDegradedDurationMS = &duration
+		}},
+		{name: "unknown reason", mutate: func(h *ProtectionHealth) {
+			h.DNSProtection = dnsProtectionDegraded
+			h.DNSProtectionDegradedReason = "student.example"
+		}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			health := healthyProtection()
+			tc.mutate(&health)
+			if err := health.normalize(); err == nil {
+				t.Fatal("expected invalid DNS degraded diagnostics")
+			}
+		})
+	}
+}
+
 // The recovery-grace expression must reference both the OLD persisted
 // dns_protection (row column) and the NEW one ($1 payload) so the four
 // heartbeat scenarios behave correctly:

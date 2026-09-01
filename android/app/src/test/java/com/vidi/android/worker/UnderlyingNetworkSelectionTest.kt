@@ -212,7 +212,9 @@ class UnderlyingNetworkSelectionTest {
         breaker.onUserVidiOutcome(eligible)
         clock.advance(500)
         breaker.onUserVidiOutcome(eligible)
-        clock.advance(10_000)
+        clock.advance(500)
+        breaker.onUserVidiOutcome(eligible)
+        clock.advance(13_500)
         breaker.onUserVidiOutcome(eligible)
         assertEquals(DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
     }
