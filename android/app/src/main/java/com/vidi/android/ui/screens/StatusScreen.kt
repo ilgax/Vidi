@@ -189,8 +189,7 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == android.app.Activity.RESULT_OK) {
-            val intent = Intent(context, VidiVpnService::class.java)
-            ContextCompat.startForegroundService(context, intent)
+            VidiVpnService.startMonitoring(context)
             Toast.makeText(context, context.getString(R.string.monitoring_starting), Toast.LENGTH_SHORT).show()
         } else {
             Toast.makeText(
@@ -217,8 +216,7 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
             if (vpnIntent != null) {
                 vpnConsentLauncher.launch(vpnIntent)
             } else {
-                val intent = Intent(context, VidiVpnService::class.java)
-                ContextCompat.startForegroundService(context, intent)
+                VidiVpnService.startMonitoring(context)
                 Toast.makeText(
                     context,
                     context.getString(R.string.monitoring_starting),
@@ -523,8 +521,7 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
                         if (vpnIntent != null) {
                             vpnConsentLauncher.launch(vpnIntent)
                         } else {
-                            val intent = Intent(context, VidiVpnService::class.java)
-                            ContextCompat.startForegroundService(context, intent)
+                            VidiVpnService.startMonitoring(context)
                             Toast.makeText(
                                 context,
                                 context.getString(R.string.monitoring_starting),

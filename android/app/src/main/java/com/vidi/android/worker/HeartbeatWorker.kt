@@ -2,6 +2,7 @@ package com.vidi.android.worker
 
 import android.content.Context
 import android.content.Intent
+import android.net.VpnService
 import android.os.Build
 import android.util.Log
 import android.os.UserManager
@@ -62,10 +63,32 @@ class HeartbeatWorker(
         
         if (deviceId.isNullOrEmpty()) {
             MandatoryUpdatePolicyChecker.clearForUnenrollment(applicationContext)
+            VidiVpnService.markMonitoringNotExpected(applicationContext)
             Log.w("HeartbeatWorker", "No device ID, skipping checkin")
             return Result.failure()
         }
         ApiClient.updateDeviceId(deviceId)
+
+        val monitoringExpected = VpnMonitoringExpectation.isExpected(applicationContext) &&
+            !deviceStore.devModeFlow.first()
+        val vpnConsentGranted = if (monitoringExpected) {
+            runCatching { VpnService.prepare(applicationContext) == null }
+                .getOrElse {
+                    Log.w("HeartbeatWorker", "Could not check VPN consent", it)
+                    false
+                }
+        } else {
+            false
+        }
+        VidiVpnService.recoverIfNeeded(
+            context = applicationContext,
+            snapshot = VpnRecoverySnapshot(
+                enrolled = true,
+                monitoringExpected = monitoringExpected,
+                vpnConsentGranted = vpnConsentGranted,
+                vpnActive = VidiVpnService.connectionState.value,
+            ),
+        )
 
         return try {
             val pushToken = deviceStore.pushTokenFlow.first()
@@ -171,6 +194,7 @@ class HeartbeatWorker(
                             WorkManager.getInstance(context).cancelUniqueWork(MANUAL_WORK_NAME)
                         },
                         stopVpn = {
+                            VidiVpnService.markMonitoringNotExpected(context)
                             context.stopService(Intent(context, VidiVpnService::class.java))
                         }
                     ).run()

@@ -33,6 +33,18 @@ class BootCompletedReceiverTest {
     }
 
     @Test
+    fun intentionallyStoppedMonitoringDoesNotStartAtBoot() {
+        assertEquals(
+            BootRecoveryAction.NOOP,
+            bootRecoveryAction(
+                enrolled = true,
+                vpnConsentGranted = true,
+                monitoringExpected = false,
+            ),
+        )
+    }
+
+    @Test
     fun bootLockRecoveryUsesSharedSnapshotPolicy() {
         val now = ZonedDateTime.parse("2026-08-02T12:00:00Z")
 

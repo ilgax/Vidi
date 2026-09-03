@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.VpnService
 import android.util.Log
-import androidx.core.content.ContextCompat
 import com.vidi.android.StartupLockAction
 import com.vidi.android.R
 import com.vidi.android.data.local.DeviceStore
@@ -28,8 +27,9 @@ internal enum class BootRecoveryAction {
 internal fun bootRecoveryAction(
     enrolled: Boolean,
     vpnConsentGranted: Boolean,
+    monitoringExpected: Boolean = true,
 ): BootRecoveryAction = when {
-    !enrolled -> BootRecoveryAction.NOOP
+    !enrolled || !monitoringExpected -> BootRecoveryAction.NOOP
     !vpnConsentGranted -> BootRecoveryAction.REPAIR_VPN_CONSENT
     else -> BootRecoveryAction.START_MONITORING
 }
@@ -80,13 +80,16 @@ class BootCompletedReceiver : BroadcastReceiver() {
             MandatoryUpdateNotification.cancel(context)
             return
         }
+        val monitoringExpected = VpnMonitoringExpectation.isExpected(context) &&
+            !deviceStore.devModeFlow.first()
+        if (!monitoringExpected) return
         val vpnConsentGranted = runCatching { VpnService.prepare(context) == null }
             .getOrElse {
                 Log.w("BootCompletedReceiver", "Could not check VPN consent", it)
                 false
             }
 
-        when (bootRecoveryAction(enrolled, vpnConsentGranted)) {
+        when (bootRecoveryAction(enrolled, vpnConsentGranted, monitoringExpected)) {
             BootRecoveryAction.NOOP -> return
             BootRecoveryAction.REPAIR_VPN_CONSENT -> {
                 VidiVpnService.showRepairNotification(
@@ -100,10 +103,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
 
         HeartbeatWorker.triggerNow(context)
         try {
-            ContextCompat.startForegroundService(
-                context,
-                Intent(context, VidiVpnService::class.java),
-            )
+            VidiVpnService.startMonitoring(context)
         } catch (exception: RuntimeException) {
             Log.w("BootCompletedReceiver", "Android restricted VPN recovery", exception)
             VidiVpnService.showRepairNotification(

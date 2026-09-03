@@ -96,6 +96,8 @@ internal class VpnTunnelRuntime(
     private var writer: TunnelWriter? = null
     private var readerStream: FileInputStream? = null
     private val ioLock = Any()
+    @Volatile
+    private var closedFlag = false
 
     private val workerJobs = mutableListOf<Job>()
     private var readerJob: Job? = null
@@ -116,7 +118,7 @@ internal class VpnTunnelRuntime(
 
     val isChannelClosedForSend: Boolean get() = channel.isClosedForSend
 
-    val isClosed: Boolean get() = fd.isClosed
+    val isClosed: Boolean get() = closedFlag || fd.isClosed
 
     /** The generation-owned writer instance, for test observation. */
     fun currentWriter(): TunnelWriter? = writer
@@ -153,9 +155,10 @@ internal class VpnTunnelRuntime(
      * resources — use VpnLifecycleController.stopService for that.
      */
     fun close() {
-        if (fd.isClosed) return
-        fd.close()
+        if (closedFlag) return
+        closedFlag = true
         active = false
+        fd.close()
         synchronized(ioLock) {
             writer?.close()
             runCatching { readerStream?.close() }
@@ -173,8 +176,9 @@ internal class VpnTunnelRuntime(
  * Owns the split between service-lifetime and tunnel-lifetime resources for
  * VidiVpnService.
  *
- * Service lifetime  — created once in onCreate, torn down only by the final
- * stop (STOP intent, onRevoke, onDestroy):
+ * Service lifetime  — created once in onCreate, torn down only by a final
+ * stop (STOP intent or onDestroy). onRevoke keeps the service lifetime alive
+ * so the monitoring VPN can be restored after the system disconnects it:
  *
  *   - the service CoroutineScope (device flows, user-switch receiver jobs,
  *     app-block monitor)
@@ -195,6 +199,8 @@ internal class VpnLifecycleController(
         VpnTunnelRuntime(fd, scopeFactory())
     },
 ) {
+    private val runtimeLock = Any()
+
     @Volatile
     private var runtime: VpnTunnelRuntime? = null
 
@@ -213,21 +219,38 @@ internal class VpnLifecycleController(
      * before a new generation takes over.
      */
     fun newTunnel(fd: TunnelFd): VpnTunnelRuntime {
-        require(!serviceStopped) { "cannot create a tunnel after the service was stopped" }
-        val existing = runtime
-        if (existing != null) {
-            if (existing.active) {
-                error("a tunnel is already active; call stopTunnel() before creating another")
+        return synchronized(runtimeLock) {
+            require(!serviceStopped) { "cannot create a tunnel after the service was stopped" }
+            val existing = runtime
+            if (existing != null) {
+                if (existing.active) {
+                    error("a tunnel is already active; call stopTunnel() before creating another")
+                }
+                existing.close()
             }
-            existing.close()
+            runtimeFactory(fd).also { runtime = it }
         }
-        return runtimeFactory(fd).also { runtime = it }
     }
 
     /** Tears down the current tunnel only. Service-lifetime state survives. */
     fun stopTunnel() {
-        runtime?.close()
-        runtime = null
+        synchronized(runtimeLock) {
+            runtime?.close()
+            runtime = null
+        }
+    }
+
+    /**
+     * Stops [candidate] only when it is still the active generation. A reader
+     * from an older generation must never tear down a newer replacement.
+     */
+    fun stopTunnelIfCurrent(candidate: VpnTunnelRuntime): Boolean {
+        return synchronized(runtimeLock) {
+            if (runtime !== candidate) return@synchronized false
+            candidate.close()
+            runtime = null
+            true
+        }
     }
 
     /** The RESTART path: replace the tunnel, keep the service alive. */
@@ -238,7 +261,10 @@ internal class VpnLifecycleController(
 
     /** Final shutdown. Marks the service stopped; no tunnel can follow. */
     fun stopService() {
-        stopTunnel()
-        serviceStopped = true
+        synchronized(runtimeLock) {
+            runtime?.close()
+            runtime = null
+            serviceStopped = true
+        }
     }
 }
