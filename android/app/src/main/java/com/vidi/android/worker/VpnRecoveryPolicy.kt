@@ -69,11 +69,12 @@ internal class VpnRecoveryCoordinator(
 
     /** Records a failed service/tunnel establishment and advances backoff. */
     @Synchronized
-    fun recordFailure(nowMs: Long) {
+    fun recordFailure(nowMs: Long): Long {
         attemptLeaseUntilMs = 0L
         val delay = backoffDelaysMs.getOrElse(failureCount) { backoffDelaysMs.lastOrNull() ?: 0L }
         failureCount += 1
         nextAttemptAtMs = nowMs + delay
+        return delay
     }
 
     /** A real established tunnel clears all retry and notification suppression state. */
@@ -98,9 +99,15 @@ internal class VpnRecoveryCoordinator(
         repairNotificationShown = false
     }
 
-    /** Returns true once per degraded episode, preventing notification spam. */
+    /**
+     * Returns true once per degraded episode for transient failures. Consent
+     * repair is deliberately re-presentable after the user dismisses it.
+     * NotificationCompat's existing same-ID/only-alert-once behavior prevents
+     * repeated alert sounds while the entry point remains visible.
+     */
     @Synchronized
-    fun shouldShowRepairNotification(): Boolean {
+    fun shouldShowRepairNotification(consentRequired: Boolean = false): Boolean {
+        if (consentRequired) return true
         if (repairNotificationShown) return false
         repairNotificationShown = true
         return true

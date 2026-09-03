@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.TimeUnit
 
 class VpnRecoveryPolicyTest {
     private fun snapshot(
@@ -123,6 +124,35 @@ class VpnRecoveryPolicyTest {
     }
 
     @Test
+    fun failedAttemptReturnsDelayForDurableFutureRetry() {
+        val coordinator = VpnRecoveryCoordinator()
+
+        assertEquals(
+            VpnRecoveryAction.START_SERVICE,
+            coordinator.requestWatchdogRecovery(snapshot(), nowMs = 0L),
+        )
+        assertEquals(2_000L, coordinator.recordFailure(nowMs = 0L))
+        assertEquals(
+            VpnRecoveryAction.NONE,
+            coordinator.requestWatchdogRecovery(snapshot(), nowMs = 1_999L),
+        )
+        assertEquals(
+            VpnRecoveryAction.START_SERVICE,
+            coordinator.requestWatchdogRecovery(snapshot(), nowMs = 2_000L),
+        )
+    }
+
+    @Test
+    fun durableRetryRequestUsesTheReturnedFutureDelay() {
+        val request = VpnRecoveryWorker.requestForDelay(2_000L)
+
+        assertEquals(
+            TimeUnit.SECONDS.toMillis(2),
+            request.workSpec.initialDelay,
+        )
+    }
+
+    @Test
     fun successfulEstablishmentResetsBackoffAndAllowsImmediateRecovery() {
         val coordinator = VpnRecoveryCoordinator()
 
@@ -134,6 +164,16 @@ class VpnRecoveryPolicyTest {
             VpnRecoveryAction.START_SERVICE,
             coordinator.requestWatchdogRecovery(snapshot(), nowMs = 1L),
         )
+    }
+
+    @Test
+    fun consentRepairCanBeShownAgainAfterItWasDismissed() {
+        val coordinator = VpnRecoveryCoordinator()
+
+        assertTrue(coordinator.shouldShowRepairNotification(consentRequired = true))
+        assertTrue(coordinator.shouldShowRepairNotification(consentRequired = true))
+        assertTrue(coordinator.shouldShowRepairNotification())
+        assertFalse(coordinator.shouldShowRepairNotification())
     }
 
     @Test

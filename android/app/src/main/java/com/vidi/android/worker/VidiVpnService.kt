@@ -44,8 +44,8 @@ internal fun runVpnRevokeActions(
     showRepairNotification: () -> Unit,
 ) {
     stopVpn()
-    scheduleHeartbeat()
     scheduleRecovery()
+    scheduleHeartbeat()
     showRepairNotification()
 }
 
@@ -133,6 +133,7 @@ class VidiVpnService : VpnService() {
 
         internal fun markMonitoringNotExpected(context: Context) {
             VpnMonitoringExpectation.setExpected(context, false)
+            VpnRecoveryWorker.cancel(context)
             recoveryCoordinator.cancelAutomaticRecovery()
             promptRecoveryRunnable?.let(recoveryHandler::removeCallbacks)
             promptRecoveryRunnable = null
@@ -193,10 +194,7 @@ class VidiVpnService : VpnService() {
             }
             when (action) {
                 VpnRecoveryAction.NONE -> Unit
-                VpnRecoveryAction.SHOW_REPAIR -> showRepairNotificationOnce(
-                    context,
-                    R.string.vpn_repair_notification_consent_text,
-                )
+                VpnRecoveryAction.SHOW_REPAIR -> showConsentRepairNotification(context)
                 VpnRecoveryAction.START_SERVICE -> try {
                     if (VpnMonitoringExpectation.isExpected(context)) {
                         ContextCompat.startForegroundService(
@@ -205,7 +203,8 @@ class VidiVpnService : VpnService() {
                         )
                     }
                 } catch (exception: RuntimeException) {
-                    recoveryCoordinator.recordFailure(now)
+                    val delay = recoveryCoordinator.recordFailure(now)
+                    VpnRecoveryWorker.schedule(context, delay)
                     Log.w("VidiVpn", "Android restricted VPN recovery", exception)
                     showRepairNotificationOnce(
                         context,
@@ -228,21 +227,32 @@ class VidiVpnService : VpnService() {
             }
         }
 
+        private fun showConsentRepairNotification(context: Context) {
+            if (recoveryCoordinator.shouldShowRepairNotification(consentRequired = true)) {
+                showRepairNotification(
+                    context,
+                    R.string.vpn_repair_notification_consent_text,
+                )
+            }
+        }
+
         internal fun onEstablishmentFailure(context: Context) {
             val now = SystemClock.elapsedRealtime()
-            recoveryCoordinator.recordFailure(now)
-            showRepairNotificationOnce(
-                context,
-                if (vpnConsentGranted(context)) {
-                    R.string.vpn_repair_notification_restricted_text
-                } else {
-                    R.string.vpn_repair_notification_consent_text
-                },
-            )
+            val delay = recoveryCoordinator.recordFailure(now)
+            VpnRecoveryWorker.schedule(context, delay)
+            if (vpnConsentGranted(context)) {
+                showRepairNotificationOnce(
+                    context,
+                    R.string.vpn_repair_notification_restricted_text,
+                )
+            } else {
+                showConsentRepairNotification(context)
+            }
             HeartbeatWorker.triggerNow(context.applicationContext)
         }
 
         internal fun onEstablishmentSuccess(context: Context) {
+            VpnRecoveryWorker.cancel(context)
             recoveryCoordinator.recordSuccessfulEstablishment()
             _connectionState.value = true
             (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)

@@ -5,7 +5,7 @@ import org.junit.Test
 
 class VpnRevokeOrderingTest {
     @Test
-    fun stopPrecedesHeartbeatAndRepairNotification() {
+    fun recoveryIsPendingBeforeHeartbeatAndRepairNotification() {
         val actions = mutableListOf<String>()
 
         runVpnRevokeActions(
@@ -15,6 +15,6 @@ class VpnRevokeOrderingTest {
             showRepairNotification = { actions += "notify" },
         )
 
-        assertEquals(listOf("stop", "heartbeat", "recovery", "notify"), actions)
+        assertEquals(listOf("stop", "recovery", "heartbeat", "notify"), actions)
     }
 }
