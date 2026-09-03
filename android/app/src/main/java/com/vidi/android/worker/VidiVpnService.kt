@@ -13,6 +13,8 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.vidi.android.BuildConfig
@@ -38,9 +40,18 @@ import kotlinx.coroutines.flow.asStateFlow
 internal fun runVpnRevokeActions(
     stopVpn: () -> Unit,
     scheduleHeartbeat: () -> Unit,
+    scheduleRecovery: () -> Unit,
     showRepairNotification: () -> Unit,
+    finalShutdown: Boolean = false,
+    stopService: () -> Unit = {},
 ) {
+    if (finalShutdown) {
+        stopVpn()
+        stopService()
+        return
+    }
     stopVpn()
+    scheduleRecovery()
     scheduleHeartbeat()
     showRepairNotification()
 }
@@ -95,6 +106,89 @@ class VidiVpnService : VpnService() {
         const val VPN_REPAIR_CHANNEL_ID = "vidi_vpn_repair"
         const val VPN_REPAIR_NOTIFICATION_ID = 99
 
+        private val recoveryCoordinator = VpnRecoveryCoordinator()
+        @Volatile
+        private var activeService: VidiVpnService? = null
+
+        /** Starts monitoring from an intentional Vidi/UI request. */
+        fun startMonitoring(context: Context) {
+            VpnMonitoringExpectation.setExpected(context, true)
+            ContextCompat.startForegroundService(
+                context.applicationContext,
+                Intent(context, VidiVpnService::class.java),
+            )
+        }
+
+        /** Restarts the tunnel from an intentional diagnostic/UI request. */
+        fun restartMonitoring(context: Context) {
+            VpnMonitoringExpectation.setExpected(context, true)
+            ContextCompat.startForegroundService(
+                context.applicationContext,
+                Intent(context, VidiVpnService::class.java).apply { action = "RESTART" },
+            )
+        }
+
+        /** Explicit Vidi shutdown; this must survive future watchdog runs. */
+        fun stopMonitoring(context: Context) {
+            markMonitoringNotExpected(context)
+            context.applicationContext.startService(
+                Intent(context, VidiVpnService::class.java).apply { action = "STOP" },
+            )
+        }
+
+        internal fun markMonitoringNotExpected(context: Context) {
+            VpnMonitoringExpectation.setExpected(context, false)
+            VpnRecoveryWorker.cancel(context)
+            recoveryCoordinator.cancelAutomaticRecovery()
+            activeService?.cancelRecoveryCallbacks()
+        }
+
+        /** Called by HeartbeatWorker after it has gathered the current snapshot. */
+        internal fun recoverIfNeeded(
+            context: Context,
+            snapshot: VpnRecoverySnapshot,
+        ) {
+            activeService?.requestRecovery(snapshot, prompt = false)
+                ?: handleRecoveryWithoutLiveService(context.applicationContext, snapshot)
+        }
+
+        private fun handleRecoveryWithoutLiveService(
+            context: Context,
+            snapshot: VpnRecoverySnapshot,
+        ) {
+            if (!snapshot.enrolled || !snapshot.monitoringExpected || snapshot.vpnActive) return
+            if (!snapshot.vpnConsentGranted) {
+                showConsentRepairNotification(context)
+            } else {
+                Log.i(
+                    "VidiVpn",
+                    "No live service for VPN recovery; waiting for START_STICKY restart",
+                )
+            }
+        }
+
+        private fun vpnConsentGranted(context: Context): Boolean = runCatching {
+            VpnService.prepare(context) == null
+        }.getOrElse {
+            Log.w("VidiVpn", "Could not check VPN consent", it)
+            false
+        }
+
+        private fun showRepairNotificationOnce(context: Context, @StringRes messageRes: Int) {
+            if (recoveryCoordinator.shouldShowRepairNotification()) {
+                showRepairNotification(context, messageRes)
+            }
+        }
+
+        private fun showConsentRepairNotification(context: Context) {
+            if (recoveryCoordinator.shouldShowRepairNotification(consentRequired = true)) {
+                showRepairNotification(
+                    context,
+                    R.string.vpn_repair_notification_consent_text,
+                )
+            }
+        }
+
         fun showRepairNotification(context: Context, @StringRes messageRes: Int) {
             val manager =
                 context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -139,6 +233,11 @@ class VidiVpnService : VpnService() {
     }
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val recoveryHandler = Handler(Looper.getMainLooper())
+    @Volatile
+    private var promptRecoveryRunnable: Runnable? = null
+    @Volatile
+    private var tunnelRecoveryRunnable: Runnable? = null
     private val deviceStore by lazy { DeviceStore(this) }
     @Volatile
     private var cachedDeviceId: String? = null
@@ -175,6 +274,8 @@ class VidiVpnService : VpnService() {
     }
 
     private val lifecycle = VpnLifecycleController()
+    @Volatile
+    private var finalStopRequested = false
 
     private val connectivityManagerForController by lazy {
         getSystemService(ConnectivityManager::class.java)
@@ -226,6 +327,8 @@ class VidiVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        activeService = this
+        _connectionState.value = false
         resetDnsProtectionStateForNewService()
         setDnsProtectionDiagnosticsProvider { dnsFailOpenController.diagnostics() }
         createNotificationChannel()
@@ -248,13 +351,15 @@ class VidiVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "STOP") {
+            finalStopRequested = true
+            markMonitoringNotExpected(this)
             stopVpn()
             return START_NOT_STICKY
         }
-        if (intent?.action == "RESTART") {
-            stopTunnel()
-            startVpn()
-            return START_STICKY
+        if (!VpnMonitoringExpectation.isExpected(this)) {
+            finalStopRequested = true
+            stopVpn()
+            return START_NOT_STICKY
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -263,17 +368,156 @@ class VidiVpnService : VpnService() {
             startForeground(1, createNotification())
         }
 
-        if (intent?.action != "RESTART") {
-            dnsFailOpenController.start()
-            updateDnsProtectionState(dnsFailOpenController.currentProtection())
+        if (intent?.action == "RESTART") {
+            stopTunnel()
+            startVpn()
+            return START_STICKY
         }
+
+        dnsFailOpenController.start()
+        updateDnsProtectionState(dnsFailOpenController.currentProtection())
 
         startVpn()
         return START_STICKY
     }
 
+    /** Schedules the one delayed attempt made after a revoke/disconnect. */
+    private fun schedulePromptRecovery() {
+        if (!recoveryCoordinator.schedulePromptRecovery()) return
+        val runnable = Runnable {
+            promptRecoveryRunnable = null
+            scope.launch(Dispatchers.IO) {
+                requestRecovery(readRecoverySnapshot(), prompt = true)
+            }
+        }
+        promptRecoveryRunnable = runnable
+        recoveryHandler.postDelayed(
+            runnable,
+            VpnRecoveryCoordinator.IMMEDIATE_RECOVERY_DELAY_MS,
+        )
+    }
+
+    /**
+     * Schedules a retry on this live foreground service. WorkManager and the
+     * heartbeat can also request this path, but neither needs to start an FGS.
+     */
+    private fun scheduleTunnelRecovery(delayMs: Long) {
+        if (finalStopRequested || !VpnMonitoringExpectation.isExpected(this)) return
+        cancelScheduledTunnelRecovery()
+        val runnable = Runnable {
+            tunnelRecoveryRunnable = null
+            scope.launch(Dispatchers.IO) {
+                requestRecovery(readRecoverySnapshot(), prompt = false)
+            }
+        }
+        tunnelRecoveryRunnable = runnable
+        recoveryHandler.postDelayed(runnable, delayMs.coerceAtLeast(0L))
+    }
+
+    private fun requestRecovery(
+        snapshot: VpnRecoverySnapshot,
+        prompt: Boolean,
+    ) {
+        val now = SystemClock.elapsedRealtime()
+        val action = if (prompt) {
+            recoveryCoordinator.requestPromptRecovery(snapshot, now)
+        } else {
+            recoveryCoordinator.requestWatchdogRecovery(snapshot, now)
+        }
+        when (action) {
+            VpnRecoveryAction.NONE -> Unit
+            VpnRecoveryAction.SHOW_REPAIR -> showConsentRepairNotification(applicationContext)
+            VpnRecoveryAction.START_TUNNEL -> requestTunnelRecoveryNow()
+        }
+    }
+
+    /**
+     * Revalidates all automatic-recovery gates before entering the existing
+     * tunnel establishment path. The final active-runtime check is performed
+     * on the service handler immediately before startVpn() to prevent races.
+     */
+    private fun requestTunnelRecoveryNow() {
+        cancelScheduledTunnelRecovery()
+        scope.launch(Dispatchers.IO) {
+            val snapshot = readRecoverySnapshot()
+            when {
+                !snapshot.enrolled || !snapshot.monitoringExpected || snapshot.vpnActive -> return@launch
+                !snapshot.vpnConsentGranted -> {
+                    showConsentRepairNotification(applicationContext)
+                    return@launch
+                }
+            }
+            recoveryHandler.post {
+                if (finalStopRequested ||
+                    !VpnMonitoringExpectation.isExpected(this@VidiVpnService) ||
+                    lifecycle.serviceStopped ||
+                    lifecycle.currentRuntime()?.active == true
+                ) {
+                    return@post
+                }
+                startVpn()
+            }
+        }
+    }
+
+    private suspend fun readRecoverySnapshot(): VpnRecoverySnapshot {
+        val deviceId = deviceStore.deviceIdFlow.first()
+        val monitoringExpected = VpnMonitoringExpectation.isExpected(this) &&
+            !deviceStore.devModeFlow.first()
+        return VpnRecoverySnapshot(
+            enrolled = !deviceId.isNullOrEmpty(),
+            monitoringExpected = monitoringExpected,
+            vpnConsentGranted = if (monitoringExpected) {
+                vpnConsentGranted(this)
+            } else {
+                false
+            },
+            vpnActive = connectionState.value,
+        )
+    }
+
+    private fun cancelScheduledTunnelRecovery() {
+        tunnelRecoveryRunnable?.let(recoveryHandler::removeCallbacks)
+        tunnelRecoveryRunnable = null
+    }
+
+    private fun cancelRecoveryCallbacks() {
+        promptRecoveryRunnable?.let(recoveryHandler::removeCallbacks)
+        promptRecoveryRunnable = null
+        cancelScheduledTunnelRecovery()
+    }
+
+    private fun onEstablishmentFailure() {
+        if (vpnConsentGranted(this)) {
+            val now = SystemClock.elapsedRealtime()
+            val delay = recoveryCoordinator.recordFailure(now)
+            scheduleTunnelRecovery(delay)
+            VpnRecoveryWorker.schedule(applicationContext, delay)
+            showRepairNotificationOnce(
+                this,
+                R.string.vpn_repair_notification_restricted_text,
+            )
+        } else {
+            showConsentRepairNotification(this)
+        }
+        HeartbeatWorker.triggerNow(applicationContext)
+    }
+
+    private fun onEstablishmentSuccess() {
+        cancelScheduledTunnelRecovery()
+        VpnRecoveryWorker.cancel(this)
+        recoveryCoordinator.recordSuccessfulEstablishment()
+        _connectionState.value = true
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+            .cancel(VPN_REPAIR_NOTIFICATION_ID)
+    }
+
     private fun startVpn() {
-        if (lifecycle.currentRuntime()?.active == true) return
+        if (finalStopRequested ||
+            !VpnMonitoringExpectation.isExpected(this) ||
+            lifecycle.serviceStopped ||
+            lifecycle.currentRuntime()?.active == true
+        ) return
 
         val exclusions = StealthVpnPolicy.builderExclusions(
             stealthActive = cachedStealthActive,
@@ -286,17 +530,15 @@ class VidiVpnService : VpnService() {
         if (vpnInterface == null) {
             Log.e("VidiVpn", "VPN interface establishment returned null")
             _connectionState.value = false
-            stopVpn()
+            onEstablishmentFailure()
             return
         }
 
         val runtime = lifecycle.newTunnel(ParcelTunnelFd(vpnInterface))
         runtime.markActive()
-        _connectionState.value = true
+        onEstablishmentSuccess()
         HeartbeatWorker.triggerNow(applicationContext)
         registerUserSwitchReceiver()
-        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-            .cancel(VPN_REPAIR_NOTIFICATION_ID)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             scope.launch(Dispatchers.IO) {
@@ -363,45 +605,81 @@ class VidiVpnService : VpnService() {
         val inputStream = runtime.openReader()
         val buffer = ByteArray(VpnWorkerPolicy.READ_BUFFER_SIZE)
 
-        while (runtime.active) {
-            try {
-                val length = inputStream.read(buffer)
-                if (length <= 0) continue
-                val packet = buffer.copyOf(length)
-                when (val action = DnsPacketClassifier.classify(packet)) {
-                    is DnsPacketAction.ForwardDns -> {
-                        val browserMetadata = runCatching {
-                            DnsPacketClassifier.dnsPayload(action)
-                                ?.let(DnsQuestionNameExtractor::hostnameFromQuery)
-                                ?.let(browserAwareDnsClassifier::observe)
-                        }.getOrNull()
-                        val annotated = action.copy(browserMetadata = browserMetadata)
-                        if (!runtime.channel.trySend(annotated).isSuccess && BuildConfig.DEBUG) {
-                            Log.d("VidiVpn", "DNS queue full; dropping newest query")
-                        }
+        try {
+            while (runtime.active) {
+                val length = try {
+                    inputStream.read(buffer)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (runtime.active) {
+                        Log.e("VidiVpn", "Error reading packet", e)
+                        handleUnexpectedTunnelTermination(runtime)
                     }
-                    is DnsPacketAction.RejectTcp -> {
-                        val ihl = ipHeaderLen(packet)
-                        runtime.write(buildTcpReset(packet, ihl, srcPort(packet, ihl), dstPort(packet, ihl)))
-                    }
-                    is DnsPacketAction.RejectUdp -> {
-                        val ihl = ipHeaderLen(packet)
-                        runtime.write(buildIcmpPortUnreachable(packet, ihl))
-                    }
-                    is DnsPacketAction.DropNonIpv4 -> {
-                        if (BuildConfig.DEBUG) {
-                            Log.d("VidiVpn", "Dropping non-IPv4 non-IPv6 packet")
-                        }
-                    }
-                    DnsPacketAction.DropMalformed -> Unit
+                    return
                 }
-            } catch (e: Exception) {
-                if (runtime.active) {
-                    Log.e("VidiVpn", "Error reading packet", e)
+                if (length <= 0) {
+                    handleUnexpectedTunnelTermination(runtime)
+                    return
+                }
+
+                try {
+                    val packet = buffer.copyOf(length)
+                    when (val action = DnsPacketClassifier.classify(packet)) {
+                        is DnsPacketAction.ForwardDns -> {
+                            val browserMetadata = runCatching {
+                                DnsPacketClassifier.dnsPayload(action)
+                                    ?.let(DnsQuestionNameExtractor::hostnameFromQuery)
+                                    ?.let(browserAwareDnsClassifier::observe)
+                            }.getOrNull()
+                            val annotated = action.copy(browserMetadata = browserMetadata)
+                            if (!runtime.channel.trySend(annotated).isSuccess && BuildConfig.DEBUG) {
+                                Log.d("VidiVpn", "DNS queue full; dropping newest query")
+                            }
+                        }
+                        is DnsPacketAction.RejectTcp -> {
+                            val ihl = ipHeaderLen(packet)
+                            runtime.write(
+                                buildTcpReset(
+                                    packet,
+                                    ihl,
+                                    srcPort(packet, ihl),
+                                    dstPort(packet, ihl),
+                                ),
+                            )
+                        }
+                        is DnsPacketAction.RejectUdp -> {
+                            val ihl = ipHeaderLen(packet)
+                            runtime.write(buildIcmpPortUnreachable(packet, ihl))
+                        }
+                        is DnsPacketAction.DropNonIpv4 -> {
+                            if (BuildConfig.DEBUG) {
+                                Log.d("VidiVpn", "Dropping non-IPv4 non-IPv6 packet")
+                            }
+                        }
+                        DnsPacketAction.DropMalformed -> Unit
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e("VidiVpn", "Error processing packet", e)
                 }
             }
+        } finally {
+            runCatching { inputStream.close() }
         }
-        runCatching { inputStream.close() }
+    }
+
+    private fun handleUnexpectedTunnelTermination(runtime: VpnTunnelRuntime) {
+        if (finalStopRequested || !runtime.active) return
+        if (!lifecycle.stopTunnelIfCurrent(runtime)) return
+        _connectionState.value = false
+        schedulePromptRecovery()
+        HeartbeatWorker.triggerNow(applicationContext)
+        showRepairNotificationOnce(
+            applicationContext,
+            R.string.vpn_repair_notification_revoke_text,
+        )
     }
 
     private fun ipHeaderLen(packet: ByteArray): Int = (packet[0].toInt() and 0x0F) * 4
@@ -486,20 +764,36 @@ class VidiVpnService : VpnService() {
         PacketBuilder.buildIcmpPortUnreachable(original, ihl)
 
     override fun onRevoke() {
-        super.onRevoke()
-        runVpnRevokeActions(
-            stopVpn = ::stopVpn,
-            scheduleHeartbeat = { HeartbeatWorker.triggerNow(applicationContext) },
-            showRepairNotification = {
-                showRepairNotification(
-                    applicationContext,
-                    R.string.vpn_repair_notification_revoke_text,
-                )
-            },
-        )
+        // Android may invoke onRevoke off the main thread. Serialize tunnel
+        // and service lifecycle mutations with onStartCommand and recovery.
+        val revokeRunnable = Runnable {
+            if (lifecycle.serviceStopped) return@Runnable
+            runVpnRevokeActions(
+                stopVpn = ::stopTunnel,
+                scheduleHeartbeat = { HeartbeatWorker.triggerNow(applicationContext) },
+                scheduleRecovery = {
+                    schedulePromptRecovery()
+                },
+                showRepairNotification = {
+                    showRepairNotificationOnce(
+                        applicationContext,
+                        R.string.vpn_repair_notification_revoke_text,
+                    )
+                },
+                finalShutdown = finalStopRequested ||
+                    !VpnMonitoringExpectation.isExpected(this),
+                stopService = ::stopSelf,
+            )
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            revokeRunnable.run()
+        } else {
+            recoveryHandler.post(revokeRunnable)
+        }
     }
 
     private fun stopTunnel() {
+        cancelScheduledTunnelRecovery()
         appBlockMonitor.stopMonitoring()
         unregisterUserSwitchReceiver()
         lifecycle.stopTunnel()
@@ -596,9 +890,22 @@ class VidiVpnService : VpnService() {
     }
 
     override fun onDestroy() {
-        runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
-        super.onDestroy()
+        val shouldReportUnexpectedLoss = !finalStopRequested &&
+            VpnMonitoringExpectation.isExpected(this)
+        if (activeService === this) activeService = null
+        cancelRecoveryCallbacks()
+        if (shouldReportUnexpectedLoss) {
+            recoveryCoordinator.abandonPromptRecovery()
+        }
+        if (::connectivityManager.isInitialized) {
+            runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
+        }
         stopVpn()
+        if (shouldReportUnexpectedLoss) {
+            _connectionState.value = false
+            HeartbeatWorker.triggerNow(applicationContext)
+        }
+        super.onDestroy()
     }
 
     private fun createNotificationChannel() {
