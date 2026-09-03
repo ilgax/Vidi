@@ -15,7 +15,7 @@ internal data class VpnRecoverySnapshot(
 
 internal enum class VpnRecoveryAction {
     NONE,
-    START_SERVICE,
+    START_TUNNEL,
     SHOW_REPAIR,
 }
 
@@ -99,6 +99,12 @@ internal class VpnRecoveryCoordinator(
         repairNotificationShown = false
     }
 
+    /** Releases a prompt held by a service instance that is being recreated. */
+    @Synchronized
+    fun abandonPromptRecovery() {
+        promptRecoveryPending = false
+    }
+
     /**
      * Returns true once per degraded episode for transient failures. Consent
      * repair is deliberately re-presentable after the user dismisses it.
@@ -126,6 +132,6 @@ internal class VpnRecoveryCoordinator(
         }
 
         attemptLeaseUntilMs = nowMs + attemptLeaseMs
-        return VpnRecoveryAction.START_SERVICE
+        return VpnRecoveryAction.START_TUNNEL
     }
 }

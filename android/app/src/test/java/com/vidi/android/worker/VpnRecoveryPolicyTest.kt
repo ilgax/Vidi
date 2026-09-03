@@ -19,7 +19,7 @@ class VpnRecoveryPolicyTest {
         val coordinator = VpnRecoveryCoordinator()
 
         assertEquals(
-            VpnRecoveryAction.START_SERVICE,
+            VpnRecoveryAction.START_TUNNEL,
             coordinator.requestWatchdogRecovery(snapshot(), nowMs = 0L),
         )
     }
@@ -75,7 +75,7 @@ class VpnRecoveryPolicyTest {
         assertTrue(coordinator.schedulePromptRecovery())
         assertFalse(coordinator.schedulePromptRecovery())
         assertEquals(
-            VpnRecoveryAction.START_SERVICE,
+            VpnRecoveryAction.START_TUNNEL,
             coordinator.requestPromptRecovery(snapshot(), nowMs = 2_000L),
         )
         assertFalse(coordinator.schedulePromptRecovery())
@@ -86,7 +86,7 @@ class VpnRecoveryPolicyTest {
         val coordinator = VpnRecoveryCoordinator()
 
         assertEquals(
-            VpnRecoveryAction.START_SERVICE,
+            VpnRecoveryAction.START_TUNNEL,
             coordinator.requestWatchdogRecovery(snapshot(), nowMs = 0L),
         )
         assertEquals(
@@ -100,7 +100,7 @@ class VpnRecoveryPolicyTest {
         val coordinator = VpnRecoveryCoordinator()
 
         assertEquals(
-            VpnRecoveryAction.START_SERVICE,
+            VpnRecoveryAction.START_TUNNEL,
             coordinator.requestWatchdogRecovery(snapshot(), nowMs = 0L),
         )
         coordinator.recordFailure(nowMs = 0L)
@@ -109,7 +109,7 @@ class VpnRecoveryPolicyTest {
             coordinator.requestWatchdogRecovery(snapshot(), nowMs = 1_999L),
         )
         assertEquals(
-            VpnRecoveryAction.START_SERVICE,
+            VpnRecoveryAction.START_TUNNEL,
             coordinator.requestWatchdogRecovery(snapshot(), nowMs = 2_000L),
         )
         coordinator.recordFailure(nowMs = 2_000L)
@@ -118,7 +118,7 @@ class VpnRecoveryPolicyTest {
             coordinator.requestWatchdogRecovery(snapshot(), nowMs = 6_999L),
         )
         assertEquals(
-            VpnRecoveryAction.START_SERVICE,
+            VpnRecoveryAction.START_TUNNEL,
             coordinator.requestWatchdogRecovery(snapshot(), nowMs = 7_000L),
         )
     }
@@ -128,7 +128,7 @@ class VpnRecoveryPolicyTest {
         val coordinator = VpnRecoveryCoordinator()
 
         assertEquals(
-            VpnRecoveryAction.START_SERVICE,
+            VpnRecoveryAction.START_TUNNEL,
             coordinator.requestWatchdogRecovery(snapshot(), nowMs = 0L),
         )
         assertEquals(2_000L, coordinator.recordFailure(nowMs = 0L))
@@ -137,7 +137,7 @@ class VpnRecoveryPolicyTest {
             coordinator.requestWatchdogRecovery(snapshot(), nowMs = 1_999L),
         )
         assertEquals(
-            VpnRecoveryAction.START_SERVICE,
+            VpnRecoveryAction.START_TUNNEL,
             coordinator.requestWatchdogRecovery(snapshot(), nowMs = 2_000L),
         )
     }
@@ -161,7 +161,7 @@ class VpnRecoveryPolicyTest {
         coordinator.recordSuccessfulEstablishment()
 
         assertEquals(
-            VpnRecoveryAction.START_SERVICE,
+            VpnRecoveryAction.START_TUNNEL,
             coordinator.requestWatchdogRecovery(snapshot(), nowMs = 1L),
         )
     }
@@ -186,8 +186,21 @@ class VpnRecoveryPolicyTest {
             coordinator.requestWatchdogRecovery(snapshot(), nowMs = 0L),
         )
         assertEquals(
-            VpnRecoveryAction.START_SERVICE,
+            VpnRecoveryAction.START_TUNNEL,
             coordinator.requestPromptRecovery(snapshot(), nowMs = VpnRecoveryCoordinator.IMMEDIATE_RECOVERY_DELAY_MS),
+        )
+    }
+
+    @Test
+    fun recreatedServiceReleasesPromptSoWatchdogCanRecover() {
+        val coordinator = VpnRecoveryCoordinator()
+
+        assertTrue(coordinator.schedulePromptRecovery())
+        coordinator.abandonPromptRecovery()
+
+        assertEquals(
+            VpnRecoveryAction.START_TUNNEL,
+            coordinator.requestWatchdogRecovery(snapshot(), nowMs = 0L),
         )
     }
 }

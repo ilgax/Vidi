@@ -13,9 +13,13 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 
 /**
- * Durable retry for a failed VPN establishment. This work intentionally has
- * no network constraint: establishing the local VPN does not depend on DNS or
- * the heartbeat's network check-in.
+ * Durable wake-up for a failed VPN establishment. When the service is alive,
+ * the worker delegates to its own foreground-service handler and never starts
+ * an FGS from this background context. If the process/service is gone,
+ * START_STICKY remains the primary service-restart mechanism.
+ *
+ * This work intentionally has no network constraint: establishing the local
+ * VPN does not depend on DNS or the heartbeat's network check-in.
  */
 class VpnRecoveryWorker(
     context: Context,
