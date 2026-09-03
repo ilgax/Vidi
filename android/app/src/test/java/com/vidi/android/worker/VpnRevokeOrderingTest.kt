@@ -11,9 +11,10 @@ class VpnRevokeOrderingTest {
         runVpnRevokeActions(
             stopVpn = { actions += "stop" },
             scheduleHeartbeat = { actions += "heartbeat" },
+            scheduleRecovery = { actions += "recovery" },
             showRepairNotification = { actions += "notify" },
         )
 
-        assertEquals(listOf("stop", "heartbeat", "notify"), actions)
+        assertEquals(listOf("stop", "heartbeat", "recovery", "notify"), actions)
     }
 }

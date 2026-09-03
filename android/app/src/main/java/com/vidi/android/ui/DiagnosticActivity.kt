@@ -561,9 +561,7 @@ class DiagnosticActivity : ComponentActivity() {
         var isLoading by remember { mutableStateOf(false) }
 
         fun restartVpn() {
-            val intent = Intent(this@DiagnosticActivity, VidiVpnService::class.java)
-                .apply { action = "RESTART" }
-            startForegroundService(intent)
+            VidiVpnService.restartMonitoring(this@DiagnosticActivity)
         }
 
         if (!initialized) {
@@ -651,13 +649,10 @@ class DiagnosticActivity : ComponentActivity() {
                                                 
                                                 // Adjust VPN based on new state
                                                 if (newValue) {
-                                                    val stopIntent = Intent(this@DiagnosticActivity, VidiVpnService::class.java)
-                                                        .apply { action = "STOP" }
-                                                    startService(stopIntent)
+                                                    VidiVpnService.stopMonitoring(this@DiagnosticActivity)
                                                     statusMessage = "OK Dev mode enabled. Vidi VPN stopped."
                                                 } else {
-                                                    val startIntent = Intent(this@DiagnosticActivity, VidiVpnService::class.java)
-                                                    startForegroundService(startIntent)
+                                                    VidiVpnService.startMonitoring(this@DiagnosticActivity)
                                                     statusMessage = "OK Dev mode disabled."
                                                 }
                                             } else {

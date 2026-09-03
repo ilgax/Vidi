@@ -247,8 +247,7 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                                 ApiClient.updateDeviceId(deviceData.id)
                             },
                             startVpn = {
-                                val intent = Intent(context, VidiVpnService::class.java)
-                                ContextCompat.startForegroundService(context, intent)
+                                VidiVpnService.startMonitoring(context)
                             },
                         )
                         Toast.makeText(

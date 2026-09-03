@@ -18,7 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.WindowCompat
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.vidi.android.data.local.StoredLockState
 import com.vidi.android.data.local.DeviceStore
@@ -168,10 +167,7 @@ class MainActivity : ComponentActivity() {
 
             HeartbeatWorker.triggerNow(applicationContext)
             if (VpnService.prepare(this@MainActivity) == null) {
-                ContextCompat.startForegroundService(
-                    this@MainActivity,
-                    Intent(this@MainActivity, VidiVpnService::class.java),
-                )
+                VidiVpnService.startMonitoring(this@MainActivity)
             }
         }
 
