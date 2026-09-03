@@ -42,7 +42,14 @@ internal fun runVpnRevokeActions(
     scheduleHeartbeat: () -> Unit,
     scheduleRecovery: () -> Unit,
     showRepairNotification: () -> Unit,
+    finalShutdown: Boolean = false,
+    stopService: () -> Unit = {},
 ) {
+    if (finalShutdown) {
+        stopVpn()
+        stopService()
+        return
+    }
     stopVpn()
     scheduleRecovery()
     scheduleHeartbeat()
@@ -267,6 +274,7 @@ class VidiVpnService : VpnService() {
     }
 
     private val lifecycle = VpnLifecycleController()
+    @Volatile
     private var finalStopRequested = false
 
     private val connectivityManagerForController by lazy {
@@ -756,24 +764,32 @@ class VidiVpnService : VpnService() {
         PacketBuilder.buildIcmpPortUnreachable(original, ihl)
 
     override fun onRevoke() {
-        super.onRevoke()
-        if (finalStopRequested || !VpnMonitoringExpectation.isExpected(this)) {
-            stopTunnel()
-            return
+        // Android may invoke onRevoke off the main thread. Serialize tunnel
+        // and service lifecycle mutations with onStartCommand and recovery.
+        val revokeRunnable = Runnable {
+            if (lifecycle.serviceStopped) return@Runnable
+            runVpnRevokeActions(
+                stopVpn = ::stopTunnel,
+                scheduleHeartbeat = { HeartbeatWorker.triggerNow(applicationContext) },
+                scheduleRecovery = {
+                    schedulePromptRecovery()
+                },
+                showRepairNotification = {
+                    showRepairNotificationOnce(
+                        applicationContext,
+                        R.string.vpn_repair_notification_revoke_text,
+                    )
+                },
+                finalShutdown = finalStopRequested ||
+                    !VpnMonitoringExpectation.isExpected(this),
+                stopService = ::stopSelf,
+            )
         }
-        runVpnRevokeActions(
-            stopVpn = ::stopTunnel,
-            scheduleHeartbeat = { HeartbeatWorker.triggerNow(applicationContext) },
-            scheduleRecovery = {
-                schedulePromptRecovery()
-            },
-            showRepairNotification = {
-                showRepairNotificationOnce(
-                    applicationContext,
-                    R.string.vpn_repair_notification_revoke_text,
-                )
-            },
-        )
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            revokeRunnable.run()
+        } else {
+            recoveryHandler.post(revokeRunnable)
+        }
     }
 
     private fun stopTunnel() {
