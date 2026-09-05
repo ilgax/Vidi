@@ -21,6 +21,7 @@ const privateRelayBlockReason = "private_relay"
 type domainRule struct {
 	action       string
 	studentScope bool
+	developer    bool
 }
 
 type devicePolicy struct {
@@ -62,22 +63,42 @@ type policyRows interface {
 type policyQuery func(context.Context, string, ...any) (policyRows, error)
 
 const domainRulesPolicyQuery = `
-	SELECT d.id::text, br.domain, br.action, (br.student_id IS NOT NULL) AS student_scope
+	SELECT d.id::text, br.domain, br.action, (br.student_id IS NOT NULL) AS student_scope,
+	       COALESCE(creator.role = 'dev', false) AS developer
 	FROM devices d
 	JOIN users student ON student.id = d.student_id
 	JOIN block_rules br
 	  ON br.student_id = d.student_id
 	  OR (br.student_id IS NULL AND br.created_by = student.created_by)
-	WHERE br.active = true AND d.removed_at IS NULL`
+	LEFT JOIN users creator ON creator.id = br.created_by
+	WHERE br.active = true AND d.removed_at IS NULL
+	ORDER BY br.created_at DESC, br.id DESC`
 
 const categoryPolicyQuery = `
-	SELECT d.id::text, cp.category, cp.enabled, (cp.student_id IS NOT NULL) AS student_scope
+	SELECT d.id::text, cp.category, cp.enabled, (cp.student_id IS NOT NULL) AS student_scope,
+	       COALESCE(creator.role = 'dev', false) AS developer
 	FROM devices d
 	JOIN users student ON student.id = d.student_id
 	JOIN category_policies cp
 	  ON cp.student_id = d.student_id
 	  OR (cp.student_id IS NULL AND cp.created_by = student.created_by)
-	WHERE d.removed_at IS NULL`
+	LEFT JOIN users creator ON creator.id = cp.created_by
+	WHERE d.removed_at IS NULL
+	ORDER BY cp.updated_at DESC, cp.id DESC`
+
+// Direct developer overrides win over teacher overrides for the same student
+// and policy key. Teacher-wide defaults retain their existing ownership scope.
+// Queries put the newest row first, with the row ID as a stable tie-breaker,
+// so equal-priority records never prevent a complete policy refresh.
+func studentPolicyPriority(studentScope, developer bool) int {
+	if !studentScope {
+		return 0
+	}
+	if developer {
+		return 2
+	}
+	return 1
+}
 
 func refreshPolicy() bool {
 	if dbPool == nil {
@@ -143,8 +164,8 @@ func queryPolicySnapshot(ctx context.Context, query policyQuery) (*policySnapsho
 func loadDomainRules(next *policySnapshot, ruleRows policyRows) bool {
 	for ruleRows.Next() {
 		var deviceID, domain, action string
-		var studentScope bool
-		if err := ruleRows.Scan(&deviceID, &domain, &action, &studentScope); err != nil {
+		var studentScope, developer bool
+		if err := ruleRows.Scan(&deviceID, &domain, &action, &studentScope, &developer); err != nil {
 			ruleRows.Close()
 			return false
 		}
@@ -155,17 +176,10 @@ func loadDomainRules(next *policySnapshot, ruleRows policyRows) bool {
 		}
 		policy := ensureDevicePolicy(next, deviceID)
 		current, exists := policy.rules[normalized]
-		if exists {
-			if current.studentScope == studentScope {
-				ruleRows.Close()
-				return false
-			}
-			if !studentScope {
-				next.devices[deviceID] = policy
-				continue
-			}
+		if exists && studentPolicyPriority(current.studentScope, current.developer) >= studentPolicyPriority(studentScope, developer) {
+			continue
 		}
-		policy.rules[normalized] = domainRule{action: action, studentScope: studentScope}
+		policy.rules[normalized] = domainRule{action: action, studentScope: studentScope, developer: developer}
 		next.devices[deviceID] = policy
 	}
 	ruleErr := ruleRows.Err()
@@ -177,6 +191,7 @@ func loadCategoryPolicies(next *policySnapshot, categoryRows policyRows) bool {
 	type categoryValue struct {
 		enabled      bool
 		studentScope bool
+		developer    bool
 	}
 	categoryValues := make(map[string]map[string]categoryValue)
 	validCategories := make(map[string]struct{}, len(stableCategoryIDs))
@@ -185,8 +200,8 @@ func loadCategoryPolicies(next *policySnapshot, categoryRows policyRows) bool {
 	}
 	for categoryRows.Next() {
 		var deviceID, category string
-		var enabled, studentScope bool
-		if err := categoryRows.Scan(&deviceID, &category, &enabled, &studentScope); err != nil {
+		var enabled, studentScope, developer bool
+		if err := categoryRows.Scan(&deviceID, &category, &enabled, &studentScope, &developer); err != nil {
 			categoryRows.Close()
 			return false
 		}
@@ -198,16 +213,10 @@ func loadCategoryPolicies(next *policySnapshot, categoryRows policyRows) bool {
 			categoryValues[deviceID] = make(map[string]categoryValue)
 		}
 		current, exists := categoryValues[deviceID][category]
-		if exists {
-			if current.studentScope == studentScope {
-				categoryRows.Close()
-				return false
-			}
-			if !studentScope {
-				continue
-			}
+		if exists && studentPolicyPriority(current.studentScope, current.developer) >= studentPolicyPriority(studentScope, developer) {
+			continue
 		}
-		categoryValues[deviceID][category] = categoryValue{enabled: enabled, studentScope: studentScope}
+		categoryValues[deviceID][category] = categoryValue{enabled: enabled, studentScope: studentScope, developer: developer}
 	}
 	categoryErr := categoryRows.Err()
 	categoryRows.Close()

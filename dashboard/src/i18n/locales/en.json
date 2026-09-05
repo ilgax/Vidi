@@ -362,6 +362,7 @@
       "global": "All students (global)",
       "global_setting": "Teacher-wide setting",
       "global_value": "Global",
+      "developer_override": "Developer override: {mode}. Takes priority over teacher settings.",
       "help": "Categories are DNS-based and apply only while Vidi DNS protection is active. Every category defaults off.",
       "dataset": "Dataset {version} · revision {revision}",
       "domains": "domains",
