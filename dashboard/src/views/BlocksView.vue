@@ -63,6 +63,9 @@
                   <option value="off">{{ $t('blocks.categories.modes.off') }}</option>
                 </select>
               </div>
+              <p v-if="category.developer_mode" class="text-xs font-medium text-amber-700 dark:text-amber-400">
+                {{ $t('blocks.categories.developer_override', { mode: $t(`blocks.categories.modes.${category.developer_mode}`) }) }}
+              </p>
             </article>
           </div>
         </section>
@@ -143,7 +146,7 @@ type PolicyMode = 'inherit' | 'on' | 'off'
 interface BlockRule { id: string; domain: string; student_id: string | null; created_at: string; action: 'block' | 'allow' }
 interface Student { id: string; name: string | null; surname: string | null }
 interface CategoryDataset { version: string; revision: string; url: string; sha256: string; domain_count: number; license: string }
-interface CategoryPolicy { id: string; group: string; global_mode: 'on' | 'off'; student_mode: PolicyMode; effective_mode: 'on' | 'off'; dataset: CategoryDataset }
+interface CategoryPolicy { id: string; group: string; global_mode: 'on' | 'off'; student_mode: PolicyMode; effective_mode: 'on' | 'off'; developer_mode?: 'on' | 'off'; dataset: CategoryDataset }
 
 const tab = ref<'categories' | 'domains' | 'apps'>('categories')
 const blocks = ref<BlockRule[]>([])
