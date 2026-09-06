@@ -55,10 +55,11 @@ func TestQueryPolicySnapshotConsumesRowsSequentially(t *testing.T) {
 }
 
 type policyRow struct {
-	deviceID string
-	value    string
-	third    any
-	student  bool
+	deviceID  string
+	value     string
+	third     any
+	student   bool
+	developer bool
 }
 
 type fakePolicyRows struct {
@@ -72,7 +73,7 @@ func (rows *fakePolicyRows) Next() bool { return rows.index < len(rows.rows) }
 func (rows *fakePolicyRows) Err() error { return rows.err }
 func (rows *fakePolicyRows) Close()     { rows.closed = true }
 func (rows *fakePolicyRows) Scan(dest ...any) error {
-	if len(dest) != 4 || rows.index >= len(rows.rows) {
+	if len(dest) != 5 || rows.index >= len(rows.rows) {
 		return errors.New("invalid scan")
 	}
 	row := rows.rows[rows.index]
@@ -88,7 +89,78 @@ func (rows *fakePolicyRows) Scan(dest ...any) error {
 		return errors.New("invalid third destination")
 	}
 	*(dest[3].(*bool)) = row.student
+	*(dest[4].(*bool)) = row.developer
 	return nil
+}
+
+func TestDeveloperPolicyOverridesTeacherInEitherRowOrder(t *testing.T) {
+	for _, developerFirst := range []bool{false, true} {
+		for _, developerBlocks := range []bool{false, true} {
+			t.Run(fmt.Sprintf("developer_first=%v/block=%v", developerFirst, developerBlocks), func(t *testing.T) {
+				developerAction, teacherAction := "allow", "block"
+				if developerBlocks {
+					developerAction, teacherAction = "block", "allow"
+				}
+				rules := []policyRow{
+					{deviceID: "student", value: "example.com", third: teacherAction, student: true},
+					{deviceID: "student", value: "example.com", third: developerAction, student: true, developer: true},
+				}
+				categories := []policyRow{
+					{deviceID: "student", value: "gambling", third: !developerBlocks, student: true},
+					{deviceID: "student", value: "gambling", third: developerBlocks, student: true, developer: true},
+				}
+				if developerFirst {
+					rules[0], rules[1] = rules[1], rules[0]
+					categories[0], categories[1] = categories[1], categories[0]
+				}
+				// An unrelated student's update must still be part of this snapshot.
+				rules = append(rules, policyRow{deviceID: "other", value: "example.com", third: "block"})
+				categories = append(categories, policyRow{deviceID: "other", value: "gambling", third: true})
+				next, ok := queryPolicySnapshot(context.Background(), func(_ context.Context, query string, _ ...any) (policyRows, error) {
+					if query == domainRulesPolicyQuery {
+						return &fakePolicyRows{rows: rules}, nil
+					}
+					return &fakePolicyRows{rows: categories}, nil
+				})
+				if !ok {
+					t.Fatal("developer/teacher overlap rejected the fleet snapshot")
+				}
+				if next.devices["student"].rules["example.com"].action != developerAction || next.devices["student"].categories["gambling"] != developerBlocks {
+					t.Fatalf("developer override lost: %+v", next.devices["student"])
+				}
+				if next.devices["other"].rules["example.com"].action != "block" || !next.devices["other"].categories["gambling"] {
+					t.Fatal("another student's policy was lost")
+				}
+				// Removing the developer rows restores the teacher policy.
+				fallback := &policySnapshot{devices: make(map[string]devicePolicy)}
+				if !loadDomainRules(fallback, &fakePolicyRows{rows: []policyRow{{deviceID: "student", value: "example.com", third: teacherAction, student: true}}}) ||
+					!loadCategoryPolicies(fallback, &fakePolicyRows{rows: []policyRow{{deviceID: "student", value: "gambling", third: !developerBlocks, student: true}}}) {
+					t.Fatal("teacher fallback could not load")
+				}
+				if fallback.devices["student"].rules["example.com"].action != teacherAction || fallback.devices["student"].categories["gambling"] == developerBlocks {
+					t.Fatal("removing the developer override did not restore teacher policy")
+				}
+			})
+		}
+	}
+}
+
+func TestEqualPriorityPolicyRowsKeepNewestRecord(t *testing.T) {
+	next := &policySnapshot{devices: make(map[string]devicePolicy)}
+	rules := &fakePolicyRows{rows: []policyRow{
+		{deviceID: "student", value: "example.com", third: "allow", student: true, developer: true},
+		{deviceID: "student", value: "example.com", third: "block", student: true, developer: true},
+	}}
+	categories := &fakePolicyRows{rows: []policyRow{
+		{deviceID: "student", value: "gambling", third: false, student: true, developer: true},
+		{deviceID: "student", value: "gambling", third: true, student: true, developer: true},
+	}}
+	if !loadDomainRules(next, rules) || !loadCategoryPolicies(next, categories) {
+		t.Fatal("equal-priority records rejected the snapshot")
+	}
+	if next.devices["student"].rules["example.com"].action != "allow" || next.devices["student"].categories["gambling"] {
+		t.Fatal("equal-priority records did not preserve the first ordered value")
+	}
 }
 
 func TestPolicyInheritanceScopeAndLastValidReplacement(t *testing.T) {

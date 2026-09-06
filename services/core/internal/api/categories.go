@@ -30,6 +30,7 @@ type categoryResponse struct {
 	GlobalMode    string          `json:"global_mode"`
 	StudentMode   string          `json:"student_mode"`
 	EffectiveMode string          `json:"effective_mode"`
+	DeveloperMode string          `json:"developer_mode,omitempty"`
 	Dataset       categoryDataset `json:"dataset"`
 }
 
@@ -94,15 +95,21 @@ func HandleTeacherListCategories(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	query := `SELECT category, student_id, enabled FROM category_policies
-		WHERE created_by = $1`
+	query := `SELECT cp.category, cp.student_id, cp.enabled,
+		(cp.created_by = $1) AS own_rule, COALESCE(creator.role = 'dev', false) AS developer
+		FROM category_policies cp
+		LEFT JOIN users creator ON creator.id = cp.created_by`
 	args := []any{t.ID}
 	if studentID != nil {
-		query += " AND (student_id IS NULL OR student_id = $2)"
+		// A student's inherited defaults belong to their owner, even when a dev
+		// views them. Keep the caller's editable rule separate from enforcement.
+		query += ` WHERE cp.student_id = $2 OR (cp.student_id IS NULL AND
+			cp.created_by = (SELECT created_by FROM users WHERE id = $2))`
 		args = append(args, *studentID)
 	} else {
-		query += " AND student_id IS NULL"
+		query += " WHERE cp.created_by = $1 AND cp.student_id IS NULL"
 	}
+	query += " ORDER BY cp.updated_at DESC, cp.id DESC"
 	rows, err := db.Pool.Query(r.Context(), query, args...)
 	if err != nil {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
@@ -112,18 +119,31 @@ func HandleTeacherListCategories(w http.ResponseWriter, r *http.Request) {
 
 	global := make(map[string]bool)
 	student := make(map[string]bool)
+	teacherOverrides := make(map[string]bool)
+	developerOverrides := make(map[string]bool)
 	for rows.Next() {
 		var category string
 		var scope *uuid.UUID
-		var enabled bool
-		if err := rows.Scan(&category, &scope, &enabled); err != nil {
+		var enabled, ownRule, developer bool
+		if err := rows.Scan(&category, &scope, &enabled, &ownRule, &developer); err != nil {
 			http.Error(w, "internal server error", http.StatusInternalServerError)
 			return
 		}
 		if scope == nil {
 			global[category] = enabled
 		} else if studentID != nil && *scope == *studentID {
-			student[category] = enabled
+			if ownRule {
+				student[category] = enabled
+			}
+			overrides := teacherOverrides
+			if developer {
+				overrides = developerOverrides
+			}
+			// Match DNS: developer beats teacher, then newest update and row ID
+			// decide among records at the same authority level.
+			if _, exists := overrides[category]; !exists {
+				overrides[category] = enabled
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -133,19 +153,20 @@ func HandleTeacherListCategories(w http.ResponseWriter, r *http.Request) {
 
 	response := make([]categoryResponse, 0, len(categoryCatalog))
 	for _, definition := range categoryCatalog {
-		globalMode := "off"
-		if global[definition.ID] {
-			globalMode = "on"
-		}
+		globalMode := categoryMode(global[definition.ID])
 		studentMode := "inherit"
 		effectiveMode := globalMode
+		developerMode := ""
 		if studentID != nil {
 			if enabled, ok := student[definition.ID]; ok {
-				if enabled {
-					studentMode, effectiveMode = "on", "on"
-				} else {
-					studentMode, effectiveMode = "off", "off"
-				}
+				studentMode = categoryMode(enabled)
+			}
+			if enabled, ok := teacherOverrides[definition.ID]; ok {
+				effectiveMode = categoryMode(enabled)
+			}
+			if enabled, ok := developerOverrides[definition.ID]; ok {
+				developerMode = categoryMode(enabled)
+				effectiveMode = developerMode
 			}
 		}
 		response = append(response, categoryResponse{
@@ -154,10 +175,18 @@ func HandleTeacherListCategories(w http.ResponseWriter, r *http.Request) {
 			GlobalMode:    globalMode,
 			StudentMode:   studentMode,
 			EffectiveMode: effectiveMode,
+			DeveloperMode: developerMode,
 			Dataset:       categoryDatasetMetadata(definition.ID),
 		})
 	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+func categoryMode(enabled bool) string {
+	if enabled {
+		return "on"
+	}
+	return "off"
 }
 
 func HandleTeacherUpdateCategory(w http.ResponseWriter, r *http.Request) {

@@ -362,6 +362,7 @@
       "global": "Tüm öğrenciler (genel)",
       "global_setting": "Öğretmen geneli ayarı",
       "global_value": "Genel",
+      "developer_override": "Geliştirici ayarı: {mode}. Öğretmen ayarlarından önce uygulanır.",
       "help": "Kategoriler DNS tabanlıdır ve yalnızca Vidi DNS koruması etkinken uygulanır. Tüm kategoriler varsayılan olarak kapalıdır.",
       "dataset": "Veri kümesi {version} · revizyon {revision}",
       "domains": "alan adı",
