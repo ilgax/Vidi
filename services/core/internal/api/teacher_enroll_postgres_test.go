@@ -357,6 +357,8 @@ func createEnrollmentIntegrationSchema(t *testing.T, ctx context.Context, pool i
 CREATE TABLE users (
     id UUID PRIMARY KEY,
     created_by UUID,
+    role TEXT NOT NULL,
+    is_active BOOLEAN NOT NULL DEFAULT true,
     fcm_token TEXT
 );
 CREATE TABLE devices (
@@ -429,7 +431,11 @@ func insertEnrollmentIntegrationUser(t *testing.T, ctx context.Context, pool int
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 }, id uuid.UUID, createdBy *uuid.UUID) {
 	t.Helper()
-	if _, err := pool.Exec(ctx, "INSERT INTO users (id, created_by) VALUES ($1, $2)", id, createdBy); err != nil {
+	role := "teacher"
+	if createdBy != nil {
+		role = "student"
+	}
+	if _, err := pool.Exec(ctx, "INSERT INTO users (id, created_by, role) VALUES ($1, $2, $3)", id, createdBy, role); err != nil {
 		t.Fatalf("insert enrollment integration user: %v", err)
 	}
 }
