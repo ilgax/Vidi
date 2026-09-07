@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // devModeDevices is an in-memory set of device IDs that have toggled dev mode
@@ -316,13 +317,18 @@ func hasUnresolvedAlert(ctx context.Context, deviceID uuid.UUID) (bool, error) {
 }
 
 func BroadcastAlert(ctx context.Context, studentID, alertID, deviceID uuid.UUID, alertType string, score int, now time.Time) {
-	// 1. Find the teacher (created_by of the student)
+	// 1. Find the active teacher (created_by of the student). Soft-deleted
+	// teachers remain in users to preserve student history, but are inactive.
 	var teacherID uuid.UUID
-	var teacherFcmToken *string
 	err := dbForContext(ctx).QueryRow(ctx,
-		"SELECT u.id, u.fcm_token FROM users u WHERE u.id = (SELECT created_by FROM users WHERE id = $1)",
+		`SELECT u.id FROM users u
+		 WHERE u.id = (SELECT created_by FROM users WHERE id = $1)
+		   AND u.is_active = true AND u.role IN ('teacher', 'dev')`,
 		studentID,
-	).Scan(&teacherID, &teacherFcmToken)
+	).Scan(&teacherID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return
+	}
 	if err != nil {
 		slog.Error("broadcast: failed to find teacher", "student_id", studentID, "err", err)
 		return
@@ -346,7 +352,10 @@ func BroadcastAlert(ctx context.Context, studentID, alertID, deviceID uuid.UUID,
 
 	// 4. Trigger FCM push for high-score alerts
 	if score >= fcmThreshold {
-		teacherFcmTokens := loadTeacherFCMTokens(ctx, teacherID, teacherFcmToken)
+		teacherFcmTokens := loadTeacherFCMTokens(ctx, teacherID)
+		if len(teacherFcmTokens) == 0 {
+			return
+		}
 		alertNames := map[string]string{
 			"vpn_suspected": "VPN Şüphesi",
 			"silent":        "Sessizlik",
@@ -382,7 +391,7 @@ func BroadcastAlert(ctx context.Context, studentID, alertID, deviceID uuid.UUID,
 	}
 }
 
-func loadTeacherFCMTokens(ctx context.Context, teacherID uuid.UUID, legacy *string) []string {
+func loadTeacherFCMTokens(ctx context.Context, teacherID uuid.UUID) []string {
 	seen := make(map[string]struct{})
 	tokens := make([]string, 0, 2)
 	add := func(token string) {
@@ -396,12 +405,33 @@ func loadTeacherFCMTokens(ctx context.Context, teacherID uuid.UUID, legacy *stri
 		tokens = append(tokens, token)
 	}
 	rows, err := dbForContext(ctx).Query(ctx,
-		"SELECT token FROM user_fcm_tokens WHERE user_id = $1",
+		`SELECT t.token FROM user_fcm_tokens t
+		 JOIN users u ON u.id = t.user_id
+		 WHERE u.id = $1 AND u.is_active = true AND u.role IN ('teacher', 'dev')`,
 		teacherID,
 	)
 	if err != nil || rows == nil {
-		// The legacy column keeps a rolling deployment safe if Core starts just
-		// before the Admin migration has completed.
+		// Only a missing registration table justifies rolling-deployment
+		// fallback. Other failures must not revive a stale legacy registration.
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "42P01" {
+			slog.Warn("broadcast: failed to load teacher FCM registrations", "user_id", teacherID, "err", err)
+			return nil
+		}
+		// Re-read both account status and the legacy token. A snapshot from the
+		// initial owner lookup may predate revocation or a shared-browser login.
+		var legacy *string
+		err = dbForContext(ctx).QueryRow(ctx,
+			`SELECT fcm_token FROM users
+			 WHERE id = $1 AND is_active = true AND role IN ('teacher', 'dev')`,
+			teacherID,
+		).Scan(&legacy)
+		if err != nil {
+			if !errors.Is(err, pgx.ErrNoRows) {
+				slog.Warn("broadcast: failed to load legacy teacher FCM registration", "user_id", teacherID, "err", err)
+			}
+			return nil
+		}
 		if legacy != nil {
 			add(*legacy)
 		}
@@ -412,12 +442,13 @@ func loadTeacherFCMTokens(ctx context.Context, teacherID uuid.UUID, legacy *stri
 		var token string
 		if err := rows.Scan(&token); err != nil {
 			slog.Warn("broadcast: failed to read teacher FCM registrations", "user_id", teacherID, "err", err)
-			break
+			return nil
 		}
 		add(token)
 	}
 	if err := rows.Err(); err != nil {
 		slog.Warn("broadcast: FCM registration query failed", "user_id", teacherID, "err", err)
+		return nil
 	}
 	// A successful table query is authoritative. Do not fall back to the
 	// mutable legacy column: a token may have moved to another account during a

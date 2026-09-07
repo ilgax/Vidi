@@ -7,7 +7,7 @@ from typing import Annotated
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import audit
@@ -24,6 +24,7 @@ from app.models.audit_event import AuditEvent
 from app.models.device import Device
 from app.models.enrollment_token import EnrollmentToken
 from app.models.user import User
+from app.models.user_fcm_token import UserFcmToken
 from app.schemas import DataResponse
 
 logger = logging.getLogger(__name__)
@@ -399,6 +400,10 @@ async def update_teacher(
         teacher.is_active = body.is_active
         if not body.is_active:
             teacher.auth_version += 1
+            teacher.fcm_token = None
+            await session.execute(
+                delete(UserFcmToken).where(UserFcmToken.user_id == teacher.id)
+            )
             await session.execute(
                 update(EnrollmentToken)
                 .where(
@@ -444,6 +449,9 @@ async def delete_teacher(
     teacher.auth_version += 1
     teacher.fcm_token = None
     teacher.created_by = None
+    await session.execute(
+        delete(UserFcmToken).where(UserFcmToken.user_id == teacher.id)
+    )
     await session.execute(
         update(EnrollmentToken)
         .where(

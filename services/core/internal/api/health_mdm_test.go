@@ -223,10 +223,9 @@ func TestHandleCheckOut_Success(t *testing.T) {
 					*dest[1].(*uuid.UUID) = stuID
 				case strings.Contains(sql, "INSERT INTO alerts"):
 					*dest[0].(*uuid.UUID) = uuid.New()
-				case strings.Contains(sql, "SELECT u.id, u.fcm_token"):
+				case strings.Contains(sql, "SELECT u.id FROM users u"):
 					// BroadcastAlert teacher lookup
 					*dest[0].(*uuid.UUID) = teacherID
-					*dest[1].(**string) = nil // no FCM token
 				default:
 					return &SimpleError{msg: "unexpected query: " + sql}
 				}

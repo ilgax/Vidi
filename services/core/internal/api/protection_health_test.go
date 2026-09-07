@@ -281,10 +281,9 @@ func TestProtectionHealthWebSocketCreateUpdateAndResolveEvents(t *testing.T) {
 	reportedAt := time.Date(2026, time.July, 31, 9, 30, 0, 0, time.UTC)
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			if strings.Contains(sql, "SELECT u.id, u.fcm_token") {
+			if strings.Contains(sql, "SELECT u.id FROM users u") {
 				return &MockRow{ScanFunc: func(dest ...any) error {
 					*dest[0].(*uuid.UUID) = teacherID
-					*dest[1].(**string) = nil
 					return nil
 				}}
 			}

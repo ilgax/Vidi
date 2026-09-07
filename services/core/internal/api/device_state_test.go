@@ -205,7 +205,7 @@ func TestEnsureOfflineAlertInsertsAndIsIdempotent(t *testing.T) {
 					return nil
 				}}
 			}
-			if strings.Contains(sql, "SELECT u.id, u.fcm_token") {
+			if strings.Contains(sql, "SELECT u.id FROM users u") {
 				calls = append(calls, "broadcast")
 				return &MockRow{ScanFunc: func(dest ...any) error {
 					*dest[0].(*uuid.UUID) = teacherID
@@ -255,7 +255,7 @@ func TestResolveOfflineAlertOnContact(t *testing.T) {
 					return nil
 				}}
 			}
-			if strings.Contains(sql, "SELECT u.id, u.fcm_token") {
+			if strings.Contains(sql, "SELECT u.id FROM users u") {
 				return &MockRow{ScanFunc: func(dest ...any) error {
 					*dest[0].(*uuid.UUID) = teacherID
 					return nil
@@ -321,7 +321,7 @@ func TestOfflineTransitionNeverWritesRemovedStatus(t *testing.T) {
 					return nil
 				}}
 			}
-			if strings.Contains(sql, "SELECT u.id, u.fcm_token") {
+			if strings.Contains(sql, "SELECT u.id FROM users u") {
 				return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
 			}
 			return &MockRow{}
@@ -422,7 +422,7 @@ func TestInsertAlertSQLCoexistDifferentTypes(t *testing.T) {
 					return nil
 				}}
 			}
-			if strings.Contains(sql, "SELECT u.id, u.fcm_token") {
+			if strings.Contains(sql, "SELECT u.id FROM users u") {
 				return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
 			}
 			return &MockRow{}
