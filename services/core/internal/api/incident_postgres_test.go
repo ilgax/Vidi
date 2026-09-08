@@ -59,11 +59,16 @@ func newIncidentFixture(t *testing.T) incidentFixture {
  CREATE TABLE schedules(student_id uuid,days_of_week int[],start_time time,end_time time,timezone text);
  CREATE TABLE system_settings(key text PRIMARY KEY,value jsonb);
  INSERT INTO system_settings VALUES('maintenance_mode','false');
- CREATE TABLE user_fcm_tokens(user_id uuid,token text);`)
+ CREATE TABLE user_fcm_tokens(user_id uuid,token text UNIQUE);
+ CREATE TABLE android_user_switch_events(device_id uuid REFERENCES devices(id),client_event_id uuid,background_at timestamptz,returned_at timestamptz,duration_ms bigint,source text,first_reported_at timestamptz,last_reported_at timestamptz,PRIMARY KEY(device_id,client_event_id));`)
 	require.NoError(t, err)
 	ddl, err := os.ReadFile("../db/incidents.sql")
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, string(ddl))
+	require.NoError(t, err)
+	reviewDDL, err := os.ReadFile("../db/incidents_review.sql")
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, string(reviewDDL))
 	require.NoError(t, err)
 	f := incidentFixture{ctx: withDBPool(ctx, pool), pool: pool, teacher: uuid.New(), other: uuid.New(), dev: uuid.New(), student: uuid.New(), otherStudent: uuid.New(), device: uuid.New(), otherDevice: uuid.New()}
 	for id, role := range map[uuid.UUID]string{f.teacher: "teacher", f.other: "teacher", f.dev: "dev", f.student: "student", f.otherStudent: "student"} {
@@ -99,6 +104,8 @@ func (f incidentFixture) request(method, path, body, role string, user uuid.UUID
 	router.Get("/api/teacher/system-incidents", HandleIncidentList)
 	router.Get("/api/teacher/system-incidents/{id}", HandleIncidentDetail)
 	router.Put("/api/teacher/incidents/preferences/{type}", HandleIncidentPreference)
+	router.Get("/api/teacher/incidents/preferences/{type}", HandleIncidentPreference)
+	router.Get("/api/teacher/devices/{id}/user-switches", HandleTeacherGetUserSwitches)
 	router.Put("/api/teacher/incidents/mutes/{id}", HandleIncidentMute)
 	req := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(context.WithValue(f.ctx, ctxTeacherKey{}, teacherCtx{ID: user, Role: role}))
 	rec := httptest.NewRecorder()

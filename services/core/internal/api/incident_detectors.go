@@ -219,6 +219,9 @@ func ReconcileIncidents(ctx context.Context) error {
 			}
 		}
 	}
+	if err := projectCompletedUserSwitches(ctx, nil); err != nil {
+		return err
+	}
 	if err := ReconcileSystemIncidents(ctx); err != nil {
 		return err
 	}

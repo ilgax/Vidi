@@ -191,10 +191,13 @@ func MigrateSchema(ctx context.Context) error {
 		return fmt.Errorf("create migration ledger: %w", err)
 	}
 
-	for i, step := range append(append([]string{}, schemaMigrations...), incidentSchema) {
+	for i, step := range append(append([]string{}, schemaMigrations...), incidentSchema, incidentReviewSchema) {
 		name := fmt.Sprintf("%03d_ios_mdm", i+1)
 		if i == len(schemaMigrations) {
 			name = "alerts_v2_20260908"
+		}
+		if i == len(schemaMigrations)+1 {
+			name = "alerts_v2_review_20260908"
 		}
 		var exists string
 		if err := tx.QueryRow(ctx,

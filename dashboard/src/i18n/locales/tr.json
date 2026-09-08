@@ -1146,6 +1146,15 @@
     }
   },
   "incidents": {
+    "switch_history_title": "Cihaz kullanıcısı değişti",
+    "switch_history_description": "Cihaz, izlenen kullanıcıdan başka bir kullanıcıya geçildiğini ve geri dönüldüğünü bildirdi. Bu aralık sona erdi.",
+
+    "interval_start": "Diğer kullanıcıya geçiş",
+    "interval_end": "Geri dönüş",
+    "interval_duration": "Süre",
+    "observed": "Vidi tarafından alındı",
+    "seconds": "{count} saniye",
+
     "title": "Uyarılar",
     "system": "Sistem Uyarıları",
     "intro": "İlgilenilmesi gereken durumları ve izleme geçmişini görün.",

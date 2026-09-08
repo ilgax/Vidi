@@ -1146,6 +1146,15 @@
     }
   },
   "incidents": {
+    "switch_history_title": "Device user changed",
+    "switch_history_description": "The device reported a switch away from the monitored user and a return. This interval has ended.",
+
+    "interval_start": "Switched away",
+    "interval_end": "Returned",
+    "interval_duration": "Duration",
+    "observed": "Received by Vidi",
+    "seconds": "{count} second | {count} seconds",
+
     "title": "Alerts",
     "system": "System Alerts",
     "intro": "See what needs attention and how monitoring recovered.",

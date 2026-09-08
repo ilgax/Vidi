@@ -23,20 +23,10 @@
       <button
         class="btn-secondary"
         :disabled="offset === 0"
-        @click="
-          offset -= 50
-          load()
-        "
+        @click="changePage(-50)"
       >
         {{ $t('incidents.previous') }}</button
-      ><button
-        class="btn-secondary"
-        :disabled="!more"
-        @click="
-          offset += 50
-          load()
-        "
-      >
+      ><button class="btn-secondary" :disabled="!more" @click="changePage(50)">
         {{ $t('incidents.next') }}
       </button>
     </div>
@@ -57,6 +47,10 @@ const items = ref<
   offset = ref(0),
   more = ref(false),
   error = ref(false)
+function changePage(delta: number) {
+  offset.value = Math.max(0, offset.value + delta)
+  void load()
+}
 async function load() {
   try {
     const data = (

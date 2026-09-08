@@ -733,3 +733,8 @@ A9: Teacher All Activity and read-only legacy history expose thirty days. Cleanu
 A10: Core applies additive schema changes before activation; a database fence freezes legacy INSERT/UPDATE alert writes across rolling replicas. Old rows are never upgraded into invented v2 history.
 A11: Dashboard lists paginate/filter on the server, refresh only changed incident membership over WebSockets, show independent Attention/System badges, and localize teacher/dev presentation in English and Turkish.
 A12: Catalog entries without reliable evidence remain explicitly unwired. Device silence cannot establish uninstall, disabled intent, reset, VPN consent revocation, identity mismatch or MDM removal.
+
+A13: Saving Warning Attention preferences never bypasses effective delay, recurrence, confirmation or required-impact gates; unset fields preserve catalog defaults, and false cannot suppress Critical.
+A14: Alerts v2 preserves transactional Android switch overflow totals and idempotent acknowledgements. Completed post-cutover intervals project durable, resolved, non-pushing activity with real occurrence/observation times; older history cannot overwrite newer current state.
+A15: Permanent FCM token rejection requires token-specific evidence and conditionally retires only the original registration version. Transient/configuration/payload failures preserve registrations and retry. Terminal undeliverable/no-recipient outcomes are not successful delivery or global provider outages.
+A16: Regression validation compiles all new alert templates and runs the full production build after final edits, plus real PostgreSQL v2 accounting/history/delivery tests and CI checks on the exact pushed revision.

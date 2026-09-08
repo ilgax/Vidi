@@ -22,3 +22,12 @@ Baseline: origin/master `fda88c9` (2026-09-08). This map was made before impleme
 | FCM `SendPushWithData`, Admin auth token registration, dashboard service worker | User-owned browser tokens; foreground recipient check; background visible notification | Persist incident deliveries, recheck current token ownership, provide incident link |
 
 Unsupported positive detectors must remain explicit: uninstall/disable intent, reset intent, VPN consent revocation, trusted-clock enforcement failure, unexpected identity/certificate mismatch without validated evidence, and individual Android recovery attempts. Existing Sentry/logging is not automatically converted to incidents: diagnostics can contain secrets and absence of a successful probe alone is not evidence of current user impact.
+
+
+## PR #33 correction audit
+
+- Production template compilation exposed newline-separated handler expressions in both the main view and legacy-history pagination. Named script handlers now preserve filter/page behavior; compiler regressions cover every new alert component.
+- Saved `warning_attention=true` previously replaced the policy decision. It now permits only already-eligible warnings, including recurrence admission, and never bypasses timing or required-impact evidence. Unset frontend settings remain unset across unrelated edits.
+- The v2 guard was on user-switch dropped-count persistence rather than legacy alert insertion. Accounting remains atomic/idempotent and the known legacy writer is now explicitly gated. PostgreSQL timestamp precision is normalized so identical high-precision interval replays remain idempotent.
+- Current-state projection did not cover completed-first uploads. Source transactions now enqueue bounded, idempotent interval-history projection. Concurrent source/projector transactions use the same device-first lock ordering; old history cannot overwrite newer active state. No legacy alert or teacher push is emitted.
+- Every send error previously became an endless provider failure. SDK v3.13.0 helpers and token-specific response evidence now separate permanent registrations from transient, configuration and payload failures. Conditional token retirement matches owner and row version. Additive terminal outcomes preserve receipts and distinguish delivered, undeliverable and no recipient; generic old failures are reclassified on retry.

@@ -4,3 +4,6 @@ import _ "embed"
 
 //go:embed incidents.sql
 var incidentSchema string
+
+//go:embed incidents_review.sql
+var incidentReviewSchema string

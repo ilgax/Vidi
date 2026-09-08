@@ -68,6 +68,8 @@ type Incident struct {
 	StudentName       string          `json:"student_name"`
 	DeviceName        string          `json:"device_name"`
 	AffectedCount     int             `json:"affected_count"`
+
+	Interval *UserSwitchInterval `json:"interval,omitempty"`
 }
 
 const incidentColumns = `i.id,i.type,i.audience,i.component,i.student_id,i.device_id,i.teacher_severity,i.dev_severity,i.state,i.requires_attention,i.first_seen_at,i.last_seen_at,i.healthy_since,i.resolved_at,i.occurrence_count,i.recovery_count,i.impacted,i.confirmed,i.suppressed,i.suppression_reason,i.root_id,i.details,i.version,i.monitored_since`
@@ -263,7 +265,7 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 			}
 			severity, attention := incidentDecision(c, elapsed, o.Impacted, o.Confirmed, repetitions)
 			if severity == "warning" && pref.WarningAttention != nil && c.Configurable {
-				attention = *pref.WarningAttention
+				attention = attention && *pref.WarningAttention
 			}
 			if severity != "critical" && !pref.Visible && c.Configurable && !suppressed {
 				suppressed = true

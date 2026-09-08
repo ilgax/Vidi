@@ -76,7 +76,11 @@
           /></label>
         </div>
       </details>
-      <button class="btn-primary" @click="saveSettings">
+      <button
+        class="btn-primary"
+        :disabled="settingsLoading"
+        @click="saveSettings"
+      >
         {{ $t('incidents.save') }}
       </button>
     </section>
@@ -111,13 +115,7 @@
         }}
       </button>
     </div>
-    <form
-      class="flex flex-wrap gap-3"
-      @submit.prevent="
-        offset = 0
-        load()
-      "
-    >
+    <form class="flex flex-wrap gap-3" @submit.prevent="applyFilters">
       <input
         v-model="filters.search"
         type="search"
@@ -237,7 +235,7 @@
               >
             </div>
             <h3 class="text-lg font-semibold text-slate-900 dark:text-white">
-              {{ title(i.type) }}
+              {{ title(i.type, !!i.interval) }}
             </h3>
             <p class="font-medium text-sm">
               <RouterLink
@@ -249,7 +247,7 @@
               ><span v-if="system">{{ i.component }}</span>
             </p>
             <p class="text-sm text-slate-600 dark:text-slate-300">
-              {{ description(i.type) }}
+              {{ description(i.type, !!i.interval) }}
             </p>
             <p v-if="i.affected_count" class="text-sm font-medium">
               {{ $t('incidents.affected', { count: i.affected_count }) }}
@@ -294,19 +292,13 @@
       <button
         class="btn-secondary"
         :disabled="offset === 0 || loading"
-        @click="
-          offset -= 50
-          load()
-        "
+        @click="changePage(-50)"
       >
         {{ $t('incidents.previous') }}</button
       ><button
         class="btn-secondary"
         :disabled="!hasMore || loading"
-        @click="
-          offset += 50
-          load()
-        "
+        @click="changePage(50)"
       >
         {{ $t('incidents.next') }}
       </button>
@@ -327,19 +319,21 @@
         @keydown.tab="trapFocus"
         role="dialog"
         aria-modal="true"
-        :aria-label="title(detail.incident.type)"
+        :aria-label="title(detail.incident.type, !!detail.incident.interval)"
         class="bg-white dark:bg-slate-900 w-full max-w-2xl overflow-y-auto p-6 space-y-5 shadow-xl"
         @keydown.esc="detail = null"
       >
         <div class="flex justify-between items-start gap-3">
           <h3 class="text-xl font-semibold">
-            {{ title(detail.incident.type) }}
+            {{ title(detail.incident.type, !!detail.incident.interval) }}
           </h3>
           <button class="btn-secondary" @click="detail = null">
             {{ $t('incidents.close') }}
           </button>
         </div>
-        <p>{{ description(detail.incident.type) }}</p>
+        <p>
+          {{ description(detail.incident.type, !!detail.incident.interval) }}
+        </p>
         <dl class="grid grid-cols-2 gap-3 text-sm">
           <div>
             <dt class="text-slate-500">{{ $t('incidents.state') }}</dt>
@@ -375,7 +369,42 @@
             <dd>{{ detail.incident.recovery_count }}</dd>
           </div>
         </dl>
-        <p v-if="detail.incident.healthy_since" class="text-emerald-600">
+        <dl
+          v-if="detail.incident.interval"
+          class="grid grid-cols-2 gap-3 text-sm"
+        >
+          <div>
+            <dt>{{ $t('incidents.interval_start') }}</dt>
+            <dd>{{ formatDate(detail.incident.interval.background_at) }}</dd>
+          </div>
+          <div>
+            <dt>{{ $t('incidents.interval_end') }}</dt>
+            <dd>{{ formatDate(detail.incident.interval.returned_at) }}</dd>
+          </div>
+          <div v-if="detail.incident.interval.duration_ms !== null">
+            <dt>{{ $t('incidents.interval_duration') }}</dt>
+            <dd>
+              {{
+                $t('incidents.seconds', {
+                  count: Math.round(
+                    detail.incident.interval.duration_ms / 1000,
+                  ),
+                })
+              }}
+            </dd>
+          </div>
+          <div>
+            <dt>{{ $t('incidents.observed') }}</dt>
+            <dd>{{ formatDate(detail.incident.interval.observed_at) }}</dd>
+          </div>
+        </dl>
+        <p
+          v-if="
+            detail.incident.healthy_since &&
+            detail.incident.state !== 'resolved'
+          "
+          class="text-emerald-600"
+        >
           {{ $t('incidents.stability') }}
         </p>
         <button
@@ -500,6 +529,11 @@
 </template>
 
 <script setup lang="ts">
+import {
+  preferencePayload,
+  type IncidentPreference,
+  type PreferenceDraft,
+} from '../incidentPreferences'
 import LegacyIncidentHistory from '../components/LegacyIncidentHistory.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -559,20 +593,27 @@ const visibleCatalog = computed(() =>
     system.value ? c.audience !== 'teacher' : c.audience !== 'dev',
   ),
 )
-const preference = ref({
+const preference = ref<PreferenceDraft>({
   visible: true,
   warning_attention: false,
   grace_seconds: 60,
   attention_seconds: 300,
   repeat_threshold: 4,
 })
+const savedPreference = ref<IncidentPreference>({ visible: true })
+let preferenceDefaults: PreferenceDraft = { ...preference.value }
+const settingsLoading = ref(false)
 const mutePreset = ref('30'),
   muteCustom = ref('')
-function title(type: string) {
+function title(type: string, historical = false) {
+  if (historical && type === 'android_user_switch')
+    return t('incidents.switch_history_title')
   const key = `incidents.types.${type}.${system.value ? 'dev_title' : 'title'}`
   return te(key) ? t(key) : t(`incidents.types.${type}.title`)
 }
-function description(type: string) {
+function description(type: string, historical = false) {
+  if (historical && type === 'android_user_switch')
+    return t('incidents.switch_history_description')
   return t(
     `incidents.types.${type}.${system.value ? 'dev_description' : 'description'}`,
   )
@@ -634,6 +675,14 @@ function trapFocus(event: KeyboardEvent) {
 }
 let appliedParams: Record<string, unknown> = {}
 let generation = 0
+function applyFilters() {
+  offset.value = 0
+  void load()
+}
+function changePage(delta: number) {
+  offset.value = Math.max(0, offset.value + delta)
+  void load()
+}
 async function load() {
   const current = ++generation
   loading.value = true
@@ -711,7 +760,11 @@ async function saveSettings() {
   try {
     await api.put(
       `/teacher/incidents/preferences/${settingType.value}`,
-      preference.value,
+      preferencePayload(
+        preference.value,
+        savedPreference.value,
+        preferenceDefaults,
+      ),
     )
     settingsOpen.value = false
     await load()
@@ -719,23 +772,30 @@ async function saveSettings() {
     error.value = t('incidents.settings_error')
   }
 }
+let preferenceGeneration = 0
 async function loadPreference(type: string) {
+  const current = ++preferenceGeneration
   const c = catalog.value.find((c) => c.type === type)
-  if (c)
-    preference.value = {
-      visible: true,
-      warning_attention: c.attention_after >= 0,
-      grace_seconds: c.warning_after,
-      attention_seconds: Math.max(0, c.attention_after),
-      repeat_threshold: c.repeat_threshold,
-    }
+  if (!c) return
+  settingsLoading.value = true
+  const defaults: PreferenceDraft = {
+    visible: true,
+    warning_attention: c.attention_after >= 0,
+    grace_seconds: c.warning_after,
+    attention_seconds: Math.max(0, c.attention_after),
+    repeat_threshold: c.repeat_threshold,
+  }
   try {
-    Object.assign(
-      preference.value,
-      (await api.get(`/teacher/incidents/preferences/${type}`)).data.data,
-    )
+    const saved: IncidentPreference = (
+      await api.get(`/teacher/incidents/preferences/${type}`)
+    ).data.data
+    if (current !== preferenceGeneration) return
+    savedPreference.value = saved
+    preferenceDefaults = defaults
+    preference.value = { ...defaults, ...saved }
+    settingsLoading.value = false
   } catch {
-    error.value = t('incidents.error')
+    if (current === preferenceGeneration) error.value = t('incidents.error')
   }
 }
 watch(settingType, loadPreference)

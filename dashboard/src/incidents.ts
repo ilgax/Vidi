@@ -1,4 +1,10 @@
 export interface Incident {
+  interval?: {
+    background_at: string
+    returned_at: string
+    duration_ms: number | null
+    observed_at: string
+  }
   id: string
   type: string
   audience: 'teacher' | 'dev' | 'both'

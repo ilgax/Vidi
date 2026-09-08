@@ -61,6 +61,14 @@ func incidentProjection(dev bool) string {
  (SELECT count(DISTINCT a.student_id) FROM incident_affected a JOIN users s ON s.id=a.student_id WHERE a.incident_id=i.id AND a.recovered_at IS NULL AND ` + affectedScope + `)`
 }
 func presentIncident(i *Incident, dev bool) {
+	if i.Type == "android_user_switch" {
+		var activity struct {
+			Interval *UserSwitchInterval `json:"interval"`
+		}
+		if json.Unmarshal(i.Details, &activity) == nil {
+			i.Interval = activity.Interval
+		}
+	}
 	i.Severity = stringValue(i.TeacherSeverity)
 	if dev {
 		i.Severity = stringValue(i.DevSeverity)

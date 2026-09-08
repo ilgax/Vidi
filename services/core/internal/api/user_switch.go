@@ -6,12 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
-
-	"core/internal/db"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -119,7 +118,7 @@ func validateUserSwitchRequest(req CheckinRequest, now time.Time) ([]userSwitchE
 		if raw.BackgroundAt.IsZero() {
 			return nil, 0, fmt.Errorf("missing background_at at index %d", index)
 		}
-		backgroundAt := raw.BackgroundAt.UTC()
+		backgroundAt := raw.BackgroundAt.UTC().Truncate(time.Microsecond)
 		if backgroundAt.After(now.UTC().Add(maxUserSwitchFutureSkew)) {
 			return nil, 0, fmt.Errorf("background_at is in the future at index %d", index)
 		}
@@ -132,7 +131,7 @@ func validateUserSwitchRequest(req CheckinRequest, now time.Time) ([]userSwitchE
 
 		var returnedAt *time.Time
 		if raw.ReturnedAt != nil {
-			value := raw.ReturnedAt.UTC()
+			value := raw.ReturnedAt.UTC().Truncate(time.Microsecond)
 			if value.Before(backgroundAt) {
 				return nil, 0, fmt.Errorf("returned_at precedes background_at at index %d", index)
 			}
@@ -220,13 +219,14 @@ func persistUserSwitchData(
 		}
 
 		var currentState *string
+		var currentSwitch, currentReported *time.Time
 		if err := exec.QueryRow(ctx,
 			`SELECT android_user_state, android_user_last_switch_at,
 			        android_user_last_return_at, android_user_last_reported_at,
 			        android_user_switch_dropped_count
 			 FROM devices WHERE id = $1 FOR UPDATE`,
 			deviceID,
-		).Scan(&currentState, new(*time.Time), new(*time.Time), new(*time.Time), new(*int64)); err != nil {
+		).Scan(&currentState, &currentSwitch, new(*time.Time), &currentReported, new(*int64)); err != nil {
 			return err
 		}
 
@@ -296,6 +296,17 @@ func persistUserSwitchData(
 				}
 			}
 
+			if incidentsActive.Load() {
+				// Queue alongside source persistence. Closed legacy replays alone do not backfill.
+				eligible := isNew || (existingReturn == nil && event.returnedAt != nil)
+				if _, err := exec.Exec(ctx, `INSERT INTO incident_switch_projection(device_id,client_event_id)
+                  SELECT $1,$2 WHERE $3 OR EXISTS(SELECT 1 FROM incident_switch_projection WHERE device_id=$1 AND client_event_id=$2)
+                  ON CONFLICT(device_id,client_event_id) DO UPDATE SET pending=true,updated_at=now()
+                  WHERE $4`, deviceID, event.id, eligible, eligible || (existingDuration == nil && event.durationMS != nil)); err != nil {
+					return err
+				}
+			}
+
 			if latestSwitch == nil || event.backgroundAt.After(*latestSwitch) {
 				value := event.backgroundAt
 				latestSwitch = &value
@@ -306,13 +317,17 @@ func persistUserSwitchData(
 			}
 		}
 
-		if req.AndroidUserState != nil && (currentState == nil || *currentState != *req.AndroidUserState) {
+		effectiveState := req.AndroidUserState
+		if (currentReported != nil && now.Before(*currentReported)) || (latestSwitch != nil && currentSwitch != nil && latestSwitch.Before(*currentSwitch) && (latestReturn == nil || latestReturn.Before(*currentSwitch))) {
+			effectiveState = nil // A delayed older interval cannot overwrite a newer current state.
+		}
+		if effectiveState != nil && (currentState == nil || *currentState != *effectiveState) {
 			materialChanged = true
 		}
 
 		result.Ack.AcceptedDroppedCount = droppedCount
 		acceptedDroppedDelta := int64(0)
-		if newSwitch && !incidentsActive.Load() {
+		if newSwitch {
 			acceptedDroppedDelta = droppedCount
 			if droppedCount > 0 {
 				materialChanged = true
@@ -336,7 +351,7 @@ func persistUserSwitchData(
 				 RETURNING android_user_state, android_user_last_switch_at,
 				           android_user_last_return_at, android_user_last_reported_at,
 				           COALESCE(android_user_switch_dropped_count, 0)`,
-			deviceID, req.AndroidUserState, latestSwitch, latestReturn, now.UTC(), acceptedDroppedDelta,
+			deviceID, effectiveState, latestSwitch, latestReturn, now.UTC(), acceptedDroppedDelta,
 		).Scan(
 			&result.Summary.AndroidUserState, &result.Summary.LastSwitchAt,
 			&result.Summary.LastReturnAt, &result.Summary.LastReportedAt,
@@ -352,7 +367,7 @@ func persistUserSwitchData(
 			return err
 		}
 
-		if newSwitch {
+		if newSwitch && !incidentsActive.Load() {
 			alertID := uuid.New()
 			alertErr := exec.QueryRow(ctx,
 				`INSERT INTO alerts (id, device_id, type, score, triggered_at, acknowledged)
@@ -376,6 +391,11 @@ func persistUserSwitchData(
 	})
 	if err != nil {
 		return userSwitchPersistenceResult{}, err
+	}
+	if incidentsActive.Load() {
+		if err := projectCompletedUserSwitches(ctx, &deviceID); err != nil {
+			slog.Warn("user switch history projection deferred", "device_id", deviceID, "err", err)
+		}
 	}
 	if result.AlertID != nil {
 		broadcastUserSwitchAlert(ctx, studentID, deviceID, *result.AlertID, now)
@@ -465,7 +485,7 @@ func HandleTeacherGetUserSwitches(w http.ResponseWriter, r *http.Request) {
 		limit = parsed
 	}
 
-	owned, err := deviceOwned(r.Context(), db.Pool, deviceID, t)
+	owned, err := deviceOwned(r.Context(), dbForContext(r.Context()), deviceID, t)
 	if err != nil {
 		http.Error(w, "device not found", http.StatusNotFound)
 		return
@@ -480,7 +500,7 @@ func HandleTeacherGetUserSwitches(w http.ResponseWriter, r *http.Request) {
 		droppedCount, switchCount                   int64
 	)
 	var lastSwitchValue, lastReturnValue, lastReportedValue *time.Time
-	if err := db.Pool.QueryRow(r.Context(),
+	if err := dbForContext(r.Context()).QueryRow(r.Context(),
 		`SELECT android_user_state, android_user_last_switch_at,
 		        android_user_last_return_at, android_user_last_reported_at,
 		        COALESCE(android_user_switch_dropped_count, 0),
@@ -495,7 +515,7 @@ func HandleTeacherGetUserSwitches(w http.ResponseWriter, r *http.Request) {
 	lastReturn = optionalRFC3339(lastReturnValue)
 	lastReported = optionalRFC3339(lastReportedValue)
 
-	rows, err := db.Pool.Query(r.Context(),
+	rows, err := dbForContext(r.Context()).Query(r.Context(),
 		`SELECT client_event_id, background_at, returned_at, duration_ms, source
 		 FROM android_user_switch_events
 		 WHERE device_id = $1
