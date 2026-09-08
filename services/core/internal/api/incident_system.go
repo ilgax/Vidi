@@ -7,6 +7,13 @@ import (
 	"github.com/google/uuid"
 )
 
+type mdmIncidentEvidence struct {
+	device, student uuid.UUID
+	request, state  string
+	command         uuid.UUID
+	impacted        bool
+}
+
 // ReconcileSystemIncidents uses durable command results, not failed pings.
 // Only the latest command per purpose/device describes the current condition.
 // Raw plists, credentials, certificate bodies and arbitrary error strings never
@@ -14,16 +21,12 @@ import (
 func ReconcileSystemIncidents(ctx context.Context) error {
 	rows, err := dbForContext(ctx).Query(ctx, `SELECT c.device_id,d.student_id,c.request_type,c.state,c.command_uuid FROM (
  SELECT DISTINCT ON(device_id,purpose) device_id,purpose,request_type,state,command_uuid
- FROM mdm_commands WHERE state IN ('failed','acknowledged') ORDER BY device_id,purpose,created_at DESC,id DESC
+ FROM mdm_commands WHERE state IN ('failed','acknowledged') AND purpose<>'ios:AppCompliance' ORDER BY device_id,purpose,created_at DESC,id DESC
  ) c JOIN devices d ON d.id=c.device_id WHERE d.removed_at IS NULL`)
 	if err != nil {
 		return err
 	}
-	type evidence struct {
-		device, student uuid.UUID
-		request, state  string
-		command         uuid.UUID
-	}
+	type evidence = mdmIncidentEvidence
 	all := []evidence{}
 	for rows.Next() {
 		var e evidence
@@ -38,9 +41,15 @@ func ReconcileSystemIncidents(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	compliance, err := complianceSystemEvidence(ctx)
+	if err != nil {
+		return err
+	}
+	all = append(all, compliance...)
 	groups := map[string][]evidence{}
 	for _, e := range all {
 		if e.state == CommandStateFailed && !IsDevMode(e.device) {
+			e.impacted = e.impacted || e.request == "InstallProfile" || e.request == "DeviceLock" || e.request == "Settings"
 			groups[e.request] = append(groups[e.request], e)
 		}
 	}
@@ -65,7 +74,10 @@ func ReconcileSystemIncidents(ctx context.Context) error {
 		return err
 	}
 	for request, failures := range groups {
-		impacted := len(failures) > 0 && (request == "InstallProfile" || request == "DeviceLock" || request == "Settings")
+		impacted := false
+		for _, e := range failures {
+			impacted = impacted || e.impacted
+		}
 		id, err := ObserveIncident(ctx, IncidentObservation{Type: "mdm_pipeline_failure", Component: "mdm", Key: request, Healthy: len(failures) == 0, Impacted: impacted, Details: map[string]any{"error_code": "command_failed", "request_type": request, "failed_devices": len(failures)}})
 		if err != nil {
 			return err
@@ -96,7 +108,7 @@ func ReconcileSystemIncidents(ctx context.Context) error {
 		current := map[uuid.UUID]bool{}
 		for _, e := range failures {
 			current[e.device] = true
-			if err = RecordCorrelatedImpact(ctx, id, e.device, e.student, false, impacted); err != nil {
+			if err = RecordCorrelatedImpact(ctx, id, e.device, e.student, false, e.impacted); err != nil {
 				return err
 			}
 		}

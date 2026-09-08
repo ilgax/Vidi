@@ -359,7 +359,7 @@ func markDeviceRemovedV2(ctx context.Context, device, student uuid.UUID, source 
 func closeRemovedDeviceIncidents(ctx context.Context, device uuid.UUID) error {
 	var ids []uuid.UUID
 	err := withDBTransaction(ctx, func(tx sqlExecutor) error {
-		rows, err := tx.Query(ctx, `UPDATE incidents SET state='resolved',resolved_at=now(),last_seen_at=now(),version=version+1 WHERE device_id=$1 AND resolved_at IS NULL AND type NOT IN ('mdm_removed','device_removed') RETURNING id`, device)
+		rows, err := tx.Query(ctx, `UPDATE incidents SET state='resolved',resolved_at=now(),last_seen_at=now(),version=version+1 WHERE device_id=$1 AND resolved_at IS NULL AND type NOT IN ('mdm_removed','device_removed','ios_restricted_app_installed') RETURNING id`, device)
 		if err != nil {
 			return err
 		}

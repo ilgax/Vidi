@@ -16,7 +16,8 @@ import (
 //
 // DeviceInformation is requested only when explicitly needed (after initial
 // enrollment, on teacher request, or when a repair workflow needs fresh
-// state). InstalledApplicationList is strictly on demand. The latest result
+// state). Full InstalledApplicationList is on demand; automated filtered
+// compliance has separate storage and processing. The latest full result
 // per device is kept with its capture timestamp; nothing here polls.
 
 // inventoryStaleness is the age beyond which cached DeviceInformation is

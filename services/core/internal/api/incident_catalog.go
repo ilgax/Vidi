@@ -19,6 +19,7 @@ type IncidentType struct {
 	RepeatWindow    int    `json:"repeat_window"`
 	RepeatThreshold int    `json:"repeat_threshold"`
 	Absence         bool   `json:"absence"`
+	ScheduleAware   bool   `json:"schedule_aware"`
 	Tamper          bool   `json:"tamper"`
 	Push            bool   `json:"push"`
 	Configurable    bool   `json:"configurable"`
@@ -58,6 +59,11 @@ func makeIncidentCatalog() map[string]IncidentType {
 	add("app_blocking_unavailable", "warning", 30, 30, 300, false, false, false, false)
 	add("notification_blocking_unavailable", "warning", 30, 30, 600, false, false, false, false)
 	add("android_user_switch", "warning", 0, 0, 0, false, false, false, true)
+	add(iosComplianceIncident, "warning", 0, 0, 0, false, false, false, true)
+	compliance := result[iosComplianceIncident]
+	compliance.Stability = 0
+	compliance.ScheduleAware = true
+	result[iosComplianceIncident] = compliance
 	for _, name := range []string{"device_identity_mismatch", "certificate_mismatch", "apns_failure", "mdm_pipeline_failure", "database_degraded", "core_unhealthy", "admin_unhealthy", "recovery_worker_failure", "reconciliation_loop", "policy_inconsistent", "websocket_degraded", "push_degraded", "fcm_delivery_failure", "schema_invariant", "job_backlog", "certificate_expiring", "certificate_expired", "upstream_outage", "enrollment_failure", "dns_backend_outage"} {
 		audience := "dev"
 		if name == "dns_backend_outage" {

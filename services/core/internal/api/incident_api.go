@@ -61,6 +61,20 @@ func incidentProjection(dev bool) string {
  (SELECT count(DISTINCT a.student_id) FROM incident_affected a JOIN users s ON s.id=a.student_id WHERE a.incident_id=i.id AND a.recovered_at IS NULL AND ` + affectedScope + `)`
 }
 func presentIncident(i *Incident, dev bool) {
+	if i.Type == iosComplianceIncident {
+		var safe struct {
+			App *IOSComplianceProjection `json:"app_compliance"`
+		}
+		if json.Unmarshal(i.Details, &safe) == nil && safe.App != nil {
+			if id, err := appBlockIdentifier(appBlockIOS, safe.App.BundleID); err == nil && id == safe.App.BundleID {
+				safe.App.DisplayName = appBlockLimitString(safe.App.DisplayName, 128)
+				if !oneOf(safe.App.ResolutionReason, "", "app_absent", "restriction_no_longer_applies", "monitoring_ended") {
+					safe.App.ResolutionReason = ""
+				}
+				i.AppCompliance = safe.App
+			}
+		}
+	}
 	if i.Type == "android_user_switch" {
 		var activity struct {
 			Interval *UserSwitchInterval `json:"interval"`

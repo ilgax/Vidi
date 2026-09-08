@@ -77,7 +77,7 @@ func attachIOSStatus(ctx context.Context, d *deviceResponse) {
 		ios.AvailableStorage = fieldValue(fields, "AvailableDeviceCapacity")
 	}
 	ios.LastMdmContact = d.LastManagementCheckin
-	attachIOSNativeStatus(ctx, deviceID, &ios)
+	// Profile-only operation does not depend on dormant companion telemetry.
 	summaries, err := collectProfileSummaries(ctx, deviceID)
 	if err == nil {
 		ios.Profiles = summaries
@@ -118,62 +118,11 @@ func attachIOSStatus(ctx context.Context, d *deviceResponse) {
 	d.IOS = &ios
 }
 
-// attachIOSNativeStatus exposes only normalized, device-scoped status. It does
-// not select any credential value, and it derives stale enforcement from Core's
-// desired revision rather than trusting a client claim of being up to date.
-func attachIOSNativeStatus(ctx context.Context, deviceID uuid.UUID, ios *iosDeviceStatus) {
-	var (
-		credentialPresent bool
-		familyControls    *string
-		enforcement       *string
-		applied           *int64
-		desired           int64
-		lastContact       *time.Time
-		apnsRegistered    bool
-	)
-	err := dbForContext(ctx).QueryRow(ctx,
-		`SELECT d.app_block_policy_revision,
-		        n.credential_hash IS NOT NULL AND n.credential_revoked_at IS NULL,
-		        n.family_controls_status, n.enforcement_status,
-		        n.applied_policy_revision, n.last_native_contact,
-		        n.apns_token IS NOT NULL AND n.apns_token <> ''
-		 FROM devices d
-		 LEFT JOIN ios_native_clients n ON n.device_id = d.id
-		 WHERE d.id = $1`,
-		deviceID,
-	).Scan(&desired, &credentialPresent, &familyControls, &enforcement, &applied, &lastContact, &apnsRegistered)
-	if err != nil {
-		return
-	}
-	ios.DesiredPolicyRevision = desired
-	if !credentialPresent {
-		return
-	}
-	ios.NativeAppState = "configured"
-	ios.APNsRegistered = apnsRegistered
-	if lastContact != nil {
-		ios.NativeAppState = "installed"
-		ios.LastNativeContact = lastContact
-	}
-	if familyControls != nil && *familyControls != "" {
-		ios.FamilyControls = *familyControls
-	}
-	if applied != nil {
-		ios.AppliedPolicyRevision = *applied
-	}
-	if enforcement != nil && *enforcement != "" {
-		ios.Enforcement = *enforcement
-	}
-	if ios.AppliedPolicyRevision < ios.DesiredPolicyRevision && ios.Enforcement != "error" && ios.Enforcement != "unavailable" {
-		ios.Enforcement = "stale"
-	}
-}
-
 func latestMDMRequestState(ctx context.Context, deviceID uuid.UUID, requestTypes []string) string {
 	var state string
 	err := dbForContext(ctx).QueryRow(ctx,
 		`SELECT state FROM mdm_commands
-		 WHERE device_id = $1 AND request_type = ANY($2::text[])
+		 WHERE device_id = $1 AND request_type = ANY($2::text[]) AND purpose <> 'ios:AppCompliance'
 		 ORDER BY created_at DESC LIMIT 1`,
 		deviceID, requestTypes,
 	).Scan(&state)
@@ -341,7 +290,7 @@ func ownedIOSDevice(w http.ResponseWriter, r *http.Request, t teacherCtx) (uuid.
 		http.Error(w, "invalid device id", http.StatusBadRequest)
 		return uuid.Nil, "", "", false
 	}
-	owned, err := deviceOwned(r.Context(), db.Pool, deviceID, t)
+	owned, err := deviceOwned(r.Context(), dbForContext(r.Context()), deviceID, t)
 	if err != nil {
 		http.Error(w, "device not found", http.StatusNotFound)
 		return uuid.Nil, "", "", false
@@ -351,7 +300,7 @@ func ownedIOSDevice(w http.ResponseWriter, r *http.Request, t teacherCtx) (uuid.
 		return uuid.Nil, "", "", false
 	}
 	var udid, platform string
-	if err := db.Pool.QueryRow(r.Context(),
+	if err := dbForContext(r.Context()).QueryRow(r.Context(),
 		"SELECT udid, platform FROM devices WHERE id = $1", deviceID,
 	).Scan(&udid, &platform); err != nil {
 		http.Error(w, "device not found", http.StatusNotFound)

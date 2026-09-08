@@ -121,4 +121,11 @@ SELECT format('GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO %I', :'run
 SELECT format('GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO %I', :'runtime_role') \gexec
 SELECT format('GRANT USAGE ON SCHEMA public TO %I', :'reader_role') \gexec
 SELECT format('GRANT SELECT (id, identity_cert) ON TABLE devices TO %I', :'reader_role') \gexec
+-- Restrict result recovery to app-list commands; no profile bodies or credentials.
+CREATE OR REPLACE VIEW vidi_app_compliance_queue AS
+ SELECT q.id,c.command_uuid,q.active,r.status,r.result
+ FROM enrollment_queue q JOIN commands c ON c.command_uuid=q.command_uuid
+ LEFT JOIN command_results r ON r.id=q.id AND r.command_uuid=q.command_uuid
+ WHERE c.request_type='InstalledApplicationList';
+SELECT format('GRANT SELECT ON vidi_app_compliance_queue TO %I', :'reader_role') \gexec
 SQL

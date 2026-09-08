@@ -35,6 +35,8 @@ type IncidentObservation struct {
 	Since                        *time.Time
 	Healthy, Impacted, Confirmed bool
 	RecoveryEvent                string
+	ResolutionReason             string // Typed, snapshot-source lifecycle reason.
+	Reevaluate                   bool   // Recompute presentation without creating or restamping evidence.
 	Details                      map[string]any
 }
 
@@ -69,7 +71,8 @@ type Incident struct {
 	DeviceName        string          `json:"device_name"`
 	AffectedCount     int             `json:"affected_count"`
 
-	Interval *UserSwitchInterval `json:"interval,omitempty"`
+	Interval      *UserSwitchInterval      `json:"interval,omitempty"`
+	AppCompliance *IOSComplianceProjection `json:"app_compliance,omitempty"`
 }
 
 const incidentColumns = `i.id,i.type,i.audience,i.component,i.student_id,i.device_id,i.teacher_severity,i.dev_severity,i.state,i.requires_attention,i.first_seen_at,i.last_seen_at,i.healthy_since,i.resolved_at,i.occurrence_count,i.recovery_count,i.impacted,i.confirmed,i.suppressed,i.suppression_reason,i.root_id,i.details,i.version,i.monitored_since`
@@ -96,15 +99,20 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 	if o.At.IsZero() {
 		o.At = time.Now().UTC()
 	}
+	if o.ResolutionReason != "" && (o.Type != iosComplianceIncident || !oneOf(o.ResolutionReason, "app_absent", "restriction_no_longer_applies", "monitoring_ended")) {
+		return uuid.Nil, fmt.Errorf("invalid incident resolution reason")
+	}
 	if c.Tamper && !o.Healthy && !o.Confirmed {
 		return uuid.Nil, nil
 	}
-	if o.DeviceID != nil && IsDevMode(*o.DeviceID) {
+	// Retiring an inapplicable snapshot episode is not a healthy device report.
+	retiringCompliance := o.Type == iosComplianceIncident && o.Healthy && oneOf(o.ResolutionReason, "restriction_no_longer_applies", "monitoring_ended")
+	if o.DeviceID != nil && IsDevMode(*o.DeviceID) && !retiringCompliance {
 		return uuid.Nil, nil
 	}
 	if on, err := IsMaintenanceMode(ctx); err != nil {
 		return uuid.Nil, err
-	} else if on {
+	} else if on && !retiringCompliance {
 		return uuid.Nil, nil
 	}
 	if o.Component == "" {
@@ -121,7 +129,7 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 	suppressed, reason := false, ""
 	pref := IncidentPreference{Visible: true}
 	if o.StudentID != nil && c.Audience != "dev" {
-		if c.Absence {
+		if c.Absence || c.ScheduleAware {
 			active, err := isStudentInActiveHours(ctx, *o.StudentID)
 			if err != nil {
 				return uuid.Nil, err
@@ -189,7 +197,7 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 		if err != nil && !created {
 			return err
 		}
-		if created && o.Healthy {
+		if created && (o.Healthy || o.Reevaluate) {
 			return nil
 		}
 		if !created && o.At.Before(current.LastSeenAt) {
@@ -209,7 +217,11 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 			if current.HealthySince == nil {
 				v := o.At
 				current.HealthySince = &v
-				events = append(events, "monitoring_restored")
+				event := "monitoring_restored"
+				if o.ResolutionReason != "" {
+					event = o.ResolutionReason
+				}
+				events = append(events, event)
 			}
 			current.Impacted = false
 			if c.Audience != "teacher" {
@@ -251,7 +263,7 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 			if current.MonitoredSince != nil {
 				elapsed = o.At.Sub(*current.MonitoredSince)
 			}
-			if c.Absence {
+			if c.Absence || c.ScheduleAware {
 				if reason == "schedule" {
 					current.MonitoredSince = nil
 					elapsed = 0
@@ -319,10 +331,13 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 			events = append(events, "resolved")
 		}
 		// Identical check-ins do not write incident rows or append timeline entries.
-		if len(events) == 0 && old.RequiresAttention == current.RequiresAttention && sameIncidentTime(old.MonitoredSince, current.MonitoredSince) && o.At.Sub(old.LastSeenAt) < 5*time.Minute {
+		if len(events) == 0 && old.RequiresAttention == current.RequiresAttention && sameIncidentTime(old.MonitoredSince, current.MonitoredSince) && (o.Reevaluate || (o.Type != iosComplianceIncident && o.At.Sub(old.LastSeenAt) < 5*time.Minute)) {
 			return nil
 		}
 		current.LastSeenAt = o.At
+		if o.Reevaluate {
+			current.LastSeenAt = old.LastSeenAt
+		}
 		if !created {
 			current.Version++
 		}

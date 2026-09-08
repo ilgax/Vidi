@@ -1,16 +1,18 @@
-# Vidi iOS Client Architecture (MDM baseline and native-enforcement preparation)
+# Vidi iOS Client Architecture (profile-only MDM and app compliance)
 
 Vidi's production iOS enrollment remains server-driven: the existing
 `.mobileconfig`, MDM device record, NanoMDM, and server-side reconciliation
 are authoritative. This change does **not** add a second enrollment flow or
 replace the bootstrap profile.
 
-An `ios/` Swift source skeleton now prepares a native Family Controls /
-ManagedSettings enforcement app. It was created on Windows, has no Xcode
-project or build result, and is not an App Store-ready client. Its Apple API,
-entitlement, and real-device enforcement validation remain macOS/Xcode work;
-see §11. Until that validation and provisioning are complete, nothing new runs
-on a student's device outside the existing MDM/APNs machinery.
+The supported workflow requires no native Vidi app. Automated filtered
+**App compliance** checks use MDM and the real Alerts v2 incident lifecycle.
+iOS detects reported installed prohibited apps; it does not prevent launches
+or establish usage. See [App compliance](ios-app-compliance.md) for scheduling,
+visibility, deployment, secret controls and real-iPad acceptance.
+
+Dormant native source and historical data remain for compatibility; they are
+not provisioned or required by enrollment, compliance or repair.
 
 The current production client baseline consists of:
 
@@ -239,13 +241,14 @@ command-result plist), `ids.id`, `udid` and `enrollment_id`. Vidi:
 2. correlates by `command_uuid`,
 3. parses the raw payload plist for Status / QueryResponses / ProfileList /
    InstalledApplicationList / ErrorChain; follow-up dispatch comes from the
-   persisted command row's `request_type`, not a response `RequestType` key,
+   persisted command row's purpose/scope and `request_type`, not a response `RequestType` key,
 4. persists the outcome (`Acknowledged` → acknowledged + profile-presence
    update; `Error` → failed with the first error description; `NotNow` →
    not_now, never success; `CommandFormatError` and unknown/Idle statuses →
    terminal failure),
-5. runs follow-up inventory/profile reconciliation in a deliberately
-   short-lived background task so the webhook reply is never blocked,
+5. persists compliance source evidence transactionally before returning, then
+   projects it durably through Alerts v2; manual inventory/profile follow-up
+   retains its existing short-lived background reconciliation,
 6. keeps raw payload storage bounded and does not log payload contents.
 
 The `status` field in the pinned event schema is the **device-reported MDM
@@ -271,7 +274,7 @@ and only pressing **Check Again / Fix Issue** creates a repair job:
 1. `POST /fix-issue/api/jobs` (token-authenticated) creates the job.
 2. Vidi requests `ProfileList`; minimal `DeviceInformation` is requested only
    when the inventory is older than 24 hours. InstalledApplicationList stays
-   on-demand only.
+   on-demand only for full inventory; automatic filtered compliance is separate.
 3. the job polls until the acknowledging webhook re-evaluates the device's
    profile state,
 4. the page polls `GET /fix-issue/api/jobs/{id}` every 1.5 s and stops after
@@ -322,17 +325,16 @@ The device detail response carries an `ios` object with:
 - `profiles` (desired-profile reconciliation state per identifier:
   current/missing/outdated/unknown),
 - `inventory_timestamp`, `installed_apps_timestamp`.
-- `native_app_state` (installed/configured/unknown), Family Controls status,
-  enforcement state, applied and desired app-policy revisions, last native
-  contact, and an APNs-registration boolean. These are device-scoped status
-  fields, not a credential or APNs delivery claim.
+- App compliance is read separately at `GET /api/teacher/devices/{id}/ios/compliance`,
+  with source timestamps, per-app observations and freshness. Dormant native
+  telemetry is not a required health dimension.
 
 Actions (teacher-owned, via the existing ownership checks):
 
 - `POST /api/teacher/devices/{id}/ios/refresh` — ProfileList (+
   DeviceInformation when stale),
-- `POST /api/teacher/devices/{id}/ios/apps/refresh` — InstalledApplicationList
-  (on demand only),
+- `POST /api/teacher/devices/{id}/ios/apps/refresh` — full InstalledApplicationList
+  (on demand only; separate from automatic filtered compliance),
 - `POST /api/teacher/devices/{id}/ios/reconcile` — re-evaluate desired
   profiles and enqueue installs,
 - `GET /api/teacher/devices/{id}/ios/apps` — stored app inventory (never
@@ -348,7 +350,7 @@ Actions (teacher-owned, via the existing ownership checks):
 
 Teachers cannot submit arbitrary MDM plists or profiles.
 
-## 11. Native Family Controls / ManagedSettings preparation
+## 11. Dormant native Family Controls / ManagedSettings preparation
 
 The native source skeleton is under `ios/Vidi`. It separates managed
 configuration reading, Keychain credential storage, the native Core API client,
@@ -362,7 +364,8 @@ iOS bundle IDs. Daily allowance, weekly allowance, and curfew stay Android
 only until the future DeviceActivity capability is independently designed and
 validated. Android policy and telemetry behavior are unchanged.
 
-Native installation is opt-in: Core requires both `IOS_NATIVE_APP_STORE_ID`
+The legacy manual native-install endpoint remains opt-in and is not used by
+profile-only operation: Core requires both `IOS_NATIVE_APP_STORE_ID`
 and `IOS_NATIVE_APP_BUNDLE_ID`, validates those values, delivers only fixed
 managed configuration keys (`device_id`, `server_url`, `native_credential`),
 and refuses arbitrary plist content. Credential rotation uses the staged
@@ -442,7 +445,10 @@ or use the development setup with the development CA).
 
 ## 13. Environment
 
-`.env` additions used by the iOS client:
+Deployment configuration used by the iOS client:
+
+- `IOS_COMPLIANCE_KEYS`, `IOS_COMPLIANCE_ACTIVE_KEY` — required server-side
+  recoverable encryption keyring; see the [rollout guide](ios-app-compliance.md).
 
 - `MDM_PUSH_TOPIC` — required for the enrollment profile to be served.
 - `NANOMDM_API_URL`, `NANOMDM_API_KEY` — NanoMDM management API (server-side

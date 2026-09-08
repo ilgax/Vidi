@@ -235,7 +235,7 @@
               >
             </div>
             <h3 class="text-lg font-semibold text-slate-900 dark:text-white">
-              {{ title(i.type, !!i.interval) }}
+              {{ title(i.type, !!i.interval, i.app_compliance?.display_name) }}
             </h3>
             <p class="font-medium text-sm">
               <RouterLink
@@ -247,7 +247,7 @@
               ><span v-if="system">{{ i.component }}</span>
             </p>
             <p class="text-sm text-slate-600 dark:text-slate-300">
-              {{ description(i.type, !!i.interval) }}
+              {{ description(i.type, !!i.interval, i.app_compliance?.display_name) }}
             </p>
             <p v-if="i.affected_count" class="text-sm font-medium">
               {{ $t('incidents.affected', { count: i.affected_count }) }}
@@ -319,21 +319,26 @@
         @keydown.tab="trapFocus"
         role="dialog"
         aria-modal="true"
-        :aria-label="title(detail.incident.type, !!detail.incident.interval)"
+        :aria-label="title(detail.incident.type, !!detail.incident.interval, detail.incident.app_compliance?.display_name)"
         class="bg-white dark:bg-slate-900 w-full max-w-2xl overflow-y-auto p-6 space-y-5 shadow-xl"
         @keydown.esc="detail = null"
       >
         <div class="flex justify-between items-start gap-3">
           <h3 class="text-xl font-semibold">
-            {{ title(detail.incident.type, !!detail.incident.interval) }}
+            {{ title(detail.incident.type, !!detail.incident.interval, detail.incident.app_compliance?.display_name) }}
           </h3>
           <button class="btn-secondary" @click="detail = null">
             {{ $t('incidents.close') }}
           </button>
         </div>
         <p>
-          {{ description(detail.incident.type, !!detail.incident.interval) }}
+          {{ description(detail.incident.type, !!detail.incident.interval, detail.incident.app_compliance?.display_name) }}
         </p>
+        <div v-if="detail.incident.app_compliance" class="space-y-2 text-sm">
+          <p>{{ detail.incident.app_compliance.bundle_id }}</p>
+          <p v-if="detail.incident.app_compliance.resolution_reason">{{ $t('compliance.reasons.' + detail.incident.app_compliance.resolution_reason) }}</p>
+          <RouterLink v-if="detail.incident.device_id" class="text-blue-600" :to="'/devices/' + detail.incident.device_id + '#app-compliance'">{{ $t('compliance.title') }}</RouterLink>
+        </div>
         <dl class="grid grid-cols-2 gap-3 text-sm">
           <div>
             <dt class="text-slate-500">{{ $t('incidents.state') }}</dt>
@@ -605,13 +610,15 @@ let preferenceDefaults: PreferenceDraft = { ...preference.value }
 const settingsLoading = ref(false)
 const mutePreset = ref('30'),
   muteCustom = ref('')
-function title(type: string, historical = false) {
+function title(type: string, historical = false, app?: string) {
+  if (app && type === 'ios_restricted_app_installed') return t('compliance.incident_title', { app })
   if (historical && type === 'android_user_switch')
     return t('incidents.switch_history_title')
   const key = `incidents.types.${type}.${system.value ? 'dev_title' : 'title'}`
   return te(key) ? t(key) : t(`incidents.types.${type}.title`)
 }
-function description(type: string, historical = false) {
+function description(type: string, historical = false, app?: string) {
+  if (app && type === 'ios_restricted_app_installed') return t('compliance.incident_description', { app })
   if (historical && type === 'android_user_switch')
     return t('incidents.switch_history_description')
   return t(

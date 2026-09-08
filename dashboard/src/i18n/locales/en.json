@@ -1148,13 +1148,11 @@
   "incidents": {
     "switch_history_title": "Device user changed",
     "switch_history_description": "The device reported a switch away from the monitored user and a return. This interval has ended.",
-
     "interval_start": "Switched away",
     "interval_end": "Returned",
     "interval_duration": "Duration",
     "observed": "Received by Vidi",
     "seconds": "{count} second | {count} seconds",
-
     "title": "Alerts",
     "system": "System Alerts",
     "intro": "See what needs attention and how monitoring recovered.",
@@ -1238,7 +1236,10 @@
       "recovery_started": "Recovery started",
       "recovery_attempted": "Recovery action attempted",
       "recovery_succeeded": "Recovery action succeeded",
-      "recovery_failed": "Recovery action could not finish"
+      "recovery_failed": "Recovery action could not finish",
+      "app_absent": "App absent in a fresh scoped check",
+      "restriction_no_longer_applies": "Restriction no longer applies",
+      "monitoring_ended": "Monitoring ended"
     },
     "types": {
       "vpn_offline": {
@@ -1510,7 +1511,52 @@
         "title": "Enrollment backend failure",
         "dev_title": "Enrollment backend failure",
         "dev_description": "Review current impact, the affected component and recovery evidence."
+      },
+      "ios_restricted_app_installed": {
+        "title": "Restricted app detected",
+        "description": "iOS reports prohibited apps installed through MDM. It does not prevent launches or show that an app was used. Ask the student to remove detected apps.",
+        "action": "Ask the student to remove the app."
       }
+    }
+  },
+  "compliance": {
+    "title": "App compliance",
+    "detection_only": "Detection only",
+    "explanation": "iOS reports prohibited apps installed through MDM. It does not prevent launches or show that an app was used. Ask the student to remove detected apps.",
+    "last_check": "Last successful compliance check",
+    "last_detection": "Last detected",
+    "error": "App compliance is unavailable. Previous detections remain unresolved.",
+    "fingerprint": "Scheduling seed fingerprint",
+    "reveal": "Reveal scheduling secret",
+    "rotate": "Regenerate scheduling secret",
+    "hide": "Hide secret",
+    "disclosure": "Sensitive: this seed permits prediction of future checks. Times are planned dispatch times, not device execution times.",
+    "confirm_reveal": "Reveal the secret and future dispatch times? Disclosure permits prediction of checks. This action is audited.",
+    "confirm_rotate": "Regenerate the secret for future hours? This action is audited. The current hourly slot and enrollment remain unchanged.",
+    "incident_title": "Restricted app detected: {app}",
+    "incident_description": "{app} was reported installed on this device. Ask the student to remove it.",
+    "states": {
+      "never_checked": "Never checked",
+      "unknown": "Current compliance is unknown",
+      "checked": "Requested apps checked; detection only",
+      "no_restrictions": "No restricted apps configured.",
+      "outside_hours": "Outside monitored hours",
+      "bypassed": "Checks paused by an authorized bypass",
+      "overdue": "A required check is overdue",
+      "unavailable": "A compliance check is unavailable",
+      "limited_visibility": "Inventory visibility is limited; absence cannot be established",
+      "monitoring_ended": "Monitoring ended"
+    },
+    "observations": {
+      "unknown": "Not yet observed under this restriction",
+      "present": "Reported installed",
+      "absent": "Reported absent in the last relevant check",
+      "installing": "Download in progress; installation not established"
+    },
+    "reasons": {
+      "app_absent": "App absent in a fresh scoped check",
+      "restriction_no_longer_applies": "Restriction no longer applies",
+      "monitoring_ended": "Monitoring ended"
     }
   }
 }

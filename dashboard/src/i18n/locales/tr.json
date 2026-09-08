@@ -1148,13 +1148,11 @@
   "incidents": {
     "switch_history_title": "Cihaz kullanıcısı değişti",
     "switch_history_description": "Cihaz, izlenen kullanıcıdan başka bir kullanıcıya geçildiğini ve geri dönüldüğünü bildirdi. Bu aralık sona erdi.",
-
     "interval_start": "Diğer kullanıcıya geçiş",
     "interval_end": "Geri dönüş",
     "interval_duration": "Süre",
     "observed": "Vidi tarafından alındı",
     "seconds": "{count} saniye",
-
     "title": "Uyarılar",
     "system": "Sistem Uyarıları",
     "intro": "İlgilenilmesi gereken durumları ve izleme geçmişini görün.",
@@ -1238,7 +1236,10 @@
       "recovery_started": "Kurtarma başladı",
       "recovery_attempted": "Kurtarma işlemi denendi",
       "recovery_succeeded": "Kurtarma işlemi başarılı",
-      "recovery_failed": "Kurtarma işlemi tamamlanamadı"
+      "recovery_failed": "Kurtarma işlemi tamamlanamadı",
+      "app_absent": "Yeni ve ilgili kontrolde uygulama bulunmadı",
+      "restriction_no_longer_applies": "Kısıtlama artık geçerli değil",
+      "monitoring_ended": "İzleme sona erdi"
     },
     "types": {
       "vpn_offline": {
@@ -1510,7 +1511,52 @@
         "title": "Kayıt sunucusu hatası",
         "dev_title": "Kayıt sunucusu hatası",
         "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
+      },
+      "ios_restricted_app_installed": {
+        "title": "Yasaklı uygulama tespit edildi",
+        "description": "iOS, yasaklı uygulamaların yüklü olup olmadığını MDM aracılığıyla bildirir. Açılmalarını engellemez ve kullanıldıklarını göstermez. Öğrenciden tespit edilen uygulamaları kaldırmasını isteyin.",
+        "action": "Öğrenciden uygulamayı kaldırmasını isteyin."
       }
+    }
+  },
+  "compliance": {
+    "title": "Uygulama uygunluğu",
+    "detection_only": "Yalnızca tespit",
+    "explanation": "iOS, yasaklı uygulamaların yüklü olup olmadığını MDM aracılığıyla bildirir. Açılmalarını engellemez ve kullanıldıklarını göstermez. Öğrenciden tespit edilen uygulamaları kaldırmasını isteyin.",
+    "last_check": "Son başarılı uygunluk kontrolü",
+    "last_detection": "Son tespit",
+    "error": "Uygunluk bilgisine ulaşılamıyor. Önceki tespitler açık kalır.",
+    "fingerprint": "Zamanlama anahtarının parmak izi",
+    "reveal": "Gizli zamanlama anahtarını göster",
+    "rotate": "Gizli zamanlama anahtarını yenile",
+    "hide": "Anahtarı gizle",
+    "disclosure": "Gizli bilgi: Bu anahtar gelecekteki kontrolleri tahmin etmeye olanak verir. Saatler cihazın işlem yapacağı zamanı değil, planlanan gönderim zamanını gösterir.",
+    "confirm_reveal": "Gizli anahtar ve gelecekteki saatler gösterilsin mi? Bu bilgi kontrollerin tahmin edilmesini sağlar. İşlem denetim kaydına yazılır.",
+    "confirm_rotate": "Gelecek saatler için gizli anahtar yenilensin mi? İşlem denetim kaydına yazılır. Mevcut saatin kontrol noktası ve cihaz kaydı değişmez.",
+    "incident_title": "Yasaklı uygulama tespit edildi: {app}",
+    "incident_description": "Bu cihazda {app} uygulamasının yüklü olduğu bildirildi. Öğrenciden uygulamayı kaldırmasını isteyin.",
+    "states": {
+      "never_checked": "Henüz kontrol edilmedi",
+      "unknown": "Güncel uygunluk durumu bilinmiyor",
+      "checked": "Belirlenen uygulamalar kontrol edildi; yalnızca tespit",
+      "no_restrictions": "Kısıtlanmış uygulama yapılandırılmadı.",
+      "outside_hours": "İzleme saatleri dışında",
+      "bypassed": "Kontroller yetkili bir istisna nedeniyle duraklatıldı",
+      "overdue": "Gerekli kontrol gecikti",
+      "unavailable": "Uygunluk kontrolü yapılamıyor",
+      "limited_visibility": "Uygulama görünürlüğü sınırlı; yüklü olmadıkları doğrulanamaz",
+      "monitoring_ended": "İzleme sona erdi"
+    },
+    "observations": {
+      "unknown": "Bu kısıtlama kapsamında henüz gözlemlenmedi",
+      "present": "Yüklü olduğu bildirildi",
+      "absent": "Son ilgili kontrolde bulunmadı",
+      "installing": "İndirme sürüyor; yüklendiği doğrulanmadı"
+    },
+    "reasons": {
+      "app_absent": "Yeni ve ilgili kontrolde uygulama bulunmadı",
+      "restriction_no_longer_applies": "Kısıtlama artık geçerli değil",
+      "monitoring_ended": "İzleme sona erdi"
     }
   }
 }
