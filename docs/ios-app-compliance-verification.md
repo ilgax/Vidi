@@ -1,7 +1,9 @@
 # iOS app compliance verification
 
-Validated on 2026-09-09 from the feature branch based on Alerts v2 merge
-`e1505f4cf30ff263ba649ccbb64de529490530f0`. Tests used Windows, Go 1.26.3,
+Review corrections validated on 2026-09-09 on
+`agent/ios-mdm-app-compliance-20260908`, continuing reviewed revision
+`1dc3719e56203c867fabbb086a59dbfe68826fd2` in PR #34. The branch was fetched
+before editing. Tests used Windows, Go 1.26.3,
 golangci-lint 2.12.2, Ruff 0.16.0 and disposable PostgreSQL 16.4 on loopback.
 No production database or student device received test traffic.
 
@@ -15,13 +17,25 @@ reasons, mutes, schedules and safe teacher presentation. Teacher push remains
 disabled. Full inventory, native historical storage, Android and DNS retain
 their separate behavior.
 
-Deployment requires Admin migration `d2e3f4a5b6c7`, Core ledger migration
-`ios_app_compliance_20260908`, the NanoMDM `vidi_app_compliance_queue` reader
-view/grant, and separately stored `IOS_COMPLIANCE_KEYS` /
+Deployment requires Admin migration `d2e3f4a5b6c7`, Core ledger migrations
+`ios_app_compliance_20260908` and `ios_compliance_observation_time_20260909`,
+the upgraded NanoMDM `vidi_app_compliance_queue` reader view/clock marker,
+an explicitly UTC NanoMDM writer, and separately stored `IOS_COMPLIANCE_KEYS` /
 `IOS_COMPLIANCE_ACTIVE_KEY`. Existing `WS_ALLOWED_ORIGINS` also protects the
 confirmed developer secret action. Missing key material fails startup.
 See [architecture and rollout](ios-app-compliance.md) for key retention and
 rollback instructions.
+
+The correction adds trusted observation time separately from Core acceptance
+and projection; a fifteen-minute freshness bound; distinct oldest/newest due
+obligation timestamps; and one coalesced fresh check for aged/unknown evidence.
+Both webhook and recovery paths use the canonical NanoMDM result. The new Core
+migration is additive and leaves unknown legacy source times NULL.
+
+Shared MDM roots now deduplicate devices and OR impact across failed purposes
+in one transaction, including lifecycle, delivery and post-commit broadcasts.
+Initial enqueue and nudge paths consume explicit APNs push errors while keeping
+the queued UUID; successful nudging is not a completed check.
 
 ## Commands and results
 
@@ -40,7 +54,9 @@ With `VIDI_TEST_POSTGRES_URL` pointing exclusively at disposable PostgreSQL:
 ```sh
 go test -tags=integration ./internal/api -run '^Test(DNSLogPostgresActivityPersistence|EnrollPostgresHistoryPreserved|IncidentsPostgres.*)$' -count=1
 go test -tags=integration ./internal/db -run '^TestIOSComplianceMigrationPostgres$' -count=1
-go test -tags=integration ./internal/api -run '^TestIncidentsPostgresIOSComplianceMonitoringCatchup$' -count=10
+go test -tags=integration ./internal/api -run '^TestIncidentsPostgres(MDMSystemAggregate.*|IOSCompliance(RecoveredReceiptAge|RecentReceiptAndDuplicateOrder|RecoveryNewHourlyObligation|UntrustedReceiptTimes|APNs.*|MonitoringCatchup))$' -count=10
+go test -tags=integration ./internal/api -run '^TestIncidentsPostgresMDMSystemAggregate' -count=10
+go test -tags=integration ./internal/api -run '^TestIncidentsPostgresIOSComplianceRecentReceiptAndDuplicateOrder$' -count=10
 ```
 
 All passed. The API suite includes the new compliance tests through the
@@ -51,7 +67,34 @@ results, inventory isolation, per-app episodes, policy scope changes, duplicate
 and pruned replay, monitoring catch-up, bypass retirement, visibility, no push,
 technical failure/recovery and audited seed rotation.
 
-From `dashboard`, after the final frontend changes:
+New review regressions cover:
+
+- Thirty-five-minute-old empty/positive recovery, preserved history and receipt
+  time, existing violation/resolution state, separate acceptance/processing,
+  unchanged hourly scheduling and exactly one coalesced follow-up.
+- Recent valid recovery through the actual HMAC-authenticated HTTP webhook;
+  webhook/recovery in either order; immutable first
+  acceptance after NanoMDM's real update trigger restamps its copy; projection
+  rollback/restart; and authoritative source ordering after newer absence.
+- NULL, infinite, future, pre-dispatch and pre-clock-contract receipt times;
+  a newer due check; and a new hourly slot becoming due before projection while
+  an older obligation remains unmet.
+- The verbatim pinned NanoMDM v0.9.0 schema with TEXT results and timezone-less
+  timestamps, its real constraints/triggers, and exact init-db view upgrade SQL.
+  Both fresh creation and replacement of the original five-column view are
+  exercised. The writer is explicitly UTC; the restricted Core reader uses
+  America/Los_Angeles. Raw command/result/certificate/metadata reads remain denied.
+- Simultaneous manual/compliance failures on one device, reverse order, eight
+  concurrent reconciliations, multiple devices/purposes, impact transfer, actual
+  escalation, independent-purpose recovery, inapplicable rules and ended
+  enrollments. Assertions inspect real incident events, membership and delivery
+  tables, including rollback and deferred notification IDs.
+- HTTP 200/207 nested push errors on both enqueue and nudge, sticky failure,
+  retained UUID/queue correlation, unchanged-repeat delivery suppression,
+  successful-nudge non-recovery, valid device acknowledgement, fast enqueue/nudge
+  acknowledgement races, malformed partial responses and command errors.
+
+From `dashboard`, after the correction's contract changes:
 
 ```sh
 npm run build
@@ -65,35 +108,29 @@ incident refetch.
 From `services/admin`:
 
 ```sh
-python -m pytest tests/ -q
+python -m pytest tests/test_ios_compliance_models.py tests/test_device_enrollment_state.py -q
 ruff check .
 mypy app/
 ```
 
-Pytest: 256 passed, one skipped and one failed. The existing
-`test_scheduled_backup_verification_resolves_a_pinned_tag_before_compose`
-invokes Windows' unavailable WSL Bash and fails with `E_ACCESSDENIED`; its code
-was not changed. Ruff passed and mypy passed for all 57 source files.
-The skipped PostgreSQL backfill test was then run with the disposable database:
-
-```sh
-python -m pytest tests/test_device_enrollment_state.py::test_phase_one_backfill_uses_current_lifecycle_priority -q
-```
-
-It passed.
+All four relevant Admin tests passed with the disposable database, including
+the enrollment backfill. Ruff passed and mypy passed for all 57 source files.
+Pytest emitted existing dependency deprecations and a Windows cache-write
+warning, without test failures. An initial invocation named a nonexistent
+`test_core_owned_schema.py`; the corrected command above ran the actual metadata
+test. No Admin migration code changed in this correction.
 
 Additional checks passed:
 
 - `git diff --check`.
-- `bash -n services/mdm/init-db.sh` using Git Bash and PowerShell parser
-  validation of `scripts/dev.ps1`.
-- New Admin epoch migration applied twice and its nondestructive downgrade
-  executed using Alembic Operations against a disposable schema.
-- The pinned NanoMDM v0.9.0 PostgreSQL schema accepted the exact new view.
-  Its reader could select the view but had no SELECT permission on raw
-  `commands` or `push_certs` tables.
-- Concurrent Core migration calls applied one ledger entry and preserved the
-  backfilled enrollment epoch across subsequent startup.
+- `bash -n services/mdm/init-db.sh` using Git Bash.
+- The pinned NanoMDM fixture SHA-256 matches the upstream file; its source and
+  MIT license are recorded under `services/core/internal/api/testdata`.
+- Four concurrent Core migration calls on both pre-feature and already-applied
+  feature schemas, followed by repeated startup. Assertions preserve encrypted
+  seed bytes/key version, epoch, source watermarks, app/incident linkage and
+  existing delivered receipts. Legacy observations remain NULL, and rerunning
+  the ledger does not reset a subsequently completed check.
 
 ## Unrun checks and limitations
 
@@ -102,6 +139,19 @@ PostgreSQL: the existing initial migration requires the TimescaleDB extension.
 Docker image/runtime and complete TimescaleDB rollout checks remain unrun in
 this environment. The new migration and Core delta were separately verified
 as described above; this does not replace full deployment validation.
+
+The full Admin suite was not rerun for this metadata-only correction. Its
+previous feature validation recorded 256 passed, one skipped and one failure
+in the existing deployment-security test invoking unavailable WSL Bash
+(`E_ACCESSDENIED`). The four relevant tests above were rerun successfully.
+The earlier Admin epoch migration/PowerShell checks were not repeated because
+their implementation did not change. No live APNs/Firebase delivery was tested.
+
+Rollout must drain older Core and NanoMDM writers, rerun mdm-init, restart
+NanoMDM with the UTC DSN, then start corrected Core. This applies even if the
+previous reader view already ran. Keep all retained encryption key versions,
+the immutable clock marker and Alerts v2 cutover fences. Do not backfill
+observation times or restart the earlier compliance projector as a rollback.
 
 No real iPad validation was performed. The twelve-step acceptance checklist is
 in [the architecture document](ios-app-compliance.md#real-ipad-acceptance-not-performed-by-automated-tests).

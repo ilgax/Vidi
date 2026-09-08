@@ -44,6 +44,23 @@ Android switch overflow accounting remains in the source transaction even with v
 | FCM delivery failure | Shared provider-failure delivery backlog; Critical while intended user delivery is impaired. Missing registered tokens do not diagnose infrastructure failure |
 | DNS backend outage | At least two fresh devices reporting sustained HTTP 5xx degradation for 2 min. One Both root groups their DNS symptoms. Teacher counts include only owned, currently impacted, unmuted students; dev sees global membership |
 
+MDM reconciliation deduplicates devices within each shared request-type root
+and ORs impact across their currently failed purposes. `failed_devices` counts
+devices, not commands. A serialized transaction covers the evidence snapshot,
+complete membership batch, final root severity/lifecycle and delivery enqueueing;
+WebSocket notifications are deferred until commit. A manual inventory failure
+and an impacting compliance failure on the same device remain one Critical
+membership without repeated escalation pushes. Recovery is considered only
+after all purposes; one remaining manual failure leaves Warning, and complete
+recovery retains the existing stability window. Real new incidents and genuine
+Warning-to-Critical changes still enqueue developer delivery.
+
+Compliance consumes explicit APNs `push_error` outcomes even on HTTP 200/207.
+The original command stays pending with sticky technical-failure evidence.
+Successful queueing or nudging is not device-check recovery. Acknowledged device
+evidence supersedes the applicable failure, and conditional dispatcher updates
+cannot overwrite an already accepted terminal result.
+
 DNS root membership ends on positive monitored health or ended enrollment. Stale evidence clears asserted current impact but leaves the root Warning while recovery is unknown. It cannot falsely resolve an outage from silence. Fresh scheduled impact is recomputed across the whole affected batch before severity changes, avoiding intermediate push oscillation.
 
 The full policy catalog is returned by the catalog API with `wired`. Catalog-only entries include explicit VPN consent revocation, uninstall/disable intent, recoverable background restriction, positively established Private DNS interference, update overdue, companion absence/version, trusted-clock enforcement failure, separate app/notification enforcement failure, and management-communication impairment. Current health data cannot reliably establish these independent conditions. App quotas remain device-local; a configured allowance is not evidence of exhaustion.
@@ -109,3 +126,12 @@ Safe typed app fields survive teacher projection without exposing raw Details.
 Policy removal and monitoring ending have accurate typed lifecycle reasons;
 normal scan success produces no activity row. The snapshot type alone uses
 immediate absence resolution; existing stability and push defaults remain.
+Webhook and stored-result recovery use the same canonical NanoMDM server
+receipt timestamp. Core acceptance and projection time remain separate. Current
+compliance requires a trusted receipt within fifteen minutes, coverage of the
+current requested policy, and receipt at or after the newest coalesced due
+obligation. Aged evidence stays historical and requests one fresh scheduled
+check without changing current app incidents or the independent hourly slot.
+Source sequence and observation ordering survive retries and pruning. The
+additive observation-time migration and the mandatory drained UTC NanoMDM
+view upgrade are documented in the linked rollout guide.

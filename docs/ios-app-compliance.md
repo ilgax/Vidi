@@ -64,7 +64,7 @@ One random point per clock hour can leave almost two hours between adjacent
 checks. It is not a rolling 60-minute guarantee. Dispatch is polled in bounded
 batches (10-second worker cadence, 20-second enrollment reconsideration);
 leases, load, APNs and the device can delay execution. Scheduled, dispatch
-attempt and response-received timestamps are distinct.
+attempt, result receipt, Core acceptance and projection timestamps are distinct.
 
 Automatic dispatch reuses student schedules, including overnight periods and
 no-schedule-means-monitored behavior. Off-hours slots are skipped. Monitoring
@@ -79,6 +79,70 @@ hour. Presence evidence remains independent: an unresolved violation can
 coexist with an overdue or unavailable check. A pending/APNs-accepted command,
 profile presence or MDM connectivity is not a successful app check.
 
+`due_since` retains the oldest unmet obligation for that delivery grace;
+`required_at` records the newest obligation coalesced into the pending check.
+Enrollment/policy changes, monitoring resumption and each due monitored hourly
+slot advance the latter. Before applying a result, the projector refreshes the
+enrollment's obligations under the same database lock. A response received
+before a newer due slot cannot complete it even when the oldest obligation
+predates the response. Success requires coverage of every currently applicable
+rule, with the original request prepared after that rule became applicable.
+
+## Observation time and recovered evidence
+
+The timestamp contract uses server receipt time, not device-reported clocks:
+
+| Field | Meaning |
+| --- | --- |
+| `scheduled_at` | Intended dispatch time, including the independent hourly slot |
+| `prepared_at` | Core's durable command preparation time |
+| `dispatched_at` | First actual enqueue attempt, persisted before HTTP |
+| `observed_at` | Trusted NanoMDM receipt time of the stored device result |
+| `response_at` | First Core acceptance time, including webhook recovery |
+| `processed_at` | Core's successful projection/retirement time |
+
+Both authenticated webhooks and worker recovery read NanoMDM's canonical stored
+result and its receipt time. Webhook arrival, a successful enqueue/nudge, and
+projection retries never supply observation time. The first accepted result and
+timestamp are immutable across duplicates, either delivery order and restarts,
+even if a later NanoMDM write updates its own result timestamp.
+
+The deployment pins [NanoMDM v0.9.0 storage](https://github.com/micromdm/nanomdm/blob/54b9eaf13b03e5f5b64965469964717347660fa5/storage/pgsql/queue.go).
+Its `command_results.result` is TEXT; `updated_at` is **TIMESTAMP WITHOUT TIME
+ZONE**, populated by CURRENT_TIMESTAMP/`now()` through the schema defaults and
+update trigger. The upstream queue exposes it as `result_updated_at`. That
+wall-clock value depends on the writer's PostgreSQL session timezone; the old
+deployment did not guarantee UTC. It must not be interpreted as UTC by assumption.
+
+The updated Compose writer DSN explicitly supplies `timezone=UTC`; mdm-init
+also sets the NanoMDM runtime role's database-specific timezone default to UTC.
+The filtered reader view normalizes `updated_at AT TIME ZONE 'UTC'` to a real
+TIMESTAMPTZ named `result_observed_at`. Non-UTC **reader** sessions are supported;
+non-UTC NanoMDM writers are not. An immutable `compliance_clock_started_at` marker
+on the NanoMDM schema metadata identifies when this contract was installed.
+Commands prepared before that marker have unknown provenance. Null/nonfinite
+times, times preceding preparation by more than two seconds, and times more than
+two seconds ahead of Core acceptance are unusable. Core stores no invented
+`observed_at` for them. Keep the servers' clocks synchronized within this bound.
+
+Current evidence must be no more than **15 minutes old at projection**, no more
+than two seconds ahead, and at or after both due-obligation timestamps. This
+bounded rule applies equally to webhook and recovered results. A command
+scheduled long ago but actually executed and received recently remains usable
+if its requested scope still covers current rules. The successful-check time
+is the original observation time, never recovery time.
+
+Older or untrusted results remain in bounded scan history with their real
+trusted receipt time when available, separate from acceptance and processing.
+They advance the durable source watermark but cannot update current presence,
+clear a violation, reopen a resolved episode or assert a new installation.
+The scheduler receives one coalesced fresh-check obligation. Aged evidence can
+request it immediately; unknown timing backs off five minutes. Retirement and
+the outstanding-command uniqueness constraint prevent repeated recovery from
+creating a rescan loop or an offline backlog. The independent hourly slot stays
+in place. Per-app sequence and observation ordering remain authoritative;
+processing time and incident presentation timestamps never bypass them.
+
 ## Persistence and NanoMDM
 
 Core's additive `ios_app_compliance_20260908` migration creates enrollment
@@ -86,6 +150,13 @@ scheduling state, scan source records and per-app evidence. The nullable device
 epoch is introduced by Admin revision `d2e3f4a5b6c7`; Core initializes it and
 changes it when a removed device reenrolls. Ordinary check-ins never rotate it.
 The migration ledger remains serialized by the existing startup advisory lock.
+The additive `ios_compliance_observation_time_20260909` migration adds nullable
+scan `observed_at` and enrollment `required_at`, mirrored in Admin metadata.
+Previously checked or due active enrollments request one new trustworthy check;
+legacy `response_at` values are retained as Core acceptance history and never
+backfilled into `observed_at`. Seeds, generations, app evidence, active incidents,
+source watermarks and delivery receipts are preserved. The ledger applies this
+delta once on both fresh installations and already migrated feature databases.
 
 The original final CommandUUID, purpose `ios:AppCompliance`, scan scope,
 fingerprint and timestamps commit together through the existing command
@@ -143,6 +214,22 @@ success cannot recover the independent compliance purpose, nor can queuing a
 retry. Explicit technical failure preventing currently required monitored
 checks can establish impact; missing responses alone cannot establish an outage.
 No policies, off-hours or deliberate bypass do not establish current impact.
+HTTP 200/207 responses can explicitly report `push_error` after successfully
+queueing the command. Initial enqueue and subsequent nudges retain the pending
+UUID and record sticky, bounded technical-failure evidence. A successful nudge
+does not erase it or complete a check; an accepted valid device result supersedes
+the applicable failure. Late dispatcher writes are conditional on pending state,
+so they cannot undo a fast terminal acknowledgement. Arbitrary upstream error
+bodies are not copied into incident diagnostics.
+
+System reconciliation groups failures by request type, then deduplicates devices
+and ORs their current impact across failed purposes. `failed_devices` counts
+distinct devices. All membership changes, final severity, lifecycle events and
+delivery rows share one serialized transaction; WebSockets publish after commit.
+An unchanged manual-inventory/compliance failure combination cannot manufacture
+another escalation push. Genuine new incidents and Warning-to-Critical changes
+retain their existing delivery behavior. Recovery of one purpose leaves another
+continuing failed purpose active; all-purpose recovery retains normal stability.
 
 ## Deployment, secrets and rollback
 
@@ -154,9 +241,17 @@ No policies, off-hours or deliberate bypass do not establish current impact.
    Missing active/retained versions fail startup; failed decryption pauses the
    affected enrollment with a safe diagnostic and bounded retries. Back up keys separately from
    encrypted database backups, with access limited to authorized operators.
-3. Run Admin's normal Alembic upgrade, then rerun the existing mdm-init service
-   to install the restricted reader view/grant in NanoMDM's separate database.
-4. Drain older Core workers, start updated Core, then expose the dashboard.
+3. Run Admin's normal Alembic upgrade. **Drain older Core workers and stop old
+   NanoMDM writers before the clock/view upgrade**, including on installations
+   where the earlier feature view already exists. Rerun the existing mdm-init
+   service in NanoMDM's separate database. It appends the normalized timestamp
+   and clock marker to the existing five-column filtered view; reruns preserve
+   the marker. Reader permissions remain SELECT on that view and the existing
+   `devices(id, identity_cert)` columns, with no raw commands/results/profiles,
+   credentials or push-certificate access.
+4. Restart NanoMDM with the updated UTC writer DSN, then start updated Core and
+   expose the dashboard. Do not mix old writers/workers with the new contract.
+   Core applies both compliance ledger entries before its worker starts.
    Existing enrollments initialize automatically in bounded batches. The
    Alerts v2 cutover flag, legacy fences and delivery tables remain intact.
 5. Verify worker diagnostics, source progress and a small real-device cohort
@@ -175,7 +270,10 @@ burst of three per Core replica. Successful audits explicitly record the result
 without sensitive values.
 
 For rollback, drain new workers and revert Core/dashboard binaries while
-retaining additive schema and encryption keys. Admin's epoch downgrade is
+retaining additive schema, the UTC writer contract, clock marker and encryption
+keys. Do not run the earlier compliance projector against retained results: it
+uses acceptance time as observation time. Stop compliance workers until the
+corrected version is restored. Admin's epoch downgrade is
 intentionally nondestructive. Do not clear Alerts v2's cutover flag or recreate
 legacy writes. Reverting the feature stops compliance monitoring; existing DNS
 and MDM remain independent. Never remove keys to “reset” scheduling.
