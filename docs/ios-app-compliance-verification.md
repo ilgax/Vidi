@@ -164,3 +164,32 @@ system-app absence before iOS 26 is unknown. A device supports at most 200
 active prohibited identifiers. Existing app-rule ownership remains unchanged,
 including its documented developer-rule limitation. Seed-action rate limits
 use the existing per-Core limiter infrastructure.
+
+## Master cleanup integration (2026-09-09)
+
+Standalone cleanup `d29999d64509fe87fc8115fecc1da9bb513b96bc` was created in a
+separate worktree based on `origin/master` and pushed directly to master using
+a normal push. It contains no compliance feature or review-correction commits.
+Updated master was then merged into this feature branch. The only conflicted
+file was `docs/ios-client.md`; resolution retains profile-only compliance and
+the native companion's retirement. The deleted client and macOS CI job remain
+absent, while both compliance PostgreSQL CI selections remain enabled.
+
+The feature implementation, review corrections, migrations and dashboard were
+unchanged by the merge. Post-merge verification passed:
+
+- Core `go test ./...`, `go vet ./...` and pinned
+  `golangci-lint run --timeout=3m` (zero issues).
+- Both required PostgreSQL API/migration commands above, followed by the same
+  combined review-sensitive selection with `-count=3`.
+- Admin `python -m pytest tests/test_workflow_contract.py tests/test_ios_compliance_models.py tests/test_device_enrollment_state.py -q`
+  (17 passed), `ruff check .`, and `mypy app/` (57 files).
+- Dashboard `npm run build` (162 tests, service-worker syntax, Vue typecheck
+  and production build).
+- Merged workflow YAML/CI-selection checks, `bash -n services/mdm/init-db.sh`,
+  and `git diff --check`. The standalone cleanup also passed all 13 workflow
+  tests and seven executions of its Bash scope resolver, including rejecting
+  the retired manual iOS scope.
+
+These checks used only disposable PostgreSQL. The deployment and live-device
+limitations above remain unchanged; neither branch operation deployed software.
