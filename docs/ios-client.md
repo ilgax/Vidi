@@ -1,9 +1,15 @@
-# Vidi iOS Client Architecture (MDM baseline and retained compatibility)
+# Vidi iOS Client Architecture (profile-only MDM and app compliance)
 
 Vidi's production iOS enrollment remains server-driven: the existing
 `.mobileconfig`, MDM device record, NanoMDM, and server-side reconciliation
 are authoritative. This change does **not** add a second enrollment flow or
 replace the bootstrap profile.
+
+The supported workflow requires no native Vidi app. Automated filtered
+**App compliance** checks use MDM and the real Alerts v2 incident lifecycle.
+iOS detects reported installed prohibited apps; it does not prevent launches
+or establish usage. See [App compliance](ios-app-compliance.md) for scheduling,
+visibility, deployment, secret controls and real-iPad acceptance.
 
 The native Swift/Xcode companion and its macOS CI job have been retired and
 removed. Profile-based enrollment continues through MDM/APNs. Server-side
@@ -238,13 +244,14 @@ command-result plist), `ids.id`, `udid` and `enrollment_id`. Vidi:
 2. correlates by `command_uuid`,
 3. parses the raw payload plist for Status / QueryResponses / ProfileList /
    InstalledApplicationList / ErrorChain; follow-up dispatch comes from the
-   persisted command row's `request_type`, not a response `RequestType` key,
+   persisted command row's purpose/scope and `request_type`, not a response `RequestType` key,
 4. persists the outcome (`Acknowledged` → acknowledged + profile-presence
    update; `Error` → failed with the first error description; `NotNow` →
    not_now, never success; `CommandFormatError` and unknown/Idle statuses →
    terminal failure),
-5. runs follow-up inventory/profile reconciliation in a deliberately
-   short-lived background task so the webhook reply is never blocked,
+5. persists compliance source evidence transactionally before returning, then
+   projects it durably through Alerts v2; manual inventory/profile follow-up
+   retains its existing short-lived background reconciliation,
 6. keeps raw payload storage bounded and does not log payload contents.
 
 The `status` field in the pinned event schema is the **device-reported MDM
@@ -270,7 +277,7 @@ and only pressing **Check Again / Fix Issue** creates a repair job:
 1. `POST /fix-issue/api/jobs` (token-authenticated) creates the job.
 2. Vidi requests `ProfileList`; minimal `DeviceInformation` is requested only
    when the inventory is older than 24 hours. InstalledApplicationList stays
-   on-demand only.
+   on-demand only for full inventory; automatic filtered compliance is separate.
 3. the job polls until the acknowledging webhook re-evaluates the device's
    profile state,
 4. the page polls `GET /fix-issue/api/jobs/{id}` every 1.5 s and stops after
@@ -321,17 +328,16 @@ The device detail response carries an `ios` object with:
 - `profiles` (desired-profile reconciliation state per identifier:
   current/missing/outdated/unknown),
 - `inventory_timestamp`, `installed_apps_timestamp`.
-- `native_app_state` (installed/configured/unknown), Family Controls status,
-  enforcement state, applied and desired app-policy revisions, last native
-  contact, and an APNs-registration boolean. These are device-scoped status
-  fields, not a credential or APNs delivery claim.
+- App compliance is read separately at `GET /api/teacher/devices/{id}/ios/compliance`,
+  with source timestamps, per-app observations and freshness. Dormant native
+  telemetry is not a required health dimension.
 
 Actions (teacher-owned, via the existing ownership checks):
 
 - `POST /api/teacher/devices/{id}/ios/refresh` — ProfileList (+
   DeviceInformation when stale),
-- `POST /api/teacher/devices/{id}/ios/apps/refresh` — InstalledApplicationList
-  (on demand only),
+- `POST /api/teacher/devices/{id}/ios/apps/refresh` — full InstalledApplicationList
+  (on demand only; separate from automatic filtered compliance),
 - `POST /api/teacher/devices/{id}/ios/reconcile` — re-evaluate desired
   profiles and enqueue installs,
 - `GET /api/teacher/devices/{id}/ios/apps` — stored app inventory (never
@@ -400,7 +406,10 @@ or use the development setup with the development CA).
 
 ## 13. Environment
 
-`.env` additions used by the iOS client:
+Deployment configuration used by the iOS client:
+
+- `IOS_COMPLIANCE_KEYS`, `IOS_COMPLIANCE_ACTIVE_KEY` — required server-side
+  recoverable encryption keyring; see the [rollout guide](ios-app-compliance.md).
 
 - `MDM_PUSH_TOPIC` — required for the enrollment profile to be served.
 - `NANOMDM_API_URL`, `NANOMDM_API_KEY` — NanoMDM management API (server-side

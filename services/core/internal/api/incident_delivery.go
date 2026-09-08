@@ -193,6 +193,10 @@ func dispatchIncidentPushes(ctx context.Context, send incidentPushSender) error 
 }
 
 func broadcastIncident(ctx context.Context, id uuid.UUID) {
+	if pending, ok := ctx.Value(incidentNotificationsKey{}).(map[uuid.UUID]bool); ok {
+		pending[id] = true
+		return
+	}
 	rows, err := dbForContext(ctx).Query(ctx, `SELECT DISTINCT u.id FROM users u WHERE u.is_active AND (
   (u.role='dev' AND EXISTS(SELECT 1 FROM incidents WHERE id=$1 AND audience IN ('dev','both'))) OR
   (u.role IN ('teacher','dev') AND EXISTS(SELECT 1 FROM incidents i WHERE i.id=$1 AND i.audience IN ('teacher','both') AND

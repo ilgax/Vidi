@@ -34,6 +34,9 @@ class Device(Base):
     udid: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
     # 'ios' | 'android'
     platform: Mapped[str] = mapped_column(Text, nullable=False)
+    ios_enrollment_generation: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
     name: Mapped[str | None] = mapped_column(Text, nullable=True)
     model: Mapped[str | None] = mapped_column(Text, nullable=True)
     os_version: Mapped[str | None] = mapped_column(Text, nullable=True)

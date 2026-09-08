@@ -30,6 +30,7 @@ Android switch overflow accounting remains in the source transaction even with v
 
 | Type | Evidence and defaults |
 | --- | --- |
+| Restricted iOS app installed | Authenticated scoped MDM snapshot, separate per device/enrollment/bundle; immediate Warning/Attention, Confirmed=false, Stability=0 for fresh absence, no teacher push |
 | VPN offline | Explicit inactive VPN health; Warning 60 s, Critical 5 min; repeated instability or persistence enters Attention; no teacher push |
 | DNS degraded | Explicit degraded protection health; Warning 2 min, Critical/Attention 10 min, earlier Attention for repetition; no teacher push |
 | Device offline | No current contact; Warning 5 min, Attention 15 min, Critical 1 h; no push |
@@ -39,9 +40,26 @@ Android switch overflow accounting remains in the source transaction even with v
 | Notification/overlay access lost | Confirmed permission health; Warning after 30 s. Attention requires currently applicable blocking policy. Critical after 10/5 min of required enforcement impairment; no push |
 | MDM removed | Authenticated MDM CheckOut; immediate Critical/Attention and teacher push. Authorized unenrollment/deactivation is separate quiet activity |
 | Android user switch | Durable reported background/foreground state; Warning/Attention, no push; detailed client interval history is preserved |
-| MDM pipeline failure | Latest terminal command result per device/purpose, grouped by request type. Failed InstallProfile/DeviceLock/Settings indicates impact; inventory-only failures remain Warning. Queuing a retry is not recovery; acknowledged results supersede failures |
+| MDM pipeline failure | Latest terminal command result per device/purpose, grouped by request type. Failed InstallProfile/DeviceLock/Settings indicates impact; manual inventory failures remain Warning. Required, due iOS compliance technical failures can establish impact; missing responses alone cannot. Queuing a retry is not recovery; acknowledged results supersede failures |
 | FCM delivery failure | Shared provider-failure delivery backlog; Critical while intended user delivery is impaired. Missing registered tokens do not diagnose infrastructure failure |
 | DNS backend outage | At least two fresh devices reporting sustained HTTP 5xx degradation for 2 min. One Both root groups their DNS symptoms. Teacher counts include only owned, currently impacted, unmuted students; dev sees global membership |
+
+MDM reconciliation deduplicates devices within each shared request-type root
+and ORs impact across their currently failed purposes. `failed_devices` counts
+devices, not commands. A serialized transaction covers the evidence snapshot,
+complete membership batch, final root severity/lifecycle and delivery enqueueing;
+WebSocket notifications are deferred until commit. A manual inventory failure
+and an impacting compliance failure on the same device remain one Critical
+membership without repeated escalation pushes. Recovery is considered only
+after all purposes; one remaining manual failure leaves Warning, and complete
+recovery retains the existing stability window. Real new incidents and genuine
+Warning-to-Critical changes still enqueue developer delivery.
+
+Compliance consumes explicit APNs `push_error` outcomes even on HTTP 200/207.
+The original command stays pending with sticky technical-failure evidence.
+Successful queueing or nudging is not device-check recovery. Acknowledged device
+evidence supersedes the applicable failure, and conditional dispatcher updates
+cannot overwrite an already accepted terminal result.
 
 DNS root membership ends on positive monitored health or ended enrollment. Stale evidence clears asserted current impact but leaves the root Warning while recovery is unknown. It cannot falsely resolve an outage from silence. Fresh scheduled impact is recomputed across the whole affected batch before severity changes, avoiding intermediate push oscillation.
 
@@ -51,7 +69,7 @@ Most system catalog entries also remain unwired: APNs/authentication/identity pr
 
 ## Schedules and settings
 
-The engine reuses `isStudentInActiveHours` and `scheduleActiveAt`, including overnight windows and no-schedule-means-monitored behavior. Absence conditions may be recorded outside hours but are suppressed from Attention; monitored escalation timing restarts after observed off-hours suppression. Confirmed removal/revocation types bypass schedules and mutes.
+The engine reuses `isStudentInActiveHours` and `scheduleActiveAt`, including overnight windows and no-schedule-means-monitored behavior. Absence conditions and the explicitly schedule-aware iOS app compliance type may be recorded outside hours but are suppressed from Attention; monitored escalation timing restarts after observed off-hours suppression. Confirmed removal/revocation types bypass schedules and mutes.
 
 Teachers can mute a student for 30/60/120 minutes, until monitoring resumes, or a custom future time up to seven days. Until-monitoring is accepted only while outside the student's active schedule and is cleared when that schedule resumes. Mute does not alter device protection. Shared-outage presentation respects each owner's student mute without suppressing another teacher or developer.
 
@@ -98,3 +116,22 @@ From `services/core`: `go test ./...`, `go vet ./...`, and CI-pinned `golangci-l
 From `services/admin`: `python -m pytest tests/`, `ruff check .`, and `mypy app/`. From `dashboard`: `npm run build` (unit tests, classic service-worker validation, Vue typecheck, production build). Regression tests compile the view and all new alert-component templates through the production Vue compiler, exercise filter pagination/race behavior and preference round trips, and run all v2 switch accounting/history/delivery cases under the existing `TestIncidentsPostgres` CI filter. The full build must be rerun after formatting changes. Browser QA uses disposable synthetic records against the real compiled teacher/system views; synthetic fixtures are not shipped.
 
 Follow-up work should add telemetry contracts and tests before enabling unwired detectors, operational impact probes, notification-and load tests for larger fleets. The current reconciliation pass has a bounded 55-second budget; fleet growth may warrant durable partitioned workers. The normalized model and batch correlation avoid history scans, but per-device policy/schedule evaluation remains work proportional to fleet size.
+
+## Profile-only iOS app compliance
+
+See [the integrated architecture and rollout guide](ios-app-compliance.md). The
+filtered MDM source uses the existing engine, stable per-app enrollment keys,
+separate detection/resolution receipt identities and durable source watermarks.
+Safe typed app fields survive teacher projection without exposing raw Details.
+Policy removal and monitoring ending have accurate typed lifecycle reasons;
+normal scan success produces no activity row. The snapshot type alone uses
+immediate absence resolution; existing stability and push defaults remain.
+Webhook and stored-result recovery use the same canonical NanoMDM server
+receipt timestamp. Core acceptance and projection time remain separate. Current
+compliance requires a trusted receipt within fifteen minutes, coverage of the
+current requested policy, and receipt at or after the newest coalesced due
+obligation. Aged evidence stays historical and requests one fresh scheduled
+check without changing current app incidents or the independent hourly slot.
+Source sequence and observation ordering survive retries and pruning. The
+additive observation-time migration and the mandatory drained UTC NanoMDM
+view upgrade are documented in the linked rollout guide.

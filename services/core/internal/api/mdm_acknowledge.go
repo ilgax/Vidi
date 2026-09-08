@@ -115,6 +115,9 @@ func handleAcknowledge(ctx context.Context, payload []byte, enrollmentID string)
 	if info.Status != "" && info.Status != status {
 		return fmt.Errorf("command status mismatch between webhook and report")
 	}
+	if cmd.Purpose == CommandPurposeIOSAppCompliance {
+		return acceptComplianceReport(ctx, cmd, report)
+	}
 	if status == "Acknowledged" {
 		if err := validateCommandReport(cmd.RequestType, report); err != nil {
 			return err
@@ -259,6 +262,8 @@ func validateCommandReport(requestType string, report commandReport) error {
 
 // commandReport is the parsed structure of a device command-result plist.
 type commandReport struct {
+	EnrollmentID          string
+	UDID                  string
 	CommandUUID           string
 	Status                string
 	ErrorChain            []reportedError
@@ -285,6 +290,7 @@ type reportedProfile struct {
 }
 
 type reportedApp struct {
+	Installing   bool   `plist:"Installing"`
 	Identifier   string `plist:"Identifier"`
 	Name         string `plist:"Name"`
 	ShortVersion string `plist:"ShortVersion"`
@@ -346,6 +352,9 @@ func ackFollowUpWithDB(ctx context.Context, pool db.DB, cmd mdmCommandRow, repor
 // ackFollowUp persists whatever inventory the acknowledged command produced
 // and then re-evaluates the device's installed-profile state.
 func ackFollowUp(ctx context.Context, cmd mdmCommandRow, report commandReport) error {
+	if cmd.Purpose == CommandPurposeIOSAppCompliance {
+		return fmt.Errorf("compliance evidence requires durable source processing")
+	}
 	switch cmd.RequestType {
 	case "DeviceInformation":
 		values := report.QueryResponses

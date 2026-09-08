@@ -1,4 +1,12 @@
 export interface Incident {
+  app_compliance?: {
+    bundle_id: string
+    display_name: string
+    first_detected_at?: string
+    last_detected_at?: string
+    observed_at?: string
+    resolution_reason?: string
+  }
   interval?: {
     background_at: string
     returned_at: string

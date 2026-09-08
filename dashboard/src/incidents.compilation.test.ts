@@ -90,6 +90,7 @@ for (const name of [
   'IncidentBadge',
   'IncidentSummary',
   'LegacyIncidentHistory',
+  'IOSCompliancePanel',
 ]) {
   it(`compiles the ${name} template in production mode`, () => {
     const file = new URL(`./components/${name}.vue`, import.meta.url)

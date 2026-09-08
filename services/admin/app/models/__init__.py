@@ -9,6 +9,11 @@ from app.models.category_policy import CategoryPolicy
 from app.models.device import Device
 from app.models.dns_log import DnsLog
 from app.models.enrollment_token import EnrollmentToken
+from app.models.ios_compliance import (
+    IOSComplianceApp,
+    IOSComplianceEnrollment,
+    IOSComplianceScan,
+)
 from app.models.mdm import (
     IOSNativeClient,
     MdmCommand,
@@ -38,6 +43,9 @@ __all__ = [
     "Device",
     "DnsLog",
     "EnrollmentToken",
+    "IOSComplianceApp",
+    "IOSComplianceEnrollment",
+    "IOSComplianceScan",
     "IOSNativeClient",
     "MdmCommand",
     "MdmInstalledApp",

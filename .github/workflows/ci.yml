@@ -299,7 +299,9 @@ jobs:
       - name: Test incident transactions and authorization
         env:
           VIDI_TEST_POSTGRES_URL: postgres://vidi_test:vidi_test_password@127.0.0.1:${{ job.services.incident-postgres.ports[5432] }}/vidi_test?sslmode=disable
-        run: go test -tags=integration ./internal/api -run '^TestIncidentsPostgres' -count=1
+        run: |
+          go test -tags=integration ./internal/api -run '^TestIncidentsPostgres' -count=1
+          go test -tags=integration ./internal/db -run '^TestIOSComplianceMigrationPostgres$' -count=1
       - name: Vet Core
         run: go vet ./...
       - name: Race test Core for full verification

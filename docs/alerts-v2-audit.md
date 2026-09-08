@@ -31,3 +31,16 @@ Unsupported positive detectors must remain explicit: uninstall/disable intent, r
 - The v2 guard was on user-switch dropped-count persistence rather than legacy alert insertion. Accounting remains atomic/idempotent and the known legacy writer is now explicitly gated. PostgreSQL timestamp precision is normalized so identical high-precision interval replays remain idempotent.
 - Current-state projection did not cover completed-first uploads. Source transactions now enqueue bounded, idempotent interval-history projection. Concurrent source/projector transactions use the same device-first lock ordering; old history cannot overwrite newer active state. No legacy alert or teacher push is emitted.
 - Every send error previously became an endless provider failure. SDK v3.13.0 helpers and token-specific response evidence now separate permanent registrations from transient, configuration and payload failures. Conditional token retirement matches owner and row version. Additive terminal outcomes preserve receipts and distinguish delivered, undeliverable and no recipient; generic old failures are reclassified on retry.
+
+## Profile-only iOS app compliance integration
+
+The merged v2 engine is reused directly by `ios_compliance_source.go`. Core
+persists final command correlation and accepted results before dispatch/webhook
+completion, then applies source and incident transitions transactionally.
+`ios_compliance_worker.go` owns bounded replica-safe scheduling and policy
+reconciliation; `ios_compliance_dispatch.go` reuses NanoMDM and its restricted
+result reader. `incident_system.go` incorporates stable-purpose technical
+failures. The teacher API and dashboard use a typed app projection and the
+existing `incident_updated` refetch protocol. No legacy writes, direct FCM, or
+second alert framework is introduced. See [the rollout and acceptance
+checklist](ios-app-compliance.md).
