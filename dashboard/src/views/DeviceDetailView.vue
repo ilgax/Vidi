@@ -511,35 +511,9 @@
               {{ $t('device_detail.ios.private_relay_last_detected', { time: fmtDate(device.last_private_relay_attempt_at) }) }}
             </p>
           </div>
-          <div class="rounded-md border px-4 py-3">
-            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.native_app') }}</p>
-            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ $t(`device_detail.ios.native_app_states.${device.ios?.native_app_state || 'unknown'}`) }}</p>
-          </div>
-          <div class="rounded-md border px-4 py-3">
-            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.family_controls') }}</p>
-            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ $t(`device_detail.ios.family_controls_states.${device.ios?.family_controls || 'unknown'}`) }}</p>
-          </div>
-          <div class="rounded-md border px-4 py-3">
-            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.enforcement') }}</p>
-            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ $t(`device_detail.ios.enforcement_states.${device.ios?.enforcement || 'unknown'}`) }}</p>
-          </div>
-          <div class="rounded-md border px-4 py-3">
-            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.applied_policy_revision') }}</p>
-            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ device.ios?.applied_policy_revision ?? 0 }}</p>
-          </div>
-          <div class="rounded-md border px-4 py-3">
-            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.desired_policy_revision') }}</p>
-            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ device.ios?.desired_policy_revision ?? 0 }}</p>
-          </div>
-          <div class="rounded-md border px-4 py-3">
-            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.last_native_contact') }}</p>
-            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100" :title="timestampTitle(device.ios?.last_native_contact)">{{ fmtRelative(device.ios?.last_native_contact) }}</p>
-          </div>
-          <div class="rounded-md border px-4 py-3">
-            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.apns_registration') }}</p>
-            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ $t(`device_detail.ios.apns_states.${device.ios?.apns_registered ? 'registered' : 'unregistered'}`) }}</p>
-          </div>
         </div>
+
+        <IOSCompliancePanel :key="device.id" :device-id="device.id" />
 
         <div class="space-y-2">
           <p class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('device_detail.ios.profiles_title') }}</p>
@@ -707,6 +681,7 @@ import { useWsStore } from '../stores/ws'
 import { useAuthStore } from '../stores/auth'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
+import IOSCompliancePanel from '../components/IOSCompliancePanel.vue'
 import { iosBatteryPercentage } from '../iosFormatting'
 import { deviceDisplayName } from '../deviceDisplay'
 import {

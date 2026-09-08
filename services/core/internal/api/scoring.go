@@ -208,6 +208,10 @@ func recoverSilentDevice(ctx context.Context, deviceID, studentID uuid.UUID) {
 }
 
 func isStudentInActiveHours(ctx context.Context, studentID uuid.UUID) (bool, error) {
+	return isStudentInActiveHoursAt(ctx, studentID, time.Now())
+}
+
+func isStudentInActiveHoursAt(ctx context.Context, studentID uuid.UUID, now time.Time) (bool, error) {
 	// Query schedules for this student
 	rows, err := dbForContext(ctx).Query(ctx, "SELECT days_of_week, date '2000-01-01' + start_time, date '2000-01-01' + end_time, timezone FROM schedules WHERE student_id = $1", studentID)
 	if err != nil {
@@ -215,7 +219,6 @@ func isStudentInActiveHours(ctx context.Context, studentID uuid.UUID) (bool, err
 	}
 	defer rows.Close()
 
-	now := time.Now()
 	hasSchedules := false
 
 	for rows.Next() {

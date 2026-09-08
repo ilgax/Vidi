@@ -12,7 +12,7 @@
       :key="i.id"
       :to="`/alerts?incident=${i.id}`"
       class="block text-sm text-blue-600"
-      >{{ $t(`incidents.types.${i.type}.title`) }} · {{ i.student_name }} ·
+      >{{ i.app_compliance ? $t('compliance.incident_title', { app: i.app_compliance.display_name }) : $t(`incidents.types.${i.type}.title`) }} · {{ i.student_name }} ·
       {{ $t(`incidents.${i.severity}`)
       }}<span v-if="i.acknowledged">
         · {{ $t('incidents.acknowledged') }}</span

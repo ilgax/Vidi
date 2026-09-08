@@ -1,5 +1,6 @@
 <template>
   <div class="space-y-4">
+    <p v-if="platform === 'ios'" class="text-sm text-slate-600 dark:text-slate-300">{{ $t('compliance.title') }} · {{ $t('compliance.explanation') }}</p>
     <section class="space-y-3 rounded-md border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
       <div class="grid grid-cols-1 gap-3 md:grid-cols-4">
         <label class="space-y-1">

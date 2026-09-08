@@ -71,6 +71,17 @@ func newIncidentFixture(t *testing.T) incidentFixture {
 	_, err = pool.Exec(ctx, string(reviewDDL))
 	require.NoError(t, err)
 	f := incidentFixture{ctx: withDBPool(ctx, pool), pool: pool, teacher: uuid.New(), other: uuid.New(), dev: uuid.New(), student: uuid.New(), otherStudent: uuid.New(), device: uuid.New(), otherDevice: uuid.New()}
+	_, err = pool.Exec(ctx, `ALTER TABLE devices ADD platform text DEFAULT 'android', ADD udid text, ADD os_version text, ADD app_block_policy_revision bigint DEFAULT 0, ADD management_ready_at timestamptz, ADD last_management_checkin timestamptz;
+ ALTER TABLE mdm_commands ADD enrollment_id text DEFAULT '', ADD plist text DEFAULT '', ADD profile_identifier text DEFAULT '', ADD desired_revision bigint DEFAULT 0, ADD completed_at timestamptz, ADD error_message text, ADD acknowledged_at timestamptz;`)
+	require.NoError(t, err)
+	complianceDDL, err := os.ReadFile("../db/ios_compliance.sql")
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, string(complianceDDL))
+	require.NoError(t, err)
+	observationDDL, err := os.ReadFile("../db/ios_compliance_observation_time.sql")
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, string(observationDDL))
+	require.NoError(t, err)
 	for id, role := range map[uuid.UUID]string{f.teacher: "teacher", f.other: "teacher", f.dev: "dev", f.student: "student", f.otherStudent: "student"} {
 		_, err = pool.Exec(ctx, `INSERT INTO users(id,role,name,surname)VALUES($1,$2,'Test','Student')`, id, role)
 		require.NoError(t, err)

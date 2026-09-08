@@ -1,0 +1,90 @@
+<template>
+  <section id="app-compliance" class="card space-y-3 p-5">
+    <h3 class="font-semibold">{{ $t('compliance.title') }}</h3>
+    <p class="text-sm">{{ $t('compliance.detection_only') }}</p>
+    <p class="text-sm text-slate-500">{{ $t('compliance.explanation') }}</p>
+    <p v-if="error" role="alert">{{ $t('compliance.error') }}</p>
+    <template v-if="state">
+      <p>{{ $t('compliance.states.' + state.freshness) }}</p>
+      <p class="text-sm">
+        {{ $t('compliance.last_check') }}:
+        {{ state.last_successful_at ? new Date(state.last_successful_at).toLocaleString() : $t('compliance.states.never_checked') }}
+      </p>
+      <ul class="divide-y divide-slate-200 dark:divide-slate-700">
+        <li v-for="app in state.apps" :key="app.bundle_id" class="py-2">
+          <p class="font-medium">{{ app.display_name }} · {{ $t('compliance.observations.' + app.observation) }}</p>
+          <p class="text-xs text-slate-500">{{ app.bundle_id }}</p>
+          <p v-if="app.last_detected_at" class="text-sm">{{ $t('compliance.last_detection') }}: {{ new Date(app.last_detected_at).toLocaleString() }}</p>
+        </li>
+      </ul>
+      <div v-if="developer" class="space-y-2 border-t pt-3">
+        <p class="text-xs">{{ $t('compliance.fingerprint') }}: {{ state.seed_fingerprint || '—' }}</p>
+        <div class="flex gap-2">
+          <button class="btn-secondary" :disabled="working" @click="secretAction('reveal')">{{ $t('compliance.reveal') }}</button>
+          <button class="btn-secondary" :disabled="working" @click="secretAction('rotate')">{{ $t('compliance.rotate') }}</button>
+          <button v-if="secret" class="btn-secondary" @click="secret = null">{{ $t('compliance.hide') }}</button>
+        </div>
+        <div v-if="secret" class="space-y-2 break-all rounded border border-amber-500 p-3">
+          <p>{{ $t('compliance.disclosure') }}</p>
+          <code>{{ secret.seed }}</code>
+          <ul><li v-for="slot in secret.future_slots" :key="slot">{{ new Date(slot).toISOString() }}</li></ul>
+        </div>
+      </div>
+    </template>
+  </section>
+</template>
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import api from '../api'
+import { useAuthStore } from '../stores/auth'
+import { useWsStore } from '../stores/ws'
+const props = defineProps<{ deviceId: string }>()
+const auth = useAuthStore(), ws = useWsStore(), { t } = useI18n()
+const developer = computed(() => auth.user?.role === 'dev' && !auth.impersonateUser)
+interface ComplianceState {
+  freshness: string
+  last_successful_at: string | null
+  seed_fingerprint?: string
+  apps: { bundle_id: string; display_name: string; observation: string; last_detected_at?: string }[]
+}
+const state = ref<ComplianceState | null>(null), error = ref(false), working = ref(false)
+const secret = ref<{ seed: string; future_slots: string[] } | null>(null)
+watch(developer, () => { secret.value = null })
+let poll: ReturnType<typeof setInterval> | undefined
+let hide: ReturnType<typeof setTimeout> | undefined
+let disposed = false
+async function load() {
+  try {
+    const response = await api.get('/teacher/devices/' + props.deviceId + '/ios/compliance')
+    if (!disposed) { state.value = response.data.data; error.value = false }
+  } catch { if (!disposed) error.value = true }
+}
+async function secretAction(action: 'reveal' | 'rotate') {
+  if (!developer.value || !window.confirm(t('compliance.confirm_' + action))) return
+  working.value = true
+  secret.value = null
+  try {
+    // Sensitive material is requested only after explicit confirmation.
+    const response = await api.post('/teacher/devices/' + props.deviceId + '/ios/compliance/secret', { action, confirmed: true })
+    if (action === 'reveal' && !disposed && developer.value) {
+      secret.value = response.data.data
+      clearTimeout(hide)
+      hide = setTimeout(() => { secret.value = null }, 60000)
+    }
+    await load()
+  } catch { error.value = true }
+  finally { working.value = false }
+}
+async function incidentChanged(data: unknown) {
+  const id = (data as { id?: string })?.id
+  if (!id) return
+  try {
+    const incident = (await api.get('/teacher/incidents/' + id)).data.data.incident
+    if (incident.device_id === props.deviceId) await load()
+  } catch { /* Ownership and audience remain enforced by the incident API. */ }
+}
+onMounted(() => { void load(); poll = setInterval(load, 30000) })
+ws.on('incident_updated', incidentChanged)
+onUnmounted(() => { disposed = true; clearInterval(poll); clearTimeout(hide); secret.value = null; ws.off('incident_updated', incidentChanged) })
+</script>
