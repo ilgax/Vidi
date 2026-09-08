@@ -38,7 +38,8 @@
         <RouterLink v-if="effectiveRole === 'dev'" to="/maintenance" class="nav-link" @click="sidebarOpen = false">{{ $t('home.maintenance.title') }}</RouterLink>
         <RouterLink to="/students" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.students') }}</RouterLink>
         <RouterLink to="/tokens" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.tokens') }}</RouterLink>
-        <RouterLink to="/alerts" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.alerts') }}</RouterLink>
+        <RouterLink to="/alerts" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.alerts') }}<IncidentBadge audience="teacher" /></RouterLink>
+        <RouterLink v-if="effectiveRole === 'dev'" to="/system-alerts" class="nav-link" @click="sidebarOpen = false">{{ $t('incidents.system') }}<IncidentBadge audience="dev" /></RouterLink>
         <RouterLink to="/blocks" class="nav-link" @click="sidebarOpen = false">{{ $t('nav.blocks') }}</RouterLink>
       </nav>
       <div class="px-5 py-4 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
@@ -122,11 +123,14 @@
     >
       <p class="font-semibold text-sm">{{ fcmToast.title }}</p>
       <p class="text-sm mt-1 text-slate-300">{{ fcmToast.body }}</p>
+      <RouterLink v-if="fcmToast.url" :to="fcmToast.url" class="text-sm underline">{{ $t('incidents.details') }}</RouterLink>
     </div>
   </Transition>
 </template>
 
 <script setup lang="ts">
+import api from './api'
+import IncidentBadge from './components/IncidentBadge.vue'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter, RouterLink, RouterView } from 'vue-router'
 import {useI18n} from 'vue-i18n'
@@ -144,6 +148,7 @@ const wsStore = useWsStore()
 const route = useRoute()
 const router = useRouter()
 const {t, locale} = useI18n()
+watch(() => [locale.value, auth.user?.id], async () => { if (auth.user) { try { await api.put('/teacher/incidents/locale', {locale:locale.value}) } catch { /* Older Core may still be rolling out. */ } } }, {immediate:true})
 const { isDark, toggle } = useTheme()
 
 function handleTokenRefreshed(event: Event): void {
@@ -160,7 +165,7 @@ watch(
 
 const sidebarOpen = ref(false)
 
-const fcmToast = ref<{ title: string; body: string } | null>(null)
+const fcmToast = ref<{ title: string; body: string; url?:string } | null>(null)
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 
 onForegroundMessage((payload) => {
@@ -170,6 +175,7 @@ onForegroundMessage((payload) => {
   fcmToast.value = {
     title: payload.notification?.title ?? t('app.notification_title'),
     body: payload.notification?.body ?? '',
+    url: /^\/(alerts|system-alerts)\?incident=[0-9a-f-]{36}$/.test(payload.data?.url ?? '') ? payload.data?.url : undefined,
   }
   toastTimer = setTimeout(() => { fcmToast.value = null }, 6000)
 })

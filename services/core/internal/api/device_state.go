@@ -115,6 +115,9 @@ func dnsStatus(now time.Time, lastDNS *time.Time, protection *ProtectionHealth, 
 // that has lost management contact. Callers must have already evaluated
 // ManagementOffline. Returns nothing; failures are logged.
 func EnsureOfflineAlert(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID) {
+	if incidentsActive.Load() {
+		return
+	} // The v2 worker uses per-type timings.
 	alertID := uuid.New()
 	now := time.Now()
 
@@ -136,6 +139,10 @@ func EnsureOfflineAlert(ctx context.Context, deviceID uuid.UUID, studentID uuid.
 // heartbeat/Connect/monitor pass; the UPDATE is a no-op on a device without
 // an offline alert. Idempotent.
 func ResolveOfflineAlert(ctx context.Context, deviceID, studentID uuid.UUID) {
+	if incidentsActive.Load() {
+		observeDeviceCondition(ctx, deviceID, studentID, "device_offline", true, false, false)
+		return
+	}
 	var alertID uuid.UUID
 	now := time.Now()
 	err := dbForContext(ctx).QueryRow(ctx,

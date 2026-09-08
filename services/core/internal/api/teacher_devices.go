@@ -120,6 +120,10 @@ func scanDevice(s scanner) (*deviceResponse, error) {
 		d.ProtectionHealth = &health
 	}
 	difyIntegrityResponse(&d)
+	// Legacy suspicion rows are history after cutover, not current telemetry.
+	if incidentsActive.Load() {
+		d.VPNSuspected = false
+	}
 	// Independent signals: management online/offline derives from the real
 	// control contact, DNS active/silent from last_dns_at. The legacy
 	// last_checkin field is retained for backward compatibility and mirrors

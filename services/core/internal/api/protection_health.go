@@ -185,7 +185,7 @@ func persistProtectionHealth(
 		THEN $2
 		ELSE dns_monitoring_resumed_at
 	END`
-	if IsDevMode(deviceID) {
+	if IsDevMode(deviceID) || incidentsActive.Load() {
 		if _, err := dbForContext(ctx).Exec(ctx,
 			`UPDATE devices SET protection_health = $1, protection_health_reported_at = $2,
 			       dns_monitoring_resumed_at = `+dnsResumeExpr+`

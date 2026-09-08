@@ -1,0 +1,10 @@
+{
+  "en": {
+    "teacher": {"title":"Vidi protection alert", "body":"Confirmed protection removal needs your attention. Open Vidi for details."},
+    "dev": {"title":"Vidi system alert", "body":"A system incident needs attention. Open Vidi for impact and recovery details."}
+  },
+  "tr": {
+    "teacher": {"title":"Vidi koruma uyarısı", "body":"Doğrulanmış koruma kaldırma olayı ilginizi gerektiriyor. Ayrıntılar için Vidi uygulamasını açın."},
+    "dev": {"title":"Vidi sistem uyarısı", "body":"Bir sistem olayı ilginizi gerektiriyor. Etki ve kurtarma ayrıntıları için Vidi uygulamasını açın."}
+  }
+}

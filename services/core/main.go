@@ -113,6 +113,11 @@ func main() {
 	// Background workers context
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 
+	if err := api.ActivateIncidents(bgCtx); err != nil {
+		slog.Error("incident cutover failed", "err", err)
+		os.Exit(1)
+	}
+	api.StartIncidentWorker(bgCtx)
 	monitor.Start(bgCtx)
 	intel.StartCleanup(bgCtx)
 	api.StartIntegrityCleanup(bgCtx.Done())
@@ -204,6 +209,20 @@ func main() {
 		r.Put("/api/teacher/categories/{category}", api.HandleTeacherUpdateCategory)
 
 		// Alerts
+		r.Get("/api/teacher/incidents", api.HandleIncidentList)
+		r.Get("/api/teacher/incidents/counts", api.HandleIncidentCounts)
+		r.Get("/api/teacher/incidents/catalog", api.HandleIncidentCatalog)
+		r.Get("/api/teacher/incidents/legacy", api.HandleLegacyIncidentHistory)
+		r.Put("/api/teacher/incidents/locale", api.HandleIncidentLocale)
+		r.Get("/api/teacher/incidents/preferences/{type}", api.HandleIncidentPreference)
+		r.Put("/api/teacher/incidents/preferences/{type}", api.HandleIncidentPreference)
+		r.Put("/api/teacher/incidents/mutes/{id}", api.HandleIncidentMute)
+		r.Delete("/api/teacher/incidents/mutes/{id}", api.HandleIncidentMute)
+		r.Get("/api/teacher/incidents/{id}", api.HandleIncidentDetail)
+		r.Post("/api/teacher/incidents/{id}/acknowledge", api.HandleIncidentAcknowledge)
+		r.Get("/api/teacher/system-incidents", api.HandleIncidentList)
+		r.Get("/api/teacher/system-incidents/{id}", api.HandleIncidentDetail)
+		r.Post("/api/teacher/system-incidents/{id}/acknowledge", api.HandleIncidentAcknowledge)
 		r.Get("/api/teacher/alerts", api.HandleTeacherListAlerts)
 		r.Put("/api/teacher/alerts/{id}", api.HandleTeacherUpdateAlert)
 

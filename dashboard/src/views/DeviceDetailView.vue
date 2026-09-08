@@ -215,24 +215,7 @@
       </section>
 
       <!-- Unresolved alerts stay near the top so operational problems are visible first. -->
-      <section v-if="alerts.length" class="rounded-md border border-rose-200 bg-rose-50/70 p-3 dark:border-rose-800/30 dark:bg-rose-900/10">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h2 class="compact-heading text-rose-700 dark:text-rose-300">{{ $t('device_detail.alerts.title') }}</h2>
-          <RouterLink to="/alerts" class="text-xs font-semibold text-rose-700 underline decoration-dotted underline-offset-2 hover:text-rose-900 dark:text-rose-300 dark:hover:text-rose-100">{{ $t('device_detail.alerts.view_all') }}</RouterLink>
-        </div>
-        <div class="mt-2 divide-y divide-rose-200/70 dark:divide-rose-800/30">
-          <div v-for="a in alerts" :key="a.id" class="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-            <div class="flex flex-wrap items-center gap-2">
-              <span :class="alertTypeBadge(a.type)">{{ alertTypeLabel(a.type) }}</span>
-              <span class="rounded-full border border-rose-100 bg-white px-2 py-0.5 text-xs font-medium text-rose-500/80 dark:border-rose-800/50 dark:bg-slate-800 dark:text-rose-400/70">{{ $t('device_detail.alerts.score', { score: a.score }) }}</span>
-            </div>
-            <div class="flex flex-wrap justify-end gap-1.5">
-              <button @click="acknowledgeAlert(a.id)" class="rounded border border-rose-200 bg-white px-2.5 py-1 text-xs font-semibold text-rose-600 transition-colors hover:text-rose-800 dark:border-rose-800/50 dark:bg-slate-800 dark:text-rose-400 dark:hover:text-rose-300">{{ $t('device_detail.alerts.acknowledge') }}</button>
-              <button @click="resolveAlert(a.id)" :disabled="actingAlertId === a.id" class="rounded border border-rose-200 bg-white px-2.5 py-1 text-xs font-semibold text-rose-600 transition-colors hover:text-rose-800 dark:border-rose-800/50 dark:bg-slate-800 dark:text-rose-400 dark:hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-50">{{ $t('alerts.actions.resolve') }}</button>
-            </div>
-          </div>
-        </div>
-      </section>
+      <IncidentSummary :device-id="id" />
 
       <!-- Android protection health -->
       <section
@@ -703,6 +686,7 @@
 </template>
 
 <script setup lang="ts">
+import IncidentSummary from '../components/IncidentSummary.vue'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -845,7 +829,6 @@ const alerts = ref<Alert[]>([])
 const userSwitchHistory = ref<UserSwitchHistory | null>(null)
 const userSwitchLoading = ref(false)
 const userSwitchError = ref(false)
-const actingAlertId = ref<string | null>(null)
 const dnsLogs = ref<DNSLog[]>([])
 const dnsCursor = ref<number | null>(null)
 const dnsLogsExpanded = ref(false)
@@ -1270,10 +1253,6 @@ function clearScreenTimeChartSelection(): void {
   selectedScreenTimeChartId.value = null
 }
 
-function alertTypeLabel(type: string): string {
-  return t(`alerts.types.${type}`, type.replaceAll('_', ' '))
-}
-
 async function lockDevice() {
   if (!device.value) return
   if (!(await confirm.show(t('device_detail.script.confirm_lock'), 'Lock'))) return
@@ -1501,7 +1480,7 @@ async function load() {
   try {
     const [devRes, alertRes, statsRes] = await Promise.all([
       api.get(`/teacher/devices/${id}`),
-      api.get('/teacher/alerts'),
+      Promise.resolve({data:{data:[]}}),
       api.get(`/teacher/dns-stats?device_id=${id}`),
     ])
 
@@ -1587,28 +1566,6 @@ async function loadMoreDns() {
   }
 }
 
-async function acknowledgeAlert(alertId: string) {
-  try {
-    await api.put(`/teacher/alerts/${alertId}`, { acknowledged: true })
-    alerts.value = alerts.value.filter(a => a.id !== alertId)
-  } catch (e: any) {
-    toast.add(t('device_detail.script.err_ack'))
-  }
-}
-
-async function resolveAlert(alertId: string) {
-  if (!(await confirm.show(t('alerts.script.confirm_resolve')))) return
-  actingAlertId.value = alertId
-  try {
-    await api.put(`/teacher/alerts/${alertId}`, { resolved_at: new Date().toISOString() })
-    alerts.value = alerts.value.filter(a => a.id !== alertId)
-  } catch {
-    toast.add(t('alerts.script.err_resolve'))
-  } finally {
-    actingAlertId.value = null
-  }
-}
-
 function fmtDate(iso: string): string {
   return new Date(iso).toLocaleString()
 }
@@ -1625,17 +1582,6 @@ function dnsStatusBadge(status: string): string {
 
 function dnsStatusLabel(status: string): string {
   return t(`app.dns_status.${status}`, status)
-}
-
-function alertTypeBadge(type: string): string {
-  const map: Record<string, string> = {
-    vpn_suspected: 'badge-red',
-    silent: 'badge-yellow',
-    removed: 'badge-gray',
-    protection_degraded: 'badge-red',
-    android_user_switch: 'badge-yellow',
-  }
-  return map[type] ?? 'badge-gray'
 }
 
 function ipTypeLabel(ipType: string | null): string {

@@ -51,6 +51,11 @@ func createRepairJob(ctx context.Context, deviceID uuid.UUID) (uuid.UUID, error)
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("create repair job: %w", err)
 	}
+	if incidentsActive.Load() {
+		if err := RecordIncidentRepair(ctx, jobID, RepairStatusRepairing); err != nil {
+			slog.Warn("incident repair event failed", "err", err)
+		}
+	}
 	return jobID, nil
 }
 
@@ -86,6 +91,11 @@ func updateRepairJob(ctx context.Context, jobID uuid.UUID, status string, result
 		 WHERE id = $1`,
 		jobID, status, result, isTerminalRepairStatus(status),
 	)
+	if err == nil && incidentsActive.Load() {
+		if e := RecordIncidentRepair(ctx, jobID, status); e != nil {
+			slog.Warn("incident repair event failed", "err", e)
+		}
+	}
 	return err
 }
 

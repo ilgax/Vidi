@@ -160,6 +160,9 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "protection health update unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		if incidentsActive.Load() {
+			observeProtectionIncidents(r.Context(), deviceID, studentID, *req.ProtectionHealth)
+		}
 		broadcastDeviceHealth(r.Context(), studentID, deviceID, *req.ProtectionHealth, now)
 		if change.createdAlertID != nil {
 			BroadcastAlert(
@@ -274,6 +277,9 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
+	if incidentsActive.Load() {
+		vpnSuspected = false
+	}
 	data := map[string]interface{}{
 		"status":             enrollmentStatus,
 		"enrollment_status":  enrollmentStatus,

@@ -9,6 +9,11 @@ from app.database import Base
 
 
 class Alert(Base):
+    """Legacy history. Core's Alerts v2 cutover fence rejects new writes.
+
+    Kept for rolling-version compatibility; v2 incidents have their own schema.
+    Never derive v2 severity or push delivery from this model's score.
+    """
     __tablename__ = "alerts"
 
     id: Mapped[uuid.UUID] = mapped_column(
