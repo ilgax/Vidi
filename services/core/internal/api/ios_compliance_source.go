@@ -12,28 +12,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// A transaction-bound DB deliberately omits Begin. Nested engine operations
-// participate in the source transaction; notification IDs flush after commit.
-type complianceTxDB struct{ sqlExecutor }
-
-func (complianceTxDB) Ping(context.Context) error { return nil }
-func (complianceTxDB) Close()                     {}
-
-type complianceNotificationsKey struct{}
-
 func complianceTransaction(ctx context.Context, fn func(context.Context, sqlExecutor) error) error {
-	ids := map[uuid.UUID]bool{}
-	err := withDBTransaction(ctx, func(tx sqlExecutor) error {
-		nested := withDBPool(ctx, complianceTxDB{tx})
-		nested = context.WithValue(nested, complianceNotificationsKey{}, ids)
-		return fn(nested, tx)
-	})
-	if err == nil {
-		for id := range ids {
-			broadcastIncident(ctx, id)
-		}
-	}
-	return err
+	return incidentTransaction(ctx, fn)
 }
 
 type IOSComplianceProjection struct {
@@ -143,9 +123,47 @@ func reconcileComplianceApps(ctx context.Context, device, student, generation uu
 	return nil
 }
 
-// Store the accepted source and its receipt in the same transaction as the
-// terminal command state. The authenticated webhook returns only after commit.
+// Both webhook delivery and worker recovery use NanoMDM's canonical stored
+// result and receipt time. A retried webhook is not a new device observation.
 func acceptComplianceReport(ctx context.Context, cmd mdmCommandRow, report commandReport) error {
+	if err := validateComplianceCorrelation(cmd, report); err != nil {
+		return err
+	}
+	if report.Status == "NotNow" {
+		return acceptComplianceReportWithReceipt(ctx, cmd, report, complianceResultReceipt{})
+	}
+	_, _, stored, err := remoteComplianceResult(ctx, complianceDispatch{command: cmd.CommandUUID, enrollment: cmd.EnrollmentID})
+	if errors.Is(err, errInvalidStoredComplianceResult) {
+		return acceptComplianceReportWithReceipt(ctx, cmd, commandReport{CommandUUID: cmd.CommandUUID.String(), Status: "InvalidStoredResponse"}, complianceResultReceipt{})
+	}
+	if err != nil {
+		return err
+	}
+	if stored == nil || stored.report.Status != report.Status {
+		return fmt.Errorf("canonical compliance result unavailable")
+	}
+	return acceptComplianceReportWithReceipt(ctx, cmd, stored.report, stored.receipt)
+}
+
+const complianceEvidenceMaxAge = 15 * time.Minute
+const complianceClockSkew = 2 * time.Second
+
+type complianceResultReceipt struct {
+	observedAt, clockStartedAt *time.Time
+}
+
+func trustedComplianceObservation(receipt complianceResultReceipt, prepared, accepted time.Time) *time.Time {
+	if receipt.observedAt == nil || receipt.clockStartedAt == nil || prepared.Before(*receipt.clockStartedAt) {
+		return nil
+	}
+	at := receipt.observedAt.UTC()
+	if at.Before(prepared.Add(-complianceClockSkew)) || at.After(accepted.Add(complianceClockSkew)) {
+		return nil
+	}
+	return &at
+}
+
+func validateComplianceCorrelation(cmd mdmCommandRow, report commandReport) error {
 	if cmd.RequestType != "InstalledApplicationList" || report.CommandUUID != cmd.CommandUUID.String() {
 		return fmt.Errorf("compliance command correlation failed")
 	}
@@ -154,6 +172,15 @@ func acceptComplianceReport(ctx context.Context, cmd mdmCommandRow, report comma
 	}
 	if report.UDID != "" && report.EnrollmentID == "" && normalizeNanoEnrollmentID(report.UDID) != normalizeNanoEnrollmentID(cmd.EnrollmentID) {
 		return fmt.Errorf("compliance device correlation failed")
+	}
+	return nil
+}
+
+// response_at records the first Core acceptance; observed_at is independently
+// trusted device-result receipt time. Neither changes on duplicate delivery.
+func acceptComplianceReportWithReceipt(ctx context.Context, cmd mdmCommandRow, report commandReport, receipt complianceResultReceipt) error {
+	if err := validateComplianceCorrelation(cmd, report); err != nil {
+		return err
 	}
 	return complianceTransaction(ctx, func(ctx context.Context, tx sqlExecutor) error {
 		var generation uuid.UUID
@@ -169,7 +196,8 @@ func acceptComplianceReport(ctx context.Context, cmd mdmCommandRow, report comma
 		}
 		var raw []byte
 		var state string
-		if err := tx.QueryRow(ctx, `SELECT requested_apps,state FROM ios_compliance_scans WHERE command_uuid=$1 FOR UPDATE`, cmd.CommandUUID).Scan(&raw, &state); err != nil {
+		var prepared, accepted time.Time
+		if err := tx.QueryRow(ctx, `SELECT requested_apps,state,prepared_at,clock_timestamp() FROM ios_compliance_scans WHERE command_uuid=$1 FOR UPDATE`, cmd.CommandUUID).Scan(&raw, &state, &prepared, &accepted); err != nil {
 			return err
 		}
 		if oneOf(state, "accepted", "failed", "retired") {
@@ -216,12 +244,16 @@ func acceptComplianceReport(ctx context.Context, cmd mdmCommandRow, report comma
 		if err := updateCommandState(ctx, cmd.CommandUUID, commandState, ""); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE ios_compliance_scans SET state=$2,result=$3,response_at=now(),technical_failure=$4,lease_until=NULL,retry_at=now() WHERE command_uuid=$1`, cmd.CommandUUID, next, result, technical)
+		_, err := tx.Exec(ctx, `UPDATE ios_compliance_scans SET state=$2,result=$3,response_at=$5,observed_at=$6,technical_failure=$4,lease_until=NULL,retry_at=now() WHERE command_uuid=$1`, cmd.CommandUUID, next, result, technical, accepted, trustedComplianceObservation(receipt, prepared, accepted))
 		return err
 	})
 }
 
 func projectComplianceResults(ctx context.Context) error {
+	keys, err := loadComplianceKeys()
+	if err != nil {
+		return err
+	}
 	visited := []uuid.UUID{}
 	for n := 0; n < 50; n++ {
 		found := false
@@ -233,9 +265,10 @@ func projectComplianceResults(ctx context.Context) error {
 			var visibility string
 			var osVersion string
 			var watermark int64
-			err := tx.QueryRow(ctx, `SELECT e.device_id,e.generation,d.student_id,d.removed_at IS NOT NULL OR d.ios_enrollment_generation<>e.generation,e.visibility,e.last_sequence,COALESCE(d.os_version,'')
+			var due *time.Time
+			err := tx.QueryRow(ctx, `SELECT e.device_id,e.generation,d.student_id,d.removed_at IS NOT NULL OR d.ios_enrollment_generation<>e.generation,e.visibility,e.last_sequence,COALESCE(d.os_version,''),e.due_since
     FROM ios_compliance_enrollments e JOIN devices d ON d.id=e.device_id WHERE NOT(e.device_id=ANY($1::uuid[])) AND EXISTS(SELECT 1 FROM ios_compliance_scans s WHERE s.device_id=e.device_id AND s.generation=e.generation AND s.response_at IS NOT NULL AND s.processed_at IS NULL AND s.retry_at<=now())
-    ORDER BY e.device_id LIMIT 1 FOR UPDATE OF e SKIP LOCKED`, visited).Scan(&device, &generation, &student, &ended, &visibility, &watermark, &osVersion)
+    ORDER BY e.device_id LIMIT 1 FOR UPDATE OF e SKIP LOCKED`, visited).Scan(&device, &generation, &student, &ended, &visibility, &watermark, &osVersion, &due)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}
@@ -247,12 +280,23 @@ func projectComplianceResults(ctx context.Context) error {
 			if IsDevMode(device) {
 				return nil
 			}
+			if _, err = reconcileComplianceEnrollment(ctx, keys, time.Now().UTC(), &device, &generation); err != nil {
+				return err
+			}
+			var required *time.Time
+			if err = tx.QueryRow(ctx, `SELECT due_since,required_at FROM ios_compliance_enrollments WHERE device_id=$1 AND generation=$2`, device, generation).Scan(&due, &required); err != nil {
+				return err
+			}
 			var sequence int64
 			var scan uuid.UUID
 			var state string
-			var prepared, received time.Time
+			var prepared time.Time
+			var observed *time.Time
 			var raw []byte
-			err = tx.QueryRow(ctx, `SELECT sequence,id,state,prepared_at,response_at,result FROM ios_compliance_scans WHERE device_id=$1 AND generation=$2 AND response_at IS NOT NULL AND processed_at IS NULL AND retry_at<=now() ORDER BY sequence LIMIT 1 FOR UPDATE`, device, generation).Scan(&sequence, &scan, &state, &prepared, &received, &raw)
+			err = tx.QueryRow(ctx, `SELECT sequence,id,state,prepared_at,observed_at,result FROM ios_compliance_scans WHERE device_id=$1 AND generation=$2 AND response_at IS NOT NULL AND processed_at IS NULL AND retry_at<=now() ORDER BY sequence LIMIT 1 FOR UPDATE`, device, generation).Scan(&sequence, &scan, &state, &prepared, &observed, &raw)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil // Reconciliation retired the ended enrollment.
+			}
 			if err != nil {
 				return err
 			}
@@ -265,6 +309,22 @@ func projectComplianceResults(ctx context.Context) error {
 				return err
 			}
 			if !ended && state == "accepted" && sequence > watermark {
+				now := time.Now().UTC()
+				// Old or unknown timing remains useful in scan history, but cannot
+				// mutate current presence, incidents or a newer due obligation.
+				fresh := observed != nil && !observed.Before(now.Add(-complianceEvidenceMaxAge)) && !observed.After(now.Add(complianceClockSkew)) && (due == nil || !observed.Before(*due)) && (required == nil || !observed.Before(*required))
+				if !fresh {
+					retryAt := now
+					if observed == nil {
+						retryAt = now.Add(5 * time.Minute)
+					}
+					if _, err = tx.Exec(ctx, `UPDATE ios_compliance_enrollments SET last_sequence=$3,follow_up=true,freshness='unknown',due_since=COALESCE(due_since,$4),required_at=GREATEST(required_at,$4),reconcile_at=$5 WHERE device_id=$1 AND generation=$2`, device, generation, sequence, now, retryAt); err != nil {
+						return err
+					}
+					_, err = tx.Exec(ctx, `UPDATE ios_compliance_scans SET processed_at=now(),state='retired' WHERE sequence=$1`, sequence)
+					return err
+				}
+				received := *observed
 				var result map[string]complianceEvidence
 				if err = json.Unmarshal(raw, &result); err != nil {
 					return err
@@ -279,7 +339,7 @@ func projectComplianceResults(ctx context.Context) error {
 						continue
 					}
 					evidence, covered := result[id]
-					if !covered || prepared.Before(a.ApplicableSince) || sequence <= a.Sequence {
+					if !covered || prepared.Before(a.ApplicableSince) || sequence <= a.Sequence || (a.ObservedAt != nil && received.Before(*a.ObservedAt)) {
 						complete = false
 						continue
 					}
@@ -324,7 +384,7 @@ func projectComplianceResults(ctx context.Context) error {
 				if complete && len(policy) > 0 {
 					freshness = "checked"
 				}
-				if _, err = tx.Exec(ctx, `UPDATE ios_compliance_enrollments SET last_sequence=$3,last_success_at=CASE WHEN $4 THEN $5 ELSE last_success_at END,due_since=CASE WHEN $4 AND due_since<=$6 THEN NULL ELSE due_since END,freshness=$7,reconcile_at=now() WHERE device_id=$1 AND generation=$2`, device, generation, sequence, complete && len(policy) > 0, received, prepared, freshness); err != nil {
+				if _, err = tx.Exec(ctx, `UPDATE ios_compliance_enrollments SET last_sequence=$3,last_success_at=CASE WHEN $4 THEN $5 ELSE last_success_at END,due_since=CASE WHEN $4 THEN NULL ELSE due_since END,required_at=CASE WHEN $4 THEN NULL ELSE required_at END,follow_up=CASE WHEN $4 THEN false ELSE follow_up END,freshness=$6,reconcile_at=now() WHERE device_id=$1 AND generation=$2`, device, generation, sequence, complete && len(policy) > 0, received, freshness); err != nil {
 					return err
 				}
 			} else if state == "failed" && !ended {

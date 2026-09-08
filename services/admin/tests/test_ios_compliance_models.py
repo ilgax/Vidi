@@ -11,9 +11,13 @@ from app.models import (
 
 def test_core_owned_compliance_metadata_and_indexes() -> None:
     assert "ios_enrollment_generation" in Device.__table__.columns
-    assert {"seed_ciphertext", "seed_key_version", "generation", "due_since"} <= set(
-        IOSComplianceEnrollment.columns.keys()
-    )
+    assert {
+        "seed_ciphertext",
+        "seed_key_version",
+        "generation",
+        "due_since",
+        "required_at",
+    } <= set(IOSComplianceEnrollment.columns.keys())
     assert {index.name for index in IOSComplianceScan.indexes} == {
         "ios_compliance_hour",
         "ios_compliance_outstanding",
@@ -31,3 +35,7 @@ def test_core_owned_compliance_metadata_and_indexes() -> None:
         encoding="utf-8"
     )
     assert "incident_id UUID REFERENCES incidents(id) ON DELETE SET NULL" in ddl
+    assert IOSComplianceScan.c.observed_at.nullable
+    assert IOSComplianceScan.c.observed_at.type.timezone
+    assert IOSComplianceEnrollment.c.required_at.nullable
+    assert IOSComplianceEnrollment.c.required_at.type.timezone

@@ -112,7 +112,7 @@ for table in devices users enrollments commands command_results enrollment_queue
 done
 
 psql --dbname="$database" --set=ON_ERROR_STOP=1 \
-    --set=runtime_role="$runtime_role" --set=reader_role="$reader_role" <<'SQL'
+    --set=runtime_role="$runtime_role" --set=reader_role="$reader_role" --set=database="$database" <<'SQL'
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC;
@@ -121,11 +121,22 @@ SELECT format('GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO %I', :'run
 SELECT format('GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO %I', :'runtime_role') \gexec
 SELECT format('GRANT USAGE ON SCHEMA public TO %I', :'reader_role') \gexec
 SELECT format('GRANT SELECT (id, identity_cert) ON TABLE devices TO %I', :'reader_role') \gexec
+SELECT format('ALTER ROLE %I IN DATABASE %I SET timezone TO %L', :'runtime_role', :'database', 'UTC') \gexec
+-- BEGIN COMPLIANCE RESULT CLOCK
+-- NanoMDM v0.9.0 writes CURRENT_TIMESTAMP into timezone-less columns. Drain
+-- old writers before this upgrade and restart with the explicit UTC DSN.
+-- The marker is immutable across mdm-init reruns; pre-marker scans are unknown.
+ALTER TABLE nanomdm_schema_meta ADD COLUMN IF NOT EXISTS compliance_clock_started_at TIMESTAMPTZ;
+UPDATE nanomdm_schema_meta SET compliance_clock_started_at=clock_timestamp() WHERE compliance_clock_started_at IS NULL;
 -- Restrict result recovery to app-list commands; no profile bodies or credentials.
 CREATE OR REPLACE VIEW vidi_app_compliance_queue AS
- SELECT q.id,c.command_uuid,q.active,r.status,r.result
+ SELECT q.id,c.command_uuid,q.active,r.status,r.result,
+ CASE WHEN isfinite(r.updated_at) THEN r.updated_at AT TIME ZONE 'UTC' END AS result_observed_at,
+ m.compliance_clock_started_at
  FROM enrollment_queue q JOIN commands c ON c.command_uuid=q.command_uuid
  LEFT JOIN command_results r ON r.id=q.id AND r.command_uuid=q.command_uuid
+ CROSS JOIN nanomdm_schema_meta m
  WHERE c.request_type='InstalledApplicationList';
+-- END COMPLIANCE RESULT CLOCK
 SELECT format('GRANT SELECT ON vidi_app_compliance_queue TO %I', :'reader_role') \gexec
 SQL

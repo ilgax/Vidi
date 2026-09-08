@@ -193,7 +193,7 @@ func dispatchIncidentPushes(ctx context.Context, send incidentPushSender) error 
 }
 
 func broadcastIncident(ctx context.Context, id uuid.UUID) {
-	if pending, ok := ctx.Value(complianceNotificationsKey{}).(map[uuid.UUID]bool); ok {
+	if pending, ok := ctx.Value(incidentNotificationsKey{}).(map[uuid.UUID]bool); ok {
 		pending[id] = true
 		return
 	}

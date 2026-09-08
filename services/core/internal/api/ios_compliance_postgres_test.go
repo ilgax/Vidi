@@ -18,6 +18,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func acceptTestComplianceReport(ctx context.Context, cmd mdmCommandRow, report commandReport) error {
+	now, contract := time.Now().UTC(), time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	return acceptComplianceReportWithReceipt(ctx, cmd, report, complianceResultReceipt{&now, &contract})
+}
+
 func newComplianceFixture(t *testing.T) (incidentFixture, complianceKeys) {
 	t.Helper()
 	f := newIncidentFixture(t)
@@ -52,6 +57,15 @@ func (f incidentFixture) prepareCompliance(t *testing.T, device uuid.UUID) mdmCo
 		if err := reconcileComplianceApps(ctx, device, student, generation, policy, time.Now().UTC(), false); err != nil {
 			return err
 		}
+		// Match the scheduler's durable current-policy state. Individual tests
+		// can then introduce explicit historical or newly due obligations.
+		raw, err := json.Marshal(policy)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `UPDATE ios_compliance_enrollments SET policy_fingerprint=$3,requested_apps=$4,was_monitored=true,follow_up=false,last_hour=$5,slot_at=now(),slot_handled=true WHERE device_id=$1 AND generation=$2`, device, generation, fingerprint, raw, time.Now().Unix()/3600); err != nil {
+			return err
+		}
 		return prepareComplianceCommand(ctx, tx, device, generation, device.String(), policy, fingerprint, "test", nil, time.Now().UTC())
 	}))
 	var command uuid.UUID
@@ -63,7 +77,7 @@ func (f incidentFixture) prepareCompliance(t *testing.T, device uuid.UUID) mdmCo
 
 func (f incidentFixture) reportCompliance(t *testing.T, cmd mdmCommandRow, apps ...reportedApp) {
 	t.Helper()
-	require.NoError(t, acceptComplianceReport(f.ctx, cmd, commandReport{CommandUUID: cmd.CommandUUID.String(), Status: "Acknowledged", InstalledAppsPresent: true, InstalledApps: apps}))
+	require.NoError(t, acceptTestComplianceReport(f.ctx, cmd, commandReport{CommandUUID: cmd.CommandUUID.String(), Status: "Acknowledged", InstalledAppsPresent: true, InstalledApps: apps}))
 	require.NoError(t, projectComplianceResults(f.ctx))
 }
 
@@ -77,7 +91,7 @@ func TestIncidentsPostgresIOSComplianceLifecycleAndIsolation(t *testing.T) {
 	first := f.prepareCompliance(t, f.device)
 	positive := []reportedApp{{Identifier: "com.roblox.RobloxMobile"}, {Identifier: "com.example.other", Name: "Other"}}
 	// Receipt is durable before projection, including a simulated process stop.
-	require.NoError(t, acceptComplianceReport(f.ctx, first, commandReport{CommandUUID: first.CommandUUID.String(), Status: "Acknowledged", InstalledAppsPresent: true, InstalledApps: positive}))
+	require.NoError(t, acceptTestComplianceReport(f.ctx, first, commandReport{CommandUUID: first.CommandUUID.String(), Status: "Acknowledged", InstalledAppsPresent: true, InstalledApps: positive}))
 	require.Equal(t, 0, f.count(t, "SELECT count(*) FROM incidents"))
 	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM ios_compliance_scans WHERE result IS NOT NULL AND processed_at IS NULL"))
 	require.NoError(t, projectComplianceResults(f.ctx))
@@ -200,6 +214,11 @@ func TestIncidentsPostgresIOSComplianceReplicaClaimsAndCorrelation(t *testing.T)
 	require.Error(t, handleAcknowledge(f.ctx, payload, f.otherDevice.String()))
 	require.Equal(t, 0, f.count(t, "SELECT count(*) FROM ios_compliance_scans WHERE response_at IS NOT NULL"))
 	payload, _ = json.Marshal(map[string]any{"topic": "mdm.Connect", "acknowledge_event": map[string]any{"command_uuid": command.String(), "status": "Acknowledged", "raw_payload": raw, "ids": map[string]string{"id": f.device.String()}}})
+	nano := newNanoComplianceFixture(t, true)
+	cmd, err := lookupCommandByUUID(f.ctx, command.String())
+	require.NoError(t, err)
+	observed := time.Now().UTC()
+	nano.result(t, cmd, &observed)
 	require.NoError(t, handleAcknowledge(f.ctx, payload, f.device.String()))
 	require.NoError(t, projectComplianceResults(f.ctx))
 	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM ios_compliance_enrollments WHERE last_success_at IS NOT NULL"))
@@ -242,7 +261,7 @@ func TestIncidentsPostgresIOSComplianceMonitoringCatchup(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM ios_compliance_scans"))
 	// A due independent hourly slot during a pending catch-up coalesces; no
-	// offline backlog is sent, but a follow-up remains durable.
+	// offline backlog is sent, and the newer obligation remains durable.
 	_, err = f.pool.Exec(f.ctx, `UPDATE ios_compliance_enrollments SET slot_at=now()-interval '1 second',slot_handled=false,reconcile_at=now()-interval '1 second' WHERE device_id=$1`, f.device)
 	require.NoError(t, err)
 	_, err = reconcileNextComplianceEnrollment(f.ctx, keys, time.Now().UTC())
@@ -258,6 +277,15 @@ func TestIncidentsPostgresIOSComplianceMonitoringCatchup(t *testing.T) {
 	require.NoError(t, err)
 	_, err = reconcileNextComplianceEnrollment(f.ctx, keys, time.Now().UTC())
 	require.NoError(t, err)
+	// The device actually responded after that obligation became due, with
+	// current scope. It completes both obligations without a redundant scan.
+	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM ios_compliance_scans"))
+	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM ios_compliance_enrollments WHERE device_id=$1 AND due_since IS NULL AND NOT follow_up", f.device))
+	// Its next independent hourly slot is still scheduled normally.
+	_, err = f.pool.Exec(f.ctx, `UPDATE ios_compliance_enrollments SET last_hour=$2,slot_at=now()-interval '1 second',slot_handled=false,reconcile_at=now()-interval '1 second' WHERE device_id=$1`, f.device, now.Unix()/3600+1)
+	require.NoError(t, err)
+	_, err = reconcileNextComplianceEnrollment(f.ctx, keys, now.Add(time.Hour))
+	require.NoError(t, err)
 	require.Equal(t, 2, f.count(t, "SELECT count(*) FROM ios_compliance_scans"))
 	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM ios_compliance_scans WHERE state IN ('prepared','pending','not_now')"))
 }
@@ -266,7 +294,7 @@ func TestIncidentsPostgresIOSComplianceProjectionRetryAndRetirement(t *testing.T
 	f, keys := newComplianceFixture(t)
 	f.complianceRule(t, f.device, "com.one.app", "One")
 	cmd := f.prepareCompliance(t, f.device)
-	require.NoError(t, acceptComplianceReport(f.ctx, cmd, commandReport{CommandUUID: cmd.CommandUUID.String(), Status: "Acknowledged", InstalledAppsPresent: true, InstalledApps: []reportedApp{{Identifier: "com.one.app"}}}))
+	require.NoError(t, acceptTestComplianceReport(f.ctx, cmd, commandReport{CommandUUID: cmd.CommandUUID.String(), Status: "Acknowledged", InstalledAppsPresent: true, InstalledApps: []reportedApp{{Identifier: "com.one.app"}}}))
 	_, err := f.pool.Exec(f.ctx, `CREATE FUNCTION reject_compliance_incident() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected source projection failure'; END $$;
  CREATE TRIGGER reject_compliance_incident BEFORE INSERT ON incidents FOR EACH ROW EXECUTE FUNCTION reject_compliance_incident();`)
 	require.NoError(t, err)

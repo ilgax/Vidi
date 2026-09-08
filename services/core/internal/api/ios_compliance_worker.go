@@ -127,6 +127,12 @@ func initializeComplianceEnrollments(ctx context.Context, keys complianceKeys) e
 }
 
 func reconcileNextComplianceEnrollment(ctx context.Context, keys complianceKeys, now time.Time) (bool, error) {
+	return reconcileComplianceEnrollment(ctx, keys, now, nil, nil)
+}
+
+// A projector refreshes its enrollment's obligations under the same lock, so
+// an hourly slot that became due during downtime cannot be missed by recovery.
+func reconcileComplianceEnrollment(ctx context.Context, keys complianceKeys, now time.Time, target, targetGeneration *uuid.UUID) (bool, error) {
 	found := false
 	var failedDevice, failedGeneration uuid.UUID
 	err := complianceTransaction(ctx, func(ctx context.Context, tx sqlExecutor) error {
@@ -134,12 +140,12 @@ func reconcileNextComplianceEnrollment(ctx context.Context, keys complianceKeys,
 		var enrollment, version, fingerprint string
 		var encrypted []byte
 		var hour int64
-		var slot, due *time.Time
+		var slot, due, required *time.Time
 		var wasMonitored, followUp, handled, ended bool
-		err := tx.QueryRow(ctx, `SELECT e.device_id,e.generation,d.student_id,d.udid,e.seed_ciphertext,e.seed_key_version,e.policy_fingerprint,e.last_hour,e.slot_at,e.slot_handled,e.was_monitored,e.follow_up,e.due_since,
+		err := tx.QueryRow(ctx, `SELECT e.device_id,e.generation,d.student_id,d.udid,e.seed_ciphertext,e.seed_key_version,e.policy_fingerprint,e.last_hour,e.slot_at,e.slot_handled,e.was_monitored,e.follow_up,e.due_since,e.required_at,
    d.removed_at IS NOT NULL OR d.ios_enrollment_generation<>e.generation OR NOT u.is_active
    FROM ios_compliance_enrollments e JOIN devices d ON d.id=e.device_id JOIN users u ON u.id=d.student_id
-   WHERE e.ended_at IS NULL AND e.reconcile_at<=$1 ORDER BY e.reconcile_at,e.device_id LIMIT 1 FOR UPDATE OF e SKIP LOCKED`, now).Scan(&device, &generation, &student, &enrollment, &encrypted, &version, &fingerprint, &hour, &slot, &handled, &wasMonitored, &followUp, &due, &ended)
+   WHERE e.ended_at IS NULL AND (($2::uuid IS NULL AND e.reconcile_at<=$1) OR (e.device_id=$2 AND e.generation=$3)) ORDER BY e.reconcile_at,e.device_id LIMIT 1 FOR UPDATE OF e SKIP LOCKED`, now, target, targetGeneration).Scan(&device, &generation, &student, &enrollment, &encrypted, &version, &fingerprint, &hour, &slot, &handled, &wasMonitored, &followUp, &due, &required, &ended)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -168,7 +174,7 @@ func reconcileNextComplianceEnrollment(ctx context.Context, keys complianceKeys,
 			if _, err = tx.Exec(ctx, `UPDATE ios_compliance_scans SET state='retired',processed_at=COALESCE(processed_at,$3) WHERE device_id=$1 AND generation=$2 AND state IN ('prepared','pending','not_now','accepted')`, device, generation, now); err != nil {
 				return err
 			}
-			_, err = tx.Exec(ctx, `UPDATE ios_compliance_enrollments SET ended_at=$3,freshness='monitoring_ended',due_since=NULL WHERE device_id=$1 AND generation=$2`, device, generation, now)
+			_, err = tx.Exec(ctx, `UPDATE ios_compliance_enrollments SET ended_at=$3,freshness='monitoring_ended',due_since=NULL,required_at=NULL WHERE device_id=$1 AND generation=$2`, device, generation, now)
 			return err
 		}
 		active, err := isStudentInActiveHoursAt(ctx, student, now)
@@ -182,6 +188,11 @@ func reconcileNextComplianceEnrollment(ctx context.Context, keys complianceKeys,
 			return err
 		}
 		currentHour := now.Unix() / 3600
+		requireCheck := func(at time.Time) {
+			if required == nil || required.Before(at) {
+				required = &at
+			}
+		}
 		if hour != currentHour {
 			// A restart never replays the hourly backlog. At most one old due
 			// obligation is retained alongside the independently scheduled current slot.
@@ -192,6 +203,7 @@ func reconcileNextComplianceEnrollment(ctx context.Context, keys complianceKeys,
 				}
 				if monitored && len(policy) > 0 {
 					followUp = true
+					requireCheck(*slot)
 					if due == nil {
 						due = slot
 					}
@@ -205,10 +217,12 @@ func reconcileNextComplianceEnrollment(ctx context.Context, keys complianceKeys,
 		trigger := "catch_up"
 		if currentFingerprint != fingerprint {
 			followUp = true
+			requireCheck(now)
 			trigger = "policy_change"
 		}
 		if active && !wasMonitored {
 			followUp = true
+			requireCheck(now)
 			trigger = "monitoring_resumed"
 		}
 		var hourlySlot *int64
@@ -221,6 +235,7 @@ func reconcileNextComplianceEnrollment(ctx context.Context, keys complianceKeys,
 			handled = true
 			if monitored && active && len(policy) > 0 {
 				followUp = true
+				requireCheck(*slot)
 				hourlySlot = &hour
 				scheduled = *slot
 				trigger = "hourly"
@@ -233,6 +248,7 @@ func reconcileNextComplianceEnrollment(ctx context.Context, keys complianceKeys,
 		if len(policy) == 0 {
 			followUp = false
 			due = nil
+			required = nil
 			freshness = "no_restrictions"
 		}
 		if !active {
@@ -240,6 +256,9 @@ func reconcileNextComplianceEnrollment(ctx context.Context, keys complianceKeys,
 		}
 		if active && len(policy) > 0 && followUp && due == nil {
 			due = &now
+		}
+		if active && len(policy) > 0 && followUp && required == nil {
+			requireCheck(*due)
 		}
 		if active && len(policy) > 0 && followUp {
 			var pending bool
@@ -258,11 +277,11 @@ func reconcileNextComplianceEnrollment(ctx context.Context, keys complianceKeys,
 			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE ios_compliance_enrollments SET policy_fingerprint=$3,requested_apps=$4,last_hour=$5,slot_at=$6,slot_handled=$7,was_monitored=$8,follow_up=$9,due_since=$10,
-   freshness=CASE WHEN $11<>'' THEN $11 WHEN freshness IN ('no_restrictions','outside_hours','bypassed') THEN 'unknown' ELSE freshness END
-   WHERE device_id=$1 AND generation=$2`, device, generation, currentFingerprint, raw, hour, slot, handled, active, followUp, due, freshness)
+   freshness=CASE WHEN $11<>'' THEN $11 WHEN freshness IN ('no_restrictions','outside_hours','bypassed') THEN 'unknown' ELSE freshness END,
+   required_at=$12 WHERE device_id=$1 AND generation=$2`, device, generation, currentFingerprint, raw, hour, slot, handled, active, followUp, due, freshness, required)
 		return err
 	})
-	if err != nil && found {
+	if err != nil && found && target == nil {
 		slog.Error("iOS compliance reconciliation unavailable", "device_id", failedDevice, "error_code", "compliance_reconciliation_failed")
 		_, retryErr := dbForContext(ctx).Exec(ctx, `UPDATE ios_compliance_enrollments SET reconcile_at=$3,freshness='unavailable' WHERE device_id=$1 AND generation=$2`, failedDevice, failedGeneration, now.Add(5*time.Minute))
 		return found, retryErr

@@ -22,7 +22,7 @@ func TestIncidentsPostgresIOSComplianceRemoteQueueAndSystemRecovery(t *testing.T
 	f, _ := newComplianceFixture(t)
 	f.complianceRule(t, f.device, "com.one.app", "One")
 	cmd := f.prepareCompliance(t, f.device)
-	_, err := f.pool.Exec(f.ctx, `CREATE TABLE vidi_app_compliance_queue(id text,command_uuid text,active boolean,status text,result bytea);
+	_, err := f.pool.Exec(f.ctx, `CREATE TABLE vidi_app_compliance_queue(id text,command_uuid text,active boolean,status text,result text,result_observed_at timestamptz DEFAULT now(),compliance_clock_started_at timestamptz DEFAULT '2000-01-01');
  UPDATE ios_compliance_enrollments SET due_since=now()-interval '20 minutes';`)
 	require.NoError(t, err)
 	originalPool := db.NanoMDMPool
@@ -34,7 +34,7 @@ func TestIncidentsPostgresIOSComplianceRemoteQueueAndSystemRecovery(t *testing.T
 		if strings.HasPrefix(r.URL.Path, "/v1/enqueue/") {
 			enqueues.Add(1)
 			// Emulate remote commit followed by a lost/failed HTTP response.
-			_, err := f.pool.Exec(f.ctx, "INSERT INTO vidi_app_compliance_queue VALUES($1,$2,true,NULL,NULL)", f.device.String(), cmd.CommandUUID.String())
+			_, err := f.pool.Exec(f.ctx, "INSERT INTO vidi_app_compliance_queue(id,command_uuid,active,status,result) VALUES($1,$2,true,NULL,NULL)", f.device.String(), cmd.CommandUUID.String())
 			if err != nil {
 				handlerErrors <- err
 			}
@@ -67,7 +67,7 @@ func TestIncidentsPostgresIOSComplianceRemoteQueueAndSystemRecovery(t *testing.T
 	require.Equal(t, deliveries, f.count(t, "SELECT count(*) FROM incident_deliveries"))
 	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM incidents WHERE type='mdm_pipeline_failure' AND dev_severity='critical' AND healthy_since IS NULL"))
 	raw := []byte(`<?xml version="1.0"?><plist version="1.0"><dict><key>CommandUUID</key><string>` + cmd.CommandUUID.String() + `</string><key>Status</key><string>Acknowledged</string><key>InstalledApplicationList</key><array/></dict></plist>`)
-	_, err = f.pool.Exec(f.ctx, "UPDATE vidi_app_compliance_queue SET status='Acknowledged',result=$1", raw)
+	_, err = f.pool.Exec(f.ctx, "UPDATE vidi_app_compliance_queue SET status='Acknowledged',result=$1", string(raw))
 	require.NoError(t, err)
 	_, err = f.pool.Exec(f.ctx, "UPDATE ios_compliance_scans SET retry_at=now(),lease_until=NULL")
 	require.NoError(t, err)
@@ -82,7 +82,7 @@ func TestIncidentsPostgresIOSComplianceRemoteQueueAndSystemRecovery(t *testing.T
 	// A terminal but malformed remote report must release the local pending
 	// slot for a fresh command, without claiming success or nudging it forever.
 	broken := f.prepareCompliance(t, f.device)
-	_, err = f.pool.Exec(f.ctx, "INSERT INTO vidi_app_compliance_queue VALUES($1,$2,true,'Acknowledged',$3)", f.device.String(), broken.CommandUUID.String(), []byte("malformed"))
+	_, err = f.pool.Exec(f.ctx, "INSERT INTO vidi_app_compliance_queue(id,command_uuid,active,status,result) VALUES($1,$2,true,'Acknowledged',$3)", f.device.String(), broken.CommandUUID.String(), "malformed")
 	require.NoError(t, err)
 	require.NoError(t, dispatchComplianceCommands(f.ctx))
 	require.NoError(t, projectComplianceResults(f.ctx))
@@ -99,7 +99,7 @@ func TestIncidentsPostgresIOSComplianceVisibilityErrorsAndSeedRotation(t *testin
 	f, _ := newComplianceFixture(t)
 	f.complianceRule(t, f.device, "com.one.app", "One")
 	cmd := f.prepareCompliance(t, f.device)
-	require.NoError(t, acceptComplianceReport(f.ctx, cmd, commandReport{CommandUUID: cmd.CommandUUID.String(), Status: "NotNow"}))
+	require.NoError(t, acceptTestComplianceReport(f.ctx, cmd, commandReport{CommandUUID: cmd.CommandUUID.String(), Status: "NotNow"}))
 	require.Equal(t, 0, f.count(t, "SELECT count(*) FROM ios_compliance_scans WHERE response_at IS NOT NULL"))
 	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM mdm_commands WHERE state='not_now'"))
 	_, err := f.pool.Exec(f.ctx, "UPDATE ios_compliance_enrollments SET visibility='limited' WHERE device_id=$1", f.device)
@@ -108,7 +108,7 @@ func TestIncidentsPostgresIOSComplianceVisibilityErrorsAndSeedRotation(t *testin
 	require.Equal(t, 0, f.count(t, "SELECT count(*) FROM ios_compliance_enrollments WHERE last_success_at IS NOT NULL"))
 	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM ios_compliance_apps WHERE observation='unknown'"))
 	malformed := f.prepareCompliance(t, f.device)
-	require.NoError(t, acceptComplianceReport(f.ctx, malformed, commandReport{CommandUUID: malformed.CommandUUID.String(), Status: "Acknowledged"}))
+	require.NoError(t, acceptTestComplianceReport(f.ctx, malformed, commandReport{CommandUUID: malformed.CommandUUID.String(), Status: "Acknowledged"}))
 	require.NoError(t, projectComplianceResults(f.ctx))
 	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM ios_compliance_scans WHERE technical_failure AND state='failed'"))
 	router := chi.NewRouter()

@@ -20,18 +20,24 @@ type complianceDispatch struct {
 	enrollment, body                     string
 }
 
+type complianceStoredResult struct {
+	report  commandReport
+	receipt complianceResultReceipt
+}
+
 var errInvalidStoredComplianceResult = errors.New("invalid stored compliance result")
 
 // The reader view admits only app-list results. A lost webhook can be replayed
 // from NanoMDM's authenticated device-result store with the original UUID.
-func remoteComplianceResult(ctx context.Context, work complianceDispatch) (bool, bool, *commandReport, error) {
+func remoteComplianceResult(ctx context.Context, work complianceDispatch) (bool, bool, *complianceStoredResult, error) {
 	if db.NanoMDMPool == nil {
 		return false, false, nil, fmt.Errorf("NanoMDM compliance reader unavailable")
 	}
 	var active bool
 	var status *string
-	var raw []byte
-	err := db.NanoMDMPool.QueryRow(ctx, `SELECT active,status,result FROM vidi_app_compliance_queue WHERE id=$1 AND command_uuid=$2`, work.enrollment, work.command.String()).Scan(&active, &status, &raw)
+	var raw *string
+	var receipt complianceResultReceipt
+	err := db.NanoMDMPool.QueryRow(ctx, `SELECT active,status,result,result_observed_at,compliance_clock_started_at FROM vidi_app_compliance_queue WHERE id=$1 AND command_uuid=$2`, work.enrollment, work.command.String()).Scan(&active, &status, &raw, &receipt.observedAt, &receipt.clockStartedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, false, nil, nil
 	}
@@ -39,31 +45,34 @@ func remoteComplianceResult(ctx context.Context, work complianceDispatch) (bool,
 		return false, false, nil, err
 	}
 	if status != nil && *status != "NotNow" {
-		report, err := parseCommandReport(base64.StdEncoding.EncodeToString(raw))
+		var body []byte
+		if raw != nil {
+			body = []byte(*raw)
+		}
+		report, err := parseCommandReport(base64.StdEncoding.EncodeToString(body))
 		if err != nil || report.CommandUUID != work.command.String() || report.Status != *status {
 			return true, active, nil, errInvalidStoredComplianceResult
 		}
-		return true, active, &report, nil
+		return true, active, &complianceStoredResult{report, receipt}, nil
 	}
 	return true, active, nil, nil
 }
 
-func nudgeComplianceCommand(ctx context.Context, enrollment string) error {
+func nudgeComplianceCommand(ctx context.Context, enrollment string) (nanoEnqueueOutcome, error) {
 	req, err := newHTTPRequest(ctx, http.MethodGet, nanomdmApiUrl+"/v1/push/"+url.PathEscape(enrollment), nil)
 	if err != nil {
-		return err
+		return nanoEnqueueOutcome{}, err
 	}
 	req.SetBasicAuth("nanomdm", nanomdmApiKey)
 	response, err := mdmHTTPClient.Do(req)
 	if err != nil {
-		return err
+		return nanoEnqueueOutcome{}, err
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return fmt.Errorf("MDM push unavailable")
+		return nanoEnqueueOutcome{}, fmt.Errorf("MDM push unavailable")
 	}
-	_, err = detectEnqueueErrors(response)
-	return err
+	return detectEnqueueErrors(response)
 }
 
 func dispatchComplianceCommands(ctx context.Context) error {
@@ -99,7 +108,7 @@ func dispatchComplianceCommands(ctx context.Context) error {
 			if lookupErr != nil {
 				return lookupErr
 			}
-			if acceptErr := acceptComplianceReport(ctx, cmd, commandReport{CommandUUID: work.command.String(), Status: "InvalidStoredResponse"}); acceptErr != nil {
+			if acceptErr := acceptComplianceReportWithReceipt(ctx, cmd, commandReport{CommandUUID: work.command.String(), Status: "InvalidStoredResponse"}, complianceResultReceipt{}); acceptErr != nil {
 				return acceptErr
 			}
 			continue
@@ -109,7 +118,7 @@ func dispatchComplianceCommands(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if err = acceptComplianceReport(ctx, cmd, *report); err != nil {
+			if err = acceptComplianceReportWithReceipt(ctx, cmd, report.report, report.receipt); err != nil {
 				return err
 			}
 			continue
@@ -125,10 +134,11 @@ func dispatchComplianceCommands(ctx context.Context) error {
 		if !monitored || len(policy) == 0 {
 			continue
 		}
+		var outcome nanoEnqueueOutcome
 		if err == nil {
 			switch {
 			case exists && active:
-				err = nudgeComplianceCommand(ctx, work.enrollment)
+				outcome, err = nudgeComplianceCommand(ctx, work.enrollment)
 			case exists:
 				// Remote enrollment reset cleared this command. Do not leave a stale
 				// local row blocking the next current check, and do not infer recovery.
@@ -149,12 +159,12 @@ func dispatchComplianceCommands(ctx context.Context) error {
 				if _, err = dbForContext(ctx).Exec(ctx, `UPDATE ios_compliance_scans SET dispatched_at=COALESCE(dispatched_at,now()) WHERE command_uuid=$1`, work.command); err != nil {
 					return err
 				}
-				_, err = nanoEnqueueRaw(ctx, work.enrollment, []byte(work.body))
+				outcome, err = nanoEnqueueRaw(ctx, work.enrollment, []byte(work.body))
 			}
 		}
 		// An ambiguous network outcome retains its UUID. The next retry first
 		// reads NanoMDM; it never creates a new remote queue entry from a timeout.
-		_, updateErr := dbForContext(ctx).Exec(ctx, `UPDATE ios_compliance_scans SET state='pending',technical_failure=technical_failure OR $2,lease_until=NULL WHERE command_uuid=$1 AND state IN ('prepared','pending','not_now')`, work.command, err != nil)
+		_, updateErr := dbForContext(ctx).Exec(ctx, `UPDATE ios_compliance_scans SET state='pending',technical_failure=technical_failure OR $2,lease_until=NULL WHERE command_uuid=$1 AND state IN ('prepared','pending','not_now')`, work.command, err != nil || outcome.PushError)
 		if updateErr != nil {
 			return updateErr
 		}

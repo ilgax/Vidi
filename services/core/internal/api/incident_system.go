@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,6 +20,17 @@ type mdmIncidentEvidence struct {
 // Raw plists, credentials, certificate bodies and arbitrary error strings never
 // enter incident diagnostics.
 func ReconcileSystemIncidents(ctx context.Context) error {
+	return incidentTransaction(ctx, func(ctx context.Context, tx sqlExecutor) error {
+		// Serialize complete snapshots before reading evidence. Lifecycle, all
+		// memberships, deliveries and the post-commit broadcast share this transaction.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(7242090934)`); err != nil {
+			return err
+		}
+		return reconcileSystemIncidents(ctx)
+	})
+}
+
+func reconcileSystemIncidents(ctx context.Context) error {
 	rows, err := dbForContext(ctx).Query(ctx, `SELECT c.device_id,d.student_id,c.request_type,c.state,c.command_uuid FROM (
  SELECT DISTINCT ON(device_id,purpose) device_id,purpose,request_type,state,command_uuid
  FROM mdm_commands WHERE state IN ('failed','acknowledged') AND purpose<>'ios:AppCompliance' ORDER BY device_id,purpose,created_at DESC,id DESC
@@ -46,13 +58,12 @@ func ReconcileSystemIncidents(ctx context.Context) error {
 		return err
 	}
 	all = append(all, compliance...)
-	groups := map[string][]evidence{}
-	for _, e := range all {
-		if e.state == CommandStateFailed && !IsDevMode(e.device) {
-			e.impacted = e.impacted || e.request == "InstallProfile" || e.request == "DeviceLock" || e.request == "Settings"
-			groups[e.request] = append(groups[e.request], e)
-		}
-	}
+	return applySystemMDMFailures(ctx, all)
+}
+
+func applySystemMDMFailures(ctx context.Context, all []mdmIncidentEvidence) error {
+	type evidence = mdmIncidentEvidence
+	groups := aggregateMDMFailures(all)
 	// Include open roots with no current failures so recovery is observed.
 	roots, err := dbForContext(ctx).Query(ctx, `SELECT details->>'request_type' FROM incidents WHERE type='mdm_pipeline_failure' AND resolved_at IS NULL`)
 	if err != nil {
@@ -105,22 +116,47 @@ func ReconcileSystemIncidents(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		current := map[uuid.UUID]bool{}
+		updates := make([]correlatedImpact, 0, len(failures)+len(old))
 		for _, e := range failures {
-			current[e.device] = true
-			if err = RecordCorrelatedImpact(ctx, id, e.device, e.student, false, e.impacted); err != nil {
-				return err
-			}
+			updates = append(updates, correlatedImpact{e.device, e.student, false, e.impacted})
 		}
 		for _, e := range old {
-			if !current[e.device] {
-				if err = RecordCorrelatedImpact(ctx, id, e.device, e.student, true, false); err != nil {
-					return err
-				}
+			if _, exists := failures[e.device]; !exists {
+				updates = append(updates, correlatedImpact{e.device, e.student, true, false})
 			}
+		}
+		if err = recordCorrelatedImpacts(ctx, id, updates); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// Each purpose contributes evidence, but each device contributes one membership.
+func aggregateMDMFailures(all []mdmIncidentEvidence) map[string]map[uuid.UUID]mdmIncidentEvidence {
+	groups := map[string]map[uuid.UUID]mdmIncidentEvidence{}
+	for _, e := range all {
+		if e.state != CommandStateFailed || IsDevMode(e.device) {
+			continue
+		}
+		if groups[e.request] == nil {
+			groups[e.request] = map[uuid.UUID]mdmIncidentEvidence{}
+		}
+		e.impacted = e.impacted || groups[e.request][e.device].impacted || oneOf(e.request, "InstallProfile", "DeviceLock", "Settings")
+		groups[e.request][e.device] = e
+	}
+	return groups
+}
+
+func mdmFailureCountChanged(previous json.RawMessage, details map[string]any) bool {
+	count, ok := details["failed_devices"].(int)
+	if !ok {
+		return false
+	}
+	var old struct {
+		Count int `json:"failed_devices"`
+	}
+	return json.Unmarshal(previous, &old) != nil || old.Count != count
 }
 
 func RecordIncidentRepair(ctx context.Context, jobID uuid.UUID, status string) error {

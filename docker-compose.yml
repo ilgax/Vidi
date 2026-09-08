@@ -210,7 +210,7 @@ services:
       - ALL
     command: >
       -storage pgsql
-      -storage-dsn "host=postgres user=${NANOMDM_POSTGRES_USER:-nanomdm} password=${NANOMDM_POSTGRES_PASSWORD:?NANOMDM_POSTGRES_PASSWORD is required} dbname=${NANOMDM_POSTGRES_DB:-nanomdm} sslmode=disable"
+      -storage-dsn "host=postgres user=${NANOMDM_POSTGRES_USER:-nanomdm} password=${NANOMDM_POSTGRES_PASSWORD:?NANOMDM_POSTGRES_PASSWORD is required} dbname=${NANOMDM_POSTGRES_DB:-nanomdm} sslmode=disable timezone=UTC"
       -listen :9000
       -webhook-url http://core:8002/api/mdm/event
       -webhook-hmac-key ${NANOMDM_WEBHOOK_KEY}
