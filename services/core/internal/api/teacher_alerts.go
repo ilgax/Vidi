@@ -92,6 +92,10 @@ type alertUpdateRequest struct {
 }
 
 func HandleTeacherUpdateAlert(w http.ResponseWriter, r *http.Request) {
+	if incidentsActive.Load() {
+		http.Error(w, "legacy alerts are read-only", http.StatusGone)
+		return
+	}
 	t := teacherFromCtx(r.Context())
 	alertID, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {

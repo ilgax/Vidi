@@ -1,0 +1,94 @@
+# Alerts v2
+
+Alerts v2 replaces score-driven alert rows with durable incidents. The repository-wide integration map is in [alerts-v2-audit.md](alerts-v2-audit.md). Android/iOS protection, mandatory updates, recovery mechanisms, enrollment, and the independent management/DNS device status calculations keep their existing behavior.
+
+## Audience and presentation
+
+| Audience | Meaning | Severity | Push |
+| --- | --- | --- | --- |
+| Teacher | Student/device consequences a teacher can understand | Info, Warning, Critical | Only explicitly allowlisted, confirmed protection removal |
+| Dev | Vidi infrastructure and internal failures | Warning: no current user impact. Critical: current student/teacher impact | Every new incident and each meaningful Warning-to-Critical escalation |
+| Both | Shared system failure with a separate teacher consequence | Separate teacher/dev severities and text | Dev policy; teacher policy remains independent |
+
+Teacher Attention includes unresolved Critical and attention-eligible Warning incidents. Acknowledged incidents remain until recovery; the navigation badge counts only unacknowledged Attention incidents. All Activity includes suppressed and recovered activity for thirty days. System Alerts has Active/History and a badge counting unresolved system incidents regardless of acknowledgement. The Metrics view uses the current System Alerts count; the old Admin `open_alerts` response field remains a legacy compatibility metric.
+
+Teachers receive type-based explanations and actions, never arbitrary diagnostic JSON. System details expose bounded structured evidence, affected devices, severity, retry counts and timeline. English/Turkish dashboard dictionaries and the embedded push message catalog render structured types; strings are not detection inputs. Dashboard locale changes persist the preferred push language, defaulting to English before a preference exists.
+
+## Engine and schema
+
+Core owns the additive `alerts_v2_20260908` migration through its existing `publish_schema_migrations` ledger. Startup migrations serialize through a transaction advisory lock. The migration creates incidents, events, affected membership, per-user acknowledgements, student mutes, preferences/locales, queued deliveries, per-token delivery receipts, and durable source/repair receipts. It adds a nullable removal-source column to devices. It drops no legacy table or column.
+
+`ObserveIncident` centralizes policy, suppression, lifecycle, timeline, deduplication and delivery enqueueing. A transaction advisory lock plus a partial unique active `dedup_key` index protects concurrent creators. Teacher device keys use type/device; shared roots use type/stable failure key. Events are normalized rows, diagnostics are bounded to 16 KiB, and unchanged observations throttle last-seen writes to five minutes. Thus last seen is a sampled observation time, not an exact heartbeat timestamp.
+
+State is detected, recovering, active or resolved; not all incidents visit every state. Only actual repair actions enter recovering. Healthy evidence starts a default five-minute stability window; it does not erase acknowledgement or immediately hide unresolved Critical incidents. Failure during the window increments occurrence count. Four failures in thirty minutes promotes configurable VPN/DNS instability to Attention. A failure after stable resolution creates a new incident. Authorized device removal is a discrete resolved informational event, idempotent by device/removal timestamp.
+
+Core reconciles durable device state once per minute in pages of 100, alongside immediate check-in observations. Timings have minute-level worker precision. Presence incidents use the latest authenticated management or DNS contact, while the existing management-status dimension remains independent. A powered-off device groups DNS/VPN symptoms under one absence root. Actual repair-job transitions are recorded once per durable job/state, and existing repair execution remains unchanged.
+
+## Signals wired today
+
+| Type | Evidence and defaults |
+| --- | --- |
+| VPN offline | Explicit inactive VPN health; Warning 60 s, Critical 5 min; repeated instability or persistence enters Attention; no teacher push |
+| DNS degraded | Explicit degraded protection health; Warning 2 min, Critical/Attention 10 min, earlier Attention for repetition; no teacher push |
+| Device offline | No current contact; Warning 5 min, Attention 15 min, Critical 1 h; no push |
+| DNS missing | Management contact without expected DNS, respecting existing enrollment/recovery grace; Warning 3 min, Attention 10 min, Critical 30 min; no push |
+| Device Admin revoked | Explicit inactive report; immediate Critical, Attention and teacher push |
+| Usage Access revoked | Explicit denied report; immediate Critical/Attention, no push |
+| Notification/overlay access lost | Confirmed permission health; Warning after 30 s. Attention requires currently applicable blocking policy. Critical after 10/5 min of required enforcement impairment; no push |
+| MDM removed | Authenticated MDM CheckOut; immediate Critical/Attention and teacher push. Authorized unenrollment/deactivation is separate quiet activity |
+| Android user switch | Durable reported background/foreground state; Warning/Attention, no push; detailed client interval history is preserved |
+| MDM pipeline failure | Latest terminal command result per device/purpose, grouped by request type. Failed InstallProfile/DeviceLock/Settings indicates impact; inventory-only failures remain Warning. Queuing a retry is not recovery; acknowledged results supersede failures |
+| FCM delivery failure | Shared provider-failure delivery backlog; Critical while intended user delivery is impaired. Missing registered tokens do not diagnose infrastructure failure |
+| DNS backend outage | At least two fresh devices reporting sustained HTTP 5xx degradation for 2 min. One Both root groups their DNS symptoms. Teacher counts include only owned, currently impacted, unmuted students; dev sees global membership |
+
+DNS root membership ends on positive monitored health or ended enrollment. Stale evidence clears asserted current impact but leaves the root Warning while recovery is unknown. It cannot falsely resolve an outage from silence. Fresh scheduled impact is recomputed across the whole affected batch before severity changes, avoiding intermediate push oscillation.
+
+The full policy catalog is returned by the catalog API with `wired`. Catalog-only entries include explicit VPN consent revocation, uninstall/disable intent, recoverable background restriction, positively established Private DNS interference, update overdue, companion absence/version, trusted-clock enforcement failure, separate app/notification enforcement failure, and management-communication impairment. Current health data cannot reliably establish these independent conditions. App quotas remain device-local; a configured allowance is not evidence of exhaustion.
+
+Most system catalog entries also remain unwired: APNs/authentication/identity problems, service/database probes, invariant violations, enrollment outages, recovery-worker health, reconciliation loops, queue age, certificate expiry and dependency failures need dedicated positive evidence plus a defensible user-impact signal. Existing logs and Sentry are not blindly ingested. Android recovery-attempt telemetry is unavailable; its existing VPN/DNS recovery continues, but no fictitious restart steps are added to timelines.
+
+## Schedules and settings
+
+The engine reuses `isStudentInActiveHours` and `scheduleActiveAt`, including overnight windows and no-schedule-means-monitored behavior. Absence conditions may be recorded outside hours but are suppressed from Attention; monitored escalation timing restarts after observed off-hours suppression. Confirmed removal/revocation types bypass schedules and mutes.
+
+Teachers can mute a student for 30/60/120 minutes, until monitoring resumes, or a custom future time up to seven days. Until-monitoring is accepted only while outside the student's active schedule and is cleared when that schedule resumes. Mute does not alter device protection. Shared-outage presentation respects each owner's student mute without suppressing another teacher or developer.
+
+Advanced preferences cover eligible lower-priority visibility, warning Attention, warning/attention timing, and repeat threshold (2–20). Server validation rejects tamper/Critical-type configuration and timing beyond fixed safety escalation limits. Critical escalation itself is deliberately not configurable. A lower-priority visibility preference marks history suppressed; it never hides Critical.
+
+## API and realtime
+
+All routes use the existing teacher authentication middleware. System routes additionally require the effective `dev` role; teacher routes remain ownership-scoped even for a dev user.
+
+| Method/path beneath `/api/teacher` | Behavior |
+| --- | --- |
+| GET `incidents` / `system-incidents` | Filtered page; `view=attention|history`, `limit` 1–100 (default 50), bounded offset |
+| GET either collection `/{id}` | Incident, events (100 plus cursor), affected devices (100 plus offset) |
+| POST either collection `/{id}/acknowledge` | Idempotent per-user acknowledgement; no resolution mutation |
+| GET `incidents/counts` | Separate teacher/dev navigation counts |
+| GET `incidents/catalog` | Audience-appropriate policy metadata and wired flags |
+| GET/PUT `incidents/preferences/{type}` | Owner-specific validated preferences |
+| PUT/DELETE `incidents/mutes/{student_id}` | Owned-student temporary mute/unmute |
+| PUT `incidents/locale` | English/Turkish push locale |
+| GET `incidents/legacy` | Explicitly labeled read-only legacy history, pages of 50 |
+
+Lists support student/device, severity, type, active/resolved, acknowledgement, RFC3339 from/to (last observed time), name search and component. Optional `id` restricts a list to one incident while preserving every other filter, enabling scoped realtime membership checks. Detail uses `after` event ID and `affected_offset`. Responses retain the existing `data` envelope.
+
+`incident_updated` WebSocket events contain only an incident ID and are routed to current authorized owners/devs. Clients fetch only that incident against applied server filters; acknowledgements refresh only the relevant user's count. Reconnection refreshes the current page. Detail projection, event metadata, affected lists, search and acknowledgement all enforce ownership. No API lets a teacher set resolved_at.
+
+## Delivery and cutover
+
+Incident changes and enqueueing commit together. A delivery worker uses row locks with SKIP LOCKED across replicas, rechecks active user/role/student ownership and current token ownership, and persists successful token receipts. Retries back off up to sixty minutes. Dev deliveries include Warning creations; routine metadata/recovery updates do not enqueue another push. Provider acceptance followed by a database crash is an unavoidable at-least-once window; stable notification tags collapse duplicate visible notifications where supported. Live Firebase delivery is not part of the disposable test suite.
+
+Deploy after the normal Admin Alembic migrations. Start the new Core before exposing the new dashboard/gateway routes. Core fails startup if migration/activation fails, then atomically enables the database cutover flag before serving. A BEFORE INSERT/UPDATE trigger turns legacy alert writes into no-ops, including writes from briefly older Admin/Core replicas. New Core also disables its legacy visible push sender and old alert mutation endpoint (410). Existing rows are neither reinterpreted nor promoted; still-current problems are observed afresh.
+
+Drain old Core processes when activating to avoid an already-running old asynchronous push escaping the database fence. The fence prevents future legacy inserts, not network work already queued in an old process. Do not clear the flag during mixed-version rollback: old alert APIs should stay read-only. A rollback to old binaries loses current incident UI/processing until new Core/dashboard are restored, while device protection continues. This release is a code/database change, not an automatic production deployment.
+
+Cleanup runs in batches of 1,000 after reconciliation. Only completed incidents older than thirty days are eligible; active incidents and roots needed by active children remain. Associated events/deliveries cascade with the completed incident. Legacy rows age out by their original timestamp; active v2 incidents never age out merely because first seen is old.
+
+## Verification and follow-up
+
+From `services/core`: `go test ./...`, `go vet ./...`, and CI-pinned `golangci-lint run ./...`. With a disposable PostgreSQL DSN in `VIDI_TEST_POSTGRES_URL`, run `go test -tags=integration ./internal/api -run '^Test(DNSLogPostgresActivityPersistence|EnrollPostgresHistoryPreserved|IncidentsPostgres.*)$' -count=1`. The existing PostgreSQL script and Core CI job run incident integration coverage. These tests create isolated schemas, never use production data, and cover concurrent deduplication, lifecycle, flapping, ownership, schedule/mute safety, correlation, cutover, malformed API input, retention and persistent delivery retries/token reassignment.
+
+From `services/admin`: `python -m pytest tests/`, `ruff check .`, and `mypy app/`. From `dashboard`: `npm run build` (unit tests, classic service-worker validation, Vue typecheck, production build). Browser QA uses disposable synthetic records against the real compiled teacher/system views; synthetic fixtures are not shipped.
+
+Follow-up work should add telemetry contracts and tests before enabling unwired detectors, operational impact probes, notification-provider error classification, and load tests for larger fleets. The current reconciliation pass has a bounded 55-second budget; fleet growth may warrant durable partitioned workers. The normalized model and batch correlation avoid history scans, but per-device policy/schedule evaluation remains work proportional to fleet size.

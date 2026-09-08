@@ -176,32 +176,7 @@
       </section>
 
       <!-- Active Alerts -->
-      <section v-if="alerts.length > 0" class="space-y-3 pt-4">
-        <h2 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('student_detail.alerts.title') }}</h2>
-        <div class="space-y-3">
-          <div
-            v-for="a in alerts"
-            :key="a.id"
-            class="bg-rose-50 dark:bg-rose-900/10 border border-rose-200 dark:border-rose-800/30 shadow-sm rounded-md p-4 flex flex-wrap items-center gap-4 justify-between"
-          >
-            <div>
-              <div class="text-sm font-bold text-rose-700 dark:text-rose-400 capitalize mb-1 tracking-tight">
-                {{ a.type.replace('_', ' ') }}
-              </div>
-              <div class="text-xs font-medium text-rose-500/80 dark:text-rose-400/70">
-                {{ $t('student_detail.alerts.meta', { score: a.score, time: fmtDate(a.triggered_at) }) }}
-              </div>
-            </div>
-            <button
-              @click="acknowledgeAlert(a.id)"
-              :disabled="actingId === a.id"
-              class="text-xs font-semibold bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-800/50 shadow-sm text-rose-700 dark:text-rose-400 px-3 py-1.5 rounded hover:bg-rose-50 dark:hover:bg-slate-700 transition-colors disabled:opacity-50 disabled:pointer-events-none"
-            >
-              {{ $t('student_detail.alerts.acknowledge') }}
-            </button>
-          </div>
-        </div>
-      </section>
+      <IncidentSummary :student-id="id" />
 
       <!-- Add schedule modal -->
       <div v-if="showAddSchedule" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
@@ -248,6 +223,7 @@
 </template>
 
 <script setup lang="ts">
+import IncidentSummary from '../components/IncidentSummary.vue'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -405,7 +381,7 @@ async function load() {
       api.get('/teacher/schedules'),
       api.get('/teacher/dns-stats', { params: { student_id: id } }),
       api.get('/teacher/dns-logs', { params: { student_id: id, limit: 10 } }),
-      api.get('/teacher/alerts'),
+      Promise.resolve({data:{data:[]}}),
     ])
 
     student.value = sRes.data.data
@@ -500,18 +476,6 @@ function fullDayLabel(day: number): string {
 function blockRate(stats: DNSStats): string {
   if (stats.total === 0) return '0'
   return ((stats.blocked / stats.total) * 100).toFixed(1)
-}
-
-async function acknowledgeAlert(alertId: string) {
-  actingId.value = alertId
-  try {
-    await api.put(`/teacher/alerts/${alertId}`, { acknowledged: true })
-    alerts.value = alerts.value.filter(a => a.id !== alertId)
-  } catch (e: any) {
-    toast.add(t('student_detail.script.err_ack'))
-  } finally {
-    actingId.value = null
-  }
 }
 
 function fmtDate(iso: string): string {

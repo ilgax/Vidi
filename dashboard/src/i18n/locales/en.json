@@ -1144,5 +1144,364 @@
       "err_save": "Failed to save the Android minimum version.",
       "saved": "Android minimum version updated."
     }
+  },
+  "incidents": {
+    "title": "Alerts",
+    "system": "System Alerts",
+    "intro": "See what needs attention and how monitoring recovered.",
+    "system_intro": "System failures, current user impact and recovery evidence.",
+    "attention": "Attention",
+    "activity": "All Activity",
+    "active": "Active",
+    "history": "History",
+    "info": "Info",
+    "warning": "Warning",
+    "critical": "Critical",
+    "detected": "Detected",
+    "recovering": "Recovering",
+    "resolved": "Resolved",
+    "settings": "Alert settings",
+    "safety_settings": "Critical alerts cannot be hidden. Confirmed protection removal always gets through.",
+    "visible": "Show informational and warning activity",
+    "warning_attention": "Include warnings in Attention",
+    "advanced": "Advanced",
+    "grace": "Warning delay (seconds)",
+    "attention_after": "Attention delay (seconds)",
+    "repeat": "Interruptions before instability",
+    "save": "Save settings",
+    "type": "Incident type",
+    "student": "Student",
+    "all_students": "All students",
+    "search": "Search student or device",
+    "severity": "Severity",
+    "all_types": "All types",
+    "component": "Component / service",
+    "state": "State",
+    "acknowledgement": "Acknowledgement",
+    "acknowledged": "Acknowledged",
+    "unacknowledged": "Unacknowledged",
+    "from": "From",
+    "to": "To",
+    "apply": "Apply filters",
+    "loading": "Loading incidents…",
+    "empty": "No incidents match this view.",
+    "suppressed": "Temporarily suppressed",
+    "affected": "{count} students affected",
+    "impacted": "Students or teachers are currently impacted.",
+    "not_impacted": "No current student or teacher impact.",
+    "action": "What to do:",
+    "since": "First seen",
+    "last_seen": "Last seen",
+    "occurrences": "{count} interruptions",
+    "acknowledge": "Acknowledge",
+    "details": "Open details",
+    "previous": "Previous",
+    "next": "Next",
+    "retention": "Completed activity is kept for 30 days. Acknowledging an incident does not resolve it.",
+    "close": "Close",
+    "recoveries": "Recovery attempts",
+    "stability": "Monitoring has returned. Vidi is checking that it stays healthy.",
+    "mute": "Temporarily mute student",
+    "mute_hint": "Muting does not disable Vidi protection. It only pauses appropriate alerts. Confirmed protection removal is never muted.",
+    "minutes": "{count} minute | {count} minutes",
+    "hours": "{count} hour | {count} hours",
+    "until_monitoring": "Until monitoring resumes",
+    "custom": "Custom end time",
+    "unmute": "Unmute",
+    "timeline": "Recovery timeline",
+    "more": "Load more events",
+    "diagnostics": "Technical diagnostics",
+    "root": "Root incident",
+    "error": "Could not load incidents. Try again.",
+    "settings_error": "Settings were not saved. Check the safety limits.",
+    "mute_error": "Mute was not changed. Choose a future time within seven days, or wait until outside monitoring hours.",
+    "legacy": "Legacy history (read-only)",
+    "events": {
+      "detected": "Issue detected",
+      "monitoring_restored": "Monitoring restored",
+      "recurrence": "Another interruption observed",
+      "resolved": "Incident resolved",
+      "state_changed": "Incident state changed",
+      "severity_changed": "Severity changed",
+      "suppression_changed": "Alert suppression changed",
+      "impact_changed": "Affected students updated",
+      "acknowledged": "Acknowledged",
+      "recovery_started": "Recovery started",
+      "recovery_attempted": "Recovery action attempted",
+      "recovery_succeeded": "Recovery action succeeded",
+      "recovery_failed": "Recovery action could not finish"
+    },
+    "types": {
+      "vpn_offline": {
+        "title": "VPN protection interrupted",
+        "description": "The device is not reporting an active protection connection.",
+        "action": "Keep the device online and open Vidi to check protection.",
+        "dev_title": "VPN protection interrupted",
+        "dev_description": "The device is not reporting an active protection connection."
+      },
+      "dns_degraded": {
+        "title": "DNS protection reduced",
+        "description": "The device is using temporary fallback connectivity. Monitoring is reduced.",
+        "action": "Check the connection. Vidi will report when monitoring returns.",
+        "dev_title": "DNS protection reduced",
+        "dev_description": "The device is using temporary fallback connectivity. Monitoring is reduced."
+      },
+      "device_offline": {
+        "title": "Device offline",
+        "description": "Vidi has stopped hearing from this device during expected monitoring.",
+        "action": "Check that the device is powered on and connected.",
+        "dev_title": "Device offline",
+        "dev_description": "Vidi has stopped hearing from this device during expected monitoring."
+      },
+      "dns_missing": {
+        "title": "Monitoring activity unavailable",
+        "description": "The device is online but expected monitoring activity has not arrived.",
+        "action": "Open Vidi on the device and check its protection status.",
+        "dev_title": "Monitoring activity unavailable",
+        "dev_description": "The device is online but expected monitoring activity has not arrived."
+      },
+      "device_admin_revoked": {
+        "title": "Device management removed",
+        "description": "The device reports that Vidi no longer has management access.",
+        "action": "Restore device management with the student.",
+        "dev_title": "Device management removed",
+        "dev_description": "The device reports that Vidi no longer has management access."
+      },
+      "usage_access_revoked": {
+        "title": "Usage access removed",
+        "description": "Vidi cannot reliably observe app use or enforce app rules.",
+        "action": "Restore Usage Access for Vidi in device settings.",
+        "dev_title": "Usage access removed",
+        "dev_description": "Vidi cannot reliably observe app use or enforce app rules."
+      },
+      "notification_access_revoked": {
+        "title": "Notification access unavailable",
+        "description": "Vidi reports missing notification access.",
+        "action": "Restore notification access if notification blocking is required.",
+        "dev_title": "Notification access unavailable",
+        "dev_description": "Vidi reports missing notification access."
+      },
+      "overlay_permission_revoked": {
+        "title": "App blocking permission unavailable",
+        "description": "Vidi cannot show its blocking screen over other apps.",
+        "action": "Restore display-over-other-apps permission if app blocking is required.",
+        "dev_title": "App blocking permission unavailable",
+        "dev_description": "Vidi cannot show its blocking screen over other apps."
+      },
+      "mdm_removed": {
+        "title": "Device management removed",
+        "description": "The device has explicitly left Vidi management.",
+        "action": "Arrange re-enrollment to restore protection.",
+        "dev_title": "Device management removed",
+        "dev_description": "The device has explicitly left Vidi management."
+      },
+      "device_removed": {
+        "title": "Device unenrolled",
+        "description": "This device is no longer enrolled for monitoring.",
+        "action": "Re-enroll the device if monitoring is still needed.",
+        "dev_title": "Device unenrolled",
+        "dev_description": "This device is no longer enrolled for monitoring."
+      },
+      "android_user_switch": {
+        "title": "Monitoring moved to the background",
+        "description": "The device reported a user switch. Vidi cannot identify the other user.",
+        "action": "Ask the student to return to the monitored device user.",
+        "dev_title": "Monitoring moved to the background",
+        "dev_description": "The device reported a user switch. Vidi cannot identify the other user."
+      },
+      "dns_backend_outage": {
+        "title": "Monitoring temporarily unavailable",
+        "description": "A shared service problem is affecting monitoring.",
+        "action": "Keep devices connected. Vidi is tracking service recovery.",
+        "dev_title": "DNS ingestion unavailable",
+        "dev_description": "A shared service problem is affecting monitoring."
+      },
+      "private_dns_interference": {
+        "title": "Private DNS interfering",
+        "description": "A required protection feature is unavailable.",
+        "action": "Follow the steps shown in Vidi on the device.",
+        "dev_title": "Private DNS interfering",
+        "dev_description": "Private DNS interfering"
+      },
+      "vpn_permission_revoked": {
+        "title": "VPN permission removed",
+        "description": "A required protection feature is unavailable.",
+        "action": "Follow the steps shown in Vidi on the device.",
+        "dev_title": "VPN permission removed",
+        "dev_description": "VPN permission removed"
+      },
+      "vidi_disabled": {
+        "title": "Vidi disabled",
+        "description": "A required protection feature is unavailable.",
+        "action": "Follow the steps shown in Vidi on the device.",
+        "dev_title": "Vidi disabled",
+        "dev_description": "Vidi disabled"
+      },
+      "vidi_uninstalled": {
+        "title": "Vidi uninstalled",
+        "description": "A required protection feature is unavailable.",
+        "action": "Follow the steps shown in Vidi on the device.",
+        "dev_title": "Vidi uninstalled",
+        "dev_description": "Vidi uninstalled"
+      },
+      "background_blocked": {
+        "title": "Background monitoring interrupted",
+        "description": "A required protection feature is unavailable.",
+        "action": "Follow the steps shown in Vidi on the device.",
+        "dev_title": "Background monitoring interrupted",
+        "dev_description": "Background monitoring interrupted"
+      },
+      "required_update": {
+        "title": "Required update outstanding",
+        "description": "A required protection feature is unavailable.",
+        "action": "Follow the steps shown in Vidi on the device.",
+        "dev_title": "Required update outstanding",
+        "dev_description": "Required update outstanding"
+      },
+      "companion_outdated": {
+        "title": "Companion app update needed",
+        "description": "A required protection feature is unavailable.",
+        "action": "Follow the steps shown in Vidi on the device.",
+        "dev_title": "Companion app update needed",
+        "dev_description": "Companion app update needed"
+      },
+      "companion_missing": {
+        "title": "Companion app missing",
+        "description": "A required protection feature is unavailable.",
+        "action": "Follow the steps shown in Vidi on the device.",
+        "dev_title": "Companion app missing",
+        "dev_description": "Companion app missing"
+      },
+      "mdm_unavailable": {
+        "title": "Device management temporarily unavailable",
+        "description": "A required protection feature is unavailable.",
+        "action": "Follow the steps shown in Vidi on the device.",
+        "dev_title": "Device management temporarily unavailable",
+        "dev_description": "Device management temporarily unavailable"
+      },
+      "connectivity_unstable": {
+        "title": "Connection unstable",
+        "description": "A required protection feature is unavailable.",
+        "action": "Follow the steps shown in Vidi on the device.",
+        "dev_title": "Connection unstable",
+        "dev_description": "Connection unstable"
+      },
+      "trusted_time": {
+        "title": "Device time needs checking",
+        "description": "A required protection feature is unavailable.",
+        "action": "Follow the steps shown in Vidi on the device.",
+        "dev_title": "Device time needs checking",
+        "dev_description": "Device time needs checking"
+      },
+      "app_blocking_unavailable": {
+        "title": "App blocking unavailable",
+        "description": "A required protection feature is unavailable.",
+        "action": "Follow the steps shown in Vidi on the device.",
+        "dev_title": "App blocking unavailable",
+        "dev_description": "App blocking unavailable"
+      },
+      "notification_blocking_unavailable": {
+        "title": "Notification blocking unavailable",
+        "description": "A required protection feature is unavailable.",
+        "action": "Follow the steps shown in Vidi on the device.",
+        "dev_title": "Notification blocking unavailable",
+        "dev_description": "Notification blocking unavailable"
+      },
+      "device_identity_mismatch": {
+        "title": "Device identity mismatch",
+        "dev_title": "Device identity mismatch",
+        "dev_description": "Review current impact, the affected component and recovery evidence."
+      },
+      "certificate_mismatch": {
+        "title": "Certificate authentication mismatch",
+        "dev_title": "Certificate authentication mismatch",
+        "dev_description": "Review current impact, the affected component and recovery evidence."
+      },
+      "apns_failure": {
+        "title": "APNs delivery failure",
+        "dev_title": "APNs delivery failure",
+        "dev_description": "Review current impact, the affected component and recovery evidence."
+      },
+      "mdm_pipeline_failure": {
+        "title": "MDM command pipeline failure",
+        "dev_title": "MDM command pipeline failure",
+        "dev_description": "Review current impact, the affected component and recovery evidence."
+      },
+      "database_degraded": {
+        "title": "Database degradation",
+        "dev_title": "Database degradation",
+        "dev_description": "Review current impact, the affected component and recovery evidence."
+      },
+      "core_unhealthy": {
+        "title": "Core service unhealthy",
+        "dev_title": "Core service unhealthy",
+        "dev_description": "Review current impact, the affected component and recovery evidence."
+      },
+      "admin_unhealthy": {
+        "title": "Admin service unhealthy",
+        "dev_title": "Admin service unhealthy",
+        "dev_description": "Review current impact, the affected component and recovery evidence."
+      },
+      "recovery_worker_failure": {
+        "title": "Recovery execution failure",
+        "dev_title": "Recovery execution failure",
+        "dev_description": "Review current impact, the affected component and recovery evidence."
+      },
+      "reconciliation_loop": {
+        "title": "Reconciliation loop",
+        "dev_title": "Reconciliation loop",
+        "dev_description": "Review current impact, the affected component and recovery evidence."
+      },
+      "policy_inconsistent": {
+        "title": "Policy-state inconsistency",
+        "dev_title": "Policy-state inconsistency",
+        "dev_description": "Review current impact, the affected component and recovery evidence."
+      },
+      "websocket_degraded": {
+        "title": "WebSocket delivery impaired",
+        "dev_title": "WebSocket delivery impaired",
+        "dev_description": "Review current impact, the affected component and recovery evidence."
+      },
+      "push_degraded": {
+        "title": "Push infrastructure degraded",
+        "dev_title": "Push infrastructure degraded",
+        "dev_description": "Review current impact, the affected component and recovery evidence."
+      },
+      "fcm_delivery_failure": {
+        "title": "FCM delivery failures",
+        "dev_title": "FCM delivery failures",
+        "dev_description": "Review current impact, the affected component and recovery evidence."
+      },
+      "schema_invariant": {
+        "title": "Data invariant violation",
+        "dev_title": "Data invariant violation",
+        "dev_description": "Review current impact, the affected component and recovery evidence."
+      },
+      "job_backlog": {
+        "title": "Background job backlog",
+        "dev_title": "Background job backlog",
+        "dev_description": "Review current impact, the affected component and recovery evidence."
+      },
+      "certificate_expiring": {
+        "title": "Certificate nearing expiry",
+        "dev_title": "Certificate nearing expiry",
+        "dev_description": "Review current impact, the affected component and recovery evidence."
+      },
+      "certificate_expired": {
+        "title": "Certificate expired",
+        "dev_title": "Certificate expired",
+        "dev_description": "Review current impact, the affected component and recovery evidence."
+      },
+      "upstream_outage": {
+        "title": "Upstream dependency outage",
+        "dev_title": "Upstream dependency outage",
+        "dev_description": "Review current impact, the affected component and recovery evidence."
+      },
+      "enrollment_failure": {
+        "title": "Enrollment backend failure",
+        "dev_title": "Enrollment backend failure",
+        "dev_description": "Review current impact, the affected component and recovery evidence."
+      }
+    }
   }
 }

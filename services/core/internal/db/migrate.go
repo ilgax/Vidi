@@ -179,6 +179,10 @@ func MigrateSchema(ctx context.Context) error {
 		return fmt.Errorf("begin schema migration: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// Serialize rolling Core startup before creating or checking the ledger.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(72420908)`); err != nil {
+		return fmt.Errorf("lock schema migration: %w", err)
+	}
 
 	if _, err := tx.Exec(ctx, `CREATE TABLE IF NOT EXISTS publish_schema_migrations (
 		name       TEXT PRIMARY KEY,
@@ -187,8 +191,11 @@ func MigrateSchema(ctx context.Context) error {
 		return fmt.Errorf("create migration ledger: %w", err)
 	}
 
-	for i, step := range schemaMigrations {
+	for i, step := range append(append([]string{}, schemaMigrations...), incidentSchema) {
 		name := fmt.Sprintf("%03d_ios_mdm", i+1)
+		if i == len(schemaMigrations) {
+			name = "alerts_v2_20260908"
+		}
 		var exists string
 		if err := tx.QueryRow(ctx,
 			`SELECT name FROM publish_schema_migrations WHERE name = $1`, name,

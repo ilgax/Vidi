@@ -312,7 +312,7 @@ func persistUserSwitchData(
 
 		result.Ack.AcceptedDroppedCount = droppedCount
 		acceptedDroppedDelta := int64(0)
-		if newSwitch {
+		if newSwitch && !incidentsActive.Load() {
 			acceptedDroppedDelta = droppedCount
 			if droppedCount > 0 {
 				materialChanged = true
@@ -381,6 +381,9 @@ func persistUserSwitchData(
 		broadcastUserSwitchAlert(ctx, studentID, deviceID, *result.AlertID, now)
 	}
 	if result.MaterialChanged {
+		if incidentsActive.Load() && result.Summary.AndroidUserState != nil && *result.Summary.AndroidUserState != "unknown" {
+			observeDeviceCondition(ctx, deviceID, studentID, "android_user_switch", *result.Summary.AndroidUserState == "foreground", false, false)
+		}
 		broadcastUserSwitchSummary(ctx, studentID, deviceID, result.Summary)
 	}
 	return result, nil

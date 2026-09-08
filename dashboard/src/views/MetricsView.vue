@@ -59,8 +59,8 @@
             <p class="mt-1.5 text-2xl font-bold text-purple-600 dark:text-purple-400">{{ backend.total_teachers.toLocaleString() }}</p>
           </div>
           <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-4">
-            <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('metrics.backend.open_alerts') }}</p>
-            <p class="mt-1.5 text-2xl font-bold text-rose-600 dark:text-rose-400">{{ backend.open_alerts.toLocaleString() }}</p>
+            <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('incidents.system') }}</p>
+            <p class="mt-1.5 text-2xl font-bold text-rose-600 dark:text-rose-400">{{ systemCount?.toLocaleString() ?? '—' }}</p>
           </div>
           <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-4">
             <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('metrics.backend.recent_logins') }}</p>
@@ -81,6 +81,7 @@ import { useToast } from '../composables/useToast'
 const toast = useToast()
 const { t } = useI18n()
 const loading = ref(true)
+const systemCount = ref<number|null>(null)
 
 interface DNSMetrics {
   cache_size: number
@@ -114,7 +115,8 @@ const upstream = computed(() => data.value?.upstream ?? '')
 async function fetchMetrics() {
   loading.value = true
   try {
-    const res = await api.get('/dev/metrics')
+    const [res, counts] = await Promise.all([api.get('/dev/metrics'), api.get('/teacher/incidents/counts')])
+    systemCount.value = counts.data.data.dev
     if (res.data?.data) {
       data.value = res.data.data
     }

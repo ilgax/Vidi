@@ -115,6 +115,9 @@ async def _mark_student_devices_removed(
         .values(resolved_at=func.now())
     )
     device_alerts = (
+        # Rolling compatibility only: Core's incident_control cutover installs
+        # a database fence that makes legacy INSERT/UPDATE statements no-ops.
+        # The incident worker observes the canonical removed_at state instead.
         select(
             func.gen_random_uuid(),
             Device.id,

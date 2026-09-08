@@ -159,6 +159,20 @@ func SendSilent(ctx context.Context, token string, data map[string]string) {
 	slog.Debug("fcm: silent push sent", "message_id", resp)
 }
 
+// SendIncidentPush returns provider errors to the durable incident outbox.
+func SendIncidentPush(ctx context.Context, token, title, body string, data map[string]string, tag string) error {
+	c := ensureClient()
+	if c == nil {
+		return fmt.Errorf("firebase client unavailable")
+	}
+	_, err := c.Send(ctx, &messaging.Message{
+		Token: token, Data: data,
+		Notification: &messaging.Notification{Title: title, Body: body},
+		Webpush:      &messaging.WebpushConfig{Notification: &messaging.WebpushNotification{Tag: tag}},
+	})
+	return err
+}
+
 func commandMessage(token string, data map[string]string) *messaging.Message {
 	commandData := make(map[string]string, len(data))
 	for key, value := range data {

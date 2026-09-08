@@ -63,7 +63,7 @@ V5: Failed Admin migrations prevent Uvicorn startup.
 V6: Repeated passkey registration start replaces the prior challenge without unique-key failure.
 V7: Enrollment token consumption succeeds iff a device row is inserted.
 V8: Generated mobileconfig XML escapes user-controlled text.
-V9: At most one unresolved alert exists per device under concurrency.
+V9: Alerts v2 allows at most one unresolved incident per logical deduplication key under concurrent observations; separate reliable conditions may coexist on one device and share a root.
 V10: Cached DNS reply ID equals current query ID; TTL reflects elapsed cache age.
 V11: Block-map refresh is atomic; any scan/iteration failure preserves prior maps.
 V12: Registrable-domain matching respects public suffixes.
@@ -157,13 +157,13 @@ V99: The development gateway exposes an unauthenticated `/health` probe for host
 V100: The development gateway re-resolves Docker service names after backend container replacement so enrollment, WebSocket, DoH, and teacher routes do not retain stale container addresses.
 V101: Firebase Admin initialization derives and supplies the messaging project ID from the validated service-account credentials and fails closed when `project_id` is absent.
 V102: The Android full-screen lock observes persisted lock state and exits when an unlock clears that state, without depending solely on a transient in-process broadcast.
-V103: Alert insertion keeps device parameters typed as UUID while deriving advisory-lock keys, so live scoring never compares UUID columns with text parameters.
+V103: Incident creation uses typed UUID parameters, transaction advisory locking and an active-key partial unique index; score thresholds do not drive Alerts v2.
 V104: Compose selects Day 2 environment files through a base-file parameter that defaults production to `.env`, keeping the development overlay standard YAML and clean-checkout renderable.
 V105: Day 2 Admin regression tests remain clean under both Ruff import sorting and Ruff formatting.
 V106: Core Firebase initialization errors follow Go Staticcheck error-string conventions.
 V107: Authenticated Android check-ins may report normalized VPN, Device Admin, notification, full-screen-intent, and system Private DNS health; absent health remains backward compatible and never clears prior state.
-V108: Core timestamps health server-side, exposes it to the owning teacher, creates at most one unresolved `protection_degraded` alert per device, and automatically resolves only that alert when all required checks recover.
-V109: Protection alerts coexist with the existing single unresolved scoring alert and never influence prior-alert scoring or the device scoring status.
+V108: Android protection-health persistence emits separate typed incidents from reliable reported signals, with per-type timing, severity and recovery evidence.
+V109: After Alerts v2 cutover, scoring and legacy alert writers cannot create current alerts or visible pushes; protection and recovery behavior remains independent.
 V110: Lock and unlock persist the complete desired state with a monotonic revision before Firebase delivery; missing Firebase readiness changes no state, while a delivery failure returns pending reconciliation.
 V111: Every Android heartbeat returns normalized server-authoritative lock state; heartbeat reconciliation wins, stale or duplicate Firebase revisions are ignored, and expiry is represented as unlocked without reducing the revision.
 V112: Android refreshes and reports health after settings/network recovery, provides repair actions for every observable requirement, and treats only system Private DNS `off` as healthy.
@@ -260,13 +260,13 @@ V202: Android persists each full-user background transition before delivery as a
 V203: On API 31+, VPN startup and every heartbeat reconcile persisted state with `UserManager.isUserForeground()` and synthesize a `state_check` transition only when the authoritative state differs; older APIs report `unknown` when no broadcast establishes state.
 V204: Android retains at most 64 local user-switch events, uploads the oldest 10 with every check-in, never discards an open interval, reports overflow through `user_switch_dropped_count`, and clears only server-acknowledged closed events while retaining an acknowledged open event until its close is acknowledged.
 V205: Check-ins accept optional `android_user_state`, up to 10 strictly validated `user_switch_events`, and a nonnegative `user_switch_dropped_count` within an 8 KiB body; old clients and servers remain compatible, and responses optionally return `user_switch_ack` with `committed_event_ids` plus `accepted_dropped_count`.
-V206: Core commits each device-owned event, device summary, overflow total, and at most one unresolved `android_user_switch` alert in one transaction; `(device_id, client_event_id)` is idempotent under retries and concurrency, and acknowledgements are emitted only after commit.
-V207: A closed-first report still creates history and one unresolved score-4 `android_user_switch` alert; return reports never auto-resolve it, the teacher resolves it manually, and the first later switch creates a new alert while user-switch alerts affect neither VPN/silence scoring nor teacher Firebase delivery.
+V206: Core commits device-owned user-switch events, summary and overflow totals transactionally; (device_id, client_event_id) remains idempotent. After commit, observed current user state feeds the incident engine and is also reconciled from durable device state.
+V207: User-switch acknowledgement does not resolve an incident. Reported foreground return starts the stability window; a later background state records recurrence. Closed historical intervals do not fabricate a currently active switch.
 V208: Core retains open user-switch intervals and deletes closed intervals 30 days after their last server report; hourly cleanup clears stale summary timestamps only when no retained event supports them.
 V209: `GET /api/teacher/devices/{id}/user-switches` enforces teacher ownership, defaults to 20 and caps at 100 records, and returns `android_user_state`, `last_switch_at`, `last_return_at`, `last_reported_at`, `dropped_count`, `switch_count_30d`, and recent `events` without exposing another Android user identity or device user count.
-V210: WebSocket `android_user_switch` events contain summary only; device, Home, and Alerts views fetch owned history as needed, expose another-user-active/returned/not-reported states and manual alert resolution, and provide complete natural Turkish text with English parity.
+V210: WebSocket android_user_switch events retain summary-only device history. Alerts v2 uses owned incident details and acknowledgement, with natural Turkish and English presentation and no arbitrary manual resolution.
 V211: User-switch detection records only full-user foreground/background transitions, client event IDs, timestamps, optional duration, source, and overflow count; it does not infer target identity, enumerate accounts, inspect profiles, or claim detection when the VPN service was not running.
-V212: API-35 Google Play emulator acceptance covers a real secondary-user switch and return, manual alert resolution followed by a new alert, offline and rapid-switch replay, app/Core/gateway restart recovery, and no false event for screen off, app backgrounding, or work-profile state changes.
+V212: User-switch acceptance covers secondary-user switch and return, acknowledgement independent of recovery, recurrence, offline replay and restarts, without interpreting screen off, app backgrounding or work-profile changes as user switching.
 V213: Android derives same-boot user-switch duration only from one stable OS boot identifier plus monotonic timestamps; wall-clock adjustment cannot change the identifier, and an unavailable or changed identifier yields nullable duration instead of a manufactured value.
 V214: Replaying one committed user-switch check-in may refresh `last_reported_at` but cannot increment dropped count, create or recreate an alert, change retained history, or rebroadcast `alert`/`android_user_switch`; a return update never counts as a new interval.
 V215: Release DEX endpoint inspection is binary-safe, emits a distinct failure reason for each contract, and cannot fail a valid match because an upstream pipeline process receives SIGPIPE.
@@ -277,10 +277,10 @@ V219: Dashboard source-contract tests require dashboard-owned files in both a fu
 V220: Production PostgreSQL drops all capabilities and adds back only the Day 2-proven entrypoint set required to own its data directory and switch to the unprivileged `postgres` user.
 V221: NanoMDM database initialization independently waits up to 120 seconds for PostgreSQL readiness, then fails closed with a credential-free diagnostic instead of racing a recreated healthy dependency.
 V222: Production DNS keeps its fail-closed category-index health probe but grants at least 60 seconds of startup grace so the pinned index can be validated on the 4 GB production host before Compose counts probe failures.
-V223: A device with fresh DNS activity clears its derived `silent` status and resolves its open silent alert; failed iOS MDM lock construction, transport, or non-2xx enqueue is reported as pending reconciliation rather than success.
+V223: Fresh DNS activity clears derived silent status and supplies actual recovery evidence for DNS absence incidents after the stability window. Failed iOS MDM lock construction, transport or enqueue remains pending reconciliation rather than success.
 V224: The hidden Android developer panel uses only developer-local static text, has no `diagnostic_*` Android resources, and never closes automatically after denied authentication.
 V225: The proxied panel accepts `CF-Connecting-IP` only from Cloudflare's complete published IPv4/IPv6 proxy ranges before rate limiting or forwarding to Core; direct clients cannot forge their scoring address.
-V226: A current IP-intelligence result with no network-risk score clears only the device's derived `vpn_suspected` status and resolves its open VPN alert; missing or suspicious IP intelligence never clears it.
+V226: IP intelligence does not prove VPN permission loss or restoration. Legacy network-risk alerts remain read-only history after cutover and do not set current dashboard VPN suspicion.
 V227: Core correlates every handled NanoMDM webhook from its check-in/acknowledgement identity fields, including nested `ids.id` and UDID, and routes an acknowledgement with a command UUID or raw command report through command-result processing; missing identity/report data returns non-2xx without false success.
 V228: Tracked iOS lock/profile enqueue deduplicates within `(device_id, purpose, profile_identifier)` under one transaction-scoped advisory lock, so concurrent requests cannot create or send duplicate pending commands.
 V229: Asynchronous Core work captures the handler's database pool in context before launch; background queries and writes use that captured pool rather than mutable global `db.Pool`.
@@ -718,3 +718,18 @@ B288|2026-08-15|native credential rotation replaced the current hash in place be
 B289|2026-08-15|plaintext native credentials persisted indefinitely in retained InstallApplication/ApplicationConfiguration command plists, contradicting the "Core stores only the hash" documentation and leaving durable secret material in command history|V270
 B290|2026-08-15|the iOS bundle-ID validator required each component to start with a letter and incorrectly rejected legitimate numeric-leading identifiers such as com.vendor.3dapp|V271
 B291|2026-08-15|the native Swift skeleton reconciled only through explicit button actions and would remain blocked indefinitely after a temporary block expired without startup/foreground reconciliation or correct policy revision handling|V272
+
+§Alerts-v2
+The normative current alert contract is documented in `docs/alerts-v2.md`; legacy alert/scoring language in historical tasks and bug records describes the pre-cutover implementation.
+A1: Teacher incidents describe understandable student/device consequences; dev incidents describe Vidi/system failures. Both is reserved for a shared technical cause with a distinct teacher consequence.
+A2: Teacher severity is Info, Warning or Critical. All unresolved Critical and attention-eligible Warning incidents remain in Attention after acknowledgement. Configurable preferences never hide Critical or confirmed protection removal.
+A3: Dev Warning means no current user impact; Critical means current student/teacher impact. Every creation and meaningful Warning-to-Critical escalation queues a push; routine updates do not.
+A4: Teacher pushes are independently allowlisted for confirmed top-tier protection removal. Ordinary Critical incidents do not push.
+A5: Incident state, per-user acknowledgement, normalized timeline, recurrence, impact, suppression and delivery are independent durable records. Resolution follows recovered evidence and stability, not a teacher dismissal.
+A6: Existing Monitoring Schedules and timezone/overnight semantics suppress absence noise. Temporary student mutes alter presentation only; confirmed protection removal bypasses schedules and mute.
+A7: Repeated failures default to four occurrences in thirty minutes and share a logical incident until stable recovery. Safe existing repair mechanisms record real actions; absent telemetry never invents automatic recovery.
+A8: Correlation preserves per-device evidence and each teacher's own affected students. System Alerts is dev-role-only, including details, acknowledgement, realtime recipients and pushes.
+A9: Teacher All Activity and read-only legacy history expose thirty days. Cleanup removes eligible completed incidents in bounded batches, preserving active incidents and roots required by active children.
+A10: Core applies additive schema changes before activation; a database fence freezes legacy INSERT/UPDATE alert writes across rolling replicas. Old rows are never upgraded into invented v2 history.
+A11: Dashboard lists paginate/filter on the server, refresh only changed incident membership over WebSockets, show independent Attention/System badges, and localize teacher/dev presentation in English and Turkish.
+A12: Catalog entries without reliable evidence remain explicitly unwired. Device silence cannot establish uninstall, disabled intent, reset, VPN consent revocation, identity mismatch or MDM removal.

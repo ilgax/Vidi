@@ -12,6 +12,15 @@
 // TODO: Self-host the Firebase SDK files to eliminate the supply-chain risk
 // from loading external scripts via importScripts. The version is pinned
 // (12.11.0) but gstatic.com could still serve compromised content.
+// Register before Firebase installs its default click handler.
+self.addEventListener('notificationclick', event => {
+  const url = event.notification.data?.FCM_MSG?.data?.url
+  if (typeof url !== 'string' || !/^\/(alerts|system-alerts)\?incident=[0-9a-f-]{36}$/.test(url)) return
+  event.stopImmediatePropagation()
+  event.notification.close()
+  event.waitUntil(self.clients.openWindow(new URL(url, self.location.origin).href))
+})
+
 importScripts('https://www.gstatic.com/firebasejs/12.11.0/firebase-app-compat.js')
 importScripts('https://www.gstatic.com/firebasejs/12.11.0/firebase-messaging-compat.js')
 
