@@ -455,7 +455,7 @@ INSERT INTO devices (
     lock_message, lock_image_url, lock_revision
 ) VALUES (
     $1, $2, $3, 'android', $4, $5, $6, $7, $8,
-    CASE WHEN $8 = 'removed' THEN $9 ELSE NULL END, $9,
+    CASE WHEN $8 = 'removed' THEN $9::timestamptz ELSE NULL END, $9,
     NULLIF($10::timestamptz, '0001-01-01 00:00:00+00'),
     NULLIF($11::timestamptz, '0001-01-01 00:00:00+00'),
     NULLIF($12::timestamptz, '0001-01-01 00:00:00+00'),

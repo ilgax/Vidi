@@ -36,6 +36,9 @@ var (
 // pgx pool. The direct-execution fallback exists for the lightweight DB doubles
 // used by the unit tests and preserves the same SQL ordering.
 func markDeviceRemoved(ctx context.Context, deviceID, studentID uuid.UUID, source string) error {
+	if incidentsActive.Load() {
+		return markDeviceRemovedV2(ctx, deviceID, studentID, source)
+	}
 	now := time.Now().UTC()
 	var resolved []removalAlertChange
 	var createdRemoved *uuid.UUID

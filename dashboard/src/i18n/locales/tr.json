@@ -1144,5 +1144,373 @@
       "err_save": "Android alt sürümü kaydedilemedi.",
       "saved": "Android alt sürümü güncellendi."
     }
+  },
+  "incidents": {
+    "switch_history_title": "Cihaz kullanıcısı değişti",
+    "switch_history_description": "Cihaz, izlenen kullanıcıdan başka bir kullanıcıya geçildiğini ve geri dönüldüğünü bildirdi. Bu aralık sona erdi.",
+
+    "interval_start": "Diğer kullanıcıya geçiş",
+    "interval_end": "Geri dönüş",
+    "interval_duration": "Süre",
+    "observed": "Vidi tarafından alındı",
+    "seconds": "{count} saniye",
+
+    "title": "Uyarılar",
+    "system": "Sistem Uyarıları",
+    "intro": "İlgilenilmesi gereken durumları ve izleme geçmişini görün.",
+    "system_intro": "Sistem sorunları, güncel kullanıcı etkisi ve kurtarma bilgileri.",
+    "attention": "İlgilenilmesi Gerekenler",
+    "activity": "Tüm Etkinlikler",
+    "active": "Aktif",
+    "history": "Geçmiş",
+    "info": "Bilgi",
+    "warning": "Uyarı",
+    "critical": "Kritik",
+    "detected": "Tespit edildi",
+    "recovering": "Kurtarılıyor",
+    "resolved": "Çözüldü",
+    "settings": "Uyarı ayarları",
+    "safety_settings": "Kritik uyarılar gizlenemez. Doğrulanmış koruma kaldırma olayları her zaman gösterilir.",
+    "visible": "Bilgi ve uyarı etkinliklerini göster",
+    "warning_attention": "Uyarıları ilgilenilmesi gerekenlere ekle",
+    "advanced": "Gelişmiş",
+    "grace": "Uyarı gecikmesi (saniye)",
+    "attention_after": "İlgi gecikmesi (saniye)",
+    "repeat": "Kararsızlık için kesinti sayısı",
+    "save": "Ayarları kaydet",
+    "type": "Olay türü",
+    "student": "Öğrenci",
+    "all_students": "Tüm öğrenciler",
+    "search": "Öğrenci veya cihaz ara",
+    "severity": "Önem derecesi",
+    "all_types": "Tüm türler",
+    "component": "Bileşen / hizmet",
+    "state": "Durum",
+    "acknowledgement": "Görüldü bilgisi",
+    "acknowledged": "Görüldü",
+    "unacknowledged": "Görülmedi",
+    "from": "Başlangıç",
+    "to": "Bitiş",
+    "apply": "Filtreleri uygula",
+    "loading": "Olaylar yükleniyor…",
+    "empty": "Bu görünümde olay yok.",
+    "suppressed": "Geçici olarak gizlendi",
+    "affected": "{count} öğrenci etkileniyor",
+    "impacted": "Öğrenciler veya öğretmenler şu anda etkileniyor.",
+    "not_impacted": "Şu anda öğrenci veya öğretmen etkisi yok.",
+    "action": "Önerilen işlem:",
+    "since": "İlk tespit",
+    "last_seen": "Son tespit",
+    "occurrences": "{count} kesinti",
+    "acknowledge": "Görüldü olarak işaretle",
+    "details": "Ayrıntıları aç",
+    "previous": "Önceki",
+    "next": "Sonraki",
+    "retention": "Tamamlanan etkinlikler 30 gün saklanır. Görüldü olarak işaretlemek olayı çözmez.",
+    "close": "Kapat",
+    "recoveries": "Kurtarma denemeleri",
+    "stability": "İzleme geri döndü. Vidi durumun sağlıklı kalmasını kontrol ediyor.",
+    "mute": "Öğrenci uyarılarını geçici sustur",
+    "mute_hint": "Susturma Vidi korumasını kapatmaz. Yalnızca uygun uyarıları duraklatır. Doğrulanmış koruma kaldırma olayları susturulmaz.",
+    "minutes": "{count} dakika",
+    "hours": "{count} saat",
+    "until_monitoring": "İzleme yeniden başlayana kadar",
+    "custom": "Özel bitiş zamanı",
+    "unmute": "Susturmayı kaldır",
+    "timeline": "Kurtarma zaman çizelgesi",
+    "more": "Daha fazla olay yükle",
+    "diagnostics": "Teknik tanılama",
+    "root": "Kök olay",
+    "error": "Olaylar yüklenemedi. Tekrar deneyin.",
+    "settings_error": "Ayarlar kaydedilmedi. Güvenlik sınırlarını kontrol edin.",
+    "mute_error": "Susturma değişmedi. Yedi gün içinde bir zaman seçin veya izleme saatlerinin dışında deneyin.",
+    "legacy": "Eski geçmiş (salt okunur)",
+    "events": {
+      "detected": "Sorun tespit edildi",
+      "monitoring_restored": "İzleme geri geldi",
+      "recurrence": "Yeni bir kesinti gözlendi",
+      "resolved": "Olay çözüldü",
+      "state_changed": "Olay durumu değişti",
+      "severity_changed": "Önem derecesi değişti",
+      "suppression_changed": "Uyarı susturma durumu değişti",
+      "impact_changed": "Etkilenen öğrenciler güncellendi",
+      "acknowledged": "Görüldü olarak işaretlendi",
+      "recovery_started": "Kurtarma başladı",
+      "recovery_attempted": "Kurtarma işlemi denendi",
+      "recovery_succeeded": "Kurtarma işlemi başarılı",
+      "recovery_failed": "Kurtarma işlemi tamamlanamadı"
+    },
+    "types": {
+      "vpn_offline": {
+        "title": "VPN koruması kesildi",
+        "description": "Cihaz etkin bir koruma bağlantısı bildirmiyor.",
+        "action": "Cihazı çevrimiçi tutun ve korumayı kontrol etmek için Vidi uygulamasını açın.",
+        "dev_title": "VPN koruması kesildi",
+        "dev_description": "Cihaz etkin bir koruma bağlantısı bildirmiyor."
+      },
+      "dns_degraded": {
+        "title": "DNS koruması azaldı",
+        "description": "Cihaz geçici yedek bağlantı kullanıyor. İzleme azaldı.",
+        "action": "Bağlantıyı kontrol edin. İzleme geri geldiğinde Vidi bildirecektir.",
+        "dev_title": "DNS koruması azaldı",
+        "dev_description": "Cihaz geçici yedek bağlantı kullanıyor. İzleme azaldı."
+      },
+      "device_offline": {
+        "title": "Cihaz çevrimdışı",
+        "description": "Vidi beklenen izleme sırasında bu cihazdan haber alamıyor.",
+        "action": "Cihazın açık ve internete bağlı olduğunu kontrol edin.",
+        "dev_title": "Cihaz çevrimdışı",
+        "dev_description": "Vidi beklenen izleme sırasında bu cihazdan haber alamıyor."
+      },
+      "dns_missing": {
+        "title": "İzleme etkinliği alınamıyor",
+        "description": "Cihaz çevrimiçi ancak beklenen izleme etkinliği gelmedi.",
+        "action": "Cihazda Vidi uygulamasını açıp koruma durumunu kontrol edin.",
+        "dev_title": "İzleme etkinliği alınamıyor",
+        "dev_description": "Cihaz çevrimiçi ancak beklenen izleme etkinliği gelmedi."
+      },
+      "device_admin_revoked": {
+        "title": "Cihaz yönetimi kaldırıldı",
+        "description": "Cihaz Vidi yönetim erişiminin artık olmadığını bildiriyor.",
+        "action": "Öğrenciyle birlikte cihaz yönetimini yeniden etkinleştirin.",
+        "dev_title": "Cihaz yönetimi kaldırıldı",
+        "dev_description": "Cihaz Vidi yönetim erişiminin artık olmadığını bildiriyor."
+      },
+      "usage_access_revoked": {
+        "title": "Kullanım erişimi kaldırıldı",
+        "description": "Vidi uygulama kullanımını güvenilir biçimde izleyemiyor veya kuralları uygulayamıyor.",
+        "action": "Cihaz ayarlarından Vidi kullanım erişimini yeniden açın.",
+        "dev_title": "Kullanım erişimi kaldırıldı",
+        "dev_description": "Vidi uygulama kullanımını güvenilir biçimde izleyemiyor veya kuralları uygulayamıyor."
+      },
+      "notification_access_revoked": {
+        "title": "Bildirim erişimi kullanılamıyor",
+        "description": "Vidi bildirim erişiminin eksik olduğunu bildiriyor.",
+        "action": "Bildirim engelleme gerekiyorsa bildirim erişimini yeniden açın.",
+        "dev_title": "Bildirim erişimi kullanılamıyor",
+        "dev_description": "Vidi bildirim erişiminin eksik olduğunu bildiriyor."
+      },
+      "overlay_permission_revoked": {
+        "title": "Uygulama engelleme izni kullanılamıyor",
+        "description": "Vidi engelleme ekranını diğer uygulamaların üzerinde gösteremiyor.",
+        "action": "Uygulama engelleme gerekiyorsa diğer uygulamaların üzerinde gösterme iznini açın.",
+        "dev_title": "Uygulama engelleme izni kullanılamıyor",
+        "dev_description": "Vidi engelleme ekranını diğer uygulamaların üzerinde gösteremiyor."
+      },
+      "mdm_removed": {
+        "title": "Cihaz yönetimi kaldırıldı",
+        "description": "Cihaz Vidi yönetiminden ayrıldığını bildirdi.",
+        "action": "Korumayı geri getirmek için yeniden kayıt yapın.",
+        "dev_title": "Cihaz yönetimi kaldırıldı",
+        "dev_description": "Cihaz Vidi yönetiminden ayrıldığını bildirdi."
+      },
+      "device_removed": {
+        "title": "Cihaz kaydı kaldırıldı",
+        "description": "Bu cihaz artık izleme için kayıtlı değil.",
+        "action": "İzleme hâlâ gerekiyorsa cihazı yeniden kaydedin.",
+        "dev_title": "Cihaz kaydı kaldırıldı",
+        "dev_description": "Bu cihaz artık izleme için kayıtlı değil."
+      },
+      "android_user_switch": {
+        "title": "İzleme arka plana geçti",
+        "description": "Cihaz kullanıcı değişikliği bildirdi. Vidi diğer kullanıcıyı belirleyemez.",
+        "action": "Öğrenciden izlenen cihaz kullanıcısına dönmesini isteyin.",
+        "dev_title": "İzleme arka plana geçti",
+        "dev_description": "Cihaz kullanıcı değişikliği bildirdi. Vidi diğer kullanıcıyı belirleyemez."
+      },
+      "dns_backend_outage": {
+        "title": "İzleme geçici olarak kullanılamıyor",
+        "description": "Ortak bir hizmet sorunu izlemeyi etkiliyor.",
+        "action": "Cihazları bağlı tutun. Vidi hizmetin düzelmesini izliyor.",
+        "dev_title": "DNS veri alımı kullanılamıyor",
+        "dev_description": "Ortak bir hizmet sorunu izlemeyi etkiliyor."
+      },
+      "private_dns_interference": {
+        "title": "Özel DNS izlemeyi etkiliyor",
+        "description": "Gerekli bir koruma özelliği kullanılamıyor.",
+        "action": "Cihazdaki Vidi uygulamasında önerilen adımları izleyin.",
+        "dev_title": "Özel DNS izlemeyi etkiliyor",
+        "dev_description": "Özel DNS izlemeyi etkiliyor"
+      },
+      "vpn_permission_revoked": {
+        "title": "VPN izni kaldırıldı",
+        "description": "Gerekli bir koruma özelliği kullanılamıyor.",
+        "action": "Cihazdaki Vidi uygulamasında önerilen adımları izleyin.",
+        "dev_title": "VPN izni kaldırıldı",
+        "dev_description": "VPN izni kaldırıldı"
+      },
+      "vidi_disabled": {
+        "title": "Vidi devre dışı",
+        "description": "Gerekli bir koruma özelliği kullanılamıyor.",
+        "action": "Cihazdaki Vidi uygulamasında önerilen adımları izleyin.",
+        "dev_title": "Vidi devre dışı",
+        "dev_description": "Vidi devre dışı"
+      },
+      "vidi_uninstalled": {
+        "title": "Vidi kaldırıldı",
+        "description": "Gerekli bir koruma özelliği kullanılamıyor.",
+        "action": "Cihazdaki Vidi uygulamasında önerilen adımları izleyin.",
+        "dev_title": "Vidi kaldırıldı",
+        "dev_description": "Vidi kaldırıldı"
+      },
+      "background_blocked": {
+        "title": "Arka plan izlemesi kesildi",
+        "description": "Gerekli bir koruma özelliği kullanılamıyor.",
+        "action": "Cihazdaki Vidi uygulamasında önerilen adımları izleyin.",
+        "dev_title": "Arka plan izlemesi kesildi",
+        "dev_description": "Arka plan izlemesi kesildi"
+      },
+      "required_update": {
+        "title": "Gerekli güncelleme bekliyor",
+        "description": "Gerekli bir koruma özelliği kullanılamıyor.",
+        "action": "Cihazdaki Vidi uygulamasında önerilen adımları izleyin.",
+        "dev_title": "Gerekli güncelleme bekliyor",
+        "dev_description": "Gerekli güncelleme bekliyor"
+      },
+      "companion_outdated": {
+        "title": "Yardımcı uygulama güncellemesi gerekli",
+        "description": "Gerekli bir koruma özelliği kullanılamıyor.",
+        "action": "Cihazdaki Vidi uygulamasında önerilen adımları izleyin.",
+        "dev_title": "Yardımcı uygulama güncellemesi gerekli",
+        "dev_description": "Yardımcı uygulama güncellemesi gerekli"
+      },
+      "companion_missing": {
+        "title": "Yardımcı uygulama eksik",
+        "description": "Gerekli bir koruma özelliği kullanılamıyor.",
+        "action": "Cihazdaki Vidi uygulamasında önerilen adımları izleyin.",
+        "dev_title": "Yardımcı uygulama eksik",
+        "dev_description": "Yardımcı uygulama eksik"
+      },
+      "mdm_unavailable": {
+        "title": "Cihaz yönetimi geçici olarak kullanılamıyor",
+        "description": "Gerekli bir koruma özelliği kullanılamıyor.",
+        "action": "Cihazdaki Vidi uygulamasında önerilen adımları izleyin.",
+        "dev_title": "Cihaz yönetimi geçici olarak kullanılamıyor",
+        "dev_description": "Cihaz yönetimi geçici olarak kullanılamıyor"
+      },
+      "connectivity_unstable": {
+        "title": "Bağlantı kararsız",
+        "description": "Gerekli bir koruma özelliği kullanılamıyor.",
+        "action": "Cihazdaki Vidi uygulamasında önerilen adımları izleyin.",
+        "dev_title": "Bağlantı kararsız",
+        "dev_description": "Bağlantı kararsız"
+      },
+      "trusted_time": {
+        "title": "Cihaz saati kontrol edilmeli",
+        "description": "Gerekli bir koruma özelliği kullanılamıyor.",
+        "action": "Cihazdaki Vidi uygulamasında önerilen adımları izleyin.",
+        "dev_title": "Cihaz saati kontrol edilmeli",
+        "dev_description": "Cihaz saati kontrol edilmeli"
+      },
+      "app_blocking_unavailable": {
+        "title": "Uygulama engelleme kullanılamıyor",
+        "description": "Gerekli bir koruma özelliği kullanılamıyor.",
+        "action": "Cihazdaki Vidi uygulamasında önerilen adımları izleyin.",
+        "dev_title": "Uygulama engelleme kullanılamıyor",
+        "dev_description": "Uygulama engelleme kullanılamıyor"
+      },
+      "notification_blocking_unavailable": {
+        "title": "Bildirim engelleme kullanılamıyor",
+        "description": "Gerekli bir koruma özelliği kullanılamıyor.",
+        "action": "Cihazdaki Vidi uygulamasında önerilen adımları izleyin.",
+        "dev_title": "Bildirim engelleme kullanılamıyor",
+        "dev_description": "Bildirim engelleme kullanılamıyor"
+      },
+      "device_identity_mismatch": {
+        "title": "Cihaz kimliği uyuşmazlığı",
+        "dev_title": "Cihaz kimliği uyuşmazlığı",
+        "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
+      },
+      "certificate_mismatch": {
+        "title": "Sertifika kimlik doğrulama uyuşmazlığı",
+        "dev_title": "Sertifika kimlik doğrulama uyuşmazlığı",
+        "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
+      },
+      "apns_failure": {
+        "title": "APNs teslim hatası",
+        "dev_title": "APNs teslim hatası",
+        "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
+      },
+      "mdm_pipeline_failure": {
+        "title": "MDM komut işlem hattı hatası",
+        "dev_title": "MDM komut işlem hattı hatası",
+        "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
+      },
+      "database_degraded": {
+        "title": "Veritabanı performansı düştü",
+        "dev_title": "Veritabanı performansı düştü",
+        "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
+      },
+      "core_unhealthy": {
+        "title": "Core hizmeti sağlıksız",
+        "dev_title": "Core hizmeti sağlıksız",
+        "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
+      },
+      "admin_unhealthy": {
+        "title": "Admin hizmeti sağlıksız",
+        "dev_title": "Admin hizmeti sağlıksız",
+        "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
+      },
+      "recovery_worker_failure": {
+        "title": "Kurtarma yürütme hatası",
+        "dev_title": "Kurtarma yürütme hatası",
+        "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
+      },
+      "reconciliation_loop": {
+        "title": "Uzlaştırma döngüsü",
+        "dev_title": "Uzlaştırma döngüsü",
+        "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
+      },
+      "policy_inconsistent": {
+        "title": "Politika durumu tutarsızlığı",
+        "dev_title": "Politika durumu tutarsızlığı",
+        "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
+      },
+      "websocket_degraded": {
+        "title": "WebSocket teslimi aksıyor",
+        "dev_title": "WebSocket teslimi aksıyor",
+        "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
+      },
+      "push_degraded": {
+        "title": "Anlık bildirim altyapısı aksıyor",
+        "dev_title": "Anlık bildirim altyapısı aksıyor",
+        "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
+      },
+      "fcm_delivery_failure": {
+        "title": "FCM teslim hataları",
+        "dev_title": "FCM teslim hataları",
+        "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
+      },
+      "schema_invariant": {
+        "title": "Veri değişmezi ihlali",
+        "dev_title": "Veri değişmezi ihlali",
+        "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
+      },
+      "job_backlog": {
+        "title": "Arka plan işleri birikti",
+        "dev_title": "Arka plan işleri birikti",
+        "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
+      },
+      "certificate_expiring": {
+        "title": "Sertifikanın süresi dolmak üzere",
+        "dev_title": "Sertifikanın süresi dolmak üzere",
+        "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
+      },
+      "certificate_expired": {
+        "title": "Sertifikanın süresi doldu",
+        "dev_title": "Sertifikanın süresi doldu",
+        "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
+      },
+      "upstream_outage": {
+        "title": "Üst hizmet kesintisi",
+        "dev_title": "Üst hizmet kesintisi",
+        "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
+      },
+      "enrollment_failure": {
+        "title": "Kayıt sunucusu hatası",
+        "dev_title": "Kayıt sunucusu hatası",
+        "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
+      }
+    }
   }
 }
