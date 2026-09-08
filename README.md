@@ -58,9 +58,8 @@ The Apple stack includes:
 - Managed DNS/profile delivery
 - Tracked MDM commands with acknowledgement and retry handling
 - App inventory and app-policy plumbing
-- A native Swift/Xcode client for managed configuration, authenticated policy reconciliation, Keychain credential storage, and Family Controls integration work
 
-Native Family Controls enforcement remains intentionally conservative: Vidi does not fabricate private mappings between MDM bundle identifiers and Family Controls tokens. Real-device enforcement depends on Apple-supported entitlement/API behavior being validated for the deployed configuration. See [`docs/ios-client.md`](docs/ios-client.md) and [`ios/README.md`](ios/README.md).
+The native Swift/Xcode companion has been retired and removed, along with its macOS CI job. Apple enrollment uses the managed profile and server-side MDM integration. Existing server-side native compatibility APIs and stored state remain available for historical installations; this repository no longer builds or distributes a native iOS app. See [`docs/ios-client.md`](docs/ios-client.md).
 
 ## Architecture
 
@@ -72,7 +71,6 @@ Native Family Controls enforcement remains intentionally conservative: Vidi does
 | **vidi-dns** | Go | Monitored DoH forwarding, explicit domain policy, category filtering, DNS telemetry |
 | **vidi-mdm** | NanoMDM | Apple MDM protocol handling and APNs command transport |
 | **Android app** | Kotlin, Jetpack Compose | Enrollment, DNS VPN, protection health, lock recovery, app enforcement, screen-time snapshots |
-| **iOS app** | Swift, Xcode project | Native managed configuration and Family Controls policy reconciliation |
 | **vidi-proxy** | Nginx | TLS termination, routing, hardened public edge, bundled Dashboard |
 | **Backup stack** | PostgreSQL physical backup, age, Ed25519, rclone/R2 | Encrypted signed whole-cluster backups and recovery verification |
 
@@ -227,7 +225,6 @@ CI includes language-specific linting/tests, Android verification, container che
 
 ```text
 android/          Android client
-ios/              Native iOS client
 dashboard/        Teacher web dashboard
 services/admin/   FastAPI control-plane service
 services/core/    Go device/policy/event service

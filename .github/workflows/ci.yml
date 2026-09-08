@@ -5,7 +5,6 @@ on:
     branches: [master]
     paths:
       - 'android/**'
-      - 'ios/**'
       - 'dashboard/**'
       - 'services/**'
       - 'scripts/**'
@@ -25,7 +24,6 @@ on:
     branches: [master]
     paths:
       - 'android/**'
-      - 'ios/**'
       - 'dashboard/**'
       - 'services/**'
       - 'scripts/**'
@@ -52,7 +50,6 @@ on:
           - admin
           - dashboard
           - android
-          - ios
           - operations
           - full
 
@@ -76,7 +73,6 @@ jobs:
       admin: ${{ steps.scope.outputs.admin }}
       dashboard: ${{ steps.scope.outputs.dashboard }}
       android: ${{ steps.scope.outputs.android }}
-      ios: ${{ steps.scope.outputs.ios }}
       backup: ${{ steps.scope.outputs.backup }}
       operations: ${{ steps.scope.outputs.operations }}
       ci: ${{ steps.scope.outputs.ci }}
@@ -118,8 +114,6 @@ jobs:
               - 'dashboard/**'
             android:
               - 'android/**'
-            ios:
-              - 'ios/**'
             backup:
               - 'scripts/backupctl'
               - 'scripts/backup.sh'
@@ -213,7 +207,6 @@ jobs:
           FILTER_ADMIN: ${{ steps.filter.outputs.admin }}
           FILTER_DASHBOARD: ${{ steps.filter.outputs.dashboard }}
           FILTER_ANDROID: ${{ steps.filter.outputs.android }}
-          FILTER_IOS: ${{ steps.filter.outputs.ios }}
           FILTER_BACKUP: ${{ steps.filter.outputs.backup }}
           FILTER_OPERATIONS: ${{ steps.filter.outputs.operations }}
           FILTER_CI: ${{ steps.filter.outputs.ci }}
@@ -226,7 +219,7 @@ jobs:
         run: |
           set -euo pipefail
           declare -A scopes=()
-          for name in core dns admin dashboard android ios backup operations ci full \
+          for name in core dns admin dashboard android backup operations ci full \
             core-image dns-image mdm-image admin-image proxy-image backup-image; do
             scopes["$name"]=false
           done
@@ -237,11 +230,11 @@ jobs:
 
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             case "$DISPATCH_SCOPE" in
-              core|dns|admin|dashboard|android|ios|operations)
+              core|dns|admin|dashboard|android|operations)
                 set_scope "$DISPATCH_SCOPE"
                 ;;
               full)
-                for name in core dns admin dashboard android ios backup operations ci full; do
+                for name in core dns admin dashboard android backup operations ci full; do
                   set_scope "$name"
                 done
                 for name in core-image dns-image mdm-image admin-image proxy-image backup-image; do
@@ -259,10 +252,9 @@ jobs:
             [[ "$FILTER_ADMIN" == true ]] && set_scope admin
             [[ "$FILTER_DASHBOARD" == true ]] && set_scope dashboard
             [[ "$FILTER_ANDROID" == true ]] && set_scope android
-            [[ "$FILTER_IOS" == true ]] && set_scope ios
             [[ "$FILTER_BACKUP" == true ]] && set_scope backup
             [[ "$FILTER_OPERATIONS" == true ]] && set_scope operations
-            [[ "$FILTER_CI" == true ]] && for name in core dns admin dashboard android ios backup operations ci; do set_scope "$name"; done
+            [[ "$FILTER_CI" == true ]] && for name in core dns admin dashboard android backup operations ci; do set_scope "$name"; done
             [[ "$FILTER_CORE_IMAGE" == true ]] && { set_scope core-image; set_scope core; }
             [[ "$FILTER_DNS_IMAGE" == true ]] && { set_scope dns-image; set_scope dns; }
             [[ "$FILTER_MDM" == true || "$FILTER_MDM_IMAGE" == true ]] && { set_scope mdm; set_scope mdm-image; }
@@ -271,7 +263,7 @@ jobs:
             [[ "$FILTER_BACKUP_IMAGE" == true ]] && { set_scope backup-image; set_scope backup; }
           fi
 
-          for name in core dns admin dashboard android ios backup operations ci full \
+          for name in core dns admin dashboard android backup operations ci full \
             core-image dns-image mdm-image admin-image proxy-image backup-image; do
             echo "$name=${scopes[$name]}" >> "$GITHUB_OUTPUT"
           done
@@ -469,27 +461,6 @@ jobs:
       - name: Remove Firebase Android config
         if: always()
         run: rm -f app/google-services.json
-
-  ios-check:
-    runs-on: macos-26
-    needs: changes
-    if: ${{ needs.changes.outputs.ios == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Build native Vidi target against the supported deployment target
-        run: >-
-          xcodebuild -project ios/Vidi.xcodeproj -scheme Vidi
-          -sdk iphonesimulator -configuration Debug
-          -destination 'generic/platform=iOS Simulator'
-          CODE_SIGNING_ALLOWED=NO build
-      - name: Run native policy unit tests
-        run: >-
-          xcodebuild -project ios/Vidi.xcodeproj -scheme Vidi
-          -sdk iphonesimulator -configuration Debug
-          -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest'
-          CODE_SIGNING_ALLOWED=NO test
 
   operations-check:
     runs-on: vidi-light
