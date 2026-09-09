@@ -339,7 +339,7 @@ def test_android_day2_readiness_is_immediate_and_resumable():
 
 
 def test_day2_runbook_requires_real_firebase_and_manual_token_acceptance():
-    runbook = (_root() / "docs" / "android-day2-demo.md").read_text(encoding="utf-8")
+    runbook = (_root() / "docs" / "android-emulator.md").read_text(encoding="utf-8")
 
     assert r".\scripts\dev.ps1 up" in runbook
     assert "Manual Enrollment" in runbook

@@ -1,21 +1,23 @@
-# Android Day 3 protection and recovery runbook
+# Android Protection Health and recovery
 
 This runbook exercises protection-health reporting, alert recovery, revisioned
-lock reconciliation, and restart behavior against the isolated Day 2 stack. It
+lock reconciliation, and restart behavior against the isolated development stack. It
 does not contact production, publish an image, create a release, or change
 production data.
 
 ## Prerequisites
 
 - Complete the setup in
-  [`android-day2-demo.md`](android-day2-demo.md), including matching local
+  [Android emulator development](android-emulator.md), including matching local
   Firebase client and Admin credentials.
 - Use a Google Play-enabled API 35 emulator and the Android debug build.
 - Set Android **Private DNS** to **Off**.
 - Turn Chrome Secure DNS off (`Settings > Privacy and security > Use Secure
   DNS`). Vidi cannot inspect Chrome's setting from an unmanaged Android app, so
   this remains a manual prerequisite.
-- Grant notification, VPN, Device Admin, and full-screen-intent access.
+- Grant notification, VPN, Device Admin, Usage Access, overlay, and
+  full-screen-intent access. Enable Notification Access when testing notification
+  suppression; it is separate from permission to show Vidi notifications.
 
 Start the isolated stack without resetting its database:
 
@@ -26,14 +28,23 @@ Start the isolated stack without resetting its database:
 ```
 
 Open `http://localhost:5173`, sign in, and open the enrolled Android device.
-The Vidi status screen and dashboard Protection Health panel should show all
-five checks as healthy with a recent server-generated report time:
+The Vidi status screen and dashboard Protection Health panel should show a
+recent server-generated report time. Check the applicable health signals:
 
 1. VPN active
 2. Device Admin active
 3. notifications allowed
 4. full-screen intent allowed
 5. system Private DNS off
+6. Usage Access allowed
+7. overlay permission allowed
+8. Notification Access allowed when required for notification suppression
+9. DNS protection monitored, rather than emergency fallback
+
+VPN diagnostics also report Always-on/lockdown observations, monitoring
+expectation and recovery state. Always-on is recommended, not required to start
+monitoring. Unknown or stale observations do not prove it was disabled. Use the
+[VPN resilience guide](android-vpn-resilience-v2.md) for those acceptance cases.
 
 The status screen provides a repair action for each check. Returning from
 Android Settings refreshes health and schedules an immediate check-in.
@@ -50,20 +61,32 @@ confirm the dashboard updates live before repairing it.
 | Notifications | Settings > Apps > Vidi > Notifications; disable notifications | Use **Allow notifications** in Vidi |
 | Full-screen intent | Settings > Apps > Special app access > Full screen alerts; disable Vidi | Use **Allow full-screen lock alerts** in Vidi |
 | Private DNS | Settings > Network & internet > Private DNS; choose Automatic or a provider hostname | Use **Set Private DNS to Off** in Vidi, select **Off**, and save |
+| Usage Access | Disable Vidi under Special app access > Usage access | Restore Usage Access and return to Vidi |
+| Overlay | Disable Display over other apps for Vidi | Restore overlay permission and return to Vidi |
+| Notification Access | Disable Vidi's notification-listener access | Restore Notification Access and return to Vidi |
 
-For every individual failure:
+For every individual failure, confirm that the health item changes without
+clearing enrollment or triggering an automatic lock. Current
+[Alerts v2](alerts-v2.md) uses separate incidents, not a generic
+`protection_degraded` row or score-driven alerts:
 
-- the failed check becomes degraded in Vidi and the dashboard;
-- Alerts v2 observes reliable protection signals as separate typed incidents, using its per-type timing and confirmation rules;
-- repeated reports update the existing unresolved incident;
-- no automatic lock is triggered;
-- recovery resolves the incident according to its stability rule and updates the dashboard live.
+- Explicit Device Admin loss creates immediate Critical Attention and teacher
+  push; Usage Access loss creates immediate Critical Attention without push.
+- VPN loss follows its delay and recovery rules. Consent-required or repeated
+  interruption incidents can own the outage; a brief reconnect is not sustained
+  recovery.
+- Notification Access or overlay loss becomes Warning after 30 seconds.
+  Attention and Critical escalation require an applicable blocking policy.
+  Notification display permission, full-screen intent and Private DNS health
+  are not independent incident detectors.
+- Repeated reports update the same active incident. Acknowledging it does not
+  resolve it. Fresh healthy evidence resolves according to the type's stability
+  window; ordinary permission incidents use five minutes.
 
-See [Alerts v2](alerts-v2.md) for the current severity, attention and notification policy.
-
-`unknown` VPN state and unreadable Private DNS state are intentionally
-degraded. Full-screen intent is `not_required` below the Android version that
-requires explicit access.
+Use All Activity as well as Attention, and account for monitoring schedules,
+student mutes and developer mode when checking visibility. Unknown health
+does not prove consent revocation or deliberate interference. Full-screen
+intent is `not_required` below the Android version requiring explicit access.
 
 ## Offline lock reconciliation
 
@@ -147,10 +170,11 @@ docker compose --env-file day2.env --project-name vidi-day2 -f docker-compose.ym
 adb logcat -s VidiFCM VidiVpn HeartbeatWorker
 ```
 
-- **Health says Not reported:** verify the installed debug APK contains the Day
-  3 build, reopen Vidi, and inspect the Core check-in logs.
-- **Alert does not resolve:** confirm all five required checks are healthy; one
-  remaining degraded or unknown check correctly keeps it open.
+- **Health says Not reported:** install the current debug APK, reopen Vidi, and
+  inspect the Core check-in logs.
+- **Incident does not resolve:** confirm fresh positive recovery evidence for
+  that incident and allow its stability window. Unknown or absent reports do
+  not establish recovery.
 - **Offline command does not reconcile:** verify the underlying network
   returned, gateway health is available from the emulator, and WorkManager is
   not force-stopped.
@@ -161,12 +185,12 @@ adb logcat -s VidiFCM VidiVpn HeartbeatWorker
 
 ## Safe cleanup
 
-Stop the containers while retaining the isolated Day 2 data:
+Stop the containers while retaining the isolated development data:
 
 ```powershell
 .\scripts\dev.ps1 down
 ```
 
-Use `.\scripts\dev.ps1 reset -ConfirmReset` only when disposable Day 2 server
-records may be deleted. It removes only the named Day 2 PostgreSQL volume.
+Use `.\scripts\dev.ps1 reset -ConfirmReset` only when disposable development
+records may be deleted. It removes only the named `vidi-day2-postgres-data` volume.
 Emulator app data is never cleared automatically.

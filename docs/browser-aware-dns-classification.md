@@ -117,9 +117,11 @@ existing hourly maintenance loop deletes rows whose cluster `started_at` is
 older than 30 days, backed by a dedicated timestamp index so cleanup does not
 turn into a full-table scan as the activity table grows.
 
-This first delivery does not change the teacher activity feed. The API is the
-complete backend boundary for a later feed integration, which must render only
-`classification=browsing` records at the existing confidence threshold.
+Student and device detail pages render a dedicated Browsing Activity panel
+above the separate raw-DNS view. It loads this API with the current student or
+device scope, paginates by cursor and applies scoped `browsing_activity`
+WebSocket updates. Only `classification=browsing` records meeting the confidence
+threshold are shown; background DNS is never presented as a page visit.
 
 Vidi does not collect page titles, full URLs, paths, query strings, HTTP data,
 TLS contents, browser-history databases, accessibility data, or per-request UID

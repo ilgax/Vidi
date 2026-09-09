@@ -1,6 +1,6 @@
-# Day 4–5 Android Screen Time and Category Filtering
+# Android screen time and policy testing
 
-This runbook exercises teacher-triggered screen-time snapshots, per-app blocking, and DNS category policy on the isolated Day 2 stack. It does not contact production, publish images, or collect usage continuously.
+This runbook exercises teacher-triggered screen-time snapshots, per-app blocking, and DNS category policy on the [isolated emulator stack](android-emulator.md). It does not contact production, publish images, or collect usage continuously.
 
 ## Prerequisites
 
@@ -79,4 +79,4 @@ While a category is enabled and a screen-time request or lock is pending:
 - Category filtering sees DNS names, not URLs or page content. It cannot cover Chrome Secure DNS, another VPN, or hard-coded IP traffic outside Vidi.
 - App blocking uses Usage Access and a `TYPE_APPLICATION_OVERLAY` owned by the existing VPN service; it does not use Device Owner, Profile Owner, AccessibilityService, package suspension, root, or `QUERY_ALL_PACKAGES`.
 - App blocking is not a substitute for DNS filtering, automatic device locking, historical usage charts, or category schedules.
-- Reset only the disposable Day 2 environment with `./scripts/dev.ps1 reset`. The command removes the named Day 2 volume; it does not read or mutate production `.env` or production storage.
+- Reset only the disposable development environment with `./scripts/dev.ps1 reset -ConfirmReset`. The command removes the named `vidi-day2-postgres-data` volume; it does not read or mutate production `.env` or production storage.

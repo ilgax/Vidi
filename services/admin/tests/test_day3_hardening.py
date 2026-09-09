@@ -66,7 +66,7 @@ def test_day3_operations_are_hermetic_and_wired_into_ci():
     ci_workflow = (root / ".github" / "workflows" / "ci.yml").read_text(
         encoding="utf-8"
     )
-    runbook = (root / "docs" / "android-day3-hardening.md").read_text(encoding="utf-8")
+    runbook = (root / "docs" / "android-protection-health.md").read_text(encoding="utf-8")
 
     assert "mktemp -d" in rehearsal
     # Check isolation, not the human-readable completion message: adding

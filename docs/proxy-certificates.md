@@ -46,7 +46,7 @@ cd /opt/vidi
 bash deploy/sync-proxy-certificates.sh
 ```
 
-## v1.0.7 public certificate contract
+## Public certificate contract
 
 The active certificate must cover both `panel.example.com` and
 `mdm.example.com`. Certbot's live directory is

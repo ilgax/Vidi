@@ -1,4 +1,4 @@
-# Ios contracts
+# iOS contracts
 
 Stable identifiers are retained for code and regression-test references. Feature guides provide operational detail.
 

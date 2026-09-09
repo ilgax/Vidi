@@ -306,6 +306,47 @@ remain stopped and `.deploy/recovery-required` identifies the interrupted
 release. Keep all data and keys for manual recovery; never reset the marker,
 clear queues or remove Alerts v2's cutover fences to make old code start.
 
+## Automated verification
+
+Use disposable test databases. From `services/core`, run:
+
+```sh
+go test ./...
+go vet ./...
+golangci-lint run --timeout=3m
+go test . -run '^TestCompliancePreflightProcess$' -count=3
+```
+
+With `VIDI_TEST_POSTGRES_URL` set to a disposable PostgreSQL instance, also run:
+
+```sh
+go test -tags=integration ./internal/api -run '^Test(DNSLogPostgresActivityPersistence|EnrollPostgresHistoryPreserved|IncidentsPostgres.*)$' -count=1
+go test -tags=integration ./internal/db -run '^TestIOSComplianceMigrationPostgres$' -count=1
+```
+
+These suites cover claims, replay ordering, trusted observation times, the
+pinned NanoMDM schema/view, replica-safe migrations, APNs error handling and
+incident impact aggregation. The fixture's source/license are recorded in
+[`testdata/README.md`](../services/core/internal/api/testdata/README.md).
+
+From `services/admin`, run the existing deployment/workflow/compliance checks:
+
+```sh
+python -m pytest tests/test_deployment_security.py tests/test_workflow_contract.py tests/test_ios_compliance_models.py tests/test_device_enrollment_state.py -q
+```
+
+From `dashboard`, run `npm run build`. From the repository root, run
+`bash scripts/tests/deploy-rollback-rehearsal.sh` and
+`bash scripts/tests/deploy-android-policy-rehearsal.sh`; use Git Bash on Windows.
+The rehearsals exercise the actual deployment script with fake Docker, not a
+production deployment. Plain PostgreSQL tests do not validate the complete
+TimescaleDB Alembic chain.
+
+Full TimescaleDB rollout/rollback, live APNs delivery, managed DNS and actual
+iPad execution remain separate acceptance gates. Earlier implementation
+verification did not perform those checks; passing the suites above must not be
+recorded as real-device or production acceptance.
+
 ## Real-iPad acceptance (not performed by automated tests)
 
 1. Use an existing unsupervised enrollment with no Vidi native app.

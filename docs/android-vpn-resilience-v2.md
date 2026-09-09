@@ -2,7 +2,7 @@
 
 ## Architecture and limits
 
-Vidi extends PR #31's `VpnRecoveryCoordinator` and generation-owned tunnel lifecycle. Heartbeat, the durable recovery worker, boot, user unlock, package replacement, app foreground, and authenticated teacher requests reconcile through `VidiVpnService.reconcile`. A live service owns tunnel recovery. A missing service uses the same coordinator lease to request a foreground service; service startup revalidates enrollment, monitoring expectation, developer mode and consent. Explicit stop uses `stopService` without creating a service merely to stop it. Blocking/stealth bypasses do not change the monitoring expectation.
+Vidi uses the shared `VpnRecoveryCoordinator` and generation-owned tunnel lifecycle. Heartbeat, the durable recovery worker, boot, user unlock, package replacement, app foreground, and authenticated teacher requests reconcile through `VidiVpnService.reconcile`. A live service owns tunnel recovery. A missing service uses the same coordinator lease to request a foreground service; service startup revalidates enrollment, monitoring expectation, developer mode and consent. Explicit stop uses `stopService` without creating a service merely to stop it. Blocking/stealth bypasses do not change the monitoring expectation.
 
 Establishment backoff remains **2/5/15/30/60 seconds**. A persisted missing-service lease also survives process recreation. A classified Android foreground-start restriction waits for another app-foreground, boot/unlock/update or authenticated high-priority FCM callback opportunity; workers do not repeatedly attempt a forbidden start. Missing-service wakes that arrive during backoff schedule the remaining delay. WorkManager is a durable wake mechanism, not an exemption from Android policy. START_STICKY remains enabled. No consent UI launches in the background.
 
@@ -13,6 +13,23 @@ The current Alerts v2 `ObserveIncident` engine is reused: one open `vpn_repeated
 Always-on and lockdown are separately observed through the live service's public APIs on API 29+. An unavailable/failed/stale observation is `not_currently_verified`; its last values and verification time survive. Freshness is **5 minutes**, and the dashboard ages out offline health too. The student setup item opens `Settings.ACTION_VPN_SETTINGS`. Always-on is recommended; it is not a prerequisite to starting Vidi. Vidi never enables lockdown, changes routing, grants consent, or becomes a full-tunnel forwarder as part of this feature.
 
 The local operational history is capped at **32 events and 32 interruptions**. It contains no DNS contents, browsing history, exception messages, or credentials. Command receipt/result storage contains one pending/latest request and at most 32 completed request IDs; identity binding uses a fingerprint, not a duplicate credential. Health uploads include version name/code, API level, recovery capability 2, and `VIDI_BUILD_ID` or the GitHub workflow's `GITHUB_SHA` (otherwise `local`). Diagnostics are visible in the Android developer console and the dashboard's developer-only expander. Teachers see actionable summaries.
+
+## DNS degradation and recovery
+
+The DNS circuit breaker is separate from tunnel restart. Five consecutive
+eligible DoH infrastructure failures within fifteen seconds can enter degraded
+mode. Eligible failures include transport/timeouts, HTTP 408/5xx and malformed
+DoH responses. Valid DNS answers, including blocked/NXDOMAIN responses, do not
+open the circuit. HTTP 429 and other non-408 4xx responses never authorize
+fallback; missing identity or an authorization failure disables it.
+
+Degraded mode uses the current usable, non-VPN underlying network's resolver
+and reports `dns_protection=degraded` with bounded reason/duration telemetry.
+Vidi filtering and monitoring are unavailable for fallback queries. The tunnel
+can remain active, so an active VPN alone does not prove monitored DNS.
+Thirty-second probes and a successful recovery trial restore monitored DoH;
+idle recovery also requires successive successful probes. A network change
+re-arms probing but never marks protection healthy by itself.
 
 ## Authenticated teacher request lifecycle
 
@@ -26,18 +43,18 @@ The local operational history is capped at **32 events and 32 interruptions**. I
 
 ## Deployment before tablet testing
 
-- Deploy the PR's **Admin**, **Core**, and **dashboard/proxy** builds using the normal Admin-migration-before-Core deployment order. Core appends the named transactional startup migration `android_vpn_resilience_20260909`: `vpn_recovery_requests` and its pending-request/history indexes. VPN incidents use the existing Alerts v2 schema and indexes. Existing Alembic migrations must already be current; this feature introduces no separate Alembic step. Restarting Core applies the new migration once. Do not mark migration applied manually.
+- Deploy matching **Admin**, **Core**, and **dashboard/proxy** release builds through the [production deployment script](production-deployment.md), which enforces Admin migrations and MDM initialization before Core startup. Core appends the named transactional startup migration `android_vpn_resilience_20260909`: `vpn_recovery_requests` and its pending-request/history indexes. VPN incidents use the existing Alerts v2 schema and indexes. Existing Alembic migrations must already be current; this feature introduces no separate Alembic step. Restarting Core applies the new migration once. Do not mark migration applied manually.
 - Old Android clients remain compatible. Restart VPN becomes available after the new Android build's first authenticated protection-health check-in. Confirm the diagnostics report capability **2**, the expected app version/code and build ID.
-- Use an APK signed with the certificate of the installed app, and a production/test server URL reachable by the tablet. A local debug APK defaults to `10.0.2.2` and cannot replace a production-signed install. The PR does not deploy production, change the minimum-version policy, publish a release, or merge itself.
+- Use an APK signed with the certificate of the installed app, and a production/test server URL reachable by the tablet. A local debug APK defaults to `10.0.2.2` and cannot replace a production-signed install. Installing a test build does not change the server's minimum-version policy.
 - Ensure the device can receive notifications and FCM is configured. Normal-priority delivery can be delayed by Doze/offline conditions; foreground check-in remains a supported path.
 
 ## SM-X610 manual matrix
 
-Use an enrolled test student. Record Android/One UI version and the build ID. On Samsung, search Settings for **VPN**, or use **Connections â†’ More connection settings â†’ VPN**. Vidi's **Open VPN settings** button avoids menu-name differences. Leave **Block connections without VPN** off throughout. Open teacher device details and the Android developer console before each case; use **Refresh VPN diagnostics** after the event. Never infer success solely from DNS traffic, a push, or a service-start request.
+Use an enrolled test student. Record Android/One UI version and the build ID. On Samsung, search Settings for **VPN**, or use **Connections → More connection settings → VPN**. Vidi's **Open VPN settings** button avoids menu-name differences. Leave **Block connections without VPN** off throughout. Open teacher device details and the Android developer console before each case; use **Refresh VPN diagnostics** after the event. Never infer success solely from DNS traffic, a push, or a service-start request.
 
 | Case | Exact steps | Expected result / recovery owner |
 | --- | --- | --- |
-| Baseline | Install the matching-signed PR build, open Vidi, approve VPN if asked, browse a normal site, and open device details. | Vidi tunnel running; capability 2/build metadata visible; DNS and app blocking behave as before. |
+| Baseline | Install the matching-signed release/test build, open Vidi, approve VPN if asked, browse a normal site, and open device details. | Vidi tunnel running; capability 2/build metadata visible; DNS and app blocking behave as before. |
 | Vidi Always-on enabled | Open VPN settings, tap Vidi's gear, enable Always-on, leave lockdown off, return to Vidi. Refresh diagnostics and wait for check-in. | Verified enabled and lockdown false. Android Always-on can also restart the service independently. |
 | Always-on disabled | Disable only Always-on while keeping Vidi connected; return to Vidi. | Confirmed disabled/setup item and one setup incident; VPN continues running. Enabling it again and returning resolves the same incident. |
 | Unavailable/stale observation | While Always-on was last verified, stop/disconnect Vidi; inspect details immediately and again after five minutes without new health. | Not currently verified with last known value/time; never a fabricated disabled observation. |
@@ -46,8 +63,8 @@ Use an enrolled test student. Record Android/One UI version and the build ID. On
 | Process/service death | Optional fault injection over an already authorized test ADB connection: `adb shell am crash dev.ilgax.vidi`. Do not substitute force-stop. Test once with Always-on off and once enabled. Then reopen Vidi if needed. | Process death may prevent any immediate callback. START_STICKY/Android Always-on can restore service; next permitted Vidi reconciliation recovers or records restriction/consent-required. No duplicate tunnel. Diagnostics identify service loss when prior active state survived. |
 | Reboot / unlock | Reboot the SM-X610, unlock it, wait for network, then inspect device details. Repeat with Always-on on/off. | Boot/unlock reconciliation plus Android Always-on where enabled. If Android denies background start, repair notification points to opening Vidi. No monitoring after an intentional stop. |
 | App update | Install a newer matching-signed APK over this build while monitoring is running. Unlock/open the app. | Package-replacement reconciliation, enrollment retained, updated version/build metadata, one active tunnel. |
-| Active apps â†’ Stop | Open the notification shade's Active apps control, stop Vidi, inspect details, then open Vidi explicitly. | Android may terminate the whole app without lifecycle callbacks. Background recovery is best effort; opening Vidi is a permitted recovery opportunity. |
-| Force stop | Settings â†’ Apps â†’ Vidi â†’ Force stop. Leave the app closed; click Restart VPN on the dashboard. Then explicitly launch Vidi. | Automatic recovery/push delivery is not guaranteed or expected while force-stopped. Request waits/expires. Android intentionally blocks the app; user launch is required. Never claim a force-stop bypass. |
+| Active apps → Stop | Open the notification shade's Active apps control, stop Vidi, inspect details, then open Vidi explicitly. | Android may terminate the whole app without lifecycle callbacks. Background recovery is best effort; opening Vidi is a permitted recovery opportunity. |
+| Force stop | Settings → Apps → Vidi → Force stop. Leave the app closed; click Restart VPN on the dashboard. Then explicitly launch Vidi. | Automatic recovery/push delivery is not guaranteed or expected while force-stopped. Request waits/expires. Android intentionally blocks the app; user launch is required. Never claim a force-stop bypass. |
 | Consent removed | In system VPN settings forget/revoke Vidi's authorization if exposed; otherwise authorize another test VPN. Request Restart VPN while Vidi is backgrounded. | Consent-required if Android reports preparation necessary; no background dialog. Tap Vidi's repair notification, approve in foreground, then inspect fresh tunnel confirmation. |
 | Ordinary competing VPN | With Vidi Always-on off, authorize/start a second ordinary test VPN. Repeat takeover attempts within ten minutes. | Conservative revoked/replaced events; possible conflict only with observable other-VPN evidence, no student accusation or package claim. Continued competition is rate-limited to the same bounded retry delays, never a five-minute blackout. Disable the other VPN and repair Vidi. |
 | Other VPN selected Always-on | In system VPN settings enable Always-on for the other VPN, then open/request Vidi recovery. | Android may refuse Vidi establishment/authorization. Action required is reported. User must change system VPN selection; Vidi cannot override it or enable lockdown. |

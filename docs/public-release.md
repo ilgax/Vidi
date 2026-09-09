@@ -1,6 +1,6 @@
 # Configure a public checkout
 
-Copy `docs/.env.example` to `.env` and replace example values before starting production. The project is licensed under AGPL-3.0; see the root `LICENSE`.
+Copy [the environment template](.env.example) to `.env` and replace example values before starting production. Vidi is licensed under AGPL-3.0-or-later; see [LICENSE](../LICENSE) and the [project license notice](../README.md#license).
 
 ## Deployment identity
 

@@ -18,7 +18,7 @@ V29: Weekly isolated verifier authenticates + decrypts a snapshot, verifies the 
 
 V30: R2 rolling lock/lifecycle = 30d/31d; monthly = 366d/370d; incomplete multipart = 1d.
 
-V31: Persistent systemd timer runs at 00:15/06:15/12:15/18:15 UTC, prevents overlap, bounds run to 1h.
+V31: Persistent systemd timer runs at 00:15 and 12:15 UTC, prevents overlap and bounds a run to 1h. Backup health uses an eighteen-hour freshness window; see [backup and recovery](backup-recovery.md).
 
 V32: Backup rclone remote config works inside the read-only non-root backup image without relying on a writable home config.
 
