@@ -108,4 +108,14 @@ describe('Alerts v2 dashboard integration', () => {
     for (const v of ['30', '60', '120', 'monitoring', 'custom'])
       expect(source).toContain(`value="${v}"`)
   })
+  it('keeps runner diagnostics in the system view and translates operational evidence', () => {
+    expect(source).toContain(`v-if="system && detail.incident.type === 'runner_disk_pressure'"`)
+    for (const locale of ['en', 'tr']) {
+      const messages = JSON.parse(readFileSync(new URL(`./i18n/locales/${locale}.json`, import.meta.url), 'utf8'))
+      expect(messages.incidents.types.runner_disk_pressure.dev_title).toBeTruthy()
+      for (const key of ['warning', 'critical', 'watch', 'resolved', 'workspace', 'succeeded', 'failed', 'job_active', 'guard_unavailable']) {
+        expect(messages.incidents.runner_disk[key]).toBeTruthy()
+      }
+    }
+  })
 })

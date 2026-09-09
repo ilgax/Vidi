@@ -174,6 +174,7 @@ func main() {
 		r.Use(middleware.Timeout(60 * time.Second))
 
 		r.Get("/api/health", api.HandleHealth)
+		r.Post("/api/internal/runner-health", api.WithRateLimit(api.RateLimitIP(enrollLimiter), api.HandleRunnerHealth))
 		r.Get("/health", api.HandleHealth)
 		r.Post("/api/dns/log", api.HandleDnsLog)
 		r.Post("/api/mdm/event", api.HandleMdmEvent)

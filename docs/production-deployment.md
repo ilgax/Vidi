@@ -1,5 +1,8 @@
 # Production deployment
 
+For self-hosted CI hosts, see [Runner disk-pressure protection](runner-maintenance.md)
+for the standalone watchdog installation and optional `RUNNER_HEALTH_AUTH_KEY`.
+
 Vidi deploys only release tags. A `vX.Y.Z` tag builds the six GHCR images, then the GitHub `production` environment uploads a minimal deployment bundle and deploys the matching immutable image tags. It never pulls the TimescaleDB image during an application release.
 
 ## One-time server setup

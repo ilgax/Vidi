@@ -1517,6 +1517,11 @@
         "description": "iOS, yasaklı uygulamaların yüklü olup olmadığını MDM aracılığıyla bildirir. Açılmalarını engellemez ve kullanıldıklarını göstermez. Öğrenciden tespit edilen uygulamaları kaldırmasını isteyin.",
         "action": "Öğrenciden uygulamayı kaldırmasını isteyin."
       },
+      "runner_disk_pressure": {
+        "title": "Runner disk alanı uyarısı",
+        "dev_title": "Runner disk alanı uyarısı",
+        "dev_description": "Runner dosya sistemindeki disk kullanımı yüksek. Disk kullanımını ve otomatik temizlik sonuçlarını inceleyin."
+      },
       "vpn_repeated_interruptions": {
         "title": "VPN koruması tekrar tekrar kesildi",
         "description": "Bağlantı yeniden kurulduktan sonra bile birden fazla kez kesildi.",
@@ -1538,6 +1543,23 @@
         "dev_title": "VPN onayı gerekli",
         "dev_description": "Vidi korumayı yeniden başlatmadan önce Android onay istiyor."
       }
+    },
+    "runner_disk": {
+      "warning": "Disk kullanımı %80–89 aralığında. Disk dolmadan önce temizlik sonuçlarını ve çalışma alanı boyutunu kontrol edin.",
+      "critical": "Disk kullanımı %90 veya üzerinde. CI derlemeleri başarısız olabilir; geliştiricinin müdahalesi gerekiyor.",
+      "resolved": "Disk kullanımı %75 altına düştü. Bu olay çözüldü.",
+      "watch": "Kullanım %80 altında ancak %75 altına düşene kadar bu olay açık kalır.",
+      "usage": "Disk kullanımı",
+      "free": "Kullanılabilir disk alanı",
+      "workspace": "Runner çalışma alanı boyutu",
+      "cleanup": "Otomatik temizlik",
+      "succeeded": "Temizlik denendi ve tamamlandı",
+      "failed": "Temizlik denendi; bir veya daha fazla Docker komutu başarısız oldu",
+      "not_needed": "Temizlik gerekmiyor",
+      "job_active": "Etkin CI işi nedeniyle temizlik ertelendi",
+      "guard_unavailable": "Temizlik ertelendi: runner iş kilidi kontrol edilmeli",
+      "unavailable": "Ölçülemedi",
+      "workspace_hint": "Çalışma alanının yalnızca boyutu ölçülür. Olağandışı büyük çalışma alanlarını runner boşta olduğunda inceleyin. Docker volume verileri hiçbir zaman temizlenmez."
     }
   },
   "compliance": {

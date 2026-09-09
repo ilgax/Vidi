@@ -236,6 +236,7 @@
             </div>
             <h3 class="text-lg font-semibold text-slate-900 dark:text-white">
               {{ title(i.type, !!i.interval, i.app_compliance?.display_name) }}
+              <span v-if="system && i.type === 'runner_disk_pressure'"> · {{ i.details?.runner_name }}</span>
             </h3>
             <p class="font-medium text-sm">
               <RouterLink
@@ -517,6 +518,10 @@
             {{ $t('incidents.more') }}
           </button>
         </section>
+        <RunnerDiskEvidence
+          v-if="system && detail.incident.type === 'runner_disk_pressure'"
+          :incident="detail.incident"
+        />
         <details v-if="system">
           <summary class="cursor-pointer font-semibold">
             {{ $t('incidents.diagnostics') }}
@@ -541,6 +546,7 @@ import {
   type PreferenceDraft,
 } from '../incidentPreferences'
 import LegacyIncidentHistory from '../components/LegacyIncidentHistory.vue'
+import RunnerDiskEvidence from '../components/RunnerDiskEvidence.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
