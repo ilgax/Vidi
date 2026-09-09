@@ -3,7 +3,6 @@ package api
 import (
 	"encoding/base64"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -116,60 +115,6 @@ func InstallProfileCommandPlist(profilePlist []byte) []byte {
 func RemoveProfileCommandPlist(identifier string) []byte {
 	extra := "<key>Identifier</key>\n<string>" + plistEscape(identifier) + "</string>\n"
 	return commandPlist("RemoveProfile", extra)
-}
-
-// InstallApplicationCommandPlist renders the narrowly scoped App Store install
-// command for Vidi's own iOS management app. The App Store ID is the only
-// install locator emitted (Apple requires exactly one locator). Configuration
-// is a fixed Vidi bootstrap dictionary, not an arbitrary plist surface.
-func InstallApplicationCommandPlist(appStoreID int64, bundleID, deviceID, serverURL, credential string) ([]byte, error) {
-	if appStoreID <= 0 {
-		return nil, fmt.Errorf("invalid App Store ID")
-	}
-	if err := validIOSBundleID(bundleID); err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(deviceID) == "" || strings.TrimSpace(serverURL) == "" || strings.TrimSpace(credential) == "" {
-		return nil, fmt.Errorf("managed app configuration is incomplete")
-	}
-	extra := "<key>iTunesStoreID</key>\n<integer>" + strconv.FormatInt(appStoreID, 10) + "</integer>\n" +
-		"<key>InstallAsManaged</key>\n<true/>\n" +
-		"<key>ManagementFlags</key>\n<integer>1</integer>\n" +
-		"<key>Configuration</key>\n" + nativeAppConfigurationDictXML(deviceID, serverURL, credential)
-	return commandPlist("InstallApplication", extra), nil
-}
-
-// ApplicationConfigurationCommandPlist renders the documented Settings command
-// shape for a managed application's bootstrap configuration. Values are fixed
-// scalar fields controlled by Vidi; this builder deliberately has no arbitrary
-// dictionary input.
-func ApplicationConfigurationCommandPlist(bundleID, deviceID, serverURL, credential string) ([]byte, error) {
-	if err := validIOSBundleID(bundleID); err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(deviceID) == "" || strings.TrimSpace(serverURL) == "" || strings.TrimSpace(credential) == "" {
-		return nil, fmt.Errorf("managed app configuration is incomplete")
-	}
-	extra := "<key>Settings</key>\n<array>\n" +
-		managedAppConfigurationXML(bundleID, deviceID, serverURL, credential) +
-		"</array>\n"
-	return commandPlist("Settings", extra), nil
-}
-
-func managedAppConfigurationXML(bundleID, deviceID, serverURL, credential string) string {
-	return "<dict>\n" +
-		"<key>Item</key>\n<string>ApplicationConfiguration</string>\n" +
-		"<key>Identifier</key>\n<string>" + plistEscape(bundleID) + "</string>\n" +
-		"<key>Configuration</key>\n" + nativeAppConfigurationDictXML(deviceID, serverURL, credential) +
-		"</dict>\n"
-}
-
-func nativeAppConfigurationDictXML(deviceID, serverURL, credential string) string {
-	return "<dict>\n" +
-		"<key>device_id</key>\n<string>" + plistEscape(deviceID) + "</string>\n" +
-		"<key>server_url</key>\n<string>" + plistEscape(serverURL) + "</string>\n" +
-		"<key>native_credential</key>\n<string>" + plistEscape(credential) + "</string>\n" +
-		"</dict>\n"
 }
 
 // validIOSBundleID enforces Apple's documented bundle identifier syntax:

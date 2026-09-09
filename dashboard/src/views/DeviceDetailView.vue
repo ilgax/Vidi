@@ -779,13 +779,6 @@ interface IOSDeviceStatus {
   dns_state: 'not_requested' | 'waiting' | 'healthy' | 'missing'
   dns_last_activity?: string | null
   management_removed: boolean
-  native_app_state?: 'installed' | 'configured' | 'unknown'
-  family_controls?: 'authorized' | 'denied' | 'not_determined' | 'unknown'
-  enforcement?: 'active' | 'stale' | 'error' | 'unavailable' | 'unknown'
-  applied_policy_revision?: number
-  desired_policy_revision?: number
-  last_native_contact?: string | null
-  apns_registered?: boolean
 }
 interface IOSApp { bundle_id: string; name: string; version: string | null; captured_at: string }
 interface Alert { id: string; device_id: string; type: string; score: number }

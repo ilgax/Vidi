@@ -11,6 +11,6 @@ def include_object(
         table is not None
         and (
             str(table.name).startswith("ios_compliance_")
-            or str(table.name) == "vpn_recovery_requests"
+            or str(table.name) in {"vpn_recovery_requests", "ios_native_clients"}
         )
     )

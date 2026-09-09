@@ -22,28 +22,21 @@ import (
 // response. All values are server-derived; nothing here reads student
 // identifiers or cellular information.
 type iosDeviceStatus struct {
-	MdmState              string           `json:"mdm_state"`
-	LastMdmContact        *time.Time       `json:"last_mdm_contact"`
-	OsVersion             *string          `json:"os_version,omitempty"`
-	Model                 *string          `json:"model,omitempty"`
-	BatteryLevel          *float64         `json:"battery_level,omitempty"`
-	AvailableStorage      any              `json:"available_storage,omitempty"`
-	Profiles              []profileSummary `json:"profiles,omitempty"`
-	InventoryTimestamp    *time.Time       `json:"inventory_timestamp,omitempty"`
-	InstalledAppsAt       *time.Time       `json:"installed_apps_timestamp,omitempty"`
-	InventoryState        string           `json:"inventory_state"`
-	ProfilesState         string           `json:"profiles_state"`
-	AppsState             string           `json:"apps_state"`
-	DNSState              string           `json:"dns_state"`
-	DNSLastActivity       *time.Time       `json:"dns_last_activity,omitempty"`
-	ManagementRemoved     bool             `json:"management_removed"`
-	NativeAppState        string           `json:"native_app_state"`
-	FamilyControls        string           `json:"family_controls_status"`
-	Enforcement           string           `json:"enforcement_status"`
-	AppliedPolicyRevision int64            `json:"applied_policy_revision"`
-	DesiredPolicyRevision int64            `json:"desired_policy_revision"`
-	LastNativeContact     *time.Time       `json:"last_native_contact,omitempty"`
-	APNsRegistered        bool             `json:"apns_registered"`
+	MdmState           string           `json:"mdm_state"`
+	LastMdmContact     *time.Time       `json:"last_mdm_contact"`
+	OsVersion          *string          `json:"os_version,omitempty"`
+	Model              *string          `json:"model,omitempty"`
+	BatteryLevel       *float64         `json:"battery_level,omitempty"`
+	AvailableStorage   any              `json:"available_storage,omitempty"`
+	Profiles           []profileSummary `json:"profiles,omitempty"`
+	InventoryTimestamp *time.Time       `json:"inventory_timestamp,omitempty"`
+	InstalledAppsAt    *time.Time       `json:"installed_apps_timestamp,omitempty"`
+	InventoryState     string           `json:"inventory_state"`
+	ProfilesState      string           `json:"profiles_state"`
+	AppsState          string           `json:"apps_state"`
+	DNSState           string           `json:"dns_state"`
+	DNSLastActivity    *time.Time       `json:"dns_last_activity,omitempty"`
+	ManagementRemoved  bool             `json:"management_removed"`
 }
 
 // attachIOSStatus fills ios fields from the persisted inventory/profiles for
@@ -59,9 +52,6 @@ func attachIOSStatus(ctx context.Context, d *deviceResponse) {
 		ProfilesState:  "not_requested",
 		AppsState:      "not_requested",
 		DNSState:       "not_requested",
-		NativeAppState: "unknown",
-		FamilyControls: "unknown",
-		Enforcement:    "unknown",
 	}
 	if fields, capturedAt, err := loadInventoryFields(ctx, deviceID); err == nil {
 		ios.InventoryTimestamp = capturedAt

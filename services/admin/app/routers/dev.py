@@ -298,16 +298,6 @@ def _activity_from_http(event: AuditEvent) -> ActivityItem:
             "ios_reconciled",
             "Reconciled iOS management profiles",
         )
-    elif "/ios/native-app/install" in path:
-        activity_type, description = (
-            "ios_app_installed",
-            "Requested iOS Vidi app installation",
-        )
-    elif "/ios/native-app/rotate-credential" in path:
-        activity_type, description = (
-            "ios_credential_rotated",
-            "Rotated the iOS native-app credential",
-        )
     elif path.endswith("/screen-time/requests"):
         activity_type, description = (
             "screen_time_requested",

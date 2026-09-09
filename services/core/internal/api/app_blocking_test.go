@@ -151,7 +151,6 @@ func TestValidateAppBlockRuleRequestCalculatesTemporaryExpiryFromDuration(t *tes
 
 func TestValidateAppBlockRuleRequest_SeparatesIOSBundleIDsAndPhaseOneRules(t *testing.T) {
 	now := time.Date(2026, 8, 14, 10, 0, 0, 0, time.UTC)
-	t.Setenv("IOS_NATIVE_APP_BUNDLE_ID", "com.vidi.native")
 	duration := int64(30)
 	identifier, config, err := validateAppBlockRuleRequest(appBlockRuleRequest{
 		Platform:                 appBlockIOS,
@@ -181,26 +180,6 @@ func TestValidateAppBlockRuleRequest_SeparatesIOSBundleIDsAndPhaseOneRules(t *te
 	}, now)
 	assert.NoError(t, err)
 	assert.Equal(t, []string{appBlockAlways, appBlockTemporary}, appBlockSupportedRuleTypes(appBlockIOS))
-	for _, protected := range []string{"dev.ilgax.vidi", "DEV.ILGAX.VIDI", "com.vidi.native"} {
-		_, _, err := validateAppBlockRuleRequest(appBlockRuleRequest{
-			Platform:    appBlockIOS,
-			PackageName: protected,
-			RuleType:    appBlockAlways,
-			Mode:        appBlockConfigured,
-		}, now)
-		assert.Error(t, err, "protected iOS bundle %q must be rejected", protected)
-	}
-}
-
-func TestResolveAppBlockPolicyForPlatformFiltersProtectedIOSBundleIDs(t *testing.T) {
-	t.Setenv("IOS_NATIVE_APP_BUNDLE_ID", "com.vidi.native")
-	policy := resolveAppBlockPolicyForPlatform(7, appBlockIOS, "UTC", []appBlockRuleRecord{
-		{PackageName: "dev.ilgax.vidi", RuleType: appBlockAlways, Mode: appBlockConfigured, Level: 1},
-		{PackageName: "com.vidi.native", RuleType: appBlockAlways, Mode: appBlockConfigured, Level: 1},
-		{PackageName: "com.example.student", RuleType: appBlockAlways, Mode: appBlockConfigured, Level: 1},
-	})
-	require.Len(t, policy.Apps, 1)
-	assert.Equal(t, "com.example.student", policy.Apps[0].PackageName)
 }
 
 func TestV267_IOSRejectsUnsupportedRuleTypesForEveryMode(t *testing.T) {

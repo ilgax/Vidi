@@ -698,35 +698,6 @@
       "private_relay_attempt_detected_previously": "Daha önce deneme algılandı",
       "private_relay_no_attempt_detected": "Deneme algılanmadı",
       "private_relay_last_detected": "Son algılama: {time}",
-      "native_app": "Yerel uygulama engellemesi",
-      "family_controls": "Aile Denetimleri",
-      "enforcement": "Uygulama durumu",
-      "applied_policy_revision": "Uygulanan politika sürümü",
-      "desired_policy_revision": "İstenen politika sürümü",
-      "last_native_contact": "Son yerel uygulama teması",
-      "apns_registration": "APNs kaydı",
-      "native_app_states": {
-        "installed": "Yüklü",
-        "configured": "Yapılandırıldı; temas bekleniyor",
-        "unknown": "Yapılandırılmadı"
-      },
-      "family_controls_states": {
-        "authorized": "Yetkilendirildi",
-        "denied": "Reddedildi",
-        "not_determined": "Belirlenmedi",
-        "unknown": "Bilinmiyor"
-      },
-      "enforcement_states": {
-        "active": "Etkin",
-        "stale": "Politika bekliyor",
-        "error": "Hata",
-        "unavailable": "Kullanılamıyor",
-        "unknown": "Bilinmiyor"
-      },
-      "apns_states": {
-        "registered": "Kayıtlı",
-        "unregistered": "Kayıtlı değil"
-      },
       "states_by_field": {
         "not_requested": "İstenmedi",
         "pending": "Bekliyor",

@@ -122,66 +122,6 @@ class MdmInstalledApp(Base):
     )
 
 
-class IOSNativeClient(Base):
-    __tablename__ = "ios_native_clients"
-
-    # Core owns the DDL for this one-to-one native-client binding. Admin declares
-    # the table so Alembic metadata stays aligned without taking ownership.
-    device_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("devices.id", ondelete="CASCADE"),
-        primary_key=True,
-    )
-    credential_hash: Mapped[str | None] = mapped_column(
-        Text, unique=True, nullable=True
-    )
-    pending_credential_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
-    pending_credential_rotated_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    pending_credential_command_uuid: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
-    previous_credential_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
-    previous_credential_expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    credential_rotated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=func.now()
-    )
-    credential_revoked_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    apns_token: Mapped[str | None] = mapped_column(Text, nullable=True)
-    client_version: Mapped[str | None] = mapped_column(Text, nullable=True)
-    family_controls_status: Mapped[str] = mapped_column(
-        Text, nullable=False, default="unknown", server_default=text("'unknown'")
-    )
-    enforcement_status: Mapped[str] = mapped_column(
-        Text, nullable=False, default="unknown", server_default=text("'unknown'")
-    )
-    desired_policy_revision: Mapped[int] = mapped_column(
-        BigInteger, nullable=False, default=0, server_default=text("0")
-    )
-    applied_policy_revision: Mapped[int] = mapped_column(
-        BigInteger, nullable=False, default=0, server_default=text("0")
-    )
-    last_native_contact: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    last_policy_sync: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    last_apply_result: Mapped[str | None] = mapped_column(Text, nullable=True)
-    last_error_code: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=func.now()
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=func.now()
-    )
-
-
 class RepairToken(Base):
     __tablename__ = "repair_tokens"
 
