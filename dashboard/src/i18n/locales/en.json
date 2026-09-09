@@ -1,10 +1,52 @@
 {
+  "console": {
+    "console": "CONSOLE",
+    "workspace": "Workspace",
+    "workspace_initial": "W",
+    "operations": "Operations",
+    "overview": "Overview",
+    "backups": "Backups",
+    "navigation": "Main navigation",
+    "control_center": "Your control center",
+    "jump_to": "Go to…",
+    "search_pages": "Search pages…",
+    "pages": "Navigate to",
+    "no_pages": "No pages found. Try a different search.",
+    "keyboard_hint": "Tab to navigate · Enter to open · Esc to close",
+    "skip_content": "Skip to content",
+    "device_details": "Device details",
+    "student_details": "Student details",
+    "workspace_at_a_glance": "WORKSPACE AT A GLANCE",
+    "overview_description": "A clear view of your devices, network, and what needs attention.",
+    "manage_students": "Manage students",
+    "enroll_device": "Enroll a device",
+    "student_directory": "View student directory",
+    "across_workspace": "Across your workspace",
+    "open_attention": "Open the attention queue",
+    "dns_queries": "DNS queries",
+    "priority_queue": "PRIORITY QUEUE",
+    "all_caught_up": "All caught up",
+    "review_alerts": "Review alerts",
+    "people_and_devices": "PEOPLE & DEVICES",
+    "students_description": "Manage your students, organize groups, and explore their devices.",
+    "monitor_and_respond": "MONITOR & RESPOND",
+    "more_filters": "More filters",
+    "login_headline": "Clarity.\nControl.\nPeace of mind.",
+    "login_description": "Your students, devices, and network. One focused workspace to see what matters and act with confidence.",
+    "login_footer": "Built for a more focused learning environment.",
+    "welcome_back": "Welcome back",
+    "add_student": "Add student",
+    "connect_devices": "CONNECT DEVICES",
+    "enrollment_description": "Issue secure enrollment codes and bring devices into your workspace.",
+    "network_and_access": "NETWORK & ACCESS",
+    "controls_description": "Shape access with category policies, domain rules, and app controls."
+  },
   "nav": {
     "home": "Home",
     "alerts": "Alerts",
     "students": "Students",
     "blocks": "Blocks",
-    "tokens": "Tokens",
+    "tokens": "Enrollment",
     "teachers": "Teachers",
     "metrics": "Metrics",
     "impersonate": "Impersonate",
@@ -23,6 +65,8 @@
     "disconnected": "Disconnected",
     "close_navigation": "Close navigation",
     "open_navigation": "Open navigation",
+    "show_sidebar": "Show sidebar",
+    "hide_sidebar": "Hide sidebar",
     "switch_to_light": "Switch to light mode",
     "switch_to_dark": "Switch to dark mode",
     "notification_title": "Vidi",
@@ -175,7 +219,7 @@
       "breakdown_description": "Every blocked query is counted once by its primary category, manual rule, or other metadata.",
       "breakdown_chart_label": "Blocked DNS queries by category",
       "top_domains": "Top domains",
-      "top_domains_description": "Most queried domains in the selected range.",
+      "top_domains_description": "Most queried domains and their share of all queries in the selected range.",
       "manual": "Manual rule",
       "other": "Other",
       "active_filter": "Filtering live rows",
@@ -187,7 +231,7 @@
       "all_apps": "All apps",
       "percent": "Percent",
       "rank": "Rank",
-      "relative_volume": "Relative volume"
+      "percent_total": "% of total"
     },
     "alerts": {
       "title": "Recent Alerts",
@@ -887,7 +931,7 @@
   "tokens": {
     "detail": {
       "title": "Enrollment Token",
-      "view": "View details",
+      "view": "QR / link",
       "breadcrumbs": "Breadcrumbs",
       "success": "Device enrolled successfully",
       "success_help": "This token was used to enroll the device.",
@@ -911,8 +955,8 @@
       "paused": "Automatic checks have paused. Refresh to check enrollment and resume updates.",
       "refresh": "Refresh status"
     },
-    "title": "Enrollment Tokens",
-    "issue_btn": "+ Issue Token",
+    "title": "Enrollment",
+    "issue_btn": "Enroll a device",
     "filter_all": "All Statuses",
     "status": {
       "active": "Active",
@@ -1631,6 +1675,25 @@
       "failed": "Recovery failed — open Vidi on device",
       "repeated_interruptions": "VPN protection has been interrupted repeatedly",
       "possible_vpn_conflict": "Possible VPN conflict"
+    }
+  },
+  "refinement": {
+    "actions_for": "Actions for {name}",
+    "alert_controls": "Alert controls",
+    "student_sections": "Student sections",
+    "device_count": "{count} enrolled devices",
+    "last_activity": "Last activity {time}",
+    "protection_devices": "Protection & devices",
+    "view_devices": "View devices",
+    "manage_schedule": "Manage schedule",
+    "confirm_delete_schedule": "Delete this monitoring schedule?",
+    "effective_policy": "Effective: {mode}",
+    "tabs": {
+      "overview": "Overview",
+      "devices": "Devices",
+      "activity": "Activity",
+      "policies": "Policies",
+      "alerts": "Alerts"
     }
   }
 }

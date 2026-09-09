@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'vitest'
 import {
   buildDnsBreakdownGeometry,
+  buildDnsPieGeometry,
   deterministicSegmentKey,
   normalizeDnsBreakdown,
 } from './dnsBreakdownMath'
@@ -86,5 +87,24 @@ describe('DNS breakdown bar math', () => {
     expect(deterministicSegmentKey({kind: 'category', category_id: 'adult'})).toBe('category:adult')
     expect(deterministicSegmentKey({kind: 'manual'})).toBe('manual')
     expect(deterministicSegmentKey({kind: 'other'})).toBe('other')
+  })
+})
+
+describe('DNS pie geometry', () => {
+  it('closes a full circle with two arcs for a single category', () => {
+    const geometry = buildDnsPieGeometry([{kind: 'manual', count: 8}])
+    expect(geometry.total).toBe(8)
+    expect(geometry.items[0]?.path.match(/A100 100/g)).toHaveLength(2)
+    expect(geometry.items[0]?.selection).toEqual({kind: 'manual'})
+  })
+
+  it('builds contiguous proportional slices and preserves selection payloads', () => {
+    const geometry = buildDnsPieGeometry([{kind: 'category', category_id: 'social', count: 3}, {kind: 'other', count: 1}])
+    expect(geometry.items[0]?.path).toContain('A100 100 0 1 1')
+    expect(geometry.items[1]?.path).toContain('A100 100 0 0 1')
+    expect(geometry.items.map(slice => slice.percentage)).toEqual([.75, .25])
+    expect(geometry.items[0]?.selection).toEqual({kind: 'category', category_id: 'social'})
+    expect(geometry.items.every(slice => Number.isFinite(slice.offsetX) && Number.isFinite(slice.offsetY))).toBe(true)
+    expect(buildDnsPieGeometry([{kind: 'manual', count: 0}])).toEqual({total: 0, items: []})
   })
 })

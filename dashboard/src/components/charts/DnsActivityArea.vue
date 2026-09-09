@@ -1,5 +1,6 @@
 <template>
   <div
+    ref="chartContainer"
     class="relative"
     :data-reduced-motion="reducedMotion ? 'true' : 'false'"
   >
@@ -34,7 +35,7 @@
 
     <svg
       class="block h-60 w-full overflow-visible"
-      viewBox="0 0 760 236"
+      :viewBox="`0 0 ${chartWidth} 236`"
       role="group"
       :aria-labelledby="`${titleId} ${descriptionId}`"
     >
@@ -45,7 +46,7 @@
           v-for="tick in geometry.ticks"
           :key="`grid-${tick.value}`"
           x1="36"
-          x2="742"
+          :x2="chartWidth - 18"
           :y1="tick.y"
           :y2="tick.y"
           class="stroke-slate-200 dark:stroke-slate-700/70"
@@ -124,21 +125,21 @@
           :key="index"
           :x="geometry.points[index]?.x"
           y="224"
-          text-anchor="middle"
+          :text-anchor="index === 0 ? 'start' : index === activity.length - 1 ? 'end' : 'middle'"
           class="fill-slate-500 text-[10px] dark:fill-slate-400"
         >{{ formatTick(activity[index]?.start ?? '') }}</text>
       </g>
 
       <g v-else>
-        <rect x="36" y="18" width="706" height="186" rx="12" class="fill-slate-50 dark:fill-slate-800/35" />
-        <text x="389" y="115" text-anchor="middle" class="fill-slate-500 text-sm dark:fill-slate-400">{{ labels.empty }}</text>
+        <rect x="36" y="18" :width="chartWidth - 54" height="186" rx="8" class="fill-slate-50 dark:fill-slate-800/35" />
+        <text :x="chartWidth / 2" y="115" text-anchor="middle" class="fill-slate-500 text-xs dark:fill-slate-400">{{ labels.empty }}</text>
       </g>
 
       <g v-if="hasActivity && tooltipPoint" role="tooltip" data-testid="dns-activity-tooltip">
         <rect
           :x="tooltipX"
           :y="tooltipY"
-          width="220"
+          :width="tooltipWidth"
           height="42"
           rx="8"
           class="fill-slate-900/95 dark:fill-slate-950"
@@ -157,7 +158,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, ref} from 'vue'
+import {computed, ref, onMounted, onUnmounted} from 'vue'
 import {buildActivityGeometry} from './dnsChartMath'
 import type {DnsActivityPoint, DnsStatusFilter} from './types'
 import {useReducedMotion} from './useReducedMotion'
@@ -189,9 +190,20 @@ const titleId = `dns-activity-title-${instanceId}`
 const descriptionId = `dns-activity-description-${instanceId}`
 const reducedMotion = useReducedMotion()
 const tooltipIndex = ref<number | null>(null)
+const chartContainer = ref<HTMLElement>()
+const chartWidth = ref(760)
+let resizeObserver: ResizeObserver | undefined
+onMounted(() => {
+  if (!chartContainer.value) return
+  resizeObserver = new ResizeObserver(([entry]) => {
+    if (entry) chartWidth.value = Math.max(280, Math.round(entry.contentRect.width))
+  })
+  resizeObserver.observe(chartContainer.value)
+})
+onUnmounted(() => resizeObserver?.disconnect())
 
 const geometry = computed(() => buildActivityGeometry(props.activity, {
-  width: 760,
+  width: chartWidth.value,
   height: 236,
   left: 36,
   right: 18,
@@ -208,14 +220,15 @@ const activePointY = computed(() => {
   if (!tooltipPoint.value) return 0
   return activeSeries.value === 'blocked' ? tooltipPoint.value.blockedY : tooltipPoint.value.allowedY
 })
+const tooltipWidth = computed(() => Math.min(300, chartWidth.value - 44))
 const tooltipX = computed(() => {
   if (!tooltipPoint.value) return 0
-  return Math.min(522, Math.max(40, tooltipPoint.value.x - 110))
+  return Math.min(chartWidth.value - tooltipWidth.value - 18, Math.max(22, tooltipPoint.value.x - tooltipWidth.value / 2))
 })
 const tooltipY = computed(() => tooltipPoint.value ? Math.max(22, activePointY.value - 52) : 0)
 const tickIndexes = computed(() => {
   const count = geometry.value.points.length
-  if (count <= 7) return Array.from({length: count}, (_, index) => index)
+  if (count <= 7 && chartWidth.value >= 500) return Array.from({length: count}, (_, index) => index)
   return [...new Set([0, Math.floor((count - 1) / 2), count - 1])]
 })
 
@@ -229,9 +242,9 @@ function formatSeriesValue(value: number): string {
 
 function bucketHitWidth(index: number): number {
   const points = geometry.value.points
-  if (points.length <= 1) return 706
+  if (points.length <= 1) return chartWidth.value - 54
   const previous = points[index - 1]?.x ?? 36
-  const next = points[index + 1]?.x ?? 742
+  const next = points[index + 1]?.x ?? chartWidth.value - 18
   return Math.max(24, (next - previous) / 2)
 }
 

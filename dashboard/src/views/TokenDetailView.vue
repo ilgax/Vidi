@@ -19,7 +19,10 @@
     <template v-if="token && status">
       <div class="flex flex-wrap items-center justify-between gap-4">
         <h2 class="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">{{ $t('tokens.detail.title') }}</h2>
-        <span :class="status === 'active' ? 'badge-green' : status === 'used' ? 'badge-blue' : 'badge-gray'" aria-live="polite">{{ $t(`tokens.status.${status}`) }}</span>
+        <div class="flex items-center gap-3">
+          <span :class="status === 'active' ? 'badge-green' : status === 'used' ? 'badge-blue' : 'badge-gray'" aria-live="polite">{{ $t(`tokens.status.${status}`) }}</span>
+          <OverflowMenu :label="$t('refinement.actions_for', { name: studentName })" :items="[{ id: 'delete', label: $t('tokens.detail.delete'), destructive: true, disabled: deleting }]" @select="deleteToken" />
+        </div>
       </div>
 
       <section v-if="status === 'used'" role="status" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md shadow-sm p-6 space-y-3">
@@ -64,12 +67,12 @@
         <div><dt class="text-slate-500 dark:text-slate-400">{{ $t('tokens.columns.expires') }}</dt><dd class="text-slate-900 dark:text-slate-100">{{ fmtDate(token.expires_at) }}</dd></div>
         <div v-if="token.used_at"><dt class="text-slate-500 dark:text-slate-400">{{ $t('tokens.detail.used_at') }}</dt><dd class="text-slate-900 dark:text-slate-100">{{ fmtDate(token.used_at) }}</dd></div>
       </dl>
-      <button :disabled="deleting" class="text-sm font-medium text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 disabled:opacity-50" @click="deleteToken">{{ $t('tokens.detail.delete') }}</button>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
+import OverflowMenu from '../components/OverflowMenu.vue'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
