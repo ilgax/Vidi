@@ -69,11 +69,13 @@ def test_day3_operations_are_hermetic_and_wired_into_ci():
     runbook = (root / "docs" / "android-day3-hardening.md").read_text(encoding="utf-8")
 
     assert "mktemp -d" in rehearsal
-    assert (
-        "Deployment rollback rehearsal completed without contacting production."
-        in rehearsal
-    )
-    assert "deploy-rollback-rehearsal.sh" in release
-    assert "deploy-rollback-rehearsal.sh" in ci_workflow
+    # Check isolation, not the human-readable completion message: adding
+    # rollout scenarios must not break an unrelated Admin contract test.
+    assert 'cat >"$fake_bin/docker"' in rehearsal
+    assert 'PATH="$fake_bin:$PATH"' in rehearsal
+    assert ': >"$repo_dir/.env"' in rehearsal
+    assert 'bash "$repo_dir/deploy/production/deploy.sh"' in rehearsal
+    assert "bash scripts/tests/deploy-rollback-rehearsal.sh" in release
+    assert "bash scripts/tests/deploy-rollback-rehearsal.sh" in ci_workflow
     assert "Chrome Secure DNS" in runbook
     assert "does not contact production" in runbook
