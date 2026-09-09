@@ -110,6 +110,11 @@ jobs:
               - 'services/admin/**'
               - 'pyproject.toml'
               - '.pre-commit-config.yaml'
+              - 'deploy/**'
+              - 'scripts/**'
+              - 'docker-compose.yml'
+              - 'docker-compose.dev.yml'
+              - '.github/workflows/**'
             dashboard:
               - 'dashboard/**'
             android:
