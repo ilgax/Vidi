@@ -31,9 +31,16 @@
       <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
         <!-- Devices -->
         <section class="space-y-3">
-          <h2 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('student_detail.devices.title') }}</h2>
-          <div v-if="devices.length === 0" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('student_detail.devices.empty') }}</div>
-          <div v-else class="space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <h2 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('student_detail.devices.title') }}</h2>
+            <button v-if="devices.some(device => device.enrollment_status === 'enrolled')" class="btn-secondary" @click="showIssue = true">{{ $t('tokens.modal.issue.title') }}</button>
+          </div>
+          <div v-if="!devices.some(device => device.enrollment_status === 'enrolled')" class="bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center space-y-3">
+            <h3 class="font-semibold text-slate-900 dark:text-white">{{ $t('student_detail.devices.no_enrollment') }}</h3>
+            <p class="text-sm text-slate-500 dark:text-slate-400">{{ $t('student_detail.devices.enrollment_help') }}</p>
+            <button class="btn-primary" @click="showIssue = true">{{ $t('tokens.modal.issue.title') }}</button>
+          </div>
+          <div v-if="devices.length" class="space-y-3">
             <div
               v-for="d in devices"
               :key="d.id"
@@ -178,6 +185,8 @@
       <!-- Active Alerts -->
       <IncidentSummary :student-id="id" />
 
+      <IssueTokenDialog v-if="showIssue" :student-id="id" :student-name="studentName" @close="showIssue = false" />
+
       <!-- Add schedule modal -->
       <div v-if="showAddSchedule" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
         <div class="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-xl p-6 w-full max-w-sm space-y-5">
@@ -224,6 +233,7 @@
 
 <script setup lang="ts">
 import IncidentSummary from '../components/IncidentSummary.vue'
+import IssueTokenDialog from '../components/IssueTokenDialog.vue'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -300,6 +310,7 @@ const confirm = useConfirm()
 const { t } = useI18n()
 
 const loading = ref(true)
+const showIssue = ref(false)
 const student = ref<Student | null>(null)
 const devices = ref<Device[]>([])
 const schedules = ref<Schedule[]>([])
