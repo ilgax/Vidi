@@ -35,7 +35,8 @@
         <div v-for="i in 4" :key="i" class="skeleton h-28 w-full rounded-md"></div>
       </div>
       <div v-else class="policy-groups">
-        <section v-for="group in categoryGroups" :key="group" class="policy-group surface">
+        <div v-for="(column, index) in categoryColumns" :key="index" class="policy-column">
+        <section v-for="group in column" :key="group" class="policy-group surface">
           <div class="surface-heading"><h3>{{ $t(`blocks.categories.groups.${group.toLowerCase()}`) }}</h3><span class="text-slate-500">{{ categoriesByGroup[group]?.length }}</span></div>
           <article v-for="category in categoriesByGroup[group]" :key="category.id" class="policy-row">
             <div class="policy-name"><h4>{{ $t(`blocks.categories.names.${category.id}`) }}</h4><p>{{ category.dataset.domain_count.toLocaleString() }} {{ $t('blocks.categories.domains') }}</p>
@@ -49,6 +50,7 @@
             <button v-else type="button" role="switch" class="policy-switch" :aria-label="$t(`blocks.categories.names.${category.id}`)" :aria-checked="category.global_mode === 'on'" :disabled="categoryUpdating === category.id" @click="updateCategory(category, category.global_mode === 'on' ? 'off' : 'on')"><span /></button>
           </article>
         </section>
+        </div>
       </div>
     </template>
     <template v-else-if="tab === 'domains'">
@@ -115,7 +117,7 @@
 
 <script setup lang="ts">
 import OverflowMenu from '../components/OverflowMenu.vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useToast } from '../composables/useToast'
@@ -154,6 +156,22 @@ const categoriesByGroup = computed<Record<string, CategoryPolicy[]>>(() => {
   return grouped
 })
 const categoryGroups = computed(() => ['Security', 'Content', 'Social', 'Privacy'].filter(group => categoriesByGroup.value[group]?.length))
+const categoryColumnCount = ref(1)
+const categoryColumns = computed(() => Array.from({length: categoryColumnCount.value}, (_, column) =>
+  categoryGroups.value.filter((_, index) => index % categoryColumnCount.value === column),
+))
+let columnQueries: MediaQueryList[] = []
+function updateCategoryColumns() {
+  categoryColumnCount.value = 1 + columnQueries.filter(query => query.matches).length
+}
+onMounted(() => {
+  if (!window.matchMedia) return
+  // Match the policy grid breakpoints; each column stacks independently.
+  columnQueries = ['(min-width: 701px)', '(min-width: 1401px)'].map(query => window.matchMedia(query))
+  updateCategoryColumns()
+  columnQueries.forEach(query => query.addEventListener('change', updateCategoryColumns))
+})
+onUnmounted(() => columnQueries.forEach(query => query.removeEventListener('change', updateCategoryColumns)))
 
 async function load() {
   loading.value = true

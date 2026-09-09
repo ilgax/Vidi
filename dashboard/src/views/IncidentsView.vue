@@ -180,7 +180,7 @@
     <div v-else-if="!items.length" class="card p-10 text-center text-slate-500">
       {{ $t('incidents.empty') }}
     </div>
-    <div class="incident-list">
+    <div class="incident-list incident-list-separated">
       <IncidentRow v-for="i in items" :key="i.id" :incident="i" :system="system" :busy="busy" @open="open(i.id)" @acknowledge="acknowledge(i)" />
     </div>
     <div class="flex justify-between">

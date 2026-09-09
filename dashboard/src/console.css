@@ -211,6 +211,9 @@ a.overview-stat:hover { background: var(--surface-subtle); }
 .incident-row { padding: 18px 20px; border-left-width: 3px; }
 .incident-row + .incident-row { border-top: 1px solid var(--line); }
 .incident-row:hover { background: var(--surface-subtle); }
+.incident-list-separated { display: grid; gap: 10px; border: 0; border-radius: 0; overflow: visible; background: transparent; }
+.incident-list-separated > .incident-row { border-block: 1px solid var(--line); border-right: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.incident-list-separated > .incident-row:hover { background: var(--surface-subtle); }
 .incident-row h3 { letter-spacing: -.02em; }
 .incident-row .space-y-2 > :not(:last-child) { margin-bottom: 6px; }
 .incident-row .text-sm { font-size: 12px; }
@@ -369,6 +372,7 @@ a.overview-stat:hover { background: var(--surface-subtle); }
 .policy-scope > p { margin-top: 12px; }
 .policy-scope select { min-width: min(256px, 100%); width: 100%; }
 .policy-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; align-items: start; }
+.policy-column { display: grid; gap: 18px; min-width: 0; align-content: start; }
 .policy-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; border-top: 1px solid var(--line); }
 .policy-name { min-width: 0; }
 .policy-name h4 { font-size: 13px; font-weight: 550; }
