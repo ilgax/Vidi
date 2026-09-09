@@ -29,6 +29,14 @@ cat >"$fake_bin/flock" <<'EOF_FLOCK'
 exit 0
 EOF_FLOCK
 
+cat >"$fake_bin/timeout" <<'EOF_TIMEOUT'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == --signal=TERM && "$2" == --kill-after=10s ]]
+shift 3
+exec "$@"
+EOF_TIMEOUT
+
 cat >"$fake_bin/docker" <<'EOF_DOCKER'
 #!/usr/bin/env bash
 set -Eeuo pipefail
@@ -41,6 +49,10 @@ if [[ "$*" == *"jsonb_each"* || "$*" == *"system_settings"* || "$*" == *"to_json
 fi
 
 case "${1:-}" in
+  image)
+    echo observation-v1
+    exit 0
+    ;;
   create)
     echo "fake-backup-runtime-container"
     exit 0
@@ -92,7 +104,7 @@ case "$*" in
   *"exec -T postgres"*)
     cat "$REHEARSAL_DB_STATE"
     ;;
-  *"up -d --remove-orphans --wait --wait-timeout 180"*)
+  *"up -d --no-deps --remove-orphans --wait --wait-timeout 180 admin mdm core dns proxy"*)
     printf 'newrev\n' >"$REHEARSAL_DB_STATE"
     ;;
 esac
@@ -104,7 +116,7 @@ cat >"$fake_bin/sudo" <<'EOF_SUDO'
 exit 1
 EOF_SUDO
 
-chmod +x "$fake_bin/docker" "$fake_bin/flock" "$fake_bin/sudo"
+chmod +x "$fake_bin/docker" "$fake_bin/flock" "$fake_bin/sudo" "$fake_bin/timeout"
 
 # The legacy readiness variable is deliberately supplied here: deploy.sh must
 # ignore it because Android metadata is no longer part of application deploy.

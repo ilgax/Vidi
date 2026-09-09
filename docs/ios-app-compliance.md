@@ -241,20 +241,32 @@ continuing failed purpose active; all-purpose recovery retains normal stability.
    Missing active/retained versions fail startup; failed decryption pauses the
    affected enrollment with a safe diagnostic and bounded retries. Back up keys separately from
    encrypted database backups, with access limited to authorized operators.
-3. Run Admin's normal Alembic upgrade. **Drain older Core workers and stop old
-   NanoMDM writers before the clock/view upgrade**, including on installations
-   where the earlier feature view already exists. Rerun the existing mdm-init
-   service in NanoMDM's separate database. It appends the normalized timestamp
-   and clock marker to the existing five-column filtered view; reruns preserve
+3. Use the normal release `deploy/production/deploy.sh` path. It validates
+   Compose, records the live Admin revision, pulls application images and runs
+   the new Core image's `--compliance-preflight` before stopping any writers.
+   The preflight reuses the worker's JSON/base64/32-byte AES key validation and
+   exits before database initialization, telemetry or workers. It does not
+   generate keys; operators must retain every existing key version (startup
+   additionally checks versions referenced by retained enrollments).
+4. After certificate preparation, the script stops Core and NanoMDM and waits
+   for their containers to exit, ending the old PostgreSQL sessions. It starts
+   Admin separately and waits for its Alembic upgrade and health gate, then
+   runs the updated mdm-init to successful completion. Operator-issued stop
+   commands are not required. This boundary also applies when the earlier
+   feature view already exists: a role default cannot change an existing
+   writer session's timezone. In NanoMDM's separate database, init appends the
+   normalized timestamp and clock marker to the existing five-column filtered view; reruns preserve
    the marker. Reader permissions remain SELECT on that view and the existing
    `devices(id, identity_cert)` columns, with no raw commands/results/profiles,
    credentials or push-certificate access.
-4. Restart NanoMDM with the updated UTC writer DSN, then start updated Core and
-   expose the dashboard. Do not mix old writers/workers with the new contract.
+5. The script starts NanoMDM with the updated UTC writer DSN and waits for
+   health before starting Core and waiting for its health. It then reconciles
+   Admin, MDM, Core, DNS and proxy behind the complete application health gate,
+   without rerunning initializers or recreating PostgreSQL.
    Core applies both compliance ledger entries before its worker starts.
    Existing enrollments initialize automatically in bounded batches. The
    Alerts v2 cutover flag, legacy fences and delivery tables remain intact.
-5. Verify worker diagnostics, source progress and a small real-device cohort
+6. Verify worker diagnostics, source progress and a small real-device cohort
    before broader rollout. No production commands are part of automated tests.
 
 Ordinary developer views expose only the seed fingerprint. Reveal/regeneration
@@ -269,14 +281,30 @@ it. A dedicated actor-bound limiter permits six requests per minute with a
 burst of three per Core replica. Successful audits explicitly record the result
 without sensitive values.
 
-For rollback, drain new workers and revert Core/dashboard binaries while
-retaining additive schema, the UTC writer contract, clock marker and encryption
-keys. Do not run the earlier compliance projector against retained results: it
-uses acceptance time as observation time. Stop compliance workers until the
-corrected version is restored. Admin's epoch downgrade is
-intentionally nondestructive. Do not clear Alerts v2's cutover flag or recreate
-legacy writes. Reverting the feature stops compliance monitoring; existing DNS
-and MDM remain independent. Never remove keys to “reset” scheduling.
+Every later release/retry uses this same sequence. Shutdown allows 30 seconds;
+Admin/MDM/Core/stack health and each initializer have 180-second limits (a
+timed-out initializer is stopped explicitly). This is a bounded interruption,
+not zero downtime: DNS-backed functionality can be affected while Core is down.
+
+Rollback requires the previous release's Core image to carry
+`io.vidi.compliance-deployment-contract=observation-v1`. This release-bundle
+contract attests to immutable source observations, additive compliance/Alerts
+state and the worker-free preflight; it must never be added to older binaries.
+An absent/unavailable label, including on releases predating this deployment
+fix, means manual recovery after a cutover failure. No semver guess or execution
+of an unmarked image can establish compatibility. Deploy a corrected marked
+release through the same script; do not bypass the check with plain Compose.
+
+For a compatible previous release, rollback stops the cutover containers,
+restores the captured Admin revision if needed, completes the **new** mdm-init
+with writers stopped, then restores old application images with Admin, MDM,
+Core and full health gates. It retains the updated Compose UTC DSN, role default,
+clock marker, additive Core schema, keys, generations, source history and
+delivery receipts. Admin's epoch downgrade is intentionally nondestructive.
+If revision lookup/downgrade, initialization or rollback health fails, writers
+remain stopped and `.deploy/recovery-required` identifies the interrupted
+release. Keep all data and keys for manual recovery; never reset the marker,
+clear queues or remove Alerts v2's cutover fences to make old code start.
 
 ## Real-iPad acceptance (not performed by automated tests)
 

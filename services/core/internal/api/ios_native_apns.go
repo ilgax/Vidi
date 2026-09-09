@@ -281,9 +281,3 @@ func runNativeAPNSNudgePass(ctx context.Context, sender *nativeAPNSSender) error
 	}
 	return nil
 }
-
-func init() {
-	if err := StartNativeIOSPolicyNudges(context.Background()); err != nil {
-		slog.Warn("native iOS APNs policy nudges disabled by invalid configuration", "err", err)
-	}
-}

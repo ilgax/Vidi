@@ -32,6 +32,14 @@ type complianceKeys struct {
 	keys   map[string]cipher.AEAD
 }
 
+// ValidateIOSComplianceConfiguration shares the worker's cryptographic checks
+// without connecting to databases, generating seeds or starting background work.
+// Retained enrollment key versions are additionally checked at worker startup.
+func ValidateIOSComplianceConfiguration() error {
+	_, err := loadComplianceKeys()
+	return err
+}
+
 func loadComplianceKeys() (complianceKeys, error) {
 	var encoded map[string]string
 	active := os.Getenv("IOS_COMPLIANCE_ACTIVE_KEY")

@@ -10,6 +10,11 @@ RUN CGO_ENABLED=0 GOOS=linux go build -o vidi-core .
 
 FROM alpine:3.22
 
+# Release-bundle compatibility: immutable NanoMDM receipt observations, additive
+# compliance/Alerts state, and the worker-free --compliance-preflight command.
+# Do not apply this label to a release containing the earlier projector.
+LABEL io.vidi.compliance-deployment-contract="observation-v1"
+
 WORKDIR /app
 COPY --from=builder /app/vidi-core .
 
