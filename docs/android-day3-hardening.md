@@ -54,12 +54,12 @@ confirm the dashboard updates live before repairing it.
 For every individual failure:
 
 - the failed check becomes degraded in Vidi and the dashboard;
-- exactly one open `protection_degraded` alert exists for the device;
-- repeating check-ins while degraded does not create another protection alert;
-- an existing scoring alert may coexist and remains independent;
+- Alerts v2 observes reliable protection signals as separate typed incidents, using its per-type timing and confirmation rules;
+- repeated reports update the existing unresolved incident;
 - no automatic lock is triggered;
-- repairing every required check resolves the protection alert automatically,
-  and the dashboard removes it through the live event.
+- recovery resolves the incident according to its stability rule and updates the dashboard live.
+
+See [Alerts v2](alerts-v2.md) for the current severity, attention and notification policy.
 
 `unknown` VPN state and unreadable Private DNS state are intentionally
 degraded. Full-screen intent is `not_required` below the Android version that

@@ -58,7 +58,7 @@ func TestIOSDNSDiagnosticUsesStandardHTTPSHosts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if testA != "https://panel.umitylmz.com/dns-diagnostic/"+token+"/dns-query" {
+	if testA != "https://panel.example.com/dns-diagnostic/"+token+"/dns-query" {
 		t.Fatalf("Test A URL = %q", testA)
 	}
 	if strings.Contains(testA, ":4443") {
@@ -66,14 +66,14 @@ func TestIOSDNSDiagnosticUsesStandardHTTPSHosts(t *testing.T) {
 	}
 
 	oldMDMServerURL := mdmServerURL
-	mdmServerURL = "https://mdm.umitylmz.com"
+	mdmServerURL = "https://mdm.example.com"
 	t.Cleanup(func() { mdmServerURL = oldMDMServerURL })
 
 	testB, err := diagnosticDoHURL(token, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if testB != "https://mdm.umitylmz.com/dns-diagnostic/"+token+"/dns-query" {
+	if testB != "https://mdm.example.com/dns-diagnostic/"+token+"/dns-query" {
 		t.Fatalf("Test B URL = %q", testB)
 	}
 	if strings.Contains(testB, ":4443") {
@@ -96,5 +96,17 @@ func TestIOSDNSDiagnosticVariantsPreserveBaselineAndAddLifecycleExperiments(t *t
 	}
 	if iosDNSDiagnosticVariantC.Filename != "vidi-dns-diagnostic-c.mobileconfig" || iosDNSDiagnosticVariantD.Filename != "vidi-dns-diagnostic-d.mobileconfig" {
 		t.Fatalf("unexpected C/D filenames: %q %q", iosDNSDiagnosticVariantC.Filename, iosDNSDiagnosticVariantD.Filename)
+	}
+}
+
+func TestDiagnosticDoHURLUsesConfiguredPanelOrigin(t *testing.T) {
+	t.Setenv("FIX_ISSUE_PUBLIC_BASE", "https://school.example.org")
+	got, err := diagnosticDoHURL("capability", false)
+	if err != nil || got != "https://school.example.org/dns-diagnostic/capability/dns-query" {
+		t.Fatalf("diagnostic URL=%q err=%v", got, err)
+	}
+	t.Setenv("FIX_ISSUE_PUBLIC_BASE", "http://school.example.org")
+	if _, err = diagnosticDoHURL("capability", false); err == nil {
+		t.Fatal("insecure diagnostic origin accepted")
 	}
 }

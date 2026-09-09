@@ -214,7 +214,7 @@ def test_dashboard_and_android_debug_use_the_day2_gateway_only_in_development():
     assert "usePolling: env.VIDI_DEV_POLLING === 'true'" in vite
     assert 'VIDI_DEV_POLLING: "true"' in compose
     assert "http://10.0.2.2:8000/" in gradle
-    assert "https://panel.umitylmz.com/" in gradle
+    assert "https://panel.example.com/" in gradle
 
 
 def test_day45_dns_labels_and_status_badges_are_human_readable_and_spaced():

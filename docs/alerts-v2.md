@@ -1,6 +1,6 @@
 # Alerts v2
 
-Alerts v2 replaces score-driven alert rows with durable incidents. The repository-wide integration map is in [alerts-v2-audit.md](alerts-v2-audit.md). Android/iOS protection, mandatory updates, recovery mechanisms, enrollment, and the independent management/DNS device status calculations keep their existing behavior.
+Alerts v2 replaces score-driven alert rows with durable incidents. Android/iOS protection, mandatory updates, recovery mechanisms, enrollment, and the independent management/DNS device status calculations keep their existing behavior.
 
 ## Audience and presentation
 

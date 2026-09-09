@@ -17,8 +17,9 @@ concurrency:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME_PREFIX: ghcr.io/${{ github.repository_owner }}/vidi
-  PRODUCTION_PANEL_URL: https://panel.umitylmz.com
-  PRODUCTION_MDM_URL: https://mdm.umitylmz.com
+  PRODUCTION_PANEL_URL: ${{ vars.PRODUCTION_PANEL_URL }}
+  VIDI_API_BASE_URL: ${{ vars.PRODUCTION_PANEL_URL }}
+  PRODUCTION_MDM_URL: ${{ vars.PRODUCTION_MDM_URL }}
 
 jobs:
   verify-admin:
@@ -31,10 +32,25 @@ jobs:
         with:
           python-version: '3.13'
 
+      - name: Validate deployment origins
+        run: |
+          python - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+          for key in ("PRODUCTION_PANEL_URL", "PRODUCTION_MDM_URL"):
+              value = os.environ[key]
+              origin = urlsplit(value)
+              if (origin.scheme != "https" or not origin.hostname
+                  or origin.hostname == "example.com" or origin.hostname.endswith(".example.com")
+                  or origin.username or origin.password or origin.query or origin.fragment
+                  or origin.path not in ("", "/")):
+                  raise SystemExit(f"{key} must be an explicit HTTPS deployment origin")
+          PY
+
       - name: Verify Admin and deployment contracts
         working-directory: services/admin
         run: |
-          python -m pip install --requirement requirements.txt
+          python -m pip install --requirement requirements-dev.txt
           python -m pytest
 
   verify-go:
@@ -79,6 +95,14 @@ jobs:
 
       - name: Verify Dashboard
         working-directory: dashboard
+        env:
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ vars.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_VAPID_KEY: ${{ vars.VITE_FIREBASE_VAPID_KEY }}
         run: |
           npm ci
           npm run build
@@ -302,7 +326,7 @@ jobs:
           dex_dir="$(mktemp -d)"
           unzip -q "$apk" 'classes*.dex' -d "$dex_dir"
           test -n "$(find "$dex_dir" -type f -name 'classes*.dex' -print -quit)"
-          if ! grep -aFq -- 'https://panel.umitylmz.com/' "$dex_dir"/classes*.dex; then
+          if ! grep -aFq -- "${PRODUCTION_PANEL_URL%/}/" "$dex_dir"/classes*.dex; then
             echo "APK does not contain the production panel endpoint" >&2
             exit 1
           fi

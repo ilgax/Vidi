@@ -66,7 +66,7 @@ def check_mobileconfig_contract(body: bytes) -> str:
     )
     check(
         "MDM uses the configured endpoint",
-        mdm.get("ServerURL") == "https://mdm.umitylmz.com/mdm",
+        mdm.get("ServerURL") == "https://mdm.example.com/mdm",
     )
     expected_topic = os.getenv("MDM_PUSH_TOPIC", "").strip()
     check("MDM APNs topic is present", bool(mdm.get("Topic")))
@@ -80,7 +80,7 @@ def check_mobileconfig_contract(body: bytes) -> str:
     dns_settings = dns.get("DNSSettings", {})
     check(
         "managed DNS uses the MDM DoH endpoint",
-        dns_settings.get("ServerURL") == "https://mdm.umitylmz.com/dns-query",
+        dns_settings.get("ServerURL") == "https://mdm.example.com/dns-query",
     )
     check(
         "managed DNS references the PKCS#12 payload",
