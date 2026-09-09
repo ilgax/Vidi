@@ -76,6 +76,7 @@ func makeIncidentCatalog() map[string]IncidentType {
 		c.Wired = true
 		result[name] = c
 	}
+	result[runnerDiskPressure] = IncidentType{Type: runnerDiskPressure, Audience: "dev", Component: "system", Severity: "warning", AttentionAfter: 0, Stability: 0, Wired: true}
 	return result
 }
 

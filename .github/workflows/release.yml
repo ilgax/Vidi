@@ -138,6 +138,12 @@ jobs:
       - name: Verify shell and Compose contracts
         run: |
           : > .env
+          bash -n deploy/runner-maintenance.sh
+          bash -n deploy/runner-job-start.sh
+          bash -n deploy/install-runner-maintenance.sh
+          shellcheck deploy/runner-maintenance.sh deploy/runner-job-start.sh deploy/install-runner-maintenance.sh
+          systemd-analyze verify deploy/systemd/vidi-runner-maintenance.service deploy/systemd/vidi-runner-maintenance.timer
+          python3 scripts/tests/test_runner_maintenance.py -v
           bash -n services/mdm/init-db.sh
           bash -n scripts/backupctl
           bash -n scripts/backup-entrypoint.sh
