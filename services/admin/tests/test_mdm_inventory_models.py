@@ -2,7 +2,6 @@ from pathlib import Path
 
 from app.models import (
     Device,
-    IOSNativeClient,
     MdmCommand,
     MdmInstalledApp,
     MdmInventory,
@@ -15,7 +14,6 @@ from app.models import (
 def test_mdm_models_import_and_declare_tables() -> None:
     tables = {
         MdmCommand.__tablename__,
-        IOSNativeClient.__tablename__,
         MdmInventory.__tablename__,
         MdmProfile.__tablename__,
         MdmInstalledApp.__tablename__,
@@ -24,7 +22,6 @@ def test_mdm_models_import_and_declare_tables() -> None:
     }
     assert tables == {
         "mdm_commands",
-        "ios_native_clients",
         "mdm_inventory",
         "mdm_profiles",
         "mdm_installed_apps",
@@ -84,34 +81,6 @@ def test_device_tracks_management_readiness_separately_from_enrollment() -> None
     column = Device.__table__.columns["management_ready_at"]
     assert column.nullable is True
     assert column.type.timezone is True
-
-
-def test_ios_native_client_model_keeps_only_device_scoped_state() -> None:
-    columns = set(IOSNativeClient.__table__.columns.keys())
-    expected = {
-        "device_id",
-        "credential_hash",
-        "pending_credential_hash",
-        "pending_credential_rotated_at",
-        "pending_credential_command_uuid",
-        "previous_credential_hash",
-        "previous_credential_expires_at",
-        "credential_rotated_at",
-        "credential_revoked_at",
-        "apns_token",
-        "client_version",
-        "family_controls_status",
-        "enforcement_status",
-        "desired_policy_revision",
-        "applied_policy_revision",
-        "last_native_contact",
-        "last_policy_sync",
-        "last_apply_result",
-        "last_error_code",
-    }
-    assert expected <= columns
-    assert "credential" not in columns
-    assert IOSNativeClient.__table__.columns["credential_hash"].nullable is True
 
 
 def test_management_readiness_migration_backfills_legacy_ios_rows() -> None:

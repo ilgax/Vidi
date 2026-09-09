@@ -158,13 +158,6 @@ func RateLimitRepairToken(l Limiter) func(http.Handler) http.Handler {
 	return rateLimitMiddleware(l, repairTokenKey)
 }
 
-// RateLimitNativeCredential limits iOS native-client API calls by a hash of the
-// bearer capability. Invalid/missing credentials fall back to source IP so they
-// cannot bypass the limiter by varying malformed headers.
-func RateLimitNativeCredential(l Limiter) func(http.Handler) http.Handler {
-	return rateLimitMiddleware(l, nativeCredentialRateLimitKey)
-}
-
 // WithRateLimit wraps a handler with the given rate-limit middleware so it
 // can be passed directly as a chi route handler.
 func WithRateLimit(mw func(http.Handler) http.Handler, h http.HandlerFunc) http.HandlerFunc {

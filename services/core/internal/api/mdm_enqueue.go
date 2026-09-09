@@ -44,8 +44,6 @@ const (
 	CommandPurposeDeviceInformation = "ios:DeviceInformation"
 	CommandPurposeInstalledAppList  = "ios:InstalledAppList"
 	CommandPurposeDeviceLock        = "ios:DeviceLock"
-	CommandPurposeInstallNativeApp  = "ios:InstallNativeApp"
-	CommandPurposeNativeAppConfig   = "ios:NativeAppConfiguration"
 	// CommandPurposeInstallProfile is the generic purpose for InstallProfile
 	// commands without a dedicated purpose label; profile_identifier carries
 	// the dedup scope.
@@ -56,10 +54,6 @@ const (
 var cmdTerminalStates = map[string]bool{
 	CommandStateAcked:  true,
 	CommandStateFailed: true,
-}
-
-func cmdTerminalStatesList() []string {
-	return []string{CommandStateAcked, CommandStateFailed}
 }
 
 // commandStateSources defines the only legal source states for each update.
@@ -92,71 +86,6 @@ var pendingCommandStates = map[string]bool{
 var errCommandDuplicatePending = errors.New("an equivalent command is already pending")
 var errTransientNanoEnqueue = errors.New("transient NanoMDM enqueue failure")
 
-// nativeCredentialPurposes are the command purposes whose plist may carry the
-// plaintext native credential inside the managed-app Configuration dictionary.
-// Only these purposes are subject to terminal-state redaction (see Fix 2);
-// InstallProfile repair-token bodies and every other command plist are
-// intentionally left untouched.
-var nativeCredentialPurposes = map[string]bool{
-	CommandPurposeInstallNativeApp: true,
-	CommandPurposeNativeAppConfig:  true,
-}
-
-// redactNativeCredentialInPlist replaces the native_credential string value in
-// a credential-bearing command plist with a fixed placeholder. It uses the
-// narrow Vidi-owned `<key>native_credential</key>` marker so it can never
-// accidentally match another field or a repair token. The returned plist still
-// decodes as a plist and preserves every other field (device_id, server_url,
-// bundle identifier, timing, state metadata). It reports whether a credential
-// value was actually removed.
-func redactNativeCredentialInPlist(plistBody string) (string, bool) {
-	const marker = "<key>native_credential</key>"
-
-	idx := strings.Index(plistBody, marker)
-	if idx < 0 {
-		return plistBody, false
-	}
-	after := plistBody[idx+len(marker):]
-	start := strings.Index(after, "<string>")
-	if start < 0 {
-		return plistBody, false
-	}
-	value := after[start+len("<string>"):]
-	closeIdx := strings.Index(value, "</string>")
-	if closeIdx < 0 {
-		return plistBody, false
-	}
-	credential := value[:closeIdx]
-	if strings.TrimSpace(credential) == "" || credential == "REDACTED" {
-		return plistBody, false
-	}
-	valueStart := idx + len(marker) + start + len("<string>")
-	return plistBody[:valueStart] + "REDACTED" + plistBody[valueStart+closeIdx:], true
-}
-
-// scrubCredentialCommand redacts the plaintext native credential from a
-// retained terminal command row. It is called only after the command has
-// durably reached acknowledged or failed, using the command row already held by
-// the caller (so no extra primary-key lookup is needed). It is idempotent and
-// narrow: it only touches native credential-bearing purposes, so non-secret
-// command debugging and repair-token recovery are unchanged.
-func scrubCredentialCommand(ctx context.Context, cmdUUID uuid.UUID, purpose, plistBody string) error {
-	if !nativeCredentialPurposes[purpose] {
-		return nil
-	}
-	redacted, changed := redactNativeCredentialInPlist(plistBody)
-	if !changed {
-		return nil
-	}
-	if _, err := dbForContext(ctx).Exec(ctx,
-		`UPDATE mdm_commands SET plist = $2 WHERE command_uuid = $1 AND state = ANY($3::text[])`,
-		cmdUUID, redacted, cmdTerminalStatesList(),
-	); err != nil {
-		return err
-	}
-	return nil
-}
-
 // enqueueCommandPlists sends commandBytes to NanoMDM's enqueue API and records
 // the outcome in mdm_commands. For multi-command batches (e.g. install +
 // push) each plist is enqueued and tracked separately.
@@ -173,7 +102,7 @@ func enqueueCommandPlists(ctx context.Context, deviceID uuid.UUID, enrollmentID 
 		}
 		outcome, err := nanoEnqueueRaw(ctx, enrollmentID, plist)
 		if err != nil {
-			_ = markCommandFailed(ctx, cmdUUID, purpose, string(plist), err.Error())
+			_ = markCommandFailed(ctx, cmdUUID, err.Error())
 			slog.Error("mdm command enqueue failed", "device_id", deviceID, "enrollment_id", enrollmentID, "purpose", purpose, "request_type", requestType, "command_uuid", cmdUUID, "status", "failed", "err", err)
 			return nil, err
 		}
@@ -289,14 +218,9 @@ func insertQueuedCommandWithExecutor(
 	return mdmCommandResult{CommandUUID: cmdUUID, RequestType: requestType}, nil
 }
 
-// markCommandFailed records enqueue or delivery failure info. It accepts the
-// command's purpose and plist body so it can scrub a credential-bearing
-// command without an extra lookup.
-func markCommandFailed(ctx context.Context, cmdUUID uuid.UUID, purpose, plistBody, message string) error {
-	if err := updateCommandState(ctx, cmdUUID, CommandStateFailed, message); err != nil {
-		return err
-	}
-	return scrubCredentialCommand(ctx, cmdUUID, purpose, plistBody)
+// markCommandFailed records enqueue or delivery failure info.
+func markCommandFailed(ctx context.Context, cmdUUID uuid.UUID, message string) error {
+	return updateCommandState(ctx, cmdUUID, CommandStateFailed, message)
 }
 
 func updateCommandState(ctx context.Context, cmdUUID uuid.UUID, state, message string) error {

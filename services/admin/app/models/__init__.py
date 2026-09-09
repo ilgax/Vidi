@@ -15,7 +15,6 @@ from app.models.ios_compliance import (
     IOSComplianceScan,
 )
 from app.models.mdm import (
-    IOSNativeClient,
     MdmCommand,
     MdmInstalledApp,
     MdmInventory,
@@ -46,7 +45,6 @@ __all__ = [
     "IOSComplianceApp",
     "IOSComplianceEnrollment",
     "IOSComplianceScan",
-    "IOSNativeClient",
     "MdmCommand",
     "MdmInstalledApp",
     "MdmInventory",

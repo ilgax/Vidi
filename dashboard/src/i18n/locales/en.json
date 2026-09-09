@@ -698,35 +698,6 @@
       "private_relay_attempt_detected_previously": "Attempt detected previously",
       "private_relay_no_attempt_detected": "No attempt detected",
       "private_relay_last_detected": "Last detected: {time}",
-      "native_app": "Native enforcement app",
-      "family_controls": "Family Controls",
-      "enforcement": "Enforcement",
-      "applied_policy_revision": "Applied policy revision",
-      "desired_policy_revision": "Desired policy revision",
-      "last_native_contact": "Last native app contact",
-      "apns_registration": "APNs registration",
-      "native_app_states": {
-        "installed": "Installed",
-        "configured": "Configured; waiting for contact",
-        "unknown": "Not configured"
-      },
-      "family_controls_states": {
-        "authorized": "Authorized",
-        "denied": "Denied",
-        "not_determined": "Not determined",
-        "unknown": "Unknown"
-      },
-      "enforcement_states": {
-        "active": "Active",
-        "stale": "Policy pending",
-        "error": "Error",
-        "unavailable": "Unavailable",
-        "unknown": "Unknown"
-      },
-      "apns_states": {
-        "registered": "Registered",
-        "unregistered": "Not registered"
-      },
       "states_by_field": {
         "not_requested": "Not requested",
         "pending": "Pending",

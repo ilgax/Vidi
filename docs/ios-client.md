@@ -11,12 +11,6 @@ iOS detects reported installed prohibited apps; it does not prevent launches
 or establish usage. See [App compliance](ios-app-compliance.md) for scheduling,
 visibility, deployment, secret controls and real-iPad acceptance.
 
-The native Swift/Xcode companion and its macOS CI job have been retired and
-removed. Profile-based enrollment continues through MDM/APNs. Server-side
-native APIs, credential handling and stored state remain for compatibility
-with historical installations; their descriptions below do not imply that
-this repository builds or distributes a native app. See §11.
-
 The current production client baseline consists of:
 
 1. a manually installed enrollment `.mobileconfig` (the bootstrap profile),
@@ -45,7 +39,7 @@ from `GET /api/mdm/profile/{token}`. It contains:
   because NanoMDM authenticates with the `-cert-header` X-Ssl-Client-Cert
   flow),
 - `com.apple.dnsSettings.managed` — Vidi's managed DoH configuration
-  (DNSProtocol HTTPS, `ServerURL=https://mdm.umitylmz.com/dns-query`, and
+  (DNSProtocol HTTPS, `ServerURL=https://mdm.example.com/dns-query`, and
   `PayloadCertificateUUID` referencing the same PKCS#12 payload; it has no
   custom `ServerName`, `HTTPExtraHeaders`, or device token),
 - `com.apple.security.pkcs12` — the Vidi device identity (a PKCS#12 with a
@@ -67,7 +61,7 @@ restrictions) goes into the bootstrap profile.
 `ProhibitDisablement` is **not** set anywhere — it requires supervision and
 Vidi supports ordinary unsupervised profile-based Device Enrollment only.
 
-The production `mdm.umitylmz.com/dns-query` route forwards verified client
+The production `mdm.example.com/dns-query` route forwards verified client
 certificate material to DNS. DNS authorizes the certificate Common Name as the
 device UUID and also retains the existing signed `X-Device-ID` path for Android
 clients. It accepts both RFC 8484 POST `application/dns-message` and GET
@@ -138,9 +132,7 @@ and only transient NanoMDM transport/status errors are retried. A
 check-in; a `command_error` fails the command.
 
 Supported commands: `InstallProfile`, `RemoveProfile`, `ProfileList`,
-`DeviceInformation`, `InstalledApplicationList`, `DeviceLock`, and (only when
-the optional native-app settings are fully configured) trusted
-`InstallApplication` and `Settings` / `ApplicationConfiguration` commands.
+`DeviceInformation`, `InstalledApplicationList`, and `DeviceLock`.
 
 ## 5. Command/inventory storage
 
@@ -165,75 +157,6 @@ migration ledger `publish_schema_migrations`):
   Command bodies are sensitive server-side data, are not public API output,
   and are never logged.
 - `repair_jobs` — the Fix Issue workflow state machine.
-- `ios_native_clients` — one Core-owned row per configured native app:
-  SHA-256 hashes of the current, pending, and short-lived previous device
-  credential, native contact/status/revision state, and an optional APNs
-  token. It never stores a plaintext native credential and no teacher/dashboard
-  response includes a credential hash or command configuration secret. See
-  §5.1 for the staged-credential lifecycle and the treatment of the plaintext
-  that exists transiently in MDM command bodies.
-
-### 5.1 Native credential lifecycle and secret storage
-
-The native per-device credential is staged, not replaced in place, so a delayed
-or failed MDM delivery can never strand a running client. The lifecycle is:
-
-1. **current** — one hash stored in `ios_native_clients.credential_hash`,
-   authoritative for authentication.
-2. **pending delivery** — `rotateIOSNativeCredential` generates a new random
-   value and stores *only its hash* in `pending_credential_hash`, leaving the
-   current hash untouched. The raw value exists only in the trusted MDM
-   `InstallApplication` / `ApplicationConfiguration` command body queued to
-   deliver it.
-3. **pending possession proof** — the command is delivered through NanoMDM.
-   NanoMDM accepting the enqueue does **not** mark the credential delivered.
-4. **promoted** — the native app authenticates with the pending credential;
-   Core atomically (under an advisory lock) moves `pending_credential_hash`
-   into `credential_hash` and clears the pending slot.
-5. **previous grace** — on promotion, the prior current hash moves into
-   `previous_credential_hash` with a short `previous_credential_expires_at`
-   grace so an already-running app that still holds the old value is not
-   stranded mid-rotation.
-
-A failed or NotNow command leaves the current credential valid; a replacement
-can be staged again through the explicit teacher rotation action. Pending
-credentials are always scoped to the same device and never authenticate a
-different device; a removed device fails closed regardless of whether it still
-holds a copied credential.
-
-A device holds at most one active pending credential. If a pending credential
-already exists (for example, the MDM command has been delivered but the app has
-not yet authenticated with it), a further rotation is refused and reported as
-already pending rather than overwriting the existing pending credential. This
-guarantees a delivered credential can never be silently replaced by a newer
-one that has not yet reached the device.
-
-A pending credential is cleared (leaving the current credential untouched) only
-on one of three conditions: the associated credential-bearing MDM command
-terminally fails, the enqueue itself fails immediately with no usable delivery,
-or the app proves possession and the credential is promoted to current. An
-`Acknowledged` or `NotNow` outcome keeps the pending credential in place, so the
-credential is never cleared merely because the device briefly delayed applying
-it. Command association is tied to the exact pending credential hash, and a
-terminal failure only clears the pending credential whose associated command
-UUID matches, so a stale/old failed command cannot clear a newer pending
-credential.
-
-**Secret storage is accurate, not "hash only".** Identity tables store hashes,
-but the plaintext credential necessarily exists transiently inside the
-credential-bearing MDM command body (`native_credential` key). When that
-command reaches a terminal state (`acknowledged` or `failed`), Core
-scrubs/redacts the plaintext value from the retained `mdm_commands.plist`,
-replacing it with a fixed placeholder while preserving command UUID, device ID,
-request type, purpose, state, timing, and bundle-identifier metadata. This
-redaction is applied narrowly to native credential-bearing commands only; the
-InstallProfile repair-token body and every other command plist are left
-untouched.
-
-The SQLAlchemy models in `services/admin/app/models/mdm.py` mirror these
-tables so Admin tooling and Alembic autogenerate never drift; Core remains
-the DDL owner.
-
 ## 6. Webhook response handling
 
 NanoMDM v0.9.0 posts `mdm.Connect` events with `acknowledge_event`
@@ -268,7 +191,7 @@ clearing stored inventory. RemoveProfile uses `Identifier` with
 The Fix Issue page is reached at
 
 ```
-https://panel.umitylmz.com/fix-issue/<repair-token>
+https://panel.example.com/fix-issue/<repair-token>
 ```
 
 Opening it never triggers MDM traffic. The page opens on the Checking state
@@ -329,8 +252,7 @@ The device detail response carries an `ios` object with:
   current/missing/outdated/unknown),
 - `inventory_timestamp`, `installed_apps_timestamp`.
 - App compliance is read separately at `GET /api/teacher/devices/{id}/ios/compliance`,
-  with source timestamps, per-app observations and freshness. Dormant native
-  telemetry is not a required health dimension.
+  with source timestamps, per-app observations and freshness.
 
 Actions (teacher-owned, via the existing ownership checks):
 
@@ -342,44 +264,21 @@ Actions (teacher-owned, via the existing ownership checks):
   profiles and enqueue installs,
 - `GET /api/teacher/devices/{id}/ios/apps` — stored app inventory (never
   exposed across teachers).
-- `POST /api/teacher/devices/{id}/ios/native-app/install` — enqueue only the
-  trusted Vidi `InstallApplication` builder for a configured native app.
-- `POST /api/teacher/devices/{id}/ios/native-app/rotate-credential` — stage a
-  new per-device capability and enqueue only the trusted application
-  configuration builder. The current credential stays valid until the app
-  proves possession of the new one; the raw capability is present only in the
-  sensitive MDM command body needed to deliver it, and that body is redacted
-  once the command reaches a terminal state.
-
 Teachers cannot submit arbitrary MDM plists or profiles.
-
-## 11. Retired native companion
-
-The native client source, Xcode project, entitlements, privacy manifest and
-native unit tests formerly under `ios/` have been removed. CI no longer has a
-native iOS scope or macOS build/test job. There is no native release or
-provisioning checklist to complete from this repository.
-
-Existing Core compatibility routes, native credential lifecycle and redaction,
-APNs registration/provider handling, and historical database rows are retained.
-Removing the client does not rotate credentials, change enrollment generations,
-remove MDM profiles or alter managed DNS. Leave the optional native application
-settings blank for profile-only enrollment. The security and storage contracts
-above document retained server behavior, not current native app availability.
 
 ## 12. Manual first-enrollment test
 
 Requirements: a real iPhone on iOS 16+ or iPad on iPadOS 16+ with no MDM
 profile, a push certificate installed in NanoMDM (`PUT /v1/pushcert`), `MDM_PUSH_TOPIC` set,
 and the CA certificate trusted by the device (serve the CA via
-`https://panel.umitylmz.com/vidi_ca.crt` and install it as a trust profile,
+`https://panel.example.com/vidi_ca.crt` and install it as a trust profile,
 or use the development setup with the development CA).
 
 1. Create a student + **new** enrollment token in the dashboard (especially
    after the Legacy PKCS#12 compatibility fix; old unused tokens may retain a
    cached Modern-encoded identity).
 2. On the device, open Safari at
-   `https://panel.umitylmz.com/api/mdm/profile/{token}`.
+   `https://panel.example.com/api/mdm/profile/{token}`.
 3. Install and trust the Vidi profile. The device performs Authenticate and
    TokenUpdate; Vidi's webhook creates the device row and enqueues the
    DeviceInformation / ProfileList bootstrap reports.
@@ -401,7 +300,7 @@ or use the development setup with the development CA).
 
 - Settings → General → VPN & Device Management → Remove Management (enter
   the device passcode). The webhook marks the device `removed` and creates
-  the `removed` alert; the dashboard shows the alert and `ios.mdm_state =
+  the confirmed `mdm_removed` incident; the dashboard shows the incident and `ios.mdm_state =
   removed`.
 
 ## 13. Environment
@@ -415,11 +314,5 @@ Deployment configuration used by the iOS client:
 - `NANOMDM_API_URL`, `NANOMDM_API_KEY` — NanoMDM management API (server-side
   only).
 - `NANOMDM_WEBHOOK_KEY` — webhook HMAC shared secret (fail-closed).
-- `FIX_ISSUE_PUBLIC_BASE` (optional) — default
-  `https://panel.umitylmz.com`; set to the dev gateway URL in development so
-  the Fix Issue URL points at the local stack.
-- `IOS_NATIVE_APP_STORE_ID`, `IOS_NATIVE_APP_BUNDLE_ID` (optional, together)
-  — retained for historical native installations; leave both blank for
-  profile-only enrollment. The native client is retired.
-- `IOS_NATIVE_API_BASE` (optional) — public HTTPS Core API base placed in the
-  app's managed configuration; defaults to `MDM_SERVER_URL` when omitted.
+- `FIX_ISSUE_PUBLIC_BASE` (optional) — public HTTPS panel origin for developer
+  DNS diagnostics; Compose defaults it from `PANEL_DOMAIN`.

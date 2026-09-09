@@ -39,3 +39,15 @@ def test_core_owned_compliance_metadata_and_indexes() -> None:
     assert IOSComplianceScan.c.observed_at.type.timezone
     assert IOSComplianceEnrollment.c.required_at.nullable
     assert IOSComplianceEnrollment.c.required_at.type.timezone
+
+
+def test_retired_native_table_is_not_dropped_by_autogeneration() -> None:
+    from sqlalchemy import Column, MetaData, Table, Text
+
+    historical = Table(
+        "ios_native_clients", MetaData(), Column("credential_hash", Text)
+    )
+    assert not include_object(historical, historical.name, "table", True, None)
+    assert not include_object(
+        historical.c.credential_hash, "credential_hash", "column", True, None
+    )
