@@ -19,7 +19,6 @@ import (
 
 const (
 	userSwitchAlertType       = "android_user_switch"
-	userSwitchAlertScore      = 4
 	maxUserSwitchEvents       = 10
 	maxUserSwitchDroppedCount = int64(1<<31 - 1)
 	maxUserSwitchDurationMS   = int64((3650 * 24 * time.Hour) / time.Millisecond)
@@ -62,7 +61,6 @@ type userSwitchSummary struct {
 type userSwitchPersistenceResult struct {
 	Ack             UserSwitchAck
 	Summary         userSwitchSummary
-	AlertID         *uuid.UUID
 	MaterialChanged bool
 }
 
@@ -367,25 +365,6 @@ func persistUserSwitchData(
 			return err
 		}
 
-		if newSwitch && !incidentsActive.Load() {
-			alertID := uuid.New()
-			alertErr := exec.QueryRow(ctx,
-				`INSERT INTO alerts (id, device_id, type, score, triggered_at, acknowledged)
-				 VALUES ($1, $2, $3, $4, $5, false)
-				 ON CONFLICT (device_id, type)
-				 WHERE resolved_at IS NULL AND type = 'android_user_switch'
-				 DO NOTHING
-				 RETURNING id`,
-				alertID, deviceID, userSwitchAlertType, userSwitchAlertScore, now.UTC(),
-			).Scan(&alertID)
-			switch {
-			case alertErr == nil:
-				result.AlertID = &alertID
-			case errors.Is(alertErr, pgx.ErrNoRows):
-			default:
-				return alertErr
-			}
-		}
 		result.MaterialChanged = materialChanged
 		return nil
 	})
@@ -396,9 +375,6 @@ func persistUserSwitchData(
 		if err := projectCompletedUserSwitches(ctx, &deviceID); err != nil {
 			slog.Warn("user switch history projection deferred", "device_id", deviceID, "err", err)
 		}
-	}
-	if result.AlertID != nil {
-		broadcastUserSwitchAlert(ctx, studentID, deviceID, *result.AlertID, now)
 	}
 	if result.MaterialChanged {
 		if incidentsActive.Load() && result.Summary.AndroidUserState != nil && *result.Summary.AndroidUserState != "unknown" {
@@ -437,26 +413,6 @@ func broadcastUserSwitchSummary(ctx context.Context, studentID, deviceID uuid.UU
 	GlobalHub.Broadcast(teacherID.String(), MustMarshal(map[string]any{
 		"type": userSwitchAlertType,
 		"data": userSwitchSummaryPayload(deviceID, summary),
-	}))
-}
-
-// broadcastUserSwitchAlert sends the ordinary WebSocket alert shape without
-// invoking BroadcastAlert, whose high-score path also sends teacher FCM.
-func broadcastUserSwitchAlert(ctx context.Context, studentID, deviceID, alertID uuid.UUID, triggeredAt time.Time) {
-	teacherID, ok := teacherIDForStudent(ctx, studentID)
-	if !ok {
-		return
-	}
-	GlobalHub.Broadcast(teacherID.String(), MustMarshal(map[string]any{
-		"type": "alert",
-		"data": map[string]any{
-			"id":           alertID.String(),
-			"device_id":    deviceID.String(),
-			"type":         userSwitchAlertType,
-			"score":        userSwitchAlertScore,
-			"triggered_at": triggeredAt.UTC().Format(time.RFC3339),
-			"acknowledged": false,
-		},
 	}))
 }
 

@@ -339,7 +339,7 @@ type uuidError string
 
 func (e uuidError) Error() string { return string(e) }
 
-func markDeviceRemovedV2(ctx context.Context, device, student uuid.UUID, source string) error {
+func markDeviceRemoved(ctx context.Context, device, student uuid.UUID, source string) error {
 	// Persist the terminal signal before incident delivery. The worker retries
 	// current-state detection after a crash; no FCM call participates in enrollment.
 	var removedAt time.Time

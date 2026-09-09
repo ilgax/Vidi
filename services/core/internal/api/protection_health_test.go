@@ -105,258 +105,6 @@ func TestProtectionHealthRejectsIncompletePayload(t *testing.T) {
 	}
 }
 
-func TestPersistProtectionHealthCreatesAndDeduplicatesAlert(t *testing.T) {
-	old := db.Pool
-	t.Cleanup(func() { db.Pool = old })
-	deviceID := uuid.New()
-	reportedAt := time.Now().UTC()
-	health := healthyProtection()
-	health.VPN = "inactive"
-	if err := health.normalize(); err != nil {
-		t.Fatal(err)
-	}
-
-	call := 0
-	db.Pool = &MockDB{
-		QueryRowFunc: func(_ context.Context, sql string, args ...any) pgx.Row {
-			if !strings.Contains(sql, "ON CONFLICT (device_id, type)") {
-				t.Fatalf("expected atomic protection alert insert, got %s", sql)
-			}
-			var stored ProtectionHealth
-			if err := json.Unmarshal(args[0].([]byte), &stored); err != nil {
-				t.Fatal(err)
-			}
-			if stored.Overall != "degraded" {
-				t.Fatalf("expected normalized degraded health, got %s", stored.Overall)
-			}
-			call++
-			if call == 1 {
-				return &MockRow{ScanFunc: func(dest ...any) error {
-					// Degraded branch bindings: $1 payload, $2 reportedAt,
-					// $3 deviceID, $4 alertID, $5 type, $6 score.
-					*dest[0].(*uuid.UUID) = args[3].(uuid.UUID)
-					return nil
-				}}
-			}
-			return &MockRow{ScanFunc: func(...any) error { return pgx.ErrNoRows }}
-		},
-	}
-
-	first, err := persistProtectionHealth(context.Background(), deviceID, health, reportedAt)
-	if err != nil || first.createdAlertID == nil {
-		t.Fatalf("expected new protection alert, change=%+v err=%v", first, err)
-	}
-	second, err := persistProtectionHealth(context.Background(), deviceID, health, reportedAt)
-	if err != nil || second.createdAlertID != nil {
-		t.Fatalf("expected deduplicated protection alert, change=%+v err=%v", second, err)
-	}
-}
-
-func TestPersistProtectionHealthDevModeSuppressesAlertButKeepsHealth(t *testing.T) {
-	old := db.Pool
-	t.Cleanup(func() { db.Pool = old })
-	deviceID := uuid.New()
-	reportedAt := time.Now().UTC()
-	health := healthyProtection()
-	health.VPN = "inactive"
-	if err := health.normalize(); err != nil {
-		t.Fatal(err)
-	}
-	SetDevMode(deviceID, true)
-	defer SetDevMode(deviceID, false)
-
-	var storedBytes []byte
-	var storedDevice uuid.UUID
-	db.Pool = &MockDB{
-		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-			if !strings.Contains(sql, "protection_health_reported_at") {
-				t.Fatalf("expected health persistence update, got %s", sql)
-			}
-			storedBytes = args[0].([]byte)
-			storedDevice = args[2].(uuid.UUID)
-			return pgconn.NewCommandTag("UPDATE 1"), nil
-		},
-		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			t.Fatalf("dev-mode must not run alert queries, got %s", sql)
-			return nil
-		},
-	}
-
-	change, err := persistProtectionHealth(context.Background(), deviceID, health, reportedAt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if change.createdAlertID != nil || change.resolvedAlertID != nil {
-		t.Fatalf("dev-mode must not create or resolve alerts, change=%+v", change)
-	}
-	if storedDevice != deviceID {
-		t.Fatalf("health persisted for wrong device %s", storedDevice)
-	}
-	var stored ProtectionHealth
-	if err := json.Unmarshal(storedBytes, &stored); err != nil {
-		t.Fatal(err)
-	}
-	if stored.Overall != "degraded" {
-		t.Fatalf("real degraded health must still be persisted, got %s", stored.Overall)
-	}
-}
-
-func TestPersistProtectionHealthDevModeDisabledAlertsAgain(t *testing.T) {
-	old := db.Pool
-	t.Cleanup(func() { db.Pool = old })
-	deviceID := uuid.New()
-	reportedAt := time.Now().UTC()
-	health := healthyProtection()
-	health.VPN = "inactive"
-	if err := health.normalize(); err != nil {
-		t.Fatal(err)
-	}
-
-	call := 0
-	db.Pool = &MockDB{
-		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			if !strings.Contains(sql, "ON CONFLICT (device_id, type)") {
-				t.Fatalf("expected protection alert insert, got %s", sql)
-			}
-			call++
-			return &MockRow{ScanFunc: func(dest ...any) error {
-				*dest[0].(*uuid.UUID) = uuid.New()
-				return nil
-			}}
-		},
-	}
-
-	change, err := persistProtectionHealth(context.Background(), deviceID, health, reportedAt)
-	if err != nil || change.createdAlertID == nil {
-		t.Fatalf("expected alert when dev mode is off, change=%+v err=%v", change, err)
-	}
-	if call != 1 {
-		t.Fatalf("expected exactly one alert insert, got %d", call)
-	}
-}
-
-func TestPersistProtectionHealthAutoResolvesOnlyProtectionAlert(t *testing.T) {
-	old := db.Pool
-	t.Cleanup(func() { db.Pool = old })
-	health := healthyProtection()
-	if err := health.normalize(); err != nil {
-		t.Fatal(err)
-	}
-	resolvedID := uuid.New()
-	db.Pool = &MockDB{
-		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			if !strings.Contains(sql, "type = 'protection_degraded'") {
-				t.Fatalf("resolution must be limited to protection alerts: %s", sql)
-			}
-			return &MockRow{ScanFunc: func(dest ...any) error {
-				*dest[0].(*uuid.UUID) = resolvedID
-				return nil
-			}}
-		},
-	}
-
-	change, err := persistProtectionHealth(
-		context.Background(), uuid.New(), health, time.Now().UTC(),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if change.resolvedAlertID == nil || *change.resolvedAlertID != resolvedID {
-		t.Fatalf("expected resolved protection alert %s, got %+v", resolvedID, change)
-	}
-}
-
-func TestProtectionHealthWebSocketCreateUpdateAndResolveEvents(t *testing.T) {
-	oldPool := db.Pool
-	oldHub := GlobalHub
-	t.Cleanup(func() {
-		db.Pool = oldPool
-		GlobalHub = oldHub
-	})
-
-	teacherID := uuid.New()
-	studentID := uuid.New()
-	deviceID := uuid.New()
-	alertID := uuid.New()
-	reportedAt := time.Date(2026, time.July, 31, 9, 30, 0, 0, time.UTC)
-	db.Pool = &MockDB{
-		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			if strings.Contains(sql, "SELECT u.id FROM users u") {
-				return &MockRow{ScanFunc: func(dest ...any) error {
-					*dest[0].(*uuid.UUID) = teacherID
-					return nil
-				}}
-			}
-			if strings.Contains(sql, "SELECT created_by FROM users") {
-				return &MockRow{ScanFunc: func(dest ...any) error {
-					*dest[0].(*uuid.UUID) = teacherID
-					return nil
-				}}
-			}
-			t.Fatalf("unexpected teacher ownership query: %s", sql)
-			return nil
-		},
-	}
-	GlobalHub = NewHub()
-	client := &Client{
-		Hub:       GlobalHub,
-		TeacherID: teacherID.String(),
-		send:      make(chan []byte, 3),
-	}
-	GlobalHub.Register(client)
-
-	health := healthyProtection()
-	if err := health.normalize(); err != nil {
-		t.Fatal(err)
-	}
-	BroadcastAlert(
-		context.Background(), studentID, alertID, deviceID,
-		protectionAlertType, protectionAlertScore, reportedAt,
-	)
-	broadcastDeviceHealth(context.Background(), studentID, deviceID, health, reportedAt)
-	broadcastAlertResolved(
-		context.Background(), studentID, deviceID, alertID, reportedAt,
-	)
-
-	var createdEvent map[string]any
-	if err := json.Unmarshal(<-client.send, &createdEvent); err != nil {
-		t.Fatal(err)
-	}
-	if createdEvent["type"] != "alert" {
-		t.Fatalf("created event type = %v", createdEvent["type"])
-	}
-	createdData := createdEvent["data"].(map[string]any)
-	if createdData["id"] != alertID.String() ||
-		createdData["type"] != protectionAlertType {
-		t.Fatalf("unexpected created event data: %#v", createdData)
-	}
-
-	var healthEvent map[string]any
-	if err := json.Unmarshal(<-client.send, &healthEvent); err != nil {
-		t.Fatal(err)
-	}
-	if healthEvent["type"] != "device_health" {
-		t.Fatalf("health event type = %v", healthEvent["type"])
-	}
-	healthData := healthEvent["data"].(map[string]any)
-	if healthData["device_id"] != deviceID.String() {
-		t.Fatalf("health event device_id = %v", healthData["device_id"])
-	}
-
-	var resolvedEvent map[string]any
-	if err := json.Unmarshal(<-client.send, &resolvedEvent); err != nil {
-		t.Fatal(err)
-	}
-	if resolvedEvent["type"] != "alert_resolved" {
-		t.Fatalf("resolved event type = %v", resolvedEvent["type"])
-	}
-	resolvedData := resolvedEvent["data"].(map[string]any)
-	if resolvedData["id"] != alertID.String() ||
-		resolvedData["type"] != protectionAlertType {
-		t.Fatalf("unexpected resolved event data: %#v", resolvedData)
-	}
-}
-
 // The recovery grace must be stamped transition-only: the SQL may only set
 // dns_monitoring_resumed_at when the persisted health previously carried
 // dns_protection = degraded, and it must never be touched by a plain
@@ -410,7 +158,7 @@ func TestPersistProtectionHealthStampsRecoveryGraceOnlyOnTransition(t *testing.T
 			}}
 		},
 	}
-	if _, err := persistProtectionHealth(context.Background(), deviceID, health, reportedAt); err != nil {
+	if err := persistProtectionHealth(context.Background(), deviceID, health, reportedAt); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -553,7 +301,7 @@ func TestProtectionHealthResumeExpressionTransitionOnly(t *testing.T) {
 				}}
 			},
 		}
-		if _, err := persistProtectionHealth(context.Background(), deviceID, health, reportedAt); err != nil {
+		if err := persistProtectionHealth(context.Background(), deviceID, health, reportedAt); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -578,7 +326,7 @@ func TestProtectionHealthResumeExpressionTransitionOnly(t *testing.T) {
 				return &MockRow{ScanFunc: func(...any) error { return pgx.ErrNoRows }}
 			},
 		}
-		if _, err := persistProtectionHealth(context.Background(), deviceID, health, reportedAt); err != nil {
+		if err := persistProtectionHealth(context.Background(), deviceID, health, reportedAt); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -602,7 +350,7 @@ func TestProtectionHealthResumeExpressionTransitionOnly(t *testing.T) {
 				return pgconn.NewCommandTag("UPDATE 1"), nil
 			},
 		}
-		if _, err := persistProtectionHealth(context.Background(), deviceID, health, reportedAt); err != nil {
+		if err := persistProtectionHealth(context.Background(), deviceID, health, reportedAt); err != nil {
 			t.Fatal(err)
 		}
 	})

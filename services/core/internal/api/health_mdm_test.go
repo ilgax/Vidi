@@ -206,53 +206,6 @@ func TestHandleConnect_NoForwardedIP(t *testing.T) {
 	}
 }
 
-func TestHandleCheckOut_Success(t *testing.T) {
-	devID := uuid.New()
-	stuID := uuid.New()
-	teacherID := uuid.New()
-	queryCount := 0
-	execCount := 0
-	old := db.Pool
-	db.Pool = &MockDB{
-		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
-			queryCount++
-			return &MockRow{ScanFunc: func(dest ...any) error {
-				switch {
-				case strings.Contains(sql, "SELECT id, student_id FROM devices"):
-					*dest[0].(*uuid.UUID) = devID
-					*dest[1].(*uuid.UUID) = stuID
-				case strings.Contains(sql, "INSERT INTO alerts"):
-					*dest[0].(*uuid.UUID) = uuid.New()
-				case strings.Contains(sql, "SELECT u.id FROM users u"):
-					// BroadcastAlert teacher lookup
-					*dest[0].(*uuid.UUID) = teacherID
-				default:
-					return &SimpleError{msg: "unexpected query: " + sql}
-				}
-				return nil
-			}}
-		},
-		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-			execCount++
-			return pgconn.NewCommandTag("UPDATE 1"), nil
-		},
-		QueryFunc: func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
-			return &MockRows{}, nil
-		},
-	}
-	defer func() { db.Pool = old }()
-
-	if err := handleCheckOut(context.Background(), "test-udid"); err != nil {
-		t.Fatalf("handleCheckOut returned an error: %v", err)
-	}
-	if queryCount < 1 {
-		t.Errorf("expected at least 1 QueryRow, got %d", queryCount)
-	}
-	if execCount != 1 { // status update; alert creation uses INSERT ... RETURNING
-		t.Errorf("expected 1 Exec, got %d", execCount)
-	}
-}
-
 func TestHandleCheckOut_DeviceNotFound(t *testing.T) {
 	old := db.Pool
 	db.Pool = &MockDB{

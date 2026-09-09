@@ -72,7 +72,7 @@ type deviceRow struct {
 }
 
 func runMonitorTask(ctx context.Context) {
-	// Skip all scoring if maintenance mode is ON
+	// Skip monitoring if maintenance mode is ON
 	if on, _ := api.IsMaintenanceMode(ctx); on {
 		return
 	}
@@ -111,7 +111,6 @@ func runMonitorTask(ctx context.Context) {
 		// management contact produces the independent offline alert
 		// (idempotent) and the dashboard displays the offline state.
 		if api.ManagementOffline(now, d.lastManagementCheckin, d.enrolledAt) {
-			api.EnsureOfflineAlert(ctxTimeout, d.id, d.studentID)
 		} else {
 			api.ResolveOfflineAlert(ctxTimeout, d.id, d.studentID)
 		}
@@ -122,9 +121,6 @@ func runMonitorTask(ctx context.Context) {
 		}
 
 		// 3. Score checkin (DNS silence detection during active hours)
-		if _, err := api.ScoreCheckin(ctxTimeout, d.id, d.studentID, nil); err != nil {
-			slog.Error("monitor: score checkin failed", "device_id", d.id, "err", err)
-		}
 		cancel()
 
 		// 4. Batch cooldown to avoid DB spike

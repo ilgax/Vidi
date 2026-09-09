@@ -29,8 +29,8 @@ var errPermanentDnsLog = errors.New("permanent DNS log rejection")
 // indirection lets tests assert on the enrichment path without driving the
 // real ipapi.is HTTP client.
 var (
-	intelLookupFunc  = intel.Lookup
-	scoreCheckinFunc = ScoreCheckin
+	intelLookupFunc = intel.Lookup
+	runDNSIntel     = SafeGo
 	// recordDNSActivityFunc is a narrow test seam around the durable DNS
 	// contact write. Production always uses recordDNSActivity directly.
 	recordDNSActivityFunc = recordDNSActivity
@@ -212,7 +212,7 @@ func processDnsLogEntryWithMessageID(
 	iosPrivateRelayAttempt := isIOSPrivateRelayAttempt(req.Domain, device.platform)
 
 	// 2. Insert once. Stream retries reuse message_id, so the receipt table
-	// returns the original result without repeating broadcasts or scoring.
+	// returns the original result without repeating broadcasts or enrichment.
 	logID, queriedAt, created, err := insertDnsLogWithMetadata(
 		ctx,
 		messageID,
@@ -264,7 +264,6 @@ func processDnsLogEntryWithMessageID(
 		// Normal DNS activity is sufficient evidence that DNS silence ended.
 		// This is deliberately before IP enrichment and independent of req.IP,
 		// so a missing or unusable client IP cannot prevent silent-state recovery.
-		recoverSilentDevice(ctx, deviceID, studentID)
 	}
 
 	// A successful raw DNS receipt may outlive a transient browsing-activity
@@ -292,10 +291,10 @@ func processDnsLogEntryWithMessageID(
 	}
 
 	// 4. Record client IP telemetry. last_dns_at is refreshed independently of
-	// IP data, scoring, or management contact — DNS traffic must never refresh
+	// IP data or management contact — DNS traffic must never refresh
 	// management online state.
 	// An iOS Private Relay bootstrap attempt is telemetry only. It must not
-	// alter IP-derived risk scoring or be mistaken for a network-risk signal.
+	// alter IP telemetry or be mistaken for a network-risk signal.
 	// Android queries to the same names retain normal IP telemetry.
 	if req.IP != "" && !iosPrivateRelayAttempt {
 		if _, err := dbForContext(ctx).Exec(ctx,
@@ -305,11 +304,11 @@ func processDnsLogEntryWithMessageID(
 			slog.Error("dns_log: last_ip update failed", "device_id", deviceID, "err", err)
 		}
 
-		// IP intelligence + scoring (async, semaphore-bounded)
+		// IP telemetry enrichment (async, semaphore-bounded)
 		pool := dbForContext(ctx)
 		select {
 		case ipIntelSem <- struct{}{}:
-			SafeGo(func() {
+			runDNSIntel(func() {
 				defer func() { <-ipIntelSem }()
 				bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
@@ -326,13 +325,6 @@ func processDnsLogEntryWithMessageID(
 							info.ASN, info.IPType, deviceID,
 						); dberr != nil {
 							slog.Error("dns_log: ASN update failed", "device_id", deviceID, "err", dberr)
-						}
-						if _, scerr := scoreCheckinFunc(bgCtx, deviceID, studentID, info); scerr != nil {
-							slog.Error("dns_log: score failed", "device_id", deviceID, "err", scerr)
-						}
-					} else {
-						if _, scerr := scoreCheckinFunc(bgCtx, deviceID, studentID, nil); scerr != nil {
-							slog.Error("dns_log: score failed (no info)", "device_id", deviceID, "err", scerr)
 						}
 					}
 				}

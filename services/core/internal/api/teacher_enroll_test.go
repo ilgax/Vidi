@@ -193,22 +193,10 @@ func TestEnroll_ReactivatesRemovedDeviceInPlace(t *testing.T) {
 	studentID := uuid.New()
 	oldDeviceID := uuid.New()
 	var execSQL []string
-	removedAlertID := uuid.New()
 	setEnrollmentDB(t, &MockDB{
 		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 			execSQL = append(execSQL, sql)
 			return pgconn.NewCommandTag("UPDATE 1"), nil
-		},
-		QueryFunc: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
-			if strings.Contains(sql, "UPDATE alerts") {
-				return &FuncRows{scanFns: []func(...any) error{
-					func(dest ...any) error {
-						*dest[0].(*uuid.UUID) = removedAlertID
-						return nil
-					},
-				}}, nil
-			}
-			return &MockRows{}, nil
 		},
 		queryRowScanFns: []func(...any) error{
 			enrollmentTokenScanFn(uuid.New(), studentID, nil, time.Now().UTC().Add(time.Hour), nil),

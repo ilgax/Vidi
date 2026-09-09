@@ -44,12 +44,12 @@ func TestDNSLogSeparatesIOSPrivateRelayTelemetryFromDNSHealth(t *testing.T) {
 
 	oldPool := db.Pool
 	oldLookup := intelLookupFunc
-	oldScore := scoreCheckinFunc
+	oldRunner := runDNSIntel
 	db.Pool = nil
 	t.Cleanup(func() {
 		db.Pool = oldPool
 		intelLookupFunc = oldLookup
-		scoreCheckinFunc = oldScore
+		runDNSIntel = oldRunner
 		deviceToStudentCache.Delete(iosDeviceID)
 		deviceToStudentCache.Delete(androidDeviceID)
 	})
@@ -71,18 +71,13 @@ func TestDNSLogSeparatesIOSPrivateRelayTelemetryFromDNSHealth(t *testing.T) {
 	privateRelayWrites := map[uuid.UUID][]time.Time{}
 	ipWrites := map[uuid.UUID]int{}
 	silentRecoveries := map[uuid.UUID]int{}
-	scoreCalls := map[uuid.UUID]int{}
+	enrichmentCalls := map[uuid.UUID]int{}
 	platforms := map[uuid.UUID]string{iosDeviceID: "ios", androidDeviceID: "android"}
 
 	intelLookupFunc = func(_ context.Context, ip string) (*intel.IPInfo, error) {
 		return &intel.IPInfo{IP: ip, ASN: "AS12345", IPType: "residential"}, nil
 	}
-	scoreCheckinFunc = func(_ context.Context, deviceID, _ uuid.UUID, _ *intel.IPInfo) (int, error) {
-		mu.Lock()
-		scoreCalls[deviceID]++
-		mu.Unlock()
-		return 0, nil
-	}
+	runDNSIntel = func(work func()) { work() }
 
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, args ...any) pgx.Row {
@@ -112,6 +107,9 @@ func TestDNSLogSeparatesIOSPrivateRelayTelemetryFromDNSHealth(t *testing.T) {
 			}
 		},
 		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			if strings.Contains(sql, "UPDATE devices SET last_asn") {
+				enrichmentCalls[args[2].(uuid.UUID)]++
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
@@ -153,7 +151,7 @@ func TestDNSLogSeparatesIOSPrivateRelayTelemetryFromDNSHealth(t *testing.T) {
 	waitForAsync(t, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return scoreCalls[iosDeviceID] == 1 && scoreCalls[androidDeviceID] == 1
+		return enrichmentCalls[iosDeviceID] == 1 && enrichmentCalls[androidDeviceID] == 1
 	})
 
 	mu.Lock()
@@ -164,17 +162,17 @@ func TestDNSLogSeparatesIOSPrivateRelayTelemetryFromDNSHealth(t *testing.T) {
 	if len(privateRelayWrites[androidDeviceID]) != 0 {
 		t.Fatalf("Android bootstrap query must not record a Private Relay attempt: %v", privateRelayWrites[androidDeviceID])
 	}
-	if dnsWrites[iosDeviceID] != 1 || silentRecoveries[iosDeviceID] != 1 {
+	if dnsWrites[iosDeviceID] != 1 || silentRecoveries[iosDeviceID] != 0 {
 		t.Fatalf("only ordinary iOS DNS must affect DNS health, writes=%d recoveries=%d", dnsWrites[iosDeviceID], silentRecoveries[iosDeviceID])
 	}
-	if ipWrites[iosDeviceID] != 1 || scoreCalls[iosDeviceID] != 1 {
-		t.Fatalf("only ordinary iOS DNS must affect IP telemetry/scoring, IP writes=%d scores=%d", ipWrites[iosDeviceID], scoreCalls[iosDeviceID])
+	if ipWrites[iosDeviceID] != 1 || enrichmentCalls[iosDeviceID] != 1 {
+		t.Fatalf("only ordinary iOS DNS must affect IP telemetry, IP writes=%d enrichments=%d", ipWrites[iosDeviceID], enrichmentCalls[iosDeviceID])
 	}
-	if dnsWrites[androidDeviceID] != 1 || silentRecoveries[androidDeviceID] != 1 {
+	if dnsWrites[androidDeviceID] != 1 || silentRecoveries[androidDeviceID] != 0 {
 		t.Fatalf("Android bootstrap query must retain normal DNS health handling, writes=%d recoveries=%d", dnsWrites[androidDeviceID], silentRecoveries[androidDeviceID])
 	}
-	if ipWrites[androidDeviceID] != 1 || scoreCalls[androidDeviceID] != 1 {
-		t.Fatalf("Android bootstrap query must retain IP telemetry/scoring, IP writes=%d scores=%d", ipWrites[androidDeviceID], scoreCalls[androidDeviceID])
+	if ipWrites[androidDeviceID] != 1 || enrichmentCalls[androidDeviceID] != 1 {
+		t.Fatalf("Android bootstrap query must retain IP telemetry, IP writes=%d enrichments=%d", ipWrites[androidDeviceID], enrichmentCalls[androidDeviceID])
 	}
 }
 

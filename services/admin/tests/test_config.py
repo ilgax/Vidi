@@ -79,10 +79,10 @@ def test_production_public_defaults_are_exact(monkeypatch):
         _secrets_dir=None,
     )
 
-    assert settings.RP_ID == "panel.umitylmz.com"
-    assert settings.RP_ORIGIN == "https://panel.umitylmz.com"
-    assert settings.CORS_ORIGINS == "https://panel.umitylmz.com"
-    assert settings.MDM_SERVER_URL == "https://mdm.umitylmz.com"
+    assert settings.RP_ID == "panel.example.com"
+    assert settings.RP_ORIGIN == "https://panel.example.com"
+    assert settings.CORS_ORIGINS == "https://panel.example.com"
+    assert settings.MDM_SERVER_URL == "https://mdm.example.com"
 
 
 def test_school_timezone_required_when_country_has_no_safe_default():

@@ -17,25 +17,25 @@ import (
 )
 
 // installDNSIntelSeams replaces the async enrichment seams with deterministic
-// stubs and records when the async pipeline reaches its final step (scoring).
+// stubs and records when the async pipeline reaches its final step (enrichment).
 // Tests must call waitForAsync(nil) before returning so no background
 // goroutine outlives the test and races with the next test's seam writes.
 func installDNSIntelSeams(t *testing.T, lookup func(context.Context, string) (*intel.IPInfo, error)) *asyncTracker {
 	t.Helper()
 
 	oldLookup := intelLookupFunc
-	oldScore := scoreCheckinFunc
+	oldRunner := runDNSIntel
 
 	tracker := &asyncTracker{}
 	intelLookupFunc = lookup
-	scoreCheckinFunc = func(context.Context, uuid.UUID, uuid.UUID, *intel.IPInfo) (int, error) {
+	runDNSIntel = func(work func()) {
+		work()
 		tracker.finish()
-		return 0, nil
 	}
 	t.Cleanup(func() {
 		waitForAsync(t, tracker.completed)
 		intelLookupFunc = oldLookup
-		scoreCheckinFunc = oldScore
+		runDNSIntel = oldRunner
 	})
 	return tracker
 }
@@ -144,14 +144,14 @@ func TestProcessDnsLogEntry_IntelligenceFailureStillPersistsLastIP(t *testing.T)
 		mu.Unlock()
 		return nil, errors.New("ipapi.is unreachable")
 	}
-	defer func() { intelLookupFunc = nil }()
+	defer func() { intelLookupFunc = intel.Lookup }()
 
-	var scoreDone asyncTracker
-	scoreCheckinFunc = func(_ context.Context, _, _ uuid.UUID, _ *intel.IPInfo) (int, error) {
-		scoreDone.finish()
-		return 0, nil
+	var enrichmentDone asyncTracker
+	runDNSIntel = func(work func()) {
+		work()
+		enrichmentDone.finish()
 	}
-	defer func() { scoreCheckinFunc = nil }()
+	defer func() { runDNSIntel = SafeGo }()
 
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
@@ -198,7 +198,7 @@ func TestProcessDnsLogEntry_IntelligenceFailureStillPersistsLastIP(t *testing.T)
 		t.Fatalf("processDnsLogEntryWithMessageID failed: %v", err)
 	}
 
-	waitForAsync(t, scoreDone.completed)
+	waitForAsync(t, enrichmentDone.completed)
 	waitForAsync(t, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
@@ -232,14 +232,14 @@ func TestProcessDnsLogEntry_SuccessfulIntelligenceUpdatesASNAndIPType(t *testing
 			IPType: "datacenter",
 		}, nil
 	}
-	defer func() { intelLookupFunc = nil }()
+	defer func() { intelLookupFunc = intel.Lookup }()
 
-	var scoreDone asyncTracker
-	scoreCheckinFunc = func(_ context.Context, _, _ uuid.UUID, _ *intel.IPInfo) (int, error) {
-		scoreDone.finish()
-		return 0, nil
+	var enrichmentDone asyncTracker
+	runDNSIntel = func(work func()) {
+		work()
+		enrichmentDone.finish()
 	}
-	defer func() { scoreCheckinFunc = nil }()
+	defer func() { runDNSIntel = SafeGo }()
 
 	var mu sync.Mutex
 	asnWrite := map[string]string{}
@@ -290,7 +290,7 @@ func TestProcessDnsLogEntry_SuccessfulIntelligenceUpdatesASNAndIPType(t *testing
 		t.Fatalf("processDnsLogEntryWithMessageID failed: %v", err)
 	}
 
-	waitForAsync(t, scoreDone.completed)
+	waitForAsync(t, enrichmentDone.completed)
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -306,14 +306,14 @@ func TestProcessDnsLogEntry_NoDataCanEraseExistingLastIP(t *testing.T) {
 	intelLookupFunc = func(_ context.Context, _ string) (*intel.IPInfo, error) {
 		return nil, errors.New("stub lookup failure")
 	}
-	defer func() { intelLookupFunc = nil }()
+	defer func() { intelLookupFunc = intel.Lookup }()
 
-	var scoreDone asyncTracker
-	scoreCheckinFunc = func(_ context.Context, _, _ uuid.UUID, _ *intel.IPInfo) (int, error) {
-		scoreDone.finish()
-		return 0, nil
+	var enrichmentDone asyncTracker
+	runDNSIntel = func(work func()) {
+		work()
+		enrichmentDone.finish()
 	}
-	defer func() { scoreCheckinFunc = nil }()
+	defer func() { runDNSIntel = SafeGo }()
 
 	var mu sync.Mutex
 	ipWrites := []string{}
@@ -358,7 +358,7 @@ func TestProcessDnsLogEntry_NoDataCanEraseExistingLastIP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first DNS log failed: %v", err)
 	}
-	waitForAsync(t, scoreDone.completed)
+	waitForAsync(t, enrichmentDone.completed)
 
 	// A second DNS log without any IP data must not emit an IP write at all.
 	_, err = processDnsLogEntryWithMessageID(

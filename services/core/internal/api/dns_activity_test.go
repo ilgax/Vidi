@@ -171,7 +171,7 @@ func TestDnsLogDuplicateRetriesActivityAfterInitialFailure(t *testing.T) {
 	}
 }
 
-func TestDnsLogDuplicateDoesNotRepeatBroadcastOrScoring(t *testing.T) {
+func TestDnsLogDuplicateDoesNotRepeatBroadcastOrEnrichment(t *testing.T) {
 	deviceID := uuid.New()
 	studentID := uuid.New()
 	teacherID := uuid.New()
@@ -180,18 +180,18 @@ func TestDnsLogDuplicateDoesNotRepeatBroadcastOrScoring(t *testing.T) {
 	claimAttempts := 0
 	activityAttempts := 0
 	broadcastQueries := 0
-	scoreCalls := 0
+	enrichmentCalls := 0
 	var mu sync.Mutex
 
 	oldPool := db.Pool
 	oldHub := GlobalHub
 	oldLookup := intelLookupFunc
-	oldScore := scoreCheckinFunc
+	oldRunner := runDNSIntel
 	defer func() {
 		db.Pool = oldPool
 		GlobalHub = oldHub
 		intelLookupFunc = oldLookup
-		scoreCheckinFunc = oldScore
+		runDNSIntel = oldRunner
 	}()
 	GlobalHub = NewHub()
 	deviceToStudentCache.Delete(deviceID)
@@ -206,11 +206,11 @@ func TestDnsLogDuplicateDoesNotRepeatBroadcastOrScoring(t *testing.T) {
 	}()
 
 	intelLookupFunc = func(context.Context, string) (*intel.IPInfo, error) { return nil, nil }
-	scoreCheckinFunc = func(context.Context, uuid.UUID, uuid.UUID, *intel.IPInfo) (int, error) {
+	runDNSIntel = func(work func()) {
+		work()
 		mu.Lock()
-		scoreCalls++
+		enrichmentCalls++
 		mu.Unlock()
-		return 0, nil
 	}
 
 	db.Pool = &MockDB{
@@ -276,7 +276,7 @@ func TestDnsLogDuplicateDoesNotRepeatBroadcastOrScoring(t *testing.T) {
 	waitForAsync(t, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return scoreCalls == 1
+		return enrichmentCalls == 1
 	})
 
 	mu.Lock()
@@ -287,7 +287,7 @@ func TestDnsLogDuplicateDoesNotRepeatBroadcastOrScoring(t *testing.T) {
 	if broadcastQueries != 1 {
 		t.Fatalf("broadcast lookup count = %d, want only the newly-created delivery", broadcastQueries)
 	}
-	if scoreCalls != 1 {
-		t.Fatalf("score calls = %d, want only the newly-created delivery", scoreCalls)
+	if enrichmentCalls != 1 {
+		t.Fatalf("enrichment calls = %d, want only the newly-created delivery", enrichmentCalls)
 	}
 }

@@ -2,12 +2,9 @@ package api
 
 import (
 	"context"
-	"errors"
-	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // ── Independent device signals ────────────────────────────────────────────────
@@ -103,58 +100,7 @@ func dnsStatus(now time.Time, lastDNS *time.Time, protection *ProtectionHealth, 
 	return dnsStatusSilent
 }
 
-// ── Offline alert lifecycle ───────────────────────────────────────────────────
-//
-// A device becomes management-offline after DEVICE_OFFLINE_THRESHOLD without
-// control contact. The transition inserts a single unresolved 'offline'
-// alert (idempotent per device via insertAlertSQL), and every successful
-// management contact resolves it immediately. DNS activity neither creates
-// nor resolves offline state.
-
-// EnsureOfflineAlert fires (idempotently) the offline alert for a device
-// that has lost management contact. Callers must have already evaluated
-// ManagementOffline. Returns nothing; failures are logged.
-func EnsureOfflineAlert(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID) {
-	if incidentsActive.Load() {
-		return
-	} // The v2 worker uses per-type timings.
-	alertID := uuid.New()
-	now := time.Now()
-
-	err := dbForContext(ctx).QueryRow(ctx,
-		insertAlertSQL,
-		alertID, deviceID, "offline", 2, now,
-	).Scan(&alertID)
-	if err != nil {
-		if !errors.Is(err, pgx.ErrNoRows) {
-			slog.Error("offline: alert insert failed", "device_id", deviceID, "err", err)
-		}
-		return
-	}
-	BroadcastAlert(ctx, studentID, alertID, deviceID, "offline", 2, now)
-}
-
-// ResolveOfflineAlert resolves an unresolved offline alert as soon as a
-// real management contact arrives. Safe to call on every authenticated
-// heartbeat/Connect/monitor pass; the UPDATE is a no-op on a device without
-// an offline alert. Idempotent.
+// ResolveOfflineAlert records actual management contact in the incident engine.
 func ResolveOfflineAlert(ctx context.Context, deviceID, studentID uuid.UUID) {
-	if incidentsActive.Load() {
-		observeDeviceCondition(ctx, deviceID, studentID, "device_offline", true, false, false)
-		return
-	}
-	var alertID uuid.UUID
-	now := time.Now()
-	err := dbForContext(ctx).QueryRow(ctx,
-		`UPDATE alerts SET resolved_at = $2
-		 WHERE device_id = $1 AND type = 'offline' AND resolved_at IS NULL
-		 RETURNING id`, deviceID, now,
-	).Scan(&alertID)
-	if err != nil {
-		if !errors.Is(err, pgx.ErrNoRows) {
-			slog.Error("offline: resolve alert failed", "device_id", deviceID, "err", err)
-		}
-		return
-	}
-	broadcastAlertResolved(ctx, studentID, deviceID, alertID, now)
+	observeDeviceCondition(ctx, deviceID, studentID, "device_offline", true, false, false)
 }

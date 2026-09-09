@@ -208,8 +208,8 @@ func TestEnrollPostgresHistoryPreserved(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM alerts WHERE device_id = $1 AND type = 'removed' AND resolved_at IS NULL", oldDeviceID).Scan(&unresolvedRemoved); err != nil {
 		t.Fatalf("count unresolved removed alerts: %v", err)
 	}
-	if logCount != 1 || alertCount != 2 || unresolvedRemoved != 0 {
-		t.Fatalf("preserved history = logs %d, alerts %d, unresolved removed %d; want 1, 2, 0", logCount, alertCount, unresolvedRemoved)
+	if logCount != 1 || alertCount != 2 || unresolvedRemoved != 1 {
+		t.Fatalf("preserved history = logs %d, alerts %d, unresolved removed %d; want 1, 2, 1", logCount, alertCount, unresolvedRemoved)
 	}
 	var historicalResolved *time.Time
 	if err := pool.QueryRow(ctx, "SELECT resolved_at FROM alerts WHERE id = $1", historicalAlertID).Scan(&historicalResolved); err != nil {
@@ -222,8 +222,8 @@ func TestEnrollPostgresHistoryPreserved(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT resolved_at FROM alerts WHERE id = $1", removedAlertID).Scan(&removedResolved); err != nil {
 		t.Fatalf("read removed alert: %v", err)
 	}
-	if removedResolved == nil {
-		t.Fatal("removed alert was not resolved")
+	if removedResolved != nil {
+		t.Fatal("historical removal alert was unexpectedly modified")
 	}
 	var tokenDeviceID uuid.UUID
 	var tokenUsedAt *time.Time

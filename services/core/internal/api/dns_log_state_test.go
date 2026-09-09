@@ -22,22 +22,22 @@ func installDNSContactSeams(t *testing.T) *dnsContactTracker {
 	t.Helper()
 
 	oldLookup := intelLookupFunc
-	oldScore := scoreCheckinFunc
+	oldRunner := runDNSIntel
 
 	tracker := &dnsContactTracker{}
 	intelLookupFunc = func(_ context.Context, _ string) (*intel.IPInfo, error) {
 		return nil, nil
 	}
-	scoreCheckinFunc = func(context.Context, uuid.UUID, uuid.UUID, *intel.IPInfo) (int, error) {
+	runDNSIntel = func(work func()) {
+		work()
 		tracker.doneMark()
-		return 0, nil
 	}
 	t.Cleanup(func() {
 		if tracker.triggered() {
 			waitForAsync(t, tracker.done)
 		}
 		intelLookupFunc = oldLookup
-		scoreCheckinFunc = oldScore
+		runDNSIntel = oldRunner
 	})
 	return tracker
 }

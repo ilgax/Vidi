@@ -717,7 +717,12 @@ func TestDeleteDevice_ExecError(t *testing.T) {
 	devID := uuid.New()
 	old := db.Pool
 	db.Pool = &MockDB{
-		queryRowScanFn: func(dest ...any) error { *dest[0].(*uuid.UUID) = uuid.New(); return nil },
+		QueryRowFunc: func(_ context.Context, query string, _ ...any) pgx.Row {
+			if strings.HasPrefix(query, "UPDATE devices") {
+				return &MockRow{ScanFunc: func(...any) error { return &SimpleError{msg: "update fail"} }}
+			}
+			return &MockRow{ScanFunc: func(dest ...any) error { *dest[0].(*uuid.UUID) = uuid.New(); return nil }}
+		},
 		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
 			return pgconn.CommandTag{}, &SimpleError{msg: "exec fail"}
 		},
@@ -730,25 +735,6 @@ func TestDeleteDevice_ExecError(t *testing.T) {
 	rec := httptest.NewRecorder()
 	HandleTeacherDeleteDevice(rec, req)
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
-}
-
-func TestDeleteDevice_OK(t *testing.T) {
-	devID := uuid.New()
-	old := db.Pool
-	db.Pool = &MockDB{
-		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
-			return pgconn.NewCommandTag("DELETE 1"), nil
-		},
-	}
-	defer func() { db.Pool = old }()
-
-	req := withTeacher(chiCtxWithID(
-		httptest.NewRequest(http.MethodDelete, "/", nil), "id", devID.String()),
-		teacherCtx{ID: uuid.New(), Role: "dev"})
-	rec := httptest.NewRecorder()
-	HandleTeacherDeleteDevice(rec, req)
-	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), devID.String())
 }
 
 // ── HandleTeacherLockDevice ───────────────────────────────────────────────────
