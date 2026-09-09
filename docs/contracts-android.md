@@ -4,7 +4,7 @@ Stable identifiers are retained for code and regression-test references. Feature
 
 V16: Android closes every DoH response and exits timed lock at expiry.
 
-V19: Android DNS returns failure when monitored DoH fails; no unmonitored fallback.
+V19: DNS authorization/identity failures fail closed. Five consecutive eligible DoH infrastructure failures within fifteen seconds can enable explicitly degraded fallback through the current underlying network. Health reports degradation until recovery is verified; see [VPN and DNS recovery](android-vpn-resilience-v2.md).
 
 V35: Tagged Android releases publish a secrets-signed release APK with the production API URL; signing failure blocks images, release publication, and production deployment.
 

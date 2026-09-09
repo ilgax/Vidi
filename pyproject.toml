@@ -4,11 +4,10 @@ version = "0.1.0"
 description = "Open-source student device monitoring platform for coaching environments"
 readme = "README.md"
 requires-python = ">=3.12"
-license = {text = "AGPL-3.0"}
+license = {text = "AGPL-3.0-or-later"}
 keywords = ["education", "monitoring", "dns", "mdm"]
 classifiers = [
     "Development Status :: 4 - Beta",
-    "License :: OSI Approved :: GNU Affero General Public License v3",
     "Programming Language :: Python :: 3.12",
 ]
 

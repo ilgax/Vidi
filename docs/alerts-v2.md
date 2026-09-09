@@ -1,6 +1,22 @@
 # Alerts v2
 
-Alerts v2 replaces score-driven alert rows with durable incidents. Android/iOS protection, mandatory updates, recovery mechanisms, enrollment, and the independent management/DNS device status calculations keep their existing behavior.
+Alerts v2 consumes authenticated device and infrastructure evidence through durable incidents. Activation is mandatory; legacy scoring, score thresholds, alert generation and its push sender have been removed. Historical alert reads and the rolling-replica write fence remain. Device protection, enrollment, policy enforcement and management/DNS status are independently owned.
+
+## Integration boundaries
+
+| Source | Responsibility |
+| --- | --- |
+| Core check-in, protection health and minute reconciliation | Persist health and emit supported conditions; reuse existing monitoring schedules and DNS grace |
+| Android user-switch ledger | Preserve transactional intervals/overflow accounting; project current state and completed history |
+| VPN recovery | Reuse the authenticated request/controller path and reported outcomes; see [VPN resilience](android-vpn-resilience-v2.md) |
+| MDM webhook, command results and repair jobs | Correlate durable results before projecting incidents; queue acceptance and push delivery are not device recovery |
+| iOS compliance source/worker | Apply scoped app evidence through this engine; see [iOS app compliance](ios-app-compliance.md) |
+| Admin removal/deactivation | Retain ownership and enrollment semantics; the database fence suppresses writes from older replicas |
+| Dashboard and browser FCM | Fetch ownership-scoped projections, acknowledge per user, and recheck token ownership before delivery |
+
+Diagnostics and logs are not automatically incidents. Unsupported intent,
+identity, consent-revocation or infrastructure detectors require reliable
+positive evidence before their catalog entries can be enabled.
 
 ## Audience and presentation
 
@@ -33,6 +49,9 @@ Android switch overflow accounting remains in the source transaction even with v
 | Runner disk pressure | Dedicated authenticated filesystem observations; DEV/system only, immediate Warning/Attention at 80%, Critical/impact at 90%, resolves below 75%. Safe Docker cleanup and job interlock run on the host; one current-state source receipt per stable runner name. See [runner maintenance](runner-maintenance.md) |
 | Restricted iOS app installed | Authenticated scoped MDM snapshot, separate per device/enrollment/bundle; immediate Warning/Attention, Confirmed=false, Stability=0 for fresh absence, no teacher push |
 | VPN offline | Explicit inactive VPN health; Warning 60 s, Critical 5 min; repeated instability or persistence enters Attention; no teacher push |
+| Repeated VPN interruptions | Reported episode after three losses in ten minutes; immediate Warning/Attention, schedule-aware; resolves after ten uninterrupted healthy minutes; no teacher push |
+| Always-on disabled | Fresh verified disabled observation; immediate Warning/setup Attention, resolves on fresh enabled evidence; unknown/stale values do not assert disablement; no teacher push |
+| VPN consent required | Explicit preparation-required recovery state; immediate actionable Warning/Attention, never proof of misconduct; no teacher push |
 | DNS degraded | Explicit degraded protection health; Warning 2 min, Critical/Attention 10 min, earlier Attention for repetition; no teacher push |
 | Device offline | No current contact; Warning 5 min, Attention 15 min, Critical 1 h; no push |
 | DNS missing | Management contact without expected DNS, respecting existing enrollment/recovery grace; Warning 3 min, Attention 10 min, Critical 30 min; no push |
@@ -66,7 +85,7 @@ DNS root membership ends on positive monitored health or ended enrollment. Stale
 
 The full policy catalog is returned by the catalog API with `wired`. Catalog-only entries include explicit VPN consent revocation, uninstall/disable intent, recoverable background restriction, positively established Private DNS interference, update overdue, companion absence/version, trusted-clock enforcement failure, separate app/notification enforcement failure, and management-communication impairment. Current health data cannot reliably establish these independent conditions. App quotas remain device-local; a configured allowance is not evidence of exhaustion.
 
-Most system catalog entries also remain unwired: APNs/authentication/identity problems, service/database probes, invariant violations, enrollment outages, recovery-worker health, reconciliation loops, queue age, certificate expiry and dependency failures need dedicated positive evidence plus a defensible user-impact signal. Existing logs and Sentry are not blindly ingested. Android recovery-attempt telemetry is unavailable; its existing VPN/DNS recovery continues, but no fictitious restart steps are added to timelines.
+Most system catalog entries also remain unwired: APNs/authentication/identity problems, service/database probes, invariant violations, enrollment outages, recovery-worker health, reconciliation loops, queue age, certificate expiry and dependency failures need dedicated positive evidence plus a defensible user-impact signal. Existing logs and Sentry are not blindly ingested. Android VPN resilience supplies bounded recovery diagnostics and authenticated teacher-request receipt/results. These record observed outcomes, not invented retries or success inferred from a push. See [the recovery lifecycle](android-vpn-resilience-v2.md#authenticated-teacher-request-lifecycle).
 
 ## Schedules and settings
 

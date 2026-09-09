@@ -1,9 +1,9 @@
-# Vidi iOS Client Architecture (profile-only MDM and app compliance)
+# iOS MDM architecture and enrollment
 
 Vidi's production iOS enrollment remains server-driven: the existing
 `.mobileconfig`, MDM device record, NanoMDM, and server-side reconciliation
-are authoritative. This change does **not** add a second enrollment flow or
-replace the bootstrap profile.
+are authoritative. App compliance uses this enrollment and does not replace
+the bootstrap profile.
 
 The supported workflow requires no native Vidi app. Automated filtered
 **App compliance** checks use MDM and the real Alerts v2 incident lifecycle.
@@ -219,9 +219,9 @@ instructions. The browser never talks to NanoMDM.
   removal alert).
 - ProfileList presence does not prove DNS enforcement (see §3).
 - There is no passcode management, no supervised-only feature, no ADE/ASM
-  dependency, and no battery-heavy VPN. The managed-DoH + APNs architecture
-  is intentionally passive; inventory is event-driven or explicitly
-  requested, never polled.
+  dependency, and no battery-heavy VPN. Full inventory is event-driven or
+  explicitly requested. Filtered prohibited-app compliance runs automatically
+  on its own schedule, as described in [App compliance](ios-app-compliance.md).
 
 ## 9. Repair-token security model
 
@@ -266,7 +266,7 @@ Actions (teacher-owned, via the existing ownership checks):
   exposed across teachers).
 Teachers cannot submit arbitrary MDM plists or profiles.
 
-## 12. Manual first-enrollment test
+## 11. Manual first-enrollment test
 
 Requirements: a real iPhone on iOS 16+ or iPad on iPadOS 16+ with no MDM
 profile, a push certificate installed in NanoMDM (`PUT /v1/pushcert`), `MDM_PUSH_TOPIC` set,
@@ -300,10 +300,11 @@ or use the development setup with the development CA).
 
 - Settings → General → VPN & Device Management → Remove Management (enter
   the device passcode). The webhook marks the device `removed` and creates
-  the confirmed `mdm_removed` incident; the dashboard shows the incident and `ios.mdm_state =
-  removed`.
+  the confirmed `mdm_removed` incident; the dashboard shows Critical Attention
+  and `ios.mdm_state = removed`. Authorized teacher unenrollment is separate
+  quiet activity, not a confirmed management-removal incident.
 
-## 13. Environment
+## 12. Environment
 
 Deployment configuration used by the iOS client:
 

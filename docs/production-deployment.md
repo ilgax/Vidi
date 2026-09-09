@@ -114,14 +114,11 @@ recreate Core.
 
 ### Play rollout policy
 
-`v1.1.0` is the direct-APK release: signed APK plus production backend plus
-iOS MDM, with **no Google Play publication**. Google Play distribution is an
-**opt-in**, not a version or tag-specific behavior: the release workflow runs
-the Play AAB lane for any tagged release only after the repository variable
-`PLAY_PUBLISH_ENABLED` is set to `true` and the Play credentials are
-configured. Today no release publishes (including v1.1.0, v1.1.1, and v1.1.2); when the
-Play Console bootstrap and credentials are ready, set the variable and the
-next release publishes in parallel with production deployment. Finalization
+Google Play distribution is **opt-in**: `PLAY_PUBLISH_ENABLED=true`, the Play
+credentials and the [Console bootstrap](google-play-setup.md) enable the AAB
+publication path for tagged releases. With it disabled, direct APK and backend
+releases remain available. Inspect the repository variable and workflow run
+for actual publication state; version numbers do not determine it. Finalization
 waits for Play publication and the deployment's public smoke gate; if either
 fails, the server version may remain deployed, but an unpublished or
 publicly unhealthy version cannot become the Android latest policy value.
@@ -132,7 +129,7 @@ If health checks fail, the deployment script returns containers to the preceding
 
 ### Automated iOS compliance cutover
 
-Before tagging the next release, provision `IOS_COMPLIANCE_ACTIVE_KEY` and
+Before deploying a compliance-capable release, provision `IOS_COMPLIANCE_ACTIVE_KEY` and
 `IOS_COMPLIANCE_KEYS` in the protected production `.env`, keeping every retained
 version and its original key material. The JSON keyring maps version names to
 standard-base64 32-byte AES keys. Deployment never generates, replaces or logs
@@ -278,12 +275,13 @@ Record `topic` — it is the exact value required in `.env`. If the key is encry
 ### Activate
 
 1. Put the returned `topic` into `/opt/vidi/.env` as `MDM_PUSH_TOPIC=com.apple.mgmt.External.…`.
-2. Recreate only Core with the pinned release tag (never `latest`):
+2. Redeploy the current immutable release using its matching deployment bundle
+   and the normal backup/preflight requirements above. This reloads Core while
+   preserving the required MDM initialization and migration order:
 
 ```bash
 cd /opt/vidi
-export VIDI_IMAGE_TAG="$(sed -n 's/^VIDI_IMAGE_TAG=//p' .deploy/image-tag.env)"
-docker compose up -d --no-deps --force-recreate core
+bash deploy/production/deploy.sh "$(cat .deploy/active-release)"
 docker compose ps core
 ```
 
@@ -293,9 +291,15 @@ docker compose ps core
 
 - Enroll a real iPad/iPhone (Settings → General → VPN & Device Management → install profile).
 - Confirm the device appears in the dashboard and `TokenUpdate`/`Connect` heartbeats arrive.
-- Poke: `curl -u "nanomdm:${NANOMDM_API_KEY}" -X PUT http://127.0.0.1:9000/v1/push/<enrollment-id>` — NanoMDM returns an `EnqueueResult` JSON containing `PushResult` with an APNs `Id` on success. A missing certificate returns a non-2xx `PushError`; do not proceed until it returns 2xx.
+- Poke through the same private NanoMDM management access used for certificate installation: `curl -u "nanomdm:${NANOMDM_API_KEY}" -X PUT http://127.0.0.1:9000/v1/push/<enrollment-id>`. Inspect the parsed per-enrollment result as well as the HTTP status: an HTTP 200/207 can still contain a push error. APNs acceptance is not a completed device command; verify a subsequent authenticated device response.
 - Issue a teacher lock from the dashboard: the endpoint responds `202` with `command_delivery: pending_reconciliation` because NanoMDM enqueues the `DeviceLock` plist and delivery completes on the device's next check-in. Confirm the device actually locks.
 
 ### Lock semantics and rollback
 
-iOS lock on an unsupervised device is irreversible: there is no remote `ClearPasscode` (supervised-only) and Vidi does not implement `UnlockToken`. Unlocking clears `devices.locked_until` server-side so the next check-in reports unlocked; the passcode screen itself must be cleared by the user. To deactivate MDM entirely, unset `MDM_PUSH_TOPIC` in `.env` and recreate Core; enrolled devices stop receiving pushes (polling continues) and the profile endpoint fails closed again. Disabling also leaves existing enrollments intact — NanoMDM keeps pushing only if the certificate row is deleted from `push_certs`.
+Vidi does not remotely dismiss the iOS passcode screen. Its unlock action clears
+`devices.locked_until` server-side; the user must still unlock the device.
+Unsetting `MDM_PUSH_TOPIC` and redeploying makes new profile requests fail closed,
+but does not retire NanoMDM's stored push certificate, end existing enrollments
+or disable their command delivery. Do not use that setting as an MDM shutdown
+or rollback mechanism; use the deployment/rollback procedure above and the
+[MDM architecture guide](ios-client.md).

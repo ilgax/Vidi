@@ -1,8 +1,13 @@
-# Android Day 2 emulator demo
+# Android emulator development
 
 This workflow runs an isolated local Vidi stack, the real Vue dashboard, and
 the Android debug app through a development-only gateway. It does not start the
 production TLS proxy, certificate synchronizer, or backup job.
+
+The existing `day2.env`, `vidi-day2-*` resources and `day2_*` smoke scripts keep
+their names so existing local environments continue to work. After enrollment,
+use [Protection Health and recovery](android-protection-health.md) and
+[screen time and policy testing](android-policy-testing.md).
 
 ## Prerequisites
 
@@ -64,6 +69,7 @@ provider.
    - notification permission;
    - VPN consent;
    - device-admin access;
+   - Usage Access and Display over other apps;
    - on Android 14+, **Allow full-screen lock alerts** from the status card.
 6. Confirm Vidi reports monitoring active. In the dashboard, confirm the device
    becomes active and its initial heartbeat/check-in appears immediately; do
@@ -92,8 +98,9 @@ change does not complete this acceptance flow.
   they own behind the production proxy.
 - The dashboard device page shows the immediate heartbeat and browser DNS
   activity.
-- Lock and unlock return success only after Firebase reports the real command
-  send result.
+- Lock and unlock persist the desired state before sending Firebase. Failed or
+  unavailable push delivery leaves reconciliation pending; provider acceptance
+  alone does not prove that the device applied the command.
 - Reopening Vidi retains enrollment and restarts monitoring when VPN consent
   persists.
 

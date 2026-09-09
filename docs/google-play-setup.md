@@ -1,8 +1,9 @@
 # Google Play setup checklist
 
-This checklist is the operator work that remains after the code-side release
-changes. No real project number, credential, key, or Play Console identifier
-belongs in the repository.
+Use this checklist to configure optional Play distribution and verify a
+Play-installed release. Keep real credentials and deployment-specific Console
+values outside the repository. For server rollout, use
+[Production deployment](production-deployment.md).
 
 ## Release rollout policy
 
@@ -11,14 +12,11 @@ the tag-derived `versionName` and `versionCode` into both the APK and optional
 AAB; developers must not manually bump Gradle for each release. The checked-in
 `1.1.1`/`1101` values are local-development fallbacks only.
 
-`v1.1.0` is the direct-APK release: signed APK + production backend + iOS MDM,
-with **no Google Play publication**. Google Play distribution is an **opt-in**,
-not a version or tag-specific behavior: the release workflow runs the Play AAB
-lane for any tagged release only after the repository variable
-`PLAY_PUBLISH_ENABLED` is set to `true` and the Play credentials are
-configured. Today no release publishes (including v1.1.0, v1.1.1, and v1.1.2); when the
-Play Console bootstrap below and the credentials are ready, set the variable
-and the next release publishes normally.
+Google Play distribution is **opt-in**: the release workflow runs the Play AAB
+lane only when `PLAY_PUBLISH_ENABLED=true` and the required Play credentials
+are configured. Otherwise the direct-APK and backend release paths remain
+available. Check the repository variable and the selected workflow run for
+actual publication state; it cannot be inferred from a version number.
 
 ## 1. First Play Console bootstrap (manual, once)
 
@@ -40,7 +38,7 @@ publisher job until this first manual upload is complete.
 After the first artifact exists, the normal path is:
 
 ```text
-GitHub release -> Play upload-signed AAB -> play-internal approval
+Release tag -> Play upload-signed AAB -> play-internal approval
 -> Android Publisher API -> internal track
 ```
 
