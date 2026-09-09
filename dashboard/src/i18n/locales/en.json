@@ -1516,7 +1516,29 @@
         "title": "Restricted app detected",
         "description": "iOS reports prohibited apps installed through MDM. It does not prevent launches or show that an app was used. Ask the student to remove detected apps.",
         "action": "Ask the student to remove the app."
+      },
+      "runner_disk_pressure": {
+        "title": "Runner disk pressure",
+        "dev_title": "Runner disk pressure",
+        "dev_description": "The runner filesystem remains under pressure. Review disk usage and automatic cleanup evidence."
       }
+    },
+    "runner_disk": {
+      "warning": "Disk usage remains at 80–89%. Check cleanup results and workspace size before the disk fills.",
+      "critical": "Disk usage remains at or above 90%. CI builds may fail; developer attention is required.",
+      "resolved": "Disk usage is below 75%. This incident has resolved.",
+      "watch": "Usage is below 80%, but this incident remains active until it falls below 75%.",
+      "usage": "Disk usage",
+      "free": "Available disk space",
+      "workspace": "Runner workspace size",
+      "cleanup": "Automatic cleanup",
+      "succeeded": "Cleanup attempted and completed",
+      "failed": "Cleanup attempted; one or more Docker commands failed",
+      "not_needed": "Cleanup not needed",
+      "job_active": "Cleanup deferred while a CI job is active",
+      "guard_unavailable": "Cleanup deferred: runner job interlock needs checking",
+      "unavailable": "Unavailable",
+      "workspace_hint": "The workspace is measured only. Inspect unusually large workspaces when the runner is idle. Docker volumes are never pruned."
     }
   },
   "compliance": {
