@@ -81,14 +81,11 @@ async def list_tokens(
     return DataResponse(data=[EnrollmentTokenRead.model_validate(t) for t in tokens])
 
 
-@router.delete("/tokens/{token_id}", response_model=DataResponse[dict])
-@limiter.limit("100/minute")
-async def delete_token(
-    request: Request,
+async def _get_owned_token(
     token_id: uuid.UUID,
-    teacher: Annotated[User, Depends(require_teacher)],
-    session: Annotated[AsyncSession, Depends(get_session)],
-) -> DataResponse[dict]:
+    teacher: User,
+    session: AsyncSession,
+) -> EnrollmentToken:
     result = await session.execute(
         select(EnrollmentToken).where(EnrollmentToken.id == token_id)
     )
@@ -107,6 +104,36 @@ async def delete_token(
             status_code=status.HTTP_404_NOT_FOUND, detail="Token not found"
         )
     assert_student_owned_by_teacher(student, teacher)
+    return enrollment
+
+
+@router.get("/tokens/{token_id}", response_model=DataResponse[EnrollmentTokenRead])
+@limiter.limit("100/minute")
+async def get_token(
+    request: Request,
+    token_id: uuid.UUID,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[EnrollmentTokenRead]:
+    try:
+        enrollment = await _get_owned_token(token_id, teacher, session)
+    except HTTPException as exc:
+        # Detail reads must not reveal whether another teacher's token exists.
+        if exc.status_code == status.HTTP_403_FORBIDDEN:
+            raise HTTPException(status_code=404, detail="Token not found") from exc
+        raise
+    return DataResponse(data=EnrollmentTokenRead.model_validate(enrollment))
+
+
+@router.delete("/tokens/{token_id}", response_model=DataResponse[dict])
+@limiter.limit("100/minute")
+async def delete_token(
+    request: Request,
+    token_id: uuid.UUID,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[dict]:
+    enrollment = await _get_owned_token(token_id, teacher, session)
 
     await session.delete(enrollment)
     await session.commit()

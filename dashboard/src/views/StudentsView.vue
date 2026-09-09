@@ -128,7 +128,7 @@
         </div>
         <p v-if="createError" class="text-sm font-medium text-rose-600 dark:text-rose-400">{{ createError }}</p>
         <div class="flex justify-end gap-3 pt-2">
-          <button @click="showCreate = false" class="btn-secondary">{{ $t('btn.cancel') }}</button>
+          <button @click="showCreate = false" :disabled="creating" class="btn-secondary">{{ $t('btn.cancel') }}</button>
           <button @click="createStudent" :disabled="creating" class="btn-primary">
             {{ creating ? $t('students.modal.btn_creating') : $t('students.modal.btn_create') }}
           </button>
@@ -141,6 +141,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import api from '../api'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
@@ -159,6 +160,7 @@ interface StudentGroup {
 }
 
 const PAGE_SIZE = 15
+const router = useRouter()
 const students = ref<Student[]>([])
 const groups = ref<StudentGroup[]>([])
 const search = ref('')
@@ -311,10 +313,11 @@ async function deleteGroup(group: StudentGroup) {
 }
 
 async function createStudent() {
+  if (creating.value) return
   creating.value = true
   createError.value = ''
   try {
-    await api.post('/teacher/students', {
+    const { data } = await api.post<{ data: Student }>('/teacher/students', {
       role: 'student',
       name: newName.value || null,
       surname: newSurname.value || null,
@@ -322,7 +325,7 @@ async function createStudent() {
     showCreate.value = false
     newName.value = ''
     newSurname.value = ''
-    await load()
+    await router.push(`/students/${data.data.id}`)
   } catch (e: any) {
     createError.value = t('students.script.err_create')
   } finally {
