@@ -46,12 +46,19 @@ measurement time. Its path is never reported. Failed measurements are `null` /
 `unavailable`, not zero. DEV diagnostics expose workspace bytes for investigating
 unusually large workspaces later; there is no workspace deletion.
 
-Maintenance holds an exclusive `flock` on
-`/var/lib/vidi-runner-maintenance/host.lock`. The synchronous
+Maintenance holds a root-only singleton `flock` on
+`/var/lib/vidi-runner-maintenance/maintenance.lock` (mode `0600`) throughout the
+run, including workspace measurement and reporting. After the initial disk
+measurement reaches the cleanup threshold, it takes the separate exclusive job
+gate `/var/lib/vidi-runner-maintenance/host.lock` (mode `0644`) and remeasures.
+If usage has fallen below the cleanup threshold, it skips cleanup. The synchronous
 `ACTIONS_RUNNER_HOOK_JOB_STARTED` hook takes a shared lock before admitting a job.
 While holding the exclusive lock, maintenance verifies registered hooks and scans
 host processes. An existing `Runner.Worker` defers cleanup; a newly assigned job
-waits at its hook until maintenance finishes. This closes the idle-check/start
+waits at its hook until cleanup and the final disk measurement finish. The gate
+is released before workspace measurement and health reporting: slow diagnostics
+or reporting cannot delay jobs, while the singleton still prevents overlap.
+Healthy checks never acquire the job gate. This closes the idle-check/start
 race. Unknown listeners, missing hooks or unreadable process information defer
 cleanup with `guard_unavailable`. Measurements/reporting continue when deferred.
 
@@ -110,9 +117,36 @@ policy, so keep the defaults for matching behavior.
 
 The installer copies scripts into `/usr/local/lib/vidi`, units into
 `/etc/systemd/system`, and enables the timer. It preserves existing maintenance
-configuration and other runner `.env` settings. It never replaces the lock inode
-on upgrades. Re-run with idle, stopped runners to upgrade. Then start each runner
+configuration and other runner `.env` settings. It validates all runners first,
+installs runtime files, locks, configuration and units before committing hooks
+and the registry, and enables the timer only after success. Recoverable hook-write
+failures roll back earlier runner changes; keep runners stopped if rollback itself
+fails and recover the reported `.vidi-runner-*` backup files locally.
+
+It preserves both lock inodes on upgrades. The existing `host.lock` remains the
+job gate, so upgrading from the original single-lock version requires no hook
+path change. Re-run with idle, stopped runners to upgrade; a busy maintenance
+process causes the installer to refuse until it finishes. Then start each runner
 with its normal `svc.sh start` to load the hook.
+
+## Retire one registered runner
+
+Wait for jobs to finish and stop **all** host runner services, then explicitly
+remove the retired installation from the registry:
+
+```bash
+sudo bash deploy/install-runner-maintenance.sh --remove-runner /opt/retired-runner
+```
+
+This removes only that registration and the exact Vidi pre-job hook line from
+its `.env`, preserving unrelated settings, custom hooks and other runners. It
+also supports a registered directory that has already been deleted. Normal
+installation remains additive: a missing registered directory blocks cleanup
+and is never silently retired. Unknown runner paths are rejected. Restart only
+the remaining runner services after success; do not run an unregistered runner
+alongside maintenance. Removing the last runner is refused: use full uninstall
+below instead. If necessary, update the representative work directory in the
+maintenance configuration; preserve the stable reporting identity for the host.
 
 ## Configure Core once
 
@@ -170,11 +204,12 @@ systemctl status vidi-runner-maintenance.service
 ```
 
 Disabling the timer does not interrupt an in-progress service. Let it finish
-before removing runtime files. Leaving the hook and lock installed is safe.
+before removing runtime files. Leaving the hook and both locks installed is safe.
 For full uninstall, wait for jobs, stop all runner services, remove only the
 `ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/lib/vidi/runner-job-start.sh` line from
 each registered runner's `.env`, then restart runners. Remove the two maintenance
 unit files and three installed runtime files; run `systemctl daemon-reload`.
 Keep or securely remove its config, registry and lock directory only after no
-process can hold the lock. This deletes no Docker/workspace data. To retire
+process can hold either lock. Never unlink/recreate a lock while maintenance or
+a hook is running. This deletes no Docker/workspace data. To retire
 reporting, remove Core's dedicated secret through provisioning and redeploy Core.

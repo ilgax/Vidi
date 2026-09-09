@@ -1172,3 +1172,13 @@ def test_runner_maintenance_is_installed_outside_application_checkout():
     assert "Persistent=true" in timer
     assert 'if [[ ! -e "$config" ]]' in installer
     assert 'chmod 0600 "$config"' in installer
+    assert (
+        'chmod 0600 "$dest/var/lib/vidi-runner-maintenance/maintenance.lock"'
+        in installer
+    )
+    assert 'chmod 0644 "$dest/var/lib/vidi-runner-maintenance/host.lock"' in installer
+    hook_commit = installer.index('python3 "$source_dir/runner-job-guard.py" --install')
+    assert installer.index("install -m 0755") < hook_commit
+    assert installer.index("install -m 0644") < hook_commit
+    assert installer.index('chmod 0600 "$config"') < hook_commit
+    assert hook_commit < installer.index("systemctl enable --now")

@@ -3,9 +3,8 @@ set -Eeuo pipefail
 umask 077
 export LC_ALL=C
 
-# The installer creates this inode once. Neither it nor the job hook replaces it.
-# Opening read-only also permits an unprivileged runner to use the same lock.
-exec 9</var/lib/vidi-runner-maintenance/host.lock
+# Root-only singleton covers diagnostics/reporting as well as cleanup.
+exec 9</var/lib/vidi-runner-maintenance/maintenance.lock
 if ! flock --nonblock 9; then
   echo 'Runner maintenance already running; skipped'
   exit 0
@@ -66,22 +65,31 @@ prune() {
 }
 
 if (( percent >= cleanup_threshold )); then
-  guard=0
-  python3 "$script_dir/runner-job-guard.py" || guard=$?
-  case "$guard" in
-    0)
-      succeeded=true
-      status=succeeded
-      prune aged
-      measure_disk || { echo 'Filesystem remeasurement failed' >&2; exit 1; }
-      if (( percent >= critical_threshold )); then
-        prune aggressive
+  # Preserve host.lock as the job gate for upgrades from the original runtime.
+  exec 8</var/lib/vidi-runner-maintenance/host.lock
+  flock --exclusive 8
+  measure_disk || { echo 'Filesystem remeasurement failed' >&2; exit 1; }
+  before=$free
+  if (( percent >= cleanup_threshold )); then
+    guard=0
+    python3 "$script_dir/runner-job-guard.py" || guard=$?
+    case "$guard" in
+      0)
+        succeeded=true
+        status=succeeded
+        prune aged
         measure_disk || { echo 'Filesystem remeasurement failed' >&2; exit 1; }
-      fi
-      ;;
-    1) status=job_active ;;
-    *) status=guard_unavailable ;;
-  esac
+        if (( percent >= critical_threshold )); then
+          prune aggressive
+        fi
+        ;;
+      1) status=job_active ;;
+      *) status=guard_unavailable ;;
+    esac
+    measure_disk || { echo 'Filesystem remeasurement failed' >&2; exit 1; }
+  fi
+  flock --unlock 8
+  exec 8<&-
 fi
 
 # Read-only measurement; a live/racing/unreadable workspace is reported as
