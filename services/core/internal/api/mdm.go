@@ -592,12 +592,7 @@ func handleConnect(ctx context.Context, udid string) (iosConnectContact, error) 
 
 	// NanoMDM's webhook peer/proxy address identifies the MDM service, not the
 	// iPhone's public address. Do not persist it or derive IP intelligence from
-	// it; authenticated DoH check-ins own last_ip/ASN. The heartbeat still
-	// updates scoring with the canonical network data (none is available here).
-	if _, err := ScoreCheckin(ctx, deviceID, studentID, nil); err != nil {
-		slog.Error("mdm connect: score failed", "device_id", deviceID, "err", err)
-		return contact, fmt.Errorf("score connected device: %w", err)
-	}
+	// it; authenticated DoH check-ins own last_ip/ASN.
 	return contact, nil
 }
 

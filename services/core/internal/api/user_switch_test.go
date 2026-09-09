@@ -120,7 +120,7 @@ func TestCheckinBodyLimitIsExactly8KiB(t *testing.T) {
 	}
 }
 
-func TestUserSwitchRetryAndManualAlertLifecycle(t *testing.T) {
+func TestUserSwitchRetryAndOverflowAccounting(t *testing.T) {
 	deviceID, studentID, teacherID := uuid.New(), uuid.New(), uuid.New()
 	database := newUserSwitchTestDB(deviceID, studentID, teacherID)
 	originalPool, originalHub := db.Pool, GlobalHub
@@ -142,23 +142,23 @@ func TestUserSwitchRetryAndManualAlertLifecycle(t *testing.T) {
 		}},
 	}
 	firstReportAt := time.Now().UTC()
-	first, err := persistUserSwitchData(context.Background(), deviceID, studentID, open, firstReportAt)
+	_, err := persistUserSwitchData(context.Background(), deviceID, studentID, open, firstReportAt)
 	if err != nil {
 		t.Fatalf("initial user-switch report failed: %v", err)
 	}
-	if first.AlertID == nil || database.alertCount != 1 || database.dropped != dropped {
-		t.Fatalf("initial report did not create one alert and store overflow")
+	if database.dropped != dropped {
+		t.Fatalf("initial report must preserve overflow accounting")
 	}
-	if got := len(drainUserSwitchMessages(client)); got != 2 {
-		t.Fatalf("initial report emitted %d websocket messages, want alert plus summary", got)
+	if got := len(drainUserSwitchMessages(client)); got != 1 {
+		t.Fatalf("initial report emitted %d websocket messages, want summary only", got)
 	}
 
 	retry, err := persistUserSwitchData(context.Background(), deviceID, studentID, open, firstReportAt.Add(time.Minute))
 	if err != nil {
 		t.Fatalf("retry failed: %v", err)
 	}
-	if retry.AlertID != nil || retry.Ack.AcceptedDroppedCount != dropped || database.alertCount != 1 || database.dropped != dropped {
-		t.Fatalf("retry was not idempotent: alert=%v accepted=%d alerts=%d dropped=%d", retry.AlertID, retry.Ack.AcceptedDroppedCount, database.alertCount, database.dropped)
+	if retry.Ack.AcceptedDroppedCount != dropped || database.dropped != dropped {
+		t.Fatalf("retry was not idempotent: accepted=%d dropped=%d", retry.Ack.AcceptedDroppedCount, database.dropped)
 	}
 	if got := len(drainUserSwitchMessages(client)); got != 0 {
 		t.Fatalf("retry rebroadcast %d websocket messages", got)
@@ -167,9 +167,7 @@ func TestUserSwitchRetryAndManualAlertLifecycle(t *testing.T) {
 		t.Fatalf("duplicate valid payload did not refresh last_reported_at")
 	}
 
-	// Manual teacher resolution followed by the return of the same interval
-	// must not create a second alert.
-	database.alertOpen = false
+	// Returning to the same interval preserves accounting.
 	stateForeground := "foreground"
 	returned := background.Add(10 * time.Minute)
 	duration := int64(10 * time.Minute / time.Millisecond)
@@ -180,12 +178,9 @@ func TestUserSwitchRetryAndManualAlertLifecycle(t *testing.T) {
 			DurationMS: &duration, Source: "broadcast",
 		}},
 	}
-	closed, err := persistUserSwitchData(context.Background(), deviceID, studentID, closeReport, time.Now().UTC())
+	_, err = persistUserSwitchData(context.Background(), deviceID, studentID, closeReport, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("return report failed: %v", err)
-	}
-	if closed.AlertID != nil || database.alertCount != 1 {
-		t.Fatalf("closing an existing interval created a new alert")
 	}
 	_ = drainUserSwitchMessages(client)
 
@@ -197,8 +192,8 @@ func TestUserSwitchRetryAndManualAlertLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("later distinct switch failed: %v", err)
 	}
-	if nextResult.AlertID == nil || database.alertCount != 2 || database.dropped != dropped+nextDropped || nextResult.Ack.AcceptedDroppedCount != nextDropped {
-		t.Fatalf("later distinct switch did not create a fresh alert")
+	if database.dropped != dropped+nextDropped || nextResult.Ack.AcceptedDroppedCount != nextDropped {
+		t.Fatalf("later distinct switch did not preserve overflow accounting")
 	}
 	retryNext, err := persistUserSwitchData(context.Background(), deviceID, studentID, next, time.Now().UTC())
 	if err != nil || retryNext.Ack.AcceptedDroppedCount != nextDropped || database.dropped != dropped+nextDropped {
@@ -338,9 +333,7 @@ type userSwitchTestDB struct {
 	firstReported, lastReported    time.Time
 	events                         map[uuid.UUID]*testUserSwitchEvent
 	deviceExists                   bool
-	alertOpen                      bool
 	rowsErr                        error
-	alertCount                     int
 	cleanupUpdateSQL               string
 	cleanupDeleteSQL               string
 }
@@ -432,14 +425,6 @@ func (d *userSwitchTestDB) QueryRow(_ context.Context, sql string, args ...any) 
 		})
 	case strings.Contains(sql, "SELECT count(*) FROM android_user_switch_events"):
 		return testRow(func(dest ...any) error { return assignTestValues(dest, int64(len(d.events))) })
-	case strings.Contains(sql, "INSERT INTO alerts"):
-		if d.alertOpen {
-			return testRow(func(...any) error { return pgx.ErrNoRows })
-		}
-		d.alertOpen = true
-		d.alertCount++
-		id := args[0].(uuid.UUID)
-		return testRow(func(dest ...any) error { return assignTestValues(dest, id) })
 	case strings.Contains(sql, "SELECT created_by FROM users"):
 		return testRow(func(dest ...any) error { return assignTestValues(dest, d.teacherID) })
 	case strings.Contains(sql, "SELECT u.created_by"):

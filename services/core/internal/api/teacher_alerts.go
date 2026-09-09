@@ -1,14 +1,12 @@
 package api
 
 import (
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"time"
 
 	"core/internal/db"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
 
@@ -84,63 +82,7 @@ func HandleTeacherListAlerts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, alerts)
 }
 
-// ── PUT /api/teacher/alerts/{id} ─────────────────────────────────────────────
-
-type alertUpdateRequest struct {
-	Acknowledged *bool      `json:"acknowledged"`
-	ResolvedAt   *time.Time `json:"resolved_at"`
-}
-
+// Historical alert records are read-only after the incident cutover.
 func HandleTeacherUpdateAlert(w http.ResponseWriter, r *http.Request) {
-	if incidentsActive.Load() {
-		http.Error(w, "legacy alerts are read-only", http.StatusGone)
-		return
-	}
-	t := teacherFromCtx(r.Context())
-	alertID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		http.Error(w, "invalid alert id", http.StatusBadRequest)
-		return
-	}
-
-	var body alertUpdateRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
-		return
-	}
-
-	// 1. Fetch device_id from alert for ownership check.
-	var deviceID uuid.UUID
-	if err := db.Pool.QueryRow(r.Context(),
-		`SELECT device_id FROM alerts WHERE id = $1`, alertID,
-	).Scan(&deviceID); err != nil {
-		http.Error(w, "alert not found", http.StatusNotFound)
-		return
-	}
-
-	// 2. Verify ownership.
-	owned, err := deviceOwned(r.Context(), db.Pool, deviceID, t)
-	if err != nil || !owned {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-
-	// 3. Apply updates via RETURNING for a single round-trip.
-	var a alertResponse
-	var id, devID uuid.UUID
-	if err := db.Pool.QueryRow(r.Context(),
-		`UPDATE alerts
-		 SET    acknowledged = COALESCE($1, acknowledged),
-		        resolved_at  = COALESCE($2, resolved_at)
-		 WHERE  id = $3
-		 RETURNING id, device_id, type, score, triggered_at, resolved_at, acknowledged`,
-		body.Acknowledged, body.ResolvedAt, alertID,
-	).Scan(&id, &devID, &a.Type, &a.Score, &a.TriggeredAt, &a.ResolvedAt, &a.Acknowledged); err != nil {
-		slog.Error("update alert: exec failed", "alert_id", alertID, "err", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
-		return
-	}
-	a.ID = id.String()
-	a.DeviceID = devID.String()
-	writeJSON(w, http.StatusOK, a)
+	http.Error(w, "legacy alerts are read-only", http.StatusGone)
 }

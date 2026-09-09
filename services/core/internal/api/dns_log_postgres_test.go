@@ -189,16 +189,9 @@ func TestDNSLogPostgresActivityPersistence(t *testing.T) {
 	}
 
 	// DNS recovery is independent of IP enrichment. This request deliberately
-	// omits IP while the device has a live silent alert.
+	// omits IP while the device has stale DNS activity.
 	silentDeviceID := uuid.New()
 	insertIntegrationDevice(t, ctx, pool, silentDeviceID, studentID, "silent", managementAt, legacyCheckinAt)
-	alertID := uuid.New()
-	if _, err := pool.Exec(ctx,
-		"INSERT INTO alerts (id, device_id, type, score, triggered_at, acknowledged) VALUES ($1, $2, 'silent', 4, $3, false)",
-		alertID, silentDeviceID, time.Now().UTC(),
-	); err != nil {
-		t.Fatalf("insert silent alert: %v", err)
-	}
 	if _, err := processDnsLogEntryWithMessageID(ctx,
 		DnsLogRequest{DeviceID: silentDeviceID.String(), Domain: "silent-recovery.example.com"},
 		"postgres-silent-1",
@@ -206,7 +199,6 @@ func TestDNSLogPostgresActivityPersistence(t *testing.T) {
 		t.Fatalf("IP-independent DNS recovery failed: %v", err)
 	}
 	var status string
-	var resolvedAt *time.Time
 	var silentLastDNS time.Time
 	if err := pool.QueryRow(ctx,
 		"SELECT status, last_dns_at FROM devices WHERE id = $1", silentDeviceID,
@@ -215,12 +207,6 @@ func TestDNSLogPostgresActivityPersistence(t *testing.T) {
 	}
 	if status != "silent" || silentLastDNS.IsZero() {
 		t.Fatalf("silent device recovery mutated legacy status = %q, last_dns_at %s", status, silentLastDNS)
-	}
-	if err := pool.QueryRow(ctx, "SELECT resolved_at FROM alerts WHERE id = $1", alertID).Scan(&resolvedAt); err != nil {
-		t.Fatalf("read resolved silent alert: %v", err)
-	}
-	if resolvedAt == nil {
-		t.Fatal("silent alert was not resolved by accepted DNS activity")
 	}
 	assertManagementTimestamps(t, ctx, pool, silentDeviceID, managementAt, legacyCheckinAt)
 }

@@ -122,7 +122,7 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	// the same 404 removal response and none of the side effects below run.
 	//
 	// All optional side effects (app-block attempts, protection health,
-	// user-switch events, offline-alert recovery, IP intelligence/scoring)
+	// user-switch events, offline-alert recovery, IP intelligence)
 	// are intentionally ordered AFTER this authoritative "device is still
 	// enrolled" guard.
 	updateTag, err := db.Pool.Exec(r.Context(),
@@ -152,7 +152,7 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 
 	ResolveOfflineAlert(r.Context(), deviceID, studentID)
 	if req.ProtectionHealth != nil {
-		change, err := persistProtectionHealth(
+		err := persistProtectionHealth(
 			r.Context(), deviceID, *req.ProtectionHealth, now,
 		)
 		if err != nil {
@@ -164,17 +164,7 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 			observeProtectionIncidents(r.Context(), deviceID, studentID, *req.ProtectionHealth)
 		}
 		broadcastDeviceHealth(r.Context(), studentID, deviceID, *req.ProtectionHealth, now)
-		if change.createdAlertID != nil {
-			BroadcastAlert(
-				r.Context(), studentID, *change.createdAlertID, deviceID,
-				protectionAlertType, protectionAlertScore, now,
-			)
-		}
-		if change.resolvedAlertID != nil {
-			broadcastAlertResolved(
-				r.Context(), studentID, deviceID, *change.resolvedAlertID, now,
-			)
-		}
+
 	}
 
 	var userSwitchResult *userSwitchPersistenceResult
@@ -192,7 +182,7 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 		userSwitchResult = &result
 	}
 
-	// 3. IP Scoring (Async)
+	// 3. IP telemetry enrichment (Async)
 	pool := dbForContext(r.Context())
 	SafeGo(func() {
 		bgCtx := withDBPool(context.Background(), pool)
@@ -208,17 +198,6 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 				); err != nil {
 					slog.Error("checkin: ASN update failed", "device_id", deviceID, "err", err)
 				}
-				if _, err := ScoreCheckin(bgCtx, deviceID, studentID, info); err != nil {
-					slog.Error("checkin: score failed", "device_id", deviceID, "err", err)
-				}
-			} else {
-				if _, err := ScoreCheckin(bgCtx, deviceID, studentID, nil); err != nil {
-					slog.Error("checkin: score failed (no info)", "device_id", deviceID, "err", err)
-				}
-			}
-		} else {
-			if _, err := ScoreCheckin(bgCtx, deviceID, studentID, nil); err != nil {
-				slog.Error("checkin: score failed (private IP)", "device_id", deviceID, "err", err)
 			}
 		}
 	})

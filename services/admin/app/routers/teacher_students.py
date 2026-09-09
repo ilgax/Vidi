@@ -5,8 +5,7 @@ from typing import Annotated
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import delete, exists, func, literal, select, text, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -15,7 +14,6 @@ from app.core.limiter import limiter
 from app.core.permissions import require_dev, require_teacher
 from app.core.security import hash_password
 from app.database import get_session
-from app.models.alert import Alert
 from app.models.app_block import AppBlockRule
 from app.models.block_rule import BlockRule
 from app.models.category_policy import CategoryPolicy
@@ -59,15 +57,12 @@ async def _invalidate_core_device_cache(device_id: uuid.UUID) -> None:
 async def _mark_student_devices_removed(
     session: AsyncSession, student_id: uuid.UUID
 ) -> None:
-    """Apply the explicit-removal alert invariant to all student devices."""
+    """Persist terminal device state for the incident worker."""
     await session.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:student_id, 0))"),
         {"student_id": str(student_id)},
     )
-    # Lock the device rows before changing enrollment state or creating the terminal
-    # alert. Core's single-device removal transition takes the same row lock,
-    # so a concurrent teacher/MDM removal cannot create a second unresolved
-    # removed alert for one device.
+    # Serialize terminal state updates with Core removal and invalidate cached identities.
     locked_devices = await session.execute(
         select(Device.id).where(Device.student_id == student_id).with_for_update()
     )
@@ -94,77 +89,6 @@ async def _mark_student_devices_removed(
             EnrollmentToken.used_at.is_(None),
         )
         .values(expires_at=func.now())
-    )
-    await session.execute(
-        update(Alert)
-        .where(
-            Alert.device_id.in_(
-                select(Device.id).where(Device.student_id == student_id)
-            ),
-            Alert.resolved_at.is_(None),
-            Alert.type.in_(
-                (
-                    "silent",
-                    "protection_degraded",
-                    "offline",
-                    "vpn_suspected",
-                    "android_user_switch",
-                )
-            ),
-        )
-        .values(resolved_at=func.now())
-    )
-    device_alerts = (
-        # Rolling compatibility only: Core's incident_control cutover installs
-        # a database fence that makes legacy INSERT/UPDATE statements no-ops.
-        # The incident worker observes the canonical removed_at state instead.
-        select(
-            func.gen_random_uuid(),
-            Device.id,
-            literal("removed"),
-            literal(4),
-            func.now(),
-            literal(False),
-        )
-        .where(Device.student_id == student_id)
-        .where(
-            ~exists().where(
-                Alert.device_id == Device.id,
-                Alert.type == "removed",
-                Alert.resolved_at.is_(None),
-            )
-        )
-    )
-    await session.execute(
-        pg_insert(Alert).from_select(
-            ["id", "device_id", "type", "score", "triggered_at", "acknowledged"],
-            device_alerts,
-        )
-    )
-    # Converge any historical duplicate unresolved removal alerts while the
-    # device rows are locked. This is bounded runtime cleanup, not a global
-    # data migration, and retains the oldest alert as the canonical record.
-    await session.execute(
-        text(
-            """
-            WITH ranked AS (
-                SELECT a.id,
-                       row_number() OVER (
-                           PARTITION BY a.device_id ORDER BY a.triggered_at, a.id
-                       ) AS position
-                FROM alerts a
-                JOIN devices d ON d.id = a.device_id
-                WHERE d.student_id = :student_id
-                  AND a.type = 'removed'
-                  AND a.resolved_at IS NULL
-            )
-            UPDATE alerts a
-            SET resolved_at = now()
-            FROM ranked r
-            WHERE a.id = r.id AND r.position > 1
-            """
-        ),
-        {"student_id": str(student_id)},
     )
 
 
@@ -340,7 +264,9 @@ async def purge_student(
             {"student_id": str(student_id)},
         )
         await session.execute(
-            delete(ScreenTimeRequest).where(ScreenTimeRequest.requested_by == student_id)
+            delete(ScreenTimeRequest).where(
+                ScreenTimeRequest.requested_by == student_id
+            )
         )
         await session.execute(delete(Device).where(Device.student_id == student_id))
 
@@ -348,7 +274,9 @@ async def purge_student(
         # through a device cascade. These are all test/student data, while the
         # creator teacher remains untouched.
         await session.execute(delete(Schedule).where(Schedule.student_id == student_id))
-        await session.execute(delete(BlockRule).where(BlockRule.student_id == student_id))
+        await session.execute(
+            delete(BlockRule).where(BlockRule.student_id == student_id)
+        )
         await session.execute(
             delete(CategoryPolicy).where(CategoryPolicy.student_id == student_id)
         )

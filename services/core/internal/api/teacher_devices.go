@@ -300,7 +300,7 @@ func HandleTeacherUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// If the dev portal is now blocked, revoke any active dev mode so scoring
+	// If the dev portal is now blocked, revoke any active dev mode so monitoring
 	// resumes immediately.
 	if body.DevPortalBlocked != nil && *body.DevPortalBlocked {
 		SetDevMode(deviceID, false)

@@ -31,14 +31,14 @@ class Settings(BaseSettings):
     IPAPI_KEY: str = ""
     DEV_PASSWORD: str = ""
     EXPECTED_COUNTRY: str = (
-        "TR"  # ISO 3166-1 alpha-2 — alert if device IP resolves outside this country
+        "TR"  # ISO 3166-1 alpha-2 — selects the default school timezone
     )
     SCHOOL_TIMEZONE: str = ""
 
     # Shared secret for DNS plugin ↔ backend communication
     DNS_API_KEY: str = ""
     # Domain the DNS proxy is served from — used to build the DoH URL in profiles
-    # e.g. dns.xcyn.dev  (no scheme, no path)
+    # e.g. dns.example.com  (no scheme, no path)
     DNS_DOMAIN: str = "localhost:8053"
     # Full URL of the DNS plugin metrics endpoint (used by /api/dev/metrics)
     DNS_PLUGIN_URL: str = "http://dns:8053"
@@ -60,32 +60,13 @@ class Settings(BaseSettings):
 
     # WebAuthn / Passkey settings
     # RP_ID must match the domain the dashboard is served from (no port, no protocol)
-    RP_ID: str = "panel.umitylmz.com"
+    RP_ID: str = "panel.example.com"
     RP_NAME: str = "Vidi"
     # RP_ORIGIN must match the exact origin the dashboard runs on (including port in dev)
-    RP_ORIGIN: str = "https://panel.umitylmz.com"
+    RP_ORIGIN: str = "https://panel.example.com"
 
     # CORS allowed origins — comma-separated. Falls back to hardcoded defaults if empty.
-    CORS_ORIGINS: str = "https://panel.umitylmz.com"
-
-    # ── Suspicion scoring ─────────────────────────────────────────────────────
-    # Each constant maps to one detection signal. Adjust in .env without touching code.
-    SCORE_DATACENTER_ASN: int = 3  # IP type is datacenter, vpn, or tor
-    SCORE_VPN_PROVIDER: int = (
-        3  # known VPN provider flag (stacks on top of SCORE_DATACENTER_ASN)
-    )
-    SCORE_FOREIGN_COUNTRY: int = 4  # IP resolves outside EXPECTED_COUNTRY
-    SCORE_FOREIGN_RESIDENTIAL: int = (
-        2  # residential IP but foreign country (stacks with SCORE_FOREIGN_COUNTRY)
-    )
-    SCORE_DNS_SILENCE: int = 2  # no DNS logs during active schedule hours
-    SCORE_PRIOR_ALERT: int = 1  # device already has an unresolved alert
-    ALERT_THRESHOLD: int = 4  # minimum score to create an alert record
-    FCM_THRESHOLD: int = 6  # minimum score to send an FCM push to the teacher
-    HEARTBEAT_TIMEOUT_MINUTES: int = (
-        30  # alert if no heartbeat during schedule (looser than grace_period)
-    )
-    SILENCE_GRACE_PERIOD: int = 20  # minutes without DNS logs before flagging "silent"
+    CORS_ORIGINS: str = "https://panel.example.com"
 
     # ── Firebase Cloud Messaging ──────────────────────────────────────────────
     # Either paste the entire JSON string into FCM_CREDENTIALS_JSON
@@ -96,7 +77,7 @@ class Settings(BaseSettings):
     # ── NanoMDM / Apple MDM ───────────────────────────────────────────────────
     # Public URL of the NanoMDM server — embedded into .mobileconfig profiles.
     # Must be reachable by student iPads (i.e. the production domain).
-    MDM_SERVER_URL: str = "https://mdm.umitylmz.com"
+    MDM_SERVER_URL: str = "https://mdm.example.com"
 
     # Shared secret used to authenticate NanoMDM webhook calls.
     # Pass as ?key=<value> on the webhook URL:

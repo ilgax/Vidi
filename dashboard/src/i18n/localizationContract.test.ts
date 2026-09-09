@@ -134,7 +134,6 @@ describe('V183 product branding contract', () => {
     const repositoryFiles = [
       'services/admin/app/config.py',
       'services/core/internal/api/mdm_profile.go',
-      'services/core/internal/api/scoring.go',
     ].map((file) => `${projectRoot}/${file}`).filter(existsSync)
     const brandedFiles = [...dashboardFiles, ...repositoryFiles]
     const legacyBrand = /Sayaç Kaç Net|sayackacnet/i

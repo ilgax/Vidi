@@ -58,7 +58,6 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 
 	var studentID uuid.UUID
 	var deviceID uuid.UUID
-	var resolvedRemovedAlertIDs []uuid.UUID
 	var reactivated bool
 	err := withDBTransaction(ctx, func(executor sqlExecutor) error {
 		var tokenID uuid.UUID
@@ -161,31 +160,6 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 				return errEnrollmentDeviceConflict
 			}
 
-			removedAlerts, err := executor.Query(ctx,
-				`UPDATE alerts
-				 SET resolved_at = $1
-				 WHERE device_id = $2
-				   AND type = 'removed'
-				   AND resolved_at IS NULL
-				 RETURNING id`,
-				now, existingDeviceID,
-			)
-			if err != nil {
-				return fmt.Errorf("resolve reactivated device removal alerts: %w", err)
-			}
-			for removedAlerts.Next() {
-				var alertID uuid.UUID
-				if err := removedAlerts.Scan(&alertID); err != nil {
-					removedAlerts.Close()
-					return fmt.Errorf("scan reactivated device removal alert: %w", err)
-				}
-				resolvedRemovedAlertIDs = append(resolvedRemovedAlertIDs, alertID)
-			}
-			if err := removedAlerts.Err(); err != nil {
-				removedAlerts.Close()
-				return fmt.Errorf("read reactivated device removal alerts: %w", err)
-			}
-			removedAlerts.Close()
 			deviceID = existingDeviceID
 			reactivated = true
 		case errors.Is(existingErr, pgx.ErrNoRows):
@@ -257,11 +231,6 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 		slog.Error("device enrollment transaction failed", "udid", udid, "request_id", requestID, "err", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
-	}
-	if len(resolvedRemovedAlertIDs) > 0 {
-		for _, alertID := range resolvedRemovedAlertIDs {
-			broadcastAlertResolvedType(ctx, studentID, deviceID, alertID, "removed", now)
-		}
 	}
 	if reactivated {
 		deviceToStudentCache.Delete(deviceID)

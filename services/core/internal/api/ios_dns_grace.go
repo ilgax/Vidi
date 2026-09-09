@@ -37,7 +37,7 @@ func loadDNSGraceInfo(ctx context.Context, deviceID uuid.UUID) (dnsGraceInfo, er
 	return info, err
 }
 
-// loadRecentDNSActivity is the shared freshness definition used by scoring
+// loadRecentDNSActivity is the shared freshness definition used by incident detection
 // and teacher-facing iOS status. DNS activity is tracked by last_dns_at,
 // which every accepted DNS query refreshes independently of management
 // contact. The DNS-silence threshold is a fixed 2h window, never the legacy
@@ -75,7 +75,7 @@ func dnsStateForActivity(activity dnsActivityInfo, graceInfo dnsGraceInfo, now t
 	return "missing"
 }
 
-// dnsWarmupActive uses the same readiness boundary for scoring and dashboard
+// dnsWarmupActive uses the same readiness boundary for incident detection and dashboard
 // state. Existing iOS rows are backfilled by the Admin migration; a newly
 // authenticated iOS row remains in warm-up until its first TokenUpdate. The
 // warm-up window is the DNS-silence threshold — a brand-new enrollment is

@@ -3,17 +3,10 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-)
-
-const (
-	protectionAlertType  = "protection_degraded"
-	protectionAlertScore = 4
 )
 
 type ProtectionHealth struct {
@@ -149,116 +142,23 @@ func oneOf(value string, allowed ...string) bool {
 	return false
 }
 
-type protectionHealthChange struct {
-	createdAlertID  *uuid.UUID
-	resolvedAlertID *uuid.UUID
-}
-
-func persistProtectionHealth(
-	ctx context.Context,
-	deviceID uuid.UUID,
-	health ProtectionHealth,
-	reportedAt time.Time,
-) (protectionHealthChange, error) {
+// persistProtectionHealth preserves telemetry and stamps DNS recovery only on transition.
+// Incident observation is performed by the authenticated check-in path.
+func persistProtectionHealth(ctx context.Context, deviceID uuid.UUID, health ProtectionHealth, reportedAt time.Time) error {
 	payload, err := json.Marshal(health)
 	if err != nil {
-		return protectionHealthChange{}, err
+		return err
 	}
-	// The health payload is always persisted so the dashboard reflects the
-	// device's real state. Alert creation/resolution is suppressed while dev
-	// mode is active: the account has already been authorized to bypass
-	// protection, so a degraded-health alarm would only create noise.
-	//
-	// dns_monitoring_resumed_at is the deterministic recovery grace: it is
-	// stamped only when the persisted health transitions from degraded DNS
-	// protection back to monitored (never on every heartbeat), so DNS logs
-	// that land asynchronously after recovery cannot be misread as silence.
-	// The expression reads the OLD persisted JSON from the row being updated
-	// (protection_health) and the NEW payload ($1) so a degraded -> degraded
-	// heartbeat preserves the timestamp, and an old client that omits the
-	// field never fabricates a recovery transition.
-	//
-	// Parameter bindings are stable across every branch:
-	//   $1 = new protection JSON payload
-	//   $2 = reportedAt
-	//   $3 = deviceID
-	// The degraded-health branch additionally uses $4 alertID, $5 alertType,
-	// $6 alertScore for the alert INSERT.
 	dnsResumeExpr := `CASE
 		WHEN COALESCE(protection_health->>'dns_protection', '') = 'degraded'
 		 AND COALESCE($1::jsonb->>'dns_protection', '') = 'monitored'
 		THEN $2
 		ELSE dns_monitoring_resumed_at
 	END`
-	if IsDevMode(deviceID) || incidentsActive.Load() {
-		if _, err := dbForContext(ctx).Exec(ctx,
-			`UPDATE devices SET protection_health = $1, protection_health_reported_at = $2,
-			       dns_monitoring_resumed_at = `+dnsResumeExpr+`
-			 WHERE id = $3`,
-			payload, reportedAt, deviceID,
-		); err != nil {
-			return protectionHealthChange{}, err
-		}
-		return protectionHealthChange{}, nil
-	}
-
-	var change protectionHealthChange
-	if protectionNeedsAttention(health) {
-		alertID := uuid.New()
-		err := dbForContext(ctx).QueryRow(ctx,
-			`WITH updated_device AS (
-			     UPDATE devices
-			     SET protection_health = $1, protection_health_reported_at = $2,
-			         dns_monitoring_resumed_at = `+dnsResumeExpr+`
-			     WHERE id = $3
-			     RETURNING id
-			 )
-			 INSERT INTO alerts (id, device_id, type, score, triggered_at, acknowledged)
-			 SELECT $4, updated_device.id, $5, $6, $2, false
-			 FROM updated_device
-			 ON CONFLICT (device_id, type)
-			 WHERE resolved_at IS NULL AND type = 'protection_degraded'
-			 DO NOTHING
-			 RETURNING id`,
-			payload, reportedAt, deviceID,
-			alertID, protectionAlertType, protectionAlertScore,
-		).Scan(&alertID)
-		switch {
-		case err == nil:
-			change.createdAlertID = &alertID
-		case errors.Is(err, pgx.ErrNoRows):
-		default:
-			return protectionHealthChange{}, err
-		}
-	} else {
-		var alertID uuid.UUID
-		err := dbForContext(ctx).QueryRow(ctx,
-			`WITH updated_device AS (
-			     UPDATE devices
-			     SET protection_health = $1, protection_health_reported_at = $2,
-			         dns_monitoring_resumed_at = `+dnsResumeExpr+`
-			     WHERE id = $3
-			     RETURNING id
-			 )
-			 UPDATE alerts
-			 SET resolved_at = $2
-			 FROM updated_device
-			 WHERE alerts.device_id = updated_device.id
-			   AND type = 'protection_degraded'
-			   AND resolved_at IS NULL
-			 RETURNING alerts.id`,
-			payload, reportedAt, deviceID,
-		).Scan(&alertID)
-		switch {
-		case err == nil:
-			change.resolvedAlertID = &alertID
-		case errors.Is(err, pgx.ErrNoRows):
-		default:
-			return protectionHealthChange{}, err
-		}
-	}
-
-	return change, nil
+	_, err = dbForContext(ctx).Exec(ctx,
+		`UPDATE devices SET protection_health = $1, protection_health_reported_at = $2,
+ dns_monitoring_resumed_at = `+dnsResumeExpr+` WHERE id = $3`, payload, reportedAt, deviceID)
+	return err
 }
 
 func broadcastDeviceHealth(
@@ -277,35 +177,6 @@ func broadcastDeviceHealth(
 			"device_id":                     deviceID.String(),
 			"protection_health":             health,
 			"protection_health_reported_at": reportedAt.Format(time.RFC3339),
-		},
-	}))
-}
-
-func broadcastAlertResolved(
-	ctx context.Context,
-	studentID, deviceID, alertID uuid.UUID,
-	resolvedAt time.Time,
-) {
-	broadcastAlertResolvedType(ctx, studentID, deviceID, alertID, protectionAlertType, resolvedAt)
-}
-
-func broadcastAlertResolvedType(
-	ctx context.Context,
-	studentID, deviceID, alertID uuid.UUID,
-	alertType string,
-	resolvedAt time.Time,
-) {
-	teacherID, ok := teacherIDForStudent(ctx, studentID)
-	if !ok {
-		return
-	}
-	GlobalHub.Broadcast(teacherID.String(), MustMarshal(map[string]interface{}{
-		"type": "alert_resolved",
-		"data": map[string]interface{}{
-			"id":          alertID.String(),
-			"device_id":   deviceID.String(),
-			"type":        alertType,
-			"resolved_at": resolvedAt.Format(time.RFC3339),
 		},
 	}))
 }
