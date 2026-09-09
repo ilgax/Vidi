@@ -48,9 +48,9 @@ bash deploy/sync-proxy-certificates.sh
 
 ## v1.0.7 public certificate contract
 
-The active certificate must cover both `panel.umitylmz.com` and
-`mdm.umitylmz.com`. Certbot's live directory is
-`/etc/letsencrypt/live/panel.umitylmz.com`; `cert-init` reads only that
+The active certificate must cover both `panel.example.com` and
+`mdm.example.com`. Certbot's live directory is
+`/etc/letsencrypt/live/panel.example.com`; `cert-init` reads only that
 directory and copies the matching pair to `proxy_tls`.
 
 Cloudflare must use explicit records to the origin for both hosts, exclude

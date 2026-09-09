@@ -94,14 +94,12 @@ services:
     environment:
       CA_CERT_PATH: /app/certs/vidi_ca.crt
       CA_KEY_PATH: /app/certs/vidi_ca.key
-      WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-https://panel.umitylmz.com}
-      MDM_SERVER_URL: ${MDM_SERVER_URL:-https://mdm.umitylmz.com}
+      WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-https://${PANEL_DOMAIN:-panel.example.com}}
+      FIX_ISSUE_PUBLIC_BASE: ${FIX_ISSUE_PUBLIC_BASE:-https://${PANEL_DOMAIN:-panel.example.com}}
+      MDM_SERVER_URL: ${MDM_SERVER_URL:-https://${MDM_DOMAIN:-mdm.example.com}}
       IOS_COMPLIANCE_ACTIVE_KEY: ${IOS_COMPLIANCE_ACTIVE_KEY:-}
       RUNNER_HEALTH_AUTH_KEY: ${RUNNER_HEALTH_AUTH_KEY:-}
       IOS_COMPLIANCE_KEYS: ${IOS_COMPLIANCE_KEYS:-}
-      IOS_NATIVE_APP_STORE_ID: ${IOS_NATIVE_APP_STORE_ID:-}
-      IOS_NATIVE_APP_BUNDLE_ID: ${IOS_NATIVE_APP_BUNDLE_ID:-}
-      IOS_NATIVE_API_BASE: ${IOS_NATIVE_API_BASE:-}
       MDM_PROFILE_SIGN_CERT_PATH: /app/profile-signer/fullchain.pem
       MDM_PROFILE_SIGN_KEY_PATH: /app/profile-signer/privkey.pem
       MDM_PROFILE_SIGNING_REQUIRED: "true"
@@ -257,6 +255,14 @@ services:
     build:
       context: .
       dockerfile: ./services/proxy/Dockerfile
+      args:
+        VITE_FIREBASE_API_KEY: ${VITE_FIREBASE_API_KEY:-}
+        VITE_FIREBASE_AUTH_DOMAIN: ${VITE_FIREBASE_AUTH_DOMAIN:-}
+        VITE_FIREBASE_PROJECT_ID: ${VITE_FIREBASE_PROJECT_ID:-}
+        VITE_FIREBASE_STORAGE_BUCKET: ${VITE_FIREBASE_STORAGE_BUCKET:-}
+        VITE_FIREBASE_MESSAGING_SENDER_ID: ${VITE_FIREBASE_MESSAGING_SENDER_ID:-}
+        VITE_FIREBASE_APP_ID: ${VITE_FIREBASE_APP_ID:-}
+        VITE_FIREBASE_VAPID_KEY: ${VITE_FIREBASE_VAPID_KEY:-}
     restart: "no"
     user: "0:0"
     network_mode: none
@@ -271,7 +277,7 @@ services:
     entrypoint:
       - /usr/local/bin/vidi-cert-init
     environment:
-      LETSENCRYPT_LIVE_DIR: ${LETSENCRYPT_LIVE_DIR:-/etc/letsencrypt/live/panel.umitylmz.com}
+      LETSENCRYPT_LIVE_DIR: ${LETSENCRYPT_LIVE_DIR:-/etc/letsencrypt/live/panel.example.com}
     volumes:
       - /etc/letsencrypt:/etc/letsencrypt:ro
       - proxy_tls:/etc/nginx/tls
@@ -283,6 +289,14 @@ services:
     build:
       context: .
       dockerfile: ./services/proxy/Dockerfile
+      args:
+        VITE_FIREBASE_API_KEY: ${VITE_FIREBASE_API_KEY:-}
+        VITE_FIREBASE_AUTH_DOMAIN: ${VITE_FIREBASE_AUTH_DOMAIN:-}
+        VITE_FIREBASE_PROJECT_ID: ${VITE_FIREBASE_PROJECT_ID:-}
+        VITE_FIREBASE_STORAGE_BUCKET: ${VITE_FIREBASE_STORAGE_BUCKET:-}
+        VITE_FIREBASE_MESSAGING_SENDER_ID: ${VITE_FIREBASE_MESSAGING_SENDER_ID:-}
+        VITE_FIREBASE_APP_ID: ${VITE_FIREBASE_APP_ID:-}
+        VITE_FIREBASE_VAPID_KEY: ${VITE_FIREBASE_VAPID_KEY:-}
     restart: unless-stopped
     user: "101:101"
     read_only: true
@@ -294,6 +308,8 @@ services:
       - /tmp:size=32m,mode=1777
       - /etc/nginx/conf.d:size=1m,mode=0755,uid=101,gid=101
     environment:
+      PANEL_DOMAIN: ${PANEL_DOMAIN:-panel.example.com}
+      MDM_DOMAIN: ${MDM_DOMAIN:-mdm.example.com}
       DNS_PROXY_AUTH_KEY: ${DNS_PROXY_AUTH_KEY:?DNS_PROXY_AUTH_KEY is required}
     ports:
       - "80:8080"

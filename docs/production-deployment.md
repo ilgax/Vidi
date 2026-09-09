@@ -200,21 +200,21 @@ Production uses these exact public contracts:
 
 | Contract | Value |
 | --- | --- |
-| Dashboard and Android API | `https://panel.umitylmz.com` |
-| MDM profile and NanoMDM host | `https://mdm.umitylmz.com` |
-| WebAuthn `RP_ID` | `panel.umitylmz.com` |
-| WebAuthn `RP_ORIGIN` | `https://panel.umitylmz.com` |
-| Admin `CORS_ORIGINS` | `https://panel.umitylmz.com` |
-| Browser WebSocket origin | `https://panel.umitylmz.com` |
-| Browser WebSocket URL | `wss://panel.umitylmz.com/api/ws` |
-| Core `WS_ALLOWED_ORIGINS` | `https://panel.umitylmz.com` |
-| Certificate live directory | `/etc/letsencrypt/live/panel.umitylmz.com` |
+| Dashboard and Android API | `https://panel.example.com` |
+| MDM profile and NanoMDM host | `https://mdm.example.com` |
+| WebAuthn `RP_ID` | `panel.example.com` |
+| WebAuthn `RP_ORIGIN` | `https://panel.example.com` |
+| Admin `CORS_ORIGINS` | `https://panel.example.com` |
+| Browser WebSocket origin | `https://panel.example.com` |
+| Browser WebSocket URL | `wss://panel.example.com/api/ws` |
+| Core `WS_ALLOWED_ORIGINS` | `https://panel.example.com` |
+| Certificate live directory | `/etc/letsencrypt/live/panel.example.com` |
 
-Compose supplies the production Core default `WS_ALLOWED_ORIGINS=https://panel.umitylmz.com`. Core rejects browser origins when the allow-list is unset; `scripts/dev.ps1` explicitly supplies the two localhost origins for development.
+Compose supplies the production Core default `WS_ALLOWED_ORIGINS=https://panel.example.com`. Core rejects browser origins when the allow-list is unset; `scripts/dev.ps1` explicitly supplies the two localhost origins for development.
 
-Create explicit DNS records for both hosts pointing to the production origin. The Cloudflare wildcard redirect must exclude both `panel.umitylmz.com` and `mdm.umitylmz.com`; do not rely on the wildcard redirect for either host. Use TLS mode **Full (strict)**, enable WebSockets, and configure the API, WebSocket, DoH (`/dns-query`), and health routes as uncached. The Nginx configuration emits `Cache-Control: no-store` and disables proxy caching for these production paths.
+Create explicit DNS records for both hosts pointing to the production origin. The Cloudflare wildcard redirect must exclude both `panel.example.com` and `mdm.example.com`; do not rely on the wildcard redirect for either host. Use TLS mode **Full (strict)**, enable WebSockets, and configure the API, WebSocket, DoH (`/dns-query`), and health routes as uncached. The Nginx configuration emits `Cache-Control: no-store` and disables proxy caching for these production paths.
 
-`panel.umitylmz.com` may use Cloudflare proxying. Nginx restores `CF-Connecting-IP` only from Cloudflare's published proxy ranges before applying rate limits or forwarding requests to Core, so device VPN scoring uses the visitor address rather than a Cloudflare ASN. Keep `mdm.umitylmz.com` DNS-only because its MDM client-certificate flow must terminate at the origin. When Cloudflare publishes changed ranges, update `services/proxy/vidi.conf` from <https://www.cloudflare.com/ips/> before deployment.
+`panel.example.com` may use Cloudflare proxying. Nginx restores `CF-Connecting-IP` only from Cloudflare's published proxy ranges before applying rate limits or forwarding requests to Core, so device IP telemetry records the visitor address rather than a Cloudflare ASN. Keep `mdm.example.com` DNS-only because its MDM client-certificate flow must terminate at the origin. When Cloudflare publishes changed ranges, update `services/proxy/vidi.conf` from <https://www.cloudflare.com/ips/> before deployment.
 
 The hostname migration invalidates the old browser origin for WebAuthn. Operators must ask every teacher to sign in with their password at the new panel, register a new passkey, and only then remove the old passkey; existing passkeys are not silently portable across origins.
 

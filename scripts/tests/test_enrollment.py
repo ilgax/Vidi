@@ -5,7 +5,7 @@ Simulates the full Android enrollment + heartbeat flow against the
 production server (or any base URL you specify).
 
 Usage:
-    python test_enrollment.py                          # uses https://panel.umitylmz.com
+    python test_enrollment.py https://panel.example.com  # explicit deployment
     python test_enrollment.py http://localhost:8001    # local dev
 
 Steps:
@@ -21,10 +21,13 @@ Steps:
 """
 
 import sys
+import argparse
 import uuid
 import httpx
 
-BASE = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else "https://panel.umitylmz.com"
+parser = argparse.ArgumentParser(description="Enrollment smoke test against an explicit disposable deployment")
+parser.add_argument("base_url", help="Explicit API gateway URL")
+BASE = parser.parse_args().base_url.rstrip("/")
 
 # ── Credentials ───────────────────────────────────────────────────────────────
 DEV_NAME = "dev"

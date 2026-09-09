@@ -26,14 +26,14 @@ func TestNewHub(t *testing.T) {
 }
 
 func TestV193CheckWSOriginUsesConfiguredProductionOrigin(t *testing.T) {
-	t.Setenv("WS_ALLOWED_ORIGINS", "https://panel.umitylmz.com")
+	t.Setenv("WS_ALLOWED_ORIGINS", "https://panel.example.com")
 
 	tests := []struct {
 		name   string
 		origin string
 		want   bool
 	}{
-		{name: "production panel", origin: "https://panel.umitylmz.com", want: true},
+		{name: "production panel", origin: "https://panel.example.com", want: true},
 		{name: "localhost is not production", origin: "http://localhost:5173", want: false},
 		{name: "legacy panel is not production", origin: "https://legacy.invalid", want: false},
 	}

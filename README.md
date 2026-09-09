@@ -59,7 +59,7 @@ The Apple stack includes:
 - Tracked MDM commands with acknowledgement and retry handling
 - App inventory and app-policy plumbing
 
-The native Swift/Xcode companion has been retired and removed, along with its macOS CI job. Apple enrollment uses the managed profile and server-side MDM integration. Existing server-side native compatibility APIs and stored state remain available for historical installations; this repository no longer builds or distributes a native iOS app. See [`docs/ios-client.md`](docs/ios-client.md).
+Apple enrollment uses the managed profile, NanoMDM and server-side app compliance. The native companion and its server compatibility endpoints are retired. See [`docs/ios-client.md`](docs/ios-client.md).
 
 ## Architecture
 
@@ -241,9 +241,8 @@ SPEC.md           Canonical implementation contract and verified behavior
 
 | Document | Description |
 | --- | --- |
-| [`SPEC.md`](SPEC.md) | Canonical implementation contract and verified behavior |
-| [`docs/vidi_technical_docs.md`](docs/vidi_technical_docs.md) | Technical overview |
-| [`docs/android_v1_plan.md`](docs/android_v1_plan.md) | Android implementation background |
+| [`SPEC.md`](SPEC.md) | Behavioral and security contract index |
+| [`docs/public-release.md`](docs/public-release.md) | Configure a public checkout and release pipeline |
 | [`docs/google-play-setup.md`](docs/google-play-setup.md) | Google Play, signing, and Integrity setup |
 | [`docs/ios-client.md`](docs/ios-client.md) | Native iOS client and MDM integration |
 | [`docs/production-deployment.md`](docs/production-deployment.md) | Production deployment and rollback |

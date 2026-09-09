@@ -97,20 +97,20 @@ def test_nanomdm_command_values_are_expanded_by_compose():
 
 
 def test_nanomdm_receives_url_escaped_client_certificate():
-    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    proxy = render_proxy()
 
     assert "X-Ssl-Client-Cert $ssl_client_escaped_cert" in proxy
     assert "X-Ssl-Client-Cert $ssl_client_raw_cert" not in proxy
 
 
 def test_proxy_uses_production_domains_and_certificate_paths():
-    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    proxy = render_proxy()
 
-    assert "panel.example.com" not in proxy
-    assert "mdm.example.com" not in proxy
-    assert "server_name panel.umitylmz.com;" in proxy
-    assert "server_name mdm.umitylmz.com;" in proxy
-    assert "wss://panel.umitylmz.com" in proxy
+    assert "${PANEL_DOMAIN}" in PROXY_CONFIG.read_text(encoding="utf-8")
+    assert "${MDM_DOMAIN}" in PROXY_CONFIG.read_text(encoding="utf-8")
+    assert "server_name panel.example.com;" in proxy
+    assert "server_name mdm.example.com;" in proxy
+    assert "wss://panel.example.com" in proxy
     assert "proxy_cache off;" in proxy
     assert "map $request_uri $cache_control" in proxy
     assert 'default "";' in proxy
@@ -127,13 +127,13 @@ def test_proxy_uses_production_domains_and_certificate_paths():
 
 def test_dns_certificate_assertions_require_authenticated_proxy_provenance():
     compose = COMPOSE_FILE.read_text(encoding="utf-8")
-    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    proxy = render_proxy()
     env_example = (REPO_ROOT / "docs" / ".env.example").read_text(encoding="utf-8")
     dns = compose.split("\n  dns:\n", 1)[1].split("\n  mdm-init:\n", 1)[0]
-    panel = proxy.split("    server_name panel.umitylmz.com;", 1)[1].split(
-        "    server_name mdm.umitylmz.com;", 1
+    panel = proxy.split("    server_name panel.example.com;", 1)[1].split(
+        "    server_name mdm.example.com;", 1
     )[0]
-    mdm = proxy.split("    server_name mdm.umitylmz.com;", 1)[1]
+    mdm = proxy.split("    server_name mdm.example.com;", 1)[1]
 
     assert (
         "DNS_PROXY_AUTH_KEY: ${DNS_PROXY_AUTH_KEY:?DNS_PROXY_AUTH_KEY is required}"
@@ -154,7 +154,8 @@ def test_core_websocket_origin_contract_has_production_default_and_dev_override(
     core = compose.split("\n  core:\n", 1)[1].split("\n  dns:\n", 1)[0]
 
     assert (
-        "WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-https://panel.umitylmz.com}" in core
+        "WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-https://${PANEL_DOMAIN:-panel.example.com}}"
+        in core
     )
     assert (
         'WS_ALLOWED_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"'
@@ -243,10 +244,11 @@ def test_certificate_sync_validates_key_pair_before_atomic_replacement_and_reloa
     assert "bash -n deploy/sync-proxy-certificates.sh" in release_workflow
     assert "deploy/sync-proxy-certificates.sh" in release_workflow
     assert "deploy/certbot-renewal-hook.sh" in release_workflow
-    assert "/etc/letsencrypt/live/panel.umitylmz.com" in cert_init
-    assert "/etc/letsencrypt/live/panel.umitylmz.com" in sync
-    assert "MDM_SERVER_URL: ${MDM_SERVER_URL:-https://mdm.umitylmz.com}" in (
-        COMPOSE_FILE.read_text(encoding="utf-8")
+    assert "/etc/letsencrypt/live/panel.example.com" in cert_init
+    assert "/etc/letsencrypt/live/panel.example.com" in sync
+    assert (
+        "MDM_SERVER_URL: ${MDM_SERVER_URL:-https://${MDM_DOMAIN:-mdm.example.com}}"
+        in (COMPOSE_FILE.read_text(encoding="utf-8"))
     )
 
 
@@ -306,19 +308,13 @@ def test_production_rollback_downgrades_before_old_images_start():
 def test_compliance_deployment_contract_keeps_preflight_worker_free():
     main = (REPO_ROOT / "services/core/main.go").read_text(encoding="utf-8")
     dockerfile = (REPO_ROOT / "services/core/Dockerfile").read_text(encoding="utf-8")
-    apns = (REPO_ROOT / "services/core/internal/api/ios_native_apns.go").read_text(
-        encoding="utf-8"
-    )
     assert main.index("api.ValidateIOSComplianceConfiguration()") < main.index(
         "db.Init()"
     )
     assert main.index("api.ValidateIOSComplianceConfiguration()") < main.index(
         "sentry.Init("
     )
-    assert main.index("api.StartIOSComplianceWorker(bgCtx)") < main.index(
-        "api.StartNativeIOSPolicyNudges(bgCtx)"
-    )
-    assert "func init()" not in apns
+    assert "api.StartIOSComplianceWorker(bgCtx)" in main
     assert 'io.vidi.compliance-deployment-contract="observation-v1"' in dockerfile
     for workflow in (CI_WORKFLOW, RELEASE_WORKFLOW):
         assert "bash scripts/tests/deploy-rollback-rehearsal.sh" in workflow.read_text(
@@ -327,7 +323,7 @@ def test_compliance_deployment_contract_keeps_preflight_worker_free():
 
 
 def test_proxy_overwrites_untrusted_forwarded_for_and_waits_for_core():
-    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    proxy = render_proxy()
     compose = COMPOSE_FILE.read_text(encoding="utf-8")
     proxy_service = compose.split("\n  proxy:\n", 1)[1].split("\n  backup:\n", 1)[0]
 
@@ -441,7 +437,7 @@ def test_nanomdm_clients_use_compose_service_hostname():
 
 
 def test_proxy_routes_monitored_doh_and_waits_for_dns():
-    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    proxy = render_proxy()
     compose = COMPOSE_FILE.read_text(encoding="utf-8")
     proxy_service = compose.split("\n  proxy:\n", 1)[1].split("\n  backup:\n", 1)[0]
 
@@ -451,14 +447,14 @@ def test_proxy_routes_monitored_doh_and_waits_for_dns():
 
 
 def test_proxy_routes_dev_portal_to_core():
-    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    proxy = render_proxy()
     for route in ("/api/mdm/devportal/passphrase", "/api/mdm/devportal/auth"):
         block = proxy.split(f"location = {route}", 1)[1].split("}", 1)[0]
         assert "proxy_pass http://core:8002" in block
 
 
 def test_proxy_routes_android_play_apis_to_core_before_generic_admin_api():
-    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    proxy = render_proxy()
     for route in (
         "/api/device/update-policy",
         "/api/mdm/update-policy",
@@ -479,7 +475,7 @@ def test_proxy_routes_android_play_apis_to_core_before_generic_admin_api():
 
 
 def test_proxy_doh_does_not_use_panel_ip_rate_limit():
-    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    proxy = render_proxy()
     doh = proxy.split("location = /dns-query", 1)[1].split("}", 1)[0]
 
     assert "limit_req zone=api" not in doh
@@ -487,11 +483,11 @@ def test_proxy_doh_does_not_use_panel_ip_rate_limit():
 
 
 def test_proxy_mdm_doh_uses_mtls_and_panel_doh_clears_certificate_headers():
-    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
-    panel = proxy.split("server_name panel.umitylmz.com;", 1)[1].split(
-        "server_name mdm.umitylmz.com;", 1
+    proxy = render_proxy()
+    panel = proxy.split("server_name panel.example.com;", 1)[1].split(
+        "server_name mdm.example.com;", 1
     )[0]
-    mdm = proxy.split("server_name mdm.umitylmz.com;", 1)[1]
+    mdm = proxy.split("server_name mdm.example.com;", 1)[1]
     panel_doh = re.search(r"location = /dns-query\s*\{(.*?)\n\s*\}", panel, re.DOTALL)
     mdm_doh = re.search(r"location = /dns-query\s*\{(.*?)\n\s*\}", mdm, re.DOTALL)
     assert panel_doh is not None
@@ -519,11 +515,11 @@ def test_proxy_doh_locations_forward_the_real_client_ip():
     # must repeat Host/X-Real-IP/X-Forwarded-For/X-Forwarded-Proto. Without
     # these, the DNS service would log the proxy's private address and the
     # device's last_ip telemetry would stay blank.
-    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
-    panel = proxy.split("server_name panel.umitylmz.com;", 1)[1].split(
-        "server_name mdm.umitylmz.com;", 1
+    proxy = render_proxy()
+    panel = proxy.split("server_name panel.example.com;", 1)[1].split(
+        "server_name mdm.example.com;", 1
     )[0]
-    mdm = proxy.split("server_name mdm.umitylmz.com;", 1)[1]
+    mdm = proxy.split("server_name mdm.example.com;", 1)[1]
     panel_doh = re.search(r"location = /dns-query\s*\{(.*?)\n\s*\}", panel, re.DOTALL)
     mdm_doh = re.search(r"location = /dns-query\s*\{(.*?)\n\s*\}", mdm, re.DOTALL)
     assert panel_doh is not None
@@ -546,20 +542,20 @@ def test_proxy_doh_forwarding_headers_do_not_leak_client_headers():
     # appended to a caller-controlled chain, and never built from the
     # caller-supplied X-Forwarded-For. Each of the two server blocks and two
     # /dns-query locations restates X-Forwarded-For for a total of four.
-    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    proxy = render_proxy()
     assert "$proxy_add_x_forwarded_for" not in proxy
     assert "$http_x_forwarded_for" not in proxy.split("\n  proxy_set_header Upgrade")[0]
     assert proxy.count("X-Forwarded-For $remote_addr") == 4
 
 
 def test_proxy_mdm_rate_limit_is_certificate_scoped_and_preserves_admin_api():
-    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    proxy = render_proxy()
     assert "map $ssl_client_fingerprint $mdm_limit_key" in proxy
     assert '""      $binary_remote_addr;' in proxy
     assert "default $ssl_client_fingerprint;" in proxy
     assert "limit_req_zone $mdm_limit_key zone=mdm:10m rate=10r/s;" in proxy
 
-    mdm = proxy.split("server_name mdm.umitylmz.com;", 1)[1]
+    mdm = proxy.split("server_name mdm.example.com;", 1)[1]
     mdm_path = re.search(r"location /mdm\s*\{(.*?)\n\s*\}", mdm, re.DOTALL)
     assert mdm_path is not None
     assert "limit_req zone=mdm burst=30 nodelay;" in mdm_path.group(1)
@@ -570,7 +566,7 @@ def test_proxy_mdm_rate_limit_is_certificate_scoped_and_preserves_admin_api():
 
 
 def test_proxy_fix_issue_forbids_referrer_and_forwards_only_to_core():
-    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    proxy = render_proxy()
     fix_issue = proxy.split("location /fix-issue/", 1)[1].split("}", 1)[0]
     assert "proxy_pass http://core:8002" in fix_issue
     assert "access_log off;" in fix_issue
@@ -580,7 +576,7 @@ def test_proxy_fix_issue_forbids_referrer_and_forwards_only_to_core():
 
 
 def test_proxy_routes_teacher_apis_to_their_owning_services():
-    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    proxy = render_proxy()
 
     core_routes = proxy.split(
         "location ~ ^/api/teacher/(devices|blocks|app-blocking|categories|incidents|system-incidents|alerts|maintenance|android-update-policy)(?:/|$)",
@@ -597,7 +593,7 @@ def test_proxy_routes_teacher_apis_to_their_owning_services():
 
 
 def test_proxy_healthcheck_does_not_require_public_tls():
-    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    proxy = render_proxy()
     compose = COMPOSE_FILE.read_text(encoding="utf-8")
     http_server = proxy.split("server {", 1)[1].split("server {", 1)[0]
     proxy_service = compose.split("\n  proxy:\n", 1)[1].split("\n  backup:\n", 1)[0]
@@ -613,7 +609,7 @@ def test_proxy_template_rendering_has_a_bounded_readonly_runtime_contract():
     compose = COMPOSE_FILE.read_text(encoding="utf-8")
     dockerfile = PROXY_DOCKERFILE.read_text(encoding="utf-8")
     ci_dockerfile = PROXY_CI_DOCKERFILE.read_text(encoding="utf-8")
-    proxy_config = PROXY_CONFIG.read_text(encoding="utf-8")
+    proxy_config = render_proxy()
     proxy_service = compose.split("\n  proxy:\n", 1)[1].split("\n  backup:\n", 1)[0]
 
     assert "read_only: true" in proxy_service
@@ -687,7 +683,7 @@ def test_tagged_release_requires_signed_production_android_artifact():
     assert "environment: release-publication" in workflow
     assert "ANDROID_KEYSTORE_PATH" in gradle
     assert (
-        'buildConfigField("String", "API_BASE_URL", "\\"https://panel.umitylmz.com/\\"")'
+        'buildConfigField("String", "API_BASE_URL", "\\"$productionApiBase\\"")'
         in gradle
     )
     assert 'providers.environmentVariable("VIDI_VERSION_NAME")' in gradle
@@ -709,7 +705,7 @@ def test_tagged_release_requires_signed_production_android_artifact():
     assert '(cd android/dist && sha256sum "vidi-${GITHUB_REF_NAME}.apk"' in workflow
     assert 'if [[ "${GITHUB_REF_TYPE:-branch}" == "tag" ]]; then' in workflow
     assert "unzip -q \"$apk\" 'classes*.dex'" in workflow
-    assert "grep -aFq -- 'https://panel.umitylmz.com/'" in workflow
+    assert 'grep -aFq -- "${PRODUCTION_PANEL_URL%/}/"' in workflow
     assert "http://10\\.0\\.2\\.2:8000/" in workflow
     assert "https?://(localhost|" not in workflow
     assert 'strings "$dex_dir"/classes*.dex | grep' not in workflow
@@ -824,10 +820,10 @@ def test_production_domain_defaults_and_development_overrides_are_explicit():
     ws = WS_ROUTER.read_text(encoding="utf-8")
     dev_script = DEV_SCRIPT.read_text(encoding="utf-8")
 
-    assert 'RP_ID: str = "panel.umitylmz.com"' in config
-    assert 'RP_ORIGIN: str = "https://panel.umitylmz.com"' in config
-    assert 'CORS_ORIGINS: str = "https://panel.umitylmz.com"' in config
-    assert 'MDM_SERVER_URL: str = "https://mdm.umitylmz.com"' in config
+    assert 'RP_ID: str = "panel.example.com"' in config
+    assert 'RP_ORIGIN: str = "https://panel.example.com"' in config
+    assert 'CORS_ORIGINS: str = "https://panel.example.com"' in config
+    assert 'MDM_SERVER_URL: str = "https://mdm.example.com"' in config
     assert "or [settings.RP_ORIGIN]" in main
     assert 'settings.CORS_ORIGINS.split(",")' in ws
     assert '"http://localhost:5173"' not in ws
@@ -859,12 +855,12 @@ def test_release_toolchain_and_operator_contract_are_pinned():
     assert "targetSdk = 36" in android_gradle
     assert "minSdk = 33" in android_gradle
     for marker in (
-        "panel.umitylmz.com",
-        "mdm.umitylmz.com",
+        "panel.example.com",
+        "mdm.example.com",
         "RP_ID",
         "RP_ORIGIN",
         "CORS_ORIGINS",
-        "wss://panel.umitylmz.com/api/ws",
+        "wss://panel.example.com/api/ws",
         "Cloudflare",
         "Full (strict)",
         "passkey",
@@ -874,11 +870,11 @@ def test_release_toolchain_and_operator_contract_are_pinned():
         "ANDROID_PLAY_UPLOAD_CERT_SHA256",
     ):
         assert marker in runbook
-    assert "/etc/letsencrypt/live/panel.umitylmz.com" in proxy_runbook
+    assert "/etc/letsencrypt/live/panel.example.com" in proxy_runbook
 
 
 def test_proxy_restores_cloudflare_visitor_ip_only_from_trusted_ranges():
-    proxy = PROXY_CONFIG.read_text(encoding="utf-8")
+    proxy = render_proxy()
 
     assert "real_ip_header CF-Connecting-IP;" in proxy
     assert "real_ip_recursive on;" in proxy
@@ -1182,3 +1178,11 @@ def test_runner_maintenance_is_installed_outside_application_checkout():
     assert installer.index("install -m 0644") < hook_commit
     assert installer.index('chmod 0600 "$config"') < hook_commit
     assert hook_commit < installer.index("systemctl enable --now")
+
+
+def render_proxy():
+    source = PROXY_CONFIG.read_text(encoding="utf-8")
+    assert "${PANEL_DOMAIN}" in source and "${MDM_DOMAIN}" in source
+    return source.replace("${PANEL_DOMAIN}", "panel.example.com").replace(
+        "${MDM_DOMAIN}", "mdm.example.com"
+    )

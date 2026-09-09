@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-source_dir="${LETSENCRYPT_LIVE_DIR:-/etc/letsencrypt/live/panel.umitylmz.com}"
+source_dir="${LETSENCRYPT_LIVE_DIR:-/etc/letsencrypt/live/panel.example.com}"
 target_dir="${PROXY_TLS_DIR:-/etc/nginx/tls}"
 fullchain_source="${source_dir}/fullchain.pem"
 privkey_source="${source_dir}/privkey.pem"

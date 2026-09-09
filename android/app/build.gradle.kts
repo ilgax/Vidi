@@ -1,3 +1,5 @@
+import java.net.URI
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.jetbrains.kotlin.android)
@@ -42,6 +44,19 @@ if (playBundleRequested && integrityProjectNumber == null) {
         "Play AAB builds require PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER to contain " +
             "decimal digits for a positive Long",
     )
+}
+
+val productionApiBase = providers.environmentVariable("VIDI_API_BASE_URL")
+    .map { it.trim().trimEnd('/') + "/" }
+    .orElse("https://panel.example.com/").get()
+if (gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }) {
+    val endpoint = try { URI(productionApiBase) } catch (_: Exception) { null }
+    if (endpoint == null || endpoint.scheme != "https" || endpoint.host.isNullOrBlank() ||
+        endpoint.host == "example.com" || endpoint.host.endsWith(".example.com") ||
+        endpoint.rawUserInfo != null || endpoint.rawQuery != null || endpoint.rawFragment != null ||
+        endpoint.path != "/") {
+        throw GradleException("VIDI_API_BASE_URL must be an explicit HTTPS deployment origin for release builds")
+    }
 }
 
 android {
@@ -116,14 +131,14 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            buildConfigField("String", "API_BASE_URL", "\"https://panel.umitylmz.com/\"")
+            buildConfigField("String", "API_BASE_URL", "\"$productionApiBase\"")
             
             // Disable PNG crunching which can fail in CI
             isCrunchPngs = false
         }
         debug {
             val isCi = System.getenv("CI") == "true"
-            val baseUrl = if (isCi) "\"https://panel.umitylmz.com/\"" else "\"http://10.0.2.2:8000/\""
+            val baseUrl = if (isCi) "\"$productionApiBase\"" else "\"http://10.0.2.2:8000/\""
             buildConfigField("String", "API_BASE_URL", baseUrl)
         }
     }

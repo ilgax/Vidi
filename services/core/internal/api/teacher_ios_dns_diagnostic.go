@@ -21,7 +21,6 @@ import (
 const (
 	iosDNSDiagnosticSettingKey = "ios_dns_diagnostic_session"
 	iosDNSDiagnosticTTL        = 15 * time.Minute
-	iosDNSDiagnosticPanelURL   = "https://panel.umitylmz.com"
 )
 
 type iosDNSDiagnosticSession struct {
@@ -203,7 +202,7 @@ func HandleTeacherIOSDNSDiagnosticStop(w http.ResponseWriter, r *http.Request) {
 }
 
 func diagnosticDoHURL(token string, withIdentity bool) (string, error) {
-	baseURL := iosDNSDiagnosticPanelURL
+	baseURL := envOr("FIX_ISSUE_PUBLIC_BASE", "https://panel.example.com")
 	if withIdentity {
 		baseURL = strings.TrimSpace(mdmServerURL)
 	}

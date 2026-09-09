@@ -44,7 +44,9 @@ def _job_section(workflow: str, job: str) -> str:
 
 def _job_needs(workflow: str, job: str) -> list[str]:
     section = _job_section(workflow, job)
-    line = next(line.strip() for line in section.splitlines() if line.startswith("    needs:"))
+    line = next(
+        line.strip() for line in section.splitlines() if line.startswith("    needs:")
+    )
     raw_needs = line.split(":", 1)[1].strip()
     if raw_needs.startswith("["):
         return [need.strip() for need in raw_needs[1:-1].split(",")]
@@ -95,15 +97,18 @@ def test_android_version_code_rule_is_shared_with_production_deployment():
     assert "android_version_code_for_release" in finalizer
     assert "android_version_code_for_release" not in deploy
     assert "android_latest" not in deploy
-    assert "deploy/production/android-version-code.sh" in workflow.split(
-        "name: Deploy production", 1
-    )[1]
+    assert (
+        "deploy/production/android-version-code.sh"
+        in workflow.split("name: Deploy production", 1)[1]
+    )
 
 
 def test_android_update_policy_is_not_an_operator_environment_setting():
     compose = COMPOSE_FILE.read_text(encoding="utf-8")
     env_example = (REPO_ROOT / "docs" / ".env.example").read_text(encoding="utf-8")
-    play_setup = (REPO_ROOT / "docs" / "google-play-setup.md").read_text(encoding="utf-8")
+    play_setup = (REPO_ROOT / "docs" / "google-play-setup.md").read_text(
+        encoding="utf-8"
+    )
 
     for source in (compose, env_example, play_setup):
         assert "ANDROID_LATEST_VERSION_CODE" not in source
@@ -133,7 +138,7 @@ def test_tagged_direct_apk_path_remains_enabled():
     assert "android-release-apk" in android_build
     assert "ANDROID_KEYSTORE_BASE64" in android_build
     assert "ANDROID_RELEASE_CERT_SHA256" in android_build
-    assert "grep -aFq -- 'https://panel.umitylmz.com/'" in android_build
+    assert 'grep -aFq -- "${PRODUCTION_PANEL_URL%/}/"' in android_build
 
 
 def test_tagged_production_deployment_remains_enabled():
@@ -141,7 +146,10 @@ def test_tagged_production_deployment_remains_enabled():
 
     assert "  deploy-production:" in workflow
     assert "environment: production" in workflow
-    assert "  deploy-production:\n    name: Deploy production\n    needs: release" in workflow
+    assert (
+        "  deploy-production:\n    name: Deploy production\n    needs: release"
+        in workflow
+    )
     assert "publish-play-internal" not in _deploy_production_section(workflow)
     assert "  production-smoke:" in workflow
     assert "  signed-apk-acceptance:" in workflow
@@ -231,7 +239,7 @@ def test_finalizer_is_the_only_release_metadata_writer_and_requires_convergence(
     assert 'test "$PRODUCTION_SMOKE_RESULT" = success' in finalizer
     assert "needs.deploy-production.result" not in finalizer
     assert "finalize-android-release.sh '${{ github.ref_name }}'" in finalizer
-    assert "source \"$repo_root/deploy/production/android-version-code.sh\"" in script
+    assert 'source "$repo_root/deploy/production/android-version-code.sh"' in script
     assert ".deploy/active-release" in script
     assert "--single-transaction" in script
     assert "--set=release_tag=$release" in script
