@@ -50,7 +50,8 @@ func testIOSComplianceMigration(t *testing.T, existing bool) {
 		}
 		admin.Close()
 	})
-	_, err = pool.Exec(ctx, `CREATE TABLE devices(id uuid PRIMARY KEY,platform text,removed_at timestamptz,app_block_policy_revision bigint,management_ready_at timestamptz,last_management_checkin timestamptz,ios_enrollment_generation uuid);
+	_, err = pool.Exec(ctx, `CREATE TABLE users(id uuid PRIMARY KEY);
+ CREATE TABLE devices(id uuid PRIMARY KEY,platform text,removed_at timestamptz,app_block_policy_revision bigint,management_ready_at timestamptz,last_management_checkin timestamptz,ios_enrollment_generation uuid);
  CREATE TABLE incidents(id uuid PRIMARY KEY);
  CREATE TABLE publish_schema_migrations(name text PRIMARY KEY,applied_at timestamptz NOT NULL DEFAULT now());
  INSERT INTO devices(id,platform) VALUES(gen_random_uuid(),'ios'),(gen_random_uuid(),'android');`)
@@ -102,6 +103,11 @@ func testIOSComplianceMigration(t *testing.T, existing bool) {
 	require.Zero(t, count)
 	require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM publish_schema_migrations WHERE name='ios_compliance_observation_time_20260909'").Scan(&count))
 	require.Equal(t, 1, count)
+	require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM publish_schema_migrations WHERE name='android_vpn_resilience_20260909'").Scan(&count))
+	require.Equal(t, 1, count)
+	var recoveryTable bool
+	require.NoError(t, pool.QueryRow(ctx, "SELECT to_regclass('vpn_recovery_requests') IS NOT NULL").Scan(&recoveryTable))
+	require.True(t, recoveryTable)
 	if existing {
 		require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM ios_compliance_enrollments WHERE last_sequence=42 AND seed_ciphertext=decode('001122','hex') AND seed_key_version='test-version' AND seed_fingerprint='test-fingerprint' AND last_success_at IS NULL AND follow_up AND due_since IS NOT NULL AND required_at IS NOT NULL`).Scan(&count))
 		require.Equal(t, 1, count)
