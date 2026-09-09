@@ -14,6 +14,27 @@ def _section(text: str, start: str, end: str | None = None) -> str:
 
 
 class WorkflowContractTests(TestCase):
+    def test_runner_maintenance_triggers_and_runs_operational_checks(self):
+        operations = _section(CI, "            operations:\n", "            ci:\n")
+        for path in (
+            "deploy/runner-maintenance.sh",
+            "deploy/runner-job-start.sh",
+            "deploy/runner-job-guard.py",
+            "deploy/install-runner-maintenance.sh",
+            "deploy/systemd/vidi-runner-maintenance.*",
+            "scripts/tests/test_runner_maintenance.py",
+        ):
+            self.assertIn(path, operations)
+        checks = _section(CI, "  operations-check:\n", "  backup-check:\n")
+        for command in (
+            "bash -n deploy/runner-maintenance.sh",
+            "shellcheck deploy/runner-maintenance.sh",
+            "systemd-analyze verify deploy/systemd/vidi-runner-maintenance.service",
+            "python3 scripts/tests/test_runner_maintenance.py -v",
+        ):
+            self.assertIn(command, checks)
+            self.assertIn(command, RELEASE)
+
     def test_retired_native_client_has_no_ci_job_or_scope(self):
         self.assertFalse((REPO_ROOT / "ios").exists())
         for retired in (

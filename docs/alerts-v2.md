@@ -30,6 +30,7 @@ Android switch overflow accounting remains in the source transaction even with v
 
 | Type | Evidence and defaults |
 | --- | --- |
+| Runner disk pressure | Dedicated authenticated filesystem observations; DEV/system only, immediate Warning/Attention at 80%, Critical/impact at 90%, resolves below 75%. Safe Docker cleanup and job interlock run on the host; one current-state source receipt per stable runner name. See [runner maintenance](runner-maintenance.md) |
 | Restricted iOS app installed | Authenticated scoped MDM snapshot, separate per device/enrollment/bundle; immediate Warning/Attention, Confirmed=false, Stability=0 for fresh absence, no teacher push |
 | VPN offline | Explicit inactive VPN health; Warning 60 s, Critical 5 min; repeated instability or persistence enters Attention; no teacher push |
 | DNS degraded | Explicit degraded protection health; Warning 2 min, Critical/Attention 10 min, earlier Attention for repetition; no teacher push |
