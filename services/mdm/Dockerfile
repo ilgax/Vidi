@@ -2,6 +2,11 @@ FROM golang:1.25-alpine AS builder
 
 ARG NANOMDM_VERSION=v0.9.0
 ARG NANOMDM_COMMIT=54b9eaf13b03e5f5b64965469964717347660fa5
+ARG X_CRYPTO_VERSION=v0.55.0
+ARG X_NET_VERSION=v0.57.0
+ARG X_SYS_VERSION=v0.47.0
+ARG X_TERM_VERSION=v0.45.0
+ARG X_TEXT_VERSION=v0.41.0
 
 RUN apk add --no-cache git
 
@@ -11,6 +16,22 @@ RUN git init . \
     && git fetch --depth 1 origin "${NANOMDM_COMMIT}" \
     && git checkout --detach FETCH_HEAD \
     && test "$(git rev-parse HEAD)" = "${NANOMDM_COMMIT}"
+
+# NanoMDM v0.9.0 still resolves golang.org/x/crypto v0.33.0, which is
+# vulnerable to CVE-2026-56854. Keep the NanoMDM source commit pinned while
+# overriding the affected Go module family to the reviewed fixed versions.
+RUN go get \
+      "golang.org/x/crypto@${X_CRYPTO_VERSION}" \
+      "golang.org/x/net@${X_NET_VERSION}" \
+      "golang.org/x/sys@${X_SYS_VERSION}" \
+      "golang.org/x/term@${X_TERM_VERSION}" \
+      "golang.org/x/text@${X_TEXT_VERSION}" \
+    && test "$(go list -m -f '{{.Version}}' golang.org/x/crypto)" = "${X_CRYPTO_VERSION}" \
+    && test "$(go list -m -f '{{.Version}}' golang.org/x/net)" = "${X_NET_VERSION}" \
+    && test "$(go list -m -f '{{.Version}}' golang.org/x/sys)" = "${X_SYS_VERSION}" \
+    && test "$(go list -m -f '{{.Version}}' golang.org/x/term)" = "${X_TERM_VERSION}" \
+    && test "$(go list -m -f '{{.Version}}' golang.org/x/text)" = "${X_TEXT_VERSION}"
+
 RUN CGO_ENABLED=0 go build -trimpath \
     -ldflags "-s -w -X main.version=${NANOMDM_VERSION}" \
     -o /nanomdm ./cmd/nanomdm
