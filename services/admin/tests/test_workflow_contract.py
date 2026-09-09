@@ -1,3 +1,4 @@
+from fnmatch import fnmatchcase
 from pathlib import Path
 from unittest import TestCase
 
@@ -78,8 +79,68 @@ class WorkflowContractTests(TestCase):
         admin = _section(CI, "  admin-check:\n", "  dashboard-check:\n")
         self.assertEqual(admin.count("actions/checkout@v6"), 1)
         self.assertEqual(admin.count("pip install"), 1)
+        self.assertEqual(CI.count("python -m pytest"), 1)
+        self.assertIn("python -m pytest tests/", admin)
         for command in ("python -m pytest", "ruff check .", "mypy app/"):
             self.assertIn(command, admin)
+
+    def test_deployment_contracts_use_existing_admin_scope(self):
+        self.assertFalse(
+            (REPO_ROOT / ".github/workflows/deployment-contracts.yml").exists()
+        )
+        self.assertNotIn("admin-deployment-contracts", CI)
+        for scope in ("deployment", "contracts"):
+            self.assertNotIn(f"{scope}:", CI)
+            self.assertNotIn(f"outputs.{scope}", CI)
+            self.assertNotIn(f"          - {scope}\n", CI)
+
+        admin_filter = _section(CI, "            admin:\n", "            dashboard:\n")
+        patterns = [
+            line.strip().removeprefix("- ").strip("'")
+            for line in admin_filter.splitlines()
+            if line.strip().startswith("- ")
+        ]
+        self.assertEqual(
+            set(patterns),
+            {
+                "services/admin/**",
+                "pyproject.toml",
+                ".pre-commit-config.yaml",
+                "deploy/**",
+                "scripts/**",
+                "docker-compose.yml",
+                "docker-compose.dev.yml",
+                ".github/workflows/**",
+            },
+        )
+        for path in (
+            "deploy/production/deploy.sh",
+            "scripts/tests/deploy-rollback-rehearsal.sh",
+            "docker-compose.yml",
+            "docker-compose.dev.yml",
+            ".github/workflows/release.yml",
+            "services/admin/app/main.py",
+            "services/admin/tests/test_deployment_security.py",
+            "services/admin/tests/test_workflow_contract.py",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(any(fnmatchcase(path, pattern) for pattern in patterns))
+        for path in (
+            "services/core/main.go",
+            "services/dns/main.go",
+            "services/mdm/init-db.sh",
+            "services/proxy/vidi.conf",
+            "dashboard/src/main.ts",
+            "android/app/build.gradle.kts",
+            "docs/README.md",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(any(fnmatchcase(path, pattern) for pattern in patterns))
+
+        self.assertIn('[[ "$FILTER_ADMIN" == true ]] && set_scope admin', CI)
+        admin = _section(CI, "  admin-check:\n", "  dashboard-check:\n")
+        self.assertIn("needs: changes", admin)
+        self.assertIn("needs.changes.outputs.admin == 'true'", admin)
 
     def test_dashboard_artifact_is_only_uploaded_for_proxy_consumer(self):
         dashboard = _section(CI, "  dashboard-check:\n", "  android-verify:\n")
