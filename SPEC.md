@@ -8,6 +8,7 @@ G6: Ship Vidi Android v1.0.7 as a production-ready signed APK backed by healthy 
 G7: Detect full Android user switches during active Vidi monitoring and give teachers durable, reviewable evidence without privileged user enumeration or switch prevention.
 G8: Ship Android through both the existing direct signed-APK path and Google Play AAB/Internal Testing, with production Play Integrity activation and foreground-only remote update policy while keeping Integrity informational.
 G9: Ship production-quality Android per-app blocking through Usage Access and a Vidi-owned application overlay while preserving the unmanaged-device and DNS-only boundaries.
+G10: Extend PR #31 with observable, authenticated Android VPN resilience without changing consent, routing, enrollment, or authorized-stop semantics.
 
 §C
 C1: Current working tree only; preserve unrelated `.serena/`.
@@ -327,6 +328,11 @@ V269: Native credential rotation is staged, not in-place: staging a pending cred
 V270: Plaintext native credentials exist transiently only inside credential-bearing MDM command bodies, and are scrubbed to a fixed placeholder once the command reaches `acknowledged` or `failed`; redaction is narrowly scoped to native credential-bearing purposes and never touches InstallProfile repair-token bodies or other non-native command plists.
 V271: iOS bundle identifiers are validated against Apple's documented alphanumeric/hyphen/period character set (numeric-leading later components are legal) and remain fully separate from Android package validation in both Core and Dashboard.
 V272: The native client reconciles policy on initial launch, on return to foreground, and on manual refresh with single-flight semantics, never auto-prompting Family Controls authorization; a missing managed configuration is surfaced as state rather than a crash.
+V273: Always-on and lockdown observations come from the live VpnService; unavailable, failed, or five-minute-stale observations remain not_currently_verified with last values/time retained, and never invent a disabled incident.
+V274: Missing-service, live-tunnel, lifecycle, worker and teacher recovery share one coordinator and its 2/5/15/30/60-second establishment backoff; every start revalidates enrollment, monitoring expectation, authorized dev stop and consent. Android foreground-start restrictions wait for a supported opportunity instead of a retry storm.
+V275: Teacher Restart VPN is an ownership-checked durable request with one pending request per device, 60-second cooldown, five-minute expiry, signed-device command fetch/result delivery, and idempotent terminal results; FCM is only a content-free nudge and success requires a fresh active Vidi tunnel observation. Teacher nudges may use high priority with visible notifications, authenticated command fetch and a bounded callback start opportunity; ordinary nudges remain normal priority. Requested becomes Waiting for device after ten seconds.
+V276: Three interruptions within ten minutes produce one existing-lifecycle incident; continued recovery uses bounded 2/5/15/30/60-second retry delays, including possible competing VPNs; ten continuously healthy minutes resolve the same episode. Brief reconnects do not clear history, and revoke alone is never competing-VPN or tampering proof.
+V277: VPN operational diagnostics contain at most 32 recovery events and 32 interruptions, no browsing/DNS contents or credentials, and expose version/build/capability metadata. Teachers see actionable states; developer views expose the bounded technical history. No lockdown, full-tunnel routing, silent consent grant or Force Stop bypass is introduced.
 
 §T
 id|status|task|cites

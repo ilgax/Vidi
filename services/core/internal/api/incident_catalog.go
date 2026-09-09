@@ -36,6 +36,15 @@ func makeIncidentCatalog() map[string]IncidentType {
 			RepeatWindow: 1800, RepeatThreshold: 4, Absence: absence, Tamper: tamper, Push: push, Configurable: !tamper, Wired: wired}
 	}
 	add("vpn_offline", "warning", 60, 300, 300, true, false, false, true)
+	for _, kind := range []string{"vpn_repeated_interruptions", "vpn_always_on_disabled", "vpn_consent_required"} {
+		add(kind, "warning", 0, 0, 0, false, false, false, true)
+		policy := result[kind]
+		// Repetition is cleared only after Android observes ten healthy minutes;
+		// confirmed setup/consent repair is immediately actionable and resolvable.
+		policy.Stability = 0
+		policy.ScheduleAware = kind == "vpn_repeated_interruptions"
+		result[kind] = policy
+	}
 	add("dns_degraded", "warning", 120, 600, 600, true, false, false, true)
 	add("device_offline", "warning", 300, 900, 3600, true, false, false, true)
 	add("dns_missing", "warning", 180, 600, 1800, true, false, false, true)

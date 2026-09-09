@@ -7,7 +7,7 @@ from typing import Annotated
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import audit
@@ -204,18 +204,44 @@ def _activity_from_http(event: AuditEvent) -> ActivityItem:
     description: str
     activity_type = "audit"
 
-    if path == "/api/teacher/students" and method == "POST":
+    if event.action.startswith("teacher.vpn_restart."):
+        result = event.action.removeprefix("teacher.vpn_restart.")
+        descriptions = {
+            "requested": "Teacher requested VPN restart",
+            "received": "Device received VPN restart request",
+            "succeeded": "VPN protection recovered",
+            "already_running": "VPN was already running",
+            "consent_required": "VPN approval required on device",
+            "background_start_restricted": "Open Vidi on device to recover VPN",
+            "monitoring_not_expected": "VPN restart skipped: monitoring is paused",
+            "expired": "VPN restart request expired while waiting for device",
+            "failed": "VPN restart could not complete",
+        }
+        activity_type = "vpn_restart_" + result
+        description = descriptions.get(result, "VPN restart status updated")
+    elif path.endswith("/vpn-recovery"):
+        activity_type, description = (
+            "vpn_restart_action",
+            "Requested VPN recovery status",
+        )
+    elif path == "/api/teacher/students" and method == "POST":
         activity_type, description = "student_created", "Created a student"
     elif re.fullmatch(r"/api/teacher/students/[^/]+", path):
         student = _short_id(parts[-1])
         if method == "PUT":
             activity_type, description = "student_updated", f"Updated student {student}"
         elif method == "DELETE":
-            activity_type, description = "student_deleted", f"Deactivated student {student}"
+            activity_type, description = (
+                "student_deleted",
+                f"Deactivated student {student}",
+            )
         else:
             description = f"{method} {path}"
     elif re.fullmatch(r"/api/teacher/students/[^/]+/purge", path):
-        activity_type, description = "student_purged", f"Purged student {_short_id(parts[-2])}"
+        activity_type, description = (
+            "student_purged",
+            f"Purged student {_short_id(parts[-2])}",
+        )
     elif path == "/api/teacher/tokens" and method == "POST":
         activity_type, description = "token_issued", "Issued an enrollment token"
     elif re.fullmatch(r"/api/teacher/tokens/[^/]+", path) and method == "DELETE":
@@ -230,7 +256,10 @@ def _activity_from_http(event: AuditEvent) -> ActivityItem:
         else:
             description = f"{method} {path}"
     elif path == "/api/teacher/lock-image" and method == "POST":
-        activity_type, description = "lock_image_uploaded", "Uploaded a lock-screen image"
+        activity_type, description = (
+            "lock_image_uploaded",
+            "Uploaded a lock-screen image",
+        )
     elif re.fullmatch(r"/api/teacher/devices/[^/]+", path):
         device = _short_id(parts[-1])
         if method == "PUT":
@@ -240,25 +269,55 @@ def _activity_from_http(event: AuditEvent) -> ActivityItem:
         else:
             description = f"{method} {path}"
     elif re.fullmatch(r"/api/teacher/devices/[^/]+/purge", path):
-        activity_type, description = "device_purged", f"Purged device {_short_id(parts[-2])}"
+        activity_type, description = (
+            "device_purged",
+            f"Purged device {_short_id(parts[-2])}",
+        )
     elif re.fullmatch(r"/api/teacher/devices/[^/]+/lock", path):
-        activity_type, description = "device_locked", f"Locked device {_short_id(parts[-2])}"
+        activity_type, description = (
+            "device_locked",
+            f"Locked device {_short_id(parts[-2])}",
+        )
     elif re.fullmatch(r"/api/teacher/devices/[^/]+/unlock", path):
-        activity_type, description = "device_unlocked", f"Unlocked device {_short_id(parts[-2])}"
+        activity_type, description = (
+            "device_unlocked",
+            f"Unlocked device {_short_id(parts[-2])}",
+        )
     elif "/ios/refresh" in path:
-        activity_type, description = "ios_refreshed", "Requested an iOS device-status refresh"
+        activity_type, description = (
+            "ios_refreshed",
+            "Requested an iOS device-status refresh",
+        )
     elif "/ios/apps/refresh" in path:
-        activity_type, description = "ios_apps_refreshed", "Requested an iOS app inventory refresh"
+        activity_type, description = (
+            "ios_apps_refreshed",
+            "Requested an iOS app inventory refresh",
+        )
     elif "/ios/reconcile" in path:
-        activity_type, description = "ios_reconciled", "Reconciled iOS management profiles"
+        activity_type, description = (
+            "ios_reconciled",
+            "Reconciled iOS management profiles",
+        )
     elif "/ios/native-app/install" in path:
-        activity_type, description = "ios_app_installed", "Requested iOS Vidi app installation"
+        activity_type, description = (
+            "ios_app_installed",
+            "Requested iOS Vidi app installation",
+        )
     elif "/ios/native-app/rotate-credential" in path:
-        activity_type, description = "ios_credential_rotated", "Rotated the iOS native-app credential"
+        activity_type, description = (
+            "ios_credential_rotated",
+            "Rotated the iOS native-app credential",
+        )
     elif path.endswith("/screen-time/requests"):
-        activity_type, description = "screen_time_requested", "Requested fresh Screen Time data"
+        activity_type, description = (
+            "screen_time_requested",
+            "Requested fresh Screen Time data",
+        )
     elif path == "/api/teacher/blocks" and method == "POST":
-        activity_type, description = "domain_rule_added", "Added or updated a domain rule"
+        activity_type, description = (
+            "domain_rule_added",
+            "Added or updated a domain rule",
+        )
     elif re.fullmatch(r"/api/teacher/blocks/[^/]+", path) and method == "DELETE":
         activity_type, description = "domain_rule_removed", "Removed a domain rule"
     elif path == "/api/teacher/app-blocking/rules" and method == "PUT":
@@ -267,15 +326,26 @@ def _activity_from_http(event: AuditEvent) -> ActivityItem:
         activity_type = "category_policy_updated"
         description = f"Changed category policy for {parts[-1]}"
     elif path.startswith("/api/teacher/alerts/") and method == "PUT":
-        activity_type, description = "alert_updated", "Acknowledged or resolved an alert"
+        activity_type, description = (
+            "alert_updated",
+            "Acknowledged or resolved an alert",
+        )
     elif path == "/api/teacher/maintenance" and method == "POST":
-        activity_type, description = "maintenance_updated", "Changed a maintenance setting"
+        activity_type, description = (
+            "maintenance_updated",
+            "Changed a maintenance setting",
+        )
     elif path == "/api/teacher/android-update-policy" and method == "PUT":
-        activity_type, description = "android_update_policy_updated", "Changed Android update policy"
+        activity_type, description = (
+            "android_update_policy_updated",
+            "Changed Android update policy",
+        )
     else:
         description = f"{method} {path}"
 
-    return ActivityItem(type=activity_type, description=description, at=event.created_at)
+    return ActivityItem(
+        type=activity_type, description=description, at=event.created_at
+    )
 
 
 @router.get("/users", response_model=DataResponse[list[UserSummary]])
@@ -385,7 +455,9 @@ async def update_teacher(
     teacher = await _get_teacher(teacher_id, dev.id, session)
 
     if body.name is not None:
-        await ensure_login_name_available(session, body.name, exclude_user_id=teacher.id)
+        await ensure_login_name_available(
+            session, body.name, exclude_user_id=teacher.id
+        )
         teacher.name = normalize_login_name(body.name)
     if body.surname is not None:
         teacher.surname = body.surname
@@ -490,7 +562,10 @@ async def get_teacher_activity(
         select(AuditEvent)
         .where(
             AuditEvent.actor_id == str(teacher_id),
-            AuditEvent.action.like("teacher.http.%"),
+            or_(
+                AuditEvent.action.like("teacher.http.%"),
+                AuditEvent.action.like("teacher.vpn_restart.%"),
+            ),
         )
         .order_by(AuditEvent.created_at.desc())
         .limit(200)

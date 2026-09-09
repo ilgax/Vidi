@@ -218,6 +218,7 @@
       <IncidentSummary :device-id="id" />
 
       <!-- Android protection health -->
+      <VpnRecoveryPanel v-if="device.platform === 'android' && device.enrollment_status === 'enrolled'" :device-id="device.id" :health="device.protection_health?.vpn_recovery" :reported-at="device.protection_health_reported_at" :dev="isDev" />
       <section
         v-if="device.platform === 'android'"
         class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
@@ -669,6 +670,8 @@ import HorizontalBarChart from '../components/charts/HorizontalBarChart.vue'
 import BrowsingActivityPanel from '../components/BrowsingActivityPanel.vue'
 import {isBrowsingVisibilityLimited} from '../browsingVisibility'
 import UserSwitchPanel from '../components/UserSwitchPanel.vue'
+import VpnRecoveryPanel from '../components/VpnRecoveryPanel.vue'
+import type {VpnRecoveryHealth} from '../vpnRecovery'
 import {
   buildScreenTimeChartItems,
   screenTimeDurationParts,
@@ -728,6 +731,7 @@ interface Device {
   ios?: IOSDeviceStatus | null
 }
 interface ProtectionHealth {
+  vpn_recovery?: VpnRecoveryHealth
   vpn: 'active' | 'inactive' | 'unknown'
   device_admin: 'active' | 'inactive'
   notifications: 'allowed' | 'denied' | 'not_required'

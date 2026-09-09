@@ -54,6 +54,10 @@ android {
         targetSdk = 36
         versionCode = vidiVersionCode.get()
         versionName = vidiVersionName.get()
+        val buildId = providers.environmentVariable("VIDI_BUILD_ID")
+            .orElse(providers.environmentVariable("GITHUB_SHA")).orElse("local").get()
+            .filter { it.isLetterOrDigit() || it in "._-" }.take(64)
+        buildConfigField("String", "BUILD_ID", "\"$buildId\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

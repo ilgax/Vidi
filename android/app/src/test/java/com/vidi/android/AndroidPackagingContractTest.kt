@@ -183,7 +183,7 @@ class AndroidPackagingContractTest {
     fun notificationAccessDetailIntentUsesFlattenedComponentName() {
         val source = appFile(
             "src/main/java/com/vidi/android/worker/NotificationAccess.kt",
-        ).readText()
+        ).readText().replace("\r\n", "\n")
 
         assertTrue(
             source.contains(

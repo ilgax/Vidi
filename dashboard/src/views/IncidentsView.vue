@@ -274,6 +274,7 @@
             </div>
           </div>
           <div class="flex flex-wrap items-start gap-2">
+            <VpnRecoveryPanel v-if="!system && i.device_id && i.state !== 'resolved' && ['vpn_offline', 'vpn_repeated_interruptions', 'vpn_consent_required'].includes(i.type)" :device-id="i.device_id" compact />
             <button
               v-if="!i.acknowledged"
               class="btn-secondary"
@@ -552,6 +553,7 @@ import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useWsStore } from '../stores/ws'
 import { mergeIncident, type Incident, type IncidentDetail } from '../incidents'
+import VpnRecoveryPanel from '../components/VpnRecoveryPanel.vue'
 const route = useRoute(),
   { t, te } = useI18n(),
   ws = useWsStore()

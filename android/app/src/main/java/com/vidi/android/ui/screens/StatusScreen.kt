@@ -305,6 +305,7 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
                             label = stringResource(R.string.protection_vpn),
                             healthy = vpnConnected,
                         )
+                        AlwaysOnVpnSetup()
                         ProtectionCheckRow(
                             label = stringResource(R.string.protection_device_admin),
                             healthy = deviceAdminActive,

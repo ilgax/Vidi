@@ -1,4 +1,4 @@
-"""Keep Core's additive compliance DDL out of Admin autogeneration."""
+"""Keep Core-owned additive DDL out of Admin autogeneration."""
 
 from typing import Any
 
@@ -7,4 +7,10 @@ def include_object(
     obj: Any, name: str | None, kind: str, reflected: bool, compare_to: Any
 ) -> bool:
     table = obj if kind == "table" else getattr(obj, "table", None)
-    return not (table is not None and str(table.name).startswith("ios_compliance_"))
+    return not (
+        table is not None
+        and (
+            str(table.name).startswith("ios_compliance_")
+            or str(table.name) == "vpn_recovery_requests"
+        )
+    )

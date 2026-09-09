@@ -184,3 +184,47 @@ func TestSendCommandRejectsMissingToken(t *testing.T) {
 		t.Fatalf("expected missing-token error, got %v", err)
 	}
 }
+
+func TestOrdinaryCheckinNudgeIsContentFreeNormalPriorityAndExpiring(t *testing.T) {
+	old := sendCommandMessage
+	defer func() { sendCommandMessage = old }()
+	sendCommandMessage = func(_ context.Context, msg *messaging.Message) (string, error) {
+		if len(msg.Data) != 1 || msg.Data["action"] != "checkin" || msg.Android.Priority != "normal" ||
+			msg.Android.TTL == nil || msg.Android.TTL.Seconds() != 300 {
+			t.Fatalf("unsafe nudge: %+v", msg)
+		}
+		return "delivered", nil
+	}
+	if err := SendCheckinNudge(context.Background(), "device"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTeacherVPNRecoveryNudgePriorityAndContent(t *testing.T) {
+	old := sendCommandMessage
+	t.Cleanup(func() { sendCommandMessage = old })
+	for _, visible := range []bool{true, false} {
+		sendCommandMessage = func(_ context.Context, msg *messaging.Message) (string, error) {
+			priority, action := "normal", "checkin"
+			if visible {
+				priority, action = "high", "vpn_recovery_checkin"
+			}
+			if msg.Android.Priority != priority || len(msg.Data) != 1 || msg.Data["action"] != action || msg.Notification != nil ||
+				msg.Android.TTL == nil || msg.Android.TTL.Seconds() != 300 {
+				t.Fatalf("invalid teacher nudge: %+v", msg)
+			}
+			return "delivered", nil
+		}
+		if err := SendVPNRecoveryNudge(context.Background(), "device", visible); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !errors.Is(SendVPNRecoveryNudge(context.Background(), "", true), ErrCommandTokenMissing) {
+		t.Fatal("missing token accepted")
+	}
+	sentErr := errors.New("delivery rejected")
+	sendCommandMessage = func(context.Context, *messaging.Message) (string, error) { return "", sentErr }
+	if !errors.Is(SendVPNRecoveryNudge(context.Background(), "device", true), sentErr) {
+		t.Fatal("provider error lost")
+	}
+}
