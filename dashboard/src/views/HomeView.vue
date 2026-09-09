@@ -1,9 +1,11 @@
 <template>
-  <div class="space-y-6">
+  <div class="overview-page space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-4">
-      <h2 class="text-xl font-semibold text-slate-900 dark:text-white">{{ $t('home.title') }}</h2>
+      <div><p class="eyebrow">{{ $t('console.workspace_at_a_glance') }}</p><h2 class="page-title">{{ $t('console.overview') }}</h2><p class="page-description">{{ $t('console.overview_description') }}</p></div>
 
-      <div v-if="isDev" class="flex items-center gap-3 text-xs">
+      <div class="overview-header-actions"><RouterLink to="/students" class="btn-secondary"><UiIcon name="people" />{{ $t('console.manage_students') }}</RouterLink><RouterLink to="/tokens" class="btn-primary"><UiIcon name="plus" />{{ $t('console.enroll_device') }}</RouterLink></div>
+    </div>
+    <div v-if="isDev" class="maintenance-strip"><UiIcon name="tool" /><div class="flex items-center gap-3 text-xs">
         <span class="font-medium text-slate-600 dark:text-slate-400">{{ $t('home.maintenance.title') }}</span>
         <span :class="maintenanceOn ? 'text-amber-700 dark:text-amber-300' : 'text-slate-500 dark:text-slate-400'">
           {{ maintenanceOn ? $t('home.maintenance.status_on') : $t('home.maintenance.status_off') }}
@@ -46,24 +48,14 @@
     </template>
 
     <template v-else>
-      <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
-        <div class="card min-w-0 p-4">
-          <div class="mb-1 text-xs font-medium text-slate-500 dark:text-slate-400">{{ $t('home.summary.students') }}</div>
-          <div class="text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">{{ studentCount }}</div>
-        </div>
-        <div class="card min-w-0 p-4">
-          <div class="mb-1 text-xs font-medium text-slate-500 dark:text-slate-400">{{ $t('home.summary.devices') }}</div>
-          <div class="text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">{{ deviceCount }}</div>
-        </div>
-        <div class="card min-w-0 p-4">
-          <div class="mb-1 flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-            <span class="h-2 w-2 rounded-full" :class="alertCount > 0 ? 'bg-rose-500' : 'bg-slate-300 dark:bg-slate-600'" aria-hidden="true"></span>
-            {{ $t('home.summary.alerts') }}
-          </div>
-          <div class="text-2xl font-semibold tabular-nums" :class="alertCount > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'">{{ alertCount }}</div>
-        </div>
+      <div class="overview-stats">
+        <RouterLink to="/students" class="overview-stat"><div class="stat-label">{{ $t('home.summary.students') }}<UiIcon name="people" /></div><strong>{{ studentCount.toLocaleString() }}</strong><span class="stat-footnote">{{ $t('console.student_directory') }}<UiIcon name="arrow" /></span></RouterLink>
+        <RouterLink to="/students" class="overview-stat"><div class="stat-label">{{ $t('home.summary.devices') }}<UiIcon name="device" /></div><strong>{{ deviceCount.toLocaleString() }}</strong><span class="stat-footnote">{{ $t('console.across_workspace') }}<UiIcon name="arrow" /></span></RouterLink>
+        <RouterLink to="/alerts" class="overview-stat"><div class="stat-label">{{ $t('incidents.attention') }}<UiIcon name="bell" /></div><strong :class="{ 'text-amber-600 dark:text-amber-400': alertCount > 0 }">{{ alertCount.toLocaleString() }}</strong><span class="stat-footnote">{{ $t('console.open_attention') }}<UiIcon name="arrow" /></span></RouterLink>
+        <div class="overview-stat"><div class="stat-label">{{ $t('console.dns_queries') }}<UiIcon name="globe" /></div><strong>{{ dnsTotal.toLocaleString() }}</strong><span class="stat-footnote">{{ $t(dnsWindow === 'today' ? 'home.analytics.range_today' : 'home.analytics.range_7d') }} · {{ dnsBlocked.toLocaleString() }} {{ $t('home.analytics.blocked') }}</span></div>
       </div>
 
+      <div class="overview-primary-grid">
       <section class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900" :aria-busy="dnsRefreshing">
         <div class="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <div class="min-w-0">
@@ -99,6 +91,9 @@
         </div>
       </section>
 
+        <IncidentSummary class="overview-attention" />
+      </div>
+
       <section class="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
         <div class="card min-w-0">
           <div class="mb-4 flex items-center justify-between gap-3">
@@ -128,14 +123,14 @@
           </div>
           <div v-if="topDomains.length === 0" class="rounded-lg border border-dashed border-slate-200 px-3 py-5 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">{{ $t('home.dns.empty') }}</div>
           <div v-else class="overflow-x-auto">
-            <table class="w-full min-w-[34rem] text-sm">
+            <table class="w-full min-w-[28rem] text-sm">
               <thead class="border-b border-slate-200 text-left text-[11px] font-medium text-slate-500 dark:border-slate-700 dark:text-slate-400">
                 <tr>
                   <th class="w-10 pb-2 font-medium">{{ $t('home.analytics.rank') }}</th>
                   <th class="pb-2 font-semibold">{{ $t('home.live.domain') }}</th>
                   <th class="pb-2 text-right font-semibold">{{ $t('home.analytics.queries') }}</th>
                   <th class="pb-2 text-right font-semibold">{{ $t('home.analytics.blocked') }}</th>
-                  <th class="w-36 pb-2 pl-4 text-right font-medium">{{ $t('home.analytics.relative_volume') }}</th>
+                  <th class="w-24 pb-2 pl-4 text-right font-medium">{{ $t('home.analytics.relative_volume') }}</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100 dark:divide-slate-800/60">
@@ -146,7 +141,7 @@
                   <td class="py-2.5 text-right tabular-nums text-rose-600 dark:text-rose-300">{{ domain.blocked_count.toLocaleString() }}</td>
                   <td class="py-2.5 pl-4">
                     <div
-                      class="flex min-w-32 items-center justify-end gap-2"
+                      class="flex min-w-20 items-center justify-end gap-2"
                       role="meter"
                       aria-valuemin="0"
                       aria-valuemax="100"
@@ -166,14 +161,14 @@
         </div>
       </section>
 
-      <IncidentSummary  />
 
       <div class="table-wrapper flex flex-col">
         <div class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
           <div class="flex items-center gap-3">
             <h3 class="text-sm font-semibold text-slate-800 dark:text-slate-200">{{ $t('home.live.title') }}</h3>
-            <span v-if="!dnsPaused" class="inline-flex items-center gap-2 text-xs font-medium text-emerald-700 dark:text-emerald-300"><span class="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500"></span> {{ $t('home.live.streaming') }}</span>
-            <span v-else class="inline-flex items-center gap-2 text-xs font-medium text-amber-700 dark:text-amber-300"><span class="h-1.5 w-1.5 rounded-full bg-amber-500"></span> {{ $t('home.live.paused') }}</span>
+            <span v-if="!dnsPaused && wsStore.status === 'connected'" class="inline-flex items-center gap-2 text-xs font-medium text-emerald-700 dark:text-emerald-300"><span class="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500"></span> {{ $t('home.live.streaming') }}</span>
+            <span v-else-if="dnsPaused" class="inline-flex items-center gap-2 text-xs font-medium text-amber-700 dark:text-amber-300"><span class="h-1.5 w-1.5 rounded-full bg-amber-500"></span> {{ $t('home.live.paused') }}</span>
+            <span v-else class="text-xs text-slate-500">{{ $t('app.' + wsStore.status) }}</span>
           </div>
 
           <div class="flex flex-wrap items-center gap-3">
@@ -252,6 +247,7 @@
 </template>
 
 <script setup lang="ts">
+import UiIcon from '../components/UiIcon.vue'
 import IncidentSummary from '../components/IncidentSummary.vue'
 import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
 import {useI18n} from 'vue-i18n'

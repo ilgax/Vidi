@@ -1,21 +1,23 @@
 <template>
-  <div class="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 via-slate-100 to-slate-200 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
-    <div class="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xl p-8 space-y-7">
-      <div class="text-center space-y-3">
+  <div class="login-page">
+    <aside class="login-story"><div class="brand-lockup"><span class="brand-mark"><UiIcon name="eye" /></span><span class="brand-name">Vidi</span></div><div class="login-story-copy"><p class="eyebrow">{{ $t('console.control_center') }}</p><h2>{{ $t('console.login_headline') }}</h2><p>{{ $t('console.login_description') }}</p><div class="login-orbit" aria-hidden="true"><div class="orbit-center"><UiIcon name="eye" /></div><span class="orbit-node node-one"><UiIcon name="device" /></span><span class="orbit-node node-two"><UiIcon name="shield" /></span><span class="orbit-node node-three"><UiIcon name="globe" /></span></div></div><span class="login-story-footer">{{ $t('console.login_footer') }}</span></aside>
+    <div class="login-form-side"><div class="login-form space-y-7">
+      <div class="space-y-3">
         <div class="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-brand-600 shadow-md">
           <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7z"/>
             <circle cx="12" cy="12" r="3"/>
           </svg>
         </div>
-        <h1 class="text-xl font-bold text-slate-900 dark:text-white tracking-tight">{{ $t('login.title') }}</h1>
+        <h1 class="text-xl font-bold text-slate-900 dark:text-white tracking-tight">{{ $t('console.welcome_back') }}</h1>
         <p class="text-xs text-slate-500 dark:text-slate-400">{{ $t('login.subtitle') }}</p>
       </div>
 
       <form @submit.prevent="submit" class="space-y-5">
         <div>
-          <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('login.name_label') }}</label>
+          <label for="login-name" class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('login.name_label') }}</label>
           <input
+            id="login-name"
             v-model="name"
             type="text"
             required
@@ -26,8 +28,9 @@
           />
         </div>
         <div>
-          <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('login.password_label') }}</label>
+          <label for="login-password" class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('login.password_label') }}</label>
           <input
+            id="login-password"
             v-model="password"
             type="password"
             required
@@ -66,11 +69,12 @@
         <span v-if="passkeyLoading" class="inline-block h-4 w-4 border-2 border-slate-500 border-t-transparent rounded-full animate-spin"></span>
         {{ passkeyLoading ? $t('login.btn_passkey_waiting') : $t('login.btn_passkey') }}
       </button>
-    </div>
+    </div></div>
   </div>
 </template>
 
 <script setup lang="ts">
+import UiIcon from '../components/UiIcon.vue'
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'

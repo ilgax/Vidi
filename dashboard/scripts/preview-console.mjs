@@ -1,0 +1,103 @@
+// Isolated, local-only UI sandbox. This server never proxies to the real API.
+import { createServer } from 'vite'
+import vue from '@vitejs/plugin-vue'
+import tailwindcss from '@tailwindcss/vite'
+import { fileURLToPath } from 'node:url'
+import { randomUUID } from 'node:crypto'
+import { realpathSync } from 'node:fs'
+
+const root = fileURLToPath(new URL('..', import.meta.url))
+const now = Date.now()
+const ago = minutes => new Date(now - minutes * 60_000).toISOString()
+const students = ['Ada Yılmaz', 'Deniz Kaya', 'Elif Demir', 'Ege Arslan', 'Maya Aydın', 'Can Yıldız', 'Zeynep Koç', 'Atlas Şahin', 'Defne Aksoy', 'Eren Çelik', 'Selin Güneş', 'Ali Eren'].map((name, i) => ({ id: `student-${i + 1}`, name: name.split(' ')[0], surname: name.split(' ')[1], is_active: i !== 9, role: 'student' }))
+const devices = students.flatMap((s, i) => Array.from({ length: i < 6 ? 2 : 1 }, (_, j) => ({ id: `device-${i + 1}-${j}`, student_id: s.id, name: j ? 'iPad · Classroom' : 'Galaxy Tab S9', platform: j ? 'ios' : 'android', udid: `sample-${i}-${j}`, enrollment_status: 'enrolled', management_status: i === 1 ? 'offline' : 'online', dns_status: i === 1 ? 'silent' : 'active', vpn_suspected: false, enrolled_at: ago(25_000), last_seen: ago(i + 1) })))
+const groups = [{ id: 'group-1', name: 'Class 8A', member_ids: students.slice(0, 6).map(s => s.id) }, { id: 'group-2', name: 'Class 8B', member_ids: students.slice(6).map(s => s.id) }]
+const incidents = ['vpn_offline', 'vpn_repeated_interruptions', 'android_user_switch'].map((type, i) => ({ id: `00000000-0000-4000-8000-00000000000${i}`, type, audience: 'teacher', component: 'device', severity: i === 0 ? 'critical' : 'warning', state: 'active', student_id: students[i].id, device_id: devices[i * 2].id, student_name: `${students[i].name} ${students[i].surname}`, device_name: devices[i * 2].name, first_seen_at: ago(18 + i * 24), last_seen_at: ago(i + 1), resolved_at: null, healthy_since: null, acknowledged: false, requires_attention: true, suppressed: false, suppression_reason: '', occurrence_count: i + 1, recovery_count: 0, affected_count: 0, impacted: true, root_id: null, version: 1 }))
+const domains = ['classroom.google.com', 'youtube.com', 'khanacademy.org', 'wikipedia.org', 'tiktok.com', 'docs.google.com']
+const logs = Array.from({ length: 36 }, (_, i) => ({ id: 1000 - i, device_id: devices[i % devices.length].id, domain: domains[i % domains.length], queried_at: ago(i / 4), blocked: i % 6 === 1 || i % 6 === 4, block_reason: 'category', block_categories: i % 6 === 4 ? ['tiktok'] : ['facebook'] }))
+const tokens = students.slice(0, 5).map((s, i) => ({ id: `token-${i}`, student_id: s.id, token: `VIDI-DEMO-${1024 + i}`, used_at: i === 2 ? ago(5) : null, device_id: i === 2 ? devices[0].id : null, created_at: ago(10), expires_at: new Date(now + (i === 3 ? -1 : 1) * 86_400_000).toISOString() }))
+const categories = ['facebook', 'tiktok', 'twitter', 'gambling', 'porn', 'malware'].map((id, i) => ({ id, group: i < 3 ? 'Social' : i < 5 ? 'Content' : 'Security', global_mode: 'on', student_mode: 'inherit', effective_mode: 'on', dataset: { version: '2026.09', revision: 'sample-preview', url: '', sha256: '', domain_count: [4830, 218, 327, 14600, 58400, 98120][i], license: 'Sample' } }))
+const blocks = [{ id: 'block-1', domain: 'example-game.test', action: 'block', student_id: null, created_at: ago(1400) }]
+let maintenance = false
+
+function dnsStats(window) {
+  const days = window === '7d'
+  const size = days ? 7 : new Date(now).getHours() + 1
+  const interval = days ? 86_400_000 : 3_600_000
+  const end = new Date(now)
+  end.setMinutes(0, 0, 0)
+  const activity = Array.from({ length: size }, (_, i) => {
+    const allowed = Math.round(680 + Math.sin(i * 1.8) * 210 + Math.sin(i * .5) * 320 + (i > 8 && i < 18 ? 500 : 0)) * (days ? 18 : 1)
+    const blocked = Math.round(allowed * (.065 + (i % 4) * .018))
+    return { start: new Date(end.getTime() - (size - 1 - i) * interval).toISOString(), allowed, blocked, total: allowed + blocked }
+  })
+  const blocked = activity.reduce((n, p) => n + p.blocked, 0)
+  return { total: activity.reduce((n, p) => n + p.total, 0), blocked, top_domains: domains.map((domain, i) => ({ domain, count: (4820 - i * 710) * (days ? 7 : 1), blocked_count: i === 1 ? Math.round(blocked * .52) : i === 4 ? Math.round(blocked * .28) : 0 })), chart: { window: days ? '7d' : 'today', timezone: 'Europe/Istanbul', range_start: activity[0].start, range_end: new Date(end.getTime() + interval).toISOString(), generated_at: new Date(now).toISOString(), through_log_id: 1000, granularity: days ? 'day' : 'hour', activity, breakdown: [{ kind: 'category', category_id: 'facebook', count: Math.round(blocked * .52) }, { kind: 'category', category_id: 'tiktok', count: Math.round(blocked * .28) }, { kind: 'manual', count: blocked - Math.round(blocked * .52) - Math.round(blocked * .28) }] } }
+}
+
+async function api(req, res) {
+  const url = new URL(req.url, 'http://localhost')
+  const path = url.pathname.replace(/^\/api/, '')
+  let body = {}
+  if (req.method !== 'GET') {
+    let raw = ''
+    for await (const chunk of req) raw += chunk
+    try { body = JSON.parse(raw || '{}') } catch { body = Object.fromEntries(new URLSearchParams(raw)) }
+  }
+  const send = (data, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify({ data })) }
+  const dev = req.headers.authorization?.includes('preview-dev')
+  if (path === '/auth/login') { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ access_token: 'vidi-ui-preview-teacher' })); return }
+  if (path === '/auth/me') return send({ id: 'preview-user', name: 'Alex', surname: 'Morgan', role: dev ? 'dev' : 'teacher', is_active: true })
+  if (path === '/auth/passkey/credentials') return send([])
+  if (path === '/teacher/maintenance') { if (req.method === 'POST') maintenance = body.enabled; return send({ enabled: maintenance }) }
+  if (path === '/teacher/students') { if (req.method === 'POST') students.push({ ...body, id: randomUUID(), is_active: true }); return send(students) }
+  if (path.startsWith('/teacher/students/')) {
+    const id = path.split('/').at(-1)
+    if (req.method === 'DELETE') { const i = students.findIndex(s => s.id === id); if (i >= 0) students.splice(i, 1); return send({}) }
+    return send(students.find(s => s.id === id))
+  }
+  if (path === '/teacher/student-groups') { if (req.method === 'POST') { const group = { ...body, id: randomUUID(), member_ids: [] }; groups.push(group); return send(group) } return send(groups) }
+  if (path.startsWith('/teacher/student-groups/')) { const group = groups.find(g => g.id === path.split('/')[3]); if (!group) return send({}, 404); if (req.method === 'DELETE') groups.splice(groups.indexOf(group), 1); else Object.assign(group, body.student_ids ? { member_ids: body.student_ids } : body); return send(group) }
+  if (path === '/teacher/devices') return send(devices)
+  if (path === '/teacher/dns-stats') return send(dnsStats(url.searchParams.get('window')))
+  if (path === '/teacher/dns-logs') return send({ items: logs })
+  if (path === '/teacher/incidents/counts') return send({ teacher: incidents.filter(i => !i.acknowledged).length, dev: 0 })
+  if (path === '/teacher/incidents/locale') return send({})
+  if (path === '/teacher/incidents/catalog') return send(incidents.map(i => ({ type: i.type, audience: 'teacher', severity: i.severity, configurable: true, warning_after: 60, attention_after: 300, repeat_threshold: 4 })))
+  if (path.startsWith('/teacher/incidents/preferences/')) return send({ visible: true, warning_attention: true, grace_seconds: 60, attention_seconds: 300, repeat_threshold: 4 })
+  if (path === '/teacher/incidents' || path === '/teacher/system-incidents') {
+    let items = path.includes('system-') ? [] : [...incidents]
+    for (const key of ['student_id', 'device_id', 'severity', 'type', 'state', 'acknowledged']) { const value = url.searchParams.get(key); if (value) items = items.filter(i => String(i[key]) === value) }
+    const search = url.searchParams.get('search')?.toLowerCase()
+    if (search) items = items.filter(i => `${i.type} ${i.student_name} ${i.device_name}`.toLowerCase().includes(search))
+    return send({ items: items.slice(0, Number(url.searchParams.get('limit') || 50)), has_more: false })
+  }
+  if (path.startsWith('/teacher/incidents/')) {
+    const incident = incidents.find(i => i.id === path.split('/')[3])
+    if (!incident) return send({}, 404)
+    if (path.endsWith('/acknowledge')) { incident.acknowledged = true; incident.version++; return send({}) }
+    return send({ incident, events: [{ id: 1, kind: 'detected', occurred_at: incident.first_seen_at, details: {} }, { id: 2, kind: 'state_changed', occurred_at: incident.last_seen_at, details: {} }], affected: [], has_more_events: false, has_more_affected: false })
+  }
+  if (path === '/teacher/tokens') { if (req.method === 'POST') tokens.unshift({ id: randomUUID(), token: 'VIDI-DEMO-NEW', student_id: body.student_id, used_at: null, device_id: null, created_at: ago(0), expires_at: new Date(Date.now() + 900_000).toISOString() }); return send(tokens) }
+  if (path === '/teacher/blocks') { if (req.method === 'POST') blocks.push({ ...body, id: randomUUID(), created_at: ago(0) }); return send(blocks) }
+  if (path === '/teacher/categories') return send(categories)
+  if (path.startsWith('/teacher/categories/')) { const c = categories.find(c => c.id === path.split('/').at(-1)); if (c) Object.assign(c, { global_mode: body.mode, effective_mode: body.mode }); return send(c) }
+  if (path === '/teacher/schedules' || path === '/teacher/alerts') return send([])
+  // Unsupported actions fail visibly; they never reach a real service.
+  return send({ detail: 'This action is not available in the local UI preview.' }, 501)
+}
+
+const server = await createServer({
+  root, configFile: false, envDir: false, envPrefix: '__VIDI_UI_PREVIEW_DISABLED__',
+  plugins: [vue(), tailwindcss(), {
+    name: 'local-console-preview',
+    configureServer(server) { server.httpServer?.on('upgrade', (req, socket) => { if (req.url?.startsWith('/api/ws')) socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n') }); server.middlewares.use('/api', (req, res) => { void api(req, res).catch(error => { res.writeHead(500); res.end(JSON.stringify({ detail: String(error) })) }) }) },
+    transformIndexHtml() { return [
+      { tag: 'script', injectTo: 'head-prepend', children: `const previewRole = new URLSearchParams(location.search).get('role'); if (previewRole || (location.pathname !== '/login' && !localStorage.getItem('token'))) localStorage.setItem('token', 'vidi-ui-preview-' + (previewRole === 'dev' ? 'dev' : 'teacher')); if (!localStorage.getItem('theme')) localStorage.setItem('theme', 'light');` },
+      { tag: 'div', injectTo: 'body', attrs: { style: 'position:fixed;bottom:8px;right:8px;z-index:100;background:#203629;color:#d7e8d9;font:10px system-ui;padding:5px 9px;border-radius:4px;pointer-events:none' }, children: 'Sample data · Local UI preview' },
+    ] },
+  }],
+  server: { host: '127.0.0.1', port: 5178, strictPort: true, proxy: {}, fs: { allow: [root, realpathSync(new URL('../node_modules', import.meta.url))] } },
+})
+await server.listen()
+console.log('Vidi UI preview: http://127.0.0.1:5178 — sample data, no real API connections.')

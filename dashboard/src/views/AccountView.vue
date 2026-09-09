@@ -115,8 +115,9 @@
       <div class="pt-1">
         <p class="text-xs font-medium text-slate-600 dark:text-slate-400 leading-relaxed">{{ $t('account.language.description') }}</p>
         <select
-          v-model="language.locale"
-          @change="changeLocale(language.locale.value)"
+          v-model="selectedLanguage"
+          @change="changeLocale(selectedLanguage)"
+          :aria-label="$t('account.language.title')"
           class="input shadow-sm w-full mt-3"
         >
           <option v-for="option in language.options" :key="option.value" :value="option.value">
@@ -142,9 +143,11 @@ const auth = useAuthStore()
 const toast = useToast()
 const confirm = useConfirm()
 const language = useLanguage()
+const { locale: selectedLanguage } = language
 const { t } = useI18n()
 
 function changeLocale(localeValue: SupportedLocale) {
+  language.applyLocale(localeValue)
   selectLocale(localeValue, localStorage)
 }
 // ── Account ──────────────────────────────────────────────────────────────────

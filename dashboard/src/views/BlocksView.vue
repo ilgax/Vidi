@@ -1,13 +1,14 @@
 <template>
   <div class="space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <h2 class="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">{{ $t('blocks.title') }}</h2>
-      <div class="inline-flex rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1">
+      <div><p class="eyebrow">{{ $t('console.network_and_access') }}</p><h2 class="page-title">{{ $t('blocks.title') }}</h2><p class="page-description">{{ $t('console.controls_description') }}</p></div>
+      <div role="group" :aria-label="$t('blocks.title')" class="inline-flex rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1">
         <button
           v-for="value in (['categories', 'domains', 'apps'] as const)"
           :key="value"
+          :aria-pressed="tab === value"
           class="rounded px-3 py-1.5 text-sm font-semibold transition-colors"
-          :class="tab === value ? 'bg-blue-600 text-white' : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'"
+          :class="tab === value ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900' : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'"
           @click="tab = value"
         >{{ $t(`blocks.tabs.${value}`) }}</button>
       </div>
@@ -18,7 +19,7 @@
         <div class="flex flex-wrap items-end justify-between gap-4">
           <div class="space-y-1">
             <label class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{{ $t('blocks.categories.scope') }}</label>
-            <select v-model="categoryStudentId" class="input min-w-64" @change="loadCategories">
+            <select :aria-label="$t('blocks.categories.scope')" v-model="categoryStudentId" class="input min-w-64" @change="loadCategories">
               <option value="">{{ $t('blocks.categories.global') }}</option>
               <option v-for="student in students" :key="student.id" :value="student.id">{{ studentName(student) }}</option>
             </select>

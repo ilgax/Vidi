@@ -1,33 +1,20 @@
 <template>
-  <section class="card p-4 space-y-3">
-    <h3 class="font-semibold">{{ $t('incidents.attention') }}</h3>
-    <p v-if="error" class="text-sm text-rose-600">
-      {{ $t('incidents.error') }}
-    </p>
-    <p v-else-if="!items.length" class="text-sm text-slate-500">
-      {{ $t('incidents.empty') }}
-    </p>
-    <RouterLink
-      v-for="i in items"
-      :key="i.id"
-      :to="`/alerts?incident=${i.id}`"
-      class="block text-sm text-blue-600"
-      >{{ i.app_compliance ? $t('compliance.incident_title', { app: i.app_compliance.display_name }) : $t(`incidents.types.${i.type}.title`) }} · {{ i.student_name }} ·
-      {{ $t(`incidents.${i.severity}`)
-      }}<span v-if="i.acknowledged">
-        · {{ $t('incidents.acknowledged') }}</span
-      ></RouterLink
-    ><RouterLink
-      :to="{
-        path: '/alerts',
-        query: { student_id: studentId, device_id: deviceId },
-      }"
-      class="text-sm text-blue-600"
-      >{{ $t('home.alerts.view_all') }}</RouterLink
-    >
+  <section class="attention-panel">
+    <div class="attention-heading"><div><p class="eyebrow">{{ $t('console.priority_queue') }}</p><h3>{{ $t('incidents.attention') }}</h3></div><span class="attention-icon"><UiIcon name="bell" /></span></div>
+    <p v-if="loading" role="status" class="attention-empty">{{ $t('incidents.loading') }}</p>
+    <p v-else-if="error" role="alert" class="attention-empty text-rose-600">{{ $t('incidents.error') }}</p>
+    <div v-else-if="!items.length" class="attention-empty"><span class="empty-check"><UiIcon name="check" /></span><strong>{{ $t('console.all_caught_up') }}</strong><p>{{ $t('incidents.empty') }}</p></div>
+    <div v-else class="attention-items">
+      <RouterLink v-for="i in items" :key="i.id" :to="'/alerts?incident=' + i.id" class="attention-item">
+        <span class="incident-indicator" :class="'severity-' + i.severity"></span>
+        <div><strong>{{ i.app_compliance ? $t('compliance.incident_title', { app: i.app_compliance.display_name }) : $t('incidents.types.' + i.type + '.title') }}</strong><span>{{ i.student_name }}<template v-if="i.device_name"> · {{ i.device_name }}</template></span><small>{{ $t('incidents.' + i.severity) }}<template v-if="i.acknowledged"> · {{ $t('incidents.acknowledged') }}</template></small></div><UiIcon name="chevron" />
+      </RouterLink>
+    </div>
+    <RouterLink :to="{ path: '/alerts', query: { student_id: studentId, device_id: deviceId } }" class="attention-footer">{{ $t('console.review_alerts') }}<UiIcon name="arrow" /></RouterLink>
   </section>
 </template>
 <script setup lang="ts">
+import UiIcon from './UiIcon.vue'
 import { onMounted, onUnmounted, ref } from 'vue'
 import api from '../api'
 import { useWsStore } from '../stores/ws'
@@ -35,8 +22,10 @@ import { isAttention, mergeIncident, type Incident } from '../incidents'
 const props = defineProps<{ studentId?: string; deviceId?: string }>(),
   items = ref<Incident[]>([]),
   error = ref(false),
+  loading = ref(true),
   ws = useWsStore()
 async function load() {
+  error.value = false
   try {
     items.value = (
       await api.get('/teacher/incidents', {
@@ -50,6 +39,8 @@ async function load() {
     ).data.data.items
   } catch {
     error.value = true
+  } finally {
+    loading.value = false
   }
 }
 async function update(data: unknown) {

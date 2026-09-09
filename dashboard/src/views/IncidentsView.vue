@@ -1,8 +1,9 @@
 <template>
-  <div class="space-y-6">
+  <div class="incidents-page space-y-6">
     <header class="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h2 class="text-xl font-semibold text-slate-900 dark:text-white">
+        <p class="eyebrow">{{ $t('console.monitor_and_respond') }}</p>
+        <h2 class="page-title">
           {{ $t(system ? 'incidents.system' : 'incidents.title') }}
         </h2>
         <p class="text-sm text-slate-500 mt-1">
@@ -86,7 +87,7 @@
     </section>
 
     <div
-      class="flex gap-2 border-b border-slate-200 dark:border-slate-800"
+      class="section-tabs"
       role="tablist"
     >
       <button
@@ -115,7 +116,7 @@
         }}
       </button>
     </div>
-    <form class="flex flex-wrap gap-3" @submit.prevent="applyFilters">
+    <form class="incident-filters" @submit.prevent="applyFilters">
       <input
         v-model="filters.search"
         type="search"
@@ -159,6 +160,9 @@
           {{ title(c.type) }}
         </option>
       </select>
+      <details class="advanced-filters">
+        <summary><UiIcon name="filter" />{{ $t('console.more_filters') }}<span v-if="activeAdvancedFilters" class="filter-count">{{ activeAdvancedFilters }}</span></summary>
+        <div class="advanced-filter-fields">
       <input
         v-if="system"
         v-model="filters.component"
@@ -191,6 +195,7 @@
       <label class="text-xs text-slate-500"
         >{{ $t('incidents.to') }}<input v-model="to" type="date" class="input"
       /></label>
+      </div></details>
       <button class="btn-secondary" type="submit">
         {{ $t('incidents.apply') }}
       </button>
@@ -202,11 +207,11 @@
     <div v-else-if="!items.length" class="card p-10 text-center text-slate-500">
       {{ $t('incidents.empty') }}
     </div>
-    <div class="grid gap-4">
+    <div class="incident-list">
       <article
         v-for="i in items"
         :key="i.id"
-        class="card p-5 border-l-4"
+        class="incident-row"
         :class="
           i.severity === 'critical'
             ? 'border-l-rose-500'
@@ -234,7 +239,7 @@
                 >· {{ $t('incidents.suppressed') }}</span
               >
             </div>
-            <h3 class="text-lg font-semibold text-slate-900 dark:text-white">
+            <h3 class="text-base font-semibold text-slate-900 dark:text-white">
               {{ title(i.type, !!i.interval, i.app_compliance?.display_name) }}
               <span v-if="system && i.type === 'runner_disk_pressure'"> · {{ i.details?.runner_name }}</span>
             </h3>
@@ -540,6 +545,7 @@
 </template>
 
 <script setup lang="ts">
+import UiIcon from '../components/UiIcon.vue'
 import {
   preferencePayload,
   type IncidentPreference,
@@ -892,4 +898,5 @@ onUnmounted(() => {
   generation++
   ws.off('incident_updated', onIncident)
 })
+const activeAdvancedFilters = computed(() => [filters.value.component, filters.value.state, filters.value.acknowledged, from.value, to.value].filter(Boolean).length)
 </script>
