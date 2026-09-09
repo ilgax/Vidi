@@ -605,7 +605,28 @@ func TestHandleDoH_Canary(t *testing.T) {
 }
 
 func TestHandleDoH_BlockedDomain(t *testing.T) {
-	setBlocks([]string{"blocked.com"}, nil)
+	// The live handler evaluates the current policy snapshot, including suffix
+	// matching. Populate it instead of the obsolete exact-match test map.
+	indexPath, manifestPath := writeCategoryFixture(t, map[string][]string{"malware": {"unused.example"}})
+	index, err := openCategoryIndexWithManifest(indexPath, manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldIndex := categoryDB
+	categoryDB = index
+	policyMu.Lock()
+	oldPolicy := activePolicy
+	activePolicy = &policySnapshot{devices: map[string]devicePolicy{
+		testDeviceUUID: {rules: map[string]domainRule{"blocked.com": {action: "block"}}},
+	}}
+	policyMu.Unlock()
+	t.Cleanup(func() {
+		policyMu.Lock()
+		activePolicy = oldPolicy
+		policyMu.Unlock()
+		categoryDB = oldIndex
+		_ = index.close()
+	})
 	resetDedup()
 
 	beURL, beClose := mockBackend(t)

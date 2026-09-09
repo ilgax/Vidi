@@ -57,7 +57,7 @@ func TestLoadCredentials_FilePathMissing(t *testing.T) {
 }
 
 func TestSendPush_EmptyToken(t *testing.T) {
-	SendPush(context.Background(), "", "title", "body")
+	SendPushWithData(context.Background(), "", "title", "body", nil)
 }
 
 func TestSendSilent_EmptyToken(t *testing.T) {

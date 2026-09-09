@@ -3,8 +3,6 @@ import { createI18n } from 'vue-i18n'
 import {
   DEFAULT_LOCALE,
   LOCALE_STORAGE_KEY,
-  activeDocumentLang,
-  addLangProperty,
   getBrowserLocales,
   getSavedLocale,
   resolveLocale,
@@ -14,6 +12,37 @@ import {
 } from './localeResolver'
 import en from '../../i18n/locales/en.json'
 import tr from '../../i18n/locales/tr.json'
+
+const ACTIVE_LANG_KEY: unique symbol = Symbol('vidi-active-lang')
+
+interface GlobalWithActiveLang {
+  [ACTIVE_LANG_KEY]?: string
+}
+
+function readActiveLang(): string | undefined {
+  return (globalThis as unknown as GlobalWithActiveLang)[ACTIVE_LANG_KEY]
+}
+
+function writeActiveLang(value: string): void {
+  (globalThis as unknown as GlobalWithActiveLang)[ACTIVE_LANG_KEY] = value
+}
+
+/**
+ * Adds a `lang` text property to a fake document element (used by tests to
+ * observe `<html lang>` without a DOM).
+ */
+function addLangProperty(element: Record<string, unknown>): void {
+  Object.defineProperty(element, 'lang', {
+    get: () => readActiveLang(),
+    set: (value: string) => { writeActiveLang(value) },
+    configurable: true,
+  })
+}
+
+/** Drives the fake document from localeResolver.test.ts. */
+function activeDocumentLang(): string | undefined {
+  return readActiveLang()
+}
 
 function memStorage(): Storage {
   const store = new Map<string, string>()

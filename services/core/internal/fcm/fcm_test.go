@@ -127,7 +127,7 @@ func TestSendPush_NoClient(t *testing.T) {
 	})
 
 	// Should not panic; client is nil → early return.
-	SendPush(context.Background(), "device-token-123", "Hello", "World")
+	SendPushWithData(context.Background(), "device-token-123", "Hello", "World", nil)
 }
 
 // TestSendSilent_NoClient ensures SendSilent returns gracefully (no panic)

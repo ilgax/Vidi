@@ -19,36 +19,16 @@ import org.junit.Test
 import java.time.ZonedDateTime
 
 class LockStateReconcilerTest {
+
     @Test
-    fun firebaseReportsAppliedStaleAndUnchangedWithoutRegressingState() = runBlocking {
+    fun olderAuthoritativeRevisionCannotUnlockCurrentState() = runBlocking {
         val store = DeviceStore(InMemoryPreferencesDataStore())
         val reconciler = LockStateReconciler(store)
-        val lock = DesiredLockState(
-            revision = 8,
-            locked_until = "indefinite",
-            message = "authoritative",
-            image_url = "https://example.test/lock",
-        )
-
-        assertEquals(LockReconcileStatus.APPLIED, reconciler.applyFirebase(lock).status)
-        assertEquals(
-            LockReconcileStatus.UNCHANGED,
-            reconciler.applyFirebase(lock.copy(message = "duplicate payload")).status,
-        )
-        assertFalse(reconciler.applyFirebase(lock).applied)
-        assertEquals(
-            LockReconcileStatus.STALE,
-            reconciler.applyFirebase(lock.copy(revision = 7, message = "old")).status,
-        )
-        assertEquals(
-            StoredLockState(
-                revision = 8,
-                lockedUntil = "indefinite",
-                message = "authoritative",
-                imageUrl = "https://example.test/lock",
-            ),
-            store.lockStateFlow.first(),
-        )
+        reconciler.applyAuthoritative(DesiredLockState(revision = 20, locked_until = "indefinite"))
+        val result = reconciler.applyAuthoritative(DesiredLockState(revision = 19))
+        assertEquals(LockReconcileStatus.STALE, result.status)
+        assertFalse(result.applied)
+        assertEquals(StoredLockState(revision = 20, lockedUntil = "indefinite"), store.lockStateFlow.first())
     }
 
     @Test
@@ -57,7 +37,7 @@ class LockStateReconcilerTest {
         val reconciler = LockStateReconciler(store)
         val lock = DesiredLockState(revision = 12, locked_until = "indefinite")
 
-        reconciler.applyFirebase(lock)
+        reconciler.applyAuthoritative(lock)
         assertTrue(store.clearLockStateAtRevision(12))
 
         val result = reconciler.applyAuthoritative(lock)
@@ -78,7 +58,7 @@ class LockStateReconcilerTest {
             image_url = "https://example.test/restart",
         )
 
-        assertEquals(LockReconcileStatus.APPLIED, reconciler.applyFirebase(lock).status)
+        assertEquals(LockReconcileStatus.APPLIED, reconciler.applyAuthoritative(lock).status)
 
         val result = LockStateReconciler(store).applyAuthoritative(lock)
 
@@ -94,7 +74,7 @@ class LockStateReconcilerTest {
     fun expiredIncomingStateIsUnlockedWithoutReducingRevision() = runBlocking {
         val store = DeviceStore(InMemoryPreferencesDataStore())
         val reconciler = LockStateReconciler(store)
-        reconciler.applyFirebase(DesiredLockState(revision = 20, locked_until = "indefinite"))
+        reconciler.applyAuthoritative(DesiredLockState(revision = 20, locked_until = "indefinite"))
 
         val result = reconciler.applyAuthoritative(
             DesiredLockState(

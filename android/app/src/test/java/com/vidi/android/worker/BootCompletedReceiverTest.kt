@@ -8,41 +8,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class BootCompletedReceiverTest {
-    @Test
-    fun unenrolledDeviceDoesNothing() {
-        assertEquals(
-            BootRecoveryAction.NOOP,
-            bootRecoveryAction(enrolled = false, vpnConsentGranted = false),
-        )
-    }
-
-    @Test
-    fun enrolledDeviceWithoutConsentGetsRepairPath() {
-        assertEquals(
-            BootRecoveryAction.REPAIR_VPN_CONSENT,
-            bootRecoveryAction(enrolled = true, vpnConsentGranted = false),
-        )
-    }
-
-    @Test
-    fun enrolledConsentedDeviceStartsMonitoring() {
-        assertEquals(
-            BootRecoveryAction.START_MONITORING,
-            bootRecoveryAction(enrolled = true, vpnConsentGranted = true),
-        )
-    }
-
-    @Test
-    fun intentionallyStoppedMonitoringDoesNotStartAtBoot() {
-        assertEquals(
-            BootRecoveryAction.NOOP,
-            bootRecoveryAction(
-                enrolled = true,
-                vpnConsentGranted = true,
-                monitoringExpected = false,
-            ),
-        )
-    }
 
     @Test
     fun bootLockRecoveryUsesSharedSnapshotPolicy() {

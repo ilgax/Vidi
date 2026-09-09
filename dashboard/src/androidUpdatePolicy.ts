@@ -16,12 +16,6 @@ export interface AndroidMinimumValidation {
   error: AndroidMinimumValidationError | null
 }
 
-export function parseAndroidMinimum(raw: string): number | null {
-  const value = raw.trim()
-  if (!/^\d+$/.test(value)) return null
-  const parsed = Number(value)
-  return Number.isSafeInteger(parsed) ? parsed : null
-}
 
 export function validateAndroidMinimum(
   raw: string,

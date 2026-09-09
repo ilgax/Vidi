@@ -26,7 +26,6 @@ export interface UserSwitchLiveSummary extends Omit<UserSwitchHistory, 'events'>
   device_id: string
 }
 
-export const USER_SWITCH_HISTORY_LIMIT = 20
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)

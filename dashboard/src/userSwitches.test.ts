@@ -8,7 +8,7 @@ import {
 } from './userSwitches'
 
 const homeSource = readFileSync(new URL('./views/HomeView.vue', import.meta.url), 'utf8')
-const alertsSource = readFileSync(new URL('./views/AlertsView.vue', import.meta.url), 'utf8')
+const routerSource = readFileSync(new URL('./router.ts', import.meta.url), 'utf8')
 const deviceSource = readFileSync(new URL('./views/DeviceDetailView.vue', import.meta.url), 'utf8')
 const panelSource = readFileSync(new URL('./components/UserSwitchPanel.vue', import.meta.url), 'utf8')
 
@@ -72,7 +72,7 @@ describe('user-switch dashboard contract', () => {
     expect(deviceSource).toContain('void fetchUserSwitchHistory(false)')
     expect(panelSource).toContain("$t(`user_switch.sources.${event.source}`)")
     expect(panelSource).not.toContain('{{ event.source }}')
-    expect(alertsSource).toContain('IncidentsView')
+    expect(routerSource).toContain("import('./views/IncidentsView.vue')")
     expect(deviceSource).toContain('<IncidentSummary :device-id="id" />')
     expect(deviceSource).not.toContain('@click="resolveAlert(a.id)"')
   })

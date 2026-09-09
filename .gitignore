@@ -12,6 +12,7 @@ __pycache__/
 *.py[cod]
 *.pyo
 .venv/
+.venv-*/
 venv/
 *.egg-info/
 **/dist/
@@ -73,3 +74,6 @@ services/core/vidi-core
 # Go Workspace
 go.work
 go.work.sum
+
+# Local linked checkouts
+.worktrees/

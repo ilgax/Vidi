@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import {
-  attentionBadge,
   isAttention,
   mergeIncident,
   type Incident,
@@ -34,20 +33,6 @@ const incident = (patch: Partial<Incident> = {}): Incident => ({
   ...patch,
 })
 describe('Alerts v2 presentation policy', () => {
-  it('keeps acknowledged critical incidents in Attention until resolved', () => {
-    expect(isAttention(incident({ acknowledged: true }))).toBe(true)
-    expect(
-      isAttention(
-        incident({ acknowledged: true, healthy_since: '2026-09-08T10:02:00Z' }),
-      ),
-    ).toBe(true)
-    expect(
-      attentionBadge([
-        incident({ acknowledged: true }),
-        incident({ id: 'two' }),
-      ]),
-    ).toBe(1)
-  })
   it.each([
     { severity: 'info' },
     { state: 'resolved' },

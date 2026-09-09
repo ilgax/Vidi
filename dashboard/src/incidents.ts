@@ -67,9 +67,6 @@ export function isAttention(i: Incident): boolean {
       (i.severity === 'warning' && i.requires_attention))
   )
 }
-export function attentionBadge(items: Incident[]): number {
-  return items.filter((i) => isAttention(i) && !i.acknowledged).length
-}
 export function mergeIncident(
   items: Incident[],
   updated: Incident,
