@@ -9,7 +9,7 @@ export function useTokenDetail(id: Ref<string>) {
   const token = ref<EnrollmentToken | null>(null)
   const loading = ref(true)
   const error = ref('')
-  const paused = ref(false)
+  const paused = ref(false) // Pauses periodic checks, not final expiry reconciliation.
   const now = ref(Date.now())
   const status = computed(() => token.value ? tokenStatus(token.value, now.value) : null)
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -18,7 +18,7 @@ export function useTokenDetail(id: Ref<string>) {
   let polls = 0
   let failures = 0
   let disposed = false
-  let reconcileOnReturn = false
+  let expiryReconciliationPending = false
 
   function clearTimers() {
     clearTimeout(timer)
@@ -37,11 +37,9 @@ export function useTokenDetail(id: Ref<string>) {
     expiryTimer = setTimeout(() => {
       now.value = Date.now()
       clearTimeout(timer)
-      // One final read catches enrollment between the last check and expiry.
-      const shouldRead = !paused.value
-      paused.value = false
-      if (shouldRead && document.hidden) reconcileOnReturn = true
-      else if (shouldRead) void fetchToken()
+      // Even paused checks can have missed enrollment before this deadline.
+      expiryReconciliationPending = true
+      if (!document.hidden) void fetchToken()
     }, Math.max(0, remaining))
     if (document.hidden || paused.value || remaining <= POLL_INTERVAL) return
     timer = setTimeout(() => {
@@ -76,6 +74,7 @@ export function useTokenDetail(id: Ref<string>) {
       }
     } finally {
       if (!disposed && !request.signal.aborted) {
+        expiryReconciliationPending = false
         loading.value = false
         now.value = Date.now()
         if (status.value === 'active' && polls >= MAX_POLLS) paused.value = true
@@ -94,12 +93,15 @@ export function useTokenDetail(id: Ref<string>) {
   }
 
   function visibilityChanged() {
+    const wasActive = status.value === 'active'
     now.value = Date.now()
+    // Visibility can change before a throttled expiry timer gets to run.
+    if (wasActive && token.value && tokenStatus(token.value, now.value) === 'expired') expiryReconciliationPending = true
     if (document.hidden) {
       stop()
       schedule()
-    } else if (!paused.value && (!token.value || status.value === 'active' || reconcileOnReturn)) {
-      reconcileOnReturn = false
+    } else if (expiryReconciliationPending || (!paused.value && (!token.value || status.value === 'active'))) {
+      if (expiryReconciliationPending) clearTimers()
       void fetchToken()
     }
   }
@@ -109,7 +111,7 @@ export function useTokenDetail(id: Ref<string>) {
     token.value = null
     loading.value = true
     error.value = ''
-    reconcileOnReturn = false
+    expiryReconciliationPending = false
     void refresh()
   }, { immediate: true })
   document.addEventListener('visibilitychange', visibilityChanged)

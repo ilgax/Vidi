@@ -100,6 +100,65 @@ describe('enrollment token detail lifecycle', () => {
     expect(get).toHaveBeenCalledTimes(183)
   })
 
+  it.each(['used', 'expired', 'unavailable'] as const)('reconciles once at expiry after the polling limit: %s', async (expectedStatus) => {
+    const longLived = { ...active, expires_at: '2026-09-09T12:30:00Z' }
+    get.mockResolvedValue(response(longLived))
+    const state = start()
+    await flush()
+    await vi.advanceTimersByTimeAsync(15 * 60000)
+    expect(state.paused.value).toBe(true)
+    expect(get).toHaveBeenCalledTimes(181) // Initial read plus 180 periodic checks.
+    await vi.advanceTimersByTimeAsync(5 * 60000)
+    expect(get).toHaveBeenCalledTimes(181)
+
+    if (expectedStatus === 'unavailable') get.mockRejectedValue({ response: { status: 404 } })
+    else get.mockResolvedValue(response(expectedStatus === 'used'
+      ? { ...longLived, used_at: '2026-09-09T12:20:00Z', device_id: 'device-a' }
+      : longLived))
+    await vi.advanceTimersByTimeAsync(10 * 60000)
+    expect(get).toHaveBeenCalledTimes(182)
+    expect(state.status.value).toBe(expectedStatus === 'unavailable' ? null : expectedStatus)
+    if (expectedStatus === 'unavailable') {
+      expect(state.token.value).toBeNull()
+      expect(state.error.value).toBe('tokens.detail.unavailable')
+    } else {
+      expect(state.token.value?.device_id).toBe(expectedStatus === 'used' ? 'device-a' : null)
+      expect(state.paused.value).toBe(false)
+    }
+    await vi.advanceTimersByTimeAsync(30 * 60000)
+    expect(get).toHaveBeenCalledTimes(182)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('defers expiry reconciliation after the polling limit until the tab is visible', async () => {
+    const longLived = { ...active, expires_at: '2026-09-09T12:30:00Z' }
+    get.mockResolvedValue(response(longLived))
+    const state = start()
+    await flush()
+    await vi.advanceTimersByTimeAsync(15 * 60000)
+    expect(state.paused.value).toBe(true)
+    expect(get).toHaveBeenCalledTimes(181)
+    doc.hidden = true
+    doc.dispatchEvent(new Event('visibilitychange'))
+    get.mockResolvedValue(response({ ...longLived, used_at: '2026-09-09T12:20:00Z', device_id: 'device-a' }))
+    await vi.advanceTimersByTimeAsync(15 * 60000)
+    expect(get).toHaveBeenCalledTimes(181)
+
+    doc.hidden = false
+    doc.dispatchEvent(new Event('visibilitychange'))
+    await flush()
+    expect(get).toHaveBeenCalledTimes(182)
+    expect(state.status.value).toBe('used')
+    expect(state.token.value?.device_id).toBe('device-a')
+    doc.hidden = true
+    doc.dispatchEvent(new Event('visibilitychange'))
+    doc.hidden = false
+    doc.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(30 * 60000)
+    expect(get).toHaveBeenCalledTimes(182)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('stops after repeated errors without discarding the last known token', async () => {
     const state = start()
     await flush()
@@ -109,6 +168,68 @@ describe('enrollment token detail lifecycle', () => {
     expect(state.error.value).toBe('tokens.detail.err_load')
     expect(state.token.value?.id).toBe(active.id)
     expect(get).toHaveBeenCalledTimes(4)
+  })
+
+  it('still reconciles at expiry after three transient errors pause periodic checks', async () => {
+    get.mockResolvedValue(response({ ...active, expires_at: '2026-09-09T12:00:20Z' }))
+    const state = start()
+    await flush()
+    get.mockRejectedValue(new Error('offline'))
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(state.paused.value).toBe(true)
+    expect(get).toHaveBeenCalledTimes(4)
+    get.mockResolvedValue(response({ ...active, used_at: '2026-09-09T12:00:18Z', device_id: 'device-a' }))
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(state.status.value).toBe('used')
+    expect(state.error.value).toBe('')
+    expect(state.token.value?.device_id).toBe('device-a')
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(get).toHaveBeenCalledTimes(5)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('keeps an aborted final reconciliation pending when hidden during its request', async () => {
+    get.mockResolvedValue(response({ ...active, expires_at: '2026-09-09T12:00:02Z' }))
+    const state = start()
+    await flush()
+    let resolveFinal!: (value: ReturnType<typeof response>) => void
+    get.mockImplementationOnce(() => new Promise(resolve => { resolveFinal = resolve }))
+    await vi.advanceTimersByTimeAsync(2000)
+    const finalSignal = get.mock.calls[1]?.[1]?.signal
+    doc.hidden = true
+    doc.dispatchEvent(new Event('visibilitychange'))
+    expect(finalSignal?.aborted).toBe(true)
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(get).toHaveBeenCalledTimes(2)
+    get.mockResolvedValue(response({ ...active, used_at: '2026-09-09T12:00:01Z', device_id: 'device-a' }))
+    doc.hidden = false
+    doc.dispatchEvent(new Event('visibilitychange'))
+    await flush()
+    resolveFinal(response(active))
+    await flush()
+    expect(state.status.value).toBe('used')
+    expect(state.token.value?.device_id).toBe('device-a')
+    expect(get).toHaveBeenCalledTimes(3)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('reconciles on visibility before a throttled expiry timer can run', async () => {
+    get.mockResolvedValue(response({ ...active, expires_at: '2026-09-09T12:00:02Z' }))
+    const state = start()
+    await flush()
+    doc.hidden = true
+    doc.dispatchEvent(new Event('visibilitychange'))
+    vi.setSystemTime(new Date('2026-09-09T12:01:00Z'))
+    let resolveFinal!: (value: ReturnType<typeof response>) => void
+    get.mockImplementationOnce(() => new Promise(resolve => { resolveFinal = resolve }))
+    doc.hidden = false
+    doc.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(get).toHaveBeenCalledTimes(2)
+    resolveFinal(response({ ...active, used_at: '2026-09-09T12:00:01Z', device_id: 'device-a' }))
+    await flush()
+    expect(state.status.value).toBe('used')
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('removes enrollment actions when a token is deleted elsewhere', async () => {
