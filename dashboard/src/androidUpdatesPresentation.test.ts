@@ -1,10 +1,10 @@
 import {readFileSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {describe, expect, it} from 'vitest'
+import {navigationForRole} from './navigation'
 
 const sourceRoot = fileURLToPath(new URL('.', import.meta.url))
 const viewSource = readFileSync(`${sourceRoot}/views/AndroidUpdatesView.vue`, 'utf8')
-const appSource = readFileSync(`${sourceRoot}/App.vue`, 'utf8')
 const routerSource = readFileSync(`${sourceRoot}/router.ts`, 'utf8')
 
 describe('Android Updates dashboard contract', () => {
@@ -23,7 +23,8 @@ describe('Android Updates dashboard contract', () => {
   })
 
   it('exposes the control only on the dev navigation and route', () => {
-    expect(appSource).toContain("v-if=\"effectiveRole === 'dev'\" to=\"/android-updates\"")
+    expect(navigationForRole('dev').some(item => item.path === '/android-updates')).toBe(true)
+    expect(navigationForRole('teacher').some(item => item.path === '/android-updates')).toBe(false)
     expect(routerSource).toContain("path: '/android-updates'")
     expect(routerSource).toContain("requiresRole: 'dev'")
   })

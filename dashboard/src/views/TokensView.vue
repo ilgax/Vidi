@@ -1,18 +1,18 @@
 <template>
   <div class="space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-4">
-      <h2 class="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">{{ $t('tokens.title') }}</h2>
+      <div><p class="eyebrow">{{ $t('console.connect_devices') }}</p><h2 class="page-title">{{ $t('tokens.title') }}</h2><p class="page-description">{{ $t('console.enrollment_description') }}</p></div>
       <button @click="showIssue = true" class="btn-primary whitespace-nowrap">{{ $t('tokens.issue_btn') }}</button>
     </div>
 
-    <div class="bg-white dark:bg-slate-900 p-5 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm flex flex-wrap gap-3">
-      <select v-model="filterStatus" class="input w-40 shadow-sm">
+    <div class="filter-toolbar">
+      <select :aria-label="$t('tokens.columns.status')" v-model="filterStatus" class="input w-40 shadow-sm">
         <option value="all">{{ $t('tokens.filter_all') }}</option>
         <option value="active">{{ $t('tokens.status.active') }}</option>
         <option value="used">{{ $t('tokens.status.used') }}</option>
         <option value="expired">{{ $t('tokens.status.expired') }}</option>
       </select>
-      <input v-model="search" type="search" :placeholder="$t('tokens.search')" class="input w-full max-w-sm shadow-sm" />
+      <input :aria-label="$t('tokens.search')" v-model="search" type="search" :placeholder="$t('tokens.search')" class="input w-full max-w-sm shadow-sm" />
     </div>
 
     <div v-if="loading" class="space-y-3">
@@ -23,7 +23,7 @@
 
     <template v-else>
       <div class="overflow-x-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md shadow-sm">
-        <table class="w-full text-sm text-left">
+        <table class="w-full min-w-[760px] text-sm text-left">
           <thead class="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-slate-700/50">
             <tr>
               <th class="px-5 py-3">{{ $t('tokens.columns.student') }}</th>
@@ -54,12 +54,7 @@
                 >
                   {{ $t('tokens.detail.view') }}
                 </RouterLink>
-                <button
-                  @click="deleteToken(t)"
-                  class="text-xs font-medium text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 transition-colors"
-                >
-                  {{ $t('btn.delete') }}
-                </button>
+                <OverflowMenu :label="$t('refinement.actions_for', { name: studentName(t.student_id) })" :items="[{ id: 'delete', label: $t('btn.delete'), destructive: true }]" @select="deleteToken(t)" />
               </td>
             </tr>
           </tbody>
@@ -81,6 +76,7 @@
 </template>
 
 <script setup lang="ts">
+import OverflowMenu from '../components/OverflowMenu.vue'
 import { ref, computed, watch, onMounted } from 'vue'
 import IssueTokenDialog from '../components/IssueTokenDialog.vue'
 import { tokenStatus, type EnrollmentToken as Token } from '../enrollmentToken'

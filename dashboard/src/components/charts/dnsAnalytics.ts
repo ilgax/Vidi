@@ -14,6 +14,11 @@ import type {
 export const DNS_LIVE_BUFFER_LIMIT = 100
 export const DNS_SEEN_ID_LIMIT = 400
 
+export function dnsQueryShare(count: number, total: number): number {
+  if (!Number.isFinite(count) || !Number.isFinite(total) || total <= 0) return 0
+  return Math.min(1, Math.max(0, count / total))
+}
+
 const categoryNames = en.blocks.categories.names as Record<string, string>
 export const KNOWN_DNS_CATEGORY_IDS: ReadonlySet<string> = new Set(Object.keys(categoryNames))
 

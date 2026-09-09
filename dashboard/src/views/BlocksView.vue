@@ -1,24 +1,25 @@
 <template>
   <div class="space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <h2 class="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">{{ $t('blocks.title') }}</h2>
-      <div class="inline-flex rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1">
+      <div><p class="eyebrow">{{ $t('console.network_and_access') }}</p><h2 class="page-title">{{ $t('blocks.title') }}</h2><p class="page-description">{{ $t('console.controls_description') }}</p></div>
+      <div role="group" :aria-label="$t('blocks.title')" class="inline-flex rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1">
         <button
           v-for="value in (['categories', 'domains', 'apps'] as const)"
           :key="value"
+          :aria-pressed="tab === value"
           class="rounded px-3 py-1.5 text-sm font-semibold transition-colors"
-          :class="tab === value ? 'bg-blue-600 text-white' : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'"
+          :class="tab === value ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900' : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'"
           @click="tab = value"
         >{{ $t(`blocks.tabs.${value}`) }}</button>
       </div>
     </div>
 
     <template v-if="tab === 'categories'">
-      <section class="space-y-4 bg-white dark:bg-slate-900 p-5 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm">
+      <section class="surface policy-scope">
         <div class="flex flex-wrap items-end justify-between gap-4">
           <div class="space-y-1">
             <label class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{{ $t('blocks.categories.scope') }}</label>
-            <select v-model="categoryStudentId" class="input min-w-64" @change="loadCategories">
+            <select :aria-label="$t('blocks.categories.scope')" v-model="categoryStudentId" class="input min-w-64" @change="loadCategories">
               <option value="">{{ $t('blocks.categories.global') }}</option>
               <option v-for="student in students" :key="student.id" :value="student.id">{{ studentName(student) }}</option>
             </select>
@@ -33,45 +34,25 @@
       <div v-if="categoryLoading" class="space-y-3">
         <div v-for="i in 4" :key="i" class="skeleton h-28 w-full rounded-md"></div>
       </div>
-      <div v-else class="space-y-6">
-        <section v-for="group in categoryGroups" :key="group" class="space-y-3">
-          <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{{ $t(`blocks.categories.groups.${group.toLowerCase()}`) }}</h3>
-          <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-            <article v-for="category in categoriesByGroup[group]" :key="category.id" class="rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm space-y-3">
-              <div class="flex items-start justify-between gap-3">
-                <div>
-                  <p class="font-semibold text-slate-900 dark:text-white">{{ $t(`blocks.categories.names.${category.id}`) }}</p>
-                  <p class="text-xs text-slate-400">{{ category.dataset.domain_count.toLocaleString() }} {{ $t('blocks.categories.domains') }}</p>
-                </div>
-                <span :class="category.effective_mode === 'on' ? 'badge-red' : 'badge-gray'">{{ $t(`blocks.categories.modes.${category.effective_mode}`) }}</span>
-              </div>
-              <div class="flex items-center justify-between gap-3">
-                <div class="text-xs text-slate-500 dark:text-slate-400">
-                  <template v-if="categoryStudentId">
-                    {{ $t('blocks.categories.global_value') }}: {{ $t(`blocks.categories.modes.${category.global_mode}`) }}
-                  </template>
-                  <template v-else>{{ $t('blocks.categories.global_setting') }}</template>
-                </div>
-                <select
-                  :value="categoryStudentId ? category.student_mode : category.global_mode"
-                  class="input w-32 py-1.5 text-sm"
-                  :disabled="categoryUpdating === category.id"
-                  @change="onCategoryChange(category, $event)"
-                >
-                  <option v-if="categoryStudentId" value="inherit">{{ $t('blocks.categories.modes.inherit') }}</option>
-                  <option value="on">{{ $t('blocks.categories.modes.on') }}</option>
-                  <option value="off">{{ $t('blocks.categories.modes.off') }}</option>
-                </select>
-              </div>
-              <p v-if="category.developer_mode" class="text-xs font-medium text-amber-700 dark:text-amber-400">
-                {{ $t('blocks.categories.developer_override', { mode: $t(`blocks.categories.modes.${category.developer_mode}`) }) }}
-              </p>
-            </article>
-          </div>
+      <div v-else class="policy-groups">
+        <div v-for="(column, index) in categoryColumns" :key="index" class="policy-column">
+        <section v-for="group in column" :key="group" class="policy-group surface">
+          <div class="surface-heading"><h3>{{ $t(`blocks.categories.groups.${group.toLowerCase()}`) }}</h3><span class="text-slate-500">{{ categoriesByGroup[group]?.length }}</span></div>
+          <article v-for="category in categoriesByGroup[group]" :key="category.id" class="policy-row">
+            <div class="policy-name"><h4>{{ $t(`blocks.categories.names.${category.id}`) }}</h4><p>{{ category.dataset.domain_count.toLocaleString() }} {{ $t('blocks.categories.domains') }}</p>
+              <p v-if="categoryStudentId && category.student_mode === 'inherit'">{{ $t('blocks.categories.global_value') }}: {{ $t(`blocks.categories.modes.${category.global_mode}`) }}</p>
+              <p v-if="category.developer_mode" class="policy-override">{{ $t('blocks.categories.developer_override', { mode: $t(`blocks.categories.modes.${category.developer_mode}`) }) }}</p>
+              <p v-if="category.effective_mode !== (categoryStudentId && category.student_mode !== 'inherit' ? category.student_mode : category.global_mode)">{{ $t('refinement.effective_policy', { mode: $t(`blocks.categories.modes.${category.effective_mode}`) }) }}</p>
+            </div>
+            <select v-if="categoryStudentId" :value="category.student_mode" class="input policy-select" :aria-label="$t(`blocks.categories.names.${category.id}`)" :disabled="categoryUpdating === category.id" @change="onCategoryChange(category, $event)">
+              <option value="inherit">{{ $t('blocks.categories.modes.inherit') }}</option><option value="on">{{ $t('blocks.categories.modes.on') }}</option><option value="off">{{ $t('blocks.categories.modes.off') }}</option>
+            </select>
+            <button v-else type="button" role="switch" class="policy-switch" :aria-label="$t(`blocks.categories.names.${category.id}`)" :aria-checked="category.global_mode === 'on'" :disabled="categoryUpdating === category.id" @click="updateCategory(category, category.global_mode === 'on' ? 'off' : 'on')"><span /></button>
+          </article>
         </section>
+        </div>
       </div>
     </template>
-
     <template v-else-if="tab === 'domains'">
       <div class="space-y-3 bg-white dark:bg-slate-900 p-5 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm">
         <div class="flex flex-wrap gap-3">
@@ -116,7 +97,7 @@
                 <span v-else>{{ studentNameById(rule.student_id) ?? $t('blocks.scope.per_student') }}</span>
               </td>
               <td class="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs">{{ fmtDate(rule.created_at) }}</td>
-              <td class="px-5 py-3 text-right"><button @click="deleteRule(rule.id)" class="text-xs font-medium text-rose-500 hover:text-rose-700 dark:hover:text-rose-400">{{ $t('btn.delete') }}</button></td>
+              <td class="px-5 py-3 text-right"><OverflowMenu :label="$t('refinement.actions_for', { name: rule.domain })" :items="[{ id: 'delete', label: $t('btn.delete'), destructive: true }]" @select="deleteRule(rule.id)" /></td>
             </tr>
           </tbody>
         </table>
@@ -135,7 +116,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import OverflowMenu from '../components/OverflowMenu.vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useToast } from '../composables/useToast'
@@ -174,6 +156,22 @@ const categoriesByGroup = computed<Record<string, CategoryPolicy[]>>(() => {
   return grouped
 })
 const categoryGroups = computed(() => ['Security', 'Content', 'Social', 'Privacy'].filter(group => categoriesByGroup.value[group]?.length))
+const categoryColumnCount = ref(1)
+const categoryColumns = computed(() => Array.from({length: categoryColumnCount.value}, (_, column) =>
+  categoryGroups.value.filter((_, index) => index % categoryColumnCount.value === column),
+))
+let columnQueries: MediaQueryList[] = []
+function updateCategoryColumns() {
+  categoryColumnCount.value = 1 + columnQueries.filter(query => query.matches).length
+}
+onMounted(() => {
+  if (!window.matchMedia) return
+  // Match the policy grid breakpoints; each column stacks independently.
+  columnQueries = ['(min-width: 701px)', '(min-width: 1401px)'].map(query => window.matchMedia(query))
+  updateCategoryColumns()
+  columnQueries.forEach(query => query.addEventListener('change', updateCategoryColumns))
+})
+onUnmounted(() => columnQueries.forEach(query => query.removeEventListener('change', updateCategoryColumns)))
 
 async function load() {
   loading.value = true

@@ -1,4 +1,46 @@
 {
+  "console": {
+    "console": "KONSOL",
+    "workspace": "Çalışma alanı",
+    "workspace_initial": "Ç",
+    "operations": "Operasyonlar",
+    "overview": "Genel bakış",
+    "backups": "Yedekler",
+    "navigation": "Ana gezinme",
+    "control_center": "Kontrol merkeziniz",
+    "jump_to": "Sayfaya git…",
+    "search_pages": "Sayfalarda ara…",
+    "pages": "Sayfaya git",
+    "no_pages": "Sayfa bulunamadı. Başka bir arama deneyin.",
+    "keyboard_hint": "Tab ile gezin · Enter ile aç · Esc ile kapat",
+    "skip_content": "İçeriğe geç",
+    "device_details": "Cihaz ayrıntıları",
+    "student_details": "Öğrenci ayrıntıları",
+    "workspace_at_a_glance": "BİR BAKIŞTA ÇALIŞMA ALANINIZ",
+    "overview_description": "Cihazlarınızı, ağınızı ve dikkat gerektiren durumları bir arada görün.",
+    "manage_students": "Öğrencileri yönet",
+    "enroll_device": "Cihaz kaydet",
+    "student_directory": "Öğrenci listesini görüntüle",
+    "across_workspace": "Çalışma alanınızdaki cihazlar",
+    "open_attention": "Dikkat gerektirenleri aç",
+    "dns_queries": "DNS sorguları",
+    "priority_queue": "ÖNCELİKLİ DURUMLAR",
+    "all_caught_up": "Her şey yolunda",
+    "review_alerts": "Uyarıları incele",
+    "people_and_devices": "KİŞİLER VE CİHAZLAR",
+    "students_description": "Öğrencilerinizi yönetin, grupları düzenleyin ve cihazlarını inceleyin.",
+    "monitor_and_respond": "İZLE VE MÜDAHALE ET",
+    "more_filters": "Diğer filtreler",
+    "login_headline": "Netlik.\nKontrol.\nİçiniz rahat.",
+    "login_description": "Öğrencileriniz, cihazlarınız ve ağınız. Önemli olanı görmek ve güvenle harekete geçmek için tek bir çalışma alanı.",
+    "login_footer": "Daha odaklı bir öğrenme ortamı için tasarlandı.",
+    "welcome_back": "Tekrar hoş geldiniz",
+    "add_student": "Öğrenci ekle",
+    "connect_devices": "CİHAZLARI BAĞLA",
+    "enrollment_description": "Güvenli kayıt kodları oluşturun ve cihazları çalışma alanınıza ekleyin.",
+    "network_and_access": "AĞ VE ERİŞİM",
+    "controls_description": "Kategori politikaları, alan adı kuralları ve uygulama kontrolleriyle erişimi yönetin."
+  },
   "nav": {
     "home": "Ana Sayfa",
     "alerts": "Uyarılar",
@@ -23,6 +65,8 @@
     "disconnected": "Bağlantı kesildi",
     "close_navigation": "Gezinme menüsünü kapat",
     "open_navigation": "Gezinme menüsünü aç",
+    "show_sidebar": "Kenar çubuğunu göster",
+    "hide_sidebar": "Kenar çubuğunu gizle",
     "switch_to_light": "Açık temaya geç",
     "switch_to_dark": "Koyu temaya geç",
     "notification_title": "Vidi",
@@ -175,7 +219,7 @@
       "breakdown_description": "Her engellenen sorgu bir kez; birincil kategori, manuel kural veya diğer meta veriler olarak sayılır.",
       "breakdown_chart_label": "Kategoriye göre engellenen DNS sorguları",
       "top_domains": "En çok sorgulanan alan adları",
-      "top_domains_description": "Seçili aralıktaki en çok sorgulanan alan adları.",
+      "top_domains_description": "Seçili aralıkta en çok sorgulanan alan adları ve tüm sorgular içindeki payları.",
       "manual": "Manuel kural",
       "other": "Diğer",
       "active_filter": "Canlı kayıtlar filtreleniyor",
@@ -187,7 +231,7 @@
       "all_apps": "Tüm uygulamalar",
       "percent": "Yüzde",
       "rank": "Sıra",
-      "relative_volume": "Göreli hacim"
+      "percent_total": "Toplamdaki pay"
     },
     "alerts": {
       "title": "Son Uyarılar",
@@ -887,7 +931,7 @@
   "tokens": {
     "detail": {
       "title": "Kayıt Kodu",
-      "view": "Ayrıntıları görüntüle",
+      "view": "QR / bağlantı",
       "breadcrumbs": "Gezinti yolu",
       "success": "Cihaz başarıyla kaydedildi",
       "success_help": "Bu kayıt kodu cihazı kaydetmek için kullanıldı.",
@@ -911,8 +955,8 @@
       "paused": "Otomatik kontroller duraklatıldı. Kaydı kontrol etmek ve güncellemeleri sürdürmek için yenileyin.",
       "refresh": "Durumu yenile"
     },
-    "title": "Kayıt Kodları",
-    "issue_btn": "+ Kayıt Kodu Oluştur",
+    "title": "Cihaz kaydı",
+    "issue_btn": "Cihaz kaydet",
     "filter_all": "Tüm Durumlar",
     "status": {
       "active": "Aktif",
@@ -1631,6 +1675,25 @@
       "failed": "Kurtarma başarısız — cihazda Vidi uygulamasını açın",
       "repeated_interruptions": "VPN koruması tekrar tekrar kesintiye uğradı",
       "possible_vpn_conflict": "Olası VPN çakışması"
+    }
+  },
+  "refinement": {
+    "actions_for": "{name} için işlemler",
+    "alert_controls": "Uyarı kontrolleri",
+    "student_sections": "Öğrenci bölümleri",
+    "device_count": "{count} kayıtlı cihaz",
+    "last_activity": "Son etkinlik {time}",
+    "protection_devices": "Koruma ve cihazlar",
+    "view_devices": "Cihazları görüntüle",
+    "manage_schedule": "Programı yönet",
+    "confirm_delete_schedule": "Bu izleme programı silinsin mi?",
+    "effective_policy": "Etkin: {mode}",
+    "tabs": {
+      "overview": "Genel bakış",
+      "devices": "Cihazlar",
+      "activity": "Etkinlik",
+      "policies": "Politikalar",
+      "alerts": "Uyarılar"
     }
   }
 }

@@ -1,21 +1,22 @@
 <template>
-  <div class="space-y-6">
+  <div class="students-page space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-4">
-      <h2 class="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">{{ $t('students.title') }}</h2>
+      <div><p class="eyebrow">{{ $t('console.people_and_devices') }}</p><h2 class="page-title">{{ $t('students.title') }}<span v-if="!loading" class="title-count">{{ students.length }}</span></h2><p class="page-description">{{ $t('console.students_description') }}</p></div>
       <div class="flex gap-2">
         <button @click="openGroups" class="btn-secondary whitespace-nowrap">{{ groupCopy.manage }}</button>
-        <button @click="showCreate = true" class="btn-primary whitespace-nowrap">{{ $t('students.btn.add') }}</button>
+        <button @click="showCreate = true" class="btn-primary whitespace-nowrap"><UiIcon name="plus" />{{ $t('console.add_student') }}</button>
       </div>
     </div>
 
-    <div class="bg-white dark:bg-slate-900 p-5 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm flex flex-wrap gap-3">
+    <div class="filter-toolbar">
       <input
         v-model="search"
         type="search"
         :placeholder="$t('students.filter.search_placeholder')"
+        :aria-label="$t('students.filter.search_placeholder')"
         class="input w-full max-w-md shadow-sm"
       />
-      <select v-model="groupFilter" class="input w-full sm:w-52 shadow-sm">
+      <select :aria-label="groupCopy.groups" v-model="groupFilter" class="input w-full sm:w-52 shadow-sm">
         <option value="all">{{ groupCopy.all }}</option>
         <option value="ungrouped">{{ groupCopy.ungrouped }}</option>
         <option v-for="group in groups" :key="group.id" :value="group.id">{{ group.name }}</option>
@@ -43,8 +44,8 @@
           <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
             <tr v-for="s in paged" :key="s.id" class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
               <td class="px-5 py-3">
-                <RouterLink :to="`/students/${s.id}`" class="font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors">
-                  {{ displayName(s) }}
+                <RouterLink :to="`/students/${s.id}`" class="student-name-link">
+                  <span class="student-avatar">{{ displayName(s).split(' ').map(part => part[0]).slice(0, 2).join('') }}</span>{{ displayName(s) }}
                 </RouterLink>
               </td>
               <td class="px-5 py-3">
@@ -59,9 +60,7 @@
                 </span>
               </td>
               <td class="px-5 py-3 text-right">
-                <button @click="deleteStudent(s.id)" :disabled="deleting === s.id" class="text-xs font-medium text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 transition-colors disabled:opacity-50 disabled:pointer-events-none">
-                  {{ $t('btn.delete') }}
-                </button>
+                <OverflowMenu :label="$t('refinement.actions_for', { name: displayName(s) })" :items="[{ id: 'delete', label: $t('btn.delete'), destructive: true, disabled: deleting === s.id }]" @select="deleteStudent(s.id)" />
               </td>
             </tr>
           </tbody>
@@ -98,7 +97,7 @@
           <div class="flex flex-wrap gap-2 items-center">
             <input v-model="group.name" class="input flex-1 min-w-48" maxlength="80" />
             <button class="btn-secondary" :disabled="groupSaving" @click="saveGroupName(group)">{{ groupCopy.rename }}</button>
-            <button class="text-sm font-medium text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 px-2" :disabled="groupSaving" @click="deleteGroup(group)">{{ groupCopy.delete }}</button>
+            <OverflowMenu :label="$t('refinement.actions_for', { name: group.name })" :items="[{ id: 'delete', label: groupCopy.delete, destructive: true, disabled: groupSaving }]" @select="deleteGroup(group)" />
           </div>
           <div class="grid sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
             <label v-for="student in students" :key="student.id" class="flex items-center gap-2 px-3 py-2 rounded-md bg-slate-50 dark:bg-slate-800/50 text-sm text-slate-700 dark:text-slate-300">
@@ -139,6 +138,8 @@
 </template>
 
 <script setup lang="ts">
+import OverflowMenu from '../components/OverflowMenu.vue'
+import UiIcon from '../components/UiIcon.vue'
 import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'

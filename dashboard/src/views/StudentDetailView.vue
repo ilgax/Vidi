@@ -1,52 +1,43 @@
 <template>
-  <div class="space-y-6">
-    <!-- Breadcrumbs -->
-    <div class="flex items-center gap-2">
-      <RouterLink to="/students" class="text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition-colors">&larr; {{ $t('student_detail.breadcrumbs.students') }}</RouterLink>
-      <span class="text-slate-300 dark:text-slate-600">/</span>
-      <span class="text-sm font-semibold text-slate-900 dark:text-slate-100">{{ studentName }}</span>
-    </div>
-
-    <!-- Skeleton loading -->
-    <template v-if="loading">
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div class="space-y-3">
-          <div class="skeleton h-4 w-20"></div>
-          <div v-for="i in 2" :key="i" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 space-y-3">
-            <div class="skeleton h-4 w-32"></div>
-            <div class="grid grid-cols-2 gap-2">
-              <div class="skeleton h-3 w-full"></div>
-              <div class="skeleton h-3 w-full"></div>
-            </div>
-          </div>
-        </div>
-        <div class="space-y-3">
-          <div class="skeleton h-4 w-36"></div>
-          <div class="skeleton h-16 w-full rounded-md shadow-sm"></div>
-        </div>
-      </div>
-    </template>
-
+  <div class="student-detail-page space-y-6">
+    <RouterLink to="/students" class="back-link">&larr; {{ $t('student_detail.breadcrumbs.students') }}</RouterLink>
+    <div v-if="loading" role="status" class="space-y-4"><span class="sr-only">{{ $t('incidents.loading') }}</span><div class="skeleton h-16" /><div class="skeleton h-64" /></div>
     <template v-else-if="student">
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <header class="student-identity page-header">
+        <span class="student-avatar identity-avatar">{{ studentName.split(' ').map(part => part[0]).slice(0, 2).join('') }}</span>
+        <div class="identity-copy"><h1 class="page-title">{{ studentName }}</h1><p class="page-description">{{ $t('refinement.device_count', { count: devices.filter(d => d.enrollment_status === 'enrolled').length }) }}<span v-if="lastActivity"> · {{ $t('refinement.last_activity', { time: fmtDate(lastActivity) }) }}</span></p></div>
+        <div class="identity-actions"><button class="btn-primary" @click="showIssue = true"><UiIcon name="plus" />{{ $t('console.enroll_device') }}</button><OverflowMenu :label="$t('refinement.actions_for', { name: studentName })" :items="[{ id: 'policies', label: $t('student_detail.schedules.title') }, { id: 'alerts', label: $t('incidents.title') }]" @select="activeTab = $event" /></div>
+      </header>
+      <UiTabs id="student-tabs" v-model="activeTab" :label="$t('refinement.student_sections')" :tabs="studentTabs" />
+      <div id="student-tabs-panel" role="tabpanel" :aria-labelledby="'student-tabs-' + activeTab" tabindex="0" class="student-tab-panel">
+        <template v-if="activeTab === 'overview'">
+          <div class="student-overview-grid">
+            <section class="surface"><div class="surface-heading"><h2>{{ $t('refinement.protection_devices') }}</h2><button class="text-action" @click="activeTab = 'devices'">{{ $t('refinement.view_devices') }}</button></div>
+              <div v-for="d in devices" :key="d.id" class="device-summary-row"><div><UiIcon name="device" /><RouterLink :to="'/devices/' + d.id">{{ deviceDisplayName(d) }}</RouterLink></div><div><span :class="d.management_status === 'online' ? 'badge-green' : 'badge-gray'">{{ $t('app.management.' + d.management_status) }}</span><span :class="dnsStatusBadge(d.dns_status)">{{ dnsStatusLabel(d.dns_status) }}</span><span v-if="d.enrollment_status === 'removed'" class="badge-gray">{{ $t('app.enrollment.removed') }}</span><span v-if="d.vpn_suspected" class="badge-red">{{ $t('app.risk.vpn_suspected') }}</span></div></div>
+              <p v-if="!devices.length" class="empty-state">{{ $t('student_detail.devices.no_enrollment') }}</p>
+            </section>
+            <section class="surface"><div class="surface-heading"><h2>{{ $t('home.analytics.range_today') }}</h2><UiIcon name="pulse" /></div><div v-if="stats" class="student-stats"><div><span>{{ $t('student_detail.stats.queries') }}</span><strong>{{ stats.total.toLocaleString() }}</strong></div><div><span>{{ $t('student_detail.stats.blocked') }}</span><strong>{{ stats.blocked.toLocaleString() }}</strong></div><p>{{ $t('student_detail.stats.block_rate', { rate: blockRate(stats) }) }}</p></div><p v-else class="empty-state">{{ $t('student_detail.stats.empty') }}</p></section>
+          </div>
+          <section class="surface schedule-summary"><div><h2>{{ $t('student_detail.schedules.title') }}</h2><p v-if="!schedules.length">{{ $t('student_detail.schedules.empty') }}</p><p v-for="schedule in schedules" :key="schedule.id">{{ fmtDays(schedule.days_of_week) }} · {{ schedule.start_time.slice(0, 5) }}–{{ schedule.end_time.slice(0, 5) }}</p></div><button class="text-action" @click="activeTab = 'policies'">{{ $t('refinement.manage_schedule') }}</button></section>
+          <IncidentSummary :student-id="id" dense />
+        </template>
         <!-- Devices -->
-        <section class="space-y-3">
+        <section v-if="activeTab === 'devices'" class="space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <h2 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('student_detail.devices.title') }}</h2>
-            <button v-if="devices.some(device => device.enrollment_status === 'enrolled')" class="btn-secondary" @click="showIssue = true">{{ $t('tokens.modal.issue.title') }}</button>
           </div>
           <div v-if="!devices.some(device => device.enrollment_status === 'enrolled')" class="bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center space-y-3">
             <h3 class="font-semibold text-slate-900 dark:text-white">{{ $t('student_detail.devices.no_enrollment') }}</h3>
             <p class="text-sm text-slate-500 dark:text-slate-400">{{ $t('student_detail.devices.enrollment_help') }}</p>
             <button class="btn-primary" @click="showIssue = true">{{ $t('tokens.modal.issue.title') }}</button>
           </div>
-          <div v-if="devices.length" class="space-y-3">
+          <div v-if="devices.length" class="student-device-grid">
             <div
               v-for="d in devices"
               :key="d.id"
               class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 space-y-4 transition-colors hover:border-slate-300 dark:hover:border-slate-700"
             >
-              <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div class="flex flex-wrap gap-3 items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
                 <RouterLink
                   :to="`/devices/${d.id}`"
                   class="font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors"
@@ -69,20 +60,14 @@
               </div>
               <div class="flex items-center gap-3 pt-1">
                 <span v-if="d.blocked_count > 0" class="badge-red">{{ d.blocked_count }} {{ $t('student_detail.devices.blocked') }}</span>
-                <button
-                  @click="unenroll(d.id)"
-                  :disabled="actingId === d.id"
-                  class="text-xs font-medium text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 ml-auto transition-colors disabled:opacity-50 disabled:pointer-events-none"
-                >
-                  {{ $t('student_detail.devices.unenroll') }}
-                </button>
+                <OverflowMenu class="ml-auto" :label="$t('refinement.actions_for', { name: deviceDisplayName(d) })" :items="[{ id: 'unenroll', label: $t('student_detail.devices.unenroll'), destructive: true, disabled: actingId === d.id }]" @select="unenroll(d.id)" />
               </div>
             </div>
           </div>
         </section>
 
         <!-- Schedules -->
-        <section class="space-y-3">
+        <section v-if="activeTab === 'policies'" class="space-y-3">
           <div class="flex items-center justify-between">
             <h2 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('student_detail.schedules.title') }}</h2>
             <button @click="showAddSchedule = true" class="text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors">{{ $t('student_detail.schedules.add') }}</button>
@@ -100,41 +85,11 @@
                 </div>
                 <div class="text-xs font-medium text-slate-500 dark:text-slate-400">{{ fmtDays(s.days_of_week) }}</div>
               </div>
-              <button @click="deleteSchedule(s.id)" class="text-slate-400 hover:text-rose-500 transition-colors p-2" :title="$t('student_detail.schedules.delete')" :aria-label="$t('student_detail.schedules.delete')">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                </svg>
-              </button>
+              <OverflowMenu :label="$t('refinement.actions_for', { name: $t('student_detail.schedules.title') })" :items="[{ id: 'delete', label: $t('student_detail.schedules.delete'), destructive: true }]" @select="deleteSchedule(s.id)" />
             </div>
           </div>
         </section>
-      </div>
-
-      <!-- Stats & Logs -->
-      <section class="space-y-4">
-        <h2 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('student_detail.stats.title') }}</h2>
-
-        <div v-if="!stats" class="text-sm text-slate-500 dark:text-slate-400 italic bg-white dark:bg-slate-900 p-6 rounded-md border border-slate-200 dark:border-slate-800 shadow-sm text-center">{{ $t('student_detail.stats.empty') }}</div>
-
-        <div v-else class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5 flex flex-col justify-between">
-            <div class="text-sm font-semibold text-slate-700 dark:text-slate-300 truncate mb-4">
-              {{ studentName }}
-            </div>
-            <div class="grid grid-cols-2 gap-3 mb-4">
-              <div class="bg-slate-50 dark:bg-slate-800/50 rounded-md p-3 text-center border border-slate-100 dark:border-slate-700/50">
-                <div class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{{ $t('student_detail.stats.queries') }}</div>
-                <div class="text-xl font-bold text-slate-900 dark:text-white">{{ stats.total }}</div>
-              </div>
-              <div class="bg-rose-50 dark:bg-rose-900/10 rounded-md p-3 text-center border border-rose-100 dark:border-rose-800/30">
-                <div class="text-[10px] font-semibold text-rose-500 uppercase tracking-wider mb-1">{{ $t('student_detail.stats.blocked') }}</div>
-                <div class="text-xl font-bold text-rose-600 dark:text-rose-400">{{ stats.blocked }}</div>
-              </div>
-            </div>
-            <div class="text-xs font-medium text-slate-400 text-center">{{ $t('student_detail.stats.block_rate', { rate: blockRate(stats) }) }}</div>
-          </div>
-        </div>
-
+        <section v-if="activeTab === 'activity'" class="space-y-4">
         <BrowsingActivityPanel
           v-if="androidDeviceIds.length"
           :student-id="id"
@@ -145,10 +100,10 @@
         <div class="space-y-3 pt-2">
           <div class="flex items-center justify-between">
             <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('student_detail.live.title') }}</h3>
-            <span class="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-900/30 px-2 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800/50"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> {{ $t('student_detail.live.streaming') }}</span>
+            <span class="inline-flex items-center gap-1.5" :class="wsStore.status === 'connected' ? 'badge-green' : 'badge-gray'"><span class="w-1.5 h-1.5 rounded-full" :class="wsStore.status === 'connected' ? 'bg-emerald-500' : 'bg-slate-400'"></span> {{ $t('app.' + wsStore.status) }}</span>
           </div>
-          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md overflow-hidden">
-            <table class="w-full text-sm text-left">
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md overflow-x-auto">
+            <table class="w-full min-w-[640px] text-sm text-left">
               <thead class="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-slate-700/50">
                 <tr>
                   <th class="px-5 py-3 w-24">{{ $t('student_detail.live.columns.time') }}</th>
@@ -180,39 +135,33 @@
             </table>
           </div>
         </div>
-      </section>
-
-      <!-- Active Alerts -->
-      <IncidentSummary :student-id="id" />
-
+        </section>
+        <IncidentSummary v-if="activeTab === 'alerts'" :student-id="id" dense />
+      </div>
       <IssueTokenDialog v-if="showIssue" :student-id="id" :student-name="studentName" @close="showIssue = false" />
-
       <!-- Add schedule modal -->
-      <div v-if="showAddSchedule" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-        <div class="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-xl p-6 w-full max-w-sm space-y-5">
+      <UiDialog v-if="showAddSchedule" :label="$t('student_detail.schedules.modal.title')" @close="showAddSchedule = false; scheduleError = ''">
+        <div class="space-y-5">
           <h3 class="font-semibold text-lg text-slate-900 dark:text-white tracking-tight">{{ $t('student_detail.schedules.modal.title') }}</h3>
           <div class="grid grid-cols-2 gap-5">
             <div>
               <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('student_detail.schedules.modal.start_time') }}</label>
-              <input v-model="newStart" type="time" class="input shadow-sm" />
+              <input :aria-label="$t('student_detail.schedules.modal.start_time')" v-model="newStart" type="time" class="input shadow-sm" />
             </div>
             <div>
               <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('student_detail.schedules.modal.end_time') }}</label>
-              <input v-model="newEnd" type="time" class="input shadow-sm" />
+              <input :aria-label="$t('student_detail.schedules.modal.end_time')" v-model="newEnd" type="time" class="input shadow-sm" />
             </div>
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-3">{{ $t('student_detail.schedules.modal.days') }}</label>
-            <div class="flex flex-wrap justify-between gap-2">
+            <div class="schedule-days">
               <button
                 v-for="val in DAY_ORDER"
                 :key="val"
                 @click="toggleDay(val)"
-                :aria-label="fullDayLabel(val)"
-                class="w-10 h-10 text-xs font-semibold rounded-full border transition-all shadow-sm"
-                :class="newDays.includes(val)
-                  ? 'bg-blue-600 dark:bg-blue-500 text-white border-blue-600 dark:border-blue-500 ring-2 ring-blue-600/20 ring-offset-1 dark:ring-offset-slate-900'
-                  : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-600'"
+                :aria-label="fullDayLabel(val)" :aria-pressed="newDays.includes(val)"
+                class="schedule-day"
               >
                 {{ dayLabel(val) }}
               </button>
@@ -226,16 +175,19 @@
             </button>
           </div>
         </div>
-      </div>
+      </UiDialog>
     </template>
   </div>
 </template>
-
 <script setup lang="ts">
+import OverflowMenu from '../components/OverflowMenu.vue'
+import UiTabs from '../components/UiTabs.vue'
+import UiDialog from '../components/UiDialog.vue'
+import UiIcon from '../components/UiIcon.vue'
 import IncidentSummary from '../components/IncidentSummary.vue'
 import IssueTokenDialog from '../components/IssueTokenDialog.vue'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import BrowsingActivityPanel from '../components/BrowsingActivityPanel.vue'
@@ -305,6 +257,13 @@ const DAY_KEYS: Record<number, string> = {0: 'sun', 1: 'mon', 2: 'tue', 3: 'wed'
 
 const route = useRoute()
 const id = route.params.id as string
+const router = useRouter()
+const tabIds = ['overview', 'devices', 'activity', 'policies', 'alerts']
+const activeTab = computed({
+  get: () => typeof route.query.tab === 'string' && tabIds.includes(route.query.tab) ? route.query.tab : 'overview',
+  set: (tab: string) => { void router.replace({ query: { ...route.query, tab: tab === 'overview' ? undefined : tab } }) },
+})
+const studentTabs = computed(() => tabIds.map(id => ({ id, label: t('refinement.tabs.' + id) })))
 const toast = useToast()
 const confirm = useConfirm()
 const { t } = useI18n()
@@ -318,6 +277,7 @@ const stats = ref<DNSStats | null>(null)
 const dnsLogs = ref<DNSLog[]>([])
 const alerts = ref<Alert[]>([])
 const actingId = ref<string | null>(null)
+const lastActivity = computed(() => devices.value.flatMap(d => [d.last_dns_at, d.last_management_checkin ?? d.last_checkin]).filter((v): v is string => !!v && Number.isFinite(Date.parse(v))).sort((a, b) => Date.parse(b) - Date.parse(a))[0])
 const androidDeviceIds = computed(() => devices.value.filter((device) => device.platform === 'android').map((device) => device.id))
 
 const wsStore = useWsStore()
@@ -390,7 +350,7 @@ async function load() {
       api.get(`/teacher/students/${id}`),
       api.get('/teacher/devices'),
       api.get('/teacher/schedules'),
-      api.get('/teacher/dns-stats', { params: { student_id: id } }),
+      api.get('/teacher/dns-stats', { params: { student_id: id, window: 'today' } }),
       api.get('/teacher/dns-logs', { params: { student_id: id, limit: 10 } }),
       Promise.resolve({data:{data:[]}}),
     ])
@@ -461,6 +421,7 @@ async function saveSchedule() {
 }
 
 async function deleteSchedule(scheduleId: string) {
+  if (!(await confirm.show(t('refinement.confirm_delete_schedule'), t('btn.delete'), t('btn.cancel')))) return
   try {
     await api.delete(`/teacher/schedules/${scheduleId}`)
     schedules.value = schedules.value.filter(s => s.id !== scheduleId)
