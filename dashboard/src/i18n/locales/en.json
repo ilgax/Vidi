@@ -929,7 +929,7 @@
   "tokens": {
     "detail": {
       "title": "Enrollment Token",
-      "view": "View details",
+      "view": "QR / link",
       "breadcrumbs": "Breadcrumbs",
       "success": "Device enrolled successfully",
       "success_help": "This token was used to enroll the device.",
@@ -953,8 +953,8 @@
       "paused": "Automatic checks have paused. Refresh to check enrollment and resume updates.",
       "refresh": "Refresh status"
     },
-    "title": "Enrollment Tokens",
-    "issue_btn": "+ Issue Token",
+    "title": "Enrollment",
+    "issue_btn": "Enroll a device",
     "filter_all": "All Statuses",
     "status": {
       "active": "Active",
@@ -1673,6 +1673,25 @@
       "failed": "Recovery failed — open Vidi on device",
       "repeated_interruptions": "VPN protection has been interrupted repeatedly",
       "possible_vpn_conflict": "Possible VPN conflict"
+    }
+  },
+  "refinement": {
+    "actions_for": "Actions for {name}",
+    "alert_controls": "Alert controls",
+    "student_sections": "Student sections",
+    "device_count": "{count} enrolled devices",
+    "last_activity": "Last activity {time}",
+    "protection_devices": "Protection & devices",
+    "view_devices": "View devices",
+    "manage_schedule": "Manage schedule",
+    "confirm_delete_schedule": "Delete this monitoring schedule?",
+    "effective_policy": "Effective: {mode}",
+    "tabs": {
+      "overview": "Overview",
+      "devices": "Devices",
+      "activity": "Activity",
+      "policies": "Policies",
+      "alerts": "Alerts"
     }
   }
 }

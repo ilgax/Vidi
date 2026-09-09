@@ -7,10 +7,11 @@ import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
-const now = Date.now()
-const ago = minutes => new Date(now - minutes * 60_000).toISOString()
+const previewClock = new Date(); previewClock.setHours(17, 30, 0, 0)
+const now = previewClock.getTime()
+const ago = minutes => new Date(Date.now() - minutes * 60_000).toISOString()
 const students = ['Ada Yılmaz', 'Deniz Kaya', 'Elif Demir', 'Ege Arslan', 'Maya Aydın', 'Can Yıldız', 'Zeynep Koç', 'Atlas Şahin', 'Defne Aksoy', 'Eren Çelik', 'Selin Güneş', 'Ali Eren'].map((name, i) => ({ id: `student-${i + 1}`, name: name.split(' ')[0], surname: name.split(' ')[1], is_active: i !== 9, role: 'student' }))
-const devices = students.flatMap((s, i) => Array.from({ length: i < 6 ? 2 : 1 }, (_, j) => ({ id: `device-${i + 1}-${j}`, student_id: s.id, name: j ? 'iPad · Classroom' : 'Galaxy Tab S9', platform: j ? 'ios' : 'android', udid: `sample-${i}-${j}`, enrollment_status: 'enrolled', management_status: i === 1 ? 'offline' : 'online', dns_status: i === 1 ? 'silent' : 'active', vpn_suspected: false, enrolled_at: ago(25_000), last_seen: ago(i + 1) })))
+const devices = students.flatMap((s, i) => Array.from({ length: i < 6 ? 2 : 1 }, (_, j) => ({ id: `device-${i + 1}-${j}`, student_id: s.id, name: j ? 'iPad · Classroom' : 'Galaxy Tab S9', platform: j ? 'ios' : 'android', udid: `sample-${i}-${j}`, enrollment_status: 'enrolled', management_status: i === 1 ? 'offline' : 'online', dns_status: i === 1 ? 'silent' : 'active', vpn_suspected: false, enrolled_at: ago(25_000), last_seen: ago(i + 1), last_management_checkin: ago(i + 1), last_dns_at: ago(i + 2), model: j ? 'iPad' : 'SM-X710', blocked_count: 23, last_ip_type: 'residential', last_asn: 'AS9121' })))
 const groups = [{ id: 'group-1', name: 'Class 8A', member_ids: students.slice(0, 6).map(s => s.id) }, { id: 'group-2', name: 'Class 8B', member_ids: students.slice(6).map(s => s.id) }]
 const incidents = ['vpn_offline', 'vpn_repeated_interruptions', 'android_user_switch'].map((type, i) => ({ id: `00000000-0000-4000-8000-00000000000${i}`, type, audience: 'teacher', component: 'device', severity: i === 0 ? 'critical' : 'warning', state: 'active', student_id: students[i].id, device_id: devices[i * 2].id, student_name: `${students[i].name} ${students[i].surname}`, device_name: devices[i * 2].name, first_seen_at: ago(18 + i * 24), last_seen_at: ago(i + 1), resolved_at: null, healthy_since: null, acknowledged: false, requires_attention: true, suppressed: false, suppression_reason: '', occurrence_count: i + 1, recovery_count: 0, affected_count: 0, impacted: true, root_id: null, version: 1 }))
 const domains = ['classroom.google.com', 'youtube.com', 'khanacademy.org', 'wikipedia.org', 'tiktok.com', 'docs.google.com']
@@ -19,6 +20,8 @@ const tokens = students.slice(0, 5).map((s, i) => ({ id: `token-${i}`, student_i
 const categories = ['facebook', 'tiktok', 'twitter', 'gambling', 'porn', 'malware'].map((id, i) => ({ id, group: i < 3 ? 'Social' : i < 5 ? 'Content' : 'Security', global_mode: 'on', student_mode: 'inherit', effective_mode: 'on', dataset: { version: '2026.09', revision: 'sample-preview', url: '', sha256: '', domain_count: [4830, 218, 327, 14600, 58400, 98120][i], license: 'Sample' } }))
 const blocks = [{ id: 'block-1', domain: 'example-game.test', action: 'block', student_id: null, created_at: ago(1400) }]
 let maintenance = false
+const schedules = [{ id: 'schedule-1', student_id: 'student-1', days_of_week: [1,2,3,4,5], start_time: '08:00:00', end_time: '16:00:00' }]
+const vpnRequests = {}
 
 function dnsStats(window) {
   const days = window === '7d'
@@ -48,7 +51,8 @@ async function api(req, res) {
   const dev = req.headers.authorization?.includes('preview-dev')
   if (path === '/auth/login') { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ access_token: 'vidi-ui-preview-teacher' })); return }
   if (path === '/auth/me') return send({ id: 'preview-user', name: 'Alex', surname: 'Morgan', role: dev ? 'dev' : 'teacher', is_active: true })
-  if (path === '/auth/passkey/credentials') return send([])
+  if (path === '/auth/passkey/credentials') return send([{ id: 'sample-passkey', raw_id: 'sample-passkey', name: 'Classroom laptop', created_at: ago(2000) }])
+  if (path === '/dev/teachers') return send([{ id: 'sample-teacher', name: 'Alex', surname: 'Morgan', student_count: 12, is_active: true, role: 'teacher', created_at: ago(20000) }])
   if (path === '/teacher/maintenance') { if (req.method === 'POST') maintenance = body.enabled; return send({ enabled: maintenance }) }
   if (path === '/teacher/students') { if (req.method === 'POST') students.push({ ...body, id: randomUUID(), is_active: true }); return send(students) }
   if (path.startsWith('/teacher/students/')) {
@@ -58,9 +62,24 @@ async function api(req, res) {
   }
   if (path === '/teacher/student-groups') { if (req.method === 'POST') { const group = { ...body, id: randomUUID(), member_ids: [] }; groups.push(group); return send(group) } return send(groups) }
   if (path.startsWith('/teacher/student-groups/')) { const group = groups.find(g => g.id === path.split('/')[3]); if (!group) return send({}, 404); if (req.method === 'DELETE') groups.splice(groups.indexOf(group), 1); else Object.assign(group, body.student_ids ? { member_ids: body.student_ids } : body); return send(group) }
+  if (/^\/teacher\/devices\/[^/]+\/vpn-recovery$/.test(path)) {
+    const id = path.split('/')[3]
+    if (req.method === 'POST') { const request = { id: randomUUID(), device_id: id, requested_at: ago(0), expires_at: new Date(Date.now() + 300000).toISOString(), status: 'requested', completed_at: null }; vpnRequests[id] = [request]; return send(request) }
+    return send(vpnRequests[id] || [])
+  }
+  if (/^\/teacher\/devices\/[^/]+$/.test(path)) { const device = devices.find(d => d.id === path.split('/')[3]); if (req.method === 'DELETE' && device) device.enrollment_status = 'removed'; return send(device) }
+  if (path === '/teacher/browsing-activities') return send({ items: [], has_more: false })
+  if (path === '/teacher/schedules') { if (req.method === 'POST') schedules.push({ ...body, id: randomUUID() }); return send(schedules) }
+  if (path.startsWith('/teacher/schedules/')) { const i = schedules.findIndex(s => s.id === path.split('/')[3]); if (req.method === 'DELETE' && i >= 0) schedules.splice(i, 1); return send({}) }
+  if (path.startsWith('/teacher/incidents/mutes/')) return send({})
+  if (/^\/teacher\/tokens\/[^/]+/.test(path)) { const token = tokens.find(t => t.id === path.split('/')[3]); if (req.method === 'DELETE' && token) tokens.splice(tokens.indexOf(token), 1); return send(token) }
+  if (path.startsWith('/teacher/blocks/')) { const i = blocks.findIndex(b => b.id === path.split('/')[3]); if (req.method === 'DELETE' && i >= 0) blocks.splice(i, 1); return send({}) }
+  if (path.endsWith('/screen-time')) return send({ apps: [], total_seconds: 0, permission_granted: false, days: [] })
+  if (path.endsWith('/user-switches')) return send({ items: [], next_cursor: null })
+  if (path.endsWith('/ios/apps')) return send({ items: [] })
   if (path === '/teacher/devices') return send(devices)
   if (path === '/teacher/dns-stats') return send(dnsStats(url.searchParams.get('window')))
-  if (path === '/teacher/dns-logs') return send({ items: logs })
+  if (path === '/teacher/dns-logs') return send({ items: logs.filter(log => !url.searchParams.get('student_id') || devices.find(d => d.id === log.device_id)?.student_id === url.searchParams.get('student_id')) })
   if (path === '/teacher/incidents/counts') return send({ teacher: incidents.filter(i => !i.acknowledged).length, dev: 0 })
   if (path === '/teacher/incidents/locale') return send({})
   if (path === '/teacher/incidents/catalog') return send(incidents.map(i => ({ type: i.type, audience: 'teacher', severity: i.severity, configurable: true, warning_after: 60, attention_after: 300, repeat_threshold: 4 })))
@@ -78,10 +97,10 @@ async function api(req, res) {
     if (path.endsWith('/acknowledge')) { incident.acknowledged = true; incident.version++; return send({}) }
     return send({ incident, events: [{ id: 1, kind: 'detected', occurred_at: incident.first_seen_at, details: {} }, { id: 2, kind: 'state_changed', occurred_at: incident.last_seen_at, details: {} }], affected: [], has_more_events: false, has_more_affected: false })
   }
-  if (path === '/teacher/tokens') { if (req.method === 'POST') tokens.unshift({ id: randomUUID(), token: 'VIDI-DEMO-NEW', student_id: body.student_id, used_at: null, device_id: null, created_at: ago(0), expires_at: new Date(Date.now() + 900_000).toISOString() }); return send(tokens) }
+  if (path === '/teacher/tokens') { if (req.method === 'POST') { const token = { id: randomUUID(), token: 'VIDI-DEMO-NEW', student_id: body.student_id, used_at: null, device_id: null, created_at: ago(0), expires_at: new Date(Date.now() + 900_000).toISOString() }; tokens.unshift(token); return send(token) } return send(tokens) }
   if (path === '/teacher/blocks') { if (req.method === 'POST') blocks.push({ ...body, id: randomUUID(), created_at: ago(0) }); return send(blocks) }
   if (path === '/teacher/categories') return send(categories)
-  if (path.startsWith('/teacher/categories/')) { const c = categories.find(c => c.id === path.split('/').at(-1)); if (c) Object.assign(c, { global_mode: body.mode, effective_mode: body.mode }); return send(c) }
+  if (path.startsWith('/teacher/categories/')) { const c = categories.find(c => c.id === path.split('/').at(-1)); if (c) { if (body.student_id) c.student_mode = body.mode; else c.global_mode = body.mode; c.effective_mode = c.student_mode === 'inherit' ? c.global_mode : c.student_mode } return send(c) }
   if (path === '/teacher/schedules' || path === '/teacher/alerts') return send([])
   // Unsupported actions fail visibly; they never reach a real service.
   return send({ detail: 'This action is not available in the local UI preview.' }, 501)

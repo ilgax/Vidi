@@ -168,11 +168,7 @@
             {{ $t('device_detail.purge.description') }}
           </p>
         </div>
-        <button
-          @click="purgeDevice"
-          :disabled="purging"
-          class="btn-primary bg-rose-600 py-1.5 text-xs hover:bg-rose-700 disabled:opacity-50"
-        >{{ purging ? $t('device_detail.purge.deleting') : $t('device_detail.purge.button') }}</button>
+        <OverflowMenu :label="$t('refinement.actions_for', { name: deviceTitle })" :items="[{ id: 'delete', label: $t('device_detail.purge.button'), destructive: true, disabled: purging }]" @select="purgeDevice" />
       </section>
 
       <!-- Dev-only: dev portal access control -->
@@ -661,6 +657,7 @@
 </template>
 
 <script setup lang="ts">
+import OverflowMenu from '../components/OverflowMenu.vue'
 import IncidentSummary from '../components/IncidentSummary.vue'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -1565,19 +1562,3 @@ onMounted(() => {
   load()
 })
 </script>
-
-<style scoped>
-@reference "tailwindcss";
-
-.compact-heading {
-  @apply text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400;
-}
-
-.compact-label {
-  @apply text-[10px] font-semibold uppercase tracking-wider text-slate-400;
-}
-
-.compact-value {
-  @apply mt-0.5 font-medium text-slate-800 dark:text-slate-200;
-}
-</style>

@@ -929,7 +929,7 @@
   "tokens": {
     "detail": {
       "title": "Kayıt Kodu",
-      "view": "Ayrıntıları görüntüle",
+      "view": "QR / bağlantı",
       "breadcrumbs": "Gezinti yolu",
       "success": "Cihaz başarıyla kaydedildi",
       "success_help": "Bu kayıt kodu cihazı kaydetmek için kullanıldı.",
@@ -953,8 +953,8 @@
       "paused": "Otomatik kontroller duraklatıldı. Kaydı kontrol etmek ve güncellemeleri sürdürmek için yenileyin.",
       "refresh": "Durumu yenile"
     },
-    "title": "Kayıt Kodları",
-    "issue_btn": "+ Kayıt Kodu Oluştur",
+    "title": "Cihaz kaydı",
+    "issue_btn": "Cihaz kaydet",
     "filter_all": "Tüm Durumlar",
     "status": {
       "active": "Aktif",
@@ -1673,6 +1673,25 @@
       "failed": "Kurtarma başarısız — cihazda Vidi uygulamasını açın",
       "repeated_interruptions": "VPN koruması tekrar tekrar kesintiye uğradı",
       "possible_vpn_conflict": "Olası VPN çakışması"
+    }
+  },
+  "refinement": {
+    "actions_for": "{name} için işlemler",
+    "alert_controls": "Uyarı kontrolleri",
+    "student_sections": "Öğrenci bölümleri",
+    "device_count": "{count} kayıtlı cihaz",
+    "last_activity": "Son etkinlik {time}",
+    "protection_devices": "Koruma ve cihazlar",
+    "view_devices": "Cihazları görüntüle",
+    "manage_schedule": "Programı yönet",
+    "confirm_delete_schedule": "Bu izleme programı silinsin mi?",
+    "effective_policy": "Etkin: {mode}",
+    "tabs": {
+      "overview": "Genel bakış",
+      "devices": "Cihazlar",
+      "activity": "Etkinlik",
+      "policies": "Politikalar",
+      "alerts": "Uyarılar"
     }
   }
 }

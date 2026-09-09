@@ -18,7 +18,7 @@
         <span>{{ $t('app.impersonating') }} <strong>{{ impersonateName }}</strong> · {{ $t('app.roles.' + auth.impersonateUser.role) }}</span>
         <button @click="auth.stopImpersonating()">{{ $t('app.stop_impersonating') }} &times;</button>
       </div>
-      <main id="workspace-main" tabindex="-1" class="workspace-content"><RouterView :key="auth.impersonateUser?.id ?? auth.user?.id" /></main>
+      <main id="workspace-main" tabindex="-1" class="workspace-content"><RouterView :key="`${auth.impersonateUser?.id ?? auth.user?.id}:${route.path}`" /></main>
     </div>
     <ToastContainer />
     <ConfirmModal />

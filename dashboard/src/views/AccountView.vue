@@ -8,8 +8,9 @@
 
       <div class="grid grid-cols-2 gap-4 pt-1">
         <div>
-          <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('account.name_pass.first_name') }}</label>
+          <label for="account-first-name" class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('account.name_pass.first_name') }}</label>
           <input
+            id="account-first-name"
             v-model="newName"
             type="text"
             :placeholder="auth.user?.name ?? ''"
@@ -17,8 +18,9 @@
           />
         </div>
         <div>
-          <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('account.name_pass.last_name') }}</label>
+          <label for="account-last-name" class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('account.name_pass.last_name') }}</label>
           <input
+            id="account-last-name"
             v-model="newSurname"
             type="text"
             :placeholder="auth.user?.surname ?? ''"
@@ -28,8 +30,9 @@
       </div>
 
       <div>
-        <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('account.name_pass.new_password') }}</label>
+        <label for="account-new-password" class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('account.name_pass.new_password') }}</label>
         <input
+          id="account-new-password"
           v-model="newPassword"
           type="password"
           :placeholder="$t('account.name_pass.leave_blank')"
@@ -39,8 +42,9 @@
       </div>
 
       <div>
-        <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('account.name_pass.current_password') }} <span class="text-[10px] font-normal text-slate-400 dark:text-slate-500 lowercase">{{ $t('account.name_pass.required') }}</span></label>
+        <label for="account-current-password" class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('account.name_pass.current_password') }} <span class="text-[10px] font-normal text-slate-400 dark:text-slate-500 lowercase">{{ $t('account.name_pass.required') }}</span></label>
         <input
+          id="account-current-password"
           v-model="currentPassword"
           type="password"
           autocomplete="current-password"
@@ -80,13 +84,7 @@
               <p class="text-[11px] text-slate-500 dark:text-slate-400">{{ t('account.passkey.registered') }}</p>
             </div>
           </div>
-          <button
-            @click="removePasskey(key.raw_id)"
-            :disabled="passkeyLoading"
-            class="text-xs font-semibold text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 transition-colors disabled:opacity-50 ml-2"
-          >
-            {{ passkeyLoading ? t('account.passkey.btn_removing') : t('account.passkey.btn_remove') }}
-          </button>
+          <OverflowMenu :label="$t('refinement.actions_for', { name: t('account.passkey.title') })" :items="[{ id: 'delete', label: t('account.passkey.btn_remove'), destructive: true, disabled: passkeyLoading }]" @select="removePasskey(key.raw_id)" />
         </div>
       </div>
 
@@ -130,6 +128,7 @@
 </template>
 
 <script setup lang="ts">
+import OverflowMenu from '../components/OverflowMenu.vue'
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'

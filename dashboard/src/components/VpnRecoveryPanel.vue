@@ -9,7 +9,7 @@
       </p>
       <p v-if="alwaysOnState(health, reportedAt, now) === 'disabled'" class="text-sm">{{ t('vpn_recovery.setup_help') }}</p>
     </template>
-    <button type="button" class="btn-secondary px-3 py-1.5 text-xs" :disabled="busy || !canRequestVpnRestart(requests[0], now) || (!compact && (!health || health.capability_version < 2))" @click="restart">
+    <button type="button" :class="[prominent ? 'btn-primary' : 'btn-secondary', 'px-3 py-1.5 text-xs']" :disabled="busy || !canRequestVpnRestart(requests[0], now) || (!compact && (!health || health.capability_version < 2))" @click="restart">
       {{ t('vpn_recovery.restart') }}
     </button>
     <p v-if="error" role="alert" class="text-xs text-rose-600">{{ error }}</p>
@@ -37,7 +37,7 @@ import {useI18n} from 'vue-i18n'
 import api from '../api'
 import {alwaysOnState, canRequestVpnRestart, vpnHealthState, vpnRequestState, VpnRequestReadGuard, type VpnRecoveryHealth, type VpnRecoveryRequest} from '../vpnRecovery'
 
-const props = withDefaults(defineProps<{deviceId: string; health?: VpnRecoveryHealth | null; reportedAt?: string | null; dev?: boolean; compact?: boolean}>(), {reportedAt: null, compact: false, dev: false})
+const props = withDefaults(defineProps<{deviceId: string; health?: VpnRecoveryHealth | null; reportedAt?: string | null; dev?: boolean; compact?: boolean; prominent?: boolean}>(), {reportedAt: null, compact: false, dev: false})
 const {t} = useI18n()
 const requests = ref<VpnRecoveryRequest[]>([])
 const now = ref(Date.now())

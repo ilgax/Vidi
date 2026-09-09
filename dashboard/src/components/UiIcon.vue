@@ -7,6 +7,7 @@
 <script setup lang="ts">
 defineProps<{ name: string }>()
 const paths: Record<string, string[]> = {
+  more: ['M5 11a1 1 0 1 1 0 2 1 1 0 0 1 0-2M12 11a1 1 0 1 1 0 2 1 1 0 0 1 0-2M19 11a1 1 0 1 1 0 2 1 1 0 0 1 0-2'],
   eye: ['M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z', 'M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0'],
   grid: ['M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'],
   people: ['M15 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0', 'M5 21v-2a7 7 0 0 1 14 0v2M19 4a3 3 0 0 1 0 6M21 14a5 5 0 0 1 2 4'],

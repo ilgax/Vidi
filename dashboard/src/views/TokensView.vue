@@ -23,7 +23,7 @@
 
     <template v-else>
       <div class="overflow-x-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md shadow-sm">
-        <table class="w-full text-sm text-left">
+        <table class="w-full min-w-[760px] text-sm text-left">
           <thead class="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-slate-700/50">
             <tr>
               <th class="px-5 py-3">{{ $t('tokens.columns.student') }}</th>
@@ -54,12 +54,7 @@
                 >
                   {{ $t('tokens.detail.view') }}
                 </RouterLink>
-                <button
-                  @click="deleteToken(t)"
-                  class="text-xs font-medium text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 transition-colors"
-                >
-                  {{ $t('btn.delete') }}
-                </button>
+                <OverflowMenu :label="$t('refinement.actions_for', { name: studentName(t.student_id) })" :items="[{ id: 'delete', label: $t('btn.delete'), destructive: true }]" @select="deleteToken(t)" />
               </td>
             </tr>
           </tbody>
@@ -81,6 +76,7 @@
 </template>
 
 <script setup lang="ts">
+import OverflowMenu from '../components/OverflowMenu.vue'
 import { ref, computed, watch, onMounted } from 'vue'
 import IssueTokenDialog from '../components/IssueTokenDialog.vue'
 import { tokenStatus, type EnrollmentToken as Token } from '../enrollmentToken'

@@ -60,9 +60,7 @@
                 </span>
               </td>
               <td class="px-5 py-3 text-right">
-                <button @click="deleteStudent(s.id)" :disabled="deleting === s.id" class="text-xs font-medium text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 transition-colors disabled:opacity-50 disabled:pointer-events-none">
-                  {{ $t('btn.delete') }}
-                </button>
+                <OverflowMenu :label="$t('refinement.actions_for', { name: displayName(s) })" :items="[{ id: 'delete', label: $t('btn.delete'), destructive: true, disabled: deleting === s.id }]" @select="deleteStudent(s.id)" />
               </td>
             </tr>
           </tbody>
@@ -99,7 +97,7 @@
           <div class="flex flex-wrap gap-2 items-center">
             <input v-model="group.name" class="input flex-1 min-w-48" maxlength="80" />
             <button class="btn-secondary" :disabled="groupSaving" @click="saveGroupName(group)">{{ groupCopy.rename }}</button>
-            <button class="text-sm font-medium text-rose-500 hover:text-rose-700 dark:hover:text-rose-400 px-2" :disabled="groupSaving" @click="deleteGroup(group)">{{ groupCopy.delete }}</button>
+            <OverflowMenu :label="$t('refinement.actions_for', { name: group.name })" :items="[{ id: 'delete', label: groupCopy.delete, destructive: true, disabled: groupSaving }]" @select="deleteGroup(group)" />
           </div>
           <div class="grid sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
             <label v-for="student in students" :key="student.id" class="flex items-center gap-2 px-3 py-2 rounded-md bg-slate-50 dark:bg-slate-800/50 text-sm text-slate-700 dark:text-slate-300">
@@ -140,6 +138,7 @@
 </template>
 
 <script setup lang="ts">
+import OverflowMenu from '../components/OverflowMenu.vue'
 import UiIcon from '../components/UiIcon.vue'
 import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
