@@ -95,10 +95,7 @@ func expireVPNRequests(ctx context.Context, executor sqlExecutor, deviceID uuid.
 	return err
 }
 
-var sendVPNRecoveryNudge = func(ctx context.Context, token string) error {
-	// Deliberately normal-priority content-free nudge. WorkManager does not inherit an FGS exemption.
-	return fcm.SendCheckinNudge(ctx, token)
-}
+var sendVPNRecoveryNudge = fcm.SendVPNRecoveryNudge
 
 func authorizedVPNDevice(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
@@ -126,6 +123,7 @@ func HandleTeacherCreateVPNRecovery(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	var request VPNRecoveryRequest
 	var token *string
+	var notificationVisible bool
 	created := false
 	responseCode := http.StatusAccepted
 	err := withDBTransaction(r.Context(), func(executor sqlExecutor) error {
@@ -133,8 +131,9 @@ func HandleTeacherCreateVPNRecovery(w http.ResponseWriter, r *http.Request) {
 		var platform string
 		var capability int
 		if err := executor.QueryRow(r.Context(), `SELECT platform, push_token,
-            COALESCE((protection_health->'vpn_recovery'->>'capability_version')::int, 0)
-            FROM devices WHERE id = $1 AND removed_at IS NULL FOR UPDATE`, deviceID).Scan(&platform, &token, &capability); err != nil {
+            COALESCE((protection_health->'vpn_recovery'->>'capability_version')::int, 0),
+            COALESCE((protection_health->'vpn_recovery'->>'recovery_notifications_enabled')::bool, false)
+            FROM devices WHERE id = $1 AND removed_at IS NULL FOR UPDATE`, deviceID).Scan(&platform, &token, &capability, &notificationVisible); err != nil {
 			return err
 		}
 		if platform != "android" || capability < 2 {
@@ -190,7 +189,7 @@ func HandleTeacherCreateVPNRecovery(w http.ResponseWriter, r *http.Request) {
 	// Delivery is best effort; the stored request is never marked successful by push.
 	if created && token != nil && *token != "" {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-		_ = sendVPNRecoveryNudge(ctx, *token)
+		_ = sendVPNRecoveryNudge(ctx, *token, notificationVisible)
 		cancel()
 	}
 	request.Status = vpnRequestStatus(request, now)

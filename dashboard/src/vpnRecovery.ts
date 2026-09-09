@@ -40,7 +40,15 @@ export function alwaysOnState(health: VpnRecoveryHealth | null | undefined, repo
 export function vpnRequestState(request: VpnRecoveryRequest, now = Date.now()): string {
   if (request.completed_at) return request.status
   if (now >= Date.parse(request.expires_at)) return 'expired'
-  return request.status === 'requested' ? 'waiting_for_device' : request.status
+  return request.status === 'requested' && now - Date.parse(request.requested_at) >= 10_000 ? 'waiting_for_device' : request.status
+}
+
+/** A history read started before a submitted request must not overwrite its response. */
+export class VpnRequestReadGuard {
+  private revision = 0
+  beginRead(): number { return this.revision }
+  requestSubmitted(): void { this.revision++ }
+  isCurrent(revision: number): boolean { return this.revision === revision }
 }
 
 export function canRequestVpnRestart(latest: VpnRecoveryRequest | undefined, now = Date.now()): boolean {

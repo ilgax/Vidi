@@ -46,6 +46,7 @@ internal object VpnResilienceStore {
                 observed_at_ms = now, app_version = BuildConfig.VERSION_NAME,
                 version_code = BuildConfig.VERSION_CODE, build_id = BuildConfig.BUILD_ID,
                 api_level = Build.VERSION.SDK_INT,
+                recovery_notifications_enabled = VpnRecoveryNudgeNotification.canShow(context),
             ).observedHealthy(now)
         }
     }

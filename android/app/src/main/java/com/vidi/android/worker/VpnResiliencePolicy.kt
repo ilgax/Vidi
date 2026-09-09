@@ -10,10 +10,13 @@ internal object VpnResiliencePolicy {
     const val INTERRUPTION_WINDOW_MS = 10 * 60_000L
     const val INTERRUPTION_THRESHOLD = 3
     const val STABLE_INTERVAL_MS = 10 * 60_000L
-    const val CONFLICT_PAUSE_MS = 5 * 60_000L
     const val LOSS_GRACE_MS = 60_000L
 
-    fun permittedOpportunity(reason: String): Boolean = reason in setOf("app_foreground", "boot_unlock_or_update")
+    fun permittedOpportunity(reason: String): Boolean = reason in setOf("app_foreground", "boot_unlock_or_update", "teacher_fcm_window")
+
+    fun interruptionRetryDelay(losses: Int): Long = VpnRecoveryCoordinator.DEFAULT_BACKOFF_DELAYS_MS[
+        (losses - INTERRUPTION_THRESHOLD).coerceIn(0, VpnRecoveryCoordinator.DEFAULT_BACKOFF_DELAYS_MS.lastIndex)
+    ]
 
     fun canObserveConflict(active: Boolean, outageAt: Long?, now: Long): Boolean =
         !active && outageAt != null && now - outageAt >= 5_000
@@ -85,6 +88,7 @@ data class VpnRecoveryHealth(
     val possible_vpn_conflict: Boolean = false,
     val retry_at_ms: Long = 0,
     val background_restricted: Boolean = false,
+    val recovery_notifications_enabled: Boolean = false,
     val interruptions: List<VpnInterruption> = emptyList(),
     val history: List<VpnRecoveryEvent> = emptyList(),
 ) {
@@ -95,14 +99,15 @@ data class VpnRecoveryHealth(
     fun interrupted(now: Long, reason: String, possibleConflict: Boolean = false): VpnRecoveryHealth {
         if (outage_since_ms != null) return copy(possible_vpn_conflict = possible_vpn_conflict || possibleConflict)
         val recent = (interruptions + VpnInterruption(now, reason)).takeLast(VpnResiliencePolicy.HISTORY_LIMIT)
-        val repeated = repeated_interruptions || recent.count {
+        val losses = recent.count {
             it.at_ms in (now - VpnResiliencePolicy.INTERRUPTION_WINDOW_MS)..now
-        } >= VpnResiliencePolicy.INTERRUPTION_THRESHOLD
+        }
+        val repeated = repeated_interruptions || losses >= VpnResiliencePolicy.INTERRUPTION_THRESHOLD
         return copy(
             tunnel_active = false, healthy_since_ms = null, outage_since_ms = now,
             interruptions = recent, repeated_interruptions = repeated,
             possible_vpn_conflict = possible_vpn_conflict || possibleConflict,
-            retry_at_ms = if (repeated) maxOf(retry_at_ms, now + VpnResiliencePolicy.CONFLICT_PAUSE_MS) else retry_at_ms,
+            retry_at_ms = if (repeated) maxOf(retry_at_ms, now + VpnResiliencePolicy.interruptionRetryDelay(losses)) else retry_at_ms,
         )
     }
 

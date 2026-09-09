@@ -193,11 +193,14 @@ class VidiVpnService : VpnService() {
                 }
                 if (!isServicePresent() && persisted.background_restricted) {
                     if (!VpnResiliencePolicy.permittedOpportunity(reason)) return "background_start_restricted"
-                    // A new foreground/boot opportunity can retry a platform restriction. This never clears an interruption pause.
+                    // A new permitted opportunity can retry a platform restriction without erasing loss backoff.
                     persisted = VpnResilienceStore.update(app) { it.copy(background_restricted = false,
                         retry_at_ms = if (it.repeated_interruptions) it.retry_at_ms else 0) }
                 }
-                if (now < persisted.retry_at_ms) return "recovering"
+                if (now < persisted.retry_at_ms) {
+                    if (!isServicePresent()) VpnRecoveryWorker.schedule(app, persisted.retry_at_ms - now)
+                    return "recovering"
+                }
                 // prepare() is deliberate recovery, only while down; never passive health collection.
                 val consent = vpnConsentGranted(app)
                 val snapshot = VpnRecoverySnapshot(enrolled, expected, consent, active)
@@ -219,8 +222,8 @@ class VidiVpnService : VpnService() {
                         },
                     )
                 }
-                if (result == "recovering" && VpnResiliencePolicy.permittedOpportunity(reason)) {
-                    VpnRecoveryWorker.schedule(app, 2_000)
+                if (result == "recovering" && !isServicePresent()) {
+                    VpnRecoveryWorker.schedule(app, recoveryCoordinator.remainingDelayMs(SystemClock.elapsedRealtime()))
                 }
                 if (result != "recovering") VpnResilienceStore.event(app, reason, result)
                 return result
@@ -553,7 +556,7 @@ class VidiVpnService : VpnService() {
                     return@post
                 }
                 val health = VpnResilienceStore.read(this@VidiVpnService)
-                if ((!serviceLeaseGranted || health.repeated_interruptions) && health.retry_at_ms > System.currentTimeMillis()) {
+                if (!serviceLeaseGranted && health.retry_at_ms > System.currentTimeMillis()) {
                     scheduleTunnelRecovery(health.retry_at_ms - System.currentTimeMillis())
                     return@post
                 }

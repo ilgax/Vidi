@@ -35,7 +35,7 @@
 import {ref, onMounted, onUnmounted} from 'vue'
 import {useI18n} from 'vue-i18n'
 import api from '../api'
-import {alwaysOnState, canRequestVpnRestart, vpnHealthState, vpnRequestState, type VpnRecoveryHealth, type VpnRecoveryRequest} from '../vpnRecovery'
+import {alwaysOnState, canRequestVpnRestart, vpnHealthState, vpnRequestState, VpnRequestReadGuard, type VpnRecoveryHealth, type VpnRecoveryRequest} from '../vpnRecovery'
 
 const props = withDefaults(defineProps<{deviceId: string; health?: VpnRecoveryHealth | null; reportedAt?: string | null; dev?: boolean; compact?: boolean}>(), {reportedAt: null, compact: false, dev: false})
 const {t} = useI18n()
@@ -46,14 +46,16 @@ const error = ref('')
 let fetching = false
 let timer: ReturnType<typeof setInterval> | undefined
 let disposed = false
+const readGuard = new VpnRequestReadGuard()
 const date = (value: string | number) => new Date(value).toLocaleString()
 
 async function refresh() {
   if (fetching || disposed) return
   fetching = true
+  const revision = readGuard.beginRead()
   try {
     const response = await api.get(`/teacher/devices/${props.deviceId}/vpn-recovery`)
-    if (!disposed) requests.value = response.data.data
+    if (!disposed && readGuard.isCurrent(revision)) requests.value = response.data.data
   } catch { if (!disposed) error.value = t('vpn_recovery.load_failed') }
   finally { fetching = false }
 }
@@ -64,6 +66,7 @@ async function restart() {
   error.value = ''
   try {
     const response = await api.post(`/teacher/devices/${props.deviceId}/vpn-recovery`)
+    readGuard.requestSubmitted()
     requests.value = [response.data.data, ...requests.value.filter(r => r.id !== response.data.data.id)].slice(0, 20)
   } catch (cause: unknown) {
     const code = (cause as {response?: {status?: number}}).response?.status

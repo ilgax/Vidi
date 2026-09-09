@@ -224,6 +224,25 @@ func SendCheckinNudge(ctx context.Context, token string) error {
 	return err
 }
 
+// SendVPNRecoveryNudge is reserved for an explicit teacher request. The marker
+// contains no request ID or command. Android renders a local notification and
+// fetches authenticated state before using the delivered high-priority window.
+// Clients that cannot display the notification retain ordinary check-in delivery.
+func SendVPNRecoveryNudge(ctx context.Context, token string, notificationVisible bool) error {
+	if !notificationVisible {
+		return SendCheckinNudge(ctx, token)
+	}
+	if token == "" {
+		return ErrCommandTokenMissing
+	}
+	message := commandMessage(token, map[string]string{"action": "vpn_recovery_checkin"})
+	ttl := 5 * time.Minute
+	message.Android.TTL = &ttl
+	message.Android.CollapseKey = "vpn_recovery_checkin"
+	_, err := sendCommandMessage(ctx, message)
+	return err
+}
+
 // tokenSuffix returns the last 6 chars of a token for logging, or a safe
 // fallback for short/empty tokens to avoid slice panics.
 func tokenSuffix(token string) string {

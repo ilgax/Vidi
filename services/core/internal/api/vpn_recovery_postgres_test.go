@@ -63,7 +63,13 @@ func TestVPNRecoveryPostgresLifecycle(t *testing.T) {
 	db.Pool, GlobalHub = pool, NewHub()
 	defer func() { db.Pool, sendVPNRecoveryNudge, GlobalHub = previousPool, previousPush, previousHub }()
 	var pushes atomic.Int32
-	sendVPNRecoveryNudge = func(context.Context, string) error { pushes.Add(1); return nil }
+	sendVPNRecoveryNudge = func(_ context.Context, _ string, visible bool) error {
+		if !visible {
+			t.Error("visible recovery notification did not enable urgent delivery")
+		}
+		pushes.Add(1)
+		return nil
+	}
 	teacher, student, device := uuid.New(), uuid.New(), uuid.New()
 	_, err = pool.Exec(ctx, `INSERT INTO users (id) VALUES ($1);`, teacher)
 	if err != nil {
@@ -73,7 +79,7 @@ func TestVPNRecoveryPostgresLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = pool.Exec(ctx, `INSERT INTO devices VALUES ($1,$2,'android','push',NULL,'{"vpn_recovery":{"capability_version":2}}')`, device, student)
+	_, err = pool.Exec(ctx, `INSERT INTO devices VALUES ($1,$2,'android','push',NULL,'{"vpn_recovery":{"capability_version":2,"recovery_notifications_enabled":true}}')`, device, student)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,5 +254,85 @@ func TestVPNResilienceIncidentsPostgres(t *testing.T) {
 	}
 	if f.count(t, "SELECT count(*) FROM alerts") != 0 || f.count(t, "SELECT count(*) FROM incident_deliveries") != 0 {
 		t.Fatal("VPN health wrote legacy alerts or noisy pushes")
+	}
+}
+
+func TestVPNResilienceIncidentsPostgresSpecificOutageRoot(t *testing.T) {
+	f := newIncidentFixture(t)
+	now := time.Now().UTC()
+	outage := IncidentObservation{Type: "vpn_offline", DeviceID: &f.device, StudentID: &f.student, At: now.Add(-6 * time.Minute), Impacted: true}
+	genericID := f.observe(t, outage)
+	outage.At = now
+	f.observe(t, outage)
+	health := &VPNRecoveryHealth{MonitoringExpected: true, Consent: "granted", AlwaysOnState: "not_currently_verified"}
+	visible := func(want string) {
+		t.Helper()
+		if n := f.count(t, "SELECT count(*) FROM incidents i WHERE "+teacherAttention, f.teacher); n != 1 {
+			t.Fatalf("expected one Attention incident, got %d", n)
+		}
+		if n := f.count(t, "SELECT count(*) FROM incidents i WHERE "+teacherAttention+" AND i.type=$2", f.teacher, want); n != 1 {
+			t.Fatalf("expected %s in Attention", want)
+		}
+	}
+	reconcile := func() {
+		t.Helper()
+		if err := reconcileVPNIncidents(f.ctx, f.device, f.student, health, now); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Second)
+	}
+	reconcile()
+	visible("vpn_offline")
+	health.RepeatedInterruptions = true
+	reconcile()
+	visible("vpn_repeated_interruptions")
+	health.Consent = "required"
+	reconcile()
+	visible("vpn_consent_required")
+	for range 3 {
+		reconcile()
+	}
+	if n := f.count(t, "SELECT count(*) FROM incidents"); n != 3 {
+		t.Fatalf("duplicate episodes: %d", n)
+	}
+	health.Consent = "granted"
+	reconcile()
+	visible("vpn_repeated_interruptions")
+	health.RepeatedInterruptions = false
+	reconcile()
+	visible("vpn_offline")
+	if n := f.count(t, "SELECT count(*) FROM incidents WHERE id=$1 AND resolved_at IS NULL AND root_id IS NULL", genericID); n != 1 {
+		t.Fatal("ordinary outage identity/timeline lost")
+	}
+	// The worker's offline correlation must also retain the specific VPN root.
+	health.Consent = "required"
+	reconcile()
+	f.observe(t, IncidentObservation{Type: "device_offline", DeviceID: &f.device, StudentID: &f.student, At: now, Impacted: true})
+	if err := reconcileVPNIncidentRoots(f.ctx, f.device); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(t, "SELECT count(*) FROM incidents child JOIN incidents root ON root.id=child.root_id WHERE child.id=$1 AND root.type='vpn_consent_required'", genericID); n != 1 {
+		t.Fatal("offline worker replaced actionable VPN root")
+	}
+}
+
+func TestVPNResilienceIncidentsPostgresAuthorizedStop(t *testing.T) {
+	f := newIncidentFixture(t)
+	now := time.Now().UTC()
+	health := &VPNRecoveryHealth{MonitoringExpected: true, Consent: "required", AlwaysOnState: "disabled", RepeatedInterruptions: true}
+	if err := reconcileVPNIncidents(f.ctx, f.device, f.student, health, now); err != nil {
+		t.Fatal(err)
+	}
+	SetDevMode(f.device, true)
+	t.Cleanup(func() { SetDevMode(f.device, false) })
+	health.MonitoringExpected = false
+	if err := reconcileVPNIncidents(f.ctx, f.device, f.student, health, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(t, "SELECT count(*) FROM incidents WHERE resolved_at IS NULL"); n != 0 {
+		t.Fatalf("authorized stop left %d open VPN incidents", n)
+	}
+	if n := f.count(t, "SELECT count(*) FROM incident_events WHERE kind='monitoring_ended'"); n != 3 {
+		t.Fatalf("missing stop history: %d", n)
 	}
 }

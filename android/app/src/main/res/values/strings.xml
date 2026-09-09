@@ -124,4 +124,7 @@
     <string name="device_lock_channel_description">Uzaktan cihaz kilidi bildirimleri.</string>
     <string name="device_locked_title">Cihaz kilitlendi</string>
     <string name="device_locked_fallback">Cihazınız öğretmeniniz tarafından kilitlendi.</string>
+    <string name="vpn_recovery_request_channel">VPN kurtarma istekleri</string>
+    <string name="vpn_recovery_request_title">VPN koruması kontrol ediliyor</string>
+    <string name="vpn_recovery_request_text">VPN korumasını ve kurtarma durumunu görmek için Vidi’yi açın.</string>
 </resources>

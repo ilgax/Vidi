@@ -216,8 +216,11 @@ func ReconcileIncidents(ctx context.Context) error {
 			}
 			// One offline Attention card owns absence-family symptoms; the underlying
 			// conditions retain their timeline and reappear if still broken on return.
-			_, err = dbForContext(ctx).Exec(ctx, `UPDATE incidents child SET root_id=(SELECT id FROM incidents root WHERE root.device_id=$1 AND root.type='device_offline' AND root.resolved_at IS NULL AND root.healthy_since IS NULL LIMIT 1) WHERE child.device_id=$1 AND child.type IN ('dns_missing','vpn_offline','dns_degraded') AND child.resolved_at IS NULL AND child.root_id IS DISTINCT FROM (SELECT id FROM incidents root WHERE root.device_id=$1 AND root.type='device_offline' AND root.resolved_at IS NULL AND root.healthy_since IS NULL LIMIT 1)`, d.id)
+			_, err = dbForContext(ctx).Exec(ctx, `UPDATE incidents child SET root_id=(SELECT id FROM incidents root WHERE root.device_id=$1 AND root.type='device_offline' AND root.resolved_at IS NULL AND root.healthy_since IS NULL LIMIT 1) WHERE child.device_id=$1 AND child.type IN ('dns_missing','dns_degraded') AND child.resolved_at IS NULL AND child.root_id IS DISTINCT FROM (SELECT id FROM incidents root WHERE root.device_id=$1 AND root.type='device_offline' AND root.resolved_at IS NULL AND root.healthy_since IS NULL LIMIT 1)`, d.id)
 			if err != nil {
+				return err
+			}
+			if err := reconcileVPNIncidentRoots(ctx, d.id); err != nil {
 				return err
 			}
 		}

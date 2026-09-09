@@ -57,16 +57,26 @@ class VpnResiliencePolicyTest {
         assertTrue(running.copy(tunnel_active = false, healthy_since_ms = null).serviceLost(200).interruptions.isEmpty())
     }
 
-    @Test fun rapidLossesPauseRecoveryAndRevokeAloneIsNotConflictEvidence() {
+    @Test fun rapidLossesKeepBoundedRecoveryAndRevokeAloneIsNotConflictEvidence() {
         assertFalse(VpnResiliencePolicy.canObserveConflict(false, 0, 2_000))
         assertFalse(VpnResiliencePolicy.canObserveConflict(true, 0, 6_000))
         assertFalse(VpnResiliencePolicy.canObserveConflict(false, null, 6_000))
         assertTrue(VpnResiliencePolicy.canObserveConflict(false, 0, 5_000))
         var state = VpnRecoveryHealth()
         repeat(3) { state = state.interrupted(it * 10_000L, "revoked_or_replaced"); if (it < 2) state = state.established(it * 10_000L + 3_000) }
-        assertEquals(20_000 + VpnResiliencePolicy.CONFLICT_PAUSE_MS, state.retry_at_ms)
+        assertEquals(22_000L, state.retry_at_ms)
         assertFalse(state.possible_vpn_conflict)
         assertTrue(state.interrupted(21_000, "unknown", possibleConflict = true).possible_vpn_conflict)
+        val delays = listOf(2_000L, 5_000L, 15_000L, 30_000L, 60_000L, 60_000L)
+        for ((index, delay) in delays.withIndex()) {
+            assertEquals(delay, VpnResiliencePolicy.interruptionRetryDelay(index + 3))
+        }
+        repeat(15) { index ->
+            val lossAt = 30_000L + index * 10_000
+            state = state.established(lossAt - 1).interrupted(lossAt, "revoked_or_replaced", possibleConflict = true)
+            assertTrue(state.repeated_interruptions)
+            assertTrue(state.retry_at_ms - lossAt in 2_000L..60_000L)
+        }
     }
 
     @Test fun historyAndInterruptionStorageAreBounded() {
@@ -146,5 +156,27 @@ class VpnResiliencePolicyTest {
         assertFalse(VpnResiliencePolicy.permittedOpportunity("heartbeat"))
         assertFalse(VpnResiliencePolicy.permittedOpportunity("durable_wake"))
         assertFalse(VpnResiliencePolicy.permittedOpportunity("teacher_request"))
+        assertTrue(VpnResiliencePolicy.permittedOpportunity("teacher_fcm_window"))
+    }
+
+    @Test fun inFlightCommandReportsAsynchronousActionRequired() {
+        assertEquals("consent_required", VpnRecoveryCommandPolicy.reportStatus("recovering", false, true, "required", false))
+        assertEquals("background_start_restricted", VpnRecoveryCommandPolicy.reportStatus("recovering", false, true, "granted", true))
+        assertEquals("monitoring_not_expected", VpnRecoveryCommandPolicy.reportStatus("recovering", false, false, "granted", false))
+        assertEquals("succeeded", VpnRecoveryCommandPolicy.reportStatus("recovering", true, true, "granted", true))
+        assertEquals("recovering", VpnRecoveryCommandPolicy.reportStatus("succeeded", false, true, "granted", false))
+        assertEquals("failed", VpnRecoveryCommandPolicy.reportStatus("failed", true, true, "granted", false))
+        assertEquals("monitoring_not_expected", VpnRecoveryCommandPolicy.result("monitoring_not_expected", true))
+    }
+
+    @Test fun missingServiceWakeRetainsLeaseAndEstablishmentDeadline() {
+        val coordinator = VpnRecoveryCoordinator()
+        val snapshot = VpnRecoverySnapshot(true, true, true, false)
+        coordinator.requestWatchdogRecovery(snapshot, 0)
+        assertEquals(8_000L, coordinator.remainingDelayMs(2_000))
+        coordinator.recordFailure(10_000)
+        coordinator.recordFailure(12_000)
+        assertEquals(4_000L, coordinator.remainingDelayMs(13_000))
+        assertEquals(VpnRecoveryAction.START_TUNNEL, coordinator.requestWatchdogRecovery(snapshot, 17_000))
     }
 }

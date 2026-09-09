@@ -144,8 +144,13 @@ func TestVPNIncidentPolicyUsesConservativeEvidence(t *testing.T) {
 		}
 	}
 	h.MonitoringExpected = false
-	if len(vpnIncidentObservations(device, student, h, now)) != 0 || vpnMonitoringExpected(ProtectionHealth{VPNRecovery: h}) {
+	if vpnMonitoringExpected(ProtectionHealth{VPNRecovery: h}) {
 		t.Fatal("authorized stop treated as protection loss")
+	}
+	for _, observation := range vpnIncidentObservations(device, student, h, now) {
+		if !observation.Healthy || observation.ResolutionReason != "monitoring_ended" {
+			t.Fatal("authorized stop must retire existing incidents")
+		}
 	}
 	if !vpnMonitoringExpected(ProtectionHealth{}) {
 		t.Fatal("legacy monitoring expectation changed")

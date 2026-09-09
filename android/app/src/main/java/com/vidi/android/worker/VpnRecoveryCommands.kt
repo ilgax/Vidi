@@ -29,11 +29,22 @@ internal object VpnRecoveryCommandPolicy {
     }.getOrDefault(false)
 
     fun result(outcome: String, active: Boolean): String = when {
+        outcome in setOf("unenrolled", "monitoring_not_expected") -> "monitoring_not_expected"
         outcome == "already_running" && active -> "already_running"
         active -> "succeeded"
         outcome in setOf("service_start_requested", "tunnel_recovery_requested", "recovering") -> "recovering"
-        outcome == "unenrolled" -> "monitoring_not_expected"
         else -> outcome
+    }
+
+    fun reportStatus(stored: String, active: Boolean, expected: Boolean, consent: String, restricted: Boolean): String {
+        if (stored !in setOf("recovering", "succeeded", "already_running")) return stored
+        return when {
+            !expected -> "monitoring_not_expected"
+            active -> if (stored == "already_running") stored else "succeeded"
+            consent == "required" -> "consent_required"
+            restricted -> "background_start_restricted"
+            else -> "recovering"
+        }
     }
 }
 
@@ -69,28 +80,35 @@ internal object VpnRecoveryCommands {
             (completed(context).filterNot { it == id } + id).takeLast(32))).commit()
     }
 
-    suspend fun accept(context: Context, request: VpnRecoveryRequest, serverTime: String?) = mutex.withLock {
+    suspend fun accept(context: Context, request: VpnRecoveryRequest, serverTime: String?, expectedIdentity: String,
+        foregroundWindowUntilMs: Long? = null,
+        fetchedSinceMs: Long = android.os.SystemClock.elapsedRealtime(),
+    ) = mutex.withLock {
         if (!VpnRecoveryCommandPolicy.valid(request, serverTime)) return@withLock
         val deviceId = DeviceStore(context).deviceIdFlow.first() ?: return@withLock
+        if (deviceId != expectedIdentity) return@withLock
         val key = identityKey(deviceId)
         val previous = read(context)
         if (!VpnRecoveryCommandPolicy.shouldAccept(request.id, previous, key, completed(context))) return@withLock
         val state = StoredVpnRequest(request, key)
-        val deadline = android.os.SystemClock.elapsedRealtime() + java.time.Duration.between(
+        val deadline = fetchedSinceMs + java.time.Duration.between(
             Instant.parse(serverTime), Instant.parse(request.expires_at)).toMillis()
         save(context, state)
         schedule(context)
-        // Receipt is independently recorded before recovery; a failed upload is retried with the result.
-        post(context, state)
+        // The receipt is durable before recovery. Inside the short FCM window,
+        // deliver it with the result afterwards instead of spending the window on another HTTP call.
+        if (foregroundWindowUntilMs == null) post(context, state)
         if (read(context)?.acknowledged == true || android.os.SystemClock.elapsedRealtime() >= deadline) {
             save(context, state.copy(status = "expired", acknowledged = true))
             rememberCompleted(context, request.id)
             return@withLock
         }
-        val outcome = VidiVpnService.reconcile(context, "teacher_request")
+        val reason = if (foregroundWindowUntilMs != null && android.os.SystemClock.elapsedRealtime() < foregroundWindowUntilMs)
+            "teacher_fcm_window" else "teacher_request"
+        val outcome = VidiVpnService.reconcile(context, reason)
         save(context, state.copy(status = VpnRecoveryCommandPolicy.result(outcome,
             VidiVpnService.isServicePresent() && VidiVpnService.connectionState.value)))
-        post(context, read(context)!!)
+        if (foregroundWindowUntilMs == null) post(context, read(context)!!)
     }
 
     suspend fun upload(context: Context): Boolean = mutex.withLock {
@@ -103,11 +121,9 @@ internal object VpnRecoveryCommands {
 
     private suspend fun post(context: Context, stored: StoredVpnRequest): Boolean {
         val active = VidiVpnService.isServicePresent() && VidiVpnService.connectionState.value
-        val status = when {
-            stored.status == "recovering" && active -> "succeeded"
-            stored.status in setOf("succeeded", "already_running") && !active -> "recovering"
-            else -> stored.status
-        }
+        val health = VpnResilienceStore.read(context)
+        val expected = VpnMonitoringExpectation.isExpected(context) && !DeviceStore(context).devModeFlow.first()
+        val status = VpnRecoveryCommandPolicy.reportStatus(stored.status, active, expected, health.consent, health.background_restricted)
         return try {
             val token = DeviceStore(context).deviceIdFlow.first() ?: return true
             if (identityKey(token) != stored.deviceKey) return true

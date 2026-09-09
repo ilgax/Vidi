@@ -85,6 +85,7 @@ class HeartbeatWorker(
                 user_switch_dropped_count = userSwitchUpload.droppedCount,
                 app_block_attempts = pendingAppBlockAttempts,
             )
+            val checkinStartedAt = android.os.SystemClock.elapsedRealtime()
             val response = ApiClient.api.checkin(body)
             val outcome = checkinOutcomeFor(response.code(), response.isSuccessful)
             when (outcome) {
@@ -141,7 +142,8 @@ class HeartbeatWorker(
                         }
                     }
                     data?.vpn_recovery_request?.let { request ->
-                        VpnRecoveryCommands.accept(applicationContext, request, data.server_time)
+                        VpnRecoveryCommands.accept(applicationContext, request, data.server_time, deviceId,
+                            fetchedSinceMs = checkinStartedAt)
                     }
                     data?.screen_time_request?.let { request ->
                         ScreenTimeRequestScheduler.enqueue(applicationContext, request)

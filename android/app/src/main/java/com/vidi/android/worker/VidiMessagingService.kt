@@ -21,12 +21,12 @@ class VidiMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
-        // All actions are treated as a check-in nudge — see class doc above.
-        triggerImmediateCheckin()
-    }
-
-    private fun triggerImmediateCheckin() {
-        HeartbeatWorker.triggerNow(applicationContext)
+        // FCM invokes this on its worker thread. Stay inside that callback for
+        // at most four seconds; no WorkManager job inherits its FGS exemption.
+        runBlocking {
+            VpnRecoveryNudge.receive(applicationContext, message.data["action"],
+                message.priority == RemoteMessage.PRIORITY_HIGH)
+        }
     }
 
     override fun onNewToken(token: String) {

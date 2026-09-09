@@ -129,6 +129,10 @@ internal class VpnRecoveryCoordinator(
         promptRecoveryPending = false
     }
 
+    @Synchronized
+    fun remainingDelayMs(nowMs: Long): Long =
+        (maxOf(nextAttemptAtMs, attemptLeaseUntilMs) - nowMs).coerceAtLeast(IMMEDIATE_RECOVERY_DELAY_MS)
+
     /**
      * Returns true once per degraded episode for transient failures. Consent
      * repair is deliberately re-presentable after the user dismisses it.

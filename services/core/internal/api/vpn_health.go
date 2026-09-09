@@ -31,31 +31,32 @@ type VPNRecoveryEvent struct {
 
 // Fixed schema and bounds prevent diagnostics from becoming an arbitrary payload log.
 type VPNRecoveryHealth struct {
-	CapabilityVersion     int                `json:"capability_version"`
-	AppVersion            string             `json:"app_version"`
-	VersionCode           int                `json:"version_code"`
-	BuildID               string             `json:"build_id"`
-	APILevel              int                `json:"api_level"`
-	ServicePresent        bool               `json:"service_present"`
-	TunnelActive          bool               `json:"tunnel_active"`
-	MonitoringExpected    bool               `json:"monitoring_expected"`
-	Consent               string             `json:"consent"`
-	AlwaysOnState         string             `json:"always_on_state"`
-	ObservationAvailable  bool               `json:"observation_available"`
-	AlwaysOnLastVerified  *bool              `json:"always_on_last_verified"`
-	LockdownLastVerified  *bool              `json:"lockdown_last_verified"`
-	VerifiedAtMS          *int64             `json:"verified_at_ms"`
-	ObservedAtMS          int64              `json:"observed_at_ms"`
-	LastEstablishedAtMS   *int64             `json:"last_established_at_ms"`
-	LastResult            *string            `json:"last_result"`
-	OutageSinceMS         *int64             `json:"outage_since_ms"`
-	HealthySinceMS        *int64             `json:"healthy_since_ms"`
-	RepeatedInterruptions bool               `json:"repeated_interruptions"`
-	PossibleVPNConflict   bool               `json:"possible_vpn_conflict"`
-	RetryAtMS             int64              `json:"retry_at_ms"`
-	BackgroundRestricted  bool               `json:"background_restricted"`
-	Interruptions         []VPNInterruption  `json:"interruptions"`
-	History               []VPNRecoveryEvent `json:"history"`
+	CapabilityVersion            int                `json:"capability_version"`
+	AppVersion                   string             `json:"app_version"`
+	VersionCode                  int                `json:"version_code"`
+	BuildID                      string             `json:"build_id"`
+	APILevel                     int                `json:"api_level"`
+	ServicePresent               bool               `json:"service_present"`
+	TunnelActive                 bool               `json:"tunnel_active"`
+	MonitoringExpected           bool               `json:"monitoring_expected"`
+	Consent                      string             `json:"consent"`
+	AlwaysOnState                string             `json:"always_on_state"`
+	ObservationAvailable         bool               `json:"observation_available"`
+	AlwaysOnLastVerified         *bool              `json:"always_on_last_verified"`
+	LockdownLastVerified         *bool              `json:"lockdown_last_verified"`
+	VerifiedAtMS                 *int64             `json:"verified_at_ms"`
+	ObservedAtMS                 int64              `json:"observed_at_ms"`
+	LastEstablishedAtMS          *int64             `json:"last_established_at_ms"`
+	LastResult                   *string            `json:"last_result"`
+	OutageSinceMS                *int64             `json:"outage_since_ms"`
+	HealthySinceMS               *int64             `json:"healthy_since_ms"`
+	RepeatedInterruptions        bool               `json:"repeated_interruptions"`
+	PossibleVPNConflict          bool               `json:"possible_vpn_conflict"`
+	RetryAtMS                    int64              `json:"retry_at_ms"`
+	BackgroundRestricted         bool               `json:"background_restricted"`
+	RecoveryNotificationsEnabled bool               `json:"recovery_notifications_enabled"`
+	Interruptions                []VPNInterruption  `json:"interruptions"`
+	History                      []VPNRecoveryEvent `json:"history"`
 }
 
 func vpnResultValid(s string) bool {
@@ -78,7 +79,7 @@ func (h *VPNRecoveryHealth) normalize() error {
 		return fmt.Errorf("invalid VPN result")
 	}
 	for _, e := range h.History {
-		if !oneOf(e.Reason, "durable_wake", "heartbeat", "boot_unlock_or_update", "app_foreground", "teacher_request",
+		if !oneOf(e.Reason, "durable_wake", "heartbeat", "boot_unlock_or_update", "app_foreground", "teacher_request", "teacher_fcm_window",
 			"live_recovery", "establishment", "unexpected_tunnel_end", "revoked_or_replaced", "service_lost", "foreground_promotion") ||
 			!vpnResultValid(e.Result) || !oneOf(e.Consent, "unknown", "granted", "required") || e.RetryAfterMS < 0 {
 			return fmt.Errorf("invalid VPN event")
@@ -123,8 +124,16 @@ func protectionNeedsAttention(h ProtectionHealth) bool {
 // The device owns the ten-minute stability threshold; the shared incident engine owns
 // identity, suppression, Attention, history, delivery and resolution. Unknown is no observation.
 func vpnIncidentObservations(deviceID, studentID uuid.UUID, h *VPNRecoveryHealth, now time.Time) []IncidentObservation {
-	if h == nil || !h.MonitoringExpected {
+	if h == nil {
 		return nil
+	}
+	if !h.MonitoringExpected {
+		var observations []IncidentObservation
+		for _, kind := range []string{"vpn_offline", "vpn_repeated_interruptions", "vpn_always_on_disabled", "vpn_consent_required"} {
+			observations = append(observations, IncidentObservation{Type: kind, DeviceID: &deviceID,
+				StudentID: &studentID, At: now, Healthy: true, ResolutionReason: "monitoring_ended"})
+		}
+		return observations
 	}
 	observations := []IncidentObservation{{Type: "vpn_repeated_interruptions", DeviceID: &deviceID,
 		StudentID: &studentID, At: now, Healthy: !h.RepeatedInterruptions, Impacted: h.RepeatedInterruptions}}
@@ -145,7 +154,51 @@ func reconcileVPNIncidents(ctx context.Context, deviceID, studentID uuid.UUID, h
 			return err
 		}
 	}
+	return reconcileVPNIncidentRoots(ctx, deviceID)
+}
+
+// Keep the outage timeline, but root its generic symptom under the actionable
+// cause. Recompute from open conditions so an ordinary outage reappears when
+// its specific cause clears. Always-on setup is a separate configuration issue.
+func reconcileVPNIncidentRoots(ctx context.Context, deviceID uuid.UUID) error {
+	rows, err := dbForContext(ctx).Query(ctx, `WITH causes AS (
+        SELECT
+          (SELECT id FROM incidents WHERE device_id=$1 AND type='vpn_consent_required' AND resolved_at IS NULL AND healthy_since IS NULL LIMIT 1) AS consent,
+          (SELECT id FROM incidents WHERE device_id=$1 AND type='vpn_repeated_interruptions' AND resolved_at IS NULL AND healthy_since IS NULL LIMIT 1) AS repeated,
+          (SELECT id FROM incidents WHERE device_id=$1 AND type='device_offline' AND resolved_at IS NULL AND healthy_since IS NULL LIMIT 1) AS offline,
+          EXISTS(SELECT 1 FROM incidents WHERE device_id=$1 AND type='vpn_offline' AND resolved_at IS NULL AND healthy_since IS NULL) AS vpn_down
+    ), roots AS (
+        SELECT i.id, CASE WHEN i.type='vpn_offline' THEN COALESCE(c.consent,c.repeated,c.offline)
+                         WHEN c.vpn_down THEN c.consent ELSE NULL END AS root_id
+        FROM incidents i CROSS JOIN causes c
+        WHERE i.device_id=$1 AND i.resolved_at IS NULL AND i.type IN ('vpn_offline','vpn_repeated_interruptions')
+    ) UPDATE incidents i SET root_id=r.root_id,version=i.version+1 FROM roots r
+      WHERE i.id=r.id AND i.root_id IS DISTINCT FROM r.root_id RETURNING i.id`, deviceID)
+	if err != nil {
+		return err
+	}
+	var changed []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		changed = append(changed, id)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, id := range changed {
+		broadcastIncident(ctx, id)
+	}
 	return nil
+}
+
+func vpnMonitoringIncident(kind string) bool {
+	return oneOf(kind, "vpn_offline", "vpn_repeated_interruptions", "vpn_always_on_disabled", "vpn_consent_required")
 }
 
 func vpnMonitoringExpected(h ProtectionHealth) bool {
