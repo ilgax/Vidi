@@ -17,14 +17,6 @@ class TokenCreate(BaseModel):
 
 
 # Input for POST /api/mdm/enroll — device submits this with the one-time token
-class EnrollRequest(BaseModel):
-    token: str
-    udid: str
-    platform: str = "android"
-    name: str | None = None
-    model: str | None = None
-    os_version: str | None = None
-    push_token: str | None = None
 
 
 # Response body for enrollment token list/create

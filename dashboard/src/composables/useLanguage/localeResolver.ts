@@ -64,37 +64,6 @@ export function saveLocale(storage: Pick<Storage, 'setItem'> | undefined, locale
   }
 }
 
-const ACTIVE_LANG_KEY: unique symbol = Symbol('vidi-active-lang')
-
-interface GlobalWithActiveLang {
-  [ACTIVE_LANG_KEY]?: string
-}
-
-function readActiveLang(): string | undefined {
-  return (globalThis as unknown as GlobalWithActiveLang)[ACTIVE_LANG_KEY]
-}
-
-function writeActiveLang(value: string): void {
-  (globalThis as unknown as GlobalWithActiveLang)[ACTIVE_LANG_KEY] = value
-}
-
-/**
- * Adds a `lang` text property to a fake document element (used by tests to
- * observe `<html lang>` without a DOM).
- */
-export function addLangProperty(element: Record<string, unknown>): void {
-  Object.defineProperty(element, 'lang', {
-    get: () => readActiveLang(),
-    set: (value: string) => { writeActiveLang(value) },
-    configurable: true,
-  })
-}
-
-/** Drives the fake document from localeResolver.test.ts. */
-export function activeDocumentLang(): string | undefined {
-  return readActiveLang()
-}
-
 /**
  * Reflects the active locale on <html lang> for accessibility and browser behavior.
  * Returns the locale so it doubles as a test seam for the runtime call sites.

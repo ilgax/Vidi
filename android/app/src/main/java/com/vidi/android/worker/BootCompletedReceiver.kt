@@ -15,22 +15,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
 
-internal enum class BootRecoveryAction {
-    NOOP,
-    REPAIR_VPN_CONSENT,
-    START_MONITORING,
-}
-
-internal fun bootRecoveryAction(
-    enrolled: Boolean,
-    vpnConsentGranted: Boolean,
-    monitoringExpected: Boolean = true,
-): BootRecoveryAction = when {
-    !enrolled || !monitoringExpected -> BootRecoveryAction.NOOP
-    !vpnConsentGranted -> BootRecoveryAction.REPAIR_VPN_CONSENT
-    else -> BootRecoveryAction.START_MONITORING
-}
-
 class BootCompletedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action !in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_USER_UNLOCKED, Intent.ACTION_MY_PACKAGE_REPLACED)) {

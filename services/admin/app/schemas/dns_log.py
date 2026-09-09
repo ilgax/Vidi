@@ -4,13 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-
 # Posted by the CoreDNS plugin
-class DNSLogCreate(BaseModel):
-    device_id: uuid.UUID
-    domain: str
-    blocked: bool = False
-    ip: str | None = None
 
 
 class DNSLogRead(BaseModel):

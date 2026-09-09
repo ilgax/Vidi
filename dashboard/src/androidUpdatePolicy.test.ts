@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest'
-import {androidPolicySummary, parseAndroidMinimum, validateAndroidMinimum} from './androidUpdatePolicy'
+import {androidPolicySummary, validateAndroidMinimum} from './androidUpdatePolicy'
 
 describe('Android update policy dashboard helpers', () => {
   it('validates a minimum against the automatic latest version', () => {
@@ -20,9 +20,4 @@ describe('Android update policy dashboard helpers', () => {
     expect(androidPolicySummary(null, 0).key).toBe('android_updates.summary.no_latest')
   })
 
-  it('parses only non-negative safe integer input', () => {
-    expect(parseAndroidMinimum('001201')).toBe(1201)
-    expect(parseAndroidMinimum('')).toBeNull()
-    expect(parseAndroidMinimum('12.01')).toBeNull()
-  })
 })

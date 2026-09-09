@@ -131,6 +131,11 @@ func TestReadDNSMessageRejectsMalformedMissingAndOversizedGET(t *testing.T) {
 }
 
 func TestHandleDoH_MTLSCanary(t *testing.T) {
+	upURL, upClose := mockUpstream(t)
+	defer upClose()
+	oldUpstream := upstream
+	upstream = upURL
+	defer func() { upstream = oldUpstream }()
 	oldPool := dbPool
 	dbPool = nil
 	defer func() { dbPool = oldPool }()

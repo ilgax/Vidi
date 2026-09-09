@@ -48,14 +48,6 @@ def create_access_token(
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
-def decode_access_token(token: str) -> str:
-    payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-    sub: str | None = payload.get("sub")
-    if sub is None:
-        raise JWTError("Token missing subject claim")
-    return sub
-
-
 def verify_token(token: str) -> dict | None:
     """Decode a JWT and return the payload dict, or None if invalid/expired."""
     try:

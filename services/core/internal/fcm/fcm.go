@@ -113,10 +113,6 @@ func Ready() bool {
 	return ensureClient() != nil
 }
 
-func SendPush(ctx context.Context, token, title, body string) {
-	SendPushWithData(ctx, token, title, body, nil)
-}
-
 // SendPushWithData sends a visible notification while carrying a small,
 // non-secret routing payload. Dashboard clients use recipient_user_id to
 // discard a delayed foreground message after an account switch.

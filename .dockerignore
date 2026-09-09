@@ -7,6 +7,13 @@
 secrets/
 certs/
 .git/
+.worktrees/
+tmp/
+**/.venv*/
+**/__pycache__/
+**/.pytest_cache/
+**/.gradle/
+**/build/
 **/node_modules/
 **/dist/
 !dashboard/dist/
