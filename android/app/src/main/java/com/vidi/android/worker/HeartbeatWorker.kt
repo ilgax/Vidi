@@ -2,7 +2,6 @@ package com.vidi.android.worker
 
 import android.content.Context
 import android.content.Intent
-import android.net.VpnService
 import android.os.Build
 import android.util.Log
 import android.os.UserManager
@@ -69,26 +68,8 @@ class HeartbeatWorker(
         }
         ApiClient.updateDeviceId(deviceId)
 
-        val monitoringExpected = VpnMonitoringExpectation.isExpected(applicationContext) &&
-            !deviceStore.devModeFlow.first()
-        val vpnConsentGranted = if (monitoringExpected) {
-            runCatching { VpnService.prepare(applicationContext) == null }
-                .getOrElse {
-                    Log.w("HeartbeatWorker", "Could not check VPN consent", it)
-                    false
-                }
-        } else {
-            false
-        }
-        VidiVpnService.recoverIfNeeded(
-            context = applicationContext,
-            snapshot = VpnRecoverySnapshot(
-                enrolled = true,
-                monitoringExpected = monitoringExpected,
-                vpnConsentGranted = vpnConsentGranted,
-                vpnActive = VidiVpnService.connectionState.value,
-            ),
-        )
+        VidiVpnService.reconcile(applicationContext, "heartbeat")
+        VpnRecoveryCommands.upload(applicationContext)
 
         return try {
             val pushToken = deviceStore.pushTokenFlow.first()
@@ -104,6 +85,7 @@ class HeartbeatWorker(
                 user_switch_dropped_count = userSwitchUpload.droppedCount,
                 app_block_attempts = pendingAppBlockAttempts,
             )
+            val checkinStartedAt = android.os.SystemClock.elapsedRealtime()
             val response = ApiClient.api.checkin(body)
             val outcome = checkinOutcomeFor(response.code(), response.isSuccessful)
             when (outcome) {
@@ -158,6 +140,10 @@ class HeartbeatWorker(
                                 ),
                             )
                         }
+                    }
+                    data?.vpn_recovery_request?.let { request ->
+                        VpnRecoveryCommands.accept(applicationContext, request, data.server_time, deviceId,
+                            fetchedSinceMs = checkinStartedAt)
                     }
                     data?.screen_time_request?.let { request ->
                         ScreenTimeRequestScheduler.enqueue(applicationContext, request)

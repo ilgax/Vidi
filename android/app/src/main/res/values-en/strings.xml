@@ -1,4 +1,10 @@
 <resources>
+    <string name="vpn_always_on_title">Always-on VPN</string>
+    <string name="vpn_always_on_enabled">Always-on is enabled.</string>
+    <string name="vpn_always_on_disabled">Enable Always-on for reliable monitoring. Block connections without VPN is not required.</string>
+    <string name="vpn_always_on_unsupported">Always-on verification is unsupported on this Android version.</string>
+    <string name="vpn_always_on_unverified">Always-on is not currently verified. Open VPN settings to check.</string>
+    <string name="vpn_open_settings">Open VPN settings</string>
     <string name="app_name">Vidi</string>
 
     <!-- Status Screen -->
@@ -118,4 +124,7 @@
     <string name="device_lock_channel_description">Remote device lock notifications.</string>
     <string name="device_locked_title">Device Locked</string>
     <string name="device_locked_fallback">Your device has been locked by your teacher.</string>
+    <string name="vpn_recovery_request_channel">VPN recovery requests</string>
+    <string name="vpn_recovery_request_title">Checking VPN protection</string>
+    <string name="vpn_recovery_request_text">Open Vidi to view VPN protection and recovery status.</string>
 </resources>

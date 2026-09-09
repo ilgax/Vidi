@@ -1,4 +1,10 @@
 <resources>
+    <string name="vpn_always_on_title">Her zaman açık VPN</string>
+    <string name="vpn_always_on_enabled">Her zaman açık VPN etkin.</string>
+    <string name="vpn_always_on_disabled">Güvenilir izleme için Her zaman açık VPN seçeneğini etkinleştirin. VPN olmadan bağlantıları engelleme gerekli değildir.</string>
+    <string name="vpn_always_on_unsupported">Bu Android sürümünde Her zaman açık VPN doğrulaması desteklenmiyor.</string>
+    <string name="vpn_always_on_unverified">Her zaman açık VPN şu anda doğrulanamıyor. Kontrol etmek için VPN ayarlarını açın.</string>
+    <string name="vpn_open_settings">VPN ayarlarını aç</string>
     <string name="app_name">Vidi</string>
 
     <!-- Status Screen -->
@@ -118,4 +124,7 @@
     <string name="device_lock_channel_description">Uzaktan cihaz kilidi bildirimleri.</string>
     <string name="device_locked_title">Cihaz kilitlendi</string>
     <string name="device_locked_fallback">Cihazınız öğretmeniniz tarafından kilitlendi.</string>
+    <string name="vpn_recovery_request_channel">VPN kurtarma istekleri</string>
+    <string name="vpn_recovery_request_title">VPN koruması kontrol ediliyor</string>
+    <string name="vpn_recovery_request_text">VPN korumasını ve kurtarma durumunu görmek için Vidi’yi açın.</string>
 </resources>

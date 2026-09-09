@@ -608,6 +608,7 @@ class DiagnosticActivity : ComponentActivity() {
                 HorizontalDivider(color = Color(0xFF1F2937), thickness = 1.dp)
 
                 // Dev Mode card
+                com.vidi.android.ui.screens.VpnDiagnostics()
                 DevCard(
                     title = DiagnosticText.devModeTitle,
                     subtitle = DiagnosticText.devModeSubtitle,

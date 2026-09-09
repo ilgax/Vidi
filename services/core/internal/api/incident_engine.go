@@ -99,14 +99,18 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 	if o.At.IsZero() {
 		o.At = time.Now().UTC()
 	}
-	if o.ResolutionReason != "" && (o.Type != iosComplianceIncident || !oneOf(o.ResolutionReason, "app_absent", "restriction_no_longer_applies", "monitoring_ended")) {
+	retiringVPN := vpnMonitoringIncident(o.Type) && o.Healthy && o.ResolutionReason == "monitoring_ended"
+	if o.ResolutionReason != "" && !retiringVPN && (o.Type != iosComplianceIncident || !oneOf(o.ResolutionReason, "app_absent", "restriction_no_longer_applies", "monitoring_ended")) {
 		return uuid.Nil, fmt.Errorf("invalid incident resolution reason")
 	}
 	if c.Tamper && !o.Healthy && !o.Confirmed {
 		return uuid.Nil, nil
 	}
 	// Retiring an inapplicable snapshot episode is not a healthy device report.
-	retiringCompliance := o.Type == iosComplianceIncident && o.Healthy && oneOf(o.ResolutionReason, "restriction_no_longer_applies", "monitoring_ended")
+	retiringCompliance := retiringVPN || (o.Type == iosComplianceIncident && o.Healthy && oneOf(o.ResolutionReason, "restriction_no_longer_applies", "monitoring_ended"))
+	if retiringVPN {
+		c.Stability = 0 // An authorized stop ends monitoring; it is not a recovered tunnel.
+	}
 	if o.DeviceID != nil && IsDevMode(*o.DeviceID) && !retiringCompliance {
 		return uuid.Nil, nil
 	}
