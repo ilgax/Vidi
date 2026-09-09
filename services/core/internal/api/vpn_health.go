@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 const vpnObservationTTL = 5 * time.Minute
@@ -92,7 +91,7 @@ func (h *VPNRecoveryHealth) normalize() error {
 		}
 	}
 	// Freshness is relative to the device observation so clock skew cannot invent a disabled observation.
-	if h.AlwaysOnState != "unsupported" && (!h.ServicePresent || !h.TunnelActive || h.VerifiedAtMS == nil ||
+	if h.AlwaysOnState != "unsupported" && (!h.ObservationAvailable || !h.ServicePresent || !h.TunnelActive || h.VerifiedAtMS == nil ||
 		h.AlwaysOnLastVerified == nil || h.ObservedAtMS < *h.VerifiedAtMS ||
 		h.ObservedAtMS-*h.VerifiedAtMS > vpnObservationTTL.Milliseconds()) {
 		h.AlwaysOnState = "not_currently_verified"
@@ -121,47 +120,34 @@ func protectionNeedsAttention(h ProtectionHealth) bool {
 	return h.Overall == "degraded"
 }
 
-// Reuse alerts' unique open-incident and resolution lifecycle. Unknown Always-on observations are a no-op.
-func reconcileVPNIncidents(ctx context.Context, deviceID, studentID uuid.UUID, h *VPNRecoveryHealth, now time.Time) error {
-	if h == nil || IsDevMode(deviceID) || !h.MonitoringExpected {
+// The device owns the ten-minute stability threshold; the shared incident engine owns
+// identity, suppression, Attention, history, delivery and resolution. Unknown is no observation.
+func vpnIncidentObservations(deviceID, studentID uuid.UUID, h *VPNRecoveryHealth, now time.Time) []IncidentObservation {
+	if h == nil || !h.MonitoringExpected {
 		return nil
 	}
-	states := map[string]int{"vpn_repeated_interruptions": 0, "vpn_always_on_disabled": -1}
-	if h.RepeatedInterruptions {
-		states["vpn_repeated_interruptions"] = 1
+	observations := []IncidentObservation{{Type: "vpn_repeated_interruptions", DeviceID: &deviceID,
+		StudentID: &studentID, At: now, Healthy: !h.RepeatedInterruptions, Impacted: h.RepeatedInterruptions}}
+	if oneOf(h.AlwaysOnState, "enabled", "disabled", "unsupported") {
+		observations = append(observations, IncidentObservation{Type: "vpn_always_on_disabled", DeviceID: &deviceID,
+			StudentID: &studentID, At: now, Healthy: h.AlwaysOnState != "disabled"})
 	}
-	if h.AlwaysOnState == "disabled" {
-		states["vpn_always_on_disabled"] = 1
+	if oneOf(h.Consent, "granted", "required") {
+		observations = append(observations, IncidentObservation{Type: "vpn_consent_required", DeviceID: &deviceID,
+			StudentID: &studentID, At: now, Healthy: h.Consent == "granted", Impacted: h.Consent == "required"})
 	}
-	if oneOf(h.AlwaysOnState, "enabled", "unsupported") {
-		states["vpn_always_on_disabled"] = 0
-	}
-	for kind, state := range states {
-		if state < 0 {
-			continue
-		}
-		var id uuid.UUID
-		var err error
-		if state == 1 {
-			err = dbForContext(ctx).QueryRow(ctx, `INSERT INTO alerts (id, device_id, type, score, triggered_at, acknowledged)
-                VALUES ($1, $2, $3, 4, $4, false)
-                ON CONFLICT (device_id, type) WHERE resolved_at IS NULL AND type IN ('vpn_repeated_interruptions', 'vpn_always_on_disabled')
-                DO NOTHING RETURNING id`, uuid.New(), deviceID, kind, now).Scan(&id)
-		} else {
-			err = dbForContext(ctx).QueryRow(ctx, `UPDATE alerts SET resolved_at = $3
-                WHERE device_id = $1 AND type = $2 AND resolved_at IS NULL RETURNING id`, deviceID, kind, now).Scan(&id)
-		}
-		if err == pgx.ErrNoRows {
-			continue
-		}
-		if err != nil {
+	return observations
+}
+
+func reconcileVPNIncidents(ctx context.Context, deviceID, studentID uuid.UUID, h *VPNRecoveryHealth, now time.Time) error {
+	for _, observation := range vpnIncidentObservations(deviceID, studentID, h, now) {
+		if _, err := ObserveIncident(ctx, observation); err != nil {
 			return err
-		}
-		if state == 1 {
-			BroadcastAlert(ctx, studentID, id, deviceID, kind, 4, now)
-		} else {
-			broadcastAlertResolvedType(ctx, studentID, deviceID, id, kind, now)
 		}
 	}
 	return nil
+}
+
+func vpnMonitoringExpected(h ProtectionHealth) bool {
+	return h.VPNRecovery == nil || h.VPNRecovery.MonitoringExpected
 }

@@ -156,7 +156,6 @@ CREATE INDEX IF NOT EXISTS idx_mdm_commands_command_uuid       ON mdm_commands(c
      ADD COLUMN IF NOT EXISTS pending_credential_rotated_at TIMESTAMPTZ;
  ALTER TABLE ios_native_clients
      ADD COLUMN IF NOT EXISTS pending_credential_command_uuid UUID;`,
-	VPNResilienceSchema,
 }
 
 // MigrateSchema applies the Core-owned migration steps on the Vidi
@@ -180,6 +179,10 @@ func MigrateSchema(ctx context.Context) error {
 		return fmt.Errorf("begin schema migration: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// Serialize rolling Core startup before creating or checking the ledger.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(72420908)`); err != nil {
+		return fmt.Errorf("lock schema migration: %w", err)
+	}
 
 	if _, err := tx.Exec(ctx, `CREATE TABLE IF NOT EXISTS publish_schema_migrations (
 		name       TEXT PRIMARY KEY,
@@ -188,8 +191,23 @@ func MigrateSchema(ctx context.Context) error {
 		return fmt.Errorf("create migration ledger: %w", err)
 	}
 
-	for i, step := range schemaMigrations {
+	for i, step := range append(append([]string{}, schemaMigrations...), incidentSchema, incidentReviewSchema, iosComplianceSchema, iosComplianceObservationTimeSchema, VPNResilienceSchema) {
 		name := fmt.Sprintf("%03d_ios_mdm", i+1)
+		if i == len(schemaMigrations) {
+			name = "alerts_v2_20260908"
+		}
+		if i == len(schemaMigrations)+1 {
+			name = "alerts_v2_review_20260908"
+		}
+		if i == len(schemaMigrations)+2 {
+			name = "ios_app_compliance_20260908"
+		}
+		if i == len(schemaMigrations)+3 {
+			name = "ios_compliance_observation_time_20260909"
+		}
+		if i == len(schemaMigrations)+4 {
+			name = "android_vpn_resilience_20260909"
+		}
 		var exists string
 		if err := tx.QueryRow(ctx,
 			`SELECT name FROM publish_schema_migrations WHERE name = $1`, name,

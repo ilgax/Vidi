@@ -135,13 +135,15 @@ def test_dns_certificate_assertions_require_authenticated_proxy_provenance():
     )[0]
     mdm = proxy.split("    server_name mdm.umitylmz.com;", 1)[1]
 
-    assert "DNS_PROXY_AUTH_KEY: ${DNS_PROXY_AUTH_KEY:?DNS_PROXY_AUTH_KEY is required}" in dns
+    assert (
+        "DNS_PROXY_AUTH_KEY: ${DNS_PROXY_AUTH_KEY:?DNS_PROXY_AUTH_KEY is required}"
+        in dns
+    )
     assert "ports:" not in dns
-    assert "proxy_set_header X-Vidi-Proxy-Auth \"${DNS_PROXY_AUTH_KEY}\";" in mdm
+    assert 'proxy_set_header X-Vidi-Proxy-Auth "${DNS_PROXY_AUTH_KEY}";' in mdm
     assert 'proxy_set_header X-Vidi-Proxy-Auth "";' in panel
     assert 'proxy_set_header X-Vidi-Client-Cert "";' in panel
     assert "DNS_PROXY_AUTH_KEY=" in env_example
-
 
 
 def test_core_websocket_origin_contract_has_production_default_and_dev_override():
@@ -236,9 +238,7 @@ def test_certificate_sync_validates_key_pair_before_atomic_replacement_and_reloa
     assert 'tag_file=".deploy/image-tag.env"' in sync
     assert '--env-file "$tag_file"' in sync
     assert sync.index("nginx -t") < sync.index("nginx -s reload")
-    assert (
-        production_deploy.count("compose up --no-deps --force-recreate cert-init") == 2
-    )
+    assert production_deploy.count("initialize_service cert-init") == 2
     assert "bash -n services/proxy/cert-init.sh" in release_workflow
     assert "bash -n deploy/sync-proxy-certificates.sh" in release_workflow
     assert "deploy/sync-proxy-certificates.sh" in release_workflow
@@ -285,16 +285,45 @@ def test_production_rollback_downgrades_before_old_images_start():
     rollback = deploy.split("rollback() {", 1)[1].split("\n}\n", 1)[0]
 
     assert "previous_db_revision" in rollback
-    assert "alembic downgrade \"$previous_db_revision\"" in rollback
-    assert rollback.index("compose stop admin core dns mdm") < rollback.index(
-        "alembic downgrade"
-    )
+    assert 'alembic downgrade "$previous_db_revision"' in rollback
+    assert rollback.index(
+        "compose stop --timeout 30 admin core dns mdm"
+    ) < rollback.index("alembic downgrade")
     assert rollback.index("alembic downgrade") < rollback.index(
         "compose pull admin core dns mdm proxy backup"
     )
-    assert rollback.index("compose pull admin core dns mdm proxy backup") < rollback.index(
-        "compose up -d --remove-orphans --wait --wait-timeout 180"
+    assert rollback.index(
+        "compose pull admin core dns mdm proxy backup"
+    ) < rollback.index("health_gate")
+    assert rollback.index('"$rollback_compatible" != true') < rollback.index(
+        "alembic downgrade"
     )
+    assert rollback.index("initialize_service mdm-init") < rollback.index(
+        "start_writers"
+    )
+
+
+def test_compliance_deployment_contract_keeps_preflight_worker_free():
+    main = (REPO_ROOT / "services/core/main.go").read_text(encoding="utf-8")
+    dockerfile = (REPO_ROOT / "services/core/Dockerfile").read_text(encoding="utf-8")
+    apns = (REPO_ROOT / "services/core/internal/api/ios_native_apns.go").read_text(
+        encoding="utf-8"
+    )
+    assert main.index("api.ValidateIOSComplianceConfiguration()") < main.index(
+        "db.Init()"
+    )
+    assert main.index("api.ValidateIOSComplianceConfiguration()") < main.index(
+        "sentry.Init("
+    )
+    assert main.index("api.StartIOSComplianceWorker(bgCtx)") < main.index(
+        "api.StartNativeIOSPolicyNudges(bgCtx)"
+    )
+    assert "func init()" not in apns
+    assert 'io.vidi.compliance-deployment-contract="observation-v1"' in dockerfile
+    for workflow in (CI_WORKFLOW, RELEASE_WORKFLOW):
+        assert "bash scripts/tests/deploy-rollback-rehearsal.sh" in workflow.read_text(
+            encoding="utf-8"
+        )
 
 
 def test_proxy_overwrites_untrusted_forwarded_for_and_waits_for_core():
@@ -313,9 +342,9 @@ def test_proxy_overwrites_untrusted_forwarded_for_and_waits_for_core():
 def test_proxy_limits_lock_image_uploads_before_admin_parses_them():
     for proxy_path in (PROXY_CONFIG, DEV_PROXY_CONFIG):
         proxy = proxy_path.read_text(encoding="utf-8")
-        lock_image = proxy.split(
-            "location = /api/teacher/lock-image", 1
-        )[1].split("}", 1)[0]
+        lock_image = proxy.split("location = /api/teacher/lock-image", 1)[1].split(
+            "}", 1
+        )[0]
         assert "client_max_body_size 6m" in lock_image
         assert (
             "proxy_pass http://day2_admin" in lock_image
@@ -554,7 +583,7 @@ def test_proxy_routes_teacher_apis_to_their_owning_services():
     proxy = PROXY_CONFIG.read_text(encoding="utf-8")
 
     core_routes = proxy.split(
-        "location ~ ^/api/teacher/(devices|blocks|app-blocking|categories|alerts|maintenance|android-update-policy)(?:/|$)",
+        "location ~ ^/api/teacher/(devices|blocks|app-blocking|categories|incidents|system-incidents|alerts|maintenance|android-update-policy)(?:/|$)",
         1,
     )[1].split("}", 1)[0]
     admin_routes = proxy.split("location /api/teacher", 1)[1].split("}", 1)[0]
@@ -590,8 +619,7 @@ def test_proxy_template_rendering_has_a_bounded_readonly_runtime_contract():
     assert "read_only: true" in proxy_service
     assert "      - /tmp:size=32m,mode=1777\n" in proxy_service
     assert (
-        "      - /etc/nginx/conf.d:size=1m,mode=0755,uid=101,gid=101\n"
-        in proxy_service
+        "      - /etc/nginx/conf.d:size=1m,mode=0755,uid=101,gid=101\n" in proxy_service
     )
     assert "default.conf.template" in dockerfile
     assert "default.conf.template" in ci_dockerfile
@@ -601,8 +629,7 @@ def test_proxy_template_rendering_has_a_bounded_readonly_runtime_contract():
     assert "ci-dns-proxy-auth-key" not in proxy_config
     assert (
         'test: ["CMD-SHELL", "wget --spider -q '
-        'http://127.0.0.1:8080/healthz || exit 1"]'
-        in proxy_service
+        'http://127.0.0.1:8080/healthz || exit 1"]' in proxy_service
     )
 
 
@@ -1005,8 +1032,14 @@ def test_scheduled_backup_verification_resolves_a_pinned_tag_before_compose():
     assert "load-deployed-image-tag.sh" in watchdog
     assert 'docker compose --env-file "$VIDI_DEPLOYMENT_ENV_FILE"' in verify
     assert "--env-file .env" in watchdog
-    assert "Environment=VIDI_DEPLOYMENT_ENV_FILE=/opt/vidi/.deploy/image-tag.env" in verify_service
-    assert "Environment=VIDI_DEPLOYMENT_ENV_FILE=/opt/vidi/.deploy/image-tag.env" in watchdog_service
+    assert (
+        "Environment=VIDI_DEPLOYMENT_ENV_FILE=/opt/vidi/.deploy/image-tag.env"
+        in verify_service
+    )
+    assert (
+        "Environment=VIDI_DEPLOYMENT_ENV_FILE=/opt/vidi/.deploy/image-tag.env"
+        in watchdog_service
+    )
     assert "--env-file /opt/vidi/.deploy/image-tag.env" in verify_service
 
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -1020,22 +1053,37 @@ def test_scheduled_backup_verification_resolves_a_pinned_tag_before_compose():
         fake_bin.mkdir()
         fake_docker = fake_bin / "docker"
         fake_docker.write_text(
-            "#!/usr/bin/env bash\n"
-            "printf '%s\\n' \"$*\" >> \"$FAKE_DOCKER_LOG\"\n",
+            '#!/usr/bin/env bash\nprintf \'%s\\n\' "$*" >> "$FAKE_DOCKER_LOG"\n',
             encoding="utf-8",
         )
         fake_docker.chmod(0o755)
         env = os.environ.copy()
         env.update(
             {
-                "PATH": f"{fake_bin}:{env['PATH']}",
+                "PATH": f"{fake_bin}{os.pathsep}{env['PATH']}",
                 "FAKE_DOCKER_LOG": str(log_file),
                 "VIDI_DEPLOYMENT_ENV_FILE": str(tag_file),
                 "BACKUP_VERIFY_COMPOSE_FILE": str(compose_file),
             }
         )
+        bash_command = ["bash", str(BACKUP_VERIFY_SCRIPT)]
+        if os.name == "nt":
+            # Use Git Bash explicitly: Windows otherwise finds the WSL launcher
+            # before PATH. Convert only the disposable fake-bin path for MSYS.
+            git_bash = Path(os.environ["ProgramFiles"]) / "Git/bin/bash.exe"
+            bash_command = [
+                str(git_bash),
+                "-c",
+                (
+                    'export PATH="/usr/bin:/bin:$PATH"; '
+                    'export PATH="$(cygpath -u "$1"):$PATH"; exec bash "$2"'
+                ),
+                "--",
+                str(fake_bin),
+                str(BACKUP_VERIFY_SCRIPT),
+            ]
         result = subprocess.run(
-            ["bash", str(BACKUP_VERIFY_SCRIPT)],
+            bash_command,
             cwd=REPO_ROOT,
             env=env,
             capture_output=True,
@@ -1051,7 +1099,7 @@ def test_scheduled_backup_verification_resolves_a_pinned_tag_before_compose():
         bad_tag.write_text("VIDI_IMAGE_TAG=latest\n", encoding="utf-8")
         bad_env = {**env, "VIDI_DEPLOYMENT_ENV_FILE": str(bad_tag)}
         rejected = subprocess.run(
-            ["bash", str(BACKUP_VERIFY_SCRIPT)],
+            bash_command,
             cwd=REPO_ROOT,
             env=bad_env,
             capture_output=True,
@@ -1065,7 +1113,7 @@ def test_scheduled_backup_verification_resolves_a_pinned_tag_before_compose():
         missing_tag.write_text("OTHER=value\n", encoding="utf-8")
         missing_env = {**env, "VIDI_DEPLOYMENT_ENV_FILE": str(missing_tag)}
         missing = subprocess.run(
-            ["bash", str(BACKUP_VERIFY_SCRIPT)],
+            bash_command,
             cwd=REPO_ROOT,
             env=missing_env,
             capture_output=True,

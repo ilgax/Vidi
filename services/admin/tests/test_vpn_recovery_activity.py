@@ -24,3 +24,18 @@ def test_vpn_recovery_activity_distinguishes_receipt_and_final_result():
         item = _activity_from_http(event)
         assert item.type == f"vpn_restart_{status}"
         assert item.description == expected
+
+
+def test_vpn_recovery_table_remains_core_owned():
+    from types import SimpleNamespace
+
+    from app.core_owned_schema import include_object
+
+    table = SimpleNamespace(name="vpn_recovery_requests")
+    assert not include_object(table, table.name, "table", True, None)
+    assert not include_object(
+        SimpleNamespace(table=table), "status", "column", True, None
+    )
+    assert include_object(
+        SimpleNamespace(name="devices"), "devices", "table", True, None
+    )

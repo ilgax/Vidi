@@ -37,6 +37,36 @@ compose() {
   docker compose -f docker-compose.yml "$@"
 }
 
+# Foreground one-shot services need their exit status, not a transient Running
+# state from `up --wait`. Bound SQL/initialization and stop them on failure.
+initialize_service() {
+  timeout --signal=TERM --kill-after=10s 180s docker compose -f docker-compose.yml \
+    up --no-deps --force-recreate --abort-on-container-exit --exit-code-from "$1" "$1"
+}
+
+compatible_core_image() {
+  local contract
+  contract=$(docker image inspect --format \
+    '{{ index .Config.Labels "io.vidi.compliance-deployment-contract" }}' \
+    "ghcr.io/ilgax/vidi-core:$1") || return 1
+  [[ "$contract" == observation-v1 ]]
+}
+
+start_writers() {
+  compose up -d --no-deps --force-recreate --wait --wait-timeout 180 mdm || return $?
+  compose up -d --no-deps --force-recreate --wait --wait-timeout 180 core
+}
+
+health_gate() {
+  # Initializers have completed with writers stopped. Do not start them again
+  # through dependency traversal, or recreate PostgreSQL during an app release.
+  compose up -d --no-deps --remove-orphans --wait --wait-timeout 180 admin mdm core dns proxy
+}
+
+cutover_started=false
+rollback_compatible=false
+stage=preparation
+
 persist_image_tag() {
   local image_tag=$1
   local tag_file=.deploy/image-tag.env
@@ -166,9 +196,9 @@ cleanup_legacy_ios_dns_diagnostic() {
 }
 
 capture_failure_diagnostics() {
-  echo "Deployment health gate failed; collecting container diagnostics before rollback" >&2
+  echo "Deployment failed during $stage; collecting container diagnostics before rollback" >&2
   compose ps >&2 || true
-  for service in proxy dns core admin mdm; do
+  for service in proxy dns core admin mdm mdm-init cert-init; do
     echo "Recent logs for $service:" >&2
     compose logs --no-color --tail=150 "$service" >&2 || true
   done
@@ -180,6 +210,31 @@ rollback() {
 
   capture_failure_diagnostics
 
+  docker rm -f vidi-deploy-preflight >/dev/null 2>&1 || true
+  if [[ "$cutover_started" != true ]]; then
+    compose stop --timeout 30 cert-init || true
+    echo "Preparation failed; existing application writers were not stopped" >&2
+    exit "$failed_status"
+  fi
+
+  # Also stop a timed-out initializer: killing the Compose client alone does
+  # not guarantee that its container (or database session) has exited.
+  if ! compose stop --timeout 30 admin core dns mdm mdm-init cert-init; then
+    echo "Cannot stop cutover containers; manual recovery required" >&2
+    exit 70
+  fi
+  if [[ "$rollback_compatible" != true ]]; then
+    echo "Previous release has no verified observation-v1 compatibility contract; manual recovery required. Writers remain stopped; retain schema, keys, queues and the UTC clock marker. Deploy a corrected release using this script." >&2
+    exit 70
+  fi
+
+  rollback_failed() {
+    trap - ERR
+    compose stop --timeout 30 admin core dns mdm mdm-init cert-init || true
+    echo "Automatic rollback failed; manual recovery required. Writers remain stopped where possible; retain all data and keys." >&2
+    exit 70
+  }
+
   if [[ -n "$previous_release" ]]; then
     if [[ -n "$previous_db_revision" ]]; then
       local current_revision
@@ -189,7 +244,6 @@ rollback() {
         exit 70
       fi
       if [[ "$current_revision" != "$previous_db_revision" ]]; then
-        compose stop admin core dns mdm || true
         echo "Restoring database schema revision $previous_db_revision" >&2
         if ! compose run --rm --no-deps admin alembic downgrade "$previous_db_revision"; then
           echo "Database downgrade failed; refusing to start older application images" >&2
@@ -198,15 +252,28 @@ rollback() {
       fi
     fi
 
+    # Complete/repair the NEW initializer with writers still stopped. Never
+    # reapply an older view or relax the UTC role default on rollback.
+    if ! initialize_service mdm-init; then
+      compose stop --timeout 30 mdm-init || true
+      echo "NanoMDM contract initialization failed during rollback; manual recovery required" >&2
+      exit 70
+    fi
+
     echo "Deployment failed; restoring $previous_release" >&2
     export VIDI_IMAGE_TAG="${previous_release#v}"
-    compose config --quiet
-    compose pull admin core dns mdm proxy backup
-    compose up --no-deps --force-recreate cert-init
-    compose up -d --remove-orphans --wait --wait-timeout 180
-    persist_image_tag "$VIDI_IMAGE_TAG"
-    persist_db_revision "$previous_db_revision"
-    persist_active_release "$previous_release"
+    # ERR traps do not re-enter while handling ERR. Check each rollback step
+    # explicitly, including functions, so a second failure also stops writers.
+    compose config --quiet || rollback_failed
+    compose pull admin core dns mdm proxy backup || rollback_failed
+    initialize_service cert-init || rollback_failed
+    compose up -d --no-deps --force-recreate --wait --wait-timeout 180 admin || rollback_failed
+    start_writers || rollback_failed
+    health_gate || rollback_failed
+    persist_image_tag "$VIDI_IMAGE_TAG" || rollback_failed
+    persist_db_revision "$previous_db_revision" || rollback_failed
+    persist_active_release "$previous_release" || rollback_failed
+    rm -f .deploy/recovery-required || rollback_failed
   else
     rm -f .deploy/active-release
     echo "Deployment failed before a tagged release was active; existing containers were left unchanged where possible" >&2
@@ -217,6 +284,7 @@ rollback() {
 
 # docker/metadata-action publishes semver tags without the leading v.
 export VIDI_IMAGE_TAG="${release#v}"
+command -v timeout >/dev/null
 compose config --quiet
 
 if [[ -n "$previous_release" ]]; then
@@ -233,8 +301,45 @@ trap rollback ERR
 
 # Do not pull the database image during an application release.
 compose pull admin core dns mdm proxy backup
-compose up --no-deps --force-recreate cert-init
-compose up -d --remove-orphans --wait --wait-timeout 180
+if ! compatible_core_image "$VIDI_IMAGE_TAG"; then
+  echo "Target Core lacks the required observation-v1 deployment contract; refusing to start it" >&2
+  exit 70
+fi
+timeout --signal=TERM --kill-after=10s 60s docker compose -f docker-compose.yml \
+  run --rm --no-deps --name vidi-deploy-preflight core ./vidi-core --compliance-preflight
+
+if [[ -n "$previous_release" ]]; then
+  # A tag/version guess cannot prove that a previous projector is safe. Probe
+  # image metadata only; never execute an unmarked old binary as a preflight.
+  if docker pull "ghcr.io/ilgax/vidi-core:${previous_release#v}" \
+    && compatible_core_image "${previous_release#v}"; then
+    rollback_compatible=true
+  else
+    echo "Previous Core is unmarked/unavailable; a cutover failure will require manual recovery" >&2
+  fi
+fi
+initialize_service cert-init
+# Keep a running database untouched; a first installation needs a provisioned
+# local database image. Application releases never pull/update that image.
+compose up -d --no-deps --no-recreate --pull never --wait --wait-timeout 180 postgres
+
+# Every deployment, including retries, uses the same writer/session boundary.
+# This marker also makes an interrupted/manual-recovery cutover visible without
+# changing the last successful image-tag or database-revision receipts.
+printf '%s\n' "$release" >.deploy/recovery-required
+cutover_started=true
+stage=writer-shutdown
+compose stop --timeout 30 core mdm
+stage=admin-migration
+compose up -d --no-deps --force-recreate --wait --wait-timeout 180 admin
+stage=mdm-init
+initialize_service mdm-init
+stage=mdm-health
+compose up -d --no-deps --force-recreate --wait --wait-timeout 180 mdm
+stage=core-health
+compose up -d --no-deps --force-recreate --wait --wait-timeout 180 core
+stage=stack-health
+health_gate
 
 # The standard 443 proxy now owns Apple DNS diagnostics. Remove the temporary
 # sidecar/files only after the replacement stack has passed its health gate.
@@ -247,5 +352,6 @@ persist_db_revision "$deployed_db_revision"
 # soon as systemd activates it can now derive the correct backup manifest release.
 persist_active_release "$release"
 install_backup_runtime
+rm -f .deploy/recovery-required
 trap - ERR
 echo "Vidi $release is healthy."

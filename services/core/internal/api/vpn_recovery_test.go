@@ -53,7 +53,7 @@ func TestVPNReportRejectsUnsignedDeviceIdentity(t *testing.T) {
 
 func TestVPNHealthObservationValidationAndBounds(t *testing.T) {
 	yes, no, verified := true, false, int64(1000)
-	base := VPNRecoveryHealth{CapabilityVersion: 2, Consent: "granted", ServicePresent: true, TunnelActive: true,
+	base := VPNRecoveryHealth{CapabilityVersion: 2, Consent: "granted", ServicePresent: true, TunnelActive: true, ObservationAvailable: true,
 		AlwaysOnState: "enabled", AlwaysOnLastVerified: &yes, LockdownLastVerified: &no, VerifiedAtMS: &verified, ObservedAtMS: 1001}
 	for _, state := range []string{"enabled", "disabled", "not_currently_verified", "unsupported"} {
 		h := base
@@ -67,6 +67,7 @@ func TestVPNHealthObservationValidationAndBounds(t *testing.T) {
 	}
 	for _, mutate := range []func(*VPNRecoveryHealth){
 		func(h *VPNRecoveryHealth) { h.ServicePresent = false },
+		func(h *VPNRecoveryHealth) { h.ObservationAvailable = false },
 		func(h *VPNRecoveryHealth) { h.TunnelActive = false },
 		func(h *VPNRecoveryHealth) { h.ObservedAtMS = 400_000 },
 		func(h *VPNRecoveryHealth) { h.VerifiedAtMS = nil },
@@ -120,5 +121,33 @@ func TestVPNTransientLossDoesNotPageButConsentAndSustainedLossDo(t *testing.T) {
 	h.VPNRecovery.MonitoringExpected = false
 	if protectionNeedsAttention(h) {
 		t.Fatal("authorized stop ignored")
+	}
+}
+
+func TestVPNIncidentPolicyUsesConservativeEvidence(t *testing.T) {
+	device, student := uuid.New(), uuid.New()
+	now := time.Now()
+	if len(vpnIncidentObservations(device, student, nil, now)) != 0 {
+		t.Fatal("old client fabricated VPN evidence")
+	}
+	h := &VPNRecoveryHealth{MonitoringExpected: true, Consent: "unknown", AlwaysOnState: "not_currently_verified"}
+	observations := vpnIncidentObservations(device, student, h, now)
+	if len(observations) != 1 || !observations[0].Healthy {
+		t.Fatal("unknown consent/Always-on created a problem")
+	}
+	h.RepeatedInterruptions, h.Consent, h.AlwaysOnState = true, "required", "disabled"
+	for _, o := range vpnIncidentObservations(device, student, h, now) {
+		c := incidentCatalog[o.Type]
+		severity, attention := incidentDecision(c, 0, o.Impacted, o.Confirmed, 1)
+		if o.Healthy || o.Confirmed || c.Tamper || c.Push || severity != "warning" || !attention {
+			t.Fatalf("unsafe or non-actionable VPN incident: %+v %+v", o, c)
+		}
+	}
+	h.MonitoringExpected = false
+	if len(vpnIncidentObservations(device, student, h, now)) != 0 || vpnMonitoringExpected(ProtectionHealth{VPNRecovery: h}) {
+		t.Fatal("authorized stop treated as protection loss")
+	}
+	if !vpnMonitoringExpected(ProtectionHealth{}) {
+		t.Fatal("legacy monitoring expectation changed")
 	}
 }

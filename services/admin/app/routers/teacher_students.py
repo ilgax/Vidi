@@ -106,8 +106,6 @@ async def _mark_student_devices_removed(
                 (
                     "silent",
                     "protection_degraded",
-                    "vpn_repeated_interruptions",
-                    "vpn_always_on_disabled",
                     "offline",
                     "vpn_suspected",
                     "android_user_switch",
@@ -117,6 +115,9 @@ async def _mark_student_devices_removed(
         .values(resolved_at=func.now())
     )
     device_alerts = (
+        # Rolling compatibility only: Core's incident_control cutover installs
+        # a database fence that makes legacy INSERT/UPDATE statements no-ops.
+        # The incident worker observes the canonical removed_at state instead.
         select(
             func.gen_random_uuid(),
             Device.id,
@@ -339,9 +340,7 @@ async def purge_student(
             {"student_id": str(student_id)},
         )
         await session.execute(
-            delete(ScreenTimeRequest).where(
-                ScreenTimeRequest.requested_by == student_id
-            )
+            delete(ScreenTimeRequest).where(ScreenTimeRequest.requested_by == student_id)
         )
         await session.execute(delete(Device).where(Device.student_id == student_id))
 
@@ -349,9 +348,7 @@ async def purge_student(
         # through a device cascade. These are all test/student data, while the
         # creator teacher remains untouched.
         await session.execute(delete(Schedule).where(Schedule.student_id == student_id))
-        await session.execute(
-            delete(BlockRule).where(BlockRule.student_id == student_id)
-        )
+        await session.execute(delete(BlockRule).where(BlockRule.student_id == student_id))
         await session.execute(
             delete(CategoryPolicy).where(CategoryPolicy.student_id == student_id)
         )

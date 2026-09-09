@@ -1,16 +1,21 @@
-# Vidi iOS Client Architecture (MDM baseline and native-enforcement preparation)
+# Vidi iOS Client Architecture (profile-only MDM and app compliance)
 
 Vidi's production iOS enrollment remains server-driven: the existing
 `.mobileconfig`, MDM device record, NanoMDM, and server-side reconciliation
 are authoritative. This change does **not** add a second enrollment flow or
 replace the bootstrap profile.
 
-An `ios/` Swift source skeleton now prepares a native Family Controls /
-ManagedSettings enforcement app. It was created on Windows, has no Xcode
-project or build result, and is not an App Store-ready client. Its Apple API,
-entitlement, and real-device enforcement validation remain macOS/Xcode work;
-see §11. Until that validation and provisioning are complete, nothing new runs
-on a student's device outside the existing MDM/APNs machinery.
+The supported workflow requires no native Vidi app. Automated filtered
+**App compliance** checks use MDM and the real Alerts v2 incident lifecycle.
+iOS detects reported installed prohibited apps; it does not prevent launches
+or establish usage. See [App compliance](ios-app-compliance.md) for scheduling,
+visibility, deployment, secret controls and real-iPad acceptance.
+
+The native Swift/Xcode companion and its macOS CI job have been retired and
+removed. Profile-based enrollment continues through MDM/APNs. Server-side
+native APIs, credential handling and stored state remain for compatibility
+with historical installations; their descriptions below do not imply that
+this repository builds or distributes a native app. See §11.
 
 The current production client baseline consists of:
 
@@ -239,13 +244,14 @@ command-result plist), `ids.id`, `udid` and `enrollment_id`. Vidi:
 2. correlates by `command_uuid`,
 3. parses the raw payload plist for Status / QueryResponses / ProfileList /
    InstalledApplicationList / ErrorChain; follow-up dispatch comes from the
-   persisted command row's `request_type`, not a response `RequestType` key,
+   persisted command row's purpose/scope and `request_type`, not a response `RequestType` key,
 4. persists the outcome (`Acknowledged` → acknowledged + profile-presence
    update; `Error` → failed with the first error description; `NotNow` →
    not_now, never success; `CommandFormatError` and unknown/Idle statuses →
    terminal failure),
-5. runs follow-up inventory/profile reconciliation in a deliberately
-   short-lived background task so the webhook reply is never blocked,
+5. persists compliance source evidence transactionally before returning, then
+   projects it durably through Alerts v2; manual inventory/profile follow-up
+   retains its existing short-lived background reconciliation,
 6. keeps raw payload storage bounded and does not log payload contents.
 
 The `status` field in the pinned event schema is the **device-reported MDM
@@ -271,7 +277,7 @@ and only pressing **Check Again / Fix Issue** creates a repair job:
 1. `POST /fix-issue/api/jobs` (token-authenticated) creates the job.
 2. Vidi requests `ProfileList`; minimal `DeviceInformation` is requested only
    when the inventory is older than 24 hours. InstalledApplicationList stays
-   on-demand only.
+   on-demand only for full inventory; automatic filtered compliance is separate.
 3. the job polls until the acknowledging webhook re-evaluates the device's
    profile state,
 4. the page polls `GET /fix-issue/api/jobs/{id}` every 1.5 s and stops after
@@ -322,17 +328,16 @@ The device detail response carries an `ios` object with:
 - `profiles` (desired-profile reconciliation state per identifier:
   current/missing/outdated/unknown),
 - `inventory_timestamp`, `installed_apps_timestamp`.
-- `native_app_state` (installed/configured/unknown), Family Controls status,
-  enforcement state, applied and desired app-policy revisions, last native
-  contact, and an APNs-registration boolean. These are device-scoped status
-  fields, not a credential or APNs delivery claim.
+- App compliance is read separately at `GET /api/teacher/devices/{id}/ios/compliance`,
+  with source timestamps, per-app observations and freshness. Dormant native
+  telemetry is not a required health dimension.
 
 Actions (teacher-owned, via the existing ownership checks):
 
 - `POST /api/teacher/devices/{id}/ios/refresh` — ProfileList (+
   DeviceInformation when stale),
-- `POST /api/teacher/devices/{id}/ios/apps/refresh` — InstalledApplicationList
-  (on demand only),
+- `POST /api/teacher/devices/{id}/ios/apps/refresh` — full InstalledApplicationList
+  (on demand only; separate from automatic filtered compliance),
 - `POST /api/teacher/devices/{id}/ios/reconcile` — re-evaluate desired
   profiles and enqueue installs,
 - `GET /api/teacher/devices/{id}/ios/apps` — stored app inventory (never
@@ -348,60 +353,19 @@ Actions (teacher-owned, via the existing ownership checks):
 
 Teachers cannot submit arbitrary MDM plists or profiles.
 
-## 11. Native Family Controls / ManagedSettings preparation
+## 11. Retired native companion
 
-The native source skeleton is under `ios/Vidi`. It separates managed
-configuration reading, Keychain credential storage, the native Core API client,
-Family Controls authorization, ManagedSettings enforcement, and policy
-reconciliation. Core is still authoritative for per-device policy; the native
-API authenticates with the MDM-delivered per-device bearer capability, never
-with `device_id` alone.
+The native client source, Xcode project, entitlements, privacy manifest and
+native unit tests formerly under `ios/` have been removed. CI no longer has a
+native iOS scope or macOS build/test job. There is no native release or
+provisioning checklist to complete from this repository.
 
-The first native phase exposes only `always_block` and `temporary_block` for
-iOS bundle IDs. Daily allowance, weekly allowance, and curfew stay Android
-only until the future DeviceActivity capability is independently designed and
-validated. Android policy and telemetry behavior are unchanged.
-
-Native installation is opt-in: Core requires both `IOS_NATIVE_APP_STORE_ID`
-and `IOS_NATIVE_APP_BUNDLE_ID`, validates those values, delivers only fixed
-managed configuration keys (`device_id`, `server_url`, `native_credential`),
-and refuses arbitrary plist content. Credential rotation uses the staged
-lifecycle in §5.1: the current hash stays valid until the app proves possession
-of the pending value, and only the immediately previous hash remains valid for
-the short Core-controlled grace period. A removed device fails native
-authentication even if it still holds a copied capability.
-
-The Swift client reconciles policy on initial launch, on return to foreground,
-and on manual refresh (APNs remains a future nudge, never the only path to
-convergence). Reconciliation is single-flight (no duplicate concurrent runs)
-and never prompts for Family Controls authorization automatically — that stays
-an explicit user action. A missing managed configuration (before the first MDM
-ApplicationConfiguration delivery) is surfaced as state, not a crash.
-
-There is an explicit feasibility boundary: MDM inventory provides bundle IDs,
-whereas Family Controls / ManagedSettings can use opaque application tokens.
-Vidi does not fake a conversion, use a private API, or state that enforcement
-works before Xcode validation confirms a supported entitlement-compatible
-resolution path. The `ApplicationTokenResolving` abstraction in the Swift
-skeleton is a **temporary feasibility boundary**, not a production mechanism:
-the macOS/Xcode phase will investigate Apple's public APIs resembling
-`Application(bundleIdentifier:)` with
-`ManagedSettingsStore.application.blockedApplications` instead of token-based
-shields, and `ApplicationTokenResolving` may be removed once that path is
-verified against the actual SDK. The skeleton reports this condition as
-`unavailable` rather than claiming policy is active. Core stores APNs
-registration data only; it does not provision or send APNs notifications in
-this phase.
-
-Required macOS/Xcode acceptance before enabling production installation:
-
-1. create the app target and provisioning configuration for iOS/iPadOS 16+;
-2. validate Family Controls authorization and the public bundle-ID/token path
-   on a real enrolled device;
-3. prove ManagedSettings applies and clears shields for the selected policy;
-4. verify managed configuration delivery, Keychain rotation, status/ack,
-   startup/foreground reconciliation, and the fallback without APNs;
-5. separately provision APNs before any push delivery is implemented.
+Existing Core compatibility routes, native credential lifecycle and redaction,
+APNs registration/provider handling, and historical database rows are retained.
+Removing the client does not rotate credentials, change enrollment generations,
+remove MDM profiles or alter managed DNS. Leave the optional native application
+settings blank for profile-only enrollment. The security and storage contracts
+above document retained server behavior, not current native app availability.
 
 ## 12. Manual first-enrollment test
 
@@ -442,7 +406,10 @@ or use the development setup with the development CA).
 
 ## 13. Environment
 
-`.env` additions used by the iOS client:
+Deployment configuration used by the iOS client:
+
+- `IOS_COMPLIANCE_KEYS`, `IOS_COMPLIANCE_ACTIVE_KEY` — required server-side
+  recoverable encryption keyring; see the [rollout guide](ios-app-compliance.md).
 
 - `MDM_PUSH_TOPIC` — required for the enrollment profile to be served.
 - `NANOMDM_API_URL`, `NANOMDM_API_KEY` — NanoMDM management API (server-side
@@ -452,7 +419,7 @@ or use the development setup with the development CA).
   `https://panel.umitylmz.com`; set to the dev gateway URL in development so
   the Fix Issue URL points at the local stack.
 - `IOS_NATIVE_APP_STORE_ID`, `IOS_NATIVE_APP_BUNDLE_ID` (optional, together)
-  — enable only after the native App Store app and its MDM installation
-  contract are ready; leaving both blank keeps existing enrollment unchanged.
+  — retained for historical native installations; leave both blank for
+  profile-only enrollment. The native client is retired.
 - `IOS_NATIVE_API_BASE` (optional) — public HTTPS Core API base placed in the
   app's managed configuration; defaults to `MDM_SERVER_URL` when omitted.

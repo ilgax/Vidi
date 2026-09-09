@@ -215,28 +215,10 @@
       </section>
 
       <!-- Unresolved alerts stay near the top so operational problems are visible first. -->
-      <section v-if="alerts.length" class="rounded-md border border-rose-200 bg-rose-50/70 p-3 dark:border-rose-800/30 dark:bg-rose-900/10">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h2 class="compact-heading text-rose-700 dark:text-rose-300">{{ $t('device_detail.alerts.title') }}</h2>
-          <RouterLink to="/alerts" class="text-xs font-semibold text-rose-700 underline decoration-dotted underline-offset-2 hover:text-rose-900 dark:text-rose-300 dark:hover:text-rose-100">{{ $t('device_detail.alerts.view_all') }}</RouterLink>
-        </div>
-        <div class="mt-2 divide-y divide-rose-200/70 dark:divide-rose-800/30">
-          <div v-for="a in alerts" :key="a.id" class="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-            <div class="flex flex-wrap items-center gap-2">
-              <span :class="alertTypeBadge(a.type)">{{ alertTypeLabel(a.type) }}</span>
-              <span class="rounded-full border border-rose-100 bg-white px-2 py-0.5 text-xs font-medium text-rose-500/80 dark:border-rose-800/50 dark:bg-slate-800 dark:text-rose-400/70">{{ $t('device_detail.alerts.score', { score: a.score }) }}</span>
-            </div>
-            <div class="flex flex-wrap justify-end gap-1.5">
-              <button @click="acknowledgeAlert(a.id)" class="rounded border border-rose-200 bg-white px-2.5 py-1 text-xs font-semibold text-rose-600 transition-colors hover:text-rose-800 dark:border-rose-800/50 dark:bg-slate-800 dark:text-rose-400 dark:hover:text-rose-300">{{ $t('device_detail.alerts.acknowledge') }}</button>
-              <button v-if="device.platform === 'android' && ['protection_degraded', 'vpn_repeated_interruptions'].includes(a.type)" class="btn-secondary text-xs" @click="vpnRecoveryPanel?.restart()">{{ $t('vpn_recovery.restart') }}</button>
-              <button @click="resolveAlert(a.id)" :disabled="actingAlertId === a.id" class="rounded border border-rose-200 bg-white px-2.5 py-1 text-xs font-semibold text-rose-600 transition-colors hover:text-rose-800 dark:border-rose-800/50 dark:bg-slate-800 dark:text-rose-400 dark:hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-50">{{ $t('alerts.actions.resolve') }}</button>
-            </div>
-          </div>
-        </div>
-      </section>
+      <IncidentSummary :device-id="id" />
 
       <!-- Android protection health -->
-      <VpnRecoveryPanel v-if="device.platform === 'android' && device.enrollment_status === 'enrolled'" ref="vpnRecoveryPanel" :device-id="device.id" :health="device.protection_health?.vpn_recovery" :reported-at="device.protection_health_reported_at" :dev="isDev" />
+      <VpnRecoveryPanel v-if="device.platform === 'android' && device.enrollment_status === 'enrolled'" :device-id="device.id" :health="device.protection_health?.vpn_recovery" :reported-at="device.protection_health_reported_at" :dev="isDev" />
       <section
         v-if="device.platform === 'android'"
         class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
@@ -530,35 +512,9 @@
               {{ $t('device_detail.ios.private_relay_last_detected', { time: fmtDate(device.last_private_relay_attempt_at) }) }}
             </p>
           </div>
-          <div class="rounded-md border px-4 py-3">
-            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.native_app') }}</p>
-            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ $t(`device_detail.ios.native_app_states.${device.ios?.native_app_state || 'unknown'}`) }}</p>
-          </div>
-          <div class="rounded-md border px-4 py-3">
-            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.family_controls') }}</p>
-            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ $t(`device_detail.ios.family_controls_states.${device.ios?.family_controls || 'unknown'}`) }}</p>
-          </div>
-          <div class="rounded-md border px-4 py-3">
-            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.enforcement') }}</p>
-            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ $t(`device_detail.ios.enforcement_states.${device.ios?.enforcement || 'unknown'}`) }}</p>
-          </div>
-          <div class="rounded-md border px-4 py-3">
-            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.applied_policy_revision') }}</p>
-            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ device.ios?.applied_policy_revision ?? 0 }}</p>
-          </div>
-          <div class="rounded-md border px-4 py-3">
-            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.desired_policy_revision') }}</p>
-            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ device.ios?.desired_policy_revision ?? 0 }}</p>
-          </div>
-          <div class="rounded-md border px-4 py-3">
-            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.last_native_contact') }}</p>
-            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100" :title="timestampTitle(device.ios?.last_native_contact)">{{ fmtRelative(device.ios?.last_native_contact) }}</p>
-          </div>
-          <div class="rounded-md border px-4 py-3">
-            <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.apns_registration') }}</p>
-            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ $t(`device_detail.ios.apns_states.${device.ios?.apns_registered ? 'registered' : 'unregistered'}`) }}</p>
-          </div>
         </div>
+
+        <IOSCompliancePanel :key="device.id" :device-id="device.id" />
 
         <div class="space-y-2">
           <p class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('device_detail.ios.profiles_title') }}</p>
@@ -705,6 +661,7 @@
 </template>
 
 <script setup lang="ts">
+import IncidentSummary from '../components/IncidentSummary.vue'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -727,6 +684,7 @@ import { useWsStore } from '../stores/ws'
 import { useAuthStore } from '../stores/auth'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
+import IOSCompliancePanel from '../components/IOSCompliancePanel.vue'
 import { iosBatteryPercentage } from '../iosFormatting'
 import { deviceDisplayName } from '../deviceDisplay'
 import {
@@ -850,7 +808,6 @@ const alerts = ref<Alert[]>([])
 const userSwitchHistory = ref<UserSwitchHistory | null>(null)
 const userSwitchLoading = ref(false)
 const userSwitchError = ref(false)
-const actingAlertId = ref<string | null>(null)
 const dnsLogs = ref<DNSLog[]>([])
 const dnsCursor = ref<number | null>(null)
 const dnsLogsExpanded = ref(false)
@@ -864,7 +821,6 @@ const screenTimeRequestFailed = ref(false)
 const screenTimeAutoRefreshAttempted = ref(false)
 const selectedScreenTimeChartId = ref<string | null>(null)
 const purging = ref(false)
-const vpnRecoveryPanel = ref<InstanceType<typeof VpnRecoveryPanel> | null>(null)
 
 const locking = ref(false)
 const uploadingLockImage = ref(false)
@@ -1276,10 +1232,6 @@ function clearScreenTimeChartSelection(): void {
   selectedScreenTimeChartId.value = null
 }
 
-function alertTypeLabel(type: string): string {
-  return t(`alerts.types.${type}`, type.replaceAll('_', ' '))
-}
-
 async function lockDevice() {
   if (!device.value) return
   if (!(await confirm.show(t('device_detail.script.confirm_lock'), 'Lock'))) return
@@ -1507,7 +1459,7 @@ async function load() {
   try {
     const [devRes, alertRes, statsRes] = await Promise.all([
       api.get(`/teacher/devices/${id}`),
-      api.get('/teacher/alerts'),
+      Promise.resolve({data:{data:[]}}),
       api.get(`/teacher/dns-stats?device_id=${id}`),
     ])
 
@@ -1593,28 +1545,6 @@ async function loadMoreDns() {
   }
 }
 
-async function acknowledgeAlert(alertId: string) {
-  try {
-    await api.put(`/teacher/alerts/${alertId}`, { acknowledged: true })
-    alerts.value = alerts.value.filter(a => a.id !== alertId)
-  } catch (e: any) {
-    toast.add(t('device_detail.script.err_ack'))
-  }
-}
-
-async function resolveAlert(alertId: string) {
-  if (!(await confirm.show(t('alerts.script.confirm_resolve')))) return
-  actingAlertId.value = alertId
-  try {
-    await api.put(`/teacher/alerts/${alertId}`, { resolved_at: new Date().toISOString() })
-    alerts.value = alerts.value.filter(a => a.id !== alertId)
-  } catch {
-    toast.add(t('alerts.script.err_resolve'))
-  } finally {
-    actingAlertId.value = null
-  }
-}
-
 function fmtDate(iso: string): string {
   return new Date(iso).toLocaleString()
 }
@@ -1631,17 +1561,6 @@ function dnsStatusBadge(status: string): string {
 
 function dnsStatusLabel(status: string): string {
   return t(`app.dns_status.${status}`, status)
-}
-
-function alertTypeBadge(type: string): string {
-  const map: Record<string, string> = {
-    vpn_suspected: 'badge-red',
-    silent: 'badge-yellow',
-    removed: 'badge-gray',
-    protection_degraded: 'badge-red',
-    android_user_switch: 'badge-yellow',
-  }
-  return map[type] ?? 'badge-gray'
 }
 
 function ipTypeLabel(ipType: string | null): string {

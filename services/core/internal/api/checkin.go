@@ -160,10 +160,10 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "protection health update unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		broadcastDeviceHealth(r.Context(), studentID, deviceID, *req.ProtectionHealth, now)
-		if err := reconcileVPNIncidents(r.Context(), deviceID, studentID, req.ProtectionHealth.VPNRecovery, now); err != nil {
-			slog.Warn("VPN incident reconciliation deferred", "device_id", deviceID, "err", err)
+		if incidentsActive.Load() {
+			observeProtectionIncidents(r.Context(), deviceID, studentID, *req.ProtectionHealth)
 		}
+		broadcastDeviceHealth(r.Context(), studentID, deviceID, *req.ProtectionHealth, now)
 		if change.createdAlertID != nil {
 			BroadcastAlert(
 				r.Context(), studentID, *change.createdAlertID, deviceID,
@@ -277,6 +277,9 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
+	if incidentsActive.Load() {
+		vpnSuspected = false
+	}
 	data := map[string]interface{}{
 		"status":             enrollmentStatus,
 		"enrollment_status":  enrollmentStatus,

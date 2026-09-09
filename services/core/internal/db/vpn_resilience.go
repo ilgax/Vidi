@@ -14,6 +14,4 @@ const VPNResilienceSchema = `CREATE TABLE IF NOT EXISTS vpn_recovery_requests (
         CHECK ((completed_at IS NULL) = (status IN ('requested', 'received', 'recovering')))
     );
     CREATE UNIQUE INDEX IF NOT EXISTS uq_vpn_recovery_pending_device ON vpn_recovery_requests(device_id) WHERE completed_at IS NULL;
-    CREATE INDEX IF NOT EXISTS ix_vpn_recovery_device_requested ON vpn_recovery_requests(device_id, requested_at DESC);
-    CREATE UNIQUE INDEX IF NOT EXISTS uq_vpn_resilience_incident ON alerts(device_id, type)
-        WHERE resolved_at IS NULL AND type IN ('vpn_repeated_interruptions', 'vpn_always_on_disabled');`
+    CREATE INDEX IF NOT EXISTS ix_vpn_recovery_device_requested ON vpn_recovery_requests(device_id, requested_at DESC);`

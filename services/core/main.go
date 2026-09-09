@@ -60,6 +60,19 @@ func validateRequiredSecret(name, value string) error {
 }
 
 func main() {
+	// Deployment validation must not initialize databases, telemetry or workers.
+	if len(os.Args) > 1 {
+		if len(os.Args) != 2 || os.Args[1] != "--compliance-preflight" {
+			fmt.Fprintln(os.Stderr, "unsupported command")
+			os.Exit(64)
+		}
+		if err := api.ValidateIOSComplianceConfiguration(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("iOS compliance encryption configuration is valid")
+		return
+	}
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
 
@@ -113,6 +126,18 @@ func main() {
 	// Background workers context
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 
+	if err := api.ActivateIncidents(bgCtx); err != nil {
+		slog.Error("incident cutover failed", "err", err)
+		os.Exit(1)
+	}
+	api.StartIncidentWorker(bgCtx)
+	if err := api.StartIOSComplianceWorker(bgCtx); err != nil {
+		slog.Error("iOS app compliance startup failed", "err", err)
+		os.Exit(1)
+	}
+	if err := api.StartNativeIOSPolicyNudges(bgCtx); err != nil {
+		slog.Warn("native iOS APNs policy nudges disabled by invalid configuration", "err", err)
+	}
 	monitor.Start(bgCtx)
 	intel.StartCleanup(bgCtx)
 	api.StartIntegrityCleanup(bgCtx.Done())
@@ -126,14 +151,16 @@ func main() {
 	// Per-client rate limiting. Enroll is unauthenticated (token is the
 	// credential) so it is keyed on the client IP; authenticated endpoints
 	// are keyed on the device ID so a single stolen token cannot flood.
-	enrollLimiter := api.NewIPRateLimiter(30, 60)       // 30 req/s burst 60 per source IP
-	deviceLimiter := api.NewDeviceRateLimiter(120, 300) // 120 req/s burst 300 per device ID
-	nativeLimiter := api.NewIPRateLimiter(30, 60)       // native credential/IP bucket
+	enrollLimiter := api.NewIPRateLimiter(30, 60)           // 30 req/s burst 60 per source IP
+	deviceLimiter := api.NewDeviceRateLimiter(120, 300)     // 120 req/s burst 300 per device ID
+	nativeLimiter := api.NewIPRateLimiter(30, 60)           // native credential/IP bucket
+	complianceSecretLimiter := api.NewIPRateLimiter(0.1, 3) // six/minute, burst three per authenticated actor
 
 	// Periodically evict idle limiter keys to bound memory.
 	api.StartRateLimitPruning(enrollLimiter, 5*time.Minute, bgCtx.Done())
 	api.StartRateLimitPruning(deviceLimiter, 5*time.Minute, bgCtx.Done())
 	api.StartRateLimitPruning(nativeLimiter, 5*time.Minute, bgCtx.Done())
+	api.StartRateLimitPruning(complianceSecretLimiter, 5*time.Minute, bgCtx.Done())
 
 	r := chi.NewRouter()
 
@@ -188,6 +215,8 @@ func main() {
 		r.Post("/api/teacher/devices/{id}/ios/reconcile", api.HandleTeacherReconcileIOSProfiles)
 		r.Get("/api/teacher/devices/{id}/ios/apps", api.HandleTeacherListIOSApps)
 		r.Post("/api/teacher/devices/{id}/ios/native-app/install", api.HandleTeacherInstallIOSNativeApp)
+		r.Get("/api/teacher/devices/{id}/ios/compliance", api.HandleIOSCompliance)
+		r.Post("/api/teacher/devices/{id}/ios/compliance/secret", api.WithRateLimit(api.RateLimitIOSComplianceSecret(complianceSecretLimiter), api.HandleIOSComplianceSecret))
 		r.Post("/api/teacher/devices/{id}/ios/native-app/rotate-credential", api.HandleTeacherRotateIOSNativeCredential)
 		r.Get("/api/teacher/devices/{id}/screen-time", api.HandleTeacherGetScreenTime)
 		r.Post("/api/teacher/devices/{id}/screen-time/requests", api.HandleTeacherCreateScreenTimeRequest)
@@ -207,6 +236,20 @@ func main() {
 		r.Put("/api/teacher/categories/{category}", api.HandleTeacherUpdateCategory)
 
 		// Alerts
+		r.Get("/api/teacher/incidents", api.HandleIncidentList)
+		r.Get("/api/teacher/incidents/counts", api.HandleIncidentCounts)
+		r.Get("/api/teacher/incidents/catalog", api.HandleIncidentCatalog)
+		r.Get("/api/teacher/incidents/legacy", api.HandleLegacyIncidentHistory)
+		r.Put("/api/teacher/incidents/locale", api.HandleIncidentLocale)
+		r.Get("/api/teacher/incidents/preferences/{type}", api.HandleIncidentPreference)
+		r.Put("/api/teacher/incidents/preferences/{type}", api.HandleIncidentPreference)
+		r.Put("/api/teacher/incidents/mutes/{id}", api.HandleIncidentMute)
+		r.Delete("/api/teacher/incidents/mutes/{id}", api.HandleIncidentMute)
+		r.Get("/api/teacher/incidents/{id}", api.HandleIncidentDetail)
+		r.Post("/api/teacher/incidents/{id}/acknowledge", api.HandleIncidentAcknowledge)
+		r.Get("/api/teacher/system-incidents", api.HandleIncidentList)
+		r.Get("/api/teacher/system-incidents/{id}", api.HandleIncidentDetail)
+		r.Post("/api/teacher/system-incidents/{id}/acknowledge", api.HandleIncidentAcknowledge)
 		r.Get("/api/teacher/alerts", api.HandleTeacherListAlerts)
 		r.Put("/api/teacher/alerts/{id}", api.HandleTeacherUpdateAlert)
 

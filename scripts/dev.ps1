@@ -133,6 +133,12 @@ function Initialize-Environment {
         Set-MissingEnvValue $name (New-HexSecret)
     }
 
+    $complianceEntropy = New-Object byte[] 32
+    [System.Security.Cryptography.RandomNumberGenerator]::Fill($complianceEntropy)
+    $complianceKey = [Convert]::ToBase64String($complianceEntropy)
+    Set-MissingEnvValue "IOS_COMPLIANCE_KEYS" ('{"v1":"' + $complianceKey + '"}')
+    Set-MissingEnvValue "IOS_COMPLIANCE_ACTIVE_KEY" "v1"
+
     $localValues = [ordered]@{
         POSTGRES_DB = "vidi"
         POSTGRES_USER = "vidi"

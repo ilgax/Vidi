@@ -166,34 +166,7 @@
         </div>
       </section>
 
-      <div v-if="alerts.length > 0" class="table-wrapper">
-        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
-          <h3 class="text-sm font-semibold text-slate-800 dark:text-slate-200">{{ $t('home.alerts.title') }}</h3>
-          <RouterLink to="/alerts" class="text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300">{{ $t('home.alerts.view_all') }}</RouterLink>
-        </div>
-        <div class="overflow-x-auto">
-          <table class="w-full min-w-[36rem] text-sm">
-            <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
-              <tr v-for="alert in alerts.slice(0, 5)" :key="alert.id" class="hover:bg-slate-50 dark:hover:bg-slate-800/30">
-                <td class="px-5 py-3">
-                  <RouterLink :to="`/students/${deviceMap.get(alert.device_id)?.student_id}`" class="font-medium text-slate-900 hover:text-blue-600 dark:text-slate-100 dark:hover:text-blue-400">{{ studentNameForDevice(alert.device_id) }}</RouterLink>
-                </td>
-                <td class="px-5 py-3 text-slate-500 dark:text-slate-400">{{ deviceMap.get(alert.device_id)?.name ?? $t('home.script.unknown_device') }}</td>
-                <td class="px-5 py-3"><span :class="typeBadge(alert.type)">{{ alertTypeLabel(alert.type) }}</span></td>
-                <td class="px-5 py-3">
-                  <UserSwitchStatusBadge
-                    v-if="alert.type === 'android_user_switch'"
-                    :summary="userSwitchSummaries[alert.device_id] ?? null"
-                    :loading="userSwitchLoading[alert.device_id] ?? false"
-                  />
-                  <span v-else class="text-xs text-slate-400 dark:text-slate-500">{{ $t('user_switch.not_available') }}</span>
-                </td>
-                <td class="px-5 py-3 text-right text-xs text-slate-400 dark:text-slate-500">{{ fmtDate(alert.triggered_at) }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <IncidentSummary  />
 
       <div class="table-wrapper flex flex-col">
         <div class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
@@ -279,6 +252,7 @@
 </template>
 
 <script setup lang="ts">
+import IncidentSummary from '../components/IncidentSummary.vue'
 import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import api from '../api'
@@ -288,7 +262,6 @@ import {useToast} from '../composables/useToast'
 import {useConfirm} from '../composables/useConfirm'
 import DnsActivityArea from '../components/charts/DnsActivityArea.vue'
 import DnsBreakdownBarList from '../components/charts/DnsBreakdownBarList.vue'
-import UserSwitchStatusBadge from '../components/UserSwitchStatusBadge.vue'
 import {
   applyLiveDnsLog,
   DNS_LIVE_BUFFER_LIMIT,
@@ -349,6 +322,7 @@ const loading = ref(true)
 const studentCount = ref(0)
 const deviceCount = ref(0)
 const alertCount = ref(0)
+async function refreshIncidentCount() { try { alertCount.value = (await api.get('/teacher/incidents/counts')).data.data.teacher } catch { /* Keep the last known count. */ } }
 const alerts = ref<Alert[]>([])
 const deviceMap = ref<Map<string, Device>>(new Map())
 const studentMap = ref<Map<string, Student>>(new Map())
@@ -535,7 +509,7 @@ function handleWsAlert(data: unknown) {
   const alert = data as Alert
   if (!alerts.value.find((item) => item.id === alert.id)) {
     alerts.value.unshift(alert)
-    alertCount.value = alerts.value.length
+    void refreshIncidentCount()
     if (alert.type === 'android_user_switch') void fetchUserSwitchSummary(alert.device_id, true)
   }
 }
@@ -543,7 +517,7 @@ function handleWsAlert(data: unknown) {
 function handleWsAlertResolved(data: unknown) {
   const resolved = data as {id: string}
   alerts.value = alerts.value.filter((alert) => alert.id !== resolved.id)
-  alertCount.value = alerts.value.length
+  void refreshIncidentCount()
 }
 
 function handleWsUserSwitch(data: unknown) {
@@ -659,28 +633,8 @@ function studentNameForDevice(deviceId: string): string {
   return student.name ?? student.surname ?? t('home.script.none')
 }
 
-function fmtDate(iso: string): string {
-  return new Date(iso).toLocaleString()
-}
-
 function fmtTime(iso: string): string {
   return new Date(iso).toLocaleTimeString()
-}
-
-function typeBadge(type: string): string {
-  const base = 'inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium'
-  const map: Record<string, string> = {
-    vpn_suspected: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/30 dark:text-rose-300',
-    silent: 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-300',
-    removed: 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300',
-    protection_degraded: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/30 dark:text-rose-300',
-    android_user_switch: 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-300',
-  }
-  return `${base} ${map[type] ?? map.removed}`
-}
-
-function alertTypeLabel(type: string): string {
-  return t(`alerts.types.${type}`, type.replaceAll('_', ' '))
 }
 
 function loadVisibleUserSwitchSummaries(alertsToCheck: Alert[]): void {
@@ -727,12 +681,14 @@ wsStore.on('alert_resolved', handleWsAlertResolved)
 wsStore.on('android_user_switch', handleWsUserSwitch)
 
 onMounted(async () => {
+  void refreshIncidentCount()
+  wsStore.on('incident_updated', refreshIncidentCount)
   dnsRefreshTimer = setInterval(() => void refreshDnsAnalytics(), 60_000)
   try {
     const [studentsResponse, devicesResponse, alertsResponse, statsResponse, maintenanceResponse, logsResponse] = await Promise.all([
       api.get('/teacher/students'),
       api.get('/teacher/devices'),
-      api.get('/teacher/alerts'),
+      Promise.resolve({data:{data:[]}}),
       api.get('/teacher/dns-stats', {params: {window: dnsWindow.value, top_n: 10}}),
       isDev.value ? api.get('/teacher/maintenance') : Promise.resolve({data: {data: {enabled: false}}}),
       api.get('/teacher/dns-logs', {params: {limit: DNS_LIVE_BUFFER_LIMIT}}),
@@ -746,7 +702,7 @@ onMounted(async () => {
     studentMap.value = new Map(students.map((student) => [student.id, student]))
 
     alerts.value = alertsResponse.data.data as Alert[]
-    alertCount.value = alerts.value.length
+    void refreshIncidentCount()
     loadVisibleUserSwitchSummaries(alerts.value.slice(0, 5))
     dnsSnapshot.value = reconcileDnsSnapshot(normalizeDnsStats(statsResponse.data?.data, dnsWindow.value))
 
@@ -766,6 +722,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  wsStore.off('incident_updated', refreshIncidentCount)
   wsStore.off('dns_log', handleWsMessage)
   wsStore.off('alert', handleWsAlert)
   wsStore.off('alert_resolved', handleWsAlertResolved)

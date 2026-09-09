@@ -13,11 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"core/internal/db"
-	"core/internal/security"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"core/internal/db"
+	"core/internal/security"
 )
 
 func TestVPNRecoveryPostgresLifecycle(t *testing.T) {
@@ -182,48 +183,70 @@ func TestVPNRecoveryPostgresLifecycle(t *testing.T) {
 		t.Fatal("stale command delivered", err)
 	}
 
-	// One repeated-interruption incident, no incident for a single outage, unknown is not disabled.
-	health := &VPNRecoveryHealth{MonitoringExpected: true, AlwaysOnState: "not_currently_verified"}
-	for range 3 {
-		if err := reconcileVPNIncidents(ctx, device, student, health, time.Now()); err != nil {
+}
+
+func TestVPNResilienceIncidentsPostgres(t *testing.T) {
+	f := newIncidentFixture(t)
+	now := time.Now().UTC()
+	health := &VPNRecoveryHealth{MonitoringExpected: true, Consent: "unknown", AlwaysOnState: "not_currently_verified"}
+	observe := func() {
+		t.Helper()
+		if err := reconcileVPNIncidents(f.ctx, f.device, f.student, health, now); err != nil {
 			t.Fatal(err)
 		}
+		now = now.Add(time.Second)
 	}
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM alerts`).Scan(&count); err != nil || count != 0 {
-		t.Fatalf("noisy isolated outage: %d %v", count, err)
+	for range 3 {
+		observe()
+	}
+	if f.count(t, "SELECT count(*) FROM incidents") != 0 {
+		t.Fatal("isolated loss created a noisy incident")
 	}
 	health.RepeatedInterruptions = true
 	for range 3 {
-		if err := reconcileVPNIncidents(ctx, device, student, health, time.Now()); err != nil {
-			t.Fatal(err)
-		}
+		observe()
 	}
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM alerts WHERE resolved_at IS NULL`).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("duplicate incidents: %d %v", count, err)
+	if f.count(t, "SELECT count(*) FROM incidents WHERE resolved_at IS NULL") != 1 {
+		t.Fatal("duplicate repeated-interruption incident")
 	}
+	if f.count(t, "SELECT count(*) FROM incidents WHERE type='vpn_repeated_interruptions' AND requires_attention AND NOT confirmed") != 1 {
+		t.Fatal("repeated loss must require attention without tamper claim")
+	}
+	// Brief reconnect retains the device's repeated flag and therefore the same open episode.
+	health.TunnelActive = true
+	observe()
+	if f.count(t, "SELECT count(*) FROM incidents WHERE resolved_at IS NOT NULL") != 0 {
+		t.Fatal("brief reconnect cleared episode")
+	}
+	now = now.Add(10 * time.Minute)
 	health.RepeatedInterruptions = false
-	if err := reconcileVPNIncidents(ctx, device, student, health, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM alerts WHERE resolved_at IS NOT NULL`).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("episode not resolved: %d %v", count, err)
+	observe()
+	if f.count(t, "SELECT count(*) FROM incidents WHERE resolved_at IS NOT NULL") != 1 {
+		t.Fatal("stable episode not resolved")
 	}
 	health.AlwaysOnState = "disabled"
-	if err := reconcileVPNIncidents(ctx, device, student, health, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	observe()
 	health.AlwaysOnState = "not_currently_verified"
-	if err := reconcileVPNIncidents(ctx, device, student, health, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM alerts WHERE resolved_at IS NULL`).Scan(&count); err != nil || count != 1 {
-		t.Fatal("unknown observation resolved confirmed setup issue", err)
+	observe()
+	if f.count(t, "SELECT count(*) FROM incidents WHERE type='vpn_always_on_disabled' AND resolved_at IS NULL") != 1 {
+		t.Fatal("unknown cleared confirmed setup problem")
 	}
 	health.AlwaysOnState = "enabled"
-	if err := reconcileVPNIncidents(ctx, device, student, health, time.Now()); err != nil {
-		t.Fatal(err)
+	observe()
+	if f.count(t, "SELECT count(*) FROM incidents WHERE resolved_at IS NULL") != 0 {
+		t.Fatal("enabled did not resolve setup incident")
 	}
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM alerts WHERE resolved_at IS NULL`).Scan(&count); err != nil || count != 0 {
-		t.Fatal("enabled observation did not resolve", err)
+	health.Consent = "required"
+	observe()
+	if f.count(t, "SELECT count(*) FROM incidents WHERE type='vpn_consent_required' AND requires_attention AND NOT confirmed") != 1 {
+		t.Fatal("missing actionable consent incident")
+	}
+	health.Consent = "granted"
+	observe()
+	if f.count(t, "SELECT count(*) FROM incidents WHERE resolved_at IS NULL") != 0 {
+		t.Fatal("consent repair not resolved")
+	}
+	if f.count(t, "SELECT count(*) FROM alerts") != 0 || f.count(t, "SELECT count(*) FROM incident_deliveries") != 0 {
+		t.Fatal("VPN health wrote legacy alerts or noisy pushes")
 	}
 }

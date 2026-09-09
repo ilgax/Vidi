@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"core/internal/fcm"
 	"core/internal/intel"
 
 	"github.com/google/uuid"
@@ -75,6 +74,9 @@ func envInt(key string, def int) int {
 }
 
 func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, ipInfo *intel.IPInfo) (int, error) {
+	if incidentsActive.Load() {
+		return 0, nil
+	} // IP reputation alone is not proof of protection removal.
 	// Skip all scoring if dev mode is active for this device.
 	if IsDevMode(deviceID) {
 		slog.Debug("scoring: dev mode active, skipping", "device_id", deviceID)
@@ -167,6 +169,9 @@ func ScoreCheckin(ctx context.Context, deviceID uuid.UUID, studentID uuid.UUID, 
 // intelligence has confirmed that the current address adds no network-risk
 // score. Enrollment and legacy device columns are never mutated here.
 func recoverVPNDevice(ctx context.Context, deviceID, studentID uuid.UUID) {
+	if incidentsActive.Load() {
+		return
+	}
 	var alertID uuid.UUID
 	now := time.Now()
 	err := dbForContext(ctx).QueryRow(ctx,
@@ -185,6 +190,9 @@ func recoverVPNDevice(ctx context.Context, deviceID, studentID uuid.UUID) {
 // activity returns, allowing a later silence period to create a new alert.
 // It never mutates devices.status.
 func recoverSilentDevice(ctx context.Context, deviceID, studentID uuid.UUID) {
+	if incidentsActive.Load() {
+		return
+	}
 	var alertID uuid.UUID
 	now := time.Now()
 	err := dbForContext(ctx).QueryRow(ctx,
@@ -200,24 +208,27 @@ func recoverSilentDevice(ctx context.Context, deviceID, studentID uuid.UUID) {
 }
 
 func isStudentInActiveHours(ctx context.Context, studentID uuid.UUID) (bool, error) {
+	return isStudentInActiveHoursAt(ctx, studentID, time.Now())
+}
+
+func isStudentInActiveHoursAt(ctx context.Context, studentID uuid.UUID, now time.Time) (bool, error) {
 	// Query schedules for this student
-	rows, err := dbForContext(ctx).Query(ctx, "SELECT days_of_week, start_time, end_time, timezone FROM schedules WHERE student_id = $1", studentID)
+	rows, err := dbForContext(ctx).Query(ctx, "SELECT days_of_week, date '2000-01-01' + start_time, date '2000-01-01' + end_time, timezone FROM schedules WHERE student_id = $1", studentID)
 	if err != nil {
 		return false, err
 	}
 	defer rows.Close()
 
-	now := time.Now()
 	hasSchedules := false
 
 	for rows.Next() {
 		hasSchedules = true
 		var days []int32
-		var startTime, endTime time.Time // pgx maps Time to time.Time (base date 0001-01-01)
+		var startTime, endTime time.Time // Timestamp anchors preserve time-of-day while supporting pgx's time.Time codec.
 		var tzStr string
 
 		if err := rows.Scan(&days, &startTime, &endTime, &tzStr); err != nil {
-			continue
+			return false, err
 		}
 
 		// Load timezone
@@ -317,6 +328,9 @@ func hasUnresolvedAlert(ctx context.Context, deviceID uuid.UUID) (bool, error) {
 }
 
 func BroadcastAlert(ctx context.Context, studentID, alertID, deviceID uuid.UUID, alertType string, score int, now time.Time) {
+	if incidentsActive.Load() {
+		return
+	}
 	// 1. Find the active teacher (created_by of the student). Soft-deleted
 	// teachers remain in users to preserve student history, but are inactive.
 	var teacherID uuid.UUID
@@ -350,45 +364,7 @@ func BroadcastAlert(ctx context.Context, studentID, alertID, deviceID uuid.UUID,
 	// 3. Send to WebSocket Hub
 	GlobalHub.Broadcast(teacherID.String(), MustMarshal(payload))
 
-	// 4. Trigger FCM push for high-score alerts
-	if score >= fcmThreshold {
-		teacherFcmTokens := loadTeacherFCMTokens(ctx, teacherID)
-		if len(teacherFcmTokens) == 0 {
-			return
-		}
-		alertNames := map[string]string{
-			"vpn_suspected": "VPN Şüphesi",
-			"silent":        "Sessizlik",
-			"removed":       "Kaldırıldı",
-			"offline":       "Çevrimdışı",
-		}
-		alertName := alertType
-		if n, ok := alertNames[alertType]; ok {
-			alertName = n
-		}
-
-		var deviceName string
-		_ = dbForContext(ctx).QueryRow(ctx,
-			"SELECT COALESCE(name, '') FROM devices WHERE id = $1", deviceID,
-		).Scan(&deviceName)
-		if deviceName == "" {
-			deviceName = deviceID.String()
-		}
-
-		for _, token := range teacherFcmTokens {
-			token := token
-			SafeGo(func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				defer cancel()
-				fcm.SendPushWithData(ctx,
-					token,
-					"Vidi — Yüksek Risk Uyarısı",
-					fmt.Sprintf("%s isimli cihaz %d puan aldı (%s)", deviceName, score, alertName),
-					map[string]string{"recipient_user_id": teacherID.String()},
-				)
-			})
-		}
-	}
+	// Legacy rows never generate visible pushes after the incident cutover.
 }
 
 func loadTeacherFCMTokens(ctx context.Context, teacherID uuid.UUID) []string {

@@ -1,3 +1,4 @@
+from fnmatch import fnmatchcase
 from pathlib import Path
 from unittest import TestCase
 
@@ -14,6 +15,20 @@ def _section(text: str, start: str, end: str | None = None) -> str:
 
 
 class WorkflowContractTests(TestCase):
+    def test_retired_native_client_has_no_ci_job_or_scope(self):
+        self.assertFalse((REPO_ROOT / "ios").exists())
+        for retired in (
+            "ios-check:",
+            "ios/**",
+            "FILTER_IOS",
+            "outputs.ios",
+            "xcodebuild",
+            "macos-",
+        ):
+            self.assertNotIn(retired, CI)
+        dispatch = _section(CI, "  workflow_dispatch:\n", "\n\nconcurrency:")
+        self.assertNotIn("          - ios\n", dispatch)
+
     def test_ci_exposes_granular_component_scopes(self):
         for scope in (
             "core",
@@ -22,7 +37,6 @@ class WorkflowContractTests(TestCase):
             "admin",
             "dashboard",
             "android",
-            "ios",
             "backup",
             "operations",
             "ci",
@@ -44,7 +58,9 @@ class WorkflowContractTests(TestCase):
         self.assertNotIn("services/core/**", dns)
         self.assertNotIn("services/mdm/**", dns)
 
-    def test_race_suites_are_full_verification_only_in_ci_and_mandatory_in_release(self):
+    def test_race_suites_are_full_verification_only_in_ci_and_mandatory_in_release(
+        self,
+    ):
         self.assertIn("Race test Core for full verification", CI)
         self.assertIn("Race test DNS for full verification", CI)
         self.assertEqual(CI.count("go test -race ./..."), 2)
@@ -63,8 +79,68 @@ class WorkflowContractTests(TestCase):
         admin = _section(CI, "  admin-check:\n", "  dashboard-check:\n")
         self.assertEqual(admin.count("actions/checkout@v6"), 1)
         self.assertEqual(admin.count("pip install"), 1)
+        self.assertEqual(CI.count("python -m pytest"), 1)
+        self.assertIn("python -m pytest tests/", admin)
         for command in ("python -m pytest", "ruff check .", "mypy app/"):
             self.assertIn(command, admin)
+
+    def test_deployment_contracts_use_existing_admin_scope(self):
+        self.assertFalse(
+            (REPO_ROOT / ".github/workflows/deployment-contracts.yml").exists()
+        )
+        self.assertNotIn("admin-deployment-contracts", CI)
+        for scope in ("deployment", "contracts"):
+            self.assertNotIn(f"{scope}:", CI)
+            self.assertNotIn(f"outputs.{scope}", CI)
+            self.assertNotIn(f"          - {scope}\n", CI)
+
+        admin_filter = _section(CI, "            admin:\n", "            dashboard:\n")
+        patterns = [
+            line.strip().removeprefix("- ").strip("'")
+            for line in admin_filter.splitlines()
+            if line.strip().startswith("- ")
+        ]
+        self.assertEqual(
+            set(patterns),
+            {
+                "services/admin/**",
+                "pyproject.toml",
+                ".pre-commit-config.yaml",
+                "deploy/**",
+                "scripts/**",
+                "docker-compose.yml",
+                "docker-compose.dev.yml",
+                ".github/workflows/**",
+            },
+        )
+        for path in (
+            "deploy/production/deploy.sh",
+            "scripts/tests/deploy-rollback-rehearsal.sh",
+            "docker-compose.yml",
+            "docker-compose.dev.yml",
+            ".github/workflows/release.yml",
+            "services/admin/app/main.py",
+            "services/admin/tests/test_deployment_security.py",
+            "services/admin/tests/test_workflow_contract.py",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(any(fnmatchcase(path, pattern) for pattern in patterns))
+        for path in (
+            "services/core/main.go",
+            "services/dns/main.go",
+            "services/mdm/init-db.sh",
+            "services/proxy/vidi.conf",
+            "dashboard/src/main.ts",
+            "android/app/build.gradle.kts",
+            "docs/README.md",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(any(fnmatchcase(path, pattern) for pattern in patterns))
+
+        self.assertIn('[[ "$FILTER_ADMIN" == true ]] && set_scope admin', CI)
+        admin = _section(CI, "  admin-check:\n", "  dashboard-check:\n")
+        self.assertIn("needs: changes", admin)
+        self.assertIn("needs.changes.outputs.admin == 'true'", admin)
 
     def test_dashboard_artifact_is_only_uploaded_for_proxy_consumer(self):
         dashboard = _section(CI, "  dashboard-check:\n", "  android-verify:\n")
@@ -76,7 +152,9 @@ class WorkflowContractTests(TestCase):
         self.assertNotIn("npm ci", proxy)
 
     def test_image_filters_are_service_specific(self):
-        core_image = _section(CI, "            core-image:\n", "            dns-image:\n")
+        core_image = _section(
+            CI, "            core-image:\n", "            dns-image:\n"
+        )
         dns_image = _section(CI, "            dns-image:\n", "            mdm-image:\n")
         self.assertIn("services/core/Dockerfile", core_image)
         self.assertIn("services/core/go.mod", core_image)
@@ -123,13 +201,16 @@ class WorkflowContractTests(TestCase):
             "admin",
             "dashboard",
             "android",
-            "ios",
             "operations",
             "full",
         ):
             self.assertIn(f"          - {scope}", dispatch)
-        resolver = _section(CI, "          if [[ \"$EVENT_NAME\" == \"workflow_dispatch\" ]]", "  core-test:")
-        self.assertIn("case \"$DISPATCH_SCOPE\"", resolver)
+        resolver = _section(
+            CI,
+            '          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]',
+            "  core-test:",
+        )
+        self.assertIn('case "$DISPATCH_SCOPE"', resolver)
         self.assertIn("full)", resolver)
         self.assertNotIn('set_scope "core"\n                set_scope "dns"', resolver)
 
@@ -146,7 +227,6 @@ class WorkflowContractTests(TestCase):
             "admin-check",
             "dashboard-check",
             "android-verify",
-            "ios-check",
             "operations-check",
             "backup-check",
             "backup-lint",
@@ -160,18 +240,20 @@ class WorkflowContractTests(TestCase):
             "admin-check": "vidi-medium",
             "dashboard-check": "vidi-medium",
             "android-verify": "vidi-heavy",
-            "ios-check": "macos-26",
             "operations-check": "vidi-light",
             "backup-check": "vidi-medium",
             "backup-lint": "vidi-light",
         }
         for index, job in enumerate(job_order):
-            next_job = job_order[index + 1] if index + 1 < len(job_order) else "docker-build-core"
+            next_job = (
+                job_order[index + 1]
+                if index + 1 < len(job_order)
+                else "docker-build-core"
+            )
             section = _section(CI, f"  {job}:\n", f"\n  {next_job}:")
             self.assertIn(checkout_ref, section)
             self.assertIn(f"runs-on: {expected_runners[job]}", section)
-            if job != "ios-check":
-                self.assertNotIn("ubuntu-24.04", section)
+            self.assertNotIn("ubuntu-24.04", section)
 
         for job in (
             "core",
@@ -181,14 +263,22 @@ class WorkflowContractTests(TestCase):
             "proxy",
             "backup",
         ):
-            section = _section(CI, f"  docker-build-{job}:\n", "\n  docker-build-" if job != "backup" else None)
+            section = _section(
+                CI,
+                f"  docker-build-{job}:\n",
+                "\n  docker-build-" if job != "backup" else None,
+            )
             self.assertIn("github.event_name != 'pull_request'", section)
             self.assertIn("github.event_name != 'pull_request_target'", section)
             self.assertIn(checkout_ref, section)
             self.assertIn("self-hosted", section)
 
-        self.assertNotIn("github.event_name == 'pull_request_target' && 'ubuntu-24.04'", CI)
-        self.assertNotIn("github.event_name == 'pull_request_target' && '' || secrets.", CI)
+        self.assertNotIn(
+            "github.event_name == 'pull_request_target' && 'ubuntu-24.04'", CI
+        )
+        self.assertNotIn(
+            "github.event_name == 'pull_request_target' && '' || secrets.", CI
+        )
         self.assertIn("Prepare Firebase Android config for an untrusted PR", CI)
         self.assertIn("if: ${{ github.event_name != 'pull_request_target' }}", CI)
 
@@ -210,7 +300,9 @@ class WorkflowContractTests(TestCase):
             self.assertIn(f"needs.{dependency}.result == 'success'", section)
 
     def test_release_keeps_complete_images_and_production_gates(self):
-        release_matrix = _section(RELEASE, "  release:\n", "  publish-github-release:\n")
+        release_matrix = _section(
+            RELEASE, "  release:\n", "  publish-github-release:\n"
+        )
         for service in ("admin", "core", "dns", "mdm", "proxy", "backup"):
             self.assertIn(f"name: {service}", release_matrix)
 
@@ -227,9 +319,7 @@ class WorkflowContractTests(TestCase):
         finalizer = _section(
             RELEASE, "  finalize-production-release:\n", "  production-smoke:\n"
         )
-        smoke = _section(
-            RELEASE, "  production-smoke:\n", "  signed-apk-acceptance:\n"
-        )
+        smoke = _section(RELEASE, "  production-smoke:\n", "  signed-apk-acceptance:\n")
         signed_acceptance = _section(
             RELEASE, "  signed-apk-acceptance:\n", "  publish-github-release:\n"
         )

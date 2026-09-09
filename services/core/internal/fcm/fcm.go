@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 
 	firebase "firebase.google.com/go"
 	"firebase.google.com/go/messaging"
+	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 	"google.golang.org/api/option"
 )
@@ -87,7 +89,7 @@ func ensureClient() *messaging.Client {
 		app, err := firebase.NewApp(
 			ctx,
 			firebaseConfig,
-			option.WithTokenSource(config.TokenSource(ctx)),
+			option.WithHTTPClient(&http.Client{Transport: incidentEvidenceTransport{base: &oauth2.Transport{Source: config.TokenSource(ctx), Base: http.DefaultTransport}}}),
 		)
 		if err != nil {
 			slog.Error("fcm: failed to create Firebase app", "err", err)
@@ -158,6 +160,27 @@ func SendSilent(ctx context.Context, token string, data map[string]string) {
 		return
 	}
 	slog.Debug("fcm: silent push sent", "message_id", resp)
+}
+
+// SendIncidentPush returns provider errors to the durable incident outbox.
+func SendIncidentPush(ctx context.Context, token, title, body string, data map[string]string, tag string) error {
+	c := ensureClient()
+	if c == nil {
+		return ErrMessagingUnavailable
+	}
+	evidence := &incidentTokenEvidence{}
+	ctx = context.WithValue(ctx, incidentEvidenceKey{}, evidence)
+	_, err := c.Send(ctx, &messaging.Message{
+		Token: token, Data: data,
+		Notification: &messaging.Notification{Title: title, Body: body},
+		Webpush:      &messaging.WebpushConfig{Notification: &messaging.WebpushNotification{Tag: tag}},
+	})
+	// v3 maps generic NOT_FOUND and explicit UNREGISTERED to the same helper.
+	// Only a token-specific FcmError establishes that this registration is unusable.
+	if messaging.IsRegistrationTokenNotRegistered(err) && !evidence.unregistered {
+		return &incidentClassifiedError{kind: IncidentProviderConfiguration, err: err}
+	}
+	return err
 }
 
 func commandMessage(token string, data map[string]string) *messaging.Message {
