@@ -193,3 +193,72 @@ unchanged by the merge. Post-merge verification passed:
 
 These checks used only disposable PostgreSQL. The deployment and live-device
 limitations above remain unchanged; neither branch operation deployed software.
+
+## Automated deployment ordering and crypto update (2026-09-09)
+
+This separate correction starts from merged master `6e3bd0b`. It automates the
+writer/session boundary described in the production runbook and updates
+`golang.org/x/crypto` to `v0.55.0` in Core and DNS. Go's module graph also requires
+`x/net v0.57.0`, `x/sync v0.22.0`, `x/sys v0.47.0` and `x/text v0.41.0`.
+No new migration, encryption value, schema reset or native client is introduced.
+
+The real deployment script runs under the existing fake Docker rehearsal, now
+with stateful writer/initializer/health checks: 20 scenarios pass twice. These
+include preparation failure without writer shutdown, each cutover failure,
+compatible rollback, rejection of unmarked targets/previous images, failure
+during rollback, first install, and repeat deployment preserving an existing
+clock. A separate Go subprocess regression exercises the actual main preflight
+with ten valid/invalid key configurations and no database/telemetry setup; all
+ten cases also pass with `-count=3`. The native APNs worker starts from normal
+main startup so the preflight cannot start it through package initialization.
+
+Commands run from the repository root (Bash checks used Git Bash on Windows):
+
+```bash
+bash -n deploy/production/deploy.sh services/mdm/init-db.sh scripts/tests/deploy-rollback-rehearsal.sh scripts/tests/deploy-android-policy-rehearsal.sh
+shellcheck deploy/production/deploy.sh scripts/tests/deploy-rollback-rehearsal.sh scripts/tests/deploy-android-policy-rehearsal.sh
+bash scripts/tests/deploy-rollback-rehearsal.sh # twice: all 20 scenarios pass
+bash scripts/tests/deploy-android-policy-rehearsal.sh
+docker compose config --quiet
+git diff --check
+```
+
+ShellCheck was v0.11.0; Compose was v2.37.1. Configuration validation used an
+isolated Docker configuration directory, an empty test `.env` and test-only
+environment values. Android deployment/backup-helper assertions pass. The
+existing CI and release operations jobs already execute both rehearsals.
+
+From both `services/core` and `services/dns`, `go test ./...`, `go vet ./...` and
+the CI-pinned `golangci-lint run --timeout=3m` pass using Go 1.26.3 and
+golangci-lint v2.12.2 (zero issues in both modules). Windows checkout line
+endings were normalized locally for lint, without unrelated Git changes.
+DNS's existing public DoH canary tests required network
+access on rerun; no production Vidi endpoint was contacted. From Core:
+
+```bash
+go test . -run '^TestCompliancePreflightProcess$' -count=3
+go test -tags=integration ./internal/api -run '^Test(DNSLogPostgresActivityPersistence|EnrollPostgresHistoryPreserved|IncidentsPostgres.*)$' -count=1
+go test -tags=integration ./internal/db -run '^TestIOSComplianceMigrationPostgres$' -count=1
+go test -tags=integration ./internal/api -run '^TestIncidentsPostgres(MDMSystemAggregate.*|IOSCompliance(RecoveredReceiptAge|RecentReceiptAndDuplicateOrder|RecoveryNewHourlyObligation|UntrustedReceiptTimes|APNs.*|MonitoringCatchup))$' -count=3
+```
+
+All pass. `VIDI_TEST_POSTGRES_URL` referenced only the disposable loopback
+PostgreSQL 16.4 test cluster, including the actual pinned NanoMDM schema/view
+regressions. The API suite took 215 seconds; the repeated review-sensitive suite
+took 94 seconds. From `services/admin`:
+
+```bash
+python -m pytest tests/test_deployment_security.py tests/test_workflow_contract.py tests/test_ios_compliance_models.py -q
+ruff check .
+mypy app
+```
+
+60 tests pass (two dependency deprecation warnings); Ruff passes and mypy reports
+no issues in 57 files. The affected shell test now explicitly uses Git Bash on
+Windows and a platform-correct PATH separator. No dashboard/Android application
+code changed, so their full builds were not rerun. Full TimescaleDB application
+deployment, production rollout/rollback, live APNs and real-iPad validation were
+not performed. Before the next tag, provision/retain the production keyring and
+verified backup, ensure GNU timeout is installed, and plan manual recovery when
+the previous release predates the compatibility label. Use the updated release
+script and images together; do not bypass the new cutover with plain Compose.

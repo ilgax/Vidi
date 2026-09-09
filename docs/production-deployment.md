@@ -32,7 +32,7 @@ The deploy user needs permission to pull the private GHCR packages. Log in once 
 docker login ghcr.io
 ```
 
-The server needs Docker Engine, Docker Compose v2 with `docker compose up --wait`, Bash, and `flock` (normally provided by `util-linux`). GitHub Actions uploads `docker-compose.yml` and the deployment script for every release.
+The server needs Docker Engine, Docker Compose v2 with `docker compose up --wait`, Bash, GNU `timeout` (coreutils), and `flock` (normally provided by `util-linux`). GitHub Actions uploads `docker-compose.yml` and the deployment script for every release. A first installation must provision the PostgreSQL image locally; application releases use `--pull never --no-recreate` for PostgreSQL.
 
 Generate `DNS_PROXY_AUTH_KEY` once with `openssl rand -hex 32` and store it only
 in `/opt/vidi/.env`. Compose injects the same high-entropy value into nginx and
@@ -125,7 +125,71 @@ publicly unhealthy version cannot become the Android latest policy value.
 
 pre-deploy backup: before approving `production`, create and verify a fresh encrypted database backup and record its snapshot ID. Do not approve a deployment without a recoverable backup, a matching release tag, and a registered signing certificate.
 
-If health checks fail, the deployment script returns containers to the preceding tagged release and restores the database revision only when it can prove the target is safe. Android latest metadata is not part of application rollback; a failed deployment cannot change it. To intentionally roll back server code, re-run deployment for the older tag. APK rollback is forward-only: Android does not accept a lower version code, so ship and distribute a newer repair APK; do not attempt to downgrade an installed `1.1.2` APK.
+If health checks fail, the deployment script returns containers to the preceding tagged release and restores the database revision only when it can prove the target is safe, as described below. Android latest metadata is not part of application rollback; a failed deployment cannot change it. An intentional server rollback must also use a compatible release and this deployment script. APK rollback is forward-only: Android does not accept a lower version code, so ship and distribute a newer repair APK; do not attempt to downgrade an installed `1.1.2` APK.
+
+### Automated iOS compliance cutover
+
+Before tagging the next release, provision `IOS_COMPLIANCE_ACTIVE_KEY` and
+`IOS_COMPLIANCE_KEYS` in the protected production `.env`, keeping every retained
+version and its original key material. The JSON keyring maps version names to
+standard-base64 32-byte AES keys. Deployment never generates, replaces or logs
+these values. Retained enrollment key-version availability is checked again at
+Core worker startup. Keep the separately protected key backup and the required
+verified database backup available for recovery.
+
+The locked deployment path now enforces:
+
+1. Validate tag/Compose and record the live Admin database revision, then pull
+   all application images while the current stack remains available.
+2. Verify the target Core image's `observation-v1` compatibility label and run
+   its worker-free `--compliance-preflight` (60-second limit). Check the previous
+   Core image's label for rollback eligibility and prepare certificates.
+3. Stop Core and NanoMDM with a 30-second shutdown limit. PostgreSQL remains up;
+   ending old sessions is essential because changing a role's timezone default
+   cannot normalize a running writer's `TIMESTAMP WITHOUT TIME ZONE` values.
+4. Start Admin alone; its entrypoint completes Alembic before Uvicorn. Wait for
+   Admin health. Run the updated mdm-init as a foreground one-shot and require
+   its successful exit, establishing the UTC role default, restricted result
+   view and immutable `compliance_clock_started_at` marker.
+5. Start NanoMDM with the explicit `timezone=UTC` DSN and wait for health. Only
+   then start Core, whose serialized internal migrations run before workers,
+   and wait for Core health.
+6. Reconcile Admin/MDM/Core/DNS/proxy with the complete application health gate
+   and no dependency traversal that could restart initializers. Read the final
+   database revision; persist image-tag, revision and active-release receipts;
+   install the existing backup runtime and clear `.deploy/recovery-required`.
+
+Each initializer and Admin/MDM/Core/full health gate is bounded at 180 seconds;
+timed-out initializers are explicitly stopped. Preparation failure leaves the
+old application writers running. The writer cutover can interrupt DNS-backed
+functionality: it does not promise zero downtime. All future deploys and retries
+reuse this boundary; mdm-init preserves an existing clock marker, view upgrades
+are additive, and Core's ledger does not regenerate seeds, generations or history.
+
+At **Admin migration**, **mdm-init**, **MDM health**, or **Core health** failure,
+the script collects diagnostics and stops cutover containers. Automatic rollback
+requires the previous Core image's explicit
+`io.vidi.compliance-deployment-contract=observation-v1` label. Only release bundles
+with immutable observation timestamps, retained additive compliance/Alerts state
+and the worker-free preflight may carry it. Unmarked/unavailable previous images
+(including pre-fix releases) are refused: the script exits 70 with manual
+recovery instructions and leaves writers stopped. The target image is checked
+before preflight as well, so an old binary cannot ignore the flag and start workers.
+
+For a marked compatible previous release, rollback restores the captured Admin
+revision if necessary, completes the **new release's** mdm-init while writers
+are stopped, then restores previous images behind Admin, MDM, Core and full
+health gates. A failed/unknown revision, downgrade, initializer or rollback
+health gate prevents further startup. The new UTC DSN/default, marker, Core
+additive schema, encrypted seeds, all key versions, queue/results, incidents,
+watermarks, delivery receipts and Alerts v2 fences must remain intact.
+
+`.deploy/recovery-required` records the interrupted target; existing successful
+release receipts are not a claim that the stopped stack is healthy. Recover by
+deploying a corrected marked release through this script, retaining the runtime
+configuration and data. Do not downgrade to an earlier acceptance-time projector,
+rerun an older mdm-init, reset the marker, or clear queues to make a rollback
+work. No manual Core/NanoMDM stop is needed on the normal deployment path.
 
 ## Public domains, WebAuthn, and edge settings
 

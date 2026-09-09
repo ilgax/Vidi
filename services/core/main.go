@@ -60,6 +60,19 @@ func validateRequiredSecret(name, value string) error {
 }
 
 func main() {
+	// Deployment validation must not initialize databases, telemetry or workers.
+	if len(os.Args) > 1 {
+		if len(os.Args) != 2 || os.Args[1] != "--compliance-preflight" {
+			fmt.Fprintln(os.Stderr, "unsupported command")
+			os.Exit(64)
+		}
+		if err := api.ValidateIOSComplianceConfiguration(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("iOS compliance encryption configuration is valid")
+		return
+	}
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
 
@@ -121,6 +134,9 @@ func main() {
 	if err := api.StartIOSComplianceWorker(bgCtx); err != nil {
 		slog.Error("iOS app compliance startup failed", "err", err)
 		os.Exit(1)
+	}
+	if err := api.StartNativeIOSPolicyNudges(bgCtx); err != nil {
+		slog.Warn("native iOS APNs policy nudges disabled by invalid configuration", "err", err)
 	}
 	monitor.Start(bgCtx)
 	intel.StartCleanup(bgCtx)
