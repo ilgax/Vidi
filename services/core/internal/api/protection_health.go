@@ -17,9 +17,10 @@ const (
 )
 
 type ProtectionHealth struct {
-	VPN           string `json:"vpn"`
-	DeviceAdmin   string `json:"device_admin"`
-	Notifications string `json:"notifications"`
+	VPNRecovery   *VPNRecoveryHealth `json:"vpn_recovery,omitempty"`
+	VPN           string             `json:"vpn"`
+	DeviceAdmin   string             `json:"device_admin"`
+	Notifications string             `json:"notifications"`
 
 	// Android NotificationListenerService access. Empty is accepted for old clients.
 	NotificationAccess string `json:"notification_access,omitempty"`
@@ -66,6 +67,9 @@ var dnsProtectionDegradedReasons = map[string]struct{}{
 func (h *ProtectionHealth) normalize() error {
 	if h == nil {
 		return nil
+	}
+	if err := h.VPNRecovery.normalize(); err != nil {
+		return err
 	}
 	if !oneOf(h.VPN, "active", "inactive", "unknown") {
 		return fmt.Errorf("invalid vpn health")
@@ -127,7 +131,8 @@ func (h *ProtectionHealth) normalize() error {
 		(h.DNSProtection == "" || h.DNSProtection == dnsProtectionMonitored) &&
 		// Legacy clients omit the profile count. A reported count greater than
 		// one means app-blocking coverage may be incomplete in another profile.
-		(h.AndroidProfileCount == nil || *h.AndroidProfileCount == 1) {
+		(h.AndroidProfileCount == nil || *h.AndroidProfileCount == 1) &&
+		(h.VPNRecovery == nil || (h.VPNRecovery.AlwaysOnState != "disabled" && !h.VPNRecovery.RepeatedInterruptions)) {
 		h.Overall = "healthy"
 	} else {
 		h.Overall = "degraded"
@@ -198,7 +203,7 @@ func persistProtectionHealth(
 	}
 
 	var change protectionHealthChange
-	if health.Overall == "degraded" {
+	if protectionNeedsAttention(health) {
 		alertID := uuid.New()
 		err := dbForContext(ctx).QueryRow(ctx,
 			`WITH updated_device AS (

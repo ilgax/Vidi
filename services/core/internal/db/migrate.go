@@ -156,6 +156,7 @@ CREATE INDEX IF NOT EXISTS idx_mdm_commands_command_uuid       ON mdm_commands(c
      ADD COLUMN IF NOT EXISTS pending_credential_rotated_at TIMESTAMPTZ;
  ALTER TABLE ios_native_clients
      ADD COLUMN IF NOT EXISTS pending_credential_command_uuid UUID;`,
+	VPNResilienceSchema,
 }
 
 // MigrateSchema applies the Core-owned migration steps on the Vidi

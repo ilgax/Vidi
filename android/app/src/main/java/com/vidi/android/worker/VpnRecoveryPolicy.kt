@@ -19,6 +19,30 @@ internal enum class VpnRecoveryAction {
     SHOW_REPAIR,
 }
 
+/** Platform boundary of the shared coordinator, injectable for missing-service policy tests. */
+internal fun dispatchMissingVpnServiceRecovery(
+    coordinator: VpnRecoveryCoordinator,
+    snapshot: VpnRecoverySnapshot,
+    nowMs: Long,
+    startService: () -> Unit,
+    showConsentRepair: () -> Unit,
+    onFailure: (String, Long) -> Unit,
+): String {
+    VpnResiliencePolicy.stopOutcome(snapshot.enrolled, snapshot.monitoringExpected, snapshot.vpnActive)?.let { return it }
+    return when (coordinator.requestWatchdogRecovery(snapshot, nowMs)) {
+        VpnRecoveryAction.NONE -> "recovering"
+        VpnRecoveryAction.SHOW_REPAIR -> { showConsentRepair(); "consent_required" }
+        VpnRecoveryAction.START_TUNNEL -> try {
+            startService()
+            "service_start_requested"
+        } catch (exception: RuntimeException) {
+            val result = VpnResiliencePolicy.classifyStartFailure(exception)
+            onFailure(result, coordinator.recordFailure(nowMs))
+            result
+        }
+    }
+}
+
 /**
  * Serializes automatic recovery requests and applies bounded retry backoff.
  * Android lifecycle and notification calls live outside this class so the

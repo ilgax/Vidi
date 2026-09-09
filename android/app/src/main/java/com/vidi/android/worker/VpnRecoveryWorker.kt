@@ -1,8 +1,6 @@
 package com.vidi.android.worker
 
 import android.content.Context
-import android.net.VpnService
-import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
@@ -12,15 +10,7 @@ import com.vidi.android.data.local.DeviceStore
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 
-/**
- * Durable wake-up for a failed VPN establishment. When the service is alive,
- * the worker delegates to its own foreground-service handler and never starts
- * an FGS from this background context. If the process/service is gone,
- * START_STICKY remains the primary service-restart mechanism.
- *
- * This work intentionally has no network constraint: establishing the local
- * VPN does not depend on DNS or the heartbeat's network check-in.
- */
+/** Durable reconciliation wake; Android still decides whether an FGS start is permitted. */
 class VpnRecoveryWorker(
     context: Context,
     workerParams: WorkerParameters,
@@ -56,26 +46,7 @@ class VpnRecoveryWorker(
             return Result.success()
         }
 
-        val monitoringExpected = VpnMonitoringExpectation.isExpected(appContext) &&
-            !deviceStore.devModeFlow.first()
-        val vpnConsentGranted = if (monitoringExpected) {
-            runCatching { VpnService.prepare(appContext) == null }
-                .getOrElse {
-                    Log.w("VpnRecoveryWorker", "Could not check VPN consent", it)
-                    false
-                }
-        } else {
-            false
-        }
-        VidiVpnService.recoverIfNeeded(
-            context = appContext,
-            snapshot = VpnRecoverySnapshot(
-                enrolled = true,
-                monitoringExpected = monitoringExpected,
-                vpnConsentGranted = vpnConsentGranted,
-                vpnActive = VidiVpnService.connectionState.value,
-            ),
-        )
+        VidiVpnService.reconcile(appContext, "durable_wake")
         return Result.success()
     }
 }

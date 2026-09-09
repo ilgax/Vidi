@@ -36,6 +36,9 @@ interface VidiApi {
     @POST("/api/mdm/checkin")
     suspend fun checkin(@Body body: CheckinRequestBody): Response<DataResponse<CheckinResponseData>>
 
+    @POST("/api/mdm/checkin/vpn-recovery")
+    suspend fun reportVpnRecovery(@Body body: VpnRecoveryReport): Response<DataResponse<String>>
+
     @POST("/api/mdm/checkin/screen-time")
     suspend fun submitScreenTime(@Body body: ScreenTimeCheckinBody): Response<ScreenTimeRequest>
 

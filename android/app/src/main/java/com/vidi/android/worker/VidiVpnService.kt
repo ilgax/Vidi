@@ -107,33 +107,54 @@ class VidiVpnService : VpnService() {
         const val VPN_REPAIR_NOTIFICATION_ID = 99
 
         private val recoveryCoordinator = VpnRecoveryCoordinator()
+        private val reconciliationMutex = kotlinx.coroutines.sync.Mutex()
         @Volatile
         private var activeService: VidiVpnService? = null
+
+        internal fun isServicePresent(): Boolean = activeService?.let {
+            !it.lifecycle.serviceStopped && !it.finalStopRequested
+        } == true
+
+        internal fun verifyAlwaysOn() {
+            val service = activeService ?: return
+            if (Build.VERSION.SDK_INT < 29 || !service.lifecycle.isTunnelActive) return
+            runCatching {
+                val alwaysOn = service.isAlwaysOn
+                val lockdown = service.isLockdownEnabled
+                VpnResilienceStore.update(service) { it.copy(
+                    always_on_last_verified = alwaysOn, lockdown_last_verified = lockdown,
+                    observation_available = true,
+                    verified_at_ms = System.currentTimeMillis(),
+                    always_on_state = if (alwaysOn) "enabled" else "disabled",
+                ) }
+            }.onFailure { VpnResilienceStore.update(service) { it.copy(observation_available = false) } }
+        }
 
         /** Starts monitoring from an intentional Vidi/UI request. */
         fun startMonitoring(context: Context) {
             VpnMonitoringExpectation.setExpected(context, true)
-            ContextCompat.startForegroundService(
-                context.applicationContext,
-                Intent(context, VidiVpnService::class.java),
-            )
+            val app = context.applicationContext
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { reconcile(app, "app_foreground") }
         }
 
         /** Restarts the tunnel from an intentional diagnostic/UI request. */
         fun restartMonitoring(context: Context) {
             VpnMonitoringExpectation.setExpected(context, true)
-            ContextCompat.startForegroundService(
-                context.applicationContext,
-                Intent(context, VidiVpnService::class.java).apply { action = "RESTART" },
-            )
+            val service = activeService?.takeIf { isServicePresent() }
+            if (service == null) {
+                startMonitoring(context)
+            } else {
+                service.recoveryHandler.post {
+                    service.stopTunnel()
+                    service.requestTunnelRecoveryNow()
+                }
+            }
         }
 
         /** Explicit Vidi shutdown; this must survive future watchdog runs. */
         fun stopMonitoring(context: Context) {
             markMonitoringNotExpected(context)
-            context.applicationContext.startService(
-                Intent(context, VidiVpnService::class.java).apply { action = "STOP" },
-            )
+            context.applicationContext.stopService(Intent(context, VidiVpnService::class.java))
         }
 
         internal fun markMonitoringNotExpected(context: Context) {
@@ -141,34 +162,77 @@ class VidiVpnService : VpnService() {
             VpnRecoveryWorker.cancel(context)
             recoveryCoordinator.cancelAutomaticRecovery()
             activeService?.cancelRecoveryCallbacks()
+            VpnResilienceStore.update(context) { it.copy(monitoring_expected = false,
+                outage_since_ms = null, healthy_since_ms = null, retry_at_ms = 0,
+                repeated_interruptions = false, possible_vpn_conflict = false, interruptions = emptyList()) }
         }
 
-        /** Called by HeartbeatWorker after it has gathered the current snapshot. */
-        internal fun recoverIfNeeded(
-            context: Context,
-            snapshot: VpnRecoverySnapshot,
-        ) {
-            activeService?.requestRecovery(snapshot, prompt = false)
-                ?: handleRecoveryWithoutLiveService(context.applicationContext, snapshot)
-        }
-
-        private fun handleRecoveryWithoutLiveService(
-            context: Context,
-            snapshot: VpnRecoverySnapshot,
-        ) {
-            if (!snapshot.enrolled || !snapshot.monitoringExpected || snapshot.vpnActive) return
-            if (!snapshot.vpnConsentGranted) {
-                showConsentRepairNotification(context)
-            } else {
-                Log.i(
-                    "VidiVpn",
-                    "No live service for VPN recovery; waiting for START_STICKY restart",
-                )
+        /** All lifecycle, worker and authenticated teacher triggers enter this controller. */
+        internal suspend fun reconcile(context: Context, reason: String): String {
+            reconciliationMutex.lock()
+            try {
+                val app = context.applicationContext
+                val store = DeviceStore(app)
+                val enrolled = !store.deviceIdFlow.first().isNullOrEmpty()
+                val expected = VpnMonitoringExpectation.isExpected(app) && !store.devModeFlow.first()
+                val active = isServicePresent() && connectionState.value
+                VpnResiliencePolicy.stopOutcome(enrolled, expected, active)?.let { return it }
+                val now = System.currentTimeMillis()
+                if (!isServicePresent()) {
+                    VpnResilienceStore.update(app) { it.serviceLost(now) }
+                }
+                var persisted = VpnResilienceStore.read(app)
+                // Do not mistake our just-closed VPN network, still visible to ConnectivityManager,
+                // for a replacement. Only observe conflict evidence after a settled down interval.
+                if (VpnResiliencePolicy.canObserveConflict(active, persisted.outage_since_ms, now)) {
+                    val anotherVpn = runCatching {
+                        val manager = app.getSystemService(ConnectivityManager::class.java)
+                        manager.allNetworks.any { manager.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }
+                    }.getOrDefault(false)
+                    if (anotherVpn) persisted = VpnResilienceStore.update(app) { it.copy(possible_vpn_conflict = true) }
+                }
+                if (!isServicePresent() && persisted.background_restricted) {
+                    if (!VpnResiliencePolicy.permittedOpportunity(reason)) return "background_start_restricted"
+                    // A new foreground/boot opportunity can retry a platform restriction. This never clears an interruption pause.
+                    persisted = VpnResilienceStore.update(app) { it.copy(background_restricted = false,
+                        retry_at_ms = if (it.repeated_interruptions) it.retry_at_ms else 0) }
+                }
+                if (now < persisted.retry_at_ms) return "recovering"
+                // prepare() is deliberate recovery, only while down; never passive health collection.
+                val consent = vpnConsentGranted(app)
+                val snapshot = VpnRecoverySnapshot(enrolled, expected, consent, active)
+                val service = activeService?.takeIf { isServicePresent() }
+                val result = if (service != null) {
+                    service.requestRecovery(snapshot, prompt = false)
+                } else {
+                    dispatchMissingVpnServiceRecovery(recoveryCoordinator, snapshot, SystemClock.elapsedRealtime(),
+                        startService = {
+                            VpnResilienceStore.update(app) { it.copy(retry_at_ms = now + 10_000) }
+                            ContextCompat.startForegroundService(app, Intent(app, VidiVpnService::class.java).setAction("RECOVER_SERVICE"))
+                        },
+                        showConsentRepair = { showConsentRepairNotification(app) },
+                        onFailure = { failure, delay ->
+                            VpnResilienceStore.update(app) { it.copy(retry_at_ms = now + maxOf(delay, 60_000L),
+                                background_restricted = failure == "background_start_restricted") }
+                            showRepairNotificationOnce(app, R.string.vpn_repair_notification_restricted_text)
+                            if (failure != "background_start_restricted") VpnRecoveryWorker.schedule(app, maxOf(delay, 60_000L))
+                        },
+                    )
+                }
+                if (result == "recovering" && VpnResiliencePolicy.permittedOpportunity(reason)) {
+                    VpnRecoveryWorker.schedule(app, 2_000)
+                }
+                if (result != "recovering") VpnResilienceStore.event(app, reason, result)
+                return result
+            } finally {
+                reconciliationMutex.unlock()
             }
         }
 
         private fun vpnConsentGranted(context: Context): Boolean = runCatching {
-            VpnService.prepare(context) == null
+            (VpnService.prepare(context) == null).also { granted ->
+                VpnResilienceStore.update(context) { it.copy(consent = if (granted) "granted" else "required") }
+            }
         }.getOrElse {
             Log.w("VidiVpn", "Could not check VPN consent", it)
             false
@@ -327,6 +391,11 @@ class VidiVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        VpnResilienceStore.update(this) { previous ->
+            if (previous.tunnel_active && VpnMonitoringExpectation.isExpected(this)) {
+                previous.interrupted(System.currentTimeMillis(), "service_lost")
+            } else previous
+        }
         activeService = this
         _connectionState.value = false
         resetDnsProtectionStateForNewService()
@@ -362,22 +431,32 @@ class VidiVpnService : VpnService() {
             return START_NOT_STICKY
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(1, createNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(1, createNotification())
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(1, createNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(1, createNotification())
+            }
+        } catch (exception: RuntimeException) {
+            VpnResilienceStore.event(this, "foreground_promotion", VpnResiliencePolicy.classifyStartFailure(exception))
+            VpnResilienceStore.update(this) { it.copy(retry_at_ms = System.currentTimeMillis() + 60_000,
+                background_restricted = VpnResiliencePolicy.classifyStartFailure(exception) == "background_start_restricted") }
+            showRepairNotificationOnce(this, R.string.vpn_repair_notification_restricted_text)
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         if (intent?.action == "RESTART") {
             stopTunnel()
-            startVpn()
+            requestTunnelRecoveryNow()
             return START_STICKY
         }
 
         dnsFailOpenController.start()
         updateDnsProtectionState(dnsFailOpenController.currentProtection())
 
-        startVpn()
+        // START_STICKY/system Always-on must revalidate identity and authorized stops too.
+        requestTunnelRecoveryNow(serviceLeaseGranted = intent?.action == "RECOVER_SERVICE")
         return START_STICKY
     }
 
@@ -417,17 +496,31 @@ class VidiVpnService : VpnService() {
     private fun requestRecovery(
         snapshot: VpnRecoverySnapshot,
         prompt: Boolean,
-    ) {
+    ): String {
+        VpnResiliencePolicy.stopOutcome(snapshot.enrolled, snapshot.monitoringExpected, snapshot.vpnActive)?.let { return it }
+        val remaining = VpnResilienceStore.read(this).retry_at_ms - System.currentTimeMillis()
+        if (remaining > 0) {
+            if (prompt) recoveryCoordinator.abandonPromptRecovery()
+            scheduleTunnelRecovery(remaining)
+            return "recovering"
+        }
         val now = SystemClock.elapsedRealtime()
         val action = if (prompt) {
             recoveryCoordinator.requestPromptRecovery(snapshot, now)
         } else {
             recoveryCoordinator.requestWatchdogRecovery(snapshot, now)
         }
-        when (action) {
-            VpnRecoveryAction.NONE -> Unit
-            VpnRecoveryAction.SHOW_REPAIR -> showConsentRepairNotification(applicationContext)
-            VpnRecoveryAction.START_TUNNEL -> requestTunnelRecoveryNow()
+        return when (action) {
+            VpnRecoveryAction.NONE -> "recovering"
+            VpnRecoveryAction.SHOW_REPAIR -> {
+                showConsentRepairNotification(applicationContext)
+                "consent_required"
+            }
+            VpnRecoveryAction.START_TUNNEL -> {
+                VpnResilienceStore.event(this, "live_recovery", "tunnel_recovery_requested")
+                requestTunnelRecoveryNow()
+                "tunnel_recovery_requested"
+            }
         }
     }
 
@@ -436,12 +529,16 @@ class VidiVpnService : VpnService() {
      * tunnel establishment path. The final active-runtime check is performed
      * on the service handler immediately before startVpn() to prevent races.
      */
-    private fun requestTunnelRecoveryNow() {
+    private fun requestTunnelRecoveryNow(serviceLeaseGranted: Boolean = false) {
         cancelScheduledTunnelRecovery()
         scope.launch(Dispatchers.IO) {
             val snapshot = readRecoverySnapshot()
             when {
-                !snapshot.enrolled || !snapshot.monitoringExpected || snapshot.vpnActive -> return@launch
+                !snapshot.enrolled || !snapshot.monitoringExpected -> {
+                    recoveryHandler.post { finalStopRequested = true; stopVpn() }
+                    return@launch
+                }
+                snapshot.vpnActive -> return@launch
                 !snapshot.vpnConsentGranted -> {
                     showConsentRepairNotification(applicationContext)
                     return@launch
@@ -453,6 +550,11 @@ class VidiVpnService : VpnService() {
                     lifecycle.serviceStopped ||
                     lifecycle.currentRuntime()?.active == true
                 ) {
+                    return@post
+                }
+                val health = VpnResilienceStore.read(this@VidiVpnService)
+                if ((!serviceLeaseGranted || health.repeated_interruptions) && health.retry_at_ms > System.currentTimeMillis()) {
+                    scheduleTunnelRecovery(health.retry_at_ms - System.currentTimeMillis())
                     return@post
                 }
                 startVpn()
@@ -467,10 +569,11 @@ class VidiVpnService : VpnService() {
         return VpnRecoverySnapshot(
             enrolled = !deviceId.isNullOrEmpty(),
             monitoringExpected = monitoringExpected,
-            vpnConsentGranted = if (monitoringExpected) {
+            vpnConsentGranted = if (monitoringExpected && !deviceId.isNullOrEmpty() && !connectionState.value &&
+                VpnResilienceStore.read(this).retry_at_ms <= System.currentTimeMillis()) {
                 vpnConsentGranted(this)
             } else {
-                false
+                VpnResilienceStore.read(this).consent == "granted"
             },
             vpnActive = connectionState.value,
         )
@@ -491,6 +594,8 @@ class VidiVpnService : VpnService() {
         if (vpnConsentGranted(this)) {
             val now = SystemClock.elapsedRealtime()
             val delay = recoveryCoordinator.recordFailure(now)
+            VpnResilienceStore.update(this) { it.copy(retry_at_ms = System.currentTimeMillis() + delay) }
+            VpnResilienceStore.event(this, "establishment", "failed", delay)
             scheduleTunnelRecovery(delay)
             VpnRecoveryWorker.schedule(applicationContext, delay)
             showRepairNotificationOnce(
@@ -498,6 +603,7 @@ class VidiVpnService : VpnService() {
                 R.string.vpn_repair_notification_restricted_text,
             )
         } else {
+            VpnResilienceStore.event(this, "establishment", "consent_required")
             showConsentRepairNotification(this)
         }
         HeartbeatWorker.triggerNow(applicationContext)
@@ -508,6 +614,9 @@ class VidiVpnService : VpnService() {
         VpnRecoveryWorker.cancel(this)
         recoveryCoordinator.recordSuccessfulEstablishment()
         _connectionState.value = true
+        VpnResilienceStore.update(this) { it.established(System.currentTimeMillis()) }
+        verifyAlwaysOn()
+        VpnResilienceStore.event(this, "establishment", "recovered")
         (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
             .cancel(VPN_REPAIR_NOTIFICATION_ID)
     }
@@ -674,6 +783,7 @@ class VidiVpnService : VpnService() {
         if (finalStopRequested || !runtime.active) return
         if (!lifecycle.stopTunnelIfCurrent(runtime)) return
         _connectionState.value = false
+        recordInterruption("unexpected_tunnel_end")
         schedulePromptRecovery()
         HeartbeatWorker.triggerNow(applicationContext)
         showRepairNotificationOnce(
@@ -769,7 +879,10 @@ class VidiVpnService : VpnService() {
         val revokeRunnable = Runnable {
             if (lifecycle.serviceStopped) return@Runnable
             runVpnRevokeActions(
-                stopVpn = ::stopTunnel,
+                stopVpn = {
+                    stopTunnel()
+                    if (!finalStopRequested && VpnMonitoringExpectation.isExpected(this)) recordInterruption("revoked_or_replaced")
+                },
                 scheduleHeartbeat = { HeartbeatWorker.triggerNow(applicationContext) },
                 scheduleRecovery = {
                     schedulePromptRecovery()
@@ -798,6 +911,14 @@ class VidiVpnService : VpnService() {
         unregisterUserSwitchReceiver()
         lifecycle.stopTunnel()
         _connectionState.value = false
+        VpnResilienceStore.update(this) { it.copy(tunnel_active = false, healthy_since_ms = null,
+            observation_available = false, always_on_state = "not_currently_verified") }
+    }
+
+    private fun recordInterruption(reason: String) {
+        // Revoke alone is not evidence of another VPN. Reconciliation observes settled network state later.
+        VpnResilienceStore.update(this) { it.interrupted(System.currentTimeMillis(), reason) }
+        VpnResilienceStore.event(this, reason, "recovering")
     }
 
     private fun stopVpn() {
@@ -896,6 +1017,8 @@ class VidiVpnService : VpnService() {
         cancelRecoveryCallbacks()
         if (shouldReportUnexpectedLoss) {
             recoveryCoordinator.abandonPromptRecovery()
+            recordInterruption("service_lost")
+            VpnRecoveryWorker.schedule(applicationContext, 2_000)
         }
         if (::connectivityManager.isInitialized) {
             runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }

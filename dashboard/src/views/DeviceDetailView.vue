@@ -228,6 +228,7 @@
             </div>
             <div class="flex flex-wrap justify-end gap-1.5">
               <button @click="acknowledgeAlert(a.id)" class="rounded border border-rose-200 bg-white px-2.5 py-1 text-xs font-semibold text-rose-600 transition-colors hover:text-rose-800 dark:border-rose-800/50 dark:bg-slate-800 dark:text-rose-400 dark:hover:text-rose-300">{{ $t('device_detail.alerts.acknowledge') }}</button>
+              <button v-if="device.platform === 'android' && ['protection_degraded', 'vpn_repeated_interruptions'].includes(a.type)" class="btn-secondary text-xs" @click="vpnRecoveryPanel?.restart()">{{ $t('vpn_recovery.restart') }}</button>
               <button @click="resolveAlert(a.id)" :disabled="actingAlertId === a.id" class="rounded border border-rose-200 bg-white px-2.5 py-1 text-xs font-semibold text-rose-600 transition-colors hover:text-rose-800 dark:border-rose-800/50 dark:bg-slate-800 dark:text-rose-400 dark:hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-50">{{ $t('alerts.actions.resolve') }}</button>
             </div>
           </div>
@@ -235,6 +236,7 @@
       </section>
 
       <!-- Android protection health -->
+      <VpnRecoveryPanel v-if="device.platform === 'android' && device.enrollment_status === 'enrolled'" ref="vpnRecoveryPanel" :device-id="device.id" :health="device.protection_health?.vpn_recovery" :reported-at="device.protection_health_reported_at" :dev="isDev" />
       <section
         v-if="device.platform === 'android'"
         class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
@@ -711,6 +713,8 @@ import HorizontalBarChart from '../components/charts/HorizontalBarChart.vue'
 import BrowsingActivityPanel from '../components/BrowsingActivityPanel.vue'
 import {isBrowsingVisibilityLimited} from '../browsingVisibility'
 import UserSwitchPanel from '../components/UserSwitchPanel.vue'
+import VpnRecoveryPanel from '../components/VpnRecoveryPanel.vue'
+import type {VpnRecoveryHealth} from '../vpnRecovery'
 import {
   buildScreenTimeChartItems,
   screenTimeDurationParts,
@@ -769,6 +773,7 @@ interface Device {
   ios?: IOSDeviceStatus | null
 }
 interface ProtectionHealth {
+  vpn_recovery?: VpnRecoveryHealth
   vpn: 'active' | 'inactive' | 'unknown'
   device_admin: 'active' | 'inactive'
   notifications: 'allowed' | 'denied' | 'not_required'
@@ -859,6 +864,7 @@ const screenTimeRequestFailed = ref(false)
 const screenTimeAutoRefreshAttempted = ref(false)
 const selectedScreenTimeChartId = ref<string | null>(null)
 const purging = ref(false)
+const vpnRecoveryPanel = ref<InstanceType<typeof VpnRecoveryPanel> | null>(null)
 
 const locking = ref(false)
 const uploadingLockImage = ref(false)

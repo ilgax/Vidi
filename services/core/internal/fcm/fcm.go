@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	firebase "firebase.google.com/go"
 	"firebase.google.com/go/messaging"
@@ -185,6 +186,19 @@ func SendCommand(ctx context.Context, token string, data map[string]string) erro
 	}
 	slog.Info("fcm: command sent", "message_id", resp)
 	return nil
+}
+
+// SendCheckinNudge does not claim a high-priority FGS exemption or carry commands.
+func SendCheckinNudge(ctx context.Context, token string) error {
+	if token == "" {
+		return ErrCommandTokenMissing
+	}
+	message := commandMessage(token, map[string]string{"action": "checkin"})
+	message.Android.Priority = "normal"
+	ttl := 5 * time.Minute
+	message.Android.TTL = &ttl
+	_, err := sendCommandMessage(ctx, message)
+	return err
 }
 
 // tokenSuffix returns the last 6 chars of a token for logging, or a safe

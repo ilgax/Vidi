@@ -241,7 +241,9 @@
       "removed": "Device removed",
       "protection_degraded": "Protection degraded",
       "android_user_switch": "User switch detected",
-      "offline": "Management offline"
+      "offline": "Management offline",
+      "vpn_repeated_interruptions": "VPN protection has been interrupted repeatedly",
+      "vpn_always_on_disabled": "Always-on VPN needs setup"
     },
     "empty": {
       "no_unresolved": "No unresolved alerts.",
@@ -1143,6 +1145,44 @@
       "err_load": "Failed to load the Android update policy.",
       "err_save": "Failed to save the Android minimum version.",
       "saved": "Android minimum version updated."
+    }
+  },
+  "vpn_recovery": {
+    "title": "Android VPN protection",
+    "restart": "Restart VPN",
+    "always_on": "Always-on VPN",
+    "always_on_states": {
+      "enabled": "Enabled",
+      "disabled": "Disabled — setup needed",
+      "not_currently_verified": "Not currently verified",
+      "unsupported": "Unsupported"
+    },
+    "last_known": "Last verified: {state} · {time}",
+    "setup_help": "On the device, open Vidi → Open VPN settings → Vidi → Always-on VPN. Lockdown is not required.",
+    "activity": "VPN restart activity",
+    "requested_at": "Teacher requested VPN restart · {time}",
+    "received_at": "Device received request · {time}",
+    "diagnostics": "Android VPN diagnostics",
+    "load_failed": "Could not load recovery status. Refresh to retry.",
+    "request_failed": "Could not request VPN recovery. Try again.",
+    "cooldown": "Wait 60 seconds between VPN restart requests.",
+    "states": {
+      "upgrade_required": "Install an updated Vidi Android build and open Vidi on the device",
+      "requested": "Waiting for device",
+      "waiting_for_device": "Waiting for device",
+      "received": "Device received request",
+      "recovering": "Restoring VPN protection",
+      "succeeded": "VPN protection recovered",
+      "already_running": "VPN already running",
+      "running": "VPN currently running",
+      "recovered": "Recovered automatically",
+      "consent_required": "VPN approval required — open Vidi on device",
+      "background_start_restricted": "Open Vidi on device",
+      "monitoring_not_expected": "Monitoring is intentionally paused",
+      "expired": "Request expired — open Vidi on device and try again",
+      "failed": "Recovery failed — open Vidi on device",
+      "repeated_interruptions": "VPN protection has been interrupted repeatedly",
+      "possible_vpn_conflict": "Possible VPN conflict"
     }
   }
 }

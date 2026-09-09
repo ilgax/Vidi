@@ -184,3 +184,18 @@ func TestSendCommandRejectsMissingToken(t *testing.T) {
 		t.Fatalf("expected missing-token error, got %v", err)
 	}
 }
+
+func TestVPNRecoveryNudgeIsContentFreeNormalPriorityAndExpiring(t *testing.T) {
+	old := sendCommandMessage
+	defer func() { sendCommandMessage = old }()
+	sendCommandMessage = func(_ context.Context, msg *messaging.Message) (string, error) {
+		if len(msg.Data) != 1 || msg.Data["action"] != "checkin" || msg.Android.Priority != "normal" ||
+			msg.Android.TTL == nil || msg.Android.TTL.Seconds() != 300 {
+			t.Fatalf("unsafe nudge: %+v", msg)
+		}
+		return "delivered", nil
+	}
+	if err := SendCheckinNudge(context.Background(), "device"); err != nil {
+		t.Fatal(err)
+	}
+}

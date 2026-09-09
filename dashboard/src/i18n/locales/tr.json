@@ -241,7 +241,9 @@
       "removed": "Cihaz kaldırıldı",
       "protection_degraded": "Koruma zayıfladı",
       "android_user_switch": "Kullanıcı geçişi algılandı",
-      "offline": "Yönetim çevrimdışı"
+      "offline": "Yönetim çevrimdışı",
+      "vpn_repeated_interruptions": "VPN koruması tekrar tekrar kesintiye uğradı",
+      "vpn_always_on_disabled": "Her zaman açık VPN kurulumu gerekli"
     },
     "empty": {
       "no_unresolved": "Çözülmemiş uyarı yok.",
@@ -1143,6 +1145,44 @@
       "err_load": "Android güncelleme politikası yüklenemedi.",
       "err_save": "Android alt sürümü kaydedilemedi.",
       "saved": "Android alt sürümü güncellendi."
+    }
+  },
+  "vpn_recovery": {
+    "title": "Android VPN koruması",
+    "restart": "VPN’i yeniden başlat",
+    "always_on": "Her zaman açık VPN",
+    "always_on_states": {
+      "enabled": "Etkin",
+      "disabled": "Devre dışı — kurulum gerekli",
+      "not_currently_verified": "Şu anda doğrulanamıyor",
+      "unsupported": "Desteklenmiyor"
+    },
+    "last_known": "Son doğrulama: {state} · {time}",
+    "setup_help": "Cihazda Vidi → VPN ayarlarını aç → Vidi → Her zaman açık VPN yolunu izleyin. VPN olmadan bağlantıları engelleme gerekli değildir.",
+    "activity": "VPN yeniden başlatma etkinliği",
+    "requested_at": "Öğretmen VPN yeniden başlatma isteği gönderdi · {time}",
+    "received_at": "Cihaz isteği aldı · {time}",
+    "diagnostics": "Android VPN tanılama",
+    "load_failed": "Kurtarma durumu yüklenemedi. Tekrar denemek için yenileyin.",
+    "request_failed": "VPN kurtarma isteği gönderilemedi. Tekrar deneyin.",
+    "cooldown": "VPN yeniden başlatma istekleri arasında 60 saniye bekleyin.",
+    "states": {
+      "upgrade_required": "Güncel Vidi Android sürümünü yükleyip cihazda Vidi uygulamasını açın",
+      "requested": "Cihaz bekleniyor",
+      "waiting_for_device": "Cihaz bekleniyor",
+      "received": "Cihaz isteği aldı",
+      "recovering": "VPN koruması geri yükleniyor",
+      "succeeded": "VPN koruması geri yüklendi",
+      "already_running": "VPN zaten çalışıyor",
+      "running": "VPN şu anda çalışıyor",
+      "recovered": "Otomatik olarak kurtarıldı",
+      "consent_required": "VPN onayı gerekiyor — cihazda Vidi uygulamasını açın",
+      "background_start_restricted": "Cihazda Vidi uygulamasını açın",
+      "monitoring_not_expected": "İzleme bilerek duraklatılmış",
+      "expired": "İstek zaman aşımına uğradı — cihazda Vidi uygulamasını açıp tekrar deneyin",
+      "failed": "Kurtarma başarısız — cihazda Vidi uygulamasını açın",
+      "repeated_interruptions": "VPN koruması tekrar tekrar kesintiye uğradı",
+      "possible_vpn_conflict": "Olası VPN çakışması"
     }
   }
 }

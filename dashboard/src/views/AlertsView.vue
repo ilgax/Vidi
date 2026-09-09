@@ -11,6 +11,8 @@
         <option value="removed">{{ $t('alerts.filter.removed') }}</option>
         <option value="offline">{{ $t('alerts.filter.offline') }}</option>
         <option value="protection_degraded">{{ $t('alerts.filter.protection') }}</option>
+        <option value="vpn_repeated_interruptions">{{ $t('alerts.types.vpn_repeated_interruptions') }}</option>
+        <option value="vpn_always_on_disabled">{{ $t('alerts.types.vpn_always_on_disabled') }}</option>
         <option value="android_user_switch">{{ $t('alerts.filter.user_switch') }}</option>
       </select>
       <input v-model="search" type="search" :placeholder="$t('alerts.filter.search_placeholder')" class="input w-64 shadow-sm" />
@@ -60,6 +62,7 @@
             <td class="px-5 py-3 font-semibold text-slate-900 dark:text-slate-100">{{ a.score }}</td>
             <td class="px-5 py-3 text-slate-500 dark:text-slate-400 text-xs">{{ fmtDate(a.triggered_at) }}</td>
             <td class="px-5 py-3 text-right space-x-4">
+              <VpnRecoveryPanel v-if="a.platform === 'android' && ['protection_degraded', 'vpn_repeated_interruptions'].includes(a.type)" :device-id="a.device_id" compact />
               <button
                 v-if="!a.acknowledged"
                 @click="acknowledge(a.id)"
@@ -114,6 +117,7 @@ import { useWsStore } from '../stores/ws'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
 import UserSwitchStatusBadge from '../components/UserSwitchStatusBadge.vue'
+import VpnRecoveryPanel from '../components/VpnRecoveryPanel.vue'
 import { mergeUserSwitchLiveSummary, normalizeUserSwitchHistory, type UserSwitchHistory, type UserSwitchLiveSummary } from '../userSwitches'
 
 interface Alert {
@@ -129,6 +133,7 @@ interface Alert {
 }
 
 interface Device {
+  platform: string
   id: string
   name: string | null
   udid: string
@@ -187,6 +192,7 @@ const enriched = computed(() =>
     const device = deviceMap.value.get(a.device_id)
     return {
       ...a,
+      platform: device?.platform,
       device_name: a.device_name ?? device?.name ?? device?.udid ?? t('alerts.script.none'),
       student_id: a.student_id ?? device?.student_id ?? '',
       student_name: a.student_name ?? t('alerts.script.deleted_student'),

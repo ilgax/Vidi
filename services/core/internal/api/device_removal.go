@@ -16,7 +16,7 @@ import (
 // These alerts describe a live operational condition. Once management has
 // explicitly removed a device, those conditions are no longer actionable. The
 // removal alert is kept separately as the terminal enrollment-state signal.
-const removedDeviceDerivedAlertTypes = "'silent', 'protection_degraded', 'offline', 'vpn_suspected', 'android_user_switch'"
+const removedDeviceDerivedAlertTypes = "'silent', 'protection_degraded', 'offline', 'vpn_suspected', 'android_user_switch', 'vpn_repeated_interruptions', 'vpn_always_on_disabled'"
 
 type removalAlertChange struct {
 	id    uuid.UUID

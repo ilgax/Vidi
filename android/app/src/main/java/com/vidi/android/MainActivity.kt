@@ -166,9 +166,7 @@ class MainActivity : ComponentActivity() {
             }
 
             HeartbeatWorker.triggerNow(applicationContext)
-            if (VpnService.prepare(this@MainActivity) == null) {
-                VidiVpnService.startMonitoring(this@MainActivity)
-            }
+            VidiVpnService.reconcile(this@MainActivity, "app_foreground")
         }
 
         handleVpnRepairIntent(intent)

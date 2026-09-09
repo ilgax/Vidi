@@ -48,6 +48,7 @@ data class ProtectionHealthBody(
     // can dismiss notifications posted by blocked apps.
     val notification_access: String = "unknown",
     val android_profile_count: Int? = null,
+    val vpn_recovery: com.vidi.android.worker.VpnRecoveryHealth? = null,
 )
 
 object DnsProtectionStates {
@@ -84,11 +85,22 @@ data class CheckinResponseData(
     val vpn_suspected: Boolean = false,
     val lock: DesiredLockState? = null,
     val screen_time_request: ScreenTimeRequest? = null,
+    val vpn_recovery_request: VpnRecoveryRequest? = null,
     val user_switch_ack: UserSwitchAck? = null,
     val app_block_policy: AppBlockPolicy? = null,
     val app_block_attempt_ack: AppBlockAttemptAck? = null,
     val dev_portal_blocked: Boolean = false,
     val server_time: String? = null,
+)
+
+@Serializable
+data class VpnRecoveryRequest(val id: String, val expires_at: String)
+
+@Serializable
+data class VpnRecoveryReport(
+    val request_id: String,
+    val status: String,
+    val tunnel_active: Boolean = false,
 )
 
 @Serializable

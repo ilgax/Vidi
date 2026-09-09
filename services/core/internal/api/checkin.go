@@ -161,6 +161,9 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		broadcastDeviceHealth(r.Context(), studentID, deviceID, *req.ProtectionHealth, now)
+		if err := reconcileVPNIncidents(r.Context(), deviceID, studentID, req.ProtectionHealth.VPNRecovery, now); err != nil {
+			slog.Warn("VPN incident reconciliation deferred", "device_id", deviceID, "err", err)
+		}
 		if change.createdAlertID != nil {
 			BroadcastAlert(
 				r.Context(), studentID, *change.createdAlertID, deviceID,
@@ -286,6 +289,13 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 	}
 	if pendingScreenTime != nil {
 		data["screen_time_request"] = pendingScreenTime
+	}
+	if req.ProtectionHealth != nil && req.ProtectionHealth.VPNRecovery != nil {
+		if pending, err := pendingVPNRecovery(r.Context(), deviceID, now); err == nil && pending != nil {
+			data["vpn_recovery_request"] = pending
+		} else if err != nil {
+			slog.Warn("checkin: VPN recovery request unavailable", "device_id", deviceID, "err", err)
+		}
 	}
 	if policy, policyErr := appBlockPolicyForDevice(r.Context(), deviceID); policyErr == nil {
 		data["app_block_policy"] = policy

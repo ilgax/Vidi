@@ -152,6 +152,7 @@ func main() {
 		r.Post("/api/mdm/event", api.HandleMdmEvent)
 		r.Post("/api/mdm/checkin", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleCheckin))
 		r.Post("/api/mdm/checkin/screen-time", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleScreenTimeCheckin))
+		r.Post("/api/mdm/checkin/vpn-recovery", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleVPNRecoveryReport))
 		r.Post("/api/mdm/checkin/devmode", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDevMode))
 		r.Post("/api/mdm/devportal/passphrase", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDevPortalPassphrase))
 		r.Post("/api/mdm/devportal/auth", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDevPortalAuth))
@@ -190,6 +191,8 @@ func main() {
 		r.Post("/api/teacher/devices/{id}/ios/native-app/rotate-credential", api.HandleTeacherRotateIOSNativeCredential)
 		r.Get("/api/teacher/devices/{id}/screen-time", api.HandleTeacherGetScreenTime)
 		r.Post("/api/teacher/devices/{id}/screen-time/requests", api.HandleTeacherCreateScreenTimeRequest)
+		r.Post("/api/teacher/devices/{id}/vpn-recovery", api.HandleTeacherCreateVPNRecovery)
+		r.Get("/api/teacher/devices/{id}/vpn-recovery", api.HandleTeacherGetVPNRecovery)
 		r.Get("/api/teacher/devices/{id}/user-switches", api.HandleTeacherGetUserSwitches)
 
 		// Block rules
