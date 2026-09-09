@@ -65,6 +65,8 @@
     "disconnected": "Disconnected",
     "close_navigation": "Close navigation",
     "open_navigation": "Open navigation",
+    "show_sidebar": "Show sidebar",
+    "hide_sidebar": "Hide sidebar",
     "switch_to_light": "Switch to light mode",
     "switch_to_dark": "Switch to dark mode",
     "notification_title": "Vidi",
@@ -217,7 +219,7 @@
       "breakdown_description": "Every blocked query is counted once by its primary category, manual rule, or other metadata.",
       "breakdown_chart_label": "Blocked DNS queries by category",
       "top_domains": "Top domains",
-      "top_domains_description": "Most queried domains in the selected range.",
+      "top_domains_description": "Most queried domains and their share of all queries in the selected range.",
       "manual": "Manual rule",
       "other": "Other",
       "active_filter": "Filtering live rows",
@@ -229,7 +231,7 @@
       "all_apps": "All apps",
       "percent": "Percent",
       "rank": "Rank",
-      "relative_volume": "Relative volume"
+      "percent_total": "% of total"
     },
     "alerts": {
       "title": "Recent Alerts",

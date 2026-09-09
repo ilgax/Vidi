@@ -65,6 +65,8 @@
     "disconnected": "Bağlantı kesildi",
     "close_navigation": "Gezinme menüsünü kapat",
     "open_navigation": "Gezinme menüsünü aç",
+    "show_sidebar": "Kenar çubuğunu göster",
+    "hide_sidebar": "Kenar çubuğunu gizle",
     "switch_to_light": "Açık temaya geç",
     "switch_to_dark": "Koyu temaya geç",
     "notification_title": "Vidi",
@@ -217,7 +219,7 @@
       "breakdown_description": "Her engellenen sorgu bir kez; birincil kategori, manuel kural veya diğer meta veriler olarak sayılır.",
       "breakdown_chart_label": "Kategoriye göre engellenen DNS sorguları",
       "top_domains": "En çok sorgulanan alan adları",
-      "top_domains_description": "Seçili aralıktaki en çok sorgulanan alan adları.",
+      "top_domains_description": "Seçili aralıkta en çok sorgulanan alan adları ve tüm sorgular içindeki payları.",
       "manual": "Manuel kural",
       "other": "Diğer",
       "active_filter": "Canlı kayıtlar filtreleniyor",
@@ -229,7 +231,7 @@
       "all_apps": "Tüm uygulamalar",
       "percent": "Yüzde",
       "rank": "Sıra",
-      "relative_volume": "Göreli hacim"
+      "percent_total": "Toplamdaki pay"
     },
     "alerts": {
       "title": "Son Uyarılar",

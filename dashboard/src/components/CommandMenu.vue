@@ -1,5 +1,5 @@
 <template>
-  <button class="command-trigger" :aria-label="$t('console.jump_to')" @click="open"><UiIcon name="search" /><span>{{ $t('console.jump_to') }}</span><kbd>{{ shortcut }}</kbd></button>
+  <Teleport to="body">
   <dialog ref="dialog" class="command-dialog" :aria-label="$t('console.jump_to')" @click="closeOnBackdrop">
     <form class="command-search" @submit.prevent="openFirstResult"><UiIcon name="search" /><input ref="input" v-model="query" :placeholder="$t('console.search_pages')" :aria-label="$t('console.search_pages')" autocomplete="off" /><button type="button" class="icon-button" :aria-label="$t('incidents.close')" @click="dialog?.close()"><UiIcon name="close" /></button></form>
     <div class="command-results">
@@ -9,6 +9,7 @@
     </div>
     <div class="command-hint">{{ $t('console.keyboard_hint') }}</div>
   </dialog>
+  </Teleport>
 </template>
 
 <script setup lang="ts">
@@ -22,12 +23,14 @@ import UiIcon from './UiIcon.vue'
 const auth = useAuthStore(), { t, locale } = useI18n()
 const router = useRouter()
 const dialog = ref<HTMLDialogElement>(), input = ref<HTMLInputElement>(), query = ref('')
-const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'
+const emit = defineEmits<{open: []}>()
+defineExpose({open})
 const results = computed(() => [...navigationForRole(auth.effectiveRole), { path: '/account', label: 'app.account', icon: 'people' }].filter(item => t(item.label).toLocaleLowerCase(locale.value).includes(query.value.trim().toLocaleLowerCase(locale.value))))
 async function open() {
+  emit('open')
   query.value = ''
-  dialog.value?.showModal()
   await nextTick()
+  dialog.value?.showModal()
   input.value?.focus()
 }
 function openFirstResult() {

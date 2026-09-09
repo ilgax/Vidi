@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'vitest'
 import {
   applyLiveDnsLog,
+  dnsQueryShare,
   classifyDnsLog,
   eventsAfterCutoff,
   filterDnsLogs,
@@ -11,6 +12,21 @@ import {
 import type {DnsLogEntry, DnsStatsSnapshot} from './types'
 
 const knownCategories = new Set(['adult', 'malware'])
+
+describe('domain share of total DNS queries', () => {
+  it('uses all queries in the selected range, including domains outside the top list', () => {
+    expect(dnsQueryShare(4820, 19424)).toBeCloseTo(.24815, 4)
+    expect(dnsQueryShare(4820, 40000)).toBeCloseTo(.1205, 4)
+  })
+
+  it('handles empty and invalid totals without showing NaN or exceeding 100 percent', () => {
+    expect(dnsQueryShare(3, 0)).toBe(0)
+    expect(dnsQueryShare(3, Number.NaN)).toBe(0)
+    expect(dnsQueryShare(Number.POSITIVE_INFINITY, 3)).toBe(0)
+    expect(dnsQueryShare(-1, 3)).toBe(0)
+    expect(dnsQueryShare(5, 3)).toBe(1)
+  })
+})
 
 function log(overrides: Partial<DnsLogEntry> = {}): DnsLogEntry {
   return {

@@ -1,25 +1,20 @@
 <template>
-  <div v-if="showNav" class="app-shell">
+  <div v-if="showNav" class="app-shell" :class="{ 'sidebar-hidden': sidebarHidden }">
     <a href="#workspace-main" class="skip-link">{{ $t('console.skip_content') }}</a>
-    <aside class="desktop-sidebar"><WorkspaceNavigation /></aside>
+    <aside v-show="!sidebarHidden" id="desktop-navigation" class="desktop-sidebar"><WorkspaceNavigation ref="desktopNavigation" @collapse="hideSidebar" @search="commandMenu?.open()" /></aside>
     <dialog ref="mobileDialog" class="mobile-navigation-dialog" :aria-label="$t('console.navigation')" @close="mobileOpen = false" @click="($event.target === mobileDialog) && closeMobile()">
-      <WorkspaceNavigation v-if="mobileOpen" mobile @navigate="closeMobile" />
+      <WorkspaceNavigation v-if="mobileOpen" mobile @navigate="closeMobile" @search="commandMenu?.open()" />
     </dialog>
     <div class="workspace-main">
-      <header class="workspace-topbar">
-        <button class="icon-button mobile-menu-button" :aria-label="$t('app.open_navigation')" @click="openMobile"><UiIcon name="menu" /></button>
-        <div class="workspace-breadcrumb"><span>{{ $t('console.workspace') }}</span><UiIcon name="chevron" /><strong>{{ currentPage }}</strong></div>
-        <div class="topbar-actions">
-          <div class="connection-status" role="status"><span class="status-dot" :class="'status-' + wsStore.status"></span><span>{{ $t('app.' + wsStore.status) }}</span><button v-if="wsStore.status === 'disconnected'" @click="auth.token && wsStore.connect(auth.token)">{{ $t('app.reconnect') }}</button></div>
-          <CommandMenu />
-        </div>
-      </header>
+      <button v-if="sidebarHidden" ref="sidebarOpener" class="icon-button navigation-launcher desktop-navigation-launcher" :aria-label="$t('app.show_sidebar')" :title="$t('app.show_sidebar')" aria-controls="desktop-navigation" :aria-expanded="false" @click="showSidebar"><UiIcon name="panel-open" /></button>
+      <button class="icon-button navigation-launcher mobile-menu-button" :aria-label="$t('app.open_navigation')" :aria-expanded="mobileOpen" @click="openMobile"><UiIcon name="menu" /></button>
       <div v-if="auth.impersonateUser" class="impersonation-banner">
         <span>{{ $t('app.impersonating') }} <strong>{{ impersonateName }}</strong> · {{ $t('app.roles.' + auth.impersonateUser.role) }}</span>
         <button @click="auth.stopImpersonating()">{{ $t('app.stop_impersonating') }} &times;</button>
       </div>
       <main id="workspace-main" tabindex="-1" class="workspace-content"><RouterView :key="`${auth.impersonateUser?.id ?? auth.user?.id}:${route.path}`" /></main>
     </div>
+    <CommandMenu ref="commandMenu" @open="closeMobile" />
     <ToastContainer />
     <ConfirmModal />
   </div>
@@ -44,7 +39,6 @@ import api from './api'
 import WorkspaceNavigation from './components/WorkspaceNavigation.vue'
 import CommandMenu from './components/CommandMenu.vue'
 import UiIcon from './components/UiIcon.vue'
-import { navigationForRole, matchesNavigation } from './navigation'
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useRoute, RouterLink, RouterView } from 'vue-router'
 import {useI18n} from 'vue-i18n'
@@ -77,6 +71,22 @@ watch(
 
 const mobileDialog = ref<HTMLDialogElement>()
 const mobileOpen = ref(false)
+const commandMenu = ref<InstanceType<typeof CommandMenu>>()
+const desktopNavigation = ref<InstanceType<typeof WorkspaceNavigation>>()
+const sidebarOpener = ref<HTMLButtonElement>()
+const sidebarHidden = ref(false)
+try { sidebarHidden.value = localStorage.getItem('vidi.sidebar.hidden') === 'true' } catch { /* Storage is optional. */ }
+watch(sidebarHidden, value => { try { localStorage.setItem('vidi.sidebar.hidden', String(value)) } catch { /* Storage is optional. */ } })
+async function hideSidebar() {
+  sidebarHidden.value = true
+  await nextTick()
+  sidebarOpener.value?.focus({preventScroll: true})
+}
+async function showSidebar() {
+  sidebarHidden.value = false
+  await nextTick()
+  desktopNavigation.value?.focusToggle()
+}
 async function openMobile() {
   mobileOpen.value = true
   await nextTick()
@@ -107,14 +117,6 @@ onMounted(() => window.addEventListener(TOKEN_REFRESHED_EVENT, handleTokenRefres
 onUnmounted(() => window.removeEventListener(TOKEN_REFRESHED_EVENT, handleTokenRefreshed))
 
 const showNav = computed(() => route.meta.public !== true && !!auth.user)
-const effectiveRole = computed(() => auth.impersonateUser?.role ?? auth.user?.role)
-const currentPage = computed(() => {
-  if (route.path.startsWith('/devices/')) return t('console.device_details')
-  if (route.path.startsWith('/students/')) return t('console.student_details')
-  if (route.path === '/account') return t('app.account')
-  const item = navigationForRole(effectiveRole.value ?? '').find(item => matchesNavigation(route.path, item.path))
-  return item ? t(item.label) : t('console.overview')
-})
 const impersonateName = computed(() => {
   const u = auth.impersonateUser
   if (!u) return ''

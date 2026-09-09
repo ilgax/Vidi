@@ -1,6 +1,6 @@
 <template>
   <div class="max-w-lg space-y-6">
-    <h2 class="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">{{ $t('account.title') }}</h2>
+    <div class="flex items-center justify-between gap-4"><h2 class="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">{{ $t('account.title') }}</h2><button type="button" class="btn-secondary" @click="logout"><UiIcon name="logout" />{{ $t('app.logout') }}</button></div>
 
     <!-- Name & Password -->
     <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-6 space-y-5">
@@ -129,6 +129,8 @@
 
 <script setup lang="ts">
 import OverflowMenu from '../components/OverflowMenu.vue'
+import UiIcon from '../components/UiIcon.vue'
+import { useRouter } from 'vue-router'
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
@@ -139,6 +141,11 @@ import { useLanguage, selectLocale } from '../composables/useLanguage'
 import type { SupportedLocale } from '../composables/useLanguage'
 
 const auth = useAuthStore()
+const router = useRouter()
+async function logout() {
+  await auth.logout()
+  await router.push('/login')
+}
 const toast = useToast()
 const confirm = useConfirm()
 const language = useLanguage()

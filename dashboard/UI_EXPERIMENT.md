@@ -6,8 +6,8 @@ A calm operations workspace built around a graphite sidebar, restrained green ac
 
 ## What changed
 
-- Grouped, role-aware navigation with icons, account controls, a mobile dialog, and a searchable page switcher (`Ctrl K` / `⌘ K`).
-- An overview with linked summary metrics, network activity beside the attention queue, proportional breakdowns, and the existing DNS stream controls.
+- Grouped, role-aware navigation with a persistent hide/show preference, mobile dialog, and searchable page switcher (`Ctrl K` / `⌘ K`). Search, theme, and a disconnected-only reconnect indicator live in the sidebar footer. The redundant top bar and workspace identity card are removed; Logout lives on Account.
+- An overview with linked summary metrics, network activity beside the attention queue, and an interactive pie breakdown with hover/focus highlighting and reduced-motion support. Top domains use consistently padded cells and percentages of all queries in the selected range. Existing category filtering and DNS stream controls remain available.
 - Denser incident rows with contextual VPN recovery, an overflow menu, and a shared detail drawer that also opens directly from Overview attention. The drawer puts remediation before evidence and collapses notification controls while preserving acknowledgement, recovery, settings, history, and mute semantics.
 - A student identity header and query-backed Overview, Devices, Activity, Policies, and Alerts tabs using existing endpoints. Today metrics use the existing daily DNS window; device status stays based on reported evidence.
 - Compact category policy rows with binary global switches and inherit/on/off student selects. Meaningful developer and inherited-state context remains visible without duplicating the selected state.

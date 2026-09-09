@@ -11,7 +11,7 @@ const items: NavigationItem[] = [
   { path: '/', label: 'console.overview', icon: 'grid', group: 'workspace' },
   { path: '/alerts', label: 'nav.alerts', icon: 'bell', group: 'workspace', audience: 'teacher' },
   { path: '/students', label: 'nav.students', icon: 'people', group: 'workspace' },
-  { path: '/tokens', label: 'nav.tokens', icon: 'key', group: 'workspace' },
+  { path: '/tokens', label: 'nav.tokens', icon: 'enroll', group: 'workspace' },
   { path: '/blocks', label: 'nav.blocks', icon: 'shield', group: 'workspace' },
   { path: '/system-alerts', label: 'incidents.system', icon: 'pulse', group: 'operations', devOnly: true, audience: 'dev' },
   { path: '/metrics', label: 'nav.metrics', icon: 'server', group: 'operations', devOnly: true },

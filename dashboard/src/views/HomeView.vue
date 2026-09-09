@@ -3,7 +3,7 @@
     <div class="flex flex-wrap items-center justify-between gap-4">
       <div><p class="eyebrow">{{ $t('console.workspace_at_a_glance') }}</p><h2 class="page-title">{{ $t('console.overview') }}</h2><p class="page-description">{{ $t('console.overview_description') }}</p></div>
 
-      <div class="overview-header-actions"><RouterLink to="/students" class="btn-secondary"><UiIcon name="people" />{{ $t('console.manage_students') }}</RouterLink><RouterLink to="/tokens" class="btn-primary"><UiIcon name="plus" />{{ $t('console.enroll_device') }}</RouterLink></div>
+      <div class="overview-header-actions"><RouterLink to="/students" class="btn-secondary"><UiIcon name="people" />{{ $t('console.manage_students') }}</RouterLink><RouterLink to="/tokens" class="btn-primary"><UiIcon name="enroll" />{{ $t('console.enroll_device') }}</RouterLink></div>
     </div>
     <div v-if="isDev" class="maintenance-strip"><UiIcon name="tool" /><div class="flex items-center gap-3 text-xs">
         <span class="font-medium text-slate-600 dark:text-slate-400">{{ $t('home.maintenance.title') }}</span>
@@ -101,9 +101,8 @@
               <h3 class="text-sm font-semibold text-slate-900 dark:text-white">{{ $t('home.analytics.breakdown') }}</h3>
               <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ $t('home.analytics.breakdown_description') }}</p>
             </div>
-            <span class="text-xs font-medium tabular-nums text-slate-500 dark:text-slate-400">{{ dnsBlocked.toLocaleString() }}</span>
           </div>
-          <DnsBreakdownBarList
+          <DnsBreakdownPie
             :breakdown="dnsSnapshot?.chart.breakdown ?? []"
             :active-segment="dnsBreakdownFilter"
             :labels="breakdownLabels"
@@ -123,37 +122,23 @@
           </div>
           <div v-if="topDomains.length === 0" class="rounded-lg border border-dashed border-slate-200 px-3 py-5 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">{{ $t('home.dns.empty') }}</div>
           <div v-else class="overflow-x-auto">
-            <table class="w-full min-w-[28rem] text-sm">
-              <thead class="border-b border-slate-200 text-left text-[11px] font-medium text-slate-500 dark:border-slate-700 dark:text-slate-400">
+            <table class="top-domains-table">
+              <thead>
                 <tr>
-                  <th class="w-10 pb-2 font-medium">{{ $t('home.analytics.rank') }}</th>
-                  <th class="pb-2 font-semibold">{{ $t('home.live.domain') }}</th>
-                  <th class="pb-2 text-right font-semibold">{{ $t('home.analytics.queries') }}</th>
-                  <th class="pb-2 text-right font-semibold">{{ $t('home.analytics.blocked') }}</th>
-                  <th class="w-24 pb-2 pl-4 text-right font-medium">{{ $t('home.analytics.relative_volume') }}</th>
+                  <th scope="col" class="domain-rank">{{ $t('home.analytics.rank') }}</th>
+                  <th scope="col">{{ $t('home.live.domain') }}</th>
+                  <th scope="col" class="numeric">{{ $t('home.analytics.queries') }}</th>
+                  <th scope="col" class="numeric">{{ $t('home.analytics.blocked') }}</th>
+                  <th scope="col" class="numeric">{{ $t('home.analytics.percent_total') }}</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100 dark:divide-slate-800/60">
                 <tr v-for="(domain, index) in topDomains" :key="domain.domain" class="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                  <td class="py-2.5 pr-2 text-xs tabular-nums text-slate-400 dark:text-slate-500">{{ index + 1 }}</td>
-                  <td class="max-w-[18rem] truncate py-2.5 pr-4 font-medium text-slate-700 dark:text-slate-200" :title="domain.domain">{{ domain.domain }}</td>
-                  <td class="py-2.5 text-right tabular-nums text-slate-600 dark:text-slate-300">{{ domain.count.toLocaleString() }}</td>
-                  <td class="py-2.5 text-right tabular-nums text-rose-600 dark:text-rose-300">{{ domain.blocked_count.toLocaleString() }}</td>
-                  <td class="py-2.5 pl-4">
-                    <div
-                      class="flex min-w-20 items-center justify-end gap-2"
-                      role="meter"
-                      aria-valuemin="0"
-                      aria-valuemax="100"
-                      :aria-valuenow="topDomainPercent(domain)"
-                      :aria-label="`${$t('home.analytics.relative_volume')}: ${topDomainPercent(domain)}%`"
-                    >
-                      <span class="h-1.5 min-w-12 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                        <span class="block h-full rounded-full bg-blue-500" :style="{width: `${topDomainPercent(domain)}%`}"></span>
-                      </span>
-                      <span class="w-9 text-right text-[11px] tabular-nums text-slate-500 dark:text-slate-400">{{ topDomainPercent(domain) }}%</span>
-                    </div>
-                  </td>
+                  <td class="domain-rank">{{ index + 1 }}</td>
+                  <td class="domain-name" :title="domain.domain">{{ domain.domain }}</td>
+                  <td class="numeric">{{ domain.count.toLocaleString() }}</td>
+                  <td class="numeric text-rose-600 dark:text-rose-300">{{ domain.blocked_count.toLocaleString() }}</td>
+                  <td class="numeric domain-share">{{ topDomainPercent(domain) }}</td>
                 </tr>
               </tbody>
             </table>
@@ -257,9 +242,10 @@ import {useAuthStore} from '../stores/auth'
 import {useToast} from '../composables/useToast'
 import {useConfirm} from '../composables/useConfirm'
 import DnsActivityArea from '../components/charts/DnsActivityArea.vue'
-import DnsBreakdownBarList from '../components/charts/DnsBreakdownBarList.vue'
+import DnsBreakdownPie from '../components/charts/DnsBreakdownPie.vue'
 import {
   applyLiveDnsLog,
+  dnsQueryShare,
   DNS_LIVE_BUFFER_LIMIT,
   DNS_SEEN_ID_LIMIT,
   eventsAfterCutoff,
@@ -311,7 +297,7 @@ const toast = useToast()
 const confirm = useConfirm()
 const wsStore = useWsStore()
 const authStore = useAuthStore()
-const {t} = useI18n()
+const {t, locale} = useI18n()
 const isDev = computed(() => authStore.effectiveRole === 'dev')
 
 const loading = ref(true)
@@ -349,7 +335,7 @@ const dnsFilters: ReadonlyArray<{value: DnsStatusFilter; labelKey: string}> = [
 const dnsTotal = computed(() => dnsSnapshot.value?.total ?? 0)
 const dnsBlocked = computed(() => dnsSnapshot.value?.blocked ?? 0)
 const topDomains = computed(() => dnsSnapshot.value?.top_domains ?? [])
-const maxTopDomainCount = computed(() => topDomains.value.reduce((max, domain) => Math.max(max, domain.count), 0))
+const percentFormatter = computed(() => new Intl.NumberFormat(locale.value, {style: 'percent', maximumFractionDigits: 1}))
 const displayedDnsActivity = computed(() => {
   const chart = dnsSnapshot.value?.chart
   return chart ? visibleDnsActivity(chart) : []
@@ -592,9 +578,8 @@ function formatBreakdownTooltip(item: DnsBreakdownItem, total: number): string {
   return `${breakdownLabel(item)}: ${item.count.toLocaleString()} (${percentage}%)`
 }
 
-function topDomainPercent(domain: {count: number}): number {
-  const largest = maxTopDomainCount.value
-  return largest > 0 ? Math.round((domain.count / largest) * 100) : 0
+function topDomainPercent(domain: {count: number}): string {
+  return percentFormatter.value.format(dnsQueryShare(domain.count, dnsTotal.value))
 }
 
 async function toggleMaintenance() {
@@ -735,4 +720,11 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.top-domains-table { width: 100%; min-width: 420px; border-collapse: collapse; color: var(--muted); }
+.top-domains-table th, .top-domains-table td { padding: 12px; text-align: left; }
+.top-domains-table th { color: var(--muted); border-bottom: 1px solid var(--line); }
+.top-domains-table .numeric { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.top-domains-table .domain-rank { width: 52px; }
+.top-domains-table .domain-name { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 500; }
+.top-domains-table .domain-share { color: var(--ink); }
 </style>
