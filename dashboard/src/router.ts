@@ -16,6 +16,7 @@ const router = createRouter({
     { path: '/android-updates', component: () => import('./views/AndroidUpdatesView.vue'), meta: { requiresRole: 'dev' } },
     { path: '/maintenance', component: () => import('./views/MaintenanceView.vue'), meta: { requiresRole: 'dev' } },
     { path: '/tokens', component: () => import('./views/TokensView.vue') },
+    { path: '/tokens/:id', component: () => import('./views/TokenDetailView.vue') },
     { path: '/alerts', component: () => import('./views/IncidentsView.vue') },
     { path: '/system-alerts', component: () => import('./views/IncidentsView.vue'), meta: { requiresRole: 'dev' } },
     { path: '/blocks', component: () => import('./views/BlocksView.vue') },

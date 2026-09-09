@@ -471,6 +471,8 @@
       "students": "Students"
     },
     "devices": {
+      "no_enrollment": "No device enrolled",
+      "enrollment_help": "Enroll a device to start monitoring this student.",
       "title": "Devices",
       "empty": "No devices enrolled.",
       "platform": "Platform:",
@@ -912,6 +914,32 @@
     }
   },
   "tokens": {
+    "detail": {
+      "title": "Enrollment Token",
+      "view": "View details",
+      "breadcrumbs": "Breadcrumbs",
+      "success": "Device enrolled successfully",
+      "success_help": "This token was used to enroll the device.",
+      "open_device": "Open device",
+      "back_student": "Back to student",
+      "expired": "This token has expired",
+      "expired_help": "Return to the student to issue another enrollment token.",
+      "scan_help": "Scan the QR code or open the enrollment link on the student’s device.",
+      "qr_alt": "Enrollment QR code",
+      "err_qr": "Could not generate the QR code. Use the enrollment link or manual token.",
+      "link": "Enrollment link",
+      "copy_link": "Copy enrollment link",
+      "manual_token": "Manual token",
+      "copy_token": "Copy token",
+      "used_at": "Enrolled at",
+      "delete": "Delete token",
+      "copied": "Copied!",
+      "err_copy": "Could not copy. Select and copy the text manually.",
+      "unavailable": "This token is unavailable. It may have been deleted, or you may not have access.",
+      "err_load": "Could not refresh the token. Check your connection and try again.",
+      "paused": "Automatic checks have paused. Refresh to check enrollment and resume updates.",
+      "refresh": "Refresh status"
+    },
     "title": "Enrollment Tokens",
     "issue_btn": "+ Issue Token",
     "filter_all": "All Statuses",
@@ -938,12 +966,6 @@
         "expires_in": "Expires In (Minutes)",
         "btn_issuing": "Issuing…",
         "btn_issue": "Issue Token"
-      },
-      "qr": {
-        "title": "Token for {name}",
-        "expires": "Expires {date}",
-        "copied": "Link Copied!",
-        "copy_link": "Copy Enrollment Link"
       }
     },
     "script": {
