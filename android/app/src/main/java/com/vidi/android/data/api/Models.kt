@@ -173,6 +173,7 @@ data class ScreenTimeEntryBody(
     val package_name: String,
     val app_label: String? = null,
     val foreground_ms: Long,
+    val app_category: Int? = null,
 )
 
 @Serializable

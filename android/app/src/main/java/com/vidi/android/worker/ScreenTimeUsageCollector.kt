@@ -30,6 +30,7 @@ internal interface UsageStatsPackageMetadata {
     fun excludedPackages(): Set<String>
 
     fun labelFor(packageName: String): String?
+    fun categoryFor(packageName: String): Int? = null
 }
 
 internal object ScreenTimeUsageProcessor {
@@ -40,6 +41,7 @@ internal object ScreenTimeUsageProcessor {
         excludedPackages: Set<String>,
         labelFor: (String) -> String?,
         maxForegroundMs: Long = Long.MAX_VALUE,
+        categoryFor: (String) -> Int? = { null },
     ): List<ScreenTimeEntryBody> {
         val totals = linkedMapOf<String, Long>()
         for (row in usage) {
@@ -54,6 +56,7 @@ internal object ScreenTimeUsageProcessor {
                 package_name = packageName,
                 app_label = boundedText(labelFor(packageName), 256),
                 foreground_ms = foregroundMs,
+                app_category = categoryFor(packageName)?.takeIf { it in 0..255 },
             )
         }
             .filter { it.foreground_ms > 0L }
@@ -198,7 +201,23 @@ internal class AndroidUsageStatsPackageMetadata(
     }
 
     override fun labelFor(packageName: String): String? = try {
-        val info: ApplicationInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        packageManager.getApplicationLabel(applicationInfo(packageName)).toString()
+    } catch (_: PackageManager.NameNotFoundException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    }
+
+    override fun categoryFor(packageName: String): Int? = try {
+        applicationInfo(packageName).category.takeIf { it != ApplicationInfo.CATEGORY_UNDEFINED }
+    } catch (_: PackageManager.NameNotFoundException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    }
+
+    private fun applicationInfo(packageName: String): ApplicationInfo =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             packageManager.getApplicationInfo(
                 packageName,
                 PackageManager.ApplicationInfoFlags.of(0L),
@@ -207,10 +226,6 @@ internal class AndroidUsageStatsPackageMetadata(
             @Suppress("DEPRECATION")
             packageManager.getApplicationInfo(packageName, 0)
         }
-        packageManager.getApplicationLabel(info).toString()
-    } catch (_: PackageManager.NameNotFoundException) {
-        null
-    }
 
     private fun queryPackages(intent: Intent): Set<String> {
         val activities = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -248,6 +263,7 @@ internal class ScreenTimeUsageCollector(
             excludedPackages = packageMetadata.excludedPackages(),
             labelFor = packageMetadata::labelFor,
             maxForegroundMs = maxForegroundMs,
+            categoryFor = packageMetadata::categoryFor,
         )
     }
 

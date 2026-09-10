@@ -11,6 +11,22 @@ import org.junit.Test
 
 class ScreenTimeUsageCollectorTest {
     @Test
+    fun processorReportsCategoryMetadataWithoutRecognizingPackageNames() {
+        val entries = ScreenTimeUsageProcessor.process(
+            usage = listOf(RawScreenTimeUsage("unlisted.app", 30), RawScreenTimeUsage("unknown.app", 20)),
+            excludedPackages = emptySet(),
+            labelFor = { it },
+            categoryFor = { if (it == "unlisted.app") 7 else -1 },
+        )
+        assertEquals(7, entries.first().app_category)
+        assertEquals(null, entries.last().app_category)
+        val encoded = kotlinx.serialization.json.Json.encodeToString(
+            ScreenTimeEntryBody.serializer(), entries.first(),
+        )
+        assertTrue(encoded.contains("\"app_category\":7"))
+    }
+
+    @Test
     fun collectorUsesLookbackForBoundaryStateAndClampsDurationsToTheServerRange() {
         val start = Instant.parse("2026-03-29T00:00:00Z")
         val end = Instant.parse("2026-03-29T02:00:00Z")

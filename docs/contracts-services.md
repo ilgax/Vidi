@@ -102,7 +102,7 @@ V124: A teacher may create at most one unexpired screen-time request for an owne
 
 V127: Locked/offline collection retries only until request expiry, denied Usage Access reports `permission_denied`, and no app usage is collected without a pending teacher request.
 
-V128: Screen-time reads enforce teacher ownership, retain only the latest completed snapshot for 24h, and WebSockets broadcast summary/status only while app rows remain behind the authenticated API.
+V128: Screen-time reads enforce teacher ownership, retain the latest completed snapshot per device/school day for 31 days, expose Today/7 Days/30 Days overview history, and keep the device detail snapshot limited to 24h, and WebSockets broadcast summary/status only while app rows remain behind the authenticated API.
 
 V129: The category catalog exposes all 18 stable categories grouped as Security, Content, Social, and Privacy; teacher-wide policy is `on|off`, student policy is `inherit|on|off`, and every default is off.
 

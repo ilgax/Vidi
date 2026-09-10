@@ -35,7 +35,7 @@ from app.schemas.dns_log import (
 
 router = APIRouter(prefix="/api/teacher", tags=["teacher-dns"])
 
-DNSChartWindow = Literal["today", "7d"]
+DNSChartWindow = Literal["today", "7d", "30d"]
 DNSChartGranularity = Literal["hour", "day"]
 
 KNOWN_BLOCK_CATEGORIES = frozenset(
@@ -152,7 +152,9 @@ def _build_chart_range(
         window=window,
         timezone=timezone_name,
         range_start=datetime.combine(
-            local_now.date() - timedelta(days=6), time.min, tzinfo=timezone
+            local_now.date() - timedelta(days=29 if window == "30d" else 6),
+            time.min,
+            tzinfo=timezone,
         ),
         range_end=next_day_start,
         generated_at=local_now,
@@ -165,11 +167,12 @@ def _chart_bucket_starts(chart_range: DNSChartRange) -> list[datetime]:
     timezone = ZoneInfo(chart_range.timezone)
     if chart_range.granularity == "day":
         start_date = chart_range.range_start.astimezone(timezone).date()
+        end_date = chart_range.range_end.astimezone(timezone).date()
         return [
             datetime.combine(
                 start_date + timedelta(days=index), time.min, tzinfo=timezone
             )
-            for index in range(7)
+            for index in range((end_date - start_date).days)
         ]
 
     starts: list[datetime] = []

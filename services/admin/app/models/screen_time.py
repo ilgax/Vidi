@@ -7,6 +7,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     Text,
     func,
     text,
@@ -104,8 +105,13 @@ class ScreenTimeEntry(Base):
     package_name: Mapped[str] = mapped_column(Text, primary_key=True)
     app_label: Mapped[str | None] = mapped_column(Text, nullable=True)
     foreground_ms: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    app_category: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     __table_args__ = (
+        CheckConstraint(
+            "app_category IS NULL OR app_category BETWEEN 0 AND 255",
+            name="ck_screen_time_entries_app_category",
+        ),
         CheckConstraint(
             "foreground_ms > 0",
             name="ck_screen_time_entries_foreground_ms",

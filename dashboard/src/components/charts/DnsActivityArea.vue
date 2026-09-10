@@ -7,15 +7,15 @@
     <div class="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-medium">
       <button
         type="button"
-        class="inline-flex items-center gap-2 rounded-full px-2.5 py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900"
+        class="inline-flex items-center gap-2 rounded-full px-2.5 py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900"
         :class="activeStatus === 'allowed'
-          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200'
-          : 'text-slate-600 hover:bg-emerald-50 dark:text-slate-300 dark:hover:bg-emerald-500/10'"
+          ? 'bg-blue-100 text-blue-800 dark:bg-blue-500/20 dark:text-blue-200'
+          : 'text-slate-600 hover:bg-blue-50 dark:text-slate-300 dark:hover:bg-blue-500/10'"
         :aria-pressed="activeStatus === 'allowed'"
         data-testid="dns-activity-allowed"
         @click="emit('select-status', 'allowed')"
       >
-        <span class="h-2.5 w-2.5 rounded-full bg-emerald-500"></span>
+        <span class="h-2.5 w-2.5 rounded-full bg-blue-500"></span>
         {{ labels.allowed }}
       </button>
       <button
@@ -41,7 +41,19 @@
     >
       <title :id="titleId">{{ labels.title }}</title>
       <desc :id="descriptionId">{{ labels.description }}</desc>
+      <defs>
+        <linearGradient :id="allowedGradientId" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#4c9aff" stop-opacity="0.36" />
+          <stop offset="100%" stop-color="#4c9aff" stop-opacity="0.04" />
+        </linearGradient>
+        <linearGradient :id="blockedGradientId" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#f43f5e" stop-opacity="0.3" />
+          <stop offset="100%" stop-color="#f43f5e" stop-opacity="0.04" />
+        </linearGradient>
+      </defs>
       <g v-if="hasActivity">
+        <path :d="geometry.allowedArea" :fill="`url(#${allowedGradientId})`" pointer-events="none" />
+        <path :d="geometry.blockedArea" :fill="`url(#${blockedGradientId})`" pointer-events="none" />
         <line
           v-for="tick in geometry.ticks"
           :key="`grid-${tick.value}`"
@@ -64,7 +76,7 @@
         <path
           :d="geometry.allowedLine"
           fill="none"
-          stroke="#10b981"
+          stroke="#4c9aff"
           stroke-linecap="round"
           stroke-linejoin="round"
           stroke-width="2"
@@ -114,7 +126,7 @@
             :cx="tooltipPoint.x"
             :cy="activePointY"
             r="4"
-            :class="activeSeries === 'blocked' ? 'fill-rose-500' : 'fill-emerald-500'"
+            :class="activeSeries === 'blocked' ? 'fill-rose-500' : 'fill-blue-500'"
             class="stroke-white dark:stroke-slate-900"
             stroke-width="2"
           />
@@ -158,7 +170,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, ref, onMounted, onUnmounted} from 'vue'
+import {computed, ref, onMounted, onUnmounted, useId} from 'vue'
 import {buildActivityGeometry} from './dnsChartMath'
 import type {DnsActivityPoint, DnsStatusFilter} from './types'
 import {useReducedMotion} from './useReducedMotion'
@@ -184,10 +196,11 @@ const emit = defineEmits<{
   (event: 'select-status', status: Exclude<DnsStatusFilter, null>): void
 }>()
 
-let instanceCount = 0
-const instanceId = ++instanceCount
+const instanceId = useId()
 const titleId = `dns-activity-title-${instanceId}`
 const descriptionId = `dns-activity-description-${instanceId}`
+const allowedGradientId = `dns-allowed-gradient-${instanceId}`
+const blockedGradientId = `dns-blocked-gradient-${instanceId}`
 const reducedMotion = useReducedMotion()
 const tooltipIndex = ref<number | null>(null)
 const chartContainer = ref<HTMLElement>()
@@ -228,8 +241,8 @@ const tooltipX = computed(() => {
 const tooltipY = computed(() => tooltipPoint.value ? Math.max(22, activePointY.value - 52) : 0)
 const tickIndexes = computed(() => {
   const count = geometry.value.points.length
-  if (count <= 7 && chartWidth.value >= 500) return Array.from({length: count}, (_, index) => index)
-  return [...new Set([0, Math.floor((count - 1) / 2), count - 1])]
+  const labelCount = Math.min(count, chartWidth.value >= 500 ? 7 : 3)
+  return Array.from({length: labelCount}, (_, index) => Math.round(index * (count - 1) / Math.max(1, labelCount - 1)))
 })
 
 function formatAxisValue(value: number): string {

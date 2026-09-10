@@ -1,0 +1,51 @@
+// @vitest-environment jsdom
+import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {acquireDomainIcon} from './domainIcons'
+const api = vi.hoisted(() => ({get: vi.fn()}))
+vi.mock('./api', () => ({default: api}))
+beforeEach(() => {
+  vi.resetAllMocks()
+  localStorage.clear()
+  URL.createObjectURL = vi.fn(() => 'blob:icon')
+  URL.revokeObjectURL = vi.fn()
+})
+describe('authenticated favicon requests', () => {
+  it('coalesces duplicate domains and releases the URL after the final consumer', async () => {
+    api.get.mockResolvedValue({status: 200, data: new Blob(['icon'], {type: 'image/png'})})
+    const first = acquireDomainIcon('NEW.EXAMPLE.')
+    const second = acquireDomainIcon('new.example')
+    expect(await first.url).toBe('blob:icon')
+    expect(await second.url).toBe('blob:icon')
+    expect(api.get).toHaveBeenCalledTimes(1)
+    expect(api.get).toHaveBeenCalledWith('/teacher/domain-icon', expect.objectContaining({params: {domain: 'new.example'}, responseType: 'blob'}))
+    first.release()
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+    second.release()
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:icon')
+  })
+  it('accepts the standard ICO media type used by browsers', async () => {
+    api.get.mockResolvedValue({status: 200, data: new Blob(['icon'], {type: 'image/vnd.microsoft.icon'})})
+    const request = acquireDomainIcon('ico.example')
+    expect(await request.url).toBe('blob:icon')
+    request.release()
+  })
+  it('isolates impersonation contexts and rejects active content', async () => {
+    api.get.mockResolvedValue({status: 200, data: new Blob(['<svg/>'], {type: 'image/svg+xml'})})
+    const first = acquireDomainIcon('new.example')
+    localStorage.setItem('impersonate_id', 'another-teacher')
+    const second = acquireDomainIcon('new.example')
+    expect(await first.url).toBeNull()
+    expect(await second.url).toBeNull()
+    expect(api.get).toHaveBeenCalledTimes(2)
+    expect(URL.createObjectURL).not.toHaveBeenCalled()
+    first.release()
+    second.release()
+  })
+  it('does not allocate an object URL for an unmounted consumer', async () => {
+    api.get.mockResolvedValue({status: 200, data: new Blob(['icon'], {type: 'image/png'})})
+    const request = acquireDomainIcon('gone.example')
+    request.release()
+    expect(await request.url).toBeNull()
+    expect(URL.createObjectURL).not.toHaveBeenCalled()
+  })
+})

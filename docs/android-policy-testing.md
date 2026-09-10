@@ -80,3 +80,11 @@ While a category is enabled and a screen-time request or lock is pending:
 - App blocking uses Usage Access and a `TYPE_APPLICATION_OVERLAY` owned by the existing VPN service; it does not use Device Owner, Profile Owner, AccessibilityService, package suspension, root, or `QUERY_ALL_PACKAGES`.
 - App blocking is not a substitute for DNS filtering, automatic device locking, historical usage charts, or category schedules.
 - Reset only the disposable development environment with `./scripts/dev.ps1 reset -ConfirmReset`. The command removes the named `vidi-day2-postgres-data` volume; it does not read or mutate production `.env` or production storage.
+
+## Overview analytics
+
+The overview date selector applies to DNS and screen time. Screen time uses the latest completed report per device/school day. Each student's reported days are averaged first, then students are weighted equally; missing days are excluded. Reports remain teacher-requested, so this is not continuous collection. The backend retains daily reports for 31 days; history deleted by older versions cannot be recovered.
+
+App categories come from Android `ApplicationInfo.category`. Unknown, Uncategorized, and missing categories appear as Other. Apply the nullable `app_category` migration before updating Core; install the updated Android app and request a fresh snapshot to populate categories on existing devices.
+
+Domain icons are discovered from the domain's HTTPS site and cached by Admin. Only public HTTPS destinations and bounded raster images are accepted. Sites without a usable icon display a globe.

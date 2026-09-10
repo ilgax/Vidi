@@ -1,4 +1,4 @@
-export type DnsWindow = 'today' | '7d'
+export type DnsWindow = 'today' | '7d' | '30d'
 
 export type DnsBreakdownKind = 'category' | 'manual' | 'other'
 

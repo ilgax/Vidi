@@ -4,9 +4,30 @@ import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
-import { realpathSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
+const execFileAsync = promisify(execFile)
+const localPython = fileURLToPath(new URL(process.platform === 'win32' ? '../../services/admin/.venv/Scripts/python.exe' : '../../services/admin/.venv/bin/python', import.meta.url))
+const iconPython = process.env.VIDI_PREVIEW_PYTHON || (existsSync(localPython) ? localPython : 'python')
+const iconScript = fileURLToPath(new URL('./preview-domain-icon.py', import.meta.url))
+const iconCache = new Map()
+let iconWorkers = 0
+const iconQueue = []
+async function previewIcon(domain) {
+  if (!iconCache.has(domain)) iconCache.set(domain, (async () => {
+    if (iconWorkers >= 4) await new Promise(resolve => iconQueue.push(resolve))
+    else iconWorkers++
+    try {
+      const {stdout} = await execFileAsync(iconPython, [iconScript, domain], {windowsHide: true, timeout: 20_000, maxBuffer: 400_000})
+      return JSON.parse(stdout)
+    } catch { return null }
+    finally { const next = iconQueue.shift(); if (next) next(); else iconWorkers-- }
+  })())
+  return iconCache.get(domain)
+}
 const previewClock = new Date(); previewClock.setHours(17, 30, 0, 0)
 const now = previewClock.getTime()
 const ago = minutes => new Date(Date.now() - minutes * 60_000).toISOString()
@@ -24,8 +45,9 @@ const schedules = [{ id: 'schedule-1', student_id: 'student-1', days_of_week: [1
 const vpnRequests = {}
 
 function dnsStats(window) {
-  const days = window === '7d'
-  const size = days ? 7 : new Date(now).getHours() + 1
+  const days = window === '7d' || window === '30d'
+  const dayCount = window === '30d' ? 30 : 7
+  const size = days ? dayCount : new Date(now).getHours() + 1
   const interval = days ? 86_400_000 : 3_600_000
   const end = new Date(now)
   end.setMinutes(0, 0, 0)
@@ -35,7 +57,7 @@ function dnsStats(window) {
     return { start: new Date(end.getTime() - (size - 1 - i) * interval).toISOString(), allowed, blocked, total: allowed + blocked }
   })
   const blocked = activity.reduce((n, p) => n + p.blocked, 0)
-  return { total: activity.reduce((n, p) => n + p.total, 0), blocked, top_domains: domains.map((domain, i) => ({ domain, count: (4820 - i * 710) * (days ? 7 : 1), blocked_count: i === 1 ? Math.round(blocked * .52) : i === 4 ? Math.round(blocked * .28) : 0 })), chart: { window: days ? '7d' : 'today', timezone: 'Europe/Istanbul', range_start: activity[0].start, range_end: new Date(end.getTime() + interval).toISOString(), generated_at: new Date(now).toISOString(), through_log_id: 1000, granularity: days ? 'day' : 'hour', activity, breakdown: [{ kind: 'category', category_id: 'facebook', count: Math.round(blocked * .52) }, { kind: 'category', category_id: 'tiktok', count: Math.round(blocked * .28) }, { kind: 'manual', count: blocked - Math.round(blocked * .52) - Math.round(blocked * .28) }] } }
+  return { total: activity.reduce((n, p) => n + p.total, 0), blocked, top_domains: domains.map((domain, i) => ({ domain, count: (4820 - i * 710) * (days ? dayCount : 1), blocked_count: i === 1 ? Math.round(blocked * .52) : i === 4 ? Math.round(blocked * .28) : 0 })), chart: { window: days ? window : 'today', timezone: 'Europe/Istanbul', range_start: activity[0].start, range_end: new Date(end.getTime() + interval).toISOString(), generated_at: new Date(now).toISOString(), through_log_id: 1000, granularity: days ? 'day' : 'hour', activity, breakdown: [{ kind: 'category', category_id: 'facebook', count: Math.round(blocked * .52) }, { kind: 'category', category_id: 'tiktok', count: Math.round(blocked * .28) }, { kind: 'manual', count: blocked - Math.round(blocked * .52) - Math.round(blocked * .28) }] } }
 }
 
 async function api(req, res) {
@@ -49,6 +71,14 @@ async function api(req, res) {
   }
   const send = (data, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify({ data })) }
   const dev = req.headers.authorization?.includes('preview-dev')
+  if (path === '/teacher/domain-icon') {
+    const domain = url.searchParams.get('domain')
+    if (!domains.includes(domain)) return send({}, 404)
+    const icon = await previewIcon(domain)
+    res.writeHead(icon ? 200 : 204, {'Content-Type': icon?.type || 'image/png', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+    res.end(icon ? Buffer.from(icon.data, 'base64') : undefined)
+    return
+  }
   if (path === '/auth/login') { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ access_token: 'vidi-ui-preview-teacher' })); return }
   if (path === '/auth/me') return send({ id: 'preview-user', name: 'Alex', surname: 'Morgan', role: dev ? 'dev' : 'teacher', is_active: true })
   if (path === '/auth/passkey/credentials') return send([{ id: 'sample-passkey', name: 'Classroom laptop', created_at: ago(2000), last_used_at: ago(20), transports: ['internal'], device_type: 'single_device' }])
@@ -74,17 +104,27 @@ async function api(req, res) {
   if (path.startsWith('/teacher/incidents/mutes/')) return send({})
   if (/^\/teacher\/tokens\/[^/]+/.test(path)) { const token = tokens.find(t => t.id === path.split('/')[3]); if (req.method === 'DELETE' && token) tokens.splice(tokens.indexOf(token), 1); return send(token) }
   if (path.startsWith('/teacher/blocks/')) { const i = blocks.findIndex(b => b.id === path.split('/')[3]); if (req.method === 'DELETE' && i >= 0) blocks.splice(i, 1); return send({}) }
+  if (path.endsWith('/screen-time') && url.searchParams.has('window')) {
+    const days = url.searchParams.get('window') === '30d' ? 30 : url.searchParams.get('window') === '7d' ? 7 : 1
+    return send({snapshots: Array.from({length: days}, (_, day) => {
+      const factor = day === 0 ? 1 : 0.65 + (day % 5) * 0.12
+      const minutes = [97, 62, 31, 46, 21].map(value => Math.round(value * factor))
+      const date = new Date(Date.now() - day * 86400000)
+      return {captured_at: date.toISOString(), total_foreground_ms: minutes.reduce((a, b) => a + b, 0) * 60000,
+        entries: minutes.map((value, i) => ({package_name: `preview.app.${i}`, app_category: [1, 7, 4, 2, null][i], foreground_ms: value * 60000}))}
+    })})
+  }
   if (path.endsWith('/screen-time')) return send({
     pending_request: null, latest_result: { status: 'completed' },
     snapshot: {
       request_id: 'preview-screen-time', captured_at: ago(1), completed_at: ago(1), device_timezone: 'Europe/Istanbul',
-      total_foreground_ms: 170 * 60_000,
+      total_foreground_ms: 257 * 60_000,
       entries: [
-        { package_name: 'com.google.android.youtube', app_label: 'YouTube', foreground_ms: 80 * 60_000 },
-        { package_name: 'com.android.chrome', app_label: 'Chrome', foreground_ms: 45 * 60_000 },
-        { package_name: 'com.discord', app_label: 'Discord', foreground_ms: 30 * 60_000 },
-        { package_name: 'org.learning.reader', app_label: 'Classroom reading and independent study', foreground_ms: 11 * 60_000 },
-        { package_name: 'com.google.android.calculator', app_label: 'Calculator', foreground_ms: 4 * 60_000 },
+        { package_name: 'com.spotify.music', app_label: 'Spotify', app_category: 1, foreground_ms: 97 * 60_000 },
+        { package_name: 'com.google.android.apps.docs.editors.docs', app_label: 'Google Docs', app_category: 7, foreground_ms: 62 * 60_000 },
+        { package_name: 'com.discord', app_label: 'Discord', app_category: 4, foreground_ms: 31 * 60_000 },
+        { package_name: 'com.google.android.youtube', app_label: 'YouTube', app_category: 2, foreground_ms: 46 * 60_000 },
+        { package_name: 'com.android.chrome', app_label: 'Chrome', foreground_ms: 21 * 60_000 },
       ],
     },
   })

@@ -19,6 +19,8 @@ describe('DNS chart geometry', () => {
     expect(geometry.ticks.map((tick) => tick.value)).toEqual([0, 1])
     expect(geometry.allowedLine).toBe('')
     expect(geometry.blockedLine).toBe('')
+    expect(geometry.allowedArea).toBe('')
+    expect(geometry.blockedArea).toBe('')
   })
 
   it('uses independent allowed and blocked coordinates instead of a stacked total', () => {
@@ -93,6 +95,8 @@ describe('DNS chart geometry', () => {
     expect(path).toMatch(/ 200 100$/)
     expect(path).not.toContain(' L ')
     expect(path).not.toMatch(/NaN|Infinity/)
+    expect(geometry.allowedArea).toBe(`${path} L 200 100 L 0 100 Z`)
+    expect(geometry.blockedArea).toBe(`${geometry.blockedLine} L 200 100 L 0 100 Z`)
 
     const segments = Array.from(path.matchAll(/C\s+[-\d.e]+\s+([-\d.e]+)\s+[-\d.e]+\s+([-\d.e]+)\s+[-\d.e]+\s+([-\d.e]+)/g))
     expect(segments).toHaveLength(2)

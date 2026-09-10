@@ -84,3 +84,23 @@ ws.on('incident_updated', update)
 onMounted(load)
 onUnmounted(() => ws.off('incident_updated', update))
 </script>
+
+<style scoped>
+@property --priority-pulse-progress {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+/* One inherited animation keeps every indicator in phase, including new rows. */
+.attention-items { animation: priority-pulse 2.4s ease-in-out infinite; }
+.incident-indicator.severity-critical { --priority-color: 239 68 68; }
+.incident-indicator.severity-warning { --priority-color: 234 179 8; }
+.incident-indicator:is(.severity-critical, .severity-warning) {
+  box-shadow: 0 0 0 calc(2px + 4px * var(--priority-pulse-progress)) rgb(var(--priority-color) / calc(.4 * (1 - var(--priority-pulse-progress))));
+}
+@keyframes priority-pulse {
+  0%, 100% { --priority-pulse-progress: 0; }
+  50% { --priority-pulse-progress: 1; }
+}
+@media (prefers-reduced-motion: reduce) { .attention-items { animation: none; } }
+</style>
