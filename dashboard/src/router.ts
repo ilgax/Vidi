@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { useAuthStore } from './stores/auth'
+import { sessionGuard } from './sessionGuard'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -11,6 +11,7 @@ const router = createRouter({
   },
   routes: [
     { path: '/login', component: () => import('./views/LoginView.vue'), meta: { public: true } },
+    { path: '/session-unavailable', component: () => import('./views/SessionUnavailableView.vue'), meta: { public: true } },
     { path: '/', component: () => import('./views/HomeView.vue') },
     { path: '/students', component: () => import('./views/StudentsView.vue') },
     { path: '/students/:id', component: () => import('./views/StudentDetailView.vue') },
@@ -31,36 +32,6 @@ const router = createRouter({
   ],
 })
 
-router.beforeEach(async (to) => {
-  const auth = useAuthStore()
-
-  // Try to restore session if we have a token but no user yet
-  if (auth.token && !auth.user) {
-    try {
-      await auth.fetchMe()
-      await auth.fetchPasskeyStatus()
-      await auth.registerFcmToken()
-    } catch {
-      await auth.logout()
-    }
-  }
-
-  if (!to.meta.public && !auth.user) {
-    return '/login'
-  }
-
-  if (auth.user?.role === 'student') {
-    await auth.logout()
-    return '/login'
-  }
-
-  if (to.meta.requiresRole === 'dev' && auth.effectiveRole !== 'dev') {
-    return '/'
-  }
-
-  if (to.path === '/login' && auth.user) {
-    return '/'
-  }
-})
+router.beforeEach(sessionGuard)
 
 export default router

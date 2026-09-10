@@ -101,8 +101,12 @@ async function submit() {
       return
     }
     await router.push('/')
-  } catch {
-    error.value = t('login.script.err_invalid')
+  } catch (e: any) {
+    if (auth.token && !auth.user && e.response?.status !== 401) {
+      await router.replace({ path: '/session-unavailable', query: { next: '/' } })
+    } else {
+      error.value = t(e.response?.status === 401 ? 'login.script.err_invalid' : 'login.unavailable_title')
+    }
   } finally {
     loading.value = false
   }
@@ -120,7 +124,9 @@ async function submitPasskey() {
     }
     await router.push('/')
   } catch (e: any) {
-    if (e?.name === 'NotAllowedError') {
+    if (auth.token && !auth.user && e.response?.status !== 401) {
+      await router.replace({ path: '/session-unavailable', query: { next: '/' } })
+    } else if (e?.name === 'NotAllowedError') {
       error.value = t('login.script.err_passkey_cancel')
     } else {
       error.value = t('login.script.err_passkey_fail')

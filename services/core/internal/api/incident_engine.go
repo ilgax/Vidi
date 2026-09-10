@@ -302,8 +302,10 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 			if offlineRoot != nil {
 				current.SuppressionReason = "device_offline"
 			}
-			severity := "info"
-			current.TeacherSeverity = &severity
+			if c.Audience != "dev" {
+				severity := "info"
+				current.TeacherSeverity = &severity
+			}
 			current.State = "detected"
 		} else if o.Healthy {
 			if current.SuppressionReason == "evidence_unavailable" || current.SuppressionReason == "device_offline" {

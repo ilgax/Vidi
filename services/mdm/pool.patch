@@ -1,0 +1,14 @@
+diff --git a/storage/pgsql/postgresql.go b/storage/pgsql/postgresql.go
+--- a/storage/pgsql/postgresql.go
++++ b/storage/pgsql/postgresql.go
+@@ -80,6 +80,10 @@ func New(opts ...Option) (*PgSQLStorage, error) {
+ 			return nil, err
+ 		}
+ 	}
++	if err = configureVidiPool(cfg.db); err != nil {
++		_ = cfg.db.Close()
++		return nil, err
++	}
+ 	if err = cfg.db.Ping(); err != nil {
+ 		return nil, err
+ 	}

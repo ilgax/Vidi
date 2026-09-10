@@ -96,7 +96,7 @@ func makeIncidentCatalog() map[string]IncidentType {
 		}
 		result[name] = IncidentType{Type: name, Audience: audience, Component: "system", Severity: "warning", AttentionAfter: 0, Stability: 300, RepeatWindow: 1800, RepeatThreshold: 4}
 	}
-	for _, name := range []string{"mdm_pipeline_failure", "fcm_delivery_failure", "dns_backend_outage"} {
+	for _, name := range []string{"mdm_pipeline_failure", "fcm_delivery_failure", "dns_backend_outage", "database_degraded"} {
 		c := result[name]
 		c.Wired = true
 		result[name] = c

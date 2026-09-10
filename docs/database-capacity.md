@@ -12,18 +12,19 @@ Service pools reuse connections between requests.
 | Core, application database | 12 | Keeps a minimum of 1; surplus idle connections expire | `CORE_DB_MAX_CONNS=12` |
 | Core, NanoMDM reader | 2 | Keeps a minimum of 1; surplus idle connections expire | `CORE_NANOMDM_DB_MAX_CONNS=2` |
 | DNS | 5 | Keeps a minimum of 1; surplus idle connections expire | `DNS_DB_MAX_CONNS=5` |
+| NanoMDM | 8 | Retains at most 2; surplus idle connections expire after one minute | `NANOMDM_DB_MAX_CONNS=8` |
 
-These defaults total **29 per service set**. Every additional process or replica
+These defaults total **37 per service set**. Every additional process or replica
 has its own pool. Core and DNS expire surplus idle connections after one minute,
 checked every 30 seconds. Admin uses LIFO reuse and checks connections before use.
 Excess requests wait for a connection; larger pools are not a substitute for
 measuring query latency and memory use.
 
-NanoMDM's pinned v0.9.0 PostgreSQL backend uses `database/sql` without configuring
-a maximum open-connection count. Its supported storage options do not include
-pool sizing. NanoMDM, migrations, backups, health probes and operator sessions
-must be counted separately; 29 is not a ceiling on the whole installation.
-Do not apply an undocumented `storage-options` setting to NanoMDM.
+NanoMDM's pinned v0.9.0 backend has no upstream pool-sizing option. The Vidi image
+applies a checked source patch and runs pool tests during its build. A source
+upgrade that no longer accepts the patch fails the image build. Older images do
+not enforce this cap. Migrations, backups, health probes and operator sessions
+still consume additional connections.
 
 ## Check live usage
 
@@ -43,8 +44,21 @@ docker stats --no-stream postgres
 ```
 
 Connections from updated services are named `vidi-admin`, `vidi-core`,
-`vidi-core-nanomdm` and `vidi-dns`. Alert on sustained connection usage approaching
-the usable limit, pool timeouts, idle transactions and container memory pressure.
+`vidi-core-nanomdm`, `vidi-dns` and `vidi-mdm`.
+
+Core samples capacity every 30 seconds using its existing pool, with a five-second
+deadline. At 80% of usable connections, or when a transaction has remained idle
+for over one minute, it opens a developer-only `database_degraded` System Alert.
+Five minutes of healthy samples resolve the warning. This does not claim proven
+student impact and does not send teacher push notifications. Pressure and probe
+failures also produce structured logs. A failed probe never counts as recovery.
+
+The incident store shares PostgreSQL: it cannot guarantee alert delivery during
+a complete database outage. Independently monitor `/api/health`, container memory,
+pool timeouts and the `database capacity monitor failed` log signal outside this
+stack. External monitoring/notification delivery is not provisioned by this change.
+Core's health probe has a three-second database deadline.
+
 Reserved superuser slots are only protected from ordinary roles; application
 connections using a superuser can consume them too.
 
@@ -57,12 +71,26 @@ evaluate a pooler and its compatibility with session features before rollout.
 
 ## Deployment
 
-The pool settings require updated Admin, Core and DNS images and process
+The pool settings require updated Admin, Core, DNS and NanoMDM images and process
 restarts. Adding environment variables alone does not change older images with
 hardcoded limits. Follow the [production release procedure](production-deployment.md)
 and verify the startup pool limits and live connection names after deployment.
 Normal application releases do not recreate PostgreSQL; changing its ceiling is
 a separate database maintenance operation.
+
+Before stopping writers, the release script streams resolved Compose settings to
+a read-only capacity gate in the target Admin image. It counts pool overrides and
+replicas, rejects custom worker commands and unsupported worker counts, and checks
+the **live** PostgreSQL ceiling. The full application budget plus 20 operational
+slots must fit after subtracting PostgreSQL's reserved slots. The gate also stops
+a release when fewer than 11 usable slots remain free. It never raises the server
+limit automatically. The 20-slot allowance is a deployment policy, not a database
+reservation; unrelated clients can still consume it. Manual deployments that skip
+the release script also skip this guard.
+
+Temporary server/network failures during dashboard session restoration retain
+the saved token and show a retry screen. Only a rejected session (401) clears it;
+student/developer access checks still apply after restoration.
 
 References: [SQLAlchemy pooling](https://docs.sqlalchemy.org/en/20/core/pooling.html),
 [pgxpool configuration](https://pkg.go.dev/github.com/jackc/pgx/v5/pgxpool#Config),

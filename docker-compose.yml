@@ -26,8 +26,8 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-    # Keep capacity above the combined Admin (10), Core (14), and DNS (5)
-    # pool budgets, with room for NanoMDM and operational connections.
+    # App pool budget: Admin 10 + Core 14 + DNS 5 + NanoMDM 8 = 37.
+    # The release gate checks live capacity plus 20 operational slots.
     command: ["postgres", "-c", "hba_file=/etc/postgresql/vidi-pg_hba.conf", "-c", "max_connections=100"]
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -211,7 +211,7 @@ services:
       - ALL
     command: >
       -storage pgsql
-      -storage-dsn "host=postgres user=${NANOMDM_POSTGRES_USER:-nanomdm} password=${NANOMDM_POSTGRES_PASSWORD:?NANOMDM_POSTGRES_PASSWORD is required} dbname=${NANOMDM_POSTGRES_DB:-nanomdm} sslmode=disable timezone=UTC"
+      -storage-dsn "host=postgres user=${NANOMDM_POSTGRES_USER:-nanomdm} password=${NANOMDM_POSTGRES_PASSWORD:?NANOMDM_POSTGRES_PASSWORD is required} dbname=${NANOMDM_POSTGRES_DB:-nanomdm} sslmode=disable timezone=UTC application_name=vidi-mdm"
       -listen :9000
       -webhook-url http://core:8002/api/mdm/event
       -webhook-hmac-key ${NANOMDM_WEBHOOK_KEY}
