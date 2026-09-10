@@ -1,5 +1,5 @@
 <template>
-  <section :id="compact ? undefined : 'vpn-recovery'" :class="compact ? 'inline-block' : 'rounded-md border border-slate-200 p-4 dark:border-slate-800 space-y-3'">
+  <section :id="compact ? undefined : 'vpn-recovery'" :class="compact ? 'inline-block' : 'min-w-0 rounded-md border border-slate-200 bg-white p-4 text-sm shadow-sm dark:border-slate-800 dark:bg-slate-900 space-y-3'">
     <template v-if="!compact">
       <h2 class="compact-heading">{{ t('vpn_recovery.title') }}</h2>
       <p>{{ t(`vpn_recovery.states.${vpnHealthState(health, reportedAt, now)}`) }}</p>
@@ -7,13 +7,16 @@
       <p v-if="alwaysOnState(health, reportedAt, now) === 'not_currently_verified' && health?.verified_at_ms" class="text-xs text-slate-500">
         {{ t('vpn_recovery.last_known', {state: t(`vpn_recovery.always_on_states.${health.always_on_last_verified ? 'enabled' : 'disabled'}`), time: date(health.verified_at_ms)}) }}
       </p>
-      <p v-if="alwaysOnState(health, reportedAt, now) === 'disabled'" class="text-sm">{{ t('vpn_recovery.setup_help') }}</p>
+      <details v-if="alwaysOnState(health, reportedAt, now) === 'disabled'" class="text-xs">
+        <summary class="cursor-pointer font-medium">{{ t('vpn_recovery.setup_title') }}</summary>
+        <p class="mt-2 text-slate-500 dark:text-slate-400">{{ t('vpn_recovery.setup_help') }}</p>
+      </details>
     </template>
     <button type="button" :class="[prominent ? 'btn-primary' : 'btn-secondary', 'px-3 py-1.5 text-xs']" :disabled="busy || !canRequestVpnRestart(requests[0], now) || (!compact && (!health || health.capability_version < 2))" @click="restart">
       {{ t('vpn_recovery.restart') }}
     </button>
     <p v-if="error" role="alert" class="text-xs text-rose-600">{{ error }}</p>
-    <p v-if="requests[0]" role="status" class="text-xs mt-2">{{ t(`vpn_recovery.states.${vpnRequestState(requests[0], now)}`) }}</p>
+    <p v-if="requests[0] && (compact || !['already_running', 'recovered'].includes(vpnRequestState(requests[0], now)))" role="status" class="text-xs mt-2">{{ t(`vpn_recovery.states.${vpnRequestState(requests[0], now)}`) }}</p>
     <details v-if="!compact && requests.length" class="text-xs">
       <summary>{{ t('vpn_recovery.activity') }}</summary>
       <ol class="space-y-2 mt-2">
