@@ -874,6 +874,17 @@
     }
   },
   "teachers": {
+    "purge": {
+      "button": "Delete permanently",
+      "confirm": "Permanently delete teacher {name}? This cannot be undone. This teacher owns {count} students.",
+      "owns_students": "Teacher {name} owns {count} students. Permanent deletion cannot continue unless those students and their associated data are also permanently deleted. This cannot be undone.",
+      "continue": "Continue to permanent deletion",
+      "final": "Permanently delete {name} and {count} students, including devices, policies and history? This cannot be undone.",
+      "cascade": "Delete teacher and {count} students permanently",
+      "type_name": "Type {name} to confirm",
+      "success": "Teacher permanently deleted.",
+      "ios_offboarding": "Complete iOS offboarding and remove the iOS device records before purging this teacher."
+    },
     "title": "Teachers",
     "add_btn": "+ Add Teacher",
     "empty": "No teachers yet.",

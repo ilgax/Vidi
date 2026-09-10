@@ -30,12 +30,18 @@
                 </td>
                 <td class="px-5 py-3 text-right w-32">
                   <button
-                    v-if="auth.impersonateUser?.id !== u.id"
+                    v-if="u.is_active && auth.impersonateUser?.id !== u.id"
                     @click="impersonate(u)"
                     class="text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 transition-colors"
                   >
                     {{ $t('impersonate.btn_impersonate') }}
                   </button>
+                  <button
+                    v-else-if="!u.is_active && u.can_purge && auth.effectiveRole === 'dev'"
+                    @click="deleteTeacher(u)"
+                    :disabled="!!purgingTeacherId"
+                    class="text-xs font-semibold text-rose-600 dark:text-rose-400 disabled:opacity-50"
+                  >{{ purgingTeacherId === u.id ? $t('impersonate.purge.deleting') : $t('teachers.purge.button') }}</button>
                   <span v-else class="text-xs font-semibold text-slate-500 dark:text-slate-400">{{ u.is_active ? $t('impersonate.active') : $t('impersonate.disabled') }}</span>
                 </td>
               </tr>
@@ -87,6 +93,7 @@
 </template>
 
 <script setup lang="ts">
+import { useTeacherPurge } from '../composables/useTeacherPurge'
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -101,8 +108,11 @@ interface UserSummary {
   surname: string | null
   role: string
   is_active: boolean
+  student_count: number
+  can_purge: boolean
 }
 
+const { purgingTeacherId, purgeTeacher } = useTeacherPurge()
 const auth = useAuthStore()
 const router = useRouter()
 const toast = useToast()
@@ -133,8 +143,15 @@ function displayName(u: UserSummary): string {
 }
 
 function impersonate(u: UserSummary) {
+  if (!u.is_active) return
   auth.startImpersonating(u)
   router.push('/')
+}
+
+async function deleteTeacher(u: UserSummary) {
+  if (await purgeTeacher(u, displayName(u))) {
+    users.value = users.value.filter(item => item.id !== u.id)
+  }
 }
 
 async function purgeStudent(u: UserSummary) {

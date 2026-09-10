@@ -22,7 +22,7 @@ def _set_dev_auth_override(dev_user):
     )
 
 
-def test_dev_can_delete_teacher_account(client, mock_session):
+def test_legacy_delete_disables_teacher_and_preserves_ownership(client, mock_session):
     dev = make_user(uuid.uuid4(), "dev", "admin")
     teacher = make_user(
         uuid.uuid4(),
@@ -48,9 +48,10 @@ def test_dev_can_delete_teacher_account(client, mock_session):
     assert teacher.is_active is False
     assert teacher.auth_version == 1
     assert teacher.fcm_token is None
-    assert teacher.created_by is None
+    assert teacher.created_by == dev.id
     assert mock_session.execute.await_count == 3
-    assert mock_session.commit.await_count >= 2
+    assert mock_session.commit.await_count == 1
+    assert mock_session.add.call_args.args[0].action == "teacher.disabled"
 
 
 @pytest.mark.parametrize("operation", ["disable", "disable_again", "delete"])
@@ -117,6 +118,7 @@ def test_teacher_deactivation_revokes_only_its_push_registrations(
 
         assert response.status_code == status.HTTP_200_OK, response.text
         assert teacher.auth_version == 1
+        assert teacher.created_by == dev.id
         mock_session.commit.assert_awaited()
 
 
@@ -138,9 +140,7 @@ def test_active_teacher_update_does_not_revoke_push_registrations(
     results.append(MockScalarResult(2))
     mock_session.execute = AsyncMock(side_effect=results)
 
-    response = client.put(
-        f"/api/dev/teachers/{teacher.id}", json={"is_active": True}
-    )
+    response = client.put(f"/api/dev/teachers/{teacher.id}", json={"is_active": True})
 
     assert response.status_code == status.HTTP_200_OK, response.text
     assert teacher.is_active is True
@@ -150,3 +150,20 @@ def test_active_teacher_update_does_not_revoke_push_registrations(
         isinstance(call.args[0], Delete)
         for call in mock_session.execute.await_args_list
     )
+
+
+def test_reenable_rejects_a_taken_login_name(client, mock_session):
+    dev = make_user(uuid.uuid4(), "dev", "admin")
+    teacher = make_user(uuid.uuid4(), created_by=dev.id, is_active=False)
+    _set_dev_auth_override(dev)
+    mock_session.execute = AsyncMock(
+        side_effect=[
+            MockScalarResult(teacher),
+            MockScalarResult(uuid.uuid4()),
+        ]
+    )
+    response = client.put(f"/api/dev/teachers/{teacher.id}", json={"is_active": True})
+    assert response.status_code == 409
+    assert not teacher.is_active
+    assert teacher.created_by == dev.id
+    mock_session.commit.assert_not_awaited()
