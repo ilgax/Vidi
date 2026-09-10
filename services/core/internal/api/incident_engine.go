@@ -33,6 +33,8 @@ type IncidentObservation struct {
 	StudentID, DeviceID          *uuid.UUID
 	At                           time.Time
 	Since                        *time.Time
+	EvidenceAt                   *time.Time // Source observation time; replaying telemetry cannot renew freshness.
+	Unavailable                  bool       // Unknown is neither a failure nor healthy recovery evidence.
 	Healthy, Impacted, Confirmed bool
 	RecoveryEvent                string
 	ResolutionReason             string // Typed, snapshot-source lifecycle reason.
@@ -135,7 +137,7 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 	pref := IncidentPreference{Visible: true}
 	if o.StudentID != nil && c.Audience != "dev" {
 		if c.Absence || c.ScheduleAware {
-			active, err := isStudentInActiveHours(ctx, *o.StudentID)
+			active, err := isStudentInActiveHoursAt(ctx, *o.StudentID, o.At)
 			if err != nil {
 				return uuid.Nil, err
 			}
@@ -177,8 +179,14 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 		}
 	}
 	var current Incident
+	var changedChildren []uuid.UUID
 	changed := false
 	err := withDBTransaction(ctx, func(tx sqlExecutor) error {
+		if o.DeviceID != nil {
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,7243))`, o.DeviceID.String()); err != nil {
+				return err
+			}
+		}
 		// The advisory lock is acquired in its own statement so READ COMMITTED takes
 		// a fresh snapshot after a concurrent creator has committed.
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,7242))`, key); err != nil {
@@ -202,7 +210,42 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 		if err != nil && !created {
 			return err
 		}
-		if created && (o.Healthy || o.Reevaluate) {
+		var offlineRoot *uuid.UUID
+		var rearmedAt *time.Time
+		if c.offlineDependent() && o.DeviceID != nil {
+			var rootID uuid.UUID
+			var resolvedAt *time.Time
+			err := tx.QueryRow(ctx, `SELECT id,healthy_since,resolved_at FROM incidents WHERE device_id=$1 AND type='device_offline' ORDER BY first_seen_at DESC LIMIT 1`, *o.DeviceID).Scan(&rootID, &rearmedAt, &resolvedAt)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if err == nil && rearmedAt == nil && resolvedAt == nil {
+				offlineRoot = &rootID
+			}
+		}
+		if c.EvidenceClass == EvidenceFresh {
+			if previous := incidentEvidenceTime(current.Details); previous != nil && o.EvidenceAt != nil && o.EvidenceAt.Before(*previous) {
+				return nil // An older worker snapshot cannot overwrite newer evidence.
+			}
+			if o.Reevaluate && o.Unavailable {
+				// The expiry scan may race a new authenticated report.
+				if at := incidentEvidenceTime(current.Details); at != nil && incidentEvidenceFresh(o.At, *at) {
+					return nil
+				}
+			}
+			if o.EvidenceAt == nil && o.Reevaluate {
+				o.EvidenceAt = incidentEvidenceTime(current.Details)
+				if o.EvidenceAt == nil {
+					o.Unavailable = true
+				}
+			}
+			if o.EvidenceAt == nil {
+				at := o.At
+				o.EvidenceAt = &at
+			}
+			o.Unavailable = o.Unavailable || !incidentEvidenceFresh(o.At, *o.EvidenceAt)
+		}
+		if created && (o.Healthy || o.Reevaluate || o.Unavailable || offlineRoot != nil) {
 			return nil
 		}
 		if !created && o.At.Before(current.LastSeenAt) {
@@ -212,13 +255,60 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 		events := []string{}
 		if created {
 			first := o.At
-			if o.Since != nil && o.Since.Before(first) {
+			if c.EvidenceClass != EvidenceFresh && o.Since != nil && o.Since.Before(first) {
 				first = *o.Since
+			}
+			if rearmedAt != nil && first.Before(*rearmedAt) {
+				first = *rearmedAt
 			}
 			current = Incident{MonitoredSince: &first, ID: uuid.New(), Type: o.Type, Audience: c.Audience, Component: o.Component, StudentID: o.StudentID, DeviceID: o.DeviceID, State: "detected", FirstSeenAt: first, LastSeenAt: o.At, OccurrenceCount: 1, Version: 1}
 			events = append(events, "detected")
 		}
-		if o.Healthy {
+		if c.offlineDependent() {
+			current.RootID = offlineRoot
+			if rearmedAt != nil && current.MonitoredSince != nil && current.MonitoredSince.Before(*rearmedAt) {
+				at := *rearmedAt
+				current.MonitoredSince = &at
+			}
+		}
+		if c.EvidenceClass == EvidenceFresh && current.RootID != nil {
+			// Earlier versions rooted DNS degradation under offline as well. Retire
+			// only that obsolete relation, preserving explicit backend/VPN roots.
+			var legacyOfflineRoot bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM incidents WHERE id=$1 AND type='device_offline')`, *current.RootID).Scan(&legacyOfflineRoot); err != nil {
+				return err
+			}
+			if legacyOfflineRoot {
+				current.RootID = nil
+			}
+		}
+		if c.EvidenceClass == EvidenceAbsence && stringValue(current.TeacherSeverity) == "critical" {
+			severity := "warning"
+			current.TeacherSeverity = &severity
+		}
+		if c.EvidenceClass == EvidenceFresh && !created {
+			previous := incidentEvidenceTime(old.Details)
+			if previous == nil || o.EvidenceAt.Sub(*previous) > incidentEvidenceTTL || current.MonitoredSince == nil {
+				at := o.At
+				current.MonitoredSince = &at
+				current.HealthySince = nil
+			}
+		}
+		unavailable := o.Unavailable || offlineRoot != nil
+		if unavailable {
+			current.MonitoredSince, current.HealthySince = nil, nil
+			current.Suppressed, current.RequiresAttention = true, false
+			current.SuppressionReason = "evidence_unavailable"
+			if offlineRoot != nil {
+				current.SuppressionReason = "device_offline"
+			}
+			severity := "info"
+			current.TeacherSeverity = &severity
+			current.State = "detected"
+		} else if o.Healthy {
+			if current.SuppressionReason == "evidence_unavailable" || current.SuppressionReason == "device_offline" {
+				current.Suppressed, current.SuppressionReason = suppressed, reason
+			}
 			if current.HealthySince == nil {
 				v := o.At
 				current.HealthySince = &v
@@ -268,7 +358,20 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 			if current.MonitoredSince != nil {
 				elapsed = o.At.Sub(*current.MonitoredSince)
 			}
-			if c.Absence || c.ScheduleAware {
+			if c.EvidenceClass == EvidenceAbsence {
+				if current.MonitoredSince == nil {
+					at := o.At
+					current.MonitoredSince = &at
+				}
+				elapsed = o.At.Sub(*current.MonitoredSince)
+				if o.StudentID != nil {
+					var err error
+					elapsed, err = incidentMonitoredDuration(ctx, *o.StudentID, *current.MonitoredSince, o.At)
+					if err != nil {
+						return err
+					}
+				}
+			} else if c.Absence || c.ScheduleAware {
 				if reason == "schedule" {
 					current.MonitoredSince = nil
 					elapsed = 0
@@ -303,6 +406,8 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 			}
 			if severity != "info" {
 				current.State = "active"
+			} else {
+				current.State = "detected"
 			}
 			if o.RecoveryEvent == "recovery_started" || o.RecoveryEvent == "recovery_attempted" {
 				current.State = "recovering"
@@ -316,6 +421,9 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 			}
 		}
 		if !created {
+			if !sameIncidentID(old.RootID, current.RootID) {
+				events = append(events, "correlation_changed")
+			}
 			if old.State != current.State {
 				events = append(events, "state_changed")
 			}
@@ -337,7 +445,8 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 		}
 		// Identical check-ins do not write incident rows or append timeline entries.
 		detailsChanged := o.Type == runnerDiskPressure || (o.Type == "mdm_pipeline_failure" && mdmFailureCountChanged(old.Details, o.Details))
-		if !detailsChanged && len(events) == 0 && old.RequiresAttention == current.RequiresAttention && sameIncidentTime(old.MonitoredSince, current.MonitoredSince) && (o.Reevaluate || (o.Type != iosComplianceIncident && o.At.Sub(old.LastSeenAt) < 5*time.Minute)) {
+		evidenceChanged := c.EvidenceClass == EvidenceFresh && !o.Reevaluate && !sameIncidentTime(incidentEvidenceTime(old.Details), o.EvidenceAt)
+		if !detailsChanged && !evidenceChanged && len(events) == 0 && old.RequiresAttention == current.RequiresAttention && sameIncidentTime(old.MonitoredSince, current.MonitoredSince) && (o.Reevaluate || (o.Type != iosComplianceIncident && o.At.Sub(old.LastSeenAt) < 5*time.Minute)) {
 			return nil
 		}
 		current.LastSeenAt = o.At
@@ -351,9 +460,26 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 		if details == nil {
 			details = map[string]any{}
 		}
+		if c.EvidenceClass == EvidenceFresh {
+			copyDetails := make(map[string]any, len(details)+1)
+			for key, value := range details {
+				copyDetails[key] = value
+			}
+			if unavailable && o.Reevaluate {
+				copyDetails["evidence_observed_at"] = incidentEvidenceTime(old.Details)
+			} else {
+				copyDetails["evidence_observed_at"] = o.EvidenceAt
+			}
+			details = copyDetails
+		}
 		payload, err := json.Marshal(details)
 		if err != nil {
 			return err
+		}
+		if !sameIncidentID(old.RootID, current.RootID) {
+			if _, err = tx.Exec(ctx, `UPDATE incidents SET root_id=$2 WHERE id=$1`, current.ID, current.RootID); err != nil {
+				return err
+			}
 		}
 		if len(payload) > 16384 {
 			return fmt.Errorf("incident diagnostics too large")
@@ -366,6 +492,11 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 		}
 		if err != nil {
 			return err
+		}
+		if o.Type == "device_offline" && !o.Healthy && !o.Unavailable {
+			if err := rootOfflineIncidentChildren(ctx, tx, current, o.At, &changedChildren); err != nil {
+				return err
+			}
 		}
 		if o.OccurrenceKey != "" {
 			if _, err = tx.Exec(ctx, `INSERT INTO incident_observation_receipts(source_key,incident_id,observed_at) VALUES($1,$2,$3)`, o.OccurrenceKey, current.ID, o.At); err != nil {
@@ -393,6 +524,9 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 	})
 	if err == nil && changed {
 		broadcastIncident(ctx, current.ID)
+		for _, id := range changedChildren {
+			broadcastIncident(ctx, id)
+		}
 	}
 	return current.ID, err
 }

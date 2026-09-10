@@ -1300,6 +1300,7 @@
       "state_changed": "Olay durumu değişti",
       "severity_changed": "Önem derecesi değişti",
       "suppression_changed": "Uyarı susturma durumu değişti",
+      "correlation_changed": "İlgili cihaz sorunu güncellendi",
       "impact_changed": "Etkilenen öğrenciler güncellendi",
       "acknowledged": "Görüldü olarak işaretlendi",
       "recovery_started": "Kurtarma başladı",
@@ -1327,17 +1328,17 @@
       },
       "device_offline": {
         "title": "Cihaz çevrimdışı",
-        "description": "Vidi beklenen izleme sırasında bu cihazdan haber alamıyor.",
-        "action": "Cihazın açık ve internete bağlı olduğunu kontrol edin.",
+        "description": "Beklenen izleme saatlerinde Vidi cihazdan haber alamıyor. Cihaz uyuyor, kapalı, şarjı bitmiş veya internetsiz olabilir.",
+        "action": "Cihazın şarjlı, açık ve internete bağlı olduğunu kontrol edin.",
         "dev_title": "Cihaz çevrimdışı",
-        "dev_description": "Vidi beklenen izleme sırasında bu cihazdan haber alamıyor."
+        "dev_description": "Beklenen izleme saatlerinde Vidi cihazdan haber alamıyor. Cihaz uyuyor, kapalı, şarjı bitmiş veya internetsiz olabilir."
       },
       "dns_missing": {
-        "title": "İzleme etkinliği alınamıyor",
-        "description": "Cihaz çevrimiçi ancak beklenen izleme etkinliği gelmedi.",
-        "action": "Cihazda Vidi uygulamasını açıp koruma durumunu kontrol edin.",
-        "dev_title": "İzleme etkinliği alınamıyor",
-        "dev_description": "Cihaz çevrimiçi ancak beklenen izleme etkinliği gelmedi."
+        "title": "DNS izleme kullanılamıyor",
+        "description": "Cihaza ulaşılabiliyor ancak Vidi beklenen DNS etkinliğini almadı.",
+        "action": "İnternet bağlantısını kontrol edin. Android’de Vidi korumasını; iPad’de Ayarlar içindeki Vidi yönetim ve DNS profillerini kontrol edin.",
+        "dev_title": "DNS izleme kullanılamıyor",
+        "dev_description": "Cihaza ulaşılabiliyor ancak Vidi beklenen DNS etkinliğini almadı."
       },
       "device_admin_revoked": {
         "title": "Cihaz yönetimi kaldırıldı",
@@ -1453,17 +1454,17 @@
       },
       "mdm_unavailable": {
         "title": "Cihaz yönetimi geçici olarak kullanılamıyor",
-        "description": "Gerekli bir koruma özelliği kullanılamıyor.",
-        "action": "Cihazdaki Vidi uygulamasında önerilen adımları izleyin.",
+        "description": "Vidi, cihaz yönetiminden beklenen yanıtı almadı.",
+        "action": "Cihazı açık ve internete bağlı tutun. iPad’de Ayarlar içinde Vidi yönetim profilinin bulunduğunu kontrol edin.",
         "dev_title": "Cihaz yönetimi geçici olarak kullanılamıyor",
-        "dev_description": "Cihaz yönetimi geçici olarak kullanılamıyor"
+        "dev_description": "Vidi, cihaz yönetiminden beklenen yanıtı almadı."
       },
       "connectivity_unstable": {
         "title": "Bağlantı kararsız",
-        "description": "Gerekli bir koruma özelliği kullanılamıyor.",
-        "action": "Cihazdaki Vidi uygulamasında önerilen adımları izleyin.",
+        "description": "Vidi, cihaz bağlantısında tekrarlanan kesintiler gözlemledi.",
+        "action": "Ağ bağlantısını kontrol edin ve cihazı şarjlı tutun.",
         "dev_title": "Bağlantı kararsız",
-        "dev_description": "Bağlantı kararsız"
+        "dev_description": "Vidi, cihaz bağlantısında tekrarlanan kesintiler gözlemledi."
       },
       "trusted_time": {
         "title": "Cihaz saati kontrol edilmeli",

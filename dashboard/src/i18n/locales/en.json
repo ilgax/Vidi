@@ -1300,6 +1300,7 @@
       "state_changed": "Incident state changed",
       "severity_changed": "Severity changed",
       "suppression_changed": "Alert suppression changed",
+      "correlation_changed": "Related device issue updated",
       "impact_changed": "Affected students updated",
       "acknowledged": "Acknowledged",
       "recovery_started": "Recovery started",
@@ -1327,17 +1328,17 @@
       },
       "device_offline": {
         "title": "Device offline",
-        "description": "Vidi has stopped hearing from this device during expected monitoring.",
-        "action": "Check that the device is powered on and connected.",
+        "description": "Vidi has stopped hearing from this device during expected monitoring. It may be asleep, powered off, out of battery, or without internet.",
+        "action": "Check that the device is charged, powered on, and connected.",
         "dev_title": "Device offline",
-        "dev_description": "Vidi has stopped hearing from this device during expected monitoring."
+        "dev_description": "Vidi has stopped hearing from this device during expected monitoring. It may be asleep, powered off, out of battery, or without internet."
       },
       "dns_missing": {
-        "title": "Monitoring activity unavailable",
-        "description": "The device is online but expected monitoring activity has not arrived.",
-        "action": "Open Vidi on the device and check its protection status.",
-        "dev_title": "Monitoring activity unavailable",
-        "dev_description": "The device is online but expected monitoring activity has not arrived."
+        "title": "DNS monitoring unavailable",
+        "description": "Vidi has not received expected DNS activity while the device is reachable.",
+        "action": "Check the internet connection. On Android, check Vidi protection; on iPad, check the Vidi management and DNS profiles in Settings.",
+        "dev_title": "DNS monitoring unavailable",
+        "dev_description": "Vidi has not received expected DNS activity while the device is reachable."
       },
       "device_admin_revoked": {
         "title": "Device management removed",
@@ -1453,17 +1454,17 @@
       },
       "mdm_unavailable": {
         "title": "Device management temporarily unavailable",
-        "description": "A required protection feature is unavailable.",
-        "action": "Follow the steps shown in Vidi on the device.",
+        "description": "Vidi has not received an expected response from device management.",
+        "action": "Keep the device powered on and online. On iPad, check that the Vidi management profile is present in Settings.",
         "dev_title": "Device management temporarily unavailable",
-        "dev_description": "Device management temporarily unavailable"
+        "dev_description": "Vidi has not received an expected response from device management."
       },
       "connectivity_unstable": {
         "title": "Connection unstable",
-        "description": "A required protection feature is unavailable.",
-        "action": "Follow the steps shown in Vidi on the device.",
+        "description": "Vidi has observed repeated interruptions in device connectivity.",
+        "action": "Check the network connection and keep the device charged.",
         "dev_title": "Connection unstable",
-        "dev_description": "Connection unstable"
+        "dev_description": "Vidi has observed repeated interruptions in device connectivity."
       },
       "trusted_time": {
         "title": "Device time needs checking",

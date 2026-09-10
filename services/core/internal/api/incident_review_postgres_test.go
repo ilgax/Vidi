@@ -22,13 +22,13 @@ func TestIncidentsPostgresSavedAttentionEligibility(t *testing.T) {
 		want     bool
 	}{
 		{"device_offline", 300, true, `{"visible":true,"warning_attention":true,"grace_seconds":300,"attention_seconds":900,"repeat_threshold":4}`, false},
-		{"device_offline", 900, true, `{"visible":true,"warning_attention":true,"attention_seconds":900}`, true},
+		{"device_offline", 900, true, `{"visible":true,"warning_attention":true,"grace_seconds":300,"attention_seconds":900}`, true},
 		{"device_offline", 900, true, `{"visible":true,"warning_attention":true,"attention_seconds":1200}`, false},
-		{"notification_access_revoked", 60, false, `{"visible":true,"warning_attention":true}`, false},
-		{"overlay_permission_revoked", 60, false, `{"visible":true,"warning_attention":true}`, false},
-		{"overlay_permission_revoked", 60, true, `{"visible":true,"warning_attention":true}`, true},
+		{"notification_access_revoked", 900, false, `{"visible":true,"warning_attention":true}`, false},
+		{"overlay_permission_revoked", 900, false, `{"visible":true,"warning_attention":true}`, false},
+		{"overlay_permission_revoked", 900, true, `{"visible":true,"warning_attention":true}`, true},
 		{"device_offline", 900, true, `{"visible":true,"warning_attention":false}`, false},
-		{"device_offline", 3600, true, `{"visible":false,"warning_attention":false}`, true},
+		{"device_offline", 86400, true, `{"visible":false,"warning_attention":false}`, false},
 		{"device_offline", 300, true, `{"visible":true}`, false},
 	} {
 		t.Run(tc.kind+tc.settings+time.Duration(tc.seconds).String(), func(t *testing.T) {
@@ -37,7 +37,14 @@ func TestIncidentsPostgresSavedAttentionEligibility(t *testing.T) {
 			require.Equal(t, 200, resp.Code, resp.Body.String())
 			now := time.Now().UTC()
 			since := now.Add(-time.Duration(tc.seconds) * time.Second)
-			id := f.observe(t, IncidentObservation{Type: tc.kind, DeviceID: &f.device, StudentID: &f.student, At: now, Since: &since, Impacted: tc.impact})
+			var id uuid.UUID
+			if incidentCatalog[tc.kind].EvidenceClass == EvidenceFresh {
+				for at := since; !at.After(now); at = at.Add(time.Minute) {
+					id = f.observe(t, IncidentObservation{Type: tc.kind, DeviceID: &f.device, StudentID: &f.student, At: at, Impacted: tc.impact})
+				}
+			} else {
+				id = f.observe(t, IncidentObservation{Type: tc.kind, DeviceID: &f.device, StudentID: &f.student, At: now, Since: &since, Impacted: tc.impact})
+			}
 			var attention bool
 			require.NoError(t, f.pool.QueryRow(f.ctx, "SELECT requires_attention FROM incidents WHERE id=$1", id).Scan(&attention))
 			require.Equal(t, tc.want, attention)
