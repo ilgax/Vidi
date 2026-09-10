@@ -99,6 +99,10 @@ exec docker compose \
   --env-file .deploy/image-tag.env \
   --profile backup \
   run --rm \
+  --user 0:0 \
+  --cap-add CHOWN \
+  --cap-add SETGID \
+  --cap-add SETUID \
   --volume "$backup_work_host:/work" \
   -e "VIDI_RELEASE=$release" \
   -e "BACKUP_SCHEDULER_ENABLED=$scheduler_enabled" \
