@@ -155,11 +155,15 @@ const categoriesByGroup = computed<Record<string, CategoryPolicy[]>>(() => {
   for (const category of categories.value) (grouped[category.group] ??= []).push(category)
   return grouped
 })
-const categoryGroups = computed(() => ['Security', 'Content', 'Social', 'Privacy'].filter(group => categoriesByGroup.value[group]?.length))
 const categoryColumnCount = ref(1)
-const categoryColumns = computed(() => Array.from({length: categoryColumnCount.value}, (_, column) =>
-  categoryGroups.value.filter((_, index) => index % categoryColumnCount.value === column),
-))
+const categoryColumns = computed(() => {
+  const columns = categoryColumnCount.value === 3
+    ? [['Security'], ['Content'], ['Social', 'Privacy']]
+    : categoryColumnCount.value === 2
+      ? [['Security', 'Content'], ['Social', 'Privacy']]
+      : [['Security', 'Content', 'Social', 'Privacy']]
+  return columns.map(column => column.filter(group => categoriesByGroup.value[group]?.length))
+})
 let columnQueries: MediaQueryList[] = []
 function updateCategoryColumns() {
   categoryColumnCount.value = 1 + columnQueries.filter(query => query.matches).length
