@@ -70,7 +70,9 @@ internal class AppBlockScreen(
             }
         }
         controls.setPadding(dp(24), dp(28), dp(24), dp(24))
-        controls.addView(label(context.getString(R.string.app_block_title), 30f, Color.WHITE, bold = true), row())
+        controls.addView(label(context.getString(R.string.app_block_title), 30f, Color.WHITE, bold = true).apply {
+            gravity = Gravity.CENTER
+        }, row())
         val app = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(14))
@@ -78,9 +80,14 @@ internal class AppBlockScreen(
         }
         val displayName = appLabel.takeUnless { it.isBlank() || it == packageName }
             ?: context.getString(R.string.app_block_unknown_app)
-        app.addView(label(displayName, 18f, Color.WHITE, bold = true))
+        app.addView(label(displayName, 18f, Color.WHITE, bold = true).apply {
+            gravity = Gravity.CENTER
+        }, row())
         controls.addView(app, row(20))
-        controls.addView(label(reasonMessage, 15f, mutedColor).apply { setLineSpacing(dp(3).toFloat(), 1f) }, row(18))
+        controls.addView(label(reasonMessage, 15f, mutedColor).apply {
+            gravity = Gravity.CENTER
+            setLineSpacing(dp(3).toFloat(), 1f)
+        }, row(18))
         if (!availabilityMessage.isNullOrBlank()) {
             controls.addView(label(availabilityMessage, 14f, Color.rgb(147, 197, 253)), row(8))
         }
