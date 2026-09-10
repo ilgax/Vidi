@@ -105,9 +105,9 @@
     <string name="protection_overlay">App blocking overlay</string>
     <string name="overlay_permission_required">Allow Vidi to draw over other apps.</string>
     <string name="app_block_title">App blocked</string>
-    <string name="app_block_message">This app is blocked by your school policy.</string>
+    <string name="app_block_message">This app is blocked by your teacher policy.</string>
     <string name="app_block_reason_temporarily_blocked">This app is temporarily blocked.</string>
-    <string name="app_block_reason_always_blocked">This app is always blocked by school policy.</string>
+    <string name="app_block_reason_always_blocked">This app is always blocked by teacher policy.</string>
     <string name="app_block_reason_curfew">This app is blocked during the school curfew.</string>
     <string name="app_block_reason_daily_limit">Your daily allowance for this app is used.</string>
     <string name="app_block_reason_weekly_limit">Your weekly allowance for this app is used.</string>
@@ -143,4 +143,5 @@
     <string name="access_denied_message">Your request to use %1$s was not approved.</string>
     <string-array name="access_reasons"><item>Schoolwork</item><item>Teacher asked me</item><item>Personal / break</item><item>Other</item></string-array>
     <string-array name="access_durations"><item>10 minutes</item><item>30 minutes</item><item>1 hour</item><item>Until end of day</item></string-array>
+    <string name="app_block_unknown_app">Blocked app</string>
 </resources>
