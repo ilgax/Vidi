@@ -166,11 +166,17 @@ func SendIncidentPush(ctx context.Context, token, title, body string, data map[s
 	}
 	evidence := &incidentTokenEvidence{}
 	ctx = context.WithValue(ctx, incidentEvidenceKey{}, evidence)
-	_, err := c.Send(ctx, &messaging.Message{
+	message := &messaging.Message{
 		Token: token, Data: data,
 		Notification: &messaging.Notification{Title: title, Body: body},
 		Webpush:      &messaging.WebpushConfig{Notification: &messaging.WebpushNotification{Tag: tag}},
-	})
+	}
+	if data["incident_type"] == "app_access_request" {
+		message.Webpush.Headers = map[string]string{"Urgency": "high"}
+		message.Webpush.Notification.RequireInteraction = true
+		message.Android = &messaging.AndroidConfig{Priority: "high"}
+	}
+	_, err := c.Send(ctx, message)
 	// v3 maps generic NOT_FOUND and explicit UNREGISTERED to the same helper.
 	// Only a token-specific FcmError establishes that this registration is unusable.
 	if messaging.IsRegistrationTokenNotRegistered(err) && !evidence.unregistered {

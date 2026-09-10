@@ -95,6 +95,7 @@
                 <input v-model="draftFor(app, kind).end" class="input py-1 text-sm" type="time" />
                 <input v-model="draftFor(app, kind).days" class="input col-span-2 py-1 text-sm" :placeholder="$t('blocks.apps.days_placeholder')" />
               </div>
+              <label v-if="platform === 'android'" class="flex items-center gap-2 text-sm"><input type="checkbox" v-model="draftFor(app, kind).allow_access_requests" />{{ $t('access.allow_requests') }}</label>
               <p v-if="draftFor(app, kind).error" class="text-xs text-red-600 dark:text-red-400">{{ draftFor(app, kind).error }}</p>
               <button class="btn-primary px-3 py-1 text-xs" :disabled="saving === `${app.package_name}:${kind}`" @click="saveRule(app, kind)">{{ $t('blocks.apps.save') }}</button>
             </div>
@@ -152,7 +153,7 @@ interface Device { id: string; student_id: string; name?: string | null; model?:
 interface RuleView { mode: RuleMode; effective_mode: RuleMode; source: string; config?: Record<string, unknown> }
 interface AppView { package_name: string; app_label?: string | null; observed?: boolean; pending?: boolean; policyKey?: string; rules: Partial<Record<RuleType, RuleView>> }
 interface Attempt { client_event_id: string; device_id: string; package_name: string; app_label?: string | null; attempted_at: string; reason: string }
-interface RuleDraft { mode: RuleMode; duration_minutes: number | null; limit_minutes: number | null; start: string; end: string; days: string; error: string }
+interface RuleDraft { allow_access_requests: boolean; mode: RuleMode; duration_minutes: number | null; limit_minutes: number | null; start: string; end: string; days: string; error: string }
 
 const { t } = useI18n()
 const toast = useToast()
@@ -226,6 +227,7 @@ function draftFor(app: AppView, kind: RuleType): RuleDraft {
       : null
     drafts[key] = {
       mode: app.rules[kind]?.mode || 'inherit',
+      allow_access_requests: config.allow_access_requests !== false,
       duration_minutes: typeof config.duration_minutes === 'number' ? config.duration_minutes : remainingMinutes,
       limit_minutes: typeof config.limit_minutes === 'number' ? config.limit_minutes : null,
       start: typeof config.start === 'string' ? config.start : '20:00',
@@ -294,9 +296,10 @@ function addManualApp() {
 
 function ruleConfig(app: AppView, kind: RuleType): Record<string, unknown> {
   const draft = draftFor(app, kind)
-  if (kind === 'daily_allowance' || kind === 'weekly_allowance') return { limit_minutes: Number(draft.limit_minutes) }
-  if (kind === 'curfew') return { start: draft.start, end: draft.end, days: parseAppBlockingDays(draft.days) || [] }
-  return {}
+  const access = platform.value === 'android' ? { allow_access_requests: draft.allow_access_requests } : {}
+  if (kind === 'daily_allowance' || kind === 'weekly_allowance') return { ...access, limit_minutes: Number(draft.limit_minutes) }
+  if (kind === 'curfew') return { ...access, start: draft.start, end: draft.end, days: parseAppBlockingDays(draft.days) || [] }
+  return access
 }
 
 function validateDraft(draft: RuleDraft, kind: RuleType): string | null {

@@ -286,6 +286,9 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 		// normal heartbeat or DNS monitoring from continuing.
 		slog.Warn("checkin: app block policy unavailable", "device_id", deviceID, "err", policyErr)
 	}
+	if decisions, err := deviceAccessDecisions(r.Context(), deviceID); err == nil {
+		data["app_access_decisions"] = decisions
+	}
 	response := map[string]interface{}{"data": data}
 	if userSwitchResult != nil {
 		// The persistence path has already committed before this response is

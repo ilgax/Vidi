@@ -127,4 +127,20 @@
     <string name="vpn_recovery_request_channel">VPN recovery requests</string>
     <string name="vpn_recovery_request_title">Checking VPN protection</string>
     <string name="vpn_recovery_request_text">Open Vidi to view VPN protection and recovery status.</string>
+    <string name="access_channel">App access decisions</string>
+    <string name="access_request">Request access</string>
+    <string name="access_reason">Reason</string>
+    <string name="access_duration">Requested duration</string>
+    <string name="access_message">Short explanation (optional)</string>
+    <string name="access_pending">Your access request is pending.</string>
+    <string name="access_submit">Send request</string>
+    <string name="access_cancel">Cancel</string>
+    <string name="access_error">Request unavailable. Check your connection and try again.</string>
+    <string name="access_cooldown">Please wait before making another request.</string>
+    <string name="access_approved">Access approved</string>
+    <string name="access_denied">Access request denied</string>
+    <string name="access_approved_message">%1$s is temporarily available.</string>
+    <string name="access_denied_message">Your request to use %1$s was not approved.</string>
+    <string-array name="access_reasons"><item>Schoolwork</item><item>Teacher asked me</item><item>Personal / break</item><item>Other</item></string-array>
+    <string-array name="access_durations"><item>10 minutes</item><item>30 minutes</item><item>1 hour</item><item>Until end of day</item></string-array>
 </resources>

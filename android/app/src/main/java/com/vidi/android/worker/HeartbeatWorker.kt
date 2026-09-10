@@ -96,6 +96,7 @@ class HeartbeatWorker(
                         deviceStore.saveDnsStatus(dnsStatus)
                     }
                     data?.let { deviceStore.saveDevPortalBlocked(it.dev_portal_blocked) }
+                    data?.app_access_decisions?.forEach { AppAccessNotifications.show(applicationContext, deviceId, it) }
                     data?.app_block_policy?.let { policy ->
                         deviceStore.saveAppBlockPolicy(policy)
                     }

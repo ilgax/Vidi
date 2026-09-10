@@ -127,4 +127,20 @@
     <string name="vpn_recovery_request_channel">VPN kurtarma istekleri</string>
     <string name="vpn_recovery_request_title">VPN koruması kontrol ediliyor</string>
     <string name="vpn_recovery_request_text">VPN korumasını ve kurtarma durumunu görmek için Vidi’yi açın.</string>
+    <string name="access_channel">Uygulama erişim kararları</string>
+    <string name="access_request">Erişim iste</string>
+    <string name="access_reason">Neden</string>
+    <string name="access_duration">İstenen süre</string>
+    <string name="access_message">Kısa açıklama (isteğe bağlı)</string>
+    <string name="access_pending">Erişim isteğiniz bekliyor.</string>
+    <string name="access_submit">İsteği gönder</string>
+    <string name="access_cancel">İptal</string>
+    <string name="access_error">İstek gönderilemedi. Bağlantınızı kontrol edip tekrar deneyin.</string>
+    <string name="access_cooldown">Yeni bir istek göndermeden önce lütfen bekleyin.</string>
+    <string name="access_approved">Erişim onaylandı</string>
+    <string name="access_denied">Erişim isteği reddedildi</string>
+    <string name="access_approved_message">%1$s geçici olarak kullanılabilir.</string>
+    <string name="access_denied_message">%1$s için erişim isteğiniz onaylanmadı.</string>
+    <string-array name="access_reasons"><item>Okul çalışması</item><item>Öğretmenim istedi</item><item>Kişisel / mola</item><item>Diğer</item></string-array>
+    <string-array name="access_durations"><item>10 dakika</item><item>30 dakika</item><item>1 saat</item><item>Gün sonuna kadar</item></string-array>
 </resources>

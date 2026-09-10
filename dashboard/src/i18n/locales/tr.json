@@ -318,7 +318,8 @@
     "tabs": {
       "categories": "Kategoriler",
       "domains": "Alan adı kuralları",
-      "apps": "Uygulamalar"
+      "apps": "Uygulamalar",
+      "requests": "Erişim İstekleri"
     },
     "apps": {
       "platform": "İşletim sistemi",
@@ -1610,6 +1611,11 @@
         "action": "Cihazda Vidi uygulamasını açın ve VPN bağlantısını onaylayın.",
         "dev_title": "VPN onayı gerekli",
         "dev_description": "Vidi korumayı yeniden başlatmadan önce Android onay istiyor."
+      },
+      "app_access_request": {
+        "title": "Erişim İstekleri",
+        "description": "Bir öğrenci geçici uygulama erişimi istiyor.",
+        "action": "Onaylamak veya reddetmek için isteği açın."
       }
     },
     "runner_disk": {
@@ -1727,5 +1733,42 @@
       "policies": "Politikalar",
       "alerts": "Uyarılar"
     }
+  },
+  "access": {
+    "title": "Erişim İstekleri",
+    "refresh": "Yenile",
+    "empty": "Bekleyen istek yok.",
+    "active": "Şu anda izin verilenler",
+    "no_active": "Etkin geçici izin yok.",
+    "history": "Son kararlar",
+    "unavailable": "Bu istek kullanılamıyor.",
+    "error": "Erişim istekleri güncellenemedi. Yenileyip tekrar deneyin.",
+    "approve": "Onayla: {duration}",
+    "deny": "Reddet",
+    "revoke": "İzni kaldır",
+    "remaining": "{minutes} dk kaldı",
+    "duration": {
+      "10m": "10 dakika",
+      "30m": "30 dakika",
+      "1h": "1 saat",
+      "day": "gün sonuna kadar"
+    },
+    "reason": {
+      "schoolwork": "Okul çalışması",
+      "teacher": "Öğretmenim istedi",
+      "break": "Kişisel / mola",
+      "other": "Diğer"
+    },
+    "status": {
+      "pending": "Bekliyor",
+      "approved": "Onaylandı",
+      "denied": "Reddedildi",
+      "expired": "Süresi doldu",
+      "cancelled": "İptal edildi",
+      "active": "Etkin",
+      "revoked": "İzin kaldırıldı"
+    },
+    "allow_requests": "Erişim isteklerine izin ver",
+    "more": "Daha fazla yükle"
   }
 }

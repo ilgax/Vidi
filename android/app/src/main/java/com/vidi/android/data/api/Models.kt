@@ -89,6 +89,7 @@ data class CheckinResponseData(
     val user_switch_ack: UserSwitchAck? = null,
     val app_block_policy: AppBlockPolicy? = null,
     val app_block_attempt_ack: AppBlockAttemptAck? = null,
+    val app_access_decisions: List<AppAccessRequest> = emptyList(),
     val dev_portal_blocked: Boolean = false,
     val server_time: String? = null,
 )
@@ -127,6 +128,7 @@ data class AppBlockCurfew(
 
 @Serializable
 data class AppBlockAppPolicy(
+    val allow_access_requests: Boolean = false,
     val package_name: String,
     val app_label: String? = null,
     val always_block: Boolean = false,

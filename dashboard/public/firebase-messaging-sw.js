@@ -12,7 +12,7 @@
 // Register before Firebase installs its default click handler.
 self.addEventListener('notificationclick', event => {
   const url = event.notification.data?.FCM_MSG?.data?.url
-  if (typeof url !== 'string' || !/^\/(alerts|system-alerts)\?incident=[0-9a-f-]{36}$/.test(url)) return
+  if (typeof url !== 'string' || !/^\/(?:(?:alerts|system-alerts)\?incident=[0-9a-f-]{36}|blocks\?tab=requests&request=[0-9a-f-]{36})$/.test(url)) return
   event.stopImmediatePropagation()
   event.notification.close()
   event.waitUntil(self.clients.openWindow(new URL(url, self.location.origin).href))

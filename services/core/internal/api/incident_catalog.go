@@ -29,7 +29,9 @@ type IncidentType struct {
 var incidentCatalog = makeIncidentCatalog()
 
 func makeIncidentCatalog() map[string]IncidentType {
-	result := map[string]IncidentType{}
+	result := map[string]IncidentType{
+		"app_access_request": {Type: "app_access_request", Audience: "teacher", Component: "device", Severity: "warning", AttentionAfter: 0, Stability: 0, Push: true, Wired: true},
+	}
 	add := func(name, severity string, warning, attention, critical int, absence, tamper, push, wired bool) {
 		result[name] = IncidentType{Type: name, Audience: "teacher", Component: "device", Severity: severity,
 			WarningAfter: warning, AttentionAfter: attention, CriticalAfter: critical, Stability: 300,

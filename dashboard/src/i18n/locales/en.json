@@ -318,7 +318,8 @@
     "tabs": {
       "categories": "Categories",
       "domains": "Domain rules",
-      "apps": "Apps"
+      "apps": "Apps",
+      "requests": "Access Requests"
     },
     "apps": {
       "platform": "Platform",
@@ -1610,6 +1611,11 @@
         "action": "Open Vidi on the device and approve the VPN connection.",
         "dev_title": "VPN approval required",
         "dev_description": "Android requires approval before Vidi can restore protection."
+      },
+      "app_access_request": {
+        "title": "Access Requests",
+        "description": "A student is asking for temporary app access.",
+        "action": "Open the request to approve or deny it."
       }
     },
     "runner_disk": {
@@ -1727,5 +1733,42 @@
       "policies": "Policies",
       "alerts": "Alerts"
     }
+  },
+  "access": {
+    "title": "Access Requests",
+    "refresh": "Refresh",
+    "empty": "No pending requests.",
+    "active": "Currently allowed",
+    "no_active": "No active grants.",
+    "history": "Recent decisions",
+    "unavailable": "This request is unavailable.",
+    "error": "Could not update access requests. Refresh and try again.",
+    "approve": "Approve {duration}",
+    "deny": "Deny",
+    "revoke": "Revoke",
+    "remaining": "{minutes} min remaining",
+    "duration": {
+      "10m": "10 minutes",
+      "30m": "30 minutes",
+      "1h": "1 hour",
+      "day": "until end of day"
+    },
+    "reason": {
+      "schoolwork": "Schoolwork",
+      "teacher": "Teacher asked me",
+      "break": "Personal / break",
+      "other": "Other"
+    },
+    "status": {
+      "pending": "Pending",
+      "approved": "Approved",
+      "denied": "Denied",
+      "expired": "Expired",
+      "cancelled": "Cancelled",
+      "active": "Active",
+      "revoked": "Revoked"
+    },
+    "allow_requests": "Allow access requests",
+    "more": "Load more"
   }
 }

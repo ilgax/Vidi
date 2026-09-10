@@ -61,6 +61,14 @@ func incidentProjection(dev bool) string {
  (SELECT count(DISTINCT a.student_id) FROM incident_affected a JOIN users s ON s.id=a.student_id WHERE a.incident_id=i.id AND a.recovered_at IS NULL AND ` + affectedScope + `)`
 }
 func presentIncident(i *Incident, dev bool) {
+	if i.Type == "app_access_request" {
+		var safe struct {
+			ID *uuid.UUID `json:"request_id"`
+		}
+		if json.Unmarshal(i.Details, &safe) == nil {
+			i.AccessRequestID = safe.ID
+		}
+	}
 	if i.Type == iosComplianceIncident {
 		var safe struct {
 			App *IOSComplianceProjection `json:"app_compliance"`

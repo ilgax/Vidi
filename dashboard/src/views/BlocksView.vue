@@ -4,7 +4,7 @@
       <div><p class="eyebrow">{{ $t('console.network_and_access') }}</p><h2 class="page-title">{{ $t('blocks.title') }}</h2><p class="page-description">{{ $t('console.controls_description') }}</p></div>
       <div role="group" :aria-label="$t('blocks.title')" class="inline-flex rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1">
         <button
-          v-for="value in (['categories', 'domains', 'apps'] as const)"
+          v-for="value in (['categories', 'domains', 'apps', 'requests'] as const)"
           :key="value"
           :aria-pressed="tab === value"
           class="rounded px-3 py-1.5 text-sm font-semibold transition-colors"
@@ -111,7 +111,8 @@
         </div>
       </div>
     </template>
-    <AppBlockingPanel v-else />
+    <AppBlockingPanel v-else-if="tab === 'apps'" />
+    <AccessRequestsPanel v-else />
   </div>
 </template>
 
@@ -122,6 +123,9 @@ import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
+import AccessRequestsPanel from '../components/AccessRequestsPanel.vue'
+import { useRoute } from 'vue-router'
+import { watch } from 'vue'
 import AppBlockingPanel from '../components/AppBlockingPanel.vue'
 
 type PolicyMode = 'inherit' | 'on' | 'off'
@@ -130,7 +134,9 @@ interface Student { id: string; name: string | null; surname: string | null }
 interface CategoryDataset { version: string; revision: string; url: string; sha256: string; domain_count: number; license: string }
 interface CategoryPolicy { id: string; group: string; global_mode: 'on' | 'off'; student_mode: PolicyMode; effective_mode: 'on' | 'off'; developer_mode?: 'on' | 'off'; dataset: CategoryDataset }
 
-const tab = ref<'categories' | 'domains' | 'apps'>('categories')
+const route = useRoute()
+const tab = ref<'categories' | 'domains' | 'apps' | 'requests'>(route?.query.tab === 'requests' ? 'requests' : 'categories')
+watch(() => route?.query.tab, value => { if (value === 'requests') tab.value = 'requests' })
 const blocks = ref<BlockRule[]>([])
 const students = ref<Student[]>([])
 const categories = ref<CategoryPolicy[]>([])

@@ -62,7 +62,8 @@ internal class AppBlockMonitor(
     private val keyguardManager = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
     private val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
     private val usageAccessChecker = UsageAccessChecker(context)
-    private val overlay = AppBlockOverlayController(context)
+    private val overlay = AppBlockOverlayController(context, parentScope)
+    private val access = AppAccessController(context, deviceStore)
     private val quotaStore = deviceStore.appBlockQuotaStore()
     private val policyClock = TrustedPolicyClock()
     private val quota = QuotaSessionTracker(
@@ -268,7 +269,8 @@ internal class AppBlockMonitor(
             decision = decision,
             bypassBlocking = bypassBlocking,
         )
-        if (!enforcementDecision.blocked) {
+        val accessState = if (enforcementDecision.blocked && app.allow_access_requests) access.check(packageName) else false to null
+        if (!enforcementDecision.blocked || accessState.first) {
             if (!quotaCounting()) {
                 quota.begin(packageName, activeSessionStartedAt(), zone)
             } else {
@@ -313,6 +315,8 @@ internal class AppBlockMonitor(
             label,
             fallbackMessage ?: reasonMessage(reason),
             boundaryMessage,
+            app.allow_access_requests && accessState.second?.requests_allowed == true,
+            accessState.second?.request,
         )
     }
 
