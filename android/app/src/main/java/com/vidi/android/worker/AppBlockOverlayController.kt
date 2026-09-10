@@ -75,7 +75,7 @@ internal class AppBlockOverlayController(
         if (shownPackage == packageName && shownReason == displayKey && root != null) return
         hideOnMain()
 
-        val screen = AppBlockScreen(context, appLabel, packageName, reasonMessage, availabilityMessage)
+        val screen = AppBlockScreen(context, appLabel, packageName, availabilityMessage)
         screen.setOnKeyListener { _, keyCode, event ->
             keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP
         }

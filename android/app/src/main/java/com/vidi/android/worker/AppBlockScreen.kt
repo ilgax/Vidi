@@ -27,7 +27,6 @@ internal class AppBlockScreen(
     context: Context,
     appLabel: String,
     packageName: String,
-    reasonMessage: String,
     availabilityMessage: String?,
 ) : ScrollView(context) {
     private val backgroundColor = Color.rgb(10, 14, 26)
@@ -70,24 +69,12 @@ internal class AppBlockScreen(
             }
         }
         controls.setPadding(dp(24), dp(28), dp(24), dp(24))
-        controls.addView(label(context.getString(R.string.app_block_title), 30f, Color.WHITE, bold = true).apply {
-            gravity = Gravity.CENTER
-        }, row())
-        val app = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            background = rounded(Color.rgb(25, 35, 52), 16)
-        }
         val displayName = appLabel.takeUnless { it.isBlank() || it == packageName }
             ?: context.getString(R.string.app_block_unknown_app)
-        app.addView(label(displayName, 18f, Color.WHITE, bold = true).apply {
+        val heading = "${context.getString(R.string.app_block_title)} · $displayName"
+        controls.addView(label(heading, 30f, Color.WHITE, bold = true).apply {
             gravity = Gravity.CENTER
         }, row())
-        controls.addView(app, row(20))
-        controls.addView(label(reasonMessage, 15f, mutedColor).apply {
-            gravity = Gravity.CENTER
-            setLineSpacing(dp(3).toFloat(), 1f)
-        }, row(18))
         if (!availabilityMessage.isNullOrBlank()) {
             controls.addView(label(availabilityMessage, 14f, Color.rgb(147, 197, 253)), row(8))
         }
