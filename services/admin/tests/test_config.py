@@ -114,3 +114,27 @@ def test_cloudinary_lock_image_settings_are_unset_by_default(monkeypatch):
     assert settings.CLOUDINARY_CLOUD_NAME is None
     assert settings.CLOUDINARY_API_KEY is None
     assert settings.CLOUDINARY_API_SECRET is None
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("ADMIN_DB_POOL_SIZE", 0),
+        ("ADMIN_DB_POOL_SIZE", -1),
+        ("ADMIN_DB_MAX_OVERFLOW", -1),
+        ("ADMIN_DB_MAX_OVERFLOW", "invalid"),
+    ],
+)
+def test_database_pool_rejects_unbounded_or_invalid_settings(field, value):
+    with pytest.raises(ValidationError):
+        Settings(
+            **REQUIRED_SETTINGS, **{field: value}, _env_file=None, _secrets_dir=None
+        )
+
+
+def test_database_pool_accepts_explicit_budget_from_environment(monkeypatch):
+    monkeypatch.setenv("ADMIN_DB_POOL_SIZE", "3")
+    monkeypatch.setenv("ADMIN_DB_MAX_OVERFLOW", "0")
+    settings = Settings(**REQUIRED_SETTINGS, _env_file=None, _secrets_dir=None)
+    assert settings.ADMIN_DB_POOL_SIZE == 3
+    assert settings.ADMIN_DB_MAX_OVERFLOW == 0

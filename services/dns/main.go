@@ -109,12 +109,12 @@ var (
 	pendingLogAcks sync.Map
 )
 
-func initDB() error {
-	if dbUrl == "" {
-		return fmt.Errorf("DATABASE_URL not set")
+func databasePoolConfig(databaseURL string) (*pgxpool.Config, error) {
+	if databaseURL == "" {
+		return nil, fmt.Errorf("DATABASE_URL not set")
 	}
 
-	dsn := dbUrl
+	dsn := databaseURL
 	if strings.HasPrefix(dsn, "postgresql+") {
 		idx := strings.Index(dsn, ":")
 		if idx != -1 {
@@ -124,14 +124,32 @@ func initDB() error {
 
 	config, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
-		return fmt.Errorf("invalid DSN: %w", err)
+		return nil, fmt.Errorf("invalid DSN: %w", err)
 	}
 
-	config.MaxConns = 10
+	config.MaxConns = 5
+	if raw, exists := os.LookupEnv("DNS_DB_MAX_CONNS"); exists {
+		value, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 32)
+		if err != nil || value < 1 {
+			return nil, fmt.Errorf("DNS_DB_MAX_CONNS must be a positive integer")
+		}
+		config.MaxConns = int32(value)
+	}
 	config.MinConns = 1
+	config.MinIdleConns = 0
 	config.MaxConnLifetime = 30 * time.Minute
-	config.MaxConnIdleTime = 5 * time.Minute
-	config.HealthCheckPeriod = 1 * time.Minute
+	config.MaxConnLifetimeJitter = 2 * time.Minute
+	config.MaxConnIdleTime = time.Minute
+	config.HealthCheckPeriod = 30 * time.Second
+	config.ConnConfig.RuntimeParams["application_name"] = "vidi-dns"
+	return config, nil
+}
+
+func initDB() error {
+	config, err := databasePoolConfig(dbUrl)
+	if err != nil {
+		return err
+	}
 
 	var pool *pgxpool.Pool
 	maxRetries := 10
@@ -139,7 +157,7 @@ func initDB() error {
 		pool, err = pgxpool.NewWithConfig(context.Background(), config)
 		if err == nil {
 			if err = pool.Ping(context.Background()); err == nil {
-				slog.Info("dns-proxy database connected successfully")
+				slog.Info("dns-proxy database connected successfully", "max_connections", config.MaxConns)
 				dbPool = pool
 				return nil
 			}

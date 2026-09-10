@@ -102,7 +102,7 @@ func TestRequireTeacher_UserNotFound(t *testing.T) {
 	uid := uuid.New()
 	old := db.Pool
 	db.Pool = &MockDB{
-		queryRowScanFn: func(_ ...any) error { return &SimpleError{msg: "no rows"} },
+		queryRowScanFn: func(_ ...any) error { return pgx.ErrNoRows },
 	}
 	defer func() { db.Pool = old }()
 
@@ -111,6 +111,30 @@ func TestRequireTeacher_UserNotFound(t *testing.T) {
 	rec := httptest.NewRecorder()
 	RequireTeacher(sentinelHandler).ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+}
+
+func TestRequireTeacher_DatabaseUnavailable(t *testing.T) {
+	t.Setenv("SECRET_KEY", "test-secret")
+	old := db.Pool
+	defer func() { db.Pool = old }()
+	for _, dbErr := range []error{
+		&pgconn.PgError{Code: "53300", Message: "sorry, too many clients already"},
+		context.DeadlineExceeded,
+	} {
+		t.Run(dbErr.Error(), func(t *testing.T) {
+			db.Pool = &MockDB{queryRowScanFn: func(_ ...any) error { return dbErr }}
+			called := false
+			handler := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true })
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("Authorization", "Bearer "+makeJWT(t, uuid.New(), "test-secret"))
+			rec := httptest.NewRecorder()
+			RequireTeacher(handler).ServeHTTP(rec, req)
+			assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+			assert.Equal(t, "5", rec.Header().Get("Retry-After"))
+			assert.Equal(t, "authentication temporarily unavailable\n", rec.Body.String())
+			assert.False(t, called, "database failure must not grant access")
+		})
+	}
 }
 
 func TestRequireTeacher_UserInactive(t *testing.T) {

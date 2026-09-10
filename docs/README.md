@@ -35,6 +35,7 @@ diaries are kept in Git history rather than maintained as separate guides.
 | --- | --- |
 | [Public checkout configuration](public-release.md) | Deployment identity, Firebase, release inputs and runtime retirement |
 | [Production deployment](production-deployment.md) | Releases, migration ordering, rollback and MDM activation |
+| [Database capacity](database-capacity.md) | Connection budgets, idle pools and capacity checks |
 | [Google Play setup](google-play-setup.md) | Signing, publishing, Integrity and update acceptance |
 | [Proxy certificates](proxy-certificates.md) | TLS delivery and renewal |
 | [Backup and recovery](backup-recovery.md) | Backup scheduling, restore and independent verification |

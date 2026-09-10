@@ -3,6 +3,9 @@ package db
 import (
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestInitWithNoURL(t *testing.T) {
@@ -38,18 +41,35 @@ func TestInitNanoMDMWithNoURL(t *testing.T) {
 	}
 }
 
-func TestInitWithAsyncpgDSN(t *testing.T) {
-	// The asyncpg DSN should be converted to a pgx-compatible one.
-	// This will fail at connection time (no real DB) but should pass parsing.
+func TestPoolConfigWithAsyncpgDSN(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgresql+asyncpg://user:pass@localhost:5432/db")
+	t.Setenv("CORE_DB_MAX_CONNS", "12")
+	config, err := poolConfig("DATABASE_URL", "CORE_DB_MAX_CONNS", 12, "vidi-core")
+	require.NoError(t, err)
+	require.Equal(t, "localhost", config.ConnConfig.Host)
+	require.Equal(t, "db", config.ConnConfig.Database)
+}
 
-	err := Init()
-	if err == nil {
-		t.Fatal("Expected error (no real DB), got nil")
-	}
-	// Should get past DSN parsing and fail at connection, not at parse
-	if strings.Contains(err.Error(), "invalid DSN") {
-		t.Errorf("asyncpg DSN should be converted, got parse error: %v", err)
+func TestPoolConfigBudgetOverridesDSN(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/db?pool_max_conns=80&pool_min_conns=40&pool_min_idle_conns=40")
+	t.Setenv("CORE_DB_MAX_CONNS", "3")
+	config, err := poolConfig("DATABASE_URL", "CORE_DB_MAX_CONNS", 12, "vidi-core")
+	require.NoError(t, err)
+	require.EqualValues(t, 3, config.MaxConns)
+	require.EqualValues(t, 1, config.MinConns)
+	require.Zero(t, config.MinIdleConns)
+	require.Equal(t, time.Minute, config.MaxConnIdleTime)
+	require.Equal(t, "vidi-core", config.ConnConfig.RuntimeParams["application_name"])
+}
+
+func TestPoolConfigRejectsInvalidBudget(t *testing.T) {
+	t.Setenv("NANOMDM_DATABASE_URL", "postgres://localhost/nanomdm")
+	for _, value := range []string{"", "0", "-1", "invalid", "2147483648"} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv("CORE_NANOMDM_DB_MAX_CONNS", value)
+			_, err := poolConfig("NANOMDM_DATABASE_URL", "CORE_NANOMDM_DB_MAX_CONNS", 2, "vidi-core-nanomdm")
+			require.ErrorContains(t, err, "CORE_NANOMDM_DB_MAX_CONNS must be a positive integer")
+		})
 	}
 }
 
