@@ -13,6 +13,17 @@ interface User {
   is_active: boolean
 }
 
+export interface PasskeyEntry {
+  id: string
+  name: string
+  created_at: string
+  last_used_at: string | null
+  transports: string[]
+  device_type: string | null
+}
+
+const ownAccount = { _skipImpersonate: true } as any
+
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<User | null>(null)
   const token = ref<string | null>(localStorage.getItem('token'))
@@ -105,11 +116,11 @@ export const useAuthStore = defineStore('auth', () => {
     await registerFcmToken()
   }
 
-  async function registerPasskey(): Promise<void> {
-    const beginResp = await api.post('/auth/passkey/register/begin')
+  async function registerPasskey(name?: string): Promise<void> {
+    const beginResp = await api.post('/auth/passkey/register/begin', undefined, ownAccount)
     const { options, session_key } = beginResp.data.data
     const credential = await startRegistration(options)
-    await api.post('/auth/passkey/register/complete', { session_key, credential })
+    await api.post('/auth/passkey/register/complete', { session_key, credential, name }, ownAccount)
     hasPasskey.value = true
   }
 
@@ -123,15 +134,26 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = data.data
   }
 
-  async function deletePasskey(): Promise<void> {
-    await api.delete('/auth/passkey/credentials')
-    hasPasskey.value = false
+  async function deletePasskey(id: string, currentPassword: string): Promise<void> {
+    await api.delete(`/auth/passkey/credentials/${encodeURIComponent(id)}`, {
+      ...ownAccount, data: { current_password: currentPassword },
+    })
+  }
+
+  async function renamePasskey(id: string, name: string): Promise<void> {
+    await api.patch(`/auth/passkey/credentials/${encodeURIComponent(id)}`, { name }, ownAccount)
+  }
+
+  async function listPasskeys(): Promise<PasskeyEntry[]> {
+    const { data } = await api.get('/auth/passkey/credentials', ownAccount)
+    const entries: PasskeyEntry[] = data.data
+    hasPasskey.value = entries.length > 0
+    return entries
   }
 
   async function fetchPasskeyStatus(): Promise<void> {
     try {
-      const { data } = await api.get('/auth/passkey/credentials')
-      hasPasskey.value = Array.isArray(data.data) && data.data.length > 0
+      await listPasskeys()
     } catch {
       hasPasskey.value = false
     }
@@ -156,5 +178,5 @@ export const useAuthStore = defineStore('auth', () => {
     wsStore.disconnect()
   }
 
-  return { user, token, hasPasskey, impersonateUser, effectiveRole, setToken, login, loginWithPasskey, registerPasskey, updateAccount, deletePasskey, fetchPasskeyStatus, fetchMe, logout, startImpersonating, stopImpersonating, registerFcmToken, unregisterFcmToken }
+  return { user, token, hasPasskey, impersonateUser, effectiveRole, setToken, login, loginWithPasskey, registerPasskey, updateAccount, deletePasskey, renamePasskey, listPasskeys, fetchPasskeyStatus, fetchMe, logout, startImpersonating, stopImpersonating, registerFcmToken, unregisterFcmToken }
 })

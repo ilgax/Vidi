@@ -17,21 +17,20 @@ for this RP without needing to type an email first.
 import json
 import logging
 import uuid
-from base64 import urlsafe_b64encode
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any, cast
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, select
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.engine import CursorResult
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.limiter import limiter
 from app.core.permissions import get_current_user
-from app.core.security import create_access_token
+from app.core.security import create_access_token, verify_password
 from app.database import get_session
 from app.models.passkey_challenge import PasskeyChallenge
 from app.models.passkey_credential import PasskeyCredential
@@ -67,6 +66,76 @@ except ImportError as exc:  # pragma: no cover
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/auth/passkey", tags=["passkey"])
+MAX_PASSKEYS = 10
+
+
+async def _passkey_user(
+    request: Request, user: Annotated[User, Depends(get_current_user)]
+) -> User:
+    # A dev's impersonation session must never enroll a credential for a teacher.
+    if request.state.auth_user.id != user.id:
+        raise HTTPException(403, "Passkeys cannot be managed while impersonating")
+    if user.role not in ("teacher", "dev"):
+        raise HTTPException(403, "Students cannot manage passkeys")
+    return user
+
+
+class PasskeyName(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Passkey name cannot be blank")
+        return value
+
+
+class PasskeyRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    created_at: datetime
+    last_used_at: datetime | None
+    transports: list[str]
+    device_type: str | None
+
+
+class DeletePasskeyBody(BaseModel):
+    current_password: str = Field(min_length=1, max_length=1024)
+
+
+async def _lock_owner(session: AsyncSession, user: User) -> User:
+    # Serialize additions/removals per account, including the limit check.
+    # Refresh after challenge consumption's commit and reject revoked sessions.
+    expected_version = user.auth_version
+    result = await session.execute(
+        select(User)
+        .where(User.id == user.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    owner = result.scalar_one_or_none()
+    if (
+        owner is None
+        or not owner.is_active
+        or owner.auth_version != expected_version
+        or owner.role not in ("teacher", "dev")
+    ):
+        raise HTTPException(401, "Could not validate credentials")
+    return owner
+
+
+async def _credential_count(session: AsyncSession, user_id: uuid.UUID) -> int:
+    return (
+        await session.execute(
+            select(func.count())
+            .select_from(PasskeyCredential)
+            .where(PasskeyCredential.user_id == user_id)
+        )
+    ).scalar_one()
 
 
 class _AttestationResponse(BaseModel):
@@ -93,6 +162,7 @@ class _RegisterBeginData(BaseModel):
 class _RegisterCompleteRequest(BaseModel):
     session_key: str
     credential: RegisterCompleteBody
+    name: str | None = Field(default=None, max_length=100)
 
 
 # ── DB-backed challenge store ────────────────────────────────────────────
@@ -176,83 +246,98 @@ def _get_rp_params() -> tuple[str, str]:
 # ── Status ───────────────────────────────────────────────────────────────────
 
 
-@router.get("/credentials", response_model=DataResponse[list[dict]])
+@router.get("/credentials", response_model=DataResponse[list[PasskeyRead]])
 async def list_credentials(
-    user: Annotated[User, Depends(get_current_user)],
+    user: Annotated[User, Depends(_passkey_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
-) -> DataResponse[list[dict]]:
+) -> DataResponse[list[PasskeyRead]]:
     """Return list of passkeys the current user has registered."""
     result = await session.execute(
-        select(PasskeyCredential).where(PasskeyCredential.user_id == user.id)
+        select(PasskeyCredential)
+        .where(PasskeyCredential.user_id == user.id)
+        .order_by(PasskeyCredential.created_at, PasskeyCredential.id)
     )
     creds = result.scalars().all()
-    return DataResponse(
-        data=[
-            {
-                "id": str(c.id),
-                "raw_id": (
-                    urlsafe_b64encode(c.credential_id).rstrip(b"=").decode("ascii")
-                    if isinstance(c.credential_id, bytes)
-                    else str(c.credential_id)
-                ),
-                "aaguid": c.aaguid,
-                "created_at": c.created_at.isoformat(),
-                "sign_count": c.sign_count,
-            }
-            for c in creds
-        ]
-    )
+    return DataResponse(data=[PasskeyRead.model_validate(c) for c in creds])
 
 
 @router.delete("/credentials/{credential_id}", response_model=DataResponse[None])
-@router.delete("/credentials", response_model=DataResponse[None])
+@limiter.limit("5/minute")
 async def delete_credentials(
-    user: Annotated[User, Depends(get_current_user)],
+    request: Request,
+    credential_id: uuid.UUID,
+    body: DeletePasskeyBody,
+    user: Annotated[User, Depends(_passkey_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
-    credential_id: str | None = None,
 ) -> DataResponse[None]:
-    """
-    Remove one passkey from the current user (by rawId) — or all when no
-    credential is specified (legacy behavior).
-
-    DELETE /credentials/{credential_id}  → delete one (rawId, base64url)
-    DELETE /credentials                  → delete all (legacy bulk removal)
-    """
-    if credential_id is not None:
-        try:
-            target_raw = base64url_to_bytes(credential_id)
-        except ValueError:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid credential id",
-            )
-        result = await session.execute(
-            delete(PasskeyCredential).where(
-                PasskeyCredential.user_id == user.id,
-                PasskeyCredential.credential_id == target_raw,
+    """Remove exactly one credential after proving password login still works."""
+    owner = await _lock_owner(session, user)
+    target = (
+        await session.execute(
+            select(PasskeyCredential).where(
+                PasskeyCredential.id == credential_id,
+                PasskeyCredential.user_id == owner.id,
             )
         )
-        await session.commit()
-        if cast("CursorResult[Any]", result).rowcount == 0:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Passkey not found"
-            )
-        logger.info("Passkey removed for user %s", user.id)
-        return DataResponse(data=None)
-
+    ).scalar_one_or_none()
+    if target is None:
+        raise HTTPException(404, "Passkey not found")
+    try:
+        password_valid = bool(owner.password_hash) and verify_password(
+            body.current_password, owner.password_hash
+        )
+    except ValueError:
+        password_valid = False
+    if not password_valid:
+        raise HTTPException(422, "Current password is incorrect")
+    # Vidi has password login and admin-assisted password reset, no independent
+    # recovery codes/email login. A verified password AND login name establish
+    # a usable remaining method; a hash alone is not sufficient evidence.
+    if (
+        await _credential_count(session, owner.id) <= 1
+        and not (owner.name or "").strip()
+    ):
+        raise HTTPException(409, "Set a login name before removing your last passkey")
     await session.execute(
-        delete(PasskeyCredential).where(PasskeyCredential.user_id == user.id)
+        delete(PasskeyCredential).where(
+            PasskeyCredential.id == credential_id, PasskeyCredential.user_id == owner.id
+        )
     )
     await session.commit()
-    logger.info("All passkeys removed for user %s", user.id)
+    logger.info("Passkey %s removed for user %s", credential_id, user.id)
     return DataResponse(data=None)
+
+
+@router.patch("/credentials/{credential_id}", response_model=DataResponse[PasskeyRead])
+async def rename_credential(
+    credential_id: uuid.UUID,
+    body: PasskeyName,
+    user: Annotated[User, Depends(_passkey_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[PasskeyRead]:
+    await _lock_owner(session, user)
+    stored = (
+        await session.execute(
+            select(PasskeyCredential)
+            .where(
+                PasskeyCredential.id == credential_id,
+                PasskeyCredential.user_id == user.id,
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if stored is None:
+        raise HTTPException(404, "Passkey not found")
+    stored.name = body.name
+    await session.commit()
+    return DataResponse(data=PasskeyRead.model_validate(stored))
 
 
 @router.post("/register/begin", response_model=DataResponse[_RegisterBeginData])
 @limiter.limit("20/minute")
 async def register_begin(
     request: Request,
-    user: Annotated[User, Depends(get_current_user)],
+    user: Annotated[User, Depends(_passkey_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[_RegisterBeginData]:
     """Generate WebAuthn registration options. Requires an active JWT session."""
@@ -270,6 +355,8 @@ async def register_begin(
         )
     )
     existing_ids = result.scalars().all()
+    if len(existing_ids) >= MAX_PASSKEYS:
+        raise HTTPException(409, "You can register up to 10 passkeys")
     exclude_credentials = [
         PublicKeyCredentialDescriptor(id=cid) for cid in existing_ids
     ]
@@ -281,7 +368,8 @@ async def register_begin(
         user_name=user.name or str(user.id),
         user_display_name=user.name or str(user.id),
         authenticator_selection=AuthenticatorSelectionCriteria(
-            resident_key=ResidentKeyRequirement.PREFERRED,
+            # Login is usernameless: a non-discoverable key cannot be used here.
+            resident_key=ResidentKeyRequirement.REQUIRED,
             user_verification=UserVerificationRequirement.REQUIRED,
         ),
         exclude_credentials=exclude_credentials,
@@ -306,7 +394,7 @@ async def register_begin(
 async def register_complete(
     request: Request,
     body: _RegisterCompleteRequest,
-    user: Annotated[User, Depends(get_current_user)],
+    user: Annotated[User, Depends(_passkey_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[dict]:
     """Verify attestation and persist the new passkey credential."""
@@ -337,6 +425,7 @@ async def register_complete(
             expected_challenge=challenge,
             expected_rp_id=rp_id,
             expected_origin=origin,
+            require_user_verification=True,
         )
     except (TypeError, ValueError, WebAuthnException) as exc:
         logger.warning("Passkey registration failed for user %s: %s", user.id, exc)
@@ -345,15 +434,30 @@ async def register_complete(
             detail="Passkey registration failed",
         ) from exc
 
+    await _lock_owner(session, user)
+    if await _credential_count(session, user.id) >= MAX_PASSKEYS:
+        raise HTTPException(409, "You can register up to 10 passkeys")
     cred = PasskeyCredential(
         user_id=user.id,
         credential_id=verification.credential_id,
         public_key=verification.credential_public_key,
         sign_count=verification.sign_count,
         aaguid=str(verification.aaguid) if verification.aaguid else "",
+        name=(body.name or "").strip() or "Passkey",
+        transports=[t.value for t in reg_credential.response.transports or []],
+        device_type=verification.credential_device_type.value,
+        backed_up=verification.credential_backed_up,
     )
     session.add(cred)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        # The global unique constraint is authoritative even across accounts
+        # racing to insert the same credential. Never upsert/reassign keys.
+        if getattr(exc.orig, "sqlstate", None) == "23505":
+            raise HTTPException(409, "Passkey is already registered") from exc
+        raise
 
     logger.info("Passkey registered for user %s (aaguid=%s)", user.id, cred.aaguid)
     return DataResponse(data={"registered": True})
@@ -432,7 +536,7 @@ async def auth_complete(
                 else None,
             ),
         )
-    except (KeyError, TypeError):
+    except (KeyError, TypeError, ValueError):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid credential format"
         )
@@ -481,6 +585,7 @@ async def auth_complete(
             expected_origin=origin,
             credential_public_key=stored.public_key,
             credential_current_sign_count=stored.sign_count,
+            require_user_verification=True,
         )
     except (ValueError, WebAuthnException) as exc:
         logger.warning(
@@ -493,7 +598,15 @@ async def auth_complete(
             detail="Passkey verification failed",
         ) from exc
 
+    if (
+        stored.device_type is not None
+        and stored.device_type != verification.credential_device_type.value
+    ):
+        raise HTTPException(401, "Passkey backup eligibility changed")
     stored.sign_count = verification.new_sign_count
+    stored.last_used_at = datetime.now(UTC)
+    stored.device_type = verification.credential_device_type.value
+    stored.backed_up = verification.credential_backed_up
 
     user_result = await session.execute(
         select(User).where(

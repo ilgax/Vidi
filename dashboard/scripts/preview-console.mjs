@@ -51,7 +51,7 @@ async function api(req, res) {
   const dev = req.headers.authorization?.includes('preview-dev')
   if (path === '/auth/login') { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ access_token: 'vidi-ui-preview-teacher' })); return }
   if (path === '/auth/me') return send({ id: 'preview-user', name: 'Alex', surname: 'Morgan', role: dev ? 'dev' : 'teacher', is_active: true })
-  if (path === '/auth/passkey/credentials') return send([{ id: 'sample-passkey', raw_id: 'sample-passkey', name: 'Classroom laptop', created_at: ago(2000) }])
+  if (path === '/auth/passkey/credentials') return send([{ id: 'sample-passkey', name: 'Classroom laptop', created_at: ago(2000), last_used_at: ago(20), transports: ['internal'], device_type: 'single_device' }])
   if (path === '/dev/teachers') return send([{ id: 'sample-teacher', name: 'Alex', surname: 'Morgan', student_count: 12, is_active: true, role: 'teacher', created_at: ago(20000) }])
   if (path === '/teacher/maintenance') { if (req.method === 'POST') maintenance = body.enabled; return send({ enabled: maintenance }) }
   if (path === '/teacher/students') { if (req.method === 'POST') students.push({ ...body, id: randomUUID(), is_active: true }); return send(students) }
