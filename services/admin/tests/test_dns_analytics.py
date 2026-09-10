@@ -80,6 +80,7 @@ class TestDNSAnalytics:
 
         today = _build_chart_range("today", "Europe/Istanbul", now=now)
         seven_days = _build_chart_range("7d", "Europe/Istanbul", now=now)
+        thirty_days = _build_chart_range("30d", "Europe/Istanbul", now=now)
 
         assert today.range_start == datetime(2026, 8, 1, 0, 0, tzinfo=timezone)
         assert today.range_end == datetime(2026, 8, 2, 0, 0, tzinfo=timezone)
@@ -97,6 +98,24 @@ class TestDNSAnalytics:
             datetime(2026, 7, 26, 0, 0, tzinfo=timezone) + timedelta(days=day)
             for day in range(7)
         ]
+        assert thirty_days.range_start == datetime(2026, 7, 3, tzinfo=timezone)
+        assert thirty_days.range_end == seven_days.range_end
+        assert thirty_days.granularity == "day"
+        assert _chart_bucket_starts(thirty_days) == [
+            datetime(2026, 7, 3, tzinfo=timezone) + timedelta(days=day)
+            for day in range(30)
+        ]
+
+    def test_thirty_day_buckets_cross_dst_without_missing_calendar_days(self):
+        chart_range = _build_chart_range(
+            "30d", "Europe/Berlin", now=datetime(2026, 4, 2, 12, tzinfo=UTC)
+        )
+        buckets = _chart_bucket_starts(chart_range)
+        assert len(buckets) == 30
+        assert len({bucket.date() for bucket in buckets}) == 30
+        assert all(bucket.hour == 0 for bucket in buckets)
+        assert buckets[0].utcoffset() == timedelta(hours=1)
+        assert buckets[-1].utcoffset() == timedelta(hours=2)
 
     def test_activity_zero_fills_school_local_hour_buckets(self):
         timezone = ZoneInfo("Europe/Istanbul")
@@ -189,8 +208,9 @@ class TestDNSAnalytics:
         activity_sql = _compiled_sql(mock_session.execute.await_args_list[3].args[0])
         assert "date_trunc('hour', timezone('Europe/Istanbul'" in activity_sql
 
+    @pytest.mark.parametrize("window, bucket_count", [("today", 24), ("7d", 7), ("30d", 30)])
     def test_chart_uses_one_cutoff_for_every_aggregate(
-        self, client, mock_session, teacher_id
+        self, client, mock_session, teacher_id, window, bucket_count
     ):
         teacher = make_user(teacher_id, "teacher")
         set_auth_override(client, mock_session, teacher)
@@ -204,10 +224,14 @@ class TestDNSAnalytics:
             ]
         )
 
-        response = client.get("/api/teacher/dns-stats", params={"window": "today"})
+        response = client.get("/api/teacher/dns-stats", params={"window": window})
 
         assert response.status_code == 200
         assert response.json()["data"]["chart"]["through_log_id"] == 42
+        chart = response.json()["data"]["chart"]
+        assert chart["window"] == window
+        assert len(chart["activity"]) == bucket_count
+        assert all(bucket["total"] == 0 for bucket in chart["activity"])
         statements = [call.args[0] for call in mock_session.execute.await_args_list]
         cutoff_sql = _compiled_sql(statements[0])
         assert "max(dns_logs.id)" in cutoff_sql
@@ -292,7 +316,7 @@ class TestDNSAnalytics:
         teacher = make_user(teacher_id, "teacher")
         set_auth_override(client, mock_session, teacher)
 
-        response = client.get("/api/teacher/dns-stats", params={"window": "30d"})
+        response = client.get("/api/teacher/dns-stats", params={"window": "90d"})
 
         assert response.status_code == 422
         mock_session.execute.assert_not_called()

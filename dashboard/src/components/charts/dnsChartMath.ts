@@ -19,6 +19,8 @@ export interface ActivityGeometry {
   ticks: ActivityTick[]
   allowedLine: string
   blockedLine: string
+  allowedArea: string
+  blockedArea: string
 }
 
 export interface ActivityGeometryOptions {
@@ -160,7 +162,15 @@ export function buildActivityGeometry(
     ticks,
     allowedLine: smoothActivityLinePath(points, (point) => point.allowedY),
     blockedLine: smoothActivityLinePath(points, (point) => point.blockedY),
+    allowedArea: activityAreaPath(points, (point) => point.allowedY),
+    blockedArea: activityAreaPath(points, (point) => point.blockedY),
   }
+}
+
+function activityAreaPath(points: readonly ActivityPlotPoint[], y: (point: ActivityPlotPoint) => number): string {
+  const first = points[0], last = points.at(-1)
+  if (!first || !last) return ''
+  return `${smoothActivityLinePath(points, y)} L ${last.x} ${last.baselineY} L ${first.x} ${first.baselineY} Z`
 }
 
 export function segmentKey(selection: DnsBreakdownSelection): string {

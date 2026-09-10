@@ -5,30 +5,6 @@
 
       <div class="overview-header-actions"><RouterLink to="/students" class="btn-secondary"><UiIcon name="people" />{{ $t('console.manage_students') }}</RouterLink><RouterLink to="/tokens" class="btn-primary"><UiIcon name="enroll" />{{ $t('console.enroll_device') }}</RouterLink></div>
     </div>
-    <div v-if="isDev" class="maintenance-strip"><UiIcon name="tool" /><div class="flex items-center gap-3 text-xs">
-        <span class="font-medium text-slate-600 dark:text-slate-400">{{ $t('home.maintenance.title') }}</span>
-        <span :class="maintenanceOn ? 'text-amber-700 dark:text-amber-300' : 'text-slate-500 dark:text-slate-400'">
-          {{ maintenanceOn ? $t('home.maintenance.status_on') : $t('home.maintenance.status_off') }}
-        </span>
-        <button
-          @click="toggleMaintenance"
-          :disabled="maintenanceLoading"
-          type="button"
-          role="switch"
-          :aria-checked="maintenanceOn"
-          :aria-label="$t('home.maintenance.title')"
-          class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border border-slate-300 p-0.5 transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-600 motion-reduce:transition-none"
-          :class="maintenanceOn ? 'bg-amber-500' : 'bg-slate-200 dark:bg-slate-700'"
-        >
-          <span
-            aria-hidden="true"
-            class="pointer-events-none inline-block h-4 w-4 rounded-full bg-white ring-0 transition duration-200 ease-in-out"
-            :class="maintenanceOn ? 'translate-x-5' : 'translate-x-0 dark:bg-slate-200'"
-          ></span>
-        </button>
-      </div>
-    </div>
-
     <div v-if="maintenanceOn" class="border-l-2 border-amber-500 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
       <span class="font-semibold">{{ $t('home.maintenance.title') }} · {{ $t('home.maintenance.active') }}</span>
       <span class="ml-1">{{ $t('home.maintenance.active_desc') }}</span>
@@ -52,7 +28,7 @@
         <RouterLink to="/students" class="overview-stat"><div class="stat-label">{{ $t('home.summary.students') }}<UiIcon name="people" /></div><strong>{{ studentCount.toLocaleString() }}</strong><span class="stat-footnote">{{ $t('console.student_directory') }}<UiIcon name="arrow" /></span></RouterLink>
         <RouterLink to="/students" class="overview-stat"><div class="stat-label">{{ $t('home.summary.devices') }}<UiIcon name="device" /></div><strong>{{ deviceCount.toLocaleString() }}</strong><span class="stat-footnote">{{ $t('console.across_workspace') }}<UiIcon name="arrow" /></span></RouterLink>
         <RouterLink to="/alerts" class="overview-stat"><div class="stat-label">{{ $t('incidents.attention') }}<UiIcon name="bell" /></div><strong :class="{ 'text-amber-600 dark:text-amber-400': alertCount > 0 }">{{ alertCount.toLocaleString() }}</strong><span class="stat-footnote">{{ $t('console.open_attention') }}<UiIcon name="arrow" /></span></RouterLink>
-        <div class="overview-stat"><div class="stat-label">{{ $t('console.dns_queries') }}<UiIcon name="globe" /></div><strong>{{ dnsTotal.toLocaleString() }}</strong><span class="stat-footnote">{{ $t(dnsWindow === 'today' ? 'home.analytics.range_today' : 'home.analytics.range_7d') }} · {{ dnsBlocked.toLocaleString() }} {{ $t('home.analytics.blocked') }}</span></div>
+        <div class="overview-stat"><div class="stat-label">{{ $t('console.dns_queries') }}<UiIcon name="globe" /></div><strong>{{ dnsTotal.toLocaleString() }}</strong><span class="stat-footnote">{{ $t(dnsWindowLabel) }} · {{ dnsBlocked.toLocaleString() }} {{ $t('home.analytics.blocked') }}</span></div>
       </div>
 
       <div class="overview-primary-grid">
@@ -95,33 +71,18 @@
       </div>
 
       <section class="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
-        <div class="card min-w-0">
-          <div class="mb-4 flex items-center justify-between gap-3">
-            <div>
-              <h3 class="text-sm font-semibold text-slate-900 dark:text-white">{{ $t('home.analytics.breakdown') }}</h3>
-              <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ $t('home.analytics.breakdown_description') }}</p>
-            </div>
-          </div>
-          <DnsBreakdownPie
-            :breakdown="dnsSnapshot?.chart.breakdown ?? []"
-            :active-segment="dnsBreakdownFilter"
-            :labels="breakdownLabels"
-            :label-for-segment="breakdownLabel"
-            :format-tooltip="formatBreakdownTooltip"
-            @select-segment="toggleBreakdownFilter"
-          />
-        </div>
+        <StudentScreenTimeCard :window="dnsWindow" :devices="[...deviceMap.values()]" :student-ids="[...studentMap.keys()]" :timezone="dnsSnapshot?.chart.timezone ?? ''" />
 
-        <div class="card min-w-0">
+        <div class="card min-w-0 top-domains-card">
           <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
             <div>
               <h3 class="text-sm font-semibold text-slate-900 dark:text-white">{{ $t('home.analytics.top_domains') }}</h3>
               <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ $t('home.analytics.top_domains_description') }}</p>
             </div>
-            <span class="text-xs font-medium text-slate-500 dark:text-slate-400">{{ $t('home.analytics.range_label') }}: {{ $t(dnsWindow === 'today' ? 'home.analytics.range_today' : 'home.analytics.range_7d') }}</span>
+            <span class="text-xs font-medium text-slate-500 dark:text-slate-400">{{ $t('home.analytics.range_label') }}: {{ $t(dnsWindowLabel) }}</span>
           </div>
           <div v-if="topDomains.length === 0" class="rounded-lg border border-dashed border-slate-200 px-3 py-5 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">{{ $t('home.dns.empty') }}</div>
-          <div v-else class="overflow-x-auto">
+          <div v-else class="top-domains-scroll overflow-x-auto">
             <table class="top-domains-table">
               <thead>
                 <tr>
@@ -135,7 +96,7 @@
               <tbody class="divide-y divide-slate-100 dark:divide-slate-800/60">
                 <tr v-for="(domain, index) in topDomains" :key="domain.domain" class="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                   <td class="domain-rank">{{ index + 1 }}</td>
-                  <td class="domain-name" :title="domain.domain">{{ domain.domain }}</td>
+                  <td class="domain-name" :title="domain.domain"><span class="domain-identity"><DomainIcon :domain="domain.domain" /><span class="truncate">{{ domain.domain }}</span></span></td>
                   <td class="numeric">{{ domain.count.toLocaleString() }}</td>
                   <td class="numeric text-rose-600 dark:text-rose-300">{{ domain.blocked_count.toLocaleString() }}</td>
                   <td class="numeric domain-share">{{ topDomainPercent(domain) }}</td>
@@ -145,7 +106,6 @@
           </div>
         </div>
       </section>
-
 
       <div class="table-wrapper flex flex-col">
         <div class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
@@ -178,13 +138,10 @@
           </div>
         </div>
 
-        <div v-if="dnsStatusFilter || dnsBreakdownFilter" class="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-2.5 text-xs dark:border-slate-800/60">
+        <div v-if="dnsStatusFilter" class="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-2.5 text-xs dark:border-slate-800/60">
           <span class="font-medium text-slate-500 dark:text-slate-400">{{ $t('home.analytics.active_filter') }}</span>
           <button v-if="dnsStatusFilter" type="button" class="inline-flex items-center gap-1 border-b border-blue-300 px-1 py-0.5 font-medium text-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-blue-700 dark:text-blue-300" @click="setStatusFilter(null)">
             {{ $t(dnsStatusFilter === 'allowed' ? 'home.analytics.allowed' : 'home.analytics.blocked') }} <span aria-hidden="true">×</span>
-          </button>
-          <button v-if="dnsBreakdownFilter" type="button" class="inline-flex items-center gap-1 border-b border-violet-300 px-1 py-0.5 font-medium text-violet-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 dark:border-violet-700 dark:text-violet-300" @click="clearBreakdownFilter">
-            {{ breakdownLabel(dnsBreakdownFilter) }} <span aria-hidden="true">×</span>
           </button>
           <button type="button" class="font-semibold text-slate-600 underline decoration-dotted underline-offset-2 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white" @click="clearAnalyticsFilters">{{ $t('home.analytics.clear') }}</button>
         </div>
@@ -202,7 +159,7 @@
             <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
               <tr v-for="log in filteredPage" :key="log.id" class="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                 <td class="whitespace-nowrap px-5 py-2.5 text-xs text-slate-400 dark:text-slate-500">{{ fmtTime(log.queried_at) }}</td>
-                <td class="break-all px-5 py-2.5 text-slate-700 dark:text-slate-300">{{ log.domain }}</td>
+                <td class="break-all px-5 py-2.5 text-slate-700 dark:text-slate-300"><span class="domain-identity"><DomainIcon :domain="log.domain" /><span>{{ log.domain }}</span></span></td>
                 <td class="whitespace-nowrap px-5 py-2.5 font-medium text-slate-600 dark:text-slate-400">{{ studentNameForDevice(log.device_id) }}</td>
                 <td class="whitespace-nowrap px-5 py-2.5 text-right">
                   <div v-if="log.blocked" class="flex items-center justify-end gap-2">
@@ -242,7 +199,8 @@ import {useAuthStore} from '../stores/auth'
 import {useToast} from '../composables/useToast'
 import {useConfirm} from '../composables/useConfirm'
 import DnsActivityArea from '../components/charts/DnsActivityArea.vue'
-import DnsBreakdownPie from '../components/charts/DnsBreakdownPie.vue'
+import StudentScreenTimeCard from '../components/StudentScreenTimeCard.vue'
+import DomainIcon from '../components/DomainIcon.vue'
 import {
   applyLiveDnsLog,
   dnsQueryShare,
@@ -254,11 +212,9 @@ import {
   rememberDnsLogId,
   visibleDnsActivity,
 } from '../components/charts/dnsAnalytics'
-import {sameBreakdownSelection} from '../components/charts/dnsChartMath'
 import type {
   DnsActivityPoint,
   DnsBreakdownItem,
-  DnsBreakdownSelection,
   DnsLogEntry,
   DnsStatsSnapshot,
   DnsStatusFilter,
@@ -279,6 +235,7 @@ interface Device {
   id: string
   student_id: string
   name: string | null
+  platform?: string
   udid: string
   enrollment_status: 'enrolled' | 'removed'
   management_status: 'online' | 'offline'
@@ -317,15 +274,15 @@ const liveDnsLogs = ref<DnsLogEntry[]>([])
 const dnsPaused = ref(false)
 const pendingLogs = ref<DnsLogEntry[]>([])
 const dnsStatusFilter = ref<DnsStatusFilter>(null)
-const dnsBreakdownFilter = ref<DnsBreakdownSelection | null>(null)
 const dnsPage = ref(0)
 const maintenanceOn = ref(false)
-const maintenanceLoading = ref(false)
 
 const dnsWindowOptions = [
   {value: 'today' as const, labelKey: 'home.analytics.range_today'},
   {value: '7d' as const, labelKey: 'home.analytics.range_7d'},
+  {value: '30d' as const, labelKey: 'home.analytics.range_30d'},
 ]
+const dnsWindowLabel = computed(() => dnsWindowOptions.find(option => option.value === dnsWindow.value)!.labelKey)
 const dnsFilters: ReadonlyArray<{value: DnsStatusFilter; labelKey: string}> = [
   {value: null, labelKey: 'home.analytics.all'},
   {value: 'allowed', labelKey: 'home.analytics.allowed'},
@@ -334,13 +291,13 @@ const dnsFilters: ReadonlyArray<{value: DnsStatusFilter; labelKey: string}> = [
 
 const dnsTotal = computed(() => dnsSnapshot.value?.total ?? 0)
 const dnsBlocked = computed(() => dnsSnapshot.value?.blocked ?? 0)
-const topDomains = computed(() => dnsSnapshot.value?.top_domains ?? [])
+const topDomains = computed(() => (dnsSnapshot.value?.top_domains ?? []).slice(0, 4))
 const percentFormatter = computed(() => new Intl.NumberFormat(locale.value, {style: 'percent', maximumFractionDigits: 1}))
 const displayedDnsActivity = computed(() => {
   const chart = dnsSnapshot.value?.chart
   return chart ? visibleDnsActivity(chart) : []
 })
-const filteredDnsLogs = computed(() => filterDnsLogs(liveDnsLogs.value, dnsStatusFilter.value, dnsBreakdownFilter.value))
+const filteredDnsLogs = computed(() => filterDnsLogs(liveDnsLogs.value, dnsStatusFilter.value, null))
 const filteredPage = computed(() => {
   const start = dnsPage.value * DNS_PAGE
   return filteredDnsLogs.value.slice(start, start + DNS_PAGE)
@@ -351,12 +308,6 @@ const activityLabels = computed(() => ({
   chartLabel: t('home.analytics.chart_label'),
   allowed: t('home.analytics.allowed'),
   blocked: t('home.analytics.blocked'),
-  empty: t('home.analytics.empty'),
-}))
-const breakdownLabels = computed(() => ({
-  title: t('home.analytics.breakdown_chart_label'),
-  description: t('home.analytics.breakdown_description'),
-  total: t('home.analytics.blocked'),
   empty: t('home.analytics.empty'),
 }))
 
@@ -380,7 +331,7 @@ function fallbackChartRange(windowName: DnsWindow): {start: string; end: string}
     start.setHours(0, 0, 0, 0)
   } else {
     start.setHours(0, 0, 0, 0)
-    start.setDate(start.getDate() - 6)
+    start.setDate(start.getDate() - (windowName === '30d' ? 29 : 6))
   }
   return {start: start.toISOString(), end: end.toISOString()}
 }
@@ -400,7 +351,7 @@ function normalizeDnsStats(raw: unknown, windowName: DnsWindow): DnsStatsSnapsho
       })).filter((domain) => domain.domain.length > 0)
       : [],
     chart: {
-      window: chart.window === '7d' ? '7d' : windowName,
+      window: chart.window === '7d' || chart.window === '30d' || chart.window === 'today' ? chart.window : windowName,
       timezone: String(chart.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC'),
       range_start: String(chart.range_start ?? fallback.start),
       range_end: String(chart.range_end ?? fallback.end),
@@ -514,7 +465,7 @@ async function refreshDnsAnalytics(windowName: DnsWindow = dnsWindow.value) {
   const serial = ++dnsRequestSerial
   dnsRefreshing.value = true
   try {
-    const response = await api.get('/teacher/dns-stats', {params: {window: windowName, top_n: 10}})
+    const response = await api.get('/teacher/dns-stats', {params: {window: windowName, top_n: 4}})
     if (serial !== dnsRequestSerial) return
     dnsSnapshot.value = reconcileDnsSnapshot(normalizeDnsStats(response.data?.data, windowName))
   } catch (error: any) {
@@ -538,65 +489,28 @@ function toggleStatusFilter(filter: Exclude<DnsStatusFilter, null>) {
   setStatusFilter(dnsStatusFilter.value === filter ? null : filter)
 }
 
-function toggleBreakdownFilter(selection: DnsBreakdownSelection) {
-  dnsBreakdownFilter.value = sameBreakdownSelection(dnsBreakdownFilter.value, selection) ? null : selection
-  dnsPage.value = 0
-}
-
-function clearBreakdownFilter() {
-  dnsBreakdownFilter.value = null
-  dnsPage.value = 0
-}
-
 function clearAnalyticsFilters() {
   dnsStatusFilter.value = null
-  dnsBreakdownFilter.value = null
   dnsPage.value = 0
-}
-
-function breakdownLabel(value: DnsBreakdownItem | DnsBreakdownSelection): string {
-  if (value.kind === 'manual') return t('home.analytics.manual')
-  if (value.kind === 'other') return t('home.analytics.other')
-  if (!value.category_id) return t('home.analytics.other')
-  return t(`blocks.categories.names.${value.category_id}`, value.category_id)
 }
 
 function formatActivityTick(start: string): string {
   const date = new Date(start)
   if (Number.isNaN(date.getTime())) return ''
+  const timeZone = dnsSnapshot.value?.chart.timezone
   return dnsWindow.value === 'today'
-    ? date.toLocaleTimeString(undefined, {hour: 'numeric', minute: '2-digit'})
-    : date.toLocaleDateString(undefined, {weekday: 'short'})
+    ? date.toLocaleTimeString(locale.value, {hour: 'numeric', minute: '2-digit', timeZone})
+    : date.toLocaleDateString(locale.value, dnsWindow.value === '30d'
+      ? {month: 'short', day: 'numeric', timeZone}
+      : {weekday: 'short', timeZone})
 }
 
 function formatActivityTooltip(point: DnsActivityPoint): string {
   return `${point.total.toLocaleString()} ${t('home.analytics.queries')} · ${point.allowed.toLocaleString()} ${t('home.analytics.allowed')} · ${point.blocked.toLocaleString()} ${t('home.analytics.blocked')}`
 }
 
-function formatBreakdownTooltip(item: DnsBreakdownItem, total: number): string {
-  const percentage = total > 0 ? Math.round((item.count / total) * 100) : 0
-  return `${breakdownLabel(item)}: ${item.count.toLocaleString()} (${percentage}%)`
-}
-
 function topDomainPercent(domain: {count: number}): string {
   return percentFormatter.value.format(dnsQueryShare(domain.count, dnsTotal.value))
-}
-
-async function toggleMaintenance() {
-  if (!isDev.value) return
-  const action = maintenanceOn.value ? t('home.script.action_disable') : t('home.script.action_enable')
-  const state = maintenanceOn.value ? t('home.script.state_resumes') : t('home.script.state_pauses')
-  if (!(await confirm.show(t('home.script.confirm_maint', {action, state})))) return
-  maintenanceLoading.value = true
-  try {
-    const response = await api.post('/teacher/maintenance', {enabled: !maintenanceOn.value})
-    const data = response.data.data as any
-    maintenanceOn.value = data.enabled !== undefined ? data.enabled : Boolean(data)
-  } catch (error: any) {
-    toast.add(t('home.script.err_toggle_maint'))
-  } finally {
-    maintenanceLoading.value = false
-  }
 }
 
 async function clearDnsLogs() {
@@ -670,7 +584,7 @@ onMounted(async () => {
       api.get('/teacher/students'),
       api.get('/teacher/devices'),
       Promise.resolve({data:{data:[]}}),
-      api.get('/teacher/dns-stats', {params: {window: dnsWindow.value, top_n: 10}}),
+      api.get('/teacher/dns-stats', {params: {window: dnsWindow.value, top_n: 4}}),
       isDev.value ? api.get('/teacher/maintenance') : Promise.resolve({data: {data: {enabled: false}}}),
       api.get('/teacher/dns-logs', {params: {limit: DNS_LIVE_BUFFER_LIMIT}}),
     ])
@@ -720,6 +634,7 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.domain-identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .top-domains-table { width: 100%; min-width: 420px; border-collapse: collapse; color: var(--muted); }
 .top-domains-table th, .top-domains-table td { padding: 12px; text-align: left; }
 .top-domains-table th { color: var(--muted); border-bottom: 1px solid var(--line); }
@@ -727,4 +642,10 @@ onUnmounted(() => {
 .top-domains-table .domain-rank { width: 52px; }
 .top-domains-table .domain-name { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 500; }
 .top-domains-table .domain-share { color: var(--ink); }
+@media (min-width: 1024px) {
+  .top-domains-card { contain: size; display: flex; flex-direction: column; min-height: 0; }
+  .top-domains-card > :first-child { flex-shrink: 0; }
+  .top-domains-scroll { flex: 1; min-height: 0; overflow: auto; }
+  .top-domains-table thead { position: sticky; top: 0; background: var(--surface); z-index: 1; }
+}
 </style>

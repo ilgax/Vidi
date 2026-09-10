@@ -22,11 +22,12 @@ import (
 )
 
 const (
-	screenTimeRequestTTL = 10 * time.Minute
-	screenTimeRetention  = 24 * time.Hour
-	screenTimeBodyLimit  = 256 * 1024
-	screenTimeMaxEntries = 200
-	screenTimeFutureSkew = 5 * time.Minute
+	screenTimeRequestTTL       = 10 * time.Minute
+	screenTimeRetention        = 24 * time.Hour
+	screenTimeHistoryRetention = 31 * 24 * time.Hour
+	screenTimeBodyLimit        = 256 * 1024
+	screenTimeMaxEntries       = 200
+	screenTimeFutureSkew       = 5 * time.Minute
 )
 
 var (
@@ -59,9 +60,11 @@ type screenTimeEntryResponse struct {
 	PackageName  string  `json:"package_name"`
 	AppLabel     *string `json:"app_label,omitempty"`
 	ForegroundMS int64   `json:"foreground_ms"`
+	AppCategory  *int    `json:"app_category,omitempty"`
 }
 
 type screenTimeSnapshotResponse struct {
+	DayStart          *time.Time                `json:"day_start,omitempty"`
 	RequestID         string                    `json:"request_id"`
 	CapturedAt        time.Time                 `json:"captured_at"`
 	CompletedAt       time.Time                 `json:"completed_at"`
@@ -97,6 +100,7 @@ type screenTimeCheckinEntry struct {
 	PackageName  string  `json:"package_name"`
 	AppLabel     *string `json:"app_label"`
 	ForegroundMS int64   `json:"foreground_ms"`
+	AppCategory  *int    `json:"app_category"`
 }
 
 type screenTimeCheckinRequest struct {
@@ -300,6 +304,20 @@ func HandleTeacherGetScreenTime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC()
+	if window := r.URL.Query().Get("window"); window != "" {
+		start, err := screenTimeWindowStart(window, now)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		snapshots, err := readScreenTimeHistory(r.Context(), deviceID, start, now)
+		if err != nil {
+			http.Error(w, "screen-time history unavailable", http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"snapshots": snapshots})
+		return
+	}
 	if _, err := db.Pool.Exec(r.Context(),
 		`UPDATE screen_time_requests SET status = 'expired', failure_code = 'expired'
 		 WHERE device_id = $1 AND status = 'pending' AND expires_at <= $2`, deviceID, now,
@@ -399,7 +417,7 @@ func HandleTeacherGetScreenTime(w http.ResponseWriter, r *http.Request) {
 
 func readScreenTimeEntries(ctx context.Context, requestID uuid.UUID) ([]screenTimeEntryResponse, error) {
 	rows, err := db.Pool.Query(ctx,
-		`SELECT package_name, app_label, foreground_ms
+		`SELECT package_name, app_label, foreground_ms, app_category
 		 FROM screen_time_entries WHERE request_id = $1
 		 ORDER BY foreground_ms DESC, package_name ASC`, requestID,
 	)
@@ -410,7 +428,7 @@ func readScreenTimeEntries(ctx context.Context, requestID uuid.UUID) ([]screenTi
 	entries := make([]screenTimeEntryResponse, 0)
 	for rows.Next() {
 		var entry screenTimeEntryResponse
-		if err := rows.Scan(&entry.PackageName, &entry.AppLabel, &entry.ForegroundMS); err != nil {
+		if err := rows.Scan(&entry.PackageName, &entry.AppLabel, &entry.ForegroundMS, &entry.AppCategory); err != nil {
 			return nil, err
 		}
 		entries = append(entries, entry)
@@ -486,6 +504,10 @@ func HandleScreenTimeCheckin(w http.ResponseWriter, r *http.Request) {
 		}
 		seen := make(map[string]struct{}, len(body.Apps))
 		for _, app := range body.Apps {
+			if !validScreenTimeAppCategory(app.AppCategory) {
+				http.Error(w, "invalid app_category", http.StatusBadRequest)
+				return
+			}
 			if !validScreenTimeString(app.PackageName, 256) || app.AppLabel != nil && !validScreenTimeString(*app.AppLabel, 256) {
 				http.Error(w, "invalid app entry", http.StatusBadRequest)
 				return
@@ -575,9 +597,9 @@ func HandleScreenTimeCheckin(w http.ResponseWriter, r *http.Request) {
 			for _, app := range body.Apps {
 				total += app.ForegroundMS
 				if _, err := executor.Exec(r.Context(),
-					`INSERT INTO screen_time_entries (request_id, package_name, app_label, foreground_ms)
-					 VALUES ($1, $2, $3, $4)`,
-					request.ID, app.PackageName, app.AppLabel, app.ForegroundMS,
+					`INSERT INTO screen_time_entries (request_id, package_name, app_label, foreground_ms, app_category)
+					 VALUES ($1, $2, $3, $4, $5)`,
+					request.ID, app.PackageName, app.AppLabel, app.ForegroundMS, app.AppCategory,
 				); err != nil {
 					return err
 				}
@@ -618,8 +640,9 @@ func HandleScreenTimeCheckin(w http.ResponseWriter, r *http.Request) {
 		if body.Status == "completed" {
 			_, err = executor.Exec(r.Context(),
 				`DELETE FROM screen_time_requests
-				 WHERE device_id = $1 AND status = 'completed' AND id <> $2`,
-				deviceID, request.ID,
+				 WHERE device_id = $1 AND status = 'completed' AND id <> $2
+                 AND range_start = $3`,
+				deviceID, request.ID, request.RangeStart,
 			)
 		}
 		return err
@@ -656,6 +679,10 @@ func HandleScreenTimeCheckin(w http.ResponseWriter, r *http.Request) {
 func validScreenTimeString(value string, max int) bool {
 	return value != "" && len(value) <= max && strings.TrimSpace(value) == value &&
 		!strings.ContainsAny(value, "\x00\r\n")
+}
+
+func validScreenTimeAppCategory(category *int) bool {
+	return category == nil || (*category >= 0 && *category <= 255)
 }
 
 func validateScreenTimeCapturedAt(
@@ -715,7 +742,7 @@ func screenTimeResultPayload(request screenTimeRequestState, captured any) map[s
 	}
 }
 
-func schoolDayRange(now time.Time) (time.Time, time.Time) {
+func schoolLocation() *time.Location {
 	timezone := strings.TrimSpace(os.Getenv("SCHOOL_TIMEZONE"))
 	if timezone == "" {
 		timezone = "Europe/Istanbul"
@@ -725,6 +752,11 @@ func schoolDayRange(now time.Time) (time.Time, time.Time) {
 		slog.Warn("invalid SCHOOL_TIMEZONE; using UTC", "timezone", timezone, "err", err)
 		location = time.UTC
 	}
+	return location
+}
+
+func schoolDayRange(now time.Time) (time.Time, time.Time) {
+	location := schoolLocation()
 	localNow := now.In(location)
 	start := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, location)
 	return start.UTC(), now.UTC()
@@ -743,8 +775,8 @@ func CleanupScreenTime(ctx context.Context, now time.Time) error {
 		_, err := executor.Exec(ctx,
 			`DELETE FROM screen_time_requests
 			 WHERE status IN ('completed', 'permission_denied', 'failed', 'expired')
-			   AND COALESCE(completed_at, expires_at) < $1`,
-			now.UTC().Add(-screenTimeRetention),
+			   AND COALESCE(completed_at, expires_at) < CASE WHEN status = 'completed' THEN $2::timestamptz ELSE $1::timestamptz END`,
+			now.UTC().Add(-screenTimeRetention), now.UTC().Add(-screenTimeHistoryRetention),
 		)
 		return err
 	})
@@ -775,4 +807,54 @@ func PendingScreenTimeRequest(ctx context.Context, deviceID uuid.UUID, now time.
 		RangeEnd:   request.RangeEnd,
 		ExpiresAt:  request.ExpiresAt,
 	}, nil
+}
+
+// Retained reports represent observed days, not continuous device collection.
+func screenTimeWindowStart(window string, now time.Time) (time.Time, error) {
+	days := 1
+	switch window {
+	case "today":
+	case "7d":
+		days = 7
+	case "30d":
+		days = 30
+	default:
+		return time.Time{}, errors.New("invalid screen-time window")
+	}
+	local := now.In(schoolLocation())
+	start := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, local.Location())
+	return start.AddDate(0, 0, 1-days).UTC(), nil
+}
+
+func readScreenTimeHistory(ctx context.Context, deviceID uuid.UUID, start, now time.Time) ([]screenTimeSnapshotResponse, error) {
+	// One cumulative report per device/day prevents repeated refreshes from
+	// multiplying usage. Join entries in the same read for a consistent snapshot.
+	rows, err := db.Pool.Query(ctx, `WITH daily AS (
+        SELECT DISTINCT ON (range_start) id, range_start, captured_at, completed_at, device_timezone, total_foreground_ms
+        FROM screen_time_requests WHERE device_id = $1 AND status = 'completed'
+          AND range_start >= $2 AND range_start <= $3 AND captured_at <= $3
+        ORDER BY range_start, captured_at DESC, completed_at DESC, id DESC
+    ) SELECT d.id, d.range_start, d.captured_at, d.completed_at, d.device_timezone, d.total_foreground_ms,
+        COALESCE((SELECT jsonb_agg(jsonb_build_object('package_name', e.package_name,
+            'app_label', e.app_label, 'foreground_ms', e.foreground_ms, 'app_category', e.app_category)
+            ORDER BY e.foreground_ms DESC, e.package_name) FROM screen_time_entries e WHERE e.request_id = d.id), '[]'::jsonb)
+        FROM daily d ORDER BY d.range_start`, deviceID, start, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	snapshots := make([]screenTimeSnapshotResponse, 0)
+	for rows.Next() {
+		var snapshot screenTimeSnapshotResponse
+		var entries []byte
+		if err := rows.Scan(&snapshot.RequestID, &snapshot.DayStart, &snapshot.CapturedAt, &snapshot.CompletedAt,
+			&snapshot.DeviceTimezone, &snapshot.TotalForegroundMS, &entries); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(entries, &snapshot.Entries); err != nil {
+			return nil, err
+		}
+		snapshots = append(snapshots, snapshot)
+	}
+	return snapshots, rows.Err()
 }

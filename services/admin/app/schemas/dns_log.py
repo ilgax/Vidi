@@ -45,7 +45,7 @@ class DNSBlockBreakdown(BaseModel):
 
 
 class DNSChart(BaseModel):
-    window: Literal["today", "7d"]
+    window: Literal["today", "7d", "30d"]
     timezone: str
     range_start: datetime
     range_end: datetime
