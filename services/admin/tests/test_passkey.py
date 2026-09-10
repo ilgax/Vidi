@@ -12,6 +12,7 @@ from sqlalchemy.dialects import postgresql
 
 from app.routers.passkey import (
     _CHALLENGE_TTL,
+    DeletePasskeyBody,
     _AuthCompleteBody,
     _get_rp_params,
     _pop_challenge,
@@ -149,10 +150,25 @@ async def test_delete_credentials_commits_for_current_user():
     user.id = uuid.uuid4()
     session = AsyncMock()
 
-    response = await delete_credentials(user, session)
+    user.password_hash = "password-hash"
+    target = MagicMock()
+    target.scalar_one_or_none.return_value = MagicMock()
+    session.execute.return_value = target
+    with (
+        patch("app.routers.passkey._lock_owner", AsyncMock(return_value=user)),
+        patch("app.routers.passkey._credential_count", AsyncMock(return_value=2)),
+        patch("app.routers.passkey.verify_password", return_value=True),
+    ):
+        response = await delete_credentials.__wrapped__(
+            MagicMock(),
+            uuid.uuid4(),
+            DeletePasskeyBody(current_password="password"),
+            user,
+            session,
+        )
 
     assert response.data is None
-    session.execute.assert_awaited_once()
+    assert session.execute.await_count == 2
     session.commit.assert_awaited_once()
 
 
@@ -165,6 +181,7 @@ async def test_passkey_token_uses_authenticated_user_auth_version():
     stored.user_id = uuid.uuid4()
     stored.public_key = b"public-key"
     stored.sign_count = 3
+    stored.device_type = None
 
     user = MagicMock()
     user.id = stored.user_id

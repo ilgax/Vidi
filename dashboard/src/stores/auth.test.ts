@@ -19,6 +19,7 @@ const harness = vi.hoisted(() => {
       get: vi.fn(),
       post: vi.fn(),
       put: vi.fn(),
+      patch: vi.fn(),
     },
     requestFcmToken: vi.fn(),
     revokeFcmToken: vi.fn(),
@@ -39,6 +40,7 @@ vi.mock('@simplewebauthn/browser', () => ({
 }))
 
 import {useAuthStore} from './auth'
+import {startRegistration} from '@simplewebauthn/browser'
 
 function user(id: string) {
   return {id, name: id, surname: null, role: 'teacher', is_active: true}
@@ -99,5 +101,46 @@ describe('browser FCM session ownership', () => {
     expect(auth.token).toBeNull()
     expect(harness.storage.getItem('fcm_token')).toBeNull()
     expect(harness.ws.disconnect).toHaveBeenCalled()
+  })
+})
+
+describe('passkey management API', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    harness.storage.clear()
+    vi.clearAllMocks()
+    harness.api.get.mockResolvedValue({data: {data: [{id: 'key-b', name: 'Phone'}]}})
+    harness.api.delete.mockResolvedValue({})
+    harness.api.patch.mockResolvedValue({})
+  })
+
+  it('registers another credential with its chosen name on the real account', async () => {
+    const options = {challenge: 'challenge'}
+    const credential = {id: 'key-b'}
+    harness.api.post.mockResolvedValueOnce({data: {data: {options, session_key: 'session'}}}).mockResolvedValueOnce({})
+    vi.mocked(startRegistration).mockResolvedValueOnce(credential as any)
+    const auth = useAuthStore()
+    await auth.registerPasskey('Phone')
+    expect(startRegistration).toHaveBeenCalledWith(options)
+    expect(harness.api.post).toHaveBeenLastCalledWith('/auth/passkey/register/complete', {
+      session_key: 'session', credential, name: 'Phone',
+    }, {_skipImpersonate: true})
+    expect(auth.hasPasskey).toBe(true)
+  })
+
+  it('renames/deletes only an explicit ID and retains status when another credential remains', async () => {
+    const auth = useAuthStore()
+    await auth.listPasskeys()
+    await auth.renamePasskey('key-a', 'Laptop')
+    expect(harness.api.patch).toHaveBeenCalledWith('/auth/passkey/credentials/key-a', {name: 'Laptop'}, {_skipImpersonate: true})
+    await auth.deletePasskey('key-a', 'password')
+    expect(harness.api.delete).toHaveBeenCalledWith('/auth/passkey/credentials/key-a', {
+      _skipImpersonate: true, data: {current_password: 'password'},
+    })
+    await auth.listPasskeys()
+    expect(auth.hasPasskey).toBe(true)
+    harness.api.get.mockResolvedValueOnce({data: {data: []}})
+    await auth.listPasskeys()
+    expect(auth.hasPasskey).toBe(false)
   })
 })
