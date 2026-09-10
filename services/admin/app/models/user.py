@@ -32,7 +32,7 @@ class User(Base):
         nullable=False,
         server_default=func.now(),
     )
-    # Soft delete flag — never hard-delete users
+    # Reversible disable; permanent deletion requires an explicit purge.
     is_active: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,

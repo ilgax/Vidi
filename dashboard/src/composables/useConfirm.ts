@@ -1,6 +1,8 @@
 import {ref} from 'vue'
 
 interface ConfirmState {
+  requiredText?: string
+  inputLabel?: string
   message: string
   okLabel?: string
   cancelLabel?: string
@@ -10,9 +12,10 @@ interface ConfirmState {
 const state = ref<ConfirmState | null>(null)
 
 export function useConfirm() {
-  function show(message: string, okLabel = 'OK', cancelLabel = 'Cancel'): Promise<boolean> {
+  function show(message: string, okLabel = 'OK', cancelLabel = 'Cancel', typed?: { requiredText: string; inputLabel: string }): Promise<boolean> {
     return new Promise((resolve) => {
-      state.value = { message, okLabel, cancelLabel, resolve }
+      state.value?.resolve(false)
+      state.value = { message, okLabel, cancelLabel, resolve, ...typed }
     })
   }
 

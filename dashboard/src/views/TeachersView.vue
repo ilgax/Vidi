@@ -37,7 +37,7 @@
               <td class="px-5 py-3 text-right space-x-4">
                 <button @click="openActivity(t)" class="text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 transition-colors">{{ $t('btn.activity') }}</button>
                 <button @click="openEdit(t)" class="text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 transition-colors">{{ $t('btn.edit') }}</button>
-                <OverflowMenu :label="$t('refinement.actions_for', { name: displayName(t) })" :items="[{ id: 'toggle', label: t.is_active ? $t('btn.disable') : $t('btn.enable') }, { id: 'delete', label: $t('btn.delete'), destructive: true }]" @select="action => action === 'toggle' ? toggleActive(t) : deleteTeacher(t)" />
+                <OverflowMenu :label="$t('refinement.actions_for', { name: displayName(t) })" :items="[{ id: 'toggle', label: t.is_active ? $t('btn.disable') : $t('btn.enable'), disabled: !!purgingTeacherId }, ...(!t.is_active ? [{ id: 'delete', label: purgingTeacherId === t.id ? $t('impersonate.purge.deleting') : $t('teachers.purge.button'), destructive: true, disabled: !!purgingTeacherId }] : [])]" @select="action => action === 'toggle' ? toggleActive(t) : deleteTeacher(t)" />
               </td>
             </tr>
           </tbody>
@@ -134,6 +134,7 @@
 </template>
 
 <script setup lang="ts">
+import { useTeacherPurge } from '../composables/useTeacherPurge'
 import OverflowMenu from '../components/OverflowMenu.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -156,6 +157,7 @@ interface ActivityItem {
   at: string
 }
 
+const { purgingTeacherId, purgeTeacher } = useTeacherPurge()
 const PAGE_SIZE = 10
 
 const teachers = ref<Teacher[]>([])
@@ -320,12 +322,9 @@ async function toggleActive(teacher: Teacher) {
 }
 
 async function deleteTeacher(teacher: Teacher) {
-  if (!(await confirm.show(`${t('btn.delete')} ${displayName(teacher)}?`))) return
-  try {
-    await api.delete(`/dev/teachers/${teacher.id}`)
-    await load()
-  } catch (e: any) {
-    toast.add(t('app.request_failed'))
+  if (await purgeTeacher(teacher, displayName(teacher))) {
+    teachers.value = teachers.value.filter(item => item.id !== teacher.id)
+    page.value = Math.min(page.value, Math.max(0, Math.ceil(teachers.value.length / PAGE_SIZE) - 1))
   }
 }
 

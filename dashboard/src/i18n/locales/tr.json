@@ -874,6 +874,17 @@
     }
   },
   "teachers": {
+    "purge": {
+      "button": "Kalıcı olarak sil",
+      "confirm": "{name} öğretmeni kalıcı olarak silinsin mi? Bu işlem geri alınamaz. Bu öğretmenin {count} öğrencisi var.",
+      "owns_students": "{name} öğretmeninin {count} öğrencisi var. Kalıcı silme işlemine devam etmek için öğrenciler ve ilişkili verileri de kalıcı olarak silinmelidir. Bu işlem geri alınamaz.",
+      "continue": "Kalıcı silme işlemine devam et",
+      "final": "{name} ve {count} öğrencisi; cihazlar, politikalar ve geçmiş dahil kalıcı olarak silinsin mi? Bu işlem geri alınamaz.",
+      "cascade": "Öğretmeni ve {count} öğrenciyi kalıcı olarak sil",
+      "type_name": "Onaylamak için {name} yazın",
+      "success": "Öğretmen kalıcı olarak silindi.",
+      "ios_offboarding": "Öğretmeni silmeden önce iOS yönetiminden çıkarma işlemini tamamlayın ve iOS cihaz kayıtlarını kaldırın."
+    },
     "title": "Öğretmenler",
     "add_btn": "+ Öğretmen Ekle",
     "empty": "Henüz öğretmen yok.",

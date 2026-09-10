@@ -19,6 +19,7 @@ from app.core.login_identity import (
 )
 from app.core.permissions import require_dev
 from app.core.security import hash_password
+from app.core.teacher_lifecycle import lifecycle_event, purge_teacher_data
 from app.database import get_session
 from app.models.audit_event import AuditEvent
 from app.models.device import Device
@@ -143,6 +144,8 @@ class UserSummary(BaseModel):
     surname: str | None
     role: str
     is_active: bool
+    student_count: int = 0
+    can_purge: bool = False
 
 
 class TeacherCreate(BaseModel):
@@ -179,11 +182,13 @@ async def _get_teacher(
     teacher_id: uuid.UUID, dev_id: uuid.UUID, session: AsyncSession
 ) -> User:
     result = await session.execute(
-        select(User).where(
+        select(User)
+        .where(
             User.id == teacher_id,
             User.role == "teacher",
             User.created_by == dev_id,
         )
+        .with_for_update()
     )
     teacher = result.scalar_one_or_none()
     if teacher is None:
@@ -349,7 +354,30 @@ async def list_users(
         select(User).where(User.role != "dev").order_by(User.role, User.name)
     )
     users = result.scalars().all()
-    return DataResponse(data=[UserSummary.model_validate(u) for u in users])
+    counts = (
+        await session.execute(
+            select(User.created_by, func.count(User.id))
+            .where(User.role == "student")
+            .group_by(User.created_by)
+        )
+    ).all()
+    student_counts: dict[uuid.UUID | None, int] = {row[0]: row[1] for row in counts}
+    return DataResponse(
+        data=[
+            UserSummary(
+                id=u.id,
+                name=u.name,
+                surname=u.surname,
+                role=u.role,
+                is_active=u.is_active,
+                student_count=student_counts.get(u.id, 0),
+                can_purge=u.role == "teacher"
+                and not u.is_active
+                and (u.created_by == dev.id or u.created_by is None),
+            )
+            for u in users
+        ]
+    )
 
 
 @router.get("/teachers", response_model=DataResponse[list[TeacherRead]])
@@ -475,6 +503,13 @@ async def update_teacher(
                 .values(expires_at=func.now())
             )
 
+    if body.is_active is not None:
+        lifecycle_event(
+            session,
+            dev,
+            teacher.id,
+            "teacher.enabled" if body.is_active else "teacher.disabled",
+        )
     await commit_login_identity(session)
     await session.refresh(teacher)
 
@@ -498,7 +533,12 @@ async def update_teacher(
     )
 
 
-@router.delete("/teachers/{teacher_id}", response_model=DataResponse[None])
+@router.delete(
+    "/teachers/{teacher_id}",
+    response_model=DataResponse[None],
+    deprecated=True,
+    summary="Disable teacher (legacy alias)",
+)
 @limiter.limit("100/minute")
 async def delete_teacher(
     request: Request,
@@ -510,7 +550,6 @@ async def delete_teacher(
     teacher.is_active = False
     teacher.auth_version += 1
     teacher.fcm_token = None
-    teacher.created_by = None
     await session.execute(
         delete(UserFcmToken).where(UserFcmToken.user_id == teacher.id)
     )
@@ -522,17 +561,30 @@ async def delete_teacher(
         )
         .values(expires_at=func.now())
     )
+    lifecycle_event(session, dev, teacher.id, "teacher.disabled")
     await session.commit()
-    logger.info("Dev deleted teacher account %s", teacher.id)
-    await audit(
-        session,
-        actor=dev,
-        action="teacher.deleted",
-        target_type="user",
-        target_id=str(teacher.id),
-        details={"students_preserved": True},
-    )
+    logger.info("Dev disabled teacher account %s", teacher.id)
     return DataResponse(data=None)
+
+
+@router.delete("/teachers/{teacher_id}/purge", response_model=DataResponse[dict])
+@limiter.limit("20/minute")
+async def purge_teacher(
+    request: Request,
+    teacher_id: uuid.UUID,
+    dev: Annotated[User, Depends(require_dev)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    cascade_students: bool = False,
+) -> DataResponse[dict]:
+    """Permanently delete a disabled teacher, optionally including owned students."""
+    return DataResponse(
+        data=await purge_teacher_data(
+            session,
+            dev,
+            teacher_id,
+            cascade_students,
+        )
+    )
 
 
 @router.get(
