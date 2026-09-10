@@ -794,8 +794,8 @@
       "empty": "No current screen-time snapshot.",
       "analytics": {
         "title": "Screen-time analytics",
-        "description": "The latest requested snapshot, showing the eight longest entries and the remaining usage as other apps.",
-        "other_apps": "Other apps",
+        "description": "The latest snapshot, showing up to six leading apps. Apps below 3% and remaining usage are grouped as Other. Select an app or Other to view its details.",
+        "other_apps": "Other",
         "all_apps": "All apps",
         "percent": "Percent",
         "selected": "Selected",

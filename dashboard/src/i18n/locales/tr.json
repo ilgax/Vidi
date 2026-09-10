@@ -794,8 +794,8 @@
       "empty": "Güncel ekran süresi ölçümü yok.",
       "analytics": {
         "title": "Ekran süresi analizi",
-        "description": "Son istenen ölçümü gösterir; en uzun sekiz kayıt ve kalan kullanım diğer uygulamalar olarak gruplanır.",
-        "other_apps": "Diğer uygulamalar",
+        "description": "Son ölçümde en çok kullanılan altı uygulamaya kadar gösterilir. %3 altındaki uygulamalar ve kalan kullanım Diğer olarak gruplanır. Ayrıntılar için bir uygulama veya Diğer seçin.",
+        "other_apps": "Diğer",
         "all_apps": "Tüm uygulamalar",
         "percent": "Yüzde",
         "selected": "Seçili",
