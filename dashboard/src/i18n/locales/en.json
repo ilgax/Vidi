@@ -1037,6 +1037,9 @@
     }
   },
   "login": {
+    "unavailable_title": "Temporarily unable to connect",
+    "unavailable_body": "We could not verify your session. Your saved sign-in has been kept. Try again when the connection is restored.",
+    "retry_session": "Try again",
     "title": "Vidi",
     "subtitle": "Teacher Dashboard",
     "name_label": "Name",

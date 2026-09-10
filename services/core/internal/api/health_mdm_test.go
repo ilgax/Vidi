@@ -55,6 +55,23 @@ func TestHandleHealth_DBDown(t *testing.T) {
 	}
 }
 
+func TestHandleHealth_DatabaseWaitHasDeadline(t *testing.T) {
+	old := db.Pool
+	db.Pool = &MockDB{PingFunc: func(ctx context.Context) error {
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) > 3*time.Second {
+			t.Error("health probe must bound database acquisition to three seconds")
+		}
+		return context.DeadlineExceeded
+	}}
+	t.Cleanup(func() { db.Pool = old })
+	w := httptest.NewRecorder()
+	HandleHealth(w, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 for pool timeout, got %d", w.Code)
+	}
+}
+
 func TestHandleHealth_SchemaMissing(t *testing.T) {
 	old := db.Pool
 	db.Pool = &MockDB{

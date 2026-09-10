@@ -144,6 +144,9 @@ The locked deployment path now enforces:
 2. Verify the target Core image's `observation-v1` compatibility label and run
    its worker-free `--compliance-preflight` (60-second limit). Check the previous
    Core image's label for rollback eligibility and prepare certificates.
+   Run the read-only [database capacity gate](database-capacity.md) against the
+   running server before stopping writers. Unsafe pool budgets or existing
+   connection pressure abort preparation while the old applications stay up.
 3. Stop Core and NanoMDM with a 30-second shutdown limit. PostgreSQL remains up;
    ending old sessions is essential because changing a role's timezone default
    cannot normalize a running writer's `TIMESTAMP WITHOUT TIME ZONE` values.

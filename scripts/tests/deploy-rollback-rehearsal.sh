@@ -59,6 +59,12 @@ esac
 shift 3
 case "$*" in
   'config --quiet') fail_at config ;;
+  'config --format json') printf '{}\n' ;;
+  'run -T --rm --no-deps --name vidi-capacity-preflight admin python -m app.database_capacity')
+    cat >/dev/null
+    test -f "$s/core" && test -f "$s/mdm"
+    fail_at capacity
+    touch "$s/capacity-ready" ;;
   'pull admin core dns mdm proxy backup')
     fail_at pull
     touch "$s/pulled-$tag" ;;
@@ -72,6 +78,7 @@ case "$*" in
     touch "$s/cert-ready" ;;
   'up -d --no-deps --no-recreate --pull never --wait --wait-timeout 180 postgres') ;;
   'stop --timeout 30 core mdm')
+    test -f "$s/capacity-ready"
     test -f "$s/pulled-$tag" && test -f "$s/preflight" && test -f "$s/cert-ready"
     rm -f "$s/core" "$s/mdm" "$s/init-ready"
     touch "$s/stopped" ;;
@@ -145,7 +152,7 @@ run_deploy() {
   fi
 }
 
-for scenario in success repeat config pull preflight cert unmarked-target \
+for scenario in success repeat config pull preflight capacity cert unmarked-target \
   admin mdm-init mdm core stack persistent-init rollback-admin \
   unsafe-admin unsafe-mdm-init unsafe-mdm unsafe-core first-install first-failure; do
   state="$work_dir/$scenario"
@@ -178,7 +185,7 @@ for scenario in success repeat config pull preflight cert unmarked-target \
   run_deploy "$expected"
   cmp "$state/data" "$state/data-before"
   case "$scenario" in
-    config|pull|preflight|cert|unmarked-target)
+    config|pull|preflight|capacity|cert|unmarked-target)
       test ! -f "$state/stopped"
       test "$(<"$state/core")" = old-writer
       test "$(<"$repo_dir/.deploy/active-release")" = v1.2.3
@@ -230,4 +237,4 @@ for scenario in success repeat config pull preflight cert unmarked-target \
   fi
   echo "PASS: $scenario"
 done
-echo 'Deployment rollback/order rehearsal passed (20 scenarios, no production contact).'
+echo 'Deployment rollback/order rehearsal passed (21 scenarios, no production contact).'

@@ -160,7 +160,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function fetchMe(): Promise<void> {
-    const { data } = await api.get('/auth/me', { _skipImpersonate: true } as any)
+    const { data } = await api.get('/auth/me', { _skipImpersonate: true, timeout: 10000 } as any)
     user.value = data.data
   }
 

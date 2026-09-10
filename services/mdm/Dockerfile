@@ -17,6 +17,13 @@ RUN git init . \
     && git checkout --detach FETCH_HEAD \
     && test "$(git rev-parse HEAD)" = "${NANOMDM_COMMIT}"
 
+# Fail closed if a future upstream revision no longer accepts our pool cap.
+COPY pool.patch /tmp/pool.patch
+COPY vidi_pool.go vidi_pool_test.go /build/storage/pgsql/
+RUN sed -i 's/\r$//' /tmp/pool.patch \
+    && git apply --check /tmp/pool.patch \
+    && git apply /tmp/pool.patch
+
 # NanoMDM v0.9.0 still resolves golang.org/x/crypto v0.33.0, which is
 # vulnerable to CVE-2026-56854. Keep the NanoMDM source commit pinned while
 # overriding the affected Go module family to the reviewed fixed versions.
@@ -32,7 +39,8 @@ RUN go get \
     && test "$(go list -m -f '{{.Version}}' golang.org/x/term)" = "${X_TERM_VERSION}" \
     && test "$(go list -m -f '{{.Version}}' golang.org/x/text)" = "${X_TEXT_VERSION}"
 
-RUN CGO_ENABLED=0 go build -trimpath \
+RUN CGO_ENABLED=0 go test ./storage/pgsql -run '^TestVidiPool' \
+    && CGO_ENABLED=0 go build -trimpath \
     -ldflags "-s -w -X main.version=${NANOMDM_VERSION}" \
     -o /nanomdm ./cmd/nanomdm
 

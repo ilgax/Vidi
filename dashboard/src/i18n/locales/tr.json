@@ -1037,6 +1037,9 @@
     }
   },
   "login": {
+    "unavailable_title": "Şu anda bağlantı kurulamıyor",
+    "unavailable_body": "Oturumunuz doğrulanamadı. Kayıtlı girişiniz korundu. Bağlantı yeniden kurulduğunda tekrar deneyin.",
+    "retry_session": "Tekrar dene",
     "title": "Vidi",
     "subtitle": "Öğretmen Paneli",
     "name_label": "Ad",

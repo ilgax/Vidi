@@ -131,6 +131,7 @@ func main() {
 		os.Exit(1)
 	}
 	api.StartIncidentWorker(bgCtx)
+	api.StartDatabaseCapacityMonitor(bgCtx)
 	if err := api.StartIOSComplianceWorker(bgCtx); err != nil {
 		slog.Error("iOS app compliance startup failed", "err", err)
 		os.Exit(1)

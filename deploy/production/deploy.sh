@@ -210,7 +210,7 @@ rollback() {
 
   capture_failure_diagnostics
 
-  docker rm -f vidi-deploy-preflight >/dev/null 2>&1 || true
+  docker rm -f vidi-deploy-preflight vidi-capacity-preflight >/dev/null 2>&1 || true
   if [[ "$cutover_started" != true ]]; then
     compose stop --timeout 30 cert-init || true
     echo "Preparation failed; existing application writers were not stopped" >&2
@@ -322,6 +322,14 @@ initialize_service cert-init
 # Keep a running database untouched; a first installation needs a provisioned
 # local database image. Application releases never pull/update that image.
 compose up -d --no-deps --no-recreate --pull never --wait --wait-timeout 180 postgres
+
+# Inspect the actual server before stopping writers. Changing Compose does not
+# change max_connections on an existing PostgreSQL container. Resolved config
+# contains secrets: stream it directly to the gate, never write or log it.
+stage=database-capacity
+compose config --format json | timeout --signal=TERM --kill-after=10s 60s \
+  docker compose -f docker-compose.yml run -T --rm --no-deps \
+  --name vidi-capacity-preflight admin python -m app.database_capacity
 
 # Every deployment, including retries, uses the same writer/session boundary.
 # This marker also makes an interrupted/manual-recovery cutover visible without
