@@ -26,7 +26,9 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-    command: ["postgres", "-c", "hba_file=/etc/postgresql/vidi-pg_hba.conf"]
+    # Keep capacity above the combined Admin (10), Core (14), and DNS (5)
+    # pool budgets, with room for NanoMDM and operational connections.
+    command: ["postgres", "-c", "hba_file=/etc/postgresql/vidi-pg_hba.conf", "-c", "max_connections=100"]
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./deploy/postgres/pg_hba.conf:/etc/postgresql/vidi-pg_hba.conf:ro

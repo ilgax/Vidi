@@ -87,7 +87,7 @@ func runMonitorTask(ctx context.Context) {
 
 	// Load all devices into memory first, then close the cursor immediately.
 	// This frees the DB connection before we make any HTTP calls or nested
-	// DB queries, preventing connection pool starvation (MaxConns=20).
+	// DB queries, preventing connection pool starvation.
 	var devices []deviceRow
 	for rows.Next() {
 		var d deviceRow

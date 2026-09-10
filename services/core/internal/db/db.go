@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -26,7 +28,7 @@ var (
 )
 
 func Init() error {
-	pool, err := connect("DATABASE_URL", 20, 2)
+	pool, err := connect("DATABASE_URL", "CORE_DB_MAX_CONNS", 12, "vidi-core")
 	if err != nil {
 		return err
 	}
@@ -43,7 +45,7 @@ func Init() error {
 }
 
 func InitNanoMDM() error {
-	pool, err := connect("NANOMDM_DATABASE_URL", 4, 1)
+	pool, err := connect("NANOMDM_DATABASE_URL", "CORE_NANOMDM_DB_MAX_CONNS", 2, "vidi-core-nanomdm")
 	if err != nil {
 		return err
 	}
@@ -51,14 +53,14 @@ func InitNanoMDM() error {
 	return nil
 }
 
-func connect(envName string, maxConns, minConns int32) (DB, error) {
+func poolConfig(envName, maxConnsEnv string, defaultMax int32, applicationName string) (*pgxpool.Config, error) {
 	dsn := os.Getenv(envName)
 	if dsn == "" {
 		return nil, fmt.Errorf("%s not set", envName)
 	}
 
 	// pgx doesn't support the +asyncpg dialect used by SQLAlchemy
-	if len(dsn) > 10 && dsn[:11] == "postgresql+" {
+	if strings.HasPrefix(dsn, "postgresql+") {
 		// Find the first ':' after 'postgresql+'
 		for i := 11; i < len(dsn); i++ {
 			if dsn[i] == ':' {
@@ -73,11 +75,29 @@ func connect(envName string, maxConns, minConns int32) (DB, error) {
 		return nil, fmt.Errorf("invalid %s: %w", envName, err)
 	}
 
-	config.MaxConns = maxConns
-	config.MinConns = minConns
+	config.MaxConns = defaultMax
+	if raw, exists := os.LookupEnv(maxConnsEnv); exists {
+		value, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 32)
+		if err != nil || value < 1 {
+			return nil, fmt.Errorf("%s must be a positive integer", maxConnsEnv)
+		}
+		config.MaxConns = int32(value)
+	}
+	config.MinConns = 1
+	config.MinIdleConns = 0
 	config.MaxConnLifetime = 30 * time.Minute
-	config.MaxConnIdleTime = 5 * time.Minute
-	config.HealthCheckPeriod = 1 * time.Minute
+	config.MaxConnLifetimeJitter = 2 * time.Minute
+	config.MaxConnIdleTime = time.Minute
+	config.HealthCheckPeriod = 30 * time.Second
+	config.ConnConfig.RuntimeParams["application_name"] = applicationName
+	return config, nil
+}
+
+func connect(envName, maxConnsEnv string, defaultMax int32, applicationName string) (DB, error) {
+	config, err := poolConfig(envName, maxConnsEnv, defaultMax, applicationName)
+	if err != nil {
+		return nil, err
+	}
 
 	// Retry loop: wait for Postgres to be ready
 	var pool *pgxpool.Pool
@@ -86,7 +106,7 @@ func connect(envName string, maxConns, minConns int32) (DB, error) {
 		pool, err = pgxpool.NewWithConfig(context.Background(), config)
 		if err == nil {
 			if err = pool.Ping(context.Background()); err == nil {
-				slog.Info("database connected successfully", "source", envName)
+				slog.Info("database connected successfully", "source", envName, "max_connections", config.MaxConns)
 				return pool, nil
 			}
 		}

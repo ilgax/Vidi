@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"core/internal/db"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // internalApiKey guards inter-service endpoints (/internal/*). When unset the
@@ -103,7 +105,14 @@ func RequireTeacher(next http.Handler) http.Handler {
 		if err := db.Pool.QueryRow(r.Context(),
 			"SELECT role, is_active, auth_version FROM users WHERE id = $1", identity.UserID,
 		).Scan(&role, &isActive, &authVersion); err != nil {
-			http.Error(w, "user not found", http.StatusUnauthorized)
+			if errors.Is(err, pgx.ErrNoRows) {
+				http.Error(w, "user not found", http.StatusUnauthorized)
+			} else {
+				// A database outage does not invalidate the caller's session.
+				slog.Error("teacher authentication database lookup failed", "err", err)
+				w.Header().Set("Retry-After", "5")
+				http.Error(w, "authentication temporarily unavailable", http.StatusServiceUnavailable)
+			}
 			return
 		}
 		if !isActive {

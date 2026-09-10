@@ -14,14 +14,16 @@ engine = create_async_engine(
     settings.DATABASE_URL,
     echo=False,
     pool_pre_ping=True,
-    pool_size=20,
-    max_overflow=10,
+    pool_size=settings.ADMIN_DB_POOL_SIZE,
+    max_overflow=settings.ADMIN_DB_MAX_OVERFLOW,
+    pool_use_lifo=True,
     pool_recycle=3600,
     pool_timeout=10,
     connect_args={
         "command_timeout": 30,
         "timeout": 10,
         "server_settings": {
+            "application_name": "vidi-admin",
             "statement_timeout": "30000",
         },
     },

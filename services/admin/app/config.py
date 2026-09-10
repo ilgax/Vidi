@@ -1,7 +1,7 @@
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import ValidationInfo, field_validator
+from pydantic import Field, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,6 +25,9 @@ COUNTRY_TIMEZONE_DEFAULTS = {
 
 class Settings(BaseSettings):
     DATABASE_URL: str = ""
+    # Per process: retain a small idle pool and allow bounded request bursts.
+    ADMIN_DB_POOL_SIZE: int = Field(default=5, ge=1)
+    ADMIN_DB_MAX_OVERFLOW: int = Field(default=5, ge=0)
     SECRET_KEY: str = ""
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 10080
