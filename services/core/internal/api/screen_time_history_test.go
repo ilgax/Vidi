@@ -6,10 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"core/internal/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
+
+	"core/internal/db"
 )
 
 func TestScreenTimeHistoryPostgres(t *testing.T) {

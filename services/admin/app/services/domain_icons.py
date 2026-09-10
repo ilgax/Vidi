@@ -68,7 +68,7 @@ def _destination(url: str) -> tuple[str, str, str]:
         raise ValueError("only public HTTPS is supported")
     host = normalize_domain(parts.hostname or "")
     addresses = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
-    ips = [address[4][0] for address in addresses]
+    ips = [str(address[4][0]) for address in addresses]
     if not ips or not all(_public_address(ip) for ip in ips):
         raise ValueError("non-public destination")
     path = parts.path or "/"
@@ -208,9 +208,9 @@ def discover_icon(domain: str) -> Icon | None:
             break
         try:
             body, _, _ = _fetch(candidate, deadline)
-            content_type = _image_type(body)
-            if content_type:
-                return body, content_type
+            image_type = _image_type(body)
+            if image_type:
+                return body, image_type
         except (OSError, ValueError, http.client.HTTPException):
             continue
     return None
