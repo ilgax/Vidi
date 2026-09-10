@@ -12,7 +12,7 @@
         <span>{{ $t('app.impersonating') }} <strong>{{ impersonateName }}</strong> · {{ $t('app.roles.' + auth.impersonateUser.role) }}</span>
         <button @click="auth.stopImpersonating()">{{ $t('app.stop_impersonating') }} &times;</button>
       </div>
-      <main id="workspace-main" tabindex="-1" class="workspace-content"><RouterView :key="`${auth.impersonateUser?.id ?? auth.user?.id}:${route.path}`" /></main>
+      <main id="workspace-main" tabindex="-1" class="workspace-content"><RouterView :key="routerViewKey" /></main>
     </div>
     <CommandMenu ref="commandMenu" @open="closeMobile" />
     <ToastContainer />
@@ -117,6 +117,12 @@ onMounted(() => window.addEventListener(TOKEN_REFRESHED_EVENT, handleTokenRefres
 onUnmounted(() => window.removeEventListener(TOKEN_REFRESHED_EVENT, handleTokenRefreshed))
 
 const showNav = computed(() => route.meta.public !== true && !!auth.user)
+const routerViewKey = computed(() => {
+  const identity = route.path === '/impersonate'
+    ? auth.user?.id
+    : auth.impersonateUser?.id ?? auth.user?.id
+  return `${identity}:${route.path}`
+})
 const impersonateName = computed(() => {
   const u = auth.impersonateUser
   if (!u) return ''
