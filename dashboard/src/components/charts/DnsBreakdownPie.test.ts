@@ -54,4 +54,11 @@ describe('interactive block breakdown', () => {
     expect(wrapper.find('svg').exists()).toBe(false)
     expect(wrapper.get('[role=status]').text()).toBe('No blocked queries')
   })
+
+  it('retains selection on every row matching the original category filter', async () => {
+    const wrapper = render([{kind: 'manual', count: 60}, {kind: 'manual', count: 40}])
+    await wrapper.setProps({activeSegment: {kind: 'manual'}})
+    expect(wrapper.findAll('path').map(slice => slice.attributes('aria-pressed'))).toEqual(['true', 'true'])
+    expect(wrapper.findAll('.is-selected')).toHaveLength(2)
+  })
 })

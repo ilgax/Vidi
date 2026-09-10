@@ -323,7 +323,8 @@
       <!-- Android screen time -->
       <section
         v-if="device.platform === 'android'"
-        class="order-1 rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 xl:col-span-2"
+        class="card order-1 min-w-0 xl:col-span-2"
+        :aria-busy="screenTimeLoading || screenTimeRefreshing"
       >
         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
           <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
@@ -353,7 +354,7 @@
 
           <div v-if="screenTime?.snapshot" class="space-y-3">
             <div class="flex flex-wrap items-end gap-x-8 gap-y-2">
-              <div>
+              <div v-if="!screenTimeChartItems.length">
                 <p class="text-3xl font-bold tabular-nums text-slate-900 dark:text-white">{{ fmtDuration(screenTime.snapshot.total_foreground_ms) }}</p>
                 <p class="text-xs text-slate-400">{{ $t('device_detail.screen_time.total_usage') }}</p>
               </div>
@@ -363,10 +364,9 @@
               </div>
               <span v-if="screenTime.snapshot.device_timezone" class="badge-gray sm:ml-auto">{{ screenTime.snapshot.device_timezone }}</span>
             </div>
-            <div v-if="sortedScreenTimeEntries.length" class="grid items-start gap-3 xl:grid-cols-[minmax(0,1.15fr)_minmax(18rem,0.85fr)]">
-              <div class="rounded-md border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/30">
-                <h3 class="mb-2 text-sm font-semibold text-slate-800 dark:text-slate-100">{{ $t('device_detail.screen_time.analytics.title') }}</h3>
-                <HorizontalBarChart
+            <div v-if="screenTimeChartItems.length" class="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,1.15fr)_minmax(18rem,0.85fr)]">
+              <div class="min-w-0">
+                <ScreenTimePie
                   :items="screenTimeChartItems"
                   :labels="screenTimeChartLabels"
                   :selected-id="selectedScreenTimeChartId"
@@ -374,7 +374,7 @@
                   @select="selectScreenTimeChartItem"
                 />
                 <div class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2 text-xs dark:border-slate-700">
-                  <p aria-live="polite" class="font-medium text-slate-600 dark:text-slate-300">
+                  <p aria-live="polite" class="min-w-0 break-words font-medium text-slate-600 dark:text-slate-300">
                     <template v-if="selectedScreenTimeChartItem">
                       {{ $t('device_detail.screen_time.analytics.selected') }}: {{ selectedScreenTimeChartItem.label }}
                     </template>
@@ -386,18 +386,19 @@
                 </div>
               </div>
 
-              <div class="max-h-96 overflow-auto rounded-md border border-slate-200 dark:border-slate-800">
-                <table class="w-full text-left text-sm">
+              <div class="max-h-80 min-w-0 overflow-auto rounded-md border border-slate-200 dark:border-slate-800">
+                <table class="w-full table-fixed text-left text-sm">
                   <thead class="sticky top-0 bg-slate-50 text-xs uppercase tracking-wider text-slate-500 dark:bg-slate-800/95 dark:text-slate-400">
                     <tr><th class="px-3 py-2">{{ $t('device_detail.screen_time.app') }}</th><th class="px-3 py-2 text-right">{{ $t('device_detail.screen_time.foreground') }}</th></tr>
                   </thead>
                   <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
                     <tr v-for="entry in visibleScreenTimeEntries" :key="entry.package_name">
-                      <td class="px-3 py-2"><p class="font-medium text-slate-800 dark:text-slate-200">{{ screenTimeEntryLabel(entry) }}</p><p v-if="screenTimeEntryLabel(entry) !== entry.package_name" class="text-xs text-slate-400">{{ entry.package_name }}</p></td>
+                      <td class="px-3 py-2"><p class="truncate font-medium text-slate-800 dark:text-slate-200" :title="screenTimeEntryLabel(entry)">{{ screenTimeEntryLabel(entry) }}</p><p v-if="screenTimeEntryLabel(entry) !== entry.package_name" class="truncate text-xs text-slate-400" :title="entry.package_name">{{ entry.package_name }}</p></td>
                       <td class="px-3 py-2 text-right font-semibold text-slate-700 dark:text-slate-300">{{ fmtDuration(entry.foreground_ms) }}</td>
                     </tr>
                   </tbody>
                 </table>
+                <p v-if="!visibleScreenTimeEntries.length" class="p-3 text-sm text-slate-500" role="status">{{ $t('device_detail.screen_time.analytics.empty') }}</p>
               </div>
             </div>
             <p v-else class="text-sm italic text-slate-500 dark:text-slate-400">{{ $t('device_detail.screen_time.no_usage') }}</p>
@@ -663,7 +664,7 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
-import HorizontalBarChart from '../components/charts/HorizontalBarChart.vue'
+import ScreenTimePie from '../components/charts/ScreenTimePie.vue'
 import BrowsingActivityPanel from '../components/BrowsingActivityPanel.vue'
 import {isBrowsingVisibilityLimited} from '../browsingVisibility'
 import UserSwitchPanel from '../components/UserSwitchPanel.vue'
@@ -1194,8 +1195,7 @@ const screenTimeChartLabels = computed(() => ({
   title: t('device_detail.screen_time.analytics.chart_label'),
   description: t('device_detail.screen_time.analytics.description'),
   empty: t('device_detail.screen_time.analytics.empty'),
-  percent: t('device_detail.screen_time.analytics.percent'),
-  selected: t('device_detail.screen_time.analytics.selected'),
+  total: t('device_detail.screen_time.title'),
 }))
 const selectedScreenTimeChartItem = computed(() => (
   screenTimeChartItems.value.find((item) => item.id === selectedScreenTimeChartId.value) ?? null

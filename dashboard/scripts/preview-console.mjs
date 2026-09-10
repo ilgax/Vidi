@@ -74,7 +74,20 @@ async function api(req, res) {
   if (path.startsWith('/teacher/incidents/mutes/')) return send({})
   if (/^\/teacher\/tokens\/[^/]+/.test(path)) { const token = tokens.find(t => t.id === path.split('/')[3]); if (req.method === 'DELETE' && token) tokens.splice(tokens.indexOf(token), 1); return send(token) }
   if (path.startsWith('/teacher/blocks/')) { const i = blocks.findIndex(b => b.id === path.split('/')[3]); if (req.method === 'DELETE' && i >= 0) blocks.splice(i, 1); return send({}) }
-  if (path.endsWith('/screen-time')) return send({ apps: [], total_seconds: 0, permission_granted: false, days: [] })
+  if (path.endsWith('/screen-time')) return send({
+    pending_request: null, latest_result: { status: 'completed' },
+    snapshot: {
+      request_id: 'preview-screen-time', captured_at: ago(1), completed_at: ago(1), device_timezone: 'Europe/Istanbul',
+      total_foreground_ms: 170 * 60_000,
+      entries: [
+        { package_name: 'com.google.android.youtube', app_label: 'YouTube', foreground_ms: 80 * 60_000 },
+        { package_name: 'com.android.chrome', app_label: 'Chrome', foreground_ms: 45 * 60_000 },
+        { package_name: 'com.discord', app_label: 'Discord', foreground_ms: 30 * 60_000 },
+        { package_name: 'org.learning.reader', app_label: 'Classroom reading and independent study', foreground_ms: 11 * 60_000 },
+        { package_name: 'com.google.android.calculator', app_label: 'Calculator', foreground_ms: 4 * 60_000 },
+      ],
+    },
+  })
   if (path.endsWith('/user-switches')) return send({ items: [], next_cursor: null })
   if (path.endsWith('/ios/apps')) return send({ items: [] })
   if (path === '/teacher/devices') return send(devices)

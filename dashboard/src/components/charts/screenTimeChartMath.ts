@@ -1,4 +1,6 @@
-export const SCREEN_TIME_CHART_LIMIT = 8
+// Match the shared pie's seven-color palette, including room for Other.
+export const SCREEN_TIME_CHART_LIMIT = 6
+export const SCREEN_TIME_MIN_SHARE = 0.03
 export const OTHER_APPS_ID = 'other_apps'
 
 export interface ScreenTimeEntry {
@@ -55,8 +57,22 @@ export function screenTimeEntryLabel(entry: ScreenTimeEntry): string {
   return appLabel || entry.package_name
 }
 
-export function sortScreenTimeEntries(entries: readonly ScreenTimeEntry[]): ScreenTimeEntry[] {
-  return [...entries].sort((left, right) => {
+export function sortScreenTimeEntries(entries: unknown): ScreenTimeEntry[] {
+  if (!Array.isArray(entries)) return []
+  const validEntries = entries.filter((entry): entry is ScreenTimeEntry =>
+    entry !== null && typeof entry === 'object' &&
+    typeof entry.package_name === 'string' && entry.package_name.trim().length > 0 &&
+    safeScreenTimeDuration(entry.foreground_ms) > 0 && entry.foreground_ms <= Number.MAX_SAFE_INTEGER)
+  // The API reports one row per package. Combine duplicates defensively so keys
+  // and selection remain unique even when a snapshot contains malformed rows.
+  const byPackage = new Map<string, ScreenTimeEntry>()
+  for (const entry of validEntries) {
+    const previous = byPackage.get(entry.package_name)
+    byPackage.set(entry.package_name, previous
+      ? {...previous, foreground_ms: sumScreenTimeDurations([previous, entry])}
+      : entry)
+  }
+  return [...byPackage.values()].sort((left, right) => {
     const byDuration = safeScreenTimeDuration(right.foreground_ms) - safeScreenTimeDuration(left.foreground_ms)
     if (byDuration !== 0) return byDuration
 
@@ -67,22 +83,28 @@ export function sortScreenTimeEntries(entries: readonly ScreenTimeEntry[]): Scre
 }
 
 export function buildScreenTimeChartItems(
-  entries: readonly ScreenTimeEntry[],
+  entries: unknown,
   totalForegroundMs: unknown,
   otherAppsLabel: string,
 ): ScreenTimeChartItem[] {
   const sortedEntries = sortScreenTimeEntries(entries)
-  const primaryEntries = sortedEntries.slice(0, SCREEN_TIME_CHART_LIMIT)
-  const remainderEntries = sortedEntries.slice(SCREEN_TIME_CHART_LIMIT)
-  const chartItems = primaryEntries.map((entry) => toChartItem(entry, totalForegroundMs))
+  if (!sortedEntries.length || totalForegroundMs === 0) return []
+  const entriesTotal = sumScreenTimeDurations(sortedEntries)
+  // Retain reported time missing from individual app rows in Other. If the
+  // reported total is missing/too small, use the valid app sum for a closed pie.
+  const total = Math.max(safeScreenTimeDuration(totalForegroundMs), entriesTotal)
+  const primaryEntries = sortedEntries.filter((entry, index) =>
+    index < SCREEN_TIME_CHART_LIMIT && (index === 0 || entry.foreground_ms / total >= SCREEN_TIME_MIN_SHARE))
+  const remainderEntries = sortedEntries.slice(primaryEntries.length)
+  const chartItems = primaryEntries.map((entry) => toChartItem(entry, total))
+  const remainderDuration = sumScreenTimeDurations(remainderEntries) + Math.max(0, total - entriesTotal)
 
-  if (remainderEntries.length > 0) {
-    const remainderDuration = sumScreenTimeDurations(remainderEntries)
+  if (remainderDuration > 0) {
     chartItems.push({
       id: OTHER_APPS_ID,
       label: otherAppsLabel,
       durationMs: remainderDuration,
-      percentage: screenTimePercentage(remainderDuration, totalForegroundMs),
+      percentage: screenTimePercentage(remainderDuration, total),
       isOtherApps: true,
       entries: remainderEntries,
     })
