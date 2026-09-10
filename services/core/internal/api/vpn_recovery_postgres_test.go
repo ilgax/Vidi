@@ -260,10 +260,12 @@ func TestVPNResilienceIncidentsPostgres(t *testing.T) {
 func TestVPNResilienceIncidentsPostgresSpecificOutageRoot(t *testing.T) {
 	f := newIncidentFixture(t)
 	now := time.Now().UTC()
-	outage := IncidentObservation{Type: "vpn_offline", DeviceID: &f.device, StudentID: &f.student, At: now.Add(-6 * time.Minute), Impacted: true}
+	outage := IncidentObservation{Type: "vpn_offline", DeviceID: &f.device, StudentID: &f.student, At: now.Add(-15 * time.Minute), Impacted: true}
 	genericID := f.observe(t, outage)
-	outage.At = now
-	f.observe(t, outage)
+	for minute := 14; minute >= 0; minute-- {
+		outage.At = now.Add(-time.Duration(minute) * time.Minute)
+		f.observe(t, outage)
+	}
 	health := &VPNRecoveryHealth{MonitoringExpected: true, Consent: "granted", AlwaysOnState: "not_currently_verified"}
 	visible := func(want string) {
 		t.Helper()

@@ -142,8 +142,10 @@ func TestIncidentsPostgresLifecycle(t *testing.T) {
 	f.observe(t, o)
 	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM incidents WHERE state='recovering'"))
 	o.RecoveryEvent = ""
-	o.At = now.Add(6 * time.Minute)
-	f.observe(t, o)
+	for minute := 2; minute <= 15; minute++ {
+		o.At = now.Add(time.Duration(minute) * time.Minute)
+		f.observe(t, o)
+	}
 	rec := f.request("POST", "/api/teacher/incidents/"+id.String()+"/acknowledge", "", "teacher", f.teacher)
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	require.Equal(t, 0, f.count(t, "SELECT count(*) FROM incidents WHERE resolved_at IS NOT NULL"))
@@ -151,20 +153,22 @@ func TestIncidentsPostgresLifecycle(t *testing.T) {
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), id.String())
 	o.Healthy = true
-	o.At = now.Add(7 * time.Minute)
+	o.At = now.Add(16 * time.Minute)
 	f.observe(t, o)
 	o.Healthy = false
-	o.At = now.Add(8 * time.Minute)
+	o.At = now.Add(17 * time.Minute)
 	require.Equal(t, id, f.observe(t, o))
 	require.Equal(t, 2, f.count(t, "SELECT occurrence_count FROM incidents WHERE id=$1", id))
 	o.Healthy = true
-	o.At = now.Add(9 * time.Minute)
+	o.At = now.Add(18 * time.Minute)
 	f.observe(t, o)
-	o.At = now.Add(15 * time.Minute)
-	f.observe(t, o)
+	for minute := 19; minute <= 24; minute++ {
+		o.At = now.Add(time.Duration(minute) * time.Minute)
+		f.observe(t, o)
+	}
 	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM incidents WHERE state='resolved'"))
 	o.Healthy = false
-	o.At = now.Add(20 * time.Minute)
+	o.At = now.Add(30 * time.Minute)
 	require.NotEqual(t, id, f.observe(t, o))
 	require.Equal(t, 0, f.count(t, "SELECT count(*) FROM incident_deliveries"), "critical VPN process loss must not push")
 }

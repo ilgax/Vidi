@@ -15,11 +15,11 @@ func TestIncidentTimingAndPushPolicy(t *testing.T) {
 		severity        string
 		attention, push bool
 	}{
-		{"vpn_offline", 30, true, "info", false, false}, {"vpn_offline", 60, true, "warning", false, false}, {"vpn_offline", 300, true, "critical", true, false},
-		{"dns_degraded", 119, true, "info", false, false}, {"dns_degraded", 600, true, "critical", true, false},
-		{"device_offline", 300, true, "warning", false, false}, {"device_offline", 900, true, "warning", true, false}, {"device_offline", 3600, true, "critical", true, false},
+		{"vpn_offline", 30, true, "info", false, false}, {"vpn_offline", 300, true, "warning", false, false}, {"vpn_offline", 1800, true, "critical", true, false},
+		{"dns_degraded", 119, true, "info", false, false}, {"dns_degraded", 10800, true, "critical", true, false},
+		{"device_offline", 21600, true, "warning", false, false}, {"device_offline", 64800, true, "warning", true, false}, {"device_offline", 86400, true, "warning", true, false},
 		{"device_admin_revoked", 0, true, "critical", true, true}, {"usage_access_revoked", 0, true, "critical", true, false},
-		{"overlay_permission_revoked", 600, false, "warning", false, false}, {"notification_access_revoked", 600, true, "critical", true, false},
+		{"overlay_permission_revoked", 600, false, "warning", false, false}, {"notification_access_revoked", 3600, true, "critical", true, false},
 	} {
 		t.Run(tc.kind+time.Duration(tc.seconds).String(), func(t *testing.T) {
 			c := incidentCatalog[tc.kind]

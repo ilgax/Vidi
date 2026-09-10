@@ -34,13 +34,73 @@ Teachers receive type-based explanations and actions, never arbitrary diagnostic
 
 Core owns the additive `alerts_v2_20260908` migration through its existing `publish_schema_migrations` ledger. Startup migrations serialize through a transaction advisory lock. The migration creates incidents, events, affected membership, per-user acknowledgements, student mutes, preferences/locales, queued deliveries, per-token delivery receipts, and durable source/repair receipts. It adds a nullable removal-source column to devices. It drops no legacy table or column.
 
-`ObserveIncident` centralizes policy, suppression, lifecycle, timeline, deduplication and delivery enqueueing. A transaction advisory lock plus a partial unique active `dedup_key` index protects concurrent creators. Teacher device keys use type/device; shared roots use type/stable failure key. Events are normalized rows, diagnostics are bounded to 16 KiB, and unchanged observations throttle last-seen writes to five minutes. Thus last seen is a sampled observation time, not an exact heartbeat timestamp.
+`ObserveIncident` centralizes policy, suppression, lifecycle, timeline, deduplication and delivery enqueueing. A transaction advisory lock plus a partial unique active `dedup_key` index protects concurrent creators. Teacher device keys use type/device; shared roots use type/stable failure key. Events are normalized rows, diagnostics are bounded to 16 KiB, and unchanged observations generally throttle last-seen writes to five minutes. Fresh-evidence policies persist each new source timestamp separately in diagnostics so write throttling cannot extend evidence validity.
 
 State is detected, recovering, active or resolved; not all incidents visit every state. Only actual repair actions enter recovering. Healthy evidence starts a default five-minute stability window; it does not erase acknowledgement or immediately hide unresolved Critical incidents. Failure during the window increments occurrence count. Four failures in thirty minutes promotes configurable VPN/DNS instability to Attention. A failure after stable resolution creates a new incident. Authorized device removal is a discrete resolved informational event, idempotent by device/removal timestamp.
 
-Core reconciles durable device state once per minute in pages of 100, alongside immediate check-in observations. Timings have minute-level worker precision. Presence incidents use the latest authenticated management or DNS contact, while the existing management-status dimension remains independent. A powered-off device groups DNS/VPN symptoms under one absence root. Actual repair-job transitions are recorded once per durable job/state, and existing repair execution remains unchanged.
+Core reconciles durable device state once per minute in pages of 100, alongside immediate check-in observations. Timings have minute-level worker precision. Presence incidents use the latest authenticated management or DNS contact, while the existing management-status dimension remains independent. A powered-off device groups absence-derived DNS, management and connectivity symptoms under one offline root. Fresh protection failures become unevaluable when their own evidence expires. Actual repair-job transitions are recorded once per durable job/state, and existing repair execution remains unchanged.
 
 Android switch overflow accounting remains in the source transaction even with v2 enabled, and new Core explicitly bypasses the legacy switch-alert INSERT. Completed intervals accepted after cutover enqueue projection work transactionally using device/client-event identity. A bounded worker projects resolved informational interval records, separate from the current-state incident. They carry actual start/return/duration plus the server observation time, have past-tense teacher presentation, and never enter Attention or push. Closure/duration updates reuse the same interval identity; older intervals cannot overwrite newer current state. The projector and source writer use the same device-first lock ordering. Projection failure leaves a pending receipt for restart recovery, with no full-history heartbeat scan or blind legacy backfill.
+
+## Evidence and timed device incidents
+
+The catalog exposes an explicit evidence class. Absence is weak evidence: it
+cannot become Critical through duration, recurrence, impact flags or preferences.
+Fresh evidence requires a current source observation; confirmed state changes
+retain their immediate semantics. Persistent state policies cover updates and
+other intentionally long-lived conditions.
+
+| Type | Warning | Attention | Critical | Evidence |
+| --- | --- | --- | --- | --- |
+| device_offline, dns_missing, mdm_unavailable, connectivity_unstable | 6 h | 18 h | Never | Absence |
+| vpn_offline | 5 min | 15 min | 30 min | Fresh |
+| dns_degraded, private_dns_interference, background_blocked | 15 min | 1 h | 3 h | Fresh |
+| notification_access_revoked, overlay_permission_revoked, app_blocking_unavailable, notification_blocking_unavailable | 5 min | 15 min | 1 h | Fresh |
+| companion_missing | 1 h | 6 h | Never | Fresh |
+| required_update, companion_outdated | Immediate | 24 h | 72 h | Persistent state |
+| device_admin_revoked, usage_access_revoked, vpn_permission_revoked, mdm_removed, vidi_disabled, vidi_uninstalled | Immediate Critical/Attention when confirmed | Immediate | Immediate | Confirmed |
+
+Critical for conditional enforcement failures still requires established impact.
+Existing positively observed VPN/DNS recurrence can enter Warning/Attention
+earlier; it does not bypass freshness or establish Critical. Warning/Attention
+preferences remain configurable and cannot enable Critical for absence.
+
+The worker uses five minutes without management or DNS contact to establish
+unreachability internally. This is separate from the six-hour teacher warning.
+The offline parent transaction roots all catalog-defined absence children,
+clears their pending trigger/recovery clocks, and removes independent Attention.
+It preserves episode IDs and history. A child cannot be created from offline
+silence. Confirmed tamper and explicit shared-service roots remain independent.
+
+On restored contact, children are evaluated afresh without waiting for the
+parent's recovery stability window. Existing child clocks restart at their next
+applicable observation. New children cannot backdate before restored contact.
+DNS detection starts only after applicable enrollment/recovery warmup and never
+backdates to pre-offline DNS traffic. Thus twelve hours offline do not count
+toward a subsequent DNS warning: six new monitored hours are required.
+A different failure or warmup makes DNS absence unevaluable, not healthy.
+
+Absence elapsed time is the union of expected monitoring windows between the
+armed time and now. Overlapping schedules count once; overnight windows and
+timezone/DST boundaries are respected. Unmonitored hours add no time, including
+across process restarts. No configured schedule means continuous monitoring.
+Fresh failures retain their existing schedule applicability.
+
+Fresh reports expire after five minutes. Replaying cached protection health
+retains its original server receipt timestamp. Expired, missing or unknown
+signals clear trigger and recovery continuity, remain unresolved history, and
+leave Attention until a new applicable report arrives. A gap longer than the
+freshness window restarts grace even if the worker missed the gap. Fresh healthy
+reports must sustain the separate five-minute recovery window. Confirmed tamper
+and persistent update policies do not use this expiry rule.
+
+No migration is needed: the model uses existing monitored_since, root_id and a
+reserved evidence_observed_at field in incident diagnostics (not teacher copy).
+Resolved history is untouched. Active legacy fresh incidents rearm when their
+first new trustworthy report arrives; obsolete offline roots on DNS degradation
+are removed without disturbing backend roots. Drain older Core workers during
+rollout because their elapsed-time rules differ. Existing unwired catalog types
+remain unwired until their required telemetry exists.
 
 ## Signals wired today
 
@@ -48,16 +108,16 @@ Android switch overflow accounting remains in the source transaction even with v
 | --- | --- |
 | Runner disk pressure | Dedicated authenticated filesystem observations; DEV/system only, immediate Warning/Attention at 80%, Critical/impact at 90%, resolves below 75%. Safe Docker cleanup and job interlock run on the host; one current-state source receipt per stable runner name. See [runner maintenance](runner-maintenance.md) |
 | Restricted iOS app installed | Authenticated scoped MDM snapshot, separate per device/enrollment/bundle; immediate Warning/Attention, Confirmed=false, Stability=0 for fresh absence, no teacher push |
-| VPN offline | Explicit inactive VPN health; Warning 60 s, Critical 5 min; repeated instability or persistence enters Attention; no teacher push |
+| VPN offline | Explicit inactive VPN health; Warning 5 min, Attention 15 min, Critical 30 min; repeated instability or persistence enters Attention; no teacher push |
 | Repeated VPN interruptions | Reported episode after three losses in ten minutes; immediate Warning/Attention, schedule-aware; resolves after ten uninterrupted healthy minutes; no teacher push |
 | Always-on disabled | Fresh verified disabled observation; immediate Warning/setup Attention, resolves on fresh enabled evidence; unknown/stale values do not assert disablement; no teacher push |
 | VPN consent required | Explicit preparation-required recovery state; immediate actionable Warning/Attention, never proof of misconduct; no teacher push |
-| DNS degraded | Explicit degraded protection health; Warning 2 min, Critical/Attention 10 min, earlier Attention for repetition; no teacher push |
-| Device offline | No current contact; Warning 5 min, Attention 15 min, Critical 1 h; no push |
-| DNS missing | Management contact without expected DNS, respecting existing enrollment/recovery grace; Warning 3 min, Attention 10 min, Critical 30 min; no push |
+| DNS degraded | Explicit degraded protection health; Warning 15 min, Attention 1 h, Critical 3 h, earlier Attention for repetition; no teacher push |
+| Device offline | No current contact; Warning 6 h, Attention 18 h, never Critical from elapsed time; no push |
+| DNS missing | Management contact without expected DNS, respecting existing enrollment/recovery grace; Warning 6 h, Attention 18 h, never Critical from elapsed time; no push |
 | Device Admin revoked | Explicit inactive report; immediate Critical, Attention and teacher push |
 | Usage Access revoked | Explicit denied report; immediate Critical/Attention, no push |
-| Notification/overlay access lost | Confirmed permission health; Warning after 30 s. Attention requires currently applicable blocking policy. Critical after 10/5 min of required enforcement impairment; no push |
+| Notification/overlay access lost | Fresh permission health; Warning after 5 min, Attention after 15 min with currently applicable blocking policy, Critical after 1 h of required enforcement impairment; no push |
 | MDM removed | Authenticated MDM CheckOut; immediate Critical/Attention and teacher push. Authorized unenrollment/deactivation is separate quiet activity |
 | Android user switch | Durable reported background/foreground state; Warning/Attention, no push; detailed client interval history is preserved |
 | MDM pipeline failure | Latest terminal command result per device/purpose, grouped by request type. Failed InstallProfile/DeviceLock/Settings indicates impact; manual inventory failures remain Warning. Required, due iOS compliance technical failures can establish impact; missing responses alone cannot. Queuing a retry is not recovery; acknowledged results supersede failures |
