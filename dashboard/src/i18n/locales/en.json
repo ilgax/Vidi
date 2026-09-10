@@ -694,6 +694,7 @@
       "last_verified": "Last verified",
       "last_attempted": "Last attempt",
       "error_category": "Recent failure",
+      "no_failure": "None",
       "states": {
         "trusted": "Trusted",
         "untrusted": "Untrusted",
@@ -1151,7 +1152,7 @@
       "state_check": "Device state check",
       "unknown": "Unknown source"
     },
-    "alert_note": "A return does not resolve the alert; resolve it manually. Detection is limited to active Vidi monitoring and does not identify the other user."
+    "alert_note": "Active monitoring only; other users are not identified."
   },
   "metrics": {
     "title": "System Metrics",
@@ -1680,6 +1681,7 @@
       "unsupported": "Unsupported"
     },
     "last_known": "Last verified: {state} · {time}",
+    "setup_title": "Set up Always-on VPN",
     "setup_help": "On the device, open Vidi → Open VPN settings → Vidi → Always-on VPN. Lockdown is not required.",
     "activity": "VPN restart activity",
     "requested_at": "Teacher requested VPN restart · {time}",

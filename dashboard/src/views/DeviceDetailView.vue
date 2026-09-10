@@ -27,7 +27,7 @@
     </template>
 
     <template v-else-if="device">
-      <div class="grid items-start gap-3 lg:grid-cols-[minmax(0,1.65fr)_minmax(20rem,0.85fr)]">
+      <div>
         <!-- Compact device overview -->
         <section class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
@@ -89,8 +89,116 @@
             </span>
           </div>
         </section>
+      </div>
 
-        <!-- Remote management remains available, but uses the overview's compact rhythm. -->
+      <!-- Permanent cleanup is intentionally separate from teacher unenroll. -->
+      <section
+        v-if="isDev && device.enrollment_status === 'removed'"
+        class="space-y-2 rounded-md border border-rose-200 bg-rose-50 p-3 shadow-sm dark:border-rose-900/50 dark:bg-rose-950/20 md:p-4"
+      >
+        <div>
+          <h3 class="text-xs font-semibold text-rose-700 dark:text-rose-300 uppercase tracking-wider">
+            {{ $t('device_detail.purge.title') }}
+          </h3>
+          <p class="mt-1 text-sm text-rose-700/80 dark:text-rose-300/80">
+            {{ $t('device_detail.purge.description') }}
+          </p>
+        </div>
+        <OverflowMenu :label="$t('refinement.actions_for', { name: deviceTitle })" :items="[{ id: 'delete', label: $t('device_detail.purge.button'), destructive: true, disabled: purging }]" @select="purgeDevice" />
+      </section>
+
+      <!-- Dev-only: dev portal access control -->
+      <section
+        v-if="isDev && device.platform === 'android'"
+        class="space-y-2 rounded-md border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-800 dark:bg-slate-900"
+      >
+        <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-2 dark:border-slate-800">
+          <div>
+            <h3 class="compact-heading">
+              {{ $t('device_detail.dev_portal.title') }}
+            </h3>
+            <p class="mt-1 text-xs text-slate-400">
+              {{ $t('device_detail.dev_portal.description') }}
+            </p>
+          </div>
+          <button
+            @click="toggleDevPortalBlock"
+            :disabled="togglingDevPortal"
+            class="text-xs font-semibold px-3 py-1.5 rounded-md border transition-colors disabled:opacity-50"
+            :class="device.dev_portal_blocked
+              ? 'text-emerald-600 dark:text-emerald-400 border-emerald-300 dark:border-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-900/20'
+              : 'text-rose-600 dark:text-rose-400 border-rose-300 dark:border-rose-700 hover:bg-rose-50 dark:hover:bg-rose-900/20'"
+          >
+            {{ togglingDevPortal
+              ? $t('device_detail.dev_portal.saving')
+              : (device.dev_portal_blocked
+                  ? $t('device_detail.dev_portal.unblock')
+                  : $t('device_detail.dev_portal.block')) }}
+          </button>
+        </div>
+        <p
+          class="text-sm font-medium"
+          :class="device.dev_portal_blocked ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'"
+        >
+          {{ device.dev_portal_blocked
+            ? $t('device_detail.dev_portal.blocked_status')
+            : $t('device_detail.dev_portal.allowed_status') }}
+        </p>
+      </section>
+
+      <div class="grid items-start gap-3 lg:grid-cols-2">
+        <section
+          v-if="device.platform === 'android'"
+          class="min-w-0 rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
+        >
+          <div class="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
+            <div>
+              <h2 class="compact-heading">
+                {{ $t('device_detail.protection.title') }}
+              </h2>
+              <p class="mt-1 text-xs text-slate-400" :title="timestampTitle(device.protection_health_reported_at)">{{ device.protection_health_reported_at ? $t('device_detail.protection.reported', { time: fmtRelative(device.protection_health_reported_at) }) : $t('device_detail.protection.not_reported') }}</p>
+            </div>
+            <span v-if="protectionIssues.length" class="badge-red">{{ protectionIssueLabel(protectionIssues.length) }}</span>
+          </div>
+
+          <div v-if="!device.protection_health" class="pt-3 text-sm italic text-slate-500 dark:text-slate-400">
+            {{ $t('device_detail.protection.compatibility') }}
+          </div>
+          <div v-else class="grid gap-3 pt-3">
+            <div v-if="protectionIssues.length" class="rounded-md border border-rose-200 bg-rose-50/70 p-3 dark:border-rose-800/40 dark:bg-rose-900/10">
+              <p class="text-xs font-semibold uppercase tracking-wider text-rose-700 dark:text-rose-400">{{ $t('device_detail.protection.issues_title') }}</p>
+              <div class="mt-2 space-y-2">
+                <div v-for="check in protectionIssues" :key="check.key" class="flex gap-2">
+                  <span class="mt-1 h-2 w-2 shrink-0 rounded-full bg-rose-500" aria-hidden="true"></span>
+                  <div class="min-w-0">
+                    <p class="text-xs font-semibold text-slate-800 dark:text-slate-100">{{ check.label }}</p>
+                    <p class="text-sm font-bold text-rose-700 dark:text-rose-400">{{ check.value }}</p>
+                    <p v-if="check.key === 'android_profile_count' && device.protection_health.android_profile_count !== undefined && device.protection_health.android_profile_count > 1" class="mt-1 text-xs leading-4 text-rose-700/80 dark:text-rose-300/80">
+                      {{ $t('device_detail.protection.android_profile_warning') }}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="rounded-md border border-emerald-200 bg-emerald-50/60 p-3 dark:border-emerald-800/40 dark:bg-emerald-900/10">
+              <p class="text-xs font-semibold text-emerald-700 dark:text-emerald-400">✓ {{ $t('device_detail.protection.active_count', { count: healthyProtectionChecks.length }) }}</p>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                <span v-for="check in healthyProtectionChecks" :key="check.key" class="inline-flex max-w-full items-center gap-1 rounded-full border border-emerald-200 bg-white/70 px-2 py-1 text-xs text-emerald-800 dark:border-emerald-800/50 dark:bg-slate-900/40 dark:text-emerald-300" :title="`${check.label}: ${check.value}`">
+                  <span aria-hidden="true">✓</span>
+                  <span class="truncate">{{ check.label }}</span>
+                  <span class="text-emerald-700/70 dark:text-emerald-300/70">· {{ check.value }}</span>
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
+        <IncidentSummary :device-id="id" />
+      </div>
+
+      <div class="grid items-start gap-3 lg:grid-cols-2">
+        <VpnRecoveryPanel v-if="device.platform === 'android' && device.enrollment_status === 'enrolled'" :device-id="device.id" :health="device.protection_health?.vpn_recovery" :reported-at="device.protection_health_reported_at" :dev="isDev" />
+        <!-- Remote management -->
         <section class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
             <h2 class="compact-heading">{{ $t('device_detail.remote.title') }}</h2>
@@ -155,113 +263,6 @@
         </section>
       </div>
 
-      <!-- Permanent cleanup is intentionally separate from teacher unenroll. -->
-      <section
-        v-if="isDev && device.enrollment_status === 'removed'"
-        class="space-y-2 rounded-md border border-rose-200 bg-rose-50 p-3 shadow-sm dark:border-rose-900/50 dark:bg-rose-950/20 md:p-4"
-      >
-        <div>
-          <h3 class="text-xs font-semibold text-rose-700 dark:text-rose-300 uppercase tracking-wider">
-            {{ $t('device_detail.purge.title') }}
-          </h3>
-          <p class="mt-1 text-sm text-rose-700/80 dark:text-rose-300/80">
-            {{ $t('device_detail.purge.description') }}
-          </p>
-        </div>
-        <OverflowMenu :label="$t('refinement.actions_for', { name: deviceTitle })" :items="[{ id: 'delete', label: $t('device_detail.purge.button'), destructive: true, disabled: purging }]" @select="purgeDevice" />
-      </section>
-
-      <!-- Dev-only: dev portal access control -->
-      <section
-        v-if="isDev && device.platform === 'android'"
-        class="space-y-2 rounded-md border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-800 dark:bg-slate-900"
-      >
-        <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-2 dark:border-slate-800">
-          <div>
-            <h3 class="compact-heading">
-              {{ $t('device_detail.dev_portal.title') }}
-            </h3>
-            <p class="mt-1 text-xs text-slate-400">
-              {{ $t('device_detail.dev_portal.description') }}
-            </p>
-          </div>
-          <button
-            @click="toggleDevPortalBlock"
-            :disabled="togglingDevPortal"
-            class="text-xs font-semibold px-3 py-1.5 rounded-md border transition-colors disabled:opacity-50"
-            :class="device.dev_portal_blocked
-              ? 'text-emerald-600 dark:text-emerald-400 border-emerald-300 dark:border-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-900/20'
-              : 'text-rose-600 dark:text-rose-400 border-rose-300 dark:border-rose-700 hover:bg-rose-50 dark:hover:bg-rose-900/20'"
-          >
-            {{ togglingDevPortal
-              ? $t('device_detail.dev_portal.saving')
-              : (device.dev_portal_blocked
-                  ? $t('device_detail.dev_portal.unblock')
-                  : $t('device_detail.dev_portal.block')) }}
-          </button>
-        </div>
-        <p
-          class="text-sm font-medium"
-          :class="device.dev_portal_blocked ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'"
-        >
-          {{ device.dev_portal_blocked
-            ? $t('device_detail.dev_portal.blocked_status')
-            : $t('device_detail.dev_portal.allowed_status') }}
-        </p>
-      </section>
-
-      <!-- Unresolved alerts stay near the top so operational problems are visible first. -->
-      <IncidentSummary :device-id="id" />
-
-      <!-- Android protection health -->
-      <VpnRecoveryPanel v-if="device.platform === 'android' && device.enrollment_status === 'enrolled'" :device-id="device.id" :health="device.protection_health?.vpn_recovery" :reported-at="device.protection_health_reported_at" :dev="isDev" />
-      <section
-        v-if="device.platform === 'android'"
-        class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
-      >
-        <div class="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
-          <div>
-            <h2 class="compact-heading">
-              {{ $t('device_detail.protection.title') }}
-            </h2>
-            <p class="mt-1 text-xs text-slate-400" :title="timestampTitle(device.protection_health_reported_at)">{{ device.protection_health_reported_at ? $t('device_detail.protection.reported', { time: fmtRelative(device.protection_health_reported_at) }) : $t('device_detail.protection.not_reported') }}</p>
-          </div>
-          <span v-if="protectionIssues.length" class="badge-red">{{ protectionIssueLabel(protectionIssues.length) }}</span>
-        </div>
-
-        <div v-if="!device.protection_health" class="pt-3 text-sm italic text-slate-500 dark:text-slate-400">
-          {{ $t('device_detail.protection.compatibility') }}
-        </div>
-        <div v-else class="grid gap-3 pt-3 md:grid-cols-[minmax(15rem,0.7fr)_minmax(0,1.3fr)]">
-          <div v-if="protectionIssues.length" class="rounded-md border border-rose-200 bg-rose-50/70 p-3 dark:border-rose-800/40 dark:bg-rose-900/10">
-            <p class="text-xs font-semibold uppercase tracking-wider text-rose-700 dark:text-rose-400">{{ $t('device_detail.protection.issues_title') }}</p>
-            <div class="mt-2 space-y-2">
-              <div v-for="check in protectionIssues" :key="check.key" class="flex gap-2">
-                <span class="mt-1 h-2 w-2 shrink-0 rounded-full bg-rose-500" aria-hidden="true"></span>
-                <div class="min-w-0">
-                  <p class="text-xs font-semibold text-slate-800 dark:text-slate-100">{{ check.label }}</p>
-                  <p class="text-sm font-bold text-rose-700 dark:text-rose-400">{{ check.value }}</p>
-                  <p v-if="check.key === 'android_profile_count' && device.protection_health.android_profile_count !== undefined && device.protection_health.android_profile_count > 1" class="mt-1 text-xs leading-4 text-rose-700/80 dark:text-rose-300/80">
-                    {{ $t('device_detail.protection.android_profile_warning') }}
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="rounded-md border border-emerald-200 bg-emerald-50/60 p-3 dark:border-emerald-800/40 dark:bg-emerald-900/10" :class="protectionIssues.length ? '' : 'md:col-span-2'">
-            <p class="text-xs font-semibold text-emerald-700 dark:text-emerald-400">✓ {{ $t('device_detail.protection.active_count', { count: healthyProtectionChecks.length }) }}</p>
-            <div class="mt-2 flex flex-wrap gap-1.5">
-              <span v-for="check in healthyProtectionChecks" :key="check.key" class="inline-flex max-w-full items-center gap-1 rounded-full border border-emerald-200 bg-white/70 px-2 py-1 text-xs text-emerald-800 dark:border-emerald-800/50 dark:bg-slate-900/40 dark:text-emerald-300" :title="`${check.label}: ${check.value}`">
-                <span aria-hidden="true">✓</span>
-                <span class="truncate">{{ check.label }}</span>
-                <span class="text-emerald-700/70 dark:text-emerald-300/70">· {{ check.value }}</span>
-              </span>
-            </div>
-          </div>
-        </div>
-      </section>
-
       <div class="grid items-start gap-4 xl:grid-cols-2">
       <!-- Android server-verified Play Integrity (separate trust source) -->
       <section
@@ -287,9 +288,6 @@
             <dt class="compact-label">{{ $t('device_detail.integrity.device_label') }}</dt>
             <dd class="mt-0.5 font-semibold" :class="integrityStateColor(integrity.state)">
               {{ $t(`device_detail.integrity.states.${integrity.state}`, integrity.state) }}
-              <span v-if="integrity.device_integrity_verdicts?.length" class="block break-all text-[11px] font-normal text-slate-400">
-              {{ integrity.device_integrity_verdicts.join(', ') }}
-              </span>
             </dd>
           </div>
           <div>
@@ -300,7 +298,7 @@
           </div>
           <div v-if="integrity.last_error_category || integrity.last_attempted_at">
             <dt class="compact-label">{{ $t('device_detail.integrity.error_category') }}</dt>
-            <dd class="mt-0.5 text-sm text-amber-700 dark:text-amber-400">
+            <dd class="mt-0.5 text-sm" :class="integrity.last_error_category ? 'text-amber-700 dark:text-amber-400' : 'text-slate-900 dark:text-slate-100'">
               {{ integrityErrorLabel(integrity.last_error_category) }}
             </dd>
           </div>
@@ -850,7 +848,7 @@ function handleWsDns(data: unknown) {
   const log = data as DNSLog & { device_id: string }
   if (log.device_id === id) {
     dnsBuffer.unshift(log)
-    
+
     if (!dnsRaf) {
       const loop = (time: number) => {
         if (time - lastFlush >= 500) {
@@ -1020,7 +1018,7 @@ function appRecognitionLabel(verdict?: string | null): string {
 }
 
 function integrityErrorLabel(category?: string): string {
-  if (!category) return t('device_detail.integrity.error_category')
+  if (!category) return t('device_detail.integrity.no_failure')
   return t(`device_detail.integrity.errors.${category}`, category)
 }
 

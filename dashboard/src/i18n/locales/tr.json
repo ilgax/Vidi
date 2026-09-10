@@ -694,6 +694,7 @@
       "last_verified": "Son doğrulama",
       "last_attempted": "Son deneme",
       "error_category": "Son hata",
+      "no_failure": "Yok",
       "states": {
         "trusted": "Güvenilir",
         "untrusted": "Güvenilmez",
@@ -1151,7 +1152,7 @@
       "state_check": "Cihaz durum kontrolü",
       "unknown": "Bilinmeyen kaynak"
     },
-    "alert_note": "Geri dönüş uyarıyı çözmez; uyarıyı elle çözün. Algılama yalnızca Vidi etkin izlemesiyle sınırlıdır ve diğer kullanıcıyı tanımlamaz."
+    "alert_note": "Yalnızca etkin izleme sırasında; diğer kullanıcıların kimliği belirlenmez."
   },
   "metrics": {
     "title": "Sistem Metrikleri",
@@ -1680,6 +1681,7 @@
       "unsupported": "Desteklenmiyor"
     },
     "last_known": "Son doğrulama: {state} · {time}",
+    "setup_title": "Her zaman açık VPN kurulumu",
     "setup_help": "Cihazda Vidi → VPN ayarlarını aç → Vidi → Her zaman açık VPN yolunu izleyin. VPN olmadan bağlantıları engelleme gerekli değildir.",
     "activity": "VPN yeniden başlatma etkinliği",
     "requested_at": "Öğretmen VPN yeniden başlatma isteği gönderdi · {time}",

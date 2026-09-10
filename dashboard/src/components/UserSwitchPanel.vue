@@ -9,12 +9,7 @@
           {{ $t('user_switch.title') }}
         </h3>
       </div>
-      <UserSwitchStatusBadge :summary="props.summary" :loading="props.loading" />
-    </div>
-
-    <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded-md border px-3 py-2 text-sm" :class="stateClass" aria-live="polite">
-      <p class="font-semibold">{{ stateLabel }}</p>
-      <p class="text-xs opacity-90">{{ stateDescription }}</p>
+      <span aria-live="polite"><UserSwitchStatusBadge :summary="props.summary" :loading="props.loading" /></span>
     </div>
 
     <div v-if="props.error" class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-800/50 dark:bg-amber-950/20 dark:text-amber-200" role="alert">
@@ -22,7 +17,7 @@
       <button type="button" class="btn-secondary px-3 py-1.5 text-xs" @click="emit('retry')">{{ $t('user_switch.retry') }}</button>
     </div>
 
-    <dl class="grid grid-cols-2 gap-x-3 gap-y-2 text-sm sm:grid-cols-3 lg:grid-cols-6">
+    <dl class="grid grid-cols-2 gap-x-3 gap-y-2 text-sm sm:grid-cols-3 lg:grid-cols-5">
       <div>
         <dt class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ $t('user_switch.fields.last_switch') }}</dt>
         <dd class="mt-0.5 font-medium text-slate-700 dark:text-slate-200" :title="timestampTitle(props.summary?.last_switch_at)">{{ formatFreshnessDate(props.summary?.last_switch_at) }}</dd>
@@ -40,10 +35,6 @@
         <dd class="mt-0.5 font-medium text-slate-700 dark:text-slate-200" :title="timestampTitle(props.summary?.last_reported_at)">{{ formatFreshnessDate(props.summary?.last_reported_at) }}</dd>
       </div>
       <div>
-        <dt class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ $t('user_switch.fields.report_age') }}</dt>
-        <dd class="mt-0.5 font-medium text-slate-700 dark:text-slate-200" :title="timestampTitle(props.summary?.last_reported_at)">{{ formatReportAge(props.summary?.last_reported_at) }}</dd>
-      </div>
-      <div>
         <dt class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ $t('user_switch.fields.count_30d') }}</dt>
         <dd class="mt-0.5 font-medium tabular-nums text-slate-700 dark:text-slate-200">{{ props.summary?.switch_count_30d ?? 0 }}</dd>
       </div>
@@ -56,7 +47,7 @@
     <div class="space-y-2">
       <div class="flex flex-wrap items-baseline justify-between gap-2">
         <h4 class="text-sm font-semibold text-slate-800 dark:text-slate-100">{{ $t('user_switch.recent_intervals') }}</h4>
-        <span class="text-xs text-slate-500 dark:text-slate-400">{{ $t('user_switch.event_count', { count: props.summary?.events.length ?? 0 }) }}</span>
+        <span v-if="props.summary?.events.length" class="text-xs text-slate-500 dark:text-slate-400">{{ $t('user_switch.event_count', { count: props.summary?.events.length ?? 0 }) }}</span>
       </div>
 
       <p v-if="props.loading" class="text-sm italic text-slate-500 dark:text-slate-400">{{ $t('user_switch.loading') }}</p>
@@ -93,7 +84,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import UserSwitchStatusBadge from './UserSwitchStatusBadge.vue'
-import { latestUserSwitchEvent, userSwitchUiState, type UserSwitchHistory } from '../userSwitches'
+import { latestUserSwitchEvent, type UserSwitchHistory } from '../userSwitches'
 import { formatDeviceDateTime, formatRelativeTime, type RelativeTimeLabels } from '../deviceDetailFormatting'
 
 const props = withDefaults(defineProps<{
@@ -109,15 +100,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ retry: [] }>()
 
 const { t } = useI18n()
-const uiState = computed(() => userSwitchUiState(props.summary))
 const latestEvent = computed(() => latestUserSwitchEvent(props.summary))
-const stateLabel = computed(() => t(`user_switch.states.${uiState.value}`))
-const stateDescription = computed(() => t(`user_switch.descriptions.${uiState.value}`))
-const stateClass = computed(() => {
-  if (uiState.value === 'active') return 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-800/50 dark:bg-rose-950/20 dark:text-rose-200'
-  if (uiState.value === 'returned') return 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/50 dark:bg-emerald-950/20 dark:text-emerald-200'
-  return 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-200'
-})
 
 function formatDate(value: string | null | undefined): string {
   if (!value) return t('user_switch.not_available')
@@ -152,16 +135,4 @@ function formatDuration(milliseconds: number | null): string {
   return t('user_switch.duration_minutes', { minutes })
 }
 
-function formatReportAge(value: string | null | undefined): string {
-  if (!value) return t('user_switch.not_available')
-  const timestamp = new Date(value).getTime()
-  if (!Number.isFinite(timestamp)) return t('user_switch.not_available')
-  const ageMs = Math.max(0, props.now - timestamp)
-  const minutes = Math.floor(ageMs / 60_000)
-  if (minutes < 1) return t('user_switch.report_age_now')
-  if (minutes < 60) return t('user_switch.report_age_minutes', { minutes })
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return t('user_switch.report_age_hours', { hours })
-  return t('user_switch.report_age_days', { days: Math.floor(hours / 24) })
-}
 </script>
