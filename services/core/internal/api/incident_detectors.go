@@ -10,6 +10,17 @@ import (
 )
 
 func observeProtectionIncidents(ctx context.Context, device, student uuid.UUID, h ProtectionHealth) {
+	now := time.Now().UTC()
+	observeProtectionIncidentsAt(ctx, device, student, h, now, now)
+}
+
+func observeProtectionIncidentsAt(ctx context.Context, device, student uuid.UUID, h ProtectionHealth, now, observed time.Time) {
+	observe := func(kind string, known, healthy, impact, confirmed bool) {
+		_, err := ObserveIncident(ctx, IncidentObservation{Type: kind, DeviceID: &device, StudentID: &student, At: now, EvidenceAt: &observed, Unavailable: !known, Healthy: healthy, Impacted: impact, Confirmed: confirmed})
+		if err != nil {
+			slog.Error("incident observation failed", "type", kind, "err", err)
+		}
+	}
 	blockingRequired := false
 	if h.NotificationAccess == "denied" || h.OverlayPermission == "denied" {
 		if policy, err := appBlockPolicyForDevice(ctx, device); err == nil {
@@ -18,9 +29,7 @@ func observeProtectionIncidents(ctx context.Context, device, student uuid.UUID, 
 			slog.Warn("incident policy evidence unavailable", "device_id", device, "err", err)
 		}
 	}
-	if h.VPN == "active" || h.VPN == "inactive" {
-		observeDeviceCondition(ctx, device, student, "vpn_offline", h.VPN == "active" || !vpnMonitoringExpected(h), h.VPN == "inactive" && vpnMonitoringExpected(h), false)
-	}
+	observe("vpn_offline", h.VPN == "active" || h.VPN == "inactive", h.VPN == "active" || !vpnMonitoringExpected(h), h.VPN == "inactive" && vpnMonitoringExpected(h), false)
 	if err := reconcileVPNIncidents(ctx, device, student, h.VPNRecovery, time.Now().UTC()); err != nil {
 		slog.Warn("VPN incident reconciliation deferred", "device_id", device, "err", err)
 	}
@@ -28,17 +37,11 @@ func observeProtectionIncidents(ctx context.Context, device, student uuid.UUID, 
 	if h.UsageAccess != "" && h.UsageAccess != "unknown" {
 		observeDeviceCondition(ctx, device, student, "usage_access_revoked", h.UsageAccess == "allowed", h.UsageAccess == "denied", h.UsageAccess == "denied")
 	}
-	if h.DNSProtection != "" {
-		observeDeviceCondition(ctx, device, student, "dns_degraded", h.DNSProtection == "monitored", h.DNSProtection == "degraded", false)
-	}
+	observe("dns_degraded", h.DNSProtection == "monitored" || h.DNSProtection == "degraded", h.DNSProtection == "monitored", h.DNSProtection == "degraded", false)
 	// Permission telemetry is reliable; required enforcement impact needs policy
 	// evidence. Do not claim blocking is impaired just because access is denied.
-	if h.NotificationAccess != "" && h.NotificationAccess != "unknown" {
-		observeDeviceCondition(ctx, device, student, "notification_access_revoked", h.NotificationAccess == "allowed", blockingRequired, false)
-	}
-	if h.OverlayPermission != "" && h.OverlayPermission != "unknown" {
-		observeDeviceCondition(ctx, device, student, "overlay_permission_revoked", h.OverlayPermission == "allowed", blockingRequired, false)
-	}
+	observe("notification_access_revoked", h.NotificationAccess == "allowed" || h.NotificationAccess == "denied", h.NotificationAccess == "allowed", blockingRequired, false)
+	observe("overlay_permission_revoked", h.OverlayPermission == "allowed" || h.OverlayPermission == "denied", h.OverlayPermission == "allowed", blockingRequired, false)
 }
 
 func incidentBlockingRequired(policy *AppBlockPolicy, now time.Time) bool {
@@ -195,21 +198,25 @@ func ReconcileIncidents(ctx context.Context) error {
 				return err
 			}
 			var health ProtectionHealth
-			freshHealth := d.reported != nil && now.Sub(*d.reported) < 5*time.Minute && json.Unmarshal(d.health, &health) == nil
+			freshHealth := d.reported != nil && incidentEvidenceFresh(now, *d.reported) && json.Unmarshal(d.health, &health) == nil
 			if freshHealth {
-				observeProtectionIncidents(ctx, d.id, d.student, health)
+				observeProtectionIncidentsAt(ctx, d.id, d.student, health, now, *d.reported)
+			}
+			if err := expireDeviceIncidentEvidence(ctx, d.id, d.student, now); err != nil {
+				return err
 			}
 			if !offline {
-				missing := now.Sub(d.dns) >= 3*time.Minute && health.DNSProtection != "degraded"
+				missing := now.Sub(d.dns) >= 3*time.Minute
+				applicable := !freshHealth || health.DNSProtection != "degraded"
 				// Existing iOS enrollment/recovery warmup remains authoritative.
 				if missing {
 					info, e := loadDNSGraceInfo(ctx, d.id)
 					if e != nil {
 						return e
 					}
-					missing = !dnsWarmupActive(info, now)
+					applicable = applicable && !dnsWarmupActive(info, now)
 				}
-				_, err = ObserveIncident(ctx, IncidentObservation{Type: "dns_missing", DeviceID: &d.id, StudentID: &d.student, At: now, Since: &d.dns, Healthy: !missing, Impacted: missing})
+				_, err = ObserveIncident(ctx, IncidentObservation{Type: "dns_missing", DeviceID: &d.id, StudentID: &d.student, At: now, Unavailable: !applicable, Healthy: !missing, Impacted: missing})
 				if err != nil {
 					return err
 				}
@@ -217,11 +224,17 @@ func ReconcileIncidents(ctx context.Context) error {
 			if d.userState == "foreground" || d.userState == "background" {
 				observeDeviceCondition(ctx, d.id, d.student, "android_user_switch", d.userState == "foreground", false, false)
 			}
-			// One offline Attention card owns absence-family symptoms; the underlying
-			// conditions retain their timeline and reappear if still broken on return.
-			_, err = dbForContext(ctx).Exec(ctx, `UPDATE incidents child SET root_id=(SELECT id FROM incidents root WHERE root.device_id=$1 AND root.type='device_offline' AND root.resolved_at IS NULL AND root.healthy_since IS NULL LIMIT 1) WHERE child.device_id=$1 AND child.type IN ('dns_missing','dns_degraded') AND child.resolved_at IS NULL AND child.root_id IS DISTINCT FROM (SELECT id FROM incidents root WHERE root.device_id=$1 AND root.type='device_offline' AND root.resolved_at IS NULL AND root.healthy_since IS NULL LIMIT 1)`, d.id)
-			if err != nil {
-				return err
+			// Root all absence children through the catalog policy. Existing children
+			// become unevaluable offline, so their grace cannot include that interval.
+			if offline {
+				for kind, policy := range incidentCatalog {
+					if !policy.offlineDependent() {
+						continue
+					}
+					if _, err := ObserveIncident(ctx, IncidentObservation{Type: kind, DeviceID: &d.id, StudentID: &d.student, At: now, Unavailable: true}); err != nil {
+						return err
+					}
+				}
 			}
 			if err := reconcileVPNIncidentRoots(ctx, d.id); err != nil {
 				return err

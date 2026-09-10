@@ -8,22 +8,36 @@ import (
 // IncidentType is policy, not presentation. Durations are seconds on the wire.
 // Detectors must provide trustworthy evidence; a catalog entry is not a detector.
 type IncidentType struct {
-	Type            string `json:"type"`
-	Audience        string `json:"audience"`
-	Component       string `json:"component"`
-	Severity        string `json:"severity"`
-	WarningAfter    int    `json:"warning_after"`
-	AttentionAfter  int    `json:"attention_after"`
-	CriticalAfter   int    `json:"critical_after"`
-	Stability       int    `json:"stability"`
-	RepeatWindow    int    `json:"repeat_window"`
-	RepeatThreshold int    `json:"repeat_threshold"`
-	Absence         bool   `json:"absence"`
-	ScheduleAware   bool   `json:"schedule_aware"`
-	Tamper          bool   `json:"tamper"`
-	Push            bool   `json:"push"`
-	Configurable    bool   `json:"configurable"`
-	Wired           bool   `json:"wired"`
+	EvidenceClass   IncidentEvidenceClass `json:"evidence_class"`
+	Type            string                `json:"type"`
+	Audience        string                `json:"audience"`
+	Component       string                `json:"component"`
+	Severity        string                `json:"severity"`
+	WarningAfter    int                   `json:"warning_after"`
+	AttentionAfter  int                   `json:"attention_after"`
+	CriticalAfter   int                   `json:"critical_after"`
+	Stability       int                   `json:"stability"`
+	RepeatWindow    int                   `json:"repeat_window"`
+	RepeatThreshold int                   `json:"repeat_threshold"`
+	Absence         bool                  `json:"absence"`
+	ScheduleAware   bool                  `json:"schedule_aware"`
+	Tamper          bool                  `json:"tamper"`
+	Push            bool                  `json:"push"`
+	Configurable    bool                  `json:"configurable"`
+	Wired           bool                  `json:"wired"`
+}
+
+type IncidentEvidenceClass string
+
+const (
+	EvidenceAbsence   IncidentEvidenceClass = "absence"
+	EvidenceFresh     IncidentEvidenceClass = "fresh"
+	EvidenceConfirmed IncidentEvidenceClass = "confirmed"
+	EvidenceState     IncidentEvidenceClass = "state"
+)
+
+func (c IncidentType) offlineDependent() bool {
+	return c.EvidenceClass == EvidenceAbsence && c.Type != "device_offline"
 }
 
 var incidentCatalog = makeIncidentCatalog()
@@ -37,7 +51,7 @@ func makeIncidentCatalog() map[string]IncidentType {
 			WarningAfter: warning, AttentionAfter: attention, CriticalAfter: critical, Stability: 300,
 			RepeatWindow: 1800, RepeatThreshold: 4, Absence: absence, Tamper: tamper, Push: push, Configurable: !tamper, Wired: wired}
 	}
-	add("vpn_offline", "warning", 60, 300, 300, true, false, false, true)
+	add("vpn_offline", "warning", 300, 900, 1800, true, false, false, true)
 	for _, kind := range []string{"vpn_repeated_interruptions", "vpn_always_on_disabled", "vpn_consent_required"} {
 		add(kind, "warning", 0, 0, 0, false, false, false, true)
 		policy := result[kind]
@@ -47,28 +61,28 @@ func makeIncidentCatalog() map[string]IncidentType {
 		policy.ScheduleAware = kind == "vpn_repeated_interruptions"
 		result[kind] = policy
 	}
-	add("dns_degraded", "warning", 120, 600, 600, true, false, false, true)
-	add("device_offline", "warning", 300, 900, 3600, true, false, false, true)
-	add("dns_missing", "warning", 180, 600, 1800, true, false, false, true)
-	add("private_dns_interference", "warning", 0, 120, 600, false, false, false, false)
+	add("dns_degraded", "warning", 900, 3600, 10800, true, false, false, true)
+	add("device_offline", "warning", 21600, 64800, 0, true, false, false, true)
+	add("dns_missing", "warning", 21600, 64800, 0, true, false, false, true)
+	add("private_dns_interference", "warning", 900, 3600, 10800, false, false, false, false)
 	add("device_admin_revoked", "critical", 0, 0, 0, false, true, true, true)
 	add("usage_access_revoked", "critical", 0, 0, 0, false, true, false, true)
 	add("vpn_permission_revoked", "critical", 0, 0, 0, false, true, true, false)
-	add("notification_access_revoked", "warning", 30, 30, 600, false, false, false, true)
-	add("overlay_permission_revoked", "warning", 30, 30, 300, false, false, false, true)
+	add("notification_access_revoked", "warning", 300, 900, 3600, false, false, false, true)
+	add("overlay_permission_revoked", "warning", 300, 900, 3600, false, false, false, true)
 	add("mdm_removed", "critical", 0, 0, 0, false, true, true, true)
 	add("device_removed", "info", 0, -1, 0, false, false, false, true)
 	add("vidi_disabled", "critical", 0, 0, 0, false, true, true, false)
 	add("vidi_uninstalled", "critical", 0, 0, 0, false, true, true, false)
-	add("background_blocked", "warning", 0, 600, 600, true, false, false, false)
+	add("background_blocked", "warning", 900, 3600, 10800, true, false, false, false)
 	add("required_update", "warning", 0, 86400, 259200, false, false, false, false)
 	add("companion_outdated", "warning", 0, 86400, 259200, false, false, false, false)
-	add("companion_missing", "warning", 0, 900, 0, false, false, false, false)
-	add("mdm_unavailable", "warning", 900, 3600, 0, true, false, false, false)
-	add("connectivity_unstable", "warning", 0, 3600, 0, true, false, false, false)
+	add("companion_missing", "warning", 3600, 21600, 0, false, false, false, false)
+	add("mdm_unavailable", "warning", 21600, 64800, 0, true, false, false, false)
+	add("connectivity_unstable", "warning", 21600, 64800, 0, true, false, false, false)
 	add("trusted_time", "warning", 0, -1, 0, false, false, false, false)
-	add("app_blocking_unavailable", "warning", 30, 30, 300, false, false, false, false)
-	add("notification_blocking_unavailable", "warning", 30, 30, 600, false, false, false, false)
+	add("app_blocking_unavailable", "warning", 300, 900, 3600, false, false, false, false)
+	add("notification_blocking_unavailable", "warning", 300, 900, 3600, false, false, false, false)
 	add("android_user_switch", "warning", 0, 0, 0, false, false, false, true)
 	add(iosComplianceIncident, "warning", 0, 0, 0, false, false, false, true)
 	compliance := result[iosComplianceIncident]
@@ -88,6 +102,23 @@ func makeIncidentCatalog() map[string]IncidentType {
 		result[name] = c
 	}
 	result[runnerDiskPressure] = IncidentType{Type: runnerDiskPressure, Audience: "dev", Component: "system", Severity: "warning", AttentionAfter: 0, Stability: 0, Wired: true}
+	for name, c := range result {
+		c.EvidenceClass = EvidenceState
+		if c.Tamper {
+			c.EvidenceClass = EvidenceConfirmed
+		}
+		result[name] = c
+	}
+	for _, name := range []string{"device_offline", "dns_missing", "mdm_unavailable", "connectivity_unstable"} {
+		c := result[name]
+		c.EvidenceClass, c.Absence, c.ScheduleAware = EvidenceAbsence, true, true
+		result[name] = c
+	}
+	for _, name := range []string{"vpn_offline", "dns_degraded", "private_dns_interference", "notification_access_revoked", "overlay_permission_revoked", "background_blocked", "app_blocking_unavailable", "notification_blocking_unavailable", "companion_missing"} {
+		c := result[name]
+		c.EvidenceClass, c.ScheduleAware, c.Absence = EvidenceFresh, c.Absence, false
+		result[name] = c
+	}
 	return result
 }
 
@@ -129,9 +160,11 @@ func incidentDecision(c IncidentType, elapsed time.Duration, impact, confirmed b
 	if elapsed < time.Duration(c.WarningAfter)*time.Second {
 		severity = "info"
 	}
-	// Conditional enforcement failures escalate only with evidence of a required
-	// policy being impaired. Ordinary offline/DNS loss itself establishes impact.
-	if c.CriticalAfter > 0 && elapsed >= time.Duration(c.CriticalAfter)*time.Second && impact {
+	// Absence is never sufficient for Critical, including customized policies.
+	if c.EvidenceClass == EvidenceAbsence && severity == "critical" {
+		severity = "warning"
+	}
+	if c.EvidenceClass != EvidenceAbsence && c.CriticalAfter > 0 && elapsed >= time.Duration(c.CriticalAfter)*time.Second && impact {
 		severity = "critical"
 	}
 	if c.Tamper && !confirmed {
