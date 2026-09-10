@@ -1,4 +1,5 @@
 export interface Incident {
+  access_request_id?: string
   app_compliance?: {
     bundle_id: string
     display_name: string

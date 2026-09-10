@@ -175,6 +175,8 @@ func main() {
 		r.Post("/api/mdm/event", api.HandleMdmEvent)
 		r.Post("/api/mdm/checkin", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleCheckin))
 		r.Post("/api/mdm/checkin/screen-time", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleScreenTimeCheckin))
+		r.Post("/api/mdm/app-access", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDeviceCreateAccess))
+		r.Get("/api/mdm/app-access", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDeviceAccessState))
 		r.Post("/api/mdm/checkin/vpn-recovery", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleVPNRecoveryReport))
 		r.Post("/api/mdm/checkin/devmode", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDevMode))
 		r.Post("/api/mdm/devportal/passphrase", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDevPortalPassphrase))
@@ -221,6 +223,9 @@ func main() {
 		r.Delete("/api/teacher/blocks/{id}", api.HandleTeacherDeleteBlock)
 		r.Get("/api/teacher/app-blocking", api.HandleTeacherListAppBlocking)
 		r.Put("/api/teacher/app-blocking/rules", api.HandleTeacherUpsertAppBlockRule)
+
+		r.Get("/api/teacher/access-requests", api.HandleTeacherListAccess)
+		r.Post("/api/teacher/access-requests/{id}", api.HandleTeacherResolveAccess)
 
 		// Category filtering
 		r.Get("/api/teacher/categories", api.HandleTeacherListCategories)

@@ -12,15 +12,27 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.ArrayAdapter
+import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.EditText
+import android.text.InputFilter
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.vidi.android.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import com.vidi.android.data.api.ApiClient
+import com.vidi.android.data.api.AppAccessSubmission
+import com.vidi.android.data.api.AppAccessRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal class AppBlockOverlayController(
     private val context: Context,
+    private val scope: CoroutineScope,
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var root: View? = null
@@ -32,8 +44,10 @@ internal class AppBlockOverlayController(
         appLabel: String,
         reasonMessage: String,
         availabilityMessage: String? = null,
+        requestsAllowed: Boolean = false,
+        request: AppAccessRequest? = null,
     ) = withContext(Dispatchers.Main.immediate) {
-        showOnMain(packageName, appLabel, reasonMessage, availabilityMessage)
+        showOnMain(packageName, appLabel, reasonMessage, availabilityMessage, requestsAllowed, request)
     }
 
     suspend fun hide() = withContext(Dispatchers.Main.immediate) {
@@ -45,12 +59,14 @@ internal class AppBlockOverlayController(
         appLabel: String,
         reasonMessage: String,
         availabilityMessage: String?,
+        requestsAllowed: Boolean,
+        request: AppAccessRequest?,
     ) {
         if (!Settings.canDrawOverlays(context)) {
             hideOnMain()
             return
         }
-        val displayKey = listOf(reasonMessage, availabilityMessage.orEmpty()).joinToString("\u0000")
+        val displayKey = listOf(reasonMessage, availabilityMessage.orEmpty(), requestsAllowed.toString(), request?.status.orEmpty()).joinToString("\u0000")
         if (shownPackage == packageName && shownReason == displayKey && root != null) return
         hideOnMain()
 
@@ -97,6 +113,60 @@ internal class AppBlockOverlayController(
                 gravity = Gravity.CENTER
             }, centeredParams())
         }
+        if (requestsAllowed) {
+            val status = TextView(context).apply { setTextColor(Color.LTGRAY); gravity = Gravity.CENTER }
+            content.addView(status, centeredParams())
+            if (request?.status == "pending") {
+                status.text = context.getString(R.string.access_pending)
+            } else {
+                val requestButton = Button(context).apply { text = context.getString(R.string.access_request) }
+                content.addView(requestButton, centeredParams())
+                requestButton.setOnClickListener {
+                    requestButton.visibility = View.GONE
+                    val form = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+                    val reason = Spinner(context).apply {
+                        adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, context.resources.getStringArray(R.array.access_reasons))
+                        contentDescription = context.getString(R.string.access_reason)
+                    }
+                    val duration = Spinner(context).apply {
+                        adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, context.resources.getStringArray(R.array.access_durations))
+                        contentDescription = context.getString(R.string.access_duration)
+                    }
+                    val message = EditText(context).apply {
+                        hint = context.getString(R.string.access_message)
+                        setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
+                        filters = arrayOf(InputFilter.LengthFilter(280)); maxLines = 3
+                    }
+                    form.addView(reason); form.addView(message); form.addView(duration)
+                    val submit = Button(context).apply { text = context.getString(R.string.access_submit) }
+                    form.addView(submit)
+                    val cancel = Button(context).apply {
+                        text = context.getString(R.string.access_cancel)
+                        setOnClickListener { content.removeView(form); requestButton.visibility = View.VISIBLE }
+                    }
+                    form.addView(cancel)
+                    content.addView(form, centeredParams())
+                    submit.setOnClickListener {
+                        submit.isEnabled = false; cancel.isEnabled = false
+                        scope.launch(Dispatchers.Main.immediate) {
+                            try {
+                                val response = ApiClient.api.requestAppAccess(AppAccessSubmission(packageName,
+                                    listOf("schoolwork", "teacher", "break", "other")[reason.selectedItemPosition],
+                                    message.text.toString(), listOf("10m", "30m", "1h", "day")[duration.selectedItemPosition]))
+                                if (response.isSuccessful && response.body()?.data?.status == "pending") {
+                                    status.text = context.getString(R.string.access_pending)
+                                    content.removeView(form)
+                                } else {
+                                    status.text = context.getString(if (response.code() == 429) R.string.access_cooldown else R.string.access_error)
+                                }
+                            } catch (cancelled: CancellationException) { throw cancelled
+                            } catch (_: Exception) { status.text = context.getString(R.string.access_error)
+                            } finally { submit.isEnabled = true; cancel.isEnabled = true }
+                        }
+                    }
+                }
+            }
+        }
         content.addView(Button(context).apply {
             text = context.getString(R.string.app_block_go_home)
             setOnClickListener {
@@ -121,10 +191,11 @@ internal class AppBlockOverlayController(
             title = context.getString(R.string.app_block_title)
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
         }
+        val viewport = ScrollView(context).apply { isFillViewport = true; addView(content) }
         runCatching {
-            windowManager.addView(content, params)
+            windowManager.addView(viewport, params)
         }.onSuccess {
-                root = content
+                root = viewport
                 shownPackage = packageName
                 shownReason = displayKey
                 content.requestFocus()

@@ -108,7 +108,7 @@ onForegroundMessage((payload) => {
   fcmToast.value = {
     title: payload.notification?.title ?? t('app.notification_title'),
     body: payload.notification?.body ?? '',
-    url: /^\/(alerts|system-alerts)\?incident=[0-9a-f-]{36}$/.test(payload.data?.url ?? '') ? payload.data?.url : undefined,
+    url: /^\/(?:(?:alerts|system-alerts)\?incident=[0-9a-f-]{36}|blocks\?tab=requests&request=[0-9a-f-]{36})$/.test(payload.data?.url ?? '') ? payload.data?.url : undefined,
   }
   toastTimer = setTimeout(() => { fcmToast.value = null }, 6000)
 })

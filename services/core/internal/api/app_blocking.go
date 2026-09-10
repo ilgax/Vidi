@@ -71,6 +71,7 @@ type AppBlockCurfew struct {
 }
 
 type AppBlockAppPolicy struct {
+	AllowAccessRequests bool            `json:"allow_access_requests"`
 	PackageName         string          `json:"package_name"`
 	AppLabel            *string         `json:"app_label,omitempty"`
 	AlwaysBlock         bool            `json:"always_block,omitempty"`
@@ -245,6 +246,11 @@ func validateAppBlockRuleRequest(body appBlockRuleRequest, now time.Time) (strin
 			return "", nil, fmt.Errorf("invalid app rule configuration")
 		}
 	}
+	if v, exists := config["allow_access_requests"]; exists {
+		if _, ok := v.(bool); !ok {
+			return "", nil, fmt.Errorf("allow_access_requests must be boolean")
+		}
+	}
 	if body.RuleType == appBlockAlways {
 		return packageName, config, nil
 	}
@@ -379,8 +385,11 @@ func appBlockPolicyForDevice(ctx context.Context, deviceID uuid.UUID) (*AppBlock
 		return nil, err
 	}
 	rows, err := dbForContext(ctx).Query(ctx,
-		`SELECT id, package_name, rule_type, mode, config, app_label, student_id, device_id
-		 FROM app_block_rules
+		`SELECT id, package_name, rule_type, mode,
+        CASE WHEN EXISTS(SELECT 1 FROM users creator WHERE creator.id=app_block_rules.created_by AND creator.role='dev')
+        THEN COALESCE(config,'{}'::jsonb) || '{"allow_access_requests":false}'::jsonb ELSE config END,
+        app_label, student_id, device_id
+         FROM app_block_rules
 		 WHERE created_by = $1
 		   AND platform = $4
 		   AND ((student_id IS NULL AND device_id IS NULL)
@@ -452,7 +461,16 @@ func resolveAppBlockPolicyForPlatform(revision int64, platform, timezone string,
 			continue
 		}
 		packageName := strings.SplitN(key, "\x00", 2)[0]
-		policy := byPackage[packageName]
+		policy, exists := byPackage[packageName]
+		if !exists {
+			policy.AllowAccessRequests = true
+		}
+		// A non-overridable applicable rule at any scope is a veto.
+		for _, rule := range records {
+			if rule.PackageName == packageName && rule.Mode == appBlockConfigured && rule.Config["allow_access_requests"] == false {
+				policy.AllowAccessRequests = false
+			}
+		}
 		policy.PackageName = packageName
 		if policy.AppLabel == nil && strings.TrimSpace(derefString(selected.AppLabel)) != "" {
 			label := strings.TrimSpace(*selected.AppLabel)

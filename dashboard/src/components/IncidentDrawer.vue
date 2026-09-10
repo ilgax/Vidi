@@ -10,6 +10,7 @@
         <div class="flex flex-wrap items-center gap-2"><span :class="detail.incident.severity === 'critical' ? 'badge-red' : detail.incident.severity === 'warning' ? 'badge-yellow' : 'badge-blue'">{{ $t('incidents.' + detail.incident.severity) }}</span><span>{{ $t('incidents.' + detail.incident.state) }}</span><span v-if="detail.incident.acknowledged" class="text-slate-500">{{ $t('incidents.acknowledged') }}</span><span v-if="detail.incident.suppressed" class="text-slate-500">{{ $t('incidents.suppressed') }}</span></div>
         <p class="text-sm text-slate-500">{{ description(detail.incident.type, !!detail.incident.interval, detail.incident.app_compliance?.display_name) }}</p>
         <div class="drawer-actions">
+          <RouterLink v-if="detail.incident.access_request_id" class="btn-primary" :to="{ path: '/blocks', query: { tab: 'requests', request: detail.incident.access_request_id } }">{{ $t('access.title') }}</RouterLink>
           <VpnRecoveryPanel v-if="!system && canRecover(detail.incident)" :device-id="detail.incident.device_id!" compact prominent />
           <button v-if="!detail.incident.acknowledged" class="btn-secondary" :disabled="busy" @click="acknowledge">{{ $t('incidents.acknowledge') }}</button>
         </div>

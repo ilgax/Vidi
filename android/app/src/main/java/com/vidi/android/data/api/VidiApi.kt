@@ -30,6 +30,12 @@ data class DevPortalAuthResponse(
 )
 
 interface VidiApi {
+    @POST("/api/mdm/app-access")
+    suspend fun requestAppAccess(@Body body: AppAccessSubmission): Response<DataResponse<AppAccessRequest>>
+
+    @GET("/api/mdm/app-access")
+    suspend fun appAccessState(@retrofit2.http.Query("package") packageName: String): Response<DataResponse<AppAccessState>>
+
     @POST("/api/mdm/enroll")
     suspend fun enroll(@Body body: EnrollRequestBody): Response<DataResponse<DeviceRead>>
 

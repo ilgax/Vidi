@@ -41,6 +41,7 @@ type IncidentObservation struct {
 }
 
 type Incident struct {
+	AccessRequestID   *uuid.UUID      `json:"access_request_id,omitempty"`
 	ID                uuid.UUID       `json:"id"`
 	Type              string          `json:"type"`
 	Audience          string          `json:"audience"`
@@ -111,12 +112,12 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 	if retiringVPN {
 		c.Stability = 0 // An authorized stop ends monitoring; it is not a recovered tunnel.
 	}
-	if o.DeviceID != nil && IsDevMode(*o.DeviceID) && !retiringCompliance {
+	if o.DeviceID != nil && IsDevMode(*o.DeviceID) && !retiringCompliance && o.Type != "app_access_request" {
 		return uuid.Nil, nil
 	}
 	if on, err := IsMaintenanceMode(ctx); err != nil {
 		return uuid.Nil, err
-	} else if on && !retiringCompliance {
+	} else if on && !retiringCompliance && o.Type != "app_access_request" {
 		return uuid.Nil, nil
 	}
 	if o.Component == "" {
@@ -152,7 +153,7 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return uuid.Nil, err
 		}
-		if !c.Tamper {
+		if !c.Tamper && o.Type != "app_access_request" {
 			var muted bool
 			err = dbForContext(ctx).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM incident_mutes m JOIN users s ON s.id=m.student_id AND s.created_by=m.user_id WHERE m.student_id=$1 AND m.until_at>$2)`, *o.StudentID, o.At).Scan(&muted)
 			if err != nil {

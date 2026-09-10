@@ -134,8 +134,15 @@ func dispatchIncidentPushes(ctx context.Context, send incidentPushSender) error 
 					return err
 				}
 				title, body := incidentPushText(locale, audience)
+				url := path + "?incident=" + id.String()
+				if kind == "app_access_request" {
+					title, body, url, err = accessPushText(ctx, tx, id, locale)
+					if err != nil {
+						return err
+					}
+				}
 				sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-				sendErr := send(sendCtx, target.token, title, body, map[string]string{"recipient_user_id": user.String(), "incident_id": id.String(), "incident_type": kind, "url": path + "?incident=" + id.String()}, id.String())
+				sendErr := send(sendCtx, target.token, title, body, map[string]string{"recipient_user_id": user.String(), "incident_id": id.String(), "incident_type": kind, "url": url}, id.String())
 				cancel()
 				if sendErr != nil {
 					code := fcm.ClassifyIncidentSendError(sendErr)
