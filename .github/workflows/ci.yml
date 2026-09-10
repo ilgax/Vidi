@@ -402,8 +402,6 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-    env:
-      VIDI_TEST_POSTGRES_URL: postgres://vidi_test:vidi_test_password@127.0.0.1:${{ job.services.lifecycle-postgres.ports[5432] }}/vidi_test
     steps:
       - uses: actions/checkout@v6
         with:
@@ -414,6 +412,8 @@ jobs:
       - name: Install dependencies and admin tooling
         run: python -m pip install -r requirements-dev.txt ruff==0.16.0 mypy sqlalchemy[mypy]
       - name: Test, lint, and typecheck Admin
+        env:
+          VIDI_TEST_POSTGRES_URL: postgres://vidi_test:vidi_test_password@127.0.0.1:${{ job.services.lifecycle-postgres.ports['5432'] }}/vidi_test
         run: |
           python -m pytest tests/ -v --cov=app --cov-report=term
           ruff check .
