@@ -353,6 +353,30 @@ create_snapshot() {
     log info complete "snapshot stored: $rolling_key"
 }
 
+created_snapshot_report() {
+    # Only called after physical verification, signing and both remote round trips.
+    local key completed
+    completed=$(sed -n '1p' "$LAST_SUCCESS_FILE")
+    key=$(sed -n '2p' "$LAST_SUCCESS_FILE")
+    jq -ce --arg key "$key" --argjson completed "$completed" '
+      {format:1, snapshot_key:$key, snapshot_created_at:.created_at, completed_at:$completed,
+       release:.release, schema:{alembic:.schema.alembic, nanomdm:.schema.nanomdm},
+       physical_backup_checks:"passed", ciphertext_checks:"passed", signature_checks:"passed"}
+    ' "$CURRENT_TEMP/payload/manifest.json"
+}
+
+create_command() {
+    case "$*" in
+        '') create_snapshot ;;
+        --report-json)
+            # Keep progress, PostgreSQL output and signing output out of the receipt.
+            create_snapshot >&2
+            created_snapshot_report
+            ;;
+        *) die "usage: backupctl create [--report-json]" ;;
+    esac
+}
+
 expected_checksum_from_name() {
     local name=${1##*/}
     if [[ "$name" =~ -sha256_([a-f0-9]{64})\.tar\.age$ ]]; then
@@ -574,10 +598,11 @@ verify_restored_data() {
 }
 
 verify_restored_snapshot() {
-    local output_dir=${BACKUP_RECOVERY_OUTPUT_DIR:-/restore-output}
+    local output_dir=${BACKUP_RECOVERY_OUTPUT_DIR:-/restore-output} report_json=0
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --output-dir) output_dir=${2:?missing output directory}; shift 2 ;;
+            --report-json) report_json=1; shift ;;
             *) die "unknown verify-restored option: $1"; return 1 ;;
         esac
     done
@@ -586,7 +611,43 @@ verify_restored_snapshot() {
     ping_monitor /start
     verify_restored_data "$output_dir"
     ping_monitor
-    log info verify "isolated whole-cluster restore verification completed"
+    if [ "$report_json" = 1 ]; then
+        verification_report "$output_dir"
+    else
+        log info verify "isolated whole-cluster restore verification completed"
+    fi
+}
+
+verification_report() {
+    local output_dir=$1 key
+    key=$(cat "$output_dir/snapshot-key")
+    jq -ce --arg key "$key" '
+      def metadata: if type == "string" and test("^[A-Za-z0-9_.:+-]{1,100}$") then . else null end;
+      if ($key | test("^(rolling|monthly)/[0-9]{4}/[0-9]{2}/vidi-[A-Za-z0-9_.-]+-sha256_[a-f0-9]{64}\\.tar\\.age$")) then
+        {snapshot_key:$key, snapshot_created_at:(.created_at | metadata), release:(.release | metadata),
+         schema:{alembic:(.schema.alembic | metadata), nanomdm:(.schema.nanomdm | metadata)}, database_checks:"passed"}
+      else error("Invalid snapshot identity") end' "$output_dir/manifest.json"
+}
+
+snapshot_inventory() {
+    require_command jq
+    require_command rclone
+    configure_rclone
+    local remote listing completed=0 key=""
+    remote=$(remote_root)
+    listing=$(rclone lsjson "$remote" --recursive --files-only --max-depth 4) || return 1
+    if [ -s "$LAST_SUCCESS_FILE" ]; then
+        completed=$(sed -n '1p' "$LAST_SUCCESS_FILE")
+        key=$(sed -n '2p' "$LAST_SUCCESS_FILE")
+    fi
+    [[ "$completed" =~ ^[0-9]+$ ]] || completed=0
+    if [ "$completed" -gt "$(date -u +%s)" ]; then completed=0; key=""; fi
+    jq -c --argjson completed "$completed" --arg latest "$key" '
+      . as $all | [.[] | select(.Path | test("^(rolling|monthly)/[0-9]{4}/[0-9]{2}/vidi-[A-Za-z0-9_.-]+-sha256_[a-f0-9]{64}\\.tar\\.age$")) |
+        . as $item | {key:.Path, bytes:.Size, signature_present:any($all[]; .Path == ($item.Path + ".minisig")),
+        ciphertext_sha256:(.Path | capture("sha256_(?<hash>[a-f0-9]{64})").hash)}] | sort_by(.key) | reverse |
+      {snapshots:.[0:100], truncated:(length > 100), latest_upload:{completed_at:$completed, key:$latest},
+       signature_status:"Listed signatures require verification before recovery"}' <<<"$listing"
 }
 
 check_freshness() {
@@ -619,10 +680,11 @@ check_freshness() {
 usage() {
     cat <<EOF
 Usage:
-  $PROGRAM create
+  $PROGRAM create [--report-json]
   $PROGRAM restore [--snapshot latest|ID|KEY] [--force-nonempty] [--output-dir PATH] [--postgres-data-dir PATH]
-  $PROGRAM verify-restored [--output-dir PATH]
+  $PROGRAM verify-restored [--output-dir PATH] [--report-json]
   $PROGRAM freshness [MAX_AGE_SECONDS]
+  $PROGRAM inventory
 EOF
 }
 
@@ -632,10 +694,11 @@ main() {
     shift || true
     trap on_exit EXIT
     case "$command" in
-        create) create_snapshot "$@" ;;
+        create) create_command "$@" ;;
         restore) restore_snapshot "$@" ;;
         verify-restored) verify_restored_snapshot "$@" ;;
         freshness) check_freshness "$@" ;;
+        inventory) snapshot_inventory "$@" ;;
         help|-h|--help) usage ;;
         *) usage >&2; die "unknown command: $command" ;;
     esac

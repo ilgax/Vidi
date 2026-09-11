@@ -131,4 +131,21 @@ if check_freshness 25200 >/dev/null 2>&1; then
     fail "accepted future-dated backup success marker"
 fi
 
+export R2_BUCKET_NAME=inventory-test R2_ACCESS_KEY_ID=test R2_SECRET_ACCESS_KEY=test R2_ENDPOINT=https://objects.invalid
+export BACKUP_R2_PREFIX=inventory-prefix
+rclone() {
+    [[ $1 == lsjson && $2 == vidir2:inventory-test/inventory-prefix ]] || return 1
+    jq -nc --arg hash "$checksum" '[
+      {Path:("rolling/2026/09/vidi-snapshot-sha256_"+$hash+".tar.age"),Size:1234},
+      {Path:("rolling/2026/09/vidi-snapshot-sha256_"+$hash+".tar.age.minisig"),Size:128},
+      {Path:"private-unrelated-file",Size:12}]'
+}
+snapshot_inventory | jq -e '.snapshots | length == 1' >/dev/null || fail 'inventory included unrelated objects'
+snapshot_inventory | jq -e '.snapshots[0] | .signature_present == true and .bytes == 1234' >/dev/null || fail 'inventory signature metadata incorrect'
+snapshot_inventory | jq -e '.latest_upload.completed_at == 0' >/dev/null || fail 'inventory accepted a future upload timestamp'
+printf 'rolling/2026/09/vidi-snapshot-sha256_%s.tar.age' "$checksum" > "$restore_dir/snapshot-key"
+printf '{"created_at":"2026-09-11T00:00:00Z","release":"v1.4.2","schema":{"alembic":"revision","nanomdm":"1"},"password":"private-test"}' > "$restore_dir/manifest.json"
+verification_report "$restore_dir" | jq -e '.database_checks == "passed" and (has("password") | not)' >/dev/null || fail 'verification report includes private data'
+printf 'invalid-key' > "$restore_dir/snapshot-key"
+if verification_report "$restore_dir" >/dev/null 2>&1; then fail 'verification report accepted invalid snapshot identity'; fi
 printf 'backupctl unit checks complete\n'

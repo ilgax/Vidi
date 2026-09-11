@@ -32,7 +32,7 @@ func Init() error {
 	if err != nil {
 		return err
 	}
-	Pool = pool
+	Pool = &ScopedPool{Pool: pool}
 	if err := MigrateSchema(context.Background()); err != nil {
 		pool.Close()
 		return fmt.Errorf("migrate application schema: %w", err)
@@ -93,7 +93,7 @@ func poolConfig(envName, maxConnsEnv string, defaultMax int32, applicationName s
 	return config, nil
 }
 
-func connect(envName, maxConnsEnv string, defaultMax int32, applicationName string) (DB, error) {
+func connect(envName, maxConnsEnv string, defaultMax int32, applicationName string) (*pgxpool.Pool, error) {
 	config, err := poolConfig(envName, maxConnsEnv, defaultMax, applicationName)
 	if err != nil {
 		return nil, err

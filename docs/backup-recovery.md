@@ -49,7 +49,7 @@ The **Back up now** action creates a new recovery point only. Restore is intenti
 
 ## Weekly verifier
 
-The verifier is a separate trusted host with read-only R2 credentials, the age identity, and only the Minisign public key.
+The verifier is a separate trusted host with read-only R2 credentials, the age identity, and only the Minisign public key. Install `jq` alongside Docker during initial provisioning.
 
 1. Copy `docs/backup-verifier.env.example` to `/etc/vidi/backup-verifier.env` and fill the read-only R2 values plus `BACKUP_VERIFY_PING_URL`.
 2. Install `/etc/vidi/backup-age.identity` mode `0600` and `/etc/vidi/backup-signing.pub` mode `0644` after checking its fingerprint.
@@ -58,6 +58,14 @@ The verifier is a separate trusted host with read-only R2 credentials, the age i
 5. Enable the timer with `systemctl enable --now vidi-backup-verify.timer`.
 
 The verifier downloads the newest signed object, authenticates it before age decryption, checks the signed manifest against the R2 key, validates payload checksums, runs `pg_verifybackup`, boots the restored whole cluster in an isolated TimescaleDB/PostgreSQL 16 container, checks both schema markers and critical tables, and validates foreign-key state. Its disposable volume is removed after every run.
+
+Each run atomically records a non-secret receipt under `/var/lib/vidi-backup-verifier`.
+The latest attempt and last successful restore are retained separately, including
+the exact snapshot key, schema markers, release, timestamps and failure stage.
+The Operations executor reports these receipts without reading the decryption
+identity or restored environment. The Backups view in the recovery console distinguishes
+upload verification from this isolated restore evidence; failed, interrupted,
+missing and overdue weekly verifications trigger independent monitoring.
 
 ## Replacement-VM recovery runbook
 

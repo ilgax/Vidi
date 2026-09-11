@@ -4,7 +4,7 @@ import { useAuthStore } from './stores/auth'
 export const sessionGuard: NavigationGuard = async (to) => {
   const auth = useAuthStore()
   // This page contains no account data and must remain reachable during an outage.
-  if (to.path === '/session-unavailable') return
+  if (to.path === '/session-unavailable' || to.path === '/recovery') return
 
   if (auth.token && !auth.user) {
     try {

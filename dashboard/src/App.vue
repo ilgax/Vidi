@@ -52,19 +52,25 @@ import ConfirmModal from './components/ConfirmModal.vue'
 
 const auth = useAuthStore()
 const wsStore = useWsStore()
+const ownershipRevision = ref(0)
+function ownershipChanged() { ownershipRevision.value++; fcmToast.value = null; wsStore.resetPendingCount() }
+wsStore.on('student_transferred', ownershipChanged)
+onUnmounted(() => wsStore.off('student_transferred', ownershipChanged))
 const route = useRoute()
+const recoveryRoute = computed(() => route.path === '/recovery' || (!route.name && window.location.pathname === '/recovery'))
 const {t, locale} = useI18n()
 watch(locale, value => { document.documentElement.lang = value }, { immediate: true })
-watch(() => [locale.value, auth.user?.id], async () => { if (auth.user) { try { await api.put('/teacher/incidents/locale', {locale:locale.value}) } catch { /* Older Core may still be rolling out. */ } } }, {immediate:true})
+watch(() => [locale.value, auth.user?.id, recoveryRoute.value], async () => { if (auth.user && !recoveryRoute.value) { try { await api.put('/teacher/incidents/locale', {locale:locale.value}) } catch { /* Older Core may still be rolling out. */ } } }, {immediate:true})
 
 function handleTokenRefreshed(event: Event): void {
   auth.setToken((event as CustomEvent<string>).detail)
 }
 
 watch(
-  () => auth.token,
-  (token) => {
-    if (token) wsStore.connect(token)
+  () => [auth.token, recoveryRoute.value] as const,
+  ([token, recovery]) => {
+    if (recovery) wsStore.disconnect()
+    else if (token) wsStore.connect(token)
   },
   { immediate: true },
 )
@@ -102,6 +108,7 @@ const fcmToast = ref<{ title: string; body: string; url?:string } | null>(null)
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 
 onForegroundMessage((payload) => {
+  if (recoveryRoute.value) return
   const recipientUserID = payload.data?.recipient_user_id
   if (!shouldDisplayForegroundNotification(auth.user?.id ?? null, recipientUserID)) return
   if (toastTimer) clearTimeout(toastTimer)
@@ -121,7 +128,7 @@ const routerViewKey = computed(() => {
   const identity = route.path === '/impersonate'
     ? auth.user?.id
     : auth.impersonateUser?.id ?? auth.user?.id
-  return `${identity}:${route.path}`
+  return `${identity}:${route.path}:${ownershipRevision.value}`
 })
 const impersonateName = computed(() => {
   const u = auth.impersonateUser

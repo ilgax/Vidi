@@ -1053,6 +1053,25 @@ def test_scheduled_backup_verification_resolves_a_pinned_tag_before_compose():
             encoding="utf-8",
         )
         fake_docker.chmod(0o755)
+        # This contract isolates image-tag propagation. Real jq parsing and
+        # success/failure receipts are exercised by verifier-report-rehearsal.sh.
+        fake_jq = fake_bin / "jq"
+        fake_jq.write_text(
+            '#!/usr/bin/env bash\nprintf \'{"database_checks":"passed"}\\n\'\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        fake_jq.chmod(0o755)
+        if os.name == "nt":
+            # MSYS chmod cannot model Linux ownership in the Windows sandbox.
+            # Keep fixture creation local; Linux permission handling stays in
+            # the actual verifier shell rehearsal.
+            fake_install = fake_bin / "install"
+            fake_install.write_text(
+                '#!/usr/bin/env bash\n[[ "$1 $2 $3" == "-d -m 700" ]] || exit 1\nmkdir -p -- "$4"\n',
+                encoding="utf-8", newline="\n",
+            )
+            fake_install.chmod(0o755)
         env = os.environ.copy()
         env.update(
             {
@@ -1060,19 +1079,22 @@ def test_scheduled_backup_verification_resolves_a_pinned_tag_before_compose():
                 "FAKE_DOCKER_LOG": str(log_file),
                 "VIDI_DEPLOYMENT_ENV_FILE": str(tag_file),
                 "BACKUP_VERIFY_COMPOSE_FILE": str(compose_file),
+                "BACKUP_VERIFY_STATE_DIR": str(temp / "verifier-state"),
             }
         )
         bash_command = ["bash", str(BACKUP_VERIFY_SCRIPT)]
         if os.name == "nt":
             # Use Git Bash explicitly: Windows otherwise finds the WSL launcher
-            # before PATH. Convert only the disposable fake-bin path for MSYS.
+            # before PATH. Convert disposable fixture paths for MSYS.
             git_bash = Path(os.environ["ProgramFiles"]) / "Git/bin/bash.exe"
             bash_command = [
                 str(git_bash),
                 "-c",
                 (
                     'export PATH="/usr/bin:/bin:$PATH"; '
-                    'export PATH="$(cygpath -u "$1"):$PATH"; exec bash "$2"'
+                    'export PATH="$(cygpath -u "$1"):$PATH"; '
+                    'export BACKUP_VERIFY_STATE_DIR="$(cygpath -u "$BACKUP_VERIFY_STATE_DIR")"; '
+                    'exec bash "$2"'
                 ),
                 "--",
                 str(fake_bin),

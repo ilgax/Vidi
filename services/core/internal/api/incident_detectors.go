@@ -79,6 +79,9 @@ func StartIncidentWorker(ctx context.Context) {
 		defer ticker.Stop()
 		for {
 			runCtx, cancel := context.WithTimeout(ctx, 55*time.Second)
+			if err := ReconcileStudentTransfers(runCtx); err != nil {
+				slog.Error("student transfer reconciliation failed", "err", err)
+			}
 			if err := ExpireAppAccess(runCtx); err != nil {
 				slog.Error("app access expiry failed", "err", err)
 			}

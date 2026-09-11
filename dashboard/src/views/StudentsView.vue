@@ -21,6 +21,7 @@
         <option value="ungrouped">{{ groupCopy.ungrouped }}</option>
         <option v-for="group in groups" :key="group.id" :value="group.id">{{ group.name }}</option>
       </select>
+      <select v-if="isDev" v-model="ownerFilter" class="input w-full sm:w-52" :aria-label="ownerCopy.owner"><option value="">{{ ownerCopy.all }}</option><option v-for="owner in owners" :key="owner.id" :value="owner.id">{{ displayName(owner) }}</option></select>
     </div>
 
     <div v-if="loading" class="space-y-3">
@@ -36,6 +37,7 @@
           <thead class="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-slate-700/50">
             <tr>
               <th class="px-5 py-3">{{ $t('students.columns.name') }}</th>
+              <th v-if="isDev" class="px-5 py-3">{{ ownerCopy.owner }}</th>
               <th class="px-5 py-3">{{ groupCopy.groups }}</th>
               <th class="px-5 py-3 w-32">{{ $t('students.columns.status') }}</th>
               <th class="px-5 py-3 text-right w-24">{{ $t('students.columns.actions') }}</th>
@@ -48,6 +50,7 @@
                   <span class="student-avatar">{{ displayName(s).split(' ').map(part => part[0]).slice(0, 2).join('') }}</span>{{ displayName(s) }}
                 </RouterLink>
               </td>
+              <td v-if="isDev" class="px-5 py-3">{{ ownerName(s.created_by) }}</td>
               <td class="px-5 py-3">
                 <div v-if="groupsForStudent(s.id).length" class="flex flex-wrap gap-1.5">
                   <span v-for="group in groupsForStudent(s.id)" :key="group.id" class="badge-gray">{{ group.name }}</span>
@@ -142,7 +145,8 @@ import OverflowMenu from '../components/OverflowMenu.vue'
 import UiIcon from '../components/UiIcon.vue'
 import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { useAuthStore } from '../stores/auth'
 import api from '../api'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
@@ -152,6 +156,7 @@ interface Student {
   name: string | null
   surname: string | null
   is_active: boolean
+  created_by: string | null
 }
 
 interface StudentGroup {
@@ -162,6 +167,13 @@ interface StudentGroup {
 
 const PAGE_SIZE = 15
 const router = useRouter()
+const route = useRoute()
+const auth = useAuthStore()
+const isDev = computed(() => auth.user?.role === 'dev' && !auth.impersonateUser)
+const owners = ref<{ id: string; name: string | null; surname: string | null }[]>([])
+const ownerFilter = computed({ get: () => typeof route.query.teacher === 'string' ? route.query.teacher : '', set: teacher => { void router.replace({ query: { ...route.query, teacher: teacher || undefined } }) } })
+const ownerCopy = computed(() => locale.value === 'tr' ? { owner: 'Sorumlu', all: 'Tüm sorumlular', unknown: 'Bilinmiyor' } : { owner: 'Owner', all: 'All owners', unknown: 'Unknown' })
+function ownerName(id: string | null) { const owner = owners.value.find(item => item.id === id); return owner ? displayName(owner) : ownerCopy.value.unknown }
 const students = ref<Student[]>([])
 const groups = ref<StudentGroup[]>([])
 const search = ref('')
@@ -190,6 +202,7 @@ function groupsForStudent(studentId: string): StudentGroup[] {
 const filtered = computed(() => {
   const q = search.value.trim().toLowerCase()
   return students.value.filter(student => {
+    if (isDev.value && ownerFilter.value && student.created_by !== ownerFilter.value) return false
     if (q && !displayName(student).toLowerCase().includes(q)) return false
     if (groupFilter.value === 'ungrouped') return groupsForStudent(student.id).length === 0
     if (groupFilter.value !== 'all') {
@@ -204,9 +217,9 @@ const paged = computed(() => {
   return filtered.value.slice(start, start + PAGE_SIZE)
 })
 
-watch([search, groupFilter], () => { page.value = 0 })
+watch([search, groupFilter, ownerFilter], () => { page.value = 0 })
 
-function displayName(s: Student): string {
+function displayName(s: { name: string | null; surname: string | null }): string {
   if (s.name && s.surname) return `${s.name} ${s.surname}`
   if (s.name) return s.name
   if (s.surname) return s.surname
@@ -227,12 +240,14 @@ const groupSaving = ref(false)
 async function load() {
   loading.value = true
   try {
-    const [studentResponse, groupResponse] = await Promise.all([
+    const [studentResponse, groupResponse, teacherResponse] = await Promise.all([
       api.get('/teacher/students'),
       api.get('/teacher/student-groups'),
+      isDev.value ? api.get('/dev/teachers', { _skipImpersonate: true }) : Promise.resolve(null),
     ])
     students.value = studentResponse.data.data
     groups.value = groupResponse.data.data
+    if (teacherResponse) owners.value = [...teacherResponse.data.data, ...(auth.user ? [auth.user] : [])]
   } catch (e: any) {
     toast.add(t('students.script.err_load'))
   } finally {

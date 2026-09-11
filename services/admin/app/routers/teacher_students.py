@@ -99,9 +99,9 @@ async def list_students(
     teacher: Annotated[User, Depends(require_teacher)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[list[UserRead]]:
-    query = select(User).where(User.role == "student", User.is_active == True)
+    query = select(User).where(User.role == "student")
     if teacher.role != "dev":
-        query = query.where(User.created_by == teacher.id)
+        query = query.where(User.created_by == teacher.id, User.is_active == True)
     result = await session.execute(query)
     students = result.scalars().all()
     return DataResponse(data=[UserRead.model_validate(s) for s in students])

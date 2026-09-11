@@ -48,3 +48,9 @@ Configuration templates: [application](.env.example),
 Data provenance is documented beside the
 [DNS category manifest](../services/dns/data/README.md) and
 [NanoMDM integration fixture](../services/core/internal/api/testdata/README.md).
+
+## Proposed work
+
+[Developer dashboard operations plan](dev-operations-plan.md): scope and acceptance
+criteria for operating and recovering Vidi without routine server logins. This is
+a proposal, not a description of currently available controls.

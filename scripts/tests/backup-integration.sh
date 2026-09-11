@@ -71,7 +71,8 @@ export BACKUP_SNAPSHOT_ID=integration-first
 backupctl create
 export BACKUP_NOW_UTC=2026-07-05T06:15:00Z
 export BACKUP_SNAPSHOT_ID=integration-second
-backupctl create
+backupctl create --report-json >/tmp/created-snapshot.json
+jq -e '.format == 1 and .release == "integration-test" and .physical_backup_checks == "passed" and .ciphertext_checks == "passed" and .signature_checks == "passed" and (.snapshot_key | contains("vidi-integration-second-sha256_"))' /tmp/created-snapshot.json >/dev/null
 
 rolling_count=$(rclone lsf "vidir2:${R2_BUCKET_NAME}/${BACKUP_R2_PREFIX}/rolling/2026/07" --files-only | wc -l)
 monthly_count=$(rclone lsf "vidir2:${R2_BUCKET_NAME}/${BACKUP_R2_PREFIX}/monthly/2026/07" --files-only | wc -l)
@@ -86,7 +87,9 @@ restored_server_running=1
 wait_for_sql 127.0.0.1 55432 "$POSTGRES_USER" "$POSTGRES_PASSWORD" "$POSTGRES_DB" 'SELECT 1'
 export RESTORE_POSTGRES_HOST=127.0.0.1
 export RESTORE_POSTGRES_PORT=55432
-backupctl verify-restored --output-dir /tmp/restore-latest
+backupctl verify-restored --output-dir /tmp/restore-latest --report-json > /tmp/verification-report.json
+jq -e '.database_checks == "passed" and .release == "integration-test" and (.snapshot_key | contains("vidi-integration-second-sha256_"))' /tmp/verification-report.json >/dev/null
+backupctl inventory | jq -e '(.snapshots | length == 3) and all(.snapshots[]; .signature_present == true)' >/dev/null
 
 PGPASSWORD=$POSTGRES_PASSWORD psql \
     --host "$RESTORE_POSTGRES_HOST" --port "$RESTORE_POSTGRES_PORT" \
@@ -166,11 +169,12 @@ export BACKUP_STATE_DIR=/tmp/interrupted-state
 export BACKUP_LAST_SUCCESS_FILE=/tmp/interrupted-state/last-success
 export BACKUP_NOW_UTC=2026-07-05T12:15:00Z
 export BACKUP_SNAPSHOT_ID=integration-interrupted
-if backupctl create >/tmp/interrupted.log 2>&1; then
+if backupctl create --report-json >/tmp/interrupted-report.json 2>/tmp/interrupted.log; then
     printf 'create accepted interrupted upload\n' >&2
     exit 1
 fi
 [ ! -e "$BACKUP_LAST_SUCCESS_FILE" ]
+[ ! -s /tmp/interrupted-report.json ]
 export R2_ENDPOINT=$old_endpoint
 export RCLONE_TIMEOUT=$old_rclone_timeout
 export RCLONE_CONTIMEOUT=$old_rclone_contimeout

@@ -7,6 +7,10 @@ repo_root=${VIDI_ROOT:-/opt/vidi}
 backup_work_host=${BACKUP_WORK_HOST_DIR:-/var/lib/vidi-backup-work}
 cd "$repo_root"
 
+# shellcheck source=operations-lock.sh
+# shellcheck disable=SC1091
+source "$repo_root/deploy/operations-lock.sh"
+
 if [[ ! -s .deploy/image-tag.env ]]; then
   echo "Missing immutable deployed image tag: $repo_root/.deploy/image-tag.env" >&2
   exit 66

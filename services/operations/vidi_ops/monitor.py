@@ -1,0 +1,223 @@
+"""Independent probes and durable notification state, without Core/FCM/PostgreSQL."""
+
+import ipaddress
+import json
+import socket
+from urllib.parse import urlsplit
+
+import httpx
+
+from .contracts import canonical
+
+
+def public_url(value, *, resolve=False):
+    parts = urlsplit(value)
+    if (
+        parts.scheme != "https"
+        or not parts.hostname
+        or parts.username
+        or parts.password
+        or parts.fragment
+        or parts.port not in (None, 443)
+        or len(value) > 2000
+    ):
+        raise ValueError("Expected a public HTTPS endpoint")
+    if resolve:
+        addresses = socket.getaddrinfo(parts.hostname, 443, type=socket.SOCK_STREAM)
+        if not addresses or any(
+            not ipaddress.ip_address(item[4][0]).is_global for item in addresses
+        ):
+            raise ValueError("Endpoint must resolve to public addresses")
+    return value
+
+
+def validate_probes(probes):
+    if not isinstance(probes, list) or len(probes) > 5:
+        raise ValueError("Configure at most five public probes")
+    result = []
+    for probe in probes:
+        if (
+            not isinstance(probe, dict)
+            or set(probe) != {"name", "url"}
+            or not isinstance(probe["name"], str)
+            or not 1 <= len(probe["name"]) <= 80
+        ):
+            raise ValueError("Invalid public probe")
+        result.append({"name": probe["name"], "url": public_url(probe["url"])})
+        if urlsplit(probe["url"]).query:
+            raise ValueError("Health endpoints cannot contain query credentials")
+    return result
+
+
+class Monitor:
+    def __init__(self, store, vault, client=None, resolve=True):
+        self.store, self.vault = store, vault
+        self.client = client or httpx.Client(
+            timeout=8, follow_redirects=False, trust_env=False
+        )
+        self.resolve = resolve
+
+    def status(self):
+        with self.store.connect() as connection:
+            return [
+                {**dict(row), "details": json.loads(row["details"])}
+                for row in connection.execute("SELECT * FROM monitor_state ORDER BY id")
+            ]
+
+    def record(self, key, status, details):
+        now = self.store.clock()
+        with self.store.connect() as connection:
+            old = connection.execute(
+                "SELECT * FROM monitor_state WHERE id=?", (key,)
+            ).fetchone()
+            changed = now if not old or old["status"] != status else old["changed"]
+            connection.execute(
+                "INSERT INTO monitor_state(id,status,observed,changed,details) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,observed=excluded.observed,changed=excluded.changed,details=excluded.details",
+                (key, status, now, changed, canonical(details)),
+            )
+            if old and old["status"] != status:
+                self.store.audit(connection, "monitor", "health." + status, key)
+
+    def once(self):
+        self.store.maintain()
+        for host in self.store.hosts():
+            if not host["active"]:
+                self.record("host:" + host["id"], "retired", {"name": host["name"]})
+                continue
+            observation = host["observation"]
+            issues = []
+            if not host["online"]:
+                issues.append("executor_heartbeat_missing")
+            elif not 0 <= self.store.clock() - observation.get("observed_at", 0) <= 120:
+                issues.append("resource_observation_stale")
+            else:
+                disk = observation.get("disk", {})
+                if disk.get("total") and disk.get("free", 0) / disk["total"] < 0.1:
+                    issues.append("disk_pressure")
+                if observation.get("recovery_required"):
+                    issues.append("deployment_recovery_required")
+                if host["role"] == "verifier":
+                    verification = observation.get("backup_verification") or {}
+                    latest = verification.get("latest") or {}
+                    success = verification.get("last_success") or {}
+                    if not verification.get("available"):
+                        issues.append("backup_verification_unavailable")
+                    elif latest.get("status") == "failed":
+                        issues.append("backup_verification_failed")
+                    elif (
+                        latest.get("status") == "running"
+                        and self.store.clock() - latest.get("started_at", 0) > 4 * 3600
+                    ):
+                        issues.append("backup_verification_interrupted")
+                    # The existing verifier schedule is weekly, with a one-day grace.
+                    if (
+                        not success.get("completed_at")
+                        or not 0
+                        <= self.store.clock() - (success.get("completed_at") or 0)
+                        <= 8 * 86400
+                    ):
+                        issues.append("backup_verification_stale")
+                if host["role"] == "production":
+                    if (
+                        observation.get("service_probe") != "ok"
+                        or len(observation.get("services", [])) < 6
+                    ):
+                        issues.append("service_observation_unavailable")
+                    for service in observation.get("services", []):
+                        if (
+                            service.get("State") != "running"
+                            or service.get("Health") == "unhealthy"
+                        ):
+                            issues.append("service_failed:" + service["Service"])
+                for timer in observation.get("timers", []):
+                    if not timer["available"] or "ActiveState=active" not in timer.get(
+                        "status", ""
+                    ):
+                        issues.append("timer_inactive:" + timer["name"])
+            self.record(
+                "host:" + host["id"],
+                "attention" if issues else "healthy",
+                {"name": host["name"], "issues": issues},
+            )
+        configured = json.loads(self.vault.get("public_probes") or "[]")
+        current = set()
+        for number, probe in enumerate(configured):
+            key = "probe:" + str(number)
+            current.add(key)
+            try:
+                public_url(probe["url"], resolve=self.resolve)
+                # Never retain response bodies, cookies, redirects or signed URLs.
+                with self.client.stream("GET", probe["url"]) as response:
+                    status = "healthy" if response.status_code == 200 else "attention"
+                    details = {
+                        "name": probe["name"],
+                        "http_status": response.status_code,
+                    }
+            except (ValueError, OSError, httpx.HTTPError):
+                status, details = (
+                    "attention",
+                    {"name": probe["name"], "failure": "public_probe_unavailable"},
+                )
+            self.record(key, status, details)
+        with self.store.connect() as connection:
+            for row in connection.execute(
+                "SELECT id FROM monitor_state WHERE id LIKE 'probe:%'"
+            ).fetchall():
+                if row["id"] not in current:
+                    connection.execute(
+                        "DELETE FROM monitor_state WHERE id=?", (row["id"],)
+                    )
+        self.notify()
+
+    def notify(self):
+        endpoint = self.vault.get("outage_webhook")
+        if not endpoint:
+            return
+        attempted = 0
+        for item in self.status():
+            if (
+                item["status"] == "retired"
+                or item["status"] == item["notified_status"]
+                or (item["status"] == "healthy" and item["notified_status"] is None)
+            ):
+                continue
+            # Debounce both failures and recovery; leave unchanged state quiet.
+            now = self.store.clock()
+            if now - item["changed"] < 60 or (
+                item["notified"] and now - item["notified"] < 300
+            ):
+                continue
+            succeeded = False
+            if attempted >= 5:
+                break
+            attempted += 1
+            try:
+                public_url(endpoint, resolve=self.resolve)
+                with self.client.stream(
+                    "POST",
+                    endpoint,
+                    json={
+                        "source": "vidi-operations",
+                        "id": item["id"],
+                        "status": item["status"],
+                        "changed_at": item["changed"],
+                        "details": item["details"],
+                    },
+                ) as response:
+                    succeeded = 200 <= response.status_code < 300
+            except (ValueError, OSError, httpx.HTTPError):
+                pass
+            with self.store.connect() as connection:
+                connection.execute(
+                    "UPDATE monitor_state SET notified=?,notified_status=CASE WHEN ? THEN status ELSE notified_status END WHERE id=?",
+                    (now, succeeded, item["id"]),
+                )
+                self.store.audit(
+                    connection,
+                    "monitor",
+                    "notification.accepted" if succeeded else "notification.failed",
+                    item["id"],
+                )
+
+    def close(self):
+        self.client.close()

@@ -8,6 +8,10 @@ release="${1:?usage: deploy.sh vX.Y.Z}"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$repo_root"
 
+# shellcheck source=../operations-lock.sh
+# shellcheck disable=SC1091
+source "$repo_root/deploy/operations-lock.sh"
+
 if [[ ! "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "Release must be a v-prefixed MAJOR.MINOR.PATCH tag, got: $release" >&2
   exit 64
@@ -19,7 +23,17 @@ if [[ ! -f .env ]]; then
 fi
 
 mkdir -p .deploy
-exec 9>.deploy/production-deploy.lock
+if [[ -n ${VIDI_DEPLOYMENT_LOCK_FD:-} ]]; then
+  if [[ ! "$VIDI_DEPLOYMENT_LOCK_FD" =~ ^[0-9]+$ ]] ||
+     [[ ! /proc/$$/fd/$VIDI_DEPLOYMENT_LOCK_FD -ef .deploy/production-deploy.lock ]]; then
+    echo "Invalid inherited deployment lock" >&2
+    exit 64
+  fi
+  # The bundle activator owns this same open file description through cutover.
+  exec 9>&"$VIDI_DEPLOYMENT_LOCK_FD"
+else
+  exec 9>.deploy/production-deploy.lock
+fi
 if ! flock -n 9; then
   echo "Another deployment is already running" >&2
   exit 75
@@ -100,6 +114,51 @@ persist_db_revision() {
   umask 077
   printf '%s\n' "$revision" >"$temp_file"
   mv -f "$temp_file" "$revision_file"
+}
+
+fresh_backup_gate() {
+  local work_dir=${BACKUP_WORK_HOST_DIR:-/var/lib/vidi-backup-work}
+  local started
+  if [[ -z "$previous_release" ]]; then
+    # A missing release marker must not bypass protection for an existing database.
+    # Initial provisioning has an empty application database and no NanoMDM DB yet.
+    local empty
+    # These variables are expanded inside the PostgreSQL container.
+    # shellcheck disable=SC2016
+    empty=$(compose exec -T postgres sh -c 'psql --tuples-only --no-align --username="$POSTGRES_USER" --dbname="$POSTGRES_DB"' <<'SQL'
+SELECT NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+ WHERE c.relkind IN ('r','p') AND n.nspname NOT IN ('pg_catalog','information_schema')
+ AND n.nspname NOT LIKE 'pg_toast%')
+ AND NOT EXISTS (SELECT 1 FROM pg_database WHERE NOT datistemplate
+ AND datname NOT IN (current_database(), 'postgres'));
+SQL
+    )
+    if [[ "$empty" != t ]]; then
+      echo "Existing database has no active release identity; restore its deployment receipt before retrying" >&2
+      return 70
+    fi
+    echo "Initial empty database: no pre-existing data requires a backup"
+    return
+  fi
+  if [[ ! -d "$work_dir" ]]; then
+    echo "Backup work directory is unavailable; cutover is blocked" >&2
+    return 66
+  fi
+  started=$(date -u +%s)
+  umask 077
+  # Only the parent handles failure; an inherited ERR trap inside the pipeline
+  # would run recovery twice and mix diagnostics into the receipt stream.
+  ( trap - ERR
+    compose --profile backup run -T --rm --no-deps --name vidi-deploy-backup \
+    --user 0:0 --cap-add CHOWN --cap-add DAC_READ_SEARCH --cap-add SETGID --cap-add SETUID \
+    --volume "$work_dir:/work" -e "VIDI_RELEASE=$previous_release" \
+    -e BACKUP_WORK_DIR=/work -e TMPDIR=/work -e HOME=/work \
+    backup backupctl create --report-json ) \
+    | python3 deploy/production/backup-receipt.py --release "$previous_release" \
+      --revision "$previous_db_revision" --started "$started" \
+      >.deploy/predeploy-backup.pending.json
+  # pipefail prevents a valid-looking report from hiding a failed container exit.
+  mv -f .deploy/predeploy-backup.pending.json .deploy/predeploy-backup.json
 }
 
 install_backup_runtime() {
@@ -210,7 +269,8 @@ rollback() {
 
   capture_failure_diagnostics
 
-  docker rm -f vidi-deploy-preflight vidi-capacity-preflight >/dev/null 2>&1 || true
+  docker rm -f vidi-deploy-preflight vidi-capacity-preflight vidi-deploy-backup >/dev/null 2>&1 || true
+  rm -f .deploy/predeploy-backup.pending.json
   if [[ "$cutover_started" != true ]]; then
     compose stop --timeout 30 cert-init || true
     echo "Preparation failed; existing application writers were not stopped" >&2
@@ -221,6 +281,10 @@ rollback() {
   # not guarantee that its container (or database session) has exited.
   if ! compose stop --timeout 30 admin core dns mdm mdm-init cert-init; then
     echo "Cannot stop cutover containers; manual recovery required" >&2
+    exit 70
+  fi
+  if [[ ${VIDI_RECONCILING_INTERRUPTED:-} == 1 ]]; then
+    echo "Recovery failed; retain the recorded target and schema for another guarded recovery attempt. Writers remain stopped." >&2
     exit 70
   fi
   if [[ "$rollback_compatible" != true ]]; then
@@ -261,6 +325,13 @@ rollback() {
     fi
 
     echo "Deployment failed; restoring $previous_release" >&2
+    if [[ -n ${VIDI_BUNDLE_DIGEST:-} ]]; then
+      # Keep the new initializer above, then use the saved preceding Compose and
+      # runtime files for every old-image startup. The helper validates both lock
+      # descriptors, the current attempt and every previous file before switching.
+      python3 deploy/production/release-bundle.py rollback-files --root "$repo_root" \
+        --release "$previous_release" --expected-bundle "$VIDI_BUNDLE_DIGEST" || rollback_failed
+    fi
     export VIDI_IMAGE_TAG="${previous_release#v}"
     # ERR traps do not re-enter while handling ERR. Check each rollback step
     # explicitly, including functions, so a second failure also stops writers.
@@ -285,6 +356,7 @@ rollback() {
 # docker/metadata-action publishes semver tags without the leading v.
 export VIDI_IMAGE_TAG="${release#v}"
 command -v timeout >/dev/null
+command -v python3 >/dev/null
 compose config --quiet
 
 if [[ -n "$previous_release" ]]; then
@@ -330,6 +402,9 @@ stage=database-capacity
 compose config --format json | timeout --signal=TERM --kill-after=10s 60s \
   docker compose -f docker-compose.yml run -T --rm --no-deps \
   --name vidi-capacity-preflight admin python -m app.database_capacity
+
+stage=predeploy-backup
+fresh_backup_gate
 
 # Every deployment, including retries, uses the same writer/session boundary.
 # This marker also makes an interrupted/manual-recovery cutover visible without

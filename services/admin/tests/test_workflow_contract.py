@@ -15,6 +15,33 @@ def _section(text: str, start: str, end: str | None = None) -> str:
 
 
 class WorkflowContractTests(TestCase):
+    def test_release_bundle_is_staged_and_verified_before_runtime_activation(self):
+        deploy = _section(
+            RELEASE, "  deploy-production:\n", "  finalize-production-release:\n"
+        )
+        self.assertIn("environment: production", deploy)
+        self.assertIn("group: production", deploy)
+        self.assertIn("needs: release", deploy)
+        self.assertIn(
+            "target: /opt/vidi/.deploy/incoming/${{ github.run_id }}-${{ github.run_attempt }}",
+            deploy,
+        )
+        self.assertIn(
+            'source: "dist/runtime-bundle.tar,deploy/production/release-bundle.py"',
+            deploy,
+        )
+        self.assertIn("--digest '${{ steps.bundle.outputs.digest }}'", deploy)
+        self.assertIn('--commit "$GITHUB_SHA"', deploy)
+        self.assertLess(
+            deploy.index("release-bundle.py pack"), deploy.index("appleboy/scp-action")
+        )
+        self.assertLess(
+            deploy.index("appleboy/scp-action"),
+            deploy.index("activate --root /opt/vidi"),
+        )
+        for workflow in (CI, RELEASE):
+            self.assertIn("python3 scripts/tests/test_release_bundle.py -v", workflow)
+
     def test_runner_maintenance_triggers_and_runs_operational_checks(self):
         operations = _section(CI, "            operations:\n", "            ci:\n")
         for path in (
@@ -100,7 +127,7 @@ class WorkflowContractTests(TestCase):
         admin = _section(CI, "  admin-check:\n", "  dashboard-check:\n")
         self.assertEqual(admin.count("actions/checkout@v6"), 1)
         self.assertEqual(admin.count("pip install"), 1)
-        self.assertEqual(CI.count("python -m pytest"), 1)
+        self.assertEqual(admin.count("python -m pytest"), 1)
         self.assertIn("python -m pytest tests/", admin)
         for command in ("python -m pytest", "ruff check .", "mypy app/"):
             self.assertIn(command, admin)
@@ -156,7 +183,9 @@ class WorkflowContractTests(TestCase):
             "docs/README.md",
         ):
             with self.subTest(path=path):
-                self.assertFalse(any(fnmatchcase(path, pattern) for pattern in patterns))
+                self.assertFalse(
+                    any(fnmatchcase(path, pattern) for pattern in patterns)
+                )
 
         self.assertIn('[[ "$FILTER_ADMIN" == true ]] && set_scope admin', CI)
         admin = _section(CI, "  admin-check:\n", "  dashboard-check:\n")

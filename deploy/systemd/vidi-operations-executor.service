@@ -1,0 +1,21 @@
+[Unit]
+Description=Vidi bounded host operations executor
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/vidi-operations/current/services/operations
+ExecStart=/opt/vidi-operations/venv/bin/python -m vidi_ops.executor --config /etc/vidi/operations-executor.json
+Restart=on-failure
+RestartSec=20
+UMask=0077
+# A restart cannot kill an admitted deployment or Docker cleanup. Inherited
+# locks and durable receipts prevent a replacement executor from duplicating it.
+KillMode=process
+TimeoutStopSec=30
+StateDirectory=vidi-operations-executor
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

@@ -127,6 +127,7 @@ jobs:
               - 'scripts/tests/backup-compose.yml'
               - 'scripts/tests/backup-integration.sh'
               - 'scripts/tests/test_backupctl.sh'
+              - 'scripts/tests/verifier-report-rehearsal.sh'
               - 'deploy/backup-recovery.compose.yml'
               - 'deploy/backup-verifier.compose.yml'
               - 'deploy/verify-backup.sh'
@@ -139,6 +140,12 @@ jobs:
               - 'deploy/systemd/vidi-backup-watchdog.service'
               - 'deploy/systemd/vidi-backup-watchdog.timer'
             operations:
+              - 'scripts/tests/test_release_bundle.py'
+              - 'scripts/tests/operations-lock-rehearsal.sh'
+              - 'services/operations/**'
+              - 'deploy/operations-lock.sh'
+              - 'deploy/install-operations.sh'
+              - 'deploy/systemd/vidi-operations*'
               - 'deploy/runner-maintenance.sh'
               - 'deploy/runner-job-start.sh'
               - 'deploy/runner-job-guard.py'
@@ -509,6 +516,17 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Verify independent operations contracts
+        run: |
+          python -m pip install -r services/operations/requirements.txt pytest==8.4.2
+          python -m pytest services/operations/tests -q
+          bash -n deploy/operations-lock.sh deploy/install-operations.sh
+          shellcheck deploy/operations-lock.sh deploy/install-operations.sh
+          bash scripts/tests/operations-lock-rehearsal.sh
+          python3 scripts/tests/test_release_bundle.py -v
       - name: Verify shell, rollback, and Compose contracts
         run: |
           : > .env
@@ -554,6 +572,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Backup syntax and lint
         run: |
+          bash scripts/tests/verifier-report-rehearsal.sh
           bash -n scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh deploy/load-deployed-image-tag.sh deploy/verify-backup.sh deploy/backup-watchdog.sh
           shellcheck scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh deploy/load-deployed-image-tag.sh deploy/verify-backup.sh deploy/backup-watchdog.sh
           systemd-analyze verify deploy/systemd/*.service deploy/systemd/*.timer

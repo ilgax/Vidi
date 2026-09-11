@@ -388,20 +388,24 @@ func appBlockPolicyForDevice(ctx context.Context, deviceID uuid.UUID) (*AppBlock
 		`SELECT id, package_name, rule_type, mode,
         CASE WHEN EXISTS(SELECT 1 FROM users creator WHERE creator.id=app_block_rules.created_by AND creator.role='dev')
         THEN COALESCE(config,'{}'::jsonb) || '{"allow_access_requests":false}'::jsonb ELSE config END,
-        app_label, student_id, device_id
+        app_label, student_id, device_id,
+        EXISTS(SELECT 1 FROM users creator WHERE creator.id=app_block_rules.created_by AND creator.role='dev')
          FROM app_block_rules
-		 WHERE created_by = $1
+		 WHERE (created_by = $1 OR (student_id=$2 AND EXISTS(SELECT 1 FROM users creator WHERE creator.id=app_block_rules.created_by AND creator.role='dev')))
 		   AND platform = $4
+		   AND mode <> 'inherit'
 		   AND ((student_id IS NULL AND device_id IS NULL)
 		        OR (student_id = $2 AND device_id IS NULL)
 		        OR device_id = $3)
-		 ORDER BY package_name, rule_type`,
+		 ORDER BY package_name, rule_type,
+           EXISTS(SELECT 1 FROM users creator WHERE creator.id=app_block_rules.created_by AND creator.role='dev') DESC,
+           (device_id IS NOT NULL) DESC, (student_id IS NOT NULL) DESC, id DESC`,
 		teacherID, studentID, deviceID, platform,
 	)
 	if err != nil {
 		return nil, err
 	}
-	records, err := scanAppBlockRules(rows)
+	records, err := scanAppBlockRulesWithPriority(rows, true)
 	if err != nil {
 		return nil, err
 	}
@@ -409,15 +413,24 @@ func appBlockPolicyForDevice(ctx context.Context, deviceID uuid.UUID) (*AppBlock
 }
 
 func scanAppBlockRules(rows pgx.Rows) ([]appBlockRuleRecord, error) {
+	return scanAppBlockRulesWithPriority(rows, false)
+}
+
+func scanAppBlockRulesWithPriority(rows pgx.Rows, includeDeveloper bool) ([]appBlockRuleRecord, error) {
 	defer rows.Close()
 	records := make([]appBlockRuleRecord, 0)
 	for rows.Next() {
 		var record appBlockRuleRecord
 		var config []byte
-		if err := rows.Scan(
+		var developer bool
+		targets := []any{
 			&record.ID, &record.PackageName, &record.RuleType, &record.Mode, &config,
 			&record.AppLabel, &record.StudentID, &record.DeviceID,
-		); err != nil {
+		}
+		if includeDeveloper {
+			targets = append(targets, &developer)
+		}
+		if err := rows.Scan(targets...); err != nil {
 			return nil, err
 		}
 		if record.DeviceID != nil {
@@ -426,6 +439,9 @@ func scanAppBlockRules(rows pgx.Rows) ([]appBlockRuleRecord, error) {
 			record.Level = 2
 		} else {
 			record.Level = 1
+		}
+		if developer {
+			record.Level += 10
 		}
 		if len(config) > 0 {
 			if err := json.Unmarshal(config, &record.Config); err != nil {

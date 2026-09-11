@@ -27,7 +27,7 @@
                 class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
                 :class="!t.is_active ? 'opacity-60 grayscale-[30%]' : ''">
               <td class="px-5 py-3 font-medium text-slate-900 dark:text-slate-100">{{ displayName(t) }}</td>
-              <td class="px-5 py-3 font-medium text-slate-600 dark:text-slate-400">{{ t.student_count }}</td>
+              <td class="px-5 py-3 font-medium text-slate-600 dark:text-slate-400"><RouterLink :to="{ path: '/students', query: { teacher: t.id } }" class="text-action" :aria-label="$t('teachers.columns.students') + ': ' + displayName(t)">{{ t.student_count }}</RouterLink></td>
               <td class="px-5 py-3">
                 <span :class="t.is_active ? 'badge-green' : 'badge-gray'">
                   {{ t.is_active ? $t('teachers.status.active') : $t('teachers.status.disabled') }}

@@ -159,6 +159,20 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Verify independent management service
+        run: |
+          python -m pip install -r services/operations/requirements.txt pytest==8.4.2
+          python -m pytest services/operations/tests -q
+          bash -n deploy/operations-lock.sh deploy/install-operations.sh
+          shellcheck deploy/operations-lock.sh deploy/install-operations.sh
+          bash scripts/tests/operations-lock-rehearsal.sh
+          python3 scripts/tests/test_release_bundle.py -v
+          bash scripts/tests/verifier-report-rehearsal.sh
+
       - name: Verify shell and Compose contracts
         run: |
           : > .env
@@ -659,6 +673,12 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - name: Package the verified deployment bundle
+        id: bundle
+        run: |
+          digest=$(python3 deploy/production/release-bundle.py pack --source . --output dist/runtime-bundle.tar --release "$GITHUB_REF_NAME" --commit "$GITHUB_SHA")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
       - name: Upload deployment bundle
         uses: appleboy/scp-action@v1
         with:
@@ -666,8 +686,8 @@ jobs:
           username: ${{ secrets.PRODUCTION_USER }}
           key: ${{ secrets.PRODUCTION_SSH_KEY }}
           fingerprint: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
-          source: "docker-compose.yml,deploy/production/deploy.sh,deploy/production/finalize-android-release.sh,deploy/production/android-version-code.sh,deploy/postgres/pg_hba.conf,deploy/sync-proxy-certificates.sh,deploy/certbot-renewal-hook.sh"
-          target: /opt/vidi
+          source: "dist/runtime-bundle.tar,deploy/production/release-bundle.py"
+          target: /opt/vidi/.deploy/incoming/${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Deploy the published release
         uses: appleboy/ssh-action@v1.2.2
@@ -678,7 +698,7 @@ jobs:
           fingerprint: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
           script: |
             cd /opt/vidi
-            bash ./deploy/production/deploy.sh '${{ github.ref_name }}'
+            python3 '.deploy/incoming/${{ github.run_id }}-${{ github.run_attempt }}/deploy/production/release-bundle.py' activate --root /opt/vidi --archive '.deploy/incoming/${{ github.run_id }}-${{ github.run_attempt }}/dist/runtime-bundle.tar' --digest '${{ steps.bundle.outputs.digest }}' --release '${{ github.ref_name }}'
 
   finalize-production-release:
     name: Finalize production release
