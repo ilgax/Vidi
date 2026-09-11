@@ -200,6 +200,27 @@ rm -f .deploy/recovery-required
         with self.assertRaises(ValueError):
             BUNDLE.activate(self.runtime, self.archive, self.digest, "v1.4.2", "v1.4.1")
 
+    @unittest.skipUnless(os.name == "posix", "Linux runtime verification")
+    def test_maintenance_runtime_verification_is_read_only_and_rejects_damage(self):
+        self.assertEqual(
+            BUNDLE.activate(
+                self.runtime, self.archive, self.digest, "v1.4.2", "v1.4.1"
+            ),
+            0,
+        )
+        receipt = (self.runtime / ".deploy/bundle-attempt.json").read_bytes()
+        BUNDLE.verify_runtime(self.runtime, "v1.4.2", self.digest)
+        self.assertEqual(
+            (self.runtime / ".deploy/bundle-attempt.json").read_bytes(), receipt
+        )
+        with self.assertRaises(ValueError):
+            BUNDLE.verify_runtime(self.runtime, "v1.4.2", "f" * 64)
+        with self.assertRaises(ValueError):
+            BUNDLE.verify_runtime(self.runtime, "v1.4.1", self.digest)
+        (self.runtime / "docker-compose.yml").write_text("damaged")
+        with self.assertRaises(ValueError):
+            BUNDLE.verify_runtime(self.runtime, "v1.4.2", self.digest)
+
     @unittest.skipUnless(
         os.name == "posix", "Linux activation is exercised in the container rehearsal"
     )
@@ -267,11 +288,13 @@ rm -f .deploy/recovery-required
     def test_interrupted_deployment_resumes_recorded_target_and_keeps_unknown_history(
         self,
     ):
-        with patch.object(
-            BUNDLE, "run_deployment", side_effect=OSError("executor lost")
+        with (
+            patch.object(
+                BUNDLE, "run_deployment", side_effect=OSError("executor lost")
+            ),
+            self.assertRaises(OSError),
         ):
-            with self.assertRaises(OSError):
-                BUNDLE.activate(self.runtime, self.archive, self.digest, "v1.4.2")
+            BUNDLE.activate(self.runtime, self.archive, self.digest, "v1.4.2")
         state = self.runtime / ".deploy"
         self.assertEqual((state / "active-release").read_text(), "v1.4.1")
         with self.assertRaisesRegex(ValueError, "Reconcile"):
@@ -295,18 +318,22 @@ rm -f .deploy/recovery-required
     def test_recovery_is_repeatable_after_preparation_failure_or_second_interruption(
         self,
     ):
-        with patch.object(
-            BUNDLE, "run_deployment", side_effect=OSError("executor lost")
+        with (
+            patch.object(
+                BUNDLE, "run_deployment", side_effect=OSError("executor lost")
+            ),
+            self.assertRaises(OSError),
         ):
-            with self.assertRaises(OSError):
-                BUNDLE.activate(self.runtime, self.archive, self.digest, "v1.4.2")
+            BUNDLE.activate(self.runtime, self.archive, self.digest, "v1.4.2")
         with patch.dict(os.environ, BUNDLE_TEST_FAIL="preparation"):
             self.assertEqual(BUNDLE.reconcile(self.runtime), 42)
         state = self.runtime / ".deploy"
         self.assertEqual((state / "recovery-required").read_text().strip(), "v1.4.2")
-        with patch.object(BUNDLE, "run_deployment", side_effect=OSError("again")):
-            with self.assertRaises(OSError):
-                BUNDLE.reconcile(self.runtime)
+        with (
+            patch.object(BUNDLE, "run_deployment", side_effect=OSError("again")),
+            self.assertRaises(OSError),
+        ):
+            BUNDLE.reconcile(self.runtime)
         self.assertEqual(BUNDLE.reconcile(self.runtime), 0)
         self.assertEqual((state / "active-release").read_text(), "v1.4.2")
 
@@ -340,9 +367,11 @@ rm -f .deploy/recovery-required
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with patch.dict(os.environ, VIDI_OPERATIONS_LOCK_FD=str(handle.fileno())):
                 self.assertEqual(BUNDLE.reconcile(self.runtime), 0)
-        with patch.dict(os.environ, VIDI_OPERATIONS_LOCK_FD="1"):
-            with self.assertRaises(ValueError):
-                BUNDLE.reconcile(self.runtime)
+        with (
+            patch.dict(os.environ, VIDI_OPERATIONS_LOCK_FD="1"),
+            self.assertRaises(ValueError),
+        ):
+            BUNDLE.reconcile(self.runtime)
 
     def test_history_retention_preserves_success_and_does_not_attach_stale_backups(
         self,

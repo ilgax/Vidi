@@ -14,9 +14,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from .auth import Auth, hash_password, verify_password
-from .contracts import CAPABILITIES, catalog, sanitize
+from .contracts import CAPABILITIES, HOST_ROLES, catalog
 from .monitor import Monitor, public_url, validate_probes
 from .observations import clean_observation
+from .recovery_access import RecoveryAccess
+from .scheduling import Policy, Scheduler, next_window
 from .store import Conflict, Store, token_hash
 from .vault import Vault
 
@@ -45,6 +47,15 @@ class OperationRequest(StrictBody):
     expected_revision: str | None = None
 
 
+class SchedulePreview(StrictBody):
+    configuration: Policy
+
+
+class ScheduleChange(SchedulePreview):
+    expected_revision: str | None = Field(default=None, max_length=36)
+    request_key: str = Field(min_length=36, max_length=36)
+
+
 class Observation(StrictBody):
     revision: str = Field(max_length=128)
     observation: dict
@@ -68,6 +79,20 @@ class PasswordChange(StrictBody):
     password: str = Field(min_length=14, max_length=256)
 
 
+class RecoveryLogin(StrictBody):
+    name: str = Field(min_length=1, max_length=80)
+    code: str = Field(max_length=100)
+
+
+class CodeActivation(StrictBody):
+    batch: str = Field(max_length=36)
+    code: str = Field(max_length=100)
+
+
+class RecoveredPassword(StrictBody):
+    password: str = Field(min_length=14, max_length=256)
+
+
 class MonitoringConfiguration(StrictBody):
     probes: list[dict] = Field(max_length=5)
     webhook: str | None = Field(default=None, max_length=2000)
@@ -88,8 +113,10 @@ def create_app(store: Store, origin: str, static_dir: Path | None = None):
     ):
         raise ValueError("Configure an exact Operations origin")
     auth = Auth(store, origin, parsed.hostname)
+    recovery = RecoveryAccess(auth)
     vault = Vault(store)
     monitor = Monitor(store, vault)
+    scheduler = Scheduler(store, lambda: json.loads(vault.get("public_probes") or "[]"))
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -97,6 +124,10 @@ def create_app(store: Store, origin: str, static_dir: Path | None = None):
 
         async def collect():
             while not stop.is_set():
+                try:
+                    await asyncio.to_thread(scheduler.once)
+                except Exception:  # noqa: BLE001 - preserve independent recovery after a scheduling failure.
+                    print("Operations scheduling cycle failed", flush=True)
                 try:
                     await asyncio.to_thread(monitor.once)
                 except Exception:  # noqa: BLE001 - keep independent recovery available after a probe failure.
@@ -123,6 +154,7 @@ def create_app(store: Store, origin: str, static_dir: Path | None = None):
         lifespan=lifespan,
     )
     app.state.store, app.state.auth = store, auth
+    app.state.scheduler = scheduler
 
     @app.middleware("http")
     async def boundary(request: Request, call_next):
@@ -226,6 +258,28 @@ def create_app(store: Store, origin: str, static_dir: Path | None = None):
         response.delete_cookie(COOKIE, path="/ops/api")
         return response
 
+    @app.post("/ops/api/recovery/sign-in")
+    def recovery_login(body: RecoveryLogin, request: Request):
+        return signed_in(
+            recovery.login(
+                body.name,
+                body.code,
+                request.client.host if request.client else "unknown",
+            )
+        )
+
+    @app.post("/ops/api/recovery/password")
+    def recovery_password(body: RecoveredPassword, request: Request):
+        return signed_in(recovery.reset_password(operator(request), body.password))
+
+    @app.post("/ops/api/recovery-codes")
+    def generate_codes(request: Request):
+        return recovery.generate(operator(request, True))
+
+    @app.post("/ops/api/recovery-codes/activate")
+    def activate_codes(body: CodeActivation, request: Request):
+        return recovery.activate(operator(request, True), body.batch, body.code)
+
     @app.get("/ops/api/me")
     def me(request: Request):
         user = operator(request)
@@ -238,6 +292,8 @@ def create_app(store: Store, origin: str, static_dir: Path | None = None):
             "name": user["name"],
             "verified_until": user["verified"] + 300,
             "passkeys": [dict(row) for row in keys],
+            "recovery_session": bool(user["recovery"]),
+            "recovery_codes": recovery.status(user),
         }
 
     @app.post("/ops/api/passkeys/{kind}/begin")
@@ -275,6 +331,8 @@ def create_app(store: Store, origin: str, static_dir: Path | None = None):
         if not verify_password(body.current, user["password"]):
             raise PermissionError("Current password is incorrect")
         with store.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            auth.require_current(connection, user)
             connection.execute(
                 "UPDATE operators SET password=?,version=version+1 WHERE id=?",
                 (hash_password(body.password), user["id"]),
@@ -300,9 +358,7 @@ def create_app(store: Store, origin: str, static_dir: Path | None = None):
             "operations": store.operations(),
             "health": monitor.status(),
             "integrations": vault.metadata(),
-            "catalog": {
-                role: catalog(role) for role in ("production", "runner", "verifier")
-            },
+            "catalog": {role: catalog(role) for role in HOST_ROLES},
         }
 
     @app.get("/ops/api/monitoring")
@@ -331,7 +387,42 @@ def create_app(store: Store, origin: str, static_dir: Path | None = None):
         return {
             "samples": store.samples(host_id, hourly),
             "aggregation": "hourly_minimum_available" if hourly else "observed",
+            "metric_aggregation": "hourly_min_max" if hourly else "observed",
         }
+
+    @app.get("/ops/api/maintenance-schedules/{host_id}")
+    def maintenance_schedule(host_id: str, request: Request):
+        operator(request)
+        return scheduler.view(host_id)
+
+    @app.post("/ops/api/maintenance-schedules/{host_id}/preview")
+    def preview_maintenance_schedule(
+        host_id: str, body: SchedulePreview, request: Request
+    ):
+        operator(request)
+        scheduler.view(host_id)
+        return {
+            "next_at": next_window(body.configuration, store.clock())
+            if body.configuration.enabled
+            else None
+        }
+
+    @app.put("/ops/api/maintenance-schedules/{host_id}")
+    def configure_maintenance_schedule(
+        host_id: str, body: ScheduleChange, request: Request
+    ):
+        user = operator(request, True)
+        if body.configuration.enabled and not recovery.status(user)["ready"]:
+            raise PermissionError(
+                "Save and test offline recovery codes before enabling automatic maintenance"
+            )
+        return scheduler.configure(
+            user,
+            host_id,
+            body.configuration.model_dump(),
+            body.expected_revision,
+            body.request_key,
+        )
 
     @app.post("/ops/api/host-registration")
     def register_host(body: HostRegistration, request: Request):
@@ -353,6 +444,18 @@ def create_app(store: Store, origin: str, static_dir: Path | None = None):
                 CAPABILITIES.get(body.action) and CAPABILITIES[body.action].disruptive
             ),
         )
+        if body.action not in {
+            "diagnostics",
+            "logs",
+            "database",
+            "configuration",
+            "backup_inventory",
+            "host_maintenance",
+            "security_updates",
+        } and (user["recovery"] or not recovery.status(user)["ready"]):
+            raise PermissionError(
+                "Save and test offline recovery codes under Access before host changes"
+            )
         return store.submit(
             user["id"],
             body.host,
@@ -360,12 +463,30 @@ def create_app(store: Store, origin: str, static_dir: Path | None = None):
             body.arguments,
             body.request_key,
             body.expected_revision,
+            public_checks=json.loads(vault.get("public_probes") or "[]"),
         )
 
     @app.get("/ops/api/operations")
     def operations(request: Request, before: float | None = None):
         operator(request)
         return store.operations(before)
+
+    @app.get("/ops/api/requests/{request_key}")
+    def request_result(request_key: str, request: Request):
+        return {
+            "operation": store.request_operation(operator(request)["id"], request_key)
+        }
+
+    @app.post("/ops/api/requests/withdraw")
+    def withdraw(body: OperationRequest, request: Request):
+        return store.withdraw(
+            operator(request)["id"],
+            body.host,
+            body.action,
+            body.arguments,
+            body.request_key,
+            body.expected_revision,
+        )
 
     @app.post("/ops/api/operations/{operation_id}/cancel")
     def cancel(operation_id: str, request: Request):
@@ -415,9 +536,7 @@ def create_app(store: Store, origin: str, static_dir: Path | None = None):
     @app.post("/ops/api/hosts/{host_id}/operations/{operation_id}")
     def complete(host_id: str, operation_id: str, body: Completion, request: Request):
         host_auth(request, host_id)
-        store.complete(
-            host_id, operation_id, body.receipt, body.status, sanitize(body.result)
-        )
+        store.complete(host_id, operation_id, body.receipt, body.status, body.result)
         return {"ok": True}
 
     if static_dir and static_dir.is_dir():

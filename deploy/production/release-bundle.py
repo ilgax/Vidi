@@ -198,6 +198,23 @@ def locks(state):
             # Keep both existing lock inodes throughout activation and deployment.
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             descriptors.append(handle.fileno())
+        # Block bundle activation before changing pointers while a host reboot
+        # or update owns durable maintenance admission. The marker outlives flock.
+        owner_path = state / "maintenance-owner"
+        if owner_path.exists() or owner_path.is_symlink():
+            if (
+                owner_path.is_symlink()
+                or not owner_path.is_file()
+                or owner_path.stat().st_size > 33
+            ):
+                raise ValueError("Invalid maintenance owner record")
+            owner = owner_path.read_text().strip()
+            if (
+                not re.fullmatch(r"[a-f0-9]{32}", owner)
+                or os.environ.get("VIDI_MAINTENANCE_ID") != owner
+                or not os.environ.get("VIDI_OPERATIONS_LOCK_FD")
+            ):
+                raise ValueError("Host maintenance requires recovery before deployment")
         yield descriptors
 
 
@@ -316,6 +333,35 @@ def run_deployment(root, descriptors, release, bundle=None, recovering=False):
         pass_fds=descriptors,
         check=False,
     ).returncode
+
+
+def verify_runtime(root, release, expected_bundle):
+    """Verify recoverable runtime bytes before admitting host interruption."""
+    if (
+        os.name != "posix"
+        or not TAG.fullmatch(release)
+        or not SHA.fullmatch(expected_bundle)
+    ):
+        raise ValueError("Invalid runtime verification request")
+    root = root.resolve(strict=True)
+    state = safe_parent(root, ".deploy")
+    with locks(state):
+        current = active_bundle(state)
+        if current is None or current.name != expected_bundle:
+            raise ValueError("Current runtime bundle changed")
+        manifest = verify_materialized(current)
+        if (
+            manifest["release"] != release
+            or (state / "active-release").read_text().strip() != release
+        ):
+            raise ValueError("Active runtime release changed")
+        for name in FILES:
+            destination = root / name
+            expected = os.path.relpath(
+                state / "current-bundle" / name, destination.parent
+            )
+            if not destination.is_symlink() or os.readlink(destination) != expected:
+                raise ValueError("Runtime files do not use the saved bundle")
 
 
 def reconcile(root):
@@ -548,6 +594,10 @@ def main():
     rollback.add_argument("--expected-bundle", required=True)
     repair = commands.add_parser("reconcile")
     repair.add_argument("--root", type=Path, required=True)
+    verify = commands.add_parser("verify-runtime")
+    verify.add_argument("--root", type=Path, required=True)
+    verify.add_argument("--release", required=True)
+    verify.add_argument("--expected-bundle", required=True)
     arguments = parser.parse_args()
     if arguments.command == "pack":
         print(
@@ -561,6 +611,9 @@ def main():
         return 0
     if arguments.command == "reconcile":
         return reconcile(arguments.root)
+    if arguments.command == "verify-runtime":
+        verify_runtime(arguments.root, arguments.release, arguments.expected_bundle)
+        return 0
     return activate(
         arguments.root,
         arguments.archive,

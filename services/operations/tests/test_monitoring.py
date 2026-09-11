@@ -2,7 +2,7 @@ import json
 
 import httpx
 import pytest
-from vidi_ops.contracts import canonical, redact, sanitize
+from vidi_ops.contracts import SERVICES, canonical, redact, sanitize
 from vidi_ops.monitor import Monitor, validate_probes
 from vidi_ops.observations import clean_observation
 from vidi_ops.store import Store
@@ -80,19 +80,111 @@ def test_observation_schema_and_nested_redaction_do_not_leak_credentials():
             validate_probes(probes)
 
 
+@pytest.mark.parametrize(
+    ("state", "health", "issue"),
+    [
+        ("running", None, "service_observation_unavailable"),
+        ("running", "", "service_observation_unavailable"),
+        ("running", "starting", "service_observation_unavailable"),
+        ("running", "unknown", "service_observation_unavailable"),
+        (None, "healthy", "service_observation_unavailable"),
+        ("", "healthy", "service_observation_unavailable"),
+        ("running", "unhealthy", "service_failed"),
+        ("exited", None, "service_failed"),
+    ],
+)
+def test_host_needs_positive_service_health_before_reporting_recovery(
+    tmp_path, state, health, issue
+):
+    clock = [100000.0]
+    store = Store(tmp_path / "ops.sqlite", clock=lambda: clock[0])
+    host = store.register_host("dev", "Production", "production")
+    monitor = Monitor(store, Vault(store))
+    observation = {
+        "executor_version": "1",
+        "observed_at": clock[0],
+        "disk": {"total": 100, "free": 50, "used": 50},
+        "service_probe": "ok",
+        "services": [
+            {"Service": name, "State": "running", "Health": "healthy"}
+            for name in SERVICES
+        ],
+    }
+    observation["services"][0].update(State=state, Health=health)
+    store.observe(host["id"], "revision", clean_observation(observation), [])
+    monitor.once()
+    failed = monitor.status()[0]
+    assert failed["status"] == "attention"
+    assert failed["details"]["issues"] == [issue + ":" + SERVICES[0]]
+
+    clock[0] += 31
+    observation["observed_at"] = clock[0]
+    observation["services"][0].update(State="running", Health="healthy")
+    store.observe(host["id"], "revision", clean_observation(observation), [])
+    monitor.once()
+    assert monitor.status()[0]["status"] == "healthy"
+    assert not monitor.status()[0]["details"]["issues"]
+    monitor.close()
+
+
 def test_samples_retain_hourly_minimum_and_purge_detailed_history(tmp_path):
     clock = [100000.0]
     store = Store(tmp_path / "ops.sqlite", clock=lambda: clock[0])
     host = store.register_host("dev", "P", "production")
-    store.observe(host["id"], "1", {"disk": {"total": 100, "free": 50, "used": 50}}, [])
+    store.observe(
+        host["id"],
+        "1",
+        {"observed_at": clock[0], "disk": {"total": 100, "free": 50, "used": 50}},
+        [],
+    )
     clock[0] += 31
-    store.observe(host["id"], "2", {"disk": {"total": 100, "free": 10, "used": 90}}, [])
+    store.observe(
+        host["id"],
+        "2",
+        {"observed_at": clock[0], "disk": {"total": 100, "free": 10, "used": 90}},
+        [],
+    )
     assert store.samples(host["id"], True)[0]["disk"]["free"] == 10
     assert len(store.samples(host["id"])) == 2
     clock[0] += 86401
     store.maintain()
     assert not store.samples(host["id"])
     assert store.samples(host["id"], True)
+
+
+def test_resource_history_uses_measurement_time_and_does_not_refresh_old_samples(
+    tmp_path,
+):
+    clock = [100800.0]
+    store = Store(tmp_path / "ops.sqlite", clock=lambda: clock[0])
+    host = store.register_host("dev", "Production", "production")
+    observed = clock[0] - 31
+    observation = {
+        "observed_at": observed,
+        "disk": {"total": 100, "free": 50, "used": 50},
+    }
+    store.observe(host["id"], "revision", observation, [])
+    original = store.samples(host["id"])
+    assert original == [{"at": int(observed // 30) * 30, **observation}]
+    assert store.samples(host["id"], True)[0]["at"] == int(observed // 3600) * 3600
+
+    # A delayed retry and an older measurement in the same bucket cannot replace it.
+    clock[0] += 30
+    store.observe(host["id"], "revision", observation, [])
+    store.observe(
+        host["id"], "revision", {**observation, "observed_at": observed - 1}, []
+    )
+    assert store.samples(host["id"]) == original
+
+    for timestamp in (observed - 121, clock[0] + 1, None, True):
+        store.observe(
+            host["id"], "revision", {**observation, "observed_at": timestamp}, []
+        )
+    assert store.samples(host["id"]) == original
+    assert len(store.samples(host["id"], True)) == 1
+    assert store.hosts()[0][
+        "online"
+    ]  # The heartbeat is independent of resource freshness.
 
 
 def test_unknown_receipt_is_not_reported_as_failure_after_recovery(tmp_path):

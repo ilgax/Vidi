@@ -23,7 +23,7 @@ def main():
     Auth(store, "https://localhost", "localhost").bootstrap(args.name, password)
     os.chmod(args.database, 0o600)
     print(
-        "Recovery account created. Sign in and register a passkey before enabling host actions."
+        "Recovery account created. Register a passkey, then save and test offline recovery codes before enabling host actions."
     )
 
 

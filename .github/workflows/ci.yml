@@ -140,7 +140,12 @@ jobs:
               - 'deploy/systemd/vidi-backup-watchdog.service'
               - 'deploy/systemd/vidi-backup-watchdog.timer'
             operations:
+              - 'docs/.env.example'
+              - 'services/admin/app/config.py'
+              - 'services/core/**/*.go'
+              - 'services/dns/**/*.go'
               - 'scripts/tests/test_release_bundle.py'
+              - 'scripts/tests/postgres-health-rehearsal.py'
               - 'scripts/tests/operations-lock-rehearsal.sh'
               - 'services/operations/**'
               - 'deploy/operations-lock.sh'
@@ -303,7 +308,7 @@ jobs:
         ports:
           - 5432/tcp
         options: >-
-          --health-cmd "pg_isready -U vidi_test -d vidi_test"
+          --health-cmd "exec pg_isready -h 127.0.0.1 -U vidi_test -d vidi_test"
           --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v6
@@ -405,7 +410,7 @@ jobs:
         ports:
           - 5432/tcp
         options: >-
-          --health-cmd "pg_isready -U vidi_test -d vidi_test"
+          --health-cmd "exec pg_isready -h 127.0.0.1 -U vidi_test -d vidi_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -502,6 +507,20 @@ jobs:
     runs-on: vidi-light
     needs: changes
     if: ${{ needs.changes.outputs.operations == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
+    services:
+      operations-postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: vidi_operations_test
+          POSTGRES_PASSWORD: operations_test_password
+          POSTGRES_DB: operations_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "exec pg_isready -h 127.0.0.1 -U vidi_operations_test -d operations_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     env:
       POSTGRES_DB: vidi
       POSTGRES_USER: vidi
@@ -520,13 +539,16 @@ jobs:
         with:
           python-version: '3.12'
       - name: Verify independent operations contracts
+        env:
+          VIDI_TEST_OPERATIONS_POSTGRES_URL: postgres://vidi_operations_test:operations_test_password@127.0.0.1:${{ job.services.operations-postgres.ports['5432'] }}/operations_test
         run: |
-          python -m pip install -r services/operations/requirements.txt pytest==8.4.2
+          python -m pip install -r services/operations/requirements.txt pytest==8.4.2 asyncpg==0.31.0
           python -m pytest services/operations/tests -q
           bash -n deploy/operations-lock.sh deploy/install-operations.sh
           shellcheck deploy/operations-lock.sh deploy/install-operations.sh
           bash scripts/tests/operations-lock-rehearsal.sh
           python3 scripts/tests/test_release_bundle.py -v
+          python scripts/tests/postgres-health-rehearsal.py
       - name: Verify shell, rollback, and Compose contracts
         run: |
           : > .env

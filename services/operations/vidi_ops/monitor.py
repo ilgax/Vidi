@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from .contracts import canonical
+from .contracts import canonical, digest
 
 
 def public_url(value, *, resolve=False):
@@ -118,6 +118,13 @@ class Monitor:
                     ):
                         issues.append("backup_verification_stale")
                 if host["role"] == "production":
+                    maintenance = observation.get("host_maintenance") or {}
+                    if maintenance.get("receipt_unavailable"):
+                        issues.append("host_maintenance_receipt_unavailable")
+                    elif (maintenance.get("current") or {}).get(
+                        "stage"
+                    ) == "recovery_required":
+                        issues.append("host_maintenance_recovery_required")
                     if (
                         observation.get("service_probe") != "ok"
                         or len(observation.get("services", [])) < 6
@@ -125,10 +132,18 @@ class Monitor:
                         issues.append("service_observation_unavailable")
                     for service in observation.get("services", []):
                         if (
-                            service.get("State") != "running"
+                            service.get("State")
+                            and service["State"] != "running"
                             or service.get("Health") == "unhealthy"
                         ):
                             issues.append("service_failed:" + service["Service"])
+                        elif (
+                            service.get("State") != "running"
+                            or service.get("Health") != "healthy"
+                        ):
+                            issues.append(
+                                "service_observation_unavailable:" + service["Service"]
+                            )
                 for timer in observation.get("timers", []):
                     if not timer["available"] or "ActiveState=active" not in timer.get(
                         "status", ""
@@ -158,7 +173,7 @@ class Monitor:
                     "attention",
                     {"name": probe["name"], "failure": "public_probe_unavailable"},
                 )
-            self.record(key, status, details)
+            self.record(key, status, {**details, "configuration": digest(probe)})
         with self.store.connect() as connection:
             for row in connection.execute(
                 "SELECT id FROM monitor_state WHERE id LIKE 'probe:%'"

@@ -1,3 +1,5 @@
+import uuid
+
 import pytest
 from fastapi.testclient import TestClient
 from vidi_ops.server import COOKIE, create_app
@@ -36,6 +38,155 @@ def test_recovery_auth_does_not_require_any_production_service(client):
     assert (
         client.post("/ops/api/passkeys/register/begin").json()["options"]["rp"]["id"]
         == "ops.example.test"
+    )
+
+
+def test_maintenance_schedule_requires_elevation_codes_and_ready_executor_but_can_pause_offline(
+    client,
+):
+    auth = client.app.state.auth
+    with auth.store.connect() as connection:
+        user = dict(connection.execute("SELECT * FROM operators").fetchone())
+    host = auth.store.register_host(user["id"], "Ubuntu", "production")["id"]
+    endpoint = f"/ops/api/maintenance-schedules/{host}"
+    assert client.get(endpoint).status_code == 403
+    client.cookies.set(COOKIE, auth.new_session(user, False), path="/ops/api")
+    assert client.get(endpoint).json()["configuration"]["enabled"] is False
+    policy = {
+        "enabled": True,
+        "timezone": "Europe/Istanbul",
+        "weekdays": [6],
+        "start": "03:00",
+        "window_minutes": 60,
+    }
+    request = {
+        "configuration": policy,
+        "expected_revision": None,
+        "request_key": str(uuid.uuid4()),
+    }
+    assert client.put(endpoint, json=request).status_code == 403
+    client.cookies.set(COOKIE, auth.new_session(user, True), path="/ops/api")
+    assert client.put(endpoint, json=request).status_code == 403
+    with auth.store.connect() as connection:
+        connection.execute(
+            "INSERT INTO passkeys VALUES('schedule-key',?,'public',0,'test')",
+            (user["id"],),
+        )
+        connection.execute(
+            "INSERT INTO recovery_codes VALUES(?,'schedule-batch','digest',1,1,0)",
+            (user["id"],),
+        )
+    auth.store.observe(
+        host,
+        "rev",
+        {
+            "observed_at": auth.store.clock(),
+            "host_maintenance": {
+                "scheduling_supported": True,
+                "update_coordination": "ready",
+                "supported": True,
+            },
+        },
+        ["refresh_security_updates", "apply_security_updates", "reboot_host"],
+    )
+    assert (
+        client.put(
+            "/ops/api/monitoring",
+            json={
+                "probes": [
+                    {
+                        "name": "Application health",
+                        "url": "https://panel.example.test/healthz",
+                    }
+                ]
+            },
+        ).status_code
+        == 200
+    )
+    preview = client.post(endpoint + "/preview", json={"configuration": policy})
+    assert preview.status_code == 200 and preview.json()["next_at"] > auth.store.clock()
+    response = client.put(endpoint, json=request)
+    assert response.status_code == 200
+    value = response.json()
+    assert value["configuration"] == policy and value["approved"] is True
+    assert client.put(endpoint, json=request).json() == value
+    with auth.store.connect() as connection:
+        connection.execute("UPDATE hosts SET seen=NULL WHERE id=?", (host,))
+    response = client.put(
+        endpoint,
+        json={
+            "configuration": {**policy, "enabled": False},
+            "expected_revision": value["revision"],
+            "request_key": str(uuid.uuid4()),
+        },
+    )
+    assert response.status_code == 200 and response.json()["next_at"] is None
+    assert response.json()["configuration"]["enabled"] is False
+
+
+def test_offline_recovery_setup_gates_mutations_and_codes_never_appear_in_exports(
+    client,
+):
+    auth = client.app.state.auth
+    with auth.store.connect() as connection:
+        user = dict(connection.execute("SELECT * FROM operators").fetchone())
+    client.cookies.set(COOKIE, auth.new_session(user, True), path="/ops/api")
+    host = auth.store.register_host(user["id"], "Test host", "production")
+    auth.store.observe(host["id"], "current", {}, ["reconcile"])
+    request = {
+        "host": host["id"],
+        "action": "reconcile",
+        "request_key": "recovery-test",
+        "expected_revision": "current",
+    }
+    assert client.post("/ops/api/operations", json=request).status_code == 403
+    response = client.post("/ops/api/recovery-codes")
+    assert (
+        response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
+    )
+    draft = response.json()
+    assert (
+        client.post(
+            "/ops/api/recovery-codes/activate",
+            json={"batch": draft["batch"], "code": draft["codes"][0]},
+        ).json()["remaining"]
+        == 7
+    )
+    assert client.post("/ops/api/operations", json=request).status_code == 202
+    for endpoint in (
+        "/ops/api/me",
+        "/ops/api/overview",
+        "/ops/api/audit",
+        "/ops/api/diagnostic-bundle",
+    ):
+        output = client.get(endpoint).text
+        assert all(code not in output for code in draft["codes"])
+    assert (
+        client.post(
+            "/ops/api/recovery/sign-in", json={"name": "dev", "code": draft["codes"][1]}
+        ).status_code
+        == 200
+    )
+    assert client.get("/ops/api/me").json()["recovery_session"] is True
+    assert client.post("/ops/api/recovery-codes").status_code == 403
+    assert (
+        client.post(
+            "/ops/api/operations", json={**request, "request_key": "recovery-blocked"}
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            "/ops/api/recovery/password", json={"password": "replacement-long-password"}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/ops/api/login",
+            json={"name": "dev", "password": "replacement-long-password"},
+        ).status_code
+        == 200
     )
 
 

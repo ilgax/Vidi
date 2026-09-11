@@ -48,8 +48,13 @@ case "$mode" in
   freshness)
     command=(backupctl freshness "${1:-64800}")
     ;;
+  maintenance)
+    # The admitted host-maintenance executor validates this fresh, signed
+    # physical-backup receipt before stopping any application writers.
+    command=(backupctl create --report-json)
+    ;;
   *)
-    echo "usage: run-backup.sh scheduled|requested|freshness [MAX_AGE_SECONDS]" >&2
+    echo "usage: run-backup.sh scheduled|requested|maintenance|freshness [MAX_AGE_SECONDS]" >&2
     exit 64
     ;;
 esac
@@ -58,7 +63,7 @@ exec docker compose \
   --env-file .env \
   --env-file .deploy/image-tag.env \
   --profile backup \
-  run --rm \
+  run --rm --no-deps -T \
   --user 0:0 \
   --cap-add CHOWN \
   --cap-add DAC_READ_SEARCH \

@@ -94,10 +94,20 @@ class Auth:
         # Password login permits inspection and initial passkey enrollment only.
         return self.new_session(dict(row), verified=False)
 
-    def new_session(self, user, verified):
+    @staticmethod
+    def require_current(connection, user):
+        if not connection.execute(
+            "SELECT 1 FROM operators WHERE id=? AND version=? AND active=1",
+            (user["id"], user["version"]),
+        ).fetchone():
+            raise PermissionError("Operations access changed; sign in again")
+
+    def new_session(self, user, verified, recovery=False):
         token = secrets.token_urlsafe(48)
         now = self.store.clock()
         with self.store.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            self.require_current(connection, user)
             connection.execute("DELETE FROM sessions WHERE expires<?", (now,))
             connection.execute(
                 "INSERT INTO sessions VALUES(?,?,?,?,?)",
@@ -105,34 +115,44 @@ class Auth:
                     token_hash(token),
                     user["id"],
                     user["version"],
-                    now + 3600,
+                    now + (600 if recovery else 3600),
                     now if verified else 0,
                 ),
             )
+            if recovery:
+                connection.execute(
+                    "INSERT INTO recovery_sessions VALUES(?)", (token_hash(token),)
+                )
             self.store.audit(
                 connection,
                 user["id"],
                 "session.created",
                 user["id"],
-                {"passkey": verified},
+                {"passkey": verified, "recovery": recovery},
             )
         return token
 
     def session(self, token: str, elevated=False):
         with self.store.connect() as connection:
             row = connection.execute(
-                """SELECT o.*,s.verified FROM sessions s JOIN operators o ON o.id=s.operator_id
+                """SELECT o.*,s.verified,
+                EXISTS(SELECT 1 FROM recovery_sessions r WHERE r.token=s.token) AS recovery
+                FROM sessions s JOIN operators o ON o.id=s.operator_id
                 WHERE s.token=? AND s.version=o.version AND o.active=1 AND s.expires>?""",
                 (token_hash(token), self.store.clock()),
             ).fetchone()
         if row is None:
             raise PermissionError("Sign in to Operations")
-        if elevated and not 0 <= self.store.clock() - row["verified"] <= 300:
+        if elevated and (
+            row["recovery"] or not 0 <= self.store.clock() - row["verified"] <= 300
+        ):
             raise PermissionError("Verify your Operations passkey before this action")
         return dict(row)
 
     def begin(self, user, kind):
         with self.store.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            self.require_current(connection, user)
             keys = connection.execute(
                 "SELECT id FROM passkeys WHERE operator_id=?", (user["id"],)
             ).fetchall()
@@ -140,6 +160,7 @@ class Auth:
             if (
                 kind == "register"
                 and keys
+                and not user.get("recovery")
                 and not 0 <= self.store.clock() - user["verified"] <= 300
             ):
                 raise PermissionError("Verify an existing passkey first")
@@ -202,6 +223,8 @@ class Auth:
                     require_user_verification=True,
                 )
                 with self.store.connect() as connection:
+                    connection.execute("BEGIN IMMEDIATE")
+                    self.require_current(connection, user)
                     connection.execute(
                         "INSERT INTO passkeys VALUES(?,?,?,?,?)",
                         (
@@ -236,6 +259,8 @@ class Auth:
                     require_user_verification=True,
                 )
                 with self.store.connect() as connection:
+                    connection.execute("BEGIN IMMEDIATE")
+                    self.require_current(connection, user)
                     changed = connection.execute(
                         "UPDATE passkeys SET sign_count=? WHERE id=? AND sign_count=?",
                         (verified.new_sign_count, key["id"], key["sign_count"]),
@@ -244,4 +269,13 @@ class Auth:
                         raise ValueError("Concurrent passkey use")
         except Exception as exc:
             raise PermissionError("Passkey verification failed") from exc
+        if user.get("recovery"):
+            with self.store.connect() as connection:
+                connection.execute("BEGIN IMMEDIATE")
+                self.require_current(connection, user)
+                connection.execute(
+                    "UPDATE operators SET version=version+1 WHERE id=?", (user["id"],)
+                )
+                self.store.audit(connection, user["id"], "access.recovered", user["id"])
+            user = {**user, "version": user["version"] + 1}
         return self.new_session(user, verified=True)

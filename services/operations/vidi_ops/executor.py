@@ -15,11 +15,13 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import VERSION
+from . import VERSION, database, security_updates
 from .backup_reporting import read_verification
 from .configuration import atomic_write, inventory, stage
+from .configuration_observation import observe_containers
 from .contracts import (
     CAPABILITIES,
+    HOST_ROLES,
     SERVICES,
     TAG,
     TIMERS,
@@ -28,14 +30,16 @@ from .contracts import (
     redact,
     validate,
 )
+from .maintenance import MAINTENANCE_ACTIONS, HostMaintenance
 from .release_reporting import read_releases
+from .resource_usage import ResourceCollector
 
 
 class Runner:
     def __init__(self, root: Path):
         self.root = root
 
-    def run(self, arguments, *, timeout=30, env=None, pass_fds=()):
+    def run(self, arguments, *, timeout=30, env=None, pass_fds=(), stdout_only=False):
         """Bound output while draining it. Never put raw command output in a file."""
         lines = deque(maxlen=500)
         child = subprocess.Popen(
@@ -44,7 +48,7 @@ class Runner:
             env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
+            stderr=subprocess.DEVNULL if stdout_only else subprocess.STDOUT,
             pass_fds=pass_fds if os.name == "posix" else (),
         )
 
@@ -86,9 +90,13 @@ class Runner:
 
 class Adapter:
     def __init__(self, root: Path, role: str, state: Path, runner=None):
+        if role not in HOST_ROLES:
+            raise ValueError("Unsupported host role")
         self.root, self.role, self.state = root.resolve(), role, state.resolve()
         self.runner = runner or Runner(self.root)
         self.state.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.maintenance = HostMaintenance(self)
+        self.resources = ResourceCollector(self.runner)
 
     def compose(self, *arguments):
         marker = self.root / ".deploy/image-tag.env"
@@ -125,6 +133,7 @@ class Adapter:
             ".deploy/db-revision",
             ".deploy/recovery-required",
             ".deploy/bundle-attempt.json",
+            ".deploy/maintenance-owner",
         ]
         return digest(
             {
@@ -152,11 +161,15 @@ class Adapter:
                 "reload_proxy",
                 "repair_timer",
                 "backup_inventory",
+                "host_maintenance",
             ]
+            if self.maintenance.system.info()["supported"]:
+                actions.append("security_updates")
+                if (self.root / "deploy/operations-lock.sh").is_file():
+                    actions.append("refresh_security_updates")
             for action, script in {
                 "backup": "deploy/run-backup.sh",
                 "reconcile": "deploy/production/deploy.sh",
-                "sync_certificates": "deploy/sync-proxy-certificates.sh",
             }.items():
                 if (self.root / script).is_file():
                     actions.append(action)
@@ -167,20 +180,43 @@ class Adapter:
                 actions.append("apply_configuration")
                 if (self.state / "previous.env").is_file():
                     actions.append("restore_configuration")
-            if shutil.which("certbot") and "sync_certificates" in actions:
-                actions.append("renew_certificates")
-        elif self.role == "runner":
-            if Path("/usr/local/lib/vidi/runner-maintenance.sh").is_file():
-                actions += ["runner_maintenance", "repair_timer"]
+                if (self.root / ".deploy/current-bundle").is_symlink():
+                    actions += ["cancel_database_query", "terminate_database_session"]
+                    if self.maintenance.enabled():
+                        actions += [
+                            "reboot_host",
+                            "apply_security_updates",
+                            "resume_host_maintenance",
+                        ]
         elif (
             self.role == "verifier"
             and (self.root / "deploy/verify-backup.sh").is_file()
         ):
             actions += ["verify_backup", "repair_timer"]
+        owner = self.root / ".deploy/maintenance-owner"
+        if self.role == "production" and (owner.exists() or owner.is_symlink()):
+            actions = [
+                action
+                for action in actions
+                if action
+                in {
+                    "diagnostics",
+                    "logs",
+                    "database",
+                    "configuration",
+                    "host_maintenance",
+                    "security_updates",
+                    "resume_host_maintenance",
+                    # The executor must retain the admitted reboot capability while
+                    # it resumes its receipt. Admission blocks a new maintenance ID.
+                    "reboot_host",
+                    "apply_security_updates",
+                }
+            ]
         return actions
 
     @contextmanager
-    def lock(self):
+    def lock(self, *, maintenance_id=None):
         if os.name != "posix":
             raise ValueError("Host mutations require Linux")
         import fcntl
@@ -191,8 +227,23 @@ class Adapter:
             else self.state / "executor.lock"
         )
         path.parent.mkdir(parents=True, exist_ok=True)
+        if path.is_symlink():
+            raise ValueError("Invalid operations lock")
         with path.open("a") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            owner = self.root / ".deploy/maintenance-owner"
+            if self.role == "production" and (owner.exists() or owner.is_symlink()):
+                if (
+                    owner.is_symlink()
+                    or not owner.is_file()
+                    or owner.stat().st_size > 33
+                ):
+                    raise ValueError("Invalid maintenance owner record")
+                identity = owner.read_text().strip()
+                from .maintenance import IDENTIFIER
+
+                if not IDENTIFIER.fullmatch(identity) or identity != maintenance_id:
+                    raise ValueError("Recover the existing host maintenance first")
             yield handle.fileno()
 
     def diagnostics(self):
@@ -221,12 +272,19 @@ class Adapter:
         if hasattr(os, "statvfs"):
             stat = os.statvfs(self.root)
             data["inodes"] = {"total": stat.f_files, "free": stat.f_favail}
+        for name, observation in (
+            ("cpu", self.resources.cpu()),
+            ("docker_disk", self.resources.docker_disk()),
+        ):
+            if observation is not None:
+                data[name] = observation
         if self.role == "verifier":
             data["backup_verification"] = read_verification(
                 Path("/var/lib/vidi-backup-verifier")
             )
         if self.role == "production":
             data["releases"] = read_releases(self.root)
+            data["host_maintenance"] = self.maintenance.status()
             try:
                 code, output = self.runner.run(
                     self.compose("ps", "--all", "--format", "json")
@@ -249,11 +307,12 @@ class Adapter:
                     else []
                 )
                 data["service_probe"] = "ok" if code == 0 else "unavailable"
+                if code == 0:
+                    data["container_resources"] = self.resources.containers(rows)
             except (ValueError, OSError):
                 data["service_probe"] = "unavailable"
         permitted = {
             "production": TIMERS[:3],
-            "runner": TIMERS[4:],
             "verifier": TIMERS[3:4],
         }[self.role]
         for timer in permitted:
@@ -280,9 +339,19 @@ class Adapter:
             raise ValueError("Action is not enabled on this host")
         if action == "diagnostics":
             return {"data": self.diagnostics()}
+        if action == "host_maintenance":
+            return {"data": {"host_maintenance": self.maintenance.status()}}
+        if action in {"security_updates", "refresh_security_updates"}:
+            return security_updates.execute(
+                self, refresh=action == "refresh_security_updates"
+            )
+        if action in MAINTENANCE_ACTIONS:
+            return self.maintenance.execute(action, arguments, expected_revision)
         if action == "configuration":
             before = self.revision()
-            data = inventory(self.root / ".env")
+            data = inventory(
+                self.root / ".env", observe_containers(self.runner, self.compose)
+            )
             if before != self.revision():
                 raise ValueError("Configuration changed during inspection; refresh it")
             return {"data": {**data, "host_revision": before}}
@@ -320,32 +389,13 @@ class Adapter:
             code, output = self.runner.run(command)
             return {"exit_code": code, "output": redact(output)}
         if action == "database":
-            sql = """SELECT json_build_object('max_connections',current_setting('max_connections')::int,
-              'reserved',current_setting('superuser_reserved_connections')::int,
-              'connections',(SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend'),
-              'applications',(SELECT json_agg(a) FROM (SELECT application_name,state,count(*) connections,
-                max(EXTRACT(EPOCH FROM (now()-xact_start))) transaction_age_seconds,
-                count(*) FILTER (WHERE wait_event_type='Lock') lock_waits
-                FROM pg_stat_activity WHERE backend_type='client backend' GROUP BY application_name,state) a),
-              'databases',(SELECT json_agg(a) FROM (SELECT datname,pg_database_size(oid) bytes FROM pg_database WHERE NOT datistemplate) a));"""
-            # Fixed shell body uses the container's own credentials; no client-controlled SQL or shell.
-            code, output = self.runner.run(
-                self.compose(
-                    "exec",
-                    "-T",
-                    "postgres",
-                    "sh",
-                    "-c",
-                    'exec psql -X -A -t -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"',
-                    "vidi-operations",
-                    sql,
+            revision = self.revision()
+            data = database.inspect(self.runner, self.compose, self.state, revision)
+            if revision != self.revision():
+                raise ValueError(
+                    "Host changed during database inspection; inspect again"
                 )
-            )
-            return {
-                "exit_code": code,
-                "data": json.loads(output) if code == 0 else None,
-                "output": "" if code == 0 else "Database capacity probe failed",
-            }
+            return {"data": data}
         with self.lock() as lock_fd:
             if CAPABILITIES[action].disruptive and expected_revision != self.revision():
                 raise ValueError("Host changed since confirmation")
@@ -356,7 +406,24 @@ class Adapter:
                     command, timeout=None, env=env, pass_fds=(lock_fd,)
                 )
 
-            if action in {"reconcile", "apply_configuration", "restore_configuration"}:
+            if action in {"cancel_database_query", "terminate_database_session"}:
+                if read_releases(self.root)["state"] != "idle":
+                    raise ValueError(
+                        "Recover the deployment before database remediation"
+                    )
+                return database.recover(
+                    self.runner,
+                    self.compose,
+                    self.state,
+                    expected_revision,
+                    action,
+                    arguments,
+                )
+            elif action in {
+                "reconcile",
+                "apply_configuration",
+                "restore_configuration",
+            }:
                 release = self.release()
                 if not release:
                     raise ValueError("No immutable active release")
@@ -420,12 +487,6 @@ class Adapter:
                 # The unit owns its existing verifier lock and disposable-volume
                 # cleanup. Bypassing it could tear down a scheduled restore test.
                 code, output = run(["systemctl", "start", "vidi-backup-verify.service"])
-            elif action == "sync_certificates":
-                code, output = run(["bash", "deploy/sync-proxy-certificates.sh"])
-            elif action == "renew_certificates":
-                code, output = run(["certbot", "renew", "--non-interactive"])
-                if code == 0:
-                    code, output = run(["bash", "deploy/sync-proxy-certificates.sh"])
             elif action == "reload_proxy":
                 code, output = run(self.compose("exec", "-T", "proxy", "nginx", "-t"))
                 if code == 0:
@@ -434,11 +495,6 @@ class Adapter:
                     )
             elif action == "repair_timer":
                 code, output = run(["systemctl", "enable", "--now", arguments["timer"]])
-            elif action == "runner_maintenance":
-                # systemd and the existing watchdog own all runner admission and prune locks.
-                code, output = run(
-                    ["systemctl", "start", "vidi-runner-maintenance.service"]
-                )
             else:
                 raise ValueError("No executor adapter exists for this action")
             return {"exit_code": code, "output": redact(output)}
@@ -514,7 +570,12 @@ class Executor:
                 if receipt[0] != expected:
                     raise ValueError("Operation identity was reused")
                 status, result = receipt[1], json.loads(receipt[2])
-                if status == "running":
+                if status == "running" and not (
+                    action in MAINTENANCE_ACTIONS
+                    and self.adapter.maintenance.can_continue(
+                        action, arguments, operation["expected_revision"]
+                    )
+                ):
                     status, result = (
                         "unknown",
                         {
@@ -537,18 +598,23 @@ class Executor:
                     (operation["id"], expected, status, canonical(result)),
                 )
         path = f"operations/{operation['id']}"
-        if status == "running" and receipt is None:
+        if status == "running":
             stop = threading.Event()
 
             def heartbeat():
                 while not stop.wait(20):
                     try:
+                        progress = {"message": "Host operation running"}
+                        if action in MAINTENANCE_ACTIONS:
+                            progress["data"] = {
+                                "host_maintenance": self.adapter.maintenance.status()
+                            }
                         self.post(
                             path,
                             {
                                 "receipt": operation["receipt"],
                                 "status": "running",
-                                "result": {"message": "Host operation running"},
+                                "result": progress,
                             },
                         )
                     except httpx.HTTPError:
@@ -560,7 +626,15 @@ class Executor:
                 result = self.adapter.execute(
                     action, arguments, operation["expected_revision"]
                 )
-                status = "succeeded" if result.get("exit_code", 0) == 0 else "failed"
+                status = (
+                    "unknown"
+                    if result.get("outcome_unknown")
+                    else "running"
+                    if result.get("maintenance_pending")
+                    else "succeeded"
+                    if result.get("exit_code", 0) == 0
+                    else "failed"
+                )
             except ValueError as exc:
                 status, result = "failed", {"message": redact(str(exc))}
             except Exception:  # noqa: BLE001 - persist uncertainty across any executor failure.

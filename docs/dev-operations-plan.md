@@ -1,13 +1,18 @@
 # Developer dashboard operations plan
 
-Status: implementation in progress on `codex/dev-operations`. Repository baseline:
-`eac9304`; last refreshed from `origin/master` on 2026-09-11. The approved scope
+Status: implementation paused at the user's requested 2026-09-12 checkpoint on
+`codex/dev-operations`. Repository baseline: `eac9304`; last refreshed from
+`origin/master` on 2026-09-12. The approved scope
 below remains the completion contract. Production hosts and external accounts
 were not inspected; local implementation does not establish production readiness.
 
-Paused at the user's request on 2026-09-11 and saved as a local checkpoint.
-Resume from the current changes; do not restart the implementation or reintroduce
-GitHub integration. No push or deployment is authorized.
+The initial checkpoint is commit `8e986ad`, published as draft PR #40 at the user's
+request. Implementation resumed on 2026-09-11. Continue on this branch without
+reintroducing GitHub integration. On 2026-09-12 the user explicitly requested
+stopping for the day and updating existing draft PR #40 with the current changes.
+That checkpoint request supersedes the earlier condition to wait for complete
+Ubuntu validation before updating the PR. Keep the PR in draft with incomplete
+acceptance documented. Merging and deployment remain unauthorized.
 
 Scope update, 2026-09-11: the user excluded GitHub integration. Do not add a
 GitHub App connection, credentials, workflow polling, dashboard dispatch or
@@ -15,7 +20,303 @@ provider approval tracking. Release publication and deployment orchestration
 remain in the existing GitHub workflow. Host-observed release history and bounded
 executor recovery remain in scope, along with the other operations and transfers.
 
-## Progress as of 2026-09-11
+Scope update, 2026-09-11: the user deferred service-credential replacement and
+rotation for now. Exclude Firebase account replacement, R2/GHCR/provider access
+updates and database, JWT, internal-service, runner-reporting, backup-signing and
+iOS compliance key rotations from current completion. Retain masked inventory,
+existing account/password/passkey recovery, host identities and secret redaction.
+The unfinished Firebase upload/validation code was removed before activation; no
+provider credentials were configured or contacted.
+Removal validation passed: 58 Windows Operations tests, with the Linux/Docker
+acceptance tests skipped on that run, plus all 297 dashboard tests and the
+production build. No credential-upload routes, capabilities or implementation
+references remain. Existing access and configuration features remain validated.
+
+Scope update, 2026-09-11: the user also excluded certificate and runner management
+and then asked to resume the remaining work. Exclude dashboard TLS/APNs renewal,
+upload, synchronization and activation, and CI runner registration, maintenance
+and lifecycle controls. Remove these actions from both management admission and
+host execution. Existing production certificate hooks, runner infrastructure and
+masked configuration metadata remain. These excluded procedures are outside the
+current operating drill and no-routine-server-login claim.
+
+Scope update, 2026-09-11: the user excluded dashboard release rollback. Do not
+implement rollback selection, compatibility admission or operator-requested
+rollback execution. Release history and interrupted-deployment reconciliation
+remain in scope. Existing release-pipeline failure safeguards and management
+installer fallback remain part of their current infrastructure.
+
+## Progress as of 2026-09-12
+
+Scope clarification resolved, 2026-09-12: after confirming that planned reboot and
+security-update recovery are implemented, the user asked to continue. Retain both
+features. Work is now paused at the later requested checkpoint. No HostMaintenance
+request or guest reboot has been issued; the integrated flow remains unvalidated.
+The failed fixture attempt was traced to software-emulation CPU pressure: Docker
+timed out starting health probes for all seven containers. The corrected local
+fixture lowers probe frequency and starts each synthetic writer sequentially.
+Its real PostgreSQL/schema and health gates passed for all services, followed by
+object-store bucket preparation. Database volumes and signing keys were preserved.
+This completes fixture setup only; it does not establish an actual maintenance
+reboot, integrated security-update recovery or the full application/manager drill.
+
+Resources UI and hourly history now have an initial implementation. A dedicated
+Resources tab displays current host readings, bounded container metadata, Docker
+storage, 24-hour measurements and 30-day hourly peaks, with EN/TR labels and an
+accessible measurement table. Missing readings split graph lines; stale or future
+observations cannot appear as current values. History uses ratios from matching
+capacity measurements and counts cached Docker scans once in their original hour.
+The dashboard passed 321 tests, service-worker syntax, Vue typechecking and the
+production build. Focused resource/history/monitoring checks passed 49 tests. The
+full Linux regression passed 287 Operations tests (one opt-in Docker projection
+skip), 16 bundle/backup checks and shared-lock checks. Browser acceptance passed
+the real local authenticated API, detailed/hourly history, missing/stale/future
+measurements, host switching, the accessible table and keyboard selection.
+EN/TR desktop/mobile light/dark views were visually checked. The browser check
+found and verified a correction to the resource selector's accessible label.
+No production host was inspected or changed.
+
+Resource collection now measures CPU intervals, I/O wait and stolen time from
+native counters, reads rounded Docker storage totals, and projects only fixed
+container limits, restart counts and OOM evidence. First samples, resets, stale
+intervals, malformed observations and failed commands remain unavailable. Docker
+storage scans are bounded and rate-limited with their original observation time.
+Detailed history retains container identity so replacement cannot be confused
+with a restart-count reset in the same container. Local validation passed 28
+focused tests, a real Docker projection using an isolated stopped container, and
+the full Linux regression: 284 Operations tests, one opt-in Docker projection
+skip, 16 bundle/backup checks and shared-lock checks. Ruff and whitespace checks
+passed. Resource alert integration remains unfinished; the subsequent UI/history
+increment is described above. No commit, push or deployment was performed.
+
+The real Ubuntu VM exposed a PostgreSQL health-probe failure: a timed-out shell
+can orphan `pg_isready` to PostgreSQL's PID 1, which can mistake its nonzero exit
+for a crashed server process and restart its backends. The VM process trace
+confirmed an adopted probe. A controlled Docker rehearsal reproduced seven recovery
+cycles with the shell control and zero with the production command using `exec`;
+SQL remained usable in the corrected case despite the same probe timeouts.
+Production, verifier, backup-test and CI PostgreSQL health commands now use `exec`
+and TCP loopback, which also avoids accepting the temporary initialization server
+as ready. The repository rehearsal is included in the existing Operations CI job.
+Local validation passed that rehearsal, 256 Operations tests (one opt-in Docker
+projection check skipped), 16 bundle/backup checks, shared-lock rehearsals, all 16
+workflow contracts and all four affected Compose configurations. Ruff and the
+whitespace check passed. These changes have not been committed, pushed or deployed.
+
+Resource history now retains host measurement time and buckets samples by that
+time. Missing, future or stale timestamps leave a gap; delayed retries and older
+measurements in the same bucket cannot replace newer evidence. Heartbeat liveness
+remains separate. The 32 focused monitoring/store/API checks passed. The full Linux
+regression passed 256 Operations tests (one opt-in Docker projection check skipped),
+all 16 bundle/backup checks and shared-lock rehearsals; Ruff and whitespace checks
+passed. Resource collection and dashboard trends still require the remaining work
+listed in this plan.
+
+Monitoring correction: running containers with absent, empty, starting or unknown
+health evidence now require attention instead of being reported healthy. Missing
+state also stays unavailable; explicit stopped/unhealthy evidence remains a service
+failure. Fresh positive observations are required to report recovery. All 36 focused
+monitoring, verifier-reporting and maintenance-completion checks passed, as did
+Ruff and the whitespace check. The full Linux regression passed 255 Operations
+tests (one opt-in Docker projection check skipped), all 16 bundle/backup checks
+and shared-lock rehearsals.
+
+Ubuntu scheduling milestone: opt-in maintenance schedules now support selected weekdays,
+an IANA time zone and a bounded start window. Explicit passkey review saves a
+generation-checked schedule; lost responses retry the same request. Enabling or
+editing chooses the next future window. Missed windows are skipped, account/recovery
+approval is rechecked at admission and claim, and pausing cancels only queued work.
+Each run refreshes package evidence before selecting exact updates or a required
+reboot. The executor checks the window again after backup and before stopping
+services. Interrupted shutdown intent with an uncertain outcome requires recovery
+review; work already underway continues after the window closes.
+
+The full Linux regression passed 247 Operations tests (one opt-in Docker projection
+check skipped), all 16 bundle/backup checks and shared-lock rehearsals. The dashboard
+passed 312 tests, service-worker syntax, Vue typechecking and the production build.
+Native Ubuntu APT validation rejects periodic-install overrides before package
+mutation; the managed stock timer leaves installed packages unchanged. The existing
+authenticated update/recovery browser regression passes. Schedule browser acceptance
+also passes real API approval, accepted-but-lost response retry, offline pause and
+queued cancellation, run-history outcomes, EN/TR desktop/mobile light/dark and
+keyboard dismissal. A replay correction preserves the skipped-window result after
+a lost acknowledgement; focused maintenance/scheduling checks pass 57 tests, with
+one Linux-only skip on Windows. A disposable VM booted the checksum-verified official
+Ubuntu 24.04.4 image with its own kernel, systemd and boot identity. Actual systemd
+coordination acceptance passed: the stock timer left installed packages unchanged,
+deferred to a live operation lock and durable maintenance owner, and rejected a
+periodic-install override before mutation. Its first test client timed out, but the
+native service was independently confirmed successful before the complete acceptance
+was rerun with a longer emulation allowance. Python dependency provisioning and
+PostgreSQL, signed-backup and object-store image loading completed. The initial
+database/object-store fixture hit the health-probe issue described above; its
+database and signing keys are retained for corrected fixture activation.
+The boot-persistent host-adapter test worker is installed and enabled; no maintenance
+request or reboot has been issued. Its SQL application writers are synthetic, so
+the VM host-adapter checks do not replace the complete application operating drill.
+Native package inspection found two available security updates (`libc6` and
+`libc-bin`); their indexes still need a verified refresh before review and apply.
+The first native boot-file rehearsal stopped before mutation: the minimal cloud
+image boots without an initramfs and does not install `initramfs-tools`. Standard
+boot-generation tools were subsequently installed in the disposable VM, and native
+generation produced its initramfs and GRUB entries. Native archive validation
+passed for the 35,934,187-byte image. The disposable VM's boot configuration now
+selects that generated image in its first GRUB entry; this selection was verified
+from the guest. Booting through that entry still requires the actual reboot drill.
+This generation check does not constitute a newer-kernel package upgrade.
+Actual reboot, integrated security-update recovery and the complete operating
+drill have not passed yet. These are
+local results; production has not been inspected or changed.
+
+Previous milestone: Ubuntu security maintenance now checks retained/download storage
+before fetching and the actual package destinations before downtime, installation
+and interrupted-journal replay. Budgets aggregate shared filesystems, resolve Ubuntu
+directory links, reject read-only destinations and check free inodes. Boot/initramfs,
+EFI, package-database, log and temporary staging capacity retain conservative
+headroom. Package tar metadata is streamed without extraction; checksum mismatches,
+unsupported paths/objects and excessive expansion block admission.
+
+Recovery-input cleanup requires a durable closure after local service recovery;
+an installed-package receipt alone cannot authorize deletion. It preserves all
+unfinished/ambiguous inputs, at least seven days of completed inputs and the two
+latest successful package installations. Retained state is bounded to 16 GiB and
+64 snapshots. Descriptor-based cleanup rejects symlinks, special files and nested
+mounts, preserves authorization until deletion is durable, and resumes after a lost
+cleanup acknowledgement. Cleanup failure stays separate from local service success;
+the dashboard offers recovery retry while blocking a new interruption.
+
+Validation: the full Linux regression passed 211 Operations tests (one opt-in Docker
+projection check skipped), all 16 bundle/backup checks and shared-lock rehearsals.
+The dashboard passed 308 tests, service-worker syntax, Vue typechecking and the
+production build. A disposable Ubuntu 24.04 container passed actual security-package
+installation, native unpack interruption, capacity rejection before dirty-journal
+mutation, offline recovery with global indexes removed, exact completion replay,
+four adversarial journal cases and idempotent closure of retained inputs using
+fixture local-ready evidence. These checks do not establish real host reboot,
+initramfs generation or production service recovery. Authenticated browser
+acceptance passes the cleanup warning, blocked new interruptions, recovery retry
+review, retained exact maintenance identity and independent-public-check states.
+EN/TR desktop/mobile light/dark screens and keyboard dismissal were checked.
+
+Ubuntu's native automatic-update services now enter the shared
+host operation lock and defer while a durable maintenance owner exists, including
+after reboot. Versioned executor installation adds only its fixed systemd drop-ins
+and disables native periodic installation, automatic reboot and shutdown-time
+installation. Package installation now belongs to reviewed or scheduled Vidi
+maintenance. It preserves normal timer schedules and package selection, never stops an active updater, and
+restores prior file contents, ownership and modes if configuration fails. Native
+APT overrides, unguarded/multiple service commands, pending daemon reload and active
+update services block maintenance admission. New host maintenance also checks for
+an already pending shutdown before backup or service interruption.
+
+The dashboard exposes ready, running and unavailable coordination. Native Ubuntu
+24.04 checks passed APT policy/override handling and systemd unit validation without
+starting package installation. The Linux regression passed 164 Operations tests
+(one opt-in Docker projection check skipped), all 16 bundle/backup checks and
+shared-lock rehearsals. The final focused Linux coordination suite passed 18 tests,
+including replacement followed by a directory-sync failure and preservation of
+prior file permissions. All 307 dashboard tests/build and authenticated browser
+acceptance pass, including disabled maintenance for busy/unavailable coordination.
+Actual systemd manager acceptance subsequently passed as recorded above; reboot
+remains part of the unfinished VM drill.
+
+Reviewed Ubuntu security installation is connected to the
+maintenance workflow. A fresh package observation binds the exact candidate set;
+the helper retains signed indexes and checksum-verified downloads before backup
+and service shutdown. Installation persists intent before native package changes,
+verifies exact installed versions and enters the existing reboot/recovery gates.
+Interrupted package recovery validates the dpkg journal against the reviewed set
+before native replay, then completes only the retained package plan. Unrelated
+version changes, partial packages and newly held targets block recovery.
+
+A disposable Ubuntu 24.04 container passed actual installation of the reviewed
+`libc6`/`libc-bin` update, interruption after native unpack, dirty-journal recovery
+with global indexes removed and network proxies unavailable, and completion replay
+without another installation. Four adversarial native journal cases were rejected
+before package mutation or maintenance intent. These are package/container checks,
+not a real host reboot. The focused suite passes 70 tests with one Linux-only check
+skipped on Windows. The full Linux run passes 142 Operations tests, with the opt-in
+Docker projection check skipped, all 16 bundle/backup tests and shared-lock checks.
+All 307 dashboard tests and the production build pass; Ruff passes.
+Authenticated browser acceptance also passes exact update fingerprints, separate
+installation/recovery impact reviews, interrupted progress, stale inventory and
+unverified public recovery states. The review shows package names and before/after
+versions; desktop/mobile EN/TR light/dark screenshots were visually checked, with
+keyboard dismissal and viewport bounds covered. No production API calls occurred.
+
+Ubuntu work still open: actual Ubuntu reboot/recovery acceptance including
+boot-file generation, and the complete dashboard operating drill. No
+production host was contacted, updated or restarted.
+
+Certificate operations and runner registration/maintenance have
+been removed from admission, execution and dashboard controls. Rejection checks
+cover stale clients and executor commands. Previously queued certificate/runner
+actions are cancelled before execution; running and unknown receipts retain their
+outcomes. Existing production hooks remain.
+
+Database diagnostics now expose bounded connection use, blockers, transaction age,
+and public-table storage statistics without query text or row contents. A fresh
+inspection can authorize cancellation of one active blocker or separately reviewed
+session termination. The executor rechecks server/backend/query/transaction/state
+identities and current blocking under the shared host lock, and blocks remediation
+during deployment/recovery. Signal delivery is distinct from observed recovery.
+Lost responses remain unknown; a new inspection permits a new reviewed decision
+without erasing the original uncertainty or clearing unrelated unknown operations.
+Real PostgreSQL acceptance covers cancellation, termination, changed query/backend
+identity, protected clients and private-data exclusion. CI now runs this acceptance
+in the existing Operations job against an isolated PostgreSQL service.
+Validation: 71 Linux Operations tests passed, including real PostgreSQL and the
+bundled-executor rehearsal. The optional Docker projection test passed separately.
+All 15 Linux bundle/backup-receipt tests, shared-lock rehearsals and 16 workflow
+contracts passed; workflow YAML parses and Ruff passes. Docker Desktop is running
+again. All 301 dashboard tests and production
+build pass. Browser acceptance and visual inspection cover distinct impact reviews,
+exact queued targets, stale/failed snapshots, removed runner registration and
+EN/TR desktop/mobile light/dark with no production API calls. Database retention
+repair, coordinated restart and resource trends still need completion.
+
+Host reboot/recovery now has a dashboard flow for Ubuntu 24.04. It checks the saved
+runtime bundle and boot services, verifies a fresh physical backup, stops writers
+before PostgreSQL, persists reboot intent and preserves maintenance admission
+across restart. Recovery starts the same PostgreSQL container before the normal
+release gates. Repeated requests do not send a second reboot. Unclean PostgreSQL
+shutdown blocks reboot. Explicit recovery uses the retained receipt and never
+requests another reboot. A new host observation plus fresh independent checks of
+the exact configured public endpoints are required before reporting success.
+Missing public evidence times out as unverified, retaining local recovery evidence.
+The final Linux run passed 96 Operations tests, including the unclean-shutdown
+cases, all 16 bundle/backup-receipt tests and the shared-lock rehearsal. The
+dashboard build passes all 304 tests.
+Real local sign-in, passkey and recovery-code gates, separate reboot/recovery
+reviews, exact queued identities, stale observations and unverified public checks
+passed browser acceptance and EN/TR desktop/mobile light/dark visual inspection.
+These tests simulate the boot transition. An actual Ubuntu/systemd reboot and
+package-update rehearsal remain required. Security installation and scheduling
+were subsequently added as recorded above. No production host was contacted or restarted.
+Ubuntu security-package availability and index refresh now have dashboard controls
+under Host maintenance. The native helper preserves holds/exclusions, selects
+trusted security candidates and release dependencies, and binds candidate
+checksums, package state, effective policy and index contents. Index refresh takes
+the shared maintenance lock and rejects partial repository failures. A protected
+receipt binds a successful refresh to the source/configuration and index contents
+for six hours; changed, failed or older evidence stays unverified. Explicit source
+options that disable trust, transport or date checks are unsupported. This initial
+inspection/index-refresh milestone did not install packages.
+The disposable Ubuntu 24.04 rehearsal passed a real signed-index refresh, repeated
+stable inspections, source-change invalidation and partial repository failure
+without changing installed packages or returning private repository errors. The
+focused package/API/store/public-maintenance checks passed 41 tests. The final
+Linux regression passed 116 Operations tests (one opt-in Docker check skipped),
+all 16 bundle/backup-receipt tests and the shared-lock rehearsal. All 306
+dashboard tests and the production build passed. Authenticated browser acceptance
+and EN/TR desktop/mobile light/dark visual checks passed; failed or stale package
+observations do not resurrect an older green inventory. Installation and native
+package recovery were subsequently added as recorded in the latest milestone above;
+scheduling was subsequently implemented; an actual Ubuntu reboot remains open.
+
+Next: Ubuntu reboot rehearsal, remaining diagnostics/settings,
+transfer acceptance and the complete operating/recovery drill. Work
+continues locally; no additional commit, push or deployment has been made.
 
 - Student transfers and source-teacher purge protections are implemented. Admin
   transfer/lifecycle PostgreSQL tests and workflow contracts passed (30 selected
@@ -48,8 +349,8 @@ executor recovery remain in scope, along with the other operations and transfers
   verifier success, failed image pull, invalid report and failed cleanup, keeping
   the prior successful receipt. ShellCheck passed for the new verifier and
   management deployment scripts. CI and release verification include these checks.
-- Host release history and executor recovery controls, full settings and credential
-  workflows, TLS/APNs inventory, host updates/reboot, runner lifecycle and the
+- Host release history and executor recovery controls, remaining non-secret settings,
+  host updates/reboot and the
   complete operating drill still require substantial work. The full plan is
   not complete. No changes have been pushed or deployed.
 
@@ -89,18 +390,55 @@ files and reruns ordered deployment gates without guessing an older schema targe
 The executor adopts the shared operation lock and includes bundle/attempt state in
 confirmation revisions. The EN/TR Releases & recovery screen is implemented.
 
-Checkpoint validation: 34 Operations tests passed; 15 Linux bundle/backup-receipt
-tests and the existing 30 Linux deployment scenarios passed. Python compilation
-and tracked-file whitespace checks passed. Four Ruff SIM117 style findings remain
-in the new bundle tests. The dashboard production build passed, including the new
-release-view tests. Two additional real-deployment recovery scenarios were added
-after the last Linux run; their validation and browser verification of the release
-screen remain pending at this pause.
+Resumed validation: the four Ruff findings are resolved. All 15 Linux bundle/backup
+receipt tests and all 32 deployment scenarios pass, including successful recovery
+and a failed recovery that retains its target without guessing a schema downgrade.
+Operations passes 36 tests; the dashboard build passes 297 tests. These checks
+precede the next credential-management milestone and must be refreshed as it changes.
 
-Resume with these checks before adding more scope. Review the new failed-recovery
-scenario's expected diagnostic text, executor configuration-restore behavior during
-an interrupted release, and durable request retries after the browser is closed.
-Compatible explicit rollback remains unfinished. Artifact verification and pinned
+Request recovery now persists the exact reviewed body in browser storage before
+submission. Actor-scoped receipt lookup survives lost responses; transactional
+withdrawal retains a cancellation record that blocks delayed submissions. Running
+or unknown operations retain their real outcomes. Browser checks passed closed-tab
+lost-response recovery without resubmission and cancellation before a delayed
+request arrives. Release history was checked visually in English/Turkish,
+desktop/mobile and light/dark, with no production API requests.
+
+The Linux Operations suite now also exercises the real bundle helper and both host
+locks while restoring configuration after an interrupted bundled apply. All 43
+Linux Operations tests pass. The complete remote operating drill remains unfinished.
+Password management and offline recovery codes are implemented. A set must be saved
+and tested before host changes; the service retains only code hashes. A code grants
+a ten-minute credential-repair session, revokes old sessions and cannot authorize
+host changes. Replacement passkey enrollment retires that recovery session. Tests
+cover single use, concurrent replay, replacement activation, expired drafts, session
+revocation and code exclusion from exports. Windows Operations tests pass 42 cases;
+the bundled configuration test passes separately in Linux.
+Browser acceptance passed code generation/activation, code sign-in, password reset
+and replacement passkey enrollment. See [the access guide](operations-recovery.md).
+The production inventory now catalogs 119 inputs, with owner, type, dependencies,
+secrecy and change workflow. Seventeen non-secret runtime settings can be staged
+through the deployment gates. CI checks catalog coverage against the environment
+example, Compose interpolation, Admin settings and literal Core/DNS environment
+readers. The eight mounted asset groups expose Docker mount metadata only.
+Running container environments, file values and catalog defaults are separate;
+container values do not prove application-loaded state or provider validity.
+Unknown entries, malformed values, duplicates, interpolation, unavailable Docker
+and stopped containers remain explicit. The writer handles exported settings and
+does not rewrite setting-like text inside multiline material.
+Validation: 59 Linux Operations tests passed; the optional Docker projection test
+passed separately against two isolated containers with synthetic secret canaries.
+No canary values or arbitrary host paths appeared in the inspection output. The
+dashboard production build passed all 297 tests. Browser acceptance and visual
+inspection passed configuration search, pagination, drift/default distinctions,
+masked metadata, stale observations and EN/TR desktop/mobile light/dark views.
+Management/verifier-specific inputs, application-loaded effective state,
+and remaining non-secret settings still need completion. Service-credential change
+flows are deferred by the scope update above, rather than an unfinished acceptance
+requirement for this iteration. The rest of the Operations plan is still incomplete.
+Continue the remaining settings,
+maintenance, recovery, diagnostics and transfer acceptance work packages.
+Explicit release rollback is excluded by the user's scope update. Artifact verification and pinned
 image identities remain release-pipeline work; archive
 checksums alone do not establish external artifact provenance. Keep publication and
 provider approvals in the existing workflow, without dashboard GitHub integration.
@@ -116,8 +454,9 @@ the operator investigates exceptions and requests bounded actions.
 
 Direct server/provider recovery remains for host loss, storage corruption,
 compromise, loss of all administrative credentials, or loss of both production
-and the independent management path. An individual application crash, expired
-certificate, failed release, or exhausted application database pool must not
+and the independent management path, plus the explicitly excluded provider,
+credential, certificate and runner procedures. An individual application crash,
+failed release, or exhausted application database pool must not
 become an SSH-only incident.
 
 Third-party ownership steps can still require Apple, Google, GitHub, DNS, or cloud
@@ -133,12 +472,12 @@ do not describe a provider-required approval as something Vidi can automate away
 | System overview | Metrics page has DNS cache and application counters; System Alerts has some infrastructure signals | Service/host health, freshness, dependencies, resource trends, release/configuration drift, and actionable summaries |
 | Logs and diagnostics | Service logs and deployment diagnostics exist outside the dashboard | Bounded, redacted log search; operation history; downloadable diagnostic bundles; links between failures and their evidence |
 | Releases | Tagged GitHub pipeline, deployment lock, migration/preflight gates, compatible automatic rollback, public smoke checks | Host-observed release/bundle history and bounded executor recovery with durable progress; publication/deployment requests and provider status stay in GitHub |
-| Configuration | Runtime `.env`, mounted files, and GitHub Variables/Secrets; Android minimum version already editable | Typed settings, effective-versus-pending values, dependency validation, atomic apply, credential replacement and rotation workflows |
-| Certificates and integrations | TLS sync/renewal scripts; APNs installation and topic activation are documented manual steps | Expiry/renewal history, TLS repair, APNs upload/renewal/activation, Firebase/R2/GHCR/DNS configuration checks |
+| Configuration | Runtime `.env`, mounted files, and GitHub Variables/Secrets; Android minimum version already editable | Typed settings, effective-versus-pending values, dependency validation and atomic apply; service-credential changes deferred |
+| Certificates and integrations | TLS sync/renewal scripts; APNs installation and topic activation are documented manual steps | Certificate management and service-credential changes excluded; retain existing automation and masked inventory |
 | Backups | Dev status and manual backup queue, scheduled production worker, separate verifier scripts | Snapshot history, verifier heartbeat and last successful restore test, request verification, repair scheduling, recovery readiness |
 | Database | Bounded pools, deploy capacity gate and new `database_degraded` monitor | Capacity chart and per-service usage, slow/blocked transaction metadata, storage/retention health and guided bounded remediation |
 | Maintenance | Application maintenance mode and Apple DNS diagnostics | Coordinated maintenance windows, timer health/repair, host security updates, planned reboot and return-to-service checks |
-| CI runners | Disk-pressure watchdog, safe cleanup, active-job interlock and incident ingestion | Expected-host registry, missing heartbeat detection, job/queue status, run diagnostics, guarded maintenance and lifecycle management |
+| CI runners | Disk-pressure watchdog, safe cleanup, active-job interlock and incident ingestion | Dashboard runner management excluded; retain existing runner infrastructure |
 | Notifications | Alerts v2 and developer push; many system catalog entries lack producers | Wire supported signals with evidence; independent outage detection and delivery when production DB/Core/FCM cannot report |
 
 The metrics endpoint currently substitutes empty DNS counters after a failed
@@ -153,17 +492,17 @@ Keep the existing application screens. Group infrastructure work under a compact
 developer-only **Operations** area:
 
 - **Overview:** what needs attention, affected services, latest observations,
-  current release, capacity, backup readiness, certificates and recent operations.
+  current release, capacity, backup readiness and recent operations.
 - **Services & logs:** service details, host resources, dependencies, bounded
   logs, diagnostics, and supported restart/recovery actions.
 - **Releases:** host-observed release/bundle identity, local deployment receipts,
   recovery readiness and compatible executor recovery. GitHub workflow status and
   publication controls are excluded.
-- **Configuration:** application settings, integration credentials, certificates,
+- **Configuration:** application settings, masked integration metadata,
   pending changes, validation results and apply history.
 - **Backups:** extend the existing page with snapshot and isolated verification
   history, scheduling, and recovery readiness.
-- **Infrastructure:** database diagnostics, production host maintenance, runners,
+- **Infrastructure:** database diagnostics, production host maintenance,
   timers and the health of the management service itself.
 
 System Alerts remains the incident inbox. Operation history is accessible from
@@ -195,13 +534,14 @@ material before enabling remote mutations.
 
 ### Host executor
 
-Install a versioned systemd executor on production, each registered runner, and
+Install a versioned systemd executor on production and
 the verifier. Prefer outbound authenticated connections to the management service.
 Each host gets a separate revocable identity and an explicit capability list.
 The executor accepts typed operations bound to a host, expiry, expected release/
 configuration revision and unique operation ID; it validates them locally again.
 
-Reuse existing deployment, certificate, backup, and runner scripts. Add narrow
+Reuse existing deployment and backup scripts, including their certificate safety
+gates. Dedicated certificate and runner adapters are excluded. Add narrow
 adapters and missing contracts instead of reimplementing their behavior in HTTP
 handlers. Admin/Core and the dashboard never receive a Docker socket, systemd
 access, arbitrary shell execution, arbitrary SQL, or arbitrary filesystem paths.
@@ -228,8 +568,8 @@ manual backups still use the same execution lock.
   restart/deployment. Reconcile observed state after executor restart or lost ACK.
 - Coordinate deploy, certificate synchronization, configuration apply, database
   maintenance and backup operations through a documented lock compatibility
-  matrix. Preserve existing deployment and runner lock identities. Avoid nested
-  lock deadlocks; do not interrupt a runner Docker prune merely on client timeout.
+  matrix. Preserve existing deployment locks and certificate hooks. Avoid nested
+  lock deadlocks.
 - Permit cancellation only at defined safe boundaries. Once writer cutover
   starts, complete or recover through the deployment procedure.
 - Transport secrets in a separate protected payload, never ordinary operation
@@ -333,7 +673,7 @@ automatic connection-ceiling increase. Database restart is planned maintenance
 with writer coordination and post-restart checks.
 
 Wire positive service failure, capacity, stale worker, failed timer, queue age,
-certificate expiry and integration-failure evidence into Alerts v2 with recovery
+and integration-failure evidence into Alerts v2 with recovery
 conditions and deduplication. An external probe reports complete application,
 database and management-path outages through a separately configured delivery
 channel. FCM acceptance and queued MDM commands remain distinct from device success.
@@ -341,7 +681,7 @@ channel. FCM acceptance and queued MDM commands remain distinct from device succ
 ### 2. Service and host maintenance
 
 Offer diagnostics, an allowlisted service restart, current-release reconciliation,
-timer repair and certificate synchronization. Classify restart actions: a proxy
+and timer repair. Classify restart actions: a proxy
 reload differs from a Core restart; Admin startup can run migrations, and MDM/Core
 writer operations must follow the existing ordering and compatibility gates.
 No generic "restart everything" implementation may bypass `deploy.sh`.
@@ -352,14 +692,19 @@ drain work where applicable, execute the supported host procedure, and verify
 return to service through the independent executor and public probes. Database
 image/major-version upgrades require a separate rehearsed migration workflow;
 they are not ordinary application or unattended package updates.
+The user confirmed Ubuntu 24.04 for production on 2026-09-11. Implement and
+rehearse that host-update adapter; report other OS versions as unsupported rather
+than guessing a package-management procedure.
+Reboot implementation must persist intent and the prior boot identity before
+interruption, retain the shared maintenance exclusion through restart, and resume
+ordered recovery from durable state. A reboot request being accepted is not a
+successful return-to-service result. Preserve the existing `unless-stopped`
+container policy so manually drained writers cannot race initialization at boot.
 
-Runner controls reuse the current job interlock and exact cleanup allowlist.
-Add registered-host inventory, missing-report alerts, safe idle cleanup, drain,
-restart and managed executor/watchdog updates. Runner registration/retirement
-must account for every runner sharing the Docker daemon. Never prune volumes,
-delete workspaces, or generalize runner cleanup to the production host.
+Runner management is excluded by the user's scope update. Existing job interlocks,
+watchdogs and cleanup automation remain part of the current runner infrastructure.
 
-### 3. Releases and rollback
+### 3. Release history and recovery
 
 Do not integrate the dashboard or management service with GitHub. Source review,
 build/publication, deployment requests, workflow retries and environment approvals
@@ -368,8 +713,8 @@ required by the operations dashboard.
 
 Show release tag, commit, image identity, verification state, bundle and local
 deployment receipts from host observations. Expose bounded recovery through the
-executor, including reconciliation and compatible rollback using locally available
-verified bundles. Missing evidence stays unavailable; host observations do not
+executor using reconciliation of locally available verified bundles. Dashboard
+release rollback is excluded. Missing evidence stays unavailable; host observations do not
 claim that a provider workflow or Android publication succeeded.
 
 Keep protected GitHub environments, artifact/signature checks, backup requirement,
@@ -377,14 +722,12 @@ database capacity gate, compliance preflight, ordered cutover and public smoke
 checks in the release pipeline.
 CI deployment and executor-initiated maintenance must share host serialization.
 
-Rollback lists only proven compatible releases and uses the matching verified
-bundle plus the existing safe migration/rollback procedure. An incompatible
-rollback explains the block and identifies when a corrected release must be
-deployed through the existing workflow. Preserve `.deploy/recovery-required` evidence. Distinguish
+Preserve `.deploy/recovery-required` evidence and reconcile its recorded target;
+a corrected release can still be deployed through the existing workflow. Distinguish
 server deployment, Play publication, Android latest finalization and minimum
-version policy; an Android downgrade is never offered as server rollback.
+version policy. Dashboard rollback selection and execution are not part of this iteration.
 
-### 4. Settings, secrets and certificates
+### 4. Settings and masked inventory
 
 Create a typed configuration inventory covering every shipped runtime setting
 and mounted credential. Each item declares its owner, validation, secrecy,
@@ -400,19 +743,18 @@ Do not offer a raw `.env` editor or export of production secrets.
 GitHub Actions Variables/Secrets remain provider-managed, with documentation and
 handoff only; the dashboard does not read or write them through GitHub APIs.
 
-Support Firebase credential replacement, R2/GHCR authentication updates, runner
-reporting-key rotation, and paired internal-key changes. Rotate iOS compliance
-keys by adding versions and retaining required old material; never regenerate
-the CA or remove retained keys through a generic reset button. JWT/database-key
-rotation must preview session/connection effects and update all consumers.
+Deferred by the user's scope update: Firebase credential replacement, R2/GHCR
+authentication updates, runner-reporting and paired internal-key changes,
+backup-signing key changes, iOS compliance key rotation and JWT/database-key
+rotation. These are not current implementation or acceptance requirements.
+Existing credentials and retained key material must still be preserved; never
+regenerate the CA or discard retained keys through a generic reset button.
 
-TLS controls show both public domains, origin certificate coverage, signer
-readiness, expiry, last renewal and sync result; support renewal and the existing
-validated sync/reload hook. APNs controls validate certificate/key match, topic
-continuity and expiry, upload to NanoMDM privately, and coordinate topic activation
-through a controlled Core deployment. Apple-issued renewal material remains an
-external input. Domain/RP-origin changes need an explicit migration flow, including
-the effect on passkeys and enrolled clients.
+Certificate management is excluded: no TLS renewal/synchronization, APNs uploads
+or topic activation controls. Existing validated renewal/deployment hooks and
+masked mount metadata remain. Domain/RP-origin changes require a separately
+reviewed migration that preserves passkeys and enrolled clients; do not make
+certificate-dependent origin migrations editable through generic settings.
 
 For DNS category updates, surface the existing pinned-manifest update workflow,
 review state and deployed dataset version. Apply new datasets through the verified
@@ -445,11 +787,11 @@ target, data-loss interval and cutover approval.
 | A | Student transfer in existing developer student/teacher screens; independent application workstream | Dev-to-teacher and teacher-to-teacher moves preserve devices/history, update policy ownership, revoke old-teacher access and withstand source-teacher purge |
 | 1 | Typed capability inventory, operation contracts, management service and executor bootstrap, independent authentication | Fresh-browser recovery sign-in and host diagnostics work with production Admin/Core/PostgreSQL/proxy stopped; unsupported commands, replay and unauthorized roles are rejected |
 | 2 | Overview, resources, database diagnostics, logs, operation history, independent outage notifications | Missing probes never show healthy; secrets are absent from exports; a production DB outage is detected outside the stack |
-| 3 | Guarded service/timer/certificate actions, shared serialization, backup adapter | Concurrent requests do not duplicate execution; executor/network failures reconcile; a recoverable service outage is fixed without a terminal |
-| 4 | Host release/bundle history, interrupted deployment reconciliation and compatible executor recovery | Rehearsed failed deploy and recovery preserve data, required schema/keys and Android metadata; host progress survives loss of the main panel without GitHub integration |
-| 5 | Typed configuration, developer credential lifecycle, integration rotation, TLS/APNs workflows | Invalid changes fail before apply; previous usable state is recoverable; no secret readback; dashboard credentials survive restart |
-| 6 | Backup/verifier reporting and requests, runner lifecycle, scheduled host maintenance, dataset update visibility | Restore drill passes in isolation; busy runner cleanup is deferred; planned reboot returns healthy; renewal and worker failures have dashboard recovery |
-| 7 | Migration of all runbooks and end-to-end operations acceptance | Every recurring procedure maps to automation or a tested dashboard flow; remaining server-only procedures are explicitly catastrophic recovery |
+| 3 | Guarded service/timer actions, shared serialization, backup adapter | Concurrent requests do not duplicate execution; executor/network failures reconcile; a recoverable service outage is fixed without a terminal |
+| 4 | Host release/bundle history and interrupted deployment reconciliation; dashboard rollback excluded | Rehearsed failed deploy and recovery preserve data, required schema/keys and Android metadata; host progress survives loss of the main panel without GitHub integration |
+| 5 | Typed configuration and developer account lifecycle; service-key and certificate changes excluded | Invalid changes fail before apply; previous usable state is recoverable; no secret readback; dashboard account changes survive restart |
+| 6 | Backup/verifier reporting and requests, scheduled host maintenance, dataset update visibility | Restore drill passes in isolation; planned reboot returns healthy; worker failures have dashboard recovery |
+| 7 | Migration of in-scope runbooks and end-to-end operations acceptance | Every in-scope recurring procedure maps to automation or a tested dashboard flow; exceptions include catastrophic recovery and the explicitly excluded provider, credential, certificate, runner and release rollback procedures |
 
 Phases 1 and 2 establish the shared foundation. Mutations in phases 3 through 6
 depend on it; phase 7 is required before claiming the no-routine-SSH outcome.
@@ -460,7 +802,7 @@ Use an isolated worktree for implementation if concurrent work appears. Extend
 existing Admin, Core, shell/deployment and dashboard tests where the contracts
 live. Run the dashboard production build and browser-check mobile/desktop,
 light/dark and keyboard flows. Exercise concurrency, request replay, revoked
-credentials, stale observations, executor crash, unavailable DB, failed certificate
+credentials, stale observations, executor crash, unavailable DB, failed configuration
 apply, deploy interruption and secret redaction in integration tests. Run Linux
 systemd/Docker rehearsals on disposable hosts; Windows unit tests cannot establish
 that those operational flows work. Keep code checks, staging rehearsals and real
@@ -482,10 +824,13 @@ the repository; they do not block implementing the capability model and local
 rehearsals, but they do block production activation and the final no-SSH claim.
 
 Acceptance is a recorded operating drill: detect a service failure, inspect its
-logs, recover it, deploy and recover a failed release, rotate a routine credential,
-renew/sync TLS, request and verify a backup, maintain an idle runner, and reboot
+logs, recover it, deploy and recover a failed release, apply a non-secret setting,
+request and verify a backup, and reboot
 the host from the dashboard. Repeat critical recovery with the main panel down.
 No interactive server command may be needed for any of those scenarios.
+GitHub integration, service-credential replacement/rotation, certificate management,
+runner management and dashboard release rollback are outside this iteration's operating drill and
+no-routine-SSH claim until the user brings them back into scope.
 
 ## Repository evidence
 

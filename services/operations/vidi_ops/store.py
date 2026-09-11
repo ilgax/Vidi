@@ -6,10 +6,11 @@ import secrets
 import sqlite3
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
-from .contracts import CAPABILITIES, canonical, digest, validate
+from .contracts import CAPABILITIES, HOST_ROLES, canonical, digest, validate
+from .resource_history import accumulate, metrics
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -19,6 +20,11 @@ CREATE TABLE IF NOT EXISTS operators (
 CREATE TABLE IF NOT EXISTS sessions (
  token TEXT PRIMARY KEY, operator_id TEXT NOT NULL, version INTEGER NOT NULL,
  expires REAL NOT NULL, verified REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS recovery_sessions (token TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS recovery_codes (
+ operator_id TEXT NOT NULL, batch TEXT NOT NULL, digest TEXT NOT NULL,
+ created REAL NOT NULL, active INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(operator_id,digest));
 CREATE TABLE IF NOT EXISTS challenges (
  id TEXT PRIMARY KEY, operator_id TEXT NOT NULL, kind TEXT NOT NULL,
  value TEXT NOT NULL, expires REAL NOT NULL);
@@ -36,6 +42,9 @@ CREATE TABLE IF NOT EXISTS operations (
  started REAL, heartbeat REAL, finished REAL, receipt TEXT, result TEXT,
  UNIQUE(actor, request_key));
 CREATE INDEX IF NOT EXISTS operations_queue ON operations(host,status,created);
+CREATE TABLE IF NOT EXISTS maintenance_checks (
+ operation TEXT PRIMARY KEY REFERENCES operations(id), probes TEXT NOT NULL,
+ received REAL, local_completed REAL);
 CREATE TABLE IF NOT EXISTS audit (
  seq INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, actor TEXT NOT NULL,
  action TEXT NOT NULL, target TEXT NOT NULL, details TEXT NOT NULL);
@@ -45,6 +54,16 @@ CREATE TABLE IF NOT EXISTS resource_hours(host TEXT NOT NULL,bucket INTEGER NOT 
 CREATE TABLE IF NOT EXISTS secrets(name TEXT PRIMARY KEY,value TEXT NOT NULL,updated REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS monitor_state(id TEXT PRIMARY KEY,status TEXT NOT NULL,observed REAL NOT NULL,changed REAL NOT NULL,details TEXT NOT NULL,notified_status TEXT,notified REAL);
 CREATE TABLE IF NOT EXISTS maintenance(key TEXT PRIMARY KEY,value REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS maintenance_schedules (
+ host TEXT PRIMARY KEY REFERENCES hosts(id), id TEXT UNIQUE NOT NULL,
+ actor TEXT NOT NULL REFERENCES operators(id), actor_version INTEGER NOT NULL,
+ configuration TEXT NOT NULL, updated REAL NOT NULL, next_at REAL,
+ request_key TEXT NOT NULL, request_fingerprint TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS maintenance_runs (
+ id TEXT PRIMARY KEY, host TEXT NOT NULL REFERENCES hosts(id), schedule TEXT NOT NULL,
+ opens REAL NOT NULL, closes REAL NOT NULL, phase TEXT NOT NULL, reason TEXT NOT NULL,
+ inspection TEXT REFERENCES operations(id), operation TEXT REFERENCES operations(id),
+ updated REAL NOT NULL, UNIQUE(schedule,opens));
 """
 
 
@@ -106,10 +125,7 @@ class Store:
         ]
 
     def register_host(self, actor, name, role):
-        if (
-            role not in {"production", "runner", "verifier"}
-            or not 1 <= len(name.strip()) <= 80
-        ):
+        if role not in HOST_ROLES or not 1 <= len(name.strip()) <= 80:
             raise ValueError("Invalid host name or role")
         host_id, token = str(uuid.uuid4()), secrets.token_urlsafe(48)
         with self.connect() as connection:
@@ -144,18 +160,38 @@ class Store:
         encoded = canonical(observation)
         if len(encoded) > 131072:
             raise ValueError("Observation is too large")
+        now = self.clock()
         with self.connect() as connection:
             connection.execute(
                 "UPDATE hosts SET seen=?,revision=?,observation=?,capabilities=? WHERE id=?",
-                (self.clock(), revision, encoded, canonical(capabilities), host_id),
+                (now, revision, encoded, canonical(capabilities), host_id),
             )
+            observed = observation.get("observed_at")
+            if type(observed) not in (int, float) or not 0 <= now - observed <= 120:
+                # Liveness does not establish a fresh resource measurement.
+                # Leave a gap instead of creating new samples from stale data.
+                return
+            bucket = int(observed // 30) * 30
+            previous_sample = connection.execute(
+                "SELECT data FROM resource_samples WHERE host=? AND bucket=?",
+                (host_id, bucket),
+            ).fetchone()
+            if (
+                previous_sample
+                and json.loads(previous_sample[0]).get("observed_at", -1) >= observed
+            ):
+                return
             sample = {
                 key: observation[key]
                 for key in (
+                    "observed_at",
                     "disk",
                     "memory",
                     "inodes",
                     "load",
+                    "cpu",
+                    "docker_disk",
+                    "container_resources",
                     "services",
                     "service_probe",
                 )
@@ -163,10 +199,10 @@ class Store:
             }
             connection.execute(
                 "INSERT OR REPLACE INTO resource_samples VALUES(?,?,?)",
-                (host_id, int(self.clock() // 30) * 30, canonical(sample)),
+                (host_id, bucket, canonical(sample)),
             )
             # Hourly worst-resource sample keeps capacity regressions visible.
-            hour = int(self.clock() // 3600) * 3600
+            hour = int(observed // 3600) * 3600
             old = connection.execute(
                 "SELECT data FROM resource_hours WHERE host=? AND bucket=?",
                 (host_id, hour),
@@ -190,11 +226,51 @@ class Store:
                 "INSERT OR REPLACE INTO resource_hours VALUES(?,?,?)",
                 (host_id, hour, canonical(aggregate)),
             )
+            # Ratios are calculated from one observation, before aggregation.
+            # Do not combine yesterday's capacity with today's free space, or
+            # count a cached Docker scan as a new measurement on every heartbeat.
+            metric_hours = {}
+            for name, (measured, value) in metrics(sample).items():
+                metric_hour = int(measured // 3600) * 3600
+                metric_hours.setdefault(metric_hour, {})[name] = (measured, value)
+            for metric_hour, readings in metric_hours.items():
+                row = connection.execute(
+                    "SELECT data FROM resource_hours WHERE host=? AND bucket=?",
+                    (host_id, metric_hour),
+                ).fetchone()
+                values = json.loads(row[0]) if row else {}
+                peaks = values.setdefault("metrics", {})
+                for name, (measured, value) in readings.items():
+                    peaks[name] = accumulate(peaks.get(name), measured, value)
+                connection.execute(
+                    "INSERT OR REPLACE INTO resource_hours VALUES(?,?,?)",
+                    (host_id, metric_hour, canonical(values)),
+                )
 
     def maintain(self):
         now = self.clock()
         with self.connect() as connection:
+            # Withdraw only work that was never claimed. An old executor's
+            # running/unknown receipt must retain its actual uncertain outcome.
+            for row in connection.execute(
+                "SELECT id FROM operations WHERE status='queued' AND action IN "
+                "('sync_certificates','renew_certificates','runner_maintenance')"
+            ).fetchall():
+                connection.execute(
+                    "UPDATE operations SET status='cancelled',finished=?,result=? WHERE id=?",
+                    (
+                        now,
+                        canonical(
+                            {"message": "This capability was removed before execution"}
+                        ),
+                        row["id"],
+                    ),
+                )
+                self.audit(connection, "system", "operation.cancelled", row["id"])
             connection.execute("DELETE FROM sessions WHERE expires<?", (now,))
+            connection.execute(
+                "DELETE FROM recovery_sessions WHERE token NOT IN (SELECT token FROM sessions)"
+            )
             connection.execute("DELETE FROM challenges WHERE expires<?", (now,))
             connection.execute("DELETE FROM attempts WHERE until<?", (now,))
             connection.execute(
@@ -202,6 +278,10 @@ class Store:
             )
             connection.execute(
                 "DELETE FROM resource_hours WHERE bucket<?", (now - 30 * 86400,)
+            )
+            connection.execute(
+                "DELETE FROM maintenance_runs WHERE phase IN ('succeeded','skipped','attention') AND opens<?",
+                (now - 90 * 86400,),
             )
             for table, column, limit in (
                 ("resource_samples", "bucket", 100000),
@@ -239,14 +319,30 @@ class Store:
                 ).fetchall()
             ][::-1]
 
-    def submit(self, actor, host_id, action, arguments, request_key, expected_revision):
+    def submit(
+        self,
+        actor,
+        host_id,
+        action,
+        arguments,
+        request_key,
+        expected_revision,
+        *,
+        public_checks=None,
+        _connection=None,
+    ):
         if not 8 <= len(request_key) <= 128:
             raise ValueError("An idempotency key is required")
         now = self.clock()
-        with self.connect() as connection:
-            connection.execute("BEGIN IMMEDIATE")
+        with (
+            self.connect()
+            if _connection is None
+            else nullcontext(_connection) as connection
+        ):
+            if _connection is None:
+                connection.execute("BEGIN IMMEDIATE")
             host = connection.execute(
-                "SELECT * FROM hosts WHERE id=? AND active=1", (host_id,)
+                "SELECT * FROM hosts WHERE id=?", (host_id,)
             ).fetchone()
             if host is None:
                 raise ValueError("Host is unavailable")
@@ -260,6 +356,8 @@ class Store:
                 if old["fingerprint"] != fingerprint:
                     raise Conflict("Idempotency key belongs to a different request")
                 return self.public_operation(old)
+            if not host["active"]:
+                raise ValueError("Host is unavailable")
             if host["seen"] is None or not 0 <= now - host["seen"] <= 90:
                 raise Conflict("Host heartbeat is stale")
             if action not in json.loads(host["capabilities"]):
@@ -282,10 +380,46 @@ class Store:
                     "configuration",
                     "reconcile",
                     "restore_configuration",
+                    "host_maintenance",
+                    "security_updates",
+                    "resume_host_maintenance",
                 }
             ):
                 raise Conflict("Host already has an unfinished operation")
             operation_id = str(uuid.uuid4())
+            checks = None
+            if action == "apply_security_updates":
+                from .security_updates import Available
+
+                inspection = connection.execute(
+                    "SELECT status,result FROM operations WHERE host=? AND action IN ('security_updates','refresh_security_updates') ORDER BY created DESC,rowid DESC LIMIT 1",
+                    (host_id,),
+                ).fetchone()
+                if not inspection or inspection["status"] != "succeeded":
+                    raise ValueError(
+                        "Inspect security packages successfully before installation"
+                    )
+                packages = Available.model_validate(
+                    json.loads(inspection["result"]).get("data")
+                )
+                if (
+                    not packages.count
+                    or packages.fingerprint != arguments["package_fingerprint"]
+                    or not 0 <= now - packages.observed_at <= 120
+                    or packages.index_freshness != "fresh"
+                    or not 0 <= now - packages.index_refreshed_at <= 21600
+                ):
+                    raise ValueError(
+                        "Review a fresh package inspection before installation"
+                    )
+            if action in {
+                "reboot_host",
+                "apply_security_updates",
+                "resume_host_maintenance",
+            }:
+                from .maintenance_checks import admission
+
+                checks = admission(host, action, arguments, public_checks)
             connection.execute(
                 """INSERT INTO operations
                 (id,actor,host,action,arguments,fingerprint,request_key,expected_revision,status,created,expires)
@@ -303,6 +437,11 @@ class Store:
                     now + 300,
                 ),
             )
+            if checks is not None:
+                connection.execute(
+                    "INSERT INTO maintenance_checks(operation,probes) VALUES(?,?)",
+                    (operation_id, canonical(checks)),
+                )
             self.audit(
                 connection,
                 actor,
@@ -310,6 +449,73 @@ class Store:
                 operation_id,
                 {"action": action, "host": host_id},
             )
+            return self.public_operation(
+                connection.execute(
+                    "SELECT * FROM operations WHERE id=?", (operation_id,)
+                ).fetchone()
+            )
+
+    def request_operation(self, actor, request_key):
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM operations WHERE actor=? AND request_key=?",
+                (actor, request_key),
+            ).fetchone()
+            return self.public_operation(row) if row else None
+
+    def withdraw(
+        self, actor, host_id, action, arguments, request_key, expected_revision
+    ):
+        """Cancel admission durably, including a submit still in transit."""
+        if not 8 <= len(request_key) <= 128:
+            raise ValueError("An idempotency key is required")
+        now = self.clock()
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            host = connection.execute(
+                "SELECT * FROM hosts WHERE id=?", (host_id,)
+            ).fetchone()
+            if host is None:
+                raise ValueError("Host is unavailable")
+            arguments = validate(action, arguments, host["role"])
+            fingerprint = digest([host_id, action, arguments, expected_revision])
+            row = connection.execute(
+                "SELECT * FROM operations WHERE actor=? AND request_key=?",
+                (actor, request_key),
+            ).fetchone()
+            if row and row["fingerprint"] != fingerprint:
+                raise Conflict("Idempotency key belongs to a different request")
+            if row is None:
+                operation_id = str(uuid.uuid4())
+                connection.execute(
+                    """INSERT INTO operations
+                    (id,actor,host,action,arguments,fingerprint,request_key,expected_revision,status,created,expires,finished)
+                    VALUES(?,?,?,?,?,?,?,?,'cancelled',?,?,?)""",
+                    (
+                        operation_id,
+                        actor,
+                        host_id,
+                        action,
+                        canonical(arguments),
+                        fingerprint,
+                        request_key,
+                        expected_revision,
+                        now,
+                        now,
+                        now,
+                    ),
+                )
+            else:
+                operation_id = row["id"]
+                # The host may already own the operation. Return its real state;
+                # never interrupt a mutation or replace an unknown outcome.
+                if row["status"] != "queued":
+                    return self.public_operation(row)
+                connection.execute(
+                    "UPDATE operations SET status='cancelled',finished=? WHERE id=?",
+                    (now, operation_id),
+                )
+            self.audit(connection, actor, "operation.withdrawn", operation_id)
             return self.public_operation(
                 connection.execute(
                     "SELECT * FROM operations WHERE id=?", (operation_id,)
@@ -346,6 +552,22 @@ class Store:
                     (host_id,),
                 ).fetchone()
                 return dict(unknown) if unknown else None
+            from .scheduling import claim_allowed
+
+            if not claim_allowed(connection, row, now):
+                connection.execute(
+                    "UPDATE operations SET status='cancelled',finished=?,result=? WHERE id=?",
+                    (
+                        now,
+                        canonical(
+                            {
+                                "message": "Scheduled maintenance authorization expired before execution"
+                            }
+                        ),
+                        row["id"],
+                    ),
+                )
+                return None
             receipt = secrets.token_urlsafe(32)
             connection.execute(
                 "UPDATE operations SET status='running',started=?,heartbeat=?,receipt=? WHERE id=?",
@@ -383,6 +605,34 @@ class Store:
                 "resolved_unknown",
             }:
                 return  # A late heartbeat or repeated ACK cannot overwrite a terminal result.
+            from .contracts import sanitize
+
+            if (
+                row["action"] in {"security_updates", "refresh_security_updates"}
+                and status == "succeeded"
+            ):
+                from .security_updates import clean_result
+
+                result = clean_result(result)
+            else:
+                result = sanitize(result)
+            if row["action"] in {
+                "reboot_host",
+                "apply_security_updates",
+                "resume_host_maintenance",
+            }:
+                if status == "succeeded":
+                    from .maintenance_checks import complete
+
+                    status, result = complete(connection, row, result, self.clock())
+                elif (
+                    status == "running"
+                    and connection.execute(
+                        "SELECT 1 FROM maintenance_checks WHERE operation=? AND received IS NOT NULL",
+                        (operation_id,),
+                    ).fetchone()
+                ):
+                    return  # A late worker heartbeat cannot erase local completion evidence.
             connection.execute(
                 "UPDATE operations SET status=?,heartbeat=?,finished=?,result=? WHERE id=?",
                 (
@@ -395,6 +645,66 @@ class Store:
             )
             if status != "running":
                 self.audit(connection, host_id, "operation." + status, operation_id)
+            if status == "succeeded" and row["action"] == "resume_host_maintenance":
+                for unresolved in connection.execute(
+                    "SELECT id,arguments,result FROM operations WHERE host=? AND status='unknown' "
+                    "AND action IN ('reboot_host','apply_security_updates','resume_host_maintenance') AND created<?",
+                    (host_id, row["created"]),
+                ).fetchall():
+                    if json.loads(unresolved["arguments"]) != json.loads(
+                        row["arguments"]
+                    ):
+                        continue
+                    evidence = json.loads(unresolved["result"] or "{}")
+                    evidence.update(
+                        recovery_operation=operation_id,
+                        recovery_note="Original outcome unknown; saved host maintenance recovered and public checks passed",
+                    )
+                    connection.execute(
+                        "UPDATE operations SET status='resolved_unknown',finished=?,result=? WHERE id=?",
+                        (self.clock(), canonical(evidence), unresolved["id"]),
+                    )
+                    self.audit(
+                        connection,
+                        host_id,
+                        "operation.reconciled",
+                        unresolved["id"],
+                        {"recovery_operation": operation_id},
+                    )
+            if (
+                status == "succeeded"
+                and row["action"] == "database"
+                and isinstance(result.get("data"), dict)
+                and isinstance(result["data"].get("summary"), dict)
+                and result["data"].get("host_revision")
+                == connection.execute(
+                    "SELECT revision FROM hosts WHERE id=?", (host_id,)
+                ).fetchone()[0]
+            ):
+                # A new inspection allows a new, explicit decision. It does not
+                # retroactively prove whether an uncertain signal was delivered.
+                # Never clear unrelated unknown host operations this way.
+                for unresolved in connection.execute(
+                    "SELECT id,result FROM operations WHERE host=? AND status='unknown' "
+                    "AND action IN ('cancel_database_query','terminate_database_session') AND created<?",
+                    (host_id, row["created"]),
+                ).fetchall():
+                    evidence = json.loads(unresolved["result"] or "{}")
+                    evidence.update(
+                        recovery_operation=operation_id,
+                        recovery_note="Original signal outcome unknown; database inspected again for a new operator decision",
+                    )
+                    connection.execute(
+                        "UPDATE operations SET status='resolved_unknown',finished=?,result=? WHERE id=?",
+                        (self.clock(), canonical(evidence), unresolved["id"]),
+                    )
+                    self.audit(
+                        connection,
+                        host_id,
+                        "operation.reconciled",
+                        unresolved["id"],
+                        {"recovery_operation": operation_id},
+                    )
             # A long deployment proves liveness; samples retain observed_at.
             connection.execute(
                 "UPDATE hosts SET seen=? WHERE id=?", (self.clock(), host_id)
@@ -406,7 +716,8 @@ class Store:
                 # The original outcome stays explicitly unknown in its result; a
                 # successful guarded deployment establishes a usable current state.
                 for unresolved in connection.execute(
-                    "SELECT id,result FROM operations WHERE host=? AND status='unknown' AND id<>?",
+                    "SELECT id,result FROM operations WHERE host=? AND status='unknown' AND id<>? "
+                    "AND action NOT IN ('reboot_host','apply_security_updates','resume_host_maintenance')",
                     (host_id, operation_id),
                 ).fetchall():
                     evidence = json.loads(unresolved["result"] or "{}")

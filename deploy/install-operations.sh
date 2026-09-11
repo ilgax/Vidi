@@ -75,4 +75,11 @@ if [[ $healthy != true ]]; then
   fi
   exit 70
 fi
-echo "Installed $mode $version. Verify the independent HTTPS endpoint and recovery passkey before enabling actions."
+if [[ $mode == executor ]]; then
+  # Install after executor readiness, so a failed bundle rollback never leaves
+  # native APT units pointing at a helper absent from the previous installation.
+  # The helper restores only its own drop-ins if merged systemd validation fails.
+  # Existing timers and running package operations are never stopped here.
+  /usr/bin/python3 "$release_dir/services/operations/vidi_ops/ubuntu_apt_guard.py" configure
+fi
+echo "Installed $mode $version. Verify independent HTTPS, enroll a passkey, and save/test offline recovery codes before enabling actions."

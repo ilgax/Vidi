@@ -10,6 +10,19 @@ from vidi_ops.contracts import canonical, digest
 from vidi_ops.executor import Adapter, Executor
 
 
+def test_excluded_host_controls_never_reach_commands(tmp_path):
+    class NoCommands:
+        def run(self, *args, **kwargs):
+            pytest.fail("An excluded action reached the command runner")
+
+    with pytest.raises(ValueError, match="role"):
+        Adapter(tmp_path, "runner", tmp_path / "runner-state")
+    adapter = Adapter(tmp_path, "production", tmp_path / "state", NoCommands())
+    for action in ("sync_certificates", "renew_certificates", "runner_maintenance"):
+        with pytest.raises(ValueError):
+            adapter.execute(action, {}, None)
+
+
 def test_configuration_never_returns_secrets_and_rejects_code(tmp_path):
     path = tmp_path / ".env"
     path.write_text("SECRET_KEY=private-test-value\nADMIN_DB_POOL_SIZE=5\n")

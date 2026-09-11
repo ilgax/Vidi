@@ -311,7 +311,11 @@ for scenario in success repeat config pull preflight capacity cert unmarked-targ
       if [[ "$expected" == 70 ]]; then
         test ! -f "$state/core" && test ! -f "$state/mdm"
         test -f "$repo_dir/.deploy/recovery-required"
-        grep -q 'manual recovery required' "$state/stderr"
+        if [[ "$scenario" == bundle-recovery-failed ]]; then
+          grep -q 'Recovery failed; retain the recorded target' "$state/stderr"
+        else
+          grep -q 'manual recovery required' "$state/stderr"
+        fi
       elif [[ "$expected" == 42 ]]; then
         require_command '2.0.0|docker compose -f docker-compose.yml ps'
         for service in proxy dns core admin mdm mdm-init cert-init; do

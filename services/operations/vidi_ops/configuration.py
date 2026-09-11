@@ -3,9 +3,12 @@
 import os
 import re
 import tempfile
+from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from .configuration_catalog import CATALOG
+from .configuration_observation import catalog_inventory, file_value, read_file
 from .contracts import digest
 
 FIELDS = {
@@ -15,7 +18,7 @@ FIELDS = {
     "CORE_NANOMDM_DB_MAX_CONNS": ("integer", 1, 10, "Core MDM reader connections"),
     "DNS_DB_MAX_CONNS": ("integer", 1, 20, "DNS connections"),
     "NANOMDM_DB_MAX_CONNS": ("integer", 1, 20, "NanoMDM connections"),
-    "ACCESS_TOKEN_EXPIRE_MINUTES": ("integer", 5, 1440, "Session duration in minutes"),
+    "ACCESS_TOKEN_EXPIRE_MINUTES": ("integer", 5, 10080, "Session duration in minutes"),
     "SCHOOL_TIMEZONE": ("timezone", 0, 0, "School timezone"),
     "EXPECTED_COUNTRY": ("country", 0, 0, "Expected country"),
     "PLAY_INTEGRITY_REQUIRED": (
@@ -24,6 +27,18 @@ FIELDS = {
         0,
         "Require Play Integrity configuration",
     ),
+    "DNS_RATE_LIMIT_RATE": ("decimal", 0.1, 1000, "DNS requests per second"),
+    "DNS_RATE_LIMIT_BURST": ("decimal", 1, 1000, "DNS request burst"),
+    "DNS_PREAUTH_RATE_LIMIT_RATE": (
+        "decimal",
+        0.1,
+        100,
+        "DNS pre-authentication requests per second",
+    ),
+    "DNS_PREAUTH_RATE_LIMIT_BURST": ("decimal", 1, 200, "DNS pre-authentication burst"),
+    "MAX_WS_CONNS_PER_TEACHER": ("integer", 1, 50, "WebSocket connections per teacher"),
+    "SENTRY_TRACES_SAMPLE_RATE": ("decimal", 0, 1, "Tracing sample rate"),
+    "SENTRY_ENVIRONMENT": ("identifier", 0, 0, "Error reporting environment"),
 }
 
 
@@ -43,6 +58,15 @@ def validate_changes(changes):
             not value.isdecimal() or not minimum <= int(value) <= maximum
         ):
             raise ValueError(f"{key} must be between {minimum} and {maximum}")
+        if kind == "decimal" and (
+            not re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6})?", value)
+            or not Decimal(str(minimum)) <= Decimal(value) <= Decimal(str(maximum))
+        ):
+            raise ValueError(f"{key} must be between {minimum} and {maximum}")
+        if kind == "identifier" and not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", value
+        ):
+            raise ValueError("Expected a short environment name")
         if kind == "boolean" and value not in {"true", "false"}:
             raise ValueError("Expected true or false")
         if kind == "country" and not re.fullmatch(r"[A-Z]{2}", value):
@@ -56,21 +80,19 @@ def validate_changes(changes):
     return result
 
 
-def inventory(path: Path):
-    text = path.read_text()
-    # Only exact allowlisted fields are returned. All other settings expose presence only.
-    values = {}
-    for line in text.splitlines():
-        match = re.match(r"^([A-Z][A-Z0-9_]*)=(.*)$", line)
-        if match:
-            key, value = match.groups()
-            values[key] = value.split(" #", 1)[0].strip().strip("\"'")
+def inventory(path: Path, observed=None):
+    with path.open(encoding="utf-8") as source:
+        text = source.read(1048577)
+    if len(text) > 1048576:
+        raise ValueError("Runtime configuration exceeds the inspection limit")
+    values = read_file(text)
     return {
+        **catalog_inventory(text, FIELDS, observed),
         "revision": digest(text),
         "settings": [
             {
                 "key": key,
-                "value": values.get(key),
+                "value": file_value(CATALOG[key], values.get(key)).get("value"),
                 "type": spec[0],
                 "minimum": spec[1],
                 "maximum": spec[2],
@@ -80,8 +102,8 @@ def inventory(path: Path):
             for key, spec in FIELDS.items()
         ],
         "other_settings": [
-            {"key": key, "configured": bool(value), "editable": False}
-            for key, value in sorted(values.items())
+            {"key": key, "configured": value["status"] != "empty", "editable": False}
+            for key, value in sorted(values.items())[:500]
             if key not in FIELDS
         ],
     }
@@ -90,17 +112,16 @@ def inventory(path: Path):
 def stage(path: Path, changes):
     changes = validate_changes(changes)
     original = path.read_bytes()
-    seen = set()
-    lines = []
-    for line in original.decode().splitlines():
-        key = line.split("=", 1)[0]
-        if key in changes:
-            if key in seen:
-                raise ValueError("Duplicate setting in runtime configuration")
-            line = key + "=" + changes[key]
-            seen.add(key)
-        lines.append(line)
-    lines.extend(key + "=" + value for key, value in changes.items() if key not in seen)
+    entries = read_file(original.decode())
+    lines = original.decode().splitlines()
+    for key, value in changes.items():
+        entry = entries.get(key)
+        if entry is None:
+            lines.append(key + "=" + value)
+        elif entry["status"] in {"duplicate", "unresolved"}:
+            raise ValueError("Ambiguous setting in runtime configuration; restore a known configuration")
+        else:
+            lines[entry["line"]] = key + "=" + value
     return original, ("\n".join(lines) + "\n").encode()
 
 

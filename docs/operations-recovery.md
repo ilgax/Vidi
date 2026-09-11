@@ -1,0 +1,395 @@
+# Independent Operations access
+
+The Operations service runs on its own host and HTTPS origin. Its account,
+passkeys and offline recovery codes are independent of the application account
+and production PostgreSQL. Provision the management service and each host executor
+once using [operations.env.example](operations.env.example) and
+[operations-executor.json.example](operations-executor.json.example).
+The implementation is still in progress; [the operations plan](dev-operations-plan.md)
+records the remaining capabilities and acceptance work.
+
+## Initial provisioning
+
+On the separate management host, configure `/etc/vidi/operations.env`, build the
+dashboard, and run `deploy/install-operations.sh manager VERSION` from the reviewed
+source checkout as root. Use a unique immutable installation version. Configure
+an independent HTTPS proxy for the selected origin, forwarding to the loopback
+listener at `127.0.0.1:8010`; it must not depend on the production proxy or its TLS.
+
+Bootstrap the first account as the service user, so its protected SQLite state
+retains the correct owner. The password prompt keeps credentials out of argv:
+
+```bash
+cd /opt/vidi-operations/current/services/operations
+sudo -u vidi-operations /opt/vidi-operations/venv/bin/python -m vidi_ops.provision
+```
+
+After setting up passkeys and offline codes below, register each managed host
+under **Access**. Put its separately issued identity into the executor JSON
+configuration at `/etc/vidi/operations-executor.json`, owned by root with mode 0600.
+Set the role, runtime root and executor state directory for that host; run
+`deploy/install-operations.sh executor VERSION` there. The executor connects
+outbound to the configured management origin. Production and verifier
+hosts have different capabilities; registration alone does not establish readiness.
+
+On Ubuntu 24.04 production executors, the installer also coordinates the stock APT
+services with Vidi's shared maintenance lock. It adds its own service drop-ins and
+a fixed APT policy for periodic installation, reboot and shutdown after the new executor passes
+readiness. It does not stop running package tools or change timer schedules. A
+failed coordination configuration restores the prior contents, ownership and modes
+of its files; unrelated systemd overrides remain untouched.
+
+The initial installation still needs independent TLS and monitoring configuration.
+Do not claim the no-routine-server-login outcome until the plan's complete operating
+and management-recovery drills have passed.
+
+## Set up recovery access
+
+1. Sign in to the independent recovery origin with the account created during
+   provisioning. Add a passkey for this exact origin.
+2. Under **Access**, generate offline recovery codes. Download or securely record
+   the eight codes somewhere separate from the management host and your passkeys.
+   The service retains hashes and cannot show these codes again.
+3. Enter one saved code to test and activate the set. Testing consumes that code;
+   seven remain. Host-changing operations are unavailable until this succeeds.
+4. Enroll another passkey when practical. Register trusted hosts and verify their
+   observed identities and capabilities before requesting an operation.
+
+Generating a replacement set does not immediately invalidate the old set. The old
+codes stop working only when the replacement set is successfully tested and
+activated. An unconfirmed draft expires after 15 minutes. Repeating an activation
+after a lost response reports the same active set without consuming another code.
+
+## Recover a lost passkey or password
+
+Choose **Use an offline recovery code** on the sign-in screen and enter the account
+name and one unused code. Each code works once; sign-in revokes previous sessions.
+This creates a ten-minute credential-recovery session that cannot authorize host
+changes or generate more codes.
+
+Reset the password under **Access** if needed, then add a replacement passkey.
+Successful passkey enrollment closes the recovery session and establishes a fresh
+verified session. Revoke lost passkeys and generate/test replacement offline codes
+as needed. A password change also revokes existing Operations sessions.
+
+If both the passkeys and all offline codes are lost, access recovery belongs to
+the explicitly catastrophic management-host recovery procedure. Management-state
+backup/restore and upgrade drills remain an outstanding implementation milestone.
+
+## Resolve a request with a missing response
+
+The browser saves each reviewed operation's body, revision and request ID before
+sending it. If the response is lost, **Requests awaiting confirmation** remains
+available after reopening the page. Sign in to the same Operations account.
+
+- **Check result** retrieves the original operation without executing it again.
+- **Retry saved request** sends its exact original body and ID. The server returns
+  an existing receipt rather than admitting a second operation.
+- **Withdraw before execution** records cancellation even if the original request
+  is still in transit. A later arrival cannot reopen admission. If execution has
+  already started, withdrawal reports its actual state and does not interrupt it.
+
+An unknown outcome stays unknown until the host is reconciled. Cancelling a
+browser dialog, closing a tab, or losing a connection does not stop host work.
+
+## Inspect host release recovery
+
+**Releases & recovery** shows saved bundle identities, the latest attempt and the
+last successful deployment separately. A held deployment lock reports work in
+progress; an unfinished receipt with no writer lock reports an interrupted attempt.
+Missing or inconsistent records do not establish a healthy deployment.
+
+Reconciliation validates the recorded local bundle and runs its ordered deployment
+checks. An interrupted migration does not supply an inferred downgrade target.
+Failed recovery retains the target and recovery evidence for another guarded
+attempt. Dashboard release rollback is excluded by the user's scope update.
+Artifact provenance and release publication stay in the existing workflow; the Operations
+dashboard does not integrate with GitHub.
+
+## Diagnose database blocking
+
+Open **Database** and run **Inspect database**. The snapshot shows connection use,
+reserved-slot headroom, blocking and long-running sessions, and bounded public-table
+storage statistics. It excludes query text, row contents, database names and unknown
+application names. Table row counts are estimates; Timescale chunks are included in
+database size but not their parent relation's size.
+
+From a fresh snapshot, **Review query cancellation** targets one active application
+query currently blocking another session. **Session termination** is a separate
+review: it disconnects the selected session and rolls back its uncommitted work.
+Unknown clients, backup/migration tools and recovery sessions have no controls.
+Both actions require saved/tested recovery codes, recent passkey verification, the
+shared host lock and an idle, consistent versioned deployment. The executor rechecks
+the server, backend, query, transaction and state timestamps and whether that backend
+still blocks other sessions. An inspection expires after one minute; changed targets
+are rejected and require another inspection.
+
+A successful signal receipt means PostgreSQL accepted the signal. Inspect again to
+confirm the blocker cleared. A lost signal response remains **Outcome unknown** and
+is never automatically retried. A later successful inspection records the new
+evidence and permits a fresh operator decision, retaining the original uncertainty.
+It does not clear unknown deployment or other host operations. These semantics follow
+[PostgreSQL's server signalling functions](https://www.postgresql.org/docs/16/functions-admin.html#FUNCTIONS-ADMIN-SIGNAL).
+
+CI exercises actual locking, cancellation, termination and identity changes against
+an isolated PostgreSQL service. For a local isolated test cluster, set
+`VIDI_TEST_OPERATIONS_POSTGRES_URL` and run `services/operations/tests/test_database_postgres.py`
+with `asyncpg` installed. This test creates and removes a uniquely named fixture
+database; the supplied role needs database-creation privileges. Never point it at
+production. Retention-job repair and coordinated PostgreSQL restart are separate
+work packages and remain unfinished.
+
+## Plan a host reboot or recover an interruption
+
+Choose the production host and open **Host maintenance**. This workflow supports
+Ubuntu 24.04. The installed Operations executor and saved production bundle must
+include the maintenance admission helper and `verify-runtime` command, and the
+installed backup runtime must support the `maintenance` receipt mode. Native Ubuntu
+update coordination must be ready, as described below. Docker and
+the executor must be persistently enabled at boot. These prerequisites arrive with
+the versioned installation and production release; older hosts do not advertise
+the action. No live server installation or reboot has been performed during development.
+
+Configure independent application health endpoints under **Monitoring**, save/test
+offline recovery codes under **Access**, and verify a passkey. **Review planned
+reboot** identifies the host, release and service interruption. The executor:
+
+1. Verifies the saved runtime files and records the existing container identities.
+2. Creates a fresh physical backup and validates its release, schema, timestamp,
+   signature, physical checks and remote ciphertext checks.
+3. Stops application writers, then PostgreSQL. A forced or OOM PostgreSQL exit
+   blocks reboot and retains a recovery record.
+4. Saves reboot intent and the prior boot ID before requesting reboot exactly once.
+5. After a new boot, checks the stopped container identities, starts the same
+   PostgreSQL container and runs the saved release's ordered reconciliation gates.
+
+The shared operations lock is supplemented by `.deploy/maintenance-owner`, which
+survives reboot and blocks unrelated deploy/backup/configuration work. Only the
+matching maintenance receipt with an inherited, verified lock may continue.
+Docker's existing [`unless-stopped` policy](https://docs.docker.com/engine/containers/start-containers-automatically/)
+keeps manually stopped writers from starting before recovery. This workflow does
+not recreate or upgrade PostgreSQL. Recovery uses Docker Compose's
+[`start --wait`](https://docs.docker.com/reference/cli/docker/compose/start/) and then
+the normal deployment checks; it does not bypass initialization or migration gates.
+
+**Local services recovered** does not mean the operation has succeeded. The
+management service requires a subsequent healthy host observation and successful,
+fresh public probes matching the endpoint configuration saved when the operation
+was requested. Pre-reboot green checks and changed endpoints cannot satisfy it.
+After ten minutes without matching evidence, the result remains explicitly
+unverified and retains its local recovery receipt.
+
+If the host returns without completing recovery, use **Review maintenance
+recovery** with the saved identity. This checks for pending shutdown work and
+restores services without requesting another reboot. It can also request a fresh
+independent verification after local recovery. Lost executor acknowledgements
+retain the original operation identity; stale observations disable new actions.
+Corrupt receipts or changed database container identities remain blocked rather
+than guessing a recovery target. Monitor alerts expose a missing receipt or a
+maintenance operation that needs a new recovery review.
+
+Local acceptance covers durable receipts, simulated boot changes, real Linux locks,
+bundle integrity, failure/replay handling, independent completion evidence and the
+authenticated browser flow. It does not yet establish a real Ubuntu host reboot.
+The full host-update operating drill remains under implementation. Automatic
+scheduling uses the same workflow, as described below; see
+[Ubuntu's automatic-update procedure](https://ubuntu.com/server/docs/how-to/software/automatic-updates/).
+
+## Inspect Ubuntu security updates
+
+On the production host's **Host maintenance** page, use **Inspect packages** to
+read available Ubuntu 24.04 security candidates. **Refresh package indexes**
+retrieves the signed indexes and then inspects the candidates. Both operations
+show installed and candidate versions, distinguish security packages from release
+dependencies, and preserve package holds and exclusions. They do not install
+packages, upgrade PostgreSQL images, change Ubuntu's automatic-update schedule or
+restart services. Manual installation and automatic scheduling have separate
+reviews below.
+
+The managed host needs its Ubuntu-supplied `python3-apt` and `unattended-upgrades`
+packages. The helper uses `/usr/bin/python3`, independently of the Operations
+virtual environment. Other distributions, alternate APT state/source locations,
+insecure repository options, broken package state or unavailable native tools
+produce an unavailable result. The Operations installer does not silently install
+these host dependencies. It preserves package selection and timer schedules while
+routing package installation and required reboots through Vidi maintenance.
+
+Index refresh holds the shared host-maintenance lock and fails if any repository
+cannot be refreshed. It records successful refresh evidence in the executor's
+protected `security-index.json`, bound to private source/configuration digests and
+the actual index contents. Evidence expires after six hours and is invalidated
+before another refresh attempt. A changed source configuration or index invalidates
+it. Without this evidence, the dashboard labels index freshness unverified, even
+when the cached package list is empty. Package observations older than two minutes
+are also labelled stale. A failed latest inspection replaces the earlier inventory
+view; its original result remains in operation history.
+
+Local acceptance includes a real signed-index refresh in a disposable Ubuntu
+24.04 container, a failed repository, source changes, stable repeated inspections,
+unchanged installed package state, strict public metadata and the authenticated
+EN/TR browser flow. Those inspection tests do not establish a host reboot.
+
+## Review and recover Ubuntu security installation
+
+After a fresh successful inspection, **Review updates and reboot** binds the
+review to that exact package fingerprint. The inventory must be no older than two
+minutes, with a verified index refresh within six hours. Fresh passkey verification,
+tested offline recovery codes and configured independent public probes are also
+required. The management service and executor both recheck admission; a changed
+package plan requires another inspection and review.
+
+Before downtime, the executor retains the signed indexes and checksum-verified
+package downloads in protected recovery state. It rejects insufficient space and
+configuration-file conflicts that need intervention. It then verifies a fresh
+physical backup, stops application writers and PostgreSQL, and installs the reviewed
+security packages and required release dependencies. Package holds remain in force;
+the helper rejects removals, downgrades and unrelated package changes. A native
+package success alone does not finish maintenance: the confirmed reboot, ordered
+service recovery and fresh independent health checks must also pass.
+
+If installation is interrupted, **Review maintenance recovery** uses the same
+maintenance identity. It drains services before recovering the retained package
+plan, then starts PostgreSQL and runs the normal release gates. The package helper
+validates an interrupted dpkg journal before allowing dpkg to replay it. Newly held
+targets, unexpected versions and unrelated partial packages block recovery without
+guessing a replacement plan. Recovery uses the retained indexes and downloads even
+when the global index cache is absent. The frontend lock remains held during native
+journal replay, following the [dpkg locking contract](https://wiki.debian.org/Teams/Dpkg/FAQ).
+
+Explicit recovery does not request another reboot. If a new boot has not been
+observed, the dashboard says so. Local service recovery with unavailable public
+checks remains unverified. Repeated acknowledgements inspect actual package state
+and do not reinstall an already completed update.
+
+Local Ubuntu 24.04 container acceptance covers real installation, interruption
+after native unpack, dirty-journal recovery without network access, exact completion
+replay, and rejection of unreviewed journal changes before mutation. The full Linux
+Operations regression and authenticated browser acceptance also pass. The update
+review lists exact before/after package versions; EN/TR desktop/mobile light/dark,
+keyboard dismissal, progress and unverified-recovery states were checked. This is
+still a development milestone: an actual Ubuntu host reboot/operating drill remains
+required before production activation. Recovery-input
+retention and filesystem-specific capacity checks are described below.
+
+## Ubuntu update storage safeguards
+
+Before downloading, maintenance reserves space for both the native APT downloads
+and protected recovery copies, including signed indexes. Before backup/downtime,
+the helper checks the actual package archive destinations without extracting files.
+It repeats capacity checks before installing packages or replaying an interrupted
+dpkg journal. Shared filesystems combine their budgets; separate filesystems must
+each have sufficient free bytes and inodes. Read-only destinations are rejected.
+The checks include `/boot`, EFI when present, package state, logs and temporary
+initramfs staging. They reserve conservative headroom rather than treating the
+net installed-size difference as peak space. They cannot prevent unrelated disk
+growth or bound every package-maintainer script. Actual boot-file generation still
+belongs to the Ubuntu VM acceptance drill.
+
+Package recovery state has a fixed 16 GiB/64-snapshot bound. Cleanup preserves all
+unfinished or ambiguous maintenance, at least seven days of completed recovery
+inputs, and the two latest successful package installations. It removes only the
+executor's exact closed package snapshots; it never removes installed kernels,
+application data, Docker volumes or production backups. Symlinks, special files,
+changed receipts and nested mounts block cleanup. A durable closure after local
+service recovery is required; package installation success alone is insufficient.
+
+If Host maintenance reports **Recovery storage cleanup needs attention**, use
+**Review maintenance recovery** to retry. The review explains that services stay
+running. Cleanup failure preserves the completed service-recovery result and blocks
+new host maintenance until cleanup can be checked. Cleanup and completion replay
+do not repeat package installation or reboot. Independent public recovery checks
+remain a separate requirement; storage cleanup never implies those checks passed.
+
+## Ubuntu automatic-update coordination
+
+**Ubuntu automatic updates** on Host maintenance shows whether the native updater
+is coordinated, still running, or unavailable. A running updater must finish before
+host maintenance starts. Missing coordination or an overridden native service blocks
+admission even if an older client still advertises a reboot capability.
+
+The installer places `90-vidi-maintenance.conf` in the `apt-daily.service.d` and
+`apt-daily-upgrade.service.d` directories under `/etc/systemd/system`. Their fixed
+entry points retain the shared operation lock for the native command and defer if
+another operation or durable maintenance receipt owns the host. The installer
+reloads unit definitions without restarting update services. Merged systemd command
+evidence and effective APT policy must validate before maintenance is enabled.
+
+`/etc/apt/apt.conf.d/99vidi-operations-maintenance` sets
+`APT::Periodic::Unattended-Upgrade` to `0`, and
+`Unattended-Upgrade::Automatic-Reboot` and `Unattended-Upgrade::InstallOnShutdown`
+to false. Native timers retain index/cache maintenance, while package installation
+uses reviewed or scheduled Vidi maintenance with backup, service ordering and
+recovery checks. Timer schedules, package holds and exclusions stay unchanged.
+Automatic Vidi maintenance is initially paused: enable a reviewed schedule to
+receive automatic security installation after this policy is activated. Later APT
+overrides that re-enable any of these settings invalidate coordination; the guarded
+native timer also refuses installation before mutation. Native shutdown-helper waiting behavior
+remains intact. See [Ubuntu's update scheduling documentation](https://ubuntu.com/server/docs/how-to/software/automatic-updates/).
+
+Local acceptance covers real Linux lock contention, recovery-owner deferral,
+installer failure restoration, native Ubuntu APT configuration and systemd unit
+verification. A disposable Ubuntu 24.04.4 VM also passed actual systemd service
+execution, live-lock and durable-owner deferral, unchanged installed packages and
+override rejection. Reboot and the complete application operating drill remain
+separate acceptance requirements.
+
+## Schedule Ubuntu maintenance
+
+Under **Host maintenance**, **Automatic Ubuntu maintenance** lets you select
+weekdays, a start time, an IANA time zone and a 30, 60, 120 or 180 minute start
+window. Enable automatic security maintenance, then choose **Review maintenance
+schedule**. The review shows the host, service interruption, window and next start.
+Saving requires a verified passkey; enabling also requires tested recovery codes,
+configured independent public probes and a fresh, ready executor with scheduling
+support. A password/session-version change, disabled account, missing passkey or
+exhausted recovery codes suspends the saved approval until it is reviewed again.
+
+Enabling or editing always selects a future window, including when the current
+time is already inside today's window. A time omitted by a daylight-saving change
+is skipped; a repeated local time runs only once. Manager downtime does not cause
+late catch-up maintenance. The manager records a skipped window and waits for the
+next one. A concurrent edit requires a fresh review. If a save response is lost,
+retry the same open review or refresh to read the saved configuration.
+
+Each admitted window refreshes security indexes and package evidence. An empty
+eligible plan with no required reboot completes without interrupting services.
+Otherwise the run uses the reviewed maintenance workflow and records its exact
+package fingerprint and start window. Checks and a fresh backup must finish
+before services are stopped within the window. If the window closes before any
+shutdown intent, the executor records a skip and releases prepared inputs without
+stopping services. An uncertain interrupted shutdown requires recovery review.
+Maintenance already underway continues through recovery even after the window
+closes; the start window is not a maximum downtime guarantee.
+
+To pause, uncheck **Enable automatic security maintenance**, review and save.
+Pausing works while the host is unavailable and cancels queued work. It does not
+interrupt running maintenance. **Scheduled runs** distinguishes missed windows,
+inspection failures, maintenance progress and verified completion. Execution details
+are in Operation history; a failed or unknown outcome uses the existing Host
+maintenance recovery review. Public recovery checks remain required for success.
+
+## Inspect configuration
+
+Choose the production host, open **Configuration**, and run **Inspect configuration**.
+Search by setting name or service, or filter by area. The inventory separates:
+
+- Runtime file values, with substitutions and duplicate definitions left unresolved.
+- Values observed in the running container environment. These are not proof of
+  application-loaded configuration or provider acceptance.
+- Defaults from the executor's catalog revision, plus known Compose override rules.
+- Secret presence and fixed mount metadata, without secret or host-path readback.
+
+A stopped container or failed Docker lookup is not an unset value. Refresh after
+a configuration/release change; stale inspections are labelled. The seventeen
+editable runtime settings are under **Edit runtime settings** and use the existing
+review, deployment, health-check and previous-configuration recovery gates.
+Other entries identify their required workflow. Dedicated provider replacement and
+service-key rotation, certificate management and runner management are excluded
+for this iteration. Existing account/password/passkey recovery remains available. Public
+frontend build inputs stay in the existing release pipeline.
+
+The opt-in Docker inventory acceptance test uses only disposable labelled
+containers and fake material. Build `vidi-operations-backup-test:local` using the
+backup test image setup, then set `VIDI_TEST_DOCKER_INVENTORY=1` when running
+`services/operations/tests/test_configuration_docker.py`. The regular Operations
+suite skips that test when Docker acceptance has not been explicitly enabled.

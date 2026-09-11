@@ -12,7 +12,7 @@ services:
       - ./fixtures/source-init.sql:/docker-entrypoint-initdb.d/01-source.sql:ro
       - ../../deploy/postgres/pg_hba.conf:/etc/postgresql/vidi-pg_hba.conf:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U vidi -d vidi"]
+      test: ["CMD-SHELL", "exec pg_isready -h 127.0.0.1 -U vidi -d vidi"]
       interval: 2s
       timeout: 2s
       retries: 30

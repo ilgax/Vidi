@@ -7,12 +7,12 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 SERVICES = ("admin", "core", "dns", "mdm", "proxy", "postgres")
+HOST_ROLES = ("production", "verifier")
 TIMERS = (
     "vidi-backup.timer",
     "vidi-backup-request.timer",
     "vidi-backup-watchdog.timer",
     "vidi-backup-verify.timer",
-    "vidi-runner-maintenance.timer",
 )
 TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+\Z")
 SNAPSHOT_KEY = re.compile(
@@ -30,23 +30,60 @@ class Capability:
 
 
 CAPABILITIES = {
-    "diagnostics": Capability(
-        "Refresh diagnostics", ("production", "runner", "verifier")
-    ),
-    "logs": Capability("Read service logs", ("production", "runner", "verifier")),
+    "diagnostics": Capability("Refresh diagnostics", HOST_ROLES),
+    "logs": Capability("Read service logs", HOST_ROLES),
     "database": Capability("Database capacity", ("production",)),
+    "host_maintenance": Capability("Inspect host maintenance", ("production",)),
+    "security_updates": Capability(
+        "Inspect security updates", ("production",), timeout=90
+    ),
+    "refresh_security_updates": Capability(
+        "Refresh security package indexes",
+        ("production",),
+        timeout=900,
+        description="Refreshes Ubuntu package indexes and inspects available security updates. It does not install packages or restart services.",
+    ),
+    "reboot_host": Capability(
+        "Back up and reboot host",
+        ("production",),
+        True,
+        5400,
+        "Creates and verifies a fresh backup, stops application writers, reboots Ubuntu 24.04, and restores services through deployment checks.",
+    ),
+    "resume_host_maintenance": Capability(
+        "Recover interrupted host maintenance",
+        ("production",),
+        True,
+        3000,
+        "Uses the saved maintenance receipt to restore the current release. It does not request another reboot.",
+    ),
+    "apply_security_updates": Capability(
+        "Install reviewed security updates and reboot",
+        ("production",),
+        True,
+        7200,
+        "Retains the reviewed Ubuntu security packages, verifies a fresh backup, stops application services, installs the exact updates and reboots through ordered recovery and independent checks.",
+    ),
+    "cancel_database_query": Capability(
+        "Cancel blocking database query",
+        ("production",),
+        True,
+        30,
+        "Cancels the selected query after rechecking its session and blocking state. Inspect again to confirm recovery.",
+    ),
+    "terminate_database_session": Capability(
+        "Terminate blocking database session",
+        ("production",),
+        True,
+        30,
+        "Disconnects one blocking application session and rolls back its uncommitted work. Inspect again to confirm recovery.",
+    ),
     "backup": Capability("Create backup", ("production",), timeout=3700),
     "backup_inventory": Capability(
         "List backup snapshots", ("production",), timeout=120
     ),
     "verify_backup": Capability(
         "Verify backup in isolation", ("verifier",), timeout=7200
-    ),
-    "sync_certificates": Capability(
-        "Synchronize TLS certificates", ("production",), True, 300
-    ),
-    "renew_certificates": Capability(
-        "Renew TLS certificates", ("production",), True, 900
     ),
     "reconcile": Capability(
         "Reconcile current release",
@@ -56,13 +93,8 @@ CAPABILITIES = {
         "Uses the deployed release bundle and ordered deployment gates.",
     ),
     "reload_proxy": Capability("Validate and reload proxy", ("production",), True),
-    "repair_timer": Capability(
-        "Enable maintenance timer", ("production", "runner", "verifier"), True
-    ),
-    "runner_maintenance": Capability(
-        "Run guarded runner maintenance", ("runner",), True, 7200
-    ),
-    "configuration": Capability("Inspect configuration", ("production",)),
+    "repair_timer": Capability("Enable maintenance timer", HOST_ROLES, True),
+    "configuration": Capability("Inspect configuration", ("production",), timeout=120),
     "apply_configuration": Capability(
         "Apply validated configuration", ("production",), True, 2400
     ),
@@ -97,10 +129,27 @@ def validate(action: str, arguments: dict, role: str) -> dict:
         "logs": {"service", "lines"},
         "repair_timer": {"timer"},
         "apply_configuration": {"changes"},
+        "cancel_database_query": {"inspection_id", "target"},
+        "terminate_database_session": {"inspection_id", "target"},
+        "reboot_host": {"maintenance_id", "window"},
+        "apply_security_updates": {"maintenance_id", "package_fingerprint", "window"},
+        "resume_host_maintenance": {"maintenance_id"},
     }.get(action, set())
     if set(arguments) - allowed:
         raise ValueError("Unknown action arguments")
     result = dict(arguments)
+    if action in {"reboot_host", "apply_security_updates", "resume_host_maintenance"}:
+        from .maintenance import validate_arguments
+
+        return validate_arguments(
+            result,
+            updates=action == "apply_security_updates",
+            allow_window=action != "resume_host_maintenance",
+        )
+    if action in {"cancel_database_query", "terminate_database_session"}:
+        from .database import validate_target
+
+        return validate_target(result)
     if action == "logs":
         if result.get("service") not in SERVICES + TIMERS:
             raise ValueError("Choose a supported service")
@@ -113,7 +162,6 @@ def validate(action: str, arguments: dict, role: str) -> dict:
         permitted = {
             "production": TIMERS[:3],
             "verifier": TIMERS[3:4],
-            "runner": TIMERS[4:],
         }
         if result.get("timer") not in permitted[role]:
             raise ValueError("Timer is not available on this host")
