@@ -128,17 +128,13 @@ jobs:
               - 'scripts/tests/backup-integration.sh'
               - 'scripts/tests/test_backupctl.sh'
               - 'scripts/tests/verifier-report-rehearsal.sh'
+              - 'scripts/tests/test_systemd_units.py'
               - 'deploy/backup-recovery.compose.yml'
               - 'deploy/backup-verifier.compose.yml'
               - 'deploy/verify-backup.sh'
               - 'deploy/load-deployed-image-tag.sh'
               - 'deploy/backup-watchdog.sh'
-              - 'deploy/systemd/vidi-backup.service'
-              - 'deploy/systemd/vidi-backup.timer'
-              - 'deploy/systemd/vidi-backup-verify.service'
-              - 'deploy/systemd/vidi-backup-verify.timer'
-              - 'deploy/systemd/vidi-backup-watchdog.service'
-              - 'deploy/systemd/vidi-backup-watchdog.timer'
+              - 'deploy/systemd/**'
             operations:
               - 'docs/.env.example'
               - 'services/admin/app/config.py'
@@ -324,7 +320,7 @@ jobs:
           VIDI_TEST_POSTGRES_URL: postgres://vidi_test:vidi_test_password@127.0.0.1:${{ job.services.incident-postgres.ports[5432] }}/vidi_test?sslmode=disable
         run: |
           go test -tags=integration ./internal/api -run '^Test(IncidentsPostgres|VPNRecoveryPostgresLifecycle|VPNResilienceIncidentsPostgres|RemovalEntryPointsUseIncidentLifecyclePostgres)' -count=1
-          go test -tags=integration ./internal/db -run '^Test(IOSComplianceMigration|NativeRetirementMigration)Postgres$' -count=1
+          go test -tags=integration ./internal/db -run '^Test(IOSComplianceMigration|NativeRetirementMigration|BackgroundWorkMigration)Postgres$' -count=1
       - name: Vet Core
         run: go vet ./...
       - name: Race test Core for full verification
@@ -549,6 +545,7 @@ jobs:
           bash scripts/tests/operations-lock-rehearsal.sh
           python3 scripts/tests/test_release_bundle.py -v
           python scripts/tests/postgres-health-rehearsal.py
+          python scripts/tests/operations-logs-rehearsal.py
       - name: Verify shell, rollback, and Compose contracts
         run: |
           : > .env
@@ -597,7 +594,7 @@ jobs:
           bash scripts/tests/verifier-report-rehearsal.sh
           bash -n scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh deploy/load-deployed-image-tag.sh deploy/verify-backup.sh deploy/backup-watchdog.sh
           shellcheck scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh deploy/load-deployed-image-tag.sh deploy/verify-backup.sh deploy/backup-watchdog.sh
-          systemd-analyze verify deploy/systemd/*.service deploy/systemd/*.timer
+          python3 scripts/tests/test_systemd_units.py -v
           docker compose -f deploy/backup-verifier.compose.yml config --quiet
           docker compose -f deploy/backup-recovery.compose.yml config --quiet
 

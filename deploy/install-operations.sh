@@ -23,6 +23,12 @@ else
 fi
 install -d -m 0755 "$target/releases" "$release_dir/services/operations" "$release_dir/deploy/systemd"
 cp -R "$source_root/services/operations/vidi_ops" "$release_dir/services/operations/"
+# Retain the fixed schedule definitions in each immutable Operations version.
+for timer in vidi-backup vidi-backup-request vidi-backup-watchdog vidi-backup-verify; do
+  for extension in service timer; do
+    install -m 0644 "$source_root/deploy/systemd/$timer.$extension" "$release_dir/deploy/systemd/$timer.$extension"
+  done
+done
 install -m 0644 "$source_root/services/operations/requirements.txt" "$release_dir/services/operations/requirements.txt"
 python3 -m venv "$release_dir/venv"
 "$release_dir/venv/bin/python" -m pip install --disable-pip-version-check -r "$release_dir/services/operations/requirements.txt"

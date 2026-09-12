@@ -62,6 +62,7 @@ def host(tmp_path, monkeypatch):
             self.backup_override = None
             self.jobs = ""
             self.native_updates = "ready"
+            self.postgres_health = "healthy"
             self.containers = {
                 service: {
                     "id": f"{i + 1:x}" * 64,
@@ -92,8 +93,6 @@ def host(tmp_path, monkeypatch):
                 )
             if command[:2] == ["systemctl", "is-enabled"]:
                 return 0, "enabled\nenabled"
-            if command[-2:] == ["start", "--help"]:
-                return 0, "--wait --wait-timeout"
             if command[-1] == "maintenance":
                 assert kwargs["stdout_only"] and kwargs["timeout"] is None
                 assert kwargs["env"]["VIDI_MAINTENANCE_ID"] == IDENTITY
@@ -118,6 +117,17 @@ def host(tmp_path, monkeypatch):
                 row = next(
                     row for row in self.containers.values() if row["id"] == command[-1]
                 )
+                if command[3] == maintenance.POSTGRES_HEALTH_FORMAT:
+                    return 0, canonical(
+                        {
+                            "id": row["id"],
+                            "image": row["image"],
+                            "running": row["running"],
+                            "paused": False,
+                            "restarting": False,
+                            "health": self.postgres_health,
+                        }
+                    )
                 return 0, canonical(row)
             if "ps" in command:
                 return (
@@ -132,7 +142,7 @@ def host(tmp_path, monkeypatch):
                     self.containers[service]["running"] = False
                 return 0, ""
             if "start" in command:
-                assert command[-1] == "postgres" and "up" not in command
+                assert command == ["docker", "start", self.containers["postgres"]["id"]]
                 self.containers["postgres"]["running"] = True
                 return 0, ""
             if command[:2] == ["systemctl", "reboot"]:
@@ -169,6 +179,95 @@ def execute(host, action="reboot_host", revision=None):
     adapter, worker, *_ = host
     return worker.execute(
         action, {"maintenance_id": IDENTITY}, revision or adapter.revision()
+    )
+
+
+def test_missing_postgres_health_blocks_interruption_before_backup(host):
+    _adapter, worker, runner, *_ = host
+    runner.postgres_health = None
+    with pytest.raises(ValueError):
+        execute(host)
+    assert worker.read()["stage"] == "recovery_required"
+    assert worker.read()["backup"] is None and not worker.read()["drain_started"]
+    assert not any(
+        "stop" in command or "reboot" in command or command[-1] == "maintenance"
+        for command, _ in runner.calls
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"health": "unhealthy"},
+        {"health": None},
+        {"paused": True},
+        {"restarting": True},
+        {"running": False},
+        {"id": "f" * 64},
+        {"image": "sha256:" + "f" * 64},
+    ],
+)
+def test_recovery_never_starts_writers_without_healthy_retained_postgres(
+    host, monkeypatch, change
+):
+    adapter, worker, runner, system, *_ = host
+    revision = adapter.revision()
+    execute(host, revision=revision)
+    system.boot = AFTER_BOOT
+    original = runner.run
+
+    def changed(command, **kwargs):
+        code, output = original(command, **kwargs)
+        if (
+            command[:2] == ["docker", "inspect"]
+            and command[3] == maintenance.POSTGRES_HEALTH_FORMAT
+        ):
+            return code, canonical({**json.loads(output), **change})
+        return code, output
+
+    monkeypatch.setattr(runner, "run", changed)
+    with pytest.raises(ValueError):
+        execute(host, revision=revision)
+    assert worker.read()["stage"] == "recovery_required" and worker.owner.exists()
+    assert all(
+        not row["running"]
+        for service, row in runner.containers.items()
+        if service != "postgres"
+    )
+    assert not any(
+        command[:3] == ["python3", "deploy/production/release-bundle.py", "reconcile"]
+        for command, _ in runner.calls
+    )
+    monkeypatch.setattr(runner, "run", original)
+    result = execute(host, "resume_host_maintenance")
+    assert (
+        result["data"]["maintenance"]["stage"] == "ready" and not worker.owner.exists()
+    )
+    assert (
+        sum(command[:2] == ["systemctl", "reboot"] for command, _ in runner.calls) == 1
+    )
+
+
+def test_postgres_starting_health_has_a_bounded_wait_and_can_resume(host, monkeypatch):
+    adapter, worker, runner, system, *_ = host
+    revision = adapter.revision()
+    execute(host, revision=revision)
+    system.boot = AFTER_BOOT
+    runner.postgres_health = "starting"
+    elapsed = [0.0]
+    monkeypatch.setattr(maintenance.time, "monotonic", lambda: elapsed[0])
+    monkeypatch.setattr(
+        maintenance.time,
+        "sleep",
+        lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds),
+    )
+    with pytest.raises(ValueError):
+        execute(host, revision=revision)
+    assert elapsed[0] == 180 and worker.read()["stage"] == "recovery_required"
+    runner.postgres_health = "healthy"
+    assert (
+        execute(host, "resume_host_maintenance")["data"]["maintenance"]["stage"]
+        == "ready"
     )
 
 

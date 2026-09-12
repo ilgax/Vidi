@@ -181,6 +181,7 @@ jobs:
           bash -n deploy/install-runner-maintenance.sh
           shellcheck deploy/runner-maintenance.sh deploy/runner-job-start.sh deploy/install-runner-maintenance.sh
           systemd-analyze verify deploy/systemd/vidi-runner-maintenance.service deploy/systemd/vidi-runner-maintenance.timer
+          python3 scripts/tests/test_systemd_units.py -v
           python3 scripts/tests/test_runner_maintenance.py -v
           bash -n services/mdm/init-db.sh
           bash -n scripts/backupctl

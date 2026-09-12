@@ -85,6 +85,9 @@ func StartIncidentWorker(ctx context.Context) {
 			if err := ExpireAppAccess(runCtx); err != nil {
 				slog.Error("app access expiry failed", "err", err)
 			}
+			if err := ReconcileBackgroundWorkIncidents(runCtx); err != nil {
+				slog.Error("background work incident reconciliation failed", "err", err)
+			}
 			if err := ReconcileIncidents(runCtx); err != nil {
 				slog.Error("incident reconciliation failed", "err", err)
 			}

@@ -447,6 +447,7 @@ def create_app(store: Store, origin: str, static_dir: Path | None = None):
         if body.action not in {
             "diagnostics",
             "logs",
+            "search_logs",
             "database",
             "configuration",
             "backup_inventory",

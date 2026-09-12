@@ -8,6 +8,31 @@ once using [operations.env.example](operations.env.example) and
 The implementation is still in progress; [the operations plan](dev-operations-plan.md)
 records the remaining capabilities and acceptance work.
 
+## Background-work alerts
+
+The main developer dashboard's **System Alerts** reports two Core processing
+delays. **Notification queue delayed** means unfinished notification work is at
+least five minutes past its next scheduled attempt; a future retry does not count.
+**Repair expiry worker delayed** means a repair job has remained unprocessed for
+five minutes since its latest state update, beyond the ordinary device-response
+timeout. The detectors exclude their own notification jobs to avoid a warning
+keeping itself alive.
+
+The drawer shows the overdue count, longest wait and observation time. Use
+**Operations > Services & logs** to inspect Core logs and, if required, review
+reconciliation of the current release. These alerts expose aggregate evidence only.
+They do not establish device repair, notification delivery or current user impact.
+Both remain warnings regardless of age. Recovery requires five minutes of fresh
+healthy queue observations; a failed database read, invalid clock or missing
+observation cannot establish recovery.
+
+These detectors run in Core and require its PostgreSQL connection. The independent
+Operations monitor remains necessary when Core or the database is unavailable.
+The broader host-resource/service/timer bridge into Alerts v2 is still unfinished.
+No new credential or deployment setting is required for the queue detectors. Core
+startup applies the appended partial index for pending repair jobs; its upgrade and
+repeat execution were tested against an existing migration ledger.
+
 ## Initial provisioning
 
 On the separate management host, configure `/etc/vidi/operations.env`, build the
@@ -106,6 +131,65 @@ attempt. Dashboard release rollback is excluded by the user's scope update.
 Artifact provenance and release publication stay in the existing workflow; the Operations
 dashboard does not integrate with GitHub.
 
+## Repair backup schedules
+
+Under **Services & logs** or **Backups**, inspect **Backup schedules** and refresh
+diagnostics before choosing **Repair schedule**. Production exposes the scheduled
+backup, manual-request worker and freshness watchdog. A verifier exposes only its
+weekly restore-verification schedule. A fresh passkey verification and tested
+offline recovery codes are required for repair.
+
+The review binds the shipped and installed timer/service definitions, ownership,
+permissions, masks and loaded configuration. A changed review is rejected before
+writing. Repair restores the versioned definitions, including a missing or damaged
+unit or a reviewed mask, validates the candidate with native systemd, reloads the
+definitions, enables the timer and verifies its loaded identity and active state.
+The existing intervals and retention contract are preserved. A missed persistent
+timer may start its job immediately; the review explains that effect.
+
+Repair does not stop a running backup or verifier, clear a failed job's evidence,
+or treat an enabled schedule as a successful backup. Inspect the separate backup
+or verifier receipt and service logs for job results. The independent monitor
+keeps configuration drift and failed jobs in attention after a timer is enabled.
+Custom drop-ins, foreign unit links and definitions managed outside this
+installation are reported as unsupported; repair does not overwrite them.
+
+If writing or reloading is interrupted, refresh diagnostics and resolve the
+original operation receipt before requesting a fresh repair. The next reviewed
+repair converges to the shipped definitions; it does not restore an arbitrary
+previous command. Missing backup runtime files must be provisioned first.
+
+Each immutable Operations installation now carries the eight backup unit files.
+Upgrade the manager and dashboard before the executors so the manager accepts the
+new timer observations. Older observations do not enable the new repair controls.
+Native systemd acceptance can be rehearsed on a disposable host with
+`VIDI_TEST_NATIVE_TIMERS=1` and `scripts/tests/operations-timer-rehearsal.py` using
+`PYTHONPATH=services/operations`. The test requires absent verifier units, runs a
+harmless fixture job and removes only its own temporary configuration.
+
+## Search and export service logs
+
+Open **Services & logs** and select a source, local start/end times, severity and
+an optional complete request ID. Each search covers at most 24 hours and captures
+up to the latest 500 lines in that range. Filters apply to that bounded capture;
+an empty result does not prove that older logs contain no matching event. A limit
+notice means the range should be narrowed to inspect more records. Results have
+50 lines per page, newest first, and remain tied to the reviewed source and range.
+
+**Start live tail** refreshes the last 30 minutes every 30 seconds while the tab
+is visible and the host is available. It skips overlapping work and stops after
+ten minutes, on a failed/unknown capture or when the host goes offline. **Export
+redacted logs** downloads the current capture, including its time range and limit
+status. Credentials and key material are redacted before filtering or persistence;
+there is no raw-log download or arbitrary file/command input. Unrecognized severity
+or request-ID formats remain unknown instead of being inferred from message text.
+
+Production sources are the six application/database services and the three backup
+timer service journals. The verifier exposes only its verification journal. Log
+search requires an authenticated Operations session and an executor advertising
+`search_logs`. An older executor retains its existing basic log-view action until
+it is upgraded. Search remains available during interrupted maintenance.
+
 ## Diagnose database blocking
 
 Open **Database** and run **Inspect database**. The snapshot shows connection use,
@@ -148,7 +232,7 @@ installed backup runtime must support the `maintenance` receipt mode. Native Ubu
 update coordination must be ready, as described below. Docker and
 the executor must be persistently enabled at boot. These prerequisites arrive with
 the versioned installation and production release; older hosts do not advertise
-the action. No live server installation or reboot has been performed during development.
+the action. No production host has been installed, updated or rebooted during development.
 
 Configure independent application health endpoints under **Monitoring**, save/test
 offline recovery codes under **Access**, and verify a passkey. **Review planned
@@ -168,9 +252,12 @@ survives reboot and blocks unrelated deploy/backup/configuration work. Only the
 matching maintenance receipt with an inherited, verified lock may continue.
 Docker's existing [`unless-stopped` policy](https://docs.docker.com/engine/containers/start-containers-automatically/)
 keeps manually stopped writers from starting before recovery. This workflow does
-not recreate or upgrade PostgreSQL. Recovery uses Docker Compose's
-[`start --wait`](https://docs.docker.com/reference/cli/docker/compose/start/) and then
-the normal deployment checks; it does not bypass initialization or migration gates.
+not recreate or upgrade PostgreSQL. Recovery starts the saved container by its
+verified ID and waits up to 180 seconds for its native Docker health check. Missing
+health data, a changed identity, a paused/restarting container, failed startup or
+an unhealthy result preserves the recovery record and blocks ordered writer startup. This
+also supports Ubuntu's packaged Compose when `start --wait` is unavailable. It then
+runs the normal deployment checks; it does not bypass initialization or migration gates.
 
 **Local services recovered** does not mean the operation has succeeded. The
 management service requires a subsequent healthy host observation and successful,
@@ -190,8 +277,11 @@ maintenance operation that needs a new recovery review.
 
 Local acceptance covers durable receipts, simulated boot changes, real Linux locks,
 bundle integrity, failure/replay handling, independent completion evidence and the
-authenticated browser flow. It does not yet establish a real Ubuntu host reboot.
-The full host-update operating drill remains under implementation. Automatic
+authenticated browser flow. A native Ubuntu 24.04 VM also passed the managed
+reboot, signed physical backup, stopped-container persistence, generated initramfs
+selection, recovery of the same PostgreSQL container and exact replay without a
+second reboot. Its application writers were synthetic. The complete application
+and independent HTTPS management operating drill remains unfinished. Automatic
 scheduling uses the same workflow, as described below; see
 [Ubuntu's automatic-update procedure](https://ubuntu.com/server/docs/how-to/software/automatic-updates/).
 
@@ -266,9 +356,13 @@ after native unpack, dirty-journal recovery without network access, exact comple
 replay, and rejection of unreviewed journal changes before mutation. The full Linux
 Operations regression and authenticated browser acceptance also pass. The update
 review lists exact before/after package versions; EN/TR desktop/mobile light/dark,
-keyboard dismissal, progress and unverified-recovery states were checked. This is
-still a development milestone: an actual Ubuntu host reboot/operating drill remains
-required before production activation. Recovery-input
+keyboard dismissal, progress and unverified-recovery states were checked. A native
+Ubuntu 24.04 VM then installed two reviewed packages, rebooted, restored its saved
+containers, cleared retained update inputs and passed exact replay. Acceptance
+verified dpkg installed versions/status against the reviewed candidates. Its
+kernel remained unchanged, and its application writers were synthetic. The full
+application and independent HTTPS operating drill remains required before
+production activation. Recovery-input
 retention and filesystem-specific capacity checks are described below.
 
 ## Ubuntu update storage safeguards

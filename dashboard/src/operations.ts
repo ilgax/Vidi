@@ -14,10 +14,15 @@ export interface OperationsHost {
   last_seen: number | null; revision: string; capabilities: string[]
   observation: ResourceObservation & {release?: string; recovery_required?: boolean;
     services?: {Service: string; State: string; Health: string}[];
-    timers?: {name: string; available: boolean; status?: string}[];
+    timers?: BackupTimer[];
     releases?: ReleaseObservation;
     host_maintenance?: MaintenanceObservation;
     backup_verification?: {available: boolean; latest?: VerificationReceipt | null; last_success?: VerificationReceipt | null}}
+}
+export interface BackupTimer {
+  name: string; available: boolean; status?: string; revision?: string; repairable?: boolean;
+  repair_issue?: string | null; definitions_match?: boolean; ready?: boolean;
+  active?: string; enabled?: string; service_state?: string; service_result?: string; service_exit?: string;
 }
 export interface MaintenanceObservation {
   scheduling_supported?: boolean
@@ -58,7 +63,7 @@ export interface OperationsUser {
   id: string; name: string; verified_until: number; passkeys: {id: string; name: string}[]
   recovery_session: boolean; recovery_codes: {ready: boolean; remaining: number; created: number | null}
 }
-export const readOnlyOperations = ['diagnostics', 'logs', 'database', 'configuration', 'backup_inventory', 'host_maintenance', 'security_updates']
+export const readOnlyOperations = ['diagnostics', 'logs', 'search_logs', 'database', 'configuration', 'backup_inventory', 'host_maintenance', 'security_updates']
 
 export function operationsError(error: any, fallback: string): string {
   return typeof error?.response?.data?.detail === 'string' ? error.response.data.detail : fallback
@@ -68,5 +73,5 @@ export function canRequest(host: OperationsHost | undefined, action: string, ope
   return !!host?.active && host.online && host.capabilities.includes(action) &&
     !operations.some(operation => operation.host === host.id &&
       (['queued', 'running'].includes(operation.status) ||
-       (operation.status === 'unknown' && !['diagnostics', 'logs', 'database', 'configuration', 'reconcile', 'restore_configuration', 'host_maintenance', 'resume_host_maintenance', 'security_updates'].includes(action))))
+       (operation.status === 'unknown' && !['diagnostics', 'logs', 'search_logs', 'database', 'configuration', 'reconcile', 'restore_configuration', 'host_maintenance', 'resume_host_maintenance', 'security_updates'].includes(action))))
 }

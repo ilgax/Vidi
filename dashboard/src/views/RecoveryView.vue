@@ -40,6 +40,7 @@
           <section v-if="!hosts.length" class="surface"><p>{{ c.noHosts }}</p></section>
           <label v-else class="block max-w-md">{{ c.host }}<select v-model="hostId" :aria-label="c.host" class="input mt-1 w-full"><option v-for="host in hosts" :key="host.id" :value="host.id">{{ host.name }} · {{ host.online ? c.online : c.offline }}</option></select></label>
           <template v-if="host">
+            <OperationsTimers v-if="['services', 'backups'].includes(tab)" :host="host" :enabled="available('repair_timer')" :now="now" @repair="requestAction('repair_timer', $event)" />
             <div v-if="!host.online" role="status" class="rounded border border-amber-400 p-3">{{ c.stale }} {{ date(host.last_seen) }}</div>
             <div v-else-if="!host.observation.observed_at || now - host.observation.observed_at < 0 || now - host.observation.observed_at > 120" role="status" class="rounded border border-amber-400 p-3">{{ c.stale }} {{ date(host.observation.observed_at ?? null) }}</div>
             <div v-if="host.observation.recovery_required" role="alert" class="rounded border border-rose-400 p-3">{{ c.recoveryRequired }}</div>
@@ -52,18 +53,17 @@
               <h2 class="font-semibold">{{ c.services }}</h2>
               <p v-if="!host.observation.services?.length" class="text-slate-500">{{ c.noObservation }}</p>
               <div v-for="service in host.observation.services" :key="service.Service" class="flex flex-wrap gap-3 justify-between border-b border-slate-200 dark:border-slate-800 py-2"><strong>{{ service.Service }}</strong><span>{{ service.State }} · {{ service.Health || c.unknown }}</span></div>
-              <div v-for="timer in host.observation.timers" :key="timer.name" class="border-b border-slate-200 dark:border-slate-800 py-2"><strong>{{ timer.name }}</strong><pre class="text-xs mt-1 whitespace-pre-wrap">{{ timer.available ? timer.status : c.unknown }}</pre></div>
             </section>
             <ReleaseHistory v-if="tab === 'releases' && host.role === 'production'" :releases="host.observation.releases" />
             <OperationsResources v-if="tab === 'resources'" :key="host.id" :host="host" :now="now" />
+            <OperationsLogs v-if="tab === 'services' && host.capabilities.includes('search_logs')" :key="host.id" :host="host" :can-search="available('search_logs')" :operation="logsOperation" @request="requestAction" />
             <HostMaintenance v-if="tab === 'maintenance' && host.role === 'production'" :data="maintenanceState" :fresh="host.online && now - (host.observation.observed_at ?? 0) >= 0 && now - (host.observation.observed_at ?? 0) <= 120" :can-reboot="available('reboot_host')" :can-recover="available('resume_host_maintenance')" :operation="maintenanceOperation" @request="requestAction" />
             <MaintenanceSchedule v-if="tab === 'maintenance' && host.role === 'production'" :key="host.id" :host-id="host.id" :host-name="host.name" :elevated="elevated" :recovery-ready="user.recovery_codes.ready" />
             <SecurityUpdates v-if="tab === 'maintenance' && host.role === 'production'" :operation="securityOperation" :now="now" :online="host.online" :can-inspect="available('security_updates')" :can-refresh="available('refresh_security_updates')" :can-install="available('apply_security_updates') && (!maintenanceState?.current || maintenanceState.current.stage === 'ready') && maintenanceState?.current?.package_cleanup !== 'unavailable' && !maintenanceState?.receipt_unavailable" @request="requestAction" />
             <section class="surface space-y-4">
               <h2 class="font-semibold">{{ c.actions }}</h2>
-              <div v-if="tab === 'services'" class="flex flex-wrap gap-3 items-end"><label>{{ c.service }}<select v-model="logService" class="input block mt-1"><option v-for="service in logServices" :key="service">{{ service }}</option></select></label><button class="btn-secondary" :disabled="!available('logs')" @click="requestAction('logs', {service: logService, lines: 100})">{{ c.logs }}</button></div>
-              <div class="flex flex-wrap gap-2"><button v-for="action in visibleActions" :key="action.action" :class="action.disruptive ? 'btn-secondary' : 'btn-primary'" :disabled="!available(action.action)" @click="requestAction(action.action, action.action === 'repair_timer' ? {timer: selectedTimer} : {})">{{ actionTitle(action) }}</button></div>
-              <label v-if="tab === 'services' && host.capabilities.includes('repair_timer')" class="block max-w-md">{{ c.timer }}<select v-model="selectedTimer" class="input block mt-1 w-full"><option v-for="timer in host.observation.timers" :key="timer.name" :value="timer.name">{{ timer.name }}</option></select></label>
+              <div v-if="tab === 'services' && !host.capabilities.includes('search_logs')" class="flex flex-wrap gap-3 items-end"><label>{{ c.service }}<select v-model="logService" class="input block mt-1"><option v-for="service in logServices" :key="service">{{ service }}</option></select></label><button class="btn-secondary" :disabled="!available('logs')" @click="requestAction('logs', {service: logService, lines: 100})">{{ c.logs }}</button></div>
+              <div class="flex flex-wrap gap-2"><button v-for="action in visibleActions" :key="action.action" :class="action.disruptive ? 'btn-secondary' : 'btn-primary'" :disabled="!available(action.action)" @click="requestAction(action.action, {})">{{ actionTitle(action) }}</button></div>
               <p class="text-xs text-slate-500">{{ c.actionHelp }}</p>
             </section>
             <section v-if="tab === 'configuration' && configuration" class="surface space-y-4">
@@ -139,6 +139,8 @@ import {operationsCopy} from '../operationsCopy'
 import {forgetRequest, requestBody, savedRequests, saveRequest, type SavedOperationRequest} from '../operationRequests'
 import OperationsMonitoring from '../components/OperationsMonitoring.vue'
 import OperationsResources from '../components/OperationsResources.vue'
+import OperationsLogs from '../components/OperationsLogs.vue'
+import OperationsTimers from '../components/OperationsTimers.vue'
 import BackupVerification from '../components/BackupVerification.vue'
 import ReleaseHistory from '../components/ReleaseHistory.vue'
 import RecoveryCredentials from '../components/RecoveryCredentials.vue'
@@ -159,7 +161,7 @@ const name = ref('dev'), password = ref(''), error = ref(''), busy = ref(false),
 const recoveryMode = ref(false), recoveryCode = ref('')
 const notice = ref<'missing' | {action: string; status: string} | null>(null), unresolvedRequests = ref<SavedOperationRequest[]>([]), journalUnavailable = ref(false)
 const hosts = ref<OperationsHost[]>([]), operations = ref<Operation[]>([]), catalog = ref<Record<string, Capability[]>>({})
-const hostId = ref(''), tab = ref('overview'), logService = ref('core'), selectedTimer = ref('vidi-backup.timer')
+const hostId = ref(''), tab = ref('overview'), logService = ref('core')
 const changes = ref<Record<string, string>>({})
 const newHostName = ref(''), newHostRole = ref('production'), newIdentity = ref<{id: string; token: string} | null>(null)
 const confirmation = ref<HTMLDialogElement>(), pending = ref<SavedOperationRequest | null>(null)
@@ -168,7 +170,7 @@ const host = computed(() => hosts.value.find(value => value.id === hostId.value)
 const sections = computed(() => ['overview', 'resources', 'services', 'database', 'maintenance', 'releases', 'configuration', 'backups', 'history', 'monitoring', 'access'].map(id => ({id, label: id === 'resources' ? (locale.value === 'tr' ? 'Kaynaklar' : 'Resources') : id === 'monitoring' ? (locale.value === 'tr' ? 'İzleme' : 'Monitoring') : (c.value as any)[id]})))
 const logServices = computed(() => host.value?.role === 'production' ? ['admin', 'core', 'dns', 'mdm', 'proxy', 'postgres'] : host.value?.observation.timers?.map(timer => timer.name) ?? [])
 const visibleActions = computed(() => {
-  const actions: Record<string, string[]> = {overview: ['diagnostics'], resources: ['diagnostics'], services: ['reconcile', 'reload_proxy', 'repair_timer'], database: ['database'], maintenance: ['diagnostics'], releases: ['diagnostics', 'reconcile'], configuration: ['configuration', 'restore_configuration'], backups: ['backup_inventory', 'backup', 'verify_backup']}
+  const actions: Record<string, string[]> = {overview: ['diagnostics'], resources: ['diagnostics'], services: ['reconcile', 'reload_proxy'], database: ['database'], maintenance: ['diagnostics'], releases: ['diagnostics', 'reconcile'], configuration: ['configuration', 'restore_configuration'], backups: ['backup_inventory', 'backup', 'verify_backup']}
   return (catalog.value[host.value?.role ?? ''] ?? []).filter(action => actions[tab.value]?.includes(action.action) && host.value?.capabilities.includes(action.action))
 })
 const configuration = computed(() => operations.value.find(operation => operation.host === hostId.value && operation.action === 'configuration' && operation.status === 'succeeded')?.result.data)
@@ -178,14 +180,15 @@ const databaseInspection = computed<DatabaseSnapshot | undefined>(() => {
 })
 const maintenanceOperation = computed(() => operations.value.find(operation => operation.host === hostId.value && ['reboot_host', 'apply_security_updates', 'resume_host_maintenance'].includes(operation.action)))
 const securityOperation = computed(() => operations.value.find(operation => operation.host === hostId.value && ['security_updates', 'refresh_security_updates'].includes(operation.action)))
+const logsOperation = computed(() => operations.value.find(operation => operation.host === hostId.value && operation.action === 'search_logs'))
 const maintenanceState = computed(() => {
   const observed = host.value?.observation.host_maintenance
   const progress = maintenanceOperation.value?.result.data?.host_maintenance
   return progress?.current?.updated > (observed?.current?.updated ?? 0) ? progress : observed
 })
-const confirmationImpact = computed(() => pending.value?.action === 'cancel_database_query' ? c.value.cancelDatabaseImpact : pending.value?.action === 'terminate_database_session' ? c.value.terminateDatabaseImpact : pending.value?.action === 'reboot_host' ? c.value.rebootImpact : pending.value?.action === 'apply_security_updates' ? c.value.securityUpdatesImpact : pending.value?.action === 'resume_host_maintenance' ? maintenanceState.value?.current?.id === pending.value.arguments.maintenance_id && maintenanceState.value.current.stage === 'ready' ? c.value.maintenanceReadyImpact : c.value.maintenanceRecoveryImpact : c.value.confirmImpact)
+const confirmationImpact = computed(() => pending.value?.action === 'repair_timer' ? c.value.timerRepairImpact : pending.value?.action === 'cancel_database_query' ? c.value.cancelDatabaseImpact : pending.value?.action === 'terminate_database_session' ? c.value.terminateDatabaseImpact : pending.value?.action === 'reboot_host' ? c.value.rebootImpact : pending.value?.action === 'apply_security_updates' ? c.value.securityUpdatesImpact : pending.value?.action === 'resume_host_maintenance' ? maintenanceState.value?.current?.id === pending.value.arguments.maintenance_id && maintenanceState.value.current.stage === 'ready' ? c.value.maintenanceReadyImpact : c.value.maintenanceRecoveryImpact : c.value.confirmImpact)
 const backupInventory = computed(() => operations.value.find(operation => operation.host === hostId.value && operation.action === 'backup_inventory' && operation.status === 'succeeded')?.result.data)
-watch(hostId, () => { changes.value = {}; logService.value = logServices.value[0] ?? 'core'; selectedTimer.value = host.value?.observation.timers?.[0]?.name ?? 'vidi-backup.timer' })
+watch(hostId, () => { changes.value = {}; logService.value = logServices.value[0] ?? 'core' })
 watch(() => user.value?.id, loadRequests)
 function loadRequests() {
   try { unresolvedRequests.value = user.value ? savedRequests(localStorage, user.value.id) : []; journalUnavailable.value = false }
@@ -195,7 +198,7 @@ function available(action: string) { return !busy.value && !journalUnavailable.v
 function date(value: number | null) { return value ? new Date(value * 1000).toLocaleString(locale.value) : c.value.unknown }
 function bytes(value: number | undefined) { return value == null ? c.value.unknown : `${(value / 1024 ** 3).toFixed(1)} GB` }
 function formatData(value: unknown) { return JSON.stringify(value, null, 2) }
-function titleFor(action: string) { return c.value.actionTitles[action] ?? action }
+function titleFor(action: string) { return action === 'search_logs' ? (locale.value === 'tr' ? 'Günlükleri ara' : 'Search logs') : c.value.actionTitles[action] ?? action }
 function actionTitle(action: Capability) { return c.value.actionTitles[action.action] ?? action.title }
 function stateLabel(status: string) { return c.value.states[status] ?? status }
 async function run(callback: () => Promise<void>) { busy.value = true; error.value = ''; try { await callback() } catch (e) { error.value = operationsError(e, c.value.failed) } finally { busy.value = false } }

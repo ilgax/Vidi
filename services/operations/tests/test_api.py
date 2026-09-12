@@ -41,6 +41,99 @@ def test_recovery_auth_does_not_require_any_production_service(client):
     )
 
 
+def test_log_search_requires_operator_auth_and_host_capability_but_no_step_up(client):
+    store = client.app.state.auth.store
+    host = store.register_host("fixture", "Production", "production")["id"]
+    query = {"service": "core", "since": 100, "until": 200}
+    body = {
+        "host": host,
+        "action": "search_logs",
+        "arguments": query,
+        "request_key": str(uuid.uuid4()),
+    }
+    assert client.post("/ops/api/operations", json=body).status_code == 403
+    assert (
+        client.post(
+            "/ops/api/login",
+            json={"name": "dev", "password": "correct-horse-battery-staple"},
+        ).status_code
+        == 200
+    )
+    store.observe(host, "rev", {}, ["logs"])
+    assert client.post("/ops/api/operations", json=body).status_code == 409
+    store.observe(host, "rev", {}, ["search_logs"])
+    response = client.post("/ops/api/operations", json=body)
+    assert response.status_code == 202
+    operation = response.json()
+    assert client.post("/ops/api/operations", json=body).json()["id"] == operation["id"]
+    claimed = store.claim(host)
+    redaction_canary = uuid.uuid4().hex
+    store.complete(
+        host,
+        operation["id"],
+        claimed["receipt"],
+        "succeeded",
+        {
+            "exit_code": 0,
+            "data": {
+                "format": 1,
+                "entries": [
+                    {"message": f"password={redaction_canary}"},
+                    {"message": "safe diagnostic"},
+                ],
+            },
+        },
+    )
+    history = client.get("/ops/api/operations")
+    assert redaction_canary not in history.text and "safe diagnostic" in history.text
+    body["request_key"] = str(uuid.uuid4())
+    body["arguments"] = {**query, "service": "vidi-backup-verify.timer"}
+    assert client.post("/ops/api/operations", json=body).status_code == 400
+
+
+def test_timer_repair_requires_elevation_and_preserves_review_on_replay(client):
+    auth = client.app.state.auth
+    with auth.store.connect() as connection:
+        user = dict(connection.execute("SELECT * FROM operators").fetchone())
+        connection.execute(
+            "INSERT INTO passkeys VALUES('timer-key',?,'public',0,'test')",
+            (user["id"],),
+        )
+        connection.execute(
+            "INSERT INTO recovery_codes VALUES(?,'timer-batch','digest',1,1,0)",
+            (user["id"],),
+        )
+    host = auth.store.register_host(user["id"], "Production", "production")["id"]
+    auth.store.observe(host, "current", {}, ["repair_timer"])
+    request = {
+        "host": host,
+        "action": "repair_timer",
+        "expected_revision": "current",
+        "request_key": str(uuid.uuid4()),
+        "arguments": {"timer": "vidi-backup.timer", "timer_revision": "a" * 64},
+    }
+    client.cookies.set(COOKIE, auth.new_session(user, False), path="/ops/api")
+    assert client.post("/ops/api/operations", json=request).status_code == 403
+    client.cookies.set(COOKIE, auth.new_session(user, True), path="/ops/api")
+    wrong_role = {
+        **request,
+        "arguments": {**request["arguments"], "timer": "vidi-backup-verify.timer"},
+    }
+    assert client.post("/ops/api/operations", json=wrong_role).status_code == 400
+    response = client.post("/ops/api/operations", json=request)
+    assert response.status_code == 202
+    assert response.json()["arguments"] == request["arguments"]
+    assert (
+        client.post("/ops/api/operations", json=request).json()["id"]
+        == response.json()["id"]
+    )
+    changed = {
+        **request,
+        "arguments": {**request["arguments"], "timer_revision": "b" * 64},
+    }
+    assert client.post("/ops/api/operations", json=changed).status_code == 409
+
+
 def test_maintenance_schedule_requires_elevation_codes_and_ready_executor_but_can_pause_offline(
     client,
 ):

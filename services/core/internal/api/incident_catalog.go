@@ -96,7 +96,7 @@ func makeIncidentCatalog() map[string]IncidentType {
 		}
 		result[name] = IncidentType{Type: name, Audience: audience, Component: "system", Severity: "warning", AttentionAfter: 0, Stability: 300, RepeatWindow: 1800, RepeatThreshold: 4}
 	}
-	for _, name := range []string{"mdm_pipeline_failure", "fcm_delivery_failure", "dns_backend_outage", "database_degraded"} {
+	for _, name := range []string{"mdm_pipeline_failure", "fcm_delivery_failure", "dns_backend_outage", "database_degraded", "job_backlog", "recovery_worker_failure"} {
 		c := result[name]
 		c.Wired = true
 		result[name] = c
@@ -114,7 +114,7 @@ func makeIncidentCatalog() map[string]IncidentType {
 		c.EvidenceClass, c.Absence, c.ScheduleAware = EvidenceAbsence, true, true
 		result[name] = c
 	}
-	for _, name := range []string{"vpn_offline", "dns_degraded", "private_dns_interference", "notification_access_revoked", "overlay_permission_revoked", "background_blocked", "app_blocking_unavailable", "notification_blocking_unavailable", "companion_missing"} {
+	for _, name := range []string{"vpn_offline", "dns_degraded", "private_dns_interference", "notification_access_revoked", "overlay_permission_revoked", "background_blocked", "app_blocking_unavailable", "notification_blocking_unavailable", "companion_missing", "job_backlog", "recovery_worker_failure"} {
 		c := result[name]
 		c.EvidenceClass, c.ScheduleAware, c.Absence = EvidenceFresh, c.Absence, false
 		result[name] = c

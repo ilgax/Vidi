@@ -156,6 +156,8 @@ CREATE INDEX IF NOT EXISTS idx_mdm_commands_command_uuid       ON mdm_commands(c
      ADD COLUMN IF NOT EXISTS pending_credential_rotated_at TIMESTAMPTZ;
  ALTER TABLE ios_native_clients
      ADD COLUMN IF NOT EXISTS pending_credential_command_uuid UUID;`,
+	`CREATE INDEX IF NOT EXISTS idx_repair_jobs_pending_updated
+     ON repair_jobs(updated_at) WHERE status='repairing';`,
 }
 
 // MigrateSchema applies the Core-owned migration steps on the Vidi

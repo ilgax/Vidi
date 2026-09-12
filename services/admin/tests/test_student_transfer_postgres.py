@@ -11,7 +11,11 @@ from fastapi import HTTPException
 from sqlalchemy import select, text
 
 from app.core.permissions import assert_student_owned_by_teacher
-from app.core.student_transfer import lock_teacher_ownership, transfer_student
+from app.core.student_transfer import (
+    lock_teacher_ownership,
+    transfer_preview,
+    transfer_student,
+)
 from app.core.teacher_lifecycle import purge_teacher_data
 from app.models import Device, EnrollmentToken, User
 from app.models.app_block import AppBlockRule
@@ -234,3 +238,151 @@ async def test_transfer_waits_for_inflight_teacher_request(lifecycle_db):
     assert (
         await session.execute(select(User.created_by).where(User.id == args[1]))
     ).scalar_one() == args[3]
+
+
+@pytest.mark.parametrize("same_request", [False, True])
+async def test_simultaneous_transfers_commit_one_ownership_change(
+    lifecycle_db, same_request
+):
+    session, factory, _ = lifecycle_db
+    dev, source, student, device = await seed(session)
+    first_target = await destination(session)
+    second_target = first_target if same_request else await destination(session)
+    target_ids = first_target.id, second_target.id
+    ids = dev.id, source.id, student.id, device.id
+    revision = await session.scalar(
+        text("SELECT app_block_policy_revision FROM devices WHERE id=:id"),
+        {"id": ids[3]},
+    )
+    await session.rollback()
+    request = uuid.uuid4()
+    ready = asyncio.Barrier(2)
+
+    async def move(target, request_id):
+        async with factory() as tx:
+            actor = await tx.get(User, ids[0])
+            await asyncio.wait_for(ready.wait(), 10)
+            try:
+                result = await transfer_student(
+                    tx, actor, ids[2], ids[1], target, request_id
+                )
+                return result.id, result.destination_id
+            except HTTPException as error:
+                return error
+
+    tasks = [
+        asyncio.create_task(move(target_ids[0], request)),
+        asyncio.create_task(
+            move(target_ids[1], request if same_request else uuid.uuid4())
+        ),
+    ]
+    try:
+        results = await asyncio.wait_for(asyncio.gather(*tasks), 15)
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    successes = [value for value in results if isinstance(value, tuple)]
+    conflicts = [value for value in results if isinstance(value, HTTPException)]
+    assert len(successes) == (2 if same_request else 1)
+    assert len(conflicts) == (0 if same_request else 1)
+    assert all(error.status_code == 409 for error in conflicts)
+    assert len(set(successes)) == 1
+    assert (
+        await session.scalar(select(User.created_by).where(User.id == ids[2]))
+        == successes[0][1]
+    )
+    assert await session.scalar(text("SELECT count(*) FROM student_transfers")) == 1
+    assert (
+        await session.scalar(
+            text("SELECT count(*) FROM audit_events WHERE action='student.transferred'")
+        )
+        == 1
+    )
+    assert (
+        await session.scalar(
+            text("SELECT app_block_policy_revision FROM devices WHERE id=:id"),
+            {"id": ids[3]},
+        )
+        == revision + 1
+    )
+
+
+@pytest.mark.parametrize(
+    "change", ["source_policy", "destination_policy", "android", "ios"]
+)
+async def test_changed_policy_or_enrollment_requires_another_transfer_review(
+    lifecycle_db, change
+):
+    session, factory, _ = lifecycle_db
+    dev, source, student, _ = await seed(session)
+    target = await destination(session)
+    ids = dev.id, source.id, student.id, target.id
+    preview = await transfer_preview(session, ids[2], ids[1], ids[3])
+    expires = await session.scalar(select(EnrollmentToken.expires_at))
+    await session.rollback()
+    async with factory() as update:
+        if change == "source_policy":
+            rule = await update.scalar(select(AppBlockRule))
+            rule.package_name = "changed.app"
+        elif change == "destination_policy":
+            update.add(
+                AppBlockRule(
+                    created_by=ids[3],
+                    student_id=None,
+                    package_name="destination.app",
+                    rule_type="always_block",
+                    mode="configured",
+                )
+            )
+        else:
+            update.add(
+                Device(
+                    id=uuid.uuid4(),
+                    student_id=ids[2],
+                    platform=change,
+                    udid="enrolled-after-review-" + change,
+                )
+            )
+        await update.commit()
+    # Use a fresh request session, as the HTTP endpoint does. The browser still
+    # carries its original reviewed revision across the concurrent change.
+    async with factory() as admission:
+        actor = await admission.get(User, ids[0])
+        request = uuid.uuid4()
+        with pytest.raises(
+            HTTPException, match="review the transfer again"
+        ) as rejected:
+            await transfer_student(
+                admission,
+                actor,
+                ids[2],
+                ids[1],
+                ids[3],
+                request,
+                preview_revision=preview["revision"],
+            )
+        assert rejected.value.status_code == 409
+        assert (
+            await admission.scalar(select(User.created_by).where(User.id == ids[2]))
+            == ids[1]
+        )
+        assert await admission.scalar(select(EnrollmentToken.expires_at)) == expires
+        assert (
+            await admission.scalar(text("SELECT count(*) FROM student_transfers")) == 0
+        )
+        refreshed = await transfer_preview(admission, ids[2], ids[1], ids[3])
+        actor = await admission.get(User, ids[0])
+        result = await transfer_student(
+            admission,
+            actor,
+            ids[2],
+            ids[1],
+            ids[3],
+            request,
+            preview_revision=refreshed["revision"],
+        )
+        assert result.details["device_count"] == (
+            2 if change in {"android", "ios"} else 1
+        )

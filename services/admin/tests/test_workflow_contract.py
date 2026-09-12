@@ -15,6 +15,25 @@ def _section(text: str, start: str, end: str | None = None) -> str:
 
 
 class WorkflowContractTests(TestCase):
+    def test_all_systemd_units_trigger_isolated_validation(self):
+        backup = _section(CI, "            backup:\n", "            operations:\n")
+        patterns = [
+            line.strip()[3:-1]
+            for line in backup.splitlines()
+            if line.strip().startswith("- '")
+        ]
+        for path in (
+            *sorted((REPO_ROOT / "deploy/systemd").glob("*.*")),
+            REPO_ROOT / "scripts/tests/test_systemd_units.py",
+        ):
+            relative = path.relative_to(REPO_ROOT).as_posix()
+            self.assertTrue(
+                any(fnmatchcase(relative, pattern) for pattern in patterns), relative
+            )
+        checks = _section(CI, "  backup-lint:\n", "  docker-build-core:\n")
+        self.assertIn("python3 scripts/tests/test_systemd_units.py -v", checks)
+        self.assertIn("python3 scripts/tests/test_systemd_units.py -v", RELEASE)
+
     def test_release_bundle_is_staged_and_verified_before_runtime_activation(self):
         deploy = _section(
             RELEASE, "  deploy-production:\n", "  finalize-production-release:\n"

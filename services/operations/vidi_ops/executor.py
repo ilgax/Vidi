@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import VERSION, database, security_updates
+from . import VERSION, database, log_capture, security_updates
 from .backup_reporting import read_verification
 from .configuration import atomic_write, inventory, stage
 from .configuration_observation import observe_containers
@@ -33,6 +33,7 @@ from .contracts import (
 from .maintenance import MAINTENANCE_ACTIONS, HostMaintenance
 from .release_reporting import read_releases
 from .resource_usage import ResourceCollector
+from .timers import BackupTimers
 
 
 class Runner:
@@ -97,6 +98,7 @@ class Adapter:
         self.state.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.maintenance = HostMaintenance(self)
         self.resources = ResourceCollector(self.runner)
+        self.timers = BackupTimers(self)
 
     def compose(self, *arguments):
         marker = self.root / ".deploy/image-tag.env"
@@ -153,7 +155,7 @@ class Adapter:
         )
 
     def capabilities(self):
-        actions = ["diagnostics", "logs"]
+        actions = ["diagnostics", "logs", "search_logs"]
         if self.role == "production" and self.release():
             actions += [
                 "database",
@@ -202,6 +204,7 @@ class Adapter:
                 in {
                     "diagnostics",
                     "logs",
+                    "search_logs",
                     "database",
                     "configuration",
                     "host_maintenance",
@@ -316,21 +319,7 @@ class Adapter:
             "verifier": TIMERS[3:4],
         }[self.role]
         for timer in permitted:
-            try:
-                code, output = self.runner.run(
-                    [
-                        "systemctl",
-                        "show",
-                        timer,
-                        "--property=ActiveState,UnitFileState,NextElapseUSecRealtime",
-                    ],
-                    timeout=5,
-                )
-                data["timers"].append(
-                    {"name": timer, "available": code == 0, "status": redact(output)}
-                )
-            except OSError:
-                data["timers"].append({"name": timer, "available": False})
+            data["timers"].append(self.timers.inspect(timer))
         return data
 
     def execute(self, action, arguments, expected_revision):
@@ -369,6 +358,8 @@ class Adapter:
                 if code == 0
                 else "Backup inventory is unavailable; verify the backup image and R2 configuration",
             }
+        if action == "search_logs":
+            return log_capture.capture(self.runner, self.compose, arguments, self.role)
         if action == "logs":
             service = arguments["service"]
             command = (
@@ -494,7 +485,7 @@ class Adapter:
                         self.compose("exec", "-T", "proxy", "nginx", "-s", "reload")
                     )
             elif action == "repair_timer":
-                code, output = run(["systemctl", "enable", "--now", arguments["timer"]])
+                return self.timers.repair(arguments["timer"], arguments["timer_revision"], run)
             else:
                 raise ValueError("No executor adapter exists for this action")
             return {"exit_code": code, "output": redact(output)}

@@ -446,7 +446,7 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 			events = append(events, "resolved")
 		}
 		// Identical check-ins do not write incident rows or append timeline entries.
-		detailsChanged := o.Type == runnerDiskPressure || (o.Type == "mdm_pipeline_failure" && mdmFailureCountChanged(old.Details, o.Details))
+		detailsChanged := o.Type == runnerDiskPressure || (o.Type == "mdm_pipeline_failure" && mdmFailureCountChanged(old.Details, o.Details)) || backgroundWorkCountChanged(o.Type, old.Details, o.Details)
 		evidenceChanged := c.EvidenceClass == EvidenceFresh && !o.Reevaluate && !sameIncidentTime(incidentEvidenceTime(old.Details), o.EvidenceAt)
 		if !detailsChanged && !evidenceChanged && len(events) == 0 && old.RequiresAttention == current.RequiresAttention && sameIncidentTime(old.MonitoredSince, current.MonitoredSince) && (o.Reevaluate || (o.Type != iosComplianceIncident && o.At.Sub(old.LastSeenAt) < 5*time.Minute)) {
 			return nil

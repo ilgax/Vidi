@@ -30,6 +30,12 @@ CONTAINER_FORMAT = (
     '"running":{{json .State.Running}},"exit_code":{{json .State.ExitCode}},'
     '"oom_killed":{{json .State.OOMKilled}}}'
 )
+POSTGRES_HEALTH_FORMAT = (
+    '{"id":{{json .Id}},"image":{{json .Image}},'
+    '"running":{{json .State.Running}},"paused":{{json .State.Paused}},'
+    '"restarting":{{json .State.Restarting}},'
+    '"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}}}'
+)
 
 
 class Record(BaseModel):
@@ -43,6 +49,15 @@ class Container(Record):
     running: bool
     exit_code: int = Field(ge=0, le=255)
     oom_killed: bool
+
+
+class PostgresHealth(Record):
+    id: str = Field(pattern=r"^[a-f0-9]{64}$")
+    image: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
+    running: bool
+    paused: bool
+    restarting: bool
+    health: Literal["starting", "healthy", "unhealthy"]
 
 
 class StartWindow(Record):
@@ -354,6 +369,41 @@ class HostMaintenance:
                 "Fresh backup evidence is invalid; host interruption was blocked"
             ) from error
 
+    def postgres_health(self, receipt, *, timeout=30):
+        saved = receipt["containers"]["postgres"]
+        code, output = self.adapter.runner.run(
+            ["docker", "inspect", "--format", POSTGRES_HEALTH_FORMAT, saved["id"]],
+            timeout=timeout,
+            stdout_only=True,
+        )
+        if code:
+            raise ValueError("PostgreSQL health evidence is unavailable")
+        current = PostgresHealth.model_validate_json(output)
+        if current.id != saved["id"] or current.image != saved["image"]:
+            raise ValueError("PostgreSQL identity changed before health verification")
+        if not current.running or current.paused or current.restarting:
+            raise ValueError("PostgreSQL is not running normally")
+        return current.health
+
+    def start_postgres(self, run, receipt):
+        # Start only the retained container. Ubuntu's Compose package does not
+        # always implement `start --wait`; `up` could create a missing container.
+        code, _ = run(["docker", "start", receipt["containers"]["postgres"]["id"]])
+        if code:
+            raise ValueError("PostgreSQL startup failed; preserve maintenance recovery")
+        deadline = time.monotonic() + 180
+        while (remaining := deadline - time.monotonic()) > 0:
+            health = self.postgres_health(receipt, timeout=min(30, remaining))
+            if health == "healthy":
+                self.check_containers(receipt, postgres_only=True)
+                return
+            if health == "unhealthy":
+                break
+            time.sleep(min(2, max(0, deadline - time.monotonic())))
+        raise ValueError(
+            "PostgreSQL did not return healthy; preserve maintenance recovery"
+        )
+
     def clear_owner(self, identity):
         if self.owner.exists() or self.owner.is_symlink():
             if (
@@ -620,10 +670,9 @@ class HostMaintenance:
                         raise ValueError(
                             "Docker and the Operations executor must be enabled at boot"
                         )
-                    code, output = run(self.adapter.compose("start", "--help"))
-                    if code or "--wait-timeout" not in output:
+                    if self.postgres_health(receipt) != "healthy":
                         raise ValueError(
-                            "Docker Compose does not support guarded startup"
+                            "PostgreSQL must be healthy before host interruption"
                         )
                     code, _ = run(
                         [
@@ -798,15 +847,7 @@ class HostMaintenance:
                         raise ValueError(
                             "Release bundle changed during maintenance recovery"
                         )
-                    code, _ = run(
-                        self.adapter.compose(
-                            "start", "--wait", "--wait-timeout", "180", "postgres"
-                        )
-                    )
-                    if code:
-                        raise ValueError(
-                            "PostgreSQL did not return healthy; preserve maintenance recovery"
-                        )
+                    self.start_postgres(run, receipt)
                     code, _ = run(
                         [
                             "python3",

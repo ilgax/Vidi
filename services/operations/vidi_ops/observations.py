@@ -60,6 +60,25 @@ class Timer(ObservationRecord):
     name: str = Field(max_length=100, pattern=r"^vidi-[a-z-]+\.timer$")
     available: bool
     status: str = Field(max_length=2000, default="")
+    revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    repairable: bool = False
+    repair_issue: (
+        Literal[
+            "overrides",
+            "unsupported_file",
+            "unmanaged_definition",
+            "service_busy",
+            "unavailable",
+        ]
+        | None
+    ) = None
+    definitions_match: bool | None = None
+    ready: bool | None = None
+    active: str | None = Field(default=None, max_length=30)
+    enabled: str | None = Field(default=None, max_length=30)
+    service_state: str | None = Field(default=None, max_length=30)
+    service_result: str | None = Field(default=None, max_length=30)
+    service_exit: str | None = Field(default=None, pattern=r"^[0-9]{1,3}$")
 
 
 class CPU(ObservationRecord):

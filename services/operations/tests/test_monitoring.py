@@ -127,6 +127,50 @@ def test_host_needs_positive_service_health_before_reporting_recovery(
     monitor.close()
 
 
+def test_timer_drift_and_failed_job_remain_attention_after_schedule_repair(tmp_path):
+    store = Store(tmp_path / "ops.sqlite", clock=lambda: 100000.0)
+    host = store.register_host("dev", "Production", "production")
+    monitor = Monitor(store, Vault(store))
+    timer = {
+        "name": "vidi-backup.timer",
+        "available": True,
+        "status": "ActiveState=active\nUnitFileState=enabled",
+        "ready": False,
+        "revision": "a" * 64,
+        "repairable": True,
+        "service_state": "failed",
+    }
+    observation = {
+        "executor_version": "1",
+        "observed_at": 100000.0,
+        "disk": {"total": 100, "free": 50, "used": 50},
+        "service_probe": "ok",
+        "services": [
+            {"Service": name, "State": "running", "Health": "healthy"}
+            for name in SERVICES
+        ],
+        "timers": [timer],
+    }
+    store.observe(host["id"], "revision", clean_observation(observation), [])
+    assert store.hosts()[0]["observation"]["timers"][0]["revision"] == "a" * 64
+    monitor.once()
+    assert monitor.status()[0]["details"]["issues"] == [
+        "timer_configuration_drift:vidi-backup.timer",
+        "timer_job_failed:vidi-backup.timer",
+    ]
+    timer["ready"] = True
+    store.observe(host["id"], "revision", clean_observation(observation), [])
+    monitor.once()
+    assert monitor.status()[0]["details"]["issues"] == [
+        "timer_job_failed:vidi-backup.timer"
+    ]
+    timer["service_state"] = "inactive"
+    store.observe(host["id"], "revision", clean_observation(observation), [])
+    monitor.once()
+    assert monitor.status()[0]["status"] == "healthy"
+    monitor.close()
+
+
 def test_samples_retain_hourly_minimum_and_purge_detailed_history(tmp_path):
     clock = [100000.0]
     store = Store(tmp_path / "ops.sqlite", clock=lambda: clock[0])

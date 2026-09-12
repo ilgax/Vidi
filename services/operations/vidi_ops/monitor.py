@@ -149,6 +149,10 @@ class Monitor:
                         "status", ""
                     ):
                         issues.append("timer_inactive:" + timer["name"])
+                    elif timer.get("ready") is False:
+                        issues.append("timer_configuration_drift:" + timer["name"])
+                    if timer.get("service_state") == "failed":
+                        issues.append("timer_job_failed:" + timer["name"])
             self.record(
                 "host:" + host["id"],
                 "attention" if issues else "healthy",

@@ -1557,9 +1557,9 @@
         "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
       },
       "recovery_worker_failure": {
-        "title": "Kurtarma yürütme hatası",
-        "dev_title": "Kurtarma yürütme hatası",
-        "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
+        "title": "Onarım zaman aşımı çalışanı gecikiyor",
+        "dev_title": "Onarım zaman aşımı çalışanı gecikiyor",
+        "dev_description": "Onarım işleri sunucudaki temizleme süresini geçmiş. Core günlüklerini ve kurtarma kanıtlarını inceleyin."
       },
       "reconciliation_loop": {
         "title": "Uzlaştırma döngüsü",
@@ -1592,9 +1592,9 @@
         "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
       },
       "job_backlog": {
-        "title": "Arka plan işleri birikti",
-        "dev_title": "Arka plan işleri birikti",
-        "dev_description": "Güncel etkiyi, ilgili bileşeni ve kurtarma kanıtlarını inceleyin."
+        "title": "Bildirim kuyruğu gecikiyor",
+        "dev_title": "Bildirim kuyruğu gecikiyor",
+        "dev_description": "Planlanan bildirim denemeleri gecikmiş. Gelecekteki denemeler sayılmaz."
       },
       "certificate_expiring": {
         "title": "Sertifikanın süresi dolmak üzere",

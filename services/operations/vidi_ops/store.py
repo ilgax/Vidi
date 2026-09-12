@@ -376,6 +376,7 @@ class Store:
                 not in {
                     "diagnostics",
                     "logs",
+                    "search_logs",
                     "database",
                     "configuration",
                     "reconcile",

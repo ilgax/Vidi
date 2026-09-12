@@ -32,6 +32,7 @@ class Capability:
 CAPABILITIES = {
     "diagnostics": Capability("Refresh diagnostics", HOST_ROLES),
     "logs": Capability("Read service logs", HOST_ROLES),
+    "search_logs": Capability("Search service logs", HOST_ROLES),
     "database": Capability("Database capacity", ("production",)),
     "host_maintenance": Capability("Inspect host maintenance", ("production",)),
     "security_updates": Capability(
@@ -93,7 +94,10 @@ CAPABILITIES = {
         "Uses the deployed release bundle and ordered deployment gates.",
     ),
     "reload_proxy": Capability("Validate and reload proxy", ("production",), True),
-    "repair_timer": Capability("Enable maintenance timer", HOST_ROLES, True),
+    "repair_timer": Capability(
+        "Restore backup schedule", HOST_ROLES, True, 180,
+        "Restores the shipped timer and service definitions, enables the schedule and verifies activation. A missed backup or verification may start immediately; job success is checked separately.",
+    ),
     "configuration": Capability("Inspect configuration", ("production",), timeout=120),
     "apply_configuration": Capability(
         "Apply validated configuration", ("production",), True, 2400
@@ -127,7 +131,8 @@ def validate(action: str, arguments: dict, role: str) -> dict:
         raise TypeError("Arguments must be an object")
     allowed = {
         "logs": {"service", "lines"},
-        "repair_timer": {"timer"},
+        "search_logs": {"service", "since", "until", "severity", "request_id"},
+        "repair_timer": {"timer", "timer_revision"},
         "apply_configuration": {"changes"},
         "cancel_database_query": {"inspection_id", "target"},
         "terminate_database_session": {"inspection_id", "target"},
@@ -138,6 +143,10 @@ def validate(action: str, arguments: dict, role: str) -> dict:
     if set(arguments) - allowed:
         raise ValueError("Unknown action arguments")
     result = dict(arguments)
+    if action == "search_logs":
+        from .log_capture import validate_query
+
+        return validate_query(result, role)
     if action in {"reboot_host", "apply_security_updates", "resume_host_maintenance"}:
         from .maintenance import validate_arguments
 
@@ -165,6 +174,10 @@ def validate(action: str, arguments: dict, role: str) -> dict:
         }
         if result.get("timer") not in permitted[role]:
             raise ValueError("Timer is not available on this host")
+        if not isinstance(result.get("timer_revision"), str) or not re.fullmatch(
+            r"[a-f0-9]{64}", result["timer_revision"]
+        ):
+            raise ValueError("Refresh diagnostics and review the timer configuration")
     if action == "apply_configuration":
         from .configuration import validate_changes
 
