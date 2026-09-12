@@ -61,6 +61,35 @@ installer fallback remain part of their current infrastructure.
 
 ## Progress as of 2026-09-13
 
+This checkpoint adds the manager and executor/verifier input inventory after
+the published `175d2a9` checkpoint. Configuration can inspect the manager without
+registered hosts or production services, using its independent authenticated API.
+Actual loaded manager origin, database/dashboard path presence and stored monitoring
+state are distinct from the standard saved configuration. Host inspection reports
+the executor's loaded identity and saved startup file; tokens and paths remain
+withheld. Different public values and different private-path strings are identified.
+
+Verifier inventory covers the standard environment file, lifecycle/image inputs
+and standard decryption/public-signature-key files. It does not infer a one-shot
+job's consumed values from the executor environment or from file presence. Custom
+paths and unobserved job inputs remain unverified. The typed inventory describes
+owners, secrecy, dependencies, workflows and restart/next-job effects. Bounded file
+reads reject malformed JSON, duplicate definitions, symlinks and nonregular files;
+uncatalogued values and names are withheld. Full verifier consumption, provisioning
+and management backup/recovery acceptance remain open.
+
+The first full local run passes 402 Linux Operations tests with seven skips, plus
+16 bundle and shared-lock checks, and 343 dashboard tests with service-worker
+syntax, Vue typecheck and production build. The focused manager/API/executor run
+passes 21 tests with one Windows-native skip; eight final metadata checks pass
+after preserving public labels through result redaction. Native file protections
+are covered by the Linux run. Compiled browser acceptance passes actual local
+manager API and adapter inventory, no-host access, read-only requests without
+step-up, saved/loaded differences, secret masking and host isolation. English/light
+desktop and Turkish/dark mobile screenshots were visually inspected. This update
+extends draft PR #40. Remaining runtime controls,
+provisioning and complete operating acceptance are still open; nothing is deployed.
+
 Database connection-budget controls are implemented locally. **Configuration >
 Database connection budget** reviews all six pool settings together, including
 replica counts, live PostgreSQL limits and protected slots, operational reserve,

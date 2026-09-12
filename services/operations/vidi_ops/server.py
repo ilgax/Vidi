@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import management_configuration
 from .auth import Auth, hash_password, verify_password
 from .contracts import CAPABILITIES, HOST_ROLES, catalog
 from .health_projection import project_health
@@ -99,7 +100,7 @@ class MonitoringConfiguration(StrictBody):
     webhook: str | None = Field(default=None, max_length=2000)
 
 
-def create_app(store: Store, origin: str, static_dir: Path | None = None):
+def create_app(store: Store, origin: str, static_dir: Path | None = None, *, config_file: Path | None = None):
     parsed = urlsplit(origin)
     if parsed.scheme != "https" and not (
         parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"}
@@ -362,6 +363,11 @@ def create_app(store: Store, origin: str, static_dir: Path | None = None):
             "catalog": {role: catalog(role) for role in HOST_ROLES},
         }
 
+    @app.get("/ops/api/configuration")
+    def manager_configuration(request: Request):
+        operator(request)
+        return management_configuration.manager(store, origin, static_dir, vault, config_file)
+
     @app.get("/ops/api/monitoring")
     def monitoring(request: Request):
         operator(request)
@@ -452,6 +458,7 @@ def create_app(store: Store, origin: str, static_dir: Path | None = None):
             "database",
             "database_policies",
             "configuration",
+            "operations_configuration",
             "pool_budget",
             "backup_inventory",
             "host_maintenance",
@@ -573,4 +580,5 @@ def application():
         ),
         os.environ["OPS_ORIGIN"],
         Path(os.environ.get("OPS_STATIC_DIR", "/opt/vidi-operations/dashboard")),
+        config_file=management_configuration.MANAGER_FILE,
     )

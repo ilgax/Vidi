@@ -37,6 +37,7 @@
         </div>
         <OperationsMonitoring v-if="tab === 'monitoring'" :elevated="elevated" />
         <template v-else-if="tab !== 'access'">
+          <OperationsInputs v-if="tab === 'configuration'" manager :now="now" />
           <section v-if="!hosts.length" class="surface"><p>{{ c.noHosts }}</p></section>
           <label v-else class="block max-w-md">{{ c.host }}<select v-model="hostId" :aria-label="c.host" class="input mt-1 w-full"><option v-for="host in hosts" :key="host.id" :value="host.id">{{ host.name }} · {{ host.online ? c.online : c.offline }}</option></select></label>
           <template v-if="host">
@@ -67,6 +68,7 @@
               <p class="text-xs text-slate-500">{{ c.actionHelp }}</p>
             </section>
             <PoolBudget v-if="tab === 'configuration' && host.capabilities.includes('pool_budget')" :key="host.id" :operation="poolOperation" :now="now" :online="host.online" :revision="host.revision" :can-inspect="available('pool_budget')" :can-apply="available('apply_pool_budget')" @request="requestAction" />
+            <OperationsInputs v-if="tab === 'configuration'" :key="'inputs-' + host.id" :operation="inputsOperation" :now="now" :online="host.online" :can-inspect="available('operations_configuration')" @inspect="requestAction('operations_configuration', {})" />
             <section v-if="tab === 'configuration' && configuration" class="surface space-y-4">
               <h2 class="font-semibold">{{ c.settings }}</h2>
               <p class="text-sm text-slate-500">{{ c.settingsHelp }}</p>
@@ -151,6 +153,7 @@ import BackupVerification from '../components/BackupVerification.vue'
 import ReleaseHistory from '../components/ReleaseHistory.vue'
 import RecoveryCredentials from '../components/RecoveryCredentials.vue'
 import ConfigurationInventory from '../components/ConfigurationInventory.vue'
+import OperationsInputs from '../components/OperationsInputs.vue'
 import PoolBudget from '../components/PoolBudget.vue'
 import {poolKeys, type PoolBudgetSnapshot} from '../poolBudget'
 import DatabaseInspection from '../components/DatabaseInspection.vue'
@@ -186,6 +189,7 @@ const visibleActions = computed(() => {
 const configuration = computed(() => operations.value.find(operation => operation.host === hostId.value && operation.action === 'configuration' && operation.status === 'succeeded')?.result.data)
 const editableSettings = computed(() => configuration.value?.settings.filter((field: {key: string}) => !host.value?.capabilities.includes('pool_budget') || !(poolKeys as readonly string[]).includes(field.key)) ?? [])
 const poolOperation = computed(() => operations.value.find(operation => operation.host === hostId.value && ['pool_budget', 'apply_pool_budget'].includes(operation.action)))
+const inputsOperation = computed(() => operations.value.find(operation => operation.host === hostId.value && operation.action === 'operations_configuration'))
 const databaseInspection = computed<DatabaseSnapshot | undefined>(() => {
   const latest = operations.value.find(operation => operation.host === hostId.value && operation.action === 'database')
   return latest?.status === 'succeeded' ? latest.result.data : undefined
@@ -211,7 +215,10 @@ function available(action: string) { return !busy.value && !journalUnavailable.v
 function date(value: number | null) { return value ? new Date(value * 1000).toLocaleString(locale.value) : c.value.unknown }
 function bytes(value: number | undefined) { return value == null ? c.value.unknown : `${(value / 1024 ** 3).toFixed(1)} GB` }
 function formatData(value: unknown) { return JSON.stringify(value, null, 2) }
-function titleFor(action: string) { return action === 'search_logs' ? (locale.value === 'tr' ? 'Günlükleri ara' : 'Search logs') : c.value.actionTitles[action] ?? action }
+function titleFor(action: string) {
+  if (action === 'operations_configuration') return locale.value === 'tr' ? 'İşletim girdilerini incele' : 'Inspect Operations inputs'
+  return action === 'search_logs' ? (locale.value === 'tr' ? 'Günlükleri ara' : 'Search logs') : c.value.actionTitles[action] ?? action
+}
 function actionTitle(action: Capability) { return c.value.actionTitles[action.action] ?? action.title }
 function stateLabel(status: string) { return c.value.states[status] ?? status }
 async function run(callback: () => Promise<void>) { busy.value = true; error.value = ''; try { await callback() } catch (e) { error.value = operationsError(e, c.value.failed) } finally { busy.value = false } }

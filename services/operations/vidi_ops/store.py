@@ -380,6 +380,7 @@ class Store:
                     "database",
                     "database_policies",
                     "configuration",
+                    "operations_configuration",
                     "pool_budget",
                     "reconcile",
                     "restore_configuration",

@@ -622,6 +622,39 @@ inspection failures, maintenance progress and verified completion. Execution det
 are in Operation history; a failed or unknown outcome uses the existing Host
 maintenance recovery review. Public recovery checks remain required for success.
 
+## Inspect independent management and verifier inputs
+
+Open **Configuration** to inspect **Management service inputs**, including when
+no hosts are registered or the application stack is unavailable. This reads the
+manager's own authenticated API. The displayed origin, database-path presence and
+dashboard-path presence come from the current manager process. Its standard saved
+configuration is a separate observation. Monitoring entries report the configured
+probe count and notification-credential presence from the manager's settings store.
+
+Select a host and choose **Inspect Operations inputs** for its executor identity
+and startup configuration. This read-only action requires sign-in but no passkey
+step-up or saved recovery-code setup. A failed or uncertain inspection does not
+replace missing evidence with a previous successful result. Stale and offline
+observations are labelled. Origin/identity differences and different private-path
+strings are reported without returning private paths or credential contents.
+Matching path strings do not establish matching file contents.
+
+For a verifier, the inventory also covers its standard environment file, lifecycle
+and image inputs, plus the standard decryption-identity and public-signature-key
+files. These saved values do not establish which overrides or credentials a job
+used. The executor's environment is not substituted for the one-shot verifier's
+loaded settings. Custom paths and unobserved job inputs remain unverified; inspect
+the restore receipt and timer configuration separately. Files are read with size
+limits and no-follow protections; nonregular files are refused. Unknown entries
+are counted without returning their names or values.
+
+Each input identifies its owner, type, dependencies, change workflow and when a
+change takes effect. Monitoring and account changes use their existing dashboard
+flows. Initial identities and installation paths belong to versioned provisioning;
+origin changes require a separately reviewed passkey migration. Credential
+replacement remains outside this iteration. This inventory does not add a raw
+file editor or claim that file presence proves credential validity or recovery.
+
 ## Inspect configuration
 
 Choose the production host, open **Configuration**, and run **Inspect configuration**.

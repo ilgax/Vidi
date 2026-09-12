@@ -21,6 +21,7 @@ from . import (
     database_policies,
     health_projection,
     log_capture,
+    management_configuration,
     pool_budget,
     security_updates,
 )
@@ -106,6 +107,8 @@ class Adapter:
         self.state.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.maintenance = HostMaintenance(self)
         self.resources = ResourceCollector(self.runner)
+        self.input_file = None
+        self.loaded_inputs = {}
         self.timers = BackupTimers(self)
 
     def compose(self, *arguments):
@@ -163,7 +166,7 @@ class Adapter:
         )
 
     def capabilities(self):
-        actions = ["diagnostics", "logs", "search_logs"]
+        actions = ["diagnostics", "logs", "search_logs", "operations_configuration"]
         if self.role == "production" and self.release():
             actions += [
                 "database",
@@ -226,6 +229,7 @@ class Adapter:
                     "database",
                     "database_policies",
                     "configuration",
+                    "operations_configuration",
                     "pool_budget",
                     "host_maintenance",
                     "security_updates",
@@ -365,6 +369,8 @@ class Adapter:
             if before != self.revision():
                 raise ValueError("Configuration changed during inspection; refresh it")
             return {"data": {**data, "host_revision": before}}
+        if action == "operations_configuration":
+            return {"data": management_configuration.executor(self)}
         if action == "pool_budget":
             with self.lock():
                 return {"data": pool_budget.inspect(self, arguments["changes"])}
@@ -554,6 +560,7 @@ class Executor:
         if len(token) < 32:
             raise ValueError("Host identity is too short")
         self.adapter, self.host_id = adapter, host_id
+        adapter.loaded_inputs = {"origin": url, "host_id": host_id, "token": True}
         self.client = httpx.Client(
             base_url=url.rstrip("/"),
             headers={"Authorization": "Bearer " + token},
@@ -714,6 +721,7 @@ def main():
     args = parser.parse_args()
     config = json.loads(Path(args.config).read_text())
     adapter = Adapter(Path(config["root"]), config["role"], Path(config["state"]))
+    adapter.input_file = Path(args.config)
     executor = Executor(adapter, config["origin"], config["host_id"], config["token"])
     # A second executor must not turn a running receipt into an unknown result.
     import fcntl

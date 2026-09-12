@@ -31,6 +31,7 @@ class Capability:
 
 CAPABILITIES = {
     "diagnostics": Capability("Refresh diagnostics", HOST_ROLES),
+    "operations_configuration": Capability("Inspect Operations inputs", HOST_ROLES),
     "logs": Capability("Read service logs", HOST_ROLES),
     "search_logs": Capability("Search service logs", HOST_ROLES),
     "database": Capability("Database capacity", ("production",)),
