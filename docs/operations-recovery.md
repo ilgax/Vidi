@@ -28,10 +28,51 @@ observation cannot establish recovery.
 
 These detectors run in Core and require its PostgreSQL connection. The independent
 Operations monitor remains necessary when Core or the database is unavailable.
-The broader host-resource/service/timer bridge into Alerts v2 is still unfinished.
 No new credential or deployment setting is required for the queue detectors. Core
 startup applies the appended partial index for pending repair jobs; its upgrade and
 repeat execution were tested against an existing migration ledger.
+
+## Host-health alerts
+
+After upgrading the manager and production executor, deploy the corresponding
+application release so Core has its new read-only health-report mount. Existing
+host identities carry the report; no additional API key is required. The executor
+creates `<runtime-root>/.operations-health/current.json` and Core reads it as
+`/app/operations-health/current.json`. The directory is mode 0755 and the report
+0644, while the executor's private state and identity retain their current private
+permissions. Only validated signal names, host IDs/roles, timestamps and percentages
+enter this file. The projection is capped at 64 active hosts and 256 KiB. Keep this
+runtime directory out of source bundles and Docker build contexts.
+
+The main developer dashboard's **System Alerts** now shows resource, service,
+backup-schedule and worker warnings. Open an alert for its host identity, signal,
+observation time and a link to **Operations**. Disk, inode and available-memory
+headroom warn at 10% or less; CPU warns at 90% busy, and swap at 80% used. Disk
+headroom includes reserved space unavailable to ordinary processes. These are
+warnings about current capacity, not proof of student impact. Review resource
+history before choosing a remediation. Failed service state or health probes and
+failed/drifted backup schedules have separate evidence and guidance.
+
+A worker heartbeat older than 90 seconds and a resource observation older than
+120 seconds are distinct signals. Long-running operations can keep the worker
+connected while its earlier measurements become stale. A heartbeat never refreshes
+those measurements. Missing, invalid, incomplete or future-dated reports cannot
+establish healthy recovery. Reports older than 120 seconds are unavailable; the
+feed warns only after a valid report previously connected it. Five minutes of new
+healthy observations are required for recovery, and unavailable evidence resets
+that window. A retired host ends monitoring explicitly, without claiming the host
+or its services became healthy. Replayed snapshots and rewritten older measurements
+are ignored using durable database watermarks.
+
+This feed is supplementary to independent outage notifications. It requires Core,
+PostgreSQL and a connected production executor, so it cannot deliver an alert
+through a completely failed application stack. Keep the independent HTTPS probes
+and separate notification destination configured and tested. Upgrade the manager
+before executors; older versions safely omit/ignore the extra response field.
+Report publication failure never aborts a host operation. Local acceptance includes
+the authenticated response path, Linux file permissions for Core's unprivileged
+user, real PostgreSQL ingestion and EN/TR browser checks. It does not replace the
+full application and independent HTTPS management drill.
 
 ## Initial provisioning
 
@@ -220,8 +261,127 @@ an isolated PostgreSQL service. For a local isolated test cluster, set
 `VIDI_TEST_OPERATIONS_POSTGRES_URL` and run `services/operations/tests/test_database_postgres.py`
 with `asyncpg` installed. This test creates and removes a uniquely named fixture
 database; the supplied role needs database-creation privileges. Never point it at
-production. Retention-job repair and coordinated PostgreSQL restart are separate
-work packages and remain unfinished.
+production. Policy inspection/repair is described below. Coordinated PostgreSQL
+restart is available under **Host maintenance**, using the procedure below.
+
+## Inspect and repair DNS-log policies
+
+Open the production host's **Database** section and choose **Inspect policies**.
+The view reports the fixed `public.dns_logs` hypertable's compression, age thresholds,
+cadence, eligible time partitions and scheduled-job evidence. It reads only metadata;
+raw job configuration, error messages, SQL text and DNS/student rows are not exported.
+A failed or unsupported inspection leaves the state unavailable. TimescaleDB 2.x
+metadata must match the supported views and table layout; local acceptance and CI
+use TimescaleDB 2.30.0 on PostgreSQL 16. This flow does not install or upgrade extensions.
+
+**Review policy repair** restores one selected policy:
+
+- **Compression:** chunks older than seven days, checked every 12 hours, grouped
+  by `device_id` and ordered by `queried_at DESC`.
+- **Retention:** whole chunks whose time range is older than 30 days, checked
+  every 24 hours. This can permanently delete old DNS history; the review shows
+  the current/proposed threshold and eligible partition count. Chunk retention
+  is not an exact per-row deletion deadline and has no undo through this action.
+
+Repair requires saved/tested offline recovery codes, a recent verified passkey,
+a fresh one-minute inspection, an unchanged host revision, the shared host lock
+and an idle, consistent deployment. PostgreSQL rechecks the server/database/table,
+compression layout and job configuration under transaction locks before applying.
+Schema or configuration changes after review reject that review. Running jobs,
+custom owners or validation functions, unsupported layouts and recovery mode are
+blocked. DNS log readers/writers may briefly wait for the metadata transaction;
+the server enforces a one-second lock deadline and five-second statement deadline.
+
+The procedure uses the extension's policy APIs and `alter_job`, keeping an existing
+job's identity and failure history. It schedules the next attempt for about one
+minute later. The background scheduler can then compress/delete eligible partitions;
+the repair itself does not issue a synchronous chunk-processing command. **Policy
+configured** describes metadata, while **Last job result**, successful completion
+time and failure counters describe execution. A previous failed job remains shown
+until a new result is observed. Inspect again to verify its outcome and space usage.
+
+If an acknowledgement or verification is lost, the operation remains **Outcome
+unknown**. Run **Inspect policies** again before making a new explicit decision.
+Only a fresh, complete policy report permits that decision; application-release
+reconciliation does not establish what happened to the policy. A failed inspection
+invalidates the executor's previous review. A repeated old review cannot be reused.
+
+For local acceptance, `VIDI_TEST_OPERATIONS_TIMESCALE_URL` points the tests in
+`services/operations/tests/test_database_policies_postgres.py` at a disposable
+TimescaleDB instance. They create/drop unique fixture databases, exercise actual
+compression and retention, and deliberately fail a scheduled job. The repeatable
+`python scripts/tests/operations-policy-rehearsal.py` additionally checks the real
+Docker/psql command adapter in its own container with networking disabled and
+automatic cleanup. Set `VIDI_TEST_DOCKER_CONTEXT` when the local Docker context
+is not the default. Both run in the existing Operations CI job.
+
+The job/configuration distinction follows the extension's
+[job statistics](https://github.com/timescale/docs/blob/latest/api/informational-views/job_stats.md)
+and [job alteration API](https://github.com/timescale/docs/blob/latest/api/jobs-automation/alter_job.md).
+
+## Review database connection limits
+
+Under the production host's **Configuration** section, choose **Inspect connection
+budget**. Review the configured budget, proposed budget, live PostgreSQL ceiling
+and protected slots, current usage and values observed in running containers.
+The six limits cover Admin retained/overflow connections, Core application/MDM
+connections, DNS and NanoMDM. Replica counts contribute to the totals.
+
+Edit the limits and choose **Review proposed limits** before **Apply reviewed
+budget**. The confirmation retains all six reviewed values and describes the
+temporary application outage. The proposed budget must leave 20 usable connections
+for operations, and more than ten usable slots must currently be unused. Current
+invalid values stay unverified; a valid replacement can
+still be reviewed. Custom application commands, multiple workers and separate
+runtime environment files require their own reviewed configuration procedure.
+
+Applying requires a fresh passkey, tested offline recovery codes, the shared host
+lock, an idle verified release and a review no older than one minute. The executor
+rechecks the host configuration, database process, container identities and live
+capacity. Expired reviews, inspection failures or changed evidence require another
+inspection. Only the reviewed identity is submitted; values are read from the
+private saved review. General runtime-setting writes cannot bypass this procedure.
+
+The change uses the current release's backup, capacity and deployment gates. A
+failed deployment restores the previous environment and attempts normal release
+recovery. After deployment, every expected running container must expose the
+reviewed limits and the live capacity check must still pass. Missing or different
+settings leave the outcome unknown and require inspection and configuration
+recovery. The procedure never changes PostgreSQL's connection ceiling.
+
+Container environment values establish configuration only; they do not measure
+active connections or prove that an application consumed those values. Missing
+image defaults remain unverified. The disposable
+`python scripts/tests/operations-pool-budget-rehearsal.py` exercises actual Compose,
+PostgreSQL capacity, invalid-value replacement, stale running settings and changed
+server rejection with synthetic application containers. It cleans up its own
+project, containers and volumes. Full application consumption is part of the
+complete operating drill.
+
+## Restart PostgreSQL with coordinated service recovery
+
+Under **Host maintenance**, select **Review database restart** and review the temporary
+service outage. The action requires the supported Ubuntu installation, an idle
+verified release, fresh passkey verification, tested offline recovery codes and
+independent public health checks configured under **Monitoring**.
+
+The executor retains the release and container identities, verifies a fresh
+physical backup, stops application services and verifies their stopped state.
+It then stops PostgreSQL cleanly and starts the same container. A healthy container
+and a new PostgreSQL process must be observed before the existing deployment gates
+restore application services. The Ubuntu host stays running. Local recovery and
+independent public checks appear separately; both must pass for success.
+
+After an interruption or unknown response, inspect the saved maintenance result
+and use **Review maintenance recovery**. Startup can resume from its saved boundary
+without repeating database shutdown. If the original attempt failed before the
+database stopped, recovery can restore service while explicitly reporting that a
+database restart was not confirmed. A normal release reconciliation does not
+resolve the uncertain maintenance record.
+
+Local acceptance covers controller failure/replay paths and an isolated real
+PostgreSQL container with five synthetic writers. The complete application and
+independent HTTPS operating drill is still required before production acceptance.
 
 ## Plan a host reboot or recover an interruption
 
@@ -474,9 +634,10 @@ Search by setting name or service, or filter by area. The inventory separates:
 - Secret presence and fixed mount metadata, without secret or host-path readback.
 
 A stopped container or failed Docker lookup is not an unset value. Refresh after
-a configuration/release change; stale inspections are labelled. The seventeen
-editable runtime settings are under **Edit runtime settings** and use the existing
-review, deployment, health-check and previous-configuration recovery gates.
+a configuration/release change; stale inspections are labelled. Eleven editable
+runtime settings are under **Edit runtime settings** and use the existing review,
+deployment, health-check and previous-configuration recovery gates. The six database
+pool limits use **Database connection budget** and its dedicated review above.
 Other entries identify their required workflow. Dedicated provider replacement and
 service-key rotation, certificate management and runner management are excluded
 for this iteration. Existing account/password/passkey recovery remains available. Public

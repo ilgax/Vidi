@@ -15,7 +15,15 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import VERSION, database, log_capture, security_updates
+from . import (
+    VERSION,
+    database,
+    database_policies,
+    health_projection,
+    log_capture,
+    pool_budget,
+    security_updates,
+)
 from .backup_reporting import read_verification
 from .configuration import atomic_write, inventory, stage
 from .configuration_observation import observe_containers
@@ -159,7 +167,9 @@ class Adapter:
         if self.role == "production" and self.release():
             actions += [
                 "database",
+                "database_policies",
                 "configuration",
+                "pool_budget",
                 "reload_proxy",
                 "repair_timer",
                 "backup_inventory",
@@ -183,9 +193,17 @@ class Adapter:
                 if (self.state / "previous.env").is_file():
                     actions.append("restore_configuration")
                 if (self.root / ".deploy/current-bundle").is_symlink():
-                    actions += ["cancel_database_query", "terminate_database_session"]
+                    actions += [
+                        "cancel_database_query",
+                        "terminate_database_session",
+                        "repair_database_policy",
+                    ]
+                    deploy = (self.root / "deploy/production/deploy.sh").read_text()
+                    if "stage=database-capacity" in deploy and "app.database_capacity" in deploy:
+                        actions.append("apply_pool_budget")
                     if self.maintenance.enabled():
                         actions += [
+                            "restart_database",
                             "reboot_host",
                             "apply_security_updates",
                             "resume_host_maintenance",
@@ -206,13 +224,16 @@ class Adapter:
                     "logs",
                     "search_logs",
                     "database",
+                    "database_policies",
                     "configuration",
+                    "pool_budget",
                     "host_maintenance",
                     "security_updates",
                     "resume_host_maintenance",
                     # The executor must retain the admitted reboot capability while
                     # it resumes its receipt. Admission blocks a new maintenance ID.
                     "reboot_host",
+                    "restart_database",
                     "apply_security_updates",
                 }
             ]
@@ -344,6 +365,9 @@ class Adapter:
             if before != self.revision():
                 raise ValueError("Configuration changed during inspection; refresh it")
             return {"data": {**data, "host_revision": before}}
+        if action == "pool_budget":
+            with self.lock():
+                return {"data": pool_budget.inspect(self, arguments["changes"])}
         if action == "backup_inventory":
             code, output = self.runner.run(
                 self.compose(
@@ -379,9 +403,10 @@ class Adapter:
             )
             code, output = self.runner.run(command)
             return {"exit_code": code, "output": redact(output)}
-        if action == "database":
+        if action in {"database", "database_policies"}:
             revision = self.revision()
-            data = database.inspect(self.runner, self.compose, self.state, revision)
+            inspector = database if action == "database" else database_policies
+            data = inspector.inspect(self.runner, self.compose, self.state, revision)
             if revision != self.revision():
                 raise ValueError(
                     "Host changed during database inspection; inspect again"
@@ -397,10 +422,22 @@ class Adapter:
                     command, timeout=None, env=env, pass_fds=(lock_fd,)
                 )
 
-            if action in {"cancel_database_query", "terminate_database_session"}:
+            if action in {
+                "cancel_database_query",
+                "terminate_database_session",
+                "repair_database_policy",
+            }:
                 if read_releases(self.root)["state"] != "idle":
                     raise ValueError(
                         "Recover the deployment before database remediation"
+                    )
+                if action == "repair_database_policy":
+                    return database_policies.repair(
+                        self.runner,
+                        self.compose,
+                        self.state,
+                        expected_revision,
+                        arguments,
                     )
                 return database.recover(
                     self.runner,
@@ -413,18 +450,24 @@ class Adapter:
             elif action in {
                 "reconcile",
                 "apply_configuration",
+                "apply_pool_budget",
                 "restore_configuration",
             }:
                 release = self.release()
                 if not release:
                     raise ValueError("No immutable active release")
                 bundled = (self.root / ".deploy/current-bundle").is_symlink()
-                if action == "apply_configuration" and bundled:
+                if action in {"apply_configuration", "apply_pool_budget"} and bundled:
                     report = read_releases(self.root)
                     if report["state"] != "idle":
                         raise ValueError(
                             "Recover the deployment before changing configuration"
                         )
+                if action == "apply_pool_budget":
+                    deploy = (self.root / "deploy/production/deploy.sh").read_text()
+                    if not bundled or "stage=database-capacity" not in deploy or "app.database_capacity" not in deploy:
+                        raise ValueError("The deployed release must support the database capacity gate")
+                    arguments = {"changes": pool_budget.consume(self, arguments["inspection_id"])}
                 command = (
                     [
                         "python3",
@@ -450,7 +493,7 @@ class Adapter:
                         raise ValueError(
                             "Saved configuration is invalid; original file retained"
                         )
-                if action == "apply_configuration":
+                if action in {"apply_configuration", "apply_pool_budget"}:
                     previous, candidate = stage(
                         self.root / ".env", arguments["changes"]
                     )
@@ -472,6 +515,8 @@ class Adapter:
                         "recovery_exit_code": recovery_code,
                         "output": redact(output + "\n" + recovery_output),
                     }
+                if action == "apply_pool_budget" and code == 0:
+                    return pool_budget.verify_applied(self, arguments["changes"])
             elif action == "backup":
                 code, output = run(["bash", "deploy/run-backup.sh", "scheduled"])
             elif action == "verify_backup":
@@ -485,7 +530,9 @@ class Adapter:
                         self.compose("exec", "-T", "proxy", "nginx", "-s", "reload")
                     )
             elif action == "repair_timer":
-                return self.timers.repair(arguments["timer"], arguments["timer_revision"], run)
+                return self.timers.repair(
+                    arguments["timer"], arguments["timer_revision"], run
+                )
             else:
                 raise ValueError("No executor adapter exists for this action")
             return {"exit_code": code, "output": redact(output)}
@@ -526,7 +573,20 @@ class Executor:
             f"/ops/api/hosts/{self.host_id}/{path}", json=data or {}
         )
         response.raise_for_status()
-        return response.json()
+        result = response.json()
+        if (
+            getattr(self.adapter, "role", None) == "production"
+            and result.get("health_projection") is not None
+        ):
+            try:
+                health_projection.publish_projection(
+                    self.adapter.root, result["health_projection"]
+                )
+            except (OSError, ValueError, TypeError):
+                # Alert transport must never interrupt an admitted host action.
+                # The last file keeps its source time and becomes unavailable.
+                pass
+        return result
 
     def once(self):
         self.post(

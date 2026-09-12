@@ -135,7 +135,7 @@ def test_interrupted_configuration_apply_has_an_explicit_validated_recovery(tmp_
     (tmp_path / "deploy/production/deploy.sh").write_text("# fixture")
     (tmp_path / "deploy/operations-lock.sh").write_text("# fixture")
     environment = tmp_path / ".env"
-    original = b"ADMIN_DB_POOL_SIZE=5\nSECRET_KEY=private-fixture\n"
+    original = b"ACCESS_TOKEN_EXPIRE_MINUTES=5\nSECRET_KEY=private-fixture\n"
     environment.write_bytes(original)
     commands, failure = [], [True]
 
@@ -152,15 +152,15 @@ def test_interrupted_configuration_apply_has_an_explicit_validated_recovery(tmp_
     with pytest.raises(ValueError, match="changed"):
         adapter.execute(
             "apply_configuration",
-            {"changes": {"ADMIN_DB_POOL_SIZE": "6"}},
+            {"changes": {"ACCESS_TOKEN_EXPIRE_MINUTES": "6"}},
             "stale-revision",
         )
     assert environment.read_bytes() == original and not commands
     with pytest.raises(OSError):
         adapter.execute(
-            "apply_configuration", {"changes": {"ADMIN_DB_POOL_SIZE": "6"}}, revision
+            "apply_configuration", {"changes": {"ACCESS_TOKEN_EXPIRE_MINUTES": "6"}}, revision
         )
-    assert b"ADMIN_DB_POOL_SIZE=6" in environment.read_bytes()
+    assert b"ACCESS_TOKEN_EXPIRE_MINUTES=6" in environment.read_bytes()
     assert (adapter.state / "previous.env").read_bytes() == original
     assert "restore_configuration" in adapter.capabilities()
     failure[0] = False

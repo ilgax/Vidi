@@ -16,12 +16,14 @@ def admission(host, action, arguments, probes):
         raise ValueError(
             "Maintenance receipt is unavailable; host recovery needs review"
         )
-    if action in {"reboot_host", "apply_security_updates"}:
+    if action in {"reboot_host", "apply_security_updates", "restart_database"}:
         if current.get("package_cleanup") == "unavailable":
-            raise ValueError("Retry maintenance recovery to finish package cleanup first")
+            raise ValueError(
+                "Retry maintenance recovery to finish package cleanup first"
+            )
         if current and current.get("stage") != "ready":
             raise ValueError(
-                "Recover the current maintenance before requesting another reboot"
+                "Recover the current maintenance before requesting another interruption"
             )
         if action == "apply_security_updates" and not observed.get("supported"):
             raise ValueError("Ubuntu maintenance is unavailable")
@@ -62,6 +64,13 @@ def complete(connection, row, result, now):
             and not parsed.reboot_confirmed
         )
         or (
+            row["action"] == "restart_database"
+            and (
+                parsed.kind != "database_restart"
+                or not parsed.database_restart_confirmed
+            )
+        )
+        or (
             row["action"] == "apply_security_updates"
             and (
                 parsed.kind != "security_updates"
@@ -98,6 +107,8 @@ def complete(connection, row, result, now):
         and current.get("stage") == "ready"
         and current.get("local_completed_at") == parsed.local_completed_at
         and current.get("kind", "reboot") == parsed.kind
+        and current.get("database_restart_confirmed", False)
+        == parsed.database_restart_confirmed
         and current.get("package_stage") == parsed.package_stage
         and current.get("package_count") == parsed.package_count
         and observation.get("service_probe") == "ok"

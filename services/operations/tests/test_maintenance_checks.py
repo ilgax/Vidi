@@ -7,6 +7,7 @@ from vidi_ops.store import Store
 IDENTITY = "a" * 32
 PROBES = [{"name": "Application health", "url": "https://panel.example.test/healthz"}]
 CAPABILITIES = [
+    "restart_database",
     "reboot_host",
     "resume_host_maintenance",
     "host_maintenance",
@@ -83,7 +84,7 @@ def test_cleanup_attention_blocks_new_disruption_but_allows_recovery(setup):
     )
 
 
-def ready(setup, operation, *, rebooted=True):
+def ready(setup, operation, *, rebooted=True, database_restart=False):
     store, host, _clock = setup
     result = {
         "exit_code": 0,
@@ -93,6 +94,8 @@ def ready(setup, operation, *, rebooted=True):
                 "release": "v1.4.2",
                 "stage": "ready",
                 "reboot_confirmed": rebooted,
+                "kind": "database_restart" if database_restart else "reboot",
+                "database_restart_confirmed": database_restart,
                 "local_completed_at": 100005.0,
                 "updated": 100005.0,
             }
@@ -119,7 +122,7 @@ def probe(setup, *, healthy=True, changed=False):
         )
 
 
-def observed(setup, *, state="running", health="healthy"):
+def observed(setup, *, state="running", health="healthy", database_restart=False):
     store, host, clock = setup
     store.observe(
         host,
@@ -137,6 +140,8 @@ def observed(setup, *, state="running", health="healthy"):
                     "id": IDENTITY,
                     "stage": "ready",
                     "local_completed_at": 100005.0,
+                    "kind": "database_restart" if database_restart else "reboot",
+                    "database_restart_confirmed": database_restart,
                 }
             },
         },
@@ -234,9 +239,10 @@ def test_reboot_requires_probes_and_complete_matching_local_receipt(setup):
     assert store.operations()[0]["result"] == {}
 
 
-def test_maintenance_recovery_resolves_only_its_own_uncertain_receipt(setup):
+@pytest.mark.parametrize("action", ["reboot_host", "restart_database"])
+def test_maintenance_recovery_resolves_only_its_own_uncertain_receipt(setup, action):
     store, host, clock = setup
-    initial = submit(setup)
+    initial = submit(setup, action)
     clock[0] += 130
     assert store.operations()[0]["status"] == "unknown"
     store.observe(
@@ -295,3 +301,34 @@ def test_late_heartbeat_preserves_waiting_for_public_checks(setup):
             connection.execute("SELECT probes FROM maintenance_checks").fetchone()[0]
         )
     assert pinned == [{"key": "probe:0", "configuration": digest(PROBES[0])}]
+
+
+def test_database_restart_requires_its_process_and_fresh_public_evidence(setup):
+    store, _host, clock = setup
+    operation = submit(setup, "restart_database")
+    with pytest.raises(ValueError, match="matching local recovery"):
+        ready(setup, operation)
+    ready(setup, operation, rebooted=False, database_restart=True)
+    assert store.operations()[0]["status"] == "running"
+    clock[0] += 10
+    probe(setup)
+    observed(setup)  # A healthy old reboot receipt is not database restart evidence.
+    ready(setup, operation, rebooted=False, database_restart=True)
+    assert store.operations()[0]["status"] == "running"
+    observed(setup, database_restart=True)
+    ready(setup, operation, rebooted=False, database_restart=True)
+    assert store.operations()[0]["status"] == "succeeded"
+    assert store.operations()[0]["result"]["public_checks"]["status"] == "passed"
+
+
+def test_reconcile_does_not_resolve_uncertain_database_restart(setup):
+    store, host, clock = setup
+    operation = submit(setup, "restart_database")
+    clock[0] += 130
+    assert store.operations()[0]["status"] == "unknown"
+    store.observe(host, "rev", {}, CAPABILITIES)
+    store.submit("dev", host, "reconcile", {}, "reconcile-request", "rev")
+    recovery = store.claim(host)
+    store.complete(host, recovery["id"], recovery["receipt"], "succeeded", {"exit_code": 0})
+    rows = {row["id"]: row for row in store.operations()}
+    assert rows[operation["id"]]["status"] == "unknown"

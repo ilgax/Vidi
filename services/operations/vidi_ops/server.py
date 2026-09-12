@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .auth import Auth, hash_password, verify_password
 from .contracts import CAPABILITIES, HOST_ROLES, catalog
+from .health_projection import project_health
 from .monitor import Monitor, public_url, validate_probes
 from .observations import clean_observation
 from .recovery_access import RecoveryAccess
@@ -449,7 +450,9 @@ def create_app(store: Store, origin: str, static_dir: Path | None = None):
             "logs",
             "search_logs",
             "database",
+            "database_policies",
             "configuration",
+            "pool_budget",
             "backup_inventory",
             "host_maintenance",
             "security_updates",
@@ -518,6 +521,14 @@ def create_app(store: Store, origin: str, static_dir: Path | None = None):
             },
         )
 
+    def health_response(host):
+        if host["role"] != "production":
+            return {}
+        try:
+            return {"health_projection": project_health(store)}
+        except (ValueError, TypeError, OverflowError):
+            return {"health_projection": None}
+
     @app.post("/ops/api/hosts/{host_id}/observation")
     def observation(host_id: str, body: Observation, request: Request):
         host = host_auth(request, host_id)
@@ -527,18 +538,18 @@ def create_app(store: Store, origin: str, static_dir: Path | None = None):
         # Serialize and redact again at the trust boundary; only executor schemas are accepted later.
         cleaned = clean_observation(body.observation)
         store.observe(host_id, body.revision, cleaned, body.capabilities)
-        return {"ok": True}
+        return {"ok": True, **health_response(host)}
 
     @app.post("/ops/api/hosts/{host_id}/claim")
     def claim(host_id: str, request: Request):
-        host_auth(request, host_id)
-        return {"operation": store.claim(host_id)}
+        host = host_auth(request, host_id)
+        return {"operation": store.claim(host_id), **health_response(host)}
 
     @app.post("/ops/api/hosts/{host_id}/operations/{operation_id}")
     def complete(host_id: str, operation_id: str, body: Completion, request: Request):
-        host_auth(request, host_id)
+        host = host_auth(request, host_id)
         store.complete(host_id, operation_id, body.receipt, body.status, body.result)
-        return {"ok": True}
+        return {"ok": True, **health_response(host)}
 
     if static_dir and static_dir.is_dir():
         if (static_dir / "assets").is_dir():

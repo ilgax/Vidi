@@ -146,7 +146,8 @@ class MaintenanceCurrent(ObservationRecord):
     release: str = Field(pattern=r"^v[0-9]+\.[0-9]+\.[0-9]+$")
     created: float
     updated: float
-    kind: Literal["reboot", "security_updates"] = "reboot"
+    kind: Literal["reboot", "security_updates", "database_restart"] = "reboot"
+    database_restart_confirmed: bool = False
     package_count: int | None = Field(default=None, ge=1, le=300)
     package_cleanup: Literal["complete", "unavailable"] | None = None
     window_skipped: bool = False

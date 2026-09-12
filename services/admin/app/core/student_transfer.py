@@ -4,6 +4,7 @@ import hashlib
 import json
 import uuid
 from datetime import UTC, datetime
+from typing import cast
 
 from fastapi import HTTPException
 from sqlalchemy import delete, or_, select, text
@@ -62,7 +63,12 @@ async def transfer_preview(session, student_id, source_id, destination_id):
         for rule, role in rows:
             # Application defaults are scoped to their owner; only explicit
             # student/device developer overrides survive a change of owner.
-            if model is AppBlockRule and role == 'dev' and rule.student_id is None and rule.created_by != source_id:
+            if (
+                model is AppBlockRule
+                and role == "dev"
+                and rule.student_id is None
+                and rule.created_by != source_id
+            ):
                 continue
             values = {
                 column.name: getattr(rule, column.name)
@@ -82,8 +88,8 @@ async def transfer_preview(session, student_id, source_id, destination_id):
                     )
                 )
             )
-            if model is AppBlockRule and role == 'dev' and rule.student_id is None:
-                category = 'source_defaults'
+            if model is AppBlockRule and role == "dev" and rule.student_id is None:
+                category = "source_defaults"
             policies.append(
                 {"kind": model.__tablename__, "scope": category, "values": values}
             )
@@ -98,7 +104,14 @@ async def transfer_preview(session, student_id, source_id, destination_id):
         "source_id": str(source_id),
         "destination_id": str(destination_id),
         "student_id": str(student_id),
-        "devices": [{"id": str(row.id), "platform": row.platform, "enrolled": row.removed_at is None} for row in devices],
+        "devices": [
+            {
+                "id": str(row.id),
+                "platform": row.platform,
+                "enrolled": row.removed_at is None,
+            }
+            for row in devices
+        ],
         "policies": policies,
     }
     preview["revision"] = hashlib.sha256(
@@ -251,7 +264,11 @@ async def transfer_student(
                         "Destination has conflicting student rules; resolve them before transfer",
                     )
                 for rule in rules:
-                    rule.created_by = destination_id
+                    # SQLAlchemy infers Base for the mixed model loop; each
+                    # query above returns one of these ownership-scoped rules.
+                    cast(
+                        BlockRule | CategoryPolicy | AppBlockRule, rule
+                    ).created_by = destination_id
                 moved[model.__tablename__] = len(rules)
 
         now = datetime.now(UTC)

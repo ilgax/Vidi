@@ -114,6 +114,7 @@ services:
       - ./certs/vidi_ca.crt:/app/certs/vidi_ca.crt:ro
       - ./certs/vidi_ca.key:/app/certs/vidi_ca.key:ro
       - proxy_tls:/app/profile-signer:ro
+      - ./.operations-health:/app/operations-health:ro
     depends_on:
       postgres:
         condition: service_healthy

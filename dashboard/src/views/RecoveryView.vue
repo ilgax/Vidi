@@ -57,7 +57,7 @@
             <ReleaseHistory v-if="tab === 'releases' && host.role === 'production'" :releases="host.observation.releases" />
             <OperationsResources v-if="tab === 'resources'" :key="host.id" :host="host" :now="now" />
             <OperationsLogs v-if="tab === 'services' && host.capabilities.includes('search_logs')" :key="host.id" :host="host" :can-search="available('search_logs')" :operation="logsOperation" @request="requestAction" />
-            <HostMaintenance v-if="tab === 'maintenance' && host.role === 'production'" :data="maintenanceState" :fresh="host.online && now - (host.observation.observed_at ?? 0) >= 0 && now - (host.observation.observed_at ?? 0) <= 120" :can-reboot="available('reboot_host')" :can-recover="available('resume_host_maintenance')" :operation="maintenanceOperation" @request="requestAction" />
+            <HostMaintenance v-if="tab === 'maintenance' && host.role === 'production'" :data="maintenanceState" :fresh="host.online && now - (host.observation.observed_at ?? 0) >= 0 && now - (host.observation.observed_at ?? 0) <= 120" :can-reboot="available('reboot_host')" :can-restart="available('restart_database')" :can-recover="available('resume_host_maintenance')" :operation="maintenanceOperation" @request="requestAction" />
             <MaintenanceSchedule v-if="tab === 'maintenance' && host.role === 'production'" :key="host.id" :host-id="host.id" :host-name="host.name" :elevated="elevated" :recovery-ready="user.recovery_codes.ready" />
             <SecurityUpdates v-if="tab === 'maintenance' && host.role === 'production'" :operation="securityOperation" :now="now" :online="host.online" :can-inspect="available('security_updates')" :can-refresh="available('refresh_security_updates')" :can-install="available('apply_security_updates') && (!maintenanceState?.current || maintenanceState.current.stage === 'ready') && maintenanceState?.current?.package_cleanup !== 'unavailable' && !maintenanceState?.receipt_unavailable" @request="requestAction" />
             <section class="surface space-y-4">
@@ -66,18 +66,20 @@
               <div class="flex flex-wrap gap-2"><button v-for="action in visibleActions" :key="action.action" :class="action.disruptive ? 'btn-secondary' : 'btn-primary'" :disabled="!available(action.action)" @click="requestAction(action.action, {})">{{ actionTitle(action) }}</button></div>
               <p class="text-xs text-slate-500">{{ c.actionHelp }}</p>
             </section>
+            <PoolBudget v-if="tab === 'configuration' && host.capabilities.includes('pool_budget')" :key="host.id" :operation="poolOperation" :now="now" :online="host.online" :revision="host.revision" :can-inspect="available('pool_budget')" :can-apply="available('apply_pool_budget')" @request="requestAction" />
             <section v-if="tab === 'configuration' && configuration" class="surface space-y-4">
               <h2 class="font-semibold">{{ c.settings }}</h2>
               <p class="text-sm text-slate-500">{{ c.settingsHelp }}</p>
-              <details><summary class="cursor-pointer text-sm">{{ c.editableSettings }} ({{ configuration.settings.length }})</summary>
+              <details><summary class="cursor-pointer text-sm">{{ c.editableSettings }} ({{ editableSettings.length }})</summary>
                 <form class="grid gap-3 sm:grid-cols-2 mt-3" @submit.prevent="applySettings">
-                  <label v-for="field in configuration.settings" :key="field.key" class="block text-sm">{{ configurationFieldLabel(field.key, locale) }}<span class="block text-xs text-slate-500 break-all">{{ field.key }}</span><select v-if="field.type === 'boolean'" v-model="changes[field.key]" class="input mt-1 w-full"><option value="">{{ c.unchanged }} ({{ field.value ?? c.notSet }})</option><option value="true">{{ c.booleanTrue }}</option><option value="false">{{ c.booleanFalse }}</option></select><input v-else v-model="changes[field.key]" class="input mt-1 w-full" :inputmode="field.type === 'integer' ? 'numeric' : field.type === 'decimal' ? 'decimal' : 'text'" :placeholder="field.value ?? c.notSet" /></label>
+                  <label v-for="field in editableSettings" :key="field.key" class="block text-sm">{{ configurationFieldLabel(field.key, locale) }}<span class="block text-xs text-slate-500 break-all">{{ field.key }}</span><select v-if="field.type === 'boolean'" v-model="changes[field.key]" class="input mt-1 w-full"><option value="">{{ c.unchanged }} ({{ field.value ?? c.notSet }})</option><option value="true">{{ c.booleanTrue }}</option><option value="false">{{ c.booleanFalse }}</option></select><input v-else v-model="changes[field.key]" class="input mt-1 w-full" :inputmode="field.type === 'integer' ? 'numeric' : field.type === 'decimal' ? 'decimal' : 'text'" :placeholder="field.value ?? c.notSet" /></label>
                   <div class="sm:col-span-2"><button class="btn-primary" :disabled="!available('apply_configuration') || configuration.host_revision !== host.revision || !Object.values(changes).some(Boolean)">{{ c.apply }}</button></div>
                 </form>
               </details>
             </section>
             <ConfigurationInventory v-if="tab === 'configuration' && configuration" :data="configuration" :stale="!host.online || configuration.host_revision !== host.revision" />
             <DatabaseInspection v-if="tab === 'database' && host.role === 'production'" :data="databaseInspection" :fresh="freshDatabaseInspection(databaseInspection, host.revision, host.online, now)" :can-cancel="available('cancel_database_query')" :can-terminate="available('terminate_database_session')" @request="requestAction" />
+            <DatabasePolicies v-if="tab === 'database' && host.role === 'production' && host.capabilities.includes('database_policies')" :operation="databasePolicyOperation" :now="now" :revision="host.revision" :online="host.online" :can-inspect="available('database_policies')" :can-repair="available('repair_database_policy')" @request="requestAction" />
             <section v-if="tab === 'backups' && backupInventory" class="surface space-y-3">
               <h2 class="font-semibold">{{ locale === 'tr' ? 'Yedek anlık görüntüleri' : 'Backup snapshots' }}</h2>
               <p class="text-sm text-slate-500">{{ locale === 'tr' ? 'Listelenen imzalar kurtarmadan önce doğrulanmalıdır. Yükleme doğrulaması ile izole geri yükleme testi ayrı sonuçlardır.' : 'Listed signatures must be verified before recovery. Upload verification and an isolated restore test are separate results.' }}</p>
@@ -113,6 +115,10 @@
           <p>{{ confirmationImpact }}</p>
           <p v-if="pending?.review?.subject" class="font-medium">{{ pending.review.subject }}</p>
           <p class="font-medium">{{ pending?.review?.hostName ?? pending?.host }} · {{ pending?.review?.release ?? c.unknown }}</p>
+          <section v-if="pending?.action === 'apply_pool_budget' && reviewedPoolBudget" class="space-y-2" :aria-label="c.poolBudgetReview">
+            <h3 class="font-semibold">{{ c.poolBudgetReview }}</h3>
+            <p v-for="row in reviewedPoolBudget.proposed.rows" :key="row.key" class="text-sm">{{ configurationFieldLabel(row.key, locale) }}: {{ reviewedPoolBudget.configured.rows.find(item => item.key === row.key)?.value ?? c.unknown }} → {{ row.value }} ({{ row.service }} × {{ row.replicas }})</p>
+          </section>
           <section v-if="pending?.action === 'apply_security_updates'" class="space-y-2" :aria-label="c.securityPackageReview">
             <h3 class="font-semibold">{{ c.securityPackageReview }}</h3>
             <div class="max-h-64 overflow-y-auto space-y-2">
@@ -122,7 +128,7 @@
               </div>
             </div>
           </section>
-          <pre v-else-if="pending && !['reboot_host', 'resume_host_maintenance'].includes(pending.action) && Object.keys(pending.arguments).length" class="text-xs whitespace-pre-wrap break-all">{{ formatData(pending.arguments) }}</pre>
+          <pre v-else-if="pending && !['apply_pool_budget', 'restart_database', 'reboot_host', 'resume_host_maintenance'].includes(pending.action) && Object.keys(pending.arguments).length" class="text-xs whitespace-pre-wrap break-all">{{ formatData(pending.arguments) }}</pre>
           <div class="flex justify-end gap-3"><button class="btn-secondary">{{ c.cancel }}</button><button type="button" class="btn-primary" :disabled="busy" @click="executePending">{{ c.confirm }}</button></div>
         </form>
       </dialog>
@@ -145,7 +151,10 @@ import BackupVerification from '../components/BackupVerification.vue'
 import ReleaseHistory from '../components/ReleaseHistory.vue'
 import RecoveryCredentials from '../components/RecoveryCredentials.vue'
 import ConfigurationInventory from '../components/ConfigurationInventory.vue'
+import PoolBudget from '../components/PoolBudget.vue'
+import {poolKeys, type PoolBudgetSnapshot} from '../poolBudget'
 import DatabaseInspection from '../components/DatabaseInspection.vue'
+import DatabasePolicies from '../components/DatabasePolicies.vue'
 import HostMaintenance from '../components/HostMaintenance.vue'
 import MaintenanceSchedule from '../components/MaintenanceSchedule.vue'
 import SecurityUpdates from '../components/SecurityUpdates.vue'
@@ -166,6 +175,7 @@ const changes = ref<Record<string, string>>({})
 const newHostName = ref(''), newHostRole = ref('production'), newIdentity = ref<{id: string; token: string} | null>(null)
 const confirmation = ref<HTMLDialogElement>(), pending = ref<SavedOperationRequest | null>(null)
 const reviewedSecurityPackages = ref<SecurityUpdateSnapshot['packages']>([])
+const reviewedPoolBudget = ref<PoolBudgetSnapshot>()
 const host = computed(() => hosts.value.find(value => value.id === hostId.value))
 const sections = computed(() => ['overview', 'resources', 'services', 'database', 'maintenance', 'releases', 'configuration', 'backups', 'history', 'monitoring', 'access'].map(id => ({id, label: id === 'resources' ? (locale.value === 'tr' ? 'Kaynaklar' : 'Resources') : id === 'monitoring' ? (locale.value === 'tr' ? 'İzleme' : 'Monitoring') : (c.value as any)[id]})))
 const logServices = computed(() => host.value?.role === 'production' ? ['admin', 'core', 'dns', 'mdm', 'proxy', 'postgres'] : host.value?.observation.timers?.map(timer => timer.name) ?? [])
@@ -174,19 +184,22 @@ const visibleActions = computed(() => {
   return (catalog.value[host.value?.role ?? ''] ?? []).filter(action => actions[tab.value]?.includes(action.action) && host.value?.capabilities.includes(action.action))
 })
 const configuration = computed(() => operations.value.find(operation => operation.host === hostId.value && operation.action === 'configuration' && operation.status === 'succeeded')?.result.data)
+const editableSettings = computed(() => configuration.value?.settings.filter((field: {key: string}) => !host.value?.capabilities.includes('pool_budget') || !(poolKeys as readonly string[]).includes(field.key)) ?? [])
+const poolOperation = computed(() => operations.value.find(operation => operation.host === hostId.value && ['pool_budget', 'apply_pool_budget'].includes(operation.action)))
 const databaseInspection = computed<DatabaseSnapshot | undefined>(() => {
   const latest = operations.value.find(operation => operation.host === hostId.value && operation.action === 'database')
   return latest?.status === 'succeeded' ? latest.result.data : undefined
 })
-const maintenanceOperation = computed(() => operations.value.find(operation => operation.host === hostId.value && ['reboot_host', 'apply_security_updates', 'resume_host_maintenance'].includes(operation.action)))
+const maintenanceOperation = computed(() => operations.value.find(operation => operation.host === hostId.value && ['restart_database', 'reboot_host', 'apply_security_updates', 'resume_host_maintenance'].includes(operation.action)))
 const securityOperation = computed(() => operations.value.find(operation => operation.host === hostId.value && ['security_updates', 'refresh_security_updates'].includes(operation.action)))
 const logsOperation = computed(() => operations.value.find(operation => operation.host === hostId.value && operation.action === 'search_logs'))
+const databasePolicyOperation = computed(() => operations.value.find(operation => operation.host === hostId.value && ['database_policies', 'repair_database_policy'].includes(operation.action)))
 const maintenanceState = computed(() => {
   const observed = host.value?.observation.host_maintenance
   const progress = maintenanceOperation.value?.result.data?.host_maintenance
   return progress?.current?.updated > (observed?.current?.updated ?? 0) ? progress : observed
 })
-const confirmationImpact = computed(() => pending.value?.action === 'repair_timer' ? c.value.timerRepairImpact : pending.value?.action === 'cancel_database_query' ? c.value.cancelDatabaseImpact : pending.value?.action === 'terminate_database_session' ? c.value.terminateDatabaseImpact : pending.value?.action === 'reboot_host' ? c.value.rebootImpact : pending.value?.action === 'apply_security_updates' ? c.value.securityUpdatesImpact : pending.value?.action === 'resume_host_maintenance' ? maintenanceState.value?.current?.id === pending.value.arguments.maintenance_id && maintenanceState.value.current.stage === 'ready' ? c.value.maintenanceReadyImpact : c.value.maintenanceRecoveryImpact : c.value.confirmImpact)
+const confirmationImpact = computed(() => pending.value?.action === 'apply_pool_budget' ? c.value.poolBudgetImpact : pending.value?.action === 'repair_database_policy' ? c.value.databasePolicyImpact : pending.value?.action === 'repair_timer' ? c.value.timerRepairImpact : pending.value?.action === 'cancel_database_query' ? c.value.cancelDatabaseImpact : pending.value?.action === 'terminate_database_session' ? c.value.terminateDatabaseImpact : pending.value?.action === 'restart_database' ? c.value.databaseRestartImpact : pending.value?.action === 'reboot_host' ? c.value.rebootImpact : pending.value?.action === 'apply_security_updates' ? c.value.securityUpdatesImpact : pending.value?.action === 'resume_host_maintenance' ? maintenanceState.value?.current?.id === pending.value.arguments.maintenance_id && maintenanceState.value.current.stage === 'ready' ? c.value.maintenanceReadyImpact : c.value.maintenanceRecoveryImpact : c.value.confirmImpact)
 const backupInventory = computed(() => operations.value.find(operation => operation.host === hostId.value && operation.action === 'backup_inventory' && operation.status === 'succeeded')?.result.data)
 watch(hostId, () => { changes.value = {}; logService.value = logServices.value[0] ?? 'core' })
 watch(() => user.value?.id, loadRequests)
@@ -217,6 +230,11 @@ async function requestAction(action: string, args: Record<string, unknown>, subj
     const snapshot = securityOperation.value?.result.data as SecurityUpdateSnapshot | undefined
     if (!snapshot?.available || snapshot.fingerprint !== args.package_fingerprint) return
     reviewedSecurityPackages.value = snapshot.packages.map(item => ({...item}))
+  }
+  if (action === 'apply_pool_budget') {
+    const snapshot = poolOperation.value?.result.data as PoolBudgetSnapshot | undefined
+    if (snapshot?.format !== 1 || snapshot.inspection_id !== args.inspection_id) return
+    reviewedPoolBudget.value = JSON.parse(JSON.stringify(snapshot)) as PoolBudgetSnapshot
   }
   pending.value = {host: host.value.id, action, arguments: structuredClone(args), revision: host.value.revision, key: crypto.randomUUID(), review: {hostName: host.value.name, release: release ?? null, ...(subject ? {subject} : {})}}
   if (catalog.value[host.value.role]?.find(item => item.action === action)?.disruptive) confirmation.value?.showModal()
@@ -267,7 +285,7 @@ async function withdrawRequest(request: SavedOperationRequest) {
     await refresh()
   })
 }
-async function applySettings() { if (configuration.value?.host_revision !== host.value?.revision) return; const selected = Object.fromEntries(Object.entries(changes.value).filter(([, value]) => value !== '')); await requestAction('apply_configuration', {changes: selected}) }
+async function applySettings() { if (configuration.value?.host_revision !== host.value?.revision) return; const selected = Object.fromEntries(Object.entries(changes.value).filter(([key, value]) => value !== '' && editableSettings.value.some((field: {key: string}) => field.key === key))); await requestAction('apply_configuration', {changes: selected}) }
 async function cancel(id: string) { await run(async () => { await api.post(`/operations/${id}/cancel`); await refresh() }) }
 async function registerHost() { await run(async () => { newIdentity.value = (await api.post('/host-registration', {name: newHostName.value, role: newHostRole.value})).data; newHostName.value = ''; await refresh() }) }
 async function copyIdentity() { await run(async () => { await navigator.clipboard.writeText(JSON.stringify(newIdentity.value)) }) }

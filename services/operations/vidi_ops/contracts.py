@@ -34,7 +34,24 @@ CAPABILITIES = {
     "logs": Capability("Read service logs", HOST_ROLES),
     "search_logs": Capability("Search service logs", HOST_ROLES),
     "database": Capability("Database capacity", ("production",)),
+    "database_policies": Capability("Inspect database policies", ("production",)),
+    "pool_budget": Capability("Review database connection budget", ("production",), timeout=180),
+    "apply_pool_budget": Capability(
+        "Apply reviewed connection budget", ("production",), True, 2700,
+        "Applies the six reviewed connection limits through the current release's capacity, backup and deployment checks, then verifies running container settings. Application services are interrupted during deployment.",
+    ),
+    "repair_database_policy": Capability(
+        "Restore a DNS log policy",
+        ("production",),
+        True,
+        60,
+        "Restores the reviewed DNS log policy: compression after 7 days or retention for 30 days. The background job may compress or delete eligible old chunks after scheduling resumes. Job success is verified separately.",
+    ),
     "host_maintenance": Capability("Inspect host maintenance", ("production",)),
+    "restart_database": Capability(
+        "Back up and restart database", ("production",), True, 5400,
+        "Verifies a fresh backup, stops application services and PostgreSQL, starts the same database container and restores the current release through deployment and independent public health checks.",
+    ),
     "security_updates": Capability(
         "Inspect security updates", ("production",), timeout=90
     ),
@@ -95,7 +112,10 @@ CAPABILITIES = {
     ),
     "reload_proxy": Capability("Validate and reload proxy", ("production",), True),
     "repair_timer": Capability(
-        "Restore backup schedule", HOST_ROLES, True, 180,
+        "Restore backup schedule",
+        HOST_ROLES,
+        True,
+        180,
         "Restores the shipped timer and service definitions, enables the schedule and verifies activation. A missed backup or verification may start immediately; job success is checked separately.",
     ),
     "configuration": Capability("Inspect configuration", ("production",), timeout=120),
@@ -136,18 +156,30 @@ def validate(action: str, arguments: dict, role: str) -> dict:
         "apply_configuration": {"changes"},
         "cancel_database_query": {"inspection_id", "target"},
         "terminate_database_session": {"inspection_id", "target"},
+        "repair_database_policy": {"inspection_id", "policy"},
+        "pool_budget": {"changes"},
+        "apply_pool_budget": {"inspection_id"},
         "reboot_host": {"maintenance_id", "window"},
+        "restart_database": {"maintenance_id", "window"},
         "apply_security_updates": {"maintenance_id", "package_fingerprint", "window"},
         "resume_host_maintenance": {"maintenance_id"},
     }.get(action, set())
     if set(arguments) - allowed:
         raise ValueError("Unknown action arguments")
     result = dict(arguments)
+    if action in {"pool_budget", "apply_pool_budget"}:
+        from .pool_budget import validate_arguments
+
+        return validate_arguments(result, apply=action == "apply_pool_budget")
+    if action == "repair_database_policy":
+        from .database_policies import validate_arguments
+
+        return validate_arguments(result)
     if action == "search_logs":
         from .log_capture import validate_query
 
         return validate_query(result, role)
-    if action in {"reboot_host", "apply_security_updates", "resume_host_maintenance"}:
+    if action in {"reboot_host", "apply_security_updates", "resume_host_maintenance", "restart_database"}:
         from .maintenance import validate_arguments
 
         return validate_arguments(
@@ -180,8 +212,11 @@ def validate(action: str, arguments: dict, role: str) -> dict:
             raise ValueError("Refresh diagnostics and review the timer configuration")
     if action == "apply_configuration":
         from .configuration import validate_changes
+        from .pool_budget import KEYS
 
         result["changes"] = validate_changes(result.get("changes"))
+        if set(result["changes"]) & KEYS:
+            raise ValueError("Use the reviewed pool-budget procedure for connection limits")
     return result
 
 

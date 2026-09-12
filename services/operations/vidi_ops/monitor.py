@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from .contracts import canonical, digest
+from .health_projection import host_checks
 
 
 def public_url(value, *, resolve=False):
@@ -91,9 +92,12 @@ class Monitor:
             elif not 0 <= self.store.clock() - observation.get("observed_at", 0) <= 120:
                 issues.append("resource_observation_stale")
             else:
-                disk = observation.get("disk", {})
-                if disk.get("total") and disk.get("free", 0) / disk["total"] < 0.1:
-                    issues.append("disk_pressure")
+                for check in host_checks(host, self.store.clock()):
+                    if (
+                        check["kind"] == "capacity"
+                        and check["status"] == "failure"
+                    ):
+                        issues.append(check["key"] + "_pressure")
                 if observation.get("recovery_required"):
                     issues.append("deployment_recovery_required")
                 if host["role"] == "verifier":

@@ -5,12 +5,17 @@ import os
 from pathlib import Path
 
 import pytest
+from vidi_ops import pool_budget
 from vidi_ops.executor import Adapter, Runner
 from vidi_ops.release_reporting import read_releases
 
 
 @pytest.mark.skipif(os.name != "posix", reason="Real Linux bundle/lock integration")
-def test_restore_configuration_after_interrupted_bundled_apply(tmp_path):
+@pytest.mark.parametrize("action", ["apply_configuration", "apply_pool_budget"])
+def test_restore_configuration_after_interrupted_bundled_apply(
+    tmp_path, monkeypatch, action
+):
+    key = "ADMIN_DB_POOL_SIZE" if action == "apply_pool_budget" else "ACCESS_TOKEN_EXPIRE_MINUTES"
     repository = Path(__file__).resolve().parents[3]
     spec = importlib.util.spec_from_file_location(
         "bundle_fixture", repository / "deploy/production/release-bundle.py"
@@ -28,19 +33,21 @@ def test_restore_configuration_after_interrupted_bundled_apply(tmp_path):
         prologue = deploy.read_text().split('previous_release=""', 1)[0]
         deploy.write_text(
             prologue
-            + """
-if grep -q '^ADMIN_DB_POOL_SIZE=6$' .env; then
+            + f"""
+# Fixture deployment includes the reviewed capacity-gate marker.
+# stage=database-capacity app.database_capacity
+if grep -q '^{key}=6$' .env; then
   printf '%s\\n' "$release" >.deploy/recovery-required
   exit 42
 fi
 printf '%s\\n' "$release" >.deploy/active-release
-printf 'VIDI_IMAGE_TAG=%s\\n' "${release#v}" >.deploy/image-tag.env
+printf 'VIDI_IMAGE_TAG=%s\\n' "${{release#v}}" >.deploy/image-tag.env
 rm -f .deploy/recovery-required
 """
         )
     (runtime / ".deploy").mkdir()
     (runtime / ".deploy/active-release").write_text("v1.4.1")
-    (runtime / ".env").write_text("ADMIN_DB_POOL_SIZE=5\n")
+    (runtime / ".env").write_text(f"{key}=5\n")
     archive = tmp_path / "bundle.tar"
     identity = bundle.pack(source, archive, "v1.4.2", "a" * 40)
     assert bundle.activate(runtime, archive, identity, "v1.4.2") == 0
@@ -60,23 +67,36 @@ rm -f .deploy/recovery-required
     adapter = Adapter(
         runtime, "production", tmp_path / "executor", InterruptAfterFailure(runtime)
     )
+    consumed = []
+
+    def consume(_adapter, identity):
+        consumed.append(identity)
+        return {key: "6"}
+
+    monkeypatch.setattr(pool_budget, "consume", consume)
+    arguments = (
+        {"inspection_id": "a" * 32}
+        if action == "apply_pool_budget"
+        else {"changes": {key: "6"}}
+    )
     with pytest.raises(OSError):
         adapter.execute(
-            "apply_configuration",
-            {"changes": {"ADMIN_DB_POOL_SIZE": "6"}},
+            action,
+            arguments,
             adapter.revision(),
         )
-    assert (runtime / ".env").read_text() == "ADMIN_DB_POOL_SIZE=6\n"
+    assert (runtime / ".env").read_text() == f"{key}=6\n"
     assert read_releases(runtime)["state"] == "recovery_required"
     with pytest.raises(ValueError, match="Recover the deployment"):
         adapter.execute(
-            "apply_configuration",
-            {"changes": {"ADMIN_DB_POOL_SIZE": "7"}},
+            action,
+            arguments,
             adapter.revision(),
         )
+    assert consumed == (["a" * 32] if action == "apply_pool_budget" else [])
     result = adapter.execute("restore_configuration", {}, adapter.revision())
     assert result["exit_code"] == 0
-    assert (runtime / ".env").read_text() == "ADMIN_DB_POOL_SIZE=5\n"
+    assert (runtime / ".env").read_text() == f"{key}=5\n"
     report = read_releases(runtime)
     assert report["state"] == "idle" and report["current"]["identity"] == identity
     assert (

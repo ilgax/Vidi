@@ -1596,6 +1596,11 @@
         "dev_title": "Bildirim kuyruğu gecikiyor",
         "dev_description": "Planlanan bildirim denemeleri gecikmiş. Gelecekteki denemeler sayılmaz."
       },
+      "host_capacity_pressure": {"title": "Sunucu kaynak baskısı", "dev_title": "Sunucu kaynak baskısı", "dev_description": "Yeni bir kaynak ölçümü uyarı sınırına ulaştı."},
+      "host_service_failed": {"title": "Sunucu servisi dikkat gerektiriyor", "dev_title": "Sunucu servisi dikkat gerektiriyor", "dev_description": "Bir servis hata durumu veya başarısız sağlık kontrolü bildirdi."},
+      "host_timer_failed": {"title": "Yedekleme zamanlaması dikkat gerektiriyor", "dev_title": "Yedekleme zamanlaması dikkat gerektiriyor", "dev_description": "Zamanlayıcı tanımı, etkinleştirme veya son iş incelenmeli."},
+      "host_worker_stale": {"title": "Sunucu çalışanı kanıtı gecikti", "dev_title": "Sunucu çalışanı kanıtı gecikti", "dev_description": "Çalışan bağlantısı veya kaynak gözlemi gecikti."},
+      "operations_health_unavailable": {"title": "Operasyon sağlık akışı kullanılamıyor", "dev_title": "Operasyon sağlık akışı kullanılamıyor", "dev_description": "Daha önce bağlanan sağlık akışında geçerli güncel rapor yok."},
       "certificate_expiring": {
         "title": "Sertifikanın süresi dolmak üzere",
         "dev_title": "Sertifikanın süresi dolmak üzere",

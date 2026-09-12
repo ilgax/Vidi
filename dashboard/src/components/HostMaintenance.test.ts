@@ -10,6 +10,24 @@ const data: MaintenanceObservation = {supported: true, os: 'Ubuntu 24.04', reboo
 const plugins = [createI18n({legacy: false, locale: 'en', messages: {en: {}}})]
 
 describe('Host maintenance', () => {
+  it('reviews database restart separately and preserves unconfirmed recovery evidence', async () => {
+    vi.spyOn(crypto, 'randomUUID').mockReturnValue('11111111-2222-3333-4444-555555555555')
+    const snapshot: MaintenanceObservation = {...data, current: {...current, kind: 'database_restart', reboot_confirmed: false, database_restart_confirmed: true}}
+    const wrapper = mount(HostMaintenance, {props: {data: snapshot, fresh: true, canReboot: true, canRecover: true, canRestart: true}, global: {plugins}})
+    const restart = wrapper.findAll('button').find(button => button.text() === 'Review database restart')!
+    await restart.trigger('click')
+    expect(wrapper.emitted('request')![0]!.slice(0, 2)).toEqual(['restart_database', {maintenance_id: '11111111222233334444555555555555'}])
+    expect(wrapper.text()).toContain('A new PostgreSQL process was confirmed.')
+    expect(wrapper.text()).not.toContain('Service recovery did not confirm a new host boot.')
+    await wrapper.setProps({data: {...snapshot, current: {...snapshot.current!, database_restart_confirmed: false}}})
+    expect(wrapper.text()).toContain('Services recovered; a database restart was not confirmed.')
+    await wrapper.setProps({fresh: false})
+    expect(restart.attributes('disabled')).toBeDefined()
+    await wrapper.setProps({fresh: true, data: {...snapshot, current: {...snapshot.current!, stage: 'recovery_required'}}})
+    expect(restart.attributes('disabled')).toBeDefined()
+    vi.restoreAllMocks()
+    wrapper.unmount()
+  })
   it('does not label an expired start window as completed service recovery', () => {
     const wrapper = mount(HostMaintenance, {props: {data: {...data, current: {...current, window_skipped: true}}, fresh: true, canReboot: true, canRecover: true}, global: {plugins}})
     expect(wrapper.text()).toContain('Start window closed; services were left running')

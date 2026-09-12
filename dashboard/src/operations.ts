@@ -30,7 +30,7 @@ export interface MaintenanceObservation {
   supported: boolean; os: 'Ubuntu 24.04' | 'unsupported' | 'unavailable'; reboot_required?: boolean | null; receipt_unavailable?: boolean
   current?: {id: string; release: string; created: number; updated: number;
     stage: 'preparing' | 'backup' | 'draining' | 'updating' | 'awaiting_reboot' | 'restoring' | 'ready' | 'recovery_required';
-    kind?: 'reboot' | 'security_updates'; package_count?: number | null; package_stage?: 'prepared' | 'installing' | 'installed' | 'recovery_required' | null;
+    kind?: 'reboot' | 'security_updates' | 'database_restart'; database_restart_confirmed?: boolean; package_count?: number | null; package_stage?: 'prepared' | 'installing' | 'installed' | 'recovery_required' | null;
     package_cleanup?: 'complete' | 'unavailable' | null;
     window_skipped?: boolean;
     reboot_requested_at?: number | null; local_completed_at?: number | null; reboot_confirmed: boolean; failure?: string | null; backup_snapshot?: string}
@@ -63,7 +63,7 @@ export interface OperationsUser {
   id: string; name: string; verified_until: number; passkeys: {id: string; name: string}[]
   recovery_session: boolean; recovery_codes: {ready: boolean; remaining: number; created: number | null}
 }
-export const readOnlyOperations = ['diagnostics', 'logs', 'search_logs', 'database', 'configuration', 'backup_inventory', 'host_maintenance', 'security_updates']
+export const readOnlyOperations = ['diagnostics', 'logs', 'search_logs', 'database', 'database_policies', 'pool_budget', 'configuration', 'backup_inventory', 'host_maintenance', 'security_updates']
 
 export function operationsError(error: any, fallback: string): string {
   return typeof error?.response?.data?.detail === 'string' ? error.response.data.detail : fallback
@@ -73,5 +73,5 @@ export function canRequest(host: OperationsHost | undefined, action: string, ope
   return !!host?.active && host.online && host.capabilities.includes(action) &&
     !operations.some(operation => operation.host === host.id &&
       (['queued', 'running'].includes(operation.status) ||
-       (operation.status === 'unknown' && !['diagnostics', 'logs', 'search_logs', 'database', 'configuration', 'reconcile', 'restore_configuration', 'host_maintenance', 'resume_host_maintenance', 'security_updates'].includes(action))))
+       (operation.status === 'unknown' && !['diagnostics', 'logs', 'search_logs', 'database', 'database_policies', 'pool_budget', 'configuration', 'reconcile', 'restore_configuration', 'host_maintenance', 'resume_host_maintenance', 'security_updates'].includes(action))))
 }

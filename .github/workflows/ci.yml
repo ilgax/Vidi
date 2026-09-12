@@ -96,6 +96,7 @@ jobs:
           filters: |
             core:
               - 'services/core/**'
+              - 'scripts/tests/operations-health-projection.py'
               - 'go.work'
               - 'go.work.sum'
               - '.golangci.yml'
@@ -143,6 +144,9 @@ jobs:
               - 'scripts/tests/test_release_bundle.py'
               - 'scripts/tests/postgres-health-rehearsal.py'
               - 'scripts/tests/operations-lock-rehearsal.sh'
+              - 'scripts/tests/operations-policy-rehearsal.py'
+              - 'scripts/tests/operations-database-restart-rehearsal.py'
+              - 'scripts/tests/operations-pool-budget-rehearsal.py'
               - 'services/operations/**'
               - 'deploy/operations-lock.sh'
               - 'deploy/install-operations.sh'
@@ -317,8 +321,10 @@ jobs:
         run: go test ./...
       - name: Test incident transactions and authorization
         env:
+          VIDI_TEST_OPERATIONS_HEALTH_REPORT: ${{ runner.temp }}/operations-health-contract.json
           VIDI_TEST_POSTGRES_URL: postgres://vidi_test:vidi_test_password@127.0.0.1:${{ job.services.incident-postgres.ports[5432] }}/vidi_test?sslmode=disable
         run: |
+          python3 ../../scripts/tests/operations-health-projection.py "$VIDI_TEST_OPERATIONS_HEALTH_REPORT"
           go test -tags=integration ./internal/api -run '^Test(IncidentsPostgres|VPNRecoveryPostgresLifecycle|VPNResilienceIncidentsPostgres|RemovalEntryPointsUseIncidentLifecyclePostgres)' -count=1
           go test -tags=integration ./internal/db -run '^Test(IOSComplianceMigration|NativeRetirementMigration|BackgroundWorkMigration)Postgres$' -count=1
       - name: Vet Core
@@ -505,7 +511,8 @@ jobs:
     if: ${{ needs.changes.outputs.operations == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     services:
       operations-postgres:
-        image: postgres:16-alpine
+        # TimescaleDB 2.30.0 / PostgreSQL 16, including actual policy-job acceptance.
+        image: timescale/timescaledb:latest-pg16@sha256:75d58b53f3337a6babd3a1cce5e503f2300bdede62dd7d743651deb1a95b6d76
         env:
           POSTGRES_USER: vidi_operations_test
           POSTGRES_PASSWORD: operations_test_password
@@ -537,6 +544,7 @@ jobs:
       - name: Verify independent operations contracts
         env:
           VIDI_TEST_OPERATIONS_POSTGRES_URL: postgres://vidi_operations_test:operations_test_password@127.0.0.1:${{ job.services.operations-postgres.ports['5432'] }}/operations_test
+          VIDI_TEST_OPERATIONS_TIMESCALE_URL: postgres://vidi_operations_test:operations_test_password@127.0.0.1:${{ job.services.operations-postgres.ports['5432'] }}/operations_test
         run: |
           python -m pip install -r services/operations/requirements.txt pytest==8.4.2 asyncpg==0.31.0
           python -m pytest services/operations/tests -q
@@ -546,6 +554,9 @@ jobs:
           python3 scripts/tests/test_release_bundle.py -v
           python scripts/tests/postgres-health-rehearsal.py
           python scripts/tests/operations-logs-rehearsal.py
+          python scripts/tests/operations-policy-rehearsal.py
+          python scripts/tests/operations-database-restart-rehearsal.py
+          python scripts/tests/operations-pool-budget-rehearsal.py
       - name: Verify shell, rollback, and Compose contracts
         run: |
           : > .env

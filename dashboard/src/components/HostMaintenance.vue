@@ -20,7 +20,8 @@
         <template v-if="data.current.stage === 'ready'">
           <p v-if="data.current.kind === 'security_updates'" class="text-sm" :class="data.current.package_cleanup === 'unavailable' ? 'text-amber-700 dark:text-amber-300' : ''">{{ !fresh || !data.current.package_cleanup ? c.cleanupUnknown : data.current.package_cleanup === 'complete' ? c.cleanupComplete : c.cleanupUnavailable }}</p>
           <template v-if="!data.current.window_skipped">
-            <p class="text-sm">{{ data.current.reboot_confirmed ? c.rebootObserved : c.rebootUnconfirmed }}</p>
+            <p v-if="data.current.kind === 'database_restart'" class="text-sm">{{ data.current.database_restart_confirmed ? c.databaseObserved : c.databaseUnconfirmed }}</p>
+            <p v-else class="text-sm">{{ data.current.reboot_confirmed ? c.rebootObserved : c.rebootUnconfirmed }}</p>
             <p class="text-sm">{{ c.localReady }}: {{ date(data.current.local_completed_at) }}</p>
             <p class="font-medium" :class="publicState === 'unverified' ? 'text-amber-700 dark:text-amber-300' : ''">{{ c.publicChecks }}: {{ c.checks[publicState] }}</p>
             <p v-if="matchingOperation?.result.public_checks" class="text-xs text-slate-500">{{ c.checked }}: {{ date(matchingOperation.result.public_checks.observed_at) }}</p>
@@ -30,6 +31,7 @@
       <div v-if="data.supported && !data.receipt_unavailable" class="flex flex-wrap items-start gap-2">
         <button class="btn-secondary" :disabled="!canReboot || !fresh || data.current?.package_cleanup === 'unavailable' || (!!data.current && data.current.stage !== 'ready')" @click="requestReboot">{{ c.reboot }}</button>
         <button v-if="data.current" class="btn-secondary" :disabled="!canRecover || !fresh" @click="requestRecovery">{{ c.recover }}</button>
+        <button v-if="canRestart != null" class="btn-secondary" :disabled="!canRestart || !fresh || data.current?.package_cleanup === 'unavailable' || (!!data.current && data.current.stage !== 'ready')" @click="requestRestart">{{ c.databaseRestart }}</button>
       </div>
       <p class="text-xs text-slate-500">{{ c.requirements }}</p>
     </template>
@@ -40,10 +42,11 @@
 import {computed} from 'vue'
 import {useI18n} from 'vue-i18n'
 import type {MaintenanceObservation, Operation} from '../operations'
-const props = defineProps<{data?: MaintenanceObservation; fresh: boolean; canReboot: boolean; canRecover: boolean; operation?: Operation}>()
+const props = defineProps<{data?: MaintenanceObservation; fresh: boolean; canReboot: boolean; canRecover: boolean; canRestart?: boolean; operation?: Operation}>()
 const emit = defineEmits<{request: [action: string, arguments_: Record<string, unknown>, subject: string]}>()
 const {locale} = useI18n()
 const en = {
+  databaseRestart: 'Review database restart', databaseObserved: 'A new PostgreSQL process was confirmed.', databaseUnconfirmed: 'Services recovered; a database restart was not confirmed.',
   windowSkipped: 'Start window closed; services were left running',
   cleanupComplete: 'Recovery storage checked. Unfinished maintenance, seven days of recovery files and the two latest successful updates are retained.',
   cleanupUnavailable: 'Recovery storage cleanup needs attention. Review maintenance recovery to retry cleanup; this does not reinstall packages or request another reboot.',
@@ -63,6 +66,7 @@ const en = {
   stages: {preparing: 'Checking recovery prerequisites', backup: 'Creating and verifying backup', draining: 'Stopping application services', updating: 'Installing reviewed security updates', awaiting_reboot: 'Waiting for the host to reboot', restoring: 'Restoring services', ready: 'Local services recovered', recovery_required: 'Recovery review required'},
 }
 const tr: typeof en = {
+  databaseRestart: 'Veritabanını yeniden başlatmayı incele', databaseObserved: 'Yeni PostgreSQL işlemi doğrulandı.', databaseUnconfirmed: 'Servisler kurtarıldı; veritabanının yeniden başladığı doğrulanmadı.',
   windowSkipped: 'Başlama aralığı kapandı; servisler çalışır durumda bırakıldı',
   cleanupComplete: 'Kurtarma depolaması kontrol edildi. Tamamlanmamış bakımlar, son yedi günlük kurtarma dosyaları ve son iki başarılı güncelleme saklanır.',
   cleanupUnavailable: 'Kurtarma depolamasının temizlenmesi gerekiyor. Temizliği yeniden denemek için bakım kurtarmasını inceleyin; paketler yeniden kurulmaz ve yeniden başlatma istenmez.',
@@ -92,5 +96,9 @@ function requestReboot() {
 function requestRecovery() {
   if (!props.fresh || !props.canRecover || !props.data?.current || props.data.receipt_unavailable) return
   emit('request', 'resume_host_maintenance', {maintenance_id: props.data.current.id}, `${c.value.title} · ${props.data.current.release}`)
+}
+function requestRestart() {
+  if (!props.fresh || !props.canRestart || !props.data?.supported || props.data.receipt_unavailable || props.data.current?.package_cleanup === 'unavailable' || (props.data.current && props.data.current.stage !== 'ready')) return
+  emit('request', 'restart_database', {maintenance_id: crypto.randomUUID().replaceAll('-', '')}, c.value.databaseRestart)
 }
 </script>

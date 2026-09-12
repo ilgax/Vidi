@@ -63,6 +63,7 @@ def host(tmp_path, monkeypatch):
             self.jobs = ""
             self.native_updates = "ready"
             self.postgres_health = "healthy"
+            self.postgres_started = 1700000000000000
             self.containers = {
                 service: {
                     "id": f"{i + 1:x}" * 64,
@@ -77,6 +78,8 @@ def host(tmp_path, monkeypatch):
 
         def run(self, command, **kwargs):
             self.calls.append((command, kwargs))
+            if command[-1].startswith("SELECT json_build_object('started'"):
+                return 0, canonical({"started": str(self.postgres_started), "recovery": False})
             if command[0] == "/usr/bin/python3" and command[1].endswith(
                 "ubuntu_apt_guard.py"
             ):
@@ -143,6 +146,8 @@ def host(tmp_path, monkeypatch):
                 return 0, ""
             if "start" in command:
                 assert command == ["docker", "start", self.containers["postgres"]["id"]]
+                if not self.containers["postgres"]["running"]:
+                    self.postgres_started += 1
                 self.containers["postgres"]["running"] = True
                 return 0, ""
             if command[:2] == ["systemctl", "reboot"]:

@@ -124,6 +124,10 @@
           v-if="system && ['job_backlog', 'recovery_worker_failure'].includes(detail.incident.type)"
           :incident="detail.incident"
         />
+        <OperationsHealthEvidence
+          v-if="system && ['host_capacity_pressure', 'host_service_failed', 'host_timer_failed', 'host_worker_stale', 'operations_health_unavailable'].includes(detail.incident.type)"
+          :incident="detail.incident"
+        />
         <details v-if="system">
           <summary class="cursor-pointer font-semibold">
             {{ $t('incidents.diagnostics') }}
@@ -191,6 +195,7 @@ import UiDialog from './UiDialog.vue'
 import UiIcon from './UiIcon.vue'
 import RunnerDiskEvidence from './RunnerDiskEvidence.vue'
 import BackgroundWorkEvidence from './BackgroundWorkEvidence.vue'
+import OperationsHealthEvidence from './OperationsHealthEvidence.vue'
 import VpnRecoveryPanel from './VpnRecoveryPanel.vue'
 const props = defineProps<{ incidentId: string; system?: boolean }>()
 const emit = defineEmits<{ close: []; updated: [] }>()

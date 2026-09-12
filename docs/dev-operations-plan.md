@@ -2,7 +2,7 @@
 
 Status: implementation resumed after the user's requested 2026-09-12 checkpoint on
 `codex/dev-operations`. Repository baseline: `eac9304`; last refreshed from
-`origin/master` on 2026-09-12. The approved scope
+`origin/master` on 2026-09-13. The approved scope
 below remains the completion contract. Production hosts and external accounts
 were not inspected; local implementation does not establish production readiness.
 
@@ -19,6 +19,13 @@ checkpoint includes the completed log search, timer repair, native Ubuntu
 maintenance acceptance, transfer concurrency checks and background-work alerts
 described below. That request authorizes publishing this checkpoint to the existing
 branch. Keep the PR in draft; merging and deployment remain unauthorized.
+That checkpoint was published as `d93a30b`. The subsequent goal continuation is
+local implementation and validation, without another push or deployment.
+On 2026-09-13 the user requested another update to existing draft PR #40. This
+checkpoint includes host-health alerts, DNS-log policy inspection/repair,
+coordinated database restart, reviewed connection budgets and the Admin transfer
+type-check fix. Publishing this checkpoint is authorized; subsequent goal work
+remains local unless requested otherwise. The full plan is still incomplete.
 
 Scope update, 2026-09-11: the user excluded GitHub integration. Do not add a
 GitHub App connection, credentials, workflow polling, dashboard dispatch or
@@ -52,7 +59,159 @@ rollback execution. Release history and interrupted-deployment reconciliation
 remain in scope. Existing release-pipeline failure safeguards and management
 installer fallback remain part of their current infrastructure.
 
-## Progress as of 2026-09-12
+## Progress as of 2026-09-13
+
+Database connection-budget controls are implemented locally. **Configuration >
+Database connection budget** reviews all six pool settings together, including
+replica counts, live PostgreSQL limits and protected slots, operational reserve,
+current usage and running container values. Candidate Compose configuration is
+resolved privately before writing. Invalid existing values remain unverified and
+can be replaced through a valid review; stale, changed or unsafe reviews cannot
+authorize application. General configuration writes now require the dedicated
+review for these six settings.
+
+Application requires a fresh passkey, tested recovery codes, shared host lock and
+an idle verified release. The review expires after one minute and is consumed only
+after rechecking host revision, database process, container identities and current
+capacity. Deployment uses the existing backup/capacity gates and recoverable
+previous configuration. All expected running containers must expose the reviewed
+values afterward; missing or mismatched evidence retains an unknown outcome.
+The database ceiling is unchanged. Container settings do not establish actual
+application consumption, which remains part of the full application drill.
+
+Local checks pass 392 Linux Operations tests with seven skips, 16 bundle checks,
+the shared-lock rehearsal and 21 final focused pool tests. The skipped Timescale
+policy cases passed at the prior milestone. All 340 dashboard tests, service-worker
+syntax, Vue typecheck and production build pass. The native Compose/PostgreSQL
+rehearsal passes valid review consumption, invalid existing-value replacement,
+stale container-setting rejection, matching replacement verification and rejection
+after a database process/ceiling change. Its synthetic application containers,
+database, network and volumes were removed. An earlier native review rejection
+did not recur under metadata diagnostics; its cause is unconfirmed. An explicit
+timeout regression verifies that a missing container inspection invalidates the
+review and a fresh inspection is required. Ruff and 94 workflow/release/security
+and Admin capacity contract checks pass. Compiled browser acceptance passes actual
+local authentication, passkey and offline-code setup with synthetic host responses
+for edit/re-review, frozen confirmation, exact review submission, invalid values,
+stale/unsafe blocking and keyboard dismissal. English/light desktop and Turkish/dark
+mobile screenshots were visually inspected. These milestones are included in the
+requested 2026-09-13 checkpoint; they do not establish production readiness.
+
+Coordinated database restart is implemented locally in the existing durable host
+maintenance workflow. **Host maintenance > Review database restart** requires the same
+fresh passkey, tested recovery codes, shared host lock, verified release, fresh
+physical backup and independent public checks. It verifies every application
+container stopped before stopping PostgreSQL, requires a clean database shutdown,
+starts the retained database container and checks a new PostgreSQL process before
+the normal ordered release recovery. The host is not rebooted. A persisted startup
+boundary prevents an executor retry from repeating shutdown. Explicit recovery can
+restore services after an interrupted attempt without claiming a database restart;
+ordinary release reconciliation cannot clear its uncertain operation result.
+
+Local acceptance passes 371 Linux Operations tests (seven optional/native-policy
+skips, whose Timescale coverage passed at the preceding milestone), 16 release-bundle
+checks and the shared-lock rehearsal. The focused maintenance/scheduling/API run
+passes 98 tests with two Linux-only skips. All 336 dashboard tests, service-worker
+syntax, Vue typecheck and production build pass. A new disposable Docker rehearsal
+passes actual shutdown of five synthetic writers, clean PostgreSQL stop/start,
+unchanged container and data, positive process/health evidence, idempotent startup
+and resumed writes. Its project, private network and fixture volumes were removed.
+Compiled browser acceptance also passes actual local login/passkey/recovery-code
+setup and synthetic host responses for outage review, keyboard dismissal, exact
+typed restart submission, independent-check waiting state and stale controls.
+English/light desktop and Turkish/dark mobile layouts were visually inspected.
+Ruff, whitespace and 83 workflow/release/security contract tests pass.
+This is primitive-level native acceptance plus controller failure/replay tests;
+the full real-application and independent HTTPS operating drill remains open.
+
+DNS-log retention/compression inspection and reviewed policy repair are implemented
+locally. Database now shows the current age threshold and cadence, enabled state,
+eligible partition counts, compression state, last job result/start/success, next
+start and failure totals. The fixed repair restores compression after seven days
+on a 12-hour schedule or retention after 30 days on a 24-hour schedule. Retention
+deletes whole eligible time partitions, so the review explicitly identifies its
+permanent data effect. Configuration readiness and actual job success stay distinct.
+
+Repair requires fresh authentication, the host's shared maintenance lock, an idle
+deployment and a one-minute inspection bound to its host revision and database
+identity/configuration. PostgreSQL rechecks that state under transaction locks
+before changing metadata. Missing policies can be added; existing policy jobs keep
+their IDs and failure history. Running jobs, custom ownership/validation, recovery,
+unsupported layouts and changed reviews are blocked. The next run is scheduled
+about one minute later; no synchronous chunk deletion/compression command is exposed.
+An uncertain result requires a new complete policy inspection. Application-release
+reconciliation cannot clear an uncertain policy repair.
+
+Acceptance passes 364 Linux Operations tests against the pinned TimescaleDB 2.30.0
+/ PostgreSQL 16 image, with one optional Docker inventory skip. This includes six
+real TimescaleDB cases covering actual compression/deletion while retaining recent
+data, missing/disabled/drifted policies, concurrent repairs, stale/replayed reviews,
+and a deliberately timed-out scheduled job whose failure history survives repair.
+A separate real Docker/psql executor rehearsal passes for both policies. The generic
+PostgreSQL Linux run passes 358 tests, 16 release-bundle checks and shared locks;
+the six Timescale-only cases are tested by the dedicated run. A final 23-test
+API/store regression passes after isolating uncertain policy outcomes from release
+reconciliation. All 335 dashboard tests, service-worker syntax, Vue typecheck and
+production build pass. Real local Operations authentication/approval and compiled
+browser checks pass in English/light desktop and Turkish/dark mobile, including
+stale/unknown evidence, keyboard dismissal, correct typed submission and retained
+job failure display. Screenshots were visually checked. Browser host execution is
+synthetic; real database behavior is covered separately. Ruff, whitespace and all
+83 selected workflow/release/security contract tests pass. The existing Operations
+CI job is configured to exercise the pinned TimescaleDB image and CLI rehearsal;
+these workflow changes have only been validated locally.
+
+Full application consumption of
+pool settings, remaining nonsecret settings, provisioning/management recovery,
+transfer delivery acceptance and the complete application/independent HTTPS drill
+remain in scope. No production host was contacted or changed.
+
+Host-health Alerts v2 integration is now implemented locally. The independent
+manager sends a bounded projection of active production/verifier host signals in
+authenticated production-executor responses. The executor atomically publishes
+only fixed signal names, host IDs/roles, source times and percentages; Core reads
+that dedicated directory through a read-only mount. No new credential, arbitrary
+command, hostname label, URL or raw diagnostic payload is introduced. The feed
+remains optional until its first valid report.
+
+Developer warnings now cover disk/inode/memory/swap/CPU pressure, positively failed
+services, failed/drifted backup schedules, late worker connections/observations,
+and an unavailable previously connected health feed. Source timestamps and durable
+snapshot/signal watermarks prevent delayed or repeated reports from restamping
+healthy evidence or reopening a recovered problem. Missing evidence cannot clear
+an incident; recovery requires five minutes of fresh healthy observations. Retiring
+a host explicitly ends monitoring without claiming healthy recovery. The independent
+monitor also uses the same capacity thresholds. A failed report write does not
+interrupt admitted host work. The executor's `UMask=0077` remains intact, with
+explicit read access only for the sanitized report directory and file.
+
+Local acceptance passes all 333 dashboard tests and production-build checks;
+desktop English/light and mobile Turkish/dark browser checks of the compiled
+drawer pass, including unavailable/recovered evidence and keyboard dismissal.
+The full Linux Operations regression passes 351 tests with one opt-in skip,
+16 bundle/backup checks and shared-lock checks. Eight subsequent native projection
+checks also pass, including concurrent publication, unprivileged reading,
+future-clock file replacement, rejection of malformed report identities/numbers,
+and the authenticated manager/executor response path without blocking host work.
+Core tests, vet, lint and the CI-selected PostgreSQL incident/VPN/removal suites pass.
+Local lint temporarily normalized unchanged Windows line endings and restored
+their original bytes; no unrelated formatting changes are included.
+Database acceptance covers concurrent duplicate scans, teacher isolation, stale
+source replay, recovery gaps, host retirement, malformed snapshots, and ingestion
+of the real Linux-generated projection. That producer/consumer contract is included
+in the existing Core CI job. Browser API fixtures and application writers remain
+synthetic; the complete application/independent HTTPS operating drill is still open.
+
+Published checkpoint CI: Core, DNS, dashboard, Android, Operations, backup checks,
+Go lint and GitGuardian passed. Admin passed 379 tests and Ruff, then reported one
+type inference error in the mixed policy-model transfer loop. Its local annotation
+fix now passes mypy across all 60 Admin source files without changing transfer
+behavior. `backup-lint` still runs the base branch's older systemd command because
+CI intentionally uses `pull_request_target`; checking out the PR's source does not
+replace the workflow instructions. The corrected isolated validator is already in
+the PR and locally validated. A base-workflow update or explicitly selected branch
+workflow is required to execute that new CI command; no runner modification or
+workflow dispatch was performed. All 35 local release/workflow contracts pass.
 
 Background-work Alerts v2 now detects overdue notification attempts and repair jobs
 that the expiry worker has not processed. Both are developer warnings backed by
@@ -70,9 +229,9 @@ against an existing migration ledger. All 331 dashboard tests, service-worker
 syntax, Vue typechecking and production build pass. Browser acceptance of the
 compiled drawer passes desktop English/light and mobile Turkish/dark, unavailable
 and recovered evidence, keyboard dismissal and overflow checks using synthetic API
-fixtures. The host-resource/service/timer Alerts v2 bridge remains separate work.
+fixtures. The host-resource/service/timer feed is covered by the continuation above.
 
-Remaining implementation includes that host-alert bridge, database and nonsecret
+Remaining implementation includes database and nonsecret
 settings procedures, provisioning and management upgrades/recovery, remaining
 transfer enrollment/device-delivery acceptance, and the complete real-application
 and independent HTTPS management drill. This checkpoint does not complete the plan.
@@ -404,8 +563,9 @@ contracts passed; workflow YAML parses and Ruff passes. Docker Desktop is runnin
 again. All 301 dashboard tests and production
 build pass. Browser acceptance and visual inspection cover distinct impact reviews,
 exact queued targets, stale/failed snapshots, removed runner registration and
-EN/TR desktop/mobile light/dark with no production API calls. Database retention
-repair, coordinated restart and resource trends still need completion.
+EN/TR desktop/mobile light/dark with no production API calls. Resource trends and
+database policy repair were completed in later milestones above; coordinated
+database restart remains unfinished.
 
 Host reboot/recovery now has a dashboard flow for Ubuntu 24.04. It checks the saved
 runtime bundle and boot services, verifies a fresh physical backup, stops writers

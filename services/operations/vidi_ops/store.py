@@ -378,7 +378,9 @@ class Store:
                     "logs",
                     "search_logs",
                     "database",
+                    "database_policies",
                     "configuration",
+                    "pool_budget",
                     "reconcile",
                     "restore_configuration",
                     "host_maintenance",
@@ -414,6 +416,7 @@ class Store:
                         "Review a fresh package inspection before installation"
                     )
             if action in {
+                "restart_database",
                 "reboot_host",
                 "apply_security_updates",
                 "resume_host_maintenance",
@@ -618,6 +621,7 @@ class Store:
             else:
                 result = sanitize(result)
             if row["action"] in {
+                "restart_database",
                 "reboot_host",
                 "apply_security_updates",
                 "resume_host_maintenance",
@@ -649,7 +653,7 @@ class Store:
             if status == "succeeded" and row["action"] == "resume_host_maintenance":
                 for unresolved in connection.execute(
                     "SELECT id,arguments,result FROM operations WHERE host=? AND status='unknown' "
-                    "AND action IN ('reboot_host','apply_security_updates','resume_host_maintenance') AND created<?",
+                    "AND action IN ('reboot_host','apply_security_updates','resume_host_maintenance','restart_database') AND created<?",
                     (host_id, row["created"]),
                 ).fetchall():
                     if json.loads(unresolved["arguments"]) != json.loads(
@@ -706,6 +710,48 @@ class Store:
                         unresolved["id"],
                         {"recovery_operation": operation_id},
                     )
+            if status == "succeeded" and row["action"] == "database_policies":
+                from .database_policies import parse_reviewed
+
+                data = result.get("data") or {}
+                try:
+                    # Reject incomplete/unavailable reports before releasing an
+                    # unknown repair for a new, explicitly reviewed decision.
+                    parsed = parse_reviewed(data)
+                    fresh = all(
+                        0 <= self.clock() - parsed[key] <= 60
+                        for key in ("observed_at", "inspected_at")
+                    )
+                except (ValueError, TypeError, KeyError):
+                    fresh = False
+                if (
+                    fresh
+                    and data.get("host_revision")
+                    == connection.execute(
+                        "SELECT revision FROM hosts WHERE id=?", (host_id,)
+                    ).fetchone()[0]
+                ):
+                    for unresolved in connection.execute(
+                        "SELECT id,result FROM operations WHERE host=? AND status='unknown' "
+                        "AND action='repair_database_policy' AND created<?",
+                        (host_id, row["created"]),
+                    ).fetchall():
+                        evidence = json.loads(unresolved["result"] or "{}")
+                        evidence.update(
+                            recovery_operation=operation_id,
+                            recovery_note="Original policy repair outcome unknown; fresh policy inspection permits a new reviewed decision",
+                        )
+                        connection.execute(
+                            "UPDATE operations SET status='resolved_unknown',finished=?,result=? WHERE id=?",
+                            (self.clock(), canonical(evidence), unresolved["id"]),
+                        )
+                        self.audit(
+                            connection,
+                            host_id,
+                            "operation.reconciled",
+                            unresolved["id"],
+                            {"recovery_operation": operation_id},
+                        )
             # A long deployment proves liveness; samples retain observed_at.
             connection.execute(
                 "UPDATE hosts SET seen=? WHERE id=?", (self.clock(), host_id)
@@ -718,7 +764,7 @@ class Store:
                 # successful guarded deployment establishes a usable current state.
                 for unresolved in connection.execute(
                     "SELECT id,result FROM operations WHERE host=? AND status='unknown' AND id<>? "
-                    "AND action NOT IN ('reboot_host','apply_security_updates','resume_host_maintenance')",
+                    "AND action NOT IN ('reboot_host','apply_security_updates','resume_host_maintenance','restart_database','repair_database_policy')",
                     (host_id, operation_id),
                 ).fetchall():
                     evidence = json.loads(unresolved["result"] or "{}")

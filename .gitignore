@@ -33,6 +33,7 @@ postgres_data/
 backups/
 recovery-output/
 .deploy/
+.operations-health/
 
 # Test artifacts
 *.pyc

@@ -17,6 +17,7 @@ from .release_reporting import read_releases
 from .ubuntu_apt_guard import coordination, show_command
 
 MAINTENANCE_ACTIONS = {
+    "restart_database",
     "reboot_host",
     "apply_security_updates",
     "resume_host_maintenance",
@@ -60,6 +61,11 @@ class PostgresHealth(Record):
     health: Literal["starting", "healthy", "unhealthy"]
 
 
+class DatabaseProcess(Record):
+    started: str = Field(pattern=r"^[1-9][0-9]{0,17}$")
+    recovery: Literal[False]
+
+
 class StartWindow(Record):
     opens: float = Field(gt=0, le=4102444800)
     closes: float = Field(gt=0, le=4102444800)
@@ -75,7 +81,11 @@ class Receipt(Record):
     id: str = Field(pattern=r"^[a-f0-9]{32}$")
     fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
     recovery_fingerprint: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
-    kind: Literal["reboot", "security_updates"] = "reboot"
+    kind: Literal["reboot", "security_updates", "database_restart"] = "reboot"
+    database_started_before: str | None = Field(
+        default=None, pattern=r"^[1-9][0-9]{0,17}$"
+    )
+    database_restart_confirmed: bool = False
     package_fingerprint: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     package_count: int | None = Field(default=None, ge=1, le=300)
     package_started: bool = False
@@ -223,6 +233,7 @@ class HostMaintenance:
                         "reboot_requested_at",
                         "local_completed_at",
                         "reboot_confirmed",
+                        "database_restart_confirmed",
                         "failure",
                         "kind",
                         "package_count",
@@ -313,8 +324,16 @@ class HostMaintenance:
                 raise ValueError("Container identity changed during inspection")
         return result
 
-    def check_containers(self, receipt, *, postgres_only=False, stopped=False):
-        names = ("postgres",) if postgres_only else SERVICES
+    def check_containers(
+        self, receipt, *, postgres_only=False, writers_only=False, stopped=False
+    ):
+        names = (
+            ("postgres",)
+            if postgres_only
+            else tuple(
+                name for name in SERVICES if not writers_only or name != "postgres"
+            )
+        )
         current = self.containers(names)
         for service in names:
             old, new = receipt["containers"][service], current[service]
@@ -323,13 +342,32 @@ class HostMaintenance:
                     "Maintenance container identity changed; recovery needs review"
                 )
             if stopped and new["running"]:
-                raise ValueError("A container is still running; reboot is blocked")
+                raise ValueError("A container is still running; maintenance is blocked")
             if (
                 stopped
                 and service == "postgres"
                 and (new["exit_code"] != 0 or new["oom_killed"])
             ):
-                raise ValueError("PostgreSQL did not stop cleanly; reboot is blocked")
+                raise ValueError(
+                    "PostgreSQL did not stop cleanly; maintenance is blocked"
+                )
+
+    def database_process(self):
+        from .database import command
+
+        code, output = self.adapter.runner.run(
+            command(
+                self.adapter.compose,
+                "SELECT json_build_object('started', "
+                "(extract(epoch FROM pg_postmaster_start_time())*1000000)::bigint::text, "
+                "'recovery', pg_is_in_recovery());",
+            ),
+            timeout=15,
+            stdout_only=True,
+        )
+        if code or len(output) > 256:
+            raise ValueError("Database startup evidence is unavailable")
+        return DatabaseProcess.model_validate_json(output).started
 
     def fresh_backup(self, run, receipt):
         root = self.adapter.root
@@ -433,6 +471,7 @@ class HostMaintenance:
                         "release",
                         "stage",
                         "reboot_confirmed",
+                        "database_restart_confirmed",
                         "local_completed_at",
                         "updated",
                         "kind",
@@ -630,6 +669,8 @@ class HostMaintenance:
                     "containers": self.containers(),
                     "kind": "security_updates"
                     if action == "apply_security_updates"
+                    else "database_restart"
+                    if action == "restart_database"
                     else "reboot",
                     "package_fingerprint": arguments.get("package_fingerprint"),
                     "window": arguments.get("window"),
@@ -693,6 +734,10 @@ class HostMaintenance:
                         )
                     if receipt["kind"] == "security_updates":
                         self.update_packages(run, receipt, "prepare")
+                    if receipt["kind"] == "database_restart":
+                        self.save(
+                            receipt, database_started_before=self.database_process()
+                        )
                     self.save(receipt, "backup")
                     self.save(receipt, backup=self.fresh_backup(run, receipt))
                     if not self.within_window(receipt["window"]):
@@ -728,6 +773,7 @@ class HostMaintenance:
                         raise ValueError(
                             "Writer shutdown failed; reboot was not requested"
                         )
+                    self.check_containers(receipt, writers_only=True, stopped=True)
                     code, _ = run(
                         self.adapter.compose("stop", "--timeout", "120", "postgres")
                     )
@@ -738,6 +784,10 @@ class HostMaintenance:
                     self.check_containers(receipt, stopped=True)
                     if receipt["kind"] == "security_updates":
                         self.save(receipt, "updating", package_started=True)
+                    elif receipt["kind"] == "database_restart":
+                        # Persist the stop boundary before starting PostgreSQL. A
+                        # restarted executor can repeat startup, never the stop.
+                        self.save(receipt, "restoring")
                 if receipt["stage"] == "updating":
                     self.check_containers(receipt, stopped=True)
                     self.update_packages(run, receipt, "install")
@@ -848,6 +898,15 @@ class HostMaintenance:
                             "Release bundle changed during maintenance recovery"
                         )
                     self.start_postgres(run, receipt)
+                    if receipt["kind"] == "database_restart":
+                        started = self.database_process()
+                        confirmed = (
+                            receipt["database_started_before"] is not None
+                            and started != receipt["database_started_before"]
+                        )
+                        if not confirmed and not resuming:
+                            raise ValueError("A new database process was not confirmed")
+                        self.save(receipt, database_restart_confirmed=confirmed)
                     code, _ = run(
                         [
                             "python3",
