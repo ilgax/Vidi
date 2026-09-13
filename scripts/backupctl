@@ -82,6 +82,8 @@ configure_rclone() {
     export RCLONE_CONFIG_VIDIR2_ACCESS_KEY_ID=$R2_ACCESS_KEY_ID
     export RCLONE_CONFIG_VIDIR2_SECRET_ACCESS_KEY=$R2_SECRET_ACCESS_KEY
     export RCLONE_CONFIG_VIDIR2_ENDPOINT=$R2_ENDPOINT
+    # Buckets are provisioned separately; production credentials only manage objects.
+    export RCLONE_CONFIG_VIDIR2_NO_CHECK_BUCKET=true
     export RCLONE_CONFIG_VIDIR2_ACL=private
     export RCLONE_CONFIG_VIDIR2_FORCE_PATH_STYLE=${R2_FORCE_PATH_STYLE:-false}
 }
