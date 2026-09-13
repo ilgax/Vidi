@@ -82,6 +82,11 @@ func dispatchIncidentPushes(ctx context.Context, send incidentPushSender) error 
 			if !found {
 				return nil
 			}
+			if audience == "teacher" {
+				if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))", "vidi-teacher-ownership:"+user.String()); err != nil {
+					return err
+				}
+			}
 			// xmin identifies this exact registration version, including same-token refresh.
 			tokens, err := tx.Query(ctx, `SELECT t.token,t.xmin::text FROM user_fcm_tokens t JOIN users u ON u.id=t.user_id
     WHERE u.id=$1 AND u.is_active AND (($2='dev' AND u.role='dev') OR

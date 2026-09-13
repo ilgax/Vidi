@@ -90,6 +90,8 @@ async def lifecycle_db(monkeypatch):
         for filename in ["incidents.sql", "incidents_review.sql", "ios_compliance.sql"]:
             await connection.execute((core / filename).read_text())
         await connection.execute((core / "vpn_resilience.go").read_text().split("`")[1])
+        await connection.execute((core / "app_access.go").read_text().split("`")[1])
+        await connection.execute((core / "student_transfer.go").read_text().split("`")[1])
         invalidate = AsyncMock()
         monkeypatch.setattr(
             "app.routers.teacher_students._invalidate_core_device_cache", invalidate

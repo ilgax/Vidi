@@ -164,6 +164,15 @@ func RequireTeacher(next http.Handler) http.Handler {
 			ActorRole: role,
 		}
 		ctx := context.WithValue(r.Context(), ctxTeacherKey{}, t)
+		if effectiveRole == "teacher" {
+			lockedCtx, releaseOwnership, lockErr := acquireTeacherOwnership(ctx, effectiveID)
+			if lockErr != nil {
+				http.Error(w, "student ownership is changing; retry shortly", http.StatusServiceUnavailable)
+				return
+			}
+			defer releaseOwnership()
+			ctx = lockedCtx
+		}
 		recorder := &auditResponseWriter{ResponseWriter: w}
 		next.ServeHTTP(recorder, r.WithContext(ctx))
 

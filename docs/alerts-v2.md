@@ -123,6 +123,9 @@ remain unwired until their required telemetry exists.
 | MDM pipeline failure | Latest terminal command result per device/purpose, grouped by request type. Failed InstallProfile/DeviceLock/Settings indicates impact; manual inventory failures remain Warning. Required, due iOS compliance technical failures can establish impact; missing responses alone cannot. Queuing a retry is not recovery; acknowledged results supersede failures |
 | FCM delivery failure | Shared provider-failure delivery backlog; Critical while intended user delivery is impaired. Missing registered tokens do not diagnose infrastructure failure |
 | DNS backend outage | At least two fresh devices reporting sustained HTTP 5xx degradation for 2 min. One Both root groups their DNS symptoms. Teacher counts include only owned, currently impacted, unmuted students; dev sees global membership |
+| Database capacity | Live connection pressure or a transaction idle for over a minute; Warning only. Failed database reads leave recovery unverified |
+| Notification queue / repair expiry worker delayed | Work at least five minutes past its due processing time; Warning only. Future retries and the detector's own notification jobs are excluded |
+| Host capacity, service, schedule or worker failure | Validated executor observations with explicit freshness and five minutes of healthy evidence for recovery; Warning only. Missing observations never establish health |
 
 MDM reconciliation deduplicates devices within each shared request-type root
 and ORs impact across their currently failed purposes. `failed_devices` counts
@@ -145,7 +148,20 @@ DNS root membership ends on positive monitored health or ended enrollment. Stale
 
 The full policy catalog is returned by the catalog API with `wired`. Catalog-only entries include explicit VPN consent revocation, uninstall/disable intent, recoverable background restriction, positively established Private DNS interference, update overdue, companion absence/version, trusted-clock enforcement failure, separate app/notification enforcement failure, and management-communication impairment. Current health data cannot reliably establish these independent conditions. App quotas remain device-local; a configured allowance is not evidence of exhaustion.
 
-Most system catalog entries also remain unwired: APNs/authentication/identity problems, service/database probes, invariant violations, enrollment outages, recovery-worker health, reconciliation loops, queue age, certificate expiry and dependency failures need dedicated positive evidence plus a defensible user-impact signal. Existing logs and Sentry are not blindly ingested. Android VPN resilience supplies bounded recovery diagnostics and authenticated teacher-request receipt/results. These record observed outcomes, not invented retries or success inferred from a push. See [the recovery lifecycle](android-vpn-resilience-v2.md#authenticated-teacher-request-lifecycle).
+Database capacity, overdue notification work, repair-expiry processing and the
+bounded host-health feed now have dedicated producers. Their evidence and limits
+are described in [Operations alerts](operations-recovery.md#background-work-alerts)
+and [host-health alerts](operations-recovery.md#host-health-alerts). These producers
+require Core and PostgreSQL; the separate Operations monitor detects application
+outages and delivers notifications independently.
+
+Other system catalog entries remain unwired: separate APNs/authentication/identity
+problems, invariant violations, enrollment outages, reconciliation loops,
+certificate expiry and generic dependency failures still need dedicated evidence.
+Existing logs and Sentry are not blindly ingested. Android VPN resilience supplies
+bounded recovery diagnostics and authenticated teacher-request receipt/results.
+These record observed outcomes, not retries or success inferred from a push. See
+[the recovery lifecycle](android-vpn-resilience-v2.md#authenticated-teacher-request-lifecycle).
 
 ## Schedules and settings
 

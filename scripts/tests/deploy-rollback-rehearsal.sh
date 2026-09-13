@@ -57,18 +57,60 @@ case "${1:-}" in
 esac
 [[ "$1 $2 $3" == 'compose -f docker-compose.yml' ]]
 shift 3
+if [[ ${REHEARSAL_BUNDLE:-} == true ]]; then
+  if [[ "$tag" == 2.0.0 ]]; then expected_compose=new-runtime; else expected_compose=old-runtime; fi
+  # The saved Compose must switch before any previous-image startup.
+  [[ $(cat docker-compose.yml) == "$expected_compose" ]] || {
+    echo 'Image release and runtime bundle do not match' >&2; exit 94;
+  }
+fi
 case "$*" in
   'config --quiet') fail_at config ;;
   'config --format json') printf '{}\n' ;;
   'run -T --rm --no-deps --name vidi-capacity-preflight admin python -m app.database_capacity')
     cat >/dev/null
-    test -f "$s/core" && test -f "$s/mdm"
+    if [[ ${VIDI_RECONCILING_INTERRUPTED:-} != 1 ]]; then test -f "$s/core" && test -f "$s/mdm"; fi
     fail_at capacity
     touch "$s/capacity-ready" ;;
   'pull admin core dns mdm proxy backup')
     fail_at pull
     touch "$s/pulled-$tag" ;;
-  'exec -T postgres '*) cat "$s/db-revision" ;;
+  'exec -T postgres '*)
+    test -f "$s/postgres-running"
+    if [[ "$*" == *'SELECT version_num'* ]]; then
+      fail_at revision
+      cat "$s/db-revision"
+    else
+      cat >/dev/null
+      if [[ ${REHEARSAL_EMPTY_DB:-} == true && ! -f "$s/stopped" ]]; then echo t; else echo f; fi
+    fi ;;
+  '--profile backup run '*)
+    if [[ ${VIDI_RECONCILING_INTERRUPTED:-} != 1 ]]; then test -f "$s/core" && test -f "$s/mdm"; fi
+    fail_at backup
+    if [[ ${REHEARSAL_FAILURE:-} == backup-report ]]; then echo 'private-invalid-output'; exit 0; fi
+    current=''
+    initial_bundle=''
+    for value in "$@"; do
+      if [[ "$value" == VIDI_RELEASE=* ]]; then current=${value#VIDI_RELEASE=}; fi
+      if [[ "$value" == BACKUP_INITIAL_DEPLOYMENT_BUNDLE=* ]]; then initial_bundle=${value#BACKUP_INITIAL_DEPLOYMENT_BUNDLE=}; fi
+    done
+    [[ -n "$current" ]]
+    revision=$(cat "$s/db-revision")
+    mdm_revision=1
+    extra=''
+    if [[ -n "$initial_bundle" ]]; then
+      revision=initial-provisioning
+      mdm_revision=initial-provisioning
+      if [[ ${REHEARSAL_FAILURE:-} == initial-backup-identity ]]; then initial_bundle=$(printf '%064d' 0); fi
+      extra=",\"initial_deployment_bundle\":\"$initial_bundle\""
+    fi
+    if [[ ${REHEARSAL_FAILURE:-} == backup-schema ]]; then revision=wrongrev; fi
+    created=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    if [[ ${REHEARSAL_FAILURE:-} == backup-stale ]]; then created=2020-01-01T00:00:00Z; fi
+    printf '{"format":1,"snapshot_key":"rolling/%s/vidi-test-sha256_%064d.tar.age","snapshot_created_at":"%s","completed_at":%s,"release":"%s","schema":{"alembic":"%s","nanomdm":"%s"},"physical_backup_checks":"passed","ciphertext_checks":"passed","signature_checks":"passed"%s}\n' \
+      "$(date -u +%Y/%m)" 0 "$created" "$(date -u +%s)" "$current" "$revision" "$mdm_revision" "$extra"
+    fail_at backup-exit
+    touch "$s/backup-ready" ;;
   'run --rm --no-deps --name vidi-deploy-preflight core ./vidi-core --compliance-preflight')
     test -f "$s/pulled-$tag"
     fail_at preflight
@@ -76,9 +118,12 @@ case "$*" in
   'up --no-deps --force-recreate --abort-on-container-exit --exit-code-from cert-init cert-init')
     fail_at cert
     touch "$s/cert-ready" ;;
-  'up -d --no-deps --no-recreate --pull never --wait --wait-timeout 180 postgres') ;;
+  'up -d --no-deps --no-recreate --pull never --wait --wait-timeout 180 postgres')
+    fail_at database-start
+    touch "$s/postgres-running" ;;
   'stop --timeout 30 core mdm')
     test -f "$s/capacity-ready"
+    [[ ${REHEARSAL_EMPTY_DB:-} == true ]] || test -f "$s/backup-ready"
     test -f "$s/pulled-$tag" && test -f "$s/preflight" && test -f "$s/cert-ready"
     rm -f "$s/core" "$s/mdm" "$s/init-ready"
     touch "$s/stopped" ;;
@@ -89,6 +134,9 @@ case "$*" in
     test -f "$s/stopped"
     if [[ "$tag" == 2.0.0 ]]; then
       printf 'newrev\n' >"$s/db-revision"
+      if [[ ${REHEARSAL_TAMPER:-} == true ]]; then
+        printf 'tampered-runtime\n' >.deploy/previous-bundle/docker-compose.yml
+      fi
       fail_at admin
     else
       test "$(<"$s/db-revision")" = oldrev
@@ -141,9 +189,16 @@ before() {
 }
 run_deploy() {
   local expected=$1 status=0
+  local -a command=(bash "$repo_dir/deploy/production/deploy.sh" v2.0.0)
+  if [[ "$bundled" == true ]]; then
+    command=(python3 "$work_dir/bundled-deploy.py" "$source_root" "$repo_dir")
+  fi
   PATH="$fake_bin:$PATH" REHEARSAL_STATE="$state" \
     REHEARSAL_FAILURE="$failure" REHEARSAL_UNMARKED="$unmarked" \
-    bash "$repo_dir/deploy/production/deploy.sh" v2.0.0 \
+    REHEARSAL_EMPTY_DB="$empty_database" BACKUP_WORK_HOST_DIR="$state" \
+    REHEARSAL_BUNDLE="$bundled" REHEARSAL_TAMPER="$tampered" \
+    REHEARSAL_RECOVERY="$recovery" \
+    "${command[@]}" \
     >"$state/stdout" 2>"$state/stderr" || status=$?
   if [[ "$status" != "$expected" ]]; then
     echo "$scenario: expected $expected, got $status" >&2
@@ -152,19 +207,96 @@ run_deploy() {
   fi
 }
 
-for scenario in success repeat config pull preflight capacity cert unmarked-target \
+cat >"$work_dir/bundled-deploy.py" <<'PY'
+import importlib.util
+import json
+import os
+import sys
+from pathlib import Path
+
+source, runtime = map(Path, sys.argv[1:])
+spec = importlib.util.spec_from_file_location("bundle", source / "deploy/production/release-bundle.py")
+bundle = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bundle)
+candidate = runtime.parent / "candidate"
+for name in bundle.FILES:
+    data = (source / name).read_bytes()
+    for root in (candidate, runtime):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+(runtime / "docker-compose.yml").write_text("old-runtime\n")
+(candidate / "docker-compose.yml").write_text("new-runtime\n")
+archive = runtime.parent / "bundle.tar"
+digest = bundle.pack(candidate, archive, "v2.0.0", "a" * 40)
+code = bundle.activate(runtime, archive, digest, "v2.0.0")
+recovery = os.environ.get("REHEARSAL_RECOVERY", "")
+if recovery:
+    assert code == 70, code
+    state = Path(os.environ["REHEARSAL_STATE"])
+    assert (runtime / ".deploy/recovery-required").read_text().strip() == "v2.0.0"
+    assert (state / "db-revision").read_text().strip() == "newrev"
+    before = (state / "commands").read_text()
+    os.environ["REHEARSAL_FAILURE"] = ""
+    initial = recovery.startswith("initial")
+    if initial:
+        assert not (runtime / ".deploy/active-release").exists()
+        checkpoint = runtime / ".deploy/initial-deployment.json"
+        assert json.loads(checkpoint.read_bytes())["bundle"] == digest
+        if recovery == "initial-no-checkpoint":
+            checkpoint.unlink()
+        if recovery == "initial-wrong-checkpoint":
+            saved = json.loads(checkpoint.read_bytes())
+            checkpoint.write_text(json.dumps({**saved, "bundle": "f" * 64}))
+        if recovery in {"initial-backup-failed", "initial-backup-identity"}:
+            os.environ["REHEARSAL_FAILURE"] = "backup" if recovery.endswith("failed") else recovery
+            (state / "failure-used").unlink()
+    if recovery == "failed":
+        os.environ["REHEARSAL_FAILURE"] = "core"
+        (state / "failure-used").unlink()
+    code = bundle.reconcile(runtime)
+    after = (state / "commands").read_text()[len(before):]
+    assert "alembic downgrade" not in after
+    assert "1.2.3|docker compose" not in after
+    receipt = json.loads((runtime / ".deploy/bundle-attempt.json").read_bytes())
+    assert receipt["kind"] == "reconcile"
+    if initial:
+        assert receipt["initial_recovery"] is True
+        if code == 0:
+            assert receipt["backup"]["initial_deployment_bundle"] == digest
+            assert receipt["backup"]["schema"] == {"alembic": "initial-provisioning", "nanomdm": "initial-provisioning"}
+            assert after.index("--profile backup run") < after.index("stop --timeout 30 core mdm")
+        else:
+            assert "stop --timeout 30 core mdm" not in after
+            assert "--wait-timeout 180 admin" not in after
+            assert not (runtime / ".deploy/active-release").exists()
+    else:
+        assert receipt["backup"]["schema"]["alembic"] == "newrev"
+sys.exit(code)
+PY
+
+for scenario in success stopped-database database-start revision repeat config pull preflight capacity cert unmarked-target \
+  backup backup-exit backup-report backup-schema backup-stale missing-release \
+  bundle-admin bundle-stack bundle-tampered bundle-recover bundle-recovery-failed \
+  first-bundle-admin first-bundle-core first-bundle-backup first-bundle-backup-identity first-bundle-no-checkpoint first-bundle-wrong-checkpoint \
   admin mdm-init mdm core stack persistent-init rollback-admin \
   unsafe-admin unsafe-mdm-init unsafe-mdm unsafe-core first-install first-failure; do
   state="$work_dir/$scenario"
   repo_dir="$state/repo"
   mkdir -p "$repo_dir/deploy/production" "$repo_dir/.deploy"
   cp "$source_root/deploy/production/deploy.sh" "$repo_dir/deploy/production/deploy.sh"
+  cp "$source_root/deploy/operations-lock.sh" "$repo_dir/deploy/operations-lock.sh"
+  cp "$source_root/deploy/production/backup-receipt.py" "$repo_dir/deploy/production/backup-receipt.py"
   : >"$repo_dir/.env"
   : >"$repo_dir/docker-compose.yml"
   printf 'v1.2.3\n' >"$repo_dir/.deploy/active-release"
   printf 'stale-persisted-revision\n' >"$repo_dir/.deploy/db-revision"
   printf 'VIDI_IMAGE_TAG=1.2.3\n' >"$repo_dir/.deploy/image-tag.env"
   printf 'oldrev\n' >"$state/db-revision"
+  touch "$state/postgres-running"
+  if [[ "$scenario" == stopped-database || "$scenario" == database-start ]]; then
+    rm -f "$state/postgres-running"
+  fi
   printf 'old-writer\n' >"$state/core"
   printf 'old-writer\n' >"$state/mdm"
   # Opaque persisted data must survive every success/failure/retry.
@@ -172,27 +304,68 @@ for scenario in success repeat config pull preflight capacity cert unmarked-targ
   cp "$state/data" "$state/data-before"
   failure=$scenario
   unmarked=''
+  empty_database=false
+  bundled=false
+  tampered=false
+  recovery=''
   expected=42
   case "$scenario" in
-    success|repeat|first-install) failure=''; expected=0 ;;
+    success|stopped-database|repeat|first-install) failure=''; expected=0 ;;
     unmarked-target) unmarked=target; expected=70 ;;
     unsafe-*) failure=${scenario#unsafe-}; unmarked=previous; expected=70 ;;
     persistent-init|rollback-admin) expected=70 ;;
     first-failure) failure=core; expected=70 ;;
+    backup|backup-report|backup-schema|backup-stale) expected=1 ;;
+    missing-release) expected=70 ;;
+    bundle-admin|bundle-stack) failure=${scenario#bundle-}; bundled=true ;;
+    bundle-tampered) failure="admin"; bundled=true; tampered=true; expected=70 ;;
+    bundle-recover) failure="core"; bundled=true; unmarked=previous; recovery=success; expected=0 ;;
+    bundle-recovery-failed) failure="core"; bundled=true; unmarked=previous; recovery=failed; expected=70 ;;
+    first-bundle-admin|first-bundle-core) failure=${scenario#first-bundle-}; bundled=true; recovery=initial; expected=0 ;;
+    first-bundle-backup) failure="admin"; bundled=true; recovery=initial-backup-failed; expected=1 ;;
+    first-bundle-backup-identity) failure="admin"; bundled=true; recovery=initial-backup-identity; expected=1 ;;
+    first-bundle-no-checkpoint) failure="admin"; bundled=true; recovery=initial-no-checkpoint; expected=1 ;;
+    first-bundle-wrong-checkpoint) failure="admin"; bundled=true; recovery=initial-wrong-checkpoint; expected=1 ;;
   esac
-  if [[ "$scenario" == first-install || "$scenario" == first-failure ]]; then rm -f "$repo_dir/.deploy/active-release"; fi
+  if [[ "$scenario" == first-install || "$scenario" == first-failure || "$scenario" == first-bundle-* ]]; then
+    rm -f "$repo_dir/.deploy/active-release"
+    empty_database=true
+  fi
+  if [[ "$scenario" == missing-release ]]; then rm -f "$repo_dir/.deploy/active-release"; fi
   if [[ "$scenario" == repeat ]]; then printf 'existing-clock\n' >"$state/clock"; fi
   run_deploy "$expected"
   cmp "$state/data" "$state/data-before"
+  if [[ "$bundled" == true ]]; then
+    if [[ "$tampered" == true || -n "$recovery" ]]; then
+      test "$(cat "$repo_dir/docker-compose.yml")" = new-runtime
+    else
+      test "$(cat "$repo_dir/docker-compose.yml")" = old-runtime
+    fi
+  fi
   case "$scenario" in
-    config|pull|preflight|capacity|cert|unmarked-target)
+    first-bundle-*)
+      if [[ "$expected" == 0 ]]; then
+        test "$(<"$repo_dir/.deploy/active-release")" = v2.0.0
+        test ! -f "$repo_dir/.deploy/recovery-required"
+      else
+        test ! -f "$repo_dir/.deploy/active-release"
+        test -f "$repo_dir/.deploy/recovery-required"
+        test ! -f "$state/core" && test ! -f "$state/mdm"
+      fi ;;
+    database-start|revision|config|pull|preflight|capacity|cert|unmarked-target|backup|backup-*|missing-release)
       test ! -f "$state/stopped"
       test "$(<"$state/core")" = old-writer
-      test "$(<"$repo_dir/.deploy/active-release")" = v1.2.3
+      if [[ "$scenario" != missing-release ]]; then test "$(<"$repo_dir/.deploy/active-release")" = v1.2.3; fi
       test "$(<"$repo_dir/.deploy/db-revision")" = stale-persisted-revision
       test ! -f "$repo_dir/.deploy/recovery-required"
+      test ! -f "$repo_dir/.deploy/predeploy-backup.pending.json"
+      test ! -f "$repo_dir/.deploy/predeploy-backup.json"
       if [[ "$scenario" == unmarked-target ]]; then test ! -f "$state/preflight"; fi ;;
     *)
+      if [[ "$scenario" != first-install && "$scenario" != first-failure ]]; then
+        before '--no-recreate --pull never --wait --wait-timeout 180 postgres' 'SELECT version_num'
+        before 'SELECT version_num' 'stop --timeout 30 core mdm'
+      fi
       before 'config --quiet' 'stop --timeout 30 core mdm'
       before 'pull admin core dns mdm proxy backup' 'stop --timeout 30 core mdm'
       before '--compliance-preflight' 'stop --timeout 30 core mdm'
@@ -203,7 +376,11 @@ for scenario in success repeat config pull preflight capacity cert unmarked-targ
       if [[ "$expected" == 70 ]]; then
         test ! -f "$state/core" && test ! -f "$state/mdm"
         test -f "$repo_dir/.deploy/recovery-required"
-        grep -q 'manual recovery required' "$state/stderr"
+        if [[ "$scenario" == bundle-recovery-failed ]]; then
+          grep -q 'Recovery failed; retain the recorded target' "$state/stderr"
+        else
+          grep -q 'manual recovery required' "$state/stderr"
+        fi
       elif [[ "$expected" == 42 ]]; then
         require_command '2.0.0|docker compose -f docker-compose.yml ps'
         for service in proxy dns core admin mdm mdm-init cert-init; do
@@ -237,4 +414,4 @@ for scenario in success repeat config pull preflight capacity cert unmarked-targ
   fi
   echo "PASS: $scenario"
 done
-echo 'Deployment rollback/order rehearsal passed (21 scenarios, no production contact).'
+echo 'Deployment rollback/order rehearsal passed (41 scenarios, no production contact).'

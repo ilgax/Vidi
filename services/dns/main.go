@@ -1462,6 +1462,18 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 // ── Main ──────────────────────────────────────────────────────────────────────
 
 func main() {
+	if len(os.Args) > 1 {
+		if len(os.Args) != 2 || os.Args[1] != "--configuration-preflight" {
+			fmt.Fprintln(os.Stderr, "unsupported command")
+			os.Exit(64)
+		}
+		if err := resolverPreflight(upstream, httpClient.Transport); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("vidi-configuration-preflight-v1")
+		return
+	}
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
 

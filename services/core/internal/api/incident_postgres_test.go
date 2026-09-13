@@ -54,7 +54,7 @@ func newIncidentFixture(t *testing.T) incidentFixture {
 	_, err = pool.Exec(ctx, `CREATE TABLE users(id uuid PRIMARY KEY,created_by uuid,role text,is_active boolean DEFAULT true,name text,surname text);
  CREATE TABLE devices(id uuid PRIMARY KEY,student_id uuid REFERENCES users(id),name text,removed_at timestamptz,protection_health jsonb,protection_health_reported_at timestamptz);
  CREATE TABLE alerts(id uuid PRIMARY KEY,device_id uuid,type text,score int,triggered_at timestamptz,acknowledged boolean,resolved_at timestamptz);
- CREATE TABLE repair_jobs(id uuid PRIMARY KEY,device_id uuid);
+ CREATE TABLE repair_jobs(id uuid PRIMARY KEY,device_id uuid,status text DEFAULT 'repairing',created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now());
  CREATE TABLE mdm_commands(id uuid PRIMARY KEY,device_id uuid,purpose text,request_type text,state text,command_uuid uuid,created_at timestamptz);
  CREATE TABLE schedules(student_id uuid,days_of_week int[],start_time time,end_time time,timezone text);
  CREATE TABLE system_settings(key text PRIMARY KEY,value jsonb);

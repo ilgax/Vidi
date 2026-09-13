@@ -4,6 +4,10 @@ set -Eeuo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
+# shellcheck source=operations-lock.sh
+# shellcheck disable=SC1091
+source "$repo_root/deploy/operations-lock.sh"
+
 # The production certificate is issued for the panel host; cert-init consumes
 # the matching live directory and copies only the active pair into proxy_tls.
 export LETSENCRYPT_LIVE_DIR="${LETSENCRYPT_LIVE_DIR:-/etc/letsencrypt/live/panel.example.com}"

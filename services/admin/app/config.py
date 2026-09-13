@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     CORE_API_URL: str = "http://core:8002"
     # Shared secret for authenticated Admin -> Core lifecycle callbacks.
     INTERNAL_API_KEY: str = ""
+    # Public address only; the independent console owns its credentials and sessions.
+    OPS_PUBLIC_ORIGIN: str = ""
 
     R2_BUCKET_NAME: str = "vidi-backups"
     R2_ACCESS_KEY_ID: str | None = None

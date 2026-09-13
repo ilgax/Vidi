@@ -37,6 +37,22 @@ minisign -G -W -s backup-signing.key -p backup-signing.pub
 
 Each successful snapshot contains `base.tar.gz`, `pg_wal.tar.gz`, PostgreSQL's `backup_manifest`, encrypted recovery configuration, and payload checksums. The encrypted `.tar.age` object becomes selectable only after its detached signature is uploaded. A successful backup also performs an R2 download round trip, signature verification, and ciphertext SHA-256 comparison before recording success.
 
+An interrupted first deployment can have written data before Alembic or NanoMDM
+has finished initializing. The deployment recovery path may request an
+initial-provisioning snapshot only after validating its retained bundle and the
+checkpoint that originally proved the database was empty. It passes that bundle's
+digest as `BACKUP_INITIAL_DEPLOYMENT_BUNDLE`; this is not a setting for scheduled
+or manual routine backups.
+
+These snapshots retain the same physical-backup, encryption, signature and upload
+checks. Their public receipt names the bundle and labels both schemas
+`initial-provisioning`. The encrypted manifest records whether each database or
+version table is absent, has no version rows, or contains bounded version values.
+The source state must remain unchanged across the backup. Isolated verification
+checks that the restored state matches the manifest exactly, without claiming
+that an incomplete application schema is ready to serve traffic. Ordinary
+snapshots continue to require both schema versions and the normal restore checks.
+
 ## Dev backup operations
 
 The Admin service never receives Docker, systemd, or host-root access. The dev API writes a durable `backup.requested` audit event. A host systemd timer polls for queued requests once per minute, obtains the same backup lock used by scheduled backups, and runs the request through the normal backup container.
@@ -49,7 +65,7 @@ The **Back up now** action creates a new recovery point only. Restore is intenti
 
 ## Weekly verifier
 
-The verifier is a separate trusted host with read-only R2 credentials, the age identity, and only the Minisign public key.
+The verifier is a separate trusted host with read-only R2 credentials, the age identity, and only the Minisign public key. Install `jq` alongside Docker during initial provisioning.
 
 1. Copy `docs/backup-verifier.env.example` to `/etc/vidi/backup-verifier.env` and fill the read-only R2 values plus `BACKUP_VERIFY_PING_URL`.
 2. Install `/etc/vidi/backup-age.identity` mode `0600` and `/etc/vidi/backup-signing.pub` mode `0644` after checking its fingerprint.
@@ -58,6 +74,14 @@ The verifier is a separate trusted host with read-only R2 credentials, the age i
 5. Enable the timer with `systemctl enable --now vidi-backup-verify.timer`.
 
 The verifier downloads the newest signed object, authenticates it before age decryption, checks the signed manifest against the R2 key, validates payload checksums, runs `pg_verifybackup`, boots the restored whole cluster in an isolated TimescaleDB/PostgreSQL 16 container, checks both schema markers and critical tables, and validates foreign-key state. Its disposable volume is removed after every run.
+
+Each run atomically records a non-secret receipt under `/var/lib/vidi-backup-verifier`.
+The latest attempt and last successful restore are retained separately, including
+the exact snapshot key, schema markers, release, timestamps and failure stage.
+The Operations executor reports these receipts without reading the decryption
+identity or restored environment. The Backups view in the recovery console distinguishes
+upload verification from this isolated restore evidence; failed, interrupted,
+missing and overdue weekly verifications trigger independent monitoring.
 
 ## Replacement-VM recovery runbook
 

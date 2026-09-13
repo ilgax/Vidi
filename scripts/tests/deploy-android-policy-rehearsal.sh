@@ -13,6 +13,9 @@ policy_state="$work_dir/android-policy"
 mkdir -p "$repo_dir/deploy/production" "$repo_dir/.deploy" "$fake_bin"
 
 cp "$source_root/deploy/production/deploy.sh" "$repo_dir/deploy/production/deploy.sh"
+cp "$source_root/deploy/operations-lock.sh" "$repo_dir/deploy/operations-lock.sh"
+cp "$source_root/deploy/production/backup-receipt.py" "$repo_dir/deploy/production/backup-receipt.py"
+export BACKUP_WORK_HOST_DIR=$work_dir
 : >"$repo_dir/.env"
 : >"$repo_dir/docker-compose.yml"
 printf 'v1.2.2\n' >"$repo_dir/.deploy/active-release"
@@ -101,6 +104,12 @@ HELPER
 esac
 
 case "$*" in
+  *'backup backupctl create --report-json')
+    current=$(cat .deploy/active-release)
+    revision=$(cat "$REHEARSAL_DB_STATE")
+    printf '{"format":1,"snapshot_key":"rolling/%s/vidi-test-sha256_%064d.tar.age","snapshot_created_at":"%s","completed_at":%s,"release":"%s","schema":{"alembic":"%s","nanomdm":"1"},"physical_backup_checks":"passed","ciphertext_checks":"passed","signature_checks":"passed"}\n' \
+      "$(date -u +%Y/%m)" 0 "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(date -u +%s)" "$current" "$revision"
+    ;;
   *"exec -T postgres"*)
     cat "$REHEARSAL_DB_STATE"
     ;;

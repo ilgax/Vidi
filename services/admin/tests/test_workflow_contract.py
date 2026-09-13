@@ -15,6 +15,52 @@ def _section(text: str, start: str, end: str | None = None) -> str:
 
 
 class WorkflowContractTests(TestCase):
+    def test_all_systemd_units_trigger_isolated_validation(self):
+        backup = _section(CI, "            backup:\n", "            operations:\n")
+        patterns = [
+            line.strip()[3:-1]
+            for line in backup.splitlines()
+            if line.strip().startswith("- '")
+        ]
+        for path in (
+            *sorted((REPO_ROOT / "deploy/systemd").glob("*.*")),
+            REPO_ROOT / "scripts/tests/test_systemd_units.py",
+        ):
+            relative = path.relative_to(REPO_ROOT).as_posix()
+            self.assertTrue(
+                any(fnmatchcase(relative, pattern) for pattern in patterns), relative
+            )
+        checks = _section(CI, "  backup-lint:\n", "  docker-build-core:\n")
+        self.assertIn("python3 scripts/tests/test_systemd_units.py -v", checks)
+        self.assertIn("python3 scripts/tests/test_systemd_units.py -v", RELEASE)
+
+    def test_release_bundle_is_staged_and_verified_before_runtime_activation(self):
+        deploy = _section(
+            RELEASE, "  deploy-production:\n", "  finalize-production-release:\n"
+        )
+        self.assertIn("environment: production", deploy)
+        self.assertIn("group: production", deploy)
+        self.assertIn("needs: release", deploy)
+        self.assertIn(
+            "target: /opt/vidi/.deploy/incoming/${{ github.run_id }}-${{ github.run_attempt }}",
+            deploy,
+        )
+        self.assertIn(
+            'source: "dist/runtime-bundle.tar,deploy/production/release-bundle.py"',
+            deploy,
+        )
+        self.assertIn("--digest '${{ steps.bundle.outputs.digest }}'", deploy)
+        self.assertIn('--commit "$GITHUB_SHA"', deploy)
+        self.assertLess(
+            deploy.index("release-bundle.py pack"), deploy.index("appleboy/scp-action")
+        )
+        self.assertLess(
+            deploy.index("appleboy/scp-action"),
+            deploy.index("activate --root /opt/vidi"),
+        )
+        for workflow in (CI, RELEASE):
+            self.assertIn("python3 scripts/tests/test_release_bundle.py -v", workflow)
+
     def test_runner_maintenance_triggers_and_runs_operational_checks(self):
         operations = _section(CI, "            operations:\n", "            ci:\n")
         for path in (
@@ -100,7 +146,7 @@ class WorkflowContractTests(TestCase):
         admin = _section(CI, "  admin-check:\n", "  dashboard-check:\n")
         self.assertEqual(admin.count("actions/checkout@v6"), 1)
         self.assertEqual(admin.count("pip install"), 1)
-        self.assertEqual(CI.count("python -m pytest"), 1)
+        self.assertEqual(admin.count("python -m pytest"), 1)
         self.assertIn("python -m pytest tests/", admin)
         for command in ("python -m pytest", "ruff check .", "mypy app/"):
             self.assertIn(command, admin)
@@ -125,6 +171,9 @@ class WorkflowContractTests(TestCase):
             set(patterns),
             {
                 "services/admin/**",
+                "services/core/**",
+                "go.work",
+                "go.work.sum",
                 "pyproject.toml",
                 ".pre-commit-config.yaml",
                 "deploy/**",
@@ -141,13 +190,14 @@ class WorkflowContractTests(TestCase):
             "docker-compose.dev.yml",
             ".github/workflows/release.yml",
             "services/admin/app/main.py",
+            "services/core/internal/api/app_blocking.go",
+            "services/core/internal/api/student_transfer_application_test.go",
             "services/admin/tests/test_deployment_security.py",
             "services/admin/tests/test_workflow_contract.py",
         ):
             with self.subTest(path=path):
                 self.assertTrue(any(fnmatchcase(path, pattern) for pattern in patterns))
         for path in (
-            "services/core/main.go",
             "services/dns/main.go",
             "services/mdm/init-db.sh",
             "services/proxy/vidi.conf",
@@ -156,7 +206,9 @@ class WorkflowContractTests(TestCase):
             "docs/README.md",
         ):
             with self.subTest(path=path):
-                self.assertFalse(any(fnmatchcase(path, pattern) for pattern in patterns))
+                self.assertFalse(
+                    any(fnmatchcase(path, pattern) for pattern in patterns)
+                )
 
         self.assertIn('[[ "$FILTER_ADMIN" == true ]] && set_scope admin', CI)
         admin = _section(CI, "  admin-check:\n", "  dashboard-check:\n")
@@ -207,6 +259,9 @@ class WorkflowContractTests(TestCase):
         self.assertNotIn("deploy/**", backup)
         self.assertIn("deploy/production/**", operations)
         self.assertIn("scripts/tests/deploy-rollback-rehearsal.sh", operations)
+        self.assertIn("scripts/tests/initial-database-rehearsal.py", operations)
+        operations_check = _section(CI, "  operations-check:\n", "  backup-check:\n")
+        self.assertIn("python scripts/tests/initial-database-rehearsal.py", operations_check)
 
         backup_check = _section(CI, "  backup-check:\n", "  backup-lint:\n")
         self.assertIn("scripts/tests/backup-compose.yml up --build", backup_check)

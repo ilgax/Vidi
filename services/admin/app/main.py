@@ -20,7 +20,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.config import settings
 from app.core.limiter import limiter
-from app.core.security import hash_password, verify_password
+from app.core.security import hash_password
 from app.database import async_session_factory, engine
 from app.models.audit_event import AuditEvent
 from app.models.user import User
@@ -28,6 +28,7 @@ from app.routers import (
     auth,
     dev,
     dev_backups,
+    dev_transfers,
     passkey,
     teacher_dns,
     teacher_domain_icons,
@@ -166,11 +167,8 @@ async def _seed_dev_account() -> User:
         result = await session.execute(select(User).where(User.role == "dev"))
         existing: User | None = result.scalar_one_or_none()
         if existing is not None:
-            if not verify_password(settings.DEV_PASSWORD, existing.password_hash):
-                existing.password_hash = hash_password(settings.DEV_PASSWORD)
-                existing.auth_version += 1
-                await session.commit()
-                logger.info("Dev account password synced (changed)")
+            # DEV_PASSWORD bootstraps a new installation. Account changes and
+            # session revocations in the dashboard must survive process restarts.
             return existing
 
         dev_user = User(
@@ -247,6 +245,7 @@ app.include_router(auth.router)
 app.include_router(passkey.router)
 app.include_router(dev.router)
 app.include_router(dev_backups.router)
+app.include_router(dev_transfers.router)
 app.include_router(ws.router)
 app.include_router(teacher_students.router)
 app.include_router(teacher_student_groups.router)

@@ -316,9 +316,18 @@ def test_update_coordinator_recovers_downloads_and_deduplicates_foreground_refre
 
 
 def test_no_service_account_json_is_committed():
+    import subprocess
+
+    tracked = (
+        subprocess.check_output(
+            ["git", "ls-files", "-z", "--", "*.json"], cwd=REPO_ROOT
+        )
+        .decode()
+        .split("\0")
+    )
     committed_json = [
         path
-        for path in REPO_ROOT.rglob("*.json")
+        for path in (REPO_ROOT / name for name in tracked if name)
         if "service" in path.name.lower() and "account" in path.name.lower()
     ]
     assert committed_json == []

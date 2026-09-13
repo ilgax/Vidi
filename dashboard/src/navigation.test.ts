@@ -6,7 +6,8 @@ describe('workspace navigation', () => {
     for (const role of ['teacher', 'student', '']) {
       expect(navigationForRole(role).every(item => !item.devOnly && item.group === 'workspace')).toBe(true)
     }
-    expect(navigationForRole('dev').filter(item => item.group === 'operations')).toHaveLength(7)
+    expect(navigationForRole('dev').filter(item => item.group === 'operations')).toHaveLength(8)
+    expect(navigationForRole('dev').some(item => item.path === '/operations')).toBe(true)
   })
 
   it('keeps audience badges separate', () => {

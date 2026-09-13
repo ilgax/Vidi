@@ -35,7 +35,24 @@ The deploy user needs permission to pull the private GHCR packages. Log in once 
 docker login ghcr.io
 ```
 
-The server needs Docker Engine, Docker Compose v2 with `docker compose up --wait`, Bash, GNU `timeout` (coreutils), and `flock` (normally provided by `util-linux`). GitHub Actions uploads `docker-compose.yml` and the deployment script for every release. A first installation must provision the PostgreSQL image locally; application releases use `--pull never --no-recreate` for PostgreSQL.
+The server needs Docker Engine, Docker Compose v2 with `docker compose up --wait`, Python 3, Bash, GNU `timeout` (coreutils), and `flock` (normally provided by `util-linux`). GitHub Actions stages a checksummed deployment archive for every release. A first installation must provision the PostgreSQL image locally; application releases use `--pull never --no-recreate` for PostgreSQL.
+
+The release job uploads only into its own `.deploy/incoming/<run>-<attempt>`
+directory. `release-bundle.py` verifies the archive digest, exact file allowlist,
+per-file hashes, release and commit metadata before activation. It holds both
+the shared operations lock and the existing deployment lock through cutover.
+The runtime's public deployment files point through one `current-bundle` symlink;
+changing that pointer activates a complete immutable bundle. Initial conversion
+first snapshots the old files, so interrupted conversion can resume while those
+same bytes remain available. Runtime credentials are excluded from the archive.
+
+`.deploy/bundle-attempt.json` and `.deploy/bundle-history/` retain bundle and
+deployment outcomes. Preparation failures restore the previous bundle pointer;
+failures requiring recovery retain the candidate alongside the existing
+`recovery-required` marker. Application rollback and migration compatibility
+continue to use the deployment script's existing gates. Archive checksums verify
+transport/content integrity; they do not independently establish artifact
+provenance, which remains the protected release workflow's responsibility.
 
 Generate `DNS_PROXY_AUTH_KEY` once with `openssl rand -hex 32` and store it only
 in `/opt/vidi/.env`. Compose injects the same high-entropy value into nginx and
@@ -123,7 +140,35 @@ waits for Play publication and the deployment's public smoke gate; if either
 fails, the server version may remain deployed, but an unpublished or
 publicly unhealthy version cannot become the Android latest policy value.
 
-pre-deploy backup: before approving `production`, create and verify a fresh encrypted database backup and record its snapshot ID. Do not approve a deployment without a recoverable backup, a matching release tag, and a registered signing certificate.
+Pre-deploy backup: every deployment of an existing installation creates a new
+whole-cluster backup before stopping writers. The gate requires physical backup
+verification, encryption, signing, and successful download/checksum/signature
+verification of the uploaded object. Its receipt must match the active release
+and captured database revision, start within this deployment attempt, and be at
+most one hour old. The exact object key is retained in
+`.deploy/predeploy-backup.json`; failed attempts cannot replace that receipt.
+Missing backup configuration, work storage, invalid evidence or an upload failure
+blocks cutover. This uses the provisioned `/var/lib/vidi-backup-work` directory
+(`BACKUP_WORK_HOST_DIR` can select the provisioned alternative).
+
+The only exception is first provisioning, with no active release receipt, no
+application tables and no additional non-template database. A missing release
+receipt on an existing database blocks deployment. The bundle installer records
+its successful empty-database check in `.deploy/initial-deployment.json`, bound
+to the exact first release bundle. If that deployment is interrupted before it
+writes an active-release receipt, the dashboard's **Reconcile** action can resume
+that retained target. Recovery verifies the checkpoint and takes a fresh,
+encrypted and signed whole-cluster backup before retrying any partially initialized
+database. This initial-provisioning backup records both databases' actual schema
+state, including missing or empty version tables, and its public receipt must
+identify the same bundle. A missing or mismatched checkpoint or backup blocks
+recovery before writers are changed. Recovery never infers an earlier release
+or a schema downgrade for a first installation.
+
+This upload check is separate
+from the independent verifier's isolated restore test; inspect that restore
+evidence, the matching release tag and signing certificate before approving
+`production`.
 
 If health checks fail, the deployment script returns containers to the preceding tagged release and restores the database revision only when it can prove the target is safe, as described below. Android latest metadata is not part of application rollback; a failed deployment cannot change it. An intentional server rollback must also use a compatible release and this deployment script. APK rollback is forward-only: Android does not accept a lower version code, so ship and distribute a newer repair APK; do not attempt to downgrade an installed `1.1.2` APK.
 
@@ -147,6 +192,9 @@ The locked deployment path now enforces:
    Run the read-only [database capacity gate](database-capacity.md) against the
    running server before stopping writers. Unsafe pool budgets or existing
    connection pressure abort preparation while the old applications stay up.
+   Create and verify the fresh pre-deploy backup while those applications remain
+   running. All supported scheduled and requested backups share the operation lock
+   with deployment, preventing concurrent host maintenance during this gate.
 3. Stop Core and NanoMDM with a 30-second shutdown limit. PostgreSQL remains up;
    ending old sessions is essential because changing a role's timezone default
    cannot normalize a running writer's `TIMESTAMP WITHOUT TIME ZONE` values.
@@ -182,7 +230,16 @@ before preflight as well, so an old binary cannot ignore the flag and start work
 For a marked compatible previous release, rollback restores the captured Admin
 revision if necessary, completes the **new release's** mdm-init while writers
 are stopped, then restores previous images behind Admin, MDM, Core and full
-health gates. A failed/unknown revision, downgrade, initializer or rollback
+health gates. For deployments activated as bundles, it first verifies the saved
+previous bundle against its file hashes and release identity, then atomically
+switches the runtime files before starting any previous image. This switch
+requires both inherited host locks and the matching in-progress cutover receipt.
+An altered or mismatched previous bundle blocks restart and preserves the
+recovery marker. The first bundle activation preserves the existing runtime
+files in a local bootstrap snapshot; that snapshot records the bytes already on
+the host, without claiming independent artifact provenance.
+
+A failed/unknown revision, downgrade, initializer or rollback
 health gate prevents further startup. The new UTC DSN/default, marker, Core
 additive schema, encrypted seeds, all key versions, queue/results, incidents,
 watermarks, delivery receipts and Alerts v2 fences must remain intact.

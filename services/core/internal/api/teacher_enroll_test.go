@@ -216,10 +216,16 @@ func TestEnroll_ReactivatesRemovedDeviceInPlace(t *testing.T) {
 	assert.Equal(t, http.StatusCreated, rec.Code)
 	assert.Contains(t, rec.Body.String(), "v1.")
 	assert.Contains(t, execSQL[0], "pg_advisory_xact_lock")
-	assert.Contains(t, execSQL[1], "UPDATE devices")
-	assert.Contains(t, execSQL[1], "removed_at = NULL")
-	assert.Contains(t, execSQL[1], "status = 'active'")
-	assert.Contains(t, execSQL[1], "last_dns_at = NULL")
+	updates := []string{}
+	for _, query := range execSQL {
+		if strings.Contains(query, "UPDATE devices") {
+			updates = append(updates, query)
+		}
+	}
+	assert.Len(t, updates, 1)
+	assert.Contains(t, strings.Join(updates, "\n"), "removed_at = NULL")
+	assert.Contains(t, strings.Join(updates, "\n"), "status = 'active'")
+	assert.Contains(t, strings.Join(updates, "\n"), "last_dns_at = NULL")
 	assert.NotContains(t, strings.Join(execSQL, "\n"), "DELETE FROM devices")
 	var response struct {
 		Data struct {
@@ -255,7 +261,9 @@ func TestEnroll_ReactivationRejectsDifferentStudent(t *testing.T) {
 	HandleEnroll(rec, enrollmentRequest())
 	assert.Equal(t, http.StatusConflict, rec.Code)
 	assert.Contains(t, rec.Body.String(), "removed device belongs to another student")
-	assert.Len(t, execSQL, 1)
+	for _, query := range execSQL {
+		assert.Contains(t, query, "pg_advisory_xact_lock")
+	}
 	assert.NotContains(t, strings.Join(execSQL, "\n"), "UPDATE devices")
 	assert.NotContains(t, strings.Join(execSQL, "\n"), "DELETE FROM devices")
 }
@@ -279,14 +287,19 @@ func TestEnroll_ActiveDeviceConflictDoesNotConsumeToken(t *testing.T) {
 	HandleEnroll(rec, enrollmentRequest())
 	assert.Equal(t, http.StatusConflict, rec.Code)
 	assert.Equal(t, "device is already enrolled\n", rec.Body.String())
-	assert.Len(t, execSQL, 1)
-	assert.NotContains(t, execSQL[0], "DELETE FROM devices")
+	for _, query := range execSQL {
+		assert.Contains(t, query, "pg_advisory_xact_lock")
+	}
+	assert.NotContains(t, strings.Join(execSQL, "\n"), "DELETE FROM devices")
 }
 
 func TestEnroll_UsedTokenDoesNotDeleteRemovedDevice(t *testing.T) {
 	usedAt := time.Now().UTC().Add(-time.Hour)
 	setEnrollmentDB(t, &MockDB{
-		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+		ExecFunc: func(_ context.Context, query string, _ ...any) (pgconn.CommandTag, error) {
+			if strings.Contains(query, "hashtextextended(student_id::text") {
+				return pgconn.NewCommandTag("SELECT 1"), nil
+			}
 			t.Fatal("used token must not acquire the UDID lock or delete a device")
 			return pgconn.CommandTag{}, nil
 		},

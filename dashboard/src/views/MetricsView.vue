@@ -9,27 +9,27 @@
     <template v-else-if="data">
       <!-- DNS Plugin Metrics -->
       <section class="space-y-4">
-        <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wide border-b border-slate-200 dark:border-slate-800 pb-2">{{ $t('metrics.dns.title') }}</h3>
+        <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wide border-b border-slate-200 dark:border-slate-800 pb-2">{{ $t('metrics.dns.title') }}</h3><p v-if="!dns.available" role="status" class="text-amber-700 dark:text-amber-300">{{ locale === 'tr' ? 'DNS ölçümleri şu anda kullanılamıyor.' : 'DNS measurements are currently unavailable.' }}</p>
         <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
           <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5">
             <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('metrics.dns.cache_size') }}</p>
-            <p class="mt-1.5 text-3xl font-bold text-slate-900 dark:text-white">{{ dns.cache_size.toLocaleString() }}</p>
+            <p class="mt-1.5 text-3xl font-bold text-slate-900 dark:text-white">{{ dns.cache_size?.toLocaleString() ?? '—' }}</p>
           </div>
           <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5">
             <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('metrics.dns.cache_hits') }}</p>
-            <p class="mt-1.5 text-3xl font-bold text-emerald-600 dark:text-emerald-400">{{ dns.cache_hits.toLocaleString() }}</p>
+            <p class="mt-1.5 text-3xl font-bold text-emerald-600 dark:text-emerald-400">{{ dns.cache_hits?.toLocaleString() ?? '—' }}</p>
           </div>
           <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5">
             <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('metrics.dns.cache_misses') }}</p>
-            <p class="mt-1.5 text-3xl font-bold text-amber-600 dark:text-amber-400">{{ dns.cache_misses.toLocaleString() }}</p>
+            <p class="mt-1.5 text-3xl font-bold text-amber-600 dark:text-amber-400">{{ dns.cache_misses?.toLocaleString() ?? '—' }}</p>
           </div>
           <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5">
             <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('metrics.dns.cache_stores') }}</p>
-            <p class="mt-1.5 text-3xl font-bold text-blue-600 dark:text-blue-400">{{ dns.cache_stores.toLocaleString() }}</p>
+            <p class="mt-1.5 text-3xl font-bold text-blue-600 dark:text-blue-400">{{ dns.cache_stores?.toLocaleString() ?? '—' }}</p>
           </div>
           <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-5">
             <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('metrics.dns.hit_rate') }}</p>
-            <p class="mt-1.5 text-3xl font-bold text-slate-900 dark:text-white">{{ dns.hit_pct }}%</p>
+            <p class="mt-1.5 text-3xl font-bold text-slate-900 dark:text-white">{{ dns.hit_pct == null ? '—' : dns.hit_pct + '%' }}</p>
           </div>
         </div>
         <div class="flex items-center gap-2 mt-2">
@@ -79,16 +79,17 @@ import api from '../api'
 import { useToast } from '../composables/useToast'
 
 const toast = useToast()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const loading = ref(true)
 const systemCount = ref<number|null>(null)
 
 interface DNSMetrics {
-  cache_size: number
-  cache_hits: number
-  cache_misses: number
-  cache_stores: number
-  hit_pct: string
+  available: boolean
+  cache_size: number | null
+  cache_hits: number | null
+  cache_misses: number | null
+  cache_stores: number | null
+  hit_pct: string | null
 }
 
 interface BackendMetrics {
@@ -108,7 +109,7 @@ interface MetricsData {
 
 const data = ref<MetricsData | null>(null)
 
-const dns = computed(() => data.value?.dns ?? { cache_size: 0, cache_hits: 0, cache_misses: 0, cache_stores: 0, hit_pct: '0.0' })
+const dns = computed(() => data.value?.dns ?? { available: false, cache_size: null, cache_hits: null, cache_misses: null, cache_stores: null, hit_pct: null })
 const backend = computed(() => data.value?.backend ?? { total_devices: 0, active_devices: 0, total_students: 0, total_teachers: 0, open_alerts: 0, recent_logins: 0 })
 const upstream = computed(() => data.value?.upstream ?? '')
 

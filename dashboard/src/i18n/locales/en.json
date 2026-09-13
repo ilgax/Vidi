@@ -1557,9 +1557,9 @@
         "dev_description": "Review current impact, the affected component and recovery evidence."
       },
       "recovery_worker_failure": {
-        "title": "Recovery execution failure",
-        "dev_title": "Recovery execution failure",
-        "dev_description": "Review current impact, the affected component and recovery evidence."
+        "title": "Repair expiry worker delayed",
+        "dev_title": "Repair expiry worker delayed",
+        "dev_description": "Repair jobs remain past the server cleanup deadline. Inspect Core logs and recovery evidence."
       },
       "reconciliation_loop": {
         "title": "Reconciliation loop",
@@ -1592,10 +1592,15 @@
         "dev_description": "Review current impact, the affected component and recovery evidence."
       },
       "job_backlog": {
-        "title": "Background job backlog",
-        "dev_title": "Background job backlog",
-        "dev_description": "Review current impact, the affected component and recovery evidence."
+        "title": "Notification queue delayed",
+        "dev_title": "Notification queue delayed",
+        "dev_description": "Scheduled notification attempts are overdue. Future retries are excluded."
       },
+      "host_capacity_pressure": {"title": "Host resource pressure", "dev_title": "Host resource pressure", "dev_description": "A fresh resource measurement reached its warning threshold."},
+      "host_service_failed": {"title": "Host service needs attention", "dev_title": "Host service needs attention", "dev_description": "A service reported a failed state or health check."},
+      "host_timer_failed": {"title": "Backup schedule needs attention", "dev_title": "Backup schedule needs attention", "dev_description": "The timer definition, activation or last job needs review."},
+      "host_worker_stale": {"title": "Host worker evidence is late", "dev_title": "Host worker evidence is late", "dev_description": "The worker heartbeat or resource observation is overdue."},
+      "operations_health_unavailable": {"title": "Operations health feed unavailable", "dev_title": "Operations health feed unavailable", "dev_description": "The previously connected health feed has no valid current report."},
       "certificate_expiring": {
         "title": "Certificate nearing expiry",
         "dev_title": "Certificate nearing expiry",

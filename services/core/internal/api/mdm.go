@@ -321,9 +321,18 @@ func handleAuthenticate(ctx context.Context, udid string, events ...*MdmEnrollme
 	}
 
 	var studentID uuid.UUID
-	now := time.Now()
-	err = db.Pool.QueryRow(ctx,
-		`WITH eligible AS (
+	err = withDBTransaction(ctx, func(tx sqlExecutor) error {
+		// Match transfer/deletion lock order before consuming the reserved token
+		// or inserting a device whose student FK would otherwise form a cycle.
+		if _, err := tx.Exec(ctx,
+			`SELECT pg_advisory_xact_lock(hashtextextended(student_id::text, 0))
+			 FROM enrollment_tokens WHERE pre_device_id = $1`, preDeviceID,
+		); err != nil {
+			return fmt.Errorf("lock enrollment student: %w", err)
+		}
+		now := time.Now()
+		return tx.QueryRow(ctx,
+			`WITH eligible AS (
 		    SELECT id, student_id, pre_device_id
 		    FROM enrollment_tokens
 		    WHERE pre_device_id = $1
@@ -350,8 +359,9 @@ func handleAuthenticate(ctx context.Context, udid string, events ...*MdmEnrollme
 		    ON CONFLICT DO NOTHING
 		)
 		SELECT student_id FROM consumed`,
-		preDeviceID, udid, now,
-	).Scan(&studentID)
+			preDeviceID, udid, now,
+		).Scan(&studentID)
+	})
 	if err != nil {
 		slog.Warn("mdm authenticate: reservation unavailable", "pre_device_id", preDeviceID, "err", err)
 		return fmt.Errorf("consume enrollment reservation: %w", err)

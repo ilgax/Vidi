@@ -156,6 +156,8 @@ CREATE INDEX IF NOT EXISTS idx_mdm_commands_command_uuid       ON mdm_commands(c
      ADD COLUMN IF NOT EXISTS pending_credential_rotated_at TIMESTAMPTZ;
  ALTER TABLE ios_native_clients
      ADD COLUMN IF NOT EXISTS pending_credential_command_uuid UUID;`,
+	`CREATE INDEX IF NOT EXISTS idx_repair_jobs_pending_updated
+     ON repair_jobs(updated_at) WHERE status='repairing';`,
 }
 
 // MigrateSchema applies the Core-owned migration steps on the Vidi
@@ -191,7 +193,7 @@ func MigrateSchema(ctx context.Context) error {
 		return fmt.Errorf("create migration ledger: %w", err)
 	}
 
-	for i, step := range append(append([]string{}, schemaMigrations...), incidentSchema, incidentReviewSchema, iosComplianceSchema, iosComplianceObservationTimeSchema, VPNResilienceSchema, nativeRetirementSchema, AppAccessSchema) {
+	for i, step := range append(append([]string{}, schemaMigrations...), incidentSchema, incidentReviewSchema, iosComplianceSchema, iosComplianceObservationTimeSchema, VPNResilienceSchema, nativeRetirementSchema, AppAccessSchema, TransferHistorySchema) {
 		name := fmt.Sprintf("%03d_ios_mdm", i+1)
 		if i == len(schemaMigrations) {
 			name = "alerts_v2_20260908"
@@ -213,6 +215,9 @@ func MigrateSchema(ctx context.Context) error {
 		}
 		if i == len(schemaMigrations)+6 {
 			name = "android_app_access_20260910"
+		}
+		if i == len(schemaMigrations)+7 {
+			name = "student_transfer_history_20260911"
 		}
 		var exists string
 		if err := tx.QueryRow(ctx,
