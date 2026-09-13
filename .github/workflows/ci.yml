@@ -556,7 +556,11 @@ jobs:
         run: |
           bash -n scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh deploy/load-deployed-image-tag.sh deploy/verify-backup.sh deploy/backup-watchdog.sh
           shellcheck scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh deploy/load-deployed-image-tag.sh deploy/verify-backup.sh deploy/backup-watchdog.sh
-          systemd-analyze verify deploy/systemd/*.service deploy/systemd/*.timer
+          if [[ -f scripts/tests/test_systemd_units.py ]]; then
+            python3 scripts/tests/test_systemd_units.py -v
+          else
+            systemd-analyze verify deploy/systemd/*.service deploy/systemd/*.timer
+          fi
           docker compose -f deploy/backup-verifier.compose.yml config --quiet
           docker compose -f deploy/backup-recovery.compose.yml config --quiet
 
