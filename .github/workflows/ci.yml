@@ -565,6 +565,7 @@ jobs:
           echo "$GOBIN" >> "$GITHUB_PATH"
       - name: Verify independent operations contracts
         env:
+          VIDI_TEST_LOG_IMAGE: timescale/timescaledb:latest-pg16@sha256:75d58b53f3337a6babd3a1cce5e503f2300bdede62dd7d743651deb1a95b6d76
           VIDI_TEST_OPERATIONS_POSTGRES_URL: postgres://vidi_operations_test:operations_test_password@127.0.0.1:${{ job.services.operations-postgres.ports['5432'] }}/operations_test
           VIDI_TEST_OPERATIONS_TIMESCALE_URL: postgres://vidi_operations_test:operations_test_password@127.0.0.1:${{ job.services.operations-postgres.ports['5432'] }}/operations_test
         run: |

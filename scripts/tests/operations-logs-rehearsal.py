@@ -21,8 +21,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix=project) as directory:
         root = Path(directory)
         source = root / "compose.json"
-        # The existing CI PostgreSQL service supplies this image. Override its
-        # entrypoint with a finite shell fixture; no database or volumes start.
+        # CI selects its already-loaded PostgreSQL/TimescaleDB service image.
+        # Override its entrypoint with a finite shell fixture; no database or volumes start.
         source.write_text(
             json.dumps(
                 {
