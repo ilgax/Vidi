@@ -13,7 +13,16 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture
 def fixture(tmp_path, monkeypatch):
-    units = tmp_path / "units"
+    class RootSystemdDirectory(type(tmp_path)):
+        def lstat(self):
+            info = super().lstat()
+            if self == units:
+                fields = list(info)
+                fields[4] = 0  # uid of the simulated systemd configuration directory
+                return os.stat_result(fields)
+            return info
+
+    units = RootSystemdDirectory(tmp_path / "units")
     units.mkdir()
     root = tmp_path / "runtime"
     root.mkdir()
@@ -38,6 +47,25 @@ def fixture(tmp_path, monkeypatch):
             path.write_bytes((timers.TEMPLATES / unit).read_bytes())
             path.chmod(0o644)
     monkeypatch.setattr(timers, "TEMPLATES", templates)
+    # systemctl is simulated below, including the root-owned files it manages.
+    # Keep the fixture usable by CI's unprivileged user without changing the
+    # production ownership checks or requiring permission changes on the host.
+    real_file_state = timers.file_state
+
+    def root_file_state(path):
+        assert path.is_relative_to(tmp_path)
+        value = real_file_state(path)
+        if value["kind"] == "file":
+            value["uid"] = 0
+        return value
+
+    def root_chown(descriptor, uid, gid):
+        assert (uid, gid) == (0, 0)
+        assert Path(os.readlink(f"/proc/self/fd/{descriptor}")).parent == units
+
+    monkeypatch.setattr(timers, "file_state", root_file_state)
+    monkeypatch.setattr(timers, "os", SimpleNamespace(**vars(os)))
+    monkeypatch.setattr(timers.os, "fchown", root_chown)
     loaded = {}
     calls = []
     fault = {"command": None}
@@ -106,6 +134,21 @@ def test_missing_units_repair_activates_only_the_reviewed_schedule(fixture):
         for command in calls
     )
     assert not any("verify" in name for name in loaded)
+
+
+def test_non_root_template_ownership_blocks_repair(fixture, monkeypatch):
+    manager, _, calls, _, _ = fixture
+    file_state = timers.file_state
+
+    def untrusted_template(path):
+        value = file_state(path)
+        if path.parent == timers.TEMPLATES and value["kind"] == "file":
+            value["uid"] = 1000
+        return value
+
+    monkeypatch.setattr(timers, "file_state", untrusted_template)
+    assert manager.inspect("vidi-backup.timer")["available"] is False
+    assert not calls
 
 
 @pytest.mark.parametrize("change", ["content", "mask", "mode", "override", "reload"])
