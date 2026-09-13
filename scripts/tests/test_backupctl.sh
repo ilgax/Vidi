@@ -151,7 +151,7 @@ if verification_report "$restore_dir" >/dev/null 2>&1; then fail 'verification r
 
 # Observe the actual partial schema state without interpreting missing metadata
 # as a completed migration. Failed queries must never look like an absent DB.
-# shellcheck disable=SC2329 # Called through initial_schema_state's query argument.
+# shellcheck disable=SC2317,SC2329 # Called through initial_schema_state's query argument.
 fixture_schema_query() {
     local sql=${!#}
     case "$sql" in
@@ -208,7 +208,7 @@ export POSTGRES_USER=fixture POSTGRES_DB=fixture NANOMDM_POSTGRES_DB=mdm POSTGRE
     create_physical_backup() { touch "$physical_ran"; }
     copy_recovery_files() { touch "$copied"; return 1; }
     if create_snapshot >/dev/null 2>&1; then fail 'accepted source metadata change'; fi
-    [ -f "$physical_ran" ] && [ ! -e "$copied" ] || fail 'schema drift reached secret copying'
+    if [ ! -f "$physical_ran" ] || [ -e "$copied" ]; then fail 'schema drift reached secret copying'; fi
     cleanup
     create_physical_backup() { return 1; }
     initial_schema_snapshot() { printf '{"state":"unchanged"}'; }
