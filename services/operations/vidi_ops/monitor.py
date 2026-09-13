@@ -9,6 +9,7 @@ import httpx
 
 from .contracts import canonical, digest
 from .health_projection import host_checks
+from .management_backup import backup_health
 
 
 def public_url(value, *, resolve=False):
@@ -81,6 +82,12 @@ class Monitor:
 
     def once(self):
         self.store.maintain()
+        backup = backup_health(self.store.path, self.store.clock())
+        self.record(
+            "system:management-backup",
+            "attention" if backup["issues"] else "healthy",
+            backup,
+        )
         for host in self.store.hosts():
             if not host["active"]:
                 self.record("host:" + host["id"], "retired", {"name": host["name"]})

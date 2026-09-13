@@ -51,7 +51,14 @@ def public_value(kind, value):
             valid = True
         elif kind == "algorithm":
             valid = value in {"HS256", "HS384", "HS512"}
-        elif kind in {"identifier", "label"}:
+        elif kind == "label":
+            valid = (
+                value == value.strip()
+                and len(value) <= 80
+                and value[0].isalnum()
+                and all(char.isalnum() or char in " ._-" for char in value)
+            )
+        elif kind == "identifier":
             valid = bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_. -]{0,127}", value))
         elif kind == "hostname":
             valid = valid_hostname(value)

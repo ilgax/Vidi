@@ -26,6 +26,8 @@ const fieldLabels: Record<string, [string, string]> = {
   DNS_DB_MAX_CONNS: ['DNS connections', 'DNS bağlantıları'],
   NANOMDM_DB_MAX_CONNS: ['NanoMDM connections', 'NanoMDM bağlantıları'],
   ACCESS_TOKEN_EXPIRE_MINUTES: ['Session duration in minutes', 'Oturum süresi (dakika)'],
+  RP_NAME: ['Passkey display name', 'Geçiş anahtarı görünen adı'],
+  DNS_UPSTREAM: ['Upstream DNS-over-HTTPS resolver', 'Üst DNS-over-HTTPS çözümleyicisi'],
   SCHOOL_TIMEZONE: ['School timezone', 'Okul saat dilimi'],
   EXPECTED_COUNTRY: ['Expected country', 'Beklenen ülke'],
   PLAY_INTEGRITY_REQUIRED: ['Require Play Integrity configuration', 'Play Integrity yapılandırmasını zorunlu kıl'],

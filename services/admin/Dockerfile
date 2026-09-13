@@ -1,4 +1,5 @@
 FROM python:3.12-slim
+LABEL io.vidi.configuration-preflight="v1"
 
 WORKDIR /app
 

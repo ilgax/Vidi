@@ -171,6 +171,9 @@ class WorkflowContractTests(TestCase):
             set(patterns),
             {
                 "services/admin/**",
+                "services/core/**",
+                "go.work",
+                "go.work.sum",
                 "pyproject.toml",
                 ".pre-commit-config.yaml",
                 "deploy/**",
@@ -187,13 +190,14 @@ class WorkflowContractTests(TestCase):
             "docker-compose.dev.yml",
             ".github/workflows/release.yml",
             "services/admin/app/main.py",
+            "services/core/internal/api/app_blocking.go",
+            "services/core/internal/api/student_transfer_application_test.go",
             "services/admin/tests/test_deployment_security.py",
             "services/admin/tests/test_workflow_contract.py",
         ):
             with self.subTest(path=path):
                 self.assertTrue(any(fnmatchcase(path, pattern) for pattern in patterns))
         for path in (
-            "services/core/main.go",
             "services/dns/main.go",
             "services/mdm/init-db.sh",
             "services/proxy/vidi.conf",

@@ -109,6 +109,9 @@ jobs:
               - 'services/mdm/**'
             admin:
               - 'services/admin/**'
+              - 'services/core/**'
+              - 'go.work'
+              - 'go.work.sum'
               - 'pyproject.toml'
               - '.pre-commit-config.yaml'
               - 'deploy/**'
@@ -425,10 +428,20 @@ jobs:
           python-version: '3.12'
       - name: Install dependencies and admin tooling
         run: python -m pip install -r requirements-dev.txt ruff==0.16.0 mypy sqlalchemy[mypy]
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: services/core/go.mod
+      - name: Build cross-service transfer acceptance probe
+        run: go -C ../core test -c -tags=integration -o "$RUNNER_TEMP/student-transfer-core-probe" ./internal/api
       - name: Test, lint, and typecheck Admin
         env:
           VIDI_TEST_POSTGRES_URL: postgres://vidi_test:vidi_test_password@127.0.0.1:${{ job.services.lifecycle-postgres.ports['5432'] }}/vidi_test
+          VIDI_TRANSFER_CORE_PROBE: ${{ runner.temp }}/student-transfer-core-probe
         run: |
+          (
+            cd ../core/internal/api
+            "$VIDI_TRANSFER_CORE_PROBE" -test.run='^Test(OwnershipGateSerializesAgainstTransferAndReusesConnection|QueuedWebsocketPayloadRechecksTransferredOwnership)$'
+          )
           python -m pytest tests/ -v --cov=app --cov-report=term
           ruff check .
           mypy app/
@@ -546,6 +559,8 @@ jobs:
           VIDI_TEST_OPERATIONS_POSTGRES_URL: postgres://vidi_operations_test:operations_test_password@127.0.0.1:${{ job.services.operations-postgres.ports['5432'] }}/operations_test
           VIDI_TEST_OPERATIONS_TIMESCALE_URL: postgres://vidi_operations_test:operations_test_password@127.0.0.1:${{ job.services.operations-postgres.ports['5432'] }}/operations_test
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends age
           python -m pip install -r services/operations/requirements.txt pytest==8.4.2 asyncpg==0.31.0
           python -m pytest services/operations/tests -q
           bash -n deploy/operations-lock.sh deploy/install-operations.sh

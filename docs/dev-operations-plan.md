@@ -1,6 +1,6 @@
 # Developer dashboard operations plan
 
-Status: implementation resumed after the user's requested 2026-09-12 checkpoint on
+Status: local implementation resumed after the scope reductions below and checkpoint `2deaac4` on
 `codex/dev-operations`. Repository baseline: `eac9304`; last refreshed from
 `origin/master` on 2026-09-13. The approved scope
 below remains the completion contract. Production hosts and external accounts
@@ -59,7 +59,90 @@ rollback execution. Release history and interrupted-deployment reconciliation
 remain in scope. Existing release-pipeline failure safeguards and management
 installer fallback remain part of their current infrastructure.
 
+Scope update, 2026-09-13: DNS category dataset visibility and additional automated
+setup/provisioning and management upgrades are excluded from this iteration.
+Do not add dataset version/update-review UI or expand installation and upgrade
+automation to satisfy completion. Preserve the existing dataset release pipeline,
+versioned installer and fallback. Initial setup remains a documented prerequisite.
+Protected management-state backups, documented manual recovery, validation of the
+existing runtime controls, student-transfer acceptance and the complete operating
+drill remain in scope. Earlier progress entries describing provisioning/upgrades as
+remaining work are superseded by this scope update.
+
+Further scope update, 2026-09-13: exclude the dashboard recovery-readiness checklist,
+downloadable recovery manifest/runbook and automated restoration of the management
+service. Keep protected management-state backups and a documented manual restore
+procedure for catastrophic failure. Freeze editable runtime controls at the 19
+already written: the six pool settings, session lifetime, passkey display name,
+DNS upstream resolver, school timezone/country, Play Integrity requirement, four
+DNS rate/burst limits, WebSocket connection limit and two error-reporting settings.
+Finish their validation and real-service consumption checks; do not add further
+optional settings. Existing read-only inventory and account recovery remain.
+The user explicitly requested resuming implementation within this reduced scope.
+
 ## Progress as of 2026-09-13
+
+The user requested publishing the current checkpoint to existing draft PR #40
+and fixing CI errors. This authorizes committing and pushing the current branch
+and running its verification workflow. It does not authorize merging or production
+deployment. The full application drill remains incomplete at this checkpoint.
+
+Student-transfer cross-service acceptance now passes 20 PostgreSQL cases plus
+two Core ownership/WebSocket integration checks. Actual Admin transfers from a
+developer or teacher are consumed by Android enrollment/check-in, iOS enrollment
+and compliance policy, teacher authorization, queued notifications and durable
+transfer reconciliation. Former-teacher purge preserves the transferred student
+and enrolled devices; pending notifications recheck ownership and settled messages
+are not replayed. The enrollment/transfer race exposed a token/student lock-order
+conflict: Android and iOS token consumption now take the same student advisory
+gate before locking a token and recheck expiry after waiting. The race cases pass
+for both platforms and both source roles. Core tests, vet and lint pass; the
+existing Admin CI job builds and runs the cross-service probe with PostgreSQL.
+These tests use local provider recorders and an accepted iOS identity fixture;
+physical devices, APNs and production credentials remain unverified.
+
+Current local milestone after `2deaac4`: the frozen 19 runtime controls now include
+passkey display name and HTTPS DNS resolver editing. General and pool writes run
+private candidate Compose and actual-image preflights before touching the live
+environment or saved recovery file. The preflight checks service ownership of
+requested values, matching school timezones, required Play Integrity inputs and
+a bounded real TLS/DNS response. It pins local image IDs, suppresses raw output,
+starts no application workers/migrations, and rejects configuration drift during
+validation. Saved-configuration recovery retains syntax-only compatibility with
+older images. The normal Admin/Core/DNS Dockerfiles built successfully; native
+Compose acceptance passed positive and rejected candidate cases with real images.
+This proves preflight behavior, while all-setting runtime consumption remains part
+of the full application drill.
+
+Protected management-state backups are implemented with daily systemd units,
+online SQLite snapshots, matching encryption-key validation, age-encrypted
+archives, bounded private workspace cleanup and 14-archive retention. Independent
+monitoring reports missing, failed or overdue backups without exposing secrets.
+The manual catastrophic restore procedure quarantines sessions, challenges,
+recovery codes, host identities, queued/running jobs and maintenance schedules.
+Native age acceptance restored actual concurrently written SQLite state and verified
+new login, preserved secrets and rejection of pre-loss authorization. Automated
+restoration and dashboard recovery checklist/export remain excluded.
+
+Validation: 420 Linux Operations tests pass with seven optional integration skips,
+plus 16 bundle/shared-lock checks and five native Ubuntu systemd validation cases.
+The relevant skipped Timescale policy cases were validated at the earlier policy
+milestone; they were not rerun in this PostgreSQL-only image. The dashboard passes
+343 tests, service-worker syntax, Vue typecheck and production build. Admin lint
+and mypy pass; Core and DNS package/process tests and full vet pass. Compiled
+browser acceptance uses actual Operations authentication, virtual passkey, recovery
+codes, request admission and configuration parsing; deployment is simulated for
+that browser test. Unicode/HTTPS edits, frozen confirmation payload, cancellation,
+fresh inspection and management backup visibility pass in English desktop and
+Turkish mobile layouts, with screenshots visually checked.
+
+Remaining local acceptance covers the full real-application/independent-HTTPS operating drill,
+including all 19 settings and actual verifier-job inputs. Production initial setup,
+off-host management backup copies, offline key custody and physical device/passkey
+behavior remain explicitly unverified. This milestone is uncommitted and local;
+no further push or deployment was performed.
+
+The earlier published `2deaac4` checkpoint is described below.
 
 This checkpoint adds the manager and executor/verifier input inventory after
 the published `175d2a9` checkpoint. Configuration can inspect the manager without
@@ -75,8 +158,8 @@ job's consumed values from the executor environment or from file presence. Custo
 paths and unobserved job inputs remain unverified. The typed inventory describes
 owners, secrecy, dependencies, workflows and restart/next-job effects. Bounded file
 reads reject malformed JSON, duplicate definitions, symlinks and nonregular files;
-uncatalogued values and names are withheld. Full verifier consumption, provisioning
-and management backup/recovery acceptance remain open.
+uncatalogued values and names are withheld. Full verifier consumption and
+management backup/recovery acceptance remain open.
 
 The first full local run passes 402 Linux Operations tests with seven skips, plus
 16 bundle and shared-lock checks, and 343 dashboard tests with service-worker
@@ -87,8 +170,8 @@ are covered by the Linux run. Compiled browser acceptance passes actual local
 manager API and adapter inventory, no-host access, read-only requests without
 step-up, saved/loaded differences, secret masking and host isolation. English/light
 desktop and Turkish/dark mobile screenshots were visually inspected. This update
-extends draft PR #40. Remaining runtime controls,
-provisioning and complete operating acceptance are still open; nothing is deployed.
+extends draft PR #40. Remaining runtime controls, management backup/recovery and
+complete operating acceptance are still open; nothing is deployed.
 
 Database connection-budget controls are implemented locally. **Configuration >
 Database connection budget** reviews all six pool settings together, including
@@ -1078,9 +1161,8 @@ masked mount metadata remain. Domain/RP-origin changes require a separately
 reviewed migration that preserves passkeys and enrolled clients; do not make
 certificate-dependent origin migrations editable through generic settings.
 
-For DNS category updates, surface the existing pinned-manifest update workflow,
-review state and deployed dataset version. Apply new datasets through the verified
-image/release path, preserving size limits and review of unusually large changes.
+DNS category dataset visibility is excluded from this iteration. The existing
+pinned-manifest and verified image/release workflow remains in place.
 
 ### 5. Backup verification and recovery readiness
 
@@ -1096,11 +1178,13 @@ backup interval or retention contract requires explicit validation and contract
 updates; immutable R2 locks are not presented as freely editable cleanup controls.
 
 Keep in-place production restore outside routine Operations, consistent with
-the current backup contract. Show a recovery readiness checklist and export a
-non-secret recovery manifest/runbook. Run isolated replacement-host rehearsals
-from the independent interface. Actual destructive restore or replacement-host
-cutover remains the catastrophic recovery path and requires explicit snapshot,
-target, data-loss interval and cutover approval.
+the current backup contract. Recovery-readiness checklist UI and downloadable
+recovery manifest/runbook are excluded. Keep recovery procedures in documentation
+and run the existing isolated verification flow from the independent interface.
+Actual destructive restore or replacement-host cutover remains the catastrophic
+recovery path and requires explicit snapshot, target, data-loss interval and
+cutover approval. Management-service restoration uses the documented manual
+procedure and protected backups; automated management restoration is excluded.
 
 ## Delivery sequence and acceptance gates
 
@@ -1112,8 +1196,8 @@ target, data-loss interval and cutover approval.
 | 3 | Guarded service/timer actions, shared serialization, backup adapter | Concurrent requests do not duplicate execution; executor/network failures reconcile; a recoverable service outage is fixed without a terminal |
 | 4 | Host release/bundle history and interrupted deployment reconciliation; dashboard rollback excluded | Rehearsed failed deploy and recovery preserve data, required schema/keys and Android metadata; host progress survives loss of the main panel without GitHub integration |
 | 5 | Typed configuration and developer account lifecycle; service-key and certificate changes excluded | Invalid changes fail before apply; previous usable state is recoverable; no secret readback; dashboard account changes survive restart |
-| 6 | Backup/verifier reporting and requests, scheduled host maintenance, dataset update visibility | Restore drill passes in isolation; planned reboot returns healthy; worker failures have dashboard recovery |
-| 7 | Migration of in-scope runbooks and end-to-end operations acceptance | Every in-scope recurring procedure maps to automation or a tested dashboard flow; exceptions include catastrophic recovery and the explicitly excluded provider, credential, certificate, runner and release rollback procedures |
+| 6 | Backup/verifier reporting and requests, scheduled host maintenance | Restore drill passes in isolation; planned reboot returns healthy; worker failures have dashboard recovery |
+| 7 | Migration of in-scope runbooks and end-to-end operations acceptance | Every in-scope recurring procedure maps to automation or a tested dashboard flow; exceptions include catastrophic recovery and the explicitly excluded provider, credential, certificate, runner, release rollback, dataset visibility and automated setup/upgrade procedures |
 
 Phases 1 and 2 establish the shared foundation. Mutations in phases 3 through 6
 depend on it; phase 7 is required before claiming the no-routine-SSH outcome.
@@ -1130,15 +1214,15 @@ systemd/Docker rehearsals on disposable hosts; Windows unit tests cannot establi
 that those operational flows work. Keep code checks, staging rehearsals and real
 production verification reported separately.
 
-## Provisioning and completion boundary
+## Initial setup and completion boundary
 
-The initial rollout must provision the management host, trusted host identities,
-executor services, recovery credentials, verifier reporting
-and independent notification route. Package this as versioned provisioning and
-upgrade automation, with a dashboard capability check showing what is absent.
-Do not make operators repeatedly install scripts or edit host files after setup.
-Management-service upgrades need independent rollback, so it cannot disable its
-only recovery mechanism during an update.
+Initial setup must configure the management host, trusted host identities,
+executor services, recovery credentials, verifier reporting and independent
+notification route using the documented installation procedure. Additional
+automated setup/provisioning and management-upgrade workflows are outside this
+iteration. Preserve the existing versioned installer, readiness checks and fallback.
+Protected management-state backups and a documented, locally rehearsed manual
+restore remain required. Automated management restoration is excluded.
 
 Before implementation, choose the management host/origin, infrastructure provider
 and independent notification destination. Those details are not available from
@@ -1151,7 +1235,9 @@ request and verify a backup, and reboot
 the host from the dashboard. Repeat critical recovery with the main panel down.
 No interactive server command may be needed for any of those scenarios.
 GitHub integration, service-credential replacement/rotation, certificate management,
-runner management and dashboard release rollback are outside this iteration's operating drill and
+runner management, dashboard release rollback, DNS category dataset visibility,
+automated setup/upgrades, recovery checklist/export UI, automated management
+restoration and additional optional runtime settings are outside this iteration's operating drill and
 no-routine-SSH claim until the user brings them back into scope.
 
 ## Repository evidence

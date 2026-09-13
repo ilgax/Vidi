@@ -5,10 +5,16 @@ import re
 import tempfile
 from decimal import Decimal
 from pathlib import Path
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from .configuration_catalog import CATALOG
-from .configuration_observation import catalog_inventory, file_value, read_file
+from .configuration_observation import (
+    catalog_inventory,
+    file_value,
+    public_value,
+    read_file,
+)
 from .contracts import digest
 
 FIELDS = {
@@ -19,6 +25,8 @@ FIELDS = {
     "DNS_DB_MAX_CONNS": ("integer", 1, 20, "DNS connections"),
     "NANOMDM_DB_MAX_CONNS": ("integer", 1, 20, "NanoMDM connections"),
     "ACCESS_TOKEN_EXPIRE_MINUTES": ("integer", 5, 10080, "Session duration in minutes"),
+    "RP_NAME": ("label", 1, 80, "Passkey display name"),
+    "DNS_UPSTREAM": ("doh_url", 0, 0, "Upstream DNS-over-HTTPS resolver"),
     "SCHOOL_TIMEZONE": ("timezone", 0, 0, "School timezone"),
     "EXPECTED_COUNTRY": ("country", 0, 0, "Expected country"),
     "PLAY_INTEGRITY_REQUIRED": (
@@ -50,9 +58,16 @@ def validate_changes(changes):
         kind, minimum, maximum, _ = FIELDS[key]
         if (
             not isinstance(value, str)
-            or len(value) > 100
-            or not re.fullmatch(r"[A-Za-z0-9_+./-]+", value)
+            or len(value) > (256 if kind == "doh_url" else 100)
         ):
+            raise ValueError("Invalid setting value")
+        if kind == "label":
+            if not 1 <= len(value) <= 80 or public_value("label", value) is None:
+                raise ValueError("Use a display name of 1 to 80 letters, numbers, spaces, periods, hyphens or underscores")
+        elif kind == "doh_url":
+            if public_value("url", value) is None or urlsplit(value).scheme != "https" or not re.fullmatch(r"https://[A-Za-z0-9._:/-]+", value):
+                raise ValueError("Use an HTTPS resolver URL without credentials, query parameters or fragments")
+        elif not re.fullmatch(r"[A-Za-z0-9_+./-]+", value):
             raise ValueError("Invalid setting value")
         if kind == "integer" and (
             not value.isdecimal() or not minimum <= int(value) <= maximum
@@ -115,13 +130,16 @@ def stage(path: Path, changes):
     entries = read_file(original.decode())
     lines = original.decode().splitlines()
     for key, value in changes.items():
+        # Labels can contain spaces. Single quotes have literal semantics in
+        # both Compose dotenv and shell; validation excludes quote characters.
+        encoded = "'" + value + "'" if FIELDS[key][0] in {"label", "doh_url"} else value
         entry = entries.get(key)
         if entry is None:
-            lines.append(key + "=" + value)
+            lines.append(key + "=" + encoded)
         elif entry["status"] in {"duplicate", "unresolved"}:
             raise ValueError("Ambiguous setting in runtime configuration; restore a known configuration")
         else:
-            lines[entry["line"]] = key + "=" + value
+            lines[entry["line"]] = key + "=" + encoded
     return original, ("\n".join(lines) + "\n").encode()
 
 

@@ -54,6 +54,10 @@ rm -f .deploy/recovery-required
 
     class InterruptAfterFailure(Runner):
         def run(self, argv, **kwargs):
+            if "vidi_ops.configuration_preflight" in argv:
+                # This fixture covers bundle recovery and inherited locks;
+                # candidate service execution has its own native rehearsal.
+                return 0, "candidate-configuration-valid-v1"
             if argv[0] == "docker":
                 assert argv[-2:] == ["config", "--quiet"]
                 return 0, ""

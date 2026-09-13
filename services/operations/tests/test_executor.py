@@ -142,6 +142,8 @@ def test_interrupted_configuration_apply_has_an_explicit_validated_recovery(tmp_
     class FakeRunner:
         def run(self, arguments, **_kwargs):
             commands.append(arguments)
+            if "vidi_ops.configuration_preflight" in arguments:
+                return 0, "candidate-configuration-valid-v1"
             if arguments[0] == "bash" and failure[0]:
                 raise OSError("simulated interruption")
             return 0, "healthy"
@@ -166,5 +168,5 @@ def test_interrupted_configuration_apply_has_an_explicit_validated_recovery(tmp_
     failure[0] = False
     result = adapter.execute("restore_configuration", {}, adapter.revision())
     assert result["exit_code"] == 0 and environment.read_bytes() == original
-    assert commands[-2][-2:] == ["config", "--quiet"]
+    assert commands[-2][2] == "vidi_ops.configuration_preflight"
     assert commands[-1] == ["bash", "deploy/production/deploy.sh", "v1.4.2"]

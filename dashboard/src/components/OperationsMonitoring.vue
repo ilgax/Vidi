@@ -4,9 +4,10 @@
     <p class="text-sm text-slate-500">{{ copy.help }}</p>
     <p v-if="error" role="alert" class="text-rose-600 dark:text-rose-400">{{ error }}</p>
     <div v-for="item in health" :key="item.id" class="border-b border-slate-200 dark:border-slate-700 pb-3">
-      <div class="flex flex-wrap justify-between gap-2"><strong>{{ item.details.name }}</strong><span>{{ state(item) }}</span></div>
+      <div class="flex flex-wrap justify-between gap-2"><strong>{{ item.id === 'system:management-backup' ? backupCopy.name : item.details.name }}</strong><span>{{ state(item) }}</span></div>
       <p v-for="issue in item.details.issues" :key="issue" class="text-sm">{{ issueLabel(issue) }}</p>
       <p v-if="item.details.failure" class="text-sm">{{ copy.probeFailed }}</p><p v-if="item.details.http_status" class="text-sm">HTTP {{ item.details.http_status }}</p>
+      <p v-if="item.id === 'system:management-backup'" class="text-sm text-slate-500">{{ backupCopy.success }}: {{ date(item.details.last_success_at ?? null) }}. {{ backupCopy.boundary }}</p>
       <p class="text-xs text-slate-500">{{ date(item.observed) }}<span v-if="item.notified_status"> · {{ copy.accepted }}: {{ date(item.notified) }}</span></p>
     </div>
     <p v-if="!health.length" class="text-slate-500">{{ copy.empty }}</p>
@@ -28,8 +29,15 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { operationsApi as api, operationsError } from '../operations'
 defineProps<{ elevated: boolean }>()
-type Health = { id: string; status: string; observed: number; notified: number | null; notified_status: string | null; details: { name: string; issues?: string[]; failure?: string; http_status?: number } }
+type Health = { id: string; status: string; observed: number; notified: number | null; notified_status: string | null; details: { name: string; issues?: string[]; failure?: string; http_status?: number; last_success_at?: number | null } }
 const { locale } = useI18n()
+const backupCopy = computed(() => locale.value === 'tr' ? {
+  name: 'Yönetim durumu yedeği', success: 'Son şifreli yedek',
+  boundary: 'Bu kayıt yerel arşivin oluşturulduğunu gösterir. Sunucu dışı kopyayı ve elle geri yüklemeyi ayrı doğrulayın.',
+} : {
+  name: 'Management-state backup', success: 'Last encrypted backup',
+  boundary: 'This receipt confirms local archive creation. Verify the off-host copy and manual restore separately.',
+})
 const endpointExample = 'https://panel.example.com/api/health'
 const probes = ref<{ name: string; url: string }[]>([]), health = ref<Health[]>([])
 const webhook = ref(''), webhookConfigured = ref(false), busy = ref(false), error = ref(''), saved = ref(false), now = ref(Date.now() / 1000)
@@ -47,6 +55,9 @@ function issueLabel(issue: string) {
     backup_verification_failed: tr ? 'Son geri yükleme testi başarısız' : 'Latest restore test failed',
     backup_verification_interrupted: tr ? 'Geri yükleme testi süreyi aştı; sonuç belirsiz' : 'Restore test exceeded its time limit; outcome unknown',
     backup_verification_stale: tr ? 'Başarılı haftalık geri yükleme doğrulaması güncel değil' : 'Successful weekly restore verification is overdue',
+    management_backup_unavailable: tr ? 'Yönetim yedeği kaydı alınamıyor; ilk yedekleme kurulumunu kontrol edin' : 'Management backup receipt unavailable; check initial backup setup',
+    management_backup_failed: tr ? 'Son yönetim yedeklemesi başarısız' : 'Latest management backup failed',
+    management_backup_stale: tr ? 'Son 36 saatte başarılı yönetim yedeği yok' : 'No successful management backup in the last 36 hours',
   }
   return (labels[code ?? ''] ?? code) + (target ? ': ' + target : '')
 }

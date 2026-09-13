@@ -8,6 +8,7 @@ RUN go run ./cmd/category-index -manifest data/manifest.json -output /tmp/catego
 RUN CGO_ENABLED=0 go build -o dns-proxy .
 
 FROM alpine:3.22
+LABEL io.vidi.configuration-preflight="v1"
 RUN apk add --no-cache ca-certificates
 WORKDIR /app
 COPY --from=builder /app/dns-proxy .

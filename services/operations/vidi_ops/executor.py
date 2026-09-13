@@ -17,6 +17,7 @@ import httpx
 
 from . import (
     VERSION,
+    configuration_preflight,
     database,
     database_policies,
     health_projection,
@@ -491,25 +492,17 @@ class Adapter:
                 if action == "restore_configuration":
                     candidate = (self.state / "previous.env").read_bytes()
                     before_restore = (self.root / ".env").read_bytes()
+                    configuration_preflight.validate_candidate(self, candidate)
                     atomic_write(self.state / "before-restore.env", before_restore)
                     atomic_write(self.root / ".env", candidate)
-                    code, _ = run(self.compose("config", "--quiet"))
-                    if code:
-                        atomic_write(self.root / ".env", before_restore)
-                        raise ValueError(
-                            "Saved configuration is invalid; original file retained"
-                        )
                 if action in {"apply_configuration", "apply_pool_budget"}:
                     previous, candidate = stage(
                         self.root / ".env", arguments["changes"]
                     )
+                    configuration_preflight.validate_candidate(self, candidate, arguments["changes"])
                     # Retain protected recovery material before changing runtime values.
                     atomic_write(self.state / "previous.env", previous)
                     atomic_write(self.root / ".env", candidate)
-                    code, _ = run(self.compose("config", "--quiet"))
-                    if code:
-                        atomic_write(self.root / ".env", previous)
-                        raise ValueError("Candidate Compose configuration is invalid")
                 code, output = run(command)
                 if code and previous is not None:
                     atomic_write(self.root / ".env", previous)

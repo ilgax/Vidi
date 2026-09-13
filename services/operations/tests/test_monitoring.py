@@ -12,6 +12,16 @@ from vidi_ops.vault import Vault
 def test_independent_outage_notifications_recover_without_repeating(tmp_path):
     clock = [100000.0]
     store = Store(tmp_path / "ops.sqlite", clock=lambda: clock[0])
+    (tmp_path / "ops.backup.json").write_text(
+        json.dumps(
+            {
+                "format": 1,
+                "status": "succeeded",
+                "attempted_at": clock[0],
+                "last_success_at": clock[0],
+            }
+        )
+    )
     vault = Vault(store)
     vault.put(
         "public_probes",
@@ -78,6 +88,53 @@ def test_observation_schema_and_nested_redaction_do_not_leak_credentials():
     ):
         with pytest.raises(ValueError):
             validate_probes(probes)
+
+
+def test_management_backup_notifications_preserve_last_success_and_debounce(tmp_path):
+    clock, sent = [200000.0], []
+    store = Store(tmp_path / "ops.sqlite", clock=lambda: clock[0])
+    vault = Vault(store)
+    vault.put("outage_webhook", "https://notify.example.test/backup", "dev")
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(204)
+
+    monitor = Monitor(
+        store,
+        vault,
+        httpx.Client(transport=httpx.MockTransport(handler)),
+        resolve=False,
+    )
+    try:
+        monitor.once()
+        assert not sent
+        clock[0] += 61
+        monitor.once()
+        assert sent[0]["details"]["issues"] == ["management_backup_unavailable"]
+        for _ in range(2):
+            clock[0] += 300
+            monitor.once()
+        assert len(sent) == 1
+        (tmp_path / "ops.backup.json").write_text(
+            json.dumps(
+                {
+                    "format": 1,
+                    "status": "succeeded",
+                    "attempted_at": clock[0],
+                    "last_success_at": clock[0],
+                    "private-field": "must-not-export",
+                }
+            )
+        )
+        monitor.once()
+        clock[0] += 301
+        monitor.once()
+        assert [event["status"] for event in sent] == ["attention", "healthy"]
+        assert sent[-1]["details"]["last_success_at"] == clock[0] - 301
+        assert "must-not-export" not in json.dumps(sent)
+    finally:
+        monitor.close()
 
 
 @pytest.mark.parametrize(

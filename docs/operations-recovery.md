@@ -106,6 +106,11 @@ failed coordination configuration restores the prior contents, ownership and mod
 of its files; unrelated systemd overrides remain untouched.
 
 The initial installation still needs independent TLS and monitoring configuration.
+Additional automated setup and management-upgrade workflows are outside this
+iteration; the existing installer and fallback remain available. DNS category
+dataset visibility is also excluded. Protected management-state backups and
+documented manual disaster recovery remain in scope. Automated management restore
+and dashboard recovery checklist/export are excluded.
 Do not claim the no-routine-server-login outcome until the plan's complete operating
 and management-recovery drills have passed.
 
@@ -139,8 +144,151 @@ verified session. Revoke lost passkeys and generate/test replacement offline cod
 as needed. A password change also revokes existing Operations sessions.
 
 If both the passkeys and all offline codes are lost, access recovery belongs to
-the explicitly catastrophic management-host recovery procedure. Management-state
-backup/restore and upgrade drills remain an outstanding implementation milestone.
+the catastrophic management-host recovery procedure below. Automated management
+restoration is outside this iteration.
+
+## Protect management state
+
+The management database contains Operations accounts, passkeys, recovery-code
+hashes, host identities, the operation journal, monitoring state and schedules.
+Its matching `.key` decrypts the notification endpoint and other private management
+values. Back up the database, key and `/etc/vidi/operations.env` together. Production
+PostgreSQL backups do not include this state.
+
+During initial setup, install `age` on the management host using Ubuntu's package
+manager. On a separate trusted workstation, generate a recovery identity and its
+public recipient:
+
+```bash
+age-keygen -o vidi-operations-recovery.agekey
+age-keygen -y vidi-operations-recovery.agekey > operations-backup.recipient
+```
+
+Keep the private `.agekey` offline, separate from both the management host and the
+backup storage. Transfer only `operations-backup.recipient` to the manager. Install
+it at `/etc/vidi/operations-backup.recipient`, owned by root, mode 0644. The current
+backup accepts one native age recipient. Keep the matching recovery identity for
+as long as any encrypted archive needs it.
+
+From the reviewed source checkout on the management host:
+
+```bash
+sudo install -m 0644 deploy/systemd/vidi-operations-backup.service /etc/systemd/system/
+sudo install -m 0644 deploy/systemd/vidi-operations-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl start vidi-operations-backup.service
+sudo systemctl enable --now vidi-operations-backup.timer
+```
+
+The fixed job reads `OPS_DATABASE` from the existing management environment. Its
+default is `/var/lib/vidi-operations/operations.sqlite`. A custom state location
+requires a matching reviewed `ReadWritePaths` override in the unit. The backup job
+runs with no network access. It takes an online SQLite snapshot, including committed
+WAL transactions, verifies integrity and the database/key pair, then streams three
+fixed archive members through age encryption. It does not stop the manager.
+
+Completed archives are published atomically under
+`/var/lib/vidi-operations-backups`, with directory mode 0700 and file mode 0600.
+The most recent completed archive and 13 earlier archives are retained. Daily
+backups run at 03:30 UTC with up to 15 minutes of jitter and catch up after downtime.
+The job requires 1.25 GiB of free space and limits the database snapshot to 512 MiB.
+Failed encryption retains previous archives. Interrupted private snapshot files
+are removed on the next run only when they match the job's known workspace shape.
+
+**Independent monitoring** shows the last successful archive creation. A failed
+attempt, missing/invalid receipt or absence of success for 36 hours needs attention
+and uses the existing debounced outage notifications. This receipt does not prove
+an off-host copy or a successful restore. A completely failed management host still
+needs external monitoring.
+
+Configure your existing backup provider to copy completed `operations-*.tar.gz.age`
+files to independent storage, with its own retention and failure notifications.
+Exclude `.backup.lock` and `.snapshot-*`. Keep the public recipient, reviewed
+installation version, HTTPS origin/RP ID, executor locations and these instructions
+with the disaster-recovery records. Local archives alone cannot recover host loss.
+Rehearse a restore from the off-host copy and offline identity before relying on it.
+
+## Manually restore a lost management host
+
+Use this procedure only for catastrophic management-state loss. The archive restores
+account and authorization state as of its snapshot time; it cannot establish what
+happened on production afterward. If compromise is suspected, first review which
+accounts, passkeys, host identities and notification endpoints must be replaced.
+Restore only an archive from your trusted backup store. Possession of an age public
+recipient lets anyone encrypt a file; encryption alone does not identify its author.
+
+1. Fence the old manager so it cannot return and issue work. Stop the replacement
+   `vidi-operations.service` and its backup timer. Stop
+   `vidi-operations-executor.service` on every managed host while reconciling; this
+   does not prove a previously started deployment or maintenance job has stopped.
+   Preserve each host's runtime recovery files and inspect any open operation.
+2. Install the recorded, reviewed management version on a clean replacement host.
+   Preserve the original independent HTTPS origin and RP ID so retained passkeys
+   can authenticate. Keep the listener inaccessible externally until the following
+   checks and credential review finish. Do not bootstrap a new account into the
+   restored database or combine it with existing SQLite WAL/SHM files.
+3. In an owner-only temporary directory on a trusted recovery machine, decrypt the
+   selected archive using the offline identity:
+
+   ```bash
+   umask 077
+   age --decrypt --identity /secure/vidi-operations-recovery.agekey \
+     --output management.tar.gz /trusted-backups/SELECTED.tar.gz.age
+   tar -tvzf management.tar.gz
+   ```
+
+   Require exactly `operations.sqlite`, `operations.key` and `operations.env`, all
+   regular files with mode 0600, without links, extra entries or path components.
+   Extract only those files into the private directory after checking the listing.
+   Check `PRAGMA quick_check` returns only `ok` and `PRAGMA foreign_key_check` returns
+   no rows using `sqlite3 operations.sqlite`. Preserve an untouched encrypted archive
+   before editing the extracted copy.
+4. With the manager still stopped, quarantine saved access and work in the extracted
+   SQLite copy. Run these statements as one transaction:
+
+   ```sql
+   BEGIN IMMEDIATE;
+   DELETE FROM sessions;
+   DELETE FROM recovery_sessions;
+   DELETE FROM challenges;
+   UPDATE recovery_codes SET active=0;
+   UPDATE hosts SET active=0;
+   UPDATE operations SET status='unknown' WHERE status IN ('queued','running');
+   DELETE FROM maintenance_schedules;
+   UPDATE maintenance_runs SET phase='attention',reason='manual_management_restore'
+     WHERE phase NOT IN ('succeeded','skipped','attention');
+   COMMIT;
+   ```
+
+   Retain the operation and audit history. Unknown operations require inspection
+   of the actual host before reconciliation; do not requeue them from the backup.
+   Review retained accounts and passkeys for revocations made after the snapshot.
+   If both account authentication methods were lost, an authorized administrator
+   must reset the account locally before reconnecting; the backup is not an
+   authentication bypass.
+5. Install the database and matching key into the configured, clean state directory,
+   owned by `vidi-operations`, mode 0600. Install `operations.env` as root with group
+   `vidi-operations`, mode 0640, and verify its recorded origin, state and installation
+   paths. Never generate a replacement `.key` for restored ciphertext. Do not copy
+   a backup success receipt from the old host.
+6. Start only the management service. Verify sign-in, a retained passkey and secret
+   decryption, then replace and test offline recovery codes. Old sessions, challenges,
+   codes and host tokens must fail. Keep external notifications disabled until the
+   restored destination has been reviewed. Register fresh host identities and
+   replace the corresponding executor files; retain the old inactive host records
+   as journal history. Reconnect one executor at a time, inspect its actual state
+   and reconcile open work before enabling any new operation. Review and recreate
+   maintenance schedules explicitly.
+7. Verify independent HTTPS access and notifications, reinstall the public age
+   recipient and backup units, create a new backup, and check the off-host copy.
+   Remove the decrypted archive, extracted files and private identity from the
+   recovery machine according to its storage protection procedure.
+
+Local acceptance uses native age encryption, a concurrent SQLite writer and manual
+restoration into a separate directory. It verifies preserved secrets, fresh login,
+rejected old sessions/recovery codes/host identities, quarantined jobs and removed
+schedules. That test does not establish the production off-host copy, its offline
+key custody, retained physical passkeys or the replacement host's HTTPS setup.
 
 ## Resolve a request with a missing response
 
@@ -667,7 +815,7 @@ Search by setting name or service, or filter by area. The inventory separates:
 - Secret presence and fixed mount metadata, without secret or host-path readback.
 
 A stopped container or failed Docker lookup is not an unset value. Refresh after
-a configuration/release change; stale inspections are labelled. Eleven editable
+a configuration/release change; stale inspections are labelled. Thirteen editable
 runtime settings are under **Edit runtime settings** and use the existing review,
 deployment, health-check and previous-configuration recovery gates. The six database
 pool limits use **Database connection budget** and its dedicated review above.
@@ -675,6 +823,30 @@ Other entries identify their required workflow. Dedicated provider replacement a
 service-key rotation, certificate management and runner management are excluded
 for this iteration. Existing account/password/passkey recovery remains available. Public
 frontend build inputs stay in the existing release pipeline.
+
+The 13 controls include the passkey display name and upstream DNS-over-HTTPS
+resolver. The display name accepts 1 to 80 letters, numbers, spaces, periods,
+hyphens or underscores; it does not change the passkey RP ID or origin. Resolver
+addresses must use HTTPS without credentials, query parameters or fragments.
+
+Before either general settings or pool limits replace the live file, the executor
+resolves a private candidate through the actual Compose files, verifies requested
+values reach their owning services, and runs preflight modes in the installed
+Admin, Core and DNS images. The images must expose the `v1` configuration-preflight
+contract; upgrade to the corresponding application release before using these new
+write paths. Custom service commands and conflicting Compose overrides require a
+separate reviewed procedure. Preflight containers use pinned local image IDs, start
+no dependencies or application workers, and do not run database migrations.
+
+The checks reject disagreeing Admin/Core school timezones, missing required Play
+Integrity configuration and invalid HTTPS DNS responses. The DNS check sends a
+bounded root NS query to the candidate resolver and verifies TLS, HTTP and DNS
+response structure. A successful configuration check does not prove external
+provider credentials are accepted. Raw candidate values and error output remain
+private. Failed preflight or configuration drift retains the live file and existing
+recovery material; a successful preflight continues through the existing gated
+deployment. Restoring the saved configuration uses syntax validation so recovery
+remains possible with older application images.
 
 The opt-in Docker inventory acceptance test uses only disposable labelled
 containers and fake material. Build `vidi-operations-backup-test:local` using the
