@@ -22,7 +22,9 @@ def test_actual_settings_preflight_without_database_or_workers(
     env = {
         key: value
         for key, value in os.environ.items()
-        if key in {"SYSTEMROOT", "SystemRoot", "PATH", "TEMP", "TMP"}
+        # setup-python requires its own shared-library directory on Linux;
+        # preserve runtime plumbing while excluding application configuration.
+        if key in {"SYSTEMROOT", "SystemRoot", "PATH", "TEMP", "TMP", "LD_LIBRARY_PATH"}
     }
     env.update(
         {
