@@ -139,8 +139,17 @@ Turkish mobile layouts, with screenshots visually checked.
 Remaining local acceptance covers the full real-application/independent-HTTPS operating drill,
 including all 19 settings and actual verifier-job inputs. Production initial setup,
 off-host management backup copies, offline key custody and physical device/passkey
-behavior remain explicitly unverified. This milestone is uncommitted and local;
-no further push or deployment was performed.
+behavior remain explicitly unverified. This milestone was published in `6ea5d57`
+at the user's request, followed by CI fixes on the same branch. The full workflow
+passed Admin, Core, DNS, dashboard, Android and isolated systemd checks after
+preserving the subprocess Python library path and installing pinned age tools
+without sudo. Timer fixtures now simulate root ownership under an ordinary test
+user; 30 focused native timer/backup tests pass without root. The Admin image
+installs Debian's patched `perl-base` and enforces version `5.40.1-6+deb13u1` or
+newer; the actual image preflight passes. Final CI verification is in progress.
+The automatic PR workflow still uses master's older systemd command; a minimal
+compatible base-workflow patch is prepared, with permission to change master
+pending. No merge or production deployment was performed.
 
 The earlier published `2deaac4` checkpoint is described below.
 
