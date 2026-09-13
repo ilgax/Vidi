@@ -5,8 +5,10 @@ passkeys and offline recovery codes are independent of the application account
 and production PostgreSQL. Provision the management service and each host executor
 once using [operations.env.example](operations.env.example) and
 [operations-executor.json.example](operations-executor.json.example).
-The implementation is still in progress; [the operations plan](dev-operations-plan.md)
-records the remaining capabilities and acceptance work.
+Implementation and local acceptance for the reduced scope are complete; see
+[acceptance and production setup](operations-acceptance.md) for the evidence and
+remaining activation prerequisites. The [operations plan](dev-operations-plan.md)
+retains the approved scope and milestone history.
 
 ## Background-work alerts
 
@@ -503,8 +505,11 @@ image defaults remain unverified. The disposable
 `python scripts/tests/operations-pool-budget-rehearsal.py` exercises actual Compose,
 PostgreSQL capacity, invalid-value replacement, stale running settings and changed
 server rejection with synthetic application containers. It cleans up its own
-project, containers and volumes. Full application consumption is part of the
-complete operating drill.
+project, containers and volumes. The separate full-application acceptance drill
+also applied all six limits through the dashboard, checked actual Core/DNS startup
+limits, and saturated the running Admin/NanoMDM pools with twelve concurrent
+fixture requests. Both stopped at their reviewed ceilings, and Admin returned to
+its configured retained connection count afterward.
 
 ## Restart PostgreSQL with coordinated service recovery
 
@@ -588,8 +593,11 @@ bundle integrity, failure/replay handling, independent completion evidence and t
 authenticated browser flow. A native Ubuntu 24.04 VM also passed the managed
 reboot, signed physical backup, stopped-container persistence, generated initramfs
 selection, recovery of the same PostgreSQL container and exact replay without a
-second reboot. Its application writers were synthetic. The complete application
-and independent HTTPS management operating drill remains unfinished. Automatic
+second reboot. Its application writers were synthetic. A subsequent Ubuntu 24.04
+drill used the actual six-service application and independent HTTPS manager:
+fresh signed backup, confirmed reboot, automatic executor reconnection, ordered
+recovery and independent HTTPS checks all passed. Stable student/device data and
+seven configuration/key-file hashes matched afterward. Automatic
 scheduling uses the same workflow, as described below; see
 [Ubuntu's automatic-update procedure](https://ubuntu.com/server/docs/how-to/software/automatic-updates/).
 

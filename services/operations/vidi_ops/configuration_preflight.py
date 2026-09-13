@@ -19,6 +19,9 @@ from .pool_budget import bounded
 
 SUCCESS = "candidate-configuration-valid-v1"
 SERVICE_SUCCESS = "vidi-configuration-preflight-v1"
+# Pin the loaded Operations installation before a later current-version switch.
+# The child runs in the application directory, outside this Python package.
+LIBRARY_ROOT = str(Path(__file__).resolve().parent.parent)
 COMMANDS = {
     "admin": ("python", "-m", "app.configuration_preflight"),
     "core": ("/app/vidi-core", "--configuration-preflight"),
@@ -54,6 +57,7 @@ def validate_candidate(adapter, candidate, changes=None):
             ],
             timeout=240,
             stdout_only=True,
+            env=dict(os.environ, PYTHONPATH=LIBRARY_ROOT, PYTHONSAFEPATH="1"),
         )
     if code or output.strip() != SUCCESS:
         stage = output.strip()

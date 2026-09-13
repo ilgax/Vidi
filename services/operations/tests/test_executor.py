@@ -154,15 +154,15 @@ def test_interrupted_configuration_apply_has_an_explicit_validated_recovery(tmp_
     with pytest.raises(ValueError, match="changed"):
         adapter.execute(
             "apply_configuration",
-            {"changes": {"ACCESS_TOKEN_EXPIRE_MINUTES": "6"}},
+            {"changes": {"ACCESS_TOKEN_EXPIRE_MINUTES": "20160"}},
             "stale-revision",
         )
     assert environment.read_bytes() == original and not commands
     with pytest.raises(OSError):
         adapter.execute(
-            "apply_configuration", {"changes": {"ACCESS_TOKEN_EXPIRE_MINUTES": "6"}}, revision
+            "apply_configuration", {"changes": {"ACCESS_TOKEN_EXPIRE_MINUTES": "20160"}}, revision
         )
-    assert b"ACCESS_TOKEN_EXPIRE_MINUTES=6" in environment.read_bytes()
+    assert b"ACCESS_TOKEN_EXPIRE_MINUTES=20160" in environment.read_bytes()
     assert (adapter.state / "previous.env").read_bytes() == original
     assert "restore_configuration" in adapter.capabilities()
     failure[0] = False

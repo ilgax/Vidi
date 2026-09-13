@@ -15,8 +15,8 @@ class Record(BaseModel):
 
 
 class Schema(Record):
-    alembic: Metadata | None
-    nanomdm: Metadata | None
+    alembic: Metadata | None = None
+    nanomdm: Metadata | None = None
 
 
 class Report(Record):

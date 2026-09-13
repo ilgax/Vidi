@@ -74,7 +74,12 @@
               <p class="text-sm text-slate-500">{{ c.settingsHelp }}</p>
               <details><summary class="cursor-pointer text-sm">{{ c.editableSettings }} ({{ editableSettings.length }})</summary>
                 <form class="grid gap-3 sm:grid-cols-2 mt-3" @submit.prevent="applySettings">
-                  <label v-for="field in editableSettings" :key="field.key" class="block text-sm">{{ configurationFieldLabel(field.key, locale) }}<span class="block text-xs text-slate-500 break-all">{{ field.key }}</span><select v-if="field.type === 'boolean'" v-model="changes[field.key]" class="input mt-1 w-full"><option value="">{{ c.unchanged }} ({{ field.value ?? c.notSet }})</option><option value="true">{{ c.booleanTrue }}</option><option value="false">{{ c.booleanFalse }}</option></select><input v-else v-model="changes[field.key]" class="input mt-1 w-full" :inputmode="field.type === 'integer' ? 'numeric' : field.type === 'decimal' ? 'decimal' : 'text'" :placeholder="field.value ?? c.notSet" /></label>
+                  <label v-for="field in editableSettings" :key="field.key" class="block text-sm">
+                    {{ configurationFieldLabel(field.key, locale) }}<span class="block text-xs text-slate-500 break-all">{{ field.key }}</span>
+                    <select v-if="field.type === 'boolean'" v-model="changes[field.key]" class="input mt-1 w-full"><option value="">{{ c.unchanged }} ({{ field.value ?? c.notSet }})</option><option value="true">{{ c.booleanTrue }}</option><option value="false">{{ c.booleanFalse }}</option></select>
+                    <input v-else v-model="changes[field.key]" class="input mt-1 w-full" :inputmode="field.type === 'integer' ? 'numeric' : field.type === 'decimal' ? 'decimal' : 'text'" :placeholder="field.value ?? c.notSet" :aria-describedby="configurationFieldHelp(field.key, locale) ? `runtime-help-${field.key}` : undefined" />
+                    <span v-if="configurationFieldHelp(field.key, locale)" :id="`runtime-help-${field.key}`" class="block mt-1 text-xs text-slate-500">{{ configurationFieldHelp(field.key, locale) }}</span>
+                  </label>
                   <div class="sm:col-span-2"><button class="btn-primary" :disabled="!available('apply_configuration') || configuration.host_revision !== host.revision || !Object.values(changes).some(Boolean)">{{ c.apply }}</button></div>
                 </form>
               </details>
@@ -162,7 +167,7 @@ import HostMaintenance from '../components/HostMaintenance.vue'
 import MaintenanceSchedule from '../components/MaintenanceSchedule.vue'
 import SecurityUpdates from '../components/SecurityUpdates.vue'
 import {freshDatabaseInspection, type DatabaseInspection as DatabaseSnapshot} from '../databaseInspection'
-import {configurationFieldLabel} from '../configurationInventory'
+import {configurationFieldHelp, configurationFieldLabel} from '../configurationInventory'
 import {useTheme} from '../composables/useTheme'
 const {isDark, toggle: toggleTheme} = useTheme()
 const {locale} = useI18n()

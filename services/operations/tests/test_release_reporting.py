@@ -2,8 +2,11 @@ import json
 from contextlib import nullcontext
 
 import pytest
+from fastapi.testclient import TestClient
 from vidi_ops import release_reporting as reporting
 from vidi_ops.observations import clean_observation
+from vidi_ops.server import create_app
+from vidi_ops.store import Store
 
 
 @pytest.fixture
@@ -131,3 +134,67 @@ def test_backup_must_belong_to_the_same_attempt():
             reporting.Attempt.model_validate(
                 {**attempt(), "backup": {**backup, **changes}}
             )
+
+
+@pytest.mark.parametrize("commit", [None, "c" * 40])
+def test_first_install_report_reaches_manager_without_previous_release(
+    state, monkeypatch, commit
+):
+    previous = reporting.Bundle(identity="bootstrap-" + "b" * 64)
+    current = reporting.Bundle(identity="a" * 64, release="v1.4.2", commit=commit)
+    monkeypatch.setattr(
+        reporting,
+        "bundle",
+        lambda _state, name: current if name == "current-bundle" else previous,
+    )
+    first = {**attempt(), "previous_release": None, "commit": commit}
+    for name in ("bundle-attempt.json", "bundle-last-success.json"):
+        (state / name).write_text(json.dumps(first))
+    (state / "bundle-history").mkdir()
+    (state / "bundle-history" / "1.json").write_text(json.dumps(first))
+    releases = reporting.read_releases(state.parent)
+    assert releases["state"] == "idle"
+    observation = {
+        "executor_version": "1",
+        "observed_at": 120.0,
+        "disk": {"total": 100, "free": 50, "used": 50},
+        "releases": releases,
+    }
+    cleaned = clean_observation(observation)
+    assert clean_observation(cleaned) == cleaned
+    store = Store(state.parent / "ops.sqlite")
+    host = store.register_host("dev", "Production", "production")
+    with TestClient(create_app(store, "https://ops.example.test")) as client:
+        response = client.post(
+            f"/ops/api/hosts/{host['id']}/observation",
+            headers={"Authorization": f"Bearer {host['token']}"},
+            json={"revision": "initial", "observation": observation, "capabilities": []},
+        )
+    assert response.status_code == 200
+    saved = store.hosts()[0]
+    assert saved["online"]
+    assert saved["observation"]["releases"] == releases
+    for entry in (releases["latest"], releases["last_success"], *releases["history"]):
+        assert entry["status"] == "succeeded" and entry.get("previous_release") is None
+        assert entry["active_bundle"] == current.identity
+
+
+def test_backup_with_unknown_schema_metadata_survives_release_serialization():
+    backup = {
+        "format": 1,
+        "snapshot_key": "rolling/2026/09/vidi-test-sha256_" + "a" * 64 + ".tar.age",
+        "snapshot_created_at": "2026-09-11T00:00:00Z",
+        "completed_at": 105,
+        "release": "v1.4.1",
+        "schema": {"alembic": None, "nanomdm": None},
+        "physical_backup_checks": "passed",
+        "ciphertext_checks": "passed",
+        "signature_checks": "passed",
+    }
+    receipt = reporting.Attempt.model_validate({**attempt(), "backup": backup})
+    serialized = receipt.model_dump(by_alias=True, exclude_none=True)
+    assert reporting.Attempt.model_validate(serialized) == receipt
+    for field in ("physical_backup_checks", "ciphertext_checks", "signature_checks"):
+        missing = {key: value for key, value in backup.items() if key != field}
+        with pytest.raises(ValueError):
+            reporting.Attempt.model_validate({**attempt(), "backup": missing})

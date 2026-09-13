@@ -259,6 +259,9 @@ class WorkflowContractTests(TestCase):
         self.assertNotIn("deploy/**", backup)
         self.assertIn("deploy/production/**", operations)
         self.assertIn("scripts/tests/deploy-rollback-rehearsal.sh", operations)
+        self.assertIn("scripts/tests/initial-database-rehearsal.py", operations)
+        operations_check = _section(CI, "  operations-check:\n", "  backup-check:\n")
+        self.assertIn("python scripts/tests/initial-database-rehearsal.py", operations_check)
 
         backup_check = _section(CI, "  backup-check:\n", "  backup-lint:\n")
         self.assertIn("scripts/tests/backup-compose.yml up --build", backup_check)

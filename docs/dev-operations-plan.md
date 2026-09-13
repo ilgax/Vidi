@@ -1,10 +1,13 @@
 # Developer dashboard operations plan
 
-Status: local implementation resumed after the scope reductions below and checkpoint `2deaac4` on
-`codex/dev-operations`. Repository baseline: `eac9304`; last refreshed from
-`origin/master` on 2026-09-13. The approved scope
-below remains the completion contract. Production hosts and external accounts
-were not inspected; local implementation does not establish production readiness.
+Status: implementation and local acceptance for the reduced scope are complete
+on `codex/dev-operations`. This completion checkpoint updates draft PR #40. See
+[acceptance and production setup](operations-acceptance.md) for the final evidence,
+test-host restoration and activation prerequisites. Repository baseline:
+`cd1c5e0`; branch last refreshed
+from origin on 2026-09-13. Production readiness remains a separate setup and
+activation check. The entries below retain the scope decisions and earlier
+milestone history; their older remaining-work statements are superseded here.
 
 The initial checkpoint is commit `8e986ad`, published as draft PR #40 at the user's
 request. Implementation resumed on 2026-09-11. Continue on this branch without
@@ -146,10 +149,210 @@ preserving the subprocess Python library path and installing pinned age tools
 without sudo. Timer fixtures now simulate root ownership under an ordinary test
 user; 30 focused native timer/backup tests pass without root. The Admin image
 installs Debian's patched `perl-base` and enforces version `5.40.1-6+deb13u1` or
-newer; the actual image preflight passes. Final CI verification is in progress.
-The automatic PR workflow still uses master's older systemd command; a minimal
-compatible base-workflow patch is prepared, with permission to change master
-pending. No merge or production deployment was performed.
+newer; the actual image preflight passes. Full CI run `34753336917` passed all
+17 jobs, including all six application/backup image builds and critical-vulnerability
+scans. Its Operations suite passed 427 cases with one opt-in integration skip,
+16 bundle checks, shared-lock checks and all native Docker rehearsals. Native
+log acceptance now reuses the already loaded, pinned Timescale image.
+
+With explicit user approval, the systemd-only base-workflow compatibility fix
+was published on master as `cd1c5e0` and synchronized into this branch as `f3297f2`.
+The synchronized commit has the identical Git tree tested in the successful full
+run. Automatic PR run `34754169243` passed all 11 applicable checks; its six image
+jobs are skipped by PR policy and covered by the full run. GitGuardian passed the
+current head. Draft PR #40 was updated with these results. The feature PR was not
+merged and nothing was deployed. Subsequent goal work remains local.
+
+The preserved Ubuntu 24.04 guest has imported the real Admin/Core/DNS/NanoMDM/proxy,
+backup and Timescale artifacts. The patched Admin artifact was refreshed separately;
+its exact filesystem layers and patched Perl version were verified in the guest.
+The independent manager serves the actual dashboard/API over verified local HTTPS
+outside the guest. The real application has now initialized successfully and is
+connected to that manager through the actual authenticated executor. All six
+services report healthy, and a diagnostics request submitted from the compiled
+HTTPS dashboard completed successfully. The earlier synthetic stack and its
+disk/state remain intact. These local fixture releases are not published releases.
+
+The initial deployment exposed a first-install guard that mistook Timescale's
+extension-owned catalogs for application data. The local fix checks actual
+extension membership and dumpable configuration, including advanced sequences,
+while retaining rejection of user tables, background jobs and other databases.
+Twelve real Timescale/PostgreSQL cases pass, alongside 32 deployment rehearsals,
+16 bundle checks and 17 workflow contract tests. The corrected guard then passed
+the actual Ubuntu first deployment, migrations, capacity gate and service health
+checks. The existing Operations CI job now includes the native database rehearsal.
+
+The first executor connection also exposed omitted nullable release metadata:
+bootstrap bundles and initial attempts legitimately have no prior release. The
+local reporting fix accepts this absent metadata without relaxing bundle identity,
+successful outcome or backup evidence checks. Twenty-two focused reporting/API
+tests pass, including first-install observation admission and unknown historical
+schema metadata. The Linux Operations suite passes 424 tests with eight optional
+integration skips; the native database guard was separately tested above. The live
+manager now accepts the real executor's reports.
+
+A real dashboard-requested backup also completed, including physical PostgreSQL
+checks and encrypted upload to the local Minio fixture. With all six application
+services stopped, fresh independent login, host observations and the outage
+notification still worked. Recovery exposed a second deployment ordering issue:
+the script queried the live schema before starting stopped PostgreSQL. The local
+fix reads the revision after the existing database is healthy and before capacity,
+backup or writer cutover. All 35 deployment scenarios and 16 bundle checks pass,
+including stopped-database recovery and startup/schema-read failures. Native host
+lock contention now returns a busy failure before any command; its completed
+receipt cannot replay after the lock is released. The new immutable local fixture
+release `v9.9.2` then passed the complete repeated outage: all six application
+services stopped, fresh independent login and outage notification succeeded, and
+dashboard reconciliation restored service through schema, capacity, fresh backup,
+migration and health gates. Actual application HTTPS returned 200 and the independent
+monitor sent recovery notification. A concurrent backup worker first caused a
+safe busy rejection; a fresh reviewed request completed. The original unknown
+receipt remains in history and is now marked reconciled, without replaying it.
+
+Local HTTPS password login, virtual passkey registration and offline-code
+activation passed. Browser automation uses a local certificate pin; independent
+CA-chain and hostname checks also passed. Registry transport is restricted to
+verified imported image identities; deployment and recovery gates run unchanged.
+An offline code also restored the test account after loss of its virtual passkey;
+replacement registration succeeded through the dashboard without modifying stored
+authentication state directly. Six offline codes remain in the private fixture.
+At this recovery checkpoint, all 19 settings, actual verifier-job consumption,
+reboot and interrupted-release recovery still required real-service acceptance.
+These new fixes and acceptance results remain local and unpushed.
+
+The actual isolated verifier drill now passes. A fresh HTTPS dashboard request
+ran the standard verification unit on a separate Ubuntu 24.04 verifier with its
+own Docker daemon. It downloaded and decrypted the signed `v9.9.2` snapshot,
+started the restored Timescale database, checked application/NanoMDM schemas,
+critical tables and foreign-key state, and removed the disposable containers,
+volume and network. The job completed in 49 seconds. The dashboard displays the
+exact snapshot, both schema versions and successful receipt; its screenshot was
+visually checked. All three actual container executions used the expected image
+identities and configured inputs and exited successfully. A separate callback
+recorder received the verification success notification.
+
+The verifier's object identity can list/read only the backup prefix; attempted
+writes and deletes were denied, with the permission canary preserved and then
+cleaned up by the fixture administrator. Only the verifier received the decryption
+identity and read-only credentials; it has the public signature key and no private
+signing key. Secret mounts were read-only with the expected ownership/permissions.
+Transport fixtures use local object storage, HTTPS trust and previously verified
+image imports. This completes the actual verifier-job input and isolated-restore
+acceptance. The fixture's missing versioned schedule templates were then installed,
+and dashboard schedule repair restored the shipped service/timer definitions.
+The weekly timer is enabled and active with a recorded next run. A second real
+dashboard restore passed through that repaired service with no unit overrides;
+its positive receipt and disposable-resource cleanup were verified. All-setting
+runtime consumption, real-application reboot, interrupted-release recovery and
+the final production setup/acceptance audit remain open.
+
+Runtime acceptance found an ineffective session-duration range: Operations
+accepted 5–10080 minutes, while the existing authentication policy clamps issued
+sessions to at least seven days. New edits now accept 10080–43200 minutes
+(7–30 days), preserving the existing seven-day minimum and legacy configuration
+recovery. The dashboard explains the range and that it applies on session issuance
+or refresh; the configuration example now uses the actual seven-day default.
+The country control also explains its existing timezone-fallback semantics.
+Authentication issuance/refresh checks pass for 7, 14 and 30 days, while the legacy
+short-setting and forged-token protections remain covered. Nine focused Admin
+tests, 425 Linux Operations tests (eight optional skips), all 343 dashboard tests
+and the production build pass. English desktop and Turkish mobile forms were
+rendered with actual independent authentication and visually checked.
+
+The real application baseline confirms seven-day login expiry despite its legacy
+90-minute fixture setting, the current passkey name and Istanbul schedule default.
+A test student and schedule were created through authenticated APIs for preservation
+checks. Local DNS, telemetry and integrity provider fixtures are prepared. The first
+general-settings apply was rejected before mutation by a running backup worker;
+after that worker finished, a fresh dashboard inspection and reviewed request were
+submitted. The emulated guest became CPU-saturated and the apply failed. Its receipt
+confirms restoration of the previous configuration file, while service recovery
+failed and writers remained stopped. The failed receipt and recorded recovery target
+are retained. This does not establish successful application of the 13 general
+settings. Their consumption checks and the six pool controls remain pending.
+
+Five additional isolated checks pass using the actual Admin/Core images with
+network access disabled. Admin's normal configuration loader resolves TR without
+an explicit timezone to Istanbul, rejects GB without one, and accepts GB with
+London. Core's normal startup rejects missing Integrity credentials before
+database initialization when verification is required; optional verification
+allows database initialization. These checks establish the conditional controls,
+while end-to-end runtime requests remain part of the active application drill.
+
+The user supplied a native Ubuntu 24.04 CI runner and authorized temporary host
+testing in a new home directory. Exact validated image archives and a checked
+source-only package are staged there. Fresh test credentials and private keys
+have been generated on that host, and the actual Compose configuration validates.
+Only public CA/certificate files and a public encryption recipient cross the
+fixture boundary; backup signing setup still awaits image loading. A separate
+local HTTPS management interface has passed password,
+passkey and recovery-code setup. Runner exclusivity checks found Android CI and
+three release jobs depend on the heavy runner. The user approved a temporary
+Android-to-medium routing change and confirmed Heavy as the test VM. That CI-only
+change is published in `2340bc3`, with the same tree as the validated `fee00f9`.
+The 15 base and 17 feature workflow checks pass. After confirming Heavy was idle
+and two other online runners could accept Android, its runner service and cleanup
+timer were paused with their restoration state retained. The private host relay
+passes actual manager/provider TLS checks. Android CI passed on another medium
+runner in run `34766691413`. The real application initialized successfully through
+the existing bundle/deployment gates; all six services are healthy and its
+boot-enabled executor is connected. Browser baseline checks pass actual HTTPS
+login, seven-day session lifetime, passkey display name and default schedule
+timezone. The native 13-setting dashboard apply is the next acceptance step.
+Operations feature changes remain local and unpublished.
+
+The first native settings request failed during preflight before modifying the
+live environment. A read-only reproduction showed that the helper subprocess
+could not import the Operations package from the application working directory.
+The local fix supplies the loaded installation's library path and disables Python's
+implicit working-directory import path. A real subprocess regression checks both
+missing ambient `PYTHONPATH` and an application-directory package attempting to
+shadow the validator. All 21 focused Linux checks and the full 426-test Linux
+Operations suite pass, with eight optional integration skips. The fixed test
+executor retains its preceding version and durable receipts. A separate fixture
+firewall issue was then corrected with rules restricted to its private Docker
+networks and relay ports. The third reviewed dashboard request successfully
+applied all 13 general settings through the real deployment gates. Actual HTTPS
+requests now confirm the 14-day session, new passkey display name, preserved
+student, London schedule and Core school-day boundary, two-connection WebSocket
+limit, changed DNS resolver, and both authenticated and pre-authentication DNS
+rate/burst limits. The configured Integrity decoder reached the local provider
+recorder and handled its rejection; no external provider was contacted. Correlated
+Admin/Core/DNS transactions carry the selected telemetry environment and sample
+rate. Admin's actual settings loader also consumes the selected country.
+
+All six connection controls were subsequently reviewed and applied through the
+HTTPS dashboard, with a combined application budget of 13. The running Core
+process reports limits of four application and one MDM-reader connection; DNS
+reports two. Twelve concurrent requests saturated Admin and NanoMDM at three
+connections each while bounded fixture-only table locks held the requests. Admin
+then returned to its configured two retained connections and completed all twelve
+requests successfully. NanoMDM exercised only a nonexistent enrollment, without
+contacting APNs. Test locks were rolled back and all six services remained healthy.
+These checks complete runtime acceptance for the frozen 19 settings.
+
+The actual-application reboot drill passed through the independent HTTPS
+dashboard: verified fresh physical backup, orderly writer/database shutdown,
+changed boot identity, automatic executor reconnection, ordered application
+recovery and fresh independent HTTPS checks. All six services are healthy, the
+PostgreSQL container is preserved, and student/device records plus seven
+configuration/key-file hashes match the saved baseline. The independent manager
+remained available throughout the drill.
+
+Actual interrupted-release recovery also passed. A separate fixture deployment
+process was killed after its real Admin migration/health gate, leaving Core/MDM
+stopped, the preceding successful release unchanged and the new local target
+recorded. A fresh independent dashboard login and passkey review recovered that
+target. The original device credential works again; data and key hashes match,
+the original interrupted outcome remains in history, and the successful recovery
+links back to that attempt. No rollback or additional reboot was requested.
+The final scope/setup audit is recorded in the acceptance document. The test host's
+fixture integrations were removed, its original hosts/APT/firewall state was
+restored, and Heavy plus its cleanup timer are active/enabled again. Android's
+temporary routing was restored in `aebb311`, verified against the exact remote
+commit. The 15 base and 17 feature workflow contracts pass. Data and receipts
+remain retained. The user has authorized publishing the completed Operations
+changes and acceptance evidence to existing draft PR #40.
 
 The earlier published `2deaac4` checkpoint is described below.
 
@@ -894,11 +1097,10 @@ do not describe a provider-required approval as something Vidi can automate away
 | CI runners | Disk-pressure watchdog, safe cleanup, active-job interlock and incident ingestion | Dashboard runner management excluded; retain existing runner infrastructure |
 | Notifications | Alerts v2 and developer push; many system catalog entries lack producers | Wire supported signals with evidence; independent outage detection and delivery when production DB/Core/FCM cannot report |
 
-The metrics endpoint currently substitutes empty DNS counters after a failed
-upstream request. Replace this with an explicit unavailable/stale result before
-using those counters as operational health. The general Alerts guide also still
-lists database probes among unwired signals; reconcile that documentation with
-the newly added database capacity monitor.
+The metrics endpoint now reports unavailable DNS counters after failed or invalid
+upstream responses, and the dashboard displays that state explicitly. The Alerts
+guide identifies the implemented database, background-work and host-health
+producers separately from catalog entries that still lack evidence.
 
 ## Dashboard organization
 

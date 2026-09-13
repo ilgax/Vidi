@@ -259,7 +259,11 @@ class Adapter:
         if path.is_symlink():
             raise ValueError("Invalid operations lock")
         with path.open("a") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                # Admission has not reached a host command or changed host data.
+                raise ValueError("Another host operation is running; inspect and retry when idle") from exc
             owner = self.root / ".deploy/maintenance-owner"
             if self.role == "production" and (owner.exists() or owner.is_symlink()):
                 if (

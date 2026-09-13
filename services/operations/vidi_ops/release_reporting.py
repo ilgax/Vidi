@@ -19,8 +19,9 @@ Commit = Annotated[str, Field(pattern=r"^[a-f0-9]{40}$")]
 
 class Bundle(Record):
     identity: Identity
-    release: Release | None
-    commit: Commit | None
+    # Observation serialization omits unknown metadata, including bootstrap data.
+    release: Release | None = None
+    commit: Commit | None = None
 
 
 class Backup(Record):
@@ -45,9 +46,9 @@ class Backup(Record):
 
 class Attempt(Record):
     release: Release
-    commit: Commit | None
+    commit: Commit | None = None
     bundle: Identity
-    previous_release: Release | None
+    previous_release: Release | None = None
     started_at: float = Field(ge=0)
     status: Literal["activating", "deploying", "succeeded", "failed", "interrupted"]
     kind: Literal["deploy", "reconcile"] = "deploy"

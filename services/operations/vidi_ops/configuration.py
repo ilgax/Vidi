@@ -24,7 +24,9 @@ FIELDS = {
     "CORE_NANOMDM_DB_MAX_CONNS": ("integer", 1, 10, "Core MDM reader connections"),
     "DNS_DB_MAX_CONNS": ("integer", 1, 20, "DNS connections"),
     "NANOMDM_DB_MAX_CONNS": ("integer", 1, 20, "NanoMDM connections"),
-    "ACCESS_TOKEN_EXPIRE_MINUTES": ("integer", 5, 10080, "Session duration in minutes"),
+    # Authentication retains a seven-day minimum for legacy short settings.
+    # Offer only effective values, with a bounded thirty-day operator choice.
+    "ACCESS_TOKEN_EXPIRE_MINUTES": ("integer", 10080, 43200, "Session duration in minutes"),
     "RP_NAME": ("label", 1, 80, "Passkey display name"),
     "DNS_UPSTREAM": ("doh_url", 0, 0, "Upstream DNS-over-HTTPS resolver"),
     "SCHOOL_TIMEZONE": ("timezone", 0, 0, "School timezone"),

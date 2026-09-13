@@ -1,5 +1,7 @@
 import copy
 import json
+import os
+import sys
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,7 +9,33 @@ from types import SimpleNamespace
 import pytest
 from vidi_ops import configuration_preflight as preflight
 from vidi_ops.configuration import inventory, stage, validate_changes
-from vidi_ops.executor import Adapter
+from vidi_ops.executor import Adapter, Runner
+
+
+@pytest.mark.skipif(os.name != "posix", reason="uses an executable Docker stand-in")
+def test_candidate_subprocess_uses_installed_package_outside_runtime(tmp_path, monkeypatch):
+    runtime = tmp_path / "application"
+    runtime.mkdir()
+    (runtime / ".env").write_text("RP_NAME=Vidi\n")
+    # An application-directory package must not replace the installed validator.
+    shadow = runtime / "vidi_ops"
+    shadow.mkdir()
+    (shadow / "__init__.py").write_text("raise RuntimeError('wrong package')\n")
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    docker = commands / "docker"
+    docker.write_text(f"#!{sys.executable}\nprint('{{}}')\n")
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", str(commands) + os.pathsep + os.environ["PATH"])
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+    adapter = SimpleNamespace(
+        root=runtime, state=tmp_path, revision=lambda: "baseline", runner=Runner(runtime)
+    )
+    # Syntax-only recovery still launches the actual subprocess and package.
+    preflight.validate_candidate(adapter, b"RP_NAME=School\n")
+    assert (runtime / ".env").read_bytes() == b"RP_NAME=Vidi\n"
+    assert not list(tmp_path.glob("configuration-review-*"))
 
 
 def compose_config():
@@ -23,6 +51,22 @@ def compose_config():
             for name in ("admin", "core", "dns")
         }
     }
+
+
+def test_session_duration_only_accepts_effective_bounded_values(tmp_path):
+    path = tmp_path / ".env"
+    path.write_text("ACCESS_TOKEN_EXPIRE_MINUTES=120\n")
+    # Legacy configuration remains inspectable and recoverable. New changes
+    # cannot imply that authentication honors a value below its seven-day floor.
+    field = next(row for row in inventory(path)["settings"] if row["key"] == "ACCESS_TOKEN_EXPIRE_MINUTES")
+    assert field["value"] == "120"
+    for value in ("5", "120", "10079", "43201"):
+        with pytest.raises(ValueError):
+            stage(path, {"ACCESS_TOKEN_EXPIRE_MINUTES": value})
+        assert path.read_text() == "ACCESS_TOKEN_EXPIRE_MINUTES=120\n"
+    for value in ("10080", "20160", "43200"):
+        _, candidate = stage(path, {"ACCESS_TOKEN_EXPIRE_MINUTES": value})
+        assert candidate == f"ACCESS_TOKEN_EXPIRE_MINUTES={value}\n".encode()
 
 
 def test_display_name_and_resolver_roundtrip_without_dotenv_code(tmp_path):

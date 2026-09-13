@@ -42,3 +42,11 @@ const fieldLabels: Record<string, [string, string]> = {
 export function configurationFieldLabel(key: string, locale: string) {
   return fieldLabels[key]?.[locale === 'tr' ? 1 : 0] ?? key
 }
+
+const fieldHelp: Record<string, [string, string]> = {
+  ACCESS_TOKEN_EXPIRE_MINUTES: ['7–30 days (10080–43200 minutes). Applies to newly issued or refreshed sessions.', '7–30 gün (10080–43200 dakika). Yeni oluşturulan veya yenilenen oturumlara uygulanır.'],
+  EXPECTED_COUNTRY: ['Selects the default school timezone when no explicit timezone is set. TR defaults to Europe/Istanbul.', 'Açık bir saat dilimi ayarlanmadığında okulun varsayılan saat dilimini seçer. TR için varsayılan Europe/Istanbul olur.'],
+}
+export function configurationFieldHelp(key: string, locale: string) {
+  return fieldHelp[key]?.[locale === 'tr' ? 1 : 0] ?? ''
+}

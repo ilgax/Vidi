@@ -146,6 +146,7 @@ jobs:
               - 'services/dns/**/*.go'
               - 'scripts/tests/test_release_bundle.py'
               - 'scripts/tests/postgres-health-rehearsal.py'
+              - 'scripts/tests/initial-database-rehearsal.py'
               - 'scripts/tests/operations-lock-rehearsal.sh'
               - 'scripts/tests/operations-policy-rehearsal.py'
               - 'scripts/tests/operations-database-restart-rehearsal.py'
@@ -576,6 +577,7 @@ jobs:
           bash scripts/tests/operations-lock-rehearsal.sh
           python3 scripts/tests/test_release_bundle.py -v
           python scripts/tests/postgres-health-rehearsal.py
+          python scripts/tests/initial-database-rehearsal.py
           python scripts/tests/operations-logs-rehearsal.py
           python scripts/tests/operations-policy-rehearsal.py
           python scripts/tests/operations-database-restart-rehearsal.py

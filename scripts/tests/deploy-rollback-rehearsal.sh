@@ -76,7 +76,9 @@ case "$*" in
     fail_at pull
     touch "$s/pulled-$tag" ;;
   'exec -T postgres '*)
+    test -f "$s/postgres-running"
     if [[ "$*" == *'SELECT version_num'* ]]; then
+      fail_at revision
       cat "$s/db-revision"
     else
       cat >/dev/null
@@ -102,7 +104,9 @@ case "$*" in
   'up --no-deps --force-recreate --abort-on-container-exit --exit-code-from cert-init cert-init')
     fail_at cert
     touch "$s/cert-ready" ;;
-  'up -d --no-deps --no-recreate --pull never --wait --wait-timeout 180 postgres') ;;
+  'up -d --no-deps --no-recreate --pull never --wait --wait-timeout 180 postgres')
+    fail_at database-start
+    touch "$s/postgres-running" ;;
   'stop --timeout 30 core mdm')
     test -f "$s/capacity-ready"
     [[ ${REHEARSAL_EMPTY_DB:-} == true ]] || test -f "$s/backup-ready"
@@ -233,7 +237,7 @@ if recovery:
 sys.exit(code)
 PY
 
-for scenario in success repeat config pull preflight capacity cert unmarked-target \
+for scenario in success stopped-database database-start revision repeat config pull preflight capacity cert unmarked-target \
   backup backup-exit backup-report backup-schema backup-stale missing-release \
   bundle-admin bundle-stack bundle-tampered bundle-recover bundle-recovery-failed \
   admin mdm-init mdm core stack persistent-init rollback-admin \
@@ -250,6 +254,10 @@ for scenario in success repeat config pull preflight capacity cert unmarked-targ
   printf 'stale-persisted-revision\n' >"$repo_dir/.deploy/db-revision"
   printf 'VIDI_IMAGE_TAG=1.2.3\n' >"$repo_dir/.deploy/image-tag.env"
   printf 'oldrev\n' >"$state/db-revision"
+  touch "$state/postgres-running"
+  if [[ "$scenario" == stopped-database || "$scenario" == database-start ]]; then
+    rm -f "$state/postgres-running"
+  fi
   printf 'old-writer\n' >"$state/core"
   printf 'old-writer\n' >"$state/mdm"
   # Opaque persisted data must survive every success/failure/retry.
@@ -263,7 +271,7 @@ for scenario in success repeat config pull preflight capacity cert unmarked-targ
   recovery=''
   expected=42
   case "$scenario" in
-    success|repeat|first-install) failure=''; expected=0 ;;
+    success|stopped-database|repeat|first-install) failure=''; expected=0 ;;
     unmarked-target) unmarked=target; expected=70 ;;
     unsafe-*) failure=${scenario#unsafe-}; unmarked=previous; expected=70 ;;
     persistent-init|rollback-admin) expected=70 ;;
@@ -291,7 +299,7 @@ for scenario in success repeat config pull preflight capacity cert unmarked-targ
     fi
   fi
   case "$scenario" in
-    config|pull|preflight|capacity|cert|unmarked-target|backup|backup-*|missing-release)
+    database-start|revision|config|pull|preflight|capacity|cert|unmarked-target|backup|backup-*|missing-release)
       test ! -f "$state/stopped"
       test "$(<"$state/core")" = old-writer
       if [[ "$scenario" != missing-release ]]; then test "$(<"$repo_dir/.deploy/active-release")" = v1.2.3; fi
@@ -301,6 +309,10 @@ for scenario in success repeat config pull preflight capacity cert unmarked-targ
       test ! -f "$repo_dir/.deploy/predeploy-backup.json"
       if [[ "$scenario" == unmarked-target ]]; then test ! -f "$state/preflight"; fi ;;
     *)
+      if [[ "$scenario" != first-install && "$scenario" != first-failure ]]; then
+        before '--no-recreate --pull never --wait --wait-timeout 180 postgres' 'SELECT version_num'
+        before 'SELECT version_num' 'stop --timeout 30 core mdm'
+      fi
       before 'config --quiet' 'stop --timeout 30 core mdm'
       before 'pull admin core dns mdm proxy backup' 'stop --timeout 30 core mdm'
       before '--compliance-preflight' 'stop --timeout 30 core mdm'
@@ -349,4 +361,4 @@ for scenario in success repeat config pull preflight capacity cert unmarked-targ
   fi
   echo "PASS: $scenario"
 done
-echo 'Deployment rollback/order rehearsal passed (32 scenarios, no production contact).'
+echo 'Deployment rollback/order rehearsal passed (35 scenarios, no production contact).'

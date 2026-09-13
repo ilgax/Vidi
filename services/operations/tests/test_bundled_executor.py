@@ -16,6 +16,7 @@ def test_restore_configuration_after_interrupted_bundled_apply(
     tmp_path, monkeypatch, action
 ):
     key = "ADMIN_DB_POOL_SIZE" if action == "apply_pool_budget" else "ACCESS_TOKEN_EXPIRE_MINUTES"
+    changed_value = "6" if action == "apply_pool_budget" else "20160"
     repository = Path(__file__).resolve().parents[3]
     spec = importlib.util.spec_from_file_location(
         "bundle_fixture", repository / "deploy/production/release-bundle.py"
@@ -36,7 +37,7 @@ def test_restore_configuration_after_interrupted_bundled_apply(
             + f"""
 # Fixture deployment includes the reviewed capacity-gate marker.
 # stage=database-capacity app.database_capacity
-if grep -q '^{key}=6$' .env; then
+if grep -q '^{key}={changed_value}$' .env; then
   printf '%s\\n' "$release" >.deploy/recovery-required
   exit 42
 fi
@@ -75,13 +76,13 @@ rm -f .deploy/recovery-required
 
     def consume(_adapter, identity):
         consumed.append(identity)
-        return {key: "6"}
+        return {key: changed_value}
 
     monkeypatch.setattr(pool_budget, "consume", consume)
     arguments = (
         {"inspection_id": "a" * 32}
         if action == "apply_pool_budget"
-        else {"changes": {key: "6"}}
+        else {"changes": {key: changed_value}}
     )
     with pytest.raises(OSError):
         adapter.execute(
@@ -89,7 +90,7 @@ rm -f .deploy/recovery-required
             arguments,
             adapter.revision(),
         )
-    assert (runtime / ".env").read_text() == f"{key}=6\n"
+    assert (runtime / ".env").read_text() == f"{key}={changed_value}\n"
     assert read_releases(runtime)["state"] == "recovery_required"
     with pytest.raises(ValueError, match="Recover the deployment"):
         adapter.execute(

@@ -125,13 +125,75 @@ fresh_backup_gate() {
     local empty
     # These variables are expanded inside the PostgreSQL container.
     # shellcheck disable=SC2016
-    empty=$(compose exec -T postgres sh -c 'psql --tuples-only --no-align --username="$POSTGRES_USER" --dbname="$POSTGRES_DB"' <<'SQL'
-SELECT NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
- WHERE c.relkind IN ('r','p') AND n.nspname NOT IN ('pg_catalog','information_schema')
- AND n.nspname NOT LIKE 'pg_toast%')
- AND NOT EXISTS (SELECT 1 FROM pg_database WHERE NOT datistemplate
- AND datname NOT IN (current_database(), 'postgres'));
-SQL
+    empty=$(compose exec -T postgres sh -c 'psql --set ON_ERROR_STOP=1 --quiet --tuples-only --no-align --username="$POSTGRES_USER" --dbname="$POSTGRES_DB"' <<'SQL_INITIAL_DATABASE'
+BEGIN READ ONLY;
+SET LOCAL statement_timeout = '10s';
+SET LOCAL lock_timeout = '2s';
+DO $initial_database$
+DECLARE
+    relation record;
+    contains_data boolean;
+BEGIN
+    PERFORM set_config('vidi.initial_database_empty', 'false', true);
+    IF EXISTS (SELECT 1 FROM pg_database WHERE NOT datistemplate
+               AND datname NOT IN (current_database(), 'postgres')) OR EXISTS (
+        SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE c.relkind IN ('r', 'p', 'm', 'f', 'S')
+          AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+          AND n.nspname NOT LIKE 'pg_toast%'
+          AND NOT EXISTS (
+              SELECT 1 FROM pg_depend d JOIN pg_extension e ON e.oid = d.refobjid
+              WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
+                AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'e'
+                AND e.extname = 'timescaledb'
+                AND n.nspname IN ('_timescaledb_catalog', '_timescaledb_config',
+                                  '_timescaledb_internal', '_timescaledb_cache')
+          )
+    ) THEN
+        RETURN;
+    END IF;
+
+    -- A pristine Timescale image already has extension-owned catalog tables.
+    -- Check its dumpable configuration as well, including user jobs and advanced
+    -- sequences. Extension membership alone must not hide retained user state.
+    -- extconfig/extcondition are PostgreSQL's extension dump contract.
+    FOR relation IN
+        SELECT c.oid, c.relkind, n.nspname, c.relname, item.condition
+        FROM pg_extension e,
+             unnest(e.extconfig, e.extcondition) AS item(table_oid, condition)
+        JOIN pg_class c ON c.oid = item.table_oid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE e.extname = 'timescaledb'
+    LOOP
+        IF relation.relkind = 'S' THEN
+            EXECUTE format(
+                'SELECT is_called OR last_value <> (SELECT seqstart FROM pg_sequence WHERE seqrelid = %s) FROM %I.%I',
+                relation.oid, relation.nspname, relation.relname
+            ) INTO contains_data;
+        ELSIF relation.relkind IN ('r', 'p') THEN
+            IF relation.nspname = '_timescaledb_catalog' AND relation.relname = 'metadata' THEN
+                -- These three entries are created by the extension itself.
+                EXECUTE 'SELECT EXISTS (SELECT 1 FROM _timescaledb_catalog.metadata
+                         WHERE key NOT IN (''uuid'', ''install_timestamp'', ''timescaledb_version''))'
+                    INTO contains_data;
+            ELSE
+                EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.%I %s)',
+                    relation.nspname, relation.relname, coalesce(relation.condition, ''))
+                    INTO contains_data;
+            END IF;
+        ELSE
+            RETURN;
+        END IF;
+        IF contains_data IS DISTINCT FROM false THEN
+            RETURN;
+        END IF;
+    END LOOP;
+    PERFORM set_config('vidi.initial_database_empty', 'true', true);
+END
+$initial_database$;
+SELECT current_setting('vidi.initial_database_empty')::boolean;
+COMMIT;
+SQL_INITIAL_DATABASE
     )
     if [[ "$empty" != t ]]; then
       echo "Existing database has no active release identity; restore its deployment receipt before retrying" >&2
@@ -359,16 +421,6 @@ command -v timeout >/dev/null
 command -v python3 >/dev/null
 compose config --quiet
 
-if [[ -n "$previous_release" ]]; then
-  # Record the live revision rather than trusting persisted state that may
-  # have been changed by an interrupted or manual migration.
-  previous_db_revision="$(current_db_revision)"
-  if [[ -z "$previous_db_revision" ]]; then
-    echo "Cannot record the current database revision; refusing to deploy without a safe rollback target" >&2
-    exit 70
-  fi
-fi
-
 trap rollback ERR
 
 # Do not pull the database image during an application release.
@@ -394,6 +446,17 @@ initialize_service cert-init
 # Keep a running database untouched; a first installation needs a provisioned
 # local database image. Application releases never pull/update that image.
 compose up -d --no-deps --no-recreate --pull never --wait --wait-timeout 180 postgres
+
+if [[ -n "$previous_release" ]]; then
+  # A full outage can leave PostgreSQL stopped. Read its live revision only
+  # after the existing container is healthy, before backups or writer cutover.
+  # Persisted state may predate an interrupted or manual migration.
+  previous_db_revision="$(current_db_revision)"
+  if [[ -z "$previous_db_revision" ]]; then
+    echo "Cannot record the current database revision; refusing to deploy without a safe rollback target" >&2
+    exit 70
+  fi
+fi
 
 # Inspect the actual server before stopping writers. Changing Compose does not
 # change max_connections on an existing PostgreSQL container. Resolved config
