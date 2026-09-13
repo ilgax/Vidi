@@ -21,6 +21,19 @@ assert_eq() {
     [ "$1" = "$2" ] || fail "expected '$2', got '$1'"
 }
 
+# Each upload starts a new rclone process. Object-only credentials must never
+# require bucket creation, even when an inherited config enables that check.
+test_existing_bucket_configuration() {
+    local R2_BUCKET_NAME R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_ENDPOINT
+    export R2_BUCKET_NAME=existing R2_ACCESS_KEY_ID=test R2_SECRET_ACCESS_KEY=test
+    export R2_ENDPOINT=https://objects.invalid
+    export RCLONE_CONFIG_VIDIR2_NO_CHECK_BUCKET=false
+    configure_rclone
+    assert_eq "$RCLONE_CONFIG_VIDIR2_NO_CHECK_BUCKET" true
+    assert_eq "$(remote_root)" "vidir2:existing/${BACKUP_R2_PREFIX:-prod}"
+}
+test_existing_bucket_configuration
+
 checksum=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 actual=$(expected_checksum_from_name "rolling/2026/07/vidi-id-sha256_${checksum}.tar.age")
 assert_eq "$actual" "$checksum"
