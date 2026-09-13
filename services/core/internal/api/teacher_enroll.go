@@ -65,6 +65,19 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 		var usedAt *time.Time
 		var expiresAt time.Time
 
+		// Transfer and student deletion take this gate before student/device and
+		// token rows. Acquire it before the token to avoid a token/student lock
+		// cycle with a concurrently committing ownership change.
+		if _, err := executor.Exec(ctx,
+			`SELECT pg_advisory_xact_lock(hashtextextended(student_id::text, 0))
+			 FROM enrollment_tokens WHERE token = $1`, body.Token,
+		); err != nil {
+			return fmt.Errorf("lock enrollment student: %w", err)
+		}
+		// Waiting for ownership must not let a token expired by the transfer
+		// remain valid against the earlier request-start timestamp.
+		now = time.Now().UTC()
+
 		// Lock the token before checking its state. This keeps token validation,
 		// device replacement, and token consumption in the same transaction.
 		if err := executor.QueryRow(ctx,

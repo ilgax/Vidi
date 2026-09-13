@@ -1,0 +1,8 @@
+{
+  "origin": "https://operations.example.com",
+  "host_id": "REPLACE_WITH_REGISTERED_HOST_ID",
+  "token": "REPLACE_WITH_ONE_TIME_HOST_CREDENTIAL",
+  "role": "production",
+  "root": "/opt/vidi",
+  "state": "/var/lib/vidi-operations-executor"
+}

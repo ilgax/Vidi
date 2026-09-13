@@ -8,6 +8,10 @@ release="${1:?usage: deploy.sh vX.Y.Z}"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$repo_root"
 
+# shellcheck source=../operations-lock.sh
+# shellcheck disable=SC1091
+source "$repo_root/deploy/operations-lock.sh"
+
 if [[ ! "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "Release must be a v-prefixed MAJOR.MINOR.PATCH tag, got: $release" >&2
   exit 64
@@ -19,7 +23,17 @@ if [[ ! -f .env ]]; then
 fi
 
 mkdir -p .deploy
-exec 9>.deploy/production-deploy.lock
+if [[ -n ${VIDI_DEPLOYMENT_LOCK_FD:-} ]]; then
+  if [[ ! "$VIDI_DEPLOYMENT_LOCK_FD" =~ ^[0-9]+$ ]] ||
+     [[ ! /proc/$$/fd/$VIDI_DEPLOYMENT_LOCK_FD -ef .deploy/production-deploy.lock ]]; then
+    echo "Invalid inherited deployment lock" >&2
+    exit 64
+  fi
+  # The bundle activator owns this same open file description through cutover.
+  exec 9>&"$VIDI_DEPLOYMENT_LOCK_FD"
+else
+  exec 9>.deploy/production-deploy.lock
+fi
 if ! flock -n 9; then
   echo "Another deployment is already running" >&2
   exit 75
@@ -100,6 +114,132 @@ persist_db_revision() {
   umask 077
   printf '%s\n' "$revision" >"$temp_file"
   mv -f "$temp_file" "$revision_file"
+}
+
+fresh_backup_gate() {
+  local work_dir=${BACKUP_WORK_HOST_DIR:-/var/lib/vidi-backup-work}
+  local started backup_release=$previous_release backup_revision=$previous_db_revision initial_backup_bundle=''
+  local -a receipt_arguments=()
+  if [[ -z "$previous_release" ]]; then
+    # A missing release marker must not bypass protection for an existing database.
+    # Initial provisioning has an empty application database and no NanoMDM DB yet.
+    local empty
+    # These variables are expanded inside the PostgreSQL container.
+    # shellcheck disable=SC2016
+    empty=$(compose exec -T postgres sh -c 'psql --set ON_ERROR_STOP=1 --quiet --tuples-only --no-align --username="$POSTGRES_USER" --dbname="$POSTGRES_DB"' <<'SQL_INITIAL_DATABASE'
+BEGIN READ ONLY;
+SET LOCAL statement_timeout = '10s';
+SET LOCAL lock_timeout = '2s';
+DO $initial_database$
+DECLARE
+    relation record;
+    contains_data boolean;
+BEGIN
+    PERFORM set_config('vidi.initial_database_empty', 'false', true);
+    IF EXISTS (SELECT 1 FROM pg_database WHERE NOT datistemplate
+               AND datname NOT IN (current_database(), 'postgres')) OR EXISTS (
+        SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE c.relkind IN ('r', 'p', 'm', 'f', 'S')
+          AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+          AND n.nspname NOT LIKE 'pg_toast%'
+          AND NOT EXISTS (
+              SELECT 1 FROM pg_depend d JOIN pg_extension e ON e.oid = d.refobjid
+              WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
+                AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'e'
+                AND e.extname = 'timescaledb'
+                AND n.nspname IN ('_timescaledb_catalog', '_timescaledb_config',
+                                  '_timescaledb_internal', '_timescaledb_cache')
+          )
+    ) THEN
+        RETURN;
+    END IF;
+
+    -- A pristine Timescale image already has extension-owned catalog tables.
+    -- Check its dumpable configuration as well, including user jobs and advanced
+    -- sequences. Extension membership alone must not hide retained user state.
+    -- extconfig/extcondition are PostgreSQL's extension dump contract.
+    FOR relation IN
+        SELECT c.oid, c.relkind, n.nspname, c.relname, item.condition
+        FROM pg_extension e,
+             unnest(e.extconfig, e.extcondition) AS item(table_oid, condition)
+        JOIN pg_class c ON c.oid = item.table_oid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE e.extname = 'timescaledb'
+    LOOP
+        IF relation.relkind = 'S' THEN
+            EXECUTE format(
+                'SELECT is_called OR last_value <> (SELECT seqstart FROM pg_sequence WHERE seqrelid = %s) FROM %I.%I',
+                relation.oid, relation.nspname, relation.relname
+            ) INTO contains_data;
+        ELSIF relation.relkind IN ('r', 'p') THEN
+            IF relation.nspname = '_timescaledb_catalog' AND relation.relname = 'metadata' THEN
+                -- These three entries are created by the extension itself.
+                EXECUTE 'SELECT EXISTS (SELECT 1 FROM _timescaledb_catalog.metadata
+                         WHERE key NOT IN (''uuid'', ''install_timestamp'', ''timescaledb_version''))'
+                    INTO contains_data;
+            ELSE
+                EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.%I %s)',
+                    relation.nspname, relation.relname, coalesce(relation.condition, ''))
+                    INTO contains_data;
+            END IF;
+        ELSE
+            RETURN;
+        END IF;
+        IF contains_data IS DISTINCT FROM false THEN
+            RETURN;
+        END IF;
+    END LOOP;
+    PERFORM set_config('vidi.initial_database_empty', 'true', true);
+END
+$initial_database$;
+SELECT current_setting('vidi.initial_database_empty')::boolean;
+COMMIT;
+SQL_INITIAL_DATABASE
+    )
+    if [[ "$empty" == t ]]; then
+      local initial_bundle=${VIDI_INITIAL_RECOVERY_BUNDLE:-${VIDI_BUNDLE_DIGEST:-}}
+      if [[ -n "$initial_bundle" ]]; then
+        python3 deploy/production/release-bundle.py initial-database --root "$repo_root" \
+          --release "$release" --expected-bundle "$initial_bundle" --record
+      fi
+      echo "Initial empty database: no pre-existing data requires a backup"
+      return
+    fi
+    if [[ ${VIDI_RECONCILING_INTERRUPTED:-} != 1 || -z ${VIDI_INITIAL_RECOVERY_BUNDLE:-} ]]; then
+      echo "Existing database has no active release identity; restore its deployment receipt before retrying" >&2
+      return 70
+    fi
+    # A failed first deployment can already have initialized application data.
+    # Require its prior empty-database admission and back up that data before
+    # retrying the recorded target. The explicit initial-provisioning snapshot
+    # records and verifies bounded partial schema state instead of a final version.
+    python3 deploy/production/release-bundle.py initial-database --root "$repo_root" \
+      --release "$release" --expected-bundle "$VIDI_INITIAL_RECOVERY_BUNDLE"
+    backup_release=$release
+    backup_revision=initial-provisioning
+    initial_backup_bundle=$VIDI_INITIAL_RECOVERY_BUNDLE
+    receipt_arguments=(--initial-bundle "$initial_backup_bundle")
+  fi
+  if [[ ! -d "$work_dir" ]]; then
+    echo "Backup work directory is unavailable; cutover is blocked" >&2
+    return 66
+  fi
+  started=$(date -u +%s)
+  umask 077
+  # Only the parent handles failure; an inherited ERR trap inside the pipeline
+  # would run recovery twice and mix diagnostics into the receipt stream.
+  ( trap - ERR
+    compose --profile backup run -T --rm --no-deps --name vidi-deploy-backup \
+    --user 0:0 --cap-add CHOWN --cap-add DAC_READ_SEARCH --cap-add SETGID --cap-add SETUID \
+    --volume "$work_dir:/work" -e "VIDI_RELEASE=$backup_release" \
+    -e "BACKUP_INITIAL_DEPLOYMENT_BUNDLE=$initial_backup_bundle" \
+    -e BACKUP_WORK_DIR=/work -e TMPDIR=/work -e HOME=/work \
+    backup backupctl create --report-json ) \
+    | python3 deploy/production/backup-receipt.py --release "$backup_release" \
+      --revision "$backup_revision" --started "$started" "${receipt_arguments[@]}" \
+      >.deploy/predeploy-backup.pending.json
+  # pipefail prevents a valid-looking report from hiding a failed container exit.
+  mv -f .deploy/predeploy-backup.pending.json .deploy/predeploy-backup.json
 }
 
 install_backup_runtime() {
@@ -210,7 +350,8 @@ rollback() {
 
   capture_failure_diagnostics
 
-  docker rm -f vidi-deploy-preflight vidi-capacity-preflight >/dev/null 2>&1 || true
+  docker rm -f vidi-deploy-preflight vidi-capacity-preflight vidi-deploy-backup >/dev/null 2>&1 || true
+  rm -f .deploy/predeploy-backup.pending.json
   if [[ "$cutover_started" != true ]]; then
     compose stop --timeout 30 cert-init || true
     echo "Preparation failed; existing application writers were not stopped" >&2
@@ -221,6 +362,10 @@ rollback() {
   # not guarantee that its container (or database session) has exited.
   if ! compose stop --timeout 30 admin core dns mdm mdm-init cert-init; then
     echo "Cannot stop cutover containers; manual recovery required" >&2
+    exit 70
+  fi
+  if [[ ${VIDI_RECONCILING_INTERRUPTED:-} == 1 ]]; then
+    echo "Recovery failed; retain the recorded target and schema for another guarded recovery attempt. Writers remain stopped." >&2
     exit 70
   fi
   if [[ "$rollback_compatible" != true ]]; then
@@ -261,6 +406,13 @@ rollback() {
     fi
 
     echo "Deployment failed; restoring $previous_release" >&2
+    if [[ -n ${VIDI_BUNDLE_DIGEST:-} ]]; then
+      # Keep the new initializer above, then use the saved preceding Compose and
+      # runtime files for every old-image startup. The helper validates both lock
+      # descriptors, the current attempt and every previous file before switching.
+      python3 deploy/production/release-bundle.py rollback-files --root "$repo_root" \
+        --release "$previous_release" --expected-bundle "$VIDI_BUNDLE_DIGEST" || rollback_failed
+    fi
     export VIDI_IMAGE_TAG="${previous_release#v}"
     # ERR traps do not re-enter while handling ERR. Check each rollback step
     # explicitly, including functions, so a second failure also stops writers.
@@ -285,17 +437,8 @@ rollback() {
 # docker/metadata-action publishes semver tags without the leading v.
 export VIDI_IMAGE_TAG="${release#v}"
 command -v timeout >/dev/null
+command -v python3 >/dev/null
 compose config --quiet
-
-if [[ -n "$previous_release" ]]; then
-  # Record the live revision rather than trusting persisted state that may
-  # have been changed by an interrupted or manual migration.
-  previous_db_revision="$(current_db_revision)"
-  if [[ -z "$previous_db_revision" ]]; then
-    echo "Cannot record the current database revision; refusing to deploy without a safe rollback target" >&2
-    exit 70
-  fi
-fi
 
 trap rollback ERR
 
@@ -323,6 +466,17 @@ initialize_service cert-init
 # local database image. Application releases never pull/update that image.
 compose up -d --no-deps --no-recreate --pull never --wait --wait-timeout 180 postgres
 
+if [[ -n "$previous_release" ]]; then
+  # A full outage can leave PostgreSQL stopped. Read its live revision only
+  # after the existing container is healthy, before backups or writer cutover.
+  # Persisted state may predate an interrupted or manual migration.
+  previous_db_revision="$(current_db_revision)"
+  if [[ -z "$previous_db_revision" ]]; then
+    echo "Cannot record the current database revision; refusing to deploy without a safe rollback target" >&2
+    exit 70
+  fi
+fi
+
 # Inspect the actual server before stopping writers. Changing Compose does not
 # change max_connections on an existing PostgreSQL container. Resolved config
 # contains secrets: stream it directly to the gate, never write or log it.
@@ -330,6 +484,9 @@ stage=database-capacity
 compose config --format json | timeout --signal=TERM --kill-after=10s 60s \
   docker compose -f docker-compose.yml run -T --rm --no-deps \
   --name vidi-capacity-preflight admin python -m app.database_capacity
+
+stage=predeploy-backup
+fresh_backup_gate
 
 # Every deployment, including retries, uses the same writer/session boundary.
 # This marker also makes an interrupted/manual-recovery cutover visible without

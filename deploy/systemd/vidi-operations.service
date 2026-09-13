@@ -1,0 +1,30 @@
+[Unit]
+Description=Vidi independent operations and recovery API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vidi-operations
+Group=vidi-operations
+WorkingDirectory=/opt/vidi-operations/current/services/operations
+EnvironmentFile=/etc/vidi/operations.env
+# Only the local HTTPS proxy may supply the client address used by login limits.
+ExecStart=/opt/vidi-operations/venv/bin/python -m uvicorn vidi_ops.server:application --factory --host 127.0.0.1 --port 8010 --no-access-log --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=on-failure
+RestartSec=10
+StateDirectory=vidi-operations
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/vidi-operations
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=256M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

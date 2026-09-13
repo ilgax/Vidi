@@ -1,4 +1,5 @@
 import re
+import runpy
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -84,7 +85,7 @@ def test_release_tag_injects_version_into_apk_and_aab_builds():
     assert 'grep -Fq "versionName = \\"${VERSION}\\""' not in workflow
 
 
-def test_android_version_code_rule_is_shared_with_production_deployment():
+def test_android_version_code_rule_is_shared_with_production_deployment(tmp_path):
     helper = ANDROID_VERSION_HELPER.read_text(encoding="utf-8")
     deploy = PRODUCTION_DEPLOY.read_text(encoding="utf-8")
     finalizer = ANDROID_FINALIZER.read_text(encoding="utf-8")
@@ -97,9 +98,26 @@ def test_android_version_code_rule_is_shared_with_production_deployment():
     assert "android_version_code_for_release" in finalizer
     assert "android_version_code_for_release" not in deploy
     assert "android_latest" not in deploy
+    production = _deploy_production_section(workflow)
     assert (
-        "deploy/production/android-version-code.sh"
-        in workflow.split("name: Deploy production", 1)[1]
+        "release-bundle.py pack --source . --output dist/runtime-bundle.tar"
+        in production
+    )
+    assert (
+        'source: "dist/runtime-bundle.tar,deploy/production/release-bundle.py"'
+        in production
+    )
+    assert "release-bundle.py' activate --root /opt/vidi" in production
+
+    # Deployment uploads an archive now. Verify the actual packaged helper,
+    # including its digest, instead of requiring a separate workflow upload.
+    bundle = runpy.run_path(str(REPO_ROOT / "deploy/production/release-bundle.py"))
+    archive = tmp_path / "runtime-bundle.tar"
+    digest = bundle["pack"](REPO_ROOT, archive, "v1.4.2", "a" * 40)
+    _, files = bundle["verify"](archive, digest, "v1.4.2")
+    assert (
+        files["deploy/production/android-version-code.sh"]
+        == ANDROID_VERSION_HELPER.read_bytes()
     )
 
 

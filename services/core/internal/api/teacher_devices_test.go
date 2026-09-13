@@ -275,6 +275,26 @@ func TestListDevices_ScanError(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 }
 
+type interruptedDeviceRows struct{ *FuncRows }
+
+func (*interruptedDeviceRows) Err() error { return &SimpleError{msg: "device stream interrupted"} }
+
+func TestListDevices_InterruptedStreamDoesNotReturnPartialSuccess(t *testing.T) {
+	device := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		QueryFunc: func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+			return &interruptedDeviceRows{&FuncRows{scanFns: []func(...any) error{deviceScanFn(device, uuid.New())}}}, nil
+		},
+	}
+	defer func() { db.Pool = old }()
+	req := withTeacher(httptest.NewRequest(http.MethodGet, "/api/teacher/devices", nil), teacherCtx{ID: uuid.New(), Role: "teacher"})
+	response := httptest.NewRecorder()
+	HandleTeacherListDevices(response, req)
+	assert.Equal(t, http.StatusInternalServerError, response.Code)
+	assert.NotContains(t, response.Body.String(), device.String())
+}
+
 func TestListDevices_AllIntegrityFieldsNULL_ScansAndReturns200(t *testing.T) {
 	devID := uuid.New()
 	stuID := uuid.New()

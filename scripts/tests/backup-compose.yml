@@ -7,12 +7,13 @@ services:
       POSTGRES_DB: vidi
       POSTGRES_USER: vidi
       POSTGRES_PASSWORD: source-password
-    command: ["postgres", "-c", "hba_file=/etc/postgresql/vidi-pg_hba.conf"]
+    # Bound checkpoint waits across repeated disposable restore scenarios.
+    command: ["postgres", "-c", "hba_file=/etc/postgresql/vidi-pg_hba.conf", "-c", "checkpoint_completion_target=0.01"]
     volumes:
       - ./fixtures/source-init.sql:/docker-entrypoint-initdb.d/01-source.sql:ro
       - ../../deploy/postgres/pg_hba.conf:/etc/postgresql/vidi-pg_hba.conf:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U vidi -d vidi"]
+      test: ["CMD-SHELL", "exec pg_isready -h 127.0.0.1 -U vidi -d vidi"]
       interval: 2s
       timeout: 2s
       retries: 30

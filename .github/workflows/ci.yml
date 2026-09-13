@@ -96,6 +96,7 @@ jobs:
           filters: |
             core:
               - 'services/core/**'
+              - 'scripts/tests/operations-health-projection.py'
               - 'go.work'
               - 'go.work.sum'
               - '.golangci.yml'
@@ -108,6 +109,9 @@ jobs:
               - 'services/mdm/**'
             admin:
               - 'services/admin/**'
+              - 'services/core/**'
+              - 'go.work'
+              - 'go.work.sum'
               - 'pyproject.toml'
               - '.pre-commit-config.yaml'
               - 'deploy/**'
@@ -127,18 +131,30 @@ jobs:
               - 'scripts/tests/backup-compose.yml'
               - 'scripts/tests/backup-integration.sh'
               - 'scripts/tests/test_backupctl.sh'
+              - 'scripts/tests/verifier-report-rehearsal.sh'
+              - 'scripts/tests/test_systemd_units.py'
               - 'deploy/backup-recovery.compose.yml'
               - 'deploy/backup-verifier.compose.yml'
               - 'deploy/verify-backup.sh'
               - 'deploy/load-deployed-image-tag.sh'
               - 'deploy/backup-watchdog.sh'
-              - 'deploy/systemd/vidi-backup.service'
-              - 'deploy/systemd/vidi-backup.timer'
-              - 'deploy/systemd/vidi-backup-verify.service'
-              - 'deploy/systemd/vidi-backup-verify.timer'
-              - 'deploy/systemd/vidi-backup-watchdog.service'
-              - 'deploy/systemd/vidi-backup-watchdog.timer'
+              - 'deploy/systemd/**'
             operations:
+              - 'docs/.env.example'
+              - 'services/admin/app/config.py'
+              - 'services/core/**/*.go'
+              - 'services/dns/**/*.go'
+              - 'scripts/tests/test_release_bundle.py'
+              - 'scripts/tests/postgres-health-rehearsal.py'
+              - 'scripts/tests/initial-database-rehearsal.py'
+              - 'scripts/tests/operations-lock-rehearsal.sh'
+              - 'scripts/tests/operations-policy-rehearsal.py'
+              - 'scripts/tests/operations-database-restart-rehearsal.py'
+              - 'scripts/tests/operations-pool-budget-rehearsal.py'
+              - 'services/operations/**'
+              - 'deploy/operations-lock.sh'
+              - 'deploy/install-operations.sh'
+              - 'deploy/systemd/vidi-operations*'
               - 'deploy/runner-maintenance.sh'
               - 'deploy/runner-job-start.sh'
               - 'deploy/runner-job-guard.py'
@@ -296,7 +312,7 @@ jobs:
         ports:
           - 5432/tcp
         options: >-
-          --health-cmd "pg_isready -U vidi_test -d vidi_test"
+          --health-cmd "exec pg_isready -h 127.0.0.1 -U vidi_test -d vidi_test"
           --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v6
@@ -309,10 +325,12 @@ jobs:
         run: go test ./...
       - name: Test incident transactions and authorization
         env:
+          VIDI_TEST_OPERATIONS_HEALTH_REPORT: ${{ runner.temp }}/operations-health-contract.json
           VIDI_TEST_POSTGRES_URL: postgres://vidi_test:vidi_test_password@127.0.0.1:${{ job.services.incident-postgres.ports[5432] }}/vidi_test?sslmode=disable
         run: |
-          go test -tags=integration ./internal/api -run '^Test(IncidentsPostgres|VPNRecoveryPostgresLifecycle|VPNResilienceIncidentsPostgres|RemovalEntryPointsUseIncidentLifecyclePostgres)' -count=1
-          go test -tags=integration ./internal/db -run '^Test(IOSComplianceMigration|NativeRetirementMigration)Postgres$' -count=1
+          python3 ../../scripts/tests/operations-health-projection.py "$VIDI_TEST_OPERATIONS_HEALTH_REPORT"
+          go test -tags=integration ./internal/api -run '^Test(IncidentsPostgres|VPNRecoveryPostgresLifecycle|VPNResilienceIncidentsPostgres|RemovalEntryPointsUseIncidentLifecyclePostgres|AppAccessPostgres|OwnershipGate|QueuedWebsocketPayload|TeacherDeviceListEnrichesIOS|TransferredAccessIncidents)' -count=1
+          go test -tags=integration ./internal/db -run '^Test(IOSComplianceMigration|NativeRetirementMigration|BackgroundWorkMigration)Postgres$' -count=1
       - name: Vet Core
         run: go vet ./...
       - name: Race test Core for full verification
@@ -398,7 +416,7 @@ jobs:
         ports:
           - 5432/tcp
         options: >-
-          --health-cmd "pg_isready -U vidi_test -d vidi_test"
+          --health-cmd "exec pg_isready -h 127.0.0.1 -U vidi_test -d vidi_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -411,10 +429,20 @@ jobs:
           python-version: '3.12'
       - name: Install dependencies and admin tooling
         run: python -m pip install -r requirements-dev.txt ruff==0.16.0 mypy sqlalchemy[mypy]
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: services/core/go.mod
+      - name: Build cross-service transfer acceptance probe
+        run: go -C ../core test -c -tags=integration -o "$RUNNER_TEMP/student-transfer-core-probe" ./internal/api
       - name: Test, lint, and typecheck Admin
         env:
           VIDI_TEST_POSTGRES_URL: postgres://vidi_test:vidi_test_password@127.0.0.1:${{ job.services.lifecycle-postgres.ports['5432'] }}/vidi_test
+          VIDI_TRANSFER_CORE_PROBE: ${{ runner.temp }}/student-transfer-core-probe
         run: |
+          (
+            cd ../core/internal/api
+            "$VIDI_TRANSFER_CORE_PROBE" -test.run='^Test(OwnershipGateSerializesAgainstTransferAndReusesConnection|QueuedWebsocketPayloadRechecksTransferredOwnership)$'
+          )
           python -m pytest tests/ -v --cov=app --cov-report=term
           ruff check .
           mypy app/
@@ -495,6 +523,21 @@ jobs:
     runs-on: vidi-light
     needs: changes
     if: ${{ needs.changes.outputs.operations == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
+    services:
+      operations-postgres:
+        # TimescaleDB 2.30.0 / PostgreSQL 16, including actual policy-job acceptance.
+        image: timescale/timescaledb:latest-pg16@sha256:75d58b53f3337a6babd3a1cce5e503f2300bdede62dd7d743651deb1a95b6d76
+        env:
+          POSTGRES_USER: vidi_operations_test
+          POSTGRES_PASSWORD: operations_test_password
+          POSTGRES_DB: operations_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "exec pg_isready -h 127.0.0.1 -U vidi_operations_test -d operations_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     env:
       POSTGRES_DB: vidi
       POSTGRES_USER: vidi
@@ -509,6 +552,36 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: services/core/go.mod
+      - name: Install isolated encryption test tools
+        env:
+          GOBIN: ${{ runner.temp }}/vidi-age/bin
+        run: |
+          go install filippo.io/age/cmd/age@v1.3.2 filippo.io/age/cmd/age-keygen@v1.3.2
+          echo "$GOBIN" >> "$GITHUB_PATH"
+      - name: Verify independent operations contracts
+        env:
+          VIDI_TEST_LOG_IMAGE: timescale/timescaledb:latest-pg16@sha256:75d58b53f3337a6babd3a1cce5e503f2300bdede62dd7d743651deb1a95b6d76
+          VIDI_TEST_OPERATIONS_POSTGRES_URL: postgres://vidi_operations_test:operations_test_password@127.0.0.1:${{ job.services.operations-postgres.ports['5432'] }}/operations_test
+          VIDI_TEST_OPERATIONS_TIMESCALE_URL: postgres://vidi_operations_test:operations_test_password@127.0.0.1:${{ job.services.operations-postgres.ports['5432'] }}/operations_test
+        run: |
+          python -m pip install -r services/operations/requirements.txt pytest==8.4.2 asyncpg==0.31.0
+          python -m pytest services/operations/tests -q
+          bash -n deploy/operations-lock.sh deploy/install-operations.sh
+          shellcheck deploy/operations-lock.sh deploy/install-operations.sh
+          bash scripts/tests/operations-lock-rehearsal.sh
+          python3 scripts/tests/test_release_bundle.py -v
+          python scripts/tests/postgres-health-rehearsal.py
+          python scripts/tests/initial-database-rehearsal.py
+          python scripts/tests/operations-logs-rehearsal.py
+          python scripts/tests/operations-policy-rehearsal.py
+          python scripts/tests/operations-database-restart-rehearsal.py
+          python scripts/tests/operations-pool-budget-rehearsal.py
       - name: Verify shell, rollback, and Compose contracts
         run: |
           : > .env
@@ -554,13 +627,10 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Backup syntax and lint
         run: |
+          bash scripts/tests/verifier-report-rehearsal.sh
           bash -n scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh deploy/load-deployed-image-tag.sh deploy/verify-backup.sh deploy/backup-watchdog.sh
           shellcheck scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh deploy/load-deployed-image-tag.sh deploy/verify-backup.sh deploy/backup-watchdog.sh
-          if [[ -f scripts/tests/test_systemd_units.py ]]; then
-            python3 scripts/tests/test_systemd_units.py -v
-          else
-            systemd-analyze verify deploy/systemd/*.service deploy/systemd/*.timer
-          fi
+          python3 scripts/tests/test_systemd_units.py -v
           docker compose -f deploy/backup-verifier.compose.yml config --quiet
           docker compose -f deploy/backup-recovery.compose.yml config --quiet
 

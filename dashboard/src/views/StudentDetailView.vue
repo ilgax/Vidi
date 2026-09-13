@@ -8,6 +8,7 @@
         <div class="identity-copy"><h1 class="page-title">{{ studentName }}</h1><p class="page-description">{{ $t('refinement.device_count', { count: devices.filter(d => d.enrollment_status === 'enrolled').length }) }}<span v-if="lastActivity"> · {{ $t('refinement.last_activity', { time: fmtDate(lastActivity) }) }}</span></p></div>
         <div class="identity-actions"><button class="btn-primary" @click="showIssue = true"><UiIcon name="plus" />{{ $t('console.enroll_device') }}</button><OverflowMenu :label="$t('refinement.actions_for', { name: studentName })" :items="[{ id: 'policies', label: $t('student_detail.schedules.title') }, { id: 'alerts', label: $t('incidents.title') }]" @select="activeTab = $event" /></div>
       </header>
+      <StudentTransfer v-if="auth.user?.role === 'dev' && !auth.impersonateUser" :student-id="id" :student-name="studentName" @transferred="load" />
       <UiTabs id="student-tabs" v-model="activeTab" :label="$t('refinement.student_sections')" :tabs="studentTabs" />
       <div id="student-tabs-panel" role="tabpanel" :aria-labelledby="'student-tabs-' + activeTab" tabindex="0" class="student-tab-panel">
         <template v-if="activeTab === 'overview'">
@@ -186,6 +187,8 @@ import UiDialog from '../components/UiDialog.vue'
 import UiIcon from '../components/UiIcon.vue'
 import IncidentSummary from '../components/IncidentSummary.vue'
 import IssueTokenDialog from '../components/IssueTokenDialog.vue'
+import StudentTransfer from '../components/StudentTransfer.vue'
+import { useAuthStore } from '../stores/auth'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -256,6 +259,7 @@ const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const
 const DAY_KEYS: Record<number, string> = {0: 'sun', 1: 'mon', 2: 'tue', 3: 'wed', 4: 'thu', 5: 'fri', 6: 'sat'}
 
 const route = useRoute()
+const auth = useAuthStore()
 const id = route.params.id as string
 const router = useRouter()
 const tabIds = ['overview', 'devices', 'activity', 'policies', 'alerts']

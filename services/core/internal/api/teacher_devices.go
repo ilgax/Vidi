@@ -214,10 +214,20 @@ func HandleTeacherListDevices(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "internal server error", http.StatusInternalServerError)
 			return
 		}
-		if d.Platform == "ios" {
-			attachIOSStatus(r.Context(), d)
-		}
 		devices = append(devices, *d)
+	}
+	if err := rows.Err(); err != nil {
+		slog.Error("list devices: read failed", "err", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	rows.Close()
+	// Teacher requests retain one connection for their ownership gate. Drain
+	// the device result before enrichment reuses that connection for SQL.
+	for i := range devices {
+		if devices[i].Platform == "ios" {
+			attachIOSStatus(r.Context(), &devices[i])
+		}
 	}
 	writeJSON(w, http.StatusOK, devices)
 }

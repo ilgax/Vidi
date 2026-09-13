@@ -32,12 +32,36 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/dev", tags=["dev"])
 
 
+@router.get("/operations", response_model=DataResponse[dict])
+async def operations_configuration(
+    dev: Annotated[User, Depends(require_dev)],
+) -> DataResponse[dict]:
+    from urllib.parse import urlsplit
+
+    from app.config import settings
+
+    origin = settings.OPS_PUBLIC_ORIGIN.rstrip("/")
+    parsed = urlsplit(origin)
+    if origin and (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username
+        or parsed.path
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise HTTPException(503, "Operations origin is invalid")
+    return DataResponse(data={"origin": origin or None})
+
+
 class DNSMetrics(BaseModel):
-    cache_size: int = 0
-    cache_hits: int = 0
-    cache_misses: int = 0
-    cache_stores: int = 0
-    hit_pct: str = "0.0"
+    available: bool = False
+    observed_at: datetime | None = None
+    cache_size: int | None = None
+    cache_hits: int | None = None
+    cache_misses: int | None = None
+    cache_stores: int | None = None
+    hit_pct: str | None = None
 
 
 class BackendMetrics(BaseModel):
@@ -75,12 +99,24 @@ async def get_metrics(
             resp = await client.get(f"{upstream_url}/metrics")
             if resp.status_code == 200:
                 data = resp.json()
+                if any(
+                    type(data.get(key)) is not int or data[key] < 0
+                    for key in (
+                        "cache_size",
+                        "cache_hits",
+                        "cache_misses",
+                        "cache_stores",
+                    )
+                ):
+                    raise ValueError("Incomplete DNS counter observation")
                 dns_metrics = DNSMetrics(
-                    cache_size=data.get("cache_size", 0),
-                    cache_hits=data.get("cache_hits", 0),
-                    cache_misses=data.get("cache_misses", 0),
-                    cache_stores=data.get("cache_stores", 0),
-                    hit_pct=data.get("hit_pct", "0.0"),
+                    available=True,
+                    observed_at=datetime.now(UTC),
+                    cache_size=data["cache_size"],
+                    cache_hits=data["cache_hits"],
+                    cache_misses=data["cache_misses"],
+                    cache_stores=data["cache_stores"],
+                    hit_pct=f"{100 * data['cache_hits'] / max(1, data['cache_hits'] + data['cache_misses']):.1f}",
                 )
     except (httpx.HTTPError, ValueError) as exc:
         logger.warning("Failed to fetch DNS metrics: %s", exc)

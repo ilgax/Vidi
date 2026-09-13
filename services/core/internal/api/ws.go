@@ -50,10 +50,11 @@ func checkWSOrigin(r *http.Request) bool {
 }
 
 type Client struct {
-	Hub       *Hub
-	Conn      *websocket.Conn
-	TeacherID string
-	send      chan []byte
+	Hub                 *Hub
+	Conn                *websocket.Conn
+	TeacherID           string
+	ownershipProtection bool
+	send                chan []byte
 }
 
 type wsAuthFrame struct {
@@ -140,6 +141,31 @@ func (c *Client) writePump() {
 		_ = c.Conn.Close()
 	}()
 	for message := range c.send {
+		if c.ownershipProtection {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			teacherID, parseErr := uuid.Parse(c.TeacherID)
+			if parseErr != nil {
+				cancel()
+				return
+			}
+			lockedCtx, release, lockErr := acquireTeacherOwnership(ctx, teacherID)
+			if lockErr != nil {
+				cancel()
+				return
+			}
+			allowed := websocketMessageOwned(lockedCtx, teacherID, message)
+			var writeErr error
+			if allowed {
+				_ = c.Conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+				writeErr = c.Conn.WriteMessage(websocket.TextMessage, message)
+			}
+			release()
+			cancel()
+			if writeErr != nil {
+				return
+			}
+			continue
+		}
 		err := c.Conn.WriteMessage(websocket.TextMessage, message)
 		if err != nil {
 			slog.Error("ws write failed", "err", err, "teacher_id", c.TeacherID)
@@ -245,7 +271,7 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		teacherID = targetID
 	}
 
-	client := &Client{Hub: GlobalHub, Conn: conn, TeacherID: teacherID.String(), send: make(chan []byte, 64)}
+	client := &Client{Hub: GlobalHub, Conn: conn, TeacherID: teacherID.String(), ownershipProtection: true, send: make(chan []byte, 64)}
 	if !GlobalHub.TryRegister(client) {
 		_ = conn.WriteControl(
 			websocket.CloseMessage,

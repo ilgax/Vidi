@@ -1,5 +1,9 @@
 import axios from 'axios'
 
+declare module 'axios' {
+  interface AxiosRequestConfig { _skipImpersonate?: boolean }
+}
+
 export const TOKEN_REFRESHED_EVENT = 'vidi:token-refreshed'
 
 const api = axios.create({ baseURL: '/api' })

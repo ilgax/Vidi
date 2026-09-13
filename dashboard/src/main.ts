@@ -11,7 +11,7 @@ const app = createApp(App)
 // ── Sentry Initialization ───────────────────────────────────────────────────
 const dsn = import.meta.env.VITE_SENTRY_DSN;
 
-if (dsn) {
+if (dsn && window.location.pathname !== '/recovery') {
   Sentry.init({
     app,
     dsn: dsn,

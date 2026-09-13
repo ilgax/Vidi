@@ -27,6 +27,7 @@ diaries are kept in Git history rather than maintained as separate guides.
 | [iOS contracts](contracts-ios.md) | Profile enrollment, MDM evidence and compliance |
 | [Service contracts](contracts-services.md) | Authentication, persistence and incident invariants |
 | [Operations contracts](contracts-operations.md) | Deployment, backup and recovery invariants |
+| [Independent Operations recovery](operations-recovery.md) | Passkeys, offline codes, saved requests and host release recovery |
 | [Changelog](CHANGELOG.md) | Selected historical release notes |
 
 ## Deployment and operations
@@ -48,3 +49,9 @@ Configuration templates: [application](.env.example),
 Data provenance is documented beside the
 [DNS category manifest](../services/dns/data/README.md) and
 [NanoMDM integration fixture](../services/core/internal/api/testdata/README.md).
+
+## Work in progress
+
+[Developer dashboard operations plan](dev-operations-plan.md): scope and acceptance
+criteria for operating and recovering Vidi without routine server logins. It records
+the implemented checkpoints and remaining work before production readiness.

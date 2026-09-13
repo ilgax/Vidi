@@ -62,6 +62,14 @@ func validateRequiredSecret(name, value string) error {
 func main() {
 	// Deployment validation must not initialize databases, telemetry or workers.
 	if len(os.Args) > 1 {
+		if len(os.Args) == 2 && os.Args[1] == "--configuration-preflight" {
+			if err := configurationPreflight(); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			fmt.Println("vidi-configuration-preflight-v1")
+			return
+		}
 		if len(os.Args) != 2 || os.Args[1] != "--compliance-preflight" {
 			fmt.Fprintln(os.Stderr, "unsupported command")
 			os.Exit(64)

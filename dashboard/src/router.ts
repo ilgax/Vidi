@@ -10,6 +10,8 @@ const router = createRouter({
     return false
   },
   routes: [
+    { path: '/recovery', component: () => import('./views/RecoveryView.vue'), meta: { public: true } },
+    { path: '/operations', component: () => import('./views/OperationsView.vue'), meta: { requiresRole: 'dev' } },
     { path: '/login', component: () => import('./views/LoginView.vue'), meta: { public: true } },
     { path: '/session-unavailable', component: () => import('./views/SessionUnavailableView.vue'), meta: { public: true } },
     { path: '/', component: () => import('./views/HomeView.vue') },
