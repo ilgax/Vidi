@@ -448,7 +448,7 @@ jobs:
           retention-days: 1
 
   android-verify:
-    runs-on: vidi-medium
+    runs-on: vidi-heavy
     needs: changes
     if: ${{ needs.changes.outputs.android == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     defaults:
