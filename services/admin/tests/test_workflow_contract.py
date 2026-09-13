@@ -260,7 +260,7 @@ class WorkflowContractTests(TestCase):
             "golangci-lint-dns": "vidi-light-fast",
             "admin-check": "vidi-medium",
             "dashboard-check": "vidi-medium",
-            "android-verify": "vidi-heavy",
+            "android-verify": "vidi-medium",
             "operations-check": "vidi-light",
             "backup-check": "vidi-medium",
             "backup-lint": "vidi-light",
