@@ -6,7 +6,7 @@ from contextlib import nullcontext
 import httpx
 import pytest
 from vidi_ops.configuration import atomic_write, inventory, stage, validate_changes
-from vidi_ops.contracts import canonical, digest
+from vidi_ops.contracts import RESULT_LIMIT, canonical, digest
 from vidi_ops.executor import Adapter, Executor
 
 
@@ -58,7 +58,8 @@ def test_image_tag_uses_actual_deployed_marker_contract(tmp_path):
         adapter.compose("ps")
 
 
-def test_executor_resends_completed_receipt_without_running_twice(tmp_path):
+@pytest.mark.parametrize("oversized", [False, True])
+def test_executor_resends_completed_receipt_without_running_twice(tmp_path, oversized):
     calls, results = [], []
 
     class FakeAdapter:
@@ -76,7 +77,9 @@ def test_executor_resends_completed_receipt_without_running_twice(tmp_path):
 
         def execute(self, *args):
             calls.append(args)
-            return {"data": {"healthy": True}}
+            return {
+                "data": {"healthy": True, "output": "処" * 30000 if oversized else ""}
+            }
 
     operation = {
         "id": "op-1",
@@ -108,7 +111,18 @@ def test_executor_resends_completed_receipt_without_running_twice(tmp_path):
     executor.once()
     executor.once()
     assert len(calls) == 1
-    assert [result["status"] for result in results] == ["succeeded", "succeeded"]
+    expected_status = "unknown" if oversized else "succeeded"
+    assert [result["status"] for result in results] == [expected_status] * 2
+    assert all(len(canonical(result["result"])) <= RESULT_LIMIT for result in results)
+    # A receipt from an older executor must also become deliverable without rerun.
+    with sqlite3.connect(executor.ledger) as connection:
+        connection.execute(
+            "UPDATE receipts SET status='succeeded',result=?",
+            (canonical({"output": "処" * 30000}),),
+        )
+    executor.once()
+    assert len(calls) == 1 and results[-1]["status"] == "unknown"
+    assert results[-1]["result"]["result_omitted"] is True
     with sqlite3.connect(executor.ledger) as connection:
         connection.execute("UPDATE receipts SET status='running'")
     executor.once()
@@ -160,7 +174,9 @@ def test_interrupted_configuration_apply_has_an_explicit_validated_recovery(tmp_
     assert environment.read_bytes() == original and not commands
     with pytest.raises(OSError):
         adapter.execute(
-            "apply_configuration", {"changes": {"ACCESS_TOKEN_EXPIRE_MINUTES": "20160"}}, revision
+            "apply_configuration",
+            {"changes": {"ACCESS_TOKEN_EXPIRE_MINUTES": "20160"}},
+            revision,
         )
     assert b"ACCESS_TOKEN_EXPIRE_MINUTES=20160" in environment.read_bytes()
     assert (adapter.state / "previous.env").read_bytes() == original

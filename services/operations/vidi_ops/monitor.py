@@ -70,7 +70,15 @@ class Monitor:
     def status(self):
         with self.store.connect() as connection:
             return [
-                {**dict(row), "details": json.loads(row["details"])}
+                {
+                    **dict(row),
+                    "details": json.loads(row["details"]),
+                    "notification_accepted": row["accepted_at"] is not None
+                    and row["notified_fingerprint"]
+                    == notification_fingerprint(
+                        row["status"], json.loads(row["details"])
+                    ),
+                }
                 for row in connection.execute("SELECT * FROM monitor_state ORDER BY id")
             ]
 
@@ -95,7 +103,7 @@ class Monitor:
                 # failure, recovery or retry cooldown to its replacement.
                 connection.execute(
                     "UPDATE monitor_state SET notified_status=NULL,notified=NULL,"
-                    "notified_fingerprint=NULL WHERE id=?",
+                    "notified_fingerprint=NULL,accepted_at=NULL WHERE id=?",
                     (key,),
                 )
             if old and changed_state:
@@ -268,10 +276,13 @@ class Monitor:
                     # sent, even if a newer observation arrived in the meantime.
                     connection.execute(
                         "UPDATE monitor_state SET notified=?,"
+                        "accepted_at=CASE WHEN ? THEN ? ELSE accepted_at END,"
                         "notified_status=CASE WHEN ? THEN ? ELSE notified_status END,"
                         "notified_fingerprint=CASE WHEN ? THEN ? ELSE notified_fingerprint END "
                         "WHERE id=?",
                         (
+                            now,
+                            succeeded,
                             now,
                             succeeded,
                             item["status"],

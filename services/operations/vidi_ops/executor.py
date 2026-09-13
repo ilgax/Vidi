@@ -32,6 +32,7 @@ from .configuration_observation import observe_containers
 from .contracts import (
     CAPABILITIES,
     HOST_ROLES,
+    RESULT_LIMIT,
     SERVICES,
     TAG,
     TIMERS,
@@ -715,11 +716,23 @@ class Executor:
             finally:
                 stop.set()
                 worker.join(timeout=20)
-            with sqlite3.connect(self.ledger) as connection:
-                connection.execute(
-                    "UPDATE receipts SET status=?,result=? WHERE id=?",
-                    (status, canonical(result), operation["id"]),
-                )
+        # Normalize both new results and receipts retained by older executors.
+        # Never rerun a completed command to repair an oversized delivery.
+        if action == "search_logs":
+            result = log_capture.bounded(result)
+        if len(canonical(result)) > RESULT_LIMIT:
+            status, result = (
+                "unknown",
+                {
+                    "message": "Operation result exceeded the delivery limit; reconcile host state before another mutation",
+                    "result_omitted": True,
+                },
+            )
+        with sqlite3.connect(self.ledger) as connection:
+            connection.execute(
+                "UPDATE receipts SET status=?,result=? WHERE id=?",
+                (status, canonical(result), operation["id"]),
+            )
         self.post(
             path, {"receipt": operation["receipt"], "status": status, "result": result}
         )

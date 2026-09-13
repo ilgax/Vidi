@@ -5,7 +5,7 @@ import re
 import shlex
 import time
 
-from .contracts import SERVICES, TIMERS, redact
+from .contracts import RESULT_LIMIT, SERVICES, TIMERS, canonical, redact
 
 LEVELS = {"debug", "info", "warning", "error", "critical", "unknown"}
 ALIASES = {
@@ -169,22 +169,45 @@ def capture(runner, compose, arguments, role, *, clock=time.time):
         if (query["severity"] == "all" or row["severity"] == query["severity"])
         and (not query["request_id"] or row["request_id"] == query["request_id"])
     ]
-    return {
-        "exit_code": 0,
-        "data": {
-            "format": 1,
-            "source": service,
-            "since": query["since"],
-            "until": until,
-            "observed_at": now,
-            "severity": query["severity"],
-            "request_id": query["request_id"],
-            "limit": LIMIT,
-            "scanned": len(lines),
-            "truncated": len(output.splitlines()) >= LIMIT
-            or any(len(line) > 1500 for line in output.splitlines())
-            or len(output) >= 64000
-            or "[oversized log line omitted]" in output,
-            "entries": filtered,
-        },
-    }
+    return bounded(
+        {
+            "exit_code": 0,
+            "data": {
+                "format": 1,
+                "source": service,
+                "since": query["since"],
+                "until": until,
+                "observed_at": now,
+                "severity": query["severity"],
+                "request_id": query["request_id"],
+                "limit": LIMIT,
+                "scanned": len(lines),
+                "truncated": len(output.splitlines()) >= LIMIT
+                or any(len(line) > 1500 for line in output.splitlines())
+                or len(output) >= 64000
+                or "[oversized log line omitted]" in output,
+                "entries": filtered,
+            },
+        }
+    )
+
+
+def bounded(result):
+    """Keep complete log entries within the manager's serialized result budget."""
+    if len(canonical(result)) <= RESULT_LIMIT:
+        return result
+    data = result.get("data", {})
+    if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+        return result  # The executor handles other oversized result shapes.
+    entries = data["entries"]
+    result = {**result, "data": {**data, "truncated": True, "entries": []}}
+    low, high = 0, len(entries)
+    while low < high:
+        middle = (low + high + 1) // 2
+        result["data"]["entries"] = entries[:middle]
+        if len(canonical(result)) <= RESULT_LIMIT:
+            low = middle
+        else:
+            high = middle - 1
+    result["data"]["entries"] = entries[:low]
+    return result

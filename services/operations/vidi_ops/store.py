@@ -9,7 +9,14 @@ import uuid
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
-from .contracts import CAPABILITIES, HOST_ROLES, canonical, digest, validate
+from .contracts import (
+    CAPABILITIES,
+    HOST_ROLES,
+    RESULT_LIMIT,
+    canonical,
+    digest,
+    validate,
+)
 from .resource_history import accumulate, metrics
 
 SCHEMA = """
@@ -94,6 +101,11 @@ class Store:
             if "notified_fingerprint" not in columns:
                 connection.execute(
                     "ALTER TABLE monitor_state ADD COLUMN notified_fingerprint TEXT"
+                )
+
+            if "accepted_at" not in columns:
+                connection.execute(
+                    "ALTER TABLE monitor_state ADD COLUMN accepted_at REAL"
                 )
 
     @contextmanager
@@ -598,7 +610,7 @@ class Store:
     def complete(self, host_id, operation_id, receipt, status, result):
         if (
             status not in {"succeeded", "failed", "unknown", "running"}
-            or len(canonical(result)) > 131072
+            or len(canonical(result)) > RESULT_LIMIT
         ):
             raise ValueError("Invalid operation result")
         with self.connect() as connection:

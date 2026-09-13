@@ -6,6 +6,8 @@ import re
 from dataclasses import asdict, dataclass
 from typing import Any
 
+RESULT_LIMIT = 131072
+
 SERVICES = ("admin", "core", "dns", "mdm", "proxy", "postgres")
 HOST_ROLES = ("production", "verifier")
 TIMERS = (

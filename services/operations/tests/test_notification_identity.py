@@ -235,6 +235,8 @@ def test_existing_database_migration_preserves_history_and_reobserves_attention(
             and original["notified"] == 100061
         )
         assert original["notified_fingerprint"] is None
+        assert original["accepted_at"] is None
+        assert original["notification_accepted"] is False
         monitor.notify()  # The old record cannot establish which issue was sent.
         assert len(sent) == 1
         clock[0] += 301
@@ -242,3 +244,34 @@ def test_existing_database_migration_preserves_history_and_reobserves_attention(
             Store(path, clock=lambda: clock[0]), vault, client, resolve=False
         ).notify()
         assert len(sent) == 1
+
+
+def test_failed_new_issue_preserves_acceptance_time_but_not_current_ack(delivery):
+    clock, _, state, store, vault, monitor = delivery
+    monitor.record("host:fixture", "attention", {"issues": ["disk_pressure"]})
+    clock[0] += 61
+    monitor.notify()
+    accepted = monitor.status()[0]
+    assert accepted["notification_accepted"] is True
+    assert accepted["accepted_at"] == clock[0]
+    clock[0] += 301
+    monitor.record(
+        "host:fixture", "attention", {"issues": ["executor_heartbeat_missing"]}
+    )
+    assert monitor.status()[0]["notification_accepted"] is False
+    clock[0] += 61
+    state["response"] = 503
+    monitor.notify()
+    failed = monitor.status()[0]
+    assert failed["notified"] == clock[0]
+    assert failed["accepted_at"] == accepted["accepted_at"]
+    assert failed["notification_accepted"] is False
+    restarted = Monitor(
+        Store(store.path, clock=lambda: clock[0]), vault, monitor.client, resolve=False
+    )
+    assert restarted.status()[0]["notification_accepted"] is False
+    clock[0] += 301
+    state["response"] = 204
+    restarted.notify()
+    assert restarted.status()[0]["notification_accepted"] is True
+    assert restarted.status()[0]["accepted_at"] == clock[0]
