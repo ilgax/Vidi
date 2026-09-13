@@ -101,6 +101,61 @@ psql_source() {
         --no-psqlrc --set ON_ERROR_STOP=1 "$@"
 }
 
+initial_schema_state() {
+    local query=$1 database=$2 kind=$3 relation column exists versions
+    validate_identifier DATABASE "$database" || return 1
+    case "$kind" in
+        alembic) relation=alembic_version; column=version_num ;;
+        nanomdm) relation=nanomdm_schema_meta; column=version ;;
+        *) die "unsupported initial schema kind"; return 1 ;;
+    esac
+    exists=$(PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=5000 -c lock_timeout=1000' \
+        "$query" postgres --tuples-only --no-align --command \
+        "SELECT count(*) FROM pg_database WHERE datname=$(sql_literal "$database");") || return 1
+    if [ "$exists" = 0 ]; then
+        printf '{"state":"database_absent"}\n'
+        return
+    fi
+    [ "$exists" = 1 ] || { die "invalid initial database observation"; return 1; }
+    exists=$(PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=5000 -c lock_timeout=1000' \
+        "$query" "$database" --tuples-only --no-align --command \
+        "SELECT CASE WHEN to_regclass('public.$relation') IS NULL THEN 'absent' ELSE c.relkind::text END FROM (SELECT 1) s LEFT JOIN pg_class c ON c.oid=to_regclass('public.$relation');") || return 1
+    if [ "$exists" = absent ]; then
+        printf '{"state":"relation_absent"}\n'
+        return
+    fi
+    [ "$exists" = r ] || { die "unsupported initial schema relation"; return 1; }
+    versions=$(PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=5000 -c lock_timeout=1000' \
+        "$query" "$database" --tuples-only --no-align --command \
+        "SELECT COALESCE(json_agg(v ORDER BY v), '[]'::json) FROM (SELECT $column::text AS v FROM public.$relation LIMIT 9) rows;") || return 1
+    jq -ce '
+      if type == "array" and length <= 8 and all(.[]; type == "string" and test("^[A-Za-z0-9_.:+-]{1,100}$"))
+      then if length == 0 then {state:"version_empty"} else {state:"versions",versions:.} end
+      else error("Invalid initial schema versions") end' <<< "$versions"
+}
+
+initial_schema_snapshot() {
+    local query=$1 application nanomdm
+    application=$(initial_schema_state "$query" "$POSTGRES_DB" alembic) || return 1
+    nanomdm=$(initial_schema_state "$query" "$NANOMDM_POSTGRES_DB" nanomdm) || return 1
+    jq -cSn --argjson application "$application" --argjson nanomdm "$nanomdm" \
+        '{alembic:$application,nanomdm:$nanomdm}'
+}
+
+validate_initial_manifest() {
+    jq -e '
+      def schema_state:
+        type == "object" and
+        (if .state == "versions" then
+           keys == ["state","versions"] and (.versions | type == "array" and length >= 1 and length <= 8 and all(.[]; type == "string" and test("^[A-Za-z0-9_.:+-]{1,100}$")))
+         else keys == ["state"] and (.state == "database_absent" or .state == "relation_absent" or .state == "version_empty") end);
+      .schema == {alembic:"initial-provisioning",nanomdm:"initial-provisioning"} and
+      (.initial_deployment | type == "object" and keys == ["bundle","schema"] and
+        (.bundle | type == "string" and test("^[a-f0-9]{64}$")) and
+        (.schema | type == "object" and keys == ["alembic","nanomdm"] and (.alembic | schema_state) and (.nanomdm | schema_state)))
+    ' "$1" >/dev/null || die "invalid initial-deployment backup manifest"
+}
+
 copy_recovery_files() {
     local destination=$1 env_file=${BACKUP_ENV_FILE:-/recovery/.env}
     local fcm_file=${BACKUP_FCM_FILE:-/recovery/fcm_credentials.json}
@@ -126,36 +181,36 @@ copy_recovery_files() {
 
 extract_physical_backup() {
     local archive_dir=$1 target=$2
-    [ -s "$archive_dir/base.tar.gz" ] || die "physical backup base archive missing"
-    [ -s "$archive_dir/pg_wal.tar.gz" ] || die "physical backup WAL archive missing"
-    [ -s "$archive_dir/backup_manifest" ] || die "PostgreSQL backup manifest missing"
+    [ -s "$archive_dir/base.tar.gz" ] || { die "physical backup base archive missing"; return 1; }
+    [ -s "$archive_dir/pg_wal.tar.gz" ] || { die "physical backup WAL archive missing"; return 1; }
+    [ -s "$archive_dir/backup_manifest" ] || { die "PostgreSQL backup manifest missing"; return 1; }
 
-    mkdir -p "$target"
-    chmod 700 "$target"
-    tar --extract --gzip --file "$archive_dir/base.tar.gz" --directory "$target"
-    mkdir -p "$target/pg_wal"
-    tar --extract --gzip --file "$archive_dir/pg_wal.tar.gz" --directory "$target/pg_wal"
-    install -m 600 "$archive_dir/backup_manifest" "$target/backup_manifest"
+    mkdir -p "$target" || return 1
+    chmod 700 "$target" || return 1
+    tar --extract --gzip --file "$archive_dir/base.tar.gz" --directory "$target" || return 1
+    mkdir -p "$target/pg_wal" || return 1
+    tar --extract --gzip --file "$archive_dir/pg_wal.tar.gz" --directory "$target/pg_wal" || return 1
+    install -m 600 "$archive_dir/backup_manifest" "$target/backup_manifest" || return 1
 }
 
 verify_physical_backup() {
     local archive_dir=$1 verification_dir=$2
-    extract_physical_backup "$archive_dir" "$verification_dir"
-    pg_verifybackup "$verification_dir"
+    extract_physical_backup "$archive_dir" "$verification_dir" || return 1
+    pg_verifybackup "$verification_dir" || return 1
 }
 
 create_physical_backup() {
     local destination=$1 verification_dir=$2 external_tablespaces server_major
     external_tablespaces=$(psql_source postgres --tuples-only --no-align --command \
-        "SELECT count(*) FROM pg_tablespace WHERE spcname NOT IN ('pg_default','pg_global');")
-    [ "$external_tablespaces" = 0 ] || die "external PostgreSQL tablespaces are not supported"
+        "SELECT count(*) FROM pg_tablespace WHERE spcname NOT IN ('pg_default','pg_global');") || return 1
+    [ "$external_tablespaces" = 0 ] || { die "external PostgreSQL tablespaces are not supported"; return 1; }
 
     server_major=$(psql_source postgres --tuples-only --no-align --command \
-        "SELECT current_setting('server_version_num')::int / 10000;")
-    [ "$server_major" = "$POSTGRES_MAJOR" ] || die "PostgreSQL server major must be $POSTGRES_MAJOR"
+        "SELECT current_setting('server_version_num')::int / 10000;") || return 1
+    [ "$server_major" = "$POSTGRES_MAJOR" ] || { die "PostgreSQL server major must be $POSTGRES_MAJOR"; return 1; }
 
     log info basebackup "creating whole-cluster PostgreSQL physical backup"
-    mkdir -p "$destination"
+    mkdir -p "$destination" || return 1
     PGPASSWORD=$POSTGRES_PASSWORD pg_basebackup \
         --host "${POSTGRES_HOST:-postgres}" \
         --port "${POSTGRES_PORT:-5432}" \
@@ -166,12 +221,13 @@ create_physical_backup() {
         --wal-method stream \
         --manifest-checksums SHA256 \
         --no-password \
-        --progress
-    verify_physical_backup "$destination" "$verification_dir"
+        --progress || return 1
+    verify_physical_backup "$destination" "$verification_dir" || return 1
 }
 
 write_manifest() {
     local payload=$1 timestamp=$2 snapshot_id=$3 app_schema=$4 mdm_schema=$5
+    local initial_bundle=${6:-} initial_schema=${7:-null}
     jq --null-input \
         --arg format_version "2" \
         --arg backup_format "postgresql-physical" \
@@ -184,8 +240,11 @@ write_manifest() {
         --arg postgres_user "$POSTGRES_USER" \
         --arg app_schema "$app_schema" \
         --arg nanomdm_schema "$mdm_schema" \
-        '{format_version:$format_version,backup_format:$backup_format,postgres_major:$postgres_major,created_at:$created_at,snapshot_id:$snapshot_id,release:$release,databases:{application:$postgres_db,nanomdm:$nanomdm_db},postgres_user:$postgres_user,schema:{alembic:$app_schema,nanomdm:$nanomdm_schema}}' \
-        > "$payload/manifest.json"
+        --arg initial_bundle "$initial_bundle" --argjson initial_schema "$initial_schema" \
+        '{format_version:$format_version,backup_format:$backup_format,postgres_major:$postgres_major,created_at:$created_at,snapshot_id:$snapshot_id,release:$release,databases:{application:$postgres_db,nanomdm:$nanomdm_db},postgres_user:$postgres_user,schema:{alembic:$app_schema,nanomdm:$nanomdm_schema}} +
+         (if $initial_bundle != "" then {initial_deployment:{bundle:$initial_bundle,schema:$initial_schema}} else {} end)' \
+        > "$payload/manifest.json" || return 1
+    if [ -n "$initial_bundle" ]; then validate_initial_manifest "$payload/manifest.json" || return 1; fi
 }
 
 payload_checksums() {
@@ -291,20 +350,32 @@ create_snapshot() {
     mkdir -p "$payload/postgres" "$payload/recovery" "$STATE_DIR"
 
     local timestamp snapshot_id year month app_schema mdm_schema
+    local initial_bundle=${BACKUP_INITIAL_DEPLOYMENT_BUNDLE:-} initial_schema=null after_schema
+    [[ -z "$initial_bundle" || "$initial_bundle" =~ ^[a-f0-9]{64}$ ]] || { die "invalid initial deployment bundle"; return 1; }
     timestamp=${BACKUP_NOW_UTC:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
     year=${timestamp:0:4}
     month=${timestamp:5:2}
     snapshot_id=${BACKUP_SNAPSHOT_ID:-${timestamp//[:]/}-${HOSTNAME:-host}-${RANDOM}}
 
-    app_schema=$(psql_source "$POSTGRES_DB" --tuples-only --no-align --command 'SELECT version_num FROM alembic_version LIMIT 1')
-    mdm_schema=$(psql_source "$NANOMDM_POSTGRES_DB" --tuples-only --no-align --command "SELECT version FROM nanomdm_schema_meta LIMIT 1")
-    [ -n "$app_schema" ] || die "application migration version missing"
-    [ -n "$mdm_schema" ] || die "NanoMDM schema version missing"
+    if [ -n "$initial_bundle" ]; then
+        initial_schema=$(initial_schema_snapshot psql_source) || return 1
+        app_schema=initial-provisioning
+        mdm_schema=initial-provisioning
+    else
+        app_schema=$(psql_source "$POSTGRES_DB" --tuples-only --no-align --command 'SELECT version_num FROM alembic_version LIMIT 1')
+        mdm_schema=$(psql_source "$NANOMDM_POSTGRES_DB" --tuples-only --no-align --command "SELECT version FROM nanomdm_schema_meta LIMIT 1")
+        [ -n "$app_schema" ] || die "application migration version missing"
+        [ -n "$mdm_schema" ] || die "NanoMDM schema version missing"
+    fi
 
-    create_physical_backup "$payload/postgres" "$CURRENT_TEMP/source-verify"
+    create_physical_backup "$payload/postgres" "$CURRENT_TEMP/source-verify" || return 1
+    if [ -n "$initial_bundle" ]; then
+        after_schema=$(initial_schema_snapshot psql_source) || return 1
+        [ "$initial_schema" = "$after_schema" ] || { die "initial schema changed during physical backup"; return 1; }
+    fi
 
     copy_recovery_files "$payload/recovery"
-    write_manifest "$payload" "$timestamp" "$snapshot_id" "$app_schema" "$mdm_schema"
+    write_manifest "$payload" "$timestamp" "$snapshot_id" "$app_schema" "$mdm_schema" "$initial_bundle" "$initial_schema" || return 1
     payload_checksums "$payload"
 
     local plain_archive=$CURRENT_TEMP/${snapshot_id}.tar
@@ -361,7 +432,8 @@ created_snapshot_report() {
     jq -ce --arg key "$key" --argjson completed "$completed" '
       {format:1, snapshot_key:$key, snapshot_created_at:.created_at, completed_at:$completed,
        release:.release, schema:{alembic:.schema.alembic, nanomdm:.schema.nanomdm},
-       physical_backup_checks:"passed", ciphertext_checks:"passed", signature_checks:"passed"}
+       physical_backup_checks:"passed", ciphertext_checks:"passed", signature_checks:"passed"} +
+      (if .initial_deployment then {initial_deployment_bundle:.initial_deployment.bundle} else {} end)
     ' "$CURRENT_TEMP/payload/manifest.json"
 }
 
@@ -445,6 +517,9 @@ validate_snapshot_identity() {
         || die "unsupported snapshot backup format"
     [ "$(jq -er '.postgres_major' "$payload/manifest.json")" = "$POSTGRES_MAJOR" ] \
         || die "snapshot PostgreSQL major mismatch"
+    if jq -e 'has("initial_deployment")' "$payload/manifest.json" >/dev/null; then
+        validate_initial_manifest "$payload/manifest.json"
+    fi
 }
 
 download_and_extract() {
@@ -582,6 +657,16 @@ verify_restored_data() {
 
     app_db=$(jq -er '.databases.application' "$manifest")
     mdm_db=$(jq -er '.databases.nanomdm' "$manifest")
+    validate_identifier POSTGRES_DB "$app_db"
+    validate_identifier NANOMDM_POSTGRES_DB "$mdm_db"
+    if jq -e 'has("initial_deployment")' "$manifest" >/dev/null; then
+        validate_initial_manifest "$manifest" || return 1
+        local expected_initial actual_initial
+        expected_initial=$(jq -cS '.initial_deployment.schema' "$manifest")
+        actual_initial=$(POSTGRES_DB=$app_db NANOMDM_POSTGRES_DB=$mdm_db initial_schema_snapshot target_psql) || return 1
+        [ "$actual_initial" = "$expected_initial" ] || { die "restored initial schema state mismatch"; return 1; }
+        return
+    fi
     expected_app=$(jq -er '.schema.alembic' "$manifest")
     expected_mdm=$(jq -er '.schema.nanomdm' "$manifest")
     actual_app=$(target_psql "$app_db" --tuples-only --no-align --command 'SELECT version_num FROM alembic_version LIMIT 1')

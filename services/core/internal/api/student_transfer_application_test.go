@@ -131,6 +131,11 @@ func TestStudentTransferApplicationProbe(t *testing.T) {
 	// afterward. Only the provider transport is replaced with a local recorder.
 	require.NoError(t, queueIncidentPush(ctx, pool, Incident{ID: fixture.Device, StudentID: &fixture.Student, Confirmed: true, Version: 1}, IncidentType{Audience: "teacher", Push: true}, "created"))
 	if fixture.Phase == "before" {
+		if fixture.Platform == "android" && fixture.SourceRole == "teacher" {
+			_, created, err := createAccess(ctx, fixture.Device, appAccessInput{PackageName: "com.fixture.source", Reason: "schoolwork", Duration: "30m"})
+			require.NoError(t, err)
+			require.True(t, created, "Seed a real pending approval before Admin transfers ownership")
+		}
 		var queued int
 		require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM incident_deliveries WHERE user_id=$1 AND incident_id=$2 AND completed_at IS NULL", fixture.Source, fixture.Device).Scan(&queued))
 		require.Equal(t, 1, queued, "Old-owner notification must be queued before transfer")
@@ -151,6 +156,11 @@ func TestStudentTransferApplicationProbe(t *testing.T) {
 	}
 	require.NoError(t, ReconcileStudentTransfers(ctx))
 	require.NoError(t, ReconcileStudentTransfers(ctx))
+	if fixture.Platform == "android" && fixture.SourceRole == "teacher" {
+		var resolved int
+		require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM app_access_requests r JOIN incidents i ON i.id=r.incident_id WHERE r.student_id=$1 AND r.status='cancelled' AND i.resolved_at IS NOT NULL`, fixture.Student).Scan(&resolved))
+		require.Equal(t, 1, resolved, "Admin transfer cancellation must complete its Core incident lifecycle")
+	}
 	var pending int
 	require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM student_transfers WHERE reconciled_at IS NULL").Scan(&pending))
 	require.Zero(t, pending)

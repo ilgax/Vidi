@@ -198,3 +198,38 @@ def test_backup_with_unknown_schema_metadata_survives_release_serialization():
         missing = {key: value for key, value in backup.items() if key != field}
         with pytest.raises(ValueError):
             reporting.Attempt.model_validate({**attempt(), "backup": missing})
+
+
+def test_initial_recovery_backup_requires_matching_bundle_and_partial_schema_identity():
+    backup = {
+        "format": 1,
+        "snapshot_key": "rolling/2026/09/vidi-test-sha256_" + "a" * 64 + ".tar.age",
+        "snapshot_created_at": "2026-09-11T00:00:00Z",
+        "completed_at": 105,
+        "release": "v1.4.2",
+        "schema": {"alembic": "initial-provisioning", "nanomdm": "initial-provisioning"},
+        "physical_backup_checks": "passed",
+        "ciphertext_checks": "passed",
+        "signature_checks": "passed",
+        "initial_deployment_bundle": "a" * 64,
+    }
+    recovery = {
+        **attempt(), "kind": "reconcile", "initial_recovery": True,
+        "previous_release": None, "backup": backup,
+    }
+    valid = reporting.Attempt.model_validate(recovery)
+    assert reporting.Attempt.model_validate(valid.model_dump(by_alias=True, exclude_none=True)) == valid
+    for changes in (
+        {"initial_deployment_bundle": None},
+        {"initial_deployment_bundle": "b" * 64},
+        {"schema": {"alembic": "newrev", "nanomdm": "initial-provisioning"}},
+        {"schema": {"alembic": "initial-provisioning", "nanomdm": None}},
+        {"release": "v1.4.1"},
+    ):
+        with pytest.raises(ValueError):
+            reporting.Attempt.model_validate({**recovery, "backup": {**backup, **changes}})
+    missing_identity = {key: value for key, value in backup.items() if key != "initial_deployment_bundle"}
+    with pytest.raises(ValueError):
+        reporting.Attempt.model_validate({**recovery, "backup": missing_identity})
+    with pytest.raises(ValueError):
+        reporting.Attempt.model_validate({**attempt(), "backup": {**backup, "release": "v1.4.1"}})

@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS attempts (key TEXT PRIMARY KEY, count INTEGER NOT NUL
 CREATE TABLE IF NOT EXISTS resource_samples(host TEXT NOT NULL,bucket INTEGER NOT NULL,data TEXT NOT NULL,PRIMARY KEY(host,bucket));
 CREATE TABLE IF NOT EXISTS resource_hours(host TEXT NOT NULL,bucket INTEGER NOT NULL,data TEXT NOT NULL,PRIMARY KEY(host,bucket));
 CREATE TABLE IF NOT EXISTS secrets(name TEXT PRIMARY KEY,value TEXT NOT NULL,updated REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS monitor_state(id TEXT PRIMARY KEY,status TEXT NOT NULL,observed REAL NOT NULL,changed REAL NOT NULL,details TEXT NOT NULL,notified_status TEXT,notified REAL);
+CREATE TABLE IF NOT EXISTS monitor_state(id TEXT PRIMARY KEY,status TEXT NOT NULL,observed REAL NOT NULL,changed REAL NOT NULL,details TEXT NOT NULL,notified_status TEXT,notified REAL,notified_fingerprint TEXT);
 CREATE TABLE IF NOT EXISTS maintenance(key TEXT PRIMARY KEY,value REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS maintenance_schedules (
  host TEXT PRIMARY KEY REFERENCES hosts(id), id TEXT UNIQUE NOT NULL,
@@ -85,6 +85,16 @@ class Store:
             connection.execute(
                 "PRAGMA max_page_count=131072"
             )  # 512 MiB at SQLite's default 4 KiB page size.
+            # Existing manager backups and installations retain their delivery
+            # history. An old coarse status cannot prove which issue was sent.
+            connection.execute("BEGIN IMMEDIATE")
+            columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(monitor_state)")
+            }
+            if "notified_fingerprint" not in columns:
+                connection.execute(
+                    "ALTER TABLE monitor_state ADD COLUMN notified_fingerprint TEXT"
+                )
 
     @contextmanager
     def connect(self):
@@ -652,13 +662,17 @@ class Store:
             if status != "running":
                 self.audit(connection, host_id, "operation." + status, operation_id)
             if status == "succeeded" and row["action"] == "resume_host_maintenance":
+                maintenance_id = json.loads(row["arguments"])["maintenance_id"]
                 for unresolved in connection.execute(
                     "SELECT id,arguments,result FROM operations WHERE host=? AND status='unknown' "
                     "AND action IN ('reboot_host','apply_security_updates','resume_host_maintenance','restart_database') AND created<?",
                     (host_id, row["created"]),
                 ).fetchall():
-                    if json.loads(unresolved["arguments"]) != json.loads(
-                        row["arguments"]
+                    # Initial requests also carry a start window or package
+                    # fingerprint. Recovery binds to their durable receipt ID.
+                    if (
+                        json.loads(unresolved["arguments"]).get("maintenance_id")
+                        != maintenance_id
                     ):
                         continue
                     evidence = json.loads(unresolved["result"] or "{}")

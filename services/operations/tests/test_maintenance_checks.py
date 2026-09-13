@@ -12,6 +12,8 @@ CAPABILITIES = [
     "resume_host_maintenance",
     "host_maintenance",
     "reconcile",
+    "security_updates",
+    "apply_security_updates",
 ]
 
 
@@ -29,13 +31,13 @@ def setup(tmp_path):
     return store, host, clock
 
 
-def submit(setup, action="reboot_host", key="request-1"):
+def submit(setup, action="reboot_host", key="request-1", extra_arguments=None):
     store, host, _ = setup
     store.submit(
         "dev",
         host,
         action,
-        {"maintenance_id": IDENTITY},
+        {"maintenance_id": IDENTITY, **(extra_arguments or {})},
         key,
         "rev",
         public_checks=PROBES,
@@ -84,7 +86,9 @@ def test_cleanup_attention_blocks_new_disruption_but_allows_recovery(setup):
     )
 
 
-def ready(setup, operation, *, rebooted=True, database_restart=False):
+def ready(
+    setup, operation, *, rebooted=True, database_restart=False, security_updates=False
+):
     store, host, _clock = setup
     result = {
         "exit_code": 0,
@@ -94,13 +98,19 @@ def ready(setup, operation, *, rebooted=True, database_restart=False):
                 "release": "v1.4.2",
                 "stage": "ready",
                 "reboot_confirmed": rebooted,
-                "kind": "database_restart" if database_restart else "reboot",
+                "kind": "database_restart"
+                if database_restart
+                else "security_updates"
+                if security_updates
+                else "reboot",
                 "database_restart_confirmed": database_restart,
                 "local_completed_at": 100005.0,
                 "updated": 100005.0,
             }
         },
     }
+    if security_updates:
+        result["data"]["maintenance"].update(package_stage="installed", package_count=1)
     store.complete(host, operation["id"], operation["receipt"], "succeeded", result)
     return result
 
@@ -122,7 +132,14 @@ def probe(setup, *, healthy=True, changed=False):
         )
 
 
-def observed(setup, *, state="running", health="healthy", database_restart=False):
+def observed(
+    setup,
+    *,
+    state="running",
+    health="healthy",
+    database_restart=False,
+    security_updates=False,
+):
     store, host, clock = setup
     store.observe(
         host,
@@ -140,8 +157,17 @@ def observed(setup, *, state="running", health="healthy", database_restart=False
                     "id": IDENTITY,
                     "stage": "ready",
                     "local_completed_at": 100005.0,
-                    "kind": "database_restart" if database_restart else "reboot",
+                    "kind": "database_restart"
+                    if database_restart
+                    else "security_updates"
+                    if security_updates
+                    else "reboot",
                     "database_restart_confirmed": database_restart,
+                    **(
+                        {"package_stage": "installed", "package_count": 1}
+                        if security_updates
+                        else {}
+                    ),
                 }
             },
         },
@@ -239,12 +265,64 @@ def test_reboot_requires_probes_and_complete_matching_local_receipt(setup):
     assert store.operations()[0]["result"] == {}
 
 
-@pytest.mark.parametrize("action", ["reboot_host", "restart_database"])
-def test_maintenance_recovery_resolves_only_its_own_uncertain_receipt(setup, action):
+@pytest.mark.parametrize(
+    "action", ["reboot_host", "restart_database", "apply_security_updates"]
+)
+@pytest.mark.parametrize("windowed", [False, True])
+def test_maintenance_recovery_resolves_only_its_own_uncertain_receipt(
+    setup, action, windowed
+):
     store, host, clock = setup
-    initial = submit(setup, action)
+    extra = (
+        {"window": {"opens": clock[0], "closes": clock[0] + 3600}} if windowed else {}
+    )
+    if action == "apply_security_updates":
+        store.submit("dev", host, "security_updates", {}, "inspect-packages", None)
+        inspection = store.claim(host)
+        store.complete(
+            host,
+            inspection["id"],
+            inspection["receipt"],
+            "succeeded",
+            {
+                "exit_code": 0,
+                "data": {
+                    "format": 1,
+                    "available": True,
+                    "observed_at": clock[0],
+                    "distribution": "Ubuntu 24.04",
+                    "count": 1,
+                    "held_count": 0,
+                    "fingerprint": "b" * 64,
+                    "reboot_required": True,
+                    "index_freshness": "fresh",
+                    "index_refreshed_at": clock[0],
+                    "packages": [
+                        {
+                            "name": "package",
+                            "installed": "1",
+                            "candidate": "2",
+                            "sha256": "c" * 64,
+                            "security": True,
+                        }
+                    ],
+                },
+            },
+        )
+        extra["package_fingerprint"] = "b" * 64
+    initial = submit(setup, action, extra_arguments=extra)
+    store.complete(
+        host,
+        initial["id"],
+        initial["receipt"],
+        "unknown",
+        {"message": "Executor interrupted"},
+    )
     clock[0] += 130
-    assert store.operations()[0]["status"] == "unknown"
+    assert (
+        next(row for row in store.operations() if row["id"] == initial["id"])["status"]
+        == "unknown"
+    )
     store.observe(
         host,
         "rev",
@@ -268,6 +346,46 @@ def test_maintenance_recovery_resolves_only_its_own_uncertain_receipt(setup, act
             "UPDATE operations SET status='unknown' WHERE id=?", (initial["id"],)
         )
     recovery = submit(setup, "resume_host_maintenance", "recover-request")
+    recovered_kind = {
+        "database_restart": action == "restart_database",
+        "security_updates": action == "apply_security_updates",
+    }
+    ready(setup, recovery, rebooted=False, **recovered_kind)
+    clock[0] += 10
+    observed(setup, **recovered_kind)
+    probe(setup)
+    ready(setup, recovery, rebooted=False, **recovered_kind)
+    rows = {row["id"]: row for row in store.operations()}
+    assert rows[recovery["id"]]["status"] == "succeeded"
+    assert rows[initial["id"]]["status"] == "resolved_unknown"
+    assert rows[initial["id"]]["result"]["recovery_operation"] == recovery["id"]
+    # No unknown receipt remains to block the next explicitly reviewed action.
+    store.observe(
+        host,
+        "rev",
+        {"host_maintenance": {"update_coordination": "ready"}},
+        CAPABILITIES,
+    )
+    assert submit(setup, key="after-recovery")["action"] == "reboot_host"
+
+
+def test_maintenance_recovery_does_not_resolve_a_different_maintenance_id(setup):
+    store, host, clock = setup
+    initial = submit(setup, extra_arguments={"maintenance_id": "d" * 32})
+    store.complete(host, initial["id"], initial["receipt"], "unknown", {})
+    clock[0] += 10
+    store.observe(
+        host,
+        "rev",
+        {
+            "host_maintenance": {
+                "current": {"id": IDENTITY, "stage": "recovery_required"},
+                "update_coordination": "ready",
+            }
+        },
+        CAPABILITIES,
+    )
+    recovery = submit(setup, "resume_host_maintenance", "different-recovery")
     ready(setup, recovery, rebooted=False)
     clock[0] += 10
     observed(setup)
@@ -275,8 +393,8 @@ def test_maintenance_recovery_resolves_only_its_own_uncertain_receipt(setup, act
     ready(setup, recovery, rebooted=False)
     rows = {row["id"]: row for row in store.operations()}
     assert rows[recovery["id"]]["status"] == "succeeded"
-    assert rows[initial["id"]]["status"] == "resolved_unknown"
-    assert rows[initial["id"]]["result"]["recovery_operation"] == recovery["id"]
+    assert rows[initial["id"]]["status"] == "unknown"
+    assert "recovery_operation" not in rows[initial["id"]]["result"]
 
 
 def test_late_heartbeat_preserves_waiting_for_public_checks(setup):
@@ -329,6 +447,8 @@ def test_reconcile_does_not_resolve_uncertain_database_restart(setup):
     store.observe(host, "rev", {}, CAPABILITIES)
     store.submit("dev", host, "reconcile", {}, "reconcile-request", "rev")
     recovery = store.claim(host)
-    store.complete(host, recovery["id"], recovery["receipt"], "succeeded", {"exit_code": 0})
+    store.complete(
+        host, recovery["id"], recovery["receipt"], "succeeded", {"exit_code": 0}
+    )
     rows = {row["id"]: row for row in store.operations()}
     assert rows[operation["id"]]["status"] == "unknown"

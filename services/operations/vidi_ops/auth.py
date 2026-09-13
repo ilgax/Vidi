@@ -149,6 +149,14 @@ class Auth:
             raise PermissionError("Verify your Operations passkey before this action")
         return dict(row)
 
+    def require_registration_authority(self, user, has_keys):
+        if (
+            has_keys
+            and not user.get("recovery")
+            and not 0 <= self.store.clock() - user["verified"] <= 300
+        ):
+            raise PermissionError("Verify an existing passkey first")
+
     def begin(self, user, kind):
         with self.store.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -157,13 +165,8 @@ class Auth:
                 "SELECT id FROM passkeys WHERE operator_id=?", (user["id"],)
             ).fetchall()
             # Existing credentials must authorize adding another credential.
-            if (
-                kind == "register"
-                and keys
-                and not user.get("recovery")
-                and not 0 <= self.store.clock() - user["verified"] <= 300
-            ):
-                raise PermissionError("Verify an existing passkey first")
+            if kind == "register":
+                self.require_registration_authority(user, bool(keys))
             descriptors = [
                 PublicKeyCredentialDescriptor(id=decode(row["id"])) for row in keys
             ]
@@ -225,6 +228,16 @@ class Auth:
                 with self.store.connect() as connection:
                     connection.execute("BEGIN IMMEDIATE")
                     self.require_current(connection, user)
+                    # Another first enrollment may have committed while this
+                    # response was being verified. Recheck before adding a key.
+                    self.require_registration_authority(
+                        user,
+                        connection.execute(
+                            "SELECT 1 FROM passkeys WHERE operator_id=? LIMIT 1",
+                            (user["id"],),
+                        ).fetchone()
+                        is not None,
+                    )
                     connection.execute(
                         "INSERT INTO passkeys VALUES(?,?,?,?,?)",
                         (

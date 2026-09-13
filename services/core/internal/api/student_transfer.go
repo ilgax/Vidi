@@ -3,8 +3,11 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // websocketMessageOwned is evaluated at delivery, after any queued transfer.
@@ -68,39 +71,88 @@ func websocketMessageOwned(ctx context.Context, teacher uuid.UUID, message []byt
 // ReconcileStudentTransfers consumes durable Admin receipts after commit. Policy
 // pulls use current ownership immediately; these notifications accelerate UI/DNS.
 func ReconcileStudentTransfers(ctx context.Context) error {
-	return withDBTransaction(ctx, func(tx sqlExecutor) error {
-		rows, err := tx.Query(ctx, `SELECT id,student_id,source_id,destination_id FROM student_transfers WHERE reconciled_at IS NULL ORDER BY created_at LIMIT 50 FOR UPDATE SKIP LOCKED`)
+	for range 50 {
+		var id, student, source, destination uuid.UUID
+		found := false
+		// Keep device locks to one student's receipt per transaction. Replicas
+		// may claim successive transfers in a different order with SKIP LOCKED.
+		err := incidentTransaction(ctx, func(ctx context.Context, tx sqlExecutor) error {
+			err := tx.QueryRow(ctx, `SELECT id,student_id,source_id,destination_id FROM student_transfers WHERE reconciled_at IS NULL ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&id, &student, &source, &destination)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			found = true
+			if err = reconcileTransferredAccessIncidents(ctx, tx, student); err != nil {
+				return err
+			}
+			if _, err = tx.Exec(ctx, "SELECT pg_notify($1,$2)", dnsPolicyNotifyChannel, "changed"); err != nil {
+				return err
+			}
+			_, err = tx.Exec(ctx, "UPDATE student_transfers SET reconciled_at=now() WHERE id=$1", id)
+			return err
+		})
+		if err != nil || !found {
+			return err
+		}
+		// The receipt and incident lifecycle commit together. A crash before
+		// commit retries both; a later transfer still refreshes current ownership.
+		payload := MustMarshal(map[string]any{"type": "student_transferred", "data": map[string]any{"student_id": student, "transfer_id": id}})
+		GlobalHub.Broadcast(source.String(), payload)
+		GlobalHub.Broadcast(destination.String(), payload)
+	}
+	return nil
+}
+
+func reconcileTransferredAccessIncidents(ctx context.Context, tx sqlExecutor, student uuid.UUID) error {
+	// Match app-access mutations and removal: lock devices before requests and
+	// incident lifecycle locks. A newer transfer can have changed the owner
+	// again, so reconcile terminal requests by student, not receipt destination.
+	rows, err := tx.Query(ctx, `SELECT id FROM devices WHERE student_id=$1 ORDER BY id FOR UPDATE`, student)
+	if err != nil {
+		return err
+	}
+	var devices []uuid.UUID
+	for rows.Next() {
+		var device uuid.UUID
+		if err = rows.Scan(&device); err != nil {
+			rows.Close()
+			return err
+		}
+		devices = append(devices, device)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, device := range devices {
+		rows, err := tx.Query(ctx, `SELECT r.id FROM app_access_requests r JOIN incidents i ON i.id=r.incident_id
+ WHERE r.student_id=$1 AND r.device_id=$2 AND r.status='cancelled' AND i.resolved_at IS NULL ORDER BY r.id`, student, device)
 		if err != nil {
 			return err
 		}
-		type transfer struct{ id, student, source, destination uuid.UUID }
-		transfers := []transfer{}
+		var requests []uuid.UUID
 		for rows.Next() {
-			var item transfer
-			if err = rows.Scan(&item.id, &item.student, &item.source, &item.destination); err != nil {
+			var request uuid.UUID
+			if err = rows.Scan(&request); err != nil {
 				rows.Close()
 				return err
 			}
-			transfers = append(transfers, item)
+			requests = append(requests, request)
 		}
 		err = rows.Err()
 		rows.Close()
 		if err != nil {
 			return err
 		}
-		for _, item := range transfers {
-			// Duplicate refresh notifications after a crash are harmless. This
-			// receipt does not claim devices have received the refreshed policy.
-			payload := MustMarshal(map[string]any{"type": "student_transferred", "data": map[string]any{"student_id": item.student, "transfer_id": item.id}})
-			GlobalHub.Broadcast(item.source.String(), payload)
-			GlobalHub.Broadcast(item.destination.String(), payload)
-			if _, err = tx.Exec(ctx, "SELECT pg_notify($1,$2)", dnsPolicyNotifyChannel, "changed"); err != nil {
-				return err
-			}
-			if _, err = tx.Exec(ctx, "UPDATE student_transfers SET reconciled_at=now() WHERE id=$1", item.id); err != nil {
+		for _, request := range requests {
+			if _, err = ObserveIncident(ctx, IncidentObservation{Type: "app_access_request", Key: request.String(), StudentID: &student, DeviceID: &device, At: time.Now().UTC(), Healthy: true, Details: map[string]any{"request_id": request.String()}}); err != nil {
 				return err
 			}
 		}
-		return nil
-	})
+	}
+	return nil
 }

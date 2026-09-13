@@ -153,7 +153,19 @@ blocks cutover. This uses the provisioned `/var/lib/vidi-backup-work` directory
 
 The only exception is first provisioning, with no active release receipt, no
 application tables and no additional non-template database. A missing release
-receipt on an existing database blocks deployment. This upload check is separate
+receipt on an existing database blocks deployment. The bundle installer records
+its successful empty-database check in `.deploy/initial-deployment.json`, bound
+to the exact first release bundle. If that deployment is interrupted before it
+writes an active-release receipt, the dashboard's **Reconcile** action can resume
+that retained target. Recovery verifies the checkpoint and takes a fresh,
+encrypted and signed whole-cluster backup before retrying any partially initialized
+database. This initial-provisioning backup records both databases' actual schema
+state, including missing or empty version tables, and its public receipt must
+identify the same bundle. A missing or mismatched checkpoint or backup blocks
+recovery before writers are changed. Recovery never infers an earlier release
+or a schema downgrade for a first installation.
+
+This upload check is separate
 from the independent verifier's isolated restore test; inspect that restore
 evidence, the matching release tag and signing certificate before approving
 `production`.

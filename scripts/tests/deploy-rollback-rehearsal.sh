@@ -82,19 +82,33 @@ case "$*" in
       cat "$s/db-revision"
     else
       cat >/dev/null
-      if [[ ${REHEARSAL_EMPTY_DB:-} == true ]]; then echo t; else echo f; fi
+      if [[ ${REHEARSAL_EMPTY_DB:-} == true && ! -f "$s/stopped" ]]; then echo t; else echo f; fi
     fi ;;
   '--profile backup run '*)
     if [[ ${VIDI_RECONCILING_INTERRUPTED:-} != 1 ]]; then test -f "$s/core" && test -f "$s/mdm"; fi
     fail_at backup
     if [[ ${REHEARSAL_FAILURE:-} == backup-report ]]; then echo 'private-invalid-output'; exit 0; fi
-    current=$(cat .deploy/active-release)
+    current=''
+    initial_bundle=''
+    for value in "$@"; do
+      if [[ "$value" == VIDI_RELEASE=* ]]; then current=${value#VIDI_RELEASE=}; fi
+      if [[ "$value" == BACKUP_INITIAL_DEPLOYMENT_BUNDLE=* ]]; then initial_bundle=${value#BACKUP_INITIAL_DEPLOYMENT_BUNDLE=}; fi
+    done
+    [[ -n "$current" ]]
     revision=$(cat "$s/db-revision")
+    mdm_revision=1
+    extra=''
+    if [[ -n "$initial_bundle" ]]; then
+      revision=initial-provisioning
+      mdm_revision=initial-provisioning
+      if [[ ${REHEARSAL_FAILURE:-} == initial-backup-identity ]]; then initial_bundle=$(printf '%064d' 0); fi
+      extra=",\"initial_deployment_bundle\":\"$initial_bundle\""
+    fi
     if [[ ${REHEARSAL_FAILURE:-} == backup-schema ]]; then revision=wrongrev; fi
     created=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     if [[ ${REHEARSAL_FAILURE:-} == backup-stale ]]; then created=2020-01-01T00:00:00Z; fi
-    printf '{"format":1,"snapshot_key":"rolling/%s/vidi-test-sha256_%064d.tar.age","snapshot_created_at":"%s","completed_at":%s,"release":"%s","schema":{"alembic":"%s","nanomdm":"1"},"physical_backup_checks":"passed","ciphertext_checks":"passed","signature_checks":"passed"}\n' \
-      "$(date -u +%Y/%m)" 0 "$created" "$(date -u +%s)" "$current" "$revision"
+    printf '{"format":1,"snapshot_key":"rolling/%s/vidi-test-sha256_%064d.tar.age","snapshot_created_at":"%s","completed_at":%s,"release":"%s","schema":{"alembic":"%s","nanomdm":"%s"},"physical_backup_checks":"passed","ciphertext_checks":"passed","signature_checks":"passed"%s}\n' \
+      "$(date -u +%Y/%m)" 0 "$created" "$(date -u +%s)" "$current" "$revision" "$mdm_revision" "$extra"
     fail_at backup-exit
     touch "$s/backup-ready" ;;
   'run --rm --no-deps --name vidi-deploy-preflight core ./vidi-core --compliance-preflight')
@@ -224,6 +238,19 @@ if recovery:
     assert (state / "db-revision").read_text().strip() == "newrev"
     before = (state / "commands").read_text()
     os.environ["REHEARSAL_FAILURE"] = ""
+    initial = recovery.startswith("initial")
+    if initial:
+        assert not (runtime / ".deploy/active-release").exists()
+        checkpoint = runtime / ".deploy/initial-deployment.json"
+        assert json.loads(checkpoint.read_bytes())["bundle"] == digest
+        if recovery == "initial-no-checkpoint":
+            checkpoint.unlink()
+        if recovery == "initial-wrong-checkpoint":
+            saved = json.loads(checkpoint.read_bytes())
+            checkpoint.write_text(json.dumps({**saved, "bundle": "f" * 64}))
+        if recovery in {"initial-backup-failed", "initial-backup-identity"}:
+            os.environ["REHEARSAL_FAILURE"] = "backup" if recovery.endswith("failed") else recovery
+            (state / "failure-used").unlink()
     if recovery == "failed":
         os.environ["REHEARSAL_FAILURE"] = "core"
         (state / "failure-used").unlink()
@@ -233,13 +260,25 @@ if recovery:
     assert "1.2.3|docker compose" not in after
     receipt = json.loads((runtime / ".deploy/bundle-attempt.json").read_bytes())
     assert receipt["kind"] == "reconcile"
-    assert receipt["backup"]["schema"]["alembic"] == "newrev"
+    if initial:
+        assert receipt["initial_recovery"] is True
+        if code == 0:
+            assert receipt["backup"]["initial_deployment_bundle"] == digest
+            assert receipt["backup"]["schema"] == {"alembic": "initial-provisioning", "nanomdm": "initial-provisioning"}
+            assert after.index("--profile backup run") < after.index("stop --timeout 30 core mdm")
+        else:
+            assert "stop --timeout 30 core mdm" not in after
+            assert "--wait-timeout 180 admin" not in after
+            assert not (runtime / ".deploy/active-release").exists()
+    else:
+        assert receipt["backup"]["schema"]["alembic"] == "newrev"
 sys.exit(code)
 PY
 
 for scenario in success stopped-database database-start revision repeat config pull preflight capacity cert unmarked-target \
   backup backup-exit backup-report backup-schema backup-stale missing-release \
   bundle-admin bundle-stack bundle-tampered bundle-recover bundle-recovery-failed \
+  first-bundle-admin first-bundle-core first-bundle-backup first-bundle-backup-identity first-bundle-no-checkpoint first-bundle-wrong-checkpoint \
   admin mdm-init mdm core stack persistent-init rollback-admin \
   unsafe-admin unsafe-mdm-init unsafe-mdm unsafe-core first-install first-failure; do
   state="$work_dir/$scenario"
@@ -282,8 +321,13 @@ for scenario in success stopped-database database-start revision repeat config p
     bundle-tampered) failure="admin"; bundled=true; tampered=true; expected=70 ;;
     bundle-recover) failure="core"; bundled=true; unmarked=previous; recovery=success; expected=0 ;;
     bundle-recovery-failed) failure="core"; bundled=true; unmarked=previous; recovery=failed; expected=70 ;;
+    first-bundle-admin|first-bundle-core) failure=${scenario#first-bundle-}; bundled=true; recovery=initial; expected=0 ;;
+    first-bundle-backup) failure="admin"; bundled=true; recovery=initial-backup-failed; expected=1 ;;
+    first-bundle-backup-identity) failure="admin"; bundled=true; recovery=initial-backup-identity; expected=1 ;;
+    first-bundle-no-checkpoint) failure="admin"; bundled=true; recovery=initial-no-checkpoint; expected=1 ;;
+    first-bundle-wrong-checkpoint) failure="admin"; bundled=true; recovery=initial-wrong-checkpoint; expected=1 ;;
   esac
-  if [[ "$scenario" == first-install || "$scenario" == first-failure ]]; then
+  if [[ "$scenario" == first-install || "$scenario" == first-failure || "$scenario" == first-bundle-* ]]; then
     rm -f "$repo_dir/.deploy/active-release"
     empty_database=true
   fi
@@ -299,6 +343,15 @@ for scenario in success stopped-database database-start revision repeat config p
     fi
   fi
   case "$scenario" in
+    first-bundle-*)
+      if [[ "$expected" == 0 ]]; then
+        test "$(<"$repo_dir/.deploy/active-release")" = v2.0.0
+        test ! -f "$repo_dir/.deploy/recovery-required"
+      else
+        test ! -f "$repo_dir/.deploy/active-release"
+        test -f "$repo_dir/.deploy/recovery-required"
+        test ! -f "$state/core" && test ! -f "$state/mdm"
+      fi ;;
     database-start|revision|config|pull|preflight|capacity|cert|unmarked-target|backup|backup-*|missing-release)
       test ! -f "$state/stopped"
       test "$(<"$state/core")" = old-writer
@@ -361,4 +414,4 @@ for scenario in success stopped-database database-start revision repeat config p
   fi
   echo "PASS: $scenario"
 done
-echo 'Deployment rollback/order rehearsal passed (35 scenarios, no production contact).'
+echo 'Deployment rollback/order rehearsal passed (41 scenarios, no production contact).'

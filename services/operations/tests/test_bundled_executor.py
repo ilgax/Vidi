@@ -1,6 +1,7 @@
 """Exercise configuration recovery with real Linux bundle pointers and locks."""
 
 import importlib.util
+import json
 import os
 from pathlib import Path
 
@@ -108,3 +109,48 @@ rm -f .deploy/recovery-required
         report["latest"]["kind"] == "reconcile"
         and report["latest"]["status"] == "succeeded"
     )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="First deployment Linux recovery")
+def test_first_deployment_recovery_is_available_and_runs_without_active_release(tmp_path, monkeypatch):
+    repository = Path(__file__).resolve().parents[3]
+    spec = importlib.util.spec_from_file_location("first_bundle", repository / "deploy/production/release-bundle.py")
+    bundle = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bundle)
+    runtime, source = tmp_path / "runtime", tmp_path / "source"
+    runtime.mkdir()
+    (runtime / ".env").write_text("FIXTURE=true\n")
+    for name in bundle.FILES:
+        path = source / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes((repository / name).read_bytes())
+    deploy = source / "deploy/production/deploy.sh"
+    prologue = deploy.read_text().split('previous_release=""', 1)[0]
+    deploy.write_text(prologue + """
+test "$VIDI_RECONCILING_INTERRUPTED" = 1
+test -n "$VIDI_INITIAL_RECOVERY_BUNDLE"
+printf '%s\\n' "$release" > .deploy/active-release
+printf 'VIDI_IMAGE_TAG=%s\\n' "${release#v}" > .deploy/image-tag.env
+rm -f .deploy/recovery-required
+""")
+    archive = tmp_path / "first.tar"
+    identity = bundle.pack(source, archive, "v1.4.2", "a" * 40)
+    with monkeypatch.context() as patcher:
+        patcher.setattr(bundle, "run_deployment", lambda *args, **kwargs: (_ for _ in ()).throw(OSError("initial interruption")))
+        with pytest.raises(OSError):
+            bundle.activate(runtime, archive, identity, "v1.4.2")
+    adapter = Adapter(runtime, "production", tmp_path / "executor")
+    assert adapter.release() is None
+    assert "reconcile" in adapter.capabilities()
+    assert not {"apply_configuration", "reboot_host", "backup"} & set(adapter.capabilities())
+    initial = adapter.revision()
+    attempt_path = runtime / ".deploy/bundle-attempt.json"
+    attempt = json.loads(attempt_path.read_bytes())
+    attempt_path.write_text(json.dumps({**attempt, "previous_release": "v1.4.1"}))
+    assert "reconcile" not in adapter.capabilities()
+    attempt_path.write_text(json.dumps(attempt, sort_keys=True, separators=(",", ":")))
+    result = adapter.execute("reconcile", {}, initial)
+    assert result["exit_code"] == 0, result
+    assert adapter.release() == "v1.4.2"
+    report = read_releases(runtime)
+    assert report["state"] == "idle" and report["latest"]["initial_recovery"] is True

@@ -51,6 +51,14 @@ def validate_probes(probes):
     return result
 
 
+def notification_fingerprint(status, details):
+    # Failure identities are stable across measurement timestamps, display-name
+    # changes and response diagnostics. A different probe is a different subject.
+    return digest(
+        [status, sorted(set(details.get("issues", []))), details.get("configuration")]
+    )
+
+
 class Monitor:
     def __init__(self, store, vault, client=None, resolve=True):
         self.store, self.vault = store, vault
@@ -69,15 +77,28 @@ class Monitor:
     def record(self, key, status, details):
         now = self.store.clock()
         with self.store.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
             old = connection.execute(
                 "SELECT * FROM monitor_state WHERE id=?", (key,)
             ).fetchone()
-            changed = now if not old or old["status"] != status else old["changed"]
+            old_details = json.loads(old["details"]) if old else {}
+            changed_state = not old or notification_fingerprint(
+                old["status"], old_details
+            ) != notification_fingerprint(status, details)
+            changed = now if changed_state else old["changed"]
             connection.execute(
                 "INSERT INTO monitor_state(id,status,observed,changed,details) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,observed=excluded.observed,changed=excluded.changed,details=excluded.details",
                 (key, status, now, changed, canonical(details)),
             )
-            if old and old["status"] != status:
+            if old and old_details.get("configuration") != details.get("configuration"):
+                # Index-based public-check IDs must not transfer an old endpoint's
+                # failure, recovery or retry cooldown to its replacement.
+                connection.execute(
+                    "UPDATE monitor_state SET notified_status=NULL,notified=NULL,"
+                    "notified_fingerprint=NULL WHERE id=?",
+                    (key,),
+                )
+            if old and changed_state:
                 self.store.audit(connection, "monitor", "health." + status, key)
 
     def once(self):
@@ -100,10 +121,7 @@ class Monitor:
                 issues.append("resource_observation_stale")
             else:
                 for check in host_checks(host, self.store.clock()):
-                    if (
-                        check["kind"] == "capacity"
-                        and check["status"] == "failure"
-                    ):
+                    if check["kind"] == "capacity" and check["status"] == "failure":
                         issues.append(check["key"] + "_pressure")
                 if observation.get("recovery_required"):
                     issues.append("deployment_recovery_required")
@@ -205,9 +223,10 @@ class Monitor:
             return
         attempted = 0
         for item in self.status():
+            fingerprint = notification_fingerprint(item["status"], item["details"])
             if (
                 item["status"] == "retired"
-                or item["status"] == item["notified_status"]
+                or fingerprint == item["notified_fingerprint"]
                 or (item["status"] == "healthy" and item["notified_status"] is None)
             ):
                 continue
@@ -238,10 +257,29 @@ class Monitor:
             except (ValueError, OSError, httpx.HTTPError):
                 pass
             with self.store.connect() as connection:
-                connection.execute(
-                    "UPDATE monitor_state SET notified=?,notified_status=CASE WHEN ? THEN status ELSE notified_status END WHERE id=?",
-                    (now, succeeded, item["id"]),
-                )
+                connection.execute("BEGIN IMMEDIATE")
+                current = connection.execute(
+                    "SELECT details FROM monitor_state WHERE id=?", (item["id"],)
+                ).fetchone()
+                if current and json.loads(current["details"]).get(
+                    "configuration"
+                ) == item["details"].get("configuration"):
+                    # A network response acknowledges only the state actually
+                    # sent, even if a newer observation arrived in the meantime.
+                    connection.execute(
+                        "UPDATE monitor_state SET notified=?,"
+                        "notified_status=CASE WHEN ? THEN ? ELSE notified_status END,"
+                        "notified_fingerprint=CASE WHEN ? THEN ? ELSE notified_fingerprint END "
+                        "WHERE id=?",
+                        (
+                            now,
+                            succeeded,
+                            item["status"],
+                            succeeded,
+                            fingerprint,
+                            item["id"],
+                        ),
+                    )
                 self.store.audit(
                     connection,
                     "monitor",

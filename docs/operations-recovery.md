@@ -83,6 +83,11 @@ dashboard, and run `deploy/install-operations.sh manager VERSION` from the revie
 source checkout as root. Use a unique immutable installation version. Configure
 an independent HTTPS proxy for the selected origin, forwarding to the loopback
 listener at `127.0.0.1:8010`; it must not depend on the production proxy or its TLS.
+The proxy must overwrite `X-Forwarded-For` with the connecting client's address and
+`X-Forwarded-Proto` with `https`. The service trusts these headers only from
+`127.0.0.1`, so login limits distinguish remote clients without trusting forwarded
+headers received directly from other peers. Keep the application listener bound
+to loopback and do not configure a wildcard trusted-proxy range.
 
 Bootstrap the first account as the service user, so its protected SQLite state
 retains the correct owner. The password prompt keeps credentials out of argv:

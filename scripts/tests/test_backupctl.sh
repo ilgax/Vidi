@@ -148,4 +148,132 @@ printf '{"created_at":"2026-09-11T00:00:00Z","release":"v1.4.2","schema":{"alemb
 verification_report "$restore_dir" | jq -e '.database_checks == "passed" and (has("password") | not)' >/dev/null || fail 'verification report includes private data'
 printf 'invalid-key' > "$restore_dir/snapshot-key"
 if verification_report "$restore_dir" >/dev/null 2>&1; then fail 'verification report accepted invalid snapshot identity'; fi
+
+# Observe the actual partial schema state without interpreting missing metadata
+# as a completed migration. Failed queries must never look like an absent DB.
+# shellcheck disable=SC2329 # Called through initial_schema_state's query argument.
+fixture_schema_query() {
+    local sql=${!#}
+    case "$sql" in
+        *pg_database*) printf '%s\n' "$fixture_database" ;;
+        *pg_class*) printf '%s\n' "$fixture_relation" ;;
+        *json_agg*) printf '%s\n' "$fixture_versions" ;;
+        *) return 1 ;;
+    esac
+}
+fixture_database=0 fixture_relation=absent fixture_versions='[]'
+assert_eq "$(initial_schema_state fixture_schema_query fixture alembic)" '{"state":"database_absent"}'
+fixture_database=1
+assert_eq "$(initial_schema_state fixture_schema_query fixture alembic)" '{"state":"relation_absent"}'
+fixture_relation=r
+assert_eq "$(initial_schema_state fixture_schema_query fixture nanomdm)" '{"state":"version_empty"}'
+fixture_versions='["partial_head"]'
+assert_eq "$(initial_schema_state fixture_schema_query fixture alembic)" '{"state":"versions","versions":["partial_head"]}'
+fixture_versions='["invalid metadata"]'
+if initial_schema_state fixture_schema_query fixture alembic >/dev/null 2>&1; then fail 'accepted unbounded schema version'; fi
+fixture_relation=v
+if initial_schema_state fixture_schema_query fixture alembic >/dev/null 2>&1; then fail 'accepted schema view'; fi
+fixture_schema_query() { return 2; }
+if initial_schema_state fixture_schema_query fixture alembic >/dev/null 2>&1; then fail 'failed schema query looked absent'; fi
+
+initial_manifest="$restore_dir/initial.json"
+jq -n --arg bundle "$checksum" '{schema:{alembic:"initial-provisioning",nanomdm:"initial-provisioning"},initial_deployment:{bundle:$bundle,schema:{alembic:{state:"version_empty"},nanomdm:{state:"database_absent"}}}}' > "$initial_manifest"
+validate_initial_manifest "$initial_manifest"
+for change in \
+    '.initial_deployment.bundle="invalid"' \
+    '.initial_deployment.schema.alembic={state:"versions",versions:[]}' \
+    '.initial_deployment.schema.alembic={state:"versions",versions:[range(9)|tostring]}' \
+    '.initial_deployment.schema.nanomdm.extra=true' \
+    '.schema.alembic="completed"'; do
+    jq "$change" "$initial_manifest" > "$restore_dir/invalid-initial.json"
+    if validate_initial_manifest "$restore_dir/invalid-initial.json" >/dev/null 2>&1; then fail 'accepted invalid initial manifest'; fi
+done
+
+# The physical-backup boundary must reject changed source metadata or failed
+# backup before copying recovery secrets, uploading or reporting success.
+export POSTGRES_USER=fixture POSTGRES_DB=fixture NANOMDM_POSTGRES_DB=mdm POSTGRES_PASSWORD=fixture
+(
+    require_command() { :; }
+    require_env() { :; }
+    configure_rclone() { :; }
+    ping_monitor() { :; }
+    export BACKUP_PING_URL=https://monitor.invalid BACKUP_INITIAL_DEPLOYMENT_BUNDLE=$checksum
+    STATE_DIR=$restore_dir
+    physical_ran=$restore_dir/physical-ran
+    copied=$restore_dir/copied
+    trap 'cleanup' EXIT
+    initial_schema_snapshot() {
+        if [ -e "$physical_ran" ]; then printf '{"state":"after"}'; else printf '{"state":"before"}'; fi
+    }
+    create_physical_backup() { touch "$physical_ran"; }
+    copy_recovery_files() { touch "$copied"; return 1; }
+    if create_snapshot >/dev/null 2>&1; then fail 'accepted source metadata change'; fi
+    [ -f "$physical_ran" ] && [ ! -e "$copied" ] || fail 'schema drift reached secret copying'
+    cleanup
+    create_physical_backup() { return 1; }
+    initial_schema_snapshot() { printf '{"state":"unchanged"}'; }
+    if create_snapshot >/dev/null 2>&1; then fail 'accepted failed physical backup'; fi
+    [ ! -e "$copied" ] || fail 'failed physical backup reached secret copying'
+)
+
+# Conditional callers disable Bash errexit inside functions. Every physical
+# backup stage must still stop explicitly before a later command can hide failure.
+(
+    basebackup_ran=$restore_dir/basebackup-ran
+    verified=$restore_dir/physical-verified
+    psql_source() {
+        local sql=${!#}
+        if [[ "$sql" == *pg_tablespace* ]]; then
+            [ "$physical_failure" != tablespace-query ] || return 19
+            if [ "$physical_failure" = tablespaces ]; then printf '1\n'; else printf '0\n'; fi
+        else
+            [ "$physical_failure" != major-query ] || return 19
+            if [ "$physical_failure" = major ]; then printf '17\n'; else printf '16\n'; fi
+        fi
+    }
+    pg_basebackup() { touch "$basebackup_ran"; return 23; }
+    verify_physical_backup() { touch "$verified"; }
+    for physical_failure in tablespace-query tablespaces major-query major basebackup; do
+        if create_physical_backup "$restore_dir/physical" "$restore_dir/physical-check" >/dev/null 2>&1; then
+            fail "physical backup accepted $physical_failure failure"
+        fi
+        [ ! -e "$verified" ] || fail "$physical_failure reached verification"
+        if [ "$physical_failure" != basebackup ]; then
+            [ ! -e "$basebackup_ran" ] || fail "$physical_failure reached basebackup"
+        fi
+    done
+    [ -e "$basebackup_ran" ] || fail 'basebackup failure was not exercised'
+)
+(
+    archive_dir=$restore_dir/extract-source
+    verified=$restore_dir/extract-verified
+    mkdir -p "$archive_dir"
+    pg_verifybackup() { touch "$verified"; }
+    tar() {
+        if [[ "$failure" == base && "$*" == *base.tar.gz* ]]; then return 31; fi
+        if [[ "$failure" == wal && "$*" == *pg_wal.tar.gz* ]]; then return 32; fi
+    }
+    for failure in missing-base missing-wal missing-manifest base wal; do
+        for name in base.tar.gz pg_wal.tar.gz backup_manifest; do printf 'fixture\n' > "$archive_dir/$name"; done
+        case "$failure" in
+            missing-base) rm "$archive_dir/base.tar.gz" ;;
+            missing-wal) rm "$archive_dir/pg_wal.tar.gz" ;;
+            missing-manifest) rm "$archive_dir/backup_manifest" ;;
+        esac
+        if verify_physical_backup "$archive_dir" "$restore_dir/extract-check-$failure" >/dev/null 2>&1; then
+            fail "physical verification accepted $failure failure"
+        fi
+        [ ! -e "$verified" ] || fail "$failure reached physical verification"
+    done
+)
+(
+    export VIDI_RELEASE=v1.4.2
+    jq() { return 41; }
+    if write_manifest "$restore_dir" 2026-09-13T00:00:00Z fixture revision 1 >/dev/null 2>&1; then
+        fail 'ordinary manifest accepted failed JSON serialization'
+    fi
+    if write_manifest "$restore_dir" 2026-09-13T00:00:00Z fixture initial-provisioning initial-provisioning "$checksum" '{}' >/dev/null 2>&1; then
+        fail 'initial manifest accepted failed JSON serialization'
+    fi
+)
 printf 'backupctl unit checks complete\n'

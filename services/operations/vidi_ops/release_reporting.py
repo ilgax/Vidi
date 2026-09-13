@@ -36,6 +36,7 @@ class Backup(Record):
     physical_backup_checks: Literal["passed"]
     ciphertext_checks: Literal["passed"]
     signature_checks: Literal["passed"]
+    initial_deployment_bundle: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")] | None = None
 
     @model_validator(mode="after")
     def snapshot(self):
@@ -53,6 +54,7 @@ class Attempt(Record):
     status: Literal["activating", "deploying", "succeeded", "failed", "interrupted"]
     kind: Literal["deploy", "reconcile"] = "deploy"
     resumes_started_at: float | None = Field(default=None, ge=0)
+    initial_recovery: Literal[True] | None = None
     finished_at: float | None = Field(default=None, ge=0)
     exit_code: int | None = Field(default=None, ge=-255, le=255)
     active_bundle: Identity | None = None
@@ -60,6 +62,8 @@ class Attempt(Record):
 
     @model_validator(mode="after")
     def outcome(self):
+        if self.initial_recovery and (self.kind != "reconcile" or self.previous_release is not None):
+            raise ValueError("Initial recovery cannot have a preceding release")
         if self.status in {"activating", "deploying"}:
             if self.finished_at is not None or self.exit_code is not None:
                 raise ValueError("Running deployment has a completed outcome")
@@ -72,10 +76,20 @@ class Attempt(Record):
         if self.status == "failed" and self.exit_code in {0, None}:
             raise ValueError("Failed deployment needs its exit code")
         if self.backup and (
-            self.backup.release != self.previous_release
+            self.backup.release != (self.release if self.initial_recovery else self.previous_release)
             or self.backup.completed_at < int(self.started_at)
         ):
             raise ValueError("Backup does not belong to this deployment")
+        if self.backup:
+            if self.initial_recovery:
+                if (
+                    self.backup.initial_deployment_bundle != self.bundle
+                    or self.backup.schema_metadata.model_dump(by_alias=True)
+                    != {"alembic": "initial-provisioning", "nanomdm": "initial-provisioning"}
+                ):
+                    raise ValueError("Initial backup does not match its recovery target")
+            elif self.backup.initial_deployment_bundle is not None:
+                raise ValueError("Initial backup requires an initial recovery")
         return self
 
 

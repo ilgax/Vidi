@@ -93,6 +93,17 @@ class BackupReceiptTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 BACKUP.validate(raw, "v1.4.1", "oldrev", self.now - 60, self.now)
 
+    def test_initial_backup_requires_explicit_matching_bundle_and_schema(self):
+        report = {**self.report, "schema": {"alembic": "initial-provisioning", "nanomdm": "initial-provisioning"}, "initial_deployment_bundle": "a" * 64}
+        self.assertEqual(BACKUP.validate(json.dumps(report), "v1.4.1", "initial-provisioning", self.now - 60, self.now, initial_bundle="a" * 64), report)
+        for change in ({"initial_deployment_bundle": "b" * 64}, {"schema": {"alembic": "oldrev", "nanomdm": "initial-provisioning"}}):
+            with self.assertRaises(ValueError):
+                BACKUP.validate(json.dumps({**report, **change}), "v1.4.1", "initial-provisioning", self.now - 60, self.now, initial_bundle="a" * 64)
+        with self.assertRaises(ValueError):
+            BACKUP.validate(json.dumps(report), "v1.4.1", "initial-provisioning", self.now - 60, self.now)
+        with self.assertRaises(ValueError):
+            BACKUP.validate(json.dumps(self.report), "v1.4.1", "oldrev", self.now - 60, self.now, initial_bundle="a" * 64)
+
 
 class BundleTest(unittest.TestCase):
     def setUp(self):
@@ -130,7 +141,7 @@ class BundleTest(unittest.TestCase):
             + """
 if flock -n .deploy/operations.lock true; then exit 81; fi
 if flock -n .deploy/production-deploy.lock true; then exit 82; fi
-if [[ ${BUNDLE_TEST_FAIL:-} == recovery ]]; then touch .deploy/recovery-required; exit 42; fi
+if [[ ${BUNDLE_TEST_FAIL:-} == recovery ]]; then printf '%s' "$release" > .deploy/recovery-required; exit 42; fi
 if [[ ${BUNDLE_TEST_FAIL:-} == preparation ]]; then exit 42; fi
 printf '%s' "$release" > .deploy/active-release
 rm -f .deploy/recovery-required
@@ -313,6 +324,79 @@ rm -f .deploy/recovery-required
         self.assertEqual(
             json.loads((state / "bundle-last-success.json").read_bytes()), receipt
         )
+
+    @unittest.skipUnless(os.name == "posix", "Linux first-deployment recovery")
+    def test_first_failed_and_interrupted_deployments_resume_without_active_release(self):
+        state = self.runtime / ".deploy"
+        (state / "active-release").unlink()
+        with patch.dict(os.environ, BUNDLE_TEST_FAIL="recovery"):
+            self.assertEqual(BUNDLE.activate(self.runtime, self.archive, self.digest, "v1.4.2"), 42)
+        self.assertFalse((state / "active-release").exists())
+        with self.assertRaisesRegex(ValueError, "Reconcile"):
+            BUNDLE.activate(self.runtime, self.archive, self.digest, "v1.4.2")
+        with (
+            patch.object(BUNDLE, "run_deployment", side_effect=OSError("executor interrupted")),
+            self.assertRaises(OSError),
+        ):
+            BUNDLE.reconcile(self.runtime)
+        with patch.object(BUNDLE, "run_deployment", wraps=BUNDLE.run_deployment) as run:
+            self.assertEqual(BUNDLE.reconcile(self.runtime), 0)
+            self.assertEqual(run.call_args.kwargs["initial_bundle"], self.digest)
+            self.assertIs(run.call_args.kwargs["recovering"], True)
+        receipt = json.loads((state / "bundle-last-success.json").read_bytes())
+        self.assertTrue(receipt["initial_recovery"])
+        self.assertIsNone(receipt["previous_release"])
+        self.assertEqual((state / "active-release").read_text(), "v1.4.2")
+
+    @unittest.skipUnless(os.name == "posix", "Linux first-deployment boundaries")
+    def test_first_recovery_rejects_absent_corrupt_or_mismatched_target_before_execution(self):
+        state = self.runtime / ".deploy"
+        (state / "active-release").unlink()
+        with patch.dict(os.environ, BUNDLE_TEST_FAIL="recovery"):
+            BUNDLE.activate(self.runtime, self.archive, self.digest, "v1.4.2")
+        original = (state / "bundle-attempt.json").read_bytes()
+        attempt = json.loads(original)
+        for replacement in (
+            {**attempt, "previous_release": "v1.4.1"},
+            {key: value for key, value in attempt.items() if key != "previous_release"},
+            {**attempt, "bundle": "f" * 64},
+            {**attempt, "release": "v9.9.9"},
+        ):
+            with self.subTest(replacement=replacement), patch.object(BUNDLE, "run_deployment") as run:
+                (state / "bundle-attempt.json").write_text(json.dumps(replacement))
+                with self.assertRaises((ValueError, OSError)):
+                    BUNDLE.reconcile(self.runtime)
+                run.assert_not_called()
+        (state / "bundle-attempt.json").write_bytes(original)
+        target = state / "bundles" / self.digest / "docker-compose.yml"
+        target.write_text("corrupted")
+        with patch.object(BUNDLE, "run_deployment") as run:
+            with self.assertRaises(ValueError):
+                BUNDLE.reconcile(self.runtime)
+            run.assert_not_called()
+
+    @unittest.skipUnless(os.name == "posix", "Linux initial database admission")
+    def test_initial_database_checkpoint_requires_matching_inherited_deployment(self):
+        state = self.runtime / ".deploy"
+        (state / "active-release").unlink()
+
+        def initialize(root, descriptors, release, **_kwargs):
+            with patch.dict(os.environ, VIDI_OPERATIONS_LOCK_FD=str(descriptors[0]), VIDI_DEPLOYMENT_LOCK_FD=str(descriptors[1])):
+                with self.assertRaisesRegex(ValueError, "No retained"):
+                    BUNDLE.initial_database(root, release, self.digest)
+                BUNDLE.initial_database(root, release, self.digest, record=True)
+                BUNDLE.initial_database(root, release, self.digest)
+                with self.assertRaises(ValueError):
+                    BUNDLE.initial_database(root, release, "f" * 64)
+            return 42
+
+        with patch.object(BUNDLE, "run_deployment", initialize):
+            BUNDLE.activate(self.runtime, self.archive, self.digest, "v1.4.2")
+        checkpoint = json.loads((state / "initial-deployment.json").read_bytes())
+        self.assertEqual(checkpoint["bundle"], self.digest)
+        self.assertTrue(checkpoint["empty_database_verified"])
+        with self.assertRaisesRegex(ValueError, "deployment locks"):
+            BUNDLE.initial_database(self.runtime, "v1.4.2", self.digest, record=True)
 
     @unittest.skipUnless(os.name == "posix", "Linux recovery rehearsal")
     def test_recovery_is_repeatable_after_preparation_failure_or_second_interruption(

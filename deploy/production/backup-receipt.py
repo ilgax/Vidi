@@ -16,11 +16,11 @@ KEY = re.compile(
 METADATA = re.compile(r"[A-Za-z0-9_.:+-]{1,100}\Z")
 
 
-def validate(raw, release, revision, started, now):
+def validate(raw, release, revision, started, now, initial_bundle=None):
     if len(raw) > MAX_RECEIPT or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", release):
         raise ValueError("Invalid backup receipt")
     report = json.loads(raw)
-    if not isinstance(report, dict) or set(report) != {
+    fields = {
         "format",
         "snapshot_key",
         "snapshot_created_at",
@@ -30,8 +30,18 @@ def validate(raw, release, revision, started, now):
         "physical_backup_checks",
         "ciphertext_checks",
         "signature_checks",
-    }:
+    }
+    if initial_bundle is not None:
+        if not re.fullmatch(r"[a-f0-9]{64}", initial_bundle) or revision != "initial-provisioning":
+            raise ValueError("Invalid initial deployment backup identity")
+        fields.add("initial_deployment_bundle")
+    if not isinstance(report, dict) or set(report) != fields:
         raise ValueError("Invalid backup receipt fields")
+    if initial_bundle is not None and (
+        report["initial_deployment_bundle"] != initial_bundle
+        or report["schema"] != {"alembic": "initial-provisioning", "nanomdm": "initial-provisioning"}
+    ):
+        raise ValueError("Backup does not match the initial deployment")
     if type(report["format"]) is not int or report["format"] != 1:
         raise ValueError("Invalid backup receipt format")
     if not isinstance(report["snapshot_key"], str) or not KEY.fullmatch(
@@ -77,6 +87,7 @@ def main():
     parser.add_argument("--release", required=True)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--started", type=int, required=True)
+    parser.add_argument("--initial-bundle")
     args = parser.parse_args()
     report = validate(
         sys.stdin.buffer.read(MAX_RECEIPT + 1),
@@ -84,6 +95,7 @@ def main():
         args.revision,
         args.started,
         int(time.time()),
+        initial_bundle=args.initial_bundle,
     )
     print(json.dumps(report, sort_keys=True, separators=(",", ":")))
 

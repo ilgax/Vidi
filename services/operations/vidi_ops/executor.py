@@ -148,6 +148,7 @@ class Adapter:
             ".deploy/recovery-required",
             ".deploy/bundle-attempt.json",
             ".deploy/maintenance-owner",
+            ".deploy/initial-deployment.json",
         ]
         return digest(
             {
@@ -168,6 +169,18 @@ class Adapter:
 
     def capabilities(self):
         actions = ["diagnostics", "logs", "search_logs", "operations_configuration"]
+        if self.role == "production" and not self.release():
+            report = read_releases(self.root)
+            attempt = report.get("latest") or {}
+            if (
+                report.get("state") in {"interrupted", "recovery_required"}
+                and attempt.get("previous_release") is None
+                and not report.get("last_success")
+                and (self.root / ".deploy/current-bundle").is_symlink()
+                and (self.root / "deploy/operations-lock.sh").is_file()
+                and (self.root / "deploy/production/release-bundle.py").is_file()
+            ):
+                actions.append("reconcile")
         if self.role == "production" and self.release():
             actions += [
                 "database",
@@ -465,9 +478,9 @@ class Adapter:
                 "restore_configuration",
             }:
                 release = self.release()
-                if not release:
-                    raise ValueError("No immutable active release")
                 bundled = (self.root / ".deploy/current-bundle").is_symlink()
+                if not release and not (action == "reconcile" and bundled):
+                    raise ValueError("No immutable active release")
                 if action in {"apply_configuration", "apply_pool_budget"} and bundled:
                     report = read_releases(self.root)
                     if report["state"] != "idle":

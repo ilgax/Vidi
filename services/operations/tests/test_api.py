@@ -1,7 +1,11 @@
+import shlex
 import uuid
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+from vidi_ops.recovery_access import RecoveryAccess
 from vidi_ops.server import COOKIE, create_app
 from vidi_ops.store import Store
 
@@ -335,3 +339,91 @@ def test_revoked_sessions_and_bootstrap_do_not_restore_old_password(client):
         ).status_code
         == 200
     )
+
+
+def proxied_auth_client(app, peer):
+    unit = (
+        Path(__file__).resolve().parents[3] / "deploy/systemd/vidi-operations.service"
+    )
+    command = shlex.split(
+        next(
+            line
+            for line in unit.read_text().splitlines()
+            if line.startswith("ExecStart=")
+        )
+    )
+    assert command[command.index("--host") + 1] == "127.0.0.1"
+    application = app
+    if "--proxy-headers" in command:
+        application = ProxyHeadersMiddleware(
+            app,
+            trusted_hosts=command[command.index("--forwarded-allow-ips") + 1],
+        )
+    return TestClient(
+        application,
+        base_url="https://ops.example.test",
+        client=(peer, 44000),
+        headers={"Origin": "https://ops.example.test"},
+    )
+
+
+def recovery_login_body(auth):
+    with auth.store.connect() as connection:
+        user = dict(connection.execute("SELECT * FROM operators").fetchone())
+    recovery = RecoveryAccess(auth)
+    draft = recovery.generate(user)
+    recovery.activate(user, draft["batch"], draft["codes"][0])
+    return {"name": "dev", "code": draft["codes"][1]}
+
+
+@pytest.mark.parametrize("recovery_login", [False, True])
+def test_trusted_proxy_preserves_separate_remote_login_limits(client, recovery_login):
+    endpoint = "/ops/api/recovery/sign-in" if recovery_login else "/ops/api/login"
+    valid = (
+        recovery_login_body(client.app.state.auth)
+        if recovery_login
+        else {"name": "dev", "password": "correct-horse-battery-staple"}
+    )
+    proxy = proxied_auth_client(client.app, "127.0.0.1")
+    for index in range(10):
+        response = proxy.post(
+            endpoint,
+            headers={"X-Forwarded-For": "198.51.100.1"},
+            json={**valid, "name": f"nonexistent-{index}"},
+        )
+        assert response.status_code == 403
+    assert (
+        proxy.post(
+            endpoint, headers={"X-Forwarded-For": "198.51.100.1"}, json=valid
+        ).json()["detail"]
+        == "Too many attempts; try again later"
+    )
+    assert (
+        proxy.post(
+            endpoint, headers={"X-Forwarded-For": "203.0.113.2"}, json=valid
+        ).status_code
+        == 200
+    )
+
+
+@pytest.mark.parametrize("recovery_login", [False, True])
+def test_untrusted_forwarded_headers_cannot_evade_login_limits(client, recovery_login):
+    endpoint = "/ops/api/recovery/sign-in" if recovery_login else "/ops/api/login"
+    valid = (
+        recovery_login_body(client.app.state.auth)
+        if recovery_login
+        else {"name": "dev", "password": "correct-horse-battery-staple"}
+    )
+    direct = proxied_auth_client(client.app, "198.51.100.1")
+    for index in range(10):
+        response = direct.post(
+            endpoint,
+            headers={"X-Forwarded-For": f"203.0.113.{index + 1}"},
+            json={**valid, "name": f"nonexistent-{index}"},
+        )
+        assert response.status_code == 403
+    response = direct.post(
+        endpoint, headers={"X-Forwarded-For": "203.0.113.100"}, json=valid
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Too many attempts; try again later"

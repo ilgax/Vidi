@@ -118,7 +118,8 @@ persist_db_revision() {
 
 fresh_backup_gate() {
   local work_dir=${BACKUP_WORK_HOST_DIR:-/var/lib/vidi-backup-work}
-  local started
+  local started backup_release=$previous_release backup_revision=$previous_db_revision initial_backup_bundle=''
+  local -a receipt_arguments=()
   if [[ -z "$previous_release" ]]; then
     # A missing release marker must not bypass protection for an existing database.
     # Initial provisioning has an empty application database and no NanoMDM DB yet.
@@ -195,12 +196,29 @@ SELECT current_setting('vidi.initial_database_empty')::boolean;
 COMMIT;
 SQL_INITIAL_DATABASE
     )
-    if [[ "$empty" != t ]]; then
+    if [[ "$empty" == t ]]; then
+      local initial_bundle=${VIDI_INITIAL_RECOVERY_BUNDLE:-${VIDI_BUNDLE_DIGEST:-}}
+      if [[ -n "$initial_bundle" ]]; then
+        python3 deploy/production/release-bundle.py initial-database --root "$repo_root" \
+          --release "$release" --expected-bundle "$initial_bundle" --record
+      fi
+      echo "Initial empty database: no pre-existing data requires a backup"
+      return
+    fi
+    if [[ ${VIDI_RECONCILING_INTERRUPTED:-} != 1 || -z ${VIDI_INITIAL_RECOVERY_BUNDLE:-} ]]; then
       echo "Existing database has no active release identity; restore its deployment receipt before retrying" >&2
       return 70
     fi
-    echo "Initial empty database: no pre-existing data requires a backup"
-    return
+    # A failed first deployment can already have initialized application data.
+    # Require its prior empty-database admission and back up that data before
+    # retrying the recorded target. The explicit initial-provisioning snapshot
+    # records and verifies bounded partial schema state instead of a final version.
+    python3 deploy/production/release-bundle.py initial-database --root "$repo_root" \
+      --release "$release" --expected-bundle "$VIDI_INITIAL_RECOVERY_BUNDLE"
+    backup_release=$release
+    backup_revision=initial-provisioning
+    initial_backup_bundle=$VIDI_INITIAL_RECOVERY_BUNDLE
+    receipt_arguments=(--initial-bundle "$initial_backup_bundle")
   fi
   if [[ ! -d "$work_dir" ]]; then
     echo "Backup work directory is unavailable; cutover is blocked" >&2
@@ -213,11 +231,12 @@ SQL_INITIAL_DATABASE
   ( trap - ERR
     compose --profile backup run -T --rm --no-deps --name vidi-deploy-backup \
     --user 0:0 --cap-add CHOWN --cap-add DAC_READ_SEARCH --cap-add SETGID --cap-add SETUID \
-    --volume "$work_dir:/work" -e "VIDI_RELEASE=$previous_release" \
+    --volume "$work_dir:/work" -e "VIDI_RELEASE=$backup_release" \
+    -e "BACKUP_INITIAL_DEPLOYMENT_BUNDLE=$initial_backup_bundle" \
     -e BACKUP_WORK_DIR=/work -e TMPDIR=/work -e HOME=/work \
     backup backupctl create --report-json ) \
-    | python3 deploy/production/backup-receipt.py --release "$previous_release" \
-      --revision "$previous_db_revision" --started "$started" \
+    | python3 deploy/production/backup-receipt.py --release "$backup_release" \
+      --revision "$backup_revision" --started "$started" "${receipt_arguments[@]}" \
       >.deploy/predeploy-backup.pending.json
   # pipefail prevents a valid-looking report from hiding a failed container exit.
   mv -f .deploy/predeploy-backup.pending.json .deploy/predeploy-backup.json

@@ -306,13 +306,14 @@ def finish_attempt(state, receipt, code):
         if (
             isinstance(backup.get("completed_at"), int)
             and backup["completed_at"] >= int(receipt["started_at"])
-            and backup.get("release") == receipt["previous_release"]
+            and backup.get("release")
+            == (receipt["release"] if receipt.get("initial_recovery") else receipt["previous_release"])
         ):
             receipt["backup"] = backup
     save_attempt(state, receipt)
 
 
-def run_deployment(root, descriptors, release, bundle=None, recovering=False):
+def run_deployment(root, descriptors, release, bundle=None, recovering=False, initial_bundle=None):
     env = dict(
         os.environ,
         VIDI_OPERATIONS_LOCK_FD=str(descriptors[0]),
@@ -322,10 +323,13 @@ def run_deployment(root, descriptors, release, bundle=None, recovering=False):
     # automatic downgrade target from its live revision and the old release tag.
     env.pop("VIDI_BUNDLE_DIGEST", None)
     env.pop("VIDI_RECONCILING_INTERRUPTED", None)
+    env.pop("VIDI_INITIAL_RECOVERY_BUNDLE", None)
     if bundle:
         env["VIDI_BUNDLE_DIGEST"] = bundle
     if recovering:
         env["VIDI_RECONCILING_INTERRUPTED"] = "1"
+    if initial_bundle:
+        env["VIDI_INITIAL_RECOVERY_BUNDLE"] = initial_bundle
     return subprocess.run(
         ["bash", "deploy/production/deploy.sh", release],
         cwd=root,
@@ -374,8 +378,9 @@ def reconcile(root):
         current = active_bundle(state)
         if current is None:
             raise ValueError("No saved release bundle to reconcile")
-        active = (state / "active-release").read_text().strip()
-        if not TAG.fullmatch(active):
+        active_path = state / "active-release"
+        active = active_path.read_text().strip() if active_path.exists() else None
+        if active is not None and not TAG.fullmatch(active):
             raise ValueError("No active release identity")
         attempt_path = state / "bundle-attempt.json"
         attempt = read_record(attempt_path) if attempt_path.exists() else {}
@@ -386,11 +391,16 @@ def reconcile(root):
             "interrupted",
         }
         recovering = interrupted or marker.exists()
+        if active is None and (
+            not recovering or "previous_release" not in attempt or attempt["previous_release"] is not None
+            or (state / "bundle-last-success.json").exists()
+        ):
+            raise ValueError("Missing active release is not a recorded initial deployment")
         candidate = current
         if recovering:
             identity, release = attempt.get("bundle", ""), attempt.get("release", "")
             if (
-                not IDENTITY.fullmatch(identity)
+                not (SHA if active is None else IDENTITY).fullmatch(identity)
                 or not TAG.fullmatch(release)
                 or active not in {release, attempt.get("previous_release")}
             ):
@@ -430,6 +440,8 @@ def reconcile(root):
             "kind": "reconcile",
             "resumes_started_at": attempt.get("started_at") if recovering else None,
         }
+        if active is None:
+            receipt["initial_recovery"] = True
         save_attempt(state, receipt)
         if recovering:
             atomic(marker, (release + "\n").encode())
@@ -438,9 +450,51 @@ def reconcile(root):
         save_attempt(state, receipt)
         # Same-release repair and roll-forward recovery never use the preceding
         # bundle as an inferred rollback target. All ordered deployment gates run.
-        code = run_deployment(root, descriptors, release, recovering=True)
+        code = run_deployment(
+            root, descriptors, release, recovering=True,
+            initial_bundle=candidate.name if active is None else None,
+        )
         finish_attempt(state, receipt, code)
         return code
+
+
+def initial_database(root, release, expected_bundle, *, record=False):
+    """Bind first-install admission to the retained target, never a missing marker.
+
+    The deployment script records this only after its read-only empty-database
+    proof. Recovery uses it to require a fresh physical backup of any data that
+    the first attempt has since initialized. It never authorizes skipping backup.
+    """
+    if not TAG.fullmatch(release) or not SHA.fullmatch(expected_bundle):
+        raise ValueError("Invalid initial deployment identity")
+    root = root.resolve(strict=True)
+    state = safe_parent(root, ".deploy")
+    if not all(os.environ.get(key) for key in ("VIDI_OPERATIONS_LOCK_FD", "VIDI_DEPLOYMENT_LOCK_FD")):
+        raise ValueError("Initial database admission requires the deployment locks")
+    with locks(state):
+        attempt = read_record(state / "bundle-attempt.json")
+        current = active_bundle(state)
+        if (
+            (state / "active-release").exists()
+            or (state / "bundle-last-success.json").exists()
+            or attempt.get("status") != "deploying"
+            or "previous_release" not in attempt
+            or attempt["previous_release"] is not None
+            or attempt.get("release") != release
+            or attempt.get("bundle") != expected_bundle
+            or current is None or current.name != expected_bundle
+            or verify_materialized(current)["release"] != release
+        ):
+            raise ValueError("Initial database admission does not match the deployment")
+        expected = {"format": 1, "release": release, "bundle": expected_bundle, "empty_database_verified": True}
+        path = safe_parent(state, "initial-deployment.json")
+        if path.exists():
+            if read_record(path) != expected:
+                raise ValueError("Initial database admission changed identity")
+        elif record:
+            atomic(path, encoded(expected))
+        else:
+            raise ValueError("No retained empty-database admission for this target")
 
 
 def rollback_files(root, release, expected_bundle):
@@ -598,6 +652,11 @@ def main():
     verify.add_argument("--root", type=Path, required=True)
     verify.add_argument("--release", required=True)
     verify.add_argument("--expected-bundle", required=True)
+    initial = commands.add_parser("initial-database")
+    initial.add_argument("--root", type=Path, required=True)
+    initial.add_argument("--release", required=True)
+    initial.add_argument("--expected-bundle", required=True)
+    initial.add_argument("--record", action="store_true")
     arguments = parser.parse_args()
     if arguments.command == "pack":
         print(
@@ -613,6 +672,9 @@ def main():
         return reconcile(arguments.root)
     if arguments.command == "verify-runtime":
         verify_runtime(arguments.root, arguments.release, arguments.expected_bundle)
+        return 0
+    if arguments.command == "initial-database":
+        initial_database(arguments.root, arguments.release, arguments.expected_bundle, record=arguments.record)
         return 0
     return activate(
         arguments.root,

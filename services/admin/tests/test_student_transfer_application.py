@@ -46,6 +46,10 @@ async def test_transfer_consumed_by_core_enrollment_policy_and_authorization(
     # ID and provider receipts. Start this delivery drill with an empty queue.
     await session.execute(text("DELETE FROM incident_deliveries"))
     await session.execute(text("DELETE FROM user_fcm_tokens"))
+    # Core's incident engine reads the setting provisioned at application startup.
+    await session.execute(
+        text("INSERT INTO system_settings(key,value) VALUES('maintenance_mode','false')")
+    )
     for owner, package, student_id in [
         (source.id, "com.fixture.source", None),
         (target.id, "com.fixture.destination", None),

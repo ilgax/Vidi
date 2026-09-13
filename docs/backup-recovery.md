@@ -37,6 +37,22 @@ minisign -G -W -s backup-signing.key -p backup-signing.pub
 
 Each successful snapshot contains `base.tar.gz`, `pg_wal.tar.gz`, PostgreSQL's `backup_manifest`, encrypted recovery configuration, and payload checksums. The encrypted `.tar.age` object becomes selectable only after its detached signature is uploaded. A successful backup also performs an R2 download round trip, signature verification, and ciphertext SHA-256 comparison before recording success.
 
+An interrupted first deployment can have written data before Alembic or NanoMDM
+has finished initializing. The deployment recovery path may request an
+initial-provisioning snapshot only after validating its retained bundle and the
+checkpoint that originally proved the database was empty. It passes that bundle's
+digest as `BACKUP_INITIAL_DEPLOYMENT_BUNDLE`; this is not a setting for scheduled
+or manual routine backups.
+
+These snapshots retain the same physical-backup, encryption, signature and upload
+checks. Their public receipt names the bundle and labels both schemas
+`initial-provisioning`. The encrypted manifest records whether each database or
+version table is absent, has no version rows, or contains bounded version values.
+The source state must remain unchanged across the backup. Isolated verification
+checks that the restored state matches the manifest exactly, without claiming
+that an incomplete application schema is ready to serve traffic. Ordinary
+snapshots continue to require both schema versions and the normal restore checks.
+
 ## Dev backup operations
 
 The Admin service never receives Docker, systemd, or host-root access. The dev API writes a durable `backup.requested` audit event. A host systemd timer polls for queued requests once per minute, obtains the same backup lock used by scheduled backups, and runs the request through the normal backup container.

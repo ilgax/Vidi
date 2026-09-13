@@ -9,7 +9,8 @@ User=vidi-operations
 Group=vidi-operations
 WorkingDirectory=/opt/vidi-operations/current/services/operations
 EnvironmentFile=/etc/vidi/operations.env
-ExecStart=/opt/vidi-operations/venv/bin/python -m uvicorn vidi_ops.server:application --factory --host 127.0.0.1 --port 8010 --no-access-log --no-proxy-headers
+# Only the local HTTPS proxy may supply the client address used by login limits.
+ExecStart=/opt/vidi-operations/venv/bin/python -m uvicorn vidi_ops.server:application --factory --host 127.0.0.1 --port 8010 --no-access-log --proxy-headers --forwarded-allow-ips 127.0.0.1
 Restart=on-failure
 RestartSec=10
 StateDirectory=vidi-operations

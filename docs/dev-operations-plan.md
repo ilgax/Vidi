@@ -9,6 +9,13 @@ from origin on 2026-09-13. Production readiness remains a separate setup and
 activation check. The entries below retain the scope decisions and earlier
 milestone history; their older remaining-work statements are superseded here.
 
+The subsequent PR audit identified seven defects in proxy login limits, concurrent
+passkey enrollment, maintenance receipt resolution, notification identity, iOS
+device enrichment, transferred access alerts and interrupted first deployments.
+Their fixes and regression evidence are recorded in the acceptance document.
+Initial deployment recovery retains its original empty-database checkpoint and
+requires a verified physical backup of any partial initialization before retrying.
+
 The initial checkpoint is commit `8e986ad`, published as draft PR #40 at the user's
 request. Implementation resumed on 2026-09-11. Continue on this branch without
 reintroducing GitHub integration. On 2026-09-12 the user explicitly requested
