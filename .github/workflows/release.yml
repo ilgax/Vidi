@@ -11,7 +11,8 @@ on:
         type: string
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: vidi-release
+  # Serialize the complete manager/executor/application transaction across tags.
   cancel-in-progress: false
 
 env:
@@ -165,12 +166,13 @@ jobs:
 
       - name: Verify independent management service
         run: |
-          python -m pip install -r services/operations/requirements.txt pytest==8.4.2
+          python -m pip install -r services/operations/requirements.txt pytest==8.4.2 asyncpg==0.31.0 pyyaml==6.0.3
           python -m pytest services/operations/tests -q
           bash -n deploy/operations-lock.sh deploy/install-operations.sh
           shellcheck deploy/operations-lock.sh deploy/install-operations.sh
           bash scripts/tests/operations-lock-rehearsal.sh
           python3 scripts/tests/test_release_bundle.py -v
+          python3 -m pytest scripts/tests/test_operations_release.py -q
           bash scripts/tests/verifier-report-rehearsal.sh
 
       - name: Verify shell and Compose contracts
@@ -662,9 +664,229 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  operations-bundle:
+    name: Build immutable Operations release
+    needs: verification
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: [self-hosted, Linux, X64, vidi-medium]
+    permissions:
+      contents: read
+    outputs:
+      digest: ${{ steps.bundle.outputs.digest }}
+      verifier: ${{ steps.bundle.outputs.verifier }}
+      commit: ${{ steps.bundle.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: dashboard-dist
+          path: dashboard/dist
+      - name: Build and verify Operations artifact
+        id: bundle
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse HEAD)
+          test "$commit" = "$(git rev-parse "refs/tags/$GITHUB_REF_NAME^{commit}")"
+          digest=$(python3 deploy/operations/release-bundle.py pack --source . --archive dist/operations.tar --release "$GITHUB_REF_NAME" --commit "$commit")
+          python3 deploy/operations/release-bundle.py verify --archive dist/operations.tar --digest "$digest" --release "$GITHUB_REF_NAME" --commit "$commit"
+          cp deploy/operations/release-bundle.py dist/operations-bundle.py
+          verifier=$(sha256sum dist/operations-bundle.py | cut -d ' ' -f 1)
+          printf 'digest=%s\nverifier=%s\ncommit=%s\n' "$digest" "$verifier" "$commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: operations-release
+          path: |
+            dist/operations.tar
+            dist/operations-bundle.py
+          if-no-files-found: error
+          retention-days: 14
+
+  upgrade-operations-manager:
+    name: Upgrade Operations manager
+    needs: [verification, operations-bundle]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: [self-hosted, Linux, X64, vidi-light]
+    environment: operations-manager
+    permissions:
+      contents: read
+    steps:
+      - name: Require pinned SSH and independent Operations configuration
+        env:
+          OPS_SSH_HOST: ${{ secrets.OPERATIONS_MANAGER_HOST }}
+          OPS_SSH_USER: ${{ secrets.OPERATIONS_MANAGER_USER }}
+          OPS_SSH_KEY: ${{ secrets.OPERATIONS_MANAGER_SSH_KEY }}
+          OPS_SSH_FINGERPRINT: ${{ secrets.OPERATIONS_MANAGER_HOST_FINGERPRINT }}
+          OPS_ORIGIN: ${{ vars.OPERATIONS_ORIGIN }}
+          OPS_HOST_ID: ${{ vars.OPERATIONS_PRODUCTION_HOST_ID }}
+        run: |
+          python3 - <<'PYTHON'
+          import os, re, uuid
+          from urllib.parse import urlsplit
+          for name in ("OPS_SSH_HOST", "OPS_SSH_USER", "OPS_SSH_KEY", "OPS_SSH_FINGERPRINT", "OPS_ORIGIN", "OPS_HOST_ID"):
+              if not os.environ.get(name):
+                  raise SystemExit("Required Operations release configuration is missing")
+          if not re.fullmatch(r"SHA256:[A-Za-z0-9+/]{43}", os.environ["OPS_SSH_FINGERPRINT"]):
+              raise SystemExit("An exact SSH SHA-256 fingerprint is required")
+          origin = urlsplit(os.environ["OPS_ORIGIN"])
+          if (origin.scheme != "https" or not origin.hostname or origin.username or origin.password
+              or origin.path not in ("", "/") or origin.query or origin.fragment):
+              raise SystemExit("An independent HTTPS Operations origin is required")
+          uuid.UUID(os.environ["OPS_HOST_ID"])
+          PYTHON
+      - uses: actions/download-artifact@v8
+        with:
+          name: operations-release
+          path: dist
+      - name: Create private Operations staging directory
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ secrets.OPERATIONS_MANAGER_HOST }}
+          username: ${{ secrets.OPERATIONS_MANAGER_USER }}
+          key: ${{ secrets.OPERATIONS_MANAGER_SSH_KEY }}
+          fingerprint: ${{ secrets.OPERATIONS_MANAGER_HOST_FINGERPRINT }}
+          script: |
+            set -eu
+            umask 077
+            mkdir -m 0700 '/tmp/vidi-operations-${{ github.run_id }}-${{ github.run_attempt }}-manager'
+      - name: Upload the same verified Operations artifact
+        uses: appleboy/scp-action@v1
+        with:
+          host: ${{ secrets.OPERATIONS_MANAGER_HOST }}
+          username: ${{ secrets.OPERATIONS_MANAGER_USER }}
+          key: ${{ secrets.OPERATIONS_MANAGER_SSH_KEY }}
+          fingerprint: ${{ secrets.OPERATIONS_MANAGER_HOST_FINGERPRINT }}
+          source: dist/operations.tar,dist/operations-bundle.py
+          target: /tmp/vidi-operations-${{ github.run_id }}-${{ github.run_attempt }}-manager
+      - name: Verify and install Operations manager
+        uses: appleboy/ssh-action@v1.2.2
+        env:
+          OPS_ORIGIN: ${{ vars.OPERATIONS_ORIGIN }}
+          OPS_HOST_ID: ${{ vars.OPERATIONS_PRODUCTION_HOST_ID }}
+        with:
+          host: ${{ secrets.OPERATIONS_MANAGER_HOST }}
+          username: ${{ secrets.OPERATIONS_MANAGER_USER }}
+          key: ${{ secrets.OPERATIONS_MANAGER_SSH_KEY }}
+          fingerprint: ${{ secrets.OPERATIONS_MANAGER_HOST_FINGERPRINT }}
+          envs: OPS_ORIGIN,OPS_HOST_ID
+          command_timeout: 15m
+          script: |
+            set -eu
+            cd '/tmp/vidi-operations-${{ github.run_id }}-${{ github.run_attempt }}-manager'
+            printf '%s  %s\n' '${{ needs.operations-bundle.outputs.verifier }}' dist/operations-bundle.py | sha256sum --check --status
+            python3 dist/operations-bundle.py unpack --archive dist/operations.tar --digest '${{ needs.operations-bundle.outputs.digest }}' --release '${{ github.ref_name }}' --commit '${{ needs.operations-bundle.outputs.commit }}' --destination source
+            sudo -n env VIDI_OPERATIONS_RELEASE_MANAGED=1 VIDI_OPERATIONS_COMMIT='${{ needs.operations-bundle.outputs.commit }}' VIDI_OPERATIONS_ORIGIN="$OPS_ORIGIN" VIDI_OPERATIONS_HOST_ID="$OPS_HOST_ID" bash source/deploy/install-operations.sh manager '${{ github.ref_name }}'
+            cd /tmp
+            rm -rf 'vidi-operations-${{ github.run_id }}-${{ github.run_attempt }}-manager'
+
+  upgrade-operations-executor:
+    name: Upgrade Operations executor
+    needs: [operations-bundle, upgrade-operations-manager]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: [self-hosted, Linux, X64, vidi-light]
+    environment: production
+    permissions:
+      contents: read
+    steps:
+      - name: Require pinned SSH and independent Operations configuration
+        env:
+          OPS_SSH_HOST: ${{ secrets.PRODUCTION_HOST }}
+          OPS_SSH_USER: ${{ secrets.PRODUCTION_USER }}
+          OPS_SSH_KEY: ${{ secrets.PRODUCTION_SSH_KEY }}
+          OPS_SSH_FINGERPRINT: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
+          OPS_ORIGIN: ${{ vars.OPERATIONS_ORIGIN }}
+          OPS_HOST_ID: ${{ vars.OPERATIONS_PRODUCTION_HOST_ID }}
+        run: |
+          python3 - <<'PYTHON'
+          import os, re, uuid
+          from urllib.parse import urlsplit
+          for name in ("OPS_SSH_HOST", "OPS_SSH_USER", "OPS_SSH_KEY", "OPS_SSH_FINGERPRINT", "OPS_ORIGIN", "OPS_HOST_ID"):
+              if not os.environ.get(name):
+                  raise SystemExit("Required Operations release configuration is missing")
+          if not re.fullmatch(r"SHA256:[A-Za-z0-9+/]{43}", os.environ["OPS_SSH_FINGERPRINT"]):
+              raise SystemExit("An exact SSH SHA-256 fingerprint is required")
+          origin = urlsplit(os.environ["OPS_ORIGIN"])
+          if (origin.scheme != "https" or not origin.hostname or origin.username or origin.password
+              or origin.path not in ("", "/") or origin.query or origin.fragment):
+              raise SystemExit("An independent HTTPS Operations origin is required")
+          uuid.UUID(os.environ["OPS_HOST_ID"])
+          PYTHON
+      - uses: actions/download-artifact@v8
+        with:
+          name: operations-release
+          path: dist
+      - name: Create private Operations staging directory
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ secrets.PRODUCTION_HOST }}
+          username: ${{ secrets.PRODUCTION_USER }}
+          key: ${{ secrets.PRODUCTION_SSH_KEY }}
+          fingerprint: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
+          script: |
+            set -eu
+            umask 077
+            mkdir -m 0700 '/tmp/vidi-operations-${{ github.run_id }}-${{ github.run_attempt }}-executor'
+      - name: Upload the same verified Operations artifact
+        uses: appleboy/scp-action@v1
+        with:
+          host: ${{ secrets.PRODUCTION_HOST }}
+          username: ${{ secrets.PRODUCTION_USER }}
+          key: ${{ secrets.PRODUCTION_SSH_KEY }}
+          fingerprint: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
+          source: dist/operations.tar,dist/operations-bundle.py
+          target: /tmp/vidi-operations-${{ github.run_id }}-${{ github.run_attempt }}-executor
+      - name: Verify and install Operations executor
+        uses: appleboy/ssh-action@v1.2.2
+        env:
+          OPS_ORIGIN: ${{ vars.OPERATIONS_ORIGIN }}
+          OPS_HOST_ID: ${{ vars.OPERATIONS_PRODUCTION_HOST_ID }}
+        with:
+          host: ${{ secrets.PRODUCTION_HOST }}
+          username: ${{ secrets.PRODUCTION_USER }}
+          key: ${{ secrets.PRODUCTION_SSH_KEY }}
+          fingerprint: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
+          envs: OPS_ORIGIN,OPS_HOST_ID
+          command_timeout: 15m
+          script: |
+            set -eu
+            cd '/tmp/vidi-operations-${{ github.run_id }}-${{ github.run_attempt }}-executor'
+            printf '%s  %s\n' '${{ needs.operations-bundle.outputs.verifier }}' dist/operations-bundle.py | sha256sum --check --status
+            python3 dist/operations-bundle.py unpack --archive dist/operations.tar --digest '${{ needs.operations-bundle.outputs.digest }}' --release '${{ github.ref_name }}' --commit '${{ needs.operations-bundle.outputs.commit }}' --destination source
+            sudo -n env VIDI_OPERATIONS_RELEASE_MANAGED=1 VIDI_OPERATIONS_COMMIT='${{ needs.operations-bundle.outputs.commit }}' VIDI_OPERATIONS_ORIGIN="$OPS_ORIGIN" VIDI_OPERATIONS_HOST_ID="$OPS_HOST_ID" bash source/deploy/install-operations.sh executor '${{ github.ref_name }}'
+            cd /tmp
+            rm -rf 'vidi-operations-${{ github.run_id }}-${{ github.run_attempt }}-executor'
+
+  operations-convergence:
+    name: Final Operations convergence
+    needs: [production-smoke, operations-bundle, upgrade-operations-executor]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: [self-hosted, Linux, X64, vidi-light]
+    environment: production
+    permissions:
+      contents: read
+    steps:
+      - name: Recheck manager and production executor after application smoke
+        uses: appleboy/ssh-action@v1.2.2
+        env:
+          OPS_ORIGIN: ${{ vars.OPERATIONS_ORIGIN }}
+          OPS_HOST_ID: ${{ vars.OPERATIONS_PRODUCTION_HOST_ID }}
+        with:
+          host: ${{ secrets.PRODUCTION_HOST }}
+          username: ${{ secrets.PRODUCTION_USER }}
+          key: ${{ secrets.PRODUCTION_SSH_KEY }}
+          fingerprint: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
+          envs: OPS_ORIGIN,OPS_HOST_ID
+          script: |
+            set -eu
+            sudo -n systemctl is-active --quiet vidi-operations-executor.service
+            sudo -n /opt/vidi-operations/venv/bin/python /opt/vidi-operations/current/services/operations/vidi_ops/operations_release.py executor --release '${{ github.ref_name }}' --commit '${{ needs.operations-bundle.outputs.commit }}' --origin "$OPS_ORIGIN" --host-id "$OPS_HOST_ID" --since "$(date +%s)"
+      - name: Recheck normal public production API
+        run: curl --fail --silent --show-error --max-time 20 --output /dev/null "${PRODUCTION_PANEL_URL}/api/health"
+
   deploy-production:
     name: Deploy production
-    needs: release
+    needs: [release, upgrade-operations-executor]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: [self-hosted, Linux, X64, vidi-medium]
     environment: production
@@ -703,7 +925,7 @@ jobs:
 
   finalize-production-release:
     name: Finalize production release
-    needs: [android-build, production-smoke, publish-play-internal]
+    needs: [android-build, production-smoke, operations-convergence, publish-play-internal]
     if: >-
       ${{ always() && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: [self-hosted, Linux, X64, vidi-light]
@@ -718,11 +940,13 @@ jobs:
         id: convergence
         env:
           ANDROID_BUILD_RESULT: ${{ needs.android-build.result }}
+          OPERATIONS_RESULT: ${{ needs.operations-convergence.result }}
           PRODUCTION_SMOKE_RESULT: ${{ needs.production-smoke.result }}
           PLAY_RESULT: ${{ needs.publish-play-internal.result }}
           PLAY_PUBLISH_ENABLED: ${{ needs.android-build.outputs.play_publish_enabled }}
         run: |
           set -euo pipefail
+          test "$OPERATIONS_RESULT" = success
           if [[ "$PRODUCTION_SMOKE_RESULT" != success ]]; then
             echo "Public production smoke checks did not succeed; Android latest metadata remains unchanged." >&2
             exit 1

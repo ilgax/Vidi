@@ -165,7 +165,7 @@ def test_tagged_production_deployment_remains_enabled():
     assert "  deploy-production:" in workflow
     assert "environment: production" in workflow
     assert (
-        "  deploy-production:\n    name: Deploy production\n    needs: release"
+        "  deploy-production:\n    name: Deploy production\n    needs: [release, upgrade-operations-executor]"
         in workflow
     )
     assert "publish-play-internal" not in _deploy_production_section(workflow)
@@ -222,7 +222,7 @@ def test_production_deploy_is_independent_and_never_writes_android_metadata():
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
     deploy = _deploy_production_section(workflow)
 
-    assert "needs: release" in deploy
+    assert "needs: [release, upgrade-operations-executor]" in deploy
     assert "android-build" not in deploy
     assert "publish-play-internal" not in deploy
     assert "ANDROID_LATEST_POLICY_READY" not in deploy
@@ -243,7 +243,7 @@ def test_finalizer_is_the_only_release_metadata_writer_and_requires_convergence(
     assert (
         "  finalize-production-release:\n"
         "    name: Finalize production release\n"
-        "    needs: [android-build, production-smoke, publish-play-internal]"
+        "    needs: [android-build, production-smoke, operations-convergence, publish-play-internal]"
         in workflow
     )
     assert "always()" in finalizer
@@ -323,7 +323,7 @@ def test_release_pipeline_parallel_shape():
     assert "needs: [verification, android-build]" in workflow
     assert "release" not in gate.split("    steps:", 1)[0]
     assert (
-        "  deploy-production:\n    name: Deploy production\n    needs: release"
+        "  deploy-production:\n    name: Deploy production\n    needs: [release, upgrade-operations-executor]"
         in workflow
     )
     finalizer = _finalize_production_section(workflow)
@@ -339,10 +339,22 @@ def test_release_dependency_graph_converges_without_cycles():
         "play-internal-gate": ["verification", "android-build"],
         "publish-play-internal": ["play-internal-gate"],
         "release": ["verification"],
-        "deploy-production": ["release"],
+        "operations-bundle": ["verification"],
+        "upgrade-operations-manager": ["verification", "operations-bundle"],
+        "upgrade-operations-executor": [
+            "operations-bundle",
+            "upgrade-operations-manager",
+        ],
+        "operations-convergence": [
+            "production-smoke",
+            "operations-bundle",
+            "upgrade-operations-executor",
+        ],
+        "deploy-production": ["release", "upgrade-operations-executor"],
         "finalize-production-release": [
             "android-build",
             "production-smoke",
+            "operations-convergence",
             "publish-play-internal",
         ],
         "production-smoke": ["deploy-production"],
