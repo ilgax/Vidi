@@ -97,8 +97,11 @@ python3 -m venv "$release_dir/venv"
 if [[ $mode == manager ]]; then
   copy_runtime "$source_root/dashboard/dist" "$release_dir/dashboard"
   # Exercise real service-account access before changing any active links/unit.
-  runuser -u vidi-operations -- env PYTHONPATH="$release_dir/services/operations" PYTHONDONTWRITEBYTECODE=1 \
-    "$release_dir/venv/bin/python" -c 'import vidi_ops.server'
+  (
+    cd "$release_dir/services/operations"
+    runuser -u vidi-operations -- env PYTHONDONTWRITEBYTECODE=1 \
+      "$release_dir/venv/bin/python" -c 'import vidi_ops.server'
+  )
   runuser -u vidi-operations -- "$release_dir/venv/bin/python" - "$release_dir/dashboard" <<'PYTHON'
 from pathlib import Path
 import sys
@@ -152,7 +155,8 @@ readiness() {
   if [[ ${VIDI_OPERATIONS_RELEASE_MANAGED:-0} == 1 ]]; then
     "$release_dir/venv/bin/python" "$release_dir/services/operations/vidi_ops/operations_release.py" "$mode" \
       --release "$version" --commit "${VIDI_OPERATIONS_COMMIT:?}" \
-      --origin "${VIDI_OPERATIONS_ORIGIN:?}" --host-id "${VIDI_OPERATIONS_HOST_ID:-}" --since "$started"
+      --origin "${VIDI_OPERATIONS_ORIGIN:?}" --host-id "${VIDI_OPERATIONS_HOST_ID:-}" --since "$started" || return 1
+    systemctl is-active --quiet "$unit"
   elif [[ $mode == manager ]]; then
     curl --fail --silent --max-time 2 http://127.0.0.1:8010/ops/api/health >/dev/null
   fi
