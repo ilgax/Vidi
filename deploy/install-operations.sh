@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run once on the management host or a managed host with a reviewed source bundle.
 set -Eeuo pipefail
+# Runtime creation, including the virtualenv, must not depend on caller umask.
+umask 022
 mode=${1:?usage: install-operations.sh manager|executor VERSION}
 version=${2:?supply an immutable installation version}
 [[ $mode == manager || $mode == executor ]] || exit 64
@@ -22,7 +24,33 @@ else
   [[ -s /etc/vidi/operations-executor.json ]] || { echo 'Provision the registered host identity first' >&2; exit 66; }
 fi
 install -d -m 0755 "$target/releases" "$release_dir/services/operations" "$release_dir/deploy/systemd"
-cp -R "$source_root/services/operations/vidi_ops" "$release_dir/services/operations/"
+copy_runtime() {
+  python3 - "$1" "$2" <<'PYTHON'
+import os
+import pathlib
+import shutil
+import sys
+source, target = map(pathlib.Path, sys.argv[1:])
+for root, dirs, files in os.walk(source, followlinks=False):
+    dirs[:] = [name for name in dirs if name != "__pycache__"]
+    relative = pathlib.Path(root).relative_to(source)
+    destination = target / relative
+    destination.mkdir(parents=True, exist_ok=True)
+    destination.chmod(0o755)
+    for name in dirs + files:
+        if (pathlib.Path(root) / name).is_symlink():
+            raise SystemExit("Runtime symbolic links are forbidden")
+    for name in files:
+        if name.endswith(".pyc"):
+            continue
+        src = pathlib.Path(root) / name
+        if not src.is_file():
+            raise SystemExit("Runtime special files are forbidden")
+        shutil.copyfile(src, destination / name)
+        (destination / name).chmod(0o644)
+PYTHON
+}
+copy_runtime "$source_root/services/operations/vidi_ops" "$release_dir/services/operations/vidi_ops"
 # Retain the fixed schedule definitions in each immutable Operations version.
 for timer in vidi-backup vidi-backup-request vidi-backup-watchdog vidi-backup-verify; do
   for extension in service timer; do
@@ -33,10 +61,12 @@ install -m 0644 "$source_root/services/operations/requirements.txt" "$release_di
 python3 -m venv "$release_dir/venv"
 "$release_dir/venv/bin/python" -m pip install --disable-pip-version-check -r "$release_dir/services/operations/requirements.txt"
 if [[ $mode == manager ]]; then
-  cp -R "$source_root/dashboard/dist" "$release_dir/dashboard"
+  copy_runtime "$source_root/dashboard/dist" "$release_dir/dashboard"
   unit=vidi-operations.service
   install -d -o vidi-operations -g vidi-operations -m 0700 /var/lib/vidi-operations
 else
+  chown root:root /etc/vidi/operations-executor.json
+  chmod 0600 /etc/vidi/operations-executor.json
   unit=vidi-operations-executor.service
 fi
 previous=$(readlink "$target/current" || true)
