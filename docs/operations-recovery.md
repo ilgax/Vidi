@@ -866,3 +866,150 @@ containers and fake material. Build `vidi-operations-backup-test:local` using th
 backup test image setup, then set `VIDI_TEST_DOCKER_INVENTORY=1` when running
 `services/operations/tests/test_configuration_docker.py`. The regular Operations
 suite skips that test when Docker acceptance has not been explicitly enabled.
+
+## Release-managed Operations upgrades
+
+Initial account bootstrap, passkey enrollment, offline recovery codes and production
+host registration remain interactive. Complete the native executor installation
+before enabling release upgrades. `/opt/vidi` contains the bounded application
+bundle, not the Operations source or installer. For the current bootstrap,
+`v1.4.4` identifies exactly `52267c3af3cb489e882caa7daf98a32c64d58822`.
+Use a separately transferred, reviewed source checkout for that initial setup.
+
+After bootstrap, the normal `vMAJOR.MINOR.PATCH` GitHub release workflow pushes
+one immutable Operations archive to both hosts. It never discovers releases via
+a timer, and the Operations application needs no GitHub credentials or integration.
+The complete release transaction is serialized across tags:
+
+1. All verification jobs, including Operations tests, succeed.
+2. Build the Operations artifact from the exact tagged Git commit and reuse the
+   dashboard artifact from that workflow's verification job.
+3. Upgrade the independent manager, requiring its systemd service, loopback health,
+   independent HTTPS health and installed release identity to pass readiness.
+4. Upgrade the production executor with the **same archive and SHA-256**. Require
+   an authenticated, fresh observation for the configured registered production
+   host and matching manager/executor release and full commit identities.
+5. Permit the existing application image/bundle deployment and public smoke tests.
+6. Repeat Operations convergence and public application API health before release
+   finalization/publication.
+
+The public `/ops/api/health` stays minimal: `status=ok` and
+`production_dependency=false`. Authenticated console overview reports manager and
+expected Operations release; each host observation may report its executor's
+release and full commit. The console flags missing or mismatched identities.
+Legacy executors omit the optional field and remain accepted by newer managers.
+The host-authenticated version endpoint reveals only that host's bounded release
+and freshness information. The workflow reads its token **locally on production**
+from the root-only identity file; it does not export it to GitHub or the manager VM.
+
+### GitHub configuration
+
+Configure the protected `operations-manager` environment with these secrets:
+
+| Secret | Purpose |
+| --- | --- |
+| `OPERATIONS_MANAGER_HOST` | Independent manager SSH hostname/address |
+| `OPERATIONS_MANAGER_USER` | Manager deployment SSH user |
+| `OPERATIONS_MANAGER_SSH_KEY` | Dedicated SSH private key |
+| `OPERATIONS_MANAGER_HOST_FINGERPRINT` | Exact independently verified SSH host fingerprint |
+
+The existing protected `production` environment continues using `PRODUCTION_HOST`,
+`PRODUCTION_USER`, `PRODUCTION_SSH_KEY`, and `PRODUCTION_HOST_FINGERPRINT` for the
+production executor and application. Do not point manager secrets at production.
+Both environments need `OPERATIONS_ORIGIN=https://vidi.ilgax.dev` and
+`OPERATIONS_PRODUCTION_HOST_ID` (the existing registered production host's UUID)
+as variables, or equivalent repository variables. Existing production public-origin
+variables remain required. Configure noninteractive `sudo` for the trusted release
+SSH identities to run the reviewed native installer and readiness checker. These
+identities already constitute privileged release transport; never give the manager
+service account production SSH keys or application secrets.
+
+### Storage, permissions and failure semantics
+
+Runtime lives in `/opt/vidi-operations/releases/<version>/`, including a separate
+virtualenv for each version. Atomic `current` and `venv` link replacement selects
+the release. `/opt/vidi-operations/previous-release` records the previous successful
+installation. Successful installs retain current, previous, and three older release
+directories; referenced releases are never pruned. Installations are serialized by
+a local lock. Source modes and caller umask cannot make installed Python/dashboard
+directories or files unreadable: runtime directories are 0755 and files 0644.
+Virtualenv creation uses an explicit umask, and the installer checks server import
+and dashboard reads as the actual `vidi-operations` account before cutover. A root-only
+`release-identities` ledger retains tag-to-manifest bindings after runtime pruning.
+Secrets and state are outside releases:
+
+- Manager: `/etc/vidi/operations.env` (protected ownership/mode retained),
+  `/var/lib/vidi-operations/` (service-owned, 0700).
+- Executor: `/etc/vidi/operations-executor.json` (root:root, 0600),
+  `/var/lib/vidi-operations-executor/` (native systemd state directory, 0700).
+
+The archive has a canonical manifest, release tag, full commit, per-file SHA-256
+and workflow-recorded archive digest. The separate verifier is also checksum-pinned
+before remote execution. Unknown, missing, duplicate, oversized, linked, traversing,
+mutated or noncanonical archive entries are rejected before extraction/install.
+No production source tree or secrets are included. Incoming directories are private
+and removed after successful installation. Failed incoming directories are retained
+for inspection; remove only the specific failed `/tmp/vidi-operations-RUN-ATTEMPT-ROLE`
+directory after diagnosis, never active or previous releases.
+
+A readiness or post-cutover setup failure restores the prior current/venv links,
+systemd unit and previous-release record, restarts the prior service and checks
+rollback health. Exit 70 means the upgrade failed with rollback checked; exit 71
+means rollback readiness/restart failed and requires emergency investigation. An
+initial installation has no previous version to restore and remains a manual setup
+responsibility. A failed version directory is retained and is never overwritten;
+use a new reviewed patch release after fixing it. An identical already-active
+release can be rechecked on a workflow retry; different bytes cannot reuse its name.
+
+Manager failure prevents executor and application changes. Executor failure restores
+only the executor: the upgraded manager stays running, the application stays on its
+old release, and the workflow fails. Application deployment retains its existing
+backup/recovery/rollback rules. A final convergence failure fails release finalization
+without inventing a cross-host rollback. SSH loss or host power loss during cutover
+requires checking the current links, unit, and health before retrying; shell rollback
+cannot execute on a powered-off host. Never roll back SQLite state blindly.
+
+### Emergency manual upgrade when CI is unavailable
+
+Use the same reviewed artifact and digest from a successful build where possible.
+If preparing one offline, check out the exact tag, run the normal verification
+suites, build the dashboard using the normal release build configuration, and run:
+
+```bash
+release=v1.4.5
+commit=$(git rev-parse "refs/tags/$release^{commit}")
+python3 deploy/operations/release-bundle.py pack --source . \
+  --archive operations.tar --release "$release" --commit "$commit"
+sha256sum deploy/operations/release-bundle.py
+```
+
+Record the printed archive and verifier digests through a trusted channel. Transfer
+only `operations.tar` and the verifier over fingerprint-pinned SSH into a new private
+0700 directory on the manager first. Verify the verifier's SHA-256 before executing
+it, then unpack (replace the example variables with the recorded nonsecret values):
+
+```bash
+python3 release-bundle.py unpack --archive operations.tar --digest "$digest" \
+  --release "$release" --commit "$commit" --destination source
+sudo env VIDI_OPERATIONS_RELEASE_MANAGED=1 VIDI_OPERATIONS_COMMIT="$commit" \
+  VIDI_OPERATIONS_ORIGIN=https://vidi.ilgax.dev \
+  bash source/deploy/install-operations.sh manager "$release"
+```
+
+Only after success, repeat verification/unpack of the **same bytes** on production
+and run the installer with `executor` instead of `manager`, also supplying
+`VIDI_OPERATIONS_HOST_ID` with the registered production UUID. The local checker
+reads the existing root-only host identity; never paste its token into commands,
+logs or workflow outputs. Require success before manually deploying the application.
+After its normal smoke tests, run on production:
+
+```bash
+sudo /opt/vidi-operations/venv/bin/python \
+  /opt/vidi-operations/current/services/operations/vidi_ops/operations_release.py \
+  executor --release "$release" --commit "$commit" \
+  --origin https://vidi.ilgax.dev --host-id "$host_id" --since "$(date +%s)"
+```
+
+Then recheck the normal public application API health and remove the private incoming
+artifact directories. This procedure does not enroll accounts, generate recovery
+codes, register hosts, or modify the executor identity.

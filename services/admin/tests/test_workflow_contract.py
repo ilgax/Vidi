@@ -40,7 +40,7 @@ class WorkflowContractTests(TestCase):
         )
         self.assertIn("environment: production", deploy)
         self.assertIn("group: production", deploy)
-        self.assertIn("needs: release", deploy)
+        self.assertIn("needs: [release, upgrade-operations-executor]", deploy)
         self.assertIn(
             "target: /opt/vidi/.deploy/incoming/${{ github.run_id }}-${{ github.run_attempt }}",
             deploy,
@@ -404,7 +404,7 @@ class WorkflowContractTests(TestCase):
         )
 
         self.assertIn(
-            "needs: [android-build, production-smoke, publish-play-internal]",
+            "needs: [android-build, production-smoke, operations-convergence, publish-play-internal]",
             finalizer,
         )
         self.assertIn("needs: deploy-production", smoke)
@@ -421,7 +421,7 @@ class WorkflowContractTests(TestCase):
         # finalization after the public production gate has completed.
         self.assertIn("needs: [verification, android-build]", RELEASE)
         self.assertIn("  release:\n    needs: verification", RELEASE)
-        self.assertIn("needs: release", deploy)
+        self.assertIn("needs: [release, upgrade-operations-executor]", deploy)
         self.assertNotIn("publish-play-internal", deploy)
 
         # Play-disabled releases remain successful no-ops only after healthy

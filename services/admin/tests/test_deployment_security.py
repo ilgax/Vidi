@@ -663,13 +663,13 @@ def test_tagged_release_requires_signed_production_android_artifact():
     assert "  release:\n    needs: verification" in workflow
     # Server deployment is independent; finalization is the convergence point.
     assert (
-        "  deploy-production:\n    name: Deploy production\n    needs: release"
+        "  deploy-production:\n    name: Deploy production\n    needs: [release, upgrade-operations-executor]"
         in workflow
     )
     assert (
         "  finalize-production-release:\n"
         "    name: Finalize production release\n"
-        "    needs: [android-build, production-smoke, publish-play-internal]"
+        "    needs: [android-build, production-smoke, operations-convergence, publish-play-internal]"
         in workflow
     )
     finalizer = workflow.split("  finalize-production-release:", 1)[1].split(
@@ -787,7 +787,7 @@ def test_tagged_release_verifies_every_module_before_signing_or_publication():
         not in workflow.split("  release:\n", 1)[1].split("    runs-on:", 1)[0]
     )
     assert (
-        "  deploy-production:\n    name: Deploy production\n    needs: release"
+        "  deploy-production:\n    name: Deploy production\n    needs: [release, upgrade-operations-executor]"
         in workflow
     )
 

@@ -154,6 +154,8 @@ jobs:
               - 'services/operations/**'
               - 'deploy/operations-lock.sh'
               - 'deploy/install-operations.sh'
+              - 'deploy/operations/**'
+              - 'scripts/tests/test_operations_release.py'
               - 'deploy/systemd/vidi-operations*'
               - 'deploy/runner-maintenance.sh'
               - 'deploy/runner-job-start.sh'
@@ -326,7 +328,7 @@ jobs:
       - name: Test incident transactions and authorization
         env:
           VIDI_TEST_OPERATIONS_HEALTH_REPORT: ${{ runner.temp }}/operations-health-contract.json
-          VIDI_TEST_POSTGRES_URL: postgres://vidi_test:vidi_test_password@127.0.0.1:${{ job.services.incident-postgres.ports[5432] }}/vidi_test?sslmode=disable
+          VIDI_TEST_POSTGRES_URL: postgres://vidi_test:vidi_test_password@127.0.0.1:${{ job.services.incident-postgres.ports['5432'] }}/vidi_test?sslmode=disable
         run: |
           python3 ../../scripts/tests/operations-health-projection.py "$VIDI_TEST_OPERATIONS_HEALTH_REPORT"
           go test -tags=integration ./internal/api -run '^Test(OverviewUsagePostgres|IncidentsPostgres|VPNRecoveryPostgresLifecycle|VPNResilienceIncidentsPostgres|RemovalEntryPointsUseIncidentLifecyclePostgres|AppAccessPostgres|OwnershipGate|QueuedWebsocketPayload|TeacherDeviceListEnrichesIOS|TransferredAccessIncidents)' -count=1
@@ -428,7 +430,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install dependencies and admin tooling
-        run: python -m pip install -r requirements-dev.txt ruff==0.16.0 mypy sqlalchemy[mypy]
+        run: python -m pip install -r requirements-dev.txt ruff==0.16.0 mypy "sqlalchemy[mypy]"
       - uses: actions/setup-go@v6
         with:
           go-version-file: services/core/go.mod
@@ -570,12 +572,13 @@ jobs:
           VIDI_TEST_OPERATIONS_POSTGRES_URL: postgres://vidi_operations_test:operations_test_password@127.0.0.1:${{ job.services.operations-postgres.ports['5432'] }}/operations_test
           VIDI_TEST_OPERATIONS_TIMESCALE_URL: postgres://vidi_operations_test:operations_test_password@127.0.0.1:${{ job.services.operations-postgres.ports['5432'] }}/operations_test
         run: |
-          python -m pip install -r services/operations/requirements.txt pytest==8.4.2 asyncpg==0.31.0
+          python -m pip install -r services/operations/requirements.txt pytest==8.4.2 asyncpg==0.31.0 pyyaml==6.0.3
           python -m pytest services/operations/tests -q
           bash -n deploy/operations-lock.sh deploy/install-operations.sh
           shellcheck deploy/operations-lock.sh deploy/install-operations.sh
           bash scripts/tests/operations-lock-rehearsal.sh
           python3 scripts/tests/test_release_bundle.py -v
+          python3 -m pytest scripts/tests/test_operations_release.py -q
           python scripts/tests/postgres-health-rehearsal.py
           python scripts/tests/initial-database-rehearsal.py
           python scripts/tests/operations-logs-rehearsal.py

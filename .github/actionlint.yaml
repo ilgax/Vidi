@@ -1,0 +1,7 @@
+self-hosted-runner:
+  labels:
+    - vidi-light
+    - vidi-light-fast
+    - vidi-medium
+    - vidi-heavy
+    - vidi-docker

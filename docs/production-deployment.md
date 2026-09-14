@@ -363,3 +363,31 @@ but does not retire NanoMDM's stored push certificate, end existing enrollments
 or disable their command delivery. Do not use that setting as an MDM shutdown
 or rollback mechanism; use the deployment/rollback procedure above and the
 [MDM architecture guide](ios-client.md).
+
+## Operations release gate
+
+Normal tagged releases now upgrade the independent native Operations control plane
+before application deployment. The verified dashboard output and exact tagged source
+form one bounded Operations artifact, separate from the production runtime bundle.
+The release workflow verifies its digest, upgrades the manager at the independent
+HTTPS origin, then upgrades the registered production executor using identical bytes.
+`deploy-production` requires the executor upgrade job to succeed. Normal production
+image, backup, runtime-bundle deployment, rollback/recovery and smoke behavior remains
+in place. After public smoke, a final authenticated Operations convergence check and
+public API check gate release finalization. Complete release workflows are serialized
+across tags to prevent different Operations/application releases interleaving.
+
+Manager failure blocks all later host changes. Executor failure leaves a successfully
+upgraded manager running, restores the prior executor, and blocks application deploy.
+The newer manager accepts prior executors throughout this staggered transition. A
+failed application deploy uses the existing application recovery policy; it does not
+downgrade the independent control plane. A final Operations check failure blocks
+publication/finalization and requires investigation.
+
+Bootstrap is still manual: complete manager account/passkey/recovery setup, production
+host registration and native executor installation before the first managed upgrade.
+`/opt/vidi` intentionally has no Operations source/installer. See
+[Operations release-managed upgrades](operations-recovery.md#release-managed-operations-upgrades)
+for environment secrets/variables, private artifact transport, retention, readiness,
+rollback and the emergency manual procedure. No release polling timer, Docker executor,
+production-secret access for the manager, or application GitHub integration is added.
