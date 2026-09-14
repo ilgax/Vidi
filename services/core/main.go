@@ -208,6 +208,7 @@ func main() {
 
 		// Devices
 		r.Get("/api/teacher/devices", api.HandleTeacherListDevices)
+		r.Post("/api/teacher/overview/usage-refresh", api.HandleTeacherRefreshOverviewUsage)
 		r.Get("/api/teacher/devices/{id}", api.HandleTeacherGetDevice)
 		r.Put("/api/teacher/devices/{id}", api.HandleTeacherUpdateDevice)
 		r.Delete("/api/teacher/devices/{id}", api.HandleTeacherDeleteDevice)

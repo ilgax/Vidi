@@ -51,6 +51,12 @@ describe('student screen-time averages', () => {
     expect(summarizeStudentScreenTime(reports, 'Europe/Istanbul', now, '7d').averageMs).toBe(75 * 60_000)
     expect(summarizeStudentScreenTime(reports, 'Europe/Istanbul', now, '30d').averageMs).toBe(155 * 60_000)
   })
+  it('excludes missing totals from the denominator but includes a real zero report', () => {
+    const reports = [report('reported', 60), report('zero', 0),
+      report('missing', 0, {total_foreground_ms: undefined as unknown as number}),
+      report('null', 0, {total_foreground_ms: null as unknown as number})]
+    expect(summarizeStudentScreenTime(reports, 'Europe/Istanbul', now)).toMatchObject({studentCount: 2, averageMs: 30 * 60_000})
+  })
   it('returns an empty summary when nobody reports', () => {
     expect(summarizeStudentScreenTime([], 'Europe/Istanbul', now)).toMatchObject({studentCount: 0, averageMs: 0})
   })
