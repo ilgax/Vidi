@@ -570,9 +570,20 @@ func generateProfileXML(preDeviceID uuid.UUID, studentName string, identityP12 [
 				<string>HTTPS</string>
 				<key>ServerURL</key>
 				<string>%[8]s</string>
+				<key>ServerAddresses</key>
+				<array>
+					<string>23.94.105.198</string>
+				</array>
 				<key>PayloadCertificateUUID</key>
 				<string>%[9]s</string>
 			</dict>
+			<key>OnDemandRules</key>
+			<array>
+				<dict>
+					<key>Action</key>
+					<string>Connect</string>
+				</dict>
+			</array>
 		</dict>
 		<dict>
 			<key>PayloadType</key>
