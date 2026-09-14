@@ -329,7 +329,7 @@ jobs:
           VIDI_TEST_POSTGRES_URL: postgres://vidi_test:vidi_test_password@127.0.0.1:${{ job.services.incident-postgres.ports[5432] }}/vidi_test?sslmode=disable
         run: |
           python3 ../../scripts/tests/operations-health-projection.py "$VIDI_TEST_OPERATIONS_HEALTH_REPORT"
-          go test -tags=integration ./internal/api -run '^Test(IncidentsPostgres|VPNRecoveryPostgresLifecycle|VPNResilienceIncidentsPostgres|RemovalEntryPointsUseIncidentLifecyclePostgres|AppAccessPostgres|OwnershipGate|QueuedWebsocketPayload|TeacherDeviceListEnrichesIOS|TransferredAccessIncidents)' -count=1
+          go test -tags=integration ./internal/api -run '^Test(OverviewUsagePostgres|IncidentsPostgres|VPNRecoveryPostgresLifecycle|VPNResilienceIncidentsPostgres|RemovalEntryPointsUseIncidentLifecyclePostgres|AppAccessPostgres|OwnershipGate|QueuedWebsocketPayload|TeacherDeviceListEnrichesIOS|TransferredAccessIncidents)' -count=1
           go test -tags=integration ./internal/db -run '^Test(IOSComplianceMigration|NativeRetirementMigration|BackgroundWorkMigration)Postgres$' -count=1
       - name: Vet Core
         run: go vet ./...

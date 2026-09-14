@@ -4,6 +4,7 @@
       <div>
         <h3 class="text-sm font-semibold text-slate-900 dark:text-white">{{ t('home.screen_time.title') }}</h3>
         <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ t('home.screen_time.description') }}</p>
+        <span v-if="usageRefreshing" class="text-xs text-slate-500" role="status">{{ t('device_detail.screen_time.refreshing') }}</span>
       </div>
       <span class="today-badge">{{ t(rangeLabel) }}</span>
     </div>
@@ -57,6 +58,7 @@
 import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import api from '../api'
+import {isAxiosError} from 'axios'
 import type {DnsWindow} from './charts/types'
 import {useWsStore} from '../stores/ws'
 import {summarizeStudentScreenTime, type StudentScreenTimeSnapshot} from './charts/studentScreenTime'
@@ -64,9 +66,12 @@ import {summarizeStudentScreenTime, type StudentScreenTimeSnapshot} from './char
 const props = defineProps<{devices: {id: string; student_id: string; platform?: string; enrollment_status: string}[]; studentIds: string[]; timezone: string; window?: DnsWindow}>()
 const {t, locale} = useI18n()
 const ws = useWsStore()
-const reports = ref<{studentId: string; snapshot: StudentScreenTimeSnapshot}[]>([])
+const reports = ref<{deviceId: string; studentId: string; snapshot: StudentScreenTimeSnapshot}[]>([])
 const loading = ref(false)
 const failed = ref(false)
+const usageRefreshing = ref(false)
+let usagePoll: ReturnType<typeof setTimeout> | undefined
+let usagePollUntil = 0
 const now = ref(Date.now())
 let disposed = false
 let refreshAgain = false
@@ -130,10 +135,17 @@ async function refresh() {
     while (next < eligible.length && !disposed) {
       const device = eligible[next++]!
       try {
-        const response = await api.get(`/teacher/devices/${encodeURIComponent(device.id)}/screen-time`, {params: {window}})
+        const response = await api.get(`/teacher/devices/${encodeURIComponent(device.id)}/screen-time`, {params: {window}, timeout: 10_000})
         const data = response.data?.data
-        for (const snapshot of data?.snapshots ?? []) results.push({studentId: device.student_id, snapshot})
-      } catch { readFailed = true }
+        for (const snapshot of data?.snapshots ?? []) results.push({deviceId: device.id, studentId: device.student_id, snapshot})
+      } catch (error) {
+        readFailed = true
+        // Preserve transient failures, but discard data when access or enrollment
+        // is no longer valid (the device list may not have caught up yet).
+        if (!isAxiosError(error) || ![401, 403, 404].includes(error.response?.status ?? 0)) {
+          results.push(...reports.value.filter(report => report.deviceId === device.id && report.studentId === device.student_id))
+        }
+      }
     }
   }))
   if (disposed) return
@@ -151,12 +163,39 @@ watch(selectedWindow, () => {
   clearSelection()
   void refresh()
 })
+async function requestUsageRefresh() {
+  usageRefreshing.value = true
+  // Bound the fallback even when push is delayed or a device is powered off.
+  usagePollUntil = Date.now() + 60_000
+  try {
+    const response = await api.post('/teacher/overview/usage-refresh', undefined, {timeout: 15_000})
+    if (disposed) return
+    if (!(response.data?.data?.pending > 0)) { usageRefreshing.value = false; return }
+  } catch {
+    // The response may have been lost after committing requests. Cached data
+    // and the result-event subscription remain usable; polling is best effort.
+  }
+  if (!disposed) scheduleUsagePoll()
+}
+function scheduleUsagePoll() {
+  if (disposed) return
+  if (Date.now() >= usagePollUntil) { usageRefreshing.value = false; return }
+  usagePoll = setTimeout(async () => {
+    await refresh()
+    scheduleUsagePoll()
+  }, 5_000)
+}
+// Reconcile results that may have arrived while the existing socket was offline.
+watch(() => ws.status, (status, previous) => {
+  if (status === 'connected' && previous !== 'connected') void refresh()
+})
 onMounted(() => {
   void refresh()
+  void requestUsageRefresh()
   ws.on('screen_time_result', refresh)
   timer = setInterval(() => { now.value = Date.now() }, 60_000)
 })
-onUnmounted(() => { disposed = true; ws.off('screen_time_result', refresh); clearInterval(timer) })
+onUnmounted(() => { disposed = true; ws.off('screen_time_result', refresh); clearInterval(timer); clearTimeout(usagePoll) })
 </script>
 
 <style scoped>
