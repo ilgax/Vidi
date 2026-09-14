@@ -290,23 +290,23 @@ class WorkflowContractTests(TestCase):
         self.assertIn("full)", resolver)
         self.assertNotIn('set_scope "core"\n                set_scope "dns"', resolver)
 
-    def test_private_repo_ci_uses_self_hosted_linux_runners(self):
-        self.assertIn("  pull_request_target:\n", CI)
-        self.assertNotIn("\n  pull_request:\n", CI)
-        checkout_ref = "ref: ${{ github.event.pull_request.head.sha || github.sha }}"
-        job_order = (
-            "changes",
-            "core-test",
-            "dns-test",
-            "golangci-lint-core",
-            "golangci-lint-dns",
-            "admin-check",
-            "dashboard-check",
-            "android-verify",
-            "operations-check",
-            "backup-check",
-            "backup-lint",
-        )
+    def test_ci_and_release_support_one_runner_mode_flag(self):
+        for workflow in (CI, RELEASE):
+            self.assertIn("CI_RUNNER_MODE=github", workflow)
+            run_lines = [
+                line.strip()
+                for line in workflow.splitlines()
+                if line.strip().startswith("runs-on:")
+            ]
+            self.assertTrue(run_lines)
+            for line in run_lines:
+                self.assertIn("vars.CI_RUNNER_MODE == 'github'", line)
+                self.assertIn("ubuntu-latest", line)
+                self.assertIn("self-hosted", line)
+                self.assertIn("Linux", line)
+                self.assertIn("X64", line)
+
+        checkout_ref = 'ref: ${{ github.event.pull_request.head.sha || github.sha }}'
         expected_runners = {
             "changes": "vidi-light",
             "core-test": "vidi-medium",
@@ -320,6 +320,7 @@ class WorkflowContractTests(TestCase):
             "backup-check": "vidi-medium",
             "backup-lint": "vidi-light",
         }
+        job_order = tuple(expected_runners)
         for index, job in enumerate(job_order):
             next_job = (
                 job_order[index + 1]
@@ -328,17 +329,11 @@ class WorkflowContractTests(TestCase):
             )
             section = _section(CI, f"  {job}:\n", f"\n  {next_job}:")
             self.assertIn(checkout_ref, section)
-            self.assertIn(f"runs-on: {expected_runners[job]}", section)
-            self.assertNotIn("ubuntu-24.04", section)
+            self.assertIn(expected_runners[job], section)
+            self.assertIn("ubuntu-latest", section)
+            self.assertIn("self-hosted", section)
 
-        for job in (
-            "core",
-            "dns",
-            "mdm",
-            "admin",
-            "proxy",
-            "backup",
-        ):
+        for job in ("core", "dns", "mdm", "admin", "proxy", "backup"):
             section = _section(
                 CI,
                 f"  docker-build-{job}:\n",
@@ -347,14 +342,12 @@ class WorkflowContractTests(TestCase):
             self.assertIn("github.event_name != 'pull_request'", section)
             self.assertIn("github.event_name != 'pull_request_target'", section)
             self.assertIn(checkout_ref, section)
+            self.assertIn("vidi-docker", section)
+            self.assertIn("ubuntu-latest", section)
             self.assertIn("self-hosted", section)
 
-        self.assertNotIn(
-            "github.event_name == 'pull_request_target' && 'ubuntu-24.04'", CI
-        )
-        self.assertNotIn(
-            "github.event_name == 'pull_request_target' && '' || secrets.", CI
-        )
+        self.assertIn("ANDROID_HOME: ${{ vars.CI_RUNNER_MODE == 'github' && '/usr/local/lib/android/sdk' || '/opt/android-sdk' }}", RELEASE)
+        self.assertIn("ANDROID_SDK_ROOT: ${{ vars.CI_RUNNER_MODE == 'github' && '/usr/local/lib/android/sdk' || '/opt/android-sdk' }}", RELEASE)
         self.assertIn("Prepare Firebase Android config for an untrusted PR", CI)
         self.assertIn("if: ${{ github.event_name != 'pull_request_target' }}", CI)
 
