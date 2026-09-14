@@ -22,9 +22,11 @@ env:
   VIDI_API_BASE_URL: ${{ vars.PRODUCTION_PANEL_URL }}
   PRODUCTION_MDM_URL: ${{ vars.PRODUCTION_MDM_URL }}
 
+# Set repository variable CI_RUNNER_MODE=github to use GitHub-hosted ubuntu-latest.
+# Unset or any other value preserves the existing self-hosted Vidi runner labels.
 jobs:
   verify-admin:
-    runs-on: [self-hosted, Linux, X64, vidi-medium]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-medium"]') }}
     steps:
       - uses: actions/checkout@v6
 
@@ -55,7 +57,7 @@ jobs:
           python -m pytest
 
   verify-go:
-    runs-on: [self-hosted, Linux, X64, vidi-heavy]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-heavy"]') }}
     steps:
       - uses: actions/checkout@v6
 
@@ -85,7 +87,7 @@ jobs:
           CGO_ENABLED=1 go test -race ./...
 
   verify-dashboard:
-    runs-on: [self-hosted, Linux, X64, vidi-medium]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-medium"]') }}
     steps:
       - uses: actions/checkout@v6
 
@@ -116,10 +118,10 @@ jobs:
           retention-days: 1
 
   verify-android:
-    runs-on: [self-hosted, Linux, X64, vidi-heavy]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-heavy"]') }}
     env:
-      ANDROID_HOME: /opt/android-sdk
-      ANDROID_SDK_ROOT: /opt/android-sdk
+      ANDROID_HOME: ${{ vars.CI_RUNNER_MODE == 'github' && '/usr/local/lib/android/sdk' || '/opt/android-sdk' }}
+      ANDROID_SDK_ROOT: ${{ vars.CI_RUNNER_MODE == 'github' && '/usr/local/lib/android/sdk' || '/opt/android-sdk' }}
     steps:
       - uses: actions/checkout@v6
 
@@ -146,7 +148,7 @@ jobs:
         run: rm -f android/app/google-services.json
 
   verify-operations:
-    runs-on: [self-hosted, Linux, X64, vidi-medium]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-medium"]') }}
     env:
       POSTGRES_DB: vidi
       POSTGRES_USER: vidi
@@ -217,7 +219,7 @@ jobs:
         run: docker compose -f scripts/tests/backup-compose.yml down --volumes --remove-orphans
 
   verification:
-    runs-on: [self-hosted, Linux, X64, vidi-light]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-light"]') }}
     if: always()
     needs:
       - verify-admin
@@ -233,10 +235,10 @@ jobs:
 
   android-build:
     needs: verification
-    runs-on: [self-hosted, Linux, X64, vidi-heavy]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-heavy"]') }}
     env:
-      ANDROID_HOME: /opt/android-sdk
-      ANDROID_SDK_ROOT: /opt/android-sdk
+      ANDROID_HOME: ${{ vars.CI_RUNNER_MODE == 'github' && '/usr/local/lib/android/sdk' || '/opt/android-sdk' }}
+      ANDROID_SDK_ROOT: ${{ vars.CI_RUNNER_MODE == 'github' && '/usr/local/lib/android/sdk' || '/opt/android-sdk' }}
     outputs:
       aab_available: ${{ steps.play_aab_prerequisites.outputs.aab_available }}
       play_publish_enabled: ${{ steps.play_aab_prerequisites.outputs.play_publish_enabled }}
@@ -524,7 +526,7 @@ jobs:
     if: >-
       ${{ always() && startsWith(github.ref, 'refs/tags/v')
           && needs.android-build.outputs.aab_available == 'true' }}
-    runs-on: [self-hosted, Linux, X64, vidi-light]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-light"]') }}
     permissions:
       contents: read
     steps:
@@ -543,7 +545,7 @@ jobs:
     name: Publish Android AAB to Play Internal Testing
     needs: play-internal-gate
     if: ${{ needs.play-internal-gate.result == 'success' }}
-    runs-on: [self-hosted, Linux, X64, vidi-light]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-light"]') }}
     environment: play-internal
     permissions:
       contents: read
@@ -576,7 +578,7 @@ jobs:
 
   release:
     needs: verification
-    runs-on: [self-hosted, Linux, X64, vidi-docker]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-docker"]') }}
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: read
@@ -636,7 +638,7 @@ jobs:
     name: Publish GitHub release
     needs: [android-build, release, signed-apk-acceptance, finalize-production-release]
     if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
-    runs-on: [self-hosted, Linux, X64, vidi-light]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-light"]') }}
     environment: release-publication
     permissions:
       contents: write
@@ -668,7 +670,7 @@ jobs:
     name: Build immutable Operations release
     needs: verification
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: [self-hosted, Linux, X64, vidi-medium]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-medium"]') }}
     permissions:
       contents: read
     outputs:
@@ -707,7 +709,7 @@ jobs:
     name: Upgrade Operations manager
     needs: [verification, operations-bundle]
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: [self-hosted, Linux, X64, vidi-light]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-light"]') }}
     environment: operations-manager
     permissions:
       contents: read
@@ -763,7 +765,7 @@ jobs:
     name: Upgrade Operations executor
     needs: [operations-bundle, upgrade-operations-manager]
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: [self-hosted, Linux, X64, vidi-light]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-light"]') }}
     environment: production
     permissions:
       contents: read
@@ -819,7 +821,7 @@ jobs:
     name: Final Operations convergence
     needs: [production-smoke, operations-bundle, upgrade-operations-executor]
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: [self-hosted, Linux, X64, vidi-light]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-light"]') }}
     environment: production
     permissions:
       contents: read
@@ -847,7 +849,7 @@ jobs:
     name: Deploy production
     needs: [release, upgrade-operations-executor]
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: [self-hosted, Linux, X64, vidi-medium]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-medium"]') }}
     environment: production
     concurrency:
       group: production
@@ -887,7 +889,7 @@ jobs:
     needs: [android-build, production-smoke, operations-convergence, publish-play-internal]
     if: >-
       ${{ always() && startsWith(github.ref, 'refs/tags/v') }}
-    runs-on: [self-hosted, Linux, X64, vidi-light]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-light"]') }}
     environment: production
     concurrency:
       group: production
@@ -939,7 +941,7 @@ jobs:
     name: Public production smoke checks
     needs: deploy-production
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: [self-hosted, Linux, X64, vidi-light]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-light"]') }}
     steps:
       - name: Check public API, MDM, and DoH health responses are uncached
         run: |
@@ -980,7 +982,7 @@ jobs:
     name: Manual signed APK acceptance
     needs: finalize-production-release
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: [self-hosted, Linux, X64, vidi-light]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-light"]') }}
     environment: signed-apk-acceptance
     steps:
       - name: Download signed APK and checksum
