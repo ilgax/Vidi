@@ -94,7 +94,7 @@ def create_student_and_device(
                 "POST",
                 "/api/teacher/tokens",
                 bearer=token,
-                body={"student_id": student_id},
+                body={"student_id": student_id, "target_platform": "android"},
             ),
             f"{label} enrollment token",
             201,

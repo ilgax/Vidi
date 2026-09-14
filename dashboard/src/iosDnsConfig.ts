@@ -46,6 +46,7 @@ export function dnsPreview(config: IOSDNSConfig, serverURL: string): string {
 }
 
 export const dnsCopy = (locale: string) => locale === 'tr' ? {
+  action: 'Eylem', android: 'Android', ios: 'iPad / iPhone',
   title: 'iOS DNS yükü', platform: 'Cihaz türü', enroll: 'Cihaz kaydet', default: 'Varsayılan yapılandırma', custom: 'Özel', legacy: 'Eski token (Android / iOS)',
   customize: 'DNS yükünü özelleştir', reset: 'Varsayılana sıfırla', include: 'Dahil et', identity: 'Vidi kimliğini dahil et',
   scope: 'Yük kapsamı', protocol: 'DNS protokolü', preview: 'DNS plist önizlemesi',

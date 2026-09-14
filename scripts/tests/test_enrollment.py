@@ -100,6 +100,7 @@ check("Got student id", bool(student_id))
 section("5. Generate enrollment token")
 r = client.post("/api/teacher/tokens", headers=teacher_headers, json={
     "student_id": student_id,
+    "target_platform": "android",
 })
 check("POST /api/teacher/tokens returns 201", r.status_code == 201, r.text)
 token_data = r.json().get("data", {})

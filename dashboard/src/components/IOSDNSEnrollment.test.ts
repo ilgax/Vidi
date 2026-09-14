@@ -14,9 +14,9 @@ const config: IOSDNSConfig = {payload_scope: 'System', dns_protocol: 'HTTPS', in
 const defaults = {config, safe_default: config, managed_server_url: 'https://mdm.example.test/dns-query', preview: ''}
 const wrappers: ReturnType<typeof mount>[] = []
 afterEach(() => { for (const wrapper of wrappers) wrapper.unmount(); wrappers.length = 0; vi.restoreAllMocks() })
-function setup(component: any, props = {}) {
+function setup(component: any, props = {}, locale = 'en') {
   const router = createRouter({history: createMemoryHistory(), routes: [{path: '/tokens/:id', component: {template: '<div />'}}]})
-  const i18n = createI18n({legacy: false, locale: 'en', missingWarn: false, fallbackWarn: false, messages: {en: {}}})
+  const i18n = createI18n({legacy: false, locale, missingWarn: false, fallbackWarn: false, messages: {en: {}, tr: {}}})
   const wrapper = mount(component, {props, attachTo: document.body, global: {plugins: [router, i18n]}})
   wrappers.push(wrapper)
   return wrapper
@@ -29,6 +29,15 @@ async function iosDialog() {
   return wrapper
 }
 describe('iOS DNS enrollment', () => {
+  it('labels platform choices and the DNS action in Turkish', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({data: {data: defaults}})
+    const wrapper = setup(IssueTokenDialog, {studentId: 'student'}, 'tr')
+    expect(wrapper.get('input[value="android"]').element.closest('label')?.textContent).toBe('Android')
+    expect(wrapper.get('input[value="ios"]').element.closest('label')?.textContent).toBe('iPad / iPhone')
+    await wrapper.get('input[value="ios"]').setValue()
+    await flushPromises()
+    expect(wrapper.findComponent(IOSDNSConfigEditor).findAll('label').some(label => label.text() === 'EylemConnect')).toBe(true)
+  })
   it('hides Apple controls on Android and sends no DNS configuration', async () => {
     const get = vi.spyOn(api, 'get')
     const post = vi.spyOn(api, 'post').mockResolvedValue({data: {data: {id: 'issued'}}})
