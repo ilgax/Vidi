@@ -42,6 +42,7 @@ from .contracts import (
     validate,
 )
 from .maintenance import MAINTENANCE_ACTIONS, HostMaintenance
+from .operations_release import IDENTITY
 from .release_reporting import read_releases
 from .resource_usage import ResourceCollector
 from .timers import BackupTimers
@@ -299,6 +300,7 @@ class Adapter:
             "executor_version": VERSION,
             "observed_at": time.time(),
             "release": self.release(),
+            **({"operations_release": IDENTITY} if IDENTITY else {}),
             "recovery_required": (self.root / ".deploy/recovery-required").is_file(),
             "disk": {"total": disk.total, "free": disk.free, "used": disk.used},
             "services": [],

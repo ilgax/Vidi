@@ -45,6 +45,13 @@
             <div v-if="!host.online" role="status" class="rounded border border-amber-400 p-3">{{ c.stale }} {{ date(host.last_seen) }}</div>
             <div v-else-if="!host.observation.observed_at || now - host.observation.observed_at < 0 || now - host.observation.observed_at > 120" role="status" class="rounded border border-amber-400 p-3">{{ c.stale }} {{ date(host.observation.observed_at ?? null) }}</div>
             <div v-if="host.observation.recovery_required" role="alert" class="rounded border border-rose-400 p-3">{{ c.recoveryRequired }}</div>
+            <p class="text-sm" v-if="managerRelease">
+              {{ locale === 'tr' ? 'Yönetici / beklenen sürüm' : 'Manager / expected release' }}: {{ managerRelease.release }} ·
+              {{ locale === 'tr' ? 'Yürütücü' : 'Executor' }}: {{ host.observation.operations_release?.release ?? '—' }}
+              <strong v-if="host.observation.operations_release?.commit !== managerRelease.commit || host.observation.operations_release?.release !== managerRelease.release" role="status">
+                {{ locale === 'tr' ? 'Sürüm uyuşmazlığı — kontrol gerekli' : 'Release mismatch — attention required' }}
+              </strong>
+            </p>
             <div v-if="tab === 'overview'" class="grid gap-4 sm:grid-cols-3">
               <section class="surface"><h2 class="text-sm text-slate-500">{{ c.release }}</h2><p class="mt-2 text-xl">{{ host.observation.release ?? c.unknown }}</p></section>
               <section class="surface"><h2 class="text-sm text-slate-500">{{ c.diskFree }}</h2><p class="mt-2 text-xl">{{ bytes(host.observation.disk?.free) }}</p></section>
@@ -178,6 +185,7 @@ const name = ref('dev'), password = ref(''), error = ref(''), busy = ref(false),
 const recoveryMode = ref(false), recoveryCode = ref('')
 const notice = ref<'missing' | {action: string; status: string} | null>(null), unresolvedRequests = ref<SavedOperationRequest[]>([]), journalUnavailable = ref(false)
 const hosts = ref<OperationsHost[]>([]), operations = ref<Operation[]>([]), catalog = ref<Record<string, Capability[]>>({})
+const managerRelease = ref<{release: string; commit: string} | null>(null)
 const hostId = ref(''), tab = ref('overview'), logService = ref('core')
 const changes = ref<Record<string, string>>({})
 const newHostName = ref(''), newHostRole = ref('production'), newIdentity = ref<{id: string; token: string} | null>(null)
@@ -227,7 +235,7 @@ function titleFor(action: string) {
 function actionTitle(action: Capability) { return c.value.actionTitles[action.action] ?? action.title }
 function stateLabel(status: string) { return c.value.states[status] ?? status }
 async function run(callback: () => Promise<void>) { busy.value = true; error.value = ''; try { await callback() } catch (e) { error.value = operationsError(e, c.value.failed) } finally { busy.value = false } }
-async function refresh() { const {data} = await api.get('/overview'); hosts.value = data.hosts; operations.value = data.operations; catalog.value = data.catalog; if (!hostId.value) hostId.value = hosts.value[0]?.id ?? ''; now.value = Date.now() / 1000 }
+async function refresh() { const {data} = await api.get('/overview'); managerRelease.value = data.manager_operations_release; hosts.value = data.hosts; operations.value = data.operations; catalog.value = data.catalog; if (!hostId.value) hostId.value = hosts.value[0]?.id ?? ''; now.value = Date.now() / 1000 }
 async function login() { await run(async () => { if (recoveryMode.value) await api.post('/recovery/sign-in', {name: name.value, code: recoveryCode.value}); else await api.post('/login', {name: name.value, password: password.value}); password.value = ''; recoveryCode.value = ''; user.value = (await api.get('/me')).data; if (user.value?.recovery_session) tab.value = 'access'; await refresh() }) }
 async function reloadUser() { await run(async () => { user.value = (await api.get('/me')).data; now.value = Date.now() / 1000 }) }
 async function logout() { await run(async () => { await api.post('/logout'); user.value = null; hosts.value = []; operations.value = []; newIdentity.value = null }) }

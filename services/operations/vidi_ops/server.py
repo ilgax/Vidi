@@ -19,6 +19,7 @@ from .contracts import CAPABILITIES, HOST_ROLES, catalog
 from .health_projection import project_health
 from .monitor import Monitor, public_url, validate_probes
 from .observations import clean_observation
+from .operations_release import IDENTITY
 from .recovery_access import RecoveryAccess
 from .scheduling import Policy, Scheduler, next_window
 from .store import Conflict, Store, token_hash
@@ -100,7 +101,13 @@ class MonitoringConfiguration(StrictBody):
     webhook: str | None = Field(default=None, max_length=2000)
 
 
-def create_app(store: Store, origin: str, static_dir: Path | None = None, *, config_file: Path | None = None):
+def create_app(
+    store: Store,
+    origin: str,
+    static_dir: Path | None = None,
+    *,
+    config_file: Path | None = None,
+):
     parsed = urlsplit(origin)
     if parsed.scheme != "https" and not (
         parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"}
@@ -356,6 +363,8 @@ def create_app(store: Store, origin: str, static_dir: Path | None = None, *, con
     def overview(request: Request):
         operator(request)
         return {
+            "manager_operations_release": IDENTITY,
+            "expected_operations_release": IDENTITY,
             "hosts": store.hosts(),
             "operations": store.operations(),
             "health": monitor.status(),
@@ -366,7 +375,9 @@ def create_app(store: Store, origin: str, static_dir: Path | None = None, *, con
     @app.get("/ops/api/configuration")
     def manager_configuration(request: Request):
         operator(request)
-        return management_configuration.manager(store, origin, static_dir, vault, config_file)
+        return management_configuration.manager(
+            store, origin, static_dir, vault, config_file
+        )
 
     @app.get("/ops/api/monitoring")
     def monitoring(request: Request):
@@ -536,6 +547,20 @@ def create_app(store: Store, origin: str, static_dir: Path | None = None, *, con
         except (ValueError, TypeError, OverflowError):
             return {"health_projection": None}
 
+    @app.get("/ops/api/hosts/{host_id}/operations-release")
+    def operations_release(host_id: str, request: Request):
+        host_auth(request, host_id)
+        host = next(item for item in store.hosts() if item["id"] == host_id)
+        return {
+            "manager": IDENTITY,
+            "executor": host["observation"].get("operations_release"),
+            "host_id": host_id,
+            "role": host["role"],
+            "active": host["active"],
+            "online": host["online"],
+            "observed_at": host["observation"].get("observed_at"),
+        }
+
     @app.post("/ops/api/hosts/{host_id}/observation")
     def observation(host_id: str, body: Observation, request: Request):
         host = host_auth(request, host_id)
@@ -579,6 +604,8 @@ def application():
             os.environ.get("OPS_DATABASE", "/var/lib/vidi-operations/operations.sqlite")
         ),
         os.environ["OPS_ORIGIN"],
-        Path(os.environ.get("OPS_STATIC_DIR", "/opt/vidi-operations/dashboard")),
+        Path(
+            os.environ.get("OPS_STATIC_DIR", "/opt/vidi-operations/current/dashboard")
+        ),
         config_file=management_configuration.MANAGER_FILE,
     )

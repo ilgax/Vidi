@@ -12,7 +12,7 @@ export interface Operation {
 export interface OperationsHost {
   id: string; name: string; role: string; online: boolean; active: boolean
   last_seen: number | null; revision: string; capabilities: string[]
-  observation: ResourceObservation & {release?: string; recovery_required?: boolean;
+  observation: ResourceObservation & {operations_release?: {release: string; commit: string} | null; release?: string; recovery_required?: boolean;
     services?: {Service: string; State: string; Health: string}[];
     timers?: BackupTimer[];
     releases?: ReleaseObservation;
