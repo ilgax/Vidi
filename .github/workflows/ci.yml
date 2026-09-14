@@ -616,6 +616,17 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Pull backup integration images
+        run: |
+          for attempt in 1 2 3; do
+            if docker compose -f scripts/tests/backup-compose.yml pull source-db minio; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            sleep "$((attempt * 10))"
+          done
       - name: Full backup and recovery integration
         run: |
           docker compose -f scripts/tests/backup-compose.yml up --build --abort-on-container-exit --exit-code-from backup-test
