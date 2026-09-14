@@ -165,7 +165,7 @@ def test_day2_gateway_preserves_route_ownership_and_websocket_upgrade():
     assert "location /api/ws {" in gateway
     assert "proxy_set_header Upgrade $http_upgrade;" in gateway
     assert (
-        "location ~ ^/api/teacher/(devices|blocks|app-blocking|access-requests|categories|incidents|system-incidents|alerts|maintenance)(?:/|$)"
+        "location ~ ^/api/teacher/(devices|overview|blocks|app-blocking|access-requests|categories|incidents|system-incidents|alerts|maintenance)(?:/|$)"
         in gateway
     )
     assert "proxy_pass http://day2_core;" in gateway
