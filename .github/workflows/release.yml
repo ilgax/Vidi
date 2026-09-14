@@ -712,6 +712,7 @@ jobs:
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@v6
       - name: Require pinned SSH and independent Operations configuration
         env:
           OPS_SSH_HOST: ${{ secrets.OPERATIONS_MANAGER_HOST }}
@@ -739,46 +740,24 @@ jobs:
         with:
           name: operations-release
           path: dist
-      - name: Create private Operations staging directory
-        uses: appleboy/ssh-action@v1.2.2
-        with:
-          host: ${{ secrets.OPERATIONS_MANAGER_HOST }}
-          username: ${{ secrets.OPERATIONS_MANAGER_USER }}
-          key: ${{ secrets.OPERATIONS_MANAGER_SSH_KEY }}
-          fingerprint: ${{ secrets.OPERATIONS_MANAGER_HOST_FINGERPRINT }}
-          script: |
-            set -eu
-            umask 077
-            mkdir -m 0700 '/tmp/vidi-operations-${{ github.run_id }}-${{ github.run_attempt }}-manager'
-      - name: Upload the same verified Operations artifact
-        uses: appleboy/scp-action@v1
-        with:
-          host: ${{ secrets.OPERATIONS_MANAGER_HOST }}
-          username: ${{ secrets.OPERATIONS_MANAGER_USER }}
-          key: ${{ secrets.OPERATIONS_MANAGER_SSH_KEY }}
-          fingerprint: ${{ secrets.OPERATIONS_MANAGER_HOST_FINGERPRINT }}
-          source: dist/operations.tar,dist/operations-bundle.py
-          target: /tmp/vidi-operations-${{ github.run_id }}-${{ github.run_attempt }}-manager
-      - name: Verify and install Operations manager
-        uses: appleboy/ssh-action@v1.2.2
+      - name: Verify and install Operations manager with the exact pinned host key
         env:
+          OPS_SSH_HOST: ${{ secrets.OPERATIONS_MANAGER_HOST }}
+          OPS_SSH_USER: ${{ secrets.OPERATIONS_MANAGER_USER }}
+          OPS_SSH_KEY: ${{ secrets.OPERATIONS_MANAGER_SSH_KEY }}
+          OPS_SSH_FINGERPRINT: ${{ secrets.OPERATIONS_MANAGER_HOST_FINGERPRINT }}
           OPS_ORIGIN: ${{ vars.OPERATIONS_ORIGIN }}
           OPS_HOST_ID: ${{ vars.OPERATIONS_PRODUCTION_HOST_ID }}
-        with:
-          host: ${{ secrets.OPERATIONS_MANAGER_HOST }}
-          username: ${{ secrets.OPERATIONS_MANAGER_USER }}
-          key: ${{ secrets.OPERATIONS_MANAGER_SSH_KEY }}
-          fingerprint: ${{ secrets.OPERATIONS_MANAGER_HOST_FINGERPRINT }}
-          envs: OPS_ORIGIN,OPS_HOST_ID
-          command_timeout: 15m
-          script: |
-            set -eu
-            cd '/tmp/vidi-operations-${{ github.run_id }}-${{ github.run_attempt }}-manager'
-            printf '%s  %s\n' '${{ needs.operations-bundle.outputs.verifier }}' dist/operations-bundle.py | sha256sum --check --status
-            python3 dist/operations-bundle.py unpack --archive dist/operations.tar --digest '${{ needs.operations-bundle.outputs.digest }}' --release '${{ github.ref_name }}' --commit '${{ needs.operations-bundle.outputs.commit }}' --destination source
-            sudo -n env VIDI_OPERATIONS_RELEASE_MANAGED=1 VIDI_OPERATIONS_COMMIT='${{ needs.operations-bundle.outputs.commit }}' VIDI_OPERATIONS_ORIGIN="$OPS_ORIGIN" VIDI_OPERATIONS_HOST_ID="$OPS_HOST_ID" bash source/deploy/install-operations.sh manager '${{ github.ref_name }}'
-            cd /tmp
-            rm -rf 'vidi-operations-${{ github.run_id }}-${{ github.run_attempt }}-manager'
+        run: |
+          python3 deploy/operations/pinned-ssh.py --directory '/tmp/vidi-operations-${{ github.run_id }}-${{ github.run_attempt }}-manager' --upload dist/operations.tar --upload dist/operations-bundle.py <<'REMOTE'
+          set -eu
+          cd '/tmp/vidi-operations-${{ github.run_id }}-${{ github.run_attempt }}-manager'
+          printf '%s  %s\n' '${{ needs.operations-bundle.outputs.verifier }}' operations-bundle.py | sha256sum --check --status
+          python3 operations-bundle.py unpack --archive operations.tar --digest '${{ needs.operations-bundle.outputs.digest }}' --release '${{ github.ref_name }}' --commit '${{ needs.operations-bundle.outputs.commit }}' --destination source
+          sudo -n env VIDI_OPERATIONS_RELEASE_MANAGED=1 VIDI_OPERATIONS_COMMIT='${{ needs.operations-bundle.outputs.commit }}' VIDI_OPERATIONS_ORIGIN="$OPS_ORIGIN" VIDI_OPERATIONS_HOST_ID="$OPS_HOST_ID" bash source/deploy/install-operations.sh manager '${{ github.ref_name }}'
+          cd /tmp
+          rm -rf 'vidi-operations-${{ github.run_id }}-${{ github.run_attempt }}-manager'
+          REMOTE
 
   upgrade-operations-executor:
     name: Upgrade Operations executor
@@ -789,6 +768,7 @@ jobs:
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@v6
       - name: Require pinned SSH and independent Operations configuration
         env:
           OPS_SSH_HOST: ${{ secrets.PRODUCTION_HOST }}
@@ -816,46 +796,24 @@ jobs:
         with:
           name: operations-release
           path: dist
-      - name: Create private Operations staging directory
-        uses: appleboy/ssh-action@v1.2.2
-        with:
-          host: ${{ secrets.PRODUCTION_HOST }}
-          username: ${{ secrets.PRODUCTION_USER }}
-          key: ${{ secrets.PRODUCTION_SSH_KEY }}
-          fingerprint: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
-          script: |
-            set -eu
-            umask 077
-            mkdir -m 0700 '/tmp/vidi-operations-${{ github.run_id }}-${{ github.run_attempt }}-executor'
-      - name: Upload the same verified Operations artifact
-        uses: appleboy/scp-action@v1
-        with:
-          host: ${{ secrets.PRODUCTION_HOST }}
-          username: ${{ secrets.PRODUCTION_USER }}
-          key: ${{ secrets.PRODUCTION_SSH_KEY }}
-          fingerprint: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
-          source: dist/operations.tar,dist/operations-bundle.py
-          target: /tmp/vidi-operations-${{ github.run_id }}-${{ github.run_attempt }}-executor
-      - name: Verify and install Operations executor
-        uses: appleboy/ssh-action@v1.2.2
+      - name: Verify and install Operations executor with the exact pinned host key
         env:
+          OPS_SSH_HOST: ${{ secrets.PRODUCTION_HOST }}
+          OPS_SSH_USER: ${{ secrets.PRODUCTION_USER }}
+          OPS_SSH_KEY: ${{ secrets.PRODUCTION_SSH_KEY }}
+          OPS_SSH_FINGERPRINT: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
           OPS_ORIGIN: ${{ vars.OPERATIONS_ORIGIN }}
           OPS_HOST_ID: ${{ vars.OPERATIONS_PRODUCTION_HOST_ID }}
-        with:
-          host: ${{ secrets.PRODUCTION_HOST }}
-          username: ${{ secrets.PRODUCTION_USER }}
-          key: ${{ secrets.PRODUCTION_SSH_KEY }}
-          fingerprint: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
-          envs: OPS_ORIGIN,OPS_HOST_ID
-          command_timeout: 15m
-          script: |
-            set -eu
-            cd '/tmp/vidi-operations-${{ github.run_id }}-${{ github.run_attempt }}-executor'
-            printf '%s  %s\n' '${{ needs.operations-bundle.outputs.verifier }}' dist/operations-bundle.py | sha256sum --check --status
-            python3 dist/operations-bundle.py unpack --archive dist/operations.tar --digest '${{ needs.operations-bundle.outputs.digest }}' --release '${{ github.ref_name }}' --commit '${{ needs.operations-bundle.outputs.commit }}' --destination source
-            sudo -n env VIDI_OPERATIONS_RELEASE_MANAGED=1 VIDI_OPERATIONS_COMMIT='${{ needs.operations-bundle.outputs.commit }}' VIDI_OPERATIONS_ORIGIN="$OPS_ORIGIN" VIDI_OPERATIONS_HOST_ID="$OPS_HOST_ID" bash source/deploy/install-operations.sh executor '${{ github.ref_name }}'
-            cd /tmp
-            rm -rf 'vidi-operations-${{ github.run_id }}-${{ github.run_attempt }}-executor'
+        run: |
+          python3 deploy/operations/pinned-ssh.py --directory '/tmp/vidi-operations-${{ github.run_id }}-${{ github.run_attempt }}-executor' --upload dist/operations.tar --upload dist/operations-bundle.py <<'REMOTE'
+          set -eu
+          cd '/tmp/vidi-operations-${{ github.run_id }}-${{ github.run_attempt }}-executor'
+          printf '%s  %s\n' '${{ needs.operations-bundle.outputs.verifier }}' operations-bundle.py | sha256sum --check --status
+          python3 operations-bundle.py unpack --archive operations.tar --digest '${{ needs.operations-bundle.outputs.digest }}' --release '${{ github.ref_name }}' --commit '${{ needs.operations-bundle.outputs.commit }}' --destination source
+          sudo -n env VIDI_OPERATIONS_RELEASE_MANAGED=1 VIDI_OPERATIONS_COMMIT='${{ needs.operations-bundle.outputs.commit }}' VIDI_OPERATIONS_ORIGIN="$OPS_ORIGIN" VIDI_OPERATIONS_HOST_ID="$OPS_HOST_ID" bash source/deploy/install-operations.sh executor '${{ github.ref_name }}'
+          cd /tmp
+          rm -rf 'vidi-operations-${{ github.run_id }}-${{ github.run_attempt }}-executor'
+          REMOTE
 
   operations-convergence:
     name: Final Operations convergence
@@ -866,22 +824,22 @@ jobs:
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@v6
       - name: Recheck manager and production executor after application smoke
-        uses: appleboy/ssh-action@v1.2.2
         env:
+          OPS_SSH_HOST: ${{ secrets.PRODUCTION_HOST }}
+          OPS_SSH_USER: ${{ secrets.PRODUCTION_USER }}
+          OPS_SSH_KEY: ${{ secrets.PRODUCTION_SSH_KEY }}
+          OPS_SSH_FINGERPRINT: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
           OPS_ORIGIN: ${{ vars.OPERATIONS_ORIGIN }}
           OPS_HOST_ID: ${{ vars.OPERATIONS_PRODUCTION_HOST_ID }}
-        with:
-          host: ${{ secrets.PRODUCTION_HOST }}
-          username: ${{ secrets.PRODUCTION_USER }}
-          key: ${{ secrets.PRODUCTION_SSH_KEY }}
-          fingerprint: ${{ secrets.PRODUCTION_HOST_FINGERPRINT }}
-          envs: OPS_ORIGIN,OPS_HOST_ID
-          script: |
-            set -eu
-            sudo -n systemctl is-active --quiet vidi-operations-executor.service
-            sudo -n /opt/vidi-operations/venv/bin/python /opt/vidi-operations/current/services/operations/vidi_ops/operations_release.py executor --release '${{ github.ref_name }}' --commit '${{ needs.operations-bundle.outputs.commit }}' --origin "$OPS_ORIGIN" --host-id "$OPS_HOST_ID" --since "$(date +%s)"
-            sudo -n systemctl is-active --quiet vidi-operations-executor.service
+        run: |
+          python3 deploy/operations/pinned-ssh.py <<'REMOTE'
+          set -eu
+          sudo -n systemctl is-active --quiet vidi-operations-executor.service
+          sudo -n /opt/vidi-operations/venv/bin/python /opt/vidi-operations/current/services/operations/vidi_ops/operations_release.py executor --release '${{ github.ref_name }}' --commit '${{ needs.operations-bundle.outputs.commit }}' --origin "$OPS_ORIGIN" --host-id "$OPS_HOST_ID" --since "$(date +%s)"
+          sudo -n systemctl is-active --quiet vidi-operations-executor.service
+          REMOTE
       - name: Recheck normal public production API
         run: curl --fail --silent --show-error --max-time 20 --output /dev/null "${PRODUCTION_PANEL_URL}/api/health"
 
