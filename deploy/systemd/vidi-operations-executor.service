@@ -4,6 +4,7 @@ After=network-online.target docker.service
 Wants=network-online.target
 
 [Service]
+Environment=PYTHONDONTWRITEBYTECODE=1
 Type=simple
 WorkingDirectory=/opt/vidi-operations/current/services/operations
 ExecStart=/opt/vidi-operations/venv/bin/python -m vidi_ops.executor --config /etc/vidi/operations-executor.json

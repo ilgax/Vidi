@@ -184,7 +184,13 @@ class HostMaintenance(ObservationRecord):
     receipt_unavailable: bool = False
 
 
+class OperationsRelease(ObservationRecord):
+    release: str = Field(max_length=80, pattern=r"^v[0-9]+\.[0-9]+\.[0-9]+$")
+    commit: str = Field(pattern=r"^[a-f0-9]{40}$")
+
+
 class HostObservation(ObservationRecord):
+    operations_release: OperationsRelease | None = None
     executor_version: str = Field(max_length=80)
     observed_at: float
     release: str | None = Field(default=None, pattern=r"^v[0-9]+\.[0-9]+\.[0-9]+$")
