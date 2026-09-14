@@ -924,6 +924,15 @@ SSH identities to run the reviewed native installer and readiness checker. These
 identities already constitute privileged release transport; never give the manager
 service account production SSH keys or application secrets.
 
+Operations release runners require OpenSSH client tools (`ssh`, `scp`, and
+`ssh-keyscan`). The runner compares offered host keys to the configured SHA-256
+fingerprint and permits only the matching key and algorithm. This avoids a server's
+preferred ECDSA key conflicting with a deliberately pinned Ed25519 fingerprint.
+Scanned keys are never trusted without matching the independent pin; strict host
+verification remains enabled for every connection. Temporary identity/known-hosts
+files are private and removed after success or failure. Remote command output is
+withheld from Actions logs; inspect the host journal locally if installation fails.
+
 ### Storage, permissions and failure semantics
 
 Runtime lives in `/opt/vidi-operations/releases/<version>/`, including a separate

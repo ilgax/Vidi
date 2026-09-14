@@ -406,10 +406,11 @@ def test_workflow_order_and_transport_contracts():
         assert job["environment"] == (
             "operations-manager" if mode == "manager" else "production"
         )
-        for step in job["steps"]:
-            if step.get("uses", "").startswith("appleboy/"):
-                assert "HOST_FINGERPRINT" in step["with"]["fingerprint"]
-        script = job["steps"][-1]["with"]["script"]
+        step = job["steps"][-1]
+        assert "HOST_FINGERPRINT" in step["env"]["OPS_SSH_FINGERPRINT"]
+        script = step["run"]
+        assert "pinned-ssh.py" in script
+        assert "--upload dist/operations.tar" in script
         assert (
             script.index("sha256sum --check")
             < script.index(" unpack ")
@@ -503,3 +504,139 @@ def test_workflow_failure_propagates_to_application_gate(failure):
     assert results["upgrade-operations-executor"] == (
         "skipped" if failure.endswith("manager") else "failure"
     )
+
+
+@pytest.fixture
+def pinned_transport():
+    specification = importlib.util.spec_from_file_location(
+        "pinned_transport", ROOT / "deploy/operations/pinned-ssh.py"
+    )
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    return module
+
+
+def offered_key(kind, marker):
+    import base64
+
+    raw = len(kind).to_bytes(4, "big") + kind.encode() + marker.encode()
+    encoded = base64.b64encode(raw).decode()
+    fingerprint = "SHA256:" + base64.b64encode(
+        hashlib.sha256(raw).digest()
+    ).decode().rstrip("=")
+    return f"ignored-host {kind} {encoded}", fingerprint
+
+
+def test_select_exact_pinned_ed25519_despite_server_ecdsa_preference(pinned_transport):
+    ecdsa, _ = offered_key("ecdsa-sha2-nistp256", "server-first-key")
+    ed25519, expected = offered_key("ssh-ed25519", "independently-verified-key")
+    assert pinned_transport.select_key(ecdsa + "\n" + ed25519, expected) == tuple(
+        ed25519.split()[1:]
+    )
+    with pytest.raises(ValueError, match="No unique host key"):
+        pinned_transport.select_key(ecdsa, expected)
+    with pytest.raises(ValueError, match="fingerprint is required"):
+        pinned_transport.select_key(ed25519, "")
+    with pytest.raises(ValueError, match="exceeds its limit"):
+        pinned_transport.select_key("x" * 65537, expected)
+
+
+@pytest.mark.parametrize("kind", ["ssh-ed25519", "ecdsa-sha2-nistp256", "ssh-rsa"])
+@pytest.mark.parametrize("failure", [False, True])
+def test_pinned_transport_retains_verification_and_cleans_credentials(
+    tmp_path, monkeypatch, capsys, pinned_transport, kind, failure
+):
+    import subprocess
+
+    offered, expected = offered_key(kind, "public-key-fixture")
+    secret = "PRIVATE-KEY-CANARY"
+    for name, value in {
+        "OPS_SSH_HOST": "manager.example.test",
+        "OPS_SSH_USER": "deployer",
+        "OPS_SSH_KEY": secret,
+        "OPS_SSH_FINGERPRINT": expected,
+        "OPS_ORIGIN": "https://ops.example.test",
+        "OPS_HOST_ID": "registered-host",
+    }.items():
+        monkeypatch.setenv(name, value)
+    uploads = [tmp_path / "operations.tar", tmp_path / "operations-bundle.py"]
+    for upload in uploads:
+        upload.write_bytes(b"reviewed fixture")
+    calls, temporary_paths = [], []
+
+    def execute(command, **kwargs):
+        calls.append(command)
+        assert "OPS_SSH_KEY" not in kwargs["env"]
+        assert secret not in repr(command)
+        if command[0] == "ssh-keyscan":
+            return subprocess.CompletedProcess(command, 0, offered, "")
+        identity = Path(command[command.index("-i") + 1])
+        assert identity.read_text() == secret + "\n"
+        assert identity.stat().st_mode & 0o777 == 0o600
+        assert identity.parent.stat().st_mode & 0o777 == 0o700
+        temporary_paths.append(identity)
+        assert "StrictHostKeyChecking=yes" in command
+        assert "GlobalKnownHostsFile=/dev/null" in command
+        assert "UpdateHostKeys=no" in command
+        assert "IdentityAgent=none" in command
+        assert f"HostKeyAlgorithms={pinned_transport.ALGORITHMS[kind]}" in command
+        known = Path(
+            next(
+                arg.split("=", 1)[1]
+                for arg in command
+                if arg.startswith("UserKnownHostsFile=")
+            )
+        )
+        assert known.read_text().strip() == "vidi-operations-pinned " + " ".join(
+            offered.split()[1:]
+        )
+        return subprocess.CompletedProcess(
+            command, 23 if failure else 0, secret, secret
+        )
+
+    monkeypatch.setattr(pinned_transport.subprocess, "run", execute)
+    if failure:
+        with pytest.raises(ValueError, match="private staging failed") as error:
+            pinned_transport.transport(
+                "/tmp/vidi-operations-123-1-manager", uploads, "true\n"
+            )
+        assert secret not in str(error.value)
+        assert len(calls) == 2
+    else:
+        pinned_transport.transport(
+            "/tmp/vidi-operations-123-1-manager", uploads, "true\n"
+        )
+        assert [call[0] for call in calls] == [
+            "ssh-keyscan",
+            "ssh",
+            "scp",
+            "scp",
+            "ssh",
+        ]
+    assert all(not path.exists() for path in temporary_paths)
+    output = capsys.readouterr()
+    assert secret not in output.out + output.err
+
+
+def test_unmatched_pin_never_authenticates_or_uploads(monkeypatch, pinned_transport):
+    import subprocess
+
+    offered, _ = offered_key("ssh-ed25519", "untrusted")
+    _, expected = offered_key("ssh-ed25519", "trusted")
+    for name, value in {
+        "OPS_SSH_HOST": "manager.example.test",
+        "OPS_SSH_USER": "deployer",
+        "OPS_SSH_KEY": "secret",
+        "OPS_SSH_FINGERPRINT": expected,
+    }.items():
+        monkeypatch.setenv(name, value)
+    calls = []
+
+    def execute(command, **kwargs):
+        calls.append(command[0])
+        return subprocess.CompletedProcess(command, 0, offered, "")
+
+    monkeypatch.setattr(pinned_transport.subprocess, "run", execute)
+    with pytest.raises(ValueError, match="No unique host key"):
+        pinned_transport.transport(None, [], "true\n")
+    assert calls == ["ssh-keyscan"]
