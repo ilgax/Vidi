@@ -237,7 +237,7 @@ def main() -> int:
                     "POST",
                     "/api/teacher/tokens",
                     bearer=token,
-                    body={"student_id": student_id},
+                    body={"student_id": student_id, "target_platform": "android"},
                 ),
                 201,
             )

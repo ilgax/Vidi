@@ -333,9 +333,10 @@ func handleAuthenticate(ctx context.Context, udid string, events ...*MdmEnrollme
 		now := time.Now()
 		return tx.QueryRow(ctx,
 			`WITH eligible AS (
-		    SELECT id, student_id, pre_device_id
+		    SELECT id, student_id, pre_device_id, ios_dns_config
 		    FROM enrollment_tokens
 		    WHERE pre_device_id = $1
+		      AND (target_platform = 'ios' OR target_platform IS NULL)
 		      AND reserved_at IS NOT NULL
 		      AND used_at IS NULL
 		      AND expires_at > $3
@@ -351,10 +352,10 @@ func handleAuthenticate(ctx context.Context, udid string, events ...*MdmEnrollme
 		    SET used_at = $3, device_id = eligible.pre_device_id
 		    FROM eligible
 		    WHERE token.id = eligible.id
-		    RETURNING eligible.student_id, eligible.pre_device_id
+		    RETURNING eligible.student_id, eligible.pre_device_id, eligible.ios_dns_config
 		), ensured AS (
-			INSERT INTO devices (id, student_id, udid, platform, last_management_checkin)
-			SELECT pre_device_id, student_id, $2, 'ios', $3
+			INSERT INTO devices (id, student_id, udid, platform, last_management_checkin, ios_dns_config)
+			SELECT pre_device_id, student_id, $2, 'ios', $3, ios_dns_config
 		    FROM consumed
 		    ON CONFLICT DO NOTHING
 		)

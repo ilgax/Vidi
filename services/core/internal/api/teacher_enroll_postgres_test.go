@@ -417,7 +417,9 @@ CREATE TABLE enrollment_tokens (
     device_id UUID REFERENCES devices(id) ON DELETE CASCADE,
     used_at TIMESTAMPTZ,
     expires_at TIMESTAMPTZ NOT NULL,
-    pre_device_id UUID
+    pre_device_id UUID,
+    target_platform TEXT,
+    reserved_at TIMESTAMPTZ
 );`)
 	if err != nil {
 		t.Fatalf("create enrollment PostgreSQL fixture schema: %v", err)

@@ -252,6 +252,13 @@ SELECT EXISTS (
     WHERE table_schema = current_schema()
       AND table_name = 'devices'
       AND column_name = 'removed_at'
+) AND (
+    SELECT count(*) = 4
+    FROM information_schema.columns
+    WHERE table_schema = current_schema()
+      AND ((table_name = 'enrollment_tokens'
+            AND column_name IN ('target_platform', 'ios_dns_config', 'ios_dns_source'))
+           OR (table_name = 'devices' AND column_name = 'ios_dns_config'))
 )`
 
 // CheckRequiredSchema verifies the minimum Alembic-owned schema required by
@@ -267,7 +274,7 @@ func CheckRequiredSchema(ctx context.Context) error {
 		return fmt.Errorf("check required application schema: %w", err)
 	}
 	if !ready {
-		return fmt.Errorf("required application schema is not migrated: devices.removed_at is missing")
+		return fmt.Errorf("required application schema is not migrated: devices.removed_at or enrollment DNS snapshot columns are missing")
 	}
 	return nil
 }

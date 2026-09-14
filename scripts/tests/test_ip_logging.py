@@ -55,7 +55,7 @@ try:
     student_id = r.json().get("data", {}).get("id")
 
     section("3. Generate enrollment token & download profile")
-    r = client.post("/api/teacher/tokens", headers=teacher_headers, json={"student_id": student_id})
+    r = client.post("/api/teacher/tokens", headers=teacher_headers, json={"student_id": student_id, "target_platform": "ios"})
     enrollment_token = r.json().get("data", {}).get("token")
     
     r = client.get(f"/api/mdm/profile/{enrollment_token}")

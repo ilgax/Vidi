@@ -60,6 +60,8 @@ services:
     cap_drop:
       - ALL
     env_file: ${DAY2_ENV_FILE:-.env}
+    environment:
+      MDM_SERVER_URL: ${MDM_SERVER_URL:-https://${MDM_DOMAIN:-mdm.example.com}}
     volumes:
       - ./fcm_credentials.json:/app/secrets/fcm_credentials.json:ro
     depends_on:

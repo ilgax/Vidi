@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import audit
+from app.core.ios_dns import configuration_response, current_ios_dns, snapshot_ios_dns
 from app.core.limiter import limiter
 from app.core.permissions import assert_student_owned_by_teacher, require_teacher
 from app.database import get_session
@@ -21,6 +22,14 @@ from app.schemas.token import EnrollmentTokenRead, TokenCreate
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/teacher", tags=["teacher-tokens"])
+
+
+@router.get("/ios-dns-config", response_model=DataResponse[dict])
+async def get_ios_dns_default(
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[dict]:
+    return DataResponse(data=configuration_response(await current_ios_dns(session)))
 
 
 @router.post(
@@ -37,8 +46,18 @@ async def create_token(
 ) -> DataResponse[EnrollmentTokenRead]:
     await _get_owned_student(body.student_id, teacher, session)
 
+    dns_snapshot = None
+    dns_source = None
+    if body.target_platform == "ios":
+        config = body.ios_dns_config if body.ios_dns_config is not None else await current_ios_dns(session)
+        dns_snapshot = snapshot_ios_dns(config).model_dump(mode="json")
+        dns_source = "custom" if body.ios_dns_config is not None else "default"
+
     token = EnrollmentToken(
         token=secrets.token_urlsafe(16),
+        target_platform=body.target_platform,
+        ios_dns_config=dns_snapshot,
+        ios_dns_source=dns_source,
         student_id=body.student_id,
         created_by=teacher.id,
         created_at=datetime.now(UTC),
@@ -60,7 +79,8 @@ async def create_token(
         action="token.created",
         target_type="enrollment_token",
         target_id=str(token.id),
-        details={"student_id": str(body.student_id)},
+        details={"student_id": str(body.student_id), "target_platform": body.target_platform,
+                 "ios_dns_source": dns_source, "ios_dns_config": dns_snapshot},
     )
     return DataResponse(data=EnrollmentTokenRead.model_validate(token))
 

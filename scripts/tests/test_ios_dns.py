@@ -136,7 +136,8 @@ try:
 
     section("5. Generate enrollment token")
     r = client.post(
-        "/api/teacher/tokens", headers=teacher_headers, json={"student_id": student_id}
+        "/api/teacher/tokens", headers=teacher_headers,
+        json={"student_id": student_id, "target_platform": "ios"},
     )
     check("Token generated", r.status_code == 201)
     enrollment_token = r.json().get("data", {}).get("token")

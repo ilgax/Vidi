@@ -20,6 +20,9 @@ from app.database import Base
 class Device(Base):
     __tablename__ = "devices"
 
+    # Retained independently of deletable enrollment tokens.
+    ios_dns_config: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         primary_key=True,
