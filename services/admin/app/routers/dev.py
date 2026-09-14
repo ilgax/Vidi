@@ -11,6 +11,7 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import audit
+from app.core.ios_dns import IOS_DNS_KEY, configuration_response, current_ios_dns
 from app.core.limiter import limiter
 from app.core.login_identity import (
     commit_login_identity,
@@ -24,12 +25,50 @@ from app.database import get_session
 from app.models.audit_event import AuditEvent
 from app.models.device import Device
 from app.models.enrollment_token import EnrollmentToken
+from app.models.system_setting import SystemSetting
 from app.models.user import User
 from app.models.user_fcm_token import UserFcmToken
 from app.schemas import DataResponse
+from app.schemas.ios_dns import IOSDNSConfig
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/dev", tags=["dev"])
+
+
+@router.get("/ios-dns-config", response_model=DataResponse[dict])
+async def get_ios_dns_configuration(
+    dev: Annotated[User, Depends(require_dev)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[dict]:
+    return DataResponse(data=configuration_response(await current_ios_dns(session)))
+
+
+@router.post("/ios-dns-config/preview", response_model=DataResponse[dict])
+async def preview_ios_dns_configuration(
+    body: IOSDNSConfig,
+    teacher: Annotated[User, Depends(require_dev)],
+) -> DataResponse[dict]:
+    return DataResponse(data=configuration_response(body))
+
+
+@router.put("/ios-dns-config", response_model=DataResponse[dict])
+async def save_ios_dns_configuration(
+    body: IOSDNSConfig,
+    dev: Annotated[User, Depends(require_dev)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> DataResponse[dict]:
+    from sqlalchemy.dialects.postgresql import insert
+
+    response = configuration_response(body)
+    value = body.model_dump(mode="json")
+    statement = insert(SystemSetting).values(key=IOS_DNS_KEY, value=value)
+    await session.execute(statement.on_conflict_do_update(
+        index_elements=[SystemSetting.key], set_={"value": value, "updated_at": func.now()},
+    ))
+    await session.commit()
+    await audit(session, actor=dev, action="ios_dns.default_updated", target_type="system_setting",
+                target_id=IOS_DNS_KEY, details={"config": value})
+    return DataResponse(data=response)
 
 
 @router.get("/operations", response_model=DataResponse[dict])

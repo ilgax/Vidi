@@ -1,4 +1,9 @@
+import type {IOSDNSSnapshot} from './iosDnsConfig'
+
 export interface EnrollmentToken {
+  target_platform?: 'android' | 'ios' | null
+  ios_dns_config?: IOSDNSSnapshot | null
+  ios_dns_source?: 'default' | 'custom' | 'legacy' | null
   id: string
   token: string
   student_id: string

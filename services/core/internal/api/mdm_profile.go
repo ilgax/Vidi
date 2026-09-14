@@ -95,9 +95,11 @@ func HandleMdmProfile(w http.ResponseWriter, r *http.Request) {
 	var usedAt *time.Time
 	var expiresAt time.Time
 	var identityP12 []byte
+	var targetPlatform *string
+	var dnsSnapshot []byte
 
 	err := db.Pool.QueryRow(ctx,
-		`SELECT id, student_id, used_at, expires_at, pre_device_id, identity_p12
+		`SELECT id, student_id, used_at, expires_at, pre_device_id, identity_p12, target_platform, ios_dns_config
 		 FROM enrollment_tokens WHERE token = $1
 		   AND EXISTS (
 			 SELECT 1 FROM users
@@ -105,9 +107,14 @@ func HandleMdmProfile(w http.ResponseWriter, r *http.Request) {
 			   AND users.role = 'student'
 			   AND users.is_active = TRUE
 		   )`, token,
-	).Scan(&tokenID, &studentID, &usedAt, &expiresAt, &preDeviceID, &identityP12)
+	).Scan(&tokenID, &studentID, &usedAt, &expiresAt, &preDeviceID, &identityP12, &targetPlatform, &dnsSnapshot)
 	if err != nil {
 		http.Error(w, "invalid enrollment token", http.StatusNotFound)
+		return
+	}
+
+	if targetPlatform != nil && *targetPlatform != "ios" {
+		http.Error(w, "token is not for iOS enrollment", http.StatusForbidden)
 		return
 	}
 
@@ -130,6 +137,13 @@ func HandleMdmProfile(w http.ResponseWriter, r *http.Request) {
 	if mdmPushTopic == "" {
 		slog.Error("mdm profile: MDM_PUSH_TOPIC unset, refusing MDM-bearing profile", "token_id", tokenID)
 		http.Error(w, "MDM push topic is not configured; MDM enrollment is unavailable", http.StatusServiceUnavailable)
+		return
+	}
+
+	dnsConfig, configErr := decodeIOSDNSConfig(dnsSnapshot)
+	if configErr != nil {
+		slog.Error("mdm profile: invalid DNS snapshot", "token_id", tokenID)
+		http.Error(w, "enrollment DNS configuration is unavailable", http.StatusServiceUnavailable)
 		return
 	}
 
@@ -192,7 +206,7 @@ func HandleMdmProfile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 5. Generate .mobileconfig profile
-	profileXML := generateProfileXML(preDeviceID, studentName, identityP12, lang)
+	profileXML := generateProfileXMLWithDNS(preDeviceID, studentName, identityP12, lang, dnsConfig)
 	profileBody := []byte(profileXML)
 	if profileSigningRequired() {
 		profileBody, err = signConfigurationProfile(profileBody)
@@ -488,15 +502,19 @@ func getProfileStrings(lang string) profileStrings {
 }
 
 func generateProfileXML(preDeviceID uuid.UUID, studentName string, identityP12 []byte, lang string) string {
+	return generateProfileXMLWithDNS(preDeviceID, studentName, identityP12, lang, defaultIOSDNSConfig())
+}
+
+func generateProfileXMLWithDNS(preDeviceID uuid.UUID, studentName string, identityP12 []byte, lang string, config IOSDNSConfig) string {
 	s := getProfileStrings(lang)
 
-	profileUUID := uuid.New()
-	dnsPayloadUUID := uuid.New()
-	p12PayloadUUID := uuid.New()
-	mdmPayloadUUID := uuid.New()
+	// Stable UUIDs keep identity references and DNS payloads identical on retries.
+	profileUUID := uuid.NewSHA1(preDeviceID, []byte("vidi-profile"))
+	dnsPayloadUUID := uuid.NewSHA1(preDeviceID, []byte("vidi-dns"))
+	p12PayloadUUID := uuid.NewSHA1(preDeviceID, []byte("vidi-identity"))
+	mdmPayloadUUID := uuid.NewSHA1(preDeviceID, []byte("vidi-mdm"))
 
 	preDeviceIDStr := preDeviceID.String()
-	dohURL := fmt.Sprintf("%s/dns-query", strings.TrimRight(mdmServerURL, "/"))
 	mdmURL := fmt.Sprintf("%s/mdm", strings.TrimRight(mdmServerURL, "/"))
 	p12Password := p12PasswordFor(preDeviceIDStr)
 
@@ -551,59 +569,26 @@ func generateProfileXML(preDeviceID uuid.UUID, studentName string, identityP12 [
 	<false/>
 	<key>PayloadContent</key>
 	<array>
-		<dict>
-			<key>PayloadType</key>
-			<string>com.apple.dnsSettings.managed</string>
-			<key>PayloadVersion</key>
-			<integer>1</integer>
-			<key>PayloadIdentifier</key>
-			<string>%[1]s.vidi.dns.%[5]s</string>
-			<key>PayloadUUID</key>
-			<string>%[5]s</string>
-			<key>PayloadDisplayName</key>
-			<string>%[6]s</string>
-			<key>PayloadDescription</key>
-			<string>%[7]s</string>
-			<key>DNSSettings</key>
-			<dict>
-				<key>DNSProtocol</key>
-				<string>HTTPS</string>
-				<key>ServerURL</key>
-				<string>%[8]s</string>
-				<key>ServerAddresses</key>
-				<array>
-					<string>192.0.2.10</string>
-				</array>
-				<key>PayloadCertificateUUID</key>
-				<string>%[9]s</string>
-			</dict>
-			<key>OnDemandRules</key>
-			<array>
-				<dict>
-					<key>Action</key>
-					<string>Connect</string>
-				</dict>
-			</array>
-		</dict>
+%[11]s
 		<dict>
 			<key>PayloadType</key>
 			<string>com.apple.security.pkcs12</string>
 			<key>PayloadVersion</key>
 			<integer>1</integer>
 			<key>PayloadIdentifier</key>
-			<string>%[1]s.vidi.identity.%[9]s</string>
+			<string>%[1]s.vidi.identity.%[5]s</string>
 			<key>PayloadUUID</key>
-			<string>%[9]s</string>
+			<string>%[5]s</string>
 			<key>PayloadDisplayName</key>
-			<string>%[10]s</string>
+			<string>%[6]s</string>
 			<key>PayloadDescription</key>
-			<string>%[11]s</string>
+			<string>%[7]s</string>
 			<key>PayloadContent</key>
-			<data>%[12]s</data>
+			<data>%[8]s</data>
 			<key>Password</key>
-			<string>%[13]s</string>
+			<string>%[9]s</string>
 		</dict>
- %[14]s
+ %[10]s
 	</array>
 </dict>
 </plist>`,
@@ -611,16 +596,13 @@ func generateProfileXML(preDeviceID uuid.UUID, studentName string, identityP12 [
 		profileUUID.String(),
 		escapeXML(fmt.Sprintf(s.profileDisplayName, studentName)),
 		s.profileDescription,
-		dnsPayloadUUID.String(),
-		s.dnsDisplayName,
-		s.dnsDescription,
-		dohURL,
 		p12PayloadUUID.String(),
 		s.identityDisplayName,
 		s.identityDescription,
 		base64.StdEncoding.EncodeToString(identityP12),
 		p12Password,
 		mdmPayload,
+		buildDNSPayload(config, dnsPayloadUUID, p12PayloadUUID, s),
 	)
 }
 

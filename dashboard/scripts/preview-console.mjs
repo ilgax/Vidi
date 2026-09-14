@@ -37,6 +37,9 @@ const groups = [{ id: 'group-1', name: 'Class 8A', member_ids: students.slice(0,
 const incidents = ['vpn_offline', 'vpn_repeated_interruptions', 'android_user_switch'].map((type, i) => ({ id: `00000000-0000-4000-8000-00000000000${i}`, type, audience: 'teacher', component: 'device', severity: i === 0 ? 'critical' : 'warning', state: 'active', student_id: students[i].id, device_id: devices[i * 2].id, student_name: `${students[i].name} ${students[i].surname}`, device_name: devices[i * 2].name, first_seen_at: ago(18 + i * 24), last_seen_at: ago(i + 1), resolved_at: null, healthy_since: null, acknowledged: false, requires_attention: true, suppressed: false, suppression_reason: '', occurrence_count: i + 1, recovery_count: 0, affected_count: 0, impacted: true, root_id: null, version: 1 }))
 const domains = ['classroom.google.com', 'youtube.com', 'khanacademy.org', 'wikipedia.org', 'tiktok.com', 'docs.google.com']
 const logs = Array.from({ length: 36 }, (_, i) => ({ id: 1000 - i, device_id: devices[i % devices.length].id, domain: domains[i % domains.length], queried_at: ago(i / 4), blocked: i % 6 === 1 || i % 6 === 4, block_reason: 'category', block_categories: i % 6 === 4 ? ['tiktok'] : ['facebook'] }))
+const initialDNS = {payload_scope: 'System', dns_protocol: 'HTTPS', include_server_url: true, server_addresses: ['192.0.2.10'], include_identity: true, on_demand_action: 'Connect', supplemental_match_domains: null, allow_failover: null}
+let runtimeDNS = structuredClone(initialDNS)
+const dnsURL = 'https://mdm.example.test/dns-query'
 const tokens = students.slice(0, 5).map((s, i) => ({ id: `token-${i}`, student_id: s.id, token: `VIDI-DEMO-${1024 + i}`, used_at: i === 2 ? ago(5) : null, device_id: i === 2 ? devices[0].id : null, created_at: ago(10), expires_at: new Date(now + (i === 3 ? -1 : 1) * 86_400_000).toISOString() }))
 const categories = ['facebook', 'tiktok', 'twitter', 'gambling', 'porn', 'malware'].map((id, i) => ({ id, group: i < 3 ? 'Social' : i < 5 ? 'Content' : 'Security', global_mode: 'on', student_mode: 'inherit', effective_mode: 'on', dataset: { version: '2026.09', revision: 'sample-preview', url: '', sha256: '', domain_count: [4830, 218, 327, 14600, 58400, 98120][i], license: 'Sample' } }))
 const blocks = [{ id: 'block-1', domain: 'example-game.test', action: 'block', student_id: null, created_at: ago(1400) }]
@@ -150,7 +153,16 @@ async function api(req, res) {
     if (path.endsWith('/acknowledge')) { incident.acknowledged = true; incident.version++; return send({}) }
     return send({ incident, events: [{ id: 1, kind: 'detected', occurred_at: incident.first_seen_at, details: {} }, { id: 2, kind: 'state_changed', occurred_at: incident.last_seen_at, details: {} }], affected: [], has_more_events: false, has_more_affected: false })
   }
-  if (path === '/teacher/tokens') { if (req.method === 'POST') { const token = { id: randomUUID(), token: 'VIDI-DEMO-NEW', student_id: body.student_id, used_at: null, device_id: null, created_at: ago(0), expires_at: new Date(Date.now() + 900_000).toISOString() }; tokens.unshift(token); return send(token) } return send(tokens) }
+  if (path === '/dev/operations') return send({origin: null})
+  if (path === '/dev/ios-dns-config' || path === '/teacher/ios-dns-config') {
+    if (req.method === 'PUT') runtimeDNS = structuredClone(body)
+    return send({config: runtimeDNS, safe_default: initialDNS, managed_server_url: dnsURL, preview: ''})
+  }
+  if (path.startsWith('/teacher/tokens/')) {
+    const token = tokens.find(token => token.id === path.split('/').at(-1))
+    return token ? send(token) : send({detail: 'Token not found'}, 404)
+  }
+  if (path === '/teacher/tokens') { if (req.method === 'POST') { const selectedDNS = body.ios_dns_config || runtimeDNS; const token = { target_platform: body.target_platform, ios_dns_source: body.target_platform === 'ios' ? (body.ios_dns_config ? 'custom' : 'default') : null, ios_dns_config: body.target_platform === 'ios' ? {...structuredClone(selectedDNS), server_url: selectedDNS.include_server_url ? dnsURL : null} : null, id: randomUUID(), token: 'VIDI-DEMO-NEW', student_id: body.student_id, used_at: null, device_id: null, created_at: ago(0), expires_at: new Date(Date.now() + 900_000).toISOString() }; tokens.unshift(token); return send(token) } return send(tokens) }
   if (path === '/teacher/blocks') { if (req.method === 'POST') blocks.push({ ...body, id: randomUUID(), created_at: ago(0) }); return send(blocks) }
   if (path === '/teacher/categories') return send(categories)
   if (path.startsWith('/teacher/categories/')) { const c = categories.find(c => c.id === path.split('/').at(-1)); if (c) { if (body.student_id) c.student_mode = body.mode; else c.global_mode = body.mode; c.effective_mode = c.student_mode === 'inherit' ? c.global_mode : c.student_mode } return send(c) }

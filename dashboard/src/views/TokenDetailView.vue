@@ -25,6 +25,18 @@
         </div>
       </div>
 
+      <section class="surface p-5 space-y-2 text-sm">
+        <p><span class="text-slate-500">{{ copyDNS.platform }}:</span> {{ token.target_platform === 'ios' ? 'iPad / iPhone' : token.target_platform === 'android' ? 'Android' : copyDNS.legacy }}</p>
+        <template v-if="token.ios_dns_config && token.target_platform !== 'android'">
+          <p>{{ copyDNS.title }}: {{ token.ios_dns_source === 'custom' ? copyDNS.custom : token.ios_dns_source === 'legacy' ? copyDNS.legacy : copyDNS.default }}</p>
+          <p class="text-xs whitespace-pre-line leading-6">{{ dnsSummary(token.ios_dns_config) }}</p>
+          <p v-if="token.ios_dns_config.server_url" class="text-xs break-all text-slate-500">{{ token.ios_dns_config.server_url }}</p>
+          <p v-if="token.ios_dns_config.server_addresses" class="text-xs break-all">ServerAddresses: {{ token.ios_dns_config.server_addresses.join(', ') }}</p>
+          <p v-if="token.ios_dns_config.supplemental_match_domains" class="text-xs break-all">SupplementalMatchDomains: {{ token.ios_dns_config.supplemental_match_domains.join(', ') }}</p>
+          <p v-if="token.ios_dns_config.allow_failover !== null" class="text-xs text-slate-500">{{ copyDNS.newer }}</p>
+        </template>
+      </section>
+
       <section v-if="status === 'used'" role="status" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md shadow-sm p-6 space-y-3">
         <h3 class="font-semibold text-slate-900 dark:text-white">{{ $t('tokens.detail.success') }}</h3>
         <p class="text-sm text-slate-500 dark:text-slate-400">{{ $t('tokens.detail.success_help') }}</p>
@@ -47,7 +59,7 @@
           <img v-if="qrImage" :src="qrImage" :alt="$t('tokens.detail.qr_alt')" width="200" height="200" class="rounded-md" />
           <p v-else-if="qrError" role="alert" class="text-sm text-rose-600 dark:text-rose-400">{{ $t('tokens.detail.err_qr') }}</p>
         </div>
-        <div class="space-y-2">
+        <div v-if="token.target_platform !== 'android'" class="space-y-2">
           <p class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('tokens.detail.link') }}</p>
           <a :href="enrollmentLink" class="block text-sm text-blue-600 dark:text-blue-400 break-all hover:underline">{{ enrollmentLink }}</a>
           <button class="btn-secondary" @click="copy(enrollmentLink)">{{ $t('tokens.detail.copy_link') }}</button>
@@ -78,6 +90,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import QRCode from 'qrcode'
 import api from '../api'
+import {dnsCopy, dnsSummary} from '../iosDnsConfig'
 import { profileUrl } from '../enrollmentToken'
 import { useTokenDetail } from '../composables/useTokenDetail'
 import { useToast } from '../composables/useToast'
@@ -86,6 +99,7 @@ import { useConfirm } from '../composables/useConfirm'
 const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
+const copyDNS = computed(() => dnsCopy(locale.value))
 const toast = useToast()
 const confirm = useConfirm()
 const { token, status, loading, error, paused, refresh, stop } = useTokenDetail(computed(() => route.params.id as string))
@@ -93,7 +107,7 @@ const student = ref<{ name: string | null; surname: string | null } | null>(null
 const studentName = computed(() => student.value
   ? [student.value.name, student.value.surname].filter(Boolean).join(' ') || t('tokens.script.unnamed')
   : t('tokens.columns.student'))
-const enrollmentLink = computed(() => token.value && status.value === 'active' ? profileUrl(token.value.token) : '')
+const enrollmentLink = computed(() => token.value && status.value === 'active' ? (token.value.target_platform === 'android' ? token.value.token : profileUrl(token.value.token)) : '')
 const qrImage = ref('')
 const qrError = ref(false)
 const deleting = ref(false)

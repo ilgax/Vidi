@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"math/big"
@@ -221,6 +222,7 @@ func installProfileHandlerDB(t *testing.T, preDeviceID uuid.UUID, identityP12 []
 					*dest[3].(*time.Time) = expiresAt
 					*dest[4].(*uuid.UUID) = preDeviceID
 					*dest[5].(*[]byte) = identityP12
+					*dest[7].(*[]byte), _ = json.Marshal(defaultIOSDNSConfig())
 					return nil
 				}}
 			case strings.Contains(sql, "UPDATE enrollment_tokens"):
@@ -847,6 +849,7 @@ func TestHandleMdmProfile_CANotConfigured(t *testing.T) {
 	db.Pool = &MockDB{
 		queryRowScanFn: func(dest ...any) error {
 			*(dest[3].(*time.Time)) = time.Now().Add(1 * time.Hour)
+			*dest[7].(*[]byte), _ = json.Marshal(defaultIOSDNSConfig())
 			return nil
 		},
 		ExecFunc: func(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
@@ -875,6 +878,7 @@ func TestHandleMdmProfile_MissingPushTopicFailsClosed(t *testing.T) {
 	db.Pool = &MockDB{
 		queryRowScanFn: func(dest ...any) error {
 			*(dest[3].(*time.Time)) = time.Now().Add(1 * time.Hour)
+			*dest[7].(*[]byte), _ = json.Marshal(defaultIOSDNSConfig())
 			return nil
 		},
 	}
@@ -913,6 +917,7 @@ func TestHandleMdmProfile_RetryUsesStableReservation(t *testing.T) {
 					*dest[3].(*time.Time) = expiresAt
 					*dest[4].(*uuid.UUID) = preDeviceID
 					*dest[5].(*[]byte) = identityP12
+					*dest[7].(*[]byte), _ = json.Marshal(defaultIOSDNSConfig())
 					return nil
 				}}
 			case strings.Contains(sql, "UPDATE enrollment_tokens"):

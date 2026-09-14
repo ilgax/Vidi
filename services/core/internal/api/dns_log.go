@@ -691,15 +691,16 @@ func tryAutoEnroll(ctx context.Context, deviceID uuid.UUID) (uuid.UUID, bool) {
 	now := time.Now()
 	err := dbForContext(ctx).QueryRow(ctx,
 		`WITH eligible AS (
-		    SELECT id, student_id
+		    SELECT id, student_id, ios_dns_config
 		    FROM enrollment_tokens
 		    WHERE pre_device_id = $1
+		      AND (target_platform = 'ios' OR target_platform IS NULL)
 		      AND used_at IS NULL
 		      AND expires_at > $2
 		    FOR UPDATE
 		), inserted AS (
-			INSERT INTO devices (id, student_id, udid, platform, last_management_checkin)
-			SELECT $1, student_id, $3, 'ios', $2
+			INSERT INTO devices (id, student_id, udid, platform, last_management_checkin, ios_dns_config)
+			SELECT $1, student_id, $3, 'ios', $2, ios_dns_config
 		    FROM eligible
 		    ON CONFLICT DO NOTHING
 		    RETURNING id
