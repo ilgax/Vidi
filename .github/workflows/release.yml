@@ -881,6 +881,7 @@ jobs:
             set -eu
             sudo -n systemctl is-active --quiet vidi-operations-executor.service
             sudo -n /opt/vidi-operations/venv/bin/python /opt/vidi-operations/current/services/operations/vidi_ops/operations_release.py executor --release '${{ github.ref_name }}' --commit '${{ needs.operations-bundle.outputs.commit }}' --origin "$OPS_ORIGIN" --host-id "$OPS_HOST_ID" --since "$(date +%s)"
+            sudo -n systemctl is-active --quiet vidi-operations-executor.service
       - name: Recheck normal public production API
         run: curl --fail --silent --show-error --max-time 20 --output /dev/null "${PRODUCTION_PANEL_URL}/api/health"
 
