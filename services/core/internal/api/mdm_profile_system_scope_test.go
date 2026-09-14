@@ -6,7 +6,7 @@ import (
 	"github.com/google/uuid"
 )
 
-func TestGenerateProfileXMLUsesSystemScopeWithoutOnDemandRules(t *testing.T) {
+func TestGenerateProfileXMLUsesSystemScopeAndExplicitDNSActivation(t *testing.T) {
 	resetMdmProfileEnv()
 
 	var profile struct {
@@ -29,8 +29,23 @@ func TestGenerateProfileXMLUsesSystemScopeWithoutOnDemandRules(t *testing.T) {
 		if payload["PayloadType"] != "com.apple.dnsSettings.managed" {
 			continue
 		}
-		if _, exists := payload["OnDemandRules"]; exists {
-			t.Fatal("production DNS payload must not add OnDemandRules; System scope is the proven reboot fix")
+
+		dnsSettings, ok := payload["DNSSettings"].(map[string]any)
+		if !ok {
+			t.Fatalf("DNSSettings = %#v, want dictionary", payload["DNSSettings"])
+		}
+		addresses, ok := dnsSettings["ServerAddresses"].([]any)
+		if !ok || len(addresses) != 1 || addresses[0] != "23.94.105.198" {
+			t.Fatalf("ServerAddresses = %#v, want [23.94.105.198]", dnsSettings["ServerAddresses"])
+		}
+
+		rules, ok := payload["OnDemandRules"].([]any)
+		if !ok || len(rules) != 1 {
+			t.Fatalf("OnDemandRules = %#v, want one catch-all rule", payload["OnDemandRules"])
+		}
+		rule, ok := rules[0].(map[string]any)
+		if !ok || rule["Action"] != "Connect" {
+			t.Fatalf("OnDemandRules[0] = %#v, want Action=Connect", rules[0])
 		}
 		return
 	}
