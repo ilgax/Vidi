@@ -48,6 +48,10 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if body.Platform != "android" {
+		http.Error(w, "use the mobileconfig flow for iOS enrollment", http.StatusBadRequest)
+		return
+	}
 	ctx := r.Context()
 	now := time.Now().UTC()
 	// UDIDs are currently stored byte-for-byte. Keep that canonical value for
@@ -83,6 +87,7 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 		if err := executor.QueryRow(ctx,
 			`SELECT id, student_id, used_at, expires_at, pre_device_id
 			 FROM enrollment_tokens WHERE token = $1
+			   AND (target_platform = 'android' OR target_platform IS NULL)
 			   AND EXISTS (
 				 SELECT 1 FROM users
 				 WHERE users.id = enrollment_tokens.student_id

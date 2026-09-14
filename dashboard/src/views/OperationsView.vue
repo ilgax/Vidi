@@ -2,6 +2,7 @@
   <div class="space-y-5 max-w-3xl">
     <h1 class="page-title">{{ copy.title }}</h1>
     <p class="page-description">{{ copy.description }}</p>
+    <IOSDNSDefaults />
     <p v-if="loading" role="status">{{ copy.loading }}</p>
     <p v-else-if="error" class="text-rose-600" role="alert">{{ error }}</p>
     <section v-else class="surface space-y-4">
@@ -18,6 +19,7 @@
 import {computed, onMounted, ref} from 'vue'
 import {useI18n} from 'vue-i18n'
 import api from '../api'
+import IOSDNSDefaults from '../components/IOSDNSDefaults.vue'
 const {locale} = useI18n()
 const origin = ref(''), error = ref(''), loading = ref(true)
 const copy = computed(() => locale.value === 'tr' ? {

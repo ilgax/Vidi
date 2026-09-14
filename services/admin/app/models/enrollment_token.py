@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import DateTime, ForeignKey, LargeBinary, Text, text
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -67,3 +67,7 @@ class EnrollmentToken(Base):
     # through the dedicated read-only NanoMDM database role to link the device
     # UDID back to this enrollment token.
     identity_p12: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    # NULL platform is restricted to tokens issued before platform selection.
+    target_platform: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ios_dns_config: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    ios_dns_source: Mapped[str | None] = mapped_column(Text, nullable=True)

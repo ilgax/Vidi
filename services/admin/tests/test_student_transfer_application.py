@@ -10,11 +10,13 @@ import pytest
 from sqlalchemy import delete, select, text
 from starlette.requests import Request
 
+from app.core.ios_dns import snapshot_ios_dns
 from app.core.student_transfer import transfer_preview, transfer_student
 from app.core.teacher_lifecycle import purge_teacher_data
 from app.models import EnrollmentToken
 from app.models.app_block import AppBlockRule
 from app.routers.teacher_tokens import create_token
+from app.schemas.ios_dns import IOSDNSConfig
 from app.schemas.token import TokenCreate
 from tests.test_student_transfer_postgres import destination
 from tests.test_teacher_lifecycle_postgres import (
@@ -66,7 +68,11 @@ async def test_transfer_consumed_by_core_enrollment_policy_and_authorization(
                 student_id=student_id,
             )
         )
+    await session.execute(text("INSERT INTO system_settings(key,value) VALUES('ios_dns_payload', :value)"),
+                          {"value": json.dumps(IOSDNSConfig().model_dump())})
     old_token = (await session.scalars(select(EnrollmentToken))).one()
+    old_token.ios_dns_config = snapshot_ios_dns(IOSDNSConfig()).model_dump()
+    old_token.ios_dns_source = "legacy"
     old_token.pre_device_id = uuid.uuid4()
     old_token.identity_p12 = b"fixture-identity-not-a-real-certificate"
     old_token.created_by = source.id
@@ -175,7 +181,7 @@ async def test_transfer_consumed_by_core_enrollment_policy_and_authorization(
         }
     )
     response = await create_token.__wrapped__(
-        request, TokenCreate(student_id=student.id), target, session
+        request, TokenCreate(student_id=student.id, target_platform=platform), target, session
     )
     token = await session.get(EnrollmentToken, response.data.id)
     token.pre_device_id = uuid.uuid4()

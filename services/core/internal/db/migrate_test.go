@@ -125,6 +125,11 @@ func TestCheckRequiredSchemaFailsClosedWhenRemovedAtIsMissing(t *testing.T) {
 		!strings.Contains(missing.query, "column_name = 'removed_at'") {
 		t.Fatalf("schema check query does not verify devices.removed_at: %s", missing.query)
 	}
+	for _, column := range []string{"target_platform", "ios_dns_config", "ios_dns_source"} {
+		if !strings.Contains(missing.query, column) {
+			t.Fatalf("schema check does not verify %s", column)
+		}
+	}
 
 	Pool = &schemaCheckDB{ready: true}
 	if err := CheckRequiredSchema(context.Background()); err != nil {
