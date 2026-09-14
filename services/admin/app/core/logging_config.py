@@ -6,6 +6,7 @@ Every log line is a JSON object with at minimum:
 
 Correlation: middleware injects X-Request-ID and adds it to the log context.
 """
+
 import json
 import logging
 import sys
@@ -23,10 +24,22 @@ class JSONFormatter(logging.Formatter):
             "level": record.levelname,
             "logger": record.name,
             "event": record.getMessage(),
+            "service": "admin",
         }
 
         if hasattr(record, "request_id"):
             payload["request_id"] = record.request_id
+        for key in (
+            "device_id",
+            "student_id",
+            "event_type",
+            "message_id",
+            "command_uuid",
+            "enrollment_token_id",
+            "incident_id",
+        ):
+            if hasattr(record, key):
+                payload[key] = getattr(record, key)
         if hasattr(record, "duration_ms"):
             payload["duration_ms"] = round(record.duration_ms, 2)
         if hasattr(record, "method"):

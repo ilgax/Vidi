@@ -19,6 +19,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.config import settings
+from app.core.device_privacy import DevicePrivacyMiddleware
 from app.core.limiter import limiter
 from app.core.security import hash_password
 from app.database import async_session_factory, engine
@@ -28,6 +29,7 @@ from app.routers import (
     auth,
     dev,
     dev_backups,
+    dev_blackbox,
     dev_transfers,
     passkey,
     teacher_dns,
@@ -157,6 +159,10 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
         req_id = request.scope.get("request_id")
         if req_id:
             record.request_id = req_id
+        record.event_type = "http.completed"
+        for key in ("device_id", "student_id"):
+            if key in request.path_params:
+                setattr(record, key, str(request.path_params[key]))
 
         access_logger.handle(record)
         return response
@@ -186,6 +192,9 @@ async def _seed_dev_account() -> User:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    from app.core.logging_config import setup_logging
+
+    setup_logging()
     logger.info("Backend starting up")
     await _seed_dev_account()
     yield
@@ -229,6 +238,7 @@ app.add_exception_handler(Exception, global_exception_handler)  # type: ignore[a
 
 app.add_middleware(RequestIDMiddleware)
 app.add_middleware(AccessLogMiddleware)
+app.add_middleware(DevicePrivacyMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
@@ -245,6 +255,7 @@ app.include_router(auth.router)
 app.include_router(passkey.router)
 app.include_router(dev.router)
 app.include_router(dev_backups.router)
+app.include_router(dev_blackbox.router)
 app.include_router(dev_transfers.router)
 app.include_router(ws.router)
 app.include_router(teacher_students.router)

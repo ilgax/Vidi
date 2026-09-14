@@ -81,7 +81,7 @@ func main() {
 		fmt.Println("iOS compliance encryption configuration is valid")
 		return
 	}
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("service", "core")
 	slog.SetDefault(logger)
 
 	if dsn := os.Getenv("SENTRY_DSN"); dsn != "" {

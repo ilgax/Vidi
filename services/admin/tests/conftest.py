@@ -110,9 +110,33 @@ def mock_session():
 
 
 @pytest.fixture
-def client(mock_session):
+def client(mock_session, monkeypatch):
     from app import main as app_module
+    from app.core import device_privacy
     from app.database import get_session
+
+    # The HTTP boundary has an independent read session for public device refs.
+    # Keep that boundary active in route tests without a live database.
+    refs = {}
+
+    class PrivacySession:
+        async def execute(self, _query, args):
+            result = MagicMock()
+            for raw in args.get("ids", []):
+                device = uuid.UUID(raw)
+                refs[device] = uuid.uuid5(uuid.NAMESPACE_URL, "panel:" + raw)
+            result.all.return_value = [
+                (device, ref)
+                for device, ref in refs.items()
+                if str(device) in args.get("ids", []) or ref.hex in args.get("refs", [])
+            ]
+            return result
+
+    @asynccontextmanager
+    async def privacy_session():
+        yield PrivacySession()
+
+    monkeypatch.setattr(device_privacy, "async_session_factory", privacy_session)
 
     original_context = app_module.app.router.lifespan_context
 

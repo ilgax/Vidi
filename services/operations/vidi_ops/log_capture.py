@@ -4,6 +4,8 @@ import json
 import re
 import shlex
 import time
+import uuid
+from datetime import datetime
 
 from .contracts import RESULT_LIMIT, SERVICES, TIMERS, canonical, redact
 
@@ -20,16 +22,39 @@ TIMESTAMP = re.compile(
     r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:?\d\d))\s+"
 )
 LIMIT = 500
+CORRELATION_KEYS = ("device_id", "message_id", "command_uuid")
+LOG_UNITS = ("vidi-operations.service", "vidi-operations-executor.service")
+
+
+def timestamp_key(row):
+    try:
+        return datetime.fromisoformat(row["timestamp"]).timestamp()
+    except (TypeError, ValueError):
+        return float("-inf")
 
 
 def validate_query(arguments, role):
     if role not in {"production", "verifier"}:
         raise ValueError("Log source is not available on this host")
-    allowed = {"service", "since", "until", "severity", "request_id"}
+    allowed = {
+        "service",
+        "since",
+        "until",
+        "severity",
+        "request_id",
+        "device_id",
+        "message_id",
+        "command_uuid",
+        "text",
+    }
     if set(arguments) - allowed:
         raise ValueError("Unknown log search arguments")
     result = {"severity": "all", "request_id": "", **arguments}
-    sources = SERVICES + TIMERS[:3] if role == "production" else TIMERS[3:]
+    sources = (
+        SERVICES + TIMERS[:3] + LOG_UNITS + ("all", "operations")
+        if role == "production"
+        else TIMERS[3:]
+    )
     if result.get("service") not in sources:
         raise ValueError("Log source is not available on this host")
     if (
@@ -50,6 +75,22 @@ def validate_query(arguments, role):
         and not REQUEST_ID.fullmatch(result["request_id"])
     ):
         raise ValueError("Enter a valid complete request ID")
+    for key in CORRELATION_KEYS:
+        value = result.get(key, "")
+        if not isinstance(value, str) or value and not REQUEST_ID.fullmatch(value):
+            raise ValueError("Enter a valid complete correlation ID")
+        if key in {"device_id", "command_uuid"} and value:
+            try:
+                result[key] = str(uuid.UUID(value))
+            except ValueError:
+                raise ValueError("Enter a complete UUID") from None
+    value = result.get("text", "")
+    if (
+        not isinstance(value, str)
+        or len(value) > 200
+        or any(ord(c) < 32 for c in value)
+    ):
+        raise ValueError("Text search must contain at most 200 printable characters")
     return result
 
 
@@ -66,14 +107,20 @@ def entry(line):
     body = line[stamp.end() :] if stamp else line
     payload = None
     # journal prefixes precede the application's JSON or logfmt message.
-    start = body.find("{")
-    if start >= 0:
+    # JSON embedded in a message cannot supply structured attribution.
+    candidate = body.lstrip()
+    journal = re.match(r"^[^\s]+ [^\s:]+(?:\[\d+\])?: (\{.*)$", candidate)
+    if journal:
+        candidate = journal[1]
+    if candidate.startswith("{"):
         try:
-            payload = json.loads(body[start:])
+            payload = json.loads(candidate)
         except (ValueError, RecursionError):
             pass
     level, request = "unknown", None
+    correlation = {}
     if isinstance(payload, dict):
+        correlation = {key: payload.get(key) for key in CORRELATION_KEYS}
         level = level_name(payload.get("level", payload.get("severity")))
         request = next(
             (payload[key] for key in REQUEST_KEYS if isinstance(payload.get(key), str)),
@@ -89,12 +136,22 @@ def entry(line):
         fields = {}
         for token in tokens:
             key, separator, value = token.partition("=")
-            if separator and key in {"level", "severity", *REQUEST_KEYS}:
+            if separator and key in {
+                "level",
+                "severity",
+                *REQUEST_KEYS,
+                *CORRELATION_KEYS,
+            }:
                 fields.setdefault(key, []).append(value)
         levels = fields.get("level", fields.get("severity", []))
         level = level_name(levels[0]) if len(levels) == 1 else "unknown"
         requests = next((fields[key] for key in REQUEST_KEYS if key in fields), [])
         request = requests[0] if len(requests) == 1 else None
+        correlation = {
+            key: values[0]
+            for key, values in fields.items()
+            if key in CORRELATION_KEYS and len(values) == 1
+        }
         if not levels:
             match = re.match(
                 r"(?i)^(?:\[(debug|trace|info|warn(?:ing)?|error|fatal|critical|panic)\]|"
@@ -106,6 +163,11 @@ def entry(line):
     if request is not None and not REQUEST_ID.fullmatch(request):
         request = None
     return {
+        **{
+            key: value
+            for key, value in correlation.items()
+            if isinstance(value, str) and REQUEST_ID.fullmatch(value)
+        },
         "timestamp": stamp[1] if stamp else None,
         "severity": level,
         "request_id": request,
@@ -122,6 +184,54 @@ def capture(runner, compose, arguments, role, *, clock=time.time):
     if until <= query["since"]:
         raise ValueError("Log time range has not started")
     service = query["service"]
+    if service in {"all", "operations"}:
+        sources = (*SERVICES[:5], *LOG_UNITS) if service == "all" else LOG_UNITS
+        captures = [
+            capture(runner, compose, {**query, "service": source}, role, clock=clock)
+            for source in sources
+        ]
+        failed = [
+            source
+            for source, result in zip(sources, captures, strict=True)
+            if result["exit_code"]
+        ]
+        if len(failed) == len(sources):
+            return {
+                "exit_code": 1,
+                "message": "Log capture failed for every selected source",
+            }
+        records = [
+            row
+            for result in captures
+            if not result["exit_code"]
+            for row in result["data"]["entries"]
+        ]
+        records.sort(key=timestamp_key)
+        return bounded(
+            {
+                "exit_code": 0,
+                "data": {
+                    "format": 1,
+                    "source": service,
+                    "since": query["since"],
+                    "until": until,
+                    "observed_at": now,
+                    "severity": query["severity"],
+                    "request_id": query["request_id"],
+                    "limit": LIMIT,
+                    "scanned": sum(
+                        result.get("data", {}).get("scanned", 0) for result in captures
+                    ),
+                    "failed_sources": failed,
+                    "truncated": bool(failed)
+                    or len(records) > LIMIT
+                    or any(
+                        result.get("data", {}).get("truncated") for result in captures
+                    ),
+                    "entries": records[-LIMIT:],
+                },
+            }
+        )
     command = (
         compose(
             "logs",
@@ -162,12 +272,19 @@ def capture(runner, compose, arguments, role, *, clock=time.time):
     # Preserve multiline redaction state across the entire capture. Filtering
     # first could discard a PEM header and expose the remaining key material.
     lines = redact(output).splitlines()
-    entries = [entry(line) for line in lines]
+    entries = [{**entry(line), "service": service} for line in lines]
     filtered = [
         row
         for row in entries
         if (query["severity"] == "all" or row["severity"] == query["severity"])
         and (not query["request_id"] or row["request_id"] == query["request_id"])
+        and all(
+            not query.get(key) or row.get(key) == query[key] for key in CORRELATION_KEYS
+        )
+        and (
+            not query.get("text")
+            or query["text"].casefold() in row["message"].casefold()
+        )
     ]
     return bounded(
         {

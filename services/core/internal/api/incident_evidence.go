@@ -112,7 +112,7 @@ type incidentSchedule struct {
 // Count the union of applicable schedule intervals, including overnight windows
 // and DST boundaries. No schedule means continuous monitoring. Unlike a worker
 // tick counter, this survives restarts without charging unmonitored hours.
-func incidentMonitoredDuration(ctx context.Context, student uuid.UUID, from, to time.Time) (time.Duration, error) {
+func incidentMonitoredDuration(ctx context.Context, student uuid.UUID, from, to time.Time, evidence ...*[]map[string]any) (time.Duration, error) {
 	rows, err := dbForContext(ctx).Query(ctx, `SELECT days_of_week,date '2000-01-01'+start_time,date '2000-01-01'+end_time,timezone FROM schedules WHERE student_id=$1`, student)
 	if err != nil {
 		return 0, err
@@ -130,6 +130,9 @@ func incidentMonitoredDuration(ctx context.Context, student uuid.UUID, from, to 
 			s.location = time.UTC
 		}
 		schedules = append(schedules, s)
+		if len(evidence) > 0 {
+			*evidence[0] = append(*evidence[0], map[string]any{"days_of_week": s.days, "start_time": s.start.Format("15:04:05"), "end_time": s.end.Format("15:04:05"), "timezone": zone, "effective_timezone": s.location.String()})
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return 0, err

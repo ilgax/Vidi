@@ -174,7 +174,11 @@ func RequireTeacher(next http.Handler) http.Handler {
 			ctx = lockedCtx
 		}
 		recorder := &auditResponseWriter{ResponseWriter: w}
-		next.ServeHTTP(recorder, r.WithContext(ctx))
+		if effectiveRole != "dev" || r.Header.Get("X-Impersonate") != "" {
+			servePanelDevicePrivacy(next, recorder, r.WithContext(ctx))
+		} else {
+			next.ServeHTTP(recorder, r.WithContext(ctx))
+		}
 
 		status := recorder.status
 		if status == 0 {

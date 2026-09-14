@@ -88,6 +88,7 @@ async def websocket_endpoint(
         await ws.close(code=status.WS_1008_POLICY_VIOLATION, reason="Forbidden")
         return
 
+    ws.state.real_dev = user.role == "dev"
     manager.connect(teacher_id, ws)
     logger.info("WS connected: teacher=%s", teacher_id)
 

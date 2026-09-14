@@ -378,7 +378,8 @@ func handleAuthenticate(ctx context.Context, udid string, events ...*MdmEnrollme
 			slog.Warn("mdm authenticate: optional raw payload could not be parsed", "device_id", preDeviceID, "err", parseErr)
 		}
 	}
-	slog.Info("mdm enrolled device", "udid", udid, "student_id", studentID)
+	slog.Info("mdm enrolled device", "event_type", "mdm.authenticated", "device_id", preDeviceID, "udid", udid, "student_id", studentID)
+	RecordBlackbox(ctx, preDeviceID, "management", "mdm.authenticated", "info", map[string]any{})
 	return nil
 }
 

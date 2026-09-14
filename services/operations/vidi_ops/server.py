@@ -219,6 +219,8 @@ def create_app(
         return JSONResponse({"detail": "Invalid request fields"}, status_code=422)
 
     def operator(request, elevated=False):
+        if "x-impersonate" in request.headers:
+            raise PermissionError("Operations is unavailable while impersonating")
         return auth.session(request.cookies.get(COOKIE, ""), elevated)
 
     def host_auth(request, host_id):

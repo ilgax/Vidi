@@ -115,6 +115,7 @@ func handleAcknowledge(ctx context.Context, payload []byte, enrollmentID string)
 	if info.Status != "" && info.Status != status {
 		return fmt.Errorf("command status mismatch between webhook and report")
 	}
+	slog.Info("MDM command report received", "service", "core", "event_type", "mdm.command_report", "device_id", cmd.DeviceID, "command_uuid", cmd.CommandUUID, "request_type", cmd.RequestType, "status", status)
 	if cmd.Purpose == CommandPurposeIOSAppCompliance {
 		return acceptComplianceReport(ctx, cmd, report)
 	}

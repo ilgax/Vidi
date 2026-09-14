@@ -254,6 +254,9 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 		}
 		old := current
 		events := []string{}
+		var decisionElapsed time.Duration
+		var decisionSchedules []map[string]any
+		decisionRepetitions := 0
 		if created {
 			first := o.At
 			if c.EvidenceClass != EvidenceFresh && o.Since != nil && o.Since.Before(first) {
@@ -369,7 +372,7 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 				elapsed = o.At.Sub(*current.MonitoredSince)
 				if o.StudentID != nil {
 					var err error
-					elapsed, err = incidentMonitoredDuration(ctx, *o.StudentID, *current.MonitoredSince, o.At)
+					elapsed, err = incidentMonitoredDuration(ctx, *o.StudentID, *current.MonitoredSince, o.At, &decisionSchedules)
 					if err != nil {
 						return err
 					}
@@ -387,6 +390,7 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 				}
 			}
 			severity, attention := incidentDecision(c, elapsed, o.Impacted, o.Confirmed, repetitions)
+			decisionElapsed, decisionRepetitions = elapsed, repetitions
 			if severity == "warning" && pref.WarningAttention != nil && c.Configurable {
 				attention = attention && *pref.WarningAttention
 			}
@@ -508,6 +512,14 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 		}
 		for _, kind := range events {
 			if err = incidentEvent(ctx, tx, current.ID, o.At, kind, map[string]any{"state": current.State, "teacher_severity": current.TeacherSeverity, "dev_severity": current.DevSeverity}, true); err != nil {
+				return err
+			}
+		}
+		if len(events) > 0 {
+			snapshot := incidentDecisionSnapshot(o, c, current, decisionElapsed, decisionRepetitions, pref)
+			snapshot["schedules"] = decisionSchedules
+			snapshot["decision_events"] = events
+			if err = incidentEvent(ctx, tx, current.ID, o.At, "decision_snapshot", snapshot, false); err != nil {
 				return err
 			}
 		}

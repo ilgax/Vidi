@@ -150,6 +150,7 @@ func vpnIncidentObservations(deviceID, studentID uuid.UUID, h *VPNRecoveryHealth
 
 func reconcileVPNIncidents(ctx context.Context, deviceID, studentID uuid.UUID, h *VPNRecoveryHealth, now time.Time) error {
 	for _, observation := range vpnIncidentObservations(deviceID, studentID, h, now) {
+		observation.Details = map[string]any{"vpn_recovery": h}
 		if _, err := ObserveIncident(ctx, observation); err != nil {
 			return err
 		}

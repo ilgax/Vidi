@@ -8,6 +8,8 @@
       <label>{{ c.until }}<input v-model="until" class="input block w-full mt-1" type="datetime-local" step="1" required :aria-label="c.until" :disabled="live" /></label>
       <label>{{ c.severity }}<select v-model="severity" class="input block w-full mt-1" :aria-label="c.severity" :disabled="live"><option v-for="level in logSeverities" :key="level" :value="level">{{ c.levels[level] }}</option></select></label>
       <label>{{ c.request }}<input v-model="requestId" class="input block w-full mt-1" maxlength="128" :aria-label="c.request" :disabled="live" autocomplete="off" /></label>
+      <label v-for="field in correlationFields" :key="field.key">{{ field.label }}<input v-model="correlation[field.key]" class="input block w-full mt-1" :maxlength="field.key === 'text' ? 200 : 128" :aria-label="field.label" :disabled="live" autocomplete="off" /></label>
+      <div class="flex flex-wrap gap-2 items-end"><button v-for="minutes in [15,60,360,1440]" :key="minutes" type="button" class="btn-secondary" :disabled="live" @click="preset(minutes)">{{ minutes < 60 ? `${minutes}m` : `${minutes/60}h` }}</button></div>
       <div class="flex flex-wrap gap-2 items-end"><button class="btn-primary" :disabled="!canSearch || !valid || live">{{ c.search }}</button><button type="button" class="btn-secondary" :disabled="!live && (!canSearch || !valid)" :aria-pressed="live" @click="toggleLive">{{ live ? c.stop : c.live }}</button></div>
     </form>
     <p v-if="!valid" role="alert" class="text-sm text-rose-600 dark:text-rose-400">{{ c.invalid }}</p>
@@ -18,12 +20,13 @@
       <p class="text-sm">{{ snapshot.source }} · {{ date(snapshot.since) }} – {{ date(snapshot.until) }}</p>
       <p class="text-sm text-slate-500">{{ c.scanned }}: {{ snapshot.scanned }} · {{ c.matches }}: {{ snapshot.entries.length }} · {{ c.captured }}: {{ date(snapshot.observed_at) }}</p>
       <p v-if="snapshot.truncated" role="status" class="rounded border border-amber-400 p-3 text-sm">{{ c.truncated }}</p>
+      <p v-if="snapshot.failed_sources?.length" role="alert">{{ locale === 'tr' ? 'Alınamayan kaynaklar' : 'Sources unavailable' }}: {{ snapshot.failed_sources.join(', ') }}</p>
       <p v-if="!snapshot.entries.length" class="text-slate-500">{{ c.empty }}</p>
       <template v-else>
         <ol class="space-y-3" :aria-label="c.results">
           <li v-for="(row, index) in pageEntries" :key="index" class="rounded border border-slate-200 p-3 dark:border-slate-700">
             <p class="text-xs text-slate-500 break-all">{{ row.timestamp ?? c.timeUnknown }} · {{ c.levels[row.severity] }}<span v-if="row.request_id"> · {{ c.request }}: {{ row.request_id }}</span></p>
-            <pre class="mt-2 text-xs whitespace-pre-wrap break-all">{{ row.message }}</pre>
+            <p class="text-xs mt-1">{{ row.service }} <span v-if="row.device_id" class="font-mono">{{ row.device_id }}</span></p><details class="mt-2"><summary class="cursor-pointer text-sm">{{ locale === 'tr' ? 'Ham günlük' : 'Raw log' }}</summary><pre class="mt-2 text-xs whitespace-pre-wrap break-all">{{ row.message }}</pre></details>
           </li>
         </ol>
         <nav class="flex items-center justify-between gap-3" :aria-label="c.pages"><button type="button" class="btn-secondary" :disabled="page === 0" @click="page--">{{ c.newer }}</button><span role="status">{{ page + 1 }} / {{ pageCount }}</span><button type="button" class="btn-secondary" :disabled="page + 1 >= pageCount" @click="page++">{{ c.older }}</button></nav>
@@ -41,10 +44,23 @@ import {exportLogCapture, logLocalTime, logSeverities, sameLogQuery, validLogQue
 const props = defineProps<{host: OperationsHost; canSearch: boolean; operation?: Operation}>()
 const emit = defineEmits<{request: [action: string, args: Record<string, unknown> ]}>()
 const {locale} = useI18n()
-const sources = computed(() => props.host.role === 'production' ? ['admin', 'core', 'dns', 'mdm', 'proxy', 'postgres', 'vidi-backup.timer', 'vidi-backup-request.timer', 'vidi-backup-watchdog.timer'] : ['vidi-backup-verify.timer'])
+const sources = computed(() => props.host.role === 'production' ? ['all', 'core', 'dns', 'mdm', 'admin', 'proxy', 'operations', 'postgres', 'vidi-backup.timer', 'vidi-backup-request.timer', 'vidi-backup-watchdog.timer'] : ['vidi-backup-verify.timer'])
 const source = ref(sources.value[0]!), since = ref(logLocalTime(Date.now() - 1800000)), until = ref(logLocalTime(Date.now())), severity = ref<LogSeverity>('all'), requestId = ref(''), page = ref(0), live = ref(false)
 let liveUntil = 0, interval: ReturnType<typeof setInterval>
-const query = computed<LogQuery>(() => ({service: source.value, since: Math.floor(new Date(since.value).getTime() / 1000), until: Math.floor(new Date(until.value).getTime() / 1000), severity: severity.value, request_id: requestId.value.trim()}))
+const correlation = ref({device_id:'',message_id:'',command_uuid:'',text:''})
+const correlationFields = computed(() => [
+  {key:'device_id' as const,label:locale.value==='tr'?'Cihaz UUID':'Device UUID'},
+  {key:'message_id' as const,label:'Message ID'}, {key:'command_uuid' as const,label:'Command UUID'},
+  {key:'text' as const,label:locale.value==='tr'?'Metin ara':'Text search'},
+])
+const query = computed<LogQuery>(() => ({service: source.value, since: Math.floor(new Date(since.value).getTime() / 1000), until: Math.floor(new Date(until.value).getTime() / 1000), severity: severity.value, request_id: requestId.value.trim(), ...Object.fromEntries(Object.entries(correlation.value).filter(([,value])=>value).map(([key,value])=>[key,value.trim()]))}))
+function preset(minutes:number){since.value=logLocalTime(Date.now()-minutes*60000);until.value=logLocalTime(Date.now())}
+const initial = new URLSearchParams(window.location.search)
+if (initial.get('service') && sources.value.includes(initial.get('service')!)) source.value=initial.get('service')!
+for(const key of ['since','until'] as const){const value=Number(initial.get(key));if(value>0&&Number.isFinite(value)){if(key==='since')since.value=logLocalTime(value*1000);else until.value=logLocalTime(value*1000)}}
+requestId.value=initial.get('request_id') || ''
+for(const key of ['device_id','message_id','command_uuid','text'] as const)correlation.value[key]=initial.get(key)||''
+if(logSeverities.includes(initial.get('severity') as LogSeverity))severity.value=initial.get('severity') as LogSeverity
 const valid = computed(() => validLogQuery(query.value))
 const matchingOperation = computed(() => props.operation?.host === props.host.id && sameLogQuery(props.operation.arguments, query.value) ? props.operation : undefined)
 const snapshot = computed<LogCapture | undefined>(() => matchingOperation.value?.status === 'succeeded' && matchingOperation.value.result.data?.format === 1 ? matchingOperation.value.result.data : undefined)
