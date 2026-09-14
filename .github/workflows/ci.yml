@@ -495,6 +495,9 @@ jobs:
           java-version: '17'
           distribution: zulu
       - uses: android-actions/setup-android@v3
+        with:
+          # The legacy tools package is no longer available from the SDK repository.
+          packages: platform-tools
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
       - name: Test Firebase Android config helper
