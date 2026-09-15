@@ -2,6 +2,18 @@
 
 Stable identifiers are retained for code and regression-test references. Feature guides provide operational detail.
 
+## Network Relay groundwork (rollout blocked)
+
+Relay candidates use a separate `com.vidi.ios.relay` profile. They never change the
+manual MDM/identity/iDNS v2 bootstrap. Core rejects Relay InstallProfile before
+Vidi persistence and NanoMDM delivery while the transport and sensitive-command
+storage contracts remain unmet. Trusted RemoveProfile remains permitted.
+The OS/configuration fingerprint and ProfileList planner are candidate contracts;
+automatic reconciliation, runtime controls and forwarding are not implemented.
+See [the Relay status and completion contracts](ios-network-relay.md).
+
+## Existing iOS contracts
+
 V2: NanoMDM receives expanded secrets; webhook verification accepts upstream Base64 HMAC.
 
 V3: NanoMDM proxy certificate header uses URL-escaped PEM.
