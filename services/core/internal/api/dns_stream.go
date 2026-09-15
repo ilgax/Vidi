@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 )
 
@@ -108,8 +109,13 @@ func HandleDnsStream(w http.ResponseWriter, r *http.Request) {
 			req.DnsLogRequest,
 			req.MessageID,
 		); err != nil {
-			slog.Error("dns stream: processing failed", "err", err)
+			slog.Error("dns stream: processing failed", "service", "core", "event_type", "dns.persistence_failed", "device_id", req.DeviceID, "message_id", req.MessageID, "err", err)
 			permanent := errors.Is(err, errPermanentDnsLog)
+			if permanent {
+				if device, parseErr := uuid.Parse(req.DeviceID); parseErr == nil {
+					RecordBlackbox(r.Context(), device, "dns", "dns.permanent_rejection", "error", map[string]any{"message_id": req.MessageID, "error_category": "permanent_rejection"})
+				}
+			}
 			if writeErr := conn.WriteJSON(dnsStreamAck{
 				MessageID: req.MessageID,
 				OK:        false,
@@ -120,7 +126,7 @@ func HandleDnsStream(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if err := conn.WriteJSON(dnsStreamAck{MessageID: req.MessageID, OK: true, Retryable: false}); err != nil {
-			slog.Error("dns stream: acknowledgement failed", "err", err)
+			slog.Error("dns stream: acknowledgement failed", "service", "core", "event_type", "dns.acknowledgement_failed", "device_id", req.DeviceID, "message_id", req.MessageID, "err", err)
 			return
 		}
 	}

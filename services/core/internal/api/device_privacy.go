@@ -1,0 +1,211 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+)
+
+var panelReferencePattern = regexp.MustCompile(`dvc_[0-9a-f]{32}`)
+
+func scrubDeviceInternals(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		for _, key := range []string{"udid", "pre_device_id", "push_token", "message_id", "command_uuid", "enrollment_id"} {
+			delete(v, key)
+		}
+		// Screen-time refreshes compare this identity across HTTP and WebSocket.
+		// Keep a stable public reference while withholding the correlation UUID.
+		if raw, ok := v["request_id"].(string); ok && raw != "" {
+			digest := sha256.Sum256([]byte("vidi-panel-request:" + raw))
+			v["request_id"] = fmt.Sprintf("req_%x", digest[:16])
+		}
+		for key, item := range v {
+			v[key] = scrubDeviceInternals(item)
+		}
+	case []any:
+		for n, item := range v {
+			v[n] = scrubDeviceInternals(item)
+		}
+	}
+	return value
+}
+
+func panelDeviceResponse(ctx context.Context, body []byte) ([]byte, error) {
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err != nil {
+		return body, nil
+	}
+	value = scrubDeviceInternals(value)
+	ids := []uuid.UUID{}
+	seen := map[uuid.UUID]bool{}
+	var collect func(any)
+	collect = func(item any) {
+		switch v := item.(type) {
+		case map[string]any:
+			for key, child := range v {
+				_, deviceShape := v["platform"]
+				deviceShape = deviceShape || v["status"] == "removed"
+				if raw, ok := child.(string); ok && (key == "device_id" || key == "id" && deviceShape) {
+					if id, err := uuid.Parse(raw); err == nil && !seen[id] {
+						ids = append(ids, id)
+						seen[id] = true
+					}
+				}
+				collect(child)
+			}
+		case []any:
+			for _, child := range v {
+				collect(child)
+			}
+		}
+	}
+	collect(value)
+	if len(ids) == 0 {
+		return json.Marshal(value)
+	}
+	rows, err := dbForContext(ctx).Query(ctx, `SELECT id,panel_ref FROM devices WHERE id=ANY($1::uuid[])`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	references := map[string]string{}
+	for rows.Next() {
+		var id, ref uuid.UUID
+		if err = rows.Scan(&id, &ref); err != nil {
+			return nil, err
+		}
+		references[id.String()] = "dvc_" + strings.ReplaceAll(ref.String(), "-", "")
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	var replace func(any)
+	replace = func(item any) {
+		switch v := item.(type) {
+		case map[string]any:
+			for key, child := range v {
+				_, deviceShape := v["platform"]
+				deviceShape = deviceShape || v["status"] == "removed"
+				if raw, ok := child.(string); ok && (key == "device_id" || key == "id" && deviceShape) {
+					if id, err := uuid.Parse(raw); err == nil {
+						if ref, found := references[id.String()]; found {
+							v[key] = ref
+						} else if _, enrolled := v["enrolled_at"]; key == "device_id" || enrolled {
+							v[key] = nil
+						}
+					}
+				}
+				replace(child)
+			}
+		case []any:
+			for _, child := range v {
+				replace(child)
+			}
+		}
+	}
+	replace(value)
+	return json.Marshal(value)
+}
+
+func resolvePanelDeviceRequest(r *http.Request) error {
+	raw := r.URL.Path + "?" + r.URL.RawQuery
+	var body []byte
+	if strings.Contains(r.Header.Get("Content-Type"), "application/json") && r.Body != nil {
+		var err error
+		body, err = io.ReadAll(io.LimitReader(r.Body, 2*1024*1024+1))
+		if err != nil {
+			return err
+		}
+		if len(body) > 2*1024*1024 {
+			return fmt.Errorf("request too large")
+		}
+	}
+	refs := panelReferencePattern.FindAllString(raw+string(body), -1)
+	for _, ref := range refs {
+		panel, err := uuid.Parse(ref[4:])
+		if err != nil {
+			return err
+		}
+		var id uuid.UUID
+		if err = dbForContext(r.Context()).QueryRow(r.Context(), `SELECT id FROM devices WHERE panel_ref=$1`, panel).Scan(&id); err != nil {
+			return err
+		}
+		raw = strings.ReplaceAll(raw, ref, id.String())
+		body = bytes.ReplaceAll(body, []byte(ref), []byte(id.String()))
+		if route := chi.RouteContext(r.Context()); route != nil {
+			for n, value := range route.URLParams.Values {
+				if value == ref {
+					route.URLParams.Values[n] = id.String()
+				}
+			}
+		}
+	}
+	parts := strings.SplitN(raw, "?", 2)
+	r.URL.Path = parts[0]
+	r.URL.RawPath = ""
+	r.URL.RawQuery = parts[1]
+	if body != nil {
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		r.ContentLength = int64(len(body))
+	}
+	return nil
+}
+
+type panelResponseWriter struct {
+	header http.Header
+	body   bytes.Buffer
+	status int
+}
+
+func (w *panelResponseWriter) Header() http.Header { return w.header }
+func (w *panelResponseWriter) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+	}
+}
+func (w *panelResponseWriter) Write(body []byte) (int, error) {
+	if w.status == 0 {
+		w.status = 200
+	}
+	return w.body.Write(body)
+}
+
+func servePanelDevicePrivacy(next http.Handler, w http.ResponseWriter, r *http.Request) {
+	if err := resolvePanelDeviceRequest(r); err != nil {
+		http.Error(w, "invalid device reference", 400)
+		return
+	}
+	captured := &panelResponseWriter{header: make(http.Header)}
+	next.ServeHTTP(captured, r)
+	body := captured.body.Bytes()
+	if strings.Contains(captured.header.Get("Content-Type"), "application/json") {
+		var err error
+		body, err = panelDeviceResponse(r.Context(), body)
+		if err != nil {
+			http.Error(w, "device projection unavailable", http.StatusServiceUnavailable)
+			return
+		}
+	}
+	for key, values := range captured.header {
+		if key != "Content-Length" && !strings.EqualFold(key, "X-Request-ID") {
+			w.Header()[key] = values
+		}
+	}
+	if captured.status == 0 {
+		captured.status = 200
+	}
+	w.WriteHeader(captured.status)
+	_, _ = w.Write(body)
+}

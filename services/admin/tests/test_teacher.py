@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from fastapi import status
+from fastapi import Request, status
 from sqlalchemy.dialects import postgresql
 
 from app.routers.teacher_dns import _decode_browsing_activity_cursor
@@ -17,10 +17,12 @@ def set_auth_override(client, mock_session, user):
     from app import main as app_module
     from app.core import permissions
 
-    async def mock_get_current_user():
+    async def mock_get_current_user(request: Request):
+        request.state.auth_user = user
         return user
 
-    async def mock_require_teacher():
+    async def mock_require_teacher(request: Request):
+        request.state.auth_user = user
         return user
 
     app_module.app.dependency_overrides[permissions.get_current_user] = (
@@ -374,7 +376,9 @@ class TestDNS:
             value.scalars.return_value.all.return_value = rows
             return value
 
-        mock_session.execute = AsyncMock(side_effect=[result([newer, older]), result([final])])
+        mock_session.execute = AsyncMock(
+            side_effect=[result([newer, older]), result([final])]
+        )
 
         first = client.get("/api/teacher/browsing-activities", params={"limit": 2})
         assert first.status_code == status.HTTP_200_OK
@@ -393,14 +397,14 @@ class TestDNS:
         assert second.json()["data"]["next_cursor"] is None
 
         first_sql = str(
-            mock_session.execute.await_args_list[0].args[0].compile(
-                dialect=postgresql.dialect()
-            )
+            mock_session.execute.await_args_list[0]
+            .args[0]
+            .compile(dialect=postgresql.dialect())
         )
         second_sql = str(
-            mock_session.execute.await_args_list[1].args[0].compile(
-                dialect=postgresql.dialect()
-            )
+            mock_session.execute.await_args_list[1]
+            .args[0]
+            .compile(dialect=postgresql.dialect())
         )
         assert "browsing_activities.started_at DESC" in first_sql
         assert "browsing_activities.id DESC" in first_sql
@@ -413,7 +417,9 @@ class TestDNS:
         timestamp = datetime(2026, 9, 1, 6, 0, tzinfo=UTC)
         high = self._activity(101, timestamp)
         low = self._activity(100, timestamp)
-        assert _decode_browsing_activity_cursor(_encode_browsing_activity_cursor(high)) == (
+        assert _decode_browsing_activity_cursor(
+            _encode_browsing_activity_cursor(high)
+        ) == (
             timestamp,
             high.id,
         )

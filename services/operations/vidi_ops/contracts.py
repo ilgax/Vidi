@@ -38,9 +38,14 @@ CAPABILITIES = {
     "search_logs": Capability("Search service logs", HOST_ROLES),
     "database": Capability("Database capacity", ("production",)),
     "database_policies": Capability("Inspect database policies", ("production",)),
-    "pool_budget": Capability("Review database connection budget", ("production",), timeout=180),
+    "pool_budget": Capability(
+        "Review database connection budget", ("production",), timeout=180
+    ),
     "apply_pool_budget": Capability(
-        "Apply reviewed connection budget", ("production",), True, 2700,
+        "Apply reviewed connection budget",
+        ("production",),
+        True,
+        2700,
         "Applies the six reviewed connection limits through the current release's capacity, backup and deployment checks, then verifies running container settings. Application services are interrupted during deployment.",
     ),
     "repair_database_policy": Capability(
@@ -52,7 +57,10 @@ CAPABILITIES = {
     ),
     "host_maintenance": Capability("Inspect host maintenance", ("production",)),
     "restart_database": Capability(
-        "Back up and restart database", ("production",), True, 5400,
+        "Back up and restart database",
+        ("production",),
+        True,
+        5400,
         "Verifies a fresh backup, stops application services and PostgreSQL, starts the same database container and restores the current release through deployment and independent public health checks.",
     ),
     "security_updates": Capability(
@@ -154,7 +162,17 @@ def validate(action: str, arguments: dict, role: str) -> dict:
         raise TypeError("Arguments must be an object")
     allowed = {
         "logs": {"service", "lines"},
-        "search_logs": {"service", "since", "until", "severity", "request_id"},
+        "search_logs": {
+            "service",
+            "since",
+            "until",
+            "severity",
+            "request_id",
+            "device_id",
+            "message_id",
+            "command_uuid",
+            "text",
+        },
         "repair_timer": {"timer", "timer_revision"},
         "apply_configuration": {"changes"},
         "cancel_database_query": {"inspection_id", "target"},
@@ -182,7 +200,12 @@ def validate(action: str, arguments: dict, role: str) -> dict:
         from .log_capture import validate_query
 
         return validate_query(result, role)
-    if action in {"reboot_host", "apply_security_updates", "resume_host_maintenance", "restart_database"}:
+    if action in {
+        "reboot_host",
+        "apply_security_updates",
+        "resume_host_maintenance",
+        "restart_database",
+    }:
         from .maintenance import validate_arguments
 
         return validate_arguments(
@@ -219,7 +242,9 @@ def validate(action: str, arguments: dict, role: str) -> dict:
 
         result["changes"] = validate_changes(result.get("changes"))
         if set(result["changes"]) & KEYS:
-            raise ValueError("Use the reviewed pool-budget procedure for connection limits")
+            raise ValueError(
+                "Use the reviewed pool-budget procedure for connection limits"
+            )
     return result
 
 
@@ -245,7 +270,14 @@ def redact(value: str) -> str:
         else:
             line = re.sub(
                 r"(?<![A-Za-z0-9])[A-Za-z0-9+/=_-]{48,}(?![A-Za-z0-9])",
-                "[redacted opaque value]",
+                lambda match: (
+                    match[0]
+                    if re.fullmatch(
+                        r"(?:command_uuid|enrollment_token_id)=[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+                        match[0],
+                    )
+                    else "[redacted opaque value]"
+                ),
                 line,
             )
             # Request paths can contain enrollment credentials. Retain route family only.

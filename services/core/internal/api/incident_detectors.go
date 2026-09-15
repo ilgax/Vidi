@@ -16,7 +16,7 @@ func observeProtectionIncidents(ctx context.Context, device, student uuid.UUID, 
 
 func observeProtectionIncidentsAt(ctx context.Context, device, student uuid.UUID, h ProtectionHealth, now, observed time.Time) {
 	observe := func(kind string, known, healthy, impact, confirmed bool) {
-		_, err := ObserveIncident(ctx, IncidentObservation{Type: kind, DeviceID: &device, StudentID: &student, At: now, EvidenceAt: &observed, Unavailable: !known, Healthy: healthy, Impacted: impact, Confirmed: confirmed})
+		_, err := ObserveIncident(ctx, IncidentObservation{Type: kind, DeviceID: &device, StudentID: &student, At: now, EvidenceAt: &observed, Unavailable: !known, Healthy: healthy, Impacted: impact, Confirmed: confirmed, Details: map[string]any{"vpn": h.VPN, "dns_protection": h.DNSProtection, "device_admin": h.DeviceAdmin, "notification_access": h.NotificationAccess, "overlay_permission": h.OverlayPermission, "usage_access": h.UsageAccess}})
 		if err != nil {
 			slog.Error("incident observation failed", "type", kind, "err", err)
 		}
@@ -149,7 +149,7 @@ func ReconcileIncidents(ctx context.Context) error {
 	}
 	cursor := uuid.Nil
 	for {
-		rows, err := dbForContext(ctx).Query(ctx, `SELECT id,student_id,GREATEST(last_management_checkin,last_dns_at,enrolled_at),COALESCE(last_dns_at,enrolled_at),removed_at,protection_health,protection_health_reported_at,COALESCE(android_user_state,''),COALESCE(incident_removal_source,'') FROM devices WHERE id>$1 ORDER BY id LIMIT 100`, cursor)
+		rows, err := dbForContext(ctx).Query(ctx, `SELECT id,student_id,GREATEST(last_management_checkin,last_dns_at,enrolled_at),COALESCE(last_dns_at,enrolled_at),removed_at,protection_health,protection_health_reported_at,COALESCE(android_user_state,''),COALESCE(incident_removal_source,''),last_management_checkin,last_dns_at,enrolled_at FROM devices WHERE id>$1 ORDER BY id LIMIT 100`, cursor)
 		if err != nil {
 			return err
 		}
@@ -158,12 +158,14 @@ func ReconcileIncidents(ctx context.Context) error {
 			contact, dns             time.Time
 			removed, reported        *time.Time
 			health                   []byte
+			lastManagement, lastDNS  *time.Time
+			enrolled                 time.Time
 			userState, removalSource string
 		}
 		batch := []device{}
 		for rows.Next() {
 			var d device
-			if err = rows.Scan(&d.id, &d.student, &d.contact, &d.dns, &d.removed, &d.health, &d.reported, &d.userState, &d.removalSource); err != nil {
+			if err = rows.Scan(&d.id, &d.student, &d.contact, &d.dns, &d.removed, &d.health, &d.reported, &d.userState, &d.removalSource, &d.lastManagement, &d.lastDNS, &d.enrolled); err != nil {
 				rows.Close()
 				return err
 			}
@@ -202,7 +204,7 @@ func ReconcileIncidents(ctx context.Context) error {
 			observeDeviceCondition(ctx, d.id, d.student, "mdm_removed", true, false, false)
 			observeDeviceCondition(ctx, d.id, d.student, "device_removed", true, false, false)
 			offline := now.Sub(d.contact) >= 5*time.Minute
-			_, err = ObserveIncident(ctx, IncidentObservation{Type: "device_offline", DeviceID: &d.id, StudentID: &d.student, At: now, Since: &d.contact, Healthy: !offline, Impacted: offline})
+			_, err = ObserveIncident(ctx, IncidentObservation{Type: "device_offline", DeviceID: &d.id, StudentID: &d.student, At: now, Since: &d.contact, Healthy: !offline, Impacted: offline, Details: map[string]any{"contact_reference": d.contact, "last_management_checkin": d.lastManagement, "last_dns_at": d.lastDNS, "enrolled_at": d.enrolled, "detector_grace_seconds": 300, "device_removed": false}})
 			if err != nil {
 				return err
 			}
@@ -225,7 +227,7 @@ func ReconcileIncidents(ctx context.Context) error {
 					}
 					applicable = applicable && !dnsWarmupActive(info, now)
 				}
-				_, err = ObserveIncident(ctx, IncidentObservation{Type: "dns_missing", DeviceID: &d.id, StudentID: &d.student, At: now, Unavailable: !applicable, Healthy: !missing, Impacted: missing})
+				_, err = ObserveIncident(ctx, IncidentObservation{Type: "dns_missing", DeviceID: &d.id, StudentID: &d.student, At: now, Unavailable: !applicable, Healthy: !missing, Impacted: missing, Details: map[string]any{"dns_reference": d.dns, "contact_reference": d.contact, "last_management_checkin": d.lastManagement, "last_dns_at": d.lastDNS, "enrolled_at": d.enrolled, "detector_grace_seconds": 180, "device_removed": false, "contact_recent": !offline, "fresh_health": freshHealth, "dns_protection": health.DNSProtection}})
 				if err != nil {
 					return err
 				}

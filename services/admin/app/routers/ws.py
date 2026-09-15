@@ -84,10 +84,11 @@ async def websocket_endpoint(
         result = await session.execute(select(User).where(User.id == teacher_id))
         user = result.scalar_one_or_none()
 
-    if not is_websocket_user_authorized(user, payload):
+    if user is None or not is_websocket_user_authorized(user, payload):
         await ws.close(code=status.WS_1008_POLICY_VIOLATION, reason="Forbidden")
         return
 
+    ws.state.real_dev = user.role == "dev"
     manager.connect(teacher_id, ws)
     logger.info("WS connected: teacher=%s", teacher_id)
 

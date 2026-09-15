@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { blackboxPreview } from './preview-blackbox.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const execFileAsync = promisify(execFile)
@@ -74,6 +75,8 @@ async function api(req, res) {
   }
   const send = (data, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify({ data })) }
   const dev = req.headers.authorization?.includes('preview-dev')
+  if (path.startsWith('/dev/blackbox') && (!dev || req.headers['x-impersonate'])) return send({}, 403)
+  if (blackboxPreview(path, url, send, ago)) return
   if (path === '/teacher/domain-icon') {
     const domain = url.searchParams.get('domain')
     if (!domains.includes(domain)) return send({}, 404)

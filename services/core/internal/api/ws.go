@@ -54,6 +54,7 @@ type Client struct {
 	Conn                *websocket.Conn
 	TeacherID           string
 	ownershipProtection bool
+	realDev             bool
 	send                chan []byte
 }
 
@@ -155,6 +156,10 @@ func (c *Client) writePump() {
 			}
 			allowed := websocketMessageOwned(lockedCtx, teacherID, message)
 			var writeErr error
+			if allowed && !c.realDev {
+				message, writeErr = panelDeviceResponse(lockedCtx, message)
+				allowed = writeErr == nil
+			}
 			if allowed {
 				_ = c.Conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 				writeErr = c.Conn.WriteMessage(websocket.TextMessage, message)
@@ -271,7 +276,7 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		teacherID = targetID
 	}
 
-	client := &Client{Hub: GlobalHub, Conn: conn, TeacherID: teacherID.String(), ownershipProtection: true, send: make(chan []byte, 64)}
+	client := &Client{Hub: GlobalHub, Conn: conn, TeacherID: teacherID.String(), ownershipProtection: true, realDev: role == "dev" && auth.ImpersonateID == "", send: make(chan []byte, 64)}
 	if !GlobalHub.TryRegister(client) {
 		_ = conn.WriteControl(
 			websocket.CloseMessage,

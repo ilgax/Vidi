@@ -29,5 +29,6 @@ export const sessionGuard: NavigationGuard = async (to) => {
     return '/login'
   }
   if (to.meta.requiresRole === 'dev' && auth.effectiveRole !== 'dev') return '/'
+  if (to.path.startsWith('/operations') && auth.impersonateUser) return '/'
   if (to.path === '/login' && auth.user) return '/'
 }
