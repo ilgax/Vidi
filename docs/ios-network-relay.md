@@ -1,253 +1,219 @@
-# Vidi iOS Network Relay: blocked groundwork
+# Vidi iOS Network Relay v1 — authentication-gated draft
 
-**Status: incomplete; rollout disabled in code. Do not install candidate profiles
-on students' devices. No production DNS, certificate, networking or deployment
-changes are included.** Based on master `3bdab59` (iDNS v2, PR #45).
+**PR #46 remains draft. No real-device profile installation, production deployment,
+DNS provisioning or physical-iPad acceptance has occurred.** Base: iDNS v2 PR #45.
 
-This change follows the requested stop condition for an incomplete TCP/UDP Relay
-stack. It is not the full Network Activity feature. Passing these tests does not
-authorize changing the delivery gate. The remaining work below is mandatory.
+## Authentication pending Apple answer — production gate
 
-## Implemented boundaries
+Apple Developer Support is being asked whether `PayloadCertificateUUID` in an
+MDM-installed Relay profile can reference the PKCS#12 identity in Vidi's separate,
+manually installed bootstrap profile. This branch assumes neither answer.
 
-| Area | This branch |
+- **If YES:** reuse that identity only after physical-iPad confirmation; do not add
+  SCEP unnecessarily.
+- **If NO:** add a same-profile device-generated identity, probably SCEP. Review
+  ephemeral challenges and private-key handling before enabling delivery.
+- No persistent bearer credential is generated, accepted or stored. The former
+  bearer-profile candidate has been removed. There are no new device secrets in
+  Core, `mdm_commands`, NanoMDM, teacher APIs, Blackbox or Operations.
+- `dataplane.Authenticator` returns only a canonical authenticated Vidi device UUID.
+  The executable selects `UnconfiguredAuthenticator`; test adapters exist only in
+  `_test.go`. No environment setting selects a fake or anonymous adapter.
+- Core's `relayconfig.DeliveryReady=false`, the registry builder, and command gates
+  reject Relay installs before Vidi persistence **and** NanoMDM delivery/retries.
+  `/readyz` returns 503 and the production executable does not bind UDP/8443.
+  Fleet enable and explicit canary overrides cannot bypass these gates.
+
+Completing authentication requires a reviewed adapter (certificate chain/device
+binding, bounded revocation cache, removed-device rejection, rotation), a trusted
+profile identity builder, and physical acceptance. The Core install branch stays
+blocked until these are connected together. Do not merely flip the constant.
+Existing raw NanoMDM command storage must not receive long-lived private keys,
+bearer secrets or permanent SCEP challenges. Profile candidates contain no auth
+material and are contract-test artifacts, never downloadable/installable profiles.
+
+## H3-only release decision
+
+V1 intentionally uses **HTTP/3 + QUIC + MASQUE**, including TCP CONNECT and
+CONNECT-UDP. HTTP/2 fallback is a future compatibility enhancement, **not a release
+blocker**. No Rust service is introduced. V1 requires working QUIC/UDP 443;
+networks blocking it may not support V1. The accepted operational response is to
+disable that canary and remove its Relay profile. H2 should be added if real
+school/home network evidence justifies it, using the same auth/policy/activity
+interfaces and a maintained transport adapter.
+
+The [Apple schema](https://github.com/apple/device-management/blob/release/mdm/profiles/com.apple.relay.managed.yaml)
+permits an H3-only relay URL supporting both TCP and UDP, supports unsupervised iOS
+17+, and adds `UIToggleEnabled` / `AllowDNSFailover` in 26. A URI template is allowed.
+The builder emits only `HTTP3RelayURL`, no `MatchDomains` or `MatchFQDNs`, and one
+Relay entry: whole-device eligible traffic with exclusions, not domain selection.
+
+## Implemented components
+
+| Component | Behavior |
 | --- | --- |
-| Apple schema | In-memory candidate builder; separate `com.vidi.ios.relay` profile |
-| OS behavior | Candidate modes: unknown waits; below 17 unsupported; 17–25 weaker; 26+ strict |
-| Overrides | Validated `inherit / enabled / disabled` **contract only**, no runtime API or DB persistence |
-| Exclusions | Three mandatory suffixes plus normalized/deduplicated developer-config candidate list; max 32 additions / 4096 input bytes |
-| Desired configuration | Secret-free deterministic SHA-256 fingerprint and derived PayloadUUID; pure ProfileList install/replace/remove planning |
-| Registry | Candidate planner is **not wired** into the production DesiredProfile registry or OS-update callbacks |
-| Sensitive commands | Relay InstallProfile rejected before Vidi persistence and NanoMDM enqueue, including raw retries; RemoveProfile remains allowed |
-| Service | `services/relay` is a readiness monitor and protocol audit harness, **not a forwarding dataplane** |
-| Protocol tests | Pinned-library HTTP/3 UDP loopback echo; executable HTTP/2 ResponseWriter incompatibility contract |
-| Operations | Static secret-free `relay.rollout_blocked` and monitor-failure events; `/livez`, `/readyz`, readiness metric |
-| Deployment | Standalone loopback-only local monitor Compose file; no production service/image release |
-| Bootstrap / iDNS v2 | No changes to the combined enrollment profile, MDM identity or DNS behavior |
-| Authentication / policy / aggregation / UI | Not implemented; required completion contracts below |
+| `services/relay/internal/dataplane` | Actual TLS/H3 listener, TCP CONNECT, maintained MASQUE CONNECT-UDP, IPv4/IPv6 destination dialing, cancellation, half-close, idle/lifetime limits, graceful shutdown |
+| Authentication | Modular canonical identity interface; unconfigured production adapter and test fakes; production not ready |
+| `services/dns/policy` | Shared canonical decision evaluator, priority and SQL; DNS keeps existing loading and iDNS v2 behavior |
+| Relay policy snapshot | Background minute refresh in a repeatable-read transaction; immutable bounded snapshots; last known good on failure; allow with explicit degradation when no snapshot/index is usable |
+| Accounting | Atomic byte deltas, periodic sampling, minute buckets, bounded nonblocking queue, replay-safe asynchronous SQL ingestion, visible loss counters |
+| Core/runtime | Developer fleet setting/exclusions and device overrides; authoritative DeviceInformation; registered desired-profile hashes; ProfileList presence; install planning gated; independent removal |
+| Device Detail | EN/TR Relay state and developer controls; teacher read-only; Relay Network Activity, hourly traffic and top destinations; honest empty/gated states |
+| Diagnostics | Safe sampled structured events; Blackbox desired/ack/removal/auth/policy transitions; optional Operations log source |
+| Alerts v2 | Developer-facing profile/policy incidents and 6h/18h absence, suppressed while authentication is unconfigured; no short-idle alerts |
 
-## Exact blockers and sources
+### Device/profile/runtime semantics
 
-### 1. HTTP/2 UDP fallback is missing in the audited maintained Go stack
+The bootstrap remains MDM + its PKCS#12 + iDNS v2. Relay's stable separate profile
+identifier is `com.vidi.ios.relay`; replacement/removal never targets the bootstrap.
 
-Apple's [Relay schema](https://github.com/apple/device-management/blob/release/mdm/profiles/com.apple.relay.managed.yaml)
-supports unsupervised iOS 17+ devices. Each advertised HTTP/2 or HTTP/3 relay URL
-must support TCP and UDP. `AdditionalHTTPHeaderFields` carries request headers.
-Without match-domain restrictions, all eligible destinations use Relay except
-exclusions. `UIToggleEnabled` and `AllowDNSFailover` start at iOS 26.
+Authoritative OS unknown waits; below 17 is unsupported; 17–25 is weaker and
+user-disableable; 26+ emits both strict flags false. A DeviceInformation OS upgrade
+changes the deterministic per-device SHA-256 revision and derived PayloadUUID.
+ProfileList proves presence/version only. Runtime, OS and profile reports feed the
+same trusted registry; no teacher/developer arbitrary-profile upload API exists.
 
-The audited versions are `masque-go v0.4.0` and `quic-go v0.60.0`, pinned by module
-checksums. [masque-go's proxy](https://github.com/quic-go/masque-go/blob/v0.4.0/proxy.go)
-requires an `http3.HTTPStreamer` in `ProxyConnectedSocket`; a regular HTTP/2 writer
-panics at that assertion. Its receive/send loops use HTTP/3 datagrams, and its
-request-stream loop skips capsules. It also requires a concrete `*net.UDPConn`,
-so a wrapper cannot supply periodic application-byte accounting through that API.
-These are specific gaps in this integration, not a claim that Go can never support
-MASQUE. The test intentionally catches the assertion outside any production handler.
+`inherit | enabled | disabled` is developer-only. The underlying default contract
+is enabled on supported OSes. The migration explicitly initializes fleet rollout
+**disabled** so `enabled` selects canaries and `inherit` stays off until fleet
+activation. Teacher ownership is checked under the existing request ownership gate.
 
-[RFC 9298](https://www.rfc-editor.org/rfc/rfc9298.html) requires Extended CONNECT
-and the Capsule Protocol for UDP over HTTP/2. Enabling HTTP/2 or implementing
-ordinary TCP CONNECT does not provide this. Low-level capsule parsers alone do
-not provide a maintained, complete CONNECT-UDP forwarding implementation.
+Mandatory suffix exclusions are `umitylmz.com`, `push.apple.com`, `captive.apple.com`.
+Vidi's root covers current/future subdomains. Runtime additions normalize lowercase
+ASCII/A-label names, strip a terminal dot, deduplicate and cap at 32/4096 input bytes.
+URLs, paths, IP literals, wildcards, single labels and broad apple.com/icloud.com
+exclusions are rejected. Runtime endpoint configuration is deliberately restricted
+to the audited dedicated hostname/template; changing the host or protocol requires
+reviewed deployment/configuration validation, not arbitrary URL injection.
 
-Before unblocking: adopt a maintained adapter with HTTP/2 UDP capsule forwarding,
-HTTP/3 datagram/capsule support, bounded shutdown, and periodic byte accounting;
-or review and test a standards-correct transport sidecar (for example an Envoy
-design) with a Go policy/auth/accounting integration. Neither alternative has
-been implemented or accepted here. Do not write QUIC/MASQUE framing from scratch,
-silently drop UDP, or advertise a TCP-only HTTP/2 endpoint.
+APIs, all behind the existing teacher authentication/ownership middleware:
 
-### 2. Both command stores retain raw InstallProfile credentials
+- `GET/PUT /api/teacher/relay/config` — developer only.
+- `GET /api/teacher/devices/{id}/relay` — owner teacher or developer.
+- `PUT /api/teacher/devices/{id}/relay` — developer override only.
+- `GET /api/teacher/devices/{id}/network-activity` — owner teacher or developer;
+  latest 24h, at most 2,000 destination-minute groups, explicit truncation flag.
 
-`services/core/internal/api/mdm_enqueue.go` persists raw plists in
-`mdm_commands.plist`. The pinned NanoMDM v0.9.0 schema also stores the entire
-command in `commands.command`; its `view_queue` reads that text for delivery.
-See the checked-in schema at
-`services/core/internal/api/testdata/nanomdm-v0.9.0-schema.sql`.
+Reconciliation uses the existing queued-command store and NanoMDM pipeline, with
+transactional advisory locks shared by runtime updates and per-device decisions,
+and a common Relay install/remove dedup scope. Removal requires fresh ProfileList;
+stale installed evidence triggers a new ProfileList. Override writes also request
+ProfileList. A bounded worker visits 100 iOS devices/minute; device overrides and
+DeviceInformation/ProfileList acknowledgements reconcile immediately. Large fleet
+changes can therefore take multiple passes. Queued/not-now commands are not
+silently treated as completed.
 
-Encrypting only Vidi's row leaves the same bearer credential in NanoMDM's database,
-backups and possibly error paths. Terminal-row deletion alone does not protect
-pending/not-now rows or already captured backups. This branch issues no Relay
-credentials and rejects Relay commands at each persistence/delivery boundary.
+### Policy and failure behavior
 
-Before unblocking: extend Vidi and NanoMDM's sensitive-command paths together.
-Prefer a trusted command recipe (device, immutable config revision, credential
-generation, CommandUUID), rendered just before delivery, or an audited encrypted
-command store with a separate external key and bounded lifetime. Preserve retries
-and dedup, atomically discard superseded recipes, sanitize errors/acknowledgements,
-and prove that DB dumps, backups, teacher APIs, Blackbox and Operations contain no
-plaintext bearer. Signed/opaque managed InstallProfile payloads are rejected by
-the gate until a safe inspection path exists; bootstrap download/signing is a
-different path and is unaffected. No arbitrary-profile API is introduced.
+Domain/category SQL uses the same student/teacher ownership joins and developer
+priority as DNS. Newest same-priority rule wins. Explicit suffix rules precede
+category rules; current `active` rules reflect the existing scheduling/temporary
+policy mechanism. Relay does not implement a new policy language.
 
-## Candidate profile contract
+Snapshots are capped at 50,000 devices/500,000 rules. Refresh/backend failure keeps
+last known good policy. No usable snapshot allows forwarding and reports
+`fail_open`; unavailable classification preserves explicit decisions and allows
+otherwise unevaluable traffic. Direct-IP targets stay IP-only; there is no reverse
+DNS or DNS-inferred hostname enforcement. DNS enrichment remains a separate signal.
 
-The profile contains one `com.apple.relay.managed` payload. Both URLs appear in
-**one** relay dictionary, so they describe alternate transports, not a relay chain:
+No CONNECT waits for Core, Admin, PostgreSQL or telemetry. Destination DNS/dialing
+is necessary forwarding work with a 10-second budget. Backend/policy failure is
+fail-open; **Relay process/host/network outage cannot be made fail-open by this
+server** and may break eligible device traffic until profile removal. Control-plane
+exclusions are the recovery path and require physical testing.
 
-```text
-https://relay.umitylmz.com/.well-known/masque/udp/{target_host}/{target_port}/
-```
+### Transport and accounting bounds
 
-`Proxy-Authorization` carries a future `Bearer <device UUID>.<256-bit credential>`.
-That UUID is only a claim until authentication succeeds. The builder accepts a
-credential only in memory and has no HTTP route. There are no certificate payloads,
-MDM identity references, custom trust roots, match domains or selected-app mappings.
-TLS interception, decrypted data, URL/path/query, packet payload and content
-collection are prohibited. MASQUE's target template is protocol addressing, not
-a browsing URL; never log raw requests to that endpoint.
+Pinned `quic-go v0.60.0` and `masque-go v0.4.0` own QUIC, H3 DATA/datagram/capsule
+framing. TCP uses the maintained H3 stream API. MASQUE's concrete UDP socket API
+is adapted with two loopback UDP sockets per flow so we can count successful
+writes and cancel all work. No framing is reimplemented. This adds socket/copy
+cost; loopback correctness is tested, production throughput sizing is not claimed.
 
-Defaults are `umitylmz.com`, `push.apple.com`, `captive.apple.com`. Matching uses
-exact name or a dot-delimited suffix. `umitylmz.com` includes every present/future
-Vidi subdomain. `notumitylmz.com` does not match. Broad `apple.com` / `icloud.com`
-exclusions are rejected. Additions accept ASCII DNS names (IDNs in A-label form),
-trim whitespace/trailing root dot, lowercase, reject URLs/paths/ports/IPs/wildcards,
-deduplicate and sort. Default exclusions cannot be removed by constructing a
-different candidate. A future developer writer must validate before persistence;
-teachers must have no write route.
+Limits: 2,048 concurrent flows, 128 per authenticated device, 512 QUIC sessions,
+8 KiB request headers, no 0-RTT, 5-minute idle timeout, 24-hour flow lifetime.
+QUIC receive windows cap at 256 KiB/stream and 1 MiB/session; UDP sockets request
+32 KiB buffers. Container log rotation caps three 10 MiB files.
+Private/loopback/link-local/multicast destination ranges are denied in production;
+only embedded tests enable private loopback destinations. MASQUE's current UDP
+payload limit is 1,500 bytes. The UDP bridge is internal and never public.
 
-`inherit` and `enabled` resolve to supported-OS enablement; neither bypasses an
-unknown/unsupported OS or the delivery gate. `disabled` permits independent removal.
-Authoritative DeviceInformation is required; browser user agents are not evidence.
-26+ emits both strict keys as false; older versions omit both keys entirely.
-An upgrade changes the desired hash and PayloadUUID. Apple PayloadVersion stays 1.
+Every second we sample byte deltas; every ten seconds we flush minute buckets in
+batches of at most 256. 16,384 live buckets, 32 queued batches and bounded tracked
+flows prevent unbounded telemetry state. A full queue/map drops metadata without
+blocking forwarding. `flow_milliseconds` is cumulative open-flow time, which may
+exceed a wall-clock minute with concurrent flows; it is not attention/screen time.
+Byte deltas straddling minutes are apportioned over the sample interval, conserving
+totals. Long-lived connections contribute repeatedly, with connection count only
+at opening. Idle sockets do not renew authenticated-activity evidence.
 
-The candidate hash covers schema revision, device, normalized OS, override,
-normalized exclusions, endpoint, credential generation and key ID, without a
-credential/verifier. Production integration must compare ProfileList's identifier
-and UUID against the expected candidate rather than treating presence or a global
-integer as configuration/forwarding proof. Install and remove need one shared
-per-device/profile advisory-lock scope. A pending command makes planning wait.
-Missing/stale/future ProfileList evidence requires a fresh inventory command.
+PostgreSQL receipts and aggregate updates share one transaction. Replaying a UUID
+with the same content is a no-op; different content is rejected. Batches older than
+24 hours are rejected, receipts retained seven days, aggregates thirty days.
+Chunked hourly cleanup has a time budget. Database errors retry a batch three
+times, then drop it with counters/events. There is no durable raw-flow spool;
+process crashes can lose queued telemetry. This is intentionally observable
+best-effort accounting, not a billing ledger.
 
-## Proxy topology and deployment prerequisites
+### Privacy, Network Activity and health
 
-The current `nginxinc/nginx-unprivileged:1.27.5-alpine` proxy owns wildcard host
-TCP 443, mapped to TLS port 8443. There is no UDP 443 publication or QUIC listener.
-Existing `proxy_pass` locations are ordinary HTTP upstreams (some explicitly HTTP/1.1).
-That path is not a transparent MASQUE transport. Leave Panel, MDM and DNS on it.
+No TLS MITM, fake CA, HTTP body/path/query/cookie/title/message/payload collection.
+Only canonical device, destination hostname when authoritative, destination IP,
+TCP/UDP, allow/deny/reason, timestamps and byte/flow totals are aggregated. Auth
+failures have **no claimed device identity**. Library unstructured stream-error
+logs are suppressed; Vidi emits sampled safe diagnostics and unlabelled counters.
 
-The proposed topology is a **separate Relay host/public IP**, with `services/relay`
-owning direct TCP 443 (TLS + h2) and UDP 443 (QUIC + h3). A second IP on the existing
-host alone would still conflict with nginx's wildcard TCP bind. Do not change its
-bind as part of this task. No CDN HTTP proxy, WAF, TLS-terminating load balancer or
-nginx location should sit in the Relay path without explicit protocol validation.
+Relay activity never unions `dns_logs`. The device page makes Relay the Network
+Activity source when actual rows exist; DNS charts remain explicitly supporting
+diagnostics. Existing DNS history is retained. DNS absence does not fabricate a
+Relay failure: independent DNS/MDM timestamps and 6h/18h windows distinguish likely
+offline devices from network investigations. Status says investigation, not proven
+transport failure, when only absence is known. Profile presence never means healthy.
 
-After implementation is complete, an operator must:
+The gated Alerts v2 detector uses source timestamps for recovery and absence.
+Authentication failures are service-level counters/events until a trusted identity
+exists. There is no per-device incident attributed to an unverified header/CN.
+Blackbox records low-volume transitions; allowed/blocked flow diagnoses are sampled
+service logs. Raw packets/requests are never persisted.
 
-1. Provision DNS-only A for `relay.umitylmz.com` to that separate host. Add AAAA
-   only after verifying routed IPv6 and both transports. No record is created here.
-2. Obtain a public TLS certificate for this hostname through a supported ACME
-   workflow. Mount full chain/private key read-only; never use the MDM identity,
-   internal CA or fake CA. Document atomic renewal/reload and expiry monitoring.
-3. Expose direct TCP+UDP 443, preserve IPv4/IPv6 and UDP MTU behavior, size socket
-   buffers, connection/file-descriptor budgets and per-device limits. Keep metrics
-   private. Verify UDP-blocked networks still carry TCP **and UDP** over HTTP/2.
-4. Provision separate credential derivation/storage keys through secret management;
-   do not pass the derivation key to teachers, Admin response models or Operations.
-5. Verify all security, protocol, lifecycle and physical-iPad acceptance before
-   removing the code gate or adding Relay to the registry/default deployment.
+## Deployment prerequisites and topology audit
 
-The checked-in Compose file is only a local audit monitor:
+Existing nginx owns TCP/443 for Panel, MDM and DoH. Its ordinary HTTP reverse-proxy
+locations do not provide transparent MASQUE H3 or CONNECT-UDP. **Relay never goes
+through those locations.** Only the secret-free `/api/teacher/relay` control route
+is added to Core's existing proxy route. Panel/MDM/DNS networking stays intact.
 
-```sh
-docker compose -p vidi-relay-audit -f deploy/relay-audit.compose.yml up --build -d
-curl --fail http://127.0.0.1:18090/livez
-curl -i http://127.0.0.1:18090/readyz  # deliberately 503
-docker compose -p vidi-relay-audit -f deploy/relay-audit.compose.yml down
-```
+`deploy/relay.compose.yml` is an opt-in standalone contract, not included by release
+or production Compose automation. It maps an explicitly selected public IP's
+UDP/443 directly to Relay UDP/8443 and exposes monitoring on loopback TCP/18090.
+The local audit Compose has monitoring only. Both remain auth-gated.
 
-It has no public dataplane, backend network, database or secrets. Container health
-means the monitor is alive; `vidi_relay_delivery_ready` stays 0. Setting
-`RELAY_ENABLED=true` makes the monitor refuse startup. The monitor does not appear
-in the production release workflow or default Compose file.
+Before a later reviewed rollout:
 
-## Required completion contracts — not implemented here
-
-### Authentication and canonical policy
-
-Use a separate random nonce/generation plus external HMAC-SHA-256 key to derive a
-reproducible per-device credential; store only non-secret derivation state and a
-verifier. Validate constant-time, reject removed/revoked devices, rotate with a
-replacement managed profile, and cap positive cache entries and non-sliding TTL
-(the iDNS v2 pattern is 8192 / 20 seconds). Authentication failure must deny access
-to the proxy; policy fail-open must never turn it into an unauthenticated proxy.
-Define active-flow revocation/expiry, not just new-flow rejection. Keep the
-authenticator interface separate for future certificate experiments.
-
-Extract/reuse `services/dns/category_policy.go` and the category index with shared
-tests before adding Relay enforcement. Its atomic snapshots, developer/student
-priority, teacher ownership scopes, explicit-domain-before-category behavior,
-suffix evaluation and current policy timing semantics are the baseline. Do not
-copy these into an independent Relay policy model. DNS's Private Relay bootstrap
-safeguards are distinct from ordinary teacher rules and need deliberate handling.
-
-Forwarding must read bounded in-memory auth/policy snapshots. A backend error keeps
-last known good policy; if there is no usable policy, an authenticated device's
-traffic is allowed with a developer fail-open incident. Reaching PostgreSQL/Core
-or writing telemetry synchronously per flow is prohibited. Direct-IP destinations
-remain IPs; do not invent names from PTR lookup. Domain enrichment from independent
-DNS observations is not authoritative enough to mislabel or block a direct-IP flow.
-Protect service/control-plane private addresses and metadata endpoints against
-proxy abuse using a separately documented egress boundary.
-
-### Aggregation and source precedence
-
-Persist minute aggregates, not packets or permanent raw flows. Required fields:
-device, bucket, authoritative destination hostname and/or IP, TCP/UDP, first/last
-seen, flow starts, denied starts, upload/download deltas, summed flow-active duration
-and safe decision reason. Label summed durations as overlapping flow time, not
-screen time. Sample ongoing flows periodically and split deltas at bucket boundaries;
-a 45-minute flow must contribute across its lifetime. Bound active-flow maps,
-bucket cardinality and outbound queues; expose dropped/sampled counters.
-
-Ingest immutable batches asynchronously with a producer epoch + sequence ID.
-Receipt insertion and aggregate updates must be one transaction, so retries cannot
-double count. Bound retry memory/age; DB or telemetry downtime never blocks traffic.
-Agree and test retention for buckets/receipts together (for example 30-day buckets,
-bounded replay horizon shorter than receipt retention). No durable raw-flow table
-is required. Define overflow and restart loss honestly.
-
-For healthy iOS Relay intervals, **Network Activity** selects Relay aggregates as
-its sole primary source. DNS remains independently labeled resolution diagnostics,
-enrichment and health. Never add a DNS query to a Relay flow as a second activity,
-rename DNS activity to Relay, or imply app foregrounding/browser history/screen time.
-Source changes must be explicit when Relay becomes absent/degraded.
-
-### Runtime/UI, evidence, alerts and Blackbox
-
-Add developer-only validated runtime exclusion and per-device override writes with
-ownership/role tests, auditing and deterministic reconciliation. Teachers receive
-read-only state. Device Detail must distinguish strict, weaker/user-disableable,
-disabled override, unsupported, awaiting DeviceInformation, rollout blocked,
-profile pending/missing/outdated, last authenticated activity, and policy degradation.
-Add actual Relay time series/top destinations/byte counts with source attribution.
-Do not add empty charts that imply the dataplane exists.
-
-Feed authenticated activity, DNS activity and MDM freshness into Alerts v2's
-existing sustained-evidence and 6h/18h absence philosophy, respecting monitored
-windows. A short idle/sleep interval is not a Relay failure:
-
-| DNS | Relay | Other evidence | Interpretation to investigate |
-| --- | --- | --- | --- |
-| active | active | any | normal supporting evidence |
-| active | absent | fresh device activity | sustained Relay issue |
-| absent | active | authenticated Relay | sustained iDNS issue |
-| absent | absent | fresh MDM | network/enforcement investigation |
-| absent | absent | MDM also absent | likely ordinary absence/offline |
-
-ProfileList establishes configuration presence only. Record bounded/redacted stages
-for desired/generated/acknowledged profile, first authenticated connection, policy
-loaded, sampled decisions, fail-open transitions, telemetry degradation and service
-failure. Unverified UUIDs are `claimed_device_id`, never `device_id`. Apply strict
-metadata allowlists to logs, Blackbox, Sentry and Operations; no headers, plists,
-auth material, request URLs or packet/application data.
-
-Distinguish **policy backend outage** (last known good or authenticated fail-open)
-from **Relay process/host outage** (the configured tunnel itself is unavailable;
-server code cannot make a dead listener fail open). Require independent transport
-probes, certificate-expiry checks and developer service alerts. Device absence
-alerts must not replace service-level monitoring.
+1. Resolve Apple's identity answer and implement/verify the adapter and profile
+   delivery path. Keep PR draft until that work is complete.
+2. Apply Alembic `f8b9c0d1e2f3`; provision a dedicated PostgreSQL role with policy
+   SELECT, aggregate/receipt INSERT/UPDATE/DELETE, device-state INSERT/UPDATE and
+   Blackbox INSERT/sequence privileges. Database policy is authoritative but never
+   on the forwarding path. Include its maximum three connections in pool budgets.
+3. Provision `relay.umitylmz.com` A/AAAA records only after an approved deployment.
+   Verify UDP/443 reachability and the chosen interface. Existing TCP/443 may stay
+   on nginx; do not redirect TCP management/DNS to Relay.
+4. Provision a publicly trusted certificate for relay.umitylmz.com, preferably via
+   the existing certificate process or DNS-01. Mount `fullchain.pem`/`privkey.pem`
+   read-only under `/run/relay-tls`, readable by UID 65532 without broad key access.
+   Plan renewal and graceful restart; the server does not intercept destination TLS.
+5. Set `RELAY_DATABASE_URL`, `RELAY_PUBLIC_IP`, `RELAY_TLS_DIRECTORY` for the optional
+   deployment contract. No device auth credential is supplied by environment.
+6. Monitor `/livez` (process), `/readyz` (listener + trusted authentication), and
+   `/metrics`: ready, active flows, accepted/denied/auth rejects, bytes, telemetry
+   loss, policy degradation, oversized UDP drops. Alert on ready/listener outage
+   only after rollout is expected; policy degradation and telemetry loss are
+   distinct. Use explicit optional Operations `relay` log capture with the Relay
+   Compose file present in the configured invocation; absence from an unactivated
+   fleet is not a failed mandatory host service.
+7. Leave fleet disabled, enable one device, and run the matrix below. Progress to
+   further canaries/fleet only on evidence. A flag alone never opens today's gate.
 
 ## Physical iPad acceptance matrix
 
@@ -259,16 +225,16 @@ for each row, on both a 26+ strict device and an iPadOS 18 weaker device where a
 | --- | --- | --- |
 | OS | 26+ toggle hidden/disabled; 18 toggle remains user-controlled | NOT RUN |
 | Upgrade | pre-26 → 26 DeviceInformation triggers automatic strict replacement | NOT RUN |
-| Networks | normal Wi-Fi; different Wi-Fi; hotspot; captive portal | NOT RUN |
+| Networks | school Wi-Fi; home/different Wi-Fi; hotspot; captive portal | NOT RUN |
 | Lifecycle | sleep/wake; reboot; prolonged idle; reconnect | NOT RUN |
 | Addressing | IPv4; IPv6; authoritative hostname; direct-IP TCP and UDP | NOT RUN |
-| Transports | QUIC/HTTP3; long-lived TCP; UDP; UDP 443 blocked → full HTTP/2 fallback | NOT RUN |
+| Transports | QUIC/HTTP3; long-lived TCP; UDP; UDP 443 blocked → accepted H3-only limitation; disable canary and recover | NOT RUN |
 | Accounting | streaming/messaging over 45 minutes produces periodic byte buckets | NOT RUN |
 | VPN bypass | WireGuard; Proton VPN; Cloudflare WARP; IKEv2; OpenVPN where available | NOT RUN |
 | Other bypass | custom/secure DNS; pre-26 toggle; attempt to remove management | NOT RUN |
 | Override | disable one iPadOS 18 device; re-enable; other devices unchanged | NOT RUN |
 | Policy | teacher/developer precedence; student scope; current schedules/temporary policy | NOT RUN |
-| Outages | policy backend; telemetry/Core/DB; Relay process/host; revoke/rotate credential | NOT RUN |
+| Outages | policy backend; telemetry/Core/DB; Relay process/host; revocation/identity rotation after adapter selection | NOT RUN |
 | Broken Relay recovery | APNs delivery; MDM work; Vidi root/subdomains reachable directly | NOT RUN |
 | Broken Relay removal | receive RemoveProfile/reconciliation; captive detection works sufficiently to recover | NOT RUN |
 
@@ -277,29 +243,34 @@ the user Relay toggle. Eligible traffic coverage, interactions with VPNs, direct
 handling, exclusion recovery and custom DNS must be measured; none is claimed
 bypass-proof or physically accepted by this branch.
 
-## Rollback/removal
+## Exact rollback/removal path
 
-This branch never installs Relay. Stop the standalone audit monitor with the
-Compose `down` command above. Reverting these commits needs no data migration and
-does not alter enrollment or iDNS v2. There are no issued credentials to revoke.
+No device has been installed by this branch. Stopping a local monitor is safe.
+After eventual approved activation:
 
-For a later enabled implementation, rollback order must be:
+1. Set the affected device override to `disabled` through Device Detail or the
+   developer PUT endpoint. Keep the service running for other devices. Fleet
+   `fleet_enabled=false` disables **inherit** devices; explicitly enabled canaries
+   must also be disabled individually.
+2. Core reconciles only `RemoveProfile(Identifier=com.vidi.ios.relay)`, deduplicated
+   with pending Relay work. If ProfileList is stale it requests fresh inventory.
+   The stable direct exclusions let APNs/MDM deliver recovery while Relay is broken.
+3. Verify the RemoveProfile acknowledgement **and** subsequent fresh ProfileList
+   absence. Offline devices remain pending. Never remove/reinstall the bootstrap.
+4. Once all intended profiles are absent, revoke their selected Relay identities
+   according to the future adapter's reviewed lifecycle. Drain/stop the service
+   only when outstanding devices have a verified recovery path.
+5. Application rollback should leave additive tables in place while devices are
+   being removed. Alembic downgrade drops Relay aggregate/receipt/state tables and
+   its settings and Relay Blackbox events; it does not touch iDNS/device enrollment.
+   Back up aggregate data if retention is needed. No downgrade runs automatically.
 
-1. Stop new installs; set per-device override to disabled (or developer fleet
-   disable baseline), while keeping Relay operational for already installed devices.
-2. Reconcile trusted `RemoveProfile` with `Identifier=com.vidi.ios.relay` over the
-   direct MDM escape path. Remove only that managed profile, never the bootstrap.
-3. Confirm absence with fresh ProfileList, allowing for offline devices; cancel
-   superseded queued installs so an old command cannot re-install Relay afterward.
-4. Revoke credentials and drain active flows after removal confirmation; retain
-   the service for outstanding/offline devices until removal can be verified.
-5. Only then retire listeners/DNS/certificates if appropriate. Keep iDNS v2 active
-   throughout and preserve DNS logs. No production rollback is executed here.
+Future identity delivery must also fence/cancel superseded queued installs before
+activation. Today every install is rejected before either command store, so no
+secret-bearing queued Relay install can survive a rollback.
 
 ## Verification
 
-See [the verification record](ios-network-relay-verification.md) for actual commands,
-results and skipped cases. Before feature completion, add all auth/revocation,
-plaintext-persistence, canonical policy parity, fail-open/LKG, direct-IP,
-long-lived accounting, replay, overload, role/ownership, Alerts v2, Blackbox and
-retention/migration tests. These are completion criteria, not passed tests.
+See [verification record](ios-network-relay-verification.md) for executed checks,
+limits and remaining physical/authentication acceptance. Automated loopback tests
+are not evidence of Apple identity delivery or unsupervised bypass resistance.

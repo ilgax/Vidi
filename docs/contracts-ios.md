@@ -2,15 +2,25 @@
 
 Stable identifiers are retained for code and regression-test references. Feature guides provide operational detail.
 
-## Network Relay groundwork (rollout blocked)
+## Network Relay v1 (authentication-gated)
 
-Relay candidates use a separate `com.vidi.ios.relay` profile. They never change the
-manual MDM/identity/iDNS v2 bootstrap. Core rejects Relay InstallProfile before
-Vidi persistence and NanoMDM delivery while the transport and sensitive-command
-storage contracts remain unmet. Trusted RemoveProfile remains permitted.
-The OS/configuration fingerprint and ProfileList planner are candidate contracts;
-automatic reconciliation, runtime controls and forwarding are not implemented.
-See [the Relay status and completion contracts](ios-network-relay.md).
+Relay uses a separate `com.vidi.ios.relay` profile and leaves the manual
+MDM/identity/iDNS v2 bootstrap intact. V1 is H3/QUIC/MASQUE TCP + UDP;
+H2 fallback is deferred, not a blocker. Whole-device matching excludes only the
+mandatory management domains and validated developer additions.
+
+Core's trusted registry fingerprints per-device OS/override/runtime configuration,
+reconciles ProfileList presence and independently removes disabled profiles. Real
+installation remains blocked before both Vidi and NanoMDM persistence pending
+Apple's cross-profile identity answer and a verified auth/profile adapter. There
+is no permanent bearer workaround. Teachers cannot weaken developer controls.
+
+Relay shares canonical DNS policy evaluation, uses last-known-good snapshots and
+fails open when policy is unavailable. Bounded replay-safe minute aggregates power
+Network Activity without combining DNS queries with connections. DNS logs remain.
+Absence uses independent fresh evidence and conservative 6h/18h windows. Profile
+presence never proves traffic health. All physical-iPad acceptance is NOT RUN.
+See [architecture, authentication gate and rollback](ios-network-relay.md).
 
 ## Existing iOS contracts
 

@@ -1,37 +1,36 @@
-# Relay groundwork verification
+# Relay v1 continuation verification
 
-Local verification on 2026-09-16 (Europe/Istanbul), based on `origin/master`
-`3bdab59`. This record covers the **blocked groundwork**, not a completed Relay
-feature. All physical-iPad acceptance remains NOT RUN. No production changes were
-made. PostgreSQL ran in a task-owned, ephemeral container on loopback port 15545.
+Local checks on 2026-09-16, on existing `feat/ios-network-relay` / draft PR #46.
+This supersedes the first-pass transport audit. **Production authentication remains
+unconfigured; all physical-iPad acceptance is NOT RUN.** No deployment, DNS changes,
+real MDM profile installation or merge was performed.
 
-## Passing checks
+## Executed checks
 
-| Check | Actual result |
+| Check | Result |
 | --- | --- |
-| Core `go test ./...` | 9 packages passed |
-| Core `VIDI_TEST_POSTGRES_URL=… go test -tags=integration ./...` | 9 packages passed, including existing MDM, iDNS v2 and incident transactions |
-| Core new profile/config package `go test -race ./internal/relayconfig` | Passed |
-| Core final command-boundary tests `go test ./internal/api -run TestRelay` | Passed; rejected before database/network access |
-| Additional Core opt-in fixtures | `TestScreenTimeHistoryPostgres`, `TestPoolBudgetPostgres`, `TestIncidentsPostgresOperationsProjectionContract` passed with all required local fixture variables |
-| DNS `go test ./...` | 3 packages passed |
-| DNS `go test -tags=integration -run '^TestURLCredentialPostgres$' .` | Passed against isolated PostgreSQL |
-| Relay `go test -race ./...` | 2 packages passed, including real local HTTP/3 UDP echo and the pinned HTTP/2 incompatibility contract |
-| Admin `pytest tests -q` with PostgreSQL and compiled `VIDI_TRANSFER_CORE_PROBE` | 466 passed |
-| Dashboard `npm run build` | 375 tests passed; service-worker syntax, Vue/TypeScript checking and production build passed |
-| Operations `pytest services/operations/tests -q` | 468 passed, 9 existing opt-in/host-dependent cases skipped |
-| Deployment/proxy/release selection below | 90 passed, including live local nginx DNS TLS/redaction contract |
-| New standalone Compose contracts | 3 passed; also included in the 90-test selection |
-| Core, DNS and Relay golangci-lint | 0 issues in each module |
-| Core and Relay `go vet ./...` | Passed |
-| Admin Ruff and mypy | Passed; mypy checked 65 source files |
-| Changed Python Ruff formatting/lint, Go formatting, actionlint, `git diff --check` | Passed |
-| Relay Dockerfile | Local image built successfully; no image push |
-| Local monitor container | `/livez` 200, `/readyz` 503, `/metrics` readiness 0; unknown path 404 with no reflection |
-| Local image activation attempt | `RELAY_ENABLED=true` refused startup with exit 1 and a static credential-free diagnostic |
-| Container healthcheck | `/relay --healthcheck` passed |
+| Core `go test ./...` and `go test -race ./...` | All 9 packages passed |
+| Core `go test -tags=integration ./...` with PostgreSQL and Operations projection fixture | All 9 packages passed; existing enrollment, iDNS, policy, ownership/transfer and Alerts coverage included |
+| Core integration/race `-run '^TestRelay'` | Passed: desired-state persistence, OS upgrade hash/outdated detection, gated installs, concurrent removal dedup, runtime APIs, owner/role boundaries |
+| Core extra opt-in PostgreSQL fixtures | Pool budget/idle cleanup and screen-time history passed |
+| DNS unit/race suites | All three existing test packages passed; shared policy package builds |
+| DNS PostgreSQL URL credential test | Passed; iDNS v2 authentication unchanged |
+| Relay `go test -race ./... -count=2` with PostgreSQL | All 6 packages passed: actual H3 TCP/CONNECT-UDP IPv4/IPv6 loopback, cancellation/cleanup, policy denial, quotas, auth gate/redaction, LKG/fail-open, periodic accounting, full queues, SQL priority/ownership, replay conflicts, retention |
+| Admin full pytest with PostgreSQL and compiled Core transfer probe | **467 passed** |
+| Dashboard `npm run build` | **380 tests passed**; service-worker syntax, Vue/TypeScript check and production build passed |
+| Operations full pytest | **469 passed, 9 pre-existing opt-in/host cases skipped** |
+| Deployment/security/proxy/release selection below | **91 passed**, including local nginx iDNS TLS/redaction contracts |
+| Core / DNS / Relay golangci-lint | 0 issues each |
+| Core / DNS / Relay vet; Relay build | Passed; local build disables VCS stamping, container builds normally |
+| Python Ruff / changed-file formatting / Admin mypy | Passed; mypy checked 66 source files |
+| Go formatting, actionlint, `git diff --check` | Passed |
+| Final Relay Docker image | Built locally with the verified canonical DNS category dataset; not pushed/deployed |
+| Disposable container smoke | `/livez` 200, `/readyz` 503, `/metrics` ready 0, unknown request 404 without reflection, healthcheck passed |
+| Activation bypass attempt | `RELAY_ENABLED=true` exits 1 with `apple_identity_delivery_unresolved` |
 
-The deployment selection was:
+PostgreSQL used an isolated task-owned container on loopback port 15545. Network
+tests used authorized loopback sockets. No real Apple device or management server
+was contacted by the tests.
 
 ```sh
 pytest scripts/tests/test_relay_contract.py \
@@ -42,37 +41,36 @@ pytest scripts/tests/test_relay_contract.py \
   scripts/tests/test_systemd_units.py -q
 ```
 
-The initial Admin run reported eight skipped transfer-probe cases and one failed
-workflow assertion that assumed exactly two race-test steps. The assertion now
-checks Relay's additional mandatory step; the final full run used the compiled
-Core probe and passed all 466 tests. The initial Operations package fixture failed
-under the shell's restrictive umask; the complete rerun with `umask 022` passed.
-The initial network tests could not bind sockets inside the sandbox; final network
-runs used authorized local fixtures. The first QUIC fixture lacked explicit ALPN
-on both client/server; that fixture was corrected and the final race run passed.
+The Alembic test executes upgrade → downgrade → upgrade, preserves bootstrap DNS
+configuration, verifies initial fleet disablement, rejects secret-bearing Blackbox
+metadata and reads a safe Relay event through the Blackbox API. Replay tests use
+concurrent duplicate deliveries and reject changed content under the same UUID.
 
-## Scope and limitations
+A race run caught an unsynchronized buffer in the **test log capture**; the capture
+now uses a mutex and the final repeated race run passed. Two old proxy assertions
+needed the new Core Relay route added; the complete final Admin rerun passed.
 
-- Profile/reconciliation tests verify a pure candidate planner. They do **not**
-  establish that production desired-profile reconciliation installs, upgrades or
-  removes Relay; that adapter is deliberately unwired.
-- The HTTP/2 test records a precise library incompatibility. It is **not** a
-  successful HTTP/2 UDP transport test. No public forwarding endpoint exists.
-- No Relay credential issuance, verifier storage, rotation/revocation service,
-  canonical policy integration, fail-open behavior, telemetry, runtime API,
-  teacher Network Activity, Alerts v2 or device Blackbox integration was implemented.
-  Therefore none of those feature-specific tests is claimed passed.
-- No database migration was added. Existing migration/lifecycle tests ran as part
-  of the Core/Admin regressions; there is no Relay migration to replay.
-- Core's cross-service application acceptance runs via the Admin probe. Additional
-  environment-gated pool/history/Operations-projection fixtures also passed above.
-- Operations' nine pre-existing opt-in/host acceptance skips remain; no physical
-  host install, production deployment, public TLS or public DNS test is claimed.
-- Manual live-server enrollment/iOS/IP scripts are not pytest suites. They were
-  excluded after a collection attempt encountered their CLI argument parser.
-  Automated Core/Admin enrollment and iDNS tests passed; no live-server smoke test
-  or physical enrollment is claimed.
-- Dashboard used the existing local node_modules installation from the iDNS v2
-  worktree. No dependency or lockfile changes were made.
+## Limits of this evidence
 
-See [architecture and the complete remaining acceptance contract](ios-network-relay.md).
+- H3 tests use a test identity adapter. They do not prove Apple's identity delivery,
+  production certificate authentication/revocation/rotation, or iPad compatibility.
+- Missing/outdated installs are planned and reported but blocked at every delivery
+  boundary. The production identity/profile builder awaits Apple's answer. No
+  production authentication completeness is claimed.
+- HTTP/2 fallback is intentionally deferred, not a failed release requirement.
+- The UDP bridge adds sockets/copies. Fleet throughput, real path MTU, VPN
+  interactions and UDP/443-blocked networks require physical acceptance and sizing.
+- Public TLS renewal, production alert provisioning and host routing remain
+  deployment prerequisites. Optional Operations logs and service metrics exist.
+- Telemetry is bounded best effort. Overload, exhausted retries and crashes can
+  lose data. Retention runs in the Relay backend worker; downtime can postpone it.
+  The UI explicitly identifies truncated 2,000-group activity windows.
+- An idle open socket does not renew activity evidence. Absence incidents remain
+  suppressed while authentication is gated, and use conservative evidence after
+  activation.
+- Operations' nine opt-in host checks and manual live enrollment/IP scripts are
+  not claimed run. Existing automated Core/Admin enrollment tests did run.
+- Dashboard used the existing local dependency installation; no frontend lockfile
+  or dependency changes were needed.
+
+See [architecture, identity decision, rollback and NOT RUN iPad matrix](ios-network-relay.md).

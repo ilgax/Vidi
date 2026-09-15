@@ -14,7 +14,7 @@ diaries are kept in Git history rather than maintained as separate guides.
 | [Temporary app access](android-app-access.md) | Student requests, teacher decisions, grants and online enforcement |
 | [Android VPN resilience](android-vpn-resilience-v2.md) | Recovery architecture, DNS fallback and tablet acceptance |
 | [iOS MDM architecture](ios-client.md) | Profile enrollment, MDM commands and repair |
-| [iOS Network Relay groundwork](ios-network-relay.md) | Blocked rollout, protocol/storage blockers and required acceptance |
+| [iOS Network Relay v1](ios-network-relay.md) | H3 dataplane, authentication gate, canary rollout and acceptance |
 | [iOS app compliance](ios-app-compliance.md) | Detection, scheduling, rollout and automated/real-device verification |
 
 ## Behavior and contracts
