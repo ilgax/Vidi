@@ -50,3 +50,8 @@ The chain confirms only inspectable durable evidence. Proxy arrival, DNS authent
 6. Open **Operations → Logs**, sign in to the existing independent console, and run the prefilled read-only search. Choose service, time, severity, device, text, request, message, or command filters. Live tail retains the existing 30-second refresh and 10-minute limit.
 
 The local preview (`node scripts/preview-console.mjs`, under `dashboard`) includes explicit sample Blackbox data. Search, incident evidence, failed/unknown stages and related log links were browser-checked at desktop width and 390 px. Production device enrollment, production log retrieval and physical Android/iOS behavior were not exercised locally.
+
+
+## DNS v2 evidence
+
+V2 uses credential issuance and sampled authentication timestamps, and labels its auth mode `url_credential_v2`. Legacy profiles retain certificate evidence as `mtls_legacy`. No secrets, hashes or nonces appear. Unknown proxy/processing/delivery stages require Operations logs; they are never inferred from enrollment. See [DNS v2 architecture and rollout](dns-v2.md).

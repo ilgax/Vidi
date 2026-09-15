@@ -23,10 +23,13 @@ manual steps required to verify a first real-device enrollment.
 ## Supported Apple client OS
 
 Vidi supports **iOS 16 or newer** and **iPadOS 16 or newer** for this
-server-driven enrollment design. The floor is required by the managed
-encrypted-DNS identity bootstrap using `DNSSettings.PayloadCertificateUUID`;
-iOS/iPadOS 15 is not supported, and no legacy authentication path is
-maintained.
+server-driven enrollment design. This supported-client policy remains unchanged.
+DNS v2 no longer depends on `PayloadCertificateUUID`; the former DNS identity
+requirement is not the reason for the current support floor. Existing legacy
+DNS certificate authentication remains supported during migration.
+
+See [DNS v2 architecture and rollout](dns-v2.md) for the activation gate,
+credential lifecycle, captive-portal behavior, and migration acceptance checks.
 
 ## 1. Which profile is manually installed
 
@@ -38,10 +41,9 @@ from `GET /api/mdm/profile/{token}`. It contains:
   `Topic=<MDM_PUSH_TOPIC>`; `SignMessage` is intentionally **omitted**
   because NanoMDM authenticates with the `-cert-header` X-Ssl-Client-Cert
   flow),
-- `com.apple.dnsSettings.managed` — Vidi's managed DoH configuration
-  (DNSProtocol HTTPS, `ServerURL=https://mdm.example.com/dns-query`, and
-  `PayloadCertificateUUID` referencing the same PKCS#12 payload; it has no
-  custom `ServerName`, `HTTPExtraHeaders`, or device token),
+- `com.apple.dnsSettings.managed` — HTTPS DNS using the dedicated
+  `DNS_PUBLIC_URL` plus `/dns-query/{device_id}/{secret}`, with one captive-aware
+  Connect rule and no DNS certificate reference or hardcoded server addresses,
 - `com.apple.security.pkcs12` — the Vidi device identity (a PKCS#12 with a
   per-device client certificate signed by the Vidi CA).
 
@@ -61,11 +63,11 @@ restrictions) goes into the bootstrap profile.
 `ProhibitDisablement` is **not** set anywhere — it requires supervision and
 Vidi supports ordinary unsupervised profile-based Device Enrollment only.
 
-The production `mdm.example.com/dns-query` route forwards verified client
-certificate material to DNS. DNS authorizes the certificate Common Name as the
-device UUID and also retains the existing signed `X-Device-ID` path for Android
-clients. It accepts both RFC 8484 POST `application/dns-message` and GET
-`?dns=<base64url-without-padding>` requests.
+DNS v2 uses ordinary HTTPS on the DNS hostname with a device-scoped credential.
+The legacy `mdm.example.com/dns-query` route continues to forward verified client
+certificate material for already enrolled devices. Android retains its signed
+`X-Device-ID` path. Both GET and POST DoH remain supported. MDM certificate
+behavior and the identity payload are unchanged.
 
 ## 2. MDM-managed profiles
 
