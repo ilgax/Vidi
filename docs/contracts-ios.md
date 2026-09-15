@@ -52,7 +52,7 @@ V237: A command result must match the tracked command's opaque NanoMDM enrollmen
 
 V241: NanoMDM v0.9.0 remains pinned and its management contract is verified as PUT raw-plist enqueue, Base64 raw webhook payload, nested `ids.id`/enrollment identity, APNs push behavior, and `NotNow` retry semantics; no POST enqueue fallback exists.
 
-V251: The server-driven iOS/iPadOS enrollment contract supports only iOS 16+ and iPadOS 16+ because managed encrypted-DNS identity bootstrap uses `DNSSettings.PayloadCertificateUUID`; documentation and contracts must not claim iOS/iPadOS 15 support or a legacy authentication path.
+V251: The supported client policy remains iOS/iPadOS 16+. DNS v2 has no PayloadCertificateUUID dependency; MDM retains the PKCS#12 identity. Legacy DNS mTLS remains supported during migration. New v2 enrollments use dedicated-host HTTPS URL credentials and captive-aware Connect, without ServerAddresses.
 
 V262: iOS DeviceInformation resolves `appleHardwareModels` from Apple `ProductName`; known mappings win, unknown non-generic ProductName is preserved, useful ModelName/generic fallbacks are ordered deterministically, and retail `Model` is last resort only.
 

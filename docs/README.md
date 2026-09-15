@@ -55,3 +55,5 @@ Data provenance is documented beside the
 [Developer dashboard operations plan](dev-operations-plan.md): scope and acceptance
 criteria for operating and recovering Vidi without routine server logins. It records
 the implemented checkpoints and remaining work before production readiness.
+
+- [Vidi DNS v2 architecture, security and rollout](dns-v2.md)

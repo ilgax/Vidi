@@ -29,6 +29,8 @@ async def get_ios_dns_default(
     teacher: Annotated[User, Depends(require_teacher)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[dict]:
+    if teacher.role != "dev":
+        raise HTTPException(403, "DNS diagnostics require developer access")
     return DataResponse(data=configuration_response(await current_ios_dns(session)))
 
 
@@ -44,12 +46,18 @@ async def create_token(
     teacher: Annotated[User, Depends(require_teacher)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[EnrollmentTokenRead]:
+    if body.ios_dns_config is not None and teacher.role != "dev":
+        raise HTTPException(403, "DNS overrides require developer access")
     await _get_owned_student(body.student_id, teacher, session)
 
     dns_snapshot = None
     dns_source = None
     if body.target_platform == "ios":
-        config = body.ios_dns_config if body.ios_dns_config is not None else await current_ios_dns(session)
+        config = (
+            body.ios_dns_config
+            if body.ios_dns_config is not None
+            else await current_ios_dns(session)
+        )
         dns_snapshot = snapshot_ios_dns(config).model_dump(mode="json")
         dns_source = "custom" if body.ios_dns_config is not None else "default"
 
@@ -61,8 +69,7 @@ async def create_token(
         student_id=body.student_id,
         created_by=teacher.id,
         created_at=datetime.now(UTC),
-        expires_at=datetime.now(UTC)
-        + timedelta(minutes=body.expires_in_minutes),
+        expires_at=datetime.now(UTC) + timedelta(minutes=body.expires_in_minutes),
     )
     session.add(token)
     await session.commit()
@@ -79,8 +86,12 @@ async def create_token(
         action="token.created",
         target_type="enrollment_token",
         target_id=str(token.id),
-        details={"student_id": str(body.student_id), "target_platform": body.target_platform,
-                 "ios_dns_source": dns_source, "ios_dns_config": dns_snapshot},
+        details={
+            "student_id": str(body.student_id),
+            "target_platform": body.target_platform,
+            "ios_dns_source": dns_source,
+            "ios_dns_config": dns_snapshot,
+        },
     )
     return DataResponse(data=EnrollmentTokenRead.model_validate(token))
 

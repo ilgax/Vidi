@@ -92,6 +92,8 @@ def prepare_issue(client, mock_session, teacher_id, student_id, config=None):
 def test_token_snapshot(client, mock_session, teacher_id, student_id, platform, custom):
     config = IOSDNSConfig(server_addresses=None, on_demand_action=None)
     prepare_issue(client, mock_session, teacher_id, student_id, config)
+    if custom:
+        set_auth_override(client, mock_session, make_user(teacher_id, "dev"))
     body = {"student_id": str(student_id), "target_platform": platform}
     if custom:
         body["ios_dns_config"] = IOSDNSConfig(allow_failover=False).model_dump()
@@ -169,7 +171,7 @@ def test_malformed_global_default_is_never_saved(client, mock_session, teacher_i
 
 
 def test_default_read_and_corrupt_storage_fail_closed(client, mock_session, teacher_id):
-    set_auth_override(client, mock_session, make_user(teacher_id))
+    set_auth_override(client, mock_session, make_user(teacher_id, "dev"))
     config = IOSDNSConfig().model_dump()
     mock_session.execute = AsyncMock(
         return_value=MockScalarResult(

@@ -20,7 +20,7 @@ func RecordBlackbox(ctx context.Context, device uuid.UUID, category, kind, sever
 	if device == uuid.Nil {
 		return
 	}
-	payload, err := json.Marshal(metadata)
+	payload, err := json.Marshal(safeIncidentEvidence(metadata))
 	if err == nil {
 		_, err = db.Pool.Exec(ctx, `INSERT INTO device_blackbox_events(device_id,student_id,service,category,event_type,severity,metadata) VALUES($1,COALESCE((SELECT student_id FROM devices WHERE id=$1),(SELECT student_id FROM enrollment_tokens WHERE pre_device_id=$1 ORDER BY created_at DESC LIMIT 1)),'core',$2,$3,$4,$5)`, device, category, kind, severity, payload)
 	}
@@ -53,7 +53,7 @@ func safeIncidentEvidence(value any) any {
 		out := map[string]any{}
 		for key, item := range v {
 			lower := strings.ToLower(key)
-			if strings.Contains(lower, "password") || strings.Contains(lower, "secret") || strings.Contains(lower, "authorization") || strings.Contains(lower, "private_key") || strings.Contains(lower, "api_key") || strings.Contains(lower, "certificate") || strings.Contains(lower, "p12") || (strings.Contains(lower, "token") && !strings.HasSuffix(lower, "_id")) {
+			if strings.Contains(lower, "credential") || strings.Contains(lower, "password") || strings.Contains(lower, "secret") || strings.Contains(lower, "authorization") || strings.Contains(lower, "private_key") || strings.Contains(lower, "api_key") || strings.Contains(lower, "certificate") || strings.Contains(lower, "p12") || (strings.Contains(lower, "token") && !strings.HasSuffix(lower, "_id")) {
 				continue
 			}
 			out[key] = safeIncidentEvidence(item)
@@ -66,6 +66,9 @@ func safeIncidentEvidence(value any) any {
 		}
 		return out
 	case string:
+		if strings.Contains(strings.ToLower(v), "/dns-query/") {
+			return "[redacted DNS URL]"
+		}
 		if strings.Contains(v, "-----BEGIN") || strings.HasPrefix(v, "Bearer ") {
 			return "[redacted]"
 		}

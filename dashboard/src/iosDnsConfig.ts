@@ -1,4 +1,6 @@
 export interface IOSDNSConfig {
+  auth_mode?: 'mtls_legacy' | 'url_credential_v2'
+  url_string_probe?: 'http://captive.apple.com/hotspot-detect.html' | null
   payload_scope: 'System'
   dns_protocol: 'HTTPS'
   include_server_url: boolean
@@ -36,16 +38,18 @@ export function dnsPreview(config: IOSDNSConfig, serverURL: string): string {
   const string = (s: string) => `<string>${esc(s)}</string>`
   const array = (values: string[]) => `<array>${values.map(string).join('')}</array>`
   const dns = [pair('DNSProtocol', string(config.dns_protocol))]
-  if (config.include_server_url) dns.push(pair('ServerURL', string(serverURL)))
+  if (config.include_server_url) dns.push(pair('ServerURL', string(serverURL + (config.auth_mode === 'url_credential_v2' ? '/{device_id}/[REDACTED]' : ''))))
   if (config.server_addresses !== null) dns.push(pair('ServerAddresses', array(config.server_addresses)))
   if (config.include_identity) dns.push(pair('PayloadCertificateUUID', string('GENERATED-VIDI-IDENTITY-UUID')))
   if (config.supplemental_match_domains !== null) dns.push(pair('SupplementalMatchDomains', array(config.supplemental_match_domains)))
   if (config.allow_failover !== null) dns.push(pair('AllowFailover', `<${config.allow_failover}/>`))
-  const rules = config.on_demand_action === null ? '' : `\n${pair('OnDemandRules', '<array><dict>' + pair('Action', string(config.on_demand_action)) + '</dict></array>')}`
+  const rules = config.on_demand_action === null ? '' : `\n${pair('OnDemandRules', '<array><dict>' + pair('Action', string(config.on_demand_action)) + (config.url_string_probe ? pair('URLStringProbe', string(config.url_string_probe)) : '') + '</dict></array>')}`
   return `<dict>\n${pair('PayloadType', string('com.apple.dnsSettings.managed'))}\n<key>DNSSettings</key>\n<dict>\n${dns.join('\n')}\n</dict>${rules}\n</dict>`
 }
 
 export const dnsCopy = (locale: string) => locale === 'tr' ? {
+  experimental: 'Eski / deneysel seçenekler: sertifika bağlantısı, sunucu adresleri ve koşulsuz Connect. DNS v2, URL kimlik bilgisi ve giriş portalı denetimi kullanır.',
+  captive: 'Giriş portalı uyumluluğu (URLStringProbe)',
   action: 'Eylem', android: 'Android', ios: 'iPad / iPhone',
   title: 'iOS DNS yükü', platform: 'Cihaz türü', enroll: 'Cihaz kaydet', default: 'Varsayılan yapılandırma', custom: 'Özel', legacy: 'Eski token (Android / iOS)',
   customize: 'DNS yükünü özelleştir', reset: 'Varsayılana sıfırla', include: 'Dahil et', identity: 'Vidi kimliğini dahil et',
@@ -59,6 +63,8 @@ export const dnsCopy = (locale: string) => locale === 'tr' ? {
   help: 'Değişiklikler yalnızca yeni tokenları etkiler. Mevcut tokenlar ve cihazlar kendi yapılandırmalarını korur.',
   list: 'Virgülle ayrılmış liste', defaultHelp: 'Oluşturma anındaki varsayılan yapılandırma tokena kaydedilir.',
 } : {
+  experimental: 'Legacy / experimental: certificate linkage, server addresses, and catch-all Connect. DNS v2 uses URL credentials and a captive portal probe.',
+  captive: 'Captive portal compatibility (URLStringProbe)',
   action: 'Action', android: 'Android', ios: 'iPad / iPhone', title: 'iOS DNS payload', platform: 'Device type', enroll: 'Enroll Device', default: 'Default configuration', custom: 'Custom', legacy: 'Legacy token (Android / iOS)',
   customize: 'Customize DNS payload', reset: 'Reset to default', include: 'Include', identity: 'Include Vidi identity',
   scope: 'Payload Scope', protocol: 'DNS Protocol', preview: 'DNS plist preview',

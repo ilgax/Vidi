@@ -83,6 +83,8 @@ class Settings(BaseSettings):
     # Public URL of the NanoMDM server — embedded into .mobileconfig profiles.
     # Must be reachable by student iPads (i.e. the production domain).
     MDM_SERVER_URL: str = "https://mdm.example.com"
+    DNS_PUBLIC_URL: str = ""
+    IOS_DNS_V2_ENABLED: bool = False
 
     # Shared secret used to authenticate NanoMDM webhook calls.
     # Pass as ?key=<value> on the webhook URL:

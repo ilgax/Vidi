@@ -15,6 +15,10 @@ UUID_PATTERN = re.compile(
 )
 PANEL_PATTERN = re.compile(r"dvc_[0-9a-f]{32}")
 PRIVATE_KEYS = {
+    "dns_credential_hash",
+    "dns_credential_nonce",
+    "dns_credential_created_at",
+    "dns_credential_last_used_at",
     "udid",
     "pre_device_id",
     "push_token",

@@ -249,3 +249,8 @@ A13: Saving Warning Attention preferences never bypasses effective delay, recurr
 A14: Alerts v2 preserves transactional Android switch overflow totals and idempotent acknowledgements. Completed post-cutover intervals project durable, resolved, non-pushing activity with real occurrence/observation times; older history cannot overwrite newer current state.
 A15: Permanent FCM token rejection requires token-specific evidence and conditionally retires only the original registration version. Transient/configuration/payload failures preserve registrations and retry. Terminal undeliverable/no-recipient outcomes are not successful delivery or global provider outages.
 A16: Regression validation compiles all new alert templates and runs the full production build after final edits, plus real PostgreSQL v2 accounting/history/delivery tests and CI checks on the exact pushed revision.
+
+
+## DNS v2 contract
+
+Apple DNS v2 authenticates canonical device ID plus 256-bit URL credential using hash-only verification and an uncached active-device check. Android signed tokens and legacy iOS certificate auth remain supported. See [DNS v2 architecture and rollout](dns-v2.md).

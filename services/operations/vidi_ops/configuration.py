@@ -26,7 +26,12 @@ FIELDS = {
     "NANOMDM_DB_MAX_CONNS": ("integer", 1, 20, "NanoMDM connections"),
     # Authentication retains a seven-day minimum for legacy short settings.
     # Offer only effective values, with a bounded thirty-day operator choice.
-    "ACCESS_TOKEN_EXPIRE_MINUTES": ("integer", 10080, 43200, "Session duration in minutes"),
+    "ACCESS_TOKEN_EXPIRE_MINUTES": (
+        "integer",
+        10080,
+        43200,
+        "Session duration in minutes",
+    ),
     "RP_NAME": ("label", 1, 80, "Passkey display name"),
     "DNS_UPSTREAM": ("doh_url", 0, 0, "Upstream DNS-over-HTTPS resolver"),
     "SCHOOL_TIMEZONE": ("timezone", 0, 0, "School timezone"),
@@ -46,6 +51,18 @@ FIELDS = {
         "DNS pre-authentication requests per second",
     ),
     "DNS_PREAUTH_RATE_LIMIT_BURST": ("decimal", 1, 200, "DNS pre-authentication burst"),
+    "DNS_V2_PREDB_RATE_LIMIT_RATE": (
+        "decimal",
+        100,
+        10000,
+        "DNS v2 requests per second per source before database access",
+    ),
+    "DNS_V2_PREDB_RATE_LIMIT_BURST": (
+        "decimal",
+        1000,
+        20000,
+        "DNS v2 shared-NAT source burst before database access",
+    ),
     "MAX_WS_CONNS_PER_TEACHER": ("integer", 1, 50, "WebSocket connections per teacher"),
     "SENTRY_TRACES_SAMPLE_RATE": ("decimal", 0, 1, "Tracing sample rate"),
     "SENTRY_ENVIRONMENT": ("identifier", 0, 0, "Error reporting environment"),
@@ -58,17 +75,24 @@ def validate_changes(changes):
     result = {}
     for key, value in changes.items():
         kind, minimum, maximum, _ = FIELDS[key]
-        if (
-            not isinstance(value, str)
-            or len(value) > (256 if kind == "doh_url" else 100)
+        if not isinstance(value, str) or len(value) > (
+            256 if kind == "doh_url" else 100
         ):
             raise ValueError("Invalid setting value")
         if kind == "label":
             if not 1 <= len(value) <= 80 or public_value("label", value) is None:
-                raise ValueError("Use a display name of 1 to 80 letters, numbers, spaces, periods, hyphens or underscores")
+                raise ValueError(
+                    "Use a display name of 1 to 80 letters, numbers, spaces, periods, hyphens or underscores"
+                )
         elif kind == "doh_url":
-            if public_value("url", value) is None or urlsplit(value).scheme != "https" or not re.fullmatch(r"https://[A-Za-z0-9._:/-]+", value):
-                raise ValueError("Use an HTTPS resolver URL without credentials, query parameters or fragments")
+            if (
+                public_value("url", value) is None
+                or urlsplit(value).scheme != "https"
+                or not re.fullmatch(r"https://[A-Za-z0-9._:/-]+", value)
+            ):
+                raise ValueError(
+                    "Use an HTTPS resolver URL without credentials, query parameters or fragments"
+                )
         elif not re.fullmatch(r"[A-Za-z0-9_+./-]+", value):
             raise ValueError("Invalid setting value")
         if kind == "integer" and (
@@ -139,7 +163,9 @@ def stage(path: Path, changes):
         if entry is None:
             lines.append(key + "=" + encoded)
         elif entry["status"] in {"duplicate", "unresolved"}:
-            raise ValueError("Ambiguous setting in runtime configuration; restore a known configuration")
+            raise ValueError(
+                "Ambiguous setting in runtime configuration; restore a known configuration"
+            )
         else:
             lines[entry["line"]] = key + "=" + encoded
     return original, ("\n".join(lines) + "\n").encode()

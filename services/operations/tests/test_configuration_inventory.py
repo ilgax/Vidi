@@ -208,9 +208,32 @@ def test_apply_replaces_exported_fields_without_touching_multiline_material(tmp_
     previous = path.read_bytes()
     original, candidate = stage(path, {"ADMIN_DB_POOL_SIZE": "6"})
     assert original == previous
-    assert candidate.decode() == source.replace("export ADMIN_DB_POOL_SIZE = '5' # actual", "ADMIN_DB_POOL_SIZE=6")
-    for source in ["ADMIN_DB_POOL_SIZE=5\nexport ADMIN_DB_POOL_SIZE=6\n", "ADMIN_DB_POOL_SIZE=${POOL_SIZE}\n"]:
+    assert candidate.decode() == source.replace(
+        "export ADMIN_DB_POOL_SIZE = '5' # actual", "ADMIN_DB_POOL_SIZE=6"
+    )
+    for source in [
+        "ADMIN_DB_POOL_SIZE=5\nexport ADMIN_DB_POOL_SIZE=6\n",
+        "ADMIN_DB_POOL_SIZE=${POOL_SIZE}\n",
+    ]:
         path.write_text(source)
         with pytest.raises(ValueError, match="Ambiguous"):
             stage(path, {"ADMIN_DB_POOL_SIZE": "7"})
         assert path.read_text() == source
+
+
+def test_dns_v2_source_limits_have_nat_friendly_deployment_defaults():
+    expected = {
+        "DNS_V2_PREDB_RATE_LIMIT_RATE": "500",
+        "DNS_V2_PREDB_RATE_LIMIT_BURST": "2000",
+    }
+    assert validate_changes(expected) == expected
+    env = (ROOT / "docs/.env.example").read_text()
+    source = (ROOT / "services/dns/url_credential.go").read_text()
+    for key, value in expected.items():
+        assert CATALOG[key].defaults == {"dns": value}
+        assert CATALOG[key].owners == ("dns",)
+        assert f"{key}={value}" in env
+        assert f'envFloat("{key}", {value})' in source
+    for key in expected:
+        with pytest.raises(ValueError):
+            validate_changes({key: "2"})

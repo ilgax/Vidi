@@ -7,6 +7,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    LargeBinary,
     Text,
     func,
     text,
@@ -20,8 +21,21 @@ from app.database import Base
 class Device(Base):
     __tablename__ = "devices"
 
+    # Verifiers and retry nonces never belong in public schemas or ordinary reads.
+    dns_credential_hash: Mapped[bytes | None] = mapped_column(
+        LargeBinary, nullable=True, deferred=True
+    )
+    dns_credential_created_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    dns_credential_last_used_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     # Retained independently of deletable enrollment tokens.
-    ios_dns_config: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    ios_dns_config: Mapped[dict | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),

@@ -190,6 +190,22 @@ func HandleMdmProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if dnsConfig.AuthMode == "url_credential_v2" {
+		secret, credentialErr := reserveDNSCredential(ctx, tokenID, preDeviceID)
+		if credentialErr != nil {
+			slog.Error("DNS credential reservation failed", "device_id", preDeviceID)
+			http.Error(w, "DNS credential is unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if dnsConfig.ServerURL == nil {
+			http.Error(w, "DNS public URL is unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		endpoint := strings.TrimRight(*dnsConfig.ServerURL, "/") + "/" + preDeviceID.String() + "/" + secret
+		dnsConfig.ServerURL = &endpoint
+		RecordBlackbox(ctx, preDeviceID, "enrollment", "dns.credential_issued", "info", map[string]any{"enrollment_token_id": tokenID.String()})
+	}
+
 	// 3. Get student name
 	var studentName string
 	if err := db.Pool.QueryRow(ctx,
@@ -223,6 +239,7 @@ func HandleMdmProfile(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("profile response prepared", "service", "core", "event_type", "profile.prepared", "enrollment_token_id", tokenID, "student_id", studentID, "device_id", preDeviceID)
 
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/x-apple-aspen-config")
 	w.Header().Set("Content-Disposition", `attachment; filename="vidi.mobileconfig"`)
 	w.WriteHeader(http.StatusOK)
@@ -503,10 +520,6 @@ func getProfileStrings(lang string) profileStrings {
 		identityDisplayName: "Device Identity",
 		identityDescription: "Identity certificate for monitoring authentication.",
 	}
-}
-
-func generateProfileXML(preDeviceID uuid.UUID, studentName string, identityP12 []byte, lang string) string {
-	return generateProfileXMLWithDNS(preDeviceID, studentName, identityP12, lang, defaultIOSDNSConfig())
 }
 
 func generateProfileXMLWithDNS(preDeviceID uuid.UUID, studentName string, identityP12 []byte, lang string, config IOSDNSConfig) string {

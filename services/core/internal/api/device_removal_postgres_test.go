@@ -9,9 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"core/internal/db"
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/require"
+
+	"core/internal/db"
 )
 
 func TestRemovalEntryPointsUseIncidentLifecyclePostgres(t *testing.T) {
