@@ -68,6 +68,8 @@ def dns_preview(config: IOSDNSConfig) -> str:
     snapshot = snapshot_ios_dns(config)
     dns: dict = {"DNSProtocol": snapshot.dns_protocol}
     if snapshot.include_server_url:
+        if snapshot.server_url is None:
+            raise HTTPException(503, "Managed DNS infrastructure URL is unavailable")
         dns["ServerURL"] = snapshot.server_url + (
             "/{device_id}/[REDACTED]"
             if snapshot.auth_mode == "url_credential_v2"
@@ -84,7 +86,7 @@ def dns_preview(config: IOSDNSConfig) -> str:
             dns[key] = value
     payload: dict = {"PayloadType": "com.apple.dnsSettings.managed", "DNSSettings": dns}
     if snapshot.on_demand_action is not None:
-        rule = {"Action": snapshot.on_demand_action}
+        rule: dict[str, str] = {"Action": snapshot.on_demand_action}
         if snapshot.url_string_probe is not None:
             rule["URLStringProbe"] = snapshot.url_string_probe
         payload["OnDemandRules"] = [rule]

@@ -182,7 +182,7 @@ containers; it did not connect to or deploy production.
 | Operations `pytest services/operations/tests -q` | 466 passed; 9 opt-in or host-dependent acceptance cases skipped |
 | Deployment/release/proxy scripts selection | 56 passed |
 | Final real-nginx TLS and redaction test | 1 passed; DNS has no CertificateRequest, MDM retains it; malformed paths and upstream errors redact credentials and GET wire data |
-| Formatting/lint | Repository Go formatting and Python Ruff formatting applied; Core/DNS golangci-lint reported 0 issues; Admin Ruff, actionlint and `git diff --check` passed |
+| Formatting/lint | Repository Go formatting and Python Ruff formatting applied; Core/DNS golangci-lint reported 0 issues; Admin Ruff and mypy (65 source files), actionlint and `git diff --check` passed |
 
 Local nginx was Ubuntu 1.24; the live test omits the newer `http2 on` directive
 when testing that version. It exercises the production routing, TLS and log
