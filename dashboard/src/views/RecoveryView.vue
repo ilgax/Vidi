@@ -64,7 +64,7 @@
             </section>
             <ReleaseHistory v-if="tab === 'releases' && host.role === 'production'" :releases="host.observation.releases" />
             <OperationsResources v-if="tab === 'resources'" :key="host.id" :host="host" :now="now" />
-            <OperationsLogs v-if="tab === 'services' && host.capabilities.includes('search_logs')" :key="host.id" :host="host" :can-search="available('search_logs')" :operation="logsOperation" @request="requestAction" />
+            <OperationsLogs v-if="tab === 'logs' && host.capabilities.includes('search_logs')" :key="host.id" :host="host" :can-search="available('search_logs')" :operation="logsOperation" @request="requestAction" />
             <HostMaintenance v-if="tab === 'maintenance' && host.role === 'production'" :data="maintenanceState" :fresh="host.online && now - (host.observation.observed_at ?? 0) >= 0 && now - (host.observation.observed_at ?? 0) <= 120" :can-reboot="available('reboot_host')" :can-restart="available('restart_database')" :can-recover="available('resume_host_maintenance')" :operation="maintenanceOperation" @request="requestAction" />
             <MaintenanceSchedule v-if="tab === 'maintenance' && host.role === 'production'" :key="host.id" :host-id="host.id" :host-name="host.name" :elevated="elevated" :recovery-ready="user.recovery_codes.ready" />
             <SecurityUpdates v-if="tab === 'maintenance' && host.role === 'production'" :operation="securityOperation" :now="now" :online="host.online" :can-inspect="available('security_updates')" :can-refresh="available('refresh_security_updates')" :can-install="available('apply_security_updates') && (!maintenanceState?.current || maintenanceState.current.stage === 'ready') && maintenanceState?.current?.package_cleanup !== 'unavailable' && !maintenanceState?.receipt_unavailable" @request="requestAction" />
@@ -186,14 +186,14 @@ const recoveryMode = ref(false), recoveryCode = ref('')
 const notice = ref<'missing' | {action: string; status: string} | null>(null), unresolvedRequests = ref<SavedOperationRequest[]>([]), journalUnavailable = ref(false)
 const hosts = ref<OperationsHost[]>([]), operations = ref<Operation[]>([]), catalog = ref<Record<string, Capability[]>>({})
 const managerRelease = ref<{release: string; commit: string} | null>(null)
-const hostId = ref(''), tab = ref('overview'), logService = ref('core')
+const hostId = ref(''), tab = ref((new URLSearchParams(window.location.search).get('section') || 'overview').replace(/^recovery$/, 'overview')), logService = ref('core')
 const changes = ref<Record<string, string>>({})
 const newHostName = ref(''), newHostRole = ref('production'), newIdentity = ref<{id: string; token: string} | null>(null)
 const confirmation = ref<HTMLDialogElement>(), pending = ref<SavedOperationRequest | null>(null)
 const reviewedSecurityPackages = ref<SecurityUpdateSnapshot['packages']>([])
 const reviewedPoolBudget = ref<PoolBudgetSnapshot>()
 const host = computed(() => hosts.value.find(value => value.id === hostId.value))
-const sections = computed(() => ['overview', 'resources', 'services', 'database', 'maintenance', 'releases', 'configuration', 'backups', 'history', 'monitoring', 'access'].map(id => ({id, label: id === 'resources' ? (locale.value === 'tr' ? 'Kaynaklar' : 'Resources') : id === 'monitoring' ? (locale.value === 'tr' ? 'İzleme' : 'Monitoring') : (c.value as any)[id]})))
+const sections = computed(() => ['overview', 'logs', 'services', 'maintenance', 'configuration', 'backups', 'resources', 'database', 'releases', 'history', 'monitoring', 'access'].map(id => ({id, label: id === 'logs' ? (locale.value === 'tr' ? 'Günlükler' : 'Logs') : id === 'resources' ? (locale.value === 'tr' ? 'Kaynaklar' : 'Resources') : id === 'monitoring' ? (locale.value === 'tr' ? 'İzleme' : 'Monitoring') : (c.value as any)[id]})))
 const logServices = computed(() => host.value?.role === 'production' ? ['admin', 'core', 'dns', 'mdm', 'proxy', 'postgres'] : host.value?.observation.timers?.map(timer => timer.name) ?? [])
 const visibleActions = computed(() => {
   const actions: Record<string, string[]> = {overview: ['diagnostics'], resources: ['diagnostics'], services: ['reconcile', 'reload_proxy'], database: ['database'], maintenance: ['diagnostics'], releases: ['diagnostics', 'reconcile'], configuration: ['configuration', 'restore_configuration'], backups: ['backup_inventory', 'backup', 'verify_backup']}

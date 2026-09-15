@@ -650,7 +650,7 @@ func sendLogOnce(payload logPayload) logDeliveryResult {
 	err := conn.WriteJSON(payload)
 	writeMu.Unlock()
 	if err != nil {
-		slog.Error("dns stream: write failed", "err", err)
+		slog.Error("dns stream: write failed", "event_type", "dns.delivery_failed", "device_id", payload.DeviceID, "message_id", payload.MessageID, "err", err)
 		_ = conn.Close() // Force reconnect
 		return logDeliveryResult{retryable: true}
 	}
@@ -659,7 +659,7 @@ func sendLogOnce(payload logPayload) logDeliveryResult {
 	case result := <-ackCh:
 		return result
 	case <-time.After(logAckTimeout):
-		slog.Warn("dns stream: acknowledgement timeout", "message_id", payload.MessageID)
+		slog.Warn("dns stream: acknowledgement timeout", "event_type", "dns.acknowledgement_timeout", "device_id", payload.DeviceID, "message_id", payload.MessageID)
 		_ = conn.Close()
 		return logDeliveryResult{retryable: true}
 	}
@@ -683,12 +683,13 @@ func deliverLogWithResultRetry(
 			return
 		}
 		if !result.retryable {
-			slog.Warn("log: permanently rejected, dropping", "message_id", payload.MessageID, "device_id", payload.DeviceID)
+			slog.Warn("log: permanently rejected, dropping", "event_type", "dns.permanent_rejection", "message_id", payload.MessageID, "device_id", payload.DeviceID)
 			return
 		}
 		if isShuttingDown.Load() {
 			return
 		}
+		slog.Warn("DNS delivery retry scheduled", "event_type", "dns.delivery_retry", "device_id", payload.DeviceID, "message_id", payload.MessageID)
 		time.Sleep(retryDelay)
 	}
 }
@@ -1139,11 +1140,25 @@ func verifiedClientCertificateDeviceID(r *http.Request) (string, bool, error) {
 const mtlsRequiredHeader = "X-Vidi-MTLS-Required"
 
 func logDNSAuthFailure(r *http.Request, reason string, deviceID string) {
-	fields := []any{"reason", reason, "remote_addr", r.RemoteAddr}
+	fields := []any{"event_type", "dns.auth_rejected", "request_id", safeDNSRequestID(r), "reason", reason, "remote_addr", r.RemoteAddr}
 	if deviceID != "" {
 		fields = append(fields, "device_id", deviceID)
 	}
 	slog.Warn("DNS authentication rejected", fields...)
+}
+
+func safeDNSRequestID(r *http.Request) string {
+	value := r.Header.Get("X-Request-ID")
+	if len(value) > 128 {
+		return ""
+	}
+	for _, char := range value {
+		if char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || char >= '0' && char <= '9' || strings.ContainsRune("_.:-", char) {
+			continue
+		}
+		return ""
+	}
+	return value
 }
 
 func dnsCertificateFailureReason(err error) string {
@@ -1342,6 +1357,7 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	clientIP := getClientIP(r)
+	slog.Info("DNS request authenticated", "event_type", "dns.authenticated", "device_id", deviceID, "request_id", safeDNSRequestID(r), "method", r.Method)
 
 	body, status, err := readDNSMessage(r)
 	if err != nil {
@@ -1439,7 +1455,7 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 
 	reply, err := forwardUpstream(msg)
 	if err != nil {
-		slog.Error("upstream error", "domain", domain, "err", err)
+		slog.Error("upstream error", "event_type", "dns.upstream_failed", "device_id", deviceID, "request_id", safeDNSRequestID(r), "domain", domain, "err", err)
 		http.Error(w, "upstream error", http.StatusBadGateway)
 		return
 	}
@@ -1474,7 +1490,7 @@ func main() {
 		fmt.Println("vidi-configuration-preflight-v1")
 		return
 	}
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("service", "dns")
 	slog.SetDefault(logger)
 
 	if err := validateSecretKey(os.Getenv("SECRET_KEY")); err != nil {

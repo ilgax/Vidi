@@ -1,6 +1,7 @@
 <template>
   <div class="space-y-5 max-w-3xl">
     <h1 class="page-title">{{ copy.title }}</h1>
+    <OperationsNav />
     <p class="page-description">{{ copy.description }}</p>
     <IOSDNSDefaults />
     <p v-if="loading" role="status">{{ copy.loading }}</p>
@@ -8,7 +9,7 @@
     <section v-else class="surface space-y-4">
       <template v-if="origin">
         <p>{{ copy.ready }}</p>
-        <a :href="origin + '/recovery'" class="btn-primary inline-flex" target="_blank" rel="noopener noreferrer">{{ copy.open }}</a>
+        <a :href="origin + '/recovery?section=' + encodeURIComponent(String($route.query.section || 'overview'))" class="btn-primary inline-flex" target="_blank" rel="noopener noreferrer">{{ copy.open }}</a>
         <p class="text-sm text-slate-500">{{ copy.bookmark }}</p>
       </template>
       <p v-else>{{ copy.unconfigured }}</p>
@@ -20,6 +21,7 @@ import {computed, onMounted, ref} from 'vue'
 import {useI18n} from 'vue-i18n'
 import api from '../api'
 import IOSDNSDefaults from '../components/IOSDNSDefaults.vue'
+import OperationsNav from '../components/OperationsNav.vue'
 const {locale} = useI18n()
 const origin = ref(''), error = ref(''), loading = ref(true)
 const copy = computed(() => locale.value === 'tr' ? {
@@ -34,7 +36,7 @@ const copy = computed(() => locale.value === 'tr' ? {
   unconfigured: 'The independent Operations service has not been configured yet.', failed: 'Could not load Operations configuration.',
 })
 onMounted(async () => {
-  try { const {data} = await api.get('/dev/operations', {_skipImpersonate: true} as any); origin.value = data.data.origin ?? '' }
+  try { const {data} = await api.get('/dev/operations'); origin.value = data.data.origin ?? '' }
   catch { error.value = copy.value.failed } finally { loading.value = false }
 })
 </script>

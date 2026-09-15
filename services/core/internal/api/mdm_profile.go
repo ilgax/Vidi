@@ -207,17 +207,21 @@ func HandleMdmProfile(w http.ResponseWriter, r *http.Request) {
 
 	// 5. Generate .mobileconfig profile
 	profileXML := generateProfileXMLWithDNS(preDeviceID, studentName, identityP12, lang, dnsConfig)
+	RecordBlackbox(ctx, preDeviceID, "enrollment", "identity.available", "info", map[string]any{"enrollment_token_id": tokenID.String()})
+	RecordBlackbox(ctx, preDeviceID, "enrollment", "profile.generated", "info", map[string]any{"enrollment_token_id": tokenID.String(), "identity_linked": dnsConfig.IncludeIdentity})
 	profileBody := []byte(profileXML)
 	if profileSigningRequired() {
 		profileBody, err = signConfigurationProfile(profileBody)
 		if err != nil {
 			slog.Error("mdm profile: failed to sign configuration profile", "err", err)
+			RecordBlackbox(ctx, preDeviceID, "enrollment", "profile.signing_failed", "error", map[string]any{"enrollment_token_id": tokenID.String()})
 			http.Error(w, "profile signing is unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		RecordBlackbox(ctx, preDeviceID, "enrollment", "profile.signed", "info", map[string]any{"enrollment_token_id": tokenID.String()})
 	}
 
-	slog.Info("profile downloaded", "token_id", tokenID, "student_id", studentID, "pre_device_id", preDeviceID)
+	slog.Info("profile response prepared", "service", "core", "event_type", "profile.prepared", "enrollment_token_id", tokenID, "student_id", studentID, "device_id", preDeviceID)
 
 	w.Header().Set("Content-Type", "application/x-apple-aspen-config")
 	w.Header().Set("Content-Disposition", `attachment; filename="vidi.mobileconfig"`)

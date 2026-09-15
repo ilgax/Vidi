@@ -27,7 +27,7 @@ describe('Operations log search', () => {
     await wrapper.get('[aria-label="Request ID"]').setValue('request-123')
     await wrapper.get('form').trigger('submit')
     const [action, args] = wrapper.emitted('request')![0] as [string, Record<string, unknown>]
-    expect(action).toBe('search_logs'); expect(args).toMatchObject({service: 'admin', severity: 'error', request_id: 'request-123'})
+    expect(action).toBe('search_logs'); expect(args).toMatchObject({service: 'all', severity: 'error', request_id: 'request-123'})
     expect(Number(args.until) - Number(args.since)).toBe(1800)
     await wrapper.get('[aria-label="To"]').setValue('2026-09-10T00:00:00')
     await wrapper.get('form').trigger('submit')

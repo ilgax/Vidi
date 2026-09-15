@@ -28,6 +28,7 @@
 
     <template v-else-if="device">
       <div>
+        <DeviceDeveloper :device-id="device.id" :udid="device.udid" class="mb-4" />
         <!-- Compact device overview -->
         <section class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
@@ -60,7 +61,7 @@
               <dt class="compact-label">{{ $t('device_detail.info.enrolled') }}</dt>
               <dd class="compact-value">{{ formatDeviceDate(device.enrolled_at) }}</dd>
             </div>
-            <div class="min-w-0">
+            <div v-if="isDev && device.udid" class="min-w-0">
               <dt class="compact-label">{{ $t('device_detail.info.udid') }}</dt>
               <dd class="compact-value break-all text-xs">{{ device.udid }}</dd>
             </div>
@@ -667,6 +668,7 @@ import BrowsingActivityPanel from '../components/BrowsingActivityPanel.vue'
 import {isBrowsingVisibilityLimited} from '../browsingVisibility'
 import UserSwitchPanel from '../components/UserSwitchPanel.vue'
 import VpnRecoveryPanel from '../components/VpnRecoveryPanel.vue'
+import DeviceDeveloper from '../components/DeviceDeveloper.vue'
 import type {VpnRecoveryHealth} from '../vpnRecovery'
 import {
   buildScreenTimeChartItems,
@@ -820,7 +822,7 @@ const fileInput = ref<HTMLInputElement | null>(null)
 
 const wsStore = useWsStore()
 const auth = useAuthStore()
-const isDev = computed(() => auth.effectiveRole === 'dev')
+const isDev = computed(() => auth.effectiveRole === 'dev' && !auth.impersonateUser)
 
 let dnsRaf: number | null = null
 let screenTimePoll: ReturnType<typeof setInterval> | null = null

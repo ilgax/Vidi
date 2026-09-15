@@ -21,7 +21,11 @@ class ConnectionManager:
 
     def connect(self, teacher_id: uuid.UUID, ws: WebSocket) -> None:
         self._connections[teacher_id].append(ws)
-        logger.debug("WS connect: teacher=%s total=%d", teacher_id, len(self._connections[teacher_id]))
+        logger.debug(
+            "WS connect: teacher=%s total=%d",
+            teacher_id,
+            len(self._connections[teacher_id]),
+        )
 
     def disconnect(self, teacher_id: uuid.UUID, ws: WebSocket) -> None:
         conns = self._connections[teacher_id]
@@ -43,9 +47,17 @@ class ConnectionManager:
             return
 
         dead: list[WebSocket] = []
+        from app.core.device_privacy import panel_response
+
+        teacher_message = None
         for ws in conns:
             try:
-                await ws.send_json(message)
+                if getattr(ws.state, "real_dev", False):
+                    await ws.send_json(message)
+                else:
+                    if teacher_message is None:
+                        teacher_message = await panel_response(message)
+                    await ws.send_json(teacher_message)
             except (RuntimeError, WebSocketDisconnect):
                 dead.append(ws)
 
