@@ -41,7 +41,7 @@ func TestIOSDNSPayloadOptions(t *testing.T) {
 	resetMdmProfileEnv()
 	for _, include := range []bool{true, false} {
 		t.Run(map[bool]string{true: "included", false: "omitted"}[include], func(t *testing.T) {
-			config := defaultIOSDNSConfig()
+			config := legacyIOSDNSConfig()
 			if include {
 				config.SupplementalMatchDomains = []string{"*.example.com"}
 				failover := false
@@ -75,7 +75,7 @@ func TestIOSDNSPayloadOptions(t *testing.T) {
 
 func TestIOSDNSConfigRejectsInvalidSnapshots(t *testing.T) {
 	resetMdmProfileEnv()
-	raw, err := json.Marshal(defaultIOSDNSConfig())
+	raw, err := json.Marshal(legacyIOSDNSConfig())
 	require.NoError(t, err)
 	for _, mutation := range []map[string]any{
 		{"server_addresses": []string{"bad"}}, {"server_addresses": []string{}},
@@ -103,7 +103,7 @@ func TestIOSDNSProfileUsesFrozenSnapshotOnRetry(t *testing.T) {
 	resetMdmProfileEnv()
 	t.Setenv("MDM_PROFILE_SIGNING_REQUIRED", "false")
 	id := uuid.New()
-	frozen := defaultIOSDNSConfig()
+	frozen := legacyIOSDNSConfig()
 	frozen.ServerAddresses = nil
 	frozen.OnDemandAction = nil
 	raw, err := json.Marshal(frozen)
@@ -164,4 +164,13 @@ func TestIOSDNSRejectsIOSAtAndroidEndpoint(t *testing.T) {
 	response := httptest.NewRecorder()
 	HandleEnroll(response, httptest.NewRequest("POST", "/api/mdm/enroll", strings.NewReader(`{"token":"token","udid":"device","platform":"ios"}`)))
 	require.Equal(t, http.StatusBadRequest, response.Code)
+}
+
+// legacyIOSDNSConfig exists only for historical profile fixtures. Production
+// enrollment always renders an immutable Admin-issued snapshot.
+func legacyIOSDNSConfig() IOSDNSConfig {
+	endpoint := strings.TrimRight(mdmServerURL, "/") + "/dns-query"
+	action := "Connect"
+	return IOSDNSConfig{PayloadScope: "System", DNSProtocol: "HTTPS", IncludeServerURL: true,
+		ServerURL: &endpoint, ServerAddresses: []string{"192.0.2.10"}, IncludeIdentity: true, OnDemandAction: &action}
 }

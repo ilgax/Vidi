@@ -115,7 +115,7 @@ def test_proxy_uses_production_domains_and_certificate_paths():
     assert "map $request_uri $cache_control" in proxy
     assert 'default "";' in proxy
     assert "~^/api(?:/|\\?|$)" in proxy
-    assert "~^/dns-query(?:\\?|$)" in proxy
+    assert "~^/dns-query(?:/|\\?|$)" in proxy
     assert "~^/health(?:/|\\?|$)" in proxy
     assert "~^/healthz(?:/|\\?|$)" in proxy
     assert proxy.count("add_header Cache-Control $cache_control always;") == 2
@@ -331,7 +331,7 @@ def test_proxy_overwrites_untrusted_forwarded_for_and_waits_for_core():
     assert "proxy_set_header X-Forwarded-For $remote_addr;" in proxy
     # Two server blocks, two /dns-query locations each restating the header
     # so the DNS service still receives the real client IP.
-    assert proxy.count("X-Forwarded-For $remote_addr") == 4
+    assert proxy.count("X-Forwarded-For $remote_addr") == 5
     assert "      core:\n        condition: service_healthy" in proxy_service
 
 
@@ -545,7 +545,7 @@ def test_proxy_doh_forwarding_headers_do_not_leak_client_headers():
     proxy = render_proxy()
     assert "$proxy_add_x_forwarded_for" not in proxy
     assert "$http_x_forwarded_for" not in proxy.split("\n  proxy_set_header Upgrade")[0]
-    assert proxy.count("X-Forwarded-For $remote_addr") == 4
+    assert proxy.count("X-Forwarded-For $remote_addr") == 5
 
 
 def test_proxy_mdm_rate_limit_is_certificate_scoped_and_preserves_admin_api():
@@ -1069,7 +1069,8 @@ def test_scheduled_backup_verification_resolves_a_pinned_tag_before_compose():
             fake_install = fake_bin / "install"
             fake_install.write_text(
                 '#!/usr/bin/env bash\n[[ "$1 $2 $3" == "-d -m 700" ]] || exit 1\nmkdir -p -- "$4"\n',
-                encoding="utf-8", newline="\n",
+                encoding="utf-8",
+                newline="\n",
             )
             fake_install.chmod(0o755)
         env = os.environ.copy()

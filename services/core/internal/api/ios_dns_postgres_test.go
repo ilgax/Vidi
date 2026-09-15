@@ -4,11 +4,13 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"core/internal/db"
@@ -47,11 +49,11 @@ func TestIOSDNSPostgresPlatformSnapshotsAndDeviceReceipt(t *testing.T) {
 	_, err = pool.Exec(ctx, `
         CREATE TABLE users(id uuid PRIMARY KEY, role text, is_active boolean, name text);
         CREATE TABLE devices(id uuid PRIMARY KEY, student_id uuid, udid text, platform text,
-            last_management_checkin timestamptz, removed_at timestamptz, ios_dns_config jsonb);
+            last_management_checkin timestamptz, removed_at timestamptz, ios_dns_config jsonb, dns_credential_hash bytea, dns_credential_created_at timestamptz, dns_credential_last_used_at timestamptz);
         CREATE TABLE enrollment_tokens(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), token text UNIQUE,
             student_id uuid, used_at timestamptz, expires_at timestamptz DEFAULT now()+interval '1 hour',
             pre_device_id uuid, identity_p12 bytea, reserved_at timestamptz, target_platform text,
-            ios_dns_config jsonb, ios_dns_source text, device_id uuid);
+            ios_dns_config jsonb, ios_dns_source text, device_id uuid, dns_credential_hash bytea, dns_credential_nonce bytea, dns_credential_created_at timestamptz);
         CREATE TABLE system_settings(key text PRIMARY KEY, value jsonb);
     `)
 	require.NoError(t, err)
@@ -64,7 +66,7 @@ func TestIOSDNSPostgresPlatformSnapshotsAndDeviceReceipt(t *testing.T) {
 	student := uuid.New()
 	_, err = pool.Exec(ctx, "INSERT INTO users VALUES($1,'student',true,'Student')", student)
 	require.NoError(t, err)
-	original := defaultIOSDNSConfig()
+	original := legacyIOSDNSConfig()
 	raw, err := json.Marshal(original)
 	require.NoError(t, err)
 	for _, platform := range []string{"ios", "android", "legacy"} {
@@ -138,4 +140,73 @@ func TestIOSDNSPostgresPlatformSnapshotsAndDeviceReceipt(t *testing.T) {
 	decoded, err = decodeIOSDNSConfig(receipt)
 	require.NoError(t, err)
 	require.Equal(t, original, decoded)
+	// Concurrent fresh v2 downloads must reserve one identity and one credential.
+	caCertPEM, caKeyPEM, err = generateTestCA()
+	require.NoError(t, err)
+	t.Cleanup(func() { caCertPEM = ""; caKeyPEM = "" })
+	t.Setenv("DNS_CREDENTIAL_KEY", strings.Repeat("ab", 32))
+	endpoint := "https://dns.example.test/dns-query"
+	probe := "http://captive.apple.com/hotspot-detect.html"
+	v2 := original
+	v2.AuthMode = "url_credential_v2"
+	v2.ServerURL = &endpoint
+	v2.IncludeIdentity = false
+	v2.ServerAddresses = nil
+	v2.URLStringProbe = &probe
+	snapshot, err := json.Marshal(v2)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `INSERT INTO enrollment_tokens(token,student_id,target_platform,ios_dns_config) VALUES('v2',$1,'ios',$2)`, student, snapshot)
+	require.NoError(t, err)
+	var wg sync.WaitGroup
+	responses := make([]*httptest.ResponseRecorder, 8)
+	for i := range responses {
+		wg.Add(1)
+		go func() { defer wg.Done(); responses[i] = download("v2") }()
+	}
+	wg.Wait()
+	var stableURL string
+	var stableIdentity any
+	for _, response := range responses {
+		require.Equal(t, http.StatusOK, response.Code, "profile reservation failed")
+		dns, identity := dnsPayloadFromProfile(t, response.Body.Bytes())
+		if stableIdentity == nil {
+			stableIdentity = identity
+		} else {
+			require.Equal(t, stableIdentity, identity)
+		}
+		url := dns["DNSSettings"].(map[string]any)["ServerURL"].(string)
+		if stableURL == "" {
+			stableURL = url
+		} else {
+			require.Equal(t, stableURL, url)
+		}
+		require.NotContains(t, dns["DNSSettings"], "PayloadCertificateUUID")
+	}
+	var v2ID uuid.UUID
+	var hash, nonce []byte
+	var storedSnapshot string
+	require.NoError(t, pool.QueryRow(ctx, `SELECT pre_device_id,dns_credential_hash,dns_credential_nonce,ios_dns_config::text FROM enrollment_tokens WHERE token='v2'`).Scan(&v2ID, &hash, &nonce, &storedSnapshot))
+	secret := stableURL[strings.LastIndex(stableURL, "/")+1:]
+	expected := sha256.Sum256([]byte(secret))
+	require.Equal(t, expected[:], hash)
+	require.Len(t, nonce, 32)
+	require.NotContains(t, storedSnapshot, secret)
+	_, autoV2 := tryAutoEnroll(ctx, v2ID)
+	require.False(t, autoV2, "DNS v2 must wait for authoritative MDM enrollment")
+	cert = identityCertFor(t, v2ID)
+	require.NoError(t, handleAuthenticate(ctx, "v2-ipad"))
+	var deviceHash []byte
+	require.NoError(t, pool.QueryRow(ctx, `SELECT dns_credential_hash FROM devices WHERE id=$1`, v2ID).Scan(&deviceHash))
+	require.Equal(t, hash, deviceHash)
+	rotated, err := RotateDNSCredential(ctx, v2ID)
+	require.NoError(t, err)
+	require.NotEqual(t, secret, rotated)
+	require.NoError(t, pool.QueryRow(ctx, `SELECT dns_credential_hash FROM devices WHERE id=$1`, v2ID).Scan(&deviceHash))
+	rotatedHash := sha256.Sum256([]byte(rotated))
+	require.Equal(t, rotatedHash[:], deviceHash)
+	_, err = pool.Exec(ctx, `UPDATE devices SET removed_at=now() WHERE id=$1`, v2ID)
+	require.NoError(t, err)
+	_, err = RotateDNSCredential(ctx, v2ID)
+	require.Error(t, err)
+
 }

@@ -66,7 +66,7 @@ async def test_ios_dns_migration_and_frozen_tokens(lifecycle_db, monkeypatch):
         legacy.ios_dns_config["server_url"]
         == "https://migration.example.test/dns-query"
     )
-    assert (await current_ios_dns(session)) == IOSDNSConfig()
+    assert (await current_ios_dns(session)).auth_mode == "mtls_legacy"
     assert (
         await session.scalar(
             text("SELECT ios_dns_config FROM devices WHERE id=:id"), {"id": device_id}
@@ -92,7 +92,7 @@ async def test_ios_dns_migration_and_frozen_tokens(lifecycle_db, monkeypatch):
                     target_platform=platform,
                     ios_dns_config=custom,
                 ),
-                teacher,
+                dev if custom is not None else teacher,
                 session,
             )
         ).data

@@ -333,10 +333,11 @@ func handleAuthenticate(ctx context.Context, udid string, events ...*MdmEnrollme
 		now := time.Now()
 		return tx.QueryRow(ctx,
 			`WITH eligible AS (
-		    SELECT id, student_id, pre_device_id, ios_dns_config
+		    SELECT id, student_id, pre_device_id, ios_dns_config, dns_credential_hash, dns_credential_created_at
 		    FROM enrollment_tokens
 		    WHERE pre_device_id = $1
 		      AND (target_platform = 'ios' OR target_platform IS NULL)
+		      AND (COALESCE(ios_dns_config->>'auth_mode','mtls_legacy') <> 'url_credential_v2' OR dns_credential_hash IS NOT NULL)
 		      AND reserved_at IS NOT NULL
 		      AND used_at IS NULL
 		      AND expires_at > $3
@@ -352,10 +353,10 @@ func handleAuthenticate(ctx context.Context, udid string, events ...*MdmEnrollme
 		    SET used_at = $3, device_id = eligible.pre_device_id
 		    FROM eligible
 		    WHERE token.id = eligible.id
-		    RETURNING eligible.student_id, eligible.pre_device_id, eligible.ios_dns_config
+		    RETURNING eligible.student_id, eligible.pre_device_id, eligible.ios_dns_config, eligible.dns_credential_hash, eligible.dns_credential_created_at
 		), ensured AS (
-			INSERT INTO devices (id, student_id, udid, platform, last_management_checkin, ios_dns_config)
-			SELECT pre_device_id, student_id, $2, 'ios', $3, ios_dns_config
+			INSERT INTO devices (id, student_id, udid, platform, last_management_checkin, ios_dns_config, dns_credential_hash, dns_credential_created_at)
+			SELECT pre_device_id, student_id, $2, 'ios', $3, ios_dns_config, dns_credential_hash, dns_credential_created_at
 		    FROM consumed
 		    ON CONFLICT DO NOTHING
 		)

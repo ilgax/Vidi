@@ -139,7 +139,7 @@
         </section>
         <IncidentSummary v-if="activeTab === 'alerts'" :student-id="id" dense />
       </div>
-      <IssueTokenDialog v-if="showIssue" :student-id="id" :student-name="studentName" @close="showIssue = false" />
+      <IssueTokenDialog :developer="auth.effectiveRole === 'dev'" v-if="showIssue" :student-id="id" :student-name="studentName" @close="showIssue = false" />
       <!-- Add schedule modal -->
       <UiDialog v-if="showAddSchedule" :label="$t('student_detail.schedules.modal.title')" @close="showAddSchedule = false; scheduleError = ''">
         <div class="space-y-5">

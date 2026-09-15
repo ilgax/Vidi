@@ -59,3 +59,8 @@ WebSockets. API, WebSocket, DoH, and health responses must bypass edge caching;
 the proxy's request-URI map emits `Cache-Control: no-store` for those paths while
 dashboard static assets retain normal browser caching. Proxy caching is disabled
 for the protected upstream locations.
+
+
+## DNS v2 certificate coverage
+
+Add the DNS public hostname to the publicly trusted certificate SANs while retaining the panel and MDM SANs. DNS uses server-authenticated HTTPS; MDM keeps client-certificate behavior. See [DNS v2 architecture and rollout](dns-v2.md).

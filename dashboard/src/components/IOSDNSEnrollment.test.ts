@@ -17,7 +17,7 @@ afterEach(() => { for (const wrapper of wrappers) wrapper.unmount(); wrappers.le
 function setup(component: any, props = {}, locale = 'en') {
   const router = createRouter({history: createMemoryHistory(), routes: [{path: '/tokens/:id', component: {template: '<div />'}}]})
   const i18n = createI18n({legacy: false, locale, missingWarn: false, fallbackWarn: false, messages: {en: {}, tr: {}}})
-  const wrapper = mount(component, {props, attachTo: document.body, global: {plugins: [router, i18n]}})
+  const wrapper = mount(component, {props: {developer: true, ...props}, attachTo: document.body, global: {plugins: [router, i18n]}})
   wrappers.push(wrapper)
   return wrapper
 }
@@ -122,5 +122,25 @@ describe('iOS DNS enrollment', () => {
     await wrapper.findAll('button').find(button => button.text() === 'Reset to initial default')!.trigger('click')
     expect(wrapper.findComponent(IOSDNSConfigEditor).props('modelValue')).toEqual(config)
     expect(put).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('DNS v2 developer boundary', () => {
+  it('lets teachers issue iOS tokens without seeing or loading diagnostics', async () => {
+    const get = vi.spyOn(api, 'get')
+    const post = vi.spyOn(api, 'post').mockResolvedValue({data: {data: {id: 'issued'}}})
+    const wrapper = setup(IssueTokenDialog, {studentId: 'student', developer: false})
+    await wrapper.get('input[value="ios"]').setValue(); await flushPromises()
+    expect(wrapper.findComponent(IOSDNSConfigEditor).exists()).toBe(false)
+    expect(get).not.toHaveBeenCalled()
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(post).toHaveBeenCalledWith('/teacher/tokens', {student_id: 'student', target_platform: 'ios', expires_in_minutes: 15})
+  })
+  it('previews v2 with a redacted credential and captive probe', () => {
+    const xml = dnsPreview({...config, auth_mode: 'url_credential_v2', include_identity: false, server_addresses: null, url_string_probe: 'http://captive.apple.com/hotspot-detect.html'}, 'https://dns.example.test/dns-query')
+    expect(xml).toContain('/{device_id}/[REDACTED]')
+    expect(xml).toContain('URLStringProbe')
+    expect(xml).not.toContain('PayloadCertificateUUID')
+    expect(xml).not.toContain('ServerAddresses')
   })
 })

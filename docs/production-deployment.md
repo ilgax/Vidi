@@ -56,7 +56,7 @@ provenance, which remains the protected release workflow's responsibility.
 
 Generate `DNS_PROXY_AUTH_KEY` once with `openssl rand -hex 32` and store it only
 in `/opt/vidi/.env`. Compose injects the same high-entropy value into nginx and
-the private DNS service. The production iOS `/dns-query` route sends the value
+the private DNS service. The legacy iOS MDM-host `/dns-query` route sends the value
 alongside its mTLS certificate assertion; DNS rejects certificate headers from
 any caller that cannot prove this internal proxy credential. The panel DoH route
 clears all certificate assertion headers and cannot use this internal path.
@@ -391,3 +391,8 @@ host registration and native executor installation before the first managed upgr
 for environment secrets/variables, private artifact transport, retention, readiness,
 rollback and the emergency manual procedure. No release polling timer, Docker executor,
 production-secret access for the manager, or application GitHub integration is added.
+
+
+## DNS v2 rollout
+
+Deploy dual-auth support before activating new enrollments. Provision the dedicated hostname and TLS SAN first; keep the legacy MDM-host DNS route during re-enrollment migration. See [DNS v2 architecture and rollout](dns-v2.md).

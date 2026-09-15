@@ -4,19 +4,28 @@ import ipaddress
 import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    field_validator,
+    model_validator,
+)
 
 
 class IOSDNSConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    auth_mode: Literal["mtls_legacy", "url_credential_v2"] = "url_credential_v2"
+    url_string_probe: Literal["http://captive.apple.com/hotspot-detect.html"] | None = (
+        "http://captive.apple.com/hotspot-detect.html"
+    )
     payload_scope: Literal["System"] = "System"
     dns_protocol: Literal["HTTPS"] = "HTTPS"
     include_server_url: StrictBool = True
-    server_addresses: list[str] | None = Field(
-        default_factory=lambda: ["192.0.2.10"], max_length=32
-    )
-    include_identity: StrictBool = True
+    server_addresses: list[str] | None = Field(default=None, max_length=32)
+    include_identity: StrictBool = False
     on_demand_action: Literal["Connect"] | None = "Connect"
     supplemental_match_domains: list[str] | None = Field(default=None, max_length=64)
     allow_failover: StrictBool | None = None
@@ -63,3 +72,10 @@ class IOSDNSConfig(BaseModel):
 class IOSDNSSnapshot(IOSDNSConfig):
     # Filled only by the server; input APIs accept IOSDNSConfig, never this type.
     server_url: str | None
+
+    @model_validator(mode="before")
+    @classmethod
+    def preserve_legacy_auth(cls, value):
+        if isinstance(value, dict) and "auth_mode" not in value:
+            return {**value, "auth_mode": "mtls_legacy", "url_string_probe": None}
+        return value

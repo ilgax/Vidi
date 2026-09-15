@@ -2,8 +2,7 @@
 
 Operations > iOS DNS payload controls the default for newly issued iOS enrollment
 tokens. Developer access is required to read or save this Operations setting.
-Teachers can read the default and override it when issuing a token for a student
-they own. Saving a default uses the existing audit trail (`ios_dns.default_updated`)
+Teachers use the configured default. DNS overrides and previews require developer access. Saving a default uses the existing audit trail (`ios_dns.default_updated`)
 and takes effect immediately, without restarting Core or deploying another release.
 
 The enrollment profile always contains MDM, PKCS#12 identity, and managed DNS
@@ -15,7 +14,7 @@ behavior.
 
 `GET /api/teacher/ios-dns-config` and `GET /api/dev/ios-dns-config` return the current
 configuration, initial default, managed ServerURL, and a preview with an identity
-UUID placeholder. `PUT /api/dev/ios-dns-config` validates and saves the default.
+UUID placeholder and redacted v2 credential suffix. `PUT /api/dev/ios-dns-config` validates and saves the default.
 `POST /api/dev/ios-dns-config/preview` validates a draft without saving it. The shared
 dashboard editor also previews drafts locally. Previews exclude identity contents.
 
@@ -28,8 +27,10 @@ may omit `ios_dns_config` to snapshot the current default, or provide these opti
   "payload_scope": "System",
   "dns_protocol": "HTTPS",
   "include_server_url": true,
-  "server_addresses": ["192.0.2.10"],
-  "include_identity": true,
+  "auth_mode": "url_credential_v2",
+  "url_string_probe": "http://captive.apple.com/hotspot-detect.html",
+  "server_addresses": null,
+  "include_identity": false,
   "on_demand_action": "Connect",
   "supplemental_match_domains": null,
   "allow_failover": null
@@ -43,11 +44,10 @@ domains are normalized to lowercase ASCII DNS names with optional `*.` prefixes.
 Use punycode for internationalized names. Unsupported keys, enums, manually supplied
 certificate UUIDs, raw plist, and certificate/key material are rejected.
 
-The server resolves ServerURL from `MDM_SERVER_URL` and stores it with the options
+The server resolves v2 ServerURL from `DNS_PUBLIC_URL` (legacy snapshots use `MDM_SERVER_URL`) and stores it with the options
 at token creation. Neither a later default change nor a changed infrastructure URL
 changes that token's DNS snapshot. PKCS#12 contents stay outside the snapshot.
-Payload UUIDs are stable for the token's reserved device identity. The DNS identity
-reference is generated from the same UUID as the mandatory PKCS#12 payload.
+Payload UUIDs are stable for the token's reserved device identity. DNS v2 reserves a credential separately and stores only its hash; previews redact the device-specific suffix. Legacy certificate experiments can still reference the mandatory PKCS#12 payload.
 
 Apple's [managed DNS schema](https://github.com/apple/device-management/blob/release/mdm/profiles/com.apple.dnsSettings.managed.yaml)
 requires ServerURL when DNSProtocol is HTTPS. Vidi supports omission for the
@@ -57,7 +57,11 @@ The enrollment flow has no authoritative device OS version before download, so t
 editor identifies these requirements without guessing the version from a browser
 user agent. User scope is unsupported in this device-enrollment flow.
 
-## Migration and deployment
+## DNS v2 activation
+
+See [DNS v2](dns-v2.md) for the exact rollout, public hostname provisioning, secret-key requirements and re-enrollment migration. `IOS_DNS_V2_ENABLED` defaults false until infrastructure is ready. New v2 defaults omit server addresses and DNS identity linkage and include the captive probe. Existing snapshots remain unchanged.
+
+## Historical runtime-configuration migration
 
 Alembic revision `f6c7d8e9a0b1` follows `f5b6c7d8e9a0` and:
 
