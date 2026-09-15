@@ -61,7 +61,11 @@ services:
       - ALL
     env_file: ${DAY2_ENV_FILE:-.env}
     environment:
+      # Enrollment derivation key is only available to Core.
+      DNS_CREDENTIAL_KEY: ""
       MDM_SERVER_URL: ${MDM_SERVER_URL:-https://${MDM_DOMAIN:-mdm.example.com}}
+      DNS_PUBLIC_URL: ${DNS_PUBLIC_URL:-}
+      IOS_DNS_V2_ENABLED: ${IOS_DNS_V2_ENABLED:-false}
     volumes:
       - ./fcm_credentials.json:/app/secrets/fcm_credentials.json:ro
     depends_on:
@@ -102,6 +106,9 @@ services:
       WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-https://${PANEL_DOMAIN:-panel.example.com}}
       FIX_ISSUE_PUBLIC_BASE: ${FIX_ISSUE_PUBLIC_BASE:-https://${PANEL_DOMAIN:-panel.example.com}}
       MDM_SERVER_URL: ${MDM_SERVER_URL:-https://${MDM_DOMAIN:-mdm.example.com}}
+      DNS_CREDENTIAL_KEY: ${DNS_CREDENTIAL_KEY:-}
+      DNS_PUBLIC_URL: ${DNS_PUBLIC_URL:-}
+      IOS_DNS_V2_ENABLED: ${IOS_DNS_V2_ENABLED:-false}
       IOS_COMPLIANCE_ACTIVE_KEY: ${IOS_COMPLIANCE_ACTIVE_KEY:-}
       RUNNER_HEALTH_AUTH_KEY: ${RUNNER_HEALTH_AUTH_KEY:-}
       IOS_COMPLIANCE_KEYS: ${IOS_COMPLIANCE_KEYS:-}
@@ -154,6 +161,8 @@ services:
       - ALL
     env_file: ${DAY2_ENV_FILE:-.env}
     environment:
+      # Enrollment derivation key is only available to Core.
+      DNS_CREDENTIAL_KEY: ""
       BACKEND_URL: http://core:8002
       CATEGORY_INDEX_PATH: /app/data/categories.db
       DNS_PROXY_AUTH_KEY: ${DNS_PROXY_AUTH_KEY:?DNS_PROXY_AUTH_KEY is required}
@@ -187,6 +196,8 @@ services:
     user: "65534:65534"
     env_file: ${DAY2_ENV_FILE:-.env}
     environment:
+      # Enrollment derivation key is only available to Core.
+      DNS_CREDENTIAL_KEY: ""
       PGHOST: postgres
       PGUSER: ${POSTGRES_USER}
       PGPASSWORD: ${POSTGRES_PASSWORD}
@@ -224,6 +235,8 @@ services:
       -cert-header X-Ssl-Client-Cert
     env_file: ${DAY2_ENV_FILE:-.env}
     environment:
+      # Enrollment derivation key is only available to Core.
+      DNS_CREDENTIAL_KEY: ""
       NANOMDM_WEBHOOK_KEY: ${NANOMDM_WEBHOOK_KEY}
       NANOMDM_API_KEY: ${NANOMDM_API_KEY}
       PGHOST: postgres
@@ -316,6 +329,7 @@ services:
     environment:
       PANEL_DOMAIN: ${PANEL_DOMAIN:-panel.example.com}
       MDM_DOMAIN: ${MDM_DOMAIN:-mdm.example.com}
+      DNS_PUBLIC_HOST: ${DNS_PUBLIC_HOST:-dns.example.com}
       DNS_PROXY_AUTH_KEY: ${DNS_PROXY_AUTH_KEY:?DNS_PROXY_AUTH_KEY is required}
     ports:
       - "80:8080"
@@ -367,6 +381,8 @@ services:
       - backup
     env_file: ${DAY2_ENV_FILE:-.env}
     environment:
+      # Enrollment derivation key is only available to Core.
+      DNS_CREDENTIAL_KEY: ""
       POSTGRES_HOST: postgres
       BACKUP_SIGNING_KEY_FILE: /secrets/backup-signing.key
       BACKUP_SIGNING_PUBLIC_KEY_FILE: /secrets/backup-signing.pub

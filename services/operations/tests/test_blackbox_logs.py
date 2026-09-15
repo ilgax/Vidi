@@ -80,3 +80,19 @@ def test_all_sources_are_bounded_read_only_and_failures_are_explicit():
     assert read(Runner(code=1), {**QUERY, "service": "all"})["exit_code"] != 0
     with pytest.raises(ValueError):
         validate("search_logs", {**QUERY, "service": "all"}, "verifier")
+
+
+def test_dns_v2_credential_path_redacted_before_log_export():
+    from vidi_ops.contracts import redact
+
+    secret = "a-test-credential-that-must-not-survive"
+    device = "12345678-1234-4234-8234-123456789abc"
+    for path in [
+        f"/dns-query/{device}/{secret}",
+        f"/dns-query/bad/{secret}/extra",
+        f"/dns-query/{secret}",
+    ]:
+        raw = f'{{"device_id":"{device}","path":"{path}?dns=wire-data"}}'
+        assert secret not in redact(raw)
+        assert "wire-data" not in redact(raw)
+        assert device in redact(raw)

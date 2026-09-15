@@ -11,6 +11,17 @@ from app.database import Base
 class EnrollmentToken(Base):
     __tablename__ = "enrollment_tokens"
 
+    # Verifiers and retry nonces never belong in public schemas or ordinary reads.
+    dns_credential_hash: Mapped[bytes | None] = mapped_column(
+        LargeBinary, nullable=True, deferred=True
+    )
+    dns_credential_created_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    dns_credential_nonce: Mapped[bytes | None] = mapped_column(
+        LargeBinary, nullable=True, deferred=True
+    )
+
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         primary_key=True,
@@ -69,5 +80,7 @@ class EnrollmentToken(Base):
     identity_p12: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     # NULL platform is restricted to tokens issued before platform selection.
     target_platform: Mapped[str | None] = mapped_column(Text, nullable=True)
-    ios_dns_config: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    ios_dns_config: Mapped[dict | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
     ios_dns_source: Mapped[str | None] = mapped_column(Text, nullable=True)

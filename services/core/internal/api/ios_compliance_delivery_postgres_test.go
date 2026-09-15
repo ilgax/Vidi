@@ -12,10 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"core/internal/db"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+
+	"core/internal/db"
 )
 
 func TestIncidentsPostgresIOSComplianceRemoteQueueAndSystemRecovery(t *testing.T) {

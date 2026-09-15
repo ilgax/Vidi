@@ -12,6 +12,8 @@ from fastapi.testclient import TestClient
 os.environ.setdefault(
     "DATABASE_URL", "postgresql+asyncpg://vidi:test-password@localhost:5432/vidi_test"
 )
+os.environ.setdefault("DNS_PUBLIC_URL", "https://dns.example.test")
+os.environ.setdefault("DNS_CREDENTIAL_KEY", "ab" * 32)
 os.environ.setdefault("SECRET_KEY", "test-secret-key-not-for-production")
 os.environ.setdefault("DEV_PASSWORD", "test-dev-password-not-for-production")
 os.environ.setdefault("NANOMDM_WEBHOOK_KEY", "test-webhook-key-not-for-production")

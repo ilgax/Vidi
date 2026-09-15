@@ -21,7 +21,7 @@
         <label for="issue-expiration" class="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('tokens.modal.issue.expires_in') }}</label>
         <input id="issue-expiration" v-model.number="expiresIn" type="number" min="1" max="10080" step="1" required :disabled="issuing" :autofocus="!!studentId" class="input shadow-sm" />
       </div>
-      <section v-if="targetPlatform === 'ios'" class="space-y-3 border-t border-slate-200 dark:border-slate-800 pt-4">
+      <section v-if="developer && targetPlatform === 'ios'" class="space-y-3 border-t border-slate-200 dark:border-slate-800 pt-4">
         <h4 class="text-sm font-semibold">{{ copy.title }}</h4>
         <p v-if="dnsLoading" role="status" class="text-sm">{{ copy.loading }}</p>
         <p v-if="dnsError" role="alert" class="text-sm text-rose-600">{{ dnsError }}</p>
@@ -41,7 +41,7 @@
       <p v-if="error" role="alert" class="text-sm font-medium text-rose-600 dark:text-rose-400">{{ error }}</p>
       <div class="flex justify-end gap-3 pt-2">
         <button type="button" :disabled="issuing" class="btn-secondary" @click="cancel">{{ $t('btn.cancel') }}</button>
-        <button type="submit" :disabled="issuing || !effectiveStudentId || !validExpiration(expiresIn) || (targetPlatform === 'ios' && (!dnsDefaults || dnsLoading))" class="btn-primary">{{ issuing ? $t('tokens.modal.issue.btn_issuing') : $t('tokens.modal.issue.btn_issue') }}</button>
+        <button type="submit" :disabled="issuing || !effectiveStudentId || !validExpiration(expiresIn) || (developer && targetPlatform === 'ios' && (!dnsDefaults || dnsLoading))" class="btn-primary">{{ issuing ? $t('tokens.modal.issue.btn_issuing') : $t('tokens.modal.issue.btn_issue') }}</button>
       </div>
     </form>
   </div>
@@ -57,6 +57,7 @@ import {cloneDNS, dnsCopy, dnsValidationError, type IOSDNSConfig, type IOSDNSDef
 import { validExpiration, type EnrollmentToken } from '../enrollmentToken'
 
 const props = defineProps<{
+  developer?: boolean
   studentId?: string
   studentName?: string
   students?: { id: string; name: string | null; surname: string | null }[]
@@ -78,7 +79,7 @@ function resetDNS() {
   if (dnsDefaults.value) dnsDraft.value = cloneDNS(dnsDefaults.value.config)
   customized.value = false
 }
-watch(targetPlatform, platform => { if (platform === 'ios' && !dnsDefaults.value) void loadDNS() })
+watch(targetPlatform, platform => { if (props.developer && platform === 'ios' && !dnsDefaults.value) void loadDNS() })
 const selectedStudentId = ref('')
 const effectiveStudentId = computed(() => props.studentId || selectedStudentId.value)
 const expiresIn = ref(15)
@@ -121,14 +122,14 @@ function cancel() {
 
 async function issueToken() {
   if (issuing.value || !effectiveStudentId.value || !validExpiration(expiresIn.value)) return
-  if (targetPlatform.value === 'ios' && (!dnsDefaults.value || dnsLoading.value)) return
+  if (props.developer && targetPlatform.value === 'ios' && (!dnsDefaults.value || dnsLoading.value)) return
   issuing.value = true
   error.value = ''
   try {
     const { data } = await api.post<{ data: EnrollmentToken }>('/teacher/tokens', {
       student_id: effectiveStudentId.value,
       target_platform: targetPlatform.value,
-      ...(targetPlatform.value === 'ios' && customized.value ? {ios_dns_config: dnsDraft.value} : {}),
+      ...(props.developer && targetPlatform.value === 'ios' && customized.value ? {ios_dns_config: dnsDraft.value} : {}),
       expires_in_minutes: expiresIn.value,
     })
     await router.push(`/tokens/${data.data.id}`)

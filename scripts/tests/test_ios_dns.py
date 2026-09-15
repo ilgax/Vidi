@@ -78,13 +78,36 @@ def check_mobileconfig_contract(body: bytes) -> str:
         mdm.get("IdentityCertificateUUID") == p12.get("PayloadUUID"),
     )
     dns_settings = dns.get("DNSSettings", {})
+    from urllib.parse import urlsplit
+
+    endpoint = urlsplit(dns_settings.get("ServerURL", ""))
+    expected = urlsplit(os.environ.get("DNS_PUBLIC_URL", "https://dns.example.com"))
     check(
-        "managed DNS uses the MDM DoH endpoint",
-        dns_settings.get("ServerURL") == "https://mdm.example.com/dns-query",
+        "managed DNS uses the dedicated DNS host",
+        endpoint.scheme == "https" and endpoint.netloc == expected.netloc,
     )
+    parts = endpoint.path.split("/")
     check(
-        "managed DNS references the PKCS#12 payload",
-        dns_settings.get("PayloadCertificateUUID") == p12.get("PayloadUUID"),
+        "managed DNS has a device credential path",
+        len(parts) == 4 and parts[1] == "dns-query" and len(parts[3]) == 43,
+    )
+    for key in (
+        "PayloadCertificateUUID",
+        "ServerAddresses",
+        "SupplementalMatchDomains",
+        "AllowFailover",
+    ):
+        check("managed DNS omits " + key, key not in dns_settings)
+    check("profile has System scope", plist.get("PayloadScope") == "System")
+    check(
+        "captive probe enabled",
+        dns.get("OnDemandRules")
+        == [
+            {
+                "Action": "Connect",
+                "URLStringProbe": "http://captive.apple.com/hotspot-detect.html",
+            }
+        ],
     )
     check("managed DNS has no token header", "HTTPExtraHeaders" not in dns_settings)
     check("managed DNS has no custom ServerName", "ServerName" not in dns_settings)
@@ -136,7 +159,8 @@ try:
 
     section("5. Generate enrollment token")
     r = client.post(
-        "/api/teacher/tokens", headers=teacher_headers,
+        "/api/teacher/tokens",
+        headers=teacher_headers,
         json={"student_id": student_id, "target_platform": "ios"},
     )
     check("Token generated", r.status_code == 201)

@@ -250,6 +250,10 @@ def validate(action: str, arguments: dict, role: str) -> dict:
 
 def redact(value: str) -> str:
     """Fail closed on credential-bearing lines; never store arbitrary raw output."""
+    # Strip the complete path suffix, including malformed credentials and GET wire data.
+    value = re.sub(
+        r"/dns-query/[^\s\"\'<>]*", "/dns-query/[REDACTED]", value, flags=re.IGNORECASE
+    )
     output = []
     in_pem = False
     for line in value[:262144].splitlines()[:500]:

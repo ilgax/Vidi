@@ -15,11 +15,13 @@
       <input v-if="modelValue.server_addresses !== null" :aria-label="dnsKeys.addresses" class="input" required :placeholder="copy.list" :value="modelValue.server_addresses.join(', ')" @input="set('server_addresses', list($event))" />
     </div>
     <div class="space-y-1">
+      <p class="text-xs text-amber-700">{{ copy.experimental }}</p>
       <label class="flex items-center gap-2 text-sm"><input type="checkbox" data-dns="identity" :checked="modelValue.include_identity" @change="set('include_identity', checked($event))" />PayloadCertificateUUID · {{ copy.identity }}</label>
       <p v-if="modelValue.include_identity" class="text-xs text-slate-500">{{ copy.identityHelp }}</p>
     </div>
     <div class="space-y-2">
       <label class="flex items-center gap-2 text-sm"><input type="checkbox" data-dns="ondemand" :checked="modelValue.on_demand_action !== null" @change="set('on_demand_action', checked($event) ? 'Connect' : null)" />OnDemandRules · {{ copy.include }}</label>
+      <label v-if="modelValue.on_demand_action !== null" class="flex items-center gap-2 text-sm"><input type="checkbox" data-dns="probe" :checked="!!modelValue.url_string_probe" @change="set('url_string_probe', checked($event) ? 'http://captive.apple.com/hotspot-detect.html' : null)" />{{ copy.captive }}</label>
       <label v-if="modelValue.on_demand_action !== null" class="block text-sm">{{ copy.action }}<select class="input mt-1" disabled><option>{{ modelValue.on_demand_action }}</option></select></label>
     </div>
     <div class="space-y-2">

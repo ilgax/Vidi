@@ -17,6 +17,8 @@ import (
 // IOSDNSConfig is the immutable, server-issued enrollment snapshot. Nil optional
 // values mean no plist key, including false vs nil for AllowFailover.
 type IOSDNSConfig struct {
+	AuthMode                 string   `json:"auth_mode,omitempty"`
+	URLStringProbe           *string  `json:"url_string_probe,omitempty"`
 	PayloadScope             string   `json:"payload_scope"`
 	DNSProtocol              string   `json:"dns_protocol"`
 	IncludeServerURL         bool     `json:"include_server_url"`
@@ -26,13 +28,6 @@ type IOSDNSConfig struct {
 	OnDemandAction           *string  `json:"on_demand_action"`
 	SupplementalMatchDomains []string `json:"supplemental_match_domains"`
 	AllowFailover            *bool    `json:"allow_failover"`
-}
-
-func defaultIOSDNSConfig() IOSDNSConfig {
-	endpoint := strings.TrimRight(mdmServerURL, "/") + "/dns-query"
-	action := "Connect"
-	return IOSDNSConfig{PayloadScope: "System", DNSProtocol: "HTTPS", IncludeServerURL: true,
-		ServerURL: &endpoint, ServerAddresses: []string{"23.94.105.198"}, IncludeIdentity: true, OnDemandAction: &action}
 }
 
 var dnsDomainLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -51,6 +46,12 @@ func decodeIOSDNSConfig(raw []byte) (IOSDNSConfig, error) {
 }
 
 func (config IOSDNSConfig) validate() error {
+	if config.AuthMode != "" && config.AuthMode != "mtls_legacy" && config.AuthMode != "url_credential_v2" {
+		return fmt.Errorf("unsupported DNS auth mode")
+	}
+	if config.URLStringProbe != nil && *config.URLStringProbe != "http://captive.apple.com/hotspot-detect.html" {
+		return fmt.Errorf("unsupported DNS probe")
+	}
 	if config.PayloadScope != "System" || config.DNSProtocol != "HTTPS" {
 		return fmt.Errorf("unsupported DNS scope or protocol")
 	}
@@ -62,6 +63,11 @@ func (config IOSDNSConfig) validate() error {
 		if err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" {
 			return fmt.Errorf("invalid managed server URL")
 		}
+		if config.AuthMode == "url_credential_v2" && endpoint.Path != "/dns-query" {
+			return fmt.Errorf("invalid DNS v2 endpoint")
+		}
+	} else if config.AuthMode == "url_credential_v2" {
+		return fmt.Errorf("DNS v2 requires a public endpoint")
 	} else if config.ServerURL != nil {
 		return fmt.Errorf("omitted server URL must be null")
 	}
@@ -118,7 +124,11 @@ func buildDNSPayload(config IOSDNSConfig, dnsUUID, identityUUID uuid.UUID, s pro
 		"PayloadDescription": s.dnsDescription, "DNSSettings": settings,
 	}
 	if config.OnDemandAction != nil {
-		payload["OnDemandRules"] = []map[string]string{{"Action": *config.OnDemandAction}}
+		rule := map[string]string{"Action": *config.OnDemandAction}
+		if config.URLStringProbe != nil {
+			rule["URLStringProbe"] = *config.URLStringProbe
+		}
+		payload["OnDemandRules"] = []map[string]string{rule}
 	}
 	// This allowlisted tree contains only plist-supported primitive types.
 	encoded, err := plist.Marshal(payload, plist.XMLFormat)

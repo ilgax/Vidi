@@ -695,6 +695,7 @@ func tryAutoEnroll(ctx context.Context, deviceID uuid.UUID) (uuid.UUID, bool) {
 		    FROM enrollment_tokens
 		    WHERE pre_device_id = $1
 		      AND (target_platform = 'ios' OR target_platform IS NULL)
+		      AND COALESCE(ios_dns_config->>'auth_mode','mtls_legacy') <> 'url_credential_v2'
 		      AND used_at IS NULL
 		      AND expires_at > $2
 		    FOR UPDATE

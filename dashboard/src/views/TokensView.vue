@@ -71,13 +71,14 @@
       </div>
     </template>
 
-    <IssueTokenDialog v-if="showIssue" :students="students" @close="showIssue = false" />
+    <IssueTokenDialog :developer="auth.effectiveRole === 'dev'" v-if="showIssue" :students="students" @close="showIssue = false" />
   </div>
 </template>
 
 <script setup lang="ts">
 import OverflowMenu from '../components/OverflowMenu.vue'
 import { ref, computed, watch, onMounted } from 'vue'
+import { useAuthStore } from '../stores/auth'
 import IssueTokenDialog from '../components/IssueTokenDialog.vue'
 import { tokenStatus, type EnrollmentToken as Token } from '../enrollmentToken'
 import { useI18n } from 'vue-i18n'
@@ -91,6 +92,7 @@ interface Student {
   surname: string | null
 }
 
+const auth = useAuthStore()
 const PAGE_SIZE = 10
 
 const tokens = ref<Token[]>([])

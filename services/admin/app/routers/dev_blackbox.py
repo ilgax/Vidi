@@ -34,7 +34,7 @@ DEVICE_COLUMNS = """d.id, d.student_id, d.udid, d.platform, d.name, d.model,
  d.os_version, concat_ws(' ',u.name,u.surname) AS student_name,
  d.enrolled_at,d.removed_at,d.management_ready_at,d.last_management_checkin,
  d.last_dns_at,d.last_private_relay_attempt_at,d.last_ip,d.last_asn,d.last_ip_type,
- d.protection_health,d.protection_health_reported_at,d.app_block_policy_revision,d.ios_dns_config"""
+ d.protection_health,d.protection_health_reported_at,d.app_block_policy_revision,d.ios_dns_config,d.dns_credential_created_at,d.dns_credential_last_used_at"""
 
 
 def window(since: datetime | None, until: datetime | None):
@@ -355,7 +355,13 @@ async def diagnostics(
         fields = {
             "enrollment": ["enrolled_at", "removed_at", "management_ready_at"],
             "management": ["last_management_checkin", "management_ready_at"],
-            "dns": ["last_dns_at", "last_private_relay_attempt_at", "ios_dns_config"],
+            "dns": [
+                "last_dns_at",
+                "last_private_relay_attempt_at",
+                "ios_dns_config",
+                "dns_credential_created_at",
+                "dns_credential_last_used_at",
+            ],
             "network": ["last_ip", "last_asn", "last_ip_type"],
             "policies": ["app_block_policy_revision"],
             "enforcement": ["protection_health", "protection_health_reported_at"],
@@ -422,14 +428,28 @@ async def diagnostic_chain(device_id: uuid.UUID, session: Session):
             by_type.get("profile.generated"),
         )
         generated = by_type.get("profile.generated")
-        stage(
-            "identity_link",
-            "PayloadCertificateUUID linked",
-            "core",
-            generated
-            if generated and generated["metadata"].get("identity_linked") is True
-            else None,
-        )
+        v2 = (device.get("ios_dns_config") or {}).get(
+            "auth_mode"
+        ) == "url_credential_v2"
+        if v2:
+            issued = device.get("dns_credential_created_at")
+            stage(
+                "credential",
+                "DNS credential issued",
+                "core",
+                {"occurred_at": issued, "source": "devices.dns_credential_created_at"}
+                if issued
+                else by_type.get("dns.credential_issued"),
+            )
+        else:
+            stage(
+                "identity_link",
+                "PayloadCertificateUUID linked (legacy)",
+                "core",
+                generated
+                if generated and generated["metadata"].get("identity_linked") is True
+                else None,
+            )
         signed = by_type.get("profile.signed")
         failed = by_type.get("profile.signing_failed")
         if failed and (not signed or failed["occurred_at"] > signed["occurred_at"]):
@@ -497,14 +517,28 @@ async def diagnostic_chain(device_id: uuid.UUID, session: Session):
         if contact and timedelta(0) <= now - contact < timedelta(minutes=5)
         else None,
     )
-    for key, label, service in [
-        ("proxy", "DoH request reached proxy", "proxy"),
-        ("auth", "DNS request authenticated", "dns"),
-        ("delivery", "Observation delivered to Core", "dns"),
-    ]:
+    v2 = (device.get("ios_dns_config") or {}).get("auth_mode") == "url_credential_v2"
+    stage("proxy", "DoH request reached DNS proxy", "proxy")
+    if v2:
+        used = device.get("dns_credential_last_used_at")
+        proof = (
+            {"occurred_at": used, "source": "devices.dns_credential_last_used_at"}
+            if used
+            else None
+        )
+        stage("identified", "Device ID recognized", "dns", proof)
+        stage("auth", "DNS credential authenticated", "dns", proof)
+        stage("active", "Device active at authentication", "dns", proof)
+        stage("processed", "DNS request processed", "dns")
+    else:
         stage(
-            key, label, service
-        )  # Transient logs are inspectable, not invented durable proof.
+            "auth",
+            "DNS client certificate authenticated (legacy)"
+            if device["platform"] == "ios"
+            else "DNS request authenticated",
+            "dns",
+        )
+    stage("delivery", "Observation delivered to Core", "dns")
     dns = (
         (
             await session.execute(
@@ -529,4 +563,14 @@ async def diagnostic_chain(device_id: uuid.UUID, session: Session):
         if dns
         else None,
     )
-    return {"data": {"stages": stages, "observed_at": now}}
+    return {
+        "data": {
+            "stages": stages,
+            "observed_at": now,
+            "dns_auth_mode": "url_credential_v2"
+            if v2
+            else "mtls_legacy"
+            if device["platform"] == "ios"
+            else "signed_device_token",
+        }
+    }

@@ -203,15 +203,14 @@ type deviceAuthEntry struct {
 // device must exist and must not be explicitly removed. offline, silent, and
 // vpn_suspected devices remain authorized — only explicit removal revokes
 // DNS access.
-const deviceAuthSQL = "SELECT EXISTS(SELECT 1 FROM devices WHERE id = $1 AND removed_at IS NULL)"
+const deviceAuthSQL = "SELECT dns_credential_hash FROM devices WHERE id = $1 AND removed_at IS NULL"
 
 // deviceAuthLookup is an indirection seam so unit tests can exercise the
 // authorization policy without a live PostgreSQL pool. Production always
 // uses dbPool.
 var deviceAuthLookup = func(ctx context.Context, deviceID string) (bool, error) {
-	var authorized bool
-	err := dbPool.QueryRow(ctx, deviceAuthSQL, deviceID).Scan(&authorized)
-	return authorized, err
+	_, active, err := lookupDeviceAuthorization(ctx, deviceID)
+	return active, err
 }
 
 func deviceAuthorized(ctx context.Context, deviceID string) (bool, error) {
@@ -1185,6 +1184,9 @@ func dnsCertificateFailureReason(err error) string {
 }
 
 func authenticateDoH(r *http.Request) (string, error) {
+	if strings.HasPrefix(r.URL.Path, "/dns-query/") {
+		return authenticateURLCredential(r)
+	}
 	proxyAuth := strings.TrimSpace(r.Header.Get(dnsProxyAuthHeader))
 	hasProxyAssertion := proxyAuth != "" ||
 		strings.TrimSpace(r.Header.Get(mtlsRequiredHeader)) != "" ||
@@ -1357,6 +1359,19 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	clientIP := getClientIP(r)
+	if strings.HasPrefix(r.URL.Path, "/dns-query/") {
+		// Remove the bearer before policy, upstream, and observation code runs.
+		r.URL.Path = "/dns-query/" + deviceID + "/[REDACTED]"
+		r.URL.RawPath = ""
+		r.RequestURI = r.URL.Path
+		tracked := &dnsResponseStatus{ResponseWriter: w}
+		w = tracked
+		defer func() {
+			if tracked.status == http.StatusOK && tracked.Header().Get("Content-Type") == "application/dns-message" {
+				dnsCredentialEvent(r, "dns.request_processed", deviceID)
+			}
+		}()
+	}
 	slog.Info("DNS request authenticated", "event_type", "dns.authenticated", "device_id", deviceID, "request_id", safeDNSRequestID(r), "method", r.Method)
 
 	body, status, err := readDNSMessage(r)
@@ -1631,7 +1646,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:              listenAddr,
-		Handler:           sentryHandler.Handle(handler),
+		Handler:           credentialSafeHandler(sentryHandler.Handle(handler)),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
