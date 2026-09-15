@@ -1,0 +1,22 @@
+# Standalone LOCAL readiness monitor. Not a production overlay or a dataplane.
+# No Vidi backend network, database, credentials, public listener or TLS keys.
+services:
+  relay-audit:
+    build:
+      context: ../services/relay
+    environment:
+      RELAY_ENABLED: "false"
+    ports:
+      - "127.0.0.1:18090:8090/tcp"
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 64m
+    cpus: 0.5
+    healthcheck:
+      test: [CMD, /relay, --healthcheck]
+      interval: 30s
+      timeout: 3s
+      retries: 3

@@ -98,6 +98,9 @@ jobs:
           filters: |
             core:
               - 'services/core/**'
+              - 'services/relay/**'
+              - 'deploy/relay-audit.compose.yml'
+              - 'scripts/tests/test_relay_contract.py'
               - 'scripts/tests/operations-health-projection.py'
               - 'go.work'
               - 'go.work.sum'
@@ -327,6 +330,13 @@ jobs:
           go-version-file: services/core/go.mod
       - name: Test Core
         run: go test ./...
+      - name: Verify blocked Relay contracts
+        working-directory: services/relay
+        run: |
+          go test -race ./...
+          go vet ./...
+          test -z "$(gofmt -l .)"
+          python3 ../../scripts/tests/test_relay_contract.py
       - name: Test incident transactions and authorization
         env:
           VIDI_TEST_OPERATIONS_HEALTH_REPORT: ${{ runner.temp }}/operations-health-contract.json
