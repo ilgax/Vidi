@@ -63,4 +63,21 @@ describe('Device Blackbox',()=>{
     expect(wrapper.text()).toContain('64800')
     expect(wrapper.text()).toContain('Raw evidence')
   })
+  it('keeps the 30-day timeline within the API limit despite request latency',async()=>{
+    vi.mocked(api.get).mockImplementation(async(url,config)=>{
+      if(url.endsWith('/timeline')){
+        const {since,until}=config!.params
+        const serverEnd=until?Date.parse(until):Date.now()+100
+        if(serverEnd-Date.parse(since)>30*86400000)throw new Error('Time range exceeds 30 days')
+        return {data:{data:{items:[],next:null}}}
+      }
+      return {data:{data:url.endsWith('/chain')?{stages:[]}:{device:{id,student_name:'Hasan',platform:'ios'},incidents:[]}}}
+    })
+    const wrapper=mount(DeviceBlackboxView,{global:{plugins:[i18n(),await routerAt('/operations/blackbox/device/'+id)]}})
+    await flushPromises()
+    await wrapper.get('select').setValue('30');await flushPromises()
+    expect(wrapper.text()).not.toContain('Could not load diagnostics.')
+    expect(api.get).toHaveBeenLastCalledWith(`/dev/blackbox/devices/${id}/timeline`,{params:{since:expect.any(String),until:expect.any(String)}})
+    wrapper.unmount()
+  })
 })

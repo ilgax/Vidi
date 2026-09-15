@@ -4,7 +4,7 @@ import base64
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import text
@@ -307,6 +307,7 @@ async def diagnostics(
     session: Session,
 ):
     row = await device_row(session, device_id)
+    evidence: dict[str, Any] | list[dict[str, Any]]
     if section == "profiles":
         rows = (
             (

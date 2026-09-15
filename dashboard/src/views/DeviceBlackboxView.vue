@@ -89,7 +89,19 @@ const sections=computed(()=>[
 ])
 async function run(fn:()=>Promise<void>){busy.value=true;error.value='';try{await fn()}catch{error.value=tr.value?'Tanılama yüklenemedi.':'Could not load diagnostics.'}finally{busy.value=false}}
 async function search(more=false){await run(async()=>{const {data}=await api.get('/dev/blackbox/devices',{params:{q:query.value,...(more?{after:nextSearch.value}:{})}});results.value=more?[...results.value,...data.data.items]:data.data.items;nextSearch.value=data.data.next;searched.value=true});if(deviceId.value&&!more)await router.push('/operations/blackbox')}
-async function loadTimeline(more=false){const target=deviceId.value;if(!target)return;await run(async()=>{const {data}=await api.get(`/dev/blackbox/devices/${target}/timeline`,{params:more?{cursor:nextTimeline.value}:{since:new Date(Date.now()-days.value*86400000).toISOString()}});if(target!==deviceId.value)return;events.value=more?[...events.value,...data.data.items]:data.data.items;nextTimeline.value=data.data.next})}
+async function loadTimeline(more=false){
+  const target=deviceId.value
+  if(!target)return
+  // Derive both bounds from one instant so request latency cannot exceed the API's 30-day limit.
+  const end=Date.now()
+  const params=more?{cursor:nextTimeline.value}:{since:new Date(end-days.value*86400000).toISOString(),until:new Date(end).toISOString()}
+  await run(async()=>{
+    const {data}=await api.get(`/dev/blackbox/devices/${target}/timeline`,{params})
+    if(target!==deviceId.value)return
+    events.value=more?[...events.value,...data.data.items]:data.data.items
+    nextTimeline.value=data.data.next
+  })
+}
 async function loadDevice(){const target=deviceId.value;if(!target)return;device.value=null;events.value=[];snapshots.value={};nextEvidence.value={};diagnostics.value={};stages.value=[];searched.value=false;await run(async()=>{const [summary,chain]=await Promise.all([api.get(`/dev/blackbox/devices/${target}`),api.get(`/dev/blackbox/devices/${target}/chain`)]);if(target!==deviceId.value)return;device.value=summary.data.data.device;incidents.value=summary.data.data.incidents;stages.value=chain.data.data.stages});if(device.value && target===deviceId.value)await loadTimeline()}
 async function loadEvidence(id:string,more=false){
   const target=deviceId.value

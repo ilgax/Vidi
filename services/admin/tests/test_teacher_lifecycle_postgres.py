@@ -91,7 +91,18 @@ async def lifecycle_db(monkeypatch):
             await connection.execute((core / filename).read_text())
         await connection.execute((core / "vpn_resilience.go").read_text().split("`")[1])
         await connection.execute((core / "app_access.go").read_text().split("`")[1])
-        await connection.execute((core / "student_transfer.go").read_text().split("`")[1])
+        await connection.execute(
+            (core / "student_transfer.go").read_text().split("`")[1]
+        )
+        # Core's teacher responses resolve opaque device references, and incident
+        # decisions write snapshots. Exercise the actual Blackbox schema and
+        # capture triggers during transfer/purge drills, as production does.
+        await connection.execute(
+            (
+                ROOT / "admin/alembic/versions/f6b7c8d9e0a1_device_blackbox.sql"
+            ).read_text(encoding="utf-8")
+        )
+        await connection.execute((core / "blackbox.sql").read_text(encoding="utf-8"))
         invalidate = AsyncMock()
         monkeypatch.setattr(
             "app.routers.teacher_students._invalidate_core_device_cache", invalidate
