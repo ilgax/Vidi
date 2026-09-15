@@ -92,6 +92,9 @@ var errTransientNanoEnqueue = errors.New("transient NanoMDM enqueue failure")
 func enqueueCommandPlists(ctx context.Context, deviceID uuid.UUID, enrollmentID string, plists [][]byte, purpose string, profileIdentifier string) ([]mdmCommandResult, error) {
 	results := make([]mdmCommandResult, 0, len(plists))
 	for _, plist := range plists {
+		if err := checkRelayCommandGate(plist, profileIdentifier); err != nil {
+			return nil, err
+		}
 		cmdUUID := uuid.New()
 		plist = replaceCommandUUID(plist, cmdUUID.String())
 		requestType := requestTypeFromPlist(plist)
@@ -205,6 +208,9 @@ func insertQueuedCommandWithExecutor(
 	profileIdentifier string,
 ) (mdmCommandResult, error) {
 	requestType := requestTypeFromPlist(plist)
+	if err := checkRelayCommandGate(plist, profileIdentifier); err != nil {
+		return mdmCommandResult{}, err
+	}
 	_, err := exec.Exec(ctx,
 		`INSERT INTO mdm_commands
 		 (id, device_id, enrollment_id, command_uuid, request_type, purpose, profile_identifier, desired_revision, plist, state, created_at)
@@ -253,6 +259,9 @@ type nanoEnqueueOutcome struct {
 }
 
 func nanoEnqueueRaw(ctx context.Context, enrollmentID string, plist []byte) (nanoEnqueueOutcome, error) {
+	if err := checkRelayCommandGate(plist, ""); err != nil {
+		return nanoEnqueueOutcome{}, err
+	}
 	endpoint := fmt.Sprintf("%s/v1/enqueue/%s", nanomdmApiUrl, url.PathEscape(enrollmentID))
 	// NanoMDM v0.9.0 registers raw command enqueue as PUT
 	// /v1/enqueue/{enrollment_ids}; no POST compatibility fallback is allowed.
