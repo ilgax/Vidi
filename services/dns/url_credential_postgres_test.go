@@ -80,14 +80,40 @@ func TestURLCredentialPostgres(t *testing.T) {
 	if !errors.Is(auth("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", secret), errAuthDeviceRejected) {
 		t.Fatal("unknown device accepted")
 	}
+	// Keep A positively cached when its first observation becomes due again.
+	now = now.Add(credentialUseInterval - time.Second)
+	if err = auth(id, secret); err != nil {
+		t.Fatal(err)
+	}
 	rotated := strings.Repeat("B", 42) + "A"
 	newHash := sha256.Sum256([]byte(rotated))
-	_, err = testPool.Exec(ctx, `UPDATE devices SET dns_credential_hash=$2 WHERE id=$1`, id, newHash[:])
+	_, err = testPool.Exec(ctx, `UPDATE devices SET dns_credential_hash=$2,dns_credential_last_used_at=NULL WHERE id=$1`, id, newHash[:])
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = auth(id, rotated); err != nil {
 		t.Fatal("new credential should work immediately", err)
+	}
+	var bUsed time.Time
+	if err = testPool.QueryRow(ctx, `SELECT dns_credential_last_used_at FROM devices WHERE id=$1`, id).Scan(&bUsed); err != nil {
+		t.Fatal("B did not record use immediately after rotation", err)
+	}
+	// A is still authenticated from cache, but its due observation must not
+	// overwrite B or count as a successful five-minute sample.
+	now = now.Add(time.Second)
+	if err = auth(id, secret); err != nil {
+		t.Fatal("cached A should retain bounded grace", err)
+	}
+	aKey := credentialCacheKey{id: id, digest: hash}
+	if !urlCredentialState.used[aKey].next.Equal(now.Add(credentialUseRetryInterval)) {
+		t.Fatal("zero-row update counted as persisted")
+	}
+	if persisted, persistErr := persistURLCredentialUse(ctx, id, hash[:]); persistErr != nil || persisted {
+		t.Fatal("stale verifier must report zero rows", persistErr)
+	}
+	var afterA time.Time
+	if err = testPool.QueryRow(ctx, `SELECT dns_credential_last_used_at FROM devices WHERE id=$1`, id).Scan(&afterA); err != nil || !afterA.Equal(bUsed) {
+		t.Fatal("stale A modified B evidence", err)
 	}
 	now = now.Add(credentialAuthTTL)
 	if !errors.Is(auth(id, secret), errAuthInvalidToken) {
@@ -99,6 +125,12 @@ func TestURLCredentialPostgres(t *testing.T) {
 	_, err = testPool.Exec(ctx, `UPDATE devices SET removed_at=now() WHERE id=$1`, id)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if persisted, persistErr := persistURLCredentialUse(ctx, id, newHash[:]); persistErr != nil || persisted {
+		t.Fatal("removed device must report zero rows", persistErr)
+	}
+	if err = testPool.QueryRow(ctx, `SELECT dns_credential_last_used_at FROM devices WHERE id=$1`, id).Scan(&afterA); err != nil || !afterA.Equal(bUsed) {
+		t.Fatal("removed device observation modified evidence", err)
 	}
 	now = now.Add(credentialAuthTTL)
 	if !errors.Is(auth(id, rotated), errAuthDeviceRejected) {

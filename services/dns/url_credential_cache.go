@@ -11,6 +11,7 @@ import (
 
 const credentialAuthTTL = 20 * time.Second
 const credentialUseInterval = 5 * time.Minute
+const credentialUseRetryInterval = 10 * time.Second
 const credentialStateLimit = 8192
 
 type credentialCacheKey struct {
@@ -28,12 +29,12 @@ type credentialState struct {
 	// Stripes coalesce concurrent misses without retaining unbounded in-flight keys.
 	stripes  [64]sync.Mutex
 	positive map[credentialCacheKey]time.Time
-	used     map[string]credentialUseSample
+	used     map[credentialCacheKey]credentialUseSample
 	now      func() time.Time
 }
 
 func newCredentialState() *credentialState {
-	return &credentialState{positive: make(map[credentialCacheKey]time.Time), used: make(map[string]credentialUseSample), now: time.Now}
+	return &credentialState{positive: make(map[credentialCacheKey]time.Time), used: make(map[credentialCacheKey]credentialUseSample), now: time.Now}
 }
 
 var urlCredentialState = newCredentialState()
@@ -90,13 +91,13 @@ func (s *credentialState) cached(key credentialCacheKey) bool {
 func (s *credentialState) observe(ctx context.Context, key credentialCacheKey) {
 	now := s.now()
 	s.mu.Lock()
-	if sample, ok := s.used[key.id]; ok && (sample.inFlight || now.Before(sample.next)) {
+	if sample, ok := s.used[key]; ok && (sample.inFlight || now.Before(sample.next)) {
 		s.mu.Unlock()
 		return
 	}
-	for id, sample := range s.used {
+	for generation, sample := range s.used {
 		if !sample.inFlight && !now.Before(sample.next) {
-			delete(s.used, id)
+			delete(s.used, generation)
 		}
 	}
 	if len(s.used) >= credentialStateLimit {
@@ -104,25 +105,28 @@ func (s *credentialState) observe(ctx context.Context, key credentialCacheKey) {
 		return
 	}
 	// An in-flight write cannot be pruned, even if PostgreSQL is slow.
-	s.used[key.id] = credentialUseSample{inFlight: true}
+	s.used[key] = credentialUseSample{inFlight: true}
 	s.mu.Unlock()
-	err := persistURLCredentialUse(ctx, key.id, key.digest[:])
+	persisted, err := persistURLCredentialUse(ctx, key.id, key.digest[:])
 	s.mu.Lock()
 	delay := credentialUseInterval
-	if err != nil {
-		delay = 10 * time.Second
+	if err != nil || !persisted {
+		// A stale cached credential must not claim a successful sample or
+		// generate a write storm during its remaining auth-cache grace period.
+		delay = credentialUseRetryInterval
 	}
-	s.used[key.id] = credentialUseSample{next: s.now().Add(delay)}
+	s.used[key] = credentialUseSample{next: s.now().Add(delay)}
 	s.mu.Unlock()
 	if err != nil {
 		slog.Warn("DNS credential observation unavailable", "event_type", "dns.credential_observation_failed", "device_id", key.id)
 	}
 }
 
-var persistURLCredentialUse = func(ctx context.Context, id string, hash []byte) error {
+// Only one affected active/verifier-matching row is evidence of current use.
+var persistURLCredentialUse = func(ctx context.Context, id string, hash []byte) (bool, error) {
 	if dbPool == nil {
-		return nil
+		return false, nil
 	}
-	_, err := dbPool.Exec(ctx, `UPDATE devices SET dns_credential_last_used_at=now() WHERE id=$1 AND removed_at IS NULL AND dns_credential_hash=$2`, id, hash)
-	return err
+	result, err := dbPool.Exec(ctx, `UPDATE devices SET dns_credential_last_used_at=now() WHERE id=$1 AND removed_at IS NULL AND dns_credential_hash=$2`, id, hash)
+	return err == nil && result.RowsAffected() == 1, err
 }

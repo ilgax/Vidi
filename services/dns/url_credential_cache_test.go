@@ -31,7 +31,7 @@ func TestURLCredentialCacheAndSamplerConcurrency(t *testing.T) {
 	var reads, writes atomic.Int32
 	key := credentialCacheKey{id: "device", digest: sha256.Sum256([]byte("token"))}
 	lookupURLCredential = func(context.Context, string) ([]byte, bool, error) { reads.Add(1); return key.digest[:], true, nil }
-	persistURLCredentialUse = func(context.Context, string, []byte) error { writes.Add(1); return nil }
+	persistURLCredentialUse = func(context.Context, string, []byte) (bool, error) { writes.Add(1); return true, nil }
 	var wg sync.WaitGroup
 	for range 200 {
 		wg.Add(1)
@@ -107,9 +107,9 @@ func TestURLCredentialStateBoundsAndSamplingRetry(t *testing.T) {
 	urlCredentialState.now = func() time.Time { return now }
 	key := credentialCacheKey{id: "device", digest: sha256.Sum256(nil)}
 	for i := range credentialStateLimit {
-		k := credentialCacheKey{id: string(rune(i)), digest: key.digest}
+		k := credentialCacheKey{id: key.id, digest: sha256.Sum256([]byte(string(rune(i))))}
 		urlCredentialState.positive[k] = now.Add(credentialAuthTTL)
-		urlCredentialState.used[k.id] = credentialUseSample{next: now.Add(credentialUseInterval)}
+		urlCredentialState.used[k] = credentialUseSample{next: now.Add(credentialUseInterval)}
 	}
 	lookupURLCredential = func(context.Context, string) ([]byte, bool, error) { return key.digest[:], true, nil }
 	if err := urlCredentialState.authenticate(context.Background(), key); err != nil {
@@ -117,12 +117,12 @@ func TestURLCredentialStateBoundsAndSamplingRetry(t *testing.T) {
 	}
 	writes := 0
 	fail := true
-	persistURLCredentialUse = func(context.Context, string, []byte) error {
+	persistURLCredentialUse = func(context.Context, string, []byte) (bool, error) {
 		writes++
 		if fail {
-			return errors.New("temporary")
+			return false, errors.New("temporary")
 		}
-		return nil
+		return true, nil
 	}
 	urlCredentialState.observe(context.Background(), key)
 	if len(urlCredentialState.positive) > credentialStateLimit || len(urlCredentialState.used) > credentialStateLimit || writes != 0 {
@@ -180,5 +180,127 @@ func TestURLCredentialPreDBLimiter(t *testing.T) {
 	// A fresh valid-looking ID cannot force a lookup after source exhaustion.
 	if !errors.Is(request(strings.Replace(path, "dcb2d0a0", "aaaaaaaa", 1)), errAuthRateLimit) || reads != 1 {
 		t.Fatal("source limit failed before PostgreSQL")
+	}
+}
+
+func TestURLCredentialRotationSamplesGenerationsIndependently(t *testing.T) {
+	resetCredentialTestState(t)
+	ctx := context.Background()
+	now := time.Now()
+	urlCredentialState.now = func() time.Time { return now }
+	a := credentialCacheKey{id: "device", digest: sha256.Sum256([]byte("A"))}
+	b := credentialCacheKey{id: a.id, digest: sha256.Sum256([]byte("B"))}
+	stored := a.digest
+	var aWrites, bWrites, evidence atomic.Int32
+	lookupURLCredential = func(context.Context, string) ([]byte, bool, error) { return stored[:], true, nil }
+	persistURLCredentialUse = func(_ context.Context, _ string, hash []byte) (bool, error) {
+		if string(hash) == string(a.digest[:]) {
+			aWrites.Add(1)
+		} else {
+			bWrites.Add(1)
+		}
+		if string(hash) != string(stored[:]) {
+			return false, nil
+		}
+		if stored == a.digest {
+			evidence.Store(1)
+		} else {
+			evidence.Store(2)
+		}
+		return true, nil
+	}
+	request := func(key credentialCacheKey) {
+		if err := urlCredentialState.authenticate(ctx, key); err != nil {
+			t.Error(err)
+			return
+		}
+		urlCredentialState.observe(ctx, key)
+	}
+	request(a)
+	for range 100 {
+		request(a)
+	}
+	if aWrites.Load() != 1 {
+		t.Fatal("same generation was not sampled")
+	}
+	// Refresh A's auth just before its five-minute observation becomes due.
+	// Rotation then leaves A cached while an actual observation retry is due.
+	now = now.Add(credentialUseInterval - time.Second)
+	request(a)
+	stored = b.digest
+	var wg sync.WaitGroup
+	for range 200 {
+		wg.Add(1)
+		go func() { defer wg.Done(); request(b) }()
+	}
+	wg.Wait()
+	if bWrites.Load() != 1 || evidence.Load() != 2 {
+		t.Fatal("B did not persist exactly once immediately after rotation")
+	}
+	now = now.Add(time.Second)
+	request(a)
+	if aWrites.Load() != 2 || evidence.Load() != 2 {
+		t.Fatal("stale A overwrote B evidence")
+	}
+	if next := urlCredentialState.used[a].next; !next.Equal(now.Add(credentialUseRetryInterval)) {
+		t.Fatal("zero-row update claimed a five-minute success")
+	}
+	bSample := urlCredentialState.used[b]
+	for range 100 {
+		request(a)
+		request(b)
+	}
+	if aWrites.Load() != 2 || bWrites.Load() != 1 || urlCredentialState.used[b] != bSample {
+		t.Fatal("stale observation caused a storm or changed B sampling")
+	}
+	now = now.Add(credentialUseRetryInterval)
+	request(a)
+	if aWrites.Load() != 3 || evidence.Load() != 2 {
+		t.Fatal("stale backoff did not retry safely")
+	}
+	now = now.Add(credentialAuthTTL)
+	if err := urlCredentialState.authenticate(ctx, a); !errors.Is(err, errAuthInvalidToken) {
+		t.Fatal("old credential outlived auth TTL")
+	}
+}
+
+func TestURLCredentialZeroRowObservationDoesNotSuppressNewGeneration(t *testing.T) {
+	for _, reason := range []string{"stale verifier", "removed device"} {
+		t.Run(reason, func(t *testing.T) {
+			resetCredentialTestState(t)
+			now := time.Now()
+			urlCredentialState.now = func() time.Time { return now }
+			a := credentialCacheKey{id: "device", digest: sha256.Sum256([]byte("A"))}
+			b := credentialCacheKey{id: a.id, digest: sha256.Sum256([]byte("B"))}
+			lookupURLCredential = func(context.Context, string) ([]byte, bool, error) { return a.digest[:], true, nil }
+			if err := urlCredentialState.authenticate(context.Background(), a); err != nil {
+				t.Fatal(err)
+			}
+			attempts := 0
+			persistURLCredentialUse = func(context.Context, string, []byte) (bool, error) { attempts++; return false, nil }
+			for range 100 {
+				urlCredentialState.observe(context.Background(), a)
+			}
+			if attempts != 1 || !urlCredentialState.used[a].next.Equal(now.Add(credentialUseRetryInterval)) {
+				t.Fatal("zero rows must back off briefly")
+			}
+			if reason == "stale verifier" {
+				lookupURLCredential = func(context.Context, string) ([]byte, bool, error) { return b.digest[:], true, nil }
+				persistURLCredentialUse = func(context.Context, string, []byte) (bool, error) { attempts++; return true, nil }
+				if err := urlCredentialState.authenticate(context.Background(), b); err != nil {
+					t.Fatal(err)
+				}
+				urlCredentialState.observe(context.Background(), b)
+				if attempts != 2 || !urlCredentialState.used[b].next.Equal(now.Add(credentialUseInterval)) {
+					t.Fatal("A zero-row backoff suppressed B")
+				}
+			} else {
+				lookupURLCredential = func(context.Context, string) ([]byte, bool, error) { return nil, false, nil }
+				now = now.Add(credentialAuthTTL)
+				if err := urlCredentialState.authenticate(context.Background(), a); !errors.Is(err, errAuthDeviceRejected) {
+					t.Fatal("removed device outlived cache")
+				}
+			}
+		})
 	}
 }

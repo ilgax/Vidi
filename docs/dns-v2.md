@@ -110,10 +110,14 @@ an unverified proxy arrival through authentication when debugging.
 All DoH routes and unknown paths bypass ServeMux redirects and Sentry request
 capture. Normal query history remains in `dns_logs`.
 
-A bounded in-memory per-device sampler reserves one in-flight last-used write,
+A bounded in-memory sampler keyed by device and credential digest reserves one
+in-flight last-used write per credential generation,
 then suppresses further writes for five minutes after success. Normal requests
 usually perform zero DB writes. Failed writes do not fail resolution and may
-retry after ten seconds. Expired sampler entries are pruned, and a full sampler
+retry after ten seconds. Zero-row updates (rotated verifier or removed device)
+also use a ten-second backoff and never count as persisted evidence. A new
+credential generation can record its first use immediately, independently of
+the old generation. Expired sampler entries are pruned, and a full sampler
 skips new entries until space is available. Sampling is per process and resets
 on restart; multiple replicas can each sample once per interval. Last-used is
 sampled evidence, not an exact last-query time. No per-query durable Blackbox
