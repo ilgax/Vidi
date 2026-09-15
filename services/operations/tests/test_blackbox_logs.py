@@ -96,3 +96,19 @@ def test_dns_v2_credential_path_redacted_before_log_export():
         assert secret not in redact(raw)
         assert "wire-data" not in redact(raw)
         assert device in redact(raw)
+
+
+def test_dns_claim_is_not_authenticated_device_activity():
+    for event_type in ["dns.proxy_request", "dns.credential_rejected"]:
+        line = json.dumps(
+            {"event_type": event_type, "claimed_device_id": DEVICE, "level": "warn"}
+        )
+        assert "device_id" not in entry(line)
+        result = read(Runner(line), {**QUERY, "device_id": DEVICE})
+        assert result["data"]["entries"] == []
+    assert (
+        entry(json.dumps({"event_type": "dns.authenticated", "device_id": DEVICE}))[
+            "device_id"
+        ]
+        == DEVICE
+    )

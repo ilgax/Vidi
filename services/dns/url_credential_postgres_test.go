@@ -10,11 +10,15 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestURLCredentialPostgres(t *testing.T) {
+	resetCredentialTestState(t)
+	now := time.Now()
+	urlCredentialState.now = func() time.Time { return now }
 	dsn := os.Getenv("VIDI_TEST_POSTGRES_URL")
 	if dsn == "" {
 		t.Skip("VIDI_TEST_POSTGRES_URL required")
@@ -82,6 +86,10 @@ func TestURLCredentialPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err = auth(id, rotated); err != nil {
+		t.Fatal("new credential should work immediately", err)
+	}
+	now = now.Add(credentialAuthTTL)
 	if !errors.Is(auth(id, secret), errAuthInvalidToken) {
 		t.Fatal("old credential accepted")
 	}
@@ -92,6 +100,7 @@ func TestURLCredentialPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	now = now.Add(credentialAuthTTL)
 	if !errors.Is(auth(id, rotated), errAuthDeviceRejected) {
 		t.Fatal("removed device accepted")
 	}

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"log/slog"
@@ -33,7 +32,7 @@ func parseURLCredential(path string) (string, string, bool) {
 	return id, parts[3], true
 }
 
-// No positive auth cache: removal and rotation invalidate the next request.
+// Authoritative lookup used only on positive-cache misses.
 var lookupURLCredential = lookupDeviceAuthorization
 
 // Android, legacy mTLS and DNS v2 resolve through the same authoritative row.
@@ -46,51 +45,34 @@ func lookupDeviceAuthorization(ctx context.Context, id string) ([]byte, bool, er
 	return hash, err == nil, err
 }
 
-func dnsCredentialEvent(r *http.Request, kind, id string) {
-	slog.Info("DNS credential request", "event_type", kind, "device_id", id, "request_id", safeDNSRequestID(r), "method", r.Method, "dns_auth_mode", urlCredentialMode)
-}
-
-// As on Android, only failed credentials consume the source-address bucket.
-// Successful school tablets sharing a NAT must not share a tiny error budget.
+// Claims are untrusted until the verifier comparison succeeds. Never attach a
+// canonical device_id to rejected requests, including backend/limiter failures.
 func rejectURLCredential(r *http.Request, id string, reason error) (string, error) {
-	dnsCredentialEvent(r, "dns.credential_rejected", id)
-	if !dohPreAuthLimiter.allow("preauth:" + getClientIP(r)) {
-		return "", errAuthRateLimit
-	}
+	slog.Warn("DNS credential rejected", "event_type", "dns.credential_rejected", "claimed_device_id", id, "reason", reason.Error(), "request_id", safeDNSRequestID(r), "method", r.Method, "dns_auth_mode", urlCredentialMode)
 	return "", reason
 }
 
+var dohV2PreDBLimiter = newTokenBucketLimiter(
+	envFloat("DNS_V2_PREDB_RATE_LIMIT_RATE", 500),
+	envFloat("DNS_V2_PREDB_RATE_LIMIT_BURST", 2000),
+)
+
 func authenticateURLCredential(r *http.Request) (string, error) {
 	id, secret, valid := parseURLCredential(r.URL.Path)
-	dnsCredentialEvent(r, "dns.request_received", id)
 	if !valid {
 		return rejectURLCredential(r, id, errAuthInvalidToken)
 	}
-	hash, active, err := lookupURLCredential(r.Context(), id)
-	if err != nil {
-		return "", errAuthBackend
+	if !dohV2PreDBLimiter.allow(getClientIP(r)) {
+		return rejectURLCredential(r, id, errAuthRateLimit)
 	}
-	if !active {
-		dnsCredentialEvent(r, "dns.device_rejected", id)
-		return rejectURLCredential(r, id, errAuthDeviceRejected)
+	key := credentialCacheKey{id: id, digest: sha256.Sum256([]byte(secret))}
+	if err := urlCredentialState.authenticate(r.Context(), key); err != nil {
+		return rejectURLCredential(r, id, err)
 	}
-	dnsCredentialEvent(r, "dns.device_identified", id)
-	supplied := sha256.Sum256([]byte(secret))
-	if len(hash) != sha256.Size || subtle.ConstantTimeCompare(hash, supplied[:]) != 1 {
-		return rejectURLCredential(r, id, errAuthInvalidToken)
-	}
-	dnsCredentialEvent(r, "dns.credential_authenticated", id)
 	if !dohLimiter.allow(id) {
-		return "", errAuthRateLimit
+		return rejectURLCredential(r, id, errAuthRateLimit)
 	}
-	// A bounded write per device per five minutes supplies durable diagnostic
-	// evidence without duplicating every query into the Blackbox event table.
-	if dbPool != nil {
-		_, err = dbPool.Exec(r.Context(), `UPDATE devices SET dns_credential_last_used_at=now() WHERE id=$1 AND removed_at IS NULL AND dns_credential_hash=$2 AND (dns_credential_last_used_at IS NULL OR dns_credential_last_used_at<now()-interval '5 minutes')`, id, hash)
-		if err != nil {
-			slog.Warn("DNS credential observation unavailable", "device_id", id)
-		}
-	}
+	urlCredentialState.observe(r.Context(), key)
 	return id, nil
 }
 
@@ -115,21 +97,4 @@ func credentialSafeHandler(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-// Record processing only after an actual DNS response, never after a parse or policy error.
-type dnsResponseStatus struct {
-	http.ResponseWriter
-	status int
-}
-
-func (w *dnsResponseStatus) WriteHeader(status int) {
-	w.status = status
-	w.ResponseWriter.WriteHeader(status)
-}
-func (w *dnsResponseStatus) Write(body []byte) (int, error) {
-	if w.status == 0 {
-		w.WriteHeader(http.StatusOK)
-	}
-	return w.ResponseWriter.Write(body)
 }

@@ -1359,20 +1359,15 @@ func handleDoH(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	clientIP := getClientIP(r)
+	authLogger := slog.Default()
 	if strings.HasPrefix(r.URL.Path, "/dns-query/") {
+		authLogger = authLogger.With("dns_auth_mode", urlCredentialMode)
 		// Remove the bearer before policy, upstream, and observation code runs.
 		r.URL.Path = "/dns-query/" + deviceID + "/[REDACTED]"
 		r.URL.RawPath = ""
 		r.RequestURI = r.URL.Path
-		tracked := &dnsResponseStatus{ResponseWriter: w}
-		w = tracked
-		defer func() {
-			if tracked.status == http.StatusOK && tracked.Header().Get("Content-Type") == "application/dns-message" {
-				dnsCredentialEvent(r, "dns.request_processed", deviceID)
-			}
-		}()
 	}
-	slog.Info("DNS request authenticated", "event_type", "dns.authenticated", "device_id", deviceID, "request_id", safeDNSRequestID(r), "method", r.Method)
+	authLogger.Info("DNS request authenticated", "event_type", "dns.authenticated", "device_id", deviceID, "request_id", safeDNSRequestID(r), "method", r.Method)
 
 	body, status, err := readDNSMessage(r)
 	if err != nil {
@@ -1575,6 +1570,7 @@ func main() {
 			case <-ticker.C:
 				dohLimiter.prune()
 				dohPreAuthLimiter.prune()
+				dohV2PreDBLimiter.prune()
 			case <-stopRatePruner:
 				return
 			}

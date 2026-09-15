@@ -55,3 +55,13 @@ The local preview (`node scripts/preview-console.mjs`, under `dashboard`) includ
 ## DNS v2 evidence
 
 V2 uses credential issuance and sampled authentication timestamps, and labels its auth mode `url_credential_v2`. Legacy profiles retain certificate evidence as `mtls_legacy`. No secrets, hashes or nonces appear. Unknown proxy/processing/delivery stages require Operations logs; they are never inferred from enrollment. See [DNS v2 architecture and rollout](dns-v2.md).
+
+### DNS v2 claims and sampled evidence
+
+Proxy URL UUIDs and rejected credential attempts carry `claimed_device_id`, which
+is unverified and excluded from authenticated device log searches. Successful DNS
+authentication carries canonical `device_id`. Correlate request IDs when tracing
+proxy arrivals. Blackbox uses five-minute sampled credential last-use timestamps
+and `dns_logs`, not per-query credential events. A positive DNS auth cache allows
+removal or rotation to take up to 20 seconds to revoke an already cached secret;
+a new rotated secret can authenticate immediately.

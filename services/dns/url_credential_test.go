@@ -11,12 +11,14 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"codeberg.org/miekg/dns"
 	"codeberg.org/miekg/dns/dnsutil"
 )
 
 func TestURLCredentialAuthenticationAndRedaction(t *testing.T) {
+	resetCredentialTestState(t)
 	oldLimiter := dohPreAuthLimiter
 	dohPreAuthLimiter = newTokenBucketLimiter(1000, 10000)
 	t.Cleanup(func() { dohPreAuthLimiter = oldLimiter })
@@ -43,6 +45,7 @@ func TestURLCredentialAuthenticationAndRedaction(t *testing.T) {
 		{"bad id", "/dns-query/not-a-device/" + secret, true, hash[:], nil, errAuthInvalidToken},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			urlCredentialState = newCredentialState()
 			var logs bytes.Buffer
 			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 			lookupURLCredential = func(_ context.Context, got string) ([]byte, bool, error) {
@@ -63,6 +66,9 @@ func TestURLCredentialAuthenticationAndRedaction(t *testing.T) {
 				t.Fatal("credential leaked in logs")
 			}
 			if tc.want != nil {
+				if strings.Contains(logs.String(), `"device_id":`) || !strings.Contains(logs.String(), `"claimed_device_id":`) {
+					t.Fatal("unverified claim attributed as authenticated identity")
+				}
 				w := httptest.NewRecorder()
 				handleDoH(w, httptest.NewRequest("GET", tc.path+"?dns=AAAA", nil))
 				if strings.Contains(w.Body.String(), secret) {
@@ -73,7 +79,10 @@ func TestURLCredentialAuthenticationAndRedaction(t *testing.T) {
 	}
 }
 
-func TestURLCredentialRevocationHasNoPositiveCache(t *testing.T) {
+func TestURLCredentialRevocationAfterCacheTTL(t *testing.T) {
+	resetCredentialTestState(t)
+	now := time.Now()
+	urlCredentialState.now = func() time.Time { return now }
 	oldLimiter := dohPreAuthLimiter
 	dohPreAuthLimiter = newTokenBucketLimiter(1000, 10000)
 	t.Cleanup(func() { dohPreAuthLimiter = oldLimiter })
@@ -91,6 +100,10 @@ func TestURLCredentialRevocationHasNoPositiveCache(t *testing.T) {
 		t.Fatal("initial auth failed")
 	}
 	active = false
+	if request() != nil {
+		t.Fatal("positive cache missing")
+	}
+	now = now.Add(credentialAuthTTL)
 	if !errors.Is(request(), errAuthDeviceRejected) {
 		t.Fatal("removed device still authenticated")
 	}
@@ -111,6 +124,7 @@ func TestURLCredentialBypassesURLCapturingMiddlewareAndRedirects(t *testing.T) {
 }
 
 func TestURLCredentialGETPOSTProcessWithoutSecretCapture(t *testing.T) {
+	resetCredentialTestState(t)
 	old := lookupURLCredential
 	oldLimiter := dohLimiter
 	logger := slog.Default()
@@ -131,6 +145,7 @@ func TestURLCredentialGETPOSTProcessWithoutSecretCapture(t *testing.T) {
 		}
 		r := httptest.NewRequest(method, path, bytes.NewReader(msg.Data))
 		r.Header.Set("Content-Type", "application/dns-message")
+		urlCredentialState = newCredentialState()
 		var logs bytes.Buffer
 		slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 		w := httptest.NewRecorder()
@@ -141,8 +156,8 @@ func TestURLCredentialGETPOSTProcessWithoutSecretCapture(t *testing.T) {
 		if strings.Contains(logs.String(), secret) || strings.Contains(r.RequestURI, secret) {
 			t.Fatal("credential captured")
 		}
-		if !strings.Contains(logs.String(), "dns.request_processed") {
-			t.Fatal("missing processing evidence")
+		if strings.Count(logs.String(), "\n") != 1 || !strings.Contains(logs.String(), "dns.authenticated") || !strings.Contains(logs.String(), `"device_id":`) {
+			t.Fatal("expected one attributed authentication event")
 		}
 	}
 }

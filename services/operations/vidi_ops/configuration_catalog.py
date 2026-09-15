@@ -144,7 +144,7 @@ add("DNS_PROXY_AUTH_KEY", "secret", "network", "proxy dns", "paired_rotation")
 add("INTERNAL_API_KEY", "secret", "network", "admin core", "paired_rotation")
 add("TRUSTED_PROXY_CIDRS", "cidrs", "network", "core", "network_change")
 add(
-    "DNS_RATE_LIMIT_RATE DNS_RATE_LIMIT_BURST DNS_PREAUTH_RATE_LIMIT_RATE DNS_PREAUTH_RATE_LIMIT_BURST",
+    "DNS_RATE_LIMIT_RATE DNS_RATE_LIMIT_BURST DNS_PREAUTH_RATE_LIMIT_RATE DNS_PREAUTH_RATE_LIMIT_BURST DNS_V2_PREDB_RATE_LIMIT_RATE DNS_V2_PREDB_RATE_LIMIT_BURST",
     "decimal",
     "network",
     "dns",
@@ -320,6 +320,8 @@ DEFAULTS = {
     "PORT": {"core": "8002"},
     "DNS_RATE_LIMIT_RATE": {"dns": "10"},
     "DNS_RATE_LIMIT_BURST": {"dns": "60"},
+    "DNS_V2_PREDB_RATE_LIMIT_RATE": {"dns": "500"},
+    "DNS_V2_PREDB_RATE_LIMIT_BURST": {"dns": "2000"},
     "DNS_PREAUTH_RATE_LIMIT_RATE": {"dns": "2"},
     "DNS_PREAUTH_RATE_LIMIT_BURST": {"dns": "20"},
     "MAX_WS_CONNS_PER_TEACHER": {"core": "5"},

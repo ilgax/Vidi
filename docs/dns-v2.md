@@ -65,11 +65,23 @@ and do not require that key.
 Reservation uses a row-locked transaction. First-writer PKCS#12/device reservation
 and first-writer DNS nonce reservation remain stable across concurrent downloads.
 The immutable snapshot stores the endpoint and options, never the device secret.
-Expired/consumed tokens cannot issue a new profile. All v2 authentication reads
-the authoritative device row, rejects unknown/removed devices, hashes the supplied
-credential, and compares fixed-length hashes with `crypto/subtle`. There is no
-positive v2 auth cache; removal and rotation reject subsequent requests immediately.
-No IP binding is used.
+Expired/consumed tokens cannot issue a new profile. Cache misses read the
+active device row and compare SHA-256 verifiers using `crypto/subtle`.
+A bounded, process-local positive cache (8,192 entries) keys by device ID and
+SHA-256 of the supplied secret, never the raw bearer. Its non-sliding TTL is
+**20 seconds from lookup start**. Removal and rotation may leave an already
+cached old credential usable for at most 20 seconds; revocation is not immediate.
+A new rotated secret uses a distinct key and can authenticate immediately against
+PostgreSQL. There is no cross-service eviction dependency. Unknown/removed devices,
+wrong credentials and backend errors are never cached. Concurrent same-key misses
+are coalesced; expired entries are pruned on successful insertion. No IP binding
+is used.
+
+After basic path validation, a separate source-address bucket runs **before the
+cache and PostgreSQL**. `DNS_V2_PREDB_RATE_LIMIT_RATE=500` requests/second and
+`DNS_V2_PREDB_RATE_LIMIT_BURST=2000` permit many tablets behind one school NAT.
+These limits apply per DNS process; tune to observed school traffic. The existing
+small Android invalid-auth bucket and authenticated per-device limits remain.
 
 `RotateDNSCredential(ctx, deviceID)` provides backend rotation support. It creates
 32 fresh random bytes, replaces the active v2 device's verifier, resets last-use
@@ -81,22 +93,31 @@ of a replacement. It is not the migration mechanism.
 
 ## Observability and secrets
 
-Proxy structured events expose device ID when parseable, generated request ID,
-method, status, upstream status, duration, remote IP and `dns_auth_mode`. Paths
-are redacted; query strings are never logged. All fallback paths are redacted,
-including malformed routes and wrong-host requests. nginx request-bearing error
-logs are suppressed because their built-in format can append the raw request
-line; diagnose errors using structured access status/upstream status and service
-logs. Do not enable nginx debug/error request logging during diagnosis.
+Proxy structured events expose unverified URL UUIDs as `claimed_device_id`.
+Only legacy **verified** certificate identities populate proxy `device_id`.
+Generated request ID, method, status, upstream status, duration, remote IP and
+`dns_auth_mode` remain available. Paths and query strings are redacted. Secret-safe
+access logging and request-bearing error suppression are scoped to the dedicated
+DNS HTTP/HTTPS servers and denied credential-path locations on other hosts.
+Panel, Admin and ordinary MDM traffic retain normal access/error diagnostics.
+Do not enable request-line error/debug logging on the DNS listener.
 
-DNS emits `dns.request_received`, `dns.device_identified`,
-`dns.credential_authenticated`, `dns.credential_rejected`, `dns.device_rejected`,
-and `dns.request_processed` with safe identifiers. All DoH routes and unknown paths bypass
-ServeMux redirects and Sentry request/tracing middleware; no credential-bearing
-request is passed to either. Normal query history remains in `dns_logs`.
-Authenticated last-use evidence is written at most once per five minutes per
-device; this is a sampled timestamp, not an exact last-query time. Auth errors
-remain in transient structured logs, avoiding durable per-query Blackbox growth.
+DNS emits one `dns.authenticated` success event per normal query with canonical
+`device_id`. Failures emit `dns.credential_rejected` with a safe reason and only
+`claimed_device_id`; claims are not proof of device activity. Operations device
+filters use structured authenticated `device_id` only. Use request IDs to trace
+an unverified proxy arrival through authentication when debugging.
+All DoH routes and unknown paths bypass ServeMux redirects and Sentry request
+capture. Normal query history remains in `dns_logs`.
+
+A bounded in-memory per-device sampler reserves one in-flight last-used write,
+then suppresses further writes for five minutes after success. Normal requests
+usually perform zero DB writes. Failed writes do not fail resolution and may
+retry after ten seconds. Expired sampler entries are pruned, and a full sampler
+skips new entries until space is available. Sampling is per process and resets
+on restart; multiple replicas can each sample once per interval. Last-used is
+sampled evidence, not an exact last-query time. No per-query durable Blackbox
+events are created.
 
 Developer Blackbox distinguishes `url_credential_v2`, `mtls_legacy`, and Android
 signed tokens. V2 uses issuance and authenticated-use timestamps. A successful
@@ -194,3 +215,23 @@ Physical Safari/native resolution, Wi-Fi roaming, and captive-portal login on an
 iPad are **not yet verified**. Public DNS records, public TLS coverage and an
 external request against the production hostname are **not provisioned or tested
 by this PR**. Keep the activation gate off until the rollout checks above pass.
+
+## PR #45 audit verification
+
+The audit update scopes nginx logging, caches successful URL authentication for
+20 seconds, samples last-use writes in memory, applies a shared-NAT source limit
+before database access, and separates claims from authenticated device IDs.
+Normal successful queries emit one proxy and one DNS success event.
+
+Verification on the updated branch:
+
+- Core `go test ./...` and PostgreSQL `go test -tags=integration ./...`: all 8 packages passed in each run.
+- DNS `go test ./...`: all 3 packages passed; `go test -race -run '^TestURLCredential' .` and PostgreSQL credential lifecycle test passed.
+- Admin full PostgreSQL suite with compiled Core transfer probe: 466 passed, including migration replay and Blackbox; focused DNS/deployment/proxy contracts: 66 passed.
+- Operations: 468 passed, 9 opt-in/host-dependent skips.
+- Deployment/release/live-proxy contracts: 56 passed. Final static/live nginx selection: 7 passed.
+- Dashboard `npm run build`: 375 tests, type checking, service-worker syntax and production build passed.
+- Go and changed Python formatting applied; DNS lint, changed Python Ruff checks and diff whitespace checks passed.
+
+These are local automated results, not physical-iPad, captive-portal or public
+hostname acceptance. The production gate and rollout order above remain unchanged.
