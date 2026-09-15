@@ -76,22 +76,3 @@ func normalizeDNSName(value string) (string, bool) {
 	normalized, err := categorydata.NormalizeQName(value)
 	return normalized, err == nil && normalized != ""
 }
-
-func domainSuffixes(domain string) []string {
-	suffixes := make([]string, 0)
-	for current := domain; current != ""; {
-		suffixes = append(suffixes, current)
-		separator := -1
-		for index, char := range current {
-			if char == '.' {
-				separator = index
-				break
-			}
-		}
-		if separator < 0 {
-			break
-		}
-		current = current[separator+1:]
-	}
-	return suffixes
-}

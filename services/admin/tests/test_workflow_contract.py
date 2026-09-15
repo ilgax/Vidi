@@ -119,7 +119,9 @@ class WorkflowContractTests(TestCase):
         dns = _section(CI, "            dns:\n", "            mdm:\n")
 
         self.assertIn("services/core/**", core)
-        self.assertNotIn("services/dns/**", core)
+        self.assertIn(
+            "services/dns/**", core
+        )  # Relay imports the canonical DNS policy package
         self.assertNotIn("services/mdm/**", core)
         self.assertIn("services/dns/**", dns)
         self.assertNotIn("services/core/**", dns)
@@ -133,7 +135,7 @@ class WorkflowContractTests(TestCase):
         self.assertEqual(CI.count("go test -race ./..."), 3)
         relay = _section(
             CI,
-            "      - name: Verify blocked Relay contracts\n",
+            "      - name: Verify gated Relay contracts\n",
             "      - name: Test incident transactions and authorization\n",
         )
         self.assertIn("working-directory: services/relay", relay)

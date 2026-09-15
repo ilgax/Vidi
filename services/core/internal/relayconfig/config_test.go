@@ -1,7 +1,6 @@
 package relayconfig
 
 import (
-	"encoding/base64"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +12,7 @@ import (
 func testDevice(version string) Device {
 	return Device{ID: uuid.MustParse("8bac874c-55d4-4014-85d0-1ab35b58cbcc"), OSVersion: version,
 		HasDeviceInformation: true, Override: Inherit,
-		CredentialGeneration: uuid.MustParse("3d98ea65-581c-43c0-bdd9-c62e9a53441f"), KeyID: "relay-key-1"}
+		IdentityRevision: "pending"}
 }
 
 func TestOSModesAndAuthoritativeEvidence(t *testing.T) {
@@ -105,8 +104,7 @@ func TestDesiredRevisionTracksAllConfigurationInputs(t *testing.T) {
 		func(d *Device) { d.Override = Disabled },
 		func(d *Device) { d.Override = Enabled },
 		func(d *Device) { d.ID = uuid.New() },
-		func(d *Device) { d.CredentialGeneration = uuid.New() },
-		func(d *Device) { d.KeyID = "relay-key-2" },
+		func(d *Device) { d.IdentityRevision = "future-reviewed-identity" },
 	} {
 		device := testDevice("18.6")
 		change(&device)
@@ -123,11 +121,10 @@ func TestDesiredRevisionTracksAllConfigurationInputs(t *testing.T) {
 }
 
 func TestProfileSchemaWholeDeviceAndStrictVersionKeys(t *testing.T) {
-	credential := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
 	for _, version := range []string{"17.0", "18.0", "25.0", "26.0", "27.0"} {
 		t.Run(version, func(t *testing.T) {
 			desired, _ := Resolve(testDevice(version), Config{})
-			data, err := BuildCandidate(desired, credential)
+			data, err := BuildCandidate(desired)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -166,25 +163,23 @@ func TestProfileSchemaWholeDeviceAndStrictVersionKeys(t *testing.T) {
 				t.Fatal("transport URLs belong in one relay, not two chained relays")
 			}
 			relay := relays[0].(map[string]any)
-			if relay["HTTP3RelayURL"] != Endpoint || relay["HTTP2RelayURL"] != Endpoint {
+			if relay["HTTP3RelayURL"] != Endpoint || relay["HTTP2RelayURL"] != nil {
 				t.Fatal("transport URL")
 			}
-			headers := relay["AdditionalHTTPHeaderFields"].(map[string]any)
-			if headers["Proxy-Authorization"] != "Bearer "+desired.DeviceID.String()+"."+credential {
-				t.Fatal("header credential")
+			if relay["AdditionalHTTPHeaderFields"] != nil {
+				t.Fatal("persistent bearer workaround")
 			}
 		})
 	}
 	for _, version := range []string{"", "16.0"} {
 		d, _ := Resolve(testDevice(version), Config{})
-		if _, err := BuildCandidate(d, credential); err == nil {
+		if _, err := BuildCandidate(d); err == nil {
 			t.Fatal("unsupported profile generated")
 		}
 	}
 }
 
 func TestCandidateCannotOmitEscapePathOrForgeStrictMode(t *testing.T) {
-	credential := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
 	for _, change := range []func(*Desired){
 		func(d *Desired) { d.Exclusions = []string{"captive.apple.com"} },
 		func(d *Desired) { d.Mode = Strict },
@@ -192,14 +187,8 @@ func TestCandidateCannotOmitEscapePathOrForgeStrictMode(t *testing.T) {
 	} {
 		d, _ := Resolve(testDevice("18.0"), Config{})
 		change(&d)
-		if _, err := BuildCandidate(d, credential); err == nil {
+		if _, err := BuildCandidate(d); err == nil {
 			t.Fatal("unsafe candidate generated")
-		}
-	}
-	d, _ := Resolve(testDevice("26.0"), Config{})
-	for _, credential := range []string{"secret", strings.Repeat("x", 43), strings.Repeat("A", 42) + "\n"} {
-		if _, err := BuildCandidate(d, credential); err == nil || strings.Contains(err.Error(), credential) {
-			t.Fatal("invalid credential accepted or echoed")
 		}
 	}
 }
@@ -239,5 +228,34 @@ func TestProfileListPlanningUpgradeRemovalAndGate(t *testing.T) {
 	unknown, _ := Resolve(testDevice(""), Config{})
 	if PlanCandidate(unknown, observation, now) != Wait {
 		t.Fatal("unknown OS guessed")
+	}
+}
+
+func TestCanaryAndFleetRuntime(t *testing.T) {
+	off, on := false, true
+	device := testDevice("18.6")
+	disabled, _ := Resolve(device, Config{FleetEnabled: &off})
+	if disabled.Mode != FleetDisabled {
+		t.Fatal(disabled)
+	}
+	device.Override = Enabled
+	canary, _ := Resolve(device, Config{FleetEnabled: &off})
+	if canary.Mode != Weaker {
+		t.Fatal(canary)
+	}
+	device.Override = Disabled
+	disabled, _ = Resolve(device, Config{FleetEnabled: &on})
+	if disabled.Mode != DisabledMode {
+		t.Fatal(disabled)
+	}
+	device.Override = Inherit
+	fleet, _ := Resolve(device, Config{FleetEnabled: &on})
+	if fleet.Revision() == disabled.Revision() {
+		t.Fatal("fleet change not fingerprinted")
+	}
+	for _, endpoint := range []string{"http://relay.umitylmz.com", "https://evil.example/", "https://relay.umitylmz.com/?secret=1"} {
+		if _, err := Resolve(device, Config{RelayEndpoint: endpoint}); err == nil {
+			t.Fatal("unsafe endpoint")
+		}
 	}
 }

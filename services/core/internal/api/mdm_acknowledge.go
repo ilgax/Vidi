@@ -333,7 +333,22 @@ func ackFollowUp(ctx context.Context, cmd mdmCommandRow, report commandReport) e
 	switch cmd.RequestType {
 	case "DeviceInformation":
 		values := report.QueryResponses
-		return persistDeviceInventory(ctx, cmd.DeviceID, values)
+		if err := persistDeviceInventory(ctx, cmd.DeviceID, values); err != nil {
+			return err
+		}
+		if err := reconcileRelayDevice(ctx, cmd.DeviceID); err != nil {
+			slog.Warn("Relay reconciliation pending", "device_id", cmd.DeviceID)
+		}
+		return nil
+	case "InstallProfile", "RemoveProfile":
+		if cmd.ProfileIdentifier == "com.vidi.ios.relay" {
+			RecordBlackbox(ctx, cmd.DeviceID, "management", "relay.profile_acknowledged", "info", map[string]any{"request_type": cmd.RequestType, "command_uuid": cmd.CommandUUID.String()})
+			enrollment, err := enrollmentIDForDevice(ctx, cmd.DeviceID)
+			if err == nil {
+				_, _ = enqueueCommand(ctx, cmd.DeviceID, enrollment, ProfileListCommandPlist(), CommandPurposeProfileList, "")
+			}
+		}
+		return nil
 	case "InstalledApplicationList":
 		return replaceInstalledApps(ctx, cmd.DeviceID, report.InstalledApps)
 	case "ProfileList":

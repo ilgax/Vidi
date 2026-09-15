@@ -1,23 +1,33 @@
-// Relay currently runs only an isolated readiness monitor. It must not be
-// advertised to iPads: the transport audit is blocked. See the runbook.
+// Relay owns its H3 listener; production activation awaits a trusted identity adapter.
 package main
 
 import (
 	"context"
+	"crypto/tls"
+	"dns/categorydata"
 	"errors"
 	"io"
+	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"relay/internal/activity"
+	"relay/internal/backend"
+	"relay/internal/dataplane"
+	"relay/internal/policycache"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"relay/internal/transport"
 )
 
-func monitor() http.Handler {
+func monitor(servers ...*dataplane.Server) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// No request logger, URL capture, Sentry, or forwarding on this listener.
 		w.Header().Set("Cache-Control", "no-store")
@@ -29,10 +39,18 @@ func monitor() http.Handler {
 		case "/livez":
 			w.WriteHeader(http.StatusOK)
 		case "/readyz":
+			if len(servers) > 0 && servers[0].Ready() {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = io.WriteString(w, transport.Blocker+"\n")
 		case "/metrics":
 			w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+			if len(servers) > 0 {
+				_, _ = io.WriteString(w, servers[0].Metrics())
+				return
+			}
 			_, _ = io.WriteString(w, "# HELP vidi_relay_delivery_ready Whether Relay can be installed safely.\n# TYPE vidi_relay_delivery_ready gauge\nvidi_relay_delivery_ready 0\n")
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -54,13 +72,22 @@ func main() {
 		return
 	}
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	// Upstream masque-go uses the standard logger for stream errors. Suppress
+	// those unstructured diagnostics; our counters/events contain no request data.
+	log.SetOutput(io.Discard)
 	if flag := strings.TrimSpace(os.Getenv("RELAY_ENABLED")); flag != "" && flag != "false" {
 		slog.Error("Relay activation refused", "service", "relay", "event_type", "relay.rollout_blocked", "reason", transport.Blocker)
 		os.Exit(1)
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
-	server := &http.Server{Addr: ":8090", Handler: monitor(), ReadHeaderTimeout: 5 * time.Second,
+	relay, stop, err := startRelay(ctx, dataplane.UnconfiguredAuthenticator{})
+	if err != nil {
+		slog.Error("Relay initialization failed", "service", "relay", "event_type", "relay.start_failed")
+		os.Exit(1)
+	}
+	defer stop()
+	server := &http.Server{Addr: ":8090", Handler: monitor(relay), ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 4096}
 	go func() {
 		<-ctx.Done()
@@ -73,4 +100,99 @@ func main() {
 		slog.Error("Relay monitor unavailable", "service", "relay", "event_type", "relay.monitor_failed")
 		os.Exit(1)
 	}
+}
+
+// The only production call site supplies UnconfiguredAuthenticator. A future
+// adapter must validate certificate identity and revocation from a bounded cache.
+// An environment flag cannot select a test adapter or enable anonymous traffic.
+func startRelay(ctx context.Context, auth dataplane.Authenticator) (*dataplane.Server, func(), error) {
+	workerCtx, cancel := context.WithCancel(ctx)
+	var workers sync.WaitGroup
+	tracker := activity.New(2048, 16384, 32)
+	var classifier policycache.Classifier
+	if index, err := categorydata.OpenIndex("/app/data/categories.db", "/app/data/manifest.json"); err == nil {
+		classifier = index
+	}
+	cache := policycache.New(classifier)
+	tracker.PolicyState = cache.State
+	config := dataplane.DefaultConfig()
+	if auth.Ready() {
+		cert, err := tls.LoadX509KeyPair("/run/relay-tls/fullchain.pem", "/run/relay-tls/privkey.pem")
+		if err != nil {
+			cancel()
+			return nil, func() {}, errors.New("public relay TLS unavailable")
+		}
+		config.TLS = &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}
+	}
+	relay, err := dataplane.New(config, auth, cache, tracker)
+	if err != nil {
+		cancel()
+		return nil, func() {}, err
+	}
+	var pool *pgxpool.Pool
+	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
+		poolConfig, e := pgxpool.ParseConfig(dsn)
+		if e != nil {
+			cancel()
+			return nil, func() {}, errors.New("invalid relay database configuration")
+		}
+		poolConfig.MaxConns = 3
+		poolConfig.MinConns = 0
+		poolConfig.ConnConfig.RuntimeParams["application_name"] = "vidi-relay"
+		pool, e = pgxpool.NewWithConfig(workerCtx, poolConfig)
+		if e != nil {
+			cancel()
+			return nil, func() {}, errors.New("relay database unavailable")
+		}
+		workers.Add(2)
+		go func() { defer workers.Done(); backend.RunPolicy(workerCtx, pool, cache) }()
+		go func() { defer workers.Done(); backend.RunTelemetry(workerCtx, pool, tracker) }()
+	}
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		sample := time.NewTicker(time.Second)
+		flush := time.NewTicker(10 * time.Second)
+		defer sample.Stop()
+		defer flush.Stop()
+		for {
+			select {
+			case <-workerCtx.Done():
+				return
+			case at := <-sample.C:
+				tracker.Sample(at)
+			case at := <-flush.C:
+				tracker.Flush(at)
+			}
+		}
+	}()
+	stop := func() {
+		shutdown, done := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = relay.Shutdown(shutdown)
+		done()
+		cancel()
+		workers.Wait()
+		if pool != nil {
+			pool.Close()
+		}
+		if closer, ok := classifier.(interface{ Close() error }); ok {
+			_ = closer.Close()
+		}
+	}
+	if auth.Ready() {
+		listener, e := net.ListenPacket("udp", ":8443")
+		if e != nil {
+			stop()
+			return nil, func() {}, errors.New("relay listener unavailable")
+		}
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			defer func() { _ = listener.Close() }()
+			if e := relay.Serve(listener); e != nil && workerCtx.Err() == nil {
+				slog.Error("Relay listener stopped", "service", "relay", "event_type", "relay.transport_failed")
+			}
+		}()
+	}
+	return relay, stop, nil
 }

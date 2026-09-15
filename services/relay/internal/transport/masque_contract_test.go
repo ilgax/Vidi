@@ -10,9 +10,6 @@ import (
 	"math/big"
 	"net"
 	"net/http"
-	"net/http/httptest"
-	"runtime"
-	"strings"
 	"testing"
 	"time"
 
@@ -21,37 +18,6 @@ import (
 	"github.com/quic-go/quic-go/http3"
 	"github.com/yosida95/uritemplate/v3"
 )
-
-// This is a regression contract for the precise rollout blocker, not an HTTP/2
-// implementation. Even a successfully parsed target cannot make an HTTP/2
-// ResponseWriter satisfy masque-go's unconditional HTTP/3 stream assertion.
-func TestPinnedMASQUECannotProxyHTTP2UDP(t *testing.T) {
-	if CheckDelivery() == nil {
-		t.Fatal("incomplete transport must not allow profile delivery")
-	}
-	conn, err := net.DialUDP("udp", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 9})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = conn.Close() }()
-	writer := httptest.NewRecorder()
-	if _, ok := any(writer).(http3.HTTPStreamer); ok {
-		t.Fatal("test requires a non-HTTP/3 response writer")
-	}
-	var recovered any
-	func() {
-		defer func() { recovered = recover() }()
-		proxy := &masque.Proxy{}
-		_ = proxy.ProxyConnectedSocket(writer, &masque.ProxyRequest{Target: "127.0.0.1:9"}, conn)
-	}()
-	if recovered == nil {
-		t.Fatal("library contract changed; re-audit HTTP/2 UDP and capsule support")
-	}
-	assertion, ok := recovered.(*runtime.TypeAssertionError)
-	if !ok || !strings.Contains(assertion.Error(), "http3.HTTPStreamer") {
-		t.Fatalf("unexpected library failure: %T", recovered)
-	}
-}
 
 // An actual UDP echo over a local TLS/QUIC HTTP/3 connection establishes what
 // the maintained library DOES support. This is not physical-iPad acceptance.

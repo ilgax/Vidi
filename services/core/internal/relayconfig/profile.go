@@ -1,7 +1,6 @@
 package relayconfig
 
 import (
-	"encoding/base64"
 	"errors"
 	"time"
 
@@ -12,11 +11,11 @@ import (
 // BuildCandidate renders a profile in memory for contract verification only.
 // Production registry delivery is blocked; this function must never back a
 // profile-download API. Callers must not log or persist its returned bytes.
-func BuildCandidate(d Desired, credential string) ([]byte, error) {
+func BuildCandidate(d Desired) ([]byte, error) {
 	if d.Mode != Strict && d.Mode != Weaker {
 		return nil, errors.New("relay profile is not desired")
 	}
-	if d.DeviceID == uuid.Nil || d.CredentialGeneration == uuid.Nil || d.KeyID == "" || d.Endpoint != Endpoint {
+	if d.DeviceID == uuid.Nil || d.Endpoint != Endpoint {
 		return nil, errors.New("relay candidate configuration is incomplete")
 	}
 	// Desired fields are exported for future serialization. Revalidate them so
@@ -28,15 +27,9 @@ func BuildCandidate(d Desired, credential string) ([]byte, error) {
 		}
 	}
 	canonical, err := Resolve(Device{ID: d.DeviceID, OSVersion: d.OSVersion, HasDeviceInformation: true,
-		Override: d.Override, CredentialGeneration: d.CredentialGeneration, KeyID: d.KeyID}, Config{AdditionalExcludedDomains: extras})
+		Override: d.Override, IdentityRevision: d.IdentityRevision}, Config{AdditionalExcludedDomains: extras, FleetEnabled: &d.FleetEnabled, RelayEndpoint: d.Endpoint})
 	if err != nil || canonical.Revision() != d.Revision() {
 		return nil, errors.New("relay candidate configuration is not canonical")
-	}
-	// Restrict the header to a 256-bit unpadded base64url credential. Neither
-	// caller-controlled header names nor authentication URL parameters exist.
-	decoded, err := base64.RawURLEncoding.Strict().DecodeString(credential)
-	if err != nil || len(credential) != 43 || len(decoded) != 32 {
-		return nil, errors.New("invalid relay credential")
 	}
 	payload := map[string]any{
 		"PayloadType": PayloadType, "PayloadVersion": 1,
@@ -45,10 +38,7 @@ func BuildCandidate(d Desired, credential string) ([]byte, error) {
 		"PayloadDisplayName": "Vidi Network Relay",
 		"ExcludedDomains":    d.Exclusions,
 		"Relays": []any{map[string]any{
-			"HTTP3RelayURL": d.Endpoint, "HTTP2RelayURL": d.Endpoint,
-			"AdditionalHTTPHeaderFields": map[string]string{
-				"Proxy-Authorization": "Bearer " + d.DeviceID.String() + "." + credential,
-			},
+			"HTTP3RelayURL": d.Endpoint,
 		}},
 	}
 	if d.Mode == Strict {
@@ -85,8 +75,7 @@ type Observation struct {
 	Pending bool
 }
 
-// PlanCandidate is pure planning for the future DesiredProfile adapter. It does
-// not enqueue commands or claim that the current database registry implements it.
+// PlanCandidate computes presence actions independently of authentication readiness.
 func PlanCandidate(d Desired, observed Observation, now time.Time) Action {
 	if observed.Pending {
 		return Wait
@@ -97,7 +86,7 @@ func PlanCandidate(d Desired, observed Observation, now time.Time) Action {
 	if d.Mode == Unknown {
 		return Wait
 	}
-	if d.Mode == DisabledMode || d.Mode == Unsupported {
+	if d.Mode == DisabledMode || d.Mode == FleetDisabled || d.Mode == Unsupported {
 		if observed.Installed && observed.PayloadIdentifier == Identifier {
 			return Remove
 		}

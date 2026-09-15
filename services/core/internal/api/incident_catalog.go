@@ -64,6 +64,15 @@ func makeIncidentCatalog() map[string]IncidentType {
 	add("dns_degraded", "warning", 900, 3600, 10800, true, false, false, true)
 	add("device_offline", "warning", 21600, 64800, 0, true, false, false, true)
 	add("dns_missing", "warning", 21600, 64800, 0, true, false, false, true)
+	add("relay_missing", "warning", 21600, 64800, 0, true, false, false, true)
+	add("relay_policy_degraded", "warning", 0, 3600, 0, false, false, false, true)
+	add("relay_profile_outdated", "warning", 21600, 64800, 0, false, false, false, true)
+	for _, kind := range []string{"relay_missing", "relay_policy_degraded", "relay_profile_outdated"} {
+		c := result[kind]
+		c.Audience = "dev"
+		c.Component = "network"
+		result[kind] = c
+	}
 	add("private_dns_interference", "warning", 900, 3600, 10800, false, false, false, false)
 	add("device_admin_revoked", "critical", 0, 0, 0, false, true, true, true)
 	add("usage_access_revoked", "critical", 0, 0, 0, false, true, false, true)
@@ -109,12 +118,12 @@ func makeIncidentCatalog() map[string]IncidentType {
 		}
 		result[name] = c
 	}
-	for _, name := range []string{"device_offline", "dns_missing", "mdm_unavailable", "connectivity_unstable"} {
+	for _, name := range []string{"device_offline", "dns_missing", "relay_missing", "mdm_unavailable", "connectivity_unstable"} {
 		c := result[name]
 		c.EvidenceClass, c.Absence, c.ScheduleAware = EvidenceAbsence, true, true
 		result[name] = c
 	}
-	for _, name := range []string{"vpn_offline", "dns_degraded", "private_dns_interference", "notification_access_revoked", "overlay_permission_revoked", "background_blocked", "app_blocking_unavailable", "notification_blocking_unavailable", "companion_missing", "job_backlog", "recovery_worker_failure"} {
+	for _, name := range []string{"relay_policy_degraded", "relay_profile_outdated", "vpn_offline", "dns_degraded", "private_dns_interference", "notification_access_revoked", "overlay_permission_revoked", "background_blocked", "app_blocking_unavailable", "notification_blocking_unavailable", "companion_missing", "job_backlog", "recovery_worker_failure"} {
 		c := result[name]
 		c.EvidenceClass, c.ScheduleAware, c.Absence = EvidenceFresh, c.Absence, false
 		result[name] = c

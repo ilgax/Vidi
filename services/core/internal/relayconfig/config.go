@@ -1,6 +1,6 @@
 // Package relayconfig defines the trusted iOS Relay profile contract.
 // It has no database, HTTP, or enrollment side effects. Runtime delivery remains
-// blocked until both the transport and sensitive-command contracts are met.
+// blocked pending the trusted Apple identity delivery decision.
 package relayconfig
 
 import (
@@ -38,11 +38,12 @@ const (
 type Mode string
 
 const (
-	Unknown      Mode = "awaiting_device_information"
-	Unsupported  Mode = "unsupported"
-	DisabledMode Mode = "disabled_by_override"
-	Weaker       Mode = "weaker"
-	Strict       Mode = "strict"
+	Unknown       Mode = "awaiting_device_information"
+	Unsupported   Mode = "unsupported"
+	DisabledMode  Mode = "disabled_by_override"
+	FleetDisabled Mode = "disabled_by_fleet"
+	Weaker        Mode = "weaker"
+	Strict        Mode = "strict"
 )
 
 // Config exposes only Vidi-owned settings. It cannot carry a plist, arbitrary
@@ -50,6 +51,8 @@ const (
 // A future runtime writer must authorize developers before accepting this type.
 type Config struct {
 	AdditionalExcludedDomains []string `json:"additional_excluded_domains"`
+	FleetEnabled              *bool    `json:"fleet_enabled"`
+	RelayEndpoint             string   `json:"endpoint"`
 }
 
 func (c Config) Exclusions() ([]string, error) {
@@ -132,24 +135,22 @@ type Device struct {
 	OSVersion            string
 	HasDeviceInformation bool
 	Override             Override
-	// CredentialGeneration and KeyID identify future reproducible credentials;
-	// neither a verifier nor a bearer credential belongs in desired state.
-	CredentialGeneration uuid.UUID
-	KeyID                string
+	// IdentityRevision is non-secret, reserved for a verified future adapter.
+	IdentityRevision string
 }
 
 // Desired is an immutable, secret-free configuration fingerprint. It is a
 // candidate definition, not proof that delivery is enabled or a device is healthy.
 type Desired struct {
-	DeviceID             uuid.UUID `json:"device_id"`
-	Mode                 Mode      `json:"mode"`
-	OSVersion            string    `json:"os_version"`
-	Override             Override  `json:"override"`
-	Exclusions           []string  `json:"exclusions"`
-	Endpoint             string    `json:"endpoint"`
-	CredentialGeneration uuid.UUID `json:"credential_generation"`
-	KeyID                string    `json:"key_id"`
-	Schema               int       `json:"schema"`
+	DeviceID         uuid.UUID `json:"device_id"`
+	Mode             Mode      `json:"mode"`
+	OSVersion        string    `json:"os_version"`
+	Override         Override  `json:"override"`
+	Exclusions       []string  `json:"exclusions"`
+	Endpoint         string    `json:"endpoint"`
+	IdentityRevision string    `json:"identity_revision"`
+	FleetEnabled     bool      `json:"fleet_enabled"`
+	Schema           int       `json:"schema"`
 }
 
 func Resolve(device Device, config Config) (Desired, error) {
@@ -166,6 +167,16 @@ func Resolve(device Device, config Config) (Desired, error) {
 	if err != nil {
 		return Desired{}, err
 	}
+	endpoint := config.RelayEndpoint
+	if endpoint == "" {
+		endpoint = Endpoint
+	}
+	// Restrict runtime endpoints to the dedicated Vidi hostname and audited H3 template.
+	// TLS listener changes require a deployment review, never arbitrary URLs.
+	if endpoint != Endpoint {
+		return Desired{}, errors.New("unsupported relay endpoint")
+	}
+	fleetEnabled := config.FleetEnabled == nil || *config.FleetEnabled
 	mode := Unknown
 	version, major, valid := parseOSVersion(device.OSVersion)
 	if device.Override == Disabled {
@@ -180,12 +191,15 @@ func Resolve(device Device, config Config) (Desired, error) {
 			mode = Strict
 		}
 	}
+	if (mode == Strict || mode == Weaker) && device.Override == Inherit && !fleetEnabled {
+		mode = FleetDisabled
+	}
 	if !device.HasDeviceInformation || !valid {
 		version = ""
 	}
 	return Desired{DeviceID: device.ID, Mode: mode, OSVersion: version,
-		Override: device.Override, Exclusions: exclusions, Endpoint: Endpoint,
-		CredentialGeneration: device.CredentialGeneration, KeyID: device.KeyID, Schema: 1}, nil
+		Override: device.Override, Exclusions: exclusions, Endpoint: endpoint,
+		IdentityRevision: device.IdentityRevision, FleetEnabled: fleetEnabled, Schema: 2}, nil
 }
 
 func parseOSVersion(raw string) (string, int, bool) {

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"core/internal/relayconfig"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -30,12 +32,22 @@ type DesiredProfile struct {
 	Build func(profileURL string) ([]byte, error)
 	// DisplayName is used when reporting the stored profile row.
 	DisplayName string
+	// Resolve and Reconcile support deterministic per-device configuration hashes.
+	Resolve   func(context.Context, uuid.UUID) (profileSummary, error)
+	Reconcile func(context.Context, uuid.UUID) error
 }
 
-// desiredProfiles is the ordered registry. It currently holds no profiles;
-// the first managed profile is re-added here when one exists.
+// desiredProfiles is the trusted registry; Relay installation is authentication-gated.
 func desiredProfiles() []DesiredProfile {
-	return nil
+	return []DesiredProfile{{Identifier: relayconfig.Identifier, Purpose: relayPurpose, DisplayName: "Vidi Network Relay", Reconcile: reconcileRelayDevice,
+		Build: func(string) ([]byte, error) { return nil, errRelayDeliveryBlocked },
+		Resolve: func(ctx context.Context, id uuid.UUID) (profileSummary, error) {
+			s, err := loadRelayStatus(ctx, dbForContext(ctx), id)
+			if err != nil {
+				return profileSummary{}, err
+			}
+			return profileSummary{Identifier: relayconfig.Identifier, DisplayName: "Vidi Network Relay", State: s.ProfileState, DesiredHash: s.Revision}, nil
+		}}}
 }
 
 func desiredRevisionForIdentifier(identifier string) int64 {
@@ -55,6 +67,13 @@ func reconcileDesiredProfilesAfterReport(ctx context.Context, deviceID uuid.UUID
 	_, err := enrollmentIDForDevice(ctx, deviceID)
 	if err != nil {
 		return err
+	}
+	for _, desired := range desiredProfiles() {
+		if desired.Reconcile != nil {
+			if err := desired.Reconcile(ctx, deviceID); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -121,6 +140,7 @@ func enrollmentIDForDevice(ctx context.Context, deviceID uuid.UUID) (string, err
 // managed profile.
 type profileSummary struct {
 	Identifier                string     `json:"identifier"`
+	DesiredHash               string     `json:"desired_hash,omitempty"`
 	DisplayName               string     `json:"display_name"`
 	State                     string     `json:"state"`
 	DesiredRevision           int64      `json:"desired_revision"`
@@ -137,6 +157,14 @@ type profileSummary struct {
 func collectProfileSummaries(ctx context.Context, deviceID uuid.UUID) ([]profileSummary, error) {
 	summaries := make([]profileSummary, 0, len(desiredProfiles()))
 	for _, desired := range desiredProfiles() {
+		if desired.Resolve != nil {
+			summary, err := desired.Resolve(ctx, deviceID)
+			if err != nil {
+				return nil, err
+			}
+			summaries = append(summaries, summary)
+			continue
+		}
 		summary := profileSummary{
 			Identifier:      desired.Identifier,
 			DisplayName:     desired.DisplayName,

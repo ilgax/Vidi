@@ -8,7 +8,7 @@ import (
 	"howett.net/plist"
 )
 
-var errRelayDeliveryBlocked = errors.New("relay delivery blocked: transport and sensitive command storage are not ready")
+var errRelayDeliveryBlocked = errors.New("relay delivery blocked: trusted Apple identity delivery is not configured")
 var errOpaqueProfileCommand = errors.New("profile command cannot be safely inspected")
 
 // checkRelayCommandGate runs before BOTH Vidi persistence and NanoMDM delivery.

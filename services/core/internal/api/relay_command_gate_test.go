@@ -3,7 +3,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"log/slog"
 	"strings"
 	"testing"
@@ -15,14 +14,24 @@ import (
 )
 
 func TestRelayBlockedBeforePersistenceAndNanoMDM(t *testing.T) {
-	device := relayconfig.Device{ID: uuid.New(), OSVersion: "26.0", HasDeviceInformation: true,
-		CredentialGeneration: uuid.New(), KeyID: "test-key"}
+	device := relayconfig.Device{ID: uuid.New(), OSVersion: "26.0", HasDeviceInformation: true}
 	desired, err := relayconfig.Resolve(device, relayconfig.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	secret := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32))
-	profile, err := relayconfig.BuildCandidate(desired, secret)
+	secret := "never-persist-this-relay-secret"
+	profile, err := relayconfig.BuildCandidate(desired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A crafted secret-bearing command must be rejected even though the trusted
+	// candidate builder no longer supports headers or credentials.
+	var crafted map[string]any
+	if _, err := plist.Unmarshal(profile, &crafted); err != nil {
+		t.Fatal(err)
+	}
+	crafted["PayloadContent"].([]any)[0].(map[string]any)["AdditionalHTTPHeaderFields"] = map[string]string{"Proxy-Authorization": "Bearer " + secret}
+	profile, err = plist.Marshal(crafted, plist.XMLFormat)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +92,7 @@ func TestRelayGatePreservesRepairAndExistingCommands(t *testing.T) {
 	if err := checkRelayCommandGate(InstallProfileCommandPlist(payload), "com.vidi.other"); err != nil {
 		t.Fatal(err)
 	}
-	if len(desiredProfiles()) != 0 {
-		t.Fatal("blocked Relay must not be registered for automatic delivery")
+	if len(desiredProfiles()) != 1 || relayconfig.DeliveryReady {
+		t.Fatal("Relay must be registered but delivery gated")
 	}
 }

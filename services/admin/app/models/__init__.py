@@ -14,6 +14,7 @@ from app.models.ios_compliance import (
     IOSComplianceEnrollment,
     IOSComplianceScan,
 )
+from app.models.ios_relay import IOSRelayDevice, RelayActivity, RelayActivityReceipt
 from app.models.mdm import (
     MdmCommand,
     MdmInstalledApp,
@@ -46,12 +47,15 @@ __all__ = [
     "IOSComplianceApp",
     "IOSComplianceEnrollment",
     "IOSComplianceScan",
+    "IOSRelayDevice",
     "MdmCommand",
     "MdmInstalledApp",
     "MdmInventory",
     "MdmProfile",
     "PasskeyChallenge",
     "PasskeyCredential",
+    "RelayActivity",
+    "RelayActivityReceipt",
     "RepairJob",
     "RepairToken",
     "Schedule",

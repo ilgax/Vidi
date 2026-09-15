@@ -23,6 +23,7 @@ TIMESTAMP = re.compile(
 )
 LIMIT = 500
 CORRELATION_KEYS = ("device_id", "message_id", "command_uuid")
+OPTIONAL_SERVICES = ("relay",)
 LOG_UNITS = ("vidi-operations.service", "vidi-operations-executor.service")
 
 
@@ -51,7 +52,7 @@ def validate_query(arguments, role):
         raise ValueError("Unknown log search arguments")
     result = {"severity": "all", "request_id": "", **arguments}
     sources = (
-        SERVICES + TIMERS[:3] + LOG_UNITS + ("all", "operations")
+        SERVICES + OPTIONAL_SERVICES + TIMERS[:3] + LOG_UNITS + ("all", "operations")
         if role == "production"
         else TIMERS[3:]
     )
@@ -246,7 +247,7 @@ def capture(runner, compose, arguments, role, *, clock=time.time):
             str(until),
             service,
         )
-        if service in SERVICES
+        if service in SERVICES + OPTIONAL_SERVICES
         else [
             "journalctl",
             "--quiet",

@@ -3,7 +3,8 @@
 services:
   relay-audit:
     build:
-      context: ../services/relay
+      context: ..
+      dockerfile: services/relay/Dockerfile
     environment:
       RELAY_ENABLED: "false"
     ports:
@@ -13,8 +14,11 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     pids_limit: 64
-    mem_limit: 64m
+    mem_limit: 256m
     cpus: 0.5
+    logging:
+      driver: local
+      options: {max-size: "10m", max-file: "3"}
     healthcheck:
       test: [CMD, /relay, --healthcheck]
       interval: 30s

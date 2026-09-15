@@ -37,11 +37,17 @@ func stubNanoEnqueue(t *testing.T) {
 	t.Cleanup(func() { nanomdmApiUrl = oldURL })
 }
 
-func TestReconcile_NoDesiredProfilesNoOp(t *testing.T) {
+func TestReconcile_UnknownOSAndAuthenticationGateNoInstall(t *testing.T) {
 	deviceID := uuid.New()
 	old := db.Pool
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "COALESCE(d.udid") {
+				return &MockRow{ScanFunc: func(dest ...any) error { *dest[0].(*string) = "enr-1"; return nil }}
+			}
+			if strings.Contains(sql, "system_settings") {
+				return &MockRow{ScanFunc: func(...any) error { return pgx.ErrNoRows }}
+			}
 			if strings.Contains(sql, "FROM devices WHERE id") {
 				return &MockRow{ScanFunc: func(dest ...any) error {
 					*dest[0].(*string) = "enr-1"
@@ -52,7 +58,7 @@ func TestReconcile_NoDesiredProfilesNoOp(t *testing.T) {
 		},
 		ExecFunc: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 			if strings.Contains(sql, "INSERT INTO mdm_commands") {
-				t.Fatal("no desired profiles must enqueue no commands")
+				t.Fatal("unknown OS must enqueue no commands")
 			}
 			return pgconn.NewCommandTag("OK"), nil
 		},

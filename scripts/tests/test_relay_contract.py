@@ -1,4 +1,4 @@
-"""Deployment and isolation contracts for the blocked Relay groundwork."""
+"""Deployment and isolation contracts for the H3 Relay with authentication-gated rollout."""
 
 import json
 import subprocess
@@ -44,7 +44,7 @@ class RelayDeploymentContract(unittest.TestCase):
             relay["healthcheck"]["test"], ["CMD", "/relay", "--healthcheck"]
         )
         self.assertLessEqual(relay["pids_limit"], 64)
-        self.assertLessEqual(int(relay["mem_limit"]), 64 * 1024 * 1024)
+        self.assertLessEqual(int(relay["mem_limit"]), 256 * 1024 * 1024)
 
     def test_bootstrap_and_proxy_do_not_advertise_relay(self):
         for name in [
@@ -59,6 +59,49 @@ class RelayDeploymentContract(unittest.TestCase):
             self.assertNotIn("relay.umitylmz.com", content, name)
             self.assertNotIn("RELAY_ENABLED", content, name)
 
+    def test_direct_h3_topology_and_auth_gate(self):
+        import os
+
+        result = subprocess.run(
+            [
+                "docker",
+                "compose",
+                "-f",
+                str(ROOT / "deploy/relay.compose.yml"),
+                "--profile",
+                "relay-canary",
+                "config",
+                "--format",
+                "json",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "RELAY_DATABASE_URL": "postgres://fixture/relay",
+                "RELAY_PUBLIC_IP": "192.0.2.10",
+                "RELAY_TLS_DIRECTORY": "/tmp/relay-tls",
+            },
+        )
+        relay = json.loads(result.stdout)["services"]["relay"]
+        public = [p for p in relay["ports"] if p["host_ip"] != "127.0.0.1"]
+        self.assertEqual(len(public), 1)
+        self.assertEqual(public[0]["protocol"], "udp")
+        self.assertEqual(public[0]["published"], "443")
+        self.assertTrue(relay["volumes"][0]["read_only"])
+        self.assertEqual(relay["environment"]["RELAY_ENABLED"], "false")
+        auth = (ROOT / "services/relay/internal/dataplane/auth.go").read_text()
+        self.assertIn("UnconfiguredAuthenticator", auth)
+        self.assertNotIn("Bearer", auth)
+        profile = (ROOT / "services/core/internal/relayconfig/profile.go").read_text()
+        self.assertNotIn('"HTTP2RelayURL"', profile)
+        self.assertNotIn('"AdditionalHTTPHeaderFields"', profile)
+        self.assertIn(
+            "DeliveryReady = false",
+            (ROOT / "services/core/internal/relayconfig/config.go").read_text(),
+        )
+
     def test_protocol_library_is_pinned_and_no_handwritten_framing(self):
         module = (ROOT / "services/relay/go.mod").read_text()
         self.assertIn("github.com/quic-go/masque-go v0.4.0", module)
@@ -67,7 +110,6 @@ class RelayDeploymentContract(unittest.TestCase):
             if path.name.endswith("_test.go"):
                 continue
             content = path.read_text()
-            self.assertNotIn("net.Dial", content)
             self.assertNotIn("ReceiveDatagram", content)
             self.assertNotIn("ParseCapsule", content)
 
