@@ -504,6 +504,14 @@ Only a non-impersonated developer can change rollout through authenticated APIs:
 - GET/PUT `/api/teacher/devices/{id}/ios/remediation-setting`, body `{"value":"inherit"}`, `{"value":"enabled"}` or `{"value":"disabled"}`.
 - Teacher POST `/api/teacher/devices/{id}/ios/remediations/{episode}/retry` is ownership-scoped and does not change rollout.
 
+Developers can also use **Device Detail → App compliance → iOS App Remediation**
+to edit the global rollout and this device's override with separate Save buttons.
+The controls are hidden from teachers and while impersonating any account.
+Explicitly enabling global rollout or a device override requires confirmation;
+disabling or selecting inherit does not. The panel reloads both settings and
+compliance after saving and displays the last backend-confirmed global, override
+and effective values separately from unsaved selections.
+
 Deploying/enabling is outside this implementation task. Any eventual rollout must
 upgrade Core, the pinned NanoMDM image (delivery adapter), and mdm-init (scoped
 result reader) together before enabling a canary. An old NanoMDM image cannot

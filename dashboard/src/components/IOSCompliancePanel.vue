@@ -32,10 +32,12 @@
         </div>
       </div>
     </template>
+    <IOSAppRemediationRollout v-if="developer" :device-id="deviceId" :effective-enabled="error ? undefined : state?.remediation_enabled" :reload-compliance="load" />
   </section>
 </template>
 <script setup lang="ts">
 import IOSAppRemediationStatus from './IOSAppRemediationStatus.vue'
+import IOSAppRemediationRollout from './IOSAppRemediationRollout.vue'
 import type { IOSAppRemediation } from '../iosAppRemediation'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'

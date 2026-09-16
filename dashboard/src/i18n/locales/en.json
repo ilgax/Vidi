@@ -1716,6 +1716,25 @@
       "monitoring_ended": "Monitoring ended"
     },
     "remediation": {
+      "rollout": {
+        "title": "iOS App Remediation · Runtime rollout",
+        "global": "Global rollout",
+        "override": "Remediation override",
+        "effective": "Effective remediation",
+        "confirmed": "Last backend-confirmed state",
+        "enabled": "Enabled",
+        "disabled": "Disabled",
+        "inherit": "Inherit",
+        "unknown": "Unavailable",
+        "refresh": "Refresh",
+        "save_global": "Save global rollout",
+        "save_device": "Save device override",
+        "busy": "Loading or saving rollout settings…",
+        "load_error": "Rollout settings could not be refreshed. Last confirmed values are shown. Refresh before saving.",
+        "save_error": "The change could not be confirmed. Last confirmed values are shown; refresh to check the current state.",
+        "confirm_global": "Enable automatic iOS app remediation globally? Eligible permanently blocked App Store apps may prompt students for management approval and can be removed after approval.",
+        "confirm_device": "Enable automatic iOS app remediation for this device only? Eligible permanently blocked App Store apps may prompt the student for management approval and can be removed after approval."
+      },
       "states": {
         "confirming": "Confirming installation",
         "confirmed": "Installation confirmed",

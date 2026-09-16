@@ -1716,6 +1716,25 @@
       "monitoring_ended": "İzleme sona erdi"
     },
     "remediation": {
+      "rollout": {
+        "title": "iOS Uygulama Kaldırma · Etkinleştirme ayarları",
+        "global": "Genel ayar",
+        "override": "Cihaza özel ayar",
+        "effective": "Etkin uygulama kaldırma durumu",
+        "confirmed": "Sunucu tarafından son doğrulanan durum",
+        "enabled": "Etkin",
+        "disabled": "Devre dışı",
+        "inherit": "Genel ayarı kullan",
+        "unknown": "Kullanılamıyor",
+        "refresh": "Yenile",
+        "save_global": "Genel ayarı kaydet",
+        "save_device": "Cihaz ayarını kaydet",
+        "busy": "Etkinleştirme ayarları yükleniyor veya kaydediliyor…",
+        "load_error": "Etkinleştirme ayarları yenilenemedi. Son doğrulanan değerler gösteriliyor. Kaydetmeden önce yenileyin.",
+        "save_error": "Değişiklik doğrulanamadı. Son doğrulanan değerler gösteriliyor; güncel durumu kontrol etmek için yenileyin.",
+        "confirm_global": "Otomatik iOS uygulama kaldırma tüm cihazlar için etkinleştirilsin mi? Kalıcı olarak engellenen uygun App Store uygulamaları, öğrencilerden yönetim onayı isteyebilir ve onaydan sonra kaldırılabilir.",
+        "confirm_device": "Otomatik iOS uygulama kaldırma yalnızca bu cihaz için etkinleştirilsin mi? Kalıcı olarak engellenen uygun App Store uygulamaları, öğrenciden yönetim onayı isteyebilir ve onaydan sonra kaldırılabilir."
+      },
       "states": {
         "confirming": "Uygulama kurulumu doğrulanıyor",
         "confirmed": "Uygulama kurulumu doğrulandı",
