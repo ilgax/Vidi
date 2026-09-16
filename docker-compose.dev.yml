@@ -132,3 +132,7 @@ volumes:
     name: vidi-day2-backup-state
   proxy_tls:
     name: vidi-day2-proxy-tls
+  relay_unconfigured_issuer:
+    name: vidi-day2-relay-unconfigured-issuer
+  relay_unconfigured_storage:
+    name: vidi-day2-relay-unconfigured-storage
