@@ -112,6 +112,10 @@ services:
       IOS_COMPLIANCE_ACTIVE_KEY: ${IOS_COMPLIANCE_ACTIVE_KEY:-}
       RUNNER_HEALTH_AUTH_KEY: ${RUNNER_HEALTH_AUTH_KEY:-}
       IOS_COMPLIANCE_KEYS: ${IOS_COMPLIANCE_KEYS:-}
+      RELAY_PROFILE_DELIVERY_ENABLED: ${RELAY_PROFILE_DELIVERY_ENABLED:-false}
+      RELAY_CA_CERT_FILE: ${RELAY_ISSUER_DIRECTORY:+/run/relay-issuer/ca.pem}
+      RELAY_CA_KEY_FILE: ${RELAY_ISSUER_DIRECTORY:+/run/relay-issuer/key.pem}
+      RELAY_STORAGE_KEYRING_FILE: ${RELAY_STORAGE_DIRECTORY:+/run/relay-storage/keys.json}
       MDM_PROFILE_SIGN_CERT_PATH: /app/profile-signer/fullchain.pem
       MDM_PROFILE_SIGN_KEY_PATH: /app/profile-signer/privkey.pem
       MDM_PROFILE_SIGNING_REQUIRED: "true"
@@ -124,6 +128,8 @@ services:
       - ./certs/vidi_ca.key:/app/certs/vidi_ca.key:ro
       - proxy_tls:/app/profile-signer:ro
       - ./.operations-health:/app/operations-health:ro
+      - ${RELAY_ISSUER_DIRECTORY:-relay_unconfigured_issuer}:/run/relay-issuer:ro
+      - ${RELAY_STORAGE_DIRECTORY:-relay_unconfigured_storage}:/run/relay-storage:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -247,8 +253,10 @@ services:
       PGUSER: ${NANOMDM_POSTGRES_USER:-nanomdm}
       PGPASSWORD: ${NANOMDM_POSTGRES_PASSWORD:?NANOMDM_POSTGRES_PASSWORD is required}
       PGDATABASE: ${NANOMDM_POSTGRES_DB:-nanomdm}
+      RELAY_STORAGE_KEYRING_FILE: ${RELAY_STORAGE_DIRECTORY:+/run/relay-storage/keys.json}
     volumes:
       - ./certs/vidi_ca.crt:/app/certs/vidi_ca.crt:ro
+      - ${RELAY_STORAGE_DIRECTORY:-relay_unconfigured_storage}:/run/relay-storage:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -376,6 +384,8 @@ services:
       context: ./scripts
       dockerfile: Dockerfile
     user: "1000:1000"
+    group_add:
+      - "65534"
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -391,12 +401,17 @@ services:
       BACKUP_SIGNING_KEY_FILE: /secrets/backup-signing.key
       BACKUP_SIGNING_PUBLIC_KEY_FILE: /secrets/backup-signing.pub
       BACKUP_RECOVERY_OUTPUT_DIR: /restore-output
+      BACKUP_RELAY_CA_CERT_FILE: ${RELAY_ISSUER_DIRECTORY:+/recovery/relay-issuer/ca.pem}
+      BACKUP_RELAY_CA_KEY_FILE: ${RELAY_ISSUER_DIRECTORY:+/recovery/relay-issuer/key.pem}
+      BACKUP_RELAY_KEYRING_FILE: ${RELAY_STORAGE_DIRECTORY:+/recovery/relay-storage/keys.json}
       HOME: /tmp
     volumes:
       - ./.env:/recovery/.env:ro
       - ./fcm_credentials.json:/recovery/fcm_credentials.json:ro
       - ./certs/vidi_ca.crt:/recovery/certs/vidi_ca.crt:ro
       - ./certs/vidi_ca.key:/recovery/certs/vidi_ca.key:ro
+      - ${RELAY_ISSUER_DIRECTORY:-relay_unconfigured_issuer}:/recovery/relay-issuer:ro
+      - ${RELAY_STORAGE_DIRECTORY:-relay_unconfigured_storage}:/recovery/relay-storage:ro
       - ${BACKUP_SIGNING_KEY_HOST_FILE:-/etc/vidi/backup-signing.key}:/secrets/backup-signing.key:ro
       - ${BACKUP_SIGNING_PUBLIC_KEY_HOST_FILE:-/etc/vidi/backup-signing.pub}:/secrets/backup-signing.pub:ro
       - backup_state:/var/lib/vidi-backup
@@ -430,3 +445,7 @@ volumes:
     name: vidi-backup-state
   proxy_tls:
     name: vidi-proxy-tls
+  relay_unconfigured_issuer:
+    name: vidi-relay-unconfigured-issuer
+  relay_unconfigured_storage:
+    name: vidi-relay-unconfigured-storage
