@@ -183,6 +183,10 @@ func insertQueuedCommandIfNoPending(
 			)`
 			args = []any{deviceID, purpose, cmdPendingStates(), profileIdentifier}
 		}
+		if purpose == CommandPurposeProfileList && ctx.Value(profilePeriodicKey{}) == true {
+			query = `SELECT EXISTS(SELECT 1 FROM mdm_commands WHERE device_id=$1 AND request_type='ProfileList' AND (state IN ('queued','pending','not_now') OR created_at>now()-make_interval(secs=>1500+mod(abs(hashtextextended($1::text,17)%600),600)::int)))`
+			args = []any{deviceID}
+		}
 		var exists bool
 		if err := exec.QueryRow(ctx, query, args...).Scan(&exists); err != nil {
 			return fmt.Errorf("check pending command: %w", err)

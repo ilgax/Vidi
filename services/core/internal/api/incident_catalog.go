@@ -131,6 +131,8 @@ func makeIncidentCatalog() map[string]IncidentType {
 	for _, name := range []string{"host_capacity_pressure", "host_service_failed", "host_timer_failed", "host_worker_stale", "operations_health_unavailable"} {
 		result[name] = IncidentType{Type: name, Audience: "dev", Component: "operations", Severity: "warning", Stability: 300, RepeatWindow: 1800, RepeatThreshold: 4, EvidenceClass: EvidenceFresh, Wired: true}
 	}
+	result[managedProfileIncident] = IncidentType{Type: managedProfileIncident, Audience: "teacher", Component: "device", Severity: "warning", WarningAfter: 600, AttentionAfter: 3600, Stability: 0, EvidenceClass: EvidenceState, Wired: true}
+	result[bootstrapProfileIncident] = IncidentType{Type: bootstrapProfileIncident, Audience: "teacher", Component: "device", Severity: "warning", AttentionAfter: 0, Stability: 0, EvidenceClass: EvidenceConfirmed, Push: true, Wired: true}
 	return result
 }
 

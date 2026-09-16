@@ -28,6 +28,8 @@ from app.database import Base
 
 class MdmCommand(Base):
     __tablename__ = "mdm_commands"
+    profile_generation: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    profile_processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     relay_desired_hash: Mapped[str | None] = mapped_column(Text)
     relay_identity_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
 
@@ -78,6 +80,7 @@ class MdmInventory(Base):
 
 class MdmProfile(Base):
     __tablename__ = "mdm_profiles"
+    manifest_metadata: Mapped[dict | None] = mapped_column(JSONB)
 
     device_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),

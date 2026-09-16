@@ -1656,6 +1656,16 @@
         "title": "Access Requests",
         "description": "A student is asking for temporary app access.",
         "action": "Open the request to approve or deny it."
+      },
+      "ios_bootstrap_profile_changed": {
+        "title": "Vidi enrollment profile changed",
+        "description": "Vidi enrollment profile changed. Manual review or re-enrollment may be required.",
+        "action": "Manifest metadata does not verify DNS activity or configuration values. Enrollment profiles require manual re-enrollment."
+      },
+      "ios_managed_profile_drift": {
+        "title": "Profile integrity issue",
+        "description": "A fresh profile inventory confirms a missing or outdated Vidi managed profile.",
+        "action": "Refresh status and repair when enabled."
       }
     },
     "runner_disk": {
@@ -1870,5 +1880,62 @@
     },
     "allow_requests": "Allow access requests",
     "more": "Load more"
+  },
+  "profile_integrity": {
+    "title": "Profile Integrity",
+    "profile": "Profile",
+    "desired": "Desired",
+    "observed": "Observed",
+    "required": "Required",
+    "managed": "Managed",
+    "current": "Manifest intact",
+    "missing": "Missing",
+    "outdated": "Outdated",
+    "drifted": "Profile integrity issue",
+    "pending_repair": "Repairing",
+    "repair_failed": "Repair failed",
+    "unknown": "Unknown / Awaiting fresh profile inventory",
+    "intentionally_absent": "Intentionally not installed",
+    "repair": "Repair now",
+    "refresh": "Refresh status",
+    "disabled": "Automatic repair is disabled for this device.",
+    "enabled": "Automatic repair is enabled for this device.",
+    "bootstrap_warning": "Vidi enrollment profile changed. Manual review or re-enrollment may be required.",
+    "limitation": "Manifest metadata does not verify DNS activity or configuration values. Enrollment profiles require manual re-enrollment.",
+    "last": "Last authoritative ProfileList",
+    "unverified": "Unverified",
+    "matches": "Matches",
+    "changed": "Changed",
+    "mdm": "MDM payload",
+    "dns": "DNS payload",
+    "identity": "Identity payload",
+    "signer": "Signer fingerprint",
+    "load_error": "Profile integrity is unavailable.",
+    "repair_error": "Repair is not currently available. Refresh status and try again.",
+    "bootstrap": "Enrollment + DNS",
+    "relay": "Network Relay",
+    "rollout": {
+      "title": "Profile repair rollout",
+      "global": "Global rollout",
+      "override": "This device",
+      "effective": "Effective repair",
+      "confirmed": "Last backend-confirmed state",
+      "enabled": "Enabled",
+      "disabled": "Disabled",
+      "inherit": "Inherit",
+      "unknown": "Unavailable",
+      "refresh": "Refresh",
+      "save_global": "Save global rollout",
+      "save_device": "Save device override",
+      "busy": "Loading or saving rollout settings…",
+      "load_error": "Rollout settings could not be refreshed. Last confirmed values are shown. Refresh before saving.",
+      "save_error": "The change could not be confirmed. Last confirmed values are shown; refresh to check the current state.",
+      "confirm_global": "Enable profile repair globally? Vidi may reinstall missing or outdated managed profiles.",
+      "confirm_device": "Enable profile repair for this device only? Vidi may reinstall missing or outdated managed profiles."
+    },
+    "desired_required": "Required",
+    "desired_enabled": "Enabled",
+    "desired_disabled": "Disabled",
+    "desired_unknown": "Unknown"
   }
 }

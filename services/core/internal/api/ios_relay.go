@@ -63,7 +63,7 @@ func loadRelayStatus(ctx context.Context, exec sqlExecutor, id uuid.UUID) (relay
  COALESCE(m.observed_payload_identifier,''),COALESCE(m.observed_payload_uuid,''),r.last_authenticated_at,COALESCE(r.policy_state,'unknown'),d.last_dns_at,d.last_management_checkin,
  EXISTS(SELECT 1 FROM mdm_commands c WHERE c.device_id=d.id AND c.profile_identifier=$2 AND c.state IN ('queued','pending','not_now')),d.student_id,m.installed_at
  FROM devices d LEFT JOIN mdm_inventory i ON i.device_id=d.id LEFT JOIN ios_relay_devices r ON r.device_id=d.id
- LEFT JOIN mdm_profile_list_inventory p ON p.device_id=d.id LEFT JOIN mdm_profiles m ON m.device_id=d.id AND m.identifier=$2
+ LEFT JOIN mdm_profile_list_inventory p ON p.device_id=d.id AND p.generation=d.ios_enrollment_generation LEFT JOIN mdm_profiles m ON m.device_id=d.id AND m.identifier=$2
  WHERE d.id=$1 AND d.platform='ios'`, id, relayconfig.Identifier).Scan(&s.Enrollment, &device.OSVersion, &device.HasDeviceInformation, &device.Override, &removed, &reported, &s.Observation.Installed, &s.Observation.PayloadIdentifier, &s.Observation.PayloadUUID, &s.LastAuthenticated, &s.PolicyState, &s.DNS, &s.Management, &s.Observation.Pending, &s.StudentID, &s.MonitoredSince)
 	if err != nil {
 		return s, err
@@ -167,6 +167,21 @@ func reconcileRelayDevice(ctx context.Context, id uuid.UUID) error {
 		if _, err := exec.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('relay-runtime',0)),pg_advisory_xact_lock(hashtextextended($1,0))`, "relay:"+id.String()); err != nil {
 			return err
 		}
+		if actor, ok := ctx.Value(profileRepairTeacherKey{}).(teacherCtx); ok {
+			if _, err := exec.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('ios-profile-repair-runtime',0))`); err != nil {
+				return err
+			}
+			if _, err := exec.Exec(ctx, `SELECT id FROM devices WHERE id=$1 FOR UPDATE`, id); err != nil {
+				return err
+			}
+			owned, err := deviceOwned(ctx, incidentTxDB{exec}, id, actor)
+			if err != nil {
+				return err
+			}
+			if !owned {
+				return errors.New("profile repair ownership changed")
+			}
+		}
 		s, err := loadRelayStatus(ctx, exec, id)
 		if err != nil {
 			return err
@@ -189,7 +204,23 @@ func reconcileRelayDevice(ctx context.Context, id uuid.UUID) error {
 		}
 		refresh = !s.Observation.Pending && s.ProfileState == "unknown" && (s.Observation.Installed || (relayDeliveryReady() && (s.Desired.Mode == relayconfig.Strict || s.Desired.Mode == relayconfig.Weaker)))
 		action := relayconfig.DeliveryAction(s.Desired, s.Observation, time.Now(), relayDeliveryReady())
+		if ctx.Value(profileRepairTeacherKey{}) != nil && action != relayconfig.Install {
+			return nil
+		}
 		if action == relayconfig.Install {
+			if _, err := exec.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('ios-profile-repair-runtime',0))`); err != nil {
+				return err
+			}
+			if _, err := exec.Exec(ctx, `SELECT id FROM devices WHERE id=$1 FOR UPDATE`, id); err != nil {
+				return err
+			}
+			allowed, err := profileRepairAllowed(ctx, exec, id)
+			if err != nil {
+				return err
+			}
+			if !allowed {
+				return nil
+			}
 			if !relayDeliveryReady() {
 				return nil
 			}
@@ -232,7 +263,7 @@ func reconcileRelayDevice(ctx context.Context, id uuid.UUID) error {
 	}
 	observeRelayStatus(ctx, status)
 	if refresh && enrollment != "" {
-		_, err := enqueueCommand(ctx, id, enrollment, ProfileListCommandPlist(), CommandPurposeProfileList, "")
+		_, err := enqueueCommand(context.WithValue(ctx, profilePeriodicKey{}, true), id, enrollment, ProfileListCommandPlist(), CommandPurposeProfileList, "")
 		if err != nil && !errors.Is(err, errCommandDuplicatePending) {
 			return err
 		}

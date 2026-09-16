@@ -19,6 +19,11 @@ from app.models.ios_compliance import (
     IOSComplianceEnrollment,
     IOSComplianceScan,
 )
+from app.models.ios_profile_integrity import (
+    IOSBootstrapProfileExpectation,
+    IOSProfileIntegrity,
+    IOSProfileRepairDevice,
+)
 from app.models.ios_relay import (
     IOSRelayDevice,
     IOSRelayIdentity,
@@ -57,9 +62,12 @@ __all__ = [
     "IOSAppRemediation",
     "IOSAppRemediationCommand",
     "IOSAppRemediationDevice",
+    "IOSBootstrapProfileExpectation",
     "IOSComplianceApp",
     "IOSComplianceEnrollment",
     "IOSComplianceScan",
+    "IOSProfileIntegrity",
+    "IOSProfileRepairDevice",
     "IOSRelayDevice",
     "IOSRelayIdentity",
     "MdmCommand",

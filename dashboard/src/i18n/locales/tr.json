@@ -1656,6 +1656,16 @@
         "title": "Erişim İstekleri",
         "description": "Bir öğrenci geçici uygulama erişimi istiyor.",
         "action": "Onaylamak veya reddetmek için isteği açın."
+      },
+      "ios_bootstrap_profile_changed": {
+        "title": "Vidi kayıt profili değişti",
+        "description": "Vidi kayıt profili değişti. Elle inceleme veya yeniden kayıt gerekebilir.",
+        "action": "Manifest üst verileri DNS etkinliğini veya yapılandırma değerlerini doğrulamaz. Kayıt profilleri için elle yeniden kayıt gerekir."
+      },
+      "ios_managed_profile_drift": {
+        "title": "Profil bütünlüğü sorunu",
+        "description": "Güncel profil envanteri eksik veya güncel olmayan bir Vidi yönetilen profilini doğruluyor.",
+        "action": "Durumu yenileyin ve etkinleştirildiğinde onarın."
       }
     },
     "runner_disk": {
@@ -1870,5 +1880,62 @@
     },
     "allow_requests": "Erişim isteklerine izin ver",
     "more": "Daha fazla yükle"
+  },
+  "profile_integrity": {
+    "title": "Profil Bütünlüğü",
+    "profile": "Profil",
+    "desired": "Beklenen",
+    "observed": "Gözlenen",
+    "required": "Gerekli",
+    "managed": "Yönetilen",
+    "current": "Profil manifesti eşleşiyor",
+    "missing": "Eksik",
+    "outdated": "Güncel değil",
+    "drifted": "Profil bütünlüğü sorunu",
+    "pending_repair": "Onarılıyor",
+    "repair_failed": "Onarım başarısız",
+    "unknown": "Bilinmiyor / Güncel profil envanteri bekleniyor",
+    "intentionally_absent": "Bilerek yüklenmemiş",
+    "repair": "Şimdi onar",
+    "refresh": "Durumu yenile",
+    "disabled": "Bu cihaz için otomatik onarım devre dışı.",
+    "enabled": "Bu cihaz için otomatik onarım etkin.",
+    "bootstrap_warning": "Vidi kayıt profili değişti. Elle inceleme veya yeniden kayıt gerekebilir.",
+    "limitation": "Manifest üst verileri DNS etkinliğini veya yapılandırma değerlerini doğrulamaz. Kayıt profilleri için elle yeniden kayıt gerekir.",
+    "last": "Son yetkili ProfileList",
+    "unverified": "Doğrulanmamış",
+    "matches": "Eşleşiyor",
+    "changed": "Değişmiş",
+    "mdm": "MDM yükü",
+    "dns": "DNS yükü",
+    "identity": "Kimlik yükü",
+    "signer": "İmzalayan parmak izi",
+    "load_error": "Profil bütünlüğü bilgisi alınamıyor.",
+    "repair_error": "Onarım şu anda kullanılamıyor. Durumu yenileyip tekrar deneyin.",
+    "bootstrap": "Kayıt + DNS",
+    "relay": "Ağ Aktarımı",
+    "rollout": {
+      "title": "Profil onarımı dağıtımı",
+      "global": "Genel ayar",
+      "override": "Bu cihaz",
+      "effective": "Etkin onarım",
+      "confirmed": "Sunucu tarafından son doğrulanan durum",
+      "enabled": "Etkin",
+      "disabled": "Devre dışı",
+      "inherit": "Genel ayarı kullan",
+      "unknown": "Kullanılamıyor",
+      "refresh": "Yenile",
+      "save_global": "Genel ayarı kaydet",
+      "save_device": "Cihaz ayarını kaydet",
+      "busy": "Etkinleştirme ayarları yükleniyor veya kaydediliyor…",
+      "load_error": "Etkinleştirme ayarları yenilenemedi. Son doğrulanan değerler gösteriliyor. Kaydetmeden önce yenileyin.",
+      "save_error": "Değişiklik doğrulanamadı. Son doğrulanan değerler gösteriliyor; güncel durumu kontrol etmek için yenileyin.",
+      "confirm_global": "Profil onarımı tüm cihazlarda etkinleştirilsin mi? Vidi eksik veya güncel olmayan yönetilen profilleri yeniden yükleyebilir.",
+      "confirm_device": "Profil onarımı yalnızca bu cihazda etkinleştirilsin mi? Vidi eksik veya güncel olmayan yönetilen profilleri yeniden yükleyebilir."
+    },
+    "desired_required": "Gerekli",
+    "desired_enabled": "Etkin",
+    "desired_disabled": "Devre dışı",
+    "desired_unknown": "Bilinmiyor"
   }
 }

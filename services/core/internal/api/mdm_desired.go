@@ -20,8 +20,10 @@ import (
 
 // DesiredProfile describes one Vidi-managed profile.
 type DesiredProfile struct {
-	// Identifier is the stable top-level PayloadIdentifier.
+	// Identifier is the stable registry key. Managed entries use their top-level
+	// PayloadIdentifier; bootstrap resolves its per-device identity from the manifest.
 	Identifier string
+	Ownership  string
 	// Revision is Vidi's application-level desired definition revision. It is
 	// separate from Apple's PayloadVersion in the installed profile.
 	Revision int64
@@ -39,14 +41,12 @@ type DesiredProfile struct {
 
 // desiredProfiles is the trusted registry; Relay installation is authentication-gated.
 func desiredProfiles() []DesiredProfile {
-	return []DesiredProfile{{Identifier: relayconfig.Identifier, Purpose: relayPurpose, DisplayName: "Vidi Network Relay", Reconcile: reconcileRelayDevice,
+	return []DesiredProfile{{Identifier: bootstrapRegistryIdentifier, Ownership: "bootstrap", DisplayName: "Enrollment + DNS", Resolve: func(ctx context.Context, id uuid.UUID) (profileSummary, error) {
+		return loadIntegritySummary(ctx, id, bootstrapRegistryIdentifier, "bootstrap", "Enrollment + DNS")
+	}}, {Ownership: "managed", Identifier: relayconfig.Identifier, Purpose: relayPurpose, DisplayName: "Vidi Network Relay", Reconcile: reconcileRelayDevice,
 		Build: func(string) ([]byte, error) { return nil, errRelayDeliveryBlocked },
 		Resolve: func(ctx context.Context, id uuid.UUID) (profileSummary, error) {
-			s, err := loadRelayStatus(ctx, dbForContext(ctx), id)
-			if err != nil {
-				return profileSummary{}, err
-			}
-			return profileSummary{Identifier: relayconfig.Identifier, DisplayName: "Vidi Network Relay", State: relayRegistryState(s), DesiredHash: s.Revision}, nil
+			return loadIntegritySummary(ctx, id, relayconfig.Identifier, "managed", "Vidi Network Relay")
 		}}}
 }
 
@@ -86,19 +86,26 @@ const (
 	profileStateUnknown  = "unknown"
 )
 
-const profileListFreshness = 15 * time.Minute
+const profileListFreshness = 45 * time.Minute
 
 func profileStateFor(ctx context.Context, deviceID uuid.UUID, identifier string) (string, error) {
+	var at *time.Time
+	if err := dbForContext(ctx).QueryRow(ctx, `SELECT p.captured_at FROM mdm_profile_list_inventory p JOIN devices d ON d.id=p.device_id AND d.ios_enrollment_generation=p.generation WHERE d.id=$1 AND d.removed_at IS NULL`, deviceID).Scan(&at); err != nil {
+		if err == pgx.ErrNoRows {
+			return profileStateUnknown, nil
+		}
+		return "", err
+	}
+	if !profileListIsFresh(at) {
+		return profileStateUnknown, nil
+	}
 	var installed bool
-	err := dbForContext(ctx).QueryRow(ctx,
-		`SELECT installed FROM mdm_profiles WHERE device_id = $1 AND identifier = $2`,
-		deviceID, identifier,
-	).Scan(&installed)
+	err := dbForContext(ctx).QueryRow(ctx, `SELECT installed FROM mdm_profiles WHERE device_id = $1 AND identifier = $2`, deviceID, identifier).Scan(&installed)
 	if err == pgx.ErrNoRows {
 		return profileStateMissing, nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("read profile state: %w", err)
+		return "", err
 	}
 	if !installed {
 		return profileStateMissing, nil
@@ -117,6 +124,9 @@ func enqueueProfileInstall(ctx context.Context, deviceID uuid.UUID, enrollmentID
 // InstallProfileCommandPlistOrBuild renders the command for a desired profile
 // using its trusted builder.
 func InstallProfileCommandPlistOrBuild(desired DesiredProfile) ([]byte, error) {
+	if desired.Ownership == "bootstrap" || desired.Build == nil {
+		return nil, fmt.Errorf("profile is observation-only")
+	}
 	payload, err := desired.Build("")
 	if err != nil {
 		return nil, fmt.Errorf("build profile %s: %w", desired.Identifier, err)
@@ -139,16 +149,20 @@ func enrollmentIDForDevice(ctx context.Context, deviceID uuid.UUID) (string, err
 // profileSummary is the teacher-facing reconciliation state for one Vidi
 // managed profile.
 type profileSummary struct {
-	Identifier                string     `json:"identifier"`
-	DesiredHash               string     `json:"desired_hash,omitempty"`
-	DisplayName               string     `json:"display_name"`
-	State                     string     `json:"state"`
-	DesiredRevision           int64      `json:"desired_revision"`
-	ObservedPayloadIdentifier *string    `json:"observed_payload_identifier,omitempty"`
-	ObservedPayloadUUID       *string    `json:"observed_payload_uuid,omitempty"`
-	ObservedPayloadVersion    *int64     `json:"observed_payload_version,omitempty"`
-	InstalledAt               *time.Time `json:"installed_at"`
-	LastProfileListAt         *time.Time `json:"-"`
+	Desired                   string            `json:"desired"`
+	Ownership                 string            `json:"ownership"`
+	RepairNeeded              bool              `json:"repair_needed"`
+	Dimensions                map[string]string `json:"dimensions,omitempty"`
+	Identifier                string            `json:"identifier"`
+	DesiredHash               string            `json:"desired_hash,omitempty"`
+	DisplayName               string            `json:"display_name"`
+	State                     string            `json:"state"`
+	DesiredRevision           int64             `json:"desired_revision"`
+	ObservedPayloadIdentifier *string           `json:"observed_payload_identifier,omitempty"`
+	ObservedPayloadUUID       *string           `json:"observed_payload_uuid,omitempty"`
+	ObservedPayloadVersion    *int64            `json:"observed_payload_version,omitempty"`
+	InstalledAt               *time.Time        `json:"installed_at"`
+	LastProfileListAt         *time.Time        `json:"last_profile_list_at"`
 }
 
 // collectProfileSummaries returns the desired-profile reconciliation state for
@@ -185,6 +199,8 @@ func collectProfileSummaries(ctx context.Context, deviceID uuid.UUID) ([]profile
 			summary.State = profileStateUnknown
 		} else if err != nil {
 			return nil, err
+		} else if !profileListIsFresh(lastProfileListAt) {
+			summary.State = profileStateUnknown
 		} else if !installed {
 			summary.State = profileStateMissing
 		} else if desiredRevision < desired.Revision {
@@ -215,20 +231,6 @@ func profileListIsFresh(at *time.Time) bool {
 	return age >= 0 && age <= profileListFreshness
 }
 
-// The registry describes effective desired presence, including desired absence.
-// Device Detail still reports the actual observed profile state independently.
-func relayRegistryState(s relayStatus) string {
-	switch s.Desired.Mode {
-	case relayconfig.DisabledMode, relayconfig.FleetDisabled, relayconfig.Unsupported:
-		if s.ProfileState == "missing" {
-			return profileStateCurrent
-		}
-		if s.ProfileState == "current" {
-			return profileStateOutdated
-		}
-	}
-	return s.ProfileState
-}
 func desiredRepairState(ctx context.Context, device uuid.UUID, desired DesiredProfile) (string, error) {
 	if desired.Resolve != nil {
 		summary, err := desired.Resolve(ctx, device)

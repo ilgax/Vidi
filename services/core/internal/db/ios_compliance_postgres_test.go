@@ -51,10 +51,13 @@ func testIOSComplianceMigration(t *testing.T, existing bool) {
 		admin.Close()
 	})
 	_, err = pool.Exec(ctx, `CREATE TABLE users(id uuid PRIMARY KEY);
+ CREATE TABLE enrollment_tokens(pre_device_id uuid,created_at timestamptz);
  CREATE TABLE devices(id uuid PRIMARY KEY,platform text,removed_at timestamptz,app_block_policy_revision bigint,management_ready_at timestamptz,last_management_checkin timestamptz,ios_enrollment_generation uuid);
  CREATE TABLE incidents(id uuid PRIMARY KEY);
  CREATE TABLE ios_native_clients(device_id uuid PRIMARY KEY);
  CREATE TABLE mdm_commands(purpose text,plist text,state text,completed_at timestamptz,error_message text);
+ CREATE TABLE mdm_profile_list_inventory(device_id uuid PRIMARY KEY,captured_at timestamptz);
+ CREATE TABLE mdm_profiles(device_id uuid,identifier text);
  CREATE TABLE publish_schema_migrations(name text PRIMARY KEY,applied_at timestamptz NOT NULL DEFAULT now());
  INSERT INTO devices(id,platform) VALUES(gen_random_uuid(),'ios'),(gen_random_uuid(),'android');`)
 	require.NoError(t, err)

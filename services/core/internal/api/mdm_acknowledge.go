@@ -126,6 +126,9 @@ func handleAcknowledge(ctx context.Context, payload []byte, enrollmentID string)
 	if cmd.Purpose == CommandPurposeIOSAppCompliance {
 		return acceptComplianceReport(ctx, cmd, report)
 	}
+	if cmd.RequestType == "ProfileList" {
+		return acceptProfileInventory(ctx, cmd, report)
+	}
 	if status == "Acknowledged" {
 		if err := validateCommandReport(cmd.RequestType, report); err != nil {
 			return err
@@ -239,7 +242,12 @@ func validateCommandReport(requestType string, report commandReport) error {
 		if !report.ProfileListPresent {
 			return fmt.Errorf("ProfileList report missing ProfileList")
 		}
+		seen := map[string]bool{}
 		for index, profile := range report.ProfileList {
+			if seen[profile.Identifier] {
+				return fmt.Errorf("duplicate ProfileList identifier")
+			}
+			seen[profile.Identifier] = true
 			if profile.Identifier == "" || profile.UUID == "" {
 				return fmt.Errorf("ProfileList entry %d is missing PayloadIdentifier or PayloadUUID", index)
 			}
@@ -280,10 +288,13 @@ type reportedError struct {
 }
 
 type reportedProfile struct {
-	Identifier  string `plist:"PayloadIdentifier"`
-	DisplayName string `plist:"PayloadDisplayName"`
-	UUID        string `plist:"PayloadUUID"`
-	Version     *int64 `plist:"PayloadVersion,omitempty"`
+	Content            []profilePayloadMetadata `plist:"PayloadContent"`
+	Encrypted          bool                     `plist:"IsEncrypted"`
+	SignerCertificates [][]byte                 `plist:"SignerCertificates"`
+	Identifier         string                   `plist:"PayloadIdentifier"`
+	DisplayName        string                   `plist:"PayloadDisplayName"`
+	UUID               string                   `plist:"PayloadUUID"`
+	Version            *int64                   `plist:"PayloadVersion,omitempty"`
 }
 
 type reportedApp struct {
@@ -379,16 +390,7 @@ func ackFollowUp(ctx context.Context, cmd mdmCommandRow, report commandReport) e
 	case "InstalledApplicationList":
 		return replaceInstalledApps(ctx, cmd.DeviceID, report.InstalledApps)
 	case "ProfileList":
-		if err := persistProfilesFromReport(ctx, cmd.DeviceID, report.ProfileList); err != nil {
-			return err
-		}
-		if err := reconcileDesiredProfilesAfterReport(ctx, cmd.DeviceID); err != nil {
-			slog.Warn("mdm webhook: profile reconciliation failed", "device_id", cmd.DeviceID, "err", err)
-		}
-		if err := reconcileRepairJob(ctx, cmd.DeviceID); err != nil {
-			slog.Warn("mdm webhook: repair job reconciliation failed", "device_id", cmd.DeviceID, "err", err)
-		}
-		return nil
+		return acceptProfileInventory(ctx, cmd, report)
 	default:
 		return nil
 	}

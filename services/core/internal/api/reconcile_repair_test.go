@@ -86,7 +86,7 @@ func TestReconcile_MissingEnrollmentResolvedFirst(t *testing.T) {
 
 // ── Profile presence states ──────────────────────────────────────────────────
 
-func TestProfileState_MissingWhenNoRow(t *testing.T) {
+func TestProfileState_UnknownWhenNoInventory(t *testing.T) {
 	deviceID := uuid.New()
 	old := db.Pool
 	db.Pool = &MockDB{
@@ -98,16 +98,21 @@ func TestProfileState_MissingWhenNoRow(t *testing.T) {
 
 	state, err := profileStateFor(context.Background(), deviceID, "com.example.vidi.profile")
 	require.NoError(t, err)
-	assert.Equal(t, profileStateMissing, state)
+	assert.Equal(t, profileStateUnknown, state)
 }
 
 func TestProfileState_CurrentWhenInstalled(t *testing.T) {
 	deviceID := uuid.New()
 	old := db.Pool
 	db.Pool = &MockDB{
-		QueryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
+		QueryRowFunc: func(_ context.Context, query string, _ ...any) pgx.Row {
 			return &MockRow{ScanFunc: func(dest ...any) error {
-				*dest[0].(*bool) = true
+				if strings.Contains(query, "captured_at") {
+					now := time.Now()
+					*dest[0].(**time.Time) = &now
+				} else {
+					*dest[0].(*bool) = true
+				}
 				return nil
 			}}
 		},

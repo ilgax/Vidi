@@ -34,6 +34,7 @@ COPY services/mdm/relay-storage.sql /build/storage/pgsql/vidi_relay_storage.sql
 RUN git apply --check /tmp/relay.patch && git apply /tmp/relay.patch
 
 # App remediation delivery authorizes current policy and fresh evidence in Core.
+COPY services/mdm/vidi_profile_repair*.go /build/storage/pgsql/
 COPY services/mdm/vidi_app_remediation*.go /build/storage/pgsql/
 COPY services/mdm/app-remediation.patch /tmp/app-remediation.patch
 RUN git apply --check /tmp/app-remediation.patch && git apply /tmp/app-remediation.patch

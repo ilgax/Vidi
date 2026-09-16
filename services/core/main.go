@@ -140,6 +140,7 @@ func main() {
 	}
 	api.StartIncidentWorker(bgCtx)
 	api.StartRelayReconciler(bgCtx)
+	api.StartProfileIntegrityRefresh(bgCtx)
 	api.StartDatabaseCapacityMonitor(bgCtx)
 	if err := api.StartIOSComplianceWorker(bgCtx); err != nil {
 		slog.Error("iOS app compliance startup failed", "err", err)
@@ -184,6 +185,7 @@ func main() {
 		r.Post("/api/dns/log", api.HandleDnsLog)
 		r.Post("/api/mdm/event", api.HandleMdmEvent)
 		r.Post("/api/mdm/app-remediation/delivery", api.HandleIOSAppRemediationDelivery)
+		r.Post("/api/mdm/profile-repair/delivery", api.HandleIOSProfileRepairDelivery)
 		r.Post("/api/mdm/checkin", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleCheckin))
 		r.Post("/api/mdm/checkin/screen-time", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleScreenTimeCheckin))
 		r.Post("/api/mdm/app-access", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDeviceCreateAccess))
@@ -228,6 +230,12 @@ func main() {
 		r.Get("/api/teacher/devices/{id}/ios/apps", api.HandleTeacherListIOSApps)
 		r.Get("/api/teacher/devices/{id}/ios/compliance", api.HandleIOSCompliance)
 		r.Post("/api/teacher/devices/{id}/ios/remediations/{episode}/retry", api.HandleRetryIOSAppRemoval)
+		r.Get("/api/teacher/ios-profile-repair", api.HandleIOSProfileRepairSetting)
+		r.Put("/api/teacher/ios-profile-repair", api.HandleIOSProfileRepairSetting)
+		r.Get("/api/teacher/devices/{id}/ios/profile-repair-setting", api.HandleIOSProfileRepairSetting)
+		r.Put("/api/teacher/devices/{id}/ios/profile-repair-setting", api.HandleIOSProfileRepairSetting)
+		r.Get("/api/teacher/devices/{id}/ios/profile-integrity", api.HandleIOSProfileIntegrity)
+		r.Post("/api/teacher/devices/{id}/ios/profile-repair", api.HandleIOSProfileRepair)
 		r.Get("/api/teacher/ios-app-remediation", api.HandleIOSAppRemediationSetting)
 		r.Put("/api/teacher/ios-app-remediation", api.HandleIOSAppRemediationSetting)
 		r.Get("/api/teacher/devices/{id}/ios/remediation-setting", api.HandleIOSAppRemediationSetting)

@@ -245,7 +245,7 @@ func TestRelayDeliveryPostgresInstallUpgradeAndPendingDisable(t *testing.T) {
 	require.NoError(t, err)
 	_, err = f.pool.Exec(f.ctx, `INSERT INTO mdm_inventory VALUES($1,'{"OSVersion":"18.6"}',now());`, f.device)
 	require.NoError(t, err)
-	_, err = f.pool.Exec(f.ctx, `INSERT INTO mdm_profile_list_inventory VALUES($1,now());INSERT INTO ios_relay_devices(device_id,runtime_override) VALUES($1,'enabled')`, pgx.QueryExecModeSimpleProtocol, f.device)
+	_, err = f.pool.Exec(f.ctx, `INSERT INTO mdm_profile_list_inventory(device_id,captured_at) VALUES($1,now());INSERT INTO ios_relay_devices(device_id,runtime_override) VALUES($1,'enabled')`, pgx.QueryExecModeSimpleProtocol, f.device)
 	require.NoError(t, err)
 	_, err = nano.writer.Exec(f.ctx, `INSERT INTO devices(id,authenticate,authenticate_at) VALUES($1,'test',now());INSERT INTO enrollments(id,device_id,type,topic,push_magic,token_hex,last_seen_at) VALUES($1,$1,'Device','test','test','00',now())`, pgx.QueryExecModeSimpleProtocol, f.device.String())
 	require.NoError(t, err)
@@ -280,6 +280,8 @@ func TestRelayDeliveryPostgresInstallUpgradeAndPendingDisable(t *testing.T) {
 	t.Cleanup(func() { nanomdmApiUrl = oldURL })
 	_, err = f.pool.Exec(f.ctx, `INSERT INTO repair_jobs(id,device_id,status) VALUES(gen_random_uuid(),$1,'repairing')`, f.device)
 	require.NoError(t, err)
+	_, err = f.pool.Exec(f.ctx, `INSERT INTO ios_profile_repair_devices VALUES($1,'enabled');INSERT INTO ios_profile_integrity(device_id,generation,identifier,ownership,state,observed_at,first_drift_at) SELECT id,ios_enrollment_generation,'com.vidi.ios.relay','managed','missing',now(),now() FROM devices WHERE id=$1`, pgx.QueryExecModeSimpleProtocol, f.device)
+	require.NoError(t, err)
 	require.NoError(t, reconcileRepairJob(f.ctx, f.device))
 	var group sync.WaitGroup
 	for range 6 {
@@ -307,7 +309,9 @@ func TestRelayDeliveryPostgresInstallUpgradeAndPendingDisable(t *testing.T) {
 	require.NoError(t, dispatchRelayDevice(f.ctx, f.device))
 	require.NoError(t, f.pool.QueryRow(f.ctx, `SELECT plist FROM mdm_commands WHERE command_uuid=$1`, command).Scan(&body))
 	require.Empty(t, body)
-	_, err = f.pool.Exec(f.ctx, `INSERT INTO mdm_profiles VALUES($1,$2,true,$2,$3,now()); UPDATE mdm_inventory SET payload='{"OSVersion":"26.0"}' WHERE device_id=$1;UPDATE mdm_profile_list_inventory SET captured_at=now() WHERE device_id=$1`, pgx.QueryExecModeSimpleProtocol, f.device, relayconfig.Identifier, s.Desired.PayloadUUID())
+	_, err = f.pool.Exec(f.ctx, `INSERT INTO mdm_profiles(device_id,identifier,installed,observed_payload_identifier,observed_payload_uuid,installed_at) VALUES($1,$2,true,$2,$3,now()); UPDATE mdm_inventory SET payload='{"OSVersion":"26.0"}' WHERE device_id=$1;UPDATE mdm_profile_list_inventory SET captured_at=now() WHERE device_id=$1`, pgx.QueryExecModeSimpleProtocol, f.device, relayconfig.Identifier, s.Desired.PayloadUUID())
+	require.NoError(t, err)
+	_, err = f.pool.Exec(f.ctx, `UPDATE ios_profile_integrity SET state='outdated',observed_at=now() WHERE device_id=$1`, f.device)
 	require.NoError(t, err)
 	require.NoError(t, reconcileRelayDevice(f.ctx, f.device))
 	require.Equal(t, 2, f.count(t, "SELECT count(*) FROM mdm_commands WHERE request_type='InstallProfile'"))
