@@ -1679,7 +1679,7 @@
   "compliance": {
     "title": "Uygulama uygunluğu",
     "detection_only": "Yalnızca tespit",
-    "explanation": "iOS, yasaklı uygulamaların yüklü olup olmadığını MDM aracılığıyla bildirir. Açılmalarını engellemez ve kullanıldıklarını göstermez. Öğrenciden tespit edilen uygulamaları kaldırmasını isteyin.",
+    "explanation": "MDM ile yalnızca ilgili uygulama kimlikleri kontrol edilir. Geçici kısıtlamalar uygulamaları kaldırmaz. Denetlenmeyen cihazlarda Apple yönetim onayı ister.",
     "last_check": "Son başarılı uygunluk kontrolü",
     "last_detection": "Son tespit",
     "error": "Uygunluk bilgisine ulaşılamıyor. Önceki tespitler açık kalır.",
@@ -1714,6 +1714,47 @@
       "app_absent": "Yeni ve ilgili kontrolde uygulama bulunmadı",
       "restriction_no_longer_applies": "Kısıtlama artık geçerli değil",
       "monitoring_ended": "İzleme sona erdi"
+    },
+    "remediation": {
+      "states": {
+        "confirming": "Uygulama kurulumu doğrulanıyor",
+        "confirmed": "Uygulama kurulumu doğrulandı",
+        "management_requested": "Yönetim onayı bekleniyor",
+        "awaiting_user": "Yönetim onayı bekleniyor",
+        "managed": "Yönetim alındı; kurulum doğrulanıyor",
+        "removal_ready": "Uygulama kaldırılmaya hazır",
+        "removal_requested": "Uygulama kaldırılıyor",
+        "verifying_removal": "Kaldırma doğrulanıyor",
+        "removed": "Kaldırıldı",
+        "rejected": "Kaldırma reddedildi; yeniden deneme bekleniyor",
+        "exhausted": "Otomatik kaldırma 3 kez reddedildi",
+        "canceled": "Kaldırma iptal edildi",
+        "failed": "Kaldırmanın incelenmesi gerekiyor",
+        "pending": "Cihaz bekleniyor"
+      },
+      "reasons": {
+        "limited_visibility": "Yalnızca tespit: tam Cihaz Kaydı görünürlüğü gereklidir.",
+        "app_disappeared_after_handoff": "Yönetim istendikten sonra uygulama kaldırıldı. Otomatik denemeler durduruldu; bu bir ret değildir.",
+        "restriction_removed": "Kısıtlama kaldırıldığı için iptal edildi. Yönetilen uygulamalar yönetilmeye devam eder.",
+        "enrollment_ended": "Cihaz kaydı sona erdiği veya değiştiği için iptal edildi.",
+        "app_disappeared": "Uygulama artık yüklü olmadığı için iptal edildi.",
+        "system_app": "Yalnızca tespit: Apple ve sistem uygulamaları kapsam dışındadır.",
+        "installing": "Uygulama yüklenirken yalnızca tespit yapılır.",
+        "not_app_store_vendable": "Yalnızca tespit: App Store kaynağı doğrulanamadı.",
+        "unsupported_distribution": "Yalnızca tespit: bu uygulamanın dağıtım türü desteklenmiyor.",
+        "unknown_installation_state": "Yalnızca tespit: kurulum durumu bilinmiyor.",
+        "unsupported_os": "Yalnızca tespit: bu iOS sürümü otomatik kaldırmayı desteklemiyor.",
+        "mdm_command_unavailable": "Apple bu komutu tamamlayamadı. Bu, yönetim reddi olarak sayılmaz.",
+        "invalid_confirmation": "Uygulamanın kurulum kontrolü doğrulanamadı.",
+        "management_unavailable": "Yönetim doğrulanamadı. Kaldırma komutu gönderilmedi.",
+        "removal_not_confirmed": "Uygulama hâlâ yüklü görünüyor; kaldırma doğrulanamadı."
+      },
+      "enabled": "Uygun, kalıcı olarak yasaklanan App Store uygulamaları yönetim onayından sonra kaldırılabilir.",
+      "rejections": "Yönetim {count} kez reddedildi",
+      "next_retry": "Sonraki otomatik deneme",
+      "manual": "Öğretmen tarafından başlatılan deneme; otomatik denemeler tükenmiş durumda.",
+      "retry": "Kaldırmayı yeniden dene",
+      "retry_error": "Yeniden deneme başlatılamadı. Durumu yenileyip tekrar deneyin."
     }
   },
   "vpn_recovery": {

@@ -100,6 +100,7 @@ jobs:
               - 'services/core/**'
               - 'services/mdm/**'
               - 'scripts/tests/relay-nanomdm.sh'
+              - 'scripts/tests/app-remediation-nanomdm.sh'
               - 'services/relay/**'
               - 'services/dns/**'
               - 'deploy/relay.compose.yml'
@@ -342,6 +343,11 @@ jobs:
         env:
           VIDI_RELAY_NANOMDM_TEST_DSN: postgres://vidi_test:vidi_test_password@127.0.0.1:${{ job.services.incident-postgres.ports['5432'] }}/vidi_test?sslmode=disable
         run: bash scripts/tests/relay-nanomdm.sh
+      - name: Verify NanoMDM app remediation delivery
+        working-directory: .
+        env:
+          VIDI_TEST_POSTGRES_URL: postgres://vidi_test:vidi_test_password@127.0.0.1:${{ job.services.incident-postgres.ports['5432'] }}/vidi_test?sslmode=disable
+        run: bash scripts/tests/app-remediation-nanomdm.sh
       - name: Verify Relay contracts
         env:
           VIDI_TEST_POSTGRES_URL: postgres://vidi_test:vidi_test_password@127.0.0.1:${{ job.services.incident-postgres.ports['5432'] }}/vidi_test?sslmode=disable

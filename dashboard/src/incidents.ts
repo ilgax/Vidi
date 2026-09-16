@@ -1,6 +1,8 @@
+import type { IOSAppRemediation } from './iosAppRemediation'
 export interface Incident {
   access_request_id?: string
   app_compliance?: {
+    remediation?: IOSAppRemediation
     bundle_id: string
     display_name: string
     first_detected_at?: string

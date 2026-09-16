@@ -1679,7 +1679,7 @@
   "compliance": {
     "title": "App compliance",
     "detection_only": "Detection only",
-    "explanation": "iOS reports prohibited apps installed through MDM. It does not prevent launches or show that an app was used. Ask the student to remove detected apps.",
+    "explanation": "Only relevant app identifiers are checked through MDM. Temporary restrictions never remove apps. On unsupervised devices, Apple asks for management approval.",
     "last_check": "Last successful compliance check",
     "last_detection": "Last detected",
     "error": "App compliance is unavailable. Previous detections remain unresolved.",
@@ -1714,6 +1714,47 @@
       "app_absent": "App absent in a fresh scoped check",
       "restriction_no_longer_applies": "Restriction no longer applies",
       "monitoring_ended": "Monitoring ended"
+    },
+    "remediation": {
+      "states": {
+        "confirming": "Confirming installation",
+        "confirmed": "Installation confirmed",
+        "management_requested": "Waiting for management approval",
+        "awaiting_user": "Waiting for management approval",
+        "managed": "Management obtained; confirming installation",
+        "removal_ready": "Ready to remove app",
+        "removal_requested": "Removing app",
+        "verifying_removal": "Checking removal",
+        "removed": "Removed",
+        "rejected": "Removal declined; waiting to retry",
+        "exhausted": "Automatic removal declined 3 times",
+        "canceled": "Removal canceled",
+        "failed": "Removal needs review",
+        "pending": "Waiting for device"
+      },
+      "reasons": {
+        "limited_visibility": "Detection only: full Device Enrollment visibility is required.",
+        "app_disappeared_after_handoff": "The app disappeared after management was requested. Automatic attempts have stopped; this is not a rejection.",
+        "restriction_removed": "Canceled because the restriction was removed. An app already made managed stays managed.",
+        "enrollment_ended": "Canceled because device enrollment ended or changed.",
+        "app_disappeared": "Canceled because the app is no longer installed.",
+        "system_app": "Detection only: Apple and system apps are excluded.",
+        "installing": "Detection only while the app is installing.",
+        "not_app_store_vendable": "Detection only: App Store provenance was not confirmed.",
+        "unsupported_distribution": "Detection only: this app distribution is not supported.",
+        "unknown_installation_state": "Detection only: installation state is unknown.",
+        "unsupported_os": "Detection only: this iOS version is not supported for remediation.",
+        "mdm_command_unavailable": "Apple could not complete this command. This does not count as a management rejection.",
+        "invalid_confirmation": "The exact installation check could not be verified.",
+        "management_unavailable": "Management could not be confirmed. No removal was sent.",
+        "removal_not_confirmed": "The app is still reported as installed; removal is not confirmed."
+      },
+      "enabled": "Eligible permanently blocked App Store apps can be removed after management approval.",
+      "rejections": "Management declined {count} times",
+      "next_retry": "Next automatic retry",
+      "manual": "Teacher-requested attempt; automatic retries remain exhausted.",
+      "retry": "Retry removal",
+      "retry_error": "Retry could not be started. Refresh the status and try again."
     }
   },
   "vpn_recovery": {

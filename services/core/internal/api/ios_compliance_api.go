@@ -17,15 +17,24 @@ type iosComplianceAppView struct {
 	Observation string `json:"observation"`
 }
 type iosComplianceView struct {
-	Mode             string                 `json:"mode"`
-	Freshness        string                 `json:"freshness"`
-	LastSuccessfulAt *time.Time             `json:"last_successful_at"`
-	Apps             []iosComplianceAppView `json:"apps"`
-	SeedFingerprint  string                 `json:"seed_fingerprint,omitempty"`
+	RemediationEnabled bool                   `json:"remediation_enabled"`
+	Mode               string                 `json:"mode"`
+	Freshness          string                 `json:"freshness"`
+	LastSuccessfulAt   *time.Time             `json:"last_successful_at"`
+	Apps               []iosComplianceAppView `json:"apps"`
+	SeedFingerprint    string                 `json:"seed_fingerprint,omitempty"`
 }
 
 func loadComplianceView(ctx context.Context, device uuid.UUID, developer bool) (iosComplianceView, error) {
 	view := iosComplianceView{Mode: "detection_only", Freshness: "never_checked", Apps: []iosComplianceAppView{}}
+	enabled, gateErr := remediationGate(ctx, device)
+	if gateErr != nil {
+		return view, gateErr
+	}
+	view.RemediationEnabled = enabled
+	if enabled {
+		view.Mode = "remediation"
+	}
 	now := time.Now().UTC()
 	policy, _, err := compliancePolicy(ctx, device, now)
 	if err != nil {
@@ -56,7 +65,26 @@ func loadComplianceView(ctx context.Context, device uuid.UUID, developer bool) (
 		} else {
 			view.Freshness = "unknown"
 		}
+		a.Remediation, err = loadRemediationProjection(ctx, device, generation, id)
+		if err != nil {
+			return view, err
+		}
 		view.Apps = append(view.Apps, a)
+	}
+	for id, app := range apps {
+		if _, ok := policy[id]; ok {
+			continue
+		}
+		rem, err := loadRemediationProjection(ctx, device, generation, id)
+		if err != nil {
+			return view, err
+		}
+		if rem == nil || rem.CompletedAt == nil || rem.CompletedAt.Before(now.Add(-30*24*time.Hour)) {
+			continue
+		}
+		projection := app.IOSComplianceProjection
+		projection.Remediation = rem
+		view.Apps = append(view.Apps, iosComplianceAppView{IOSComplianceProjection: projection, Observation: app.Observation})
 	}
 	sort.Slice(view.Apps, func(i, j int) bool { return view.Apps[i].BundleID < view.Apps[j].BundleID })
 	if visibility != "device" && len(policy) > 0 {

@@ -107,6 +107,16 @@ func testIOSComplianceMigration(t *testing.T, existing bool) {
 	require.Equal(t, 1, count)
 	require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM publish_schema_migrations WHERE name='android_vpn_resilience_20260909'").Scan(&count))
 	require.Equal(t, 1, count)
+	require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM publish_schema_migrations WHERE name='ios_app_remediation_20260916'").Scan(&count))
+	require.Equal(t, 1, count)
+	for _, table := range []string{"ios_app_remediations", "ios_app_remediation_devices", "ios_app_remediation_commands"} {
+		var present bool
+		require.NoError(t, pool.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", table).Scan(&present))
+		require.True(t, present)
+	}
+	var uniqueIndex bool
+	require.NoError(t, pool.QueryRow(ctx, "SELECT indisunique FROM pg_index WHERE indexrelid='ios_app_remediation_authority'::regclass").Scan(&uniqueIndex))
+	require.True(t, uniqueIndex)
 	var recoveryTable bool
 	require.NoError(t, pool.QueryRow(ctx, "SELECT to_regclass('vpn_recovery_requests') IS NOT NULL").Scan(&recoveryTable))
 	require.True(t, recoveryTable)

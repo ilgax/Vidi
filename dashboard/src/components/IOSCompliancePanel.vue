@@ -1,7 +1,7 @@
 <template>
   <section id="app-compliance" class="card space-y-3 p-5">
     <h3 class="font-semibold">{{ $t('compliance.title') }}</h3>
-    <p class="text-sm">{{ $t('compliance.detection_only') }}</p>
+    <p class="text-sm">{{ $t(state?.remediation_enabled ? 'compliance.remediation.enabled' : 'compliance.detection_only') }}</p>
     <p class="text-sm text-slate-500">{{ $t('compliance.explanation') }}</p>
     <p v-if="error" role="alert">{{ $t('compliance.error') }}</p>
     <template v-if="state">
@@ -15,6 +15,7 @@
           <p class="font-medium">{{ app.display_name }} · {{ $t('compliance.observations.' + app.observation) }}</p>
           <p class="text-xs text-slate-500">{{ app.bundle_id }}</p>
           <p v-if="app.last_detected_at" class="text-sm">{{ $t('compliance.last_detection') }}: {{ new Date(app.last_detected_at).toLocaleString() }}</p>
+          <IOSAppRemediationStatus v-if="app.remediation" :remediation="app.remediation" :device-id="deviceId" @retried="load" />
         </li>
       </ul>
       <div v-if="developer" class="space-y-2 border-t pt-3">
@@ -34,6 +35,8 @@
   </section>
 </template>
 <script setup lang="ts">
+import IOSAppRemediationStatus from './IOSAppRemediationStatus.vue'
+import type { IOSAppRemediation } from '../iosAppRemediation'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
@@ -43,10 +46,11 @@ const props = defineProps<{ deviceId: string }>()
 const auth = useAuthStore(), ws = useWsStore(), { t } = useI18n()
 const developer = computed(() => auth.user?.role === 'dev' && !auth.impersonateUser)
 interface ComplianceState {
+  remediation_enabled: boolean
   freshness: string
   last_successful_at: string | null
   seed_fingerprint?: string
-  apps: { bundle_id: string; display_name: string; observation: string; last_detected_at?: string }[]
+  apps: { bundle_id: string; display_name: string; observation: string; last_detected_at?: string; remediation?: IOSAppRemediation }[]
 }
 const state = ref<ComplianceState | null>(null), error = ref(false), working = ref(false)
 const secret = ref<{ seed: string; future_slots: string[] } | null>(null)

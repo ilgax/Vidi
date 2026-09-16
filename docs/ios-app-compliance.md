@@ -5,10 +5,11 @@ Vidi supports its manually installed Device Enrollment profile on iOS/iPadOS
 the device identity and managed DNS. This server update backfills existing
 eligible enrollments; profile reinstallation is unnecessary.
 
-App compliance is **detection only**. An MDM report that a prohibited app is
-installed is a policy violation, even without evidence that it was opened.
-Vidi does not prevent launches, collect usage, delete apps, or lock a device
-because of a detection. Apps installed and removed between checks may be missed.
+App compliance defaults to **detection only**. An MDM report that a prohibited app
+is installed is a policy violation, even without evidence that it was opened.
+The optional 1.5.0 remediation path below requests management and removal only
+for freshly confirmed App Store-vendable `always_block` apps. Vidi does not
+prevent launches, collect usage, or lock a device because of a detection. Apps installed and removed between checks may be missed.
 Android's actual per-app blocking remains unchanged. This feature does not
 repair unrelated DNS delivery problems.
 
@@ -22,7 +23,8 @@ Limited or unknown visibility never establishes absence.
 
 See Apple's [Installed Application List schema](https://github.com/apple/device-management/blob/release/mdm/commands/application.installed.list.yaml).
 The compliance command supplies a nonempty validated Identifiers array and
-Items limited to Identifier, Name and Installing. It omits ManagedAppsOnly.
+Items limited to Identifier, Name, Installing, AppStoreVendable,
+DistributorIdentifier, AdHocCodeSigned and BetaApp. It omits ManagedAppsOnly.
 Name/version are optional; a policy label or bundle ID supplies the display
 fallback. Installing=true indicates downloading, not a proven installation
 or clean result. Missing/malformed arrays and unexpected identifiers never
@@ -186,7 +188,9 @@ on old observation receipts to reject an already processed source.
 ## Alerts v2 and presentation
 
 `ios_restricted_app_installed` is a wired teacher Warning with immediate
-Attention, Confirmed=false, Tamper=false and no teacher push. Its stable key is
+Attention, Confirmed=false, Tamper=false and no teacher push in detection-only
+mode. An active remediation episode suppresses Attention until three explicit
+management rejections; exhaustion queues one teacher push and restores Attention. Its stable key is
 device + enrollment generation + bundle identifier. Two apps/devices remain
 independent. Repeated positive scans update safe evidence without creating
 another episode or notification.
@@ -365,3 +369,150 @@ recorded as real-device or production acceptance.
 
 Real-device validation is required for execution/delivery behavior. These checks
 must not be reported as passed until performed on an actual enrolled iPad.
+
+## 1.5.0: prohibited App Store app remediation
+
+The existing compliance worker and filtered app observations are the sole source
+of new remediation episodes. Relay, broad cached inventory, APNs success and
+connectivity are not installation evidence. Temporary blocks **never** uninstall
+apps. There is no supervision, ADE, ASM or native-app requirement. Unsupervised
+devices prompt the user to approve management; Vidi cannot silently force it.
+
+Automatic takeover requires all of the following at the current enrollment:
+
+- The effective inherited/device/student policy is `always_block`.
+- A new exact **one-bundle** InstalledApplicationList confirms the app is present,
+  reports `Installing=false` explicitly and `AppStoreVendable=true`.
+- It is not `com.apple.*`, ad-hoc signed, beta-distributed or marketplace-distributed.
+  Unknown or non-App-Store provenance remains detection only.
+- Device Enrollment visibility, the active enrollment generation and the
+  developer rollout gate are valid. Unknown/older unsupported OS versions fail
+  closed; Vidi's supported profile enrollment uses iOS/iPadOS 16+.
+- The episode and CommandUUID are still authoritative.
+
+An additional exact confirmation is required before removal after management is
+obtained. Confirmation expires **two minutes after NanoMDM's trusted receipt**;
+Core acceptance, restarts and duplicate webhooks do not extend it. Expired,
+undelivered commands are retired and reconfirmed. NanoMDM calls Core immediately
+before handing off marked commands. Core revalidates policy, rollout, enrollment,
+episode/UUID authority, fresh confirmation and any newer known absence. A denied
+command is removed from the remote queue; a Core outage pauses delivery.
+
+### Apple command contract
+
+The implementation was checked against Apple's current official classic MDM
+schemas, not declarative app management:
+
+- [Installed Application List](https://github.com/apple/device-management/blob/release/mdm/commands/application.installed.list.yaml):
+  `Identifiers` is a one-element string array; `Items` names the necessary fields.
+  `ManagedAppsOnly` is omitted so unmanaged apps remain visible.
+- [Install Application](https://github.com/apple/device-management/blob/release/mdm/commands/application.install.yaml):
+  exact string `Identifier`, string `ChangeManagementState=Managed`, and
+  dictionary `Attributes` containing boolean `Removable=false` (iOS 14+).
+  **InstallAsManaged is macOS-only and is not emitted for iOS.** No manifest,
+  iTunesStoreID, VPP assignment or install/update fallback is supplied.
+- [Managed Application List](https://github.com/apple/device-management/blob/release/mdm/commands/application.managed.list.yaml):
+  one-element `Identifiers`; an exact bundle's `Status=Managed` is positive
+  management evidence. `Acknowledged`, `Queued` and `PromptingForManagement`
+  alone are not evidence of management. Some Apple statuses are reported once;
+  durable result recovery protects against a lost Core webhook.
+- [Remove Application](https://github.com/apple/device-management/blob/release/mdm/commands/application.remove.yaml):
+  exact string `Identifier`, only after management and a current policy check.
+  A fresh exact absence check after acknowledgement confirms completion.
+
+**Unavoidable device-side race:** classic InstallApplication has no atomic
+“only if still installed” precondition. Fresh confirmation and delivery-time
+authorization cannot eliminate an uninstall between confirmation/handoff and
+Apple's execution. A disappearance known before handoff cancels the command.
+Post-handoff `ManagedButUninstalled` or disappearance before removal stops the
+workflow for review, records `app_disappeared_after_handoff`, consumes no rejection
+allowance and starts no automatic retry cycle. App Store behavior if the app
+vanishes in that final interval must be verified on the first physical iPad
+canary. No claim is made that Identifier-only takeover cannot reinstall an app
+in that device-side race.
+
+### Episodes and retries
+
+`ios_app_remediations` stores an immutable episode identity, device, generation,
+bundle, lifecycle state, rejection history, exhaustion flag, manual-attempt flag,
+retry deadline, confirmation timestamp and command links. The command ledger
+retains preparation, dispatch, delivery, processing and retirement timestamps.
+One partial unique index permits only one unfinished episode per
+device/generation/bundle. Device/episode row locks serialize workers, delivery
+checks, results and manual requests. Runtime writes serialize against delivery.
+
+The main path is confirming → confirmed → management requested → awaiting user
+(if needed) → managed → fresh removal confirmation → removal requested →
+verifying removal → removed. Only a matching authoritative command may advance
+it. Accepted results and state changes commit together; duplicate and old
+generation responses cannot advance another episode. Removed devices and
+reenrollment cancel the old episode. An ambiguous transport outcome retains the
+same UUID. No elapsed timeout is interpreted as rejection or approval.
+
+Only Apple's explicit **ManagementRejected** consumes rejection allowance:
+
+| Rejection | Action |
+| --- | --- |
+| First | Dashboard only; retry after 10 wall-clock minutes |
+| Second | Dashboard only; retry after 1 wall-clock hour |
+| Third | Exhaust automatic attempts; Attention and one teacher push; offer Retry removal |
+
+Retries use wall-clock time even outside monitored school hours. Every retry
+rechecks current eligibility and performs another exact-bundle confirmation.
+Offline devices, missing answers, APNs/network errors, restarts, NotNow and
+pending commands do not increment the counter. NotNow on takeover/removal retires
+that command and requires fresh confirmation before another delivery. Failed Apple outcomes stop for review; pending or unknown management never
+authorizes removal or another prompt.
+
+The protected teacher Retry removal endpoint starts one manually requested
+attempt after exhaustion, with the same eligibility/confirmation checks. It
+preserves the rejection count and exhausted flag. A further explicit rejection
+increments history without opening another automatic cycle or sending another
+exhaustion notification. Concurrent requests admit one manual attempt.
+
+The existing `ios_restricted_app_installed` incident carries the remediation
+projection. Active remediation shows dashboard state without Attention for the
+first two rejections. Exhaustion raises Attention (without school-hours delay)
+and queues an Alerts v2 delivery once per episode. Existing ownership, push-token
+retry/deduplication and mute presentation conventions continue to apply. FCM
+provider acceptance followed by a database failure still has the existing
+at-least-once delivery limitation; stable notification tags collapse that window.
+
+Policy removal cancels future action in the policy-edit transaction and is checked
+again at delivery. An already-present Apple prompt is left alone. Late approval
+cannot authorize removal after `always_block` ends. If the app has become managed,
+v1 leaves it managed; it does not automatically relinquish management. A canceled
+prompted episode is not recreated for the same continuously observed installation
+just because the teacher re-adds the rule. Successful removal completes its
+episode. A later filtered detection of reinstallation creates a new episode with
+rejection_count=0; the old completed row is preserved.
+
+Device Blackbox records bounded transitions and command IDs, not raw MDM payloads.
+Unknown Apple status text is normalized before projection. Ordinary worker passes
+do not produce events.
+
+### Runtime rollout and first-device canary
+
+The existing `system_settings` table holds `ios_app_remediation` as JSON string
+`"enabled"` or `"disabled"`; a missing value means **disabled**. Per-device
+`ios_app_remediation_devices.runtime_override` is `inherit`, `enabled` or
+`disabled`. An explicit device override wins, allowing one canary while the
+global default remains disabled. Teachers receive read-only effective status.
+Only a non-impersonated developer can change rollout through authenticated APIs:
+
+- GET/PUT `/api/teacher/ios-app-remediation`, body `{"value":"disabled"}` or `{"value":"enabled"}`.
+- GET/PUT `/api/teacher/devices/{id}/ios/remediation-setting`, body `{"value":"inherit"}`, `{"value":"enabled"}` or `{"value":"disabled"}`.
+- Teacher POST `/api/teacher/devices/{id}/ios/remediations/{episode}/retry` is ownership-scoped and does not change rollout.
+
+Deploying/enabling is outside this implementation task. Any eventual rollout must
+upgrade Core, the pinned NanoMDM image (delivery adapter), and mdm-init (scoped
+result reader) together before enabling a canary. An old NanoMDM image cannot
+perform the new delivery authorization. Keep the global gate disabled. Enable
+only the physical test device and verify: exact payloads with safe tooling,
+unsupervised prompts and acceptance, three explicit rejections and their timing,
+one teacher push, manual retry retaining exhaustion, offline/NotNow recovery,
+unblock while prompting, expiry while queued, reenrollment, removal confirmation,
+reinstall creating a new episode, and disappearance immediately before/after
+handoff. Verify non-removability after consent and that unblocking leaves a
+managed app managed. These physical behaviors are not proven by server tests.
+Do not enable beyond the test device until the observed Apple behavior is accepted.

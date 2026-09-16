@@ -17,12 +17,13 @@ func complianceTransaction(ctx context.Context, fn func(context.Context, sqlExec
 }
 
 type IOSComplianceProjection struct {
-	BundleID         string     `json:"bundle_id"`
-	DisplayName      string     `json:"display_name"`
-	FirstDetectedAt  *time.Time `json:"first_detected_at,omitempty"`
-	LastDetectedAt   *time.Time `json:"last_detected_at,omitempty"`
-	ObservedAt       *time.Time `json:"observed_at,omitempty"`
-	ResolutionReason string     `json:"resolution_reason,omitempty"`
+	Remediation      *IOSAppRemediation `json:"remediation,omitempty"`
+	BundleID         string             `json:"bundle_id"`
+	DisplayName      string             `json:"display_name"`
+	FirstDetectedAt  *time.Time         `json:"first_detected_at,omitempty"`
+	LastDetectedAt   *time.Time         `json:"last_detected_at,omitempty"`
+	ObservedAt       *time.Time         `json:"observed_at,omitempty"`
+	ResolutionReason string             `json:"resolution_reason,omitempty"`
 }
 
 type complianceApp struct {
@@ -52,6 +53,11 @@ func loadComplianceApps(ctx context.Context, device, generation uuid.UUID) (map[
 }
 
 func observeComplianceApp(ctx context.Context, device, student, generation uuid.UUID, app *complianceApp, at time.Time, healthy, reevaluate bool, source string) error {
+	remediation, err := loadRemediationProjection(ctx, device, generation, app.BundleID)
+	if err != nil {
+		return err
+	}
+	app.Remediation = remediation
 	id, err := ObserveIncident(ctx, IncidentObservation{
 		Type: iosComplianceIncident, Key: device.String() + ":" + generation.String() + ":" + app.BundleID,
 		OccurrenceKey: source, DeviceID: &device, StudentID: &student, At: at,

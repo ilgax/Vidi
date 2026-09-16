@@ -899,7 +899,8 @@ func HandleTeacherUpsertAppBlockRule(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var nudgeTokens []string
-	err = withDBTransaction(r.Context(), func(executor sqlExecutor) error {
+	var remediationDevices []uuid.UUID
+	err = complianceTransaction(r.Context(), func(ctx context.Context, executor sqlExecutor) error {
 		query := `INSERT INTO app_block_rules
 			(id, platform, package_name, rule_type, mode, config, app_label, created_by, student_id, device_id, created_at, updated_at)
 			VALUES ($1, $2, $3, $4, $5, NULLIF($6::jsonb, '{}'::jsonb), $7, $8, $9, $10, now(), now())`
@@ -930,6 +931,9 @@ func HandleTeacherUpsertAppBlockRule(w http.ResponseWriter, r *http.Request) {
 			if err := rows.Scan(&id, &token); err != nil {
 				return err
 			}
+			if platform == appBlockIOS && body.RuleType == appBlockAlways {
+				remediationDevices = append(remediationDevices, id)
+			}
 			if platform == appBlockAndroid && token != nil && strings.TrimSpace(*token) != "" {
 				nudgeTokens = append(nudgeTokens, *token)
 			}
@@ -938,6 +942,11 @@ func HandleTeacherUpsertAppBlockRule(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		rows.Close()
+		for _, id := range remediationDevices {
+			if err := cancelUnblockedRemediations(ctx, executor, id); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if err != nil {

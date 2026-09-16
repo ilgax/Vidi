@@ -82,6 +82,10 @@ func newIncidentFixture(t *testing.T) incidentFixture {
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, string(observationDDL))
 	require.NoError(t, err)
+	remediationDDL, err := os.ReadFile("../db/ios_app_remediation.sql")
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, string(remediationDDL))
+	require.NoError(t, err)
 	for id, role := range map[uuid.UUID]string{f.teacher: "teacher", f.other: "teacher", f.dev: "dev", f.student: "student", f.otherStudent: "student"} {
 		_, err = pool.Exec(ctx, `INSERT INTO users(id,role,name,surname)VALUES($1,$2,'Test','Student')`, id, role)
 		require.NoError(t, err)

@@ -9,6 +9,11 @@ from app.models.category_policy import CategoryPolicy
 from app.models.device import Device
 from app.models.dns_log import DnsLog
 from app.models.enrollment_token import EnrollmentToken
+from app.models.ios_app_remediation import (
+    IOSAppRemediation,
+    IOSAppRemediationCommand,
+    IOSAppRemediationDevice,
+)
 from app.models.ios_compliance import (
     IOSComplianceApp,
     IOSComplianceEnrollment,
@@ -49,6 +54,9 @@ __all__ = [
     "Device",
     "DnsLog",
     "EnrollmentToken",
+    "IOSAppRemediation",
+    "IOSAppRemediationCommand",
+    "IOSAppRemediationDevice",
     "IOSComplianceApp",
     "IOSComplianceEnrollment",
     "IOSComplianceScan",

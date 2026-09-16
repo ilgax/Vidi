@@ -82,6 +82,9 @@ func runCompliancePass(ctx context.Context, keys complianceKeys) error {
 	if err = dispatchComplianceCommands(ctx); err != nil {
 		return err
 	}
+	if err = runRemediationPass(ctx); err != nil {
+		return err
+	}
 	_, err = dbForContext(ctx).Exec(ctx, `DELETE FROM ios_compliance_scans WHERE sequence IN (SELECT s.sequence FROM ios_compliance_scans s WHERE s.processed_at<now()-interval '30 days' AND s.state IN ('retired','failed')
  AND (NOT s.technical_failure OR EXISTS(SELECT 1 FROM ios_compliance_scans newer WHERE newer.device_id=s.device_id AND newer.generation=s.generation AND newer.sequence>s.sequence AND newer.response_at IS NOT NULL)
  OR EXISTS(SELECT 1 FROM ios_compliance_enrollments e WHERE e.device_id=s.device_id AND e.generation=s.generation AND (e.ended_at IS NOT NULL OR e.requested_apps='{}'::jsonb)))
