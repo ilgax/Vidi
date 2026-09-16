@@ -82,6 +82,8 @@ class RelayDeploymentContract(unittest.TestCase):
                 "RELAY_DATABASE_URL": "postgres://fixture/relay",
                 "RELAY_PUBLIC_IP": "192.0.2.10",
                 "RELAY_TLS_DIRECTORY": "/tmp/relay-tls",
+                "RELAY_AUTH_DIRECTORY": "/tmp/relay-auth",
+                "RELAY_ENABLED": "false",
             },
         )
         relay = json.loads(result.stdout)["services"]["relay"]
@@ -97,10 +99,27 @@ class RelayDeploymentContract(unittest.TestCase):
         profile = (ROOT / "services/core/internal/relayconfig/profile.go").read_text()
         self.assertNotIn('"HTTP2RelayURL"', profile)
         self.assertNotIn('"AdditionalHTTPHeaderFields"', profile)
-        self.assertIn(
-            "DeliveryReady = false",
-            (ROOT / "services/core/internal/relayconfig/config.go").read_text(),
-        )
+        control = (ROOT / "deploy/relay-control.compose.yml").read_text()
+        self.assertIn("RELAY_PROFILE_DELIVERY_ENABLED:-false", control)
+        self.assertIn('"PayloadCertificateUUID"', profile)
+        self.assertIn('"com.apple.security.pkcs12"', profile)
+        mtls = (ROOT / "services/relay/internal/dataplane/mtls.go").read_text()
+        self.assertIn("tls.RequireAndVerifyClientCert", mtls)
+        self.assertIn("AuthorizationMaxAge", mtls)
+
+    def test_sensitive_storage_contract_is_shared(self):
+        core = (ROOT / "services/core/internal/db/relay_commands.sql").read_text()
+        migration = (ROOT / "services/admin/alembic/versions/f9c0d1e2f3a4_relay_identity.sql").read_text()
+        self.assertIn(core, migration)
+        self.assertIn("Relay InstallProfile requires encrypted storage", core)
+        dockerfile = (ROOT / "services/mdm/Dockerfile").read_text()
+        self.assertIn("COPY services/core/relaysecure", dockerfile)
+        cleanup = (ROOT / "services/mdm/relay-storage.sql").read_text()
+        self.assertIn("vidi-relay-sealed-v1", cleanup)
+        self.assertIn("SECURITY DEFINER SET search_path=public,pg_temp", cleanup)
+        grants = (ROOT / "deploy/relay-grants.sql").read_text()
+        self.assertIn("SELECT(device_id,authorized_generation,authorized_identity_id,authorized_fingerprint,authorized_not_after)", grants)
+        self.assertNotIn("material_ciphertext", grants)
 
     def test_protocol_library_is_pinned_and_no_handwritten_framing(self):
         module = (ROOT / "services/relay/go.mod").read_text()

@@ -46,7 +46,7 @@ func desiredProfiles() []DesiredProfile {
 			if err != nil {
 				return profileSummary{}, err
 			}
-			return profileSummary{Identifier: relayconfig.Identifier, DisplayName: "Vidi Network Relay", State: s.ProfileState, DesiredHash: s.Revision}, nil
+			return profileSummary{Identifier: relayconfig.Identifier, DisplayName: "Vidi Network Relay", State: relayRegistryState(s), DesiredHash: s.Revision}, nil
 		}}}
 }
 
@@ -213,4 +213,26 @@ func profileListIsFresh(at *time.Time) bool {
 	}
 	age := time.Since(at.UTC())
 	return age >= 0 && age <= profileListFreshness
+}
+
+// The registry describes effective desired presence, including desired absence.
+// Device Detail still reports the actual observed profile state independently.
+func relayRegistryState(s relayStatus) string {
+	switch s.Desired.Mode {
+	case relayconfig.DisabledMode, relayconfig.FleetDisabled, relayconfig.Unsupported:
+		if s.ProfileState == "missing" {
+			return profileStateCurrent
+		}
+		if s.ProfileState == "current" {
+			return profileStateOutdated
+		}
+	}
+	return s.ProfileState
+}
+func desiredRepairState(ctx context.Context, device uuid.UUID, desired DesiredProfile) (string, error) {
+	if desired.Resolve != nil {
+		summary, err := desired.Resolve(ctx, device)
+		return summary.State, err
+	}
+	return profileStateFor(ctx, device, desired.Identifier)
 }

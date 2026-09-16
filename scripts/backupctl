@@ -179,6 +179,25 @@ copy_recovery_files() {
     elif ! grep -Eq '^CA_CERT_PEM=.+$' "$env_file" || ! grep -Eq '^CA_KEY_PEM=.+$' "$env_file"; then
         die "Vidi CA certificate or private key missing"
     fi
+    collect_relay_recovery "$destination"
+}
+
+# Relay secrets are recovery material only, inside the existing encrypted backup.
+# A partial configured set fails closed; nothing prints secret file contents.
+collect_relay_recovery() {
+    local destination=$1
+    local relay_ca=${BACKUP_RELAY_CA_CERT_FILE:-}
+    local relay_key=${BACKUP_RELAY_CA_KEY_FILE:-}
+    local relay_ring=${BACKUP_RELAY_KEYRING_FILE:-}
+    if [ -n "$relay_ca$relay_key$relay_ring" ] || { [ -f "$destination/.env" ] && grep -Eq '^RELAY_(PROFILE_DELIVERY_ENABLED=true|ISSUER_DIRECTORY=.+|STORAGE_DIRECTORY=.+)' "$destination/.env"; }; then
+        if [ ! -s "$relay_ca" ] || [ ! -s "$relay_key" ] || [ ! -s "$relay_ring" ]; then
+            die "Relay recovery material incomplete"
+            return 1
+        fi
+        install -m 600 "$relay_ca" "$destination/relay_ca.pem"
+        install -m 600 "$relay_key" "$destination/relay_ca_key.pem"
+        install -m 600 "$relay_ring" "$destination/relay_keys.json"
+    fi
 }
 
 extract_physical_backup() {

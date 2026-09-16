@@ -34,6 +34,12 @@ func newRelayFixture(t *testing.T) incidentFixture {
 	require.NoError(t, err)
 	_, err = f.pool.Exec(f.ctx, string(ddl))
 	require.NoError(t, err)
+	ddl, err = os.ReadFile("../../../admin/alembic/versions/f9c0d1e2f3a4_relay_identity.sql")
+	require.NoError(t, err)
+	_, err = f.pool.Exec(f.ctx, string(ddl))
+	require.NoError(t, err)
+	_, err = f.pool.Exec(f.ctx, `ALTER TABLE repair_jobs ADD result text, ADD completed_at timestamptz`)
+	require.NoError(t, err)
 	return f
 }
 func TestRelayPostgresReconcileRuntimeAndOwnership(t *testing.T) {

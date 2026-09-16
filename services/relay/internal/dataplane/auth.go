@@ -24,7 +24,3 @@ func (UnconfiguredAuthenticator) Ready() bool { return false }
 func (UnconfiguredAuthenticator) Authenticate(context.Context, *http.Request) (Identity, error) {
 	return Identity{}, ErrAuthenticationUnavailable
 }
-
-// No production certificate or bearer adapter exists yet. Apple must first
-// confirm cross-profile identity references; same-profile identity is the other
-// option. Test adapters are defined only in _test.go files.

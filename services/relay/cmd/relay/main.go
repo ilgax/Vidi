@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"dns/categorydata"
 	"errors"
 	"io"
@@ -75,13 +76,15 @@ func main() {
 	// Upstream masque-go uses the standard logger for stream errors. Suppress
 	// those unstructured diagnostics; our counters/events contain no request data.
 	log.SetOutput(io.Discard)
-	if flag := strings.TrimSpace(os.Getenv("RELAY_ENABLED")); flag != "" && flag != "false" {
-		slog.Error("Relay activation refused", "service", "relay", "event_type", "relay.rollout_blocked", "reason", transport.Blocker)
-		os.Exit(1)
-	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
-	relay, stop, err := startRelay(ctx, dataplane.UnconfiguredAuthenticator{})
+	auth, authStop, err := productionAuth(ctx)
+	if err != nil {
+		slog.Error("Relay authentication initialization failed", "service", "relay", "event_type", "relay.authentication_unavailable")
+		os.Exit(1)
+	}
+	defer authStop()
+	relay, stop, err := startRelay(ctx, auth)
 	if err != nil {
 		slog.Error("Relay initialization failed", "service", "relay", "event_type", "relay.start_failed")
 		os.Exit(1)
@@ -95,16 +98,16 @@ func main() {
 		defer done()
 		_ = server.Shutdown(shutdown)
 	}()
-	slog.Warn("Relay rollout blocked", "service", "relay", "event_type", "relay.rollout_blocked", "reason", transport.Blocker)
+	if !auth.Ready() {
+		slog.Warn("Relay listener disabled", "service", "relay", "event_type", "relay.rollout_blocked", "reason", transport.Blocker)
+	}
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		slog.Error("Relay monitor unavailable", "service", "relay", "event_type", "relay.monitor_failed")
 		os.Exit(1)
 	}
 }
 
-// The only production call site supplies UnconfiguredAuthenticator. A future
-// adapter must validate certificate identity and revocation from a bounded cache.
-// An environment flag cannot select a test adapter or enable anonymous traffic.
+// The production adapter verifies dedicated Relay certificates and bounded current-device authorization.
 func startRelay(ctx context.Context, auth dataplane.Authenticator) (*dataplane.Server, func(), error) {
 	workerCtx, cancel := context.WithCancel(ctx)
 	var workers sync.WaitGroup
@@ -122,7 +125,12 @@ func startRelay(ctx context.Context, auth dataplane.Authenticator) (*dataplane.S
 			cancel()
 			return nil, func() {}, errors.New("public relay TLS unavailable")
 		}
-		config.TLS = &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}
+		adapter, ok := auth.(*dataplane.MTLSAuthenticator)
+		if !ok {
+			cancel()
+			return nil, func() {}, errors.New("production mTLS adapter required")
+		}
+		config.TLS = adapter.TLSConfig(cert)
 	}
 	relay, err := dataplane.New(config, auth, cache, tracker)
 	if err != nil {
@@ -195,4 +203,43 @@ func startRelay(ctx context.Context, auth dataplane.Authenticator) (*dataplane.S
 		}()
 	}
 	return relay, stop, nil
+}
+
+// Production never selects a test adapter. Disabled deployments expose health
+// only. Enabling the listener is separate from Core's fleet/canary profile gate.
+func productionAuth(ctx context.Context) (dataplane.Authenticator, func(), error) {
+	if strings.TrimSpace(os.Getenv("RELAY_ENABLED")) != "true" {
+		return dataplane.UnconfiguredAuthenticator{}, func() {}, nil
+	}
+	pem, err := os.ReadFile("/run/relay-auth/ca.pem")
+	if err != nil {
+		return nil, func() {}, errors.New("relay trust unavailable")
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(pem) {
+		return nil, func() {}, errors.New("relay trust invalid")
+	}
+	config, err := pgxpool.ParseConfig(os.Getenv("DATABASE_URL"))
+	if err != nil {
+		return nil, func() {}, errors.New("relay authorization backend invalid")
+	}
+	config.MaxConns = 1
+	config.MinConns = 0
+	config.ConnConfig.RuntimeParams["application_name"] = "vidi-relay-auth"
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		return nil, func() {}, errors.New("relay authorization backend unavailable")
+	}
+	auth := dataplane.NewMTLSAuthenticator(roots)
+	initial, cancel := context.WithTimeout(ctx, 5*time.Second)
+	err = backend.RefreshAuthorization(initial, pool, auth)
+	cancel()
+	if err != nil {
+		pool.Close()
+		return nil, func() {}, err
+	}
+	worker, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); backend.RunAuthorization(worker, pool, auth) }()
+	return auth, func() { stop(); <-done; pool.Close() }, nil
 }

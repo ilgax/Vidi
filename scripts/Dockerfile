@@ -33,7 +33,7 @@ RUN sed -i 's/\r$//' \
       /usr/local/share/vidi/install-production-backup-runtime \
       /usr/local/share/vidi/vidi-install-backup-runtime \
       backup.sh \
-    && chmod +x \
+    && chmod 755 \
       /usr/local/bin/backupctl \
       /usr/local/bin/backup-dispatch \
       /usr/local/bin/backup-entrypoint \

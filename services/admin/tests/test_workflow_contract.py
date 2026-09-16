@@ -122,7 +122,7 @@ class WorkflowContractTests(TestCase):
         self.assertIn(
             "services/dns/**", core
         )  # Relay imports the canonical DNS policy package
-        self.assertNotIn("services/mdm/**", core)
+        self.assertIn("services/mdm/**", core)  # shared encrypted command contract
         self.assertIn("services/dns/**", dns)
         self.assertNotIn("services/core/**", dns)
         self.assertNotIn("services/mdm/**", dns)
@@ -135,7 +135,7 @@ class WorkflowContractTests(TestCase):
         self.assertEqual(CI.count("go test -race ./..."), 3)
         relay = _section(
             CI,
-            "      - name: Verify gated Relay contracts\n",
+            "      - name: Verify Relay contracts\n",
             "      - name: Test incident transactions and authorization\n",
         )
         self.assertIn("working-directory: services/relay", relay)

@@ -1,76 +1,58 @@
-# Relay v1 continuation verification
+# Relay v1 dedicated-identity verification
 
-Local checks on 2026-09-16, on existing `feat/ios-network-relay` / draft PR #46.
-This supersedes the first-pass transport audit. **Production authentication remains
-unconfigured; all physical-iPad acceptance is NOT RUN.** No deployment, DNS changes,
-real MDM profile installation or merge was performed.
+Verified locally on 2026-09-16 on existing `feat/ios-network-relay` / draft PR #46.
+This supersedes the earlier authentication-gated audit. **Physical-iPad acceptance
+is NOT RUN.** No production deployment, DNS change, real profile installation or
+merge was performed.
 
-## Executed checks
+## Automated verification
 
 | Check | Result |
 | --- | --- |
-| Core `go test ./...` and `go test -race ./...` | All 9 packages passed |
-| Core `go test -tags=integration ./...` with PostgreSQL and Operations projection fixture | All 9 packages passed; existing enrollment, iDNS, policy, ownership/transfer and Alerts coverage included |
-| Core integration/race `-run '^TestRelay'` | Passed: desired-state persistence, OS upgrade hash/outdated detection, gated installs, concurrent removal dedup, runtime APIs, owner/role boundaries |
-| Core extra opt-in PostgreSQL fixtures | Pool budget/idle cleanup and screen-time history passed |
-| DNS unit/race suites | All three existing test packages passed; shared policy package builds |
-| DNS PostgreSQL URL credential test | Passed; iDNS v2 authentication unchanged |
-| Relay `go test -race ./... -count=2` with PostgreSQL | All 6 packages passed: actual H3 TCP/CONNECT-UDP IPv4/IPv6 loopback, cancellation/cleanup, policy denial, quotas, auth gate/redaction, LKG/fail-open, periodic accounting, full queues, SQL priority/ownership, replay conflicts, retention |
-| Admin full pytest with PostgreSQL and compiled Core transfer probe | **467 passed** |
-| Dashboard `npm run build` | **380 tests passed**; service-worker syntax, Vue/TypeScript check and production build passed |
-| Operations full pytest | **469 passed, 9 pre-existing opt-in/host cases skipped** |
-| Deployment/security/proxy/release selection below | **91 passed**, including local nginx iDNS TLS/redaction contracts |
-| Core / DNS / Relay golangci-lint | 0 issues each |
-| Core / DNS / Relay vet; Relay build | Passed; local build disables VCS stamping, container builds normally |
-| Python Ruff / changed-file formatting / Admin mypy | Passed; mypy checked 66 source files |
-| Go formatting, actionlint, `git diff --check` | Passed |
-| Final Relay Docker image | Built locally with the verified canonical DNS category dataset; not pushed/deployed |
-| Disposable container smoke | `/livez` 200, `/readyz` 503, `/metrics` ready 0, unknown request 404 without reflection, healthcheck passed |
-| Activation bypass attempt | `RELAY_ENABLED=true` exits 1 with `apple_identity_delivery_unresolved` |
+| Core full unit/race and full PostgreSQL integration suites | Passed across 11 packages; enrollment, iDNS v2, ownership, policy, Alerts and Operations projection included |
+| Core Relay integration/race | Passed: concurrent issuance/reuse, encryption and keyring rewrap/missing versions, dedicated same-profile identity, renewal activated on ACK, terminal scrubbing, late/lost ACK recovery, OS upgrade, pending disable/cancellation/removal, manual repair registry routing, authorization and runtime bounds |
+| Patched NanoMDM adapter against real PostgreSQL | Passed with race detection: encrypted enqueue, decrypted delivery, NotNow retry, terminal scrubbing, safe result metadata, correlation, unrelated-command isolation and restricted reader access |
+| NanoMDM identity isolation | Passed: Relay CN or URI certificates cannot reach MDM verification/association; bootstrap certificate verification remains unchanged |
+| NanoMDM diagnostic guard | Passed: sensitive command/report material is not dumped on success or storage error |
+| Relay full race suite with PostgreSQL | Passed: real mTLS H3 TCP/CONNECT-UDP IPv4/IPv6, required client certificate, repeated sessions, chain/time/binding/revocation validation, bounded concurrent snapshots, cancellation/cleanup, LKG/fail-open, periodic accounting/backpressure, replay and retention |
+| DNS full race suite / PostgreSQL credential coverage | Passed; bootstrap and iDNS v2 unchanged by this continuation |
+| Admin full suite with PostgreSQL and compiled Core transfer probe | 467 passed; final migration upgrade/replay/downgrade and Blackbox privacy checks passed |
+| Dashboard full build | 380 tests passed, service-worker syntax, Vue/TypeScript and production build passed |
+| Operations full suite | 469 passed, 9 existing opt-in/host checks skipped |
+| Deployment/security/proxy/release contract selection | 92 passed |
+| Backup recovery unit checks | Passed, including optional Relay recovery files, restrictive permissions and incomplete-set rejection |
+| Go formatting, Core/DNS/Relay lint and vet | Passed |
+| Python Ruff / changed-file formatting / Admin mypy | Passed; mypy checked 66 files |
+| Shell syntax/shellcheck, actionlint, git diff check | Passed |
+| Core, Relay, backup and patched NanoMDM Docker images | Built locally; never published or deployed |
+| Disposable NanoMDM/backup containers | Init/schema migration and `/version` passed as non-root; actual reader grants allow metadata/cancellation and deny raw command reads; backup CLI passed as non-root |
+| Disposable enabled Relay container | Liveness 200, readiness 200 with an empty valid authorization snapshot, executable healthcheck passed; policy absence reported separately as fail-open |
 
-PostgreSQL used an isolated task-owned container on loopback port 15545. Network
-tests used authorized loopback sockets. No real Apple device or management server
-was contacted by the tests.
+CI runs `scripts/tests/relay-nanomdm.sh` against the pinned NanoMDM commit with the
+same dependency overrides as its Dockerfile. That test creates isolated schemas
+in a dedicated test PostgreSQL instance. Core Relay transaction/race tests and
+Relay's full race suite run alongside existing Core/DNS checks.
 
-```sh
-pytest scripts/tests/test_relay_contract.py \
-  scripts/tests/test_dns_v2_proxy.py \
-  scripts/tests/test_operations_release.py \
-  scripts/tests/test_release_bundle.py \
-  scripts/tests/test_runner_maintenance.py \
-  scripts/tests/test_systemd_units.py -q
-```
+Tests used a disposable PostgreSQL container on loopback port 15545, localhost
+HTTP/TCP/UDP fixtures, and throwaway certificates. No real Apple device or production
+management service was contacted. Fixture updates account for the additive Core
+migration and NanoMDM's root build context, which shares the encryption codec.
 
-The Alembic test executes upgrade → downgrade → upgrade, preserves bootstrap DNS
-configuration, verifies initial fleet disablement, rejects secret-bearing Blackbox
-metadata and reads a safe Relay event through the Blackbox API. Replay tests use
-concurrent duplicate deliveries and reject changed content under the same UUID.
+## Acceptance boundaries
 
-A race run caught an unsynchronized buffer in the **test log capture**; the capture
-now uses a mutex and the final repeated race run passed. Two old proxy assertions
-needed the new Core Relay route added; the complete final Admin rerun passed.
-
-## Limits of this evidence
-
-- H3 tests use a test identity adapter. They do not prove Apple's identity delivery,
-  production certificate authentication/revocation/rotation, or iPad compatibility.
-- Missing/outdated installs are planned and reported but blocked at every delivery
-  boundary. The production identity/profile builder awaits Apple's answer. No
-  production authentication completeness is claimed.
-- HTTP/2 fallback is intentionally deferred, not a failed release requirement.
-- The UDP bridge adds sockets/copies. Fleet throughput, real path MTU, VPN
-  interactions and UDP/443-blocked networks require physical acceptance and sizing.
-- Public TLS renewal, production alert provisioning and host routing remain
-  deployment prerequisites. Optional Operations logs and service metrics exist.
-- Telemetry is bounded best effort. Overload, exhausted retries and crashes can
-  lose data. Retention runs in the Relay backend worker; downtime can postpone it.
-  The UI explicitly identifies truncated 2,000-group activity windows.
-- An idle open socket does not renew activity evidence. Absence incidents remain
-  suppressed while authentication is gated, and use conservative evidence after
-  activation.
-- Operations' nine opt-in host checks and manual live enrollment/IP scripts are
-  not claimed run. Existing automated Core/Admin enrollment tests did run.
-- Dashboard used the existing local dependency installation; no frontend lockfile
-  or dependency changes were needed.
-
-See [architecture, identity decision, rollback and NOT RUN iPad matrix](ios-network-relay.md).
+- Automated mTLS/loopback tests do not establish Apple's certificate selection,
+  profile installation, school networking, VPN resistance or control-plane recovery.
+- PR #46 stays **draft** until the minimum physical iPadOS 26+ sequence in the
+  [runbook](ios-network-relay.md) passes. Every full matrix row remains NOT RUN.
+- H2 fallback is intentionally deferred. V1 needs working UDP/443/QUIC.
+- Authentication snapshots expire after two minutes (fail closed); policy snapshots
+  retain last known good or fail open independently. Telemetry loss never blocks flows.
+- Renewal keeps old authorization until replacement ACK; new authorization becomes
+  usable on snapshot refresh. Validate that transition on hardware before fleet use.
+- Unsupervised enrollment can be removed. Pre-26 Relay remains user-disableable.
+- Telemetry is bounded best effort; full queues, exhausted retries and process loss
+  can drop data. Retention may be delayed while its backend worker is unavailable.
+- Public DNS/TLS, protected issuer/keyring mounts, least-privilege DB grants,
+  encrypted backup recovery and operational alert provisioning remain deployment work.
+- Fleet, delivery and listener defaults remain off. Production rollout starts with
+  one explicit canary, then a small batch, and only later an explicit fleet change.

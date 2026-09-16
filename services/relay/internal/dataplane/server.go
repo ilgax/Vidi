@@ -283,7 +283,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				_ = remote.Close()
 				return
 			case now := <-timer.C:
-				if now.Sub(time.Unix(0, last.Load())) >= s.config.IdleTimeout {
+				_, authErr := s.auth.Authenticate(ctx, r)
+				if authErr != nil || now.Sub(time.Unix(0, last.Load())) >= s.config.IdleTimeout {
 					cancel()
 					_ = remote.Close()
 					return
@@ -420,7 +421,11 @@ func (s *Server) forwardUDP(ctx context.Context, w http.ResponseWriter, request 
 	group.Wait()
 }
 func (s *Server) Metrics() string {
-	return fmt.Sprintf("vidi_relay_ready %d\nvidi_relay_active_flows %d\nvidi_relay_accepted_total %d\nvidi_relay_denied_total %d\nvidi_relay_auth_rejected_total %d\nvidi_relay_uploaded_bytes_total %d\nvidi_relay_downloaded_bytes_total %d\nvidi_relay_telemetry_dropped_total %d\nvidi_relay_policy_degraded %d\nvidi_relay_udp_dropped_total %d\n", boolInt(s.Ready()), s.Active(), s.Accepted.Load(), s.Denied.Load(), s.Rejected.Load(), s.UploadBytes.Load(), s.DownloadBytes.Load(), s.tracker.Dropped.Load(), boolInt(s.policy.State() != "healthy"), s.DatagramDrops.Load())
+	authorization := ""
+	if auth, ok := s.auth.(*MTLSAuthenticator); ok {
+		authorization = fmt.Sprintf("vidi_relay_authorized_devices %d\n", auth.AuthorizedDevices())
+	}
+	return authorization + fmt.Sprintf("vidi_relay_ready %d\nvidi_relay_active_flows %d\nvidi_relay_accepted_total %d\nvidi_relay_denied_total %d\nvidi_relay_auth_rejected_total %d\nvidi_relay_uploaded_bytes_total %d\nvidi_relay_downloaded_bytes_total %d\nvidi_relay_telemetry_dropped_total %d\nvidi_relay_policy_degraded %d\nvidi_relay_udp_dropped_total %d\n", boolInt(s.Ready()), s.Active(), s.Accepted.Load(), s.Denied.Load(), s.Rejected.Load(), s.UploadBytes.Load(), s.DownloadBytes.Load(), s.tracker.Dropped.Load(), boolInt(s.policy.State() != "healthy"), s.DatagramDrops.Load())
 }
 func boolInt(value bool) int {
 	if value {

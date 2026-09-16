@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"core/internal/relayconfig"
+	"core/internal/relayidentity"
 )
 
 const relayPurpose = "ios:RelayProfile"
@@ -58,7 +59,7 @@ func loadRelayStatus(ctx context.Context, exec sqlExecutor, id uuid.UUID) (relay
 	var removed bool
 	var reported *time.Time
 	err := exec.QueryRow(ctx, `SELECT COALESCE(d.udid,''),COALESCE(i.payload->>'OSVersion',''),i.device_id IS NOT NULL,
- COALESCE(r.runtime_override,'inherit'),d.removed_at IS NOT NULL,p.captured_at,COALESCE(m.installed,false),
+ COALESCE(r.runtime_override,'inherit'),d.removed_at IS NOT NULL,CASE WHEN p.captured_at >= COALESCE((SELECT max(c.acknowledged_at) FROM mdm_commands c WHERE c.device_id=d.id AND c.profile_identifier=$2),'-infinity'::timestamptz) THEN p.captured_at END,COALESCE(m.installed,false),
  COALESCE(m.observed_payload_identifier,''),COALESCE(m.observed_payload_uuid,''),r.last_authenticated_at,COALESCE(r.policy_state,'unknown'),d.last_dns_at,d.last_management_checkin,
  EXISTS(SELECT 1 FROM mdm_commands c WHERE c.device_id=d.id AND c.profile_identifier=$2 AND c.state IN ('queued','pending','not_now')),d.student_id,m.installed_at
  FROM devices d LEFT JOIN mdm_inventory i ON i.device_id=d.id LEFT JOIN ios_relay_devices r ON r.device_id=d.id
@@ -76,6 +77,24 @@ func loadRelayStatus(ctx context.Context, exec sqlExecutor, id uuid.UUID) (relay
 	config, err := relayRuntime(ctx, exec)
 	if err != nil {
 		return s, err
+	}
+	device.IdentityRevision, err = relayDesiredIdentity(ctx, exec, id)
+	if err != nil {
+		return s, err
+	}
+	if relayDeliveryReady() {
+		s.Authentication = "dedicated_pkcs12"
+		var version string
+		e := exec.QueryRow(ctx, `SELECT material_key_version FROM ios_relay_identities WHERE device_id=$1`, id).Scan(&version)
+		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+			return s, e
+		}
+		if e == nil {
+			keys, keyErr := relayKeys()
+			if keyErr != nil || !keys.HasVersion(version) {
+				s.Authentication = "storage_key_unavailable"
+			}
+		}
 	}
 	s.Desired, err = relayconfig.Resolve(device, config)
 	if err != nil {
@@ -95,7 +114,10 @@ func loadRelayStatus(ctx context.Context, exec sqlExecutor, id uuid.UUID) (relay
 	if s.Observation.Pending {
 		s.ProfileState = "pending"
 	}
-	s.Health = relayHealth(s.Desired.Mode, relayconfig.DeliveryReady, s.LastAuthenticated, s.DNS, s.Management, s.PolicyState, time.Now())
+	s.Health = relayHealth(s.Desired.Mode, relayDeliveryReady(), s.LastAuthenticated, s.DNS, s.Management, s.PolicyState, time.Now())
+	if s.Authentication == "storage_key_unavailable" {
+		s.Health = "storage_key_unavailable"
+	}
 	return s, nil
 }
 
@@ -132,6 +154,9 @@ func relayHealth(mode relayconfig.Mode, ready bool, relay, dns, mdm *time.Time, 
 	return "likely_offline"
 }
 func reconcileRelayDevice(ctx context.Context, id uuid.UUID) error {
+	if err := dispatchRelayDevice(ctx, id); err != nil {
+		return err
+	}
 	var status relayStatus
 	var queued *mdmCommandResult
 	var command []byte
@@ -146,16 +171,37 @@ func reconcileRelayDevice(ctx context.Context, id uuid.UUID) error {
 		if err != nil {
 			return err
 		}
+		var material relayidentity.Material
+		if relayDeliveryReady() && !s.Observation.Pending && (s.Desired.Mode == relayconfig.Strict || s.Desired.Mode == relayconfig.Weaker) {
+			material, err = ensureRelayIdentity(ctx, exec, id)
+			if err != nil {
+				return err
+			}
+			s, err = loadRelayStatus(ctx, exec, id)
+			if err != nil {
+				return err
+			}
+		}
 		status = s
 		enrollment = s.Enrollment
 		if _, err = exec.Exec(ctx, `INSERT INTO ios_relay_devices(device_id,desired_hash,desired_uuid,mode,profile_state,resolved_at) VALUES($1,$2,$3,$4,$5,now()) ON CONFLICT(device_id) DO UPDATE SET desired_hash=EXCLUDED.desired_hash,desired_uuid=EXCLUDED.desired_uuid,mode=EXCLUDED.mode,profile_state=EXCLUDED.profile_state,resolved_at=now()`, id, s.Revision, s.Desired.PayloadUUID(), s.Desired.Mode, s.ProfileState); err != nil {
 			return err
 		}
-		refresh = !s.Observation.Pending && s.Observation.Installed && s.ProfileState == "unknown" && (s.Desired.Mode == relayconfig.DisabledMode || s.Desired.Mode == relayconfig.FleetDisabled || s.Desired.Mode == relayconfig.Unsupported)
-		action := relayconfig.DeliveryAction(s.Desired, s.Observation, time.Now())
-		// Authentication is a code gate. No candidate bytes or identity material enter command storage.
+		refresh = !s.Observation.Pending && s.ProfileState == "unknown" && (s.Observation.Installed || (relayDeliveryReady() && (s.Desired.Mode == relayconfig.Strict || s.Desired.Mode == relayconfig.Weaker)))
+		action := relayconfig.DeliveryAction(s.Desired, s.Observation, time.Now(), relayDeliveryReady())
 		if action == relayconfig.Install {
-			return errRelayDeliveryBlocked
+			if !relayDeliveryReady() {
+				return nil
+			}
+			if enrollment == "" {
+				return errors.New("relay installation requires enrollment")
+			}
+			result, body, e := sealRelayInstall(ctx, exec, id, enrollment, s.Desired, material)
+			if e == nil {
+				queued = &result
+				command = body
+			}
+			return e
 		}
 		if action != relayconfig.Remove {
 			return nil
@@ -192,12 +238,15 @@ func reconcileRelayDevice(ctx context.Context, id uuid.UUID) error {
 		}
 	}
 	if queued != nil {
+		if queued.RequestType == "InstallProfile" {
+			return dispatchRelayDevice(ctx, id)
+		}
 		_, err = nanoEnqueueRaw(ctx, enrollment, command)
 		if err != nil {
-			_ = markCommandFailed(ctx, queued.CommandUUID, "relay removal enqueue failed")
-			return errors.New("relay removal enqueue failed")
+			_ = markCommandFailed(ctx, queued.CommandUUID, "relay command enqueue failed")
+			return errors.New("relay command enqueue failed")
 		}
-		RecordBlackbox(ctx, id, "management", "relay.removal_queued", "info", map[string]any{"command_uuid": queued.CommandUUID.String()})
+		RecordBlackbox(ctx, id, "management", "relay.command_queued", "info", map[string]any{"command_uuid": queued.CommandUUID.String()})
 	}
 	return nil
 }

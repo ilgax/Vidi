@@ -1,8 +1,4 @@
-// Package transport records the production authentication delivery gate.
+// Package transport contains transport readiness diagnostics.
 package transport
 
-import "errors"
-
-const Blocker = "apple_identity_delivery_unresolved"
-
-func CheckDelivery() error { return errors.New(Blocker) }
+const Blocker = "relay_listener_disabled_or_authorization_unavailable"

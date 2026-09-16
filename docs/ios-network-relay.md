@@ -1,36 +1,101 @@
-# Vidi iOS Network Relay v1 — authentication-gated draft
+# Vidi iOS Network Relay v1 — dedicated-identity draft
 
 **PR #46 remains draft. No real-device profile installation, production deployment,
 DNS provisioning or physical-iPad acceptance has occurred.** Base: iDNS v2 PR #45.
 
-## Authentication pending Apple answer — production gate
+## Final v1 authentication: dedicated same-profile PKCS#12
 
-Apple Developer Support is being asked whether `PayloadCertificateUUID` in an
-MDM-installed Relay profile can reference the PKCS#12 identity in Vidi's separate,
-manually installed bootstrap profile. This branch assumes neither answer.
+Relay uses a dedicated per-device P-256 client identity, issued by a dedicated
+Relay issuing CA. The CA may be an isolated issuing intermediate; only its public
+certificate is trusted by Relay. Its key is mounted only into Core and encrypted
+backup recovery. It is never the bootstrap MDM issuer/keypair. The issuing CA
+subject must be `CN=Vidi Relay Issuing CA`. No ACME client identity, SCEP, bearer
+credential, bootstrap identity reuse, or cross-profile reference is involved.
 
-- **If YES:** reuse that identity only after physical-iPad confirmation; do not add
-  SCEP unnecessarily.
-- **If NO:** add a same-profile device-generated identity, probably SCEP. Review
-  ephemeral challenges and private-key handling before enabling delivery.
-- No persistent bearer credential is generated, accepted or stored. The former
-  bearer-profile candidate has been removed. There are no new device secrets in
-  Core, `mdm_commands`, NanoMDM, teacher APIs, Blackbox or Operations.
-- `dataplane.Authenticator` returns only a canonical authenticated Vidi device UUID.
-  The executable selects `UnconfiguredAuthenticator`; test adapters exist only in
-  `_test.go`. No environment setting selects a fake or anonymous adapter.
-- Core's `relayconfig.DeliveryReady=false`, the registry builder, and command gates
-  reject Relay installs before Vidi persistence **and** NanoMDM delivery/retries.
-  `/readyz` returns 503 and the production executable does not bind UDP/8443.
-  Fleet enable and explicit canary overrides cannot bypass these gates.
+The managed profile contains exactly the Relay PKCS#12 and Relay payload.
+`Relays[0].PayloadCertificateUUID` references the PKCS#12 UUID in that same profile.
+The outer identifier remains `com.vidi.ios.relay`. The bootstrap is unchanged.
+The archive contains one client certificate and its private key, no CA trust
+payload. macOS-only `AllowAllAppsAccess` / `KeyIsExtractable` keys are omitted, per
+[Apple’s PKCS#12 schema](https://github.com/apple/device-management/blob/release/mdm/profiles/com.apple.security.pkcs12.yaml).
+Certificates have digital-signature usage and **only client-auth EKU**, a Relay
+namespace CN, and a URI SAN binding canonical device UUID, enrollment generation,
+and identity UUID. The CN is deliberately not a UUID accepted by Core MDM enrollment. NanoMDM
+also rejects the Relay CN/URI namespace before certificate verification or
+enrollment association, including when its CA verifier would trust the chain.
+Other services do not trust or register this identity. No API accepts it as an
+API/dashboard/DNS credential.
 
-Completing authentication requires a reviewed adapter (certificate chain/device
-binding, bounded revocation cache, removed-device rejection, rotation), a trusted
-profile identity builder, and physical acceptance. The Core install branch stays
-blocked until these are connected together. Do not merely flip the constant.
-Existing raw NanoMDM command storage must not receive long-lived private keys,
-bearer secrets or permanent SCEP challenges. Profile candidates contain no auth
-material and are contract-test artifacts, never downloadable/installable profiles.
+Core locks the device/enrollment transaction before generating an identity. The
+same revision reuses the exact encrypted archive across retries. Default validity
+is 30 days, renewed with 7 days remaining. Developer runtime JSON accepts
+`certificate_days` (7–90) and `renew_before_days` (1–14, strictly below validity).
+Zero/unset uses defaults. Changed lifetime applies to subsequent issuance; changing
+exclusions or OS revision reuses the active identity. Renewal changes the fingerprint
+and desired hash. On renewal the existing certificate stays authorized until the
+replacement InstallProfile is acknowledged. The acknowledgement atomically activates
+the new fingerprint; the old certificate stops authorizing after snapshot refresh.
+Only old public authorization metadata is retained during this transition, not its
+private archive. Newly installed credentials may wait one refresh interval after
+ACK before connecting; the direct management path remains available.
+
+Relay verifies the client chain and strict binding, then looks up its SHA-256
+fingerprint in the current authorization snapshot. Refresh reads active enrolled
+iOS devices, authoritative supported OS, runtime enablement, current generation
+and active identity. It refreshes every 15 seconds; an unavailable backend retains
+that authorization for **at most two minutes**. New CONNECTs and established flows
+(rechecked at most five seconds later) stop authorizing after revocation/staleness.
+TLS session tickets and 0-RTT are disabled. Repeated ordinary authenticated
+connections are allowed. No client header, URL claim or CN alone establishes identity.
+
+**Authentication fails closed.** This bounded revocation guarantee is separate
+from policy failure: policy still retains last known good or allows when absent.
+Listener health/readiness reflects authorization availability; policy and telemetry
+workers never authorize an unauthenticated connection.
+
+### Sensitive Core and NanoMDM command storage
+
+`ios_relay_identities` stores public certificate metadata and AES-256-GCM encrypted
+archive/password material. A dedicated versioned `RELAY_STORAGE_KEYRING_FILE`
+contains `{"active":"v1","keys":{"v1":"<base64 32 random bytes>"}}`. Never reuse
+DNS, compliance, backup, or other key material. Encryption authenticates purpose,
+device, generation and identity. Missing retained versions fail safely; they do not
+cause an unrelated replacement identity. Existing material is lazily rewrapped
+under the active version without changing certificate or profile revision.
+
+Core wraps the generated Apple InstallProfile in an authenticated encrypted XML
+envelope bound to command UUID, enrollment ID and desired hash. **Both Core's
+`mdm_commands.plist` and NanoMDM's `commands.command` contain ciphertext only while
+pending.** Core's durable outbox checks NanoMDM metadata before retrying the same
+UUID, preserving ambiguous HTTP outcomes and NotNow. A stale/disabled installation
+is canceled before a removal is queued. No arbitrary profile upload API was added.
+
+The pinned NanoMDM v0.9.0 patch covers its PostgreSQL queue adapter, a
+sensitive-command dump guard and the Relay-only certificate rejection boundary. It validates/decrypts the envelope in memory only
+for enqueue validation and actual device delivery. It refuses plaintext Relay
+profiles. Its terminal-result trigger replaces only marked Relay command bodies
+with a nonsecret tombstone; command UUID, queue/result correlation and outcomes
+remain. NotNow retains the ciphertext. A restricted metadata view lets Core recover
+lost ACK webhooks without reading command/result bodies. A security-definer function
+can cancel only marked Relay installs; it cannot modify app-compliance or other
+commands. Core's terminal-state trigger erases its encrypted body on ACK/failure.
+Follow-up ProfileList must be newer than the ACK before presence is trusted.
+
+The active encrypted identity is retained to regenerate a missing profile; hard
+device deletion cascades it, and a new enrollment generation immediately invalidates
+it. Certificate replacement overwrites the previous recoverable material. Database
+backups contain ciphertext and may retain historical ciphertext until backup
+retention expires. Retained key versions must cover live identities, pending
+commands, and backups that must remain restorable. **Deleting one live row cannot
+retroactively erase old encrypted backups.**
+
+No API/export/Blackbox path selects the encrypted archive or private material.
+Blackbox exposes command metadata only. Operations inventories paths/presence,
+never reads these files. The optional control-plane overlay includes CA/keyring
+files in the existing encrypted recovery backup; incomplete configured sets fail
+backup creation. These files must not enter ordinary developer exports, logs,
+container environment values, source control, crash dumps or plaintext support
+bundles. Restore them privately before recovering encrypted pending commands.
 
 ## H3-only release decision
 
@@ -53,11 +118,11 @@ Relay entry: whole-device eligible traffic with exclusions, not domain selection
 | Component | Behavior |
 | --- | --- |
 | `services/relay/internal/dataplane` | Actual TLS/H3 listener, TCP CONNECT, maintained MASQUE CONNECT-UDP, IPv4/IPv6 destination dialing, cancellation, half-close, idle/lifetime limits, graceful shutdown |
-| Authentication | Modular canonical identity interface; unconfigured production adapter and test fakes; production not ready |
+| Authentication | Dedicated Relay mTLS; strict binding and bounded active-enrollment authorization; fleet disabled by default |
 | `services/dns/policy` | Shared canonical decision evaluator, priority and SQL; DNS keeps existing loading and iDNS v2 behavior |
 | Relay policy snapshot | Background minute refresh in a repeatable-read transaction; immutable bounded snapshots; last known good on failure; allow with explicit degradation when no snapshot/index is usable |
 | Accounting | Atomic byte deltas, periodic sampling, minute buckets, bounded nonblocking queue, replay-safe asynchronous SQL ingestion, visible loss counters |
-| Core/runtime | Developer fleet setting/exclusions and device overrides; authoritative DeviceInformation; registered desired-profile hashes; ProfileList presence; install planning gated; independent removal |
+| Core/runtime | Developer fleet setting/exclusions and device overrides; authoritative DeviceInformation; registered desired-profile hashes; ProfileList presence; encrypted install/replace/remove; OS/identity revisions; independent removal |
 | Device Detail | EN/TR Relay state and developer controls; teacher read-only; Relay Network Activity, hourly traffic and top destinations; honest empty/gated states |
 | Diagnostics | Safe sampled structured events; Blackbox desired/ack/removal/auth/policy transitions; optional Operations log source |
 | Alerts v2 | Developer-facing profile/policy incidents and 6h/18h absence, suppressed while authentication is unconfigured; no short-idle alerts |
@@ -170,7 +235,7 @@ Relay failure: independent DNS/MDM timestamps and 6h/18h windows distinguish lik
 offline devices from network investigations. Status says investigation, not proven
 transport failure, when only absence is known. Profile presence never means healthy.
 
-The gated Alerts v2 detector uses source timestamps for recovery and absence.
+The Alerts v2 detector uses source timestamps for recovery and absence.
 Authentication failures are service-level counters/events until a trusted identity
 exists. There is no per-device incident attributed to an unverified header/CN.
 Blackbox records low-volume transitions; allowed/blocked flow diagnoses are sampled
@@ -186,40 +251,83 @@ is added to Core's existing proxy route. Panel/MDM/DNS networking stays intact.
 `deploy/relay.compose.yml` is an opt-in standalone contract, not included by release
 or production Compose automation. It maps an explicitly selected public IP's
 UDP/443 directly to Relay UDP/8443 and exposes monitoring on loopback TCP/18090.
-The local audit Compose has monitoring only. Both remain auth-gated.
+The local audit Compose has monitoring only. The production listener remains explicitly disabled by default.
 
-Before a later reviewed rollout:
+### Exact canary rollout (operator procedure; not executed)
 
-1. Resolve Apple's identity answer and implement/verify the adapter and profile
-   delivery path. Keep PR draft until that work is complete.
-2. Apply Alembic `f8b9c0d1e2f3`; provision a dedicated PostgreSQL role with policy
-   SELECT, aggregate/receipt INSERT/UPDATE/DELETE, device-state INSERT/UPDATE and
-   Blackbox INSERT/sequence privileges. Database policy is authoritative but never
-   on the forwarding path. Include its maximum three connections in pool budgets.
-3. Provision `relay.umitylmz.com` A/AAAA records only after an approved deployment.
-   Verify UDP/443 reachability and the chosen interface. Existing TCP/443 may stay
-   on nginx; do not redirect TCP management/DNS to Relay.
-4. Provision a publicly trusted certificate for relay.umitylmz.com, preferably via
-   the existing certificate process or DNS-01. Mount `fullchain.pem`/`privkey.pem`
-   read-only under `/run/relay-tls`, readable by UID 65532 without broad key access.
-   Plan renewal and graceful restart; the server does not intercept destination TLS.
-5. Set `RELAY_DATABASE_URL`, `RELAY_PUBLIC_IP`, `RELAY_TLS_DIRECTORY` for the optional
-   deployment contract. No device auth credential is supplied by environment.
-6. Monitor `/livez` (process), `/readyz` (listener + trusted authentication), and
-   `/metrics`: ready, active flows, accepted/denied/auth rejects, bytes, telemetry
-   loss, policy degradation, oversized UDP drops. Alert on ready/listener outage
-   only after rollout is expected; policy degradation and telemetry loss are
-   distinct. Use explicit optional Operations `relay` log capture with the Relay
-   Compose file present in the configured invocation; absence from an unactivated
-   fleet is not a failed mandatory host service.
-7. Leave fleet disabled, enable one device, and run the matrix below. Progress to
-   further canaries/fleet only on evidence. A flag alone never opens today's gate.
+1. Keep fleet `fleet_enabled=false`, device overrides inherited, and both
+   `RELAY_PROFILE_DELIVERY_ENABLED=false` / `RELAY_ENABLED=false`. Apply Alembic
+   through `f9c0d1e2f3a4`, Core's additive command migration, and the pinned patched
+   NanoMDM image plus `mdm-init` Relay storage hook. Never use an unpatched NanoMDM
+   image with encrypted commands. The reader gets only `vidi_relay_queue` and the
+   narrowly scoped `vidi_cancel_relay_command` capability, not command-body access.
+2. Provision a dedicated Relay issuing CA with client certificate signing usage
+   and subject `CN=Vidi Relay Issuing CA`, separate from bootstrap identity keys.
+   Provision a random 32-byte dedicated storage key and versioned JSON keyring.
+   Protect both at owner/group read-only permissions appropriate to Core UID 65534
+   and NanoMDM UID 65534; no world-readable private keys. Use the optional
+   `deploy/relay-control.compose.yml` overlay with `RELAY_ISSUER_DIRECTORY` and
+   `RELAY_STORAGE_DIRECTORY`. Only the public CA goes in `RELAY_AUTH_DIRECTORY`.
+3. Provision a least-privilege Relay DB role: canonical policy SELECT, **public
+   authorization columns only** on `ios_relay_identities`, inventory/runtime/device SELECT, aggregate/receipt writes, Relay
+   status writes, safe Blackbox INSERT. Do not grant identity ciphertext SELECT.
+   Use the reviewed column grants in `deploy/relay-grants.sql`, after creating a
+   non-inheriting login role. Allow at most four connections: three existing workers plus one auth refresh.
+4. Provision `relay.umitylmz.com` A/AAAA and direct UDP/443 only in a separately
+   approved deployment. Keep nginx's TCP/443 management/DNS paths. Mount a public
+   server certificate (`fullchain.pem`, `privkey.pem`) read-only under
+   `/run/relay-tls`; UID 65532 must read it. Configure renewal plus graceful restart.
+5. Set `RELAY_DATABASE_URL`, `RELAY_PUBLIC_IP`, `RELAY_TLS_DIRECTORY`, and
+   `RELAY_AUTH_DIRECTORY`. Explicitly start the listener with `RELAY_ENABLED=true`;
+   require `/readyz` 200 with current authorization snapshots. Empty active-device
+   snapshots are valid. No device private key/keyring is mounted in the Relay service.
+6. Verify encrypted backup recovery includes Relay CA/keyring. Enable Core delivery
+   explicitly with `RELAY_PROFILE_DELIVERY_ENABLED=true`; leave fleet disabled.
+   Enable **one** developer-selected iPadOS 26+ canary through its device override.
+   Complete the minimum physical acceptance below. Then a small batch, and only
+   later an explicit fleet-default change after evidence. Deployment alone does
+   not enable any device.
+7. Monitor `/livez`, `/readyz`, active/accepted/denied/auth-rejected flows, telemetry
+   loss, policy degradation and UDP drops. Treat listener outage, auth freshness
+   expiry, policy fail-open, and telemetry loss as different incidents. Capture
+   optional Operations `relay` logs only through the configured Relay Compose file.
+   No minute-scale device-absence alerts; retain the 6h/18h evidence philosophy.
+
+### Storage keyring rotation and recovery
+
+Add a new random version to Core/NanoMDM's dedicated keyring while retaining all
+old versions, then set `active` to the new version atomically. Existing encrypted
+identity records lazily rewrap under the new key on reconciliation without issuing
+new certificates. Pending envelopes still use their retained version. Restart
+services only where mounts/secret delivery require it. Keep old versions while
+pending commands or retained backups need them. Missing versions produce static
+storage/decryption failures and block the affected delivery; they never leak input.
+
+Backups use the existing encrypted backup/recovery mechanism. Keep storage keys
+and issuing key in encrypted recovery, never developer support exports. Restore
+keyring versions before resuming Core/NanoMDM; otherwise remove Relay via the
+management escape path and deliberately issue replacements after safe recovery.
+The identity table is cascade-deleted with devices. Before migration downgrade,
+remove managed Relay profiles and drain/cancel Relay work; downgrade erases identity
+material and scrubs Relay installs, never the bootstrap/iDNS state. Keep the patched
+NanoMDM storage adapter until encrypted pending commands have been canceled/drained.
 
 ## Physical iPad acceptance matrix
 
 **Every row is NOT RUN.** Automated loopback tests are not iPad evidence. Record
 tester, date, device/OS, network, profile hash, observed behavior and safe diagnostics
 for each row, on both a 26+ strict device and an iPadOS 18 weaker device where applicable.
+
+### Minimum merge-readiness check — NOT RUN
+
+On one physical iPadOS 26+ device: install; inspect the separate Relay identity and
+Relay payload; confirm correct client certificate; exercise H3 TCP and CONNECT-UDP;
+verify canonical allow/block and Network Activity; verify iDNS v2 still works;
+verify direct `umitylmz.com` management recovery; disable that device; observe
+RemoveProfile; verify ordinary networking returns. Record all twelve steps before
+changing this PR from draft.
+
+### Full acceptance matrix — NOT RUN
 
 | Group | Required cases | Status |
 | --- | --- | --- |
@@ -234,7 +342,7 @@ for each row, on both a 26+ strict device and an iPadOS 18 weaker device where a
 | Other bypass | custom/secure DNS; pre-26 toggle; attempt to remove management | NOT RUN |
 | Override | disable one iPadOS 18 device; re-enable; other devices unchanged | NOT RUN |
 | Policy | teacher/developer precedence; student scope; current schedules/temporary policy | NOT RUN |
-| Outages | policy backend; telemetry/Core/DB; Relay process/host; revocation/identity rotation after adapter selection | NOT RUN |
+| Outages | policy backend; telemetry/Core/DB; Relay process/host; revocation/identity rotation | NOT RUN |
 | Broken Relay recovery | APNs delivery; MDM work; Vidi root/subdomains reachable directly | NOT RUN |
 | Broken Relay removal | receive RemoveProfile/reconciliation; captive detection works sufficiently to recover | NOT RUN |
 
@@ -252,25 +360,26 @@ After eventual approved activation:
    developer PUT endpoint. Keep the service running for other devices. Fleet
    `fleet_enabled=false` disables **inherit** devices; explicitly enabled canaries
    must also be disabled individually.
-2. Core reconciles only `RemoveProfile(Identifier=com.vidi.ios.relay)`, deduplicated
-   with pending Relay work. If ProfileList is stale it requests fresh inventory.
+2. Core cancels superseded encrypted Relay installs, then reconciles only
+   `RemoveProfile(Identifier=com.vidi.ios.relay)`, with pending-command dedup. If ProfileList is stale it requests fresh inventory.
    The stable direct exclusions let APNs/MDM deliver recovery while Relay is broken.
 3. Verify the RemoveProfile acknowledgement **and** subsequent fresh ProfileList
    absence. Offline devices remain pending. Never remove/reinstall the bootstrap.
-4. Once all intended profiles are absent, revoke their selected Relay identities
-   according to the future adapter's reviewed lifecycle. Drain/stop the service
+4. Runtime disablement already revokes certificate authorization within the bounded
+   refresh window. Once all intended profiles are absent, drain/stop the service
    only when outstanding devices have a verified recovery path.
 5. Application rollback should leave additive tables in place while devices are
    being removed. Alembic downgrade drops Relay aggregate/receipt/state tables and
    its settings and Relay Blackbox events; it does not touch iDNS/device enrollment.
    Back up aggregate data if retention is needed. No downgrade runs automatically.
 
-Future identity delivery must also fence/cancel superseded queued installs before
-activation. Today every install is rejected before either command store, so no
-secret-bearing queued Relay install can survive a rollback.
+Set the deployment delivery gate false to prevent further installs while retaining
+removal and command cancellation. Do not remove the keyring or patched NanoMDM
+adapter while ciphertext still needs retry/delivery. Disabling fleet defaults does
+not disable explicit canaries. Never remove/reinstall the bootstrap profile.
 
 ## Verification
 
 See [verification record](ios-network-relay-verification.md) for executed checks,
-limits and remaining physical/authentication acceptance. Automated loopback tests
+limits and remaining physical acceptance. Automated loopback tests
 are not evidence of Apple identity delivery or unsupervised bypass resistance.

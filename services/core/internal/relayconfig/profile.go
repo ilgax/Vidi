@@ -9,9 +9,18 @@ import (
 )
 
 // BuildCandidate renders a profile in memory for contract verification only.
-// Production registry delivery is blocked; this function must never back a
+// This identity-free contract artifact must never back a
 // profile-download API. Callers must not log or persist its returned bytes.
-func BuildCandidate(d Desired) ([]byte, error) {
+func BuildCandidate(d Desired) ([]byte, error) { return build(d, nil, "", uuid.Nil) }
+
+// BuildProfile is called only by the trusted sensitive-command delivery path.
+func BuildProfile(d Desired, archive []byte, password string, identity uuid.UUID) ([]byte, error) {
+	if len(archive) == 0 || password == "" || identity == uuid.Nil || len(d.IdentityRevision) != 64 {
+		return nil, errors.New("relay identity missing")
+	}
+	return build(d, archive, password, identity)
+}
+func build(d Desired, archive []byte, password string, identity uuid.UUID) ([]byte, error) {
 	if d.Mode != Strict && d.Mode != Weaker {
 		return nil, errors.New("relay profile is not desired")
 	}
@@ -45,13 +54,22 @@ func BuildCandidate(d Desired) ([]byte, error) {
 		payload["UIToggleEnabled"] = false
 		payload["AllowDNSFailover"] = false
 	}
-	// Deliberately absent: MatchDomains, MatchFQDNs, PayloadCertificateUUID,
-	// certificate payloads and the bootstrap MDM/identity/DNS payloads.
+	content := []any{payload}
+	if identity != uuid.Nil {
+		payload["Relays"].([]any)[0].(map[string]any)["PayloadCertificateUUID"] = identity.String()
+		content = append([]any{map[string]any{
+			"PayloadType": "com.apple.security.pkcs12", "PayloadVersion": 1,
+			"PayloadIdentifier": Identifier + ".identity", "PayloadUUID": identity.String(),
+			"PayloadDisplayName": "Vidi Relay Identity", "PayloadContent": archive,
+			"Password": password,
+		}}, content...)
+	}
+	// No positive match restrictions and no bootstrap/MDM/DNS payloads.
 	return plist.Marshal(map[string]any{
 		"PayloadType": "Configuration", "PayloadVersion": 1,
 		"PayloadIdentifier": Identifier, "PayloadUUID": d.PayloadUUID(),
 		"PayloadDisplayName": "Vidi Network Relay", "PayloadScope": "System",
-		"PayloadContent": []any{payload},
+		"PayloadContent": content,
 	}, plist.XMLFormat)
 }
 
@@ -100,9 +118,9 @@ func PlanCandidate(d Desired, observed Observation, now time.Time) Action {
 
 // DeliveryAction prevents a candidate install from crossing the rollout gate.
 // Removal is allowed independently so recovery never requires a working relay.
-func DeliveryAction(d Desired, observed Observation, now time.Time) Action {
+func DeliveryAction(d Desired, observed Observation, now time.Time, ready bool) Action {
 	action := PlanCandidate(d, observed, now)
-	if action == Install && !DeliveryReady {
+	if action == Install && !ready {
 		return Blocked
 	}
 	return action

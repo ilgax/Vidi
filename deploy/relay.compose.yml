@@ -1,5 +1,5 @@
 # Standalone deployment contract; not included by production release automation.
-# Installation and the UDP listener remain gated by the unconfigured auth adapter.
+# Listener enablement is explicit and independent of fleet/profile delivery.
 services:
   relay:
     profiles: [relay-canary]
@@ -7,7 +7,7 @@ services:
       context: ..
       dockerfile: services/relay/Dockerfile
     environment:
-      RELAY_ENABLED: "false"
+      RELAY_ENABLED: ${RELAY_ENABLED:-false}
       # Existing service DB connection only; never a Relay device credential.
       DATABASE_URL: ${RELAY_DATABASE_URL:?Set the dedicated least-privilege Relay database connection}
     ports:
@@ -17,6 +17,10 @@ services:
       - type: bind
         source: ${RELAY_TLS_DIRECTORY:?Set the public relay.umitylmz.com TLS directory}
         target: /run/relay-tls
+        read_only: true
+      - type: bind
+        source: ${RELAY_AUTH_DIRECTORY:?Set the public Relay CA trust directory containing ca.pem}
+        target: /run/relay-auth
         read_only: true
     user: "65532:65532"
     read_only: true

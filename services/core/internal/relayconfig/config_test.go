@@ -201,13 +201,13 @@ func TestProfileListPlanningUpgradeRemovalAndGate(t *testing.T) {
 	if PlanCandidate(old, observation, now) != Current || PlanCandidate(upgraded, observation, now) != Install {
 		t.Fatal("upgrade planning")
 	}
-	if DeliveryAction(upgraded, observation, now) != Blocked {
+	if DeliveryAction(upgraded, observation, now, false) != Blocked {
 		t.Fatal("rollout enabled")
 	}
 	disabledDevice := testDevice("26.0")
 	disabledDevice.Override = Disabled
 	disabled, _ := Resolve(disabledDevice, Config{})
-	if DeliveryAction(disabled, observation, now) != Remove {
+	if DeliveryAction(disabled, observation, now, false) != Remove {
 		t.Fatal("removal must remain possible")
 	}
 	observation.Pending = true
@@ -257,5 +257,21 @@ func TestCanaryAndFleetRuntime(t *testing.T) {
 		if _, err := Resolve(device, Config{RelayEndpoint: endpoint}); err == nil {
 			t.Fatal("unsafe endpoint")
 		}
+	}
+}
+
+func TestCertificateLifetimeBounds(t *testing.T) {
+	for _, c := range []Config{{CertificateDays: 6}, {CertificateDays: 91}, {CertificateDays: 30, RenewBeforeDays: 15}, {CertificateDays: 7, RenewBeforeDays: 7}, {CertificateDays: 30, RenewBeforeDays: -1}} {
+		if _, _, err := c.Lifetime(); err == nil {
+			t.Fatal("unsafe certificate lifetime accepted")
+		}
+	}
+	days, renew, err := (Config{}).Lifetime()
+	if err != nil || days != 30 || renew != 7 {
+		t.Fatal("unexpected certificate defaults")
+	}
+	days, renew, err = (Config{CertificateDays: 7, RenewBeforeDays: 1}).Lifetime()
+	if err != nil || days != 7 || renew != 1 {
+		t.Fatal("bounded runtime lifetime rejected")
 	}
 }

@@ -373,7 +373,8 @@ def test_nanomdm_uses_separate_initialized_database():
     )
 
     assert "NANOMDM_POSTGRES_DB" in mdm_init
-    assert "    build: ./services/mdm" in mdm_init
+    assert "      context: ." in mdm_init
+    assert "      dockerfile: services/mdm/Dockerfile" in mdm_init
     assert "service_completed_successfully" in mdm
     assert "dbname=${NANOMDM_POSTGRES_DB:-nanomdm}" in mdm
     assert "user=${NANOMDM_POSTGRES_USER:-nanomdm}" in mdm

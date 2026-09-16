@@ -2,25 +2,21 @@
 
 Stable identifiers are retained for code and regression-test references. Feature guides provide operational detail.
 
-## Network Relay v1 (authentication-gated)
+## Network Relay v1 (dedicated identity, canary-first)
 
-Relay uses a separate `com.vidi.ios.relay` profile and leaves the manual
-MDM/identity/iDNS v2 bootstrap intact. V1 is H3/QUIC/MASQUE TCP + UDP;
-H2 fallback is deferred, not a blocker. Whole-device matching excludes only the
-mandatory management domains and validated developer additions.
+Relay is a separate trusted managed profile, `com.vidi.ios.relay`. Its dedicated
+PKCS#12 client identity and Relay payload share the same profile. Bootstrap MDM,
+bootstrap identity and iDNS v2 stay unchanged. iOS 17–25 is weaker/user-disableable;
+26+ emits strict keys. Unknown OS waits for DeviceInformation.
 
-Core's trusted registry fingerprints per-device OS/override/runtime configuration,
-reconciles ProfileList presence and independently removes disabled profiles. Real
-installation remains blocked before both Vidi and NanoMDM persistence pending
-Apple's cross-profile identity answer and a verified auth/profile adapter. There
-is no permanent bearer workaround. Teachers cannot weaken developer controls.
+H3 TCP CONNECT and MASQUE CONNECT-UDP use maintained Go libraries. H2 is deferred.
+UDP/443 must work. Policy shares DNS's canonical evaluator; Network Activity uses
+Relay aggregates without adding DNS queries. No TLS/content inspection occurs.
 
-Relay shares canonical DNS policy evaluation, uses last-known-good snapshots and
-fails open when policy is unavailable. Bounded replay-safe minute aggregates power
-Network Activity without combining DNS queries with connections. DNS logs remain.
-Absence uses independent fresh evidence and conservative 6h/18h windows. Profile
-presence never proves traffic health. All physical-iPad acceptance is NOT RUN.
-See [architecture, authentication gate and rollback](ios-network-relay.md).
+Core and NanoMDM retain encrypted pending Relay commands and scrub terminal bodies.
+An explicit deployment gate and fleet-disabled default precede canary activation.
+No physical-iPad acceptance has been run. See the [identity, storage, rollout and
+rollback contract](ios-network-relay.md).
 
 ## Existing iOS contracts
 

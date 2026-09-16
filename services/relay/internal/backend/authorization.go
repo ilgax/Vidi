@@ -1,0 +1,63 @@
+package backend
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"time"
+
+	"relay/internal/dataplane"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Runtime enablement is evaluated from authoritative records on EVERY refresh,
+// not from stale profile observations or cached mode strings.
+func RefreshAuthorization(ctx context.Context, pool *pgxpool.Pool, auth *dataplane.MTLSAuthenticator) error {
+	rows, err := pool.Query(ctx, `SELECT i.device_id,i.authorized_generation,i.authorized_identity_id,i.authorized_fingerprint
+ FROM ios_relay_identities i JOIN devices d ON d.id=i.device_id AND d.ios_enrollment_generation=i.authorized_generation
+ JOIN ios_relay_devices r ON r.device_id=d.id JOIN mdm_inventory m ON m.device_id=d.id
+ WHERE d.platform='ios' AND d.removed_at IS NULL AND i.authorized_not_after>now()
+ AND split_part(m.payload->>'OSVersion','.',1) ~ '^[0-9]{2,3}$'
+ AND CASE WHEN split_part(m.payload->>'OSVersion','.',1) ~ '^[0-9]{2,3}$' THEN split_part(m.payload->>'OSVersion','.',1)::integer>=17 ELSE false END
+ AND (r.runtime_override='enabled' OR (r.runtime_override='inherit' AND COALESCE((SELECT value->>'fleet_enabled' FROM system_settings WHERE key='ios_relay'),'false')='true'))
+ LIMIT 50001`)
+	if err != nil {
+		return errors.New("relay authorization refresh unavailable")
+	}
+	defer rows.Close()
+	entries := []dataplane.Authorization{}
+	for rows.Next() {
+		var e dataplane.Authorization
+		if rows.Scan(&e.Device, &e.Generation, &e.Identity, &e.Fingerprint) != nil {
+			return errors.New("relay authorization snapshot invalid")
+		}
+		entries = append(entries, e)
+	}
+	if rows.Err() != nil {
+		return errors.New("relay authorization refresh unavailable")
+	}
+	return auth.Replace(entries, time.Now())
+}
+func RunAuthorization(ctx context.Context, pool *pgxpool.Pool, auth *dataplane.MTLSAuthenticator) {
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	degraded := false
+	for {
+		attempt, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err := RefreshAuthorization(attempt, pool, auth)
+		cancel()
+		if err != nil && !degraded {
+			slog.Warn("Relay authorization refresh unavailable", "service", "relay", "event_type", "relay.authorization_degraded")
+		}
+		if err == nil && degraded {
+			slog.Info("Relay authorization restored", "service", "relay", "event_type", "relay.authorization_restored")
+		}
+		degraded = err != nil
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}

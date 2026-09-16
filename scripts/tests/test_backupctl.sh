@@ -290,3 +290,22 @@ export POSTGRES_USER=fixture POSTGRES_DB=fixture NANOMDM_POSTGRES_DB=mdm POSTGRE
     fi
 )
 printf 'backupctl unit checks complete\n'
+
+# Dedicated Relay recovery secrets join only the existing encrypted backup path.
+relay_fixture_dir=$(mktemp -d)
+(
+    trap 'rm -rf -- "$relay_fixture_dir"' EXIT
+    mkdir "$relay_fixture_dir/out"
+    unset BACKUP_RELAY_CA_CERT_FILE BACKUP_RELAY_CA_KEY_FILE BACKUP_RELAY_KEYRING_FILE
+    collect_relay_recovery "$relay_fixture_dir/out"
+    printf 'fixture-ca' > "$relay_fixture_dir/ca"
+    printf 'fixture-private-key' > "$relay_fixture_dir/key"
+    printf 'fixture-keyring' > "$relay_fixture_dir/keys"
+    export BACKUP_RELAY_CA_CERT_FILE="$relay_fixture_dir/ca"
+    export BACKUP_RELAY_CA_KEY_FILE="$relay_fixture_dir/key"
+    export BACKUP_RELAY_KEYRING_FILE="$relay_fixture_dir/keys"
+    collect_relay_recovery "$relay_fixture_dir/out"
+    assert_eq "$(stat -c '%a' "$relay_fixture_dir/out/relay_keys.json")" 600
+    cmp "$relay_fixture_dir/key" "$relay_fixture_dir/out/relay_ca_key.pem" || fail 'Relay recovery changed material'
+    if (BACKUP_RELAY_KEYRING_FILE=missing collect_relay_recovery "$relay_fixture_dir/out" >/dev/null 2>&1); then fail 'partial Relay recovery accepted'; fi
+)

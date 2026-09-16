@@ -53,7 +53,7 @@ func safeIncidentEvidence(value any) any {
 		out := map[string]any{}
 		for key, item := range v {
 			lower := strings.ToLower(key)
-			if strings.Contains(lower, "credential") || strings.Contains(lower, "password") || strings.Contains(lower, "secret") || strings.Contains(lower, "challenge") || strings.Contains(lower, "authorization") || strings.Contains(lower, "private_key") || strings.Contains(lower, "api_key") || strings.Contains(lower, "certificate") || strings.Contains(lower, "p12") || (strings.Contains(lower, "token") && !strings.HasSuffix(lower, "_id")) {
+			if strings.Contains(lower, "credential") || strings.Contains(lower, "password") || strings.Contains(lower, "secret") || strings.Contains(lower, "challenge") || strings.Contains(lower, "authorization") || strings.Contains(lower, "private_key") || strings.Contains(lower, "api_key") || strings.Contains(lower, "certificate") || strings.Contains(lower, "p12") || strings.Contains(lower, "pkcs12") || strings.Contains(lower, "ciphertext") || (strings.Contains(lower, "token") && !strings.HasSuffix(lower, "_id")) {
 				continue
 			}
 			out[key] = safeIncidentEvidence(item)

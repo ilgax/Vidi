@@ -16,7 +16,7 @@ describe('Relay device permissions', () => {
     const panel = mountPanel(); await flushPromises()
     expect(panel.text()).toContain('user-disableable')
     expect(panel.text()).toContain('No Relay activity')
-    expect(panel.text()).toContain('gated pending Apple')
+    expect(panel.text()).toContain('Relay profile delivery is not configured')
     expect(panel.find('select').exists()).toBe(false)
     expect(api.get).not.toHaveBeenCalledWith('/teacher/relay/config')
   })
@@ -26,6 +26,6 @@ describe('Relay device permissions', () => {
     const save = panel.findAll('button').find(b => b.text() === 'Save device setting')!
     await save.trigger('click'); await flushPromises()
     expect(api.put).toHaveBeenCalledWith('/teacher/devices/fixture/relay', {override: 'disabled'})
-    expect(panel.text()).toContain('Canary settings do not bypass')
+    expect(panel.text()).toContain('before enabling a canary')
   })
 })

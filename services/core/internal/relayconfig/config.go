@@ -1,6 +1,5 @@
 // Package relayconfig defines the trusted iOS Relay profile contract.
-// It has no database, HTTP, or enrollment side effects. Runtime delivery remains
-// blocked pending the trusted Apple identity delivery decision.
+// It has no database, HTTP, or enrollment side effects.
 package relayconfig
 
 import (
@@ -22,9 +21,6 @@ const (
 	Endpoint                = "https://relay.umitylmz.com/.well-known/masque/udp/{target_host}/{target_port}/"
 	MaxAdditionalExclusions = 32
 	MaxExclusionBytes       = 4096
-	// DeliveryReady is deliberately a code gate, not an environment flag.
-	// See docs/ios-network-relay.md before changing it.
-	DeliveryReady = false
 )
 
 type Override string
@@ -53,9 +49,27 @@ type Config struct {
 	AdditionalExcludedDomains []string `json:"additional_excluded_domains"`
 	FleetEnabled              *bool    `json:"fleet_enabled"`
 	RelayEndpoint             string   `json:"endpoint"`
+	CertificateDays           int      `json:"certificate_days,omitempty"`
+	RenewBeforeDays           int      `json:"renew_before_days,omitempty"`
 }
 
+func (c Config) Lifetime() (int, int, error) {
+	days, renew := c.CertificateDays, c.RenewBeforeDays
+	if days == 0 {
+		days = 30
+	}
+	if renew == 0 {
+		renew = 7
+	}
+	if days < 7 || days > 90 || renew < 1 || renew > 14 || renew >= days {
+		return 0, 0, errors.New("invalid relay certificate lifetime")
+	}
+	return days, renew, nil
+}
 func (c Config) Exclusions() ([]string, error) {
+	if _, _, err := c.Lifetime(); err != nil {
+		return nil, err
+	}
 	if len(c.AdditionalExcludedDomains) > MaxAdditionalExclusions {
 		return nil, errors.New("too many relay exclusions")
 	}
@@ -135,7 +149,7 @@ type Device struct {
 	OSVersion            string
 	HasDeviceInformation bool
 	Override             Override
-	// IdentityRevision is non-secret, reserved for a verified future adapter.
+	// IdentityRevision is the non-secret fingerprint of the desired Relay certificate.
 	IdentityRevision string
 }
 

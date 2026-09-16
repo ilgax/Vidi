@@ -44,6 +44,23 @@ async def test_relay_migration_replay_and_blackbox_redaction(blackbox_db):
                     getattr(migration, step)()
 
                 await conn.run_sync(apply)
+        identity_spec = importlib.util.spec_from_file_location(
+            "relay_identity_migration",
+            Path("alembic/versions/f9c0d1e2f3a4_relay_identity.py"),
+        )
+        identity_migration = importlib.util.module_from_spec(identity_spec)
+        identity_spec.loader.exec_module(identity_migration)
+        await connection.execute(
+            "ALTER TABLE mdm_commands ADD purpose text DEFAULT '', ADD plist text DEFAULT '', ADD error_message text, ADD profile_identifier text DEFAULT ''"
+        )
+        for step in ("upgrade", "upgrade", "downgrade", "upgrade"):
+            async with engine.begin() as conn:
+
+                def apply_identity(sync, step=step):
+                    identity_migration.op = Operations(MigrationContext.configure(sync))
+                    getattr(identity_migration, step)()
+
+                await conn.run_sync(apply_identity)
         assert (
             await connection.fetchval(
                 "SELECT ios_dns_config FROM devices WHERE id=$1", device

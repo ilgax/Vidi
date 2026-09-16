@@ -5,7 +5,7 @@
     <template v-if="status">
       <p class="text-sm">{{ label(status.desired.mode) }} · {{ text.profile }}: {{ label(status.profile_state) }}</p>
       <p class="text-sm" role="status">{{ label(status.health) }}</p>
-      <p v-if="status.authentication === 'not_configured'" class="rounded bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">{{ text.gate }}</p>
+      <p v-if="status.authentication === 'not_configured'" class="rounded bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">{{ developer ? text.gate : text.readOnlyGate }}</p>
       <p class="text-xs text-slate-500">{{ text.last }}: {{ status.last_authenticated_at ? new Date(status.last_authenticated_at).toLocaleString() : text.none }}</p>
       <div v-if="developer" class="space-y-2 border-t pt-3 dark:border-slate-700">
         <label class="text-sm">{{ text.override }}<select v-model="override" class="input mt-1" :disabled="busy"><option value="inherit">{{ text.inherit }}</option><option value="enabled">{{ text.enabled }}</option><option value="disabled">{{ text.disabled }}</option></select></label>
@@ -14,6 +14,8 @@
           <form class="space-y-3 pt-3" @submit.prevent="saveConfig">
             <label class="flex gap-2"><input v-model="config.fleet_enabled" type="checkbox" :disabled="busy" />{{ text.fleetEnabled }}</label>
             <label class="block">{{ text.endpoint }}<input v-model="config.endpoint" class="input mt-1" required :disabled="busy" /></label>
+            <label class="block">{{ text.certificateDays }}<input v-model.number="config.certificate_days" class="input mt-1" type="number" min="7" max="90" required :disabled="busy" /></label>
+            <label class="block">{{ text.renewDays }}<input v-model.number="config.renew_before_days" class="input mt-1" type="number" min="1" :max="Math.min(14, (config.certificate_days ?? 30) - 1)" required :disabled="busy" /></label>
             <label class="block">{{ text.exclusions }}<textarea v-model="exclusions" class="input mt-1" rows="3" maxlength="4096" :disabled="busy" /></label>
             <p class="text-xs text-slate-500">{{ text.escape }}</p><button class="btn-secondary" :disabled="busy">{{ text.saveFleet }}</button>
           </form>
@@ -58,7 +60,7 @@ async function load() {
   try {
     const [s, a, c] = await Promise.all([api.get(`/teacher/devices/${props.deviceId}/relay`), api.get(`/teacher/devices/${props.deviceId}/network-activity`), developer.value ? api.get('/teacher/relay/config') : Promise.resolve(null)])
     if (current !== generation) return
-    status.value = s.data; override.value = s.data.desired.override; activity.value = a.data; config.value = c?.data ?? null; exclusions.value = config.value?.additional_excluded_domains.join('\n') ?? ''
+    status.value = s.data; override.value = s.data.desired.override; activity.value = a.data; config.value = c?.data ? {...c.data, certificate_days: c.data.certificate_days || 30, renew_before_days: c.data.renew_before_days || 7} : null; exclusions.value = config.value?.additional_excluded_domains.join('\n') ?? ''
   } catch { if (current === generation) error.value = true } finally { if (current === generation) busy.value = false }
 }
 async function saveOverride() { busy.value = true; error.value = false; try { await api.put(`/teacher/devices/${props.deviceId}/relay`, {override: override.value}); await load() } catch { error.value = true } finally { busy.value = false } }

@@ -59,6 +59,9 @@ func fixture(t *testing.T, auth Authenticator, idle time.Duration) (*Server, *tl
 	config.PermitPrivateDestinations = true
 	config.IdleTimeout = idle
 	config.TLS = &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+	if mtls, ok := auth.(*MTLSAuthenticator); ok {
+		config.TLS = mtls.TLSConfig(config.TLS.Certificates[0])
+	}
 	tracker := activity.New(64, 256, 1)
 	server, err := New(config, auth, policycache.New(nil), tracker)
 	if err != nil {
@@ -101,7 +104,7 @@ func TestTCPForwardingAndCancellation(t *testing.T) {
 					_, _ = io.Copy(c, c)
 				}
 			}()
-			s, tlsConfig, relay, tracker := fixture(t, testAuth{}, time.Second)
+			s, tlsConfig, relay, tracker := authenticatedFixture(t, time.Second)
 			conn, err := quic.DialAddr(t.Context(), relay, tlsConfig, &quic.Config{EnableDatagrams: true})
 			if err != nil {
 				t.Fatal(err)
@@ -168,7 +171,7 @@ func TestUDPForwardingAndIdleCleanup(t *testing.T) {
 					_, _ = echo.WriteToUDP(buf[:n], peer)
 				}
 			}()
-			s, tlsConfig, relay, _ := fixture(t, testAuth{}, 200*time.Millisecond)
+			s, tlsConfig, relay, _ := authenticatedFixture(t, 200*time.Millisecond)
 			client := &masque.Transport{TLSClientConfig: tlsConfig}
 			request, err := masque.NewRequest(t.Context(), uritemplate.MustNew("https://"+relay+"/.well-known/masque/udp/{target_host}/{target_port}/"), echo.LocalAddr().String())
 			if err != nil {

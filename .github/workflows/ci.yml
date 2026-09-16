@@ -98,6 +98,8 @@ jobs:
           filters: |
             core:
               - 'services/core/**'
+              - 'services/mdm/**'
+              - 'scripts/tests/relay-nanomdm.sh'
               - 'services/relay/**'
               - 'services/dns/**'
               - 'deploy/relay.compose.yml'
@@ -115,6 +117,7 @@ jobs:
               - '.golangci.yml'
             mdm:
               - 'services/mdm/**'
+              - 'services/core/relaysecure/**'
             admin:
               - 'services/admin/**'
               - 'services/core/**'
@@ -172,6 +175,7 @@ jobs:
               - 'deploy/systemd/vidi-runner-maintenance.*'
               - 'scripts/tests/test_runner_maintenance.py'
               - 'services/mdm/**'
+              - 'services/core/relaysecure/**'
               - 'services/mdm/init-db.sh'
               - 'services/proxy/**'
               - 'scripts/tests/deploy-rollback-rehearsal.sh'
@@ -333,7 +337,12 @@ jobs:
           go-version-file: services/core/go.mod
       - name: Test Core
         run: go test ./...
-      - name: Verify gated Relay contracts
+      - name: Verify encrypted NanoMDM Relay storage
+        working-directory: .
+        env:
+          VIDI_RELAY_NANOMDM_TEST_DSN: postgres://vidi_test:vidi_test_password@127.0.0.1:${{ job.services.incident-postgres.ports['5432'] }}/vidi_test?sslmode=disable
+        run: bash scripts/tests/relay-nanomdm.sh
+      - name: Verify Relay contracts
         env:
           VIDI_TEST_POSTGRES_URL: postgres://vidi_test:vidi_test_password@127.0.0.1:${{ job.services.incident-postgres.ports['5432'] }}/vidi_test?sslmode=disable
         working-directory: services/relay
@@ -348,6 +357,7 @@ jobs:
           VIDI_TEST_POSTGRES_URL: postgres://vidi_test:vidi_test_password@127.0.0.1:${{ job.services.incident-postgres.ports['5432'] }}/vidi_test?sslmode=disable
         run: |
           python3 ../../scripts/tests/operations-health-projection.py "$VIDI_TEST_OPERATIONS_HEALTH_REPORT"
+          go test -race -tags=integration ./internal/api -run '^TestRelay' -count=1
           go test -tags=integration ./internal/api -run '^Test(RelayPostgres|IOSDNSPostgres|OverviewUsagePostgres|IncidentsPostgres|VPNRecoveryPostgresLifecycle|VPNResilienceIncidentsPostgres|RemovalEntryPointsUseIncidentLifecyclePostgres|AppAccessPostgres|OwnershipGate|QueuedWebsocketPayload|TeacherDeviceListEnrichesIOS|TransferredAccessIncidents)' -count=1
           go test -tags=integration ./internal/db -run '^Test(IOSComplianceMigration|NativeRetirementMigration|BackgroundWorkMigration)Postgres$' -count=1
       - name: Vet Core
@@ -754,7 +764,7 @@ jobs:
       - name: Build MDM
         uses: docker/build-push-action@v7
         with:
-          context: services/mdm
+          context: .
           file: services/mdm/Dockerfile
           push: false
           load: true
