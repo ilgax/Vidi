@@ -2,3 +2,6 @@
 scripts/backupctl text eol=lf
 # Unified-diff context starts with a space before the original Go tabs.
 services/mdm/pool.patch text eol=lf whitespace=-space-before-tab
+
+# Relay patch context also includes blank lines prefixed by the diff marker.
+services/mdm/relay.patch text eol=lf whitespace=-space-before-tab,-blank-at-eol

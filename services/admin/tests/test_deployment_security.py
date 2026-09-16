@@ -373,7 +373,8 @@ def test_nanomdm_uses_separate_initialized_database():
     )
 
     assert "NANOMDM_POSTGRES_DB" in mdm_init
-    assert "    build: ./services/mdm" in mdm_init
+    assert "      context: ." in mdm_init
+    assert "      dockerfile: services/mdm/Dockerfile" in mdm_init
     assert "service_completed_successfully" in mdm
     assert "dbname=${NANOMDM_POSTGRES_DB:-nanomdm}" in mdm
     assert "user=${NANOMDM_POSTGRES_USER:-nanomdm}" in mdm
@@ -579,7 +580,7 @@ def test_proxy_routes_teacher_apis_to_their_owning_services():
     proxy = render_proxy()
 
     core_routes = proxy.split(
-        "location ~ ^/api/teacher/(devices|overview|blocks|app-blocking|access-requests|categories|incidents|system-incidents|alerts|maintenance|android-update-policy)(?:/|$)",
+        "location ~ ^/api/teacher/(devices|overview|blocks|app-blocking|access-requests|categories|incidents|system-incidents|alerts|maintenance|relay|android-update-policy)(?:/|$)",
         1,
     )[1].split("}", 1)[0]
     admin_routes = proxy.split("location /api/teacher", 1)[1].split("}", 1)[0]

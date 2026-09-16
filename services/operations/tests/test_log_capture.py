@@ -171,3 +171,14 @@ def test_adapter_can_capture_logs_during_interrupted_maintenance_without_mutatio
     assert result["data"]["entries"][0]["severity"] == "info"
     assert len(runner.commands) == 1 and "logs" in runner.commands[0]
     assert adapter.maintenance.owner.read_text() == "pending-maintenance\n"
+
+
+def test_relay_is_optional_log_source_not_required_host_service():
+    from vidi_ops.contracts import SERVICES
+    from vidi_ops.log_capture import validate_query
+
+    assert "relay" not in SERVICES
+    query = validate_query(
+        {"service": "relay", "since": 100, "until": 200}, "production"
+    )
+    assert query["service"] == "relay"

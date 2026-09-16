@@ -182,7 +182,7 @@ def test_tagged_production_deployment_remains_enabled():
     assert "context: ./services/admin" in release_matrix
     assert "context: ./services/core" in release_matrix
     assert "context: ./services/dns" in release_matrix
-    assert "context: ./services/mdm" in release_matrix
+    assert "name: mdm, path: services/mdm, context: ." in release_matrix
     assert "context: ." in release_matrix
     assert "context: ./scripts" in release_matrix
 

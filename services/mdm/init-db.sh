@@ -140,3 +140,10 @@ CREATE OR REPLACE VIEW vidi_app_compliance_queue AS
 -- END COMPLIANCE RESULT CLOCK
 SELECT format('GRANT SELECT ON vidi_app_compliance_queue TO %I', :'reader_role') \gexec
 SQL
+
+# Additive, replay-safe hook; encrypted Relay commands require this image/schema.
+psql --dbname="$database" --set=ON_ERROR_STOP=1 --file=/usr/local/share/nanomdm/relay-storage.sql
+psql --dbname="$database" --set=ON_ERROR_STOP=1 --set=reader_role="$reader_role" <<'SQL'
+SELECT format('GRANT SELECT ON vidi_relay_queue TO %I', :'reader_role') \gexec
+SELECT format('GRANT EXECUTE ON FUNCTION vidi_cancel_relay_command(text,text) TO %I', :'reader_role') \gexec
+SQL

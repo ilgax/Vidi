@@ -2,6 +2,24 @@
 
 Stable identifiers are retained for code and regression-test references. Feature guides provide operational detail.
 
+## Network Relay v1 (dedicated identity, canary-first)
+
+Relay is a separate trusted managed profile, `com.vidi.ios.relay`. Its dedicated
+PKCS#12 client identity and Relay payload share the same profile. Bootstrap MDM,
+bootstrap identity and iDNS v2 stay unchanged. iOS 17–25 is weaker/user-disableable;
+26+ emits strict keys. Unknown OS waits for DeviceInformation.
+
+H3 TCP CONNECT and MASQUE CONNECT-UDP use maintained Go libraries. H2 is deferred.
+UDP/443 must work. Policy shares DNS's canonical evaluator; Network Activity uses
+Relay aggregates without adding DNS queries. No TLS/content inspection occurs.
+
+Core and NanoMDM retain encrypted pending Relay commands and scrub terminal bodies.
+An explicit deployment gate and fleet-disabled default precede canary activation.
+No physical-iPad acceptance has been run. See the [identity, storage, rollout and
+rollback contract](ios-network-relay.md).
+
+## Existing iOS contracts
+
 V2: NanoMDM receives expanded secrets; webhook verification accepts upstream Base64 HMAC.
 
 V3: NanoMDM proxy certificate header uses URL-escaped PEM.

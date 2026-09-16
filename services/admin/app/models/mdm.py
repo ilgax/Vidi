@@ -28,6 +28,8 @@ from app.database import Base
 
 class MdmCommand(Base):
     __tablename__ = "mdm_commands"
+    relay_desired_hash: Mapped[str | None] = mapped_column(Text)
+    relay_identity_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4

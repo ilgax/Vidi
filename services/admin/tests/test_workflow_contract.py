@@ -119,18 +119,31 @@ class WorkflowContractTests(TestCase):
         dns = _section(CI, "            dns:\n", "            mdm:\n")
 
         self.assertIn("services/core/**", core)
-        self.assertNotIn("services/dns/**", core)
-        self.assertNotIn("services/mdm/**", core)
+        self.assertIn(
+            "services/dns/**", core
+        )  # Relay imports the canonical DNS policy package
+        self.assertIn("services/mdm/**", core)  # shared encrypted command contract
         self.assertIn("services/dns/**", dns)
         self.assertNotIn("services/core/**", dns)
         self.assertNotIn("services/mdm/**", dns)
 
-    def test_race_suites_are_full_verification_only_in_ci_and_mandatory_in_release(
+    def test_core_dns_race_suites_are_full_only_and_relay_contract_always_runs(
         self,
     ):
         self.assertIn("Race test Core for full verification", CI)
         self.assertIn("Race test DNS for full verification", CI)
-        self.assertEqual(CI.count("go test -race ./..."), 2)
+        self.assertEqual(CI.count("go test -race ./..."), 3)
+        relay = _section(
+            CI,
+            "      - name: Verify Relay contracts\n",
+            "      - name: Test incident transactions and authorization\n",
+        )
+        self.assertIn("working-directory: services/relay", relay)
+        self.assertIn("go test -race ./...", relay)
+        self.assertNotIn("if:", relay)
+        self.assertIn("test_relay_contract.py", relay)
+        core_filter = _section(CI, "            core:\n", "            dns:\n")
+        self.assertIn("services/relay/**", core_filter)
         for job in ("core-test", "dns-test"):
             section = _section(CI, f"  {job}:\n")
             self.assertIn("needs.changes.outputs.full == 'true'", section)
@@ -261,7 +274,9 @@ class WorkflowContractTests(TestCase):
         self.assertIn("scripts/tests/deploy-rollback-rehearsal.sh", operations)
         self.assertIn("scripts/tests/initial-database-rehearsal.py", operations)
         operations_check = _section(CI, "  operations-check:\n", "  backup-check:\n")
-        self.assertIn("python scripts/tests/initial-database-rehearsal.py", operations_check)
+        self.assertIn(
+            "python scripts/tests/initial-database-rehearsal.py", operations_check
+        )
 
         backup_check = _section(CI, "  backup-check:\n", "  backup-lint:\n")
         self.assertIn("scripts/tests/backup-compose.yml up --build", backup_check)
@@ -306,7 +321,7 @@ class WorkflowContractTests(TestCase):
                 self.assertIn("Linux", line)
                 self.assertIn("X64", line)
 
-        checkout_ref = 'ref: ${{ github.event.pull_request.head.sha || github.sha }}'
+        checkout_ref = "ref: ${{ github.event.pull_request.head.sha || github.sha }}"
         expected_runners = {
             "changes": "vidi-light",
             "core-test": "vidi-medium",
@@ -346,8 +361,14 @@ class WorkflowContractTests(TestCase):
             self.assertIn("ubuntu-latest", section)
             self.assertIn("self-hosted", section)
 
-        self.assertIn("ANDROID_HOME: ${{ vars.CI_RUNNER_MODE == 'github' && '/usr/local/lib/android/sdk' || '/opt/android-sdk' }}", RELEASE)
-        self.assertIn("ANDROID_SDK_ROOT: ${{ vars.CI_RUNNER_MODE == 'github' && '/usr/local/lib/android/sdk' || '/opt/android-sdk' }}", RELEASE)
+        self.assertIn(
+            "ANDROID_HOME: ${{ vars.CI_RUNNER_MODE == 'github' && '/usr/local/lib/android/sdk' || '/opt/android-sdk' }}",
+            RELEASE,
+        )
+        self.assertIn(
+            "ANDROID_SDK_ROOT: ${{ vars.CI_RUNNER_MODE == 'github' && '/usr/local/lib/android/sdk' || '/opt/android-sdk' }}",
+            RELEASE,
+        )
         self.assertIn("Prepare Firebase Android config for an untrusted PR", CI)
         self.assertIn("if: ${{ github.event_name != 'pull_request_target' }}", CI)
 
