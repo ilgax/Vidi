@@ -40,12 +40,25 @@ func newRelayFixture(t *testing.T) incidentFixture {
 	require.NoError(t, err)
 	_, err = f.pool.Exec(f.ctx, `ALTER TABLE repair_jobs ADD result text, ADD completed_at timestamptz`)
 	require.NoError(t, err)
+	_, err = f.pool.Exec(f.ctx, `ALTER TABLE mdm_profiles ADD desired_revision bigint NOT NULL DEFAULT 0, ADD display_name text, ADD observed_payload_version bigint, ADD last_profile_list_at timestamptz, ADD removed_at timestamptz, ADD PRIMARY KEY(device_id,identifier);
+ ALTER TABLE enrollment_tokens ADD id uuid DEFAULT gen_random_uuid();
+ ALTER TABLE devices ADD enrolled_at timestamptz DEFAULT now();
+ ALTER TABLE audit_events ADD details jsonb,ADD created_at timestamptz;
+ UPDATE devices SET ios_enrollment_generation=gen_random_uuid(),management_ready_at=now();`)
+	require.NoError(t, err)
+	ddl, err = os.ReadFile("../db/ios_profile_integrity.sql")
+	require.NoError(t, err)
+	_, err = f.pool.Exec(f.ctx, string(ddl))
+	require.NoError(t, err)
+	_, err = f.pool.Exec(f.ctx, `CREATE FUNCTION fixture_profile_epoch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN SELECT ios_enrollment_generation INTO NEW.generation FROM devices WHERE id=NEW.device_id; RETURN NEW; END $$;
+ CREATE TRIGGER fixture_profile_epoch BEFORE INSERT ON mdm_profile_list_inventory FOR EACH ROW EXECUTE FUNCTION fixture_profile_epoch();`)
+	require.NoError(t, err)
 	return f
 }
 func TestRelayPostgresReconcileRuntimeAndOwnership(t *testing.T) {
 	f := newRelayFixture(t)
 	var err error
-	_, err = f.pool.Exec(f.ctx, `WITH inventory AS (INSERT INTO mdm_inventory VALUES($1,'{"OSVersion":"18.6"}',now())) INSERT INTO mdm_profile_list_inventory VALUES($1,now())`, f.device)
+	_, err = f.pool.Exec(f.ctx, `WITH inventory AS (INSERT INTO mdm_inventory VALUES($1,'{"OSVersion":"18.6"}',now())) INSERT INTO mdm_profile_list_inventory(device_id,captured_at) VALUES($1,now())`, f.device)
 	require.NoError(t, err)
 	s, err := loadRelayStatus(f.ctx, f.pool, f.device)
 	require.NoError(t, err)
@@ -59,7 +72,7 @@ func TestRelayPostgresReconcileRuntimeAndOwnership(t *testing.T) {
 	require.Equal(t, "authentication_not_configured", s.Health)
 	old := s.Desired.PayloadUUID()
 	require.Equal(t, 0, f.count(t, "SELECT count(*) FROM mdm_commands"))
-	_, err = f.pool.Exec(f.ctx, `WITH inventory AS (UPDATE mdm_inventory SET payload='{"OSVersion":"26.0"}') INSERT INTO mdm_profiles VALUES($1,$2,true,$2,$3,now())`, f.device, relayconfig.Identifier, old)
+	_, err = f.pool.Exec(f.ctx, `WITH inventory AS (UPDATE mdm_inventory SET payload='{"OSVersion":"26.0"}') INSERT INTO mdm_profiles(device_id,identifier,installed,observed_payload_identifier,observed_payload_uuid,installed_at) VALUES($1,$2,true,$2,$3,now())`, f.device, relayconfig.Identifier, old)
 	require.NoError(t, err)
 	require.NoError(t, reconcileRelayDevice(f.ctx, f.device))
 	s, err = loadRelayStatus(f.ctx, f.pool, f.device)

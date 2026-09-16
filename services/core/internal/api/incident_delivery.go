@@ -82,6 +82,16 @@ func dispatchIncidentPushes(ctx context.Context, send incidentPushSender) error 
 			if !found {
 				return nil
 			}
+			if kind == bootstrapProfileIncident {
+				var removed bool
+				if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM incidents i JOIN devices d ON d.id=i.device_id WHERE i.id=$1 AND d.removed_at IS NOT NULL)`, id).Scan(&removed); err != nil {
+					return err
+				}
+				if removed {
+					_, err := tx.Exec(ctx, `UPDATE incident_deliveries SET completed_at=now() WHERE id=$1`, delivery)
+					return err
+				}
+			}
 			if audience == "teacher" {
 				if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))", "vidi-teacher-ownership:"+user.String()); err != nil {
 					return err
@@ -141,6 +151,14 @@ func dispatchIncidentPushes(ctx context.Context, send incidentPushSender) error 
 				title, body := incidentPushText(locale, audience)
 				if kind == iosComplianceIncident && audience == "teacher" {
 					title, body = remediationPushText(locale)
+				}
+				if kind == bootstrapProfileIncident && audience == "teacher" {
+					title = "Vidi enrollment profile changed"
+					body = "Vidi detected a change to the expected enrollment profile on this device. Manual review or re-enrollment may be required."
+					if locale == "tr" {
+						title = "Vidi kayıt profili değişti"
+						body = "Vidi bu cihazın beklenen kayıt profilinde bir değişiklik algıladı. Elle inceleme veya yeniden kayıt gerekebilir."
+					}
 				}
 				url := path + "?incident=" + id.String()
 				if kind == "app_access_request" {

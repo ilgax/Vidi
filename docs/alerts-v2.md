@@ -231,3 +231,16 @@ check without changing current app incidents or the independent hourly slot.
 Source sequence and observation ordering survive retries and pruning. The
 additive observation-time migration and the mandatory drained UTC NanoMDM
 view upgrade are documented in the linked rollout guide.
+
+## iOS profile integrity
+
+`ios_managed_profile_drift` records fresh missing/outdated evidence without initial
+Attention or teacher push. A new positive ProfileList at >=10 minutes permits
+Warning; a new positive ProfileList at >=1 hour permits Attention. Stale/offline
+periods alone never escalate or recover an episode. Matching fresh evidence resolves it.
+
+`ios_bootstrap_profile_changed` uses immediate Attention and one push per durable
+episode: “Vidi enrollment profile changed.” It asserts no intent and never creates
+Critical solely for manifest drift. Bootstrap is observation-only. Confirmed
+CheckOut retains `mdm_removed` Critical; it closes integrity incidents and suppresses
+queued bootstrap push delivery. [Evidence limits, rollout and canary](ios-profile-integrity.md).

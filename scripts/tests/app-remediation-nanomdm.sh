@@ -13,7 +13,7 @@ git -C "$remediation_source" checkout -q --detach FETCH_HEAD
 test "$(git -C "$remediation_source" rev-parse HEAD)" = "$remediation_commit"
 git -C "$remediation_source" apply "$remediation_repo/services/mdm/pool.patch" "$remediation_repo/services/mdm/relay.patch"
 git -C "$remediation_source" apply "$remediation_repo/services/mdm/app-remediation.patch"
-cp "$remediation_repo"/services/mdm/vidi_pool*.go "$remediation_repo"/services/mdm/vidi_relay.go "$remediation_repo"/services/mdm/vidi_app_remediation*.go "$remediation_source/storage/pgsql/"
+cp "$remediation_repo"/services/mdm/vidi_pool*.go "$remediation_repo"/services/mdm/vidi_relay.go "$remediation_repo"/services/mdm/vidi_app_remediation*.go "$remediation_repo"/services/mdm/vidi_profile_repair*.go "$remediation_source/storage/pgsql/"
 cp "$remediation_repo"/services/mdm/vidi_relay_identity*.go "$remediation_source/http/mdm/"
 cp -R "$remediation_repo/services/core/relaysecure" "$remediation_source/storage/pgsql/relaysecure"
 for module in CRYPTO NET SYS TERM TEXT; do
@@ -21,4 +21,4 @@ for module in CRYPTO NET SYS TERM TEXT; do
     test -n "$version"
     go -C "$remediation_source" get "golang.org/x/${module,,}@${version}"
 done
-go -C "$remediation_source" test -race ./storage/pgsql -run '^TestVidiAppRemediation' -count=1
+go -C "$remediation_source" test -race ./storage/pgsql -run '^TestVidi(AppRemediation|ProfileRepair)' -count=1

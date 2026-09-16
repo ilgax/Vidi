@@ -512,22 +512,7 @@
 
         <IOSCompliancePanel :key="device.id" :device-id="device.id" />
 
-        <div class="space-y-2">
-          <p class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('device_detail.ios.profiles_title') }}</p>
-          <div v-if="!iosInfo?.profiles?.length" class="text-sm text-slate-500 dark:text-slate-400 italic">
-            {{ $t('device_detail.ios.profiles_none') }}
-          </div>
-          <div v-else class="flex flex-wrap gap-2">
-            <span
-              v-for="profile in (iosInfo?.profiles ?? [])"
-              :key="profile.identifier"
-              class="rounded-md border px-3 py-1.5 text-xs font-semibold"
-              :class="iosProfileBadge(profile.state)"
-            >
-              {{ profile.display_name }} · {{ $t(`device_detail.ios.profile_states.${profile.state}`, profile.state) }}
-            </span>
-          </div>
-        </div>
+        <IOSProfileIntegrityPanel :key="device.id" :device-id="device.id" />
 
         <div class="flex flex-wrap gap-2">
           <button class="btn-secondary" :disabled="iosWorking" @click="refreshIOSStatus">
@@ -535,9 +520,6 @@
           </button>
           <button class="btn-secondary" :disabled="iosAppsWorking" @click="refreshIOSApps">
             {{ iosAppsWorking ? $t('device_detail.ios.working') : $t('device_detail.ios.refresh_apps') }}
-          </button>
-          <button class="btn-secondary" :disabled="iosReconciling" @click="reconcileIOSProfiles">
-            {{ iosReconciling ? $t('device_detail.ios.working') : $t('device_detail.ios.reconcile') }}
           </button>
         </div>
 
@@ -685,6 +667,7 @@ import { useWsStore } from '../stores/ws'
 import { useAuthStore } from '../stores/auth'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
+import IOSProfileIntegrityPanel from '../components/IOSProfileIntegrityPanel.vue'
 import IOSCompliancePanel from '../components/IOSCompliancePanel.vue'
 import { iosBatteryPercentage } from '../iosFormatting'
 import { deviceDisplayName } from '../deviceDisplay'
@@ -1072,16 +1055,6 @@ const iosMdmLabel = computed(() => {
   return t('device_detail.ios.states.enrolled')
 })
 
-function iosProfileBadge(state: string): string {
-  const map: Record<string, string> = {
-    current: 'badge-green',
-    missing: 'badge-red',
-    outdated: 'badge-yellow',
-    unknown: 'badge-gray',
-  }
-  return map[state] ?? 'badge-gray'
-}
-
 const iosBatteryLabel = computed(() => {
   const level = device.value?.ios?.battery_level
   const percentage = iosBatteryPercentage(level)
@@ -1097,7 +1070,6 @@ const iosStorageLabel = computed(() => {
 
 const iosWorking = ref(false)
 const iosAppsWorking = ref(false)
-const iosReconciling = ref(false)
 const iosApps = ref<IOSApp[]>([])
 const iosAppsLoading = ref(false)
 const iosAppsVisible = ref(false)
@@ -1123,19 +1095,6 @@ async function refreshIOSApps() {
     toast.add(t('device_detail.ios.err_action'))
   } finally {
     iosAppsWorking.value = false
-  }
-}
-
-async function reconcileIOSProfiles() {
-  iosReconciling.value = true
-  try {
-    const { data } = await api.post(`/teacher/devices/${id}/ios/reconcile`)
-    if (device.value?.ios) device.value.ios.profiles = data.data as IOSProfile[]
-    toast.add(t('device_detail.ios.reconcile_done'), 'success')
-  } catch {
-    toast.add(t('device_detail.ios.err_action'))
-  } finally {
-    iosReconciling.value = false
   }
 }
 

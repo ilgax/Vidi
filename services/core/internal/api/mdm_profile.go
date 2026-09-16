@@ -11,6 +11,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"encoding/xml"
 	"fmt"
@@ -235,6 +236,27 @@ func HandleMdmProfile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		RecordBlackbox(ctx, preDeviceID, "enrollment", "profile.signed", "info", map[string]any{"enrollment_token_id": tokenID.String()})
+	}
+
+	manifest, manifestErr := generatedBootstrapManifest([]byte(profileXML), profileBody, profileSigningRequired())
+	if manifestErr != nil {
+		http.Error(w, "profile expectation unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	metadata, _ := json.Marshal(manifest)
+	// Freeze the exact manifest served on the first successful download. A signing
+	// rotation during retries cannot silently rewrite the enrollment expectation.
+	var stored []byte
+	if err := db.Pool.QueryRow(ctx, `UPDATE enrollment_tokens SET ios_bootstrap_manifest=COALESCE(ios_bootstrap_manifest,$2::jsonb) WHERE id=$1 AND used_at IS NULL RETURNING ios_bootstrap_manifest`, tokenID, metadata).Scan(&stored); err != nil {
+		http.Error(w, "profile expectation unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var previous profileManifest
+	decodeErr := json.Unmarshal(stored, &previous)
+	previousMetadata, _ := json.Marshal(previous)
+	if decodeErr != nil || !bytes.Equal(previousMetadata, metadata) {
+		http.Error(w, "enrollment profile manifest changed; create a new enrollment token", http.StatusConflict)
+		return
 	}
 
 	slog.Info("profile response prepared", "service", "core", "event_type", "profile.prepared", "enrollment_token_id", tokenID, "student_id", studentID, "device_id", preDeviceID)

@@ -184,12 +184,15 @@ func reconcileRepairJob(ctx context.Context, deviceID uuid.UUID) error {
 
 	missing := 0
 	for _, desired := range desiredProfiles() {
+		if desired.Ownership == "bootstrap" {
+			continue
+		}
 		state, err := desiredRepairState(ctx, deviceID, desired)
 		if err != nil {
 			_ = updateRepairJob(ctx, jobID, RepairStatusError, "state check failed")
 			return err
 		}
-		if state == profileStateMissing || state == profileStateOutdated || (desired.Resolve != nil && state != profileStateCurrent) {
+		if state == profileStateMissing || state == profileStateOutdated || (desired.Resolve != nil && state != profileStateCurrent && state != "intentionally_absent") {
 			missing++
 		}
 	}
@@ -204,6 +207,9 @@ func reconcileRepairJob(ctx context.Context, deviceID uuid.UUID) error {
 		return err
 	}
 	for _, desired := range desiredProfiles() {
+		if desired.Ownership == "bootstrap" {
+			continue
+		}
 		state, err := desiredRepairState(ctx, deviceID, desired)
 		if err != nil {
 			return err

@@ -262,6 +262,14 @@ func mockAckPool(deviceID uuid.UUID, commandUUID string, purpose string) *MockDB
 	mock := &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
 			switch {
+			case strings.Contains(sql, "SELECT ios_enrollment_generation"):
+				return &MockRow{ScanFunc: func(dest ...any) error { *dest[0].(*uuid.UUID) = deviceID; *dest[2].(*bool) = true; return nil }}
+			case strings.Contains(sql, "SELECT profile_generation"):
+				return &MockRow{ScanFunc: func(dest ...any) error {
+					*dest[0].(**uuid.UUID) = &deviceID
+					*dest[2].(*string) = CommandStatePending
+					return nil
+				}}
 			case strings.Contains(sql, "FROM mdm_commands WHERE command_uuid"):
 				return &MockRow{ScanFunc: func(dest ...any) error {
 					row := trackCommandRow(deviceID, commandUUID, purpose)
@@ -294,7 +302,7 @@ func TestHandleAcknowledge_AcknowledgedCompletesCommand(t *testing.T) {
 	deviceID := uuid.New()
 	commandUUID := uuid.New().String()
 	old := db.Pool
-	db.Pool = mockAckPool(deviceID, commandUUID, CommandPurposeProfileList)
+	db.Pool = mockAckPool(deviceID, commandUUID, CommandPurposeInstallProfile)
 	defer func() { db.Pool = old }()
 
 	updated := false
@@ -530,7 +538,7 @@ func TestHandleAcknowledge_NullErrorMessage_ProcessedAsAcknowledged(t *testing.T
 	var completedAtArg any
 	var acknowledgedAtArg any
 
-	mock := mockAckPool(deviceID, commandUUID, CommandPurposeProfileList)
+	mock := mockAckPool(deviceID, commandUUID, CommandPurposeInstallProfile)
 	mock.ExecFunc = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 		if strings.Contains(sql, "UPDATE mdm_commands") && len(args) > 0 && args[0] == CommandStateAcked {
 			updated = true
@@ -581,7 +589,7 @@ func TestHandleAcknowledge_NullErrorMessage_ErrorAndNotNowStillHandled(t *testin
 		t.Run(tc.name, func(t *testing.T) {
 			deviceID := uuid.New()
 			commandUUID := uuid.New().String()
-			mock := mockAckPool(deviceID, commandUUID, CommandPurposeProfileList)
+			mock := mockAckPool(deviceID, commandUUID, CommandPurposeInstallProfile)
 			gotState := ""
 			var gotMessage string
 			mock.ExecFunc = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
@@ -765,7 +773,7 @@ func TestHandleAcknowledge_DeviceInformationPersistsInventory(t *testing.T) {
 	assert.True(t, upserted, "DeviceInformation ack must persist inventory")
 }
 
-func TestHandleAcknowledge_ProfileListPersistsAndReconciles(t *testing.T) {
+func TestProfileListPersistencePreservesDisplayMetadata(t *testing.T) {
 	deviceID := uuid.New()
 	commandUUID := uuid.New().String()
 
@@ -790,7 +798,7 @@ func TestHandleAcknowledge_ProfileListPersistsAndReconciles(t *testing.T) {
 	db.Pool = mock
 	defer func() { db.Pool = pool }()
 
-	require.NoError(t, ackFollowUp(context.Background(), trackCommandRow(deviceID, commandUUID, CommandPurposeProfileList), report))
+	require.NoError(t, persistProfilesFromReport(context.Background(), deviceID, report.ProfileList))
 	assert.True(t, profileUpsert)
 	assert.Equal(t, "example.com.profile", displayName)
 }

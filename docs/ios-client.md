@@ -319,3 +319,12 @@ Deployment configuration used by the iOS client:
 - `NANOMDM_WEBHOOK_KEY` — webhook HMAC shared secret (fail-closed).
 - `FIX_ISSUE_PUBLIC_BASE` (optional) — public HTTPS panel origin for developer
   DNS diagnostics; Compose defaults it from `PANEL_DOMAIN`.
+
+## Profile integrity (1.5)
+
+[Profile integrity](ios-profile-integrity.md) extends the desired-profile registry
+with observation-only bootstrap manifests and trusted managed-profile repair.
+Fresh acknowledged ProfileList is the positive authority; stale/offline means
+unknown. Bootstrap cannot be repaired remotely. The developer repair rollout
+starts disabled; teachers can repair eligible managed drift only when enabled.
+See the linked document for evidence limits and the unexecuted physical-iPad canary.
