@@ -11,6 +11,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
+
 from app.database import Base
 
 IOSBootstrapProfileExpectation = Table(
