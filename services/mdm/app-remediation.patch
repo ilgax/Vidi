@@ -1,0 +1,16 @@
+diff --git a/storage/pgsql/queue.go b/storage/pgsql/queue.go
+--- a/storage/pgsql/queue.go
++++ b/storage/pgsql/queue.go
+@@ -192,7 +192,11 @@ func (s *PgSQLStorage) RetrieveNextCommand(r *mdm.Request, skipNotNow bool) (*mdm.Command, error) {
+ 		}
+ 		return nil, err
+ 	}
+-	return vidiRelayOpen(command, r.ID)
++	command, err = vidiRelayOpen(command, r.ID)
++	if err != nil {
++		return nil, err
++	}
++	return s.vidiAppRemediationDelivery(r, command)
+ }
+ 
+ func (s *PgSQLStorage) ClearQueue(r *mdm.Request) error {

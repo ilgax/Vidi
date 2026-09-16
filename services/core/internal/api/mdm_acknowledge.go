@@ -120,6 +120,9 @@ func handleAcknowledge(ctx context.Context, payload []byte, enrollmentID string)
 		return fmt.Errorf("command status mismatch between webhook and report")
 	}
 	slog.Info("MDM command report received", "service", "core", "event_type", "mdm.command_report", "device_id", cmd.DeviceID, "command_uuid", cmd.CommandUUID, "request_type", cmd.RequestType, "status", status)
+	if cmd.Purpose == remediationPurpose {
+		return acceptRemediationReport(ctx, cmd, report)
+	}
 	if cmd.Purpose == CommandPurposeIOSAppCompliance {
 		return acceptComplianceReport(ctx, cmd, report)
 	}
@@ -198,6 +201,16 @@ func parseCommandReport(rawBase64 string) (commandReport, error) {
 	_, report.QueryResponsesPresent = root["QueryResponses"]
 	_, report.ProfileListPresent = root["ProfileList"]
 	_, report.InstalledAppsPresent = root["InstalledApplicationList"]
+	if apps, ok := root["InstalledApplicationList"].([]any); ok {
+		for i, item := range apps {
+			if i >= len(report.InstalledApps) {
+				break
+			}
+			if app, ok := item.(map[string]any); ok {
+				_, report.InstalledApps[i].InstallingKnown = app["Installing"].(bool)
+			}
+		}
+	}
 	if report.Status == "" {
 		return report, fmt.Errorf("command report missing Status")
 	}
@@ -241,6 +254,11 @@ func validateCommandReport(requestType string, report commandReport) error {
 
 // commandReport is the parsed structure of a device command-result plist.
 type commandReport struct {
+	Identifier  string `plist:"Identifier"`
+	State       string `plist:"State"`
+	ManagedApps map[string]struct {
+		Status string `plist:"Status"`
+	} `plist:"ManagedApplicationList"`
 	EnrollmentID          string
 	UDID                  string
 	CommandUUID           string
@@ -269,11 +287,16 @@ type reportedProfile struct {
 }
 
 type reportedApp struct {
-	Installing   bool   `plist:"Installing"`
-	Identifier   string `plist:"Identifier"`
-	Name         string `plist:"Name"`
-	ShortVersion string `plist:"ShortVersion"`
-	Version      string `plist:"Version"`
+	InstallingKnown       bool   `plist:"-"`
+	AppStoreVendable      *bool  `plist:"AppStoreVendable"`
+	DistributorIdentifier string `plist:"DistributorIdentifier"`
+	AdHocCodeSigned       bool   `plist:"AdHocCodeSigned"`
+	BetaApp               bool   `plist:"BetaApp"`
+	Installing            bool   `plist:"Installing"`
+	Identifier            string `plist:"Identifier"`
+	Name                  string `plist:"Name"`
+	ShortVersion          string `plist:"ShortVersion"`
+	Version               string `plist:"Version"`
 }
 
 func plistUnmarshal(raw []byte, out any) error {
@@ -331,7 +354,7 @@ func ackFollowUpWithDB(ctx context.Context, pool db.DB, cmd mdmCommandRow, repor
 // ackFollowUp persists whatever inventory the acknowledged command produced
 // and then re-evaluates the device's installed-profile state.
 func ackFollowUp(ctx context.Context, cmd mdmCommandRow, report commandReport) error {
-	if cmd.Purpose == CommandPurposeIOSAppCompliance {
+	if cmd.Purpose == CommandPurposeIOSAppCompliance || cmd.Purpose == remediationPurpose {
 		return fmt.Errorf("compliance evidence requires durable source processing")
 	}
 	switch cmd.RequestType {

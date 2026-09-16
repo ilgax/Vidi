@@ -197,7 +197,7 @@ func MigrateSchema(ctx context.Context) error {
 		return fmt.Errorf("create migration ledger: %w", err)
 	}
 
-	for i, step := range append(append([]string{}, schemaMigrations...), incidentSchema, incidentReviewSchema, iosComplianceSchema, iosComplianceObservationTimeSchema, VPNResilienceSchema, nativeRetirementSchema, AppAccessSchema, TransferHistorySchema, blackboxSchema, relayCommandSchema) {
+	for i, step := range append(append([]string{}, schemaMigrations...), incidentSchema, incidentReviewSchema, iosComplianceSchema, iosComplianceObservationTimeSchema, VPNResilienceSchema, nativeRetirementSchema, AppAccessSchema, TransferHistorySchema, blackboxSchema, relayCommandSchema, iosAppRemediationSchema) {
 		name := fmt.Sprintf("%03d_ios_mdm", i+1)
 		if i == len(schemaMigrations) {
 			name = "alerts_v2_20260908"
@@ -228,6 +228,9 @@ func MigrateSchema(ctx context.Context) error {
 		}
 		if i == len(schemaMigrations)+9 {
 			name = "relay_sensitive_commands_20260916"
+		}
+		if i == len(schemaMigrations)+10 {
+			name = "ios_app_remediation_20260916"
 		}
 		var exists string
 		if err := tx.QueryRow(ctx,

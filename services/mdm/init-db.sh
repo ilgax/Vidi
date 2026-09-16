@@ -128,7 +128,8 @@ SELECT format('ALTER ROLE %I IN DATABASE %I SET timezone TO %L', :'runtime_role'
 -- The marker is immutable across mdm-init reruns; pre-marker scans are unknown.
 ALTER TABLE nanomdm_schema_meta ADD COLUMN IF NOT EXISTS compliance_clock_started_at TIMESTAMPTZ;
 UPDATE nanomdm_schema_meta SET compliance_clock_started_at=clock_timestamp() WHERE compliance_clock_started_at IS NULL;
--- Restrict result recovery to app-list commands; no profile bodies or credentials.
+-- Restrict result recovery to app lists and Vidi-marked remediation commands.
+-- No profile bodies or credentials enter this reader view.
 CREATE OR REPLACE VIEW vidi_app_compliance_queue AS
  SELECT q.id,c.command_uuid,q.active,r.status,r.result,
  CASE WHEN isfinite(r.updated_at) THEN r.updated_at AT TIME ZONE 'UTC' END AS result_observed_at,
@@ -136,7 +137,8 @@ CREATE OR REPLACE VIEW vidi_app_compliance_queue AS
  FROM enrollment_queue q JOIN commands c ON c.command_uuid=q.command_uuid
  LEFT JOIN command_results r ON r.id=q.id AND r.command_uuid=q.command_uuid
  CROSS JOIN nanomdm_schema_meta m
- WHERE c.request_type='InstalledApplicationList';
+ WHERE c.request_type='InstalledApplicationList' OR
+ (c.request_type IN ('InstallApplication','ManagedApplicationList','RemoveApplication') AND c.command LIKE '%<!--vidi-app-remediation-v1-->%');
 -- END COMPLIANCE RESULT CLOCK
 SELECT format('GRANT SELECT ON vidi_app_compliance_queue TO %I', :'reader_role') \gexec
 SQL

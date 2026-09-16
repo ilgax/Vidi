@@ -81,7 +81,7 @@ func TestIOSComplianceCommandAndResponseValidation(t *testing.T) {
 	command := root["Command"].(map[string]any)
 	require.Equal(t, "InstalledApplicationList", command["RequestType"])
 	require.NotContains(t, command, "ManagedAppsOnly")
-	require.Equal(t, []any{"Identifier", "Name", "Installing"}, command["Items"])
+	require.Equal(t, []any{"Identifier", "Name", "Installing", "AppStoreVendable", "DistributorIdentifier", "AdHocCodeSigned", "BetaApp"}, command["Items"])
 	require.Len(t, command["Identifiers"], 2)
 	for _, ids := range [][]string{nil, {}, {"Roblox"}, {"com.app", "com.app"}, {"com.app\nother"}} {
 		_, err = IOSAppComplianceCommandPlist(ids)

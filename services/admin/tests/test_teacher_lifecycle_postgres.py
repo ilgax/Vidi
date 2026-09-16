@@ -54,7 +54,9 @@ async def lifecycle_db(monkeypatch):
                     tables=[
                         table
                         for table in Base.metadata.sorted_tables
-                        if not table.name.startswith("ios_compliance_")
+                        if not table.name.startswith(
+                            ("ios_compliance_", "ios_app_remediation")
+                        )
                     ],
                 )
             )

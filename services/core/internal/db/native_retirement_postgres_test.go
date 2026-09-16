@@ -81,7 +81,7 @@ INSERT INTO ios_compliance_enrollments(device_id,generation,seed_ciphertext,seed
 			require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM ios_native_clients").Scan(&n))
 			require.Zero(t, n)
 			require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM publish_schema_migrations").Scan(&n))
-			require.Equal(t, len(schemaMigrations)+10, n)
+			require.Equal(t, len(schemaMigrations)+11, n)
 			if existing {
 				require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM mdm_commands WHERE purpose LIKE 'ios:%' AND plist='' AND state IN ('failed','acknowledged') AND completed_at IS NOT NULL").Scan(&n))
 				require.Equal(t, 3, n)
