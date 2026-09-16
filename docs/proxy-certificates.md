@@ -19,20 +19,40 @@ no unrelated service receives the volume or the private key.
 rolling back the application. A missing, malformed, or mismatched certificate
 stops deployment before Nginx starts.
 
-## Certbot renewal hook
+## Certbot renewal hooks
 
-Install the supplied hook once on the production host:
+Production currently uses Certbot's `standalone` authenticator while the Vidi
+proxy normally owns TCP/80. Install all three supplied hooks once on the
+production host:
 
 ```bash
 sudo install -o root -g root -m 0755 \
+  /opt/vidi/deploy/certbot-renewal-pre-hook.sh \
+  /etc/letsencrypt/renewal-hooks/pre/vidi-proxy
+sudo install -o root -g root -m 0755 \
   /opt/vidi/deploy/certbot-renewal-hook.sh \
   /etc/letsencrypt/renewal-hooks/deploy/vidi-proxy
+sudo install -o root -g root -m 0755 \
+  /opt/vidi/deploy/certbot-renewal-post-hook.sh \
+  /etc/letsencrypt/renewal-hooks/post/vidi-proxy
 ```
 
-After Certbot successfully renews a certificate, the hook force-recreates
-`cert-init`, checks the live Nginx configuration with `nginx -t`, and reloads
-Nginx only if that check succeeds. Core reads the signer files per profile
-request, so the renewed identity is used automatically without restarting Core.
+The pre-hook records whether the proxy was running and stops only that container
+to free TCP/80. After a successful renewal, the deploy hook force-recreates
+`cert-init` and copies the renewed key pair into the private TLS volume. While
+the proxy is intentionally stopped, synchronization does not attempt an Nginx
+reload. The post-hook restores the proxy only when the pre-hook stopped it. This
+also restores service after a failed or unnecessary renewal attempt.
+
+When certificates are synchronized manually while the proxy is running, the
+helper checks the live Nginx configuration with `nginx -t` and reloads Nginx
+only if that check succeeds. A failed `cert-init` exit is propagated and never
+prints a successful synchronization message.
+
+`LETSENCRYPT_LIVE_DIR` is resolved from the production `.env` (or an explicit
+caller environment override). The helper deliberately does not export its own
+fallback because shell environment values take precedence over Compose env
+files.
 
 The successful deployment records its immutable image tag in
 `.deploy/image-tag.env`. Certificate synchronization requires that file and
@@ -59,7 +79,6 @@ WebSockets. API, WebSocket, DoH, and health responses must bypass edge caching;
 the proxy's request-URI map emits `Cache-Control: no-store` for those paths while
 dashboard static assets retain normal browser caching. Proxy caching is disabled
 for the protected upstream locations.
-
 
 ## DNS v2 certificate coverage
 
