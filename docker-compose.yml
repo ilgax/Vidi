@@ -191,7 +191,9 @@ services:
   mdm-init:
     container_name: mdm-init
     image: ghcr.io/ilgax/vidi-mdm:${VIDI_IMAGE_TAG:-latest}
-    build: ./services/mdm
+    build:
+      context: .
+      dockerfile: services/mdm/Dockerfile
     entrypoint: ["/bin/sh", "/init-db.sh"]
     user: "65534:65534"
     env_file: ${DAY2_ENV_FILE:-.env}
@@ -217,7 +219,9 @@ services:
     container_name: mdm
     logging: *default-logging
     image: ghcr.io/ilgax/vidi-mdm:${VIDI_IMAGE_TAG:-latest}
-    build: ./services/mdm
+    build:
+      context: .
+      dockerfile: services/mdm/Dockerfile
     restart: unless-stopped
     user: "65534:65534"
     security_opt:

@@ -1,0 +1,124 @@
+package dataplane
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+var ErrClientCertificate = errors.New("relay client authorization rejected")
+
+const AuthorizationMaxAge = 2 * time.Minute
+const MaxAuthorizations = 50000
+
+type Authorization struct {
+	Device, Generation, Identity uuid.UUID
+	Fingerprint                  string
+}
+
+// MTLSAuthenticator verifies the certificate AND an immutable, bounded snapshot
+// of current enrollment authorization. No database or network call is on-path.
+// Auth freshness fails closed, independently of policy's fail-open behavior.
+type MTLSAuthenticator struct {
+	roots   *x509.CertPool
+	mu      sync.RWMutex
+	current map[string]Authorization
+	loaded  time.Time
+}
+
+func NewMTLSAuthenticator(roots *x509.CertPool) *MTLSAuthenticator {
+	return &MTLSAuthenticator{roots: roots}
+}
+func (a *MTLSAuthenticator) Replace(entries []Authorization, at time.Time) error {
+	if len(entries) > MaxAuthorizations {
+		return ErrClientCertificate
+	}
+	next := make(map[string]Authorization, len(entries))
+	devices := map[uuid.UUID]bool{}
+	for _, e := range entries {
+		hash, err := hex.DecodeString(e.Fingerprint)
+		if err != nil || len(hash) != 32 || e.Device == uuid.Nil || e.Generation == uuid.Nil || e.Identity == uuid.Nil || devices[e.Device] {
+			return ErrClientCertificate
+		}
+		if _, ok := next[e.Fingerprint]; ok {
+			return ErrClientCertificate
+		}
+		next[e.Fingerprint] = e
+		devices[e.Device] = true
+	}
+	a.mu.Lock()
+	a.current = next
+	a.loaded = at
+	a.mu.Unlock()
+	return nil
+}
+func (a *MTLSAuthenticator) Ready() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	age := time.Since(a.loaded)
+	return a.roots != nil && a.current != nil && age >= 0 && age < AuthorizationMaxAge
+}
+func (a *MTLSAuthenticator) TLSConfig(server tls.Certificate) *tls.Config {
+	return &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{server}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: a.roots, SessionTicketsDisabled: true,
+		VerifyConnection: func(state tls.ConnectionState) error { _, err := a.authenticate(&state); return err }}
+}
+func (a *MTLSAuthenticator) Authenticate(_ context.Context, r *http.Request) (Identity, error) {
+	if r == nil || r.TLS == nil || !r.TLS.HandshakeComplete {
+		return Identity{}, ErrClientCertificate
+	}
+	return a.authenticate(r.TLS)
+}
+func (a *MTLSAuthenticator) authenticate(state *tls.ConnectionState) (Identity, error) {
+	if a.roots == nil || state == nil || len(state.PeerCertificates) == 0 {
+		return Identity{}, ErrClientCertificate
+	}
+	cert := state.PeerCertificates[0]
+	if cert == nil || cert.IsCA || len(cert.ExtKeyUsage) != 1 || cert.ExtKeyUsage[0] != x509.ExtKeyUsageClientAuth || len(cert.UnknownExtKeyUsage) != 0 || cert.KeyUsage != x509.KeyUsageDigitalSignature || len(cert.URIs) != 1 || len(cert.DNSNames) != 0 || len(cert.IPAddresses) != 0 || len(cert.EmailAddresses) != 0 {
+		return Identity{}, ErrClientCertificate
+	}
+	intermediates := x509.NewCertPool()
+	for _, c := range state.PeerCertificates[1:] {
+		if c == nil {
+			return Identity{}, ErrClientCertificate
+		}
+		intermediates.AddCert(c)
+	}
+	if _, err := cert.Verify(x509.VerifyOptions{Roots: a.roots, Intermediates: intermediates, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+		return Identity{}, ErrClientCertificate
+	}
+	sum := sha256.Sum256(cert.Raw)
+	fingerprint := hex.EncodeToString(sum[:])
+	a.mu.RLock()
+	e, ok := a.current[fingerprint]
+	age := time.Since(a.loaded)
+	a.mu.RUnlock()
+	if !ok || age < 0 || age >= AuthorizationMaxAge {
+		return Identity{}, ErrClientCertificate
+	}
+	uri := cert.URIs[0]
+	if uri == nil || uri.String() != "vidi-relay://"+e.Device.String()+"/"+e.Generation.String()+"/"+e.Identity.String() || cert.Subject.CommonName != "vidi-relay:"+e.Identity.String() || strings.Contains(uri.String(), "%") {
+		return Identity{}, ErrClientCertificate
+	}
+	return Identity{Device: e.Device}, nil
+}
+
+// AuthorizedDevices is a safe aggregate for operational visibility, never an
+// identity listing. Stale snapshots report zero usable authorizations.
+func (a *MTLSAuthenticator) AuthorizedDevices() int {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	age := time.Since(a.loaded)
+	if age < 0 || age >= AuthorizationMaxAge {
+		return 0
+	}
+	return len(a.current)
+}

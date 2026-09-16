@@ -22,6 +22,9 @@ import (
 func iosOwnerPool(teacherID, studentID, deviceID uuid.UUID) *MockDB {
 	return &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "COALESCE(d.udid") {
+				return &MockRow{ScanFunc: func(...any) error { return pgx.ErrNoRows }}
+			}
 			switch {
 			case strings.Contains(sql, "SELECT u.created_by"):
 				return &MockRow{ScanFunc: func(dest ...any) error {
@@ -119,6 +122,9 @@ func TestTeacherIOS_RefreshApps_RejectsAndroid(t *testing.T) {
 	old := db.Pool
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "COALESCE(d.udid") {
+				return &MockRow{ScanFunc: func(...any) error { return pgx.ErrNoRows }}
+			}
 			if strings.Contains(sql, "SELECT udid, platform") {
 				return &MockRow{ScanFunc: func(dest ...any) error {
 					*dest[0].(*string) = "android-udid"
@@ -196,6 +202,9 @@ func TestAttachIOSStatus_StaleDNSKeepsHistoryButIsMissing(t *testing.T) {
 	old := db.Pool
 	db.Pool = &MockDB{
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			if strings.Contains(sql, "COALESCE(d.udid") {
+				return &MockRow{ScanFunc: func(...any) error { return pgx.ErrNoRows }}
+			}
 			switch {
 			case strings.Contains(sql, "FROM mdm_inventory"):
 				return &MockRow{ScanFunc: func(...any) error { return pgx.ErrNoRows }}

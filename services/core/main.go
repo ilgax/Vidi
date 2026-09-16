@@ -139,6 +139,7 @@ func main() {
 		os.Exit(1)
 	}
 	api.StartIncidentWorker(bgCtx)
+	api.StartRelayReconciler(bgCtx)
 	api.StartDatabaseCapacityMonitor(bgCtx)
 	if err := api.StartIOSComplianceWorker(bgCtx); err != nil {
 		slog.Error("iOS app compliance startup failed", "err", err)
@@ -210,6 +211,11 @@ func main() {
 		r.Get("/api/teacher/devices", api.HandleTeacherListDevices)
 		r.Post("/api/teacher/overview/usage-refresh", api.HandleTeacherRefreshOverviewUsage)
 		r.Get("/api/teacher/devices/{id}", api.HandleTeacherGetDevice)
+		r.Get("/api/teacher/devices/{id}/relay", api.HandleGetRelay)
+		r.Put("/api/teacher/devices/{id}/relay", api.HandleSetRelay)
+		r.Get("/api/teacher/devices/{id}/network-activity", api.HandleRelayActivity)
+		r.Get("/api/teacher/relay/config", api.HandleRelayConfig)
+		r.Put("/api/teacher/relay/config", api.HandleRelayConfig)
 		r.Put("/api/teacher/devices/{id}", api.HandleTeacherUpdateDevice)
 		r.Delete("/api/teacher/devices/{id}", api.HandleTeacherDeleteDevice)
 		r.Post("/api/teacher/devices/{id}/purge", api.HandleTeacherPurgeDevice)

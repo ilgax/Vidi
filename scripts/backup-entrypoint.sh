@@ -41,6 +41,9 @@ stage_file BACKUP_ENV_FILE "${BACKUP_ENV_FILE:-/recovery/.env}" recovery.env
 stage_file BACKUP_FCM_FILE "${BACKUP_FCM_FILE:-/recovery/fcm_credentials.json}" fcm_credentials.json
 stage_file BACKUP_CA_CERT_FILE "${BACKUP_CA_CERT_FILE:-/recovery/certs/vidi_ca.crt}" vidi_ca.crt
 stage_file BACKUP_CA_KEY_FILE "${BACKUP_CA_KEY_FILE:-/recovery/certs/vidi_ca.key}" vidi_ca.key
+stage_file BACKUP_RELAY_CA_CERT_FILE "${BACKUP_RELAY_CA_CERT_FILE:-}" relay_ca.pem
+stage_file BACKUP_RELAY_CA_KEY_FILE "${BACKUP_RELAY_CA_KEY_FILE:-}" relay_ca_key.pem
+stage_file BACKUP_RELAY_KEYRING_FILE "${BACKUP_RELAY_KEYRING_FILE:-}" relay_keys.json
 stage_file BACKUP_SIGNING_KEY_FILE "${BACKUP_SIGNING_KEY_FILE:-/secrets/backup-signing.key}" backup-signing.key
 stage_file BACKUP_SIGNING_PUBLIC_KEY_FILE "${BACKUP_SIGNING_PUBLIC_KEY_FILE:-/secrets/backup-signing.pub}" backup-signing.pub
 

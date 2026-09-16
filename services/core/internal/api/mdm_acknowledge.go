@@ -111,6 +111,10 @@ func handleAcknowledge(ctx context.Context, payload []byte, enrollmentID string)
 		return fmt.Errorf("command UUID mismatch")
 	}
 
+	// Device-supplied error descriptions may echo private profile material.
+	if cmd.Purpose == relayPurpose && cmd.RequestType == "InstallProfile" {
+		report.ErrorChain = nil
+	}
 	status := report.Status
 	if info.Status != "" && info.Status != status {
 		return fmt.Errorf("command status mismatch between webhook and report")
@@ -166,8 +170,8 @@ func completeCommand(ctx context.Context, cmd mdmCommandRow, status, message str
 	if err := updateCommandState(ctx, cmd.CommandUUID, CommandStateAcked, message); err != nil {
 		return err
 	}
-	// Credential-bearing commands no longer need their plaintext secret once
-	// the device has acknowledged them; scrub it from retained history.
+	// The database trigger scrubs encrypted Relay bodies and activates the
+	// acknowledged dedicated identity atomically with this state transition.
 	// Inventory and profile-list reporting are handled by the follow-up
 	// persistence below; no additional column state changes here.
 	return nil
@@ -333,7 +337,22 @@ func ackFollowUp(ctx context.Context, cmd mdmCommandRow, report commandReport) e
 	switch cmd.RequestType {
 	case "DeviceInformation":
 		values := report.QueryResponses
-		return persistDeviceInventory(ctx, cmd.DeviceID, values)
+		if err := persistDeviceInventory(ctx, cmd.DeviceID, values); err != nil {
+			return err
+		}
+		if err := reconcileRelayDevice(ctx, cmd.DeviceID); err != nil {
+			slog.Warn("Relay reconciliation pending", "device_id", cmd.DeviceID)
+		}
+		return nil
+	case "InstallProfile", "RemoveProfile":
+		if cmd.ProfileIdentifier == "com.vidi.ios.relay" {
+			RecordBlackbox(ctx, cmd.DeviceID, "management", "relay.profile_acknowledged", "info", map[string]any{"request_type": cmd.RequestType, "command_uuid": cmd.CommandUUID.String()})
+			enrollment, err := enrollmentIDForDevice(ctx, cmd.DeviceID)
+			if err == nil {
+				_, _ = enqueueCommand(ctx, cmd.DeviceID, enrollment, ProfileListCommandPlist(), CommandPurposeProfileList, "")
+			}
+		}
+		return nil
 	case "InstalledApplicationList":
 		return replaceInstalledApps(ctx, cmd.DeviceID, report.InstalledApps)
 	case "ProfileList":

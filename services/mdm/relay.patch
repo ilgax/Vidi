@@ -1,0 +1,104 @@
+diff --git a/http/mdm/mdm_cert.go b/http/mdm/mdm_cert.go
+index 1ff43d0..4e7ee76 100644
+--- a/http/mdm/mdm_cert.go
++++ b/http/mdm/mdm_cert.go
+@@ -193,6 +193,11 @@ type CertVerifier interface {
+ // MDM unenrollments in the case of bugs or something going wrong.
+ func CertVerifyMiddleware(next http.Handler, verifier CertVerifier, logger log.Logger) http.HandlerFunc {
+ 	return func(w http.ResponseWriter, r *http.Request) {
++		// Relay certificates are never MDM enrollment credentials.
++		if vidiRelayIdentity(GetCert(r.Context())) {
++			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
++			return
++		}
+ 		if err := verifier.Verify(r.Context(), GetCert(r.Context())); err != nil {
+ 			ctxlog.Logger(r.Context(), logger).Info(
+ 				"msg", "error verifying MDM certificate",
+diff --git a/mdm/command.go b/mdm/command.go
+index bdd6466..d0777f2 100644
+--- a/mdm/command.go
++++ b/mdm/command.go
+@@ -46,6 +46,7 @@ func DecodeCommandResults(rawResults []byte) (results *CommandResults, err error
+ 
+ // Command represents a generic MDM command without command-specific fields.
+ type Command struct {
++	Sensitive   bool `plist:"-"` // Vidi: never dump decrypted Relay commands.
+ 	CommandUUID string
+ 	Command     struct {
+ 		RequestType string
+diff --git a/service/dump/dump.go b/service/dump/dump.go
+index 00970d0..ad10419 100644
+--- a/service/dump/dump.go
++++ b/service/dump/dump.go
+@@ -87,9 +87,13 @@ func (svc *Dumper) GetToken(r *mdm.Request, m *mdm.GetToken) (*mdm.GetTokenRespo
+ }
+ 
+ func (svc *Dumper) CommandAndReportResults(r *mdm.Request, results *mdm.CommandResults) (*mdm.Command, error) {
+-	svc.w.Write(results.Raw)
+ 	cmd, err := svc.next.CommandAndReportResults(r, results)
+-	if svc.cmd && err != nil && cmd != nil && cmd.Raw != nil {
++	// Storage sanitizes sensitive reports before diagnostic output. On storage
++	// failure, do not dump a possibly private device-provided response.
++	if err == nil {
++		svc.w.Write(results.Raw)
++	}
++	if svc.cmd && err != nil && cmd != nil && cmd.Raw != nil && !cmd.Sensitive {
+ 		svc.w.Write(cmd.Raw)
+ 	}
+ 	return cmd, err
+diff --git a/storage/pgsql/queue.go b/storage/pgsql/queue.go
+index 559b231..b951ddc 100644
+--- a/storage/pgsql/queue.go
++++ b/storage/pgsql/queue.go
+@@ -9,9 +9,14 @@ import (
+ 	"strings"
+ 
+ 	"github.com/micromdm/nanomdm/mdm"
++	"github.com/micromdm/nanomdm/storage/pgsql/relaysecure"
++	"github.com/micromdm/plist"
+ )
+ 
+ func enqueue(ctx context.Context, tx *sql.Tx, ids []string, cmd *mdm.Command) error {
++	if err := vidiRelayValidate(ids, cmd); err != nil {
++		return err
++	}
+ 	if len(ids) < 1 {
+ 		return errors.New("no id(s) supplied to queue command to")
+ 	}
+@@ -122,7 +127,26 @@ func (s *PgSQLStorage) StoreCommandReport(r *mdm.Request, result *mdm.CommandRes
+ 	if result.Status == "Idle" {
+ 		return nil
+ 	}
+-	if s.rm && result.Status != "NotNow" {
++	// Relay reports are retained as safe correlation metadata, never arbitrary
++	// device-provided error text or echoed payload. Atomic DB trigger scrubs the
++	// encrypted command on terminal reports even when the Core webhook is lost.
++	var sensitive bool
++	if err := s.db.QueryRowContext(r.Context(), `SELECT command LIKE $2 OR command LIKE '%<key>VidiRelayScrubbed</key>%' FROM commands WHERE command_uuid=$1`, result.CommandUUID, relaysecure.Prefix+"%").Scan(&sensitive); err != nil && !errors.Is(err, sql.ErrNoRows) {
++		return err
++	}
++	if sensitive {
++		result.ErrorChain = nil
++		safe := struct {
++			CommandUUID string
++			Status      string
++		}{result.CommandUUID, result.Status}
++		raw, err := plist.Marshal(safe)
++		if err != nil {
++			return errVidiRelay
++		}
++		result.Raw = raw
++	}
++	if s.rm && !sensitive && result.Status != "NotNow" {
+ 		return s.deleteCommandTx(r, result)
+ 	}
+ 	notNowConstants := "NULL, 0"
+@@ -168,7 +192,7 @@ func (s *PgSQLStorage) RetrieveNextCommand(r *mdm.Request, skipNotNow bool) (*md
+ 		}
+ 		return nil, err
+ 	}
+-	return command, nil
++	return vidiRelayOpen(command, r.ID)
+ }
+ 
+ func (s *PgSQLStorage) ClearQueue(r *mdm.Request) error {

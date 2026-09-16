@@ -2,10 +2,10 @@ package main
 
 import (
 	"context"
+	"dns/policy"
 	"errors"
 	"fmt"
 	"log/slog"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -62,42 +62,15 @@ type policyRows interface {
 
 type policyQuery func(context.Context, string, ...any) (policyRows, error)
 
-const domainRulesPolicyQuery = `
-	SELECT d.id::text, br.domain, br.action, (br.student_id IS NOT NULL) AS student_scope,
-	       COALESCE(creator.role = 'dev', false) AS developer
-	FROM devices d
-	JOIN users student ON student.id = d.student_id
-	JOIN block_rules br
-	  ON br.student_id = d.student_id
-	  OR (br.student_id IS NULL AND br.created_by = student.created_by)
-	LEFT JOIN users creator ON creator.id = br.created_by
-	WHERE br.active = true AND d.removed_at IS NULL
-	ORDER BY br.created_at DESC, br.id DESC`
-
-const categoryPolicyQuery = `
-	SELECT d.id::text, cp.category, cp.enabled, (cp.student_id IS NOT NULL) AS student_scope,
-	       COALESCE(creator.role = 'dev', false) AS developer
-	FROM devices d
-	JOIN users student ON student.id = d.student_id
-	JOIN category_policies cp
-	  ON cp.student_id = d.student_id
-	  OR (cp.student_id IS NULL AND cp.created_by = student.created_by)
-	LEFT JOIN users creator ON creator.id = cp.created_by
-	WHERE d.removed_at IS NULL
-	ORDER BY cp.updated_at DESC, cp.id DESC`
+const domainRulesPolicyQuery = policy.DomainRulesQuery
+const categoryPolicyQuery = policy.CategoryQuery
 
 // Direct developer overrides win over teacher overrides for the same student
 // and policy key. Teacher-wide defaults retain their existing ownership scope.
 // Queries put the newest row first, with the row ID as a stable tie-breaker,
 // so equal-priority records never prevent a complete policy refresh.
 func studentPolicyPriority(studentScope, developer bool) int {
-	if !studentScope {
-		return 0
-	}
-	if developer {
-		return 2
-	}
-	return 1
+	return policy.Priority(studentScope, developer)
 }
 
 func refreshPolicy() bool {
@@ -271,29 +244,10 @@ func evaluatePolicy(deviceID, domain string) (policyDecision, error) {
 	policyMu.RLock()
 	device := activePolicy.devices[deviceID]
 	policyMu.RUnlock()
-	for _, suffix := range domainSuffixes(normalized) {
-		if rule, exists := device.rules[suffix]; exists {
-			if rule.action == "allow" {
-				return policyDecision{}, nil
-			}
-			return policyDecision{blocked: true, reason: "manual", categories: classified}, nil
-		}
-	}
-
-	effective := make([]string, 0, len(classified))
-	for _, category := range classified {
-		if device.categories[category] {
-			effective = append(effective, category)
-		}
-	}
-	if len(effective) > 0 {
-		sort.Strings(effective)
-		return policyDecision{blocked: true, reason: "category", categories: classified}, nil
-	}
-	if isBlocked(deviceID, normalized) {
-		return policyDecision{blocked: true, reason: "manual"}, nil
-	}
-	return policyDecision{}, nil
+	decision := policy.Evaluate(normalized,
+		func(suffix string) (string, bool) { rule, ok := device.rules[suffix]; return rule.action, ok },
+		func(category string) bool { return device.categories[category] }, classified, isBlocked(deviceID, normalized))
+	return policyDecision{blocked: decision.Blocked, reason: decision.Reason, categories: decision.Categories}, nil
 }
 
 func isPrivateRelayBootstrapDomain(domain string) bool {

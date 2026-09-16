@@ -44,7 +44,7 @@ import {exportLogCapture, logLocalTime, logSeverities, sameLogQuery, validLogQue
 const props = defineProps<{host: OperationsHost; canSearch: boolean; operation?: Operation}>()
 const emit = defineEmits<{request: [action: string, args: Record<string, unknown> ]}>()
 const {locale} = useI18n()
-const sources = computed(() => props.host.role === 'production' ? ['all', 'core', 'dns', 'mdm', 'admin', 'proxy', 'operations', 'postgres', 'vidi-backup.timer', 'vidi-backup-request.timer', 'vidi-backup-watchdog.timer'] : ['vidi-backup-verify.timer'])
+const sources = computed(() => props.host.role === 'production' ? ['all', 'core', 'dns', 'relay', 'mdm', 'admin', 'proxy', 'operations', 'postgres', 'vidi-backup.timer', 'vidi-backup-request.timer', 'vidi-backup-watchdog.timer'] : ['vidi-backup-verify.timer'])
 const source = ref(sources.value[0]!), since = ref(logLocalTime(Date.now() - 1800000)), until = ref(logLocalTime(Date.now())), severity = ref<LogSeverity>('all'), requestId = ref(''), page = ref(0), live = ref(false)
 let liveUntil = 0, interval: ReturnType<typeof setInterval>
 const correlation = ref({device_id:'',message_id:'',command_uuid:'',text:''})

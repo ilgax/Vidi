@@ -184,12 +184,12 @@ func reconcileRepairJob(ctx context.Context, deviceID uuid.UUID) error {
 
 	missing := 0
 	for _, desired := range desiredProfiles() {
-		state, err := profileStateFor(ctx, deviceID, desired.Identifier)
+		state, err := desiredRepairState(ctx, deviceID, desired)
 		if err != nil {
 			_ = updateRepairJob(ctx, jobID, RepairStatusError, "state check failed")
 			return err
 		}
-		if state == profileStateMissing || state == profileStateOutdated {
+		if state == profileStateMissing || state == profileStateOutdated || (desired.Resolve != nil && state != profileStateCurrent) {
 			missing++
 		}
 	}
@@ -204,9 +204,18 @@ func reconcileRepairJob(ctx context.Context, deviceID uuid.UUID) error {
 		return err
 	}
 	for _, desired := range desiredProfiles() {
-		state, err := profileStateFor(ctx, deviceID, desired.Identifier)
+		state, err := desiredRepairState(ctx, deviceID, desired)
 		if err != nil {
 			return err
+		}
+		if desired.Reconcile != nil {
+			if state != profileStateCurrent {
+				if err := desired.Reconcile(ctx, deviceID); err != nil {
+					_ = updateRepairJob(ctx, jobID, RepairStatusError, "profile reconciliation unavailable")
+					return err
+				}
+			}
+			continue
 		}
 		if state == profileStateMissing || state == profileStateOutdated {
 			command, err := InstallProfileCommandPlistOrBuild(desired)
