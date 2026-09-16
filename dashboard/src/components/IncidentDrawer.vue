@@ -19,6 +19,7 @@
       <dl class="drawer-metadata"><div><dt>{{ $t('incidents.since') }}</dt><dd><time :datetime="detail.incident.first_seen_at">{{ formatDate(detail.incident.first_seen_at) }}</time></dd></div><div><dt>{{ $t('incidents.last_seen') }}</dt><dd><time :datetime="detail.incident.last_seen_at">{{ formatDate(detail.incident.last_seen_at) }}</time></dd></div><div v-if="detail.incident.occurrence_count > 1"><dd>{{ $t('incidents.occurrences', { count: detail.incident.occurrence_count }) }}</dd></div><div v-if="system"><dt>{{ $t('incidents.recoveries') }}</dt><dd>{{ detail.incident.recovery_count }}</dd></div><div v-if="system"><dd>{{ $t(detail.incident.impacted ? 'incidents.impacted' : 'incidents.not_impacted') }}</dd></div></dl>
         <div v-if="detail.incident.app_compliance" class="space-y-2 text-sm">
           <p>{{ detail.incident.app_compliance.bundle_id }}</p>
+          <IOSAppRemediationStatus v-if="detail.incident.app_compliance.remediation" :remediation="detail.incident.app_compliance.remediation" :device-id="detail.incident.device_id" @retried="load" />
           <p v-if="detail.incident.app_compliance.resolution_reason">{{ $t('compliance.reasons.' + detail.incident.app_compliance.resolution_reason) }}</p>
           <RouterLink v-if="detail.incident.device_id" class="text-blue-600" :to="'/devices/' + detail.incident.device_id + '#app-compliance'">{{ $t('compliance.title') }}</RouterLink>
         </div>
@@ -184,6 +185,7 @@
   </UiDialog>
 </template>
 <script setup lang="ts">
+import IOSAppRemediationStatus from './IOSAppRemediationStatus.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'

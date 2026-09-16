@@ -30,6 +30,10 @@ var errInvalidStoredComplianceResult = errors.New("invalid stored compliance res
 // The reader view admits only app-list results. A lost webhook can be replayed
 // from NanoMDM's authenticated device-result store with the original UUID.
 func remoteComplianceResult(ctx context.Context, work complianceDispatch) (bool, bool, *complianceStoredResult, error) {
+	return remoteAppCommandResult(ctx, work, false)
+}
+
+func remoteAppCommandResult(ctx context.Context, work complianceDispatch, includeNotNow bool) (bool, bool, *complianceStoredResult, error) {
 	if db.NanoMDMPool == nil {
 		return false, false, nil, fmt.Errorf("NanoMDM compliance reader unavailable")
 	}
@@ -44,7 +48,7 @@ func remoteComplianceResult(ctx context.Context, work complianceDispatch) (bool,
 	if err != nil {
 		return false, false, nil, err
 	}
-	if status != nil && *status != "NotNow" {
+	if status != nil && (includeNotNow || *status != "NotNow") {
 		var body []byte
 		if raw != nil {
 			body = []byte(*raw)

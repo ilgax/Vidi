@@ -169,7 +169,7 @@ func IOSAppComplianceCommandPlist(identifiers []string) ([]byte, error) {
 		previous = id
 		body.WriteString("<string>" + plistEscape(id) + "</string>")
 	}
-	body.WriteString("</array><key>Items</key><array><string>Identifier</string><string>Name</string><string>Installing</string></array>")
+	body.WriteString("</array><key>Items</key><array><string>Identifier</string><string>Name</string><string>Installing</string><string>AppStoreVendable</string><string>DistributorIdentifier</string><string>AdHocCodeSigned</string><string>BetaApp</string></array>")
 	return commandPlist("InstalledApplicationList", body.String()), nil
 }
 

@@ -139,6 +139,9 @@ func dispatchIncidentPushes(ctx context.Context, send incidentPushSender) error 
 					return err
 				}
 				title, body := incidentPushText(locale, audience)
+				if kind == iosComplianceIncident && audience == "teacher" {
+					title, body = remediationPushText(locale)
+				}
 				url := path + "?incident=" + id.String()
 				if kind == "app_access_request" {
 					title, body, url, err = accessPushText(ctx, tx, id, locale)

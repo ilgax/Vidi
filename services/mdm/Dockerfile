@@ -33,6 +33,11 @@ COPY services/mdm/relay.patch /tmp/relay.patch
 COPY services/mdm/relay-storage.sql /build/storage/pgsql/vidi_relay_storage.sql
 RUN git apply --check /tmp/relay.patch && git apply /tmp/relay.patch
 
+# App remediation delivery authorizes current policy and fresh evidence in Core.
+COPY services/mdm/vidi_app_remediation*.go /build/storage/pgsql/
+COPY services/mdm/app-remediation.patch /tmp/app-remediation.patch
+RUN git apply --check /tmp/app-remediation.patch && git apply /tmp/app-remediation.patch
+
 # NanoMDM v0.9.0 still resolves golang.org/x/crypto v0.33.0, which is
 # vulnerable to CVE-2026-56854. Keep the NanoMDM source commit pinned while
 # overriding the affected Go module family to the reviewed fixed versions.

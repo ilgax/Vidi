@@ -112,7 +112,7 @@ func latestMDMRequestState(ctx context.Context, deviceID uuid.UUID, requestTypes
 	var state string
 	err := dbForContext(ctx).QueryRow(ctx,
 		`SELECT state FROM mdm_commands
-		 WHERE device_id = $1 AND request_type = ANY($2::text[]) AND purpose <> 'ios:AppCompliance'
+		 WHERE device_id = $1 AND request_type = ANY($2::text[]) AND purpose NOT IN ('ios:AppCompliance','ios:AppRemediation')
 		 ORDER BY created_at DESC LIMIT 1`,
 		deviceID, requestTypes,
 	).Scan(&state)
