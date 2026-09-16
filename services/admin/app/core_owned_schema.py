@@ -10,7 +10,14 @@ def include_object(
     return not (
         table is not None
         and (
-            str(table.name).startswith(("ios_compliance_", "ios_app_remediation"))
+            str(table.name).startswith(
+                (
+                    "ios_compliance_",
+                    "ios_app_remediation",
+                    "ios_profile_",
+                    "ios_bootstrap_",
+                )
+            )
             or str(table.name)
             in {"vpn_recovery_requests", "ios_native_clients", "device_blackbox_events"}
             or (

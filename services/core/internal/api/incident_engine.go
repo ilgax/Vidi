@@ -95,6 +95,9 @@ func incidentEvent(ctx context.Context, tx sqlExecutor, id uuid.UUID, at time.Ti
 }
 
 func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, error) {
+	if (o.Type == managedProfileIncident || o.Type == bootstrapProfileIncident) && o.Reevaluate {
+		return uuid.Nil, nil
+	}
 	c, ok := incidentCatalog[o.Type]
 	if !ok {
 		return uuid.Nil, fmt.Errorf("unknown incident type")

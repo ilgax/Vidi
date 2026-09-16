@@ -383,3 +383,13 @@ not disable explicit canaries. Never remove/reinstall the bootstrap profile.
 See [verification record](ios-network-relay-verification.md) for executed checks,
 limits and remaining physical acceptance. Automated loopback tests
 are not evidence of Apple identity delivery or unsupervised bypass resistance.
+
+## Profile integrity and repair rollout
+
+[Profile integrity](ios-profile-integrity.md) consumes Relay's desired identity and
+routes restoration through its existing reconciler. The profile-repair rollout
+(default disabled) and Relay's stricter delivery/identity gates must both permit
+installs. NanoMDM revalidates each pending repair before handoff. An install ACK is
+not recovery: a subsequent matching ProfileList is required. Existing explicit
+Relay disable/removal remains lifecycle reconciliation. Relay telemetry continues
+to own transport health independently of manifest presence.

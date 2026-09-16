@@ -11,6 +11,8 @@ from app.database import Base
 class EnrollmentToken(Base):
     __tablename__ = "enrollment_tokens"
 
+    ios_bootstrap_manifest: Mapped[dict | None] = mapped_column(JSONB, deferred=True)
+
     # Verifiers and retry nonces never belong in public schemas or ordinary reads.
     dns_credential_hash: Mapped[bytes | None] = mapped_column(
         LargeBinary, nullable=True, deferred=True

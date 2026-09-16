@@ -213,7 +213,7 @@ func installProfileHandlerDB(t *testing.T, preDeviceID uuid.UUID, identityP12 []
 	studentID := uuid.New()
 	expiresAt := time.Now().Add(time.Hour)
 	db.Pool = &MockDB{
-		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+		QueryRowFunc: func(_ context.Context, sql string, args ...any) pgx.Row {
 			switch {
 			case strings.Contains(sql, "FROM enrollment_tokens WHERE token"):
 				return &MockRow{ScanFunc: func(dest ...any) error {
@@ -225,6 +225,8 @@ func installProfileHandlerDB(t *testing.T, preDeviceID uuid.UUID, identityP12 []
 					*dest[7].(*[]byte), _ = json.Marshal(legacyIOSDNSConfig())
 					return nil
 				}}
+			case strings.Contains(sql, "SET ios_bootstrap_manifest"):
+				return &MockRow{ScanFunc: func(dest ...any) error { *dest[0].(*[]byte) = args[1].([]byte); return nil }}
 			case strings.Contains(sql, "UPDATE enrollment_tokens"):
 				return &MockRow{ScanFunc: func(dest ...any) error {
 					*dest[0].(*uuid.UUID) = preDeviceID
@@ -772,7 +774,7 @@ func TestHandleMdmProfile_TokenLookupRequiresActiveStudent(t *testing.T) {
 	var query string
 	originalPool := db.Pool
 	t.Cleanup(func() { db.Pool = originalPool })
-	db.Pool = &MockDB{QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+	db.Pool = &MockDB{QueryRowFunc: func(_ context.Context, sql string, args ...any) pgx.Row {
 		query = sql
 		return &MockRow{ScanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
 	}}
@@ -908,7 +910,7 @@ func TestHandleMdmProfile_RetryUsesStableReservation(t *testing.T) {
 	originalPool := db.Pool
 	defer func() { db.Pool = originalPool }()
 	db.Pool = &MockDB{
-		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
+		QueryRowFunc: func(_ context.Context, sql string, args ...any) pgx.Row {
 			switch {
 			case strings.Contains(sql, "FROM enrollment_tokens WHERE token"):
 				return &MockRow{ScanFunc: func(dest ...any) error {
@@ -920,6 +922,8 @@ func TestHandleMdmProfile_RetryUsesStableReservation(t *testing.T) {
 					*dest[7].(*[]byte), _ = json.Marshal(legacyIOSDNSConfig())
 					return nil
 				}}
+			case strings.Contains(sql, "SET ios_bootstrap_manifest"):
+				return &MockRow{ScanFunc: func(dest ...any) error { *dest[0].(*[]byte) = args[1].([]byte); return nil }}
 			case strings.Contains(sql, "UPDATE enrollment_tokens"):
 				if !strings.Contains(sql, "reserved_at = COALESCE") ||
 					!strings.Contains(sql, "used_at IS NULL") {

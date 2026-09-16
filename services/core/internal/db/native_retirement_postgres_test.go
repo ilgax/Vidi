@@ -46,6 +46,7 @@ func TestNativeRetirementMigrationPostgres(t *testing.T) {
 				admin.Close()
 			})
 			_, err = pool.Exec(ctx, `CREATE TABLE users(id uuid PRIMARY KEY);
+ CREATE TABLE enrollment_tokens(pre_device_id uuid,created_at timestamptz);
 CREATE TABLE devices(id uuid PRIMARY KEY,platform text,removed_at timestamptz,app_block_policy_revision bigint,management_ready_at timestamptz,last_management_checkin timestamptz);
 CREATE TABLE alerts(id uuid PRIMARY KEY);
 CREATE TABLE android_user_switch_events(device_id uuid,client_event_id uuid,PRIMARY KEY(device_id,client_event_id));
@@ -81,7 +82,7 @@ INSERT INTO ios_compliance_enrollments(device_id,generation,seed_ciphertext,seed
 			require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM ios_native_clients").Scan(&n))
 			require.Zero(t, n)
 			require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM publish_schema_migrations").Scan(&n))
-			require.Equal(t, len(schemaMigrations)+11, n)
+			require.Equal(t, len(schemaMigrations)+12, n)
 			if existing {
 				require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM mdm_commands WHERE purpose LIKE 'ios:%' AND plist='' AND state IN ('failed','acknowledged') AND completed_at IS NOT NULL").Scan(&n))
 				require.Equal(t, 3, n)
