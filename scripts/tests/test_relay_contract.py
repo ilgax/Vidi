@@ -51,25 +51,13 @@ class RelayDeploymentContract(unittest.TestCase):
             "services/core/internal/api/mdm_profile.go",
             "services/proxy/vidi.conf",
             "services/proxy/vidi.dev.conf",
+            "docker-compose.yml",
             "docker-compose.dev.yml",
         ]:
             content = (ROOT / name).read_text()
             self.assertNotIn("com.apple.relay.managed", content, name)
             self.assertNotIn("relay.umitylmz.com", content, name)
             self.assertNotIn("RELAY_ENABLED", content, name)
-
-        production = (ROOT / "docker-compose.yml").read_text()
-        self.assertNotIn("com.apple.relay.managed", production)
-        self.assertNotIn("relay.umitylmz.com", production)
-        relay = production.split("\n  relay:\n", 1)[1].split("\n  backup:\n", 1)[0]
-        self.assertIn("profiles:\n      - relay", relay)
-        self.assertIn(
-            "image: ghcr.io/ilgax/vidi-relay:${VIDI_IMAGE_TAG:-latest}", relay
-        )
-        self.assertIn("RELAY_ENABLED: ${RELAY_ENABLED:-false}", relay)
-        self.assertIn("DATABASE_URL: ${RELAY_DATABASE_URL:-}", relay)
-        self.assertIn("${RELAY_PUBLIC_IP:-127.0.0.1}:443:8443/udp", relay)
-        self.assertIn("- data", relay)
 
     def test_direct_h3_topology_and_auth_gate(self):
         import os
@@ -124,7 +112,7 @@ class RelayDeploymentContract(unittest.TestCase):
         self.assertIn("tls.RequireAndVerifyClientCert", mtls)
         self.assertIn("AuthorizationMaxAge", mtls)
 
-    def test_tagged_release_publishes_relay_image(self):
+    def test_tagged_release_publishes_relay_image_and_runtime_contracts(self):
         workflow = (ROOT / ".github/workflows/release-relay.yml").read_text()
         self.assertIn('tags: ["v*"]', workflow)
         self.assertIn(

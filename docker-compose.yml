@@ -377,52 +377,6 @@ services:
         reservations:
           memory: 32M
 
-  relay:
-    container_name: relay
-    logging: *default-logging
-    image: ghcr.io/ilgax/vidi-relay:${VIDI_IMAGE_TAG:-latest}
-    build:
-      context: .
-      dockerfile: services/relay/Dockerfile
-    restart: unless-stopped
-    profiles:
-      - relay
-    user: "65532:65532"
-    read_only: true
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    environment:
-      RELAY_ENABLED: ${RELAY_ENABLED:-false}
-      # Dedicated least-privilege service connection, never a device credential.
-      DATABASE_URL: ${RELAY_DATABASE_URL:-}
-    ports:
-      - "${RELAY_PUBLIC_IP:-127.0.0.1}:443:8443/udp"
-      - "127.0.0.1:18090:8090/tcp"
-    volumes:
-      - type: bind
-        source: ${RELAY_TLS_DIRECTORY:-/etc/vidi/relay/tls}
-        target: /run/relay-tls
-        read_only: true
-      - type: bind
-        source: ${RELAY_AUTH_DIRECTORY:-/etc/vidi/relay/auth}
-        target: /run/relay-auth
-        read_only: true
-    networks:
-      - data
-    pids_limit: 256
-    mem_limit: 1g
-    cpus: 2
-    ulimits:
-      nofile: {soft: 16384, hard: 16384}
-    stop_grace_period: 15s
-    healthcheck:
-      test: ["CMD", "/relay", "--healthcheck"]
-      interval: 30s
-      timeout: 3s
-      retries: 3
-
   backup:
     container_name: backup
     image: ghcr.io/ilgax/vidi-backup:${VIDI_IMAGE_TAG:-latest}
