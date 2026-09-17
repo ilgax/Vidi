@@ -14,6 +14,20 @@ network ownership and an idempotent monitoring lease. An Accessibility lease
 can keep ordinary app enforcement running across VPN restarts. There is no IPC,
 new Android process or new foreground service.
 
+The 500 ms UsageStats loop is lease-driven, never construction-driven. Merely
+existing, opening `MainActivity` or constructing `EnforcementRuntime` does not
+start it. It runs only while a consumer needs foreground discovery:
+
+- VPN/DNS monitoring is active (the existing UsageEvents foreground-evidence
+  contract is unchanged), or
+- an app-block policy is active and Accessibility is not connected, so
+  UsageStats must serve as the blocking fallback.
+
+When Accessibility is connected, `TYPE_WINDOW_STATE_CHANGED` events drive
+blocking immediately regardless of polling. When the service disconnects while
+a policy is active, the UsageStats fallback lease starts promptly; when the last
+consumer disappears the loop stops.
+
 Accessibility accepts only `TYPE_WINDOW_STATE_CHANGED` and reads only
 `AccessibilityEvent.packageName`. The event updates the shared foreground tracker
 and wakes the existing app-policy loop without waiting for its 500 ms poll.
@@ -61,6 +75,38 @@ reboot, notification interaction and local enrollment cleanup cannot unlock.
 If teacher Unlock occurs offline, local blocking remains until authenticated
 reconciliation receives the newer revision.
 
+### Authoritative unenrollment
+
+An authenticated server-side device removal (the authoritative
+`404 device not found` / `CheckinOutcome.DEVICE_REMOVED` response) is a terminal
+local lifecycle event and is the one explicit exception to "only a newer
+authenticated Unlock revision releases Secure Lock": authoritative enrollment
+termination also releases all enrollment-owned enforcement.
+
+The ordered shutdown is:
+
+1. release Secure Lock locally (`EnforcementRuntime.clearForAuthoritativeUnenrollment()`):
+   reset the in-memory `SecureLockEnforcer`, remove the attached Secure Lock
+   surface, clear the device-protected `SecureLockMarker` and reset the local
+   lock revision/message/image state;
+2. clear enrollment identity (`DeviceStore.clear()`);
+3. cancel heartbeat/recovery WorkManager work;
+4. stop VPN/monitoring as before.
+
+`SecureLockMarkerPersistence.clearForAuthoritativeUnenrollment()` is the only
+operation allowed to bypass the marker's monotonic-revision protection.
+Ordinary lock/unlock handling keeps the existing monotonic guarantees, and
+ordinary local cleanup (`clearLockState`, `clearLockStateAtRevision`, `clear`)
+still cannot release an accepted lock. A previous enrollment's revision never
+poisons the next enrollment: after authoritative removal, a fresh enrollment is
+accepted normally even at revision `0` or another lower revision.
+
+If the teacher removes a device while the tablet is offline, there is no remote
+bypass. The tablet stays in its current local Secure Lock state until it
+reconnects and the authenticated old identity receives the authoritative 404;
+only then is local enrollment plus Secure Lock cleared. Ordinary backend
+failures (503/5xx, transport errors) never clear the lock or identity.
+
 ## Surface selection and enforcement
 
 Connected Accessibility is the preferred window context, using
@@ -79,10 +125,40 @@ network response. Notification remains a status/tappable LockActivity fallback,
 without automatic full-screen Activity launch. LockActivity and screen pinning
 remain in the repository pending separate real-device parity validation.
 
-## Boot recovery
+## Boot recovery and Direct Boot enforcement
 
-The existing boot receiver now handles locked boot. At that stage it reads only
-the minimal device-protected marker and never clears it or accesses credentials.
+Secure Lock enforcement is pre-armed before the first credential unlock as far
+as plain Android (non-Device-Owner) permits:
+
+1. `ACTION_LOCKED_BOOT_COMPLETED` reads only the minimal device-protected marker
+   (`active`, `revision`) and never clears it or accesses credentials.
+2. If the marker says Secure Lock is active, the Direct Boot path attaches the
+   best available blocker through the process-scoped `SecureLockSurfaceHost`.
+   `VidiAccessibilityService` is declared `android:directBootAware="true"`, so a
+   connected service supplies the already-approved `TYPE_ACCESSIBILITY_OVERLAY`.
+   Otherwise, when `SYSTEM_ALERT_WINDOW` is available, the normal
+   `TYPE_APPLICATION_OVERLAY` fallback is pre-armed where Android permits it.
+3. Pre-unlock presentation is generic and localized only (bundled focus artwork
+   and lock text). Teacher message/image and other credential-protected
+   presentation are never read and are never copied into device-protected
+   storage.
+4. Lock intent stays active across the credential keyguard.
+5. At `ACTION_USER_UNLOCKED`, the same overlay instance is adopted: the
+   credential-aware runtime is initialized, full persisted presentation is
+   loaded and re-rendered in place, the same active revision is reconciled and
+   normal blocking/system-lock enforcement is attached before any Direct
+   Boot-only presentation is replaced. Ordinary app UI is not intentionally
+   exposed during the handoff and two independent blockers are not intentionally
+   shown.
+
+The pre-unlock path uses only the device-protected marker, Direct Boot-safe
+Android system services, generic local presentation and the approved
+Accessibility overlay. Before `UserManager.isUserUnlocked == true` it must not
+initialize or depend on credential-protected `DeviceStore`, credential-protected
+presentation, WorkManager, authenticated API calls or heartbeat execution. This
+is unchanged: there is no `SecureLockService`, no additional foreground service
+and no additional Android process.
+
 Application initialization waits for user credential availability. On normal
 boot/user unlock, the process runtime restores enforcement from the marker before
 loading optional presentation. WorkManager initializes lazily after credentials
@@ -92,6 +168,29 @@ Marker writes are monotonic across store instances. A newer unlocked marker wins
 over stale credential data, preventing an interrupted unlock write from reviving
 an old lock. Presentation and authentication tokens never enter device-protected
 storage. Fresh installation without a marker retains rollout compatibility.
+
+## Legacy timed-lock rollout: no automatic migration
+
+This rollout is handled operationally. There is **no automatic database
+migration**, no silent transformation of existing timed rows and no automatic
+startup cleanup. Deployment requires the operator to confirm that no Android
+device still carries legacy lock state, because the new Android semantics treat
+any non-null `locked_until` as Secure Lock (until explicit teacher unlock).
+
+**Mandatory production preflight — run before deploying this Secure Lock
+version:**
+
+```sql
+SELECT id, student_id, locked_until, lock_revision
+FROM devices
+WHERE platform = 'android'
+  AND locked_until IS NOT NULL;
+```
+
+The query **MUST return zero rows** before deployment. If it returns rows,
+resolve them operationally (explicit teacher Unlock or equivalent manual
+handling) before proceeding. iOS lock rows and iOS timed semantics are not
+modified by this version.
 
 ## Protection, alerts and dashboard
 
@@ -209,6 +308,25 @@ References: [Play AccessibilityService policy](https://support.google.com/google
 - [ ] H. Configure a blocked app and open it with Accessibility enabled. Confirm
   blocking occurs from the window event before the 500 ms poll and logs once.
   An allowed app stays usable; repeat with Accessibility off to verify UsageStats.
+- [ ] I. **Direct Boot (Secure Lock, Accessibility enabled):** with Secure Lock
+  active, reboot, do not unlock, confirm the device-protected marker is preserved
+  and the Direct Boot blocker is pre-armed, then enter the device PIN and confirm
+  ordinary app UI is not intentionally exposed before Vidi enforcement takes
+  over. Confirm the credential-aware runtime reconciles the same revision without
+  a visible gap, then Teacher Unlock releases it.
+- [ ] J. **Direct Boot (Accessibility disabled, Draw Over Other Apps available):**
+  repeat I with Accessibility off and confirm the `TYPE_APPLICATION_OVERLAY`
+  pre-arm where Android permits it and normal takeover after unlock.
+- [ ] K. **Authoritative unenrollment:** with Secure Lock active, remove/unenroll
+  the device from the teacher dashboard, let the tablet reconnect and receive the
+  authoritative 404. Confirm Secure Lock is released, the marker/revision are
+  cleared and the Vidi enrollment identity is removed. Re-enroll the same tablet
+  and confirm the old Secure Lock/revision does not return (including a new
+  revision 0/1 lock). Verify an offline removal only clears after reconnection.
+- [ ] L. **Polling:** through logs/profiling, confirm an idle unenrolled Vidi
+  process is not querying UsageStats every 500 ms, and that the loop starts only
+  with VPN monitoring, or with an active app-block policy while Accessibility is
+  disconnected.
 - [ ] Repeat notification taps and VPN/process restarts; no duplicate Secure Lock
   windows or duplicate system-lock calls from the notification.
 - [ ] Verify complete English/Turkish disclosure, refusal/retry, message/image,

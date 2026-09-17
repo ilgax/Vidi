@@ -10,6 +10,11 @@ MAIN = ROOT / "android/app/src/main"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 
 
+def code_without_comments(source: str) -> str:
+    source = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)
+    return re.sub(r"//[^\n]*", "", source)
+
+
 class AccessibilityContractTest(unittest.TestCase):
     def test_metadata_requests_only_declared_capabilities(self):
         config = ET.parse(MAIN / "res/xml/vidi_accessibility_service.xml").getroot()
@@ -49,6 +54,37 @@ class AccessibilityContractTest(unittest.TestCase):
         self.assertIsNone(service.get(ANDROID + "foregroundServiceType"))
         for element in manifest.iter():
             self.assertIsNone(element.get(ANDROID + "process"))
+
+    def test_accessibility_service_is_direct_boot_aware(self):
+        manifest = ET.parse(MAIN / "AndroidManifest.xml").getroot()
+        service = next(
+            s
+            for s in manifest.findall("application/service")
+            if s.get(ANDROID + "name") == ".worker.VidiAccessibilityService"
+        )
+        self.assertEqual("true", service.get(ANDROID + "directBootAware"))
+
+    def test_feature_adds_no_prohibited_accessibility_capability(self):
+        sources = "\n".join(
+            code_without_comments(path.read_text())
+            for path in (MAIN / "java").rglob("*.kt")
+        )
+        for prohibited in (
+            "TYPE_WINDOWS_CHANGED",
+            "GLOBAL_ACTION_LOCK_SCREEN",
+            "AccessibilityNodeInfo",
+            "rootInActiveWindow",
+            "dispatchGesture",
+            "takeScreenshot",
+            "SecureLockService",
+        ):
+            self.assertNotIn(prohibited, sources)
+        for path in (MAIN / "res").rglob("*.xml"):
+            text = path.read_text()
+            self.assertNotIn('canRetrieveWindowContent="true"', text)
+            self.assertNotIn('canPerformGestures="true"', text)
+            self.assertNotIn('canRequestFilterKeyEvents="true"', text)
+        self.assertNotIn("android:process", (MAIN / "AndroidManifest.xml").read_text())
 
     def test_event_source_is_package_identity_only(self):
         source = (
@@ -98,12 +134,54 @@ class AccessibilityContractTest(unittest.TestCase):
         locked_boot = receiver.split("Intent.ACTION_LOCKED_BOOT_COMPLETED")[1].split(
             "return"
         )[0]
-        self.assertIn("SecureLockMarkerStore(context).read()", locked_boot)
-        self.assertNotIn("DeviceStore", locked_boot)
+        self.assertIn("SecureLockDirectBoot.onLockedBoot(context)", locked_boot)
+        for prohibited in ("DeviceStore", "EnforcementRuntime", "WorkManager"):
+            self.assertNotIn(prohibited, locked_boot)
+
+        direct_boot = (
+            MAIN / "java/com/vidi/android/worker/SecureLockDirectBoot.kt"
+        ).read_text()
+        self.assertIn("SecureLockMarkerStore(appContext).read()", direct_boot)
+        self.assertIn("directBootSecureLockState", direct_boot)
+        for prohibited in (
+            "DeviceStore",
+            "WorkManager",
+            "ApiClient",
+            "HeartbeatWorker",
+            "ImageLoader",
+        ):
+            self.assertNotIn(prohibited, code_without_comments(direct_boot))
+
         marker = (MAIN / "java/com/vidi/android/worker/SecureLockMarker.kt").read_text()
         self.assertEqual(
             {"revision", "active"}, set(re.findall(r'\.put\w+\("(\w+)"', marker))
         )
+
+    def test_legacy_timed_lock_rollout_requires_zero_row_production_preflight(self):
+        docs = " ".join(
+            (ROOT / "docs/android-accessibility-secure-lock.md").read_text().split()
+        )
+        for fragment in (
+            "platform = 'android'",
+            "locked_until IS NOT NULL",
+            "MUST return zero rows",
+            "no automatic database migration",
+            "no automatic startup cleanup",
+            "iOS timed semantics are not modified",
+        ):
+            self.assertIn(fragment, docs)
+
+        deployment = " ".join(
+            (ROOT / "docs/production-deployment.md").read_text().split()
+        )
+        for fragment in (
+            "Android Secure Lock rollout prerequisite",
+            "platform = 'android'",
+            "locked_until IS NOT NULL",
+            "zero rows",
+            "no automatic database migration",
+        ):
+            self.assertIn(fragment, deployment)
 
     def test_android_server_dashboard_health_fields_match(self):
         android = (
