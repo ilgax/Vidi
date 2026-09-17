@@ -136,6 +136,9 @@ class RelayDeploymentContract(unittest.TestCase):
         self.assertIn("file: services/relay/Dockerfile", workflow)
         self.assertIn("push: true", workflow)
         self.assertIn("type=semver,pattern={{version}}", workflow)
+        bundle = (ROOT / "deploy/production/release-bundle.py").read_text()
+        self.assertIn('"deploy/relay.compose.yml"', bundle)
+        self.assertIn('"deploy/relay-grants.sql"', bundle)
 
     def test_sensitive_storage_contract_is_shared(self):
         core = (ROOT / "services/core/internal/db/relay_commands.sql").read_text()

@@ -21,6 +21,8 @@ from pathlib import Path
 
 FILES = (
     "docker-compose.yml",
+    "deploy/relay.compose.yml",
+    "deploy/relay-grants.sql",
     "deploy/operations-lock.sh",
     "deploy/production/deploy.sh",
     "deploy/production/release-bundle.py",
