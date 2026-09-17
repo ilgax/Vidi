@@ -30,6 +30,17 @@ class HeartbeatWorker(
         const val PERIODIC_WORK_NAME = "heartbeat_worker"
         const val MANUAL_WORK_NAME = "manual_checkin"
 
+        fun reportEnforcementHealth(context: Context) {
+            // A distinct queue avoids cancelling the authenticated revision application
+            // that caused this health change. This reports state; it never drives locking.
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                "secure_lock_health", ExistingWorkPolicy.APPEND_OR_REPLACE,
+                OneTimeWorkRequestBuilder<HeartbeatWorker>()
+                    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                    .build(),
+            )
+        }
+
         fun triggerNow(context: Context) {
             val request = OneTimeWorkRequestBuilder<HeartbeatWorker>()
                 .setConstraints(
@@ -120,7 +131,7 @@ class HeartbeatWorker(
                     }
                     data?.lock?.let { desiredLock ->
                         val result =
-                            LockStateReconciler(deviceStore).applyAuthoritative(desiredLock)
+                            EnforcementRuntime.get(applicationContext).applyAuthoritativeLock(desiredLock)
                         if (!result.applied) {
                             Log.w(
                                 "HeartbeatWorker",

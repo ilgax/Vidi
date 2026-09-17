@@ -17,10 +17,18 @@ import java.time.ZonedDateTime
 
 class BootCompletedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_LOCKED_BOOT_COMPLETED) {
+            // Reading only the minimal device-protected marker intentionally leaves
+            // active intent unchanged. Android's credential keyguard owns this phase.
+            SecureLockMarkerStore(context).read()
+            return
+        }
         if (intent.action !in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_USER_UNLOCKED, Intent.ACTION_MY_PACKAGE_REPLACED)) {
             return
         }
 
+        (context.applicationContext as com.vidi.android.VidiApp).initializeAfterUnlock()
+        EnforcementRuntime.get(context).reconcileLock()
         val pendingResult = goAsync()
         val appContext = context.applicationContext
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {

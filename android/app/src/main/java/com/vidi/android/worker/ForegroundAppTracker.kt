@@ -185,6 +185,7 @@ internal class ForegroundAppTracker(
     private val pollIntervalMs: Long = POLL_INTERVAL_MS,
     private val wallClockMs: () -> Long = { System.currentTimeMillis() },
     private val elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() },
+    private val reconcileEnforcement: () -> Unit = {},
 ) {
     companion object {
         const val POLL_INTERVAL_MS = 500L
@@ -209,6 +210,9 @@ internal class ForegroundAppTracker(
     )
 
     private val snapshots = ForegroundSnapshotState()
+    private val accessibility = AccessibilityForegroundState()
+    @Volatile var accessibilityAvailable = false
+        private set
     private var pollingJob: Job? = null
     private var knownForegroundPackage: String? = null
     private var needsFreshForeground = true
@@ -251,11 +255,29 @@ internal class ForegroundAppTracker(
             invalidateForLifecycle()
             return null
         }
+        return accessibility.snapshot(accessibilityAvailable, snapshots.snapshot())
+    }
+
+    // Preserve the existing UsageEvents-only DNS evidence contract.
+    fun dnsSnapshot(): ForegroundAppSnapshot? {
+        if (!isDeviceUsableForForeground()) return null
         return snapshots.snapshot()
+    }
+
+    @Synchronized fun setAccessibilityAvailable(available: Boolean) {
+        accessibilityAvailable = available
+        if (!available) accessibility.clear()
+        lifecycleWake.trySend(Unit)
+    }
+
+    @Synchronized fun onAccessibilityForeground(packageName: String) {
+        if (!accessibilityAvailable || !isDeviceUsableForForeground()) return
+        accessibility.accept(packageName, elapsedRealtimeMs(), wallClockMs())
     }
 
     @Synchronized
     internal fun refresh() {
+        reconcileEnforcement()
         if (!isDeviceUsableForForeground()) {
             invalidateForLifecycle()
             return
@@ -304,6 +326,7 @@ internal class ForegroundAppTracker(
 
     @Synchronized
     private fun invalidateForLifecycle() {
+        accessibility.clear()
         knownForegroundPackage = null
         needsFreshForeground = true
         lastSuccessfulQueryEndWallClockMs = 0L
@@ -379,5 +402,29 @@ internal class ForegroundAppTracker(
                 Log.w("ForegroundAppTracker", "Failed to unregister lifecycle receiver", failure)
             }
         lifecycleReceiverRegistered = false
+    }
+}
+
+/** Shared foreground arbitration; no new policy or event-upload path. */
+internal class AccessibilityForegroundState {
+    private var latest: ForegroundAppSnapshot? = null
+
+    @Synchronized fun accept(packageName: String, elapsed: Long, wall: Long) {
+        if (packageName.isBlank()) return
+        val current = latest
+        latest = if (current?.packageName == packageName) {
+            current.copy(confirmedAtElapsedRealtimeMs = elapsed, confirmedAtWallClockMs = wall)
+        } else ForegroundAppSnapshot(packageName, elapsed, wall, elapsed, wall, false)
+    }
+
+    @Synchronized fun clear() { latest = null }
+
+    @Synchronized fun snapshot(available: Boolean, usage: ForegroundAppSnapshot?): ForegroundAppSnapshot? {
+        val event = latest.takeIf { available } ?: return usage
+        // UsageStats can reconcile a genuinely newer transition, never replay an older one
+        // over a just-received Accessibility event. Duplicate reports keep one session.
+        return if (usage != null && usage.packageName != event.packageName &&
+            usage.transitionObservedAtElapsedRealtimeMs > event.confirmedAtElapsedRealtimeMs
+        ) usage else event
     }
 }

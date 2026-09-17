@@ -32,17 +32,17 @@ class LockStateReconcilerTest {
     }
 
     @Test
-    fun authoritativeHeartbeatCanRestoreEqualRevisionAfterExpiryClear() = runBlocking {
+    fun localExpiryCannotClearAndEqualRevisionRemainsLocked() = runBlocking {
         val store = DeviceStore(InMemoryPreferencesDataStore())
         val reconciler = LockStateReconciler(store)
         val lock = DesiredLockState(revision = 12, locked_until = "indefinite")
 
         reconciler.applyAuthoritative(lock)
-        assertTrue(store.clearLockStateAtRevision(12))
+        assertFalse(store.clearLockStateAtRevision(12))
 
         val result = reconciler.applyAuthoritative(lock)
 
-        assertEquals(LockReconcileStatus.APPLIED, result.status)
+        assertEquals(LockReconcileStatus.UNCHANGED, result.status)
         assertTrue(result.locked)
         assertEquals(lock.locked_until, store.lockStateFlow.first().lockedUntil)
     }
@@ -71,7 +71,7 @@ class LockStateReconcilerTest {
     }
 
     @Test
-    fun expiredIncomingStateIsUnlockedWithoutReducingRevision() = runBlocking {
+    fun expiredIncomingTimestampRemainsLockedUntilExplicitUnlock() = runBlocking {
         val store = DeviceStore(InMemoryPreferencesDataStore())
         val reconciler = LockStateReconciler(store)
         reconciler.applyAuthoritative(DesiredLockState(revision = 20, locked_until = "indefinite"))
@@ -86,8 +86,10 @@ class LockStateReconcilerTest {
         )
 
         assertEquals(LockReconcileStatus.APPLIED, result.status)
-        assertFalse(result.locked)
-        assertEquals(StoredLockState(revision = 21), store.lockStateFlow.first())
+        assertTrue(result.locked)
+        assertEquals("indefinite", store.lockStateFlow.first().lockedUntil)
+        assertTrue(reconciler.applyAuthoritative(DesiredLockState(revision = 21)).locked)
+        assertFalse(reconciler.applyAuthoritative(DesiredLockState(revision = 22)).locked)
     }
 }
 

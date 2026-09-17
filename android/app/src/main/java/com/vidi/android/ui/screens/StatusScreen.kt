@@ -52,6 +52,7 @@ import com.vidi.android.worker.ProtectionHealthCollector
 import com.vidi.android.worker.OverlayAccessPolicy
 import com.vidi.android.worker.UsageAccessChecker
 import com.vidi.android.worker.UsageAccessPolicy
+import com.vidi.android.worker.AccessibilityAccess
 
 internal fun shouldShowMonitoringAction(
     isEnrolled: Boolean,
@@ -74,6 +75,41 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
     var lastTapTime by remember { mutableLongStateOf(0L) }
 
     val isEnrolled = !deviceId.isNullOrEmpty()
+    var accessibilityEnabled by remember { mutableStateOf(AccessibilityAccess.state(context) == "enabled") }
+    var showAccessibilityDisclosure by remember { mutableStateOf(false) }
+    val accessibilitySettingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        accessibilityEnabled = AccessibilityAccess.state(context) == "enabled"
+        if (isEnrolled) HeartbeatWorker.triggerNow(context.applicationContext)
+    }
+    if (showAccessibilityDisclosure) {
+        LaunchedEffect(Unit) {
+            AccessibilityAccess.presented(context)
+            if (isEnrolled) HeartbeatWorker.triggerNow(context.applicationContext)
+        }
+        AlertDialog(
+            onDismissRequest = { showAccessibilityDisclosure = false },
+            title = { Text(stringResource(R.string.accessibility_access_title)) },
+            text = {
+                Text(
+                    stringResource(R.string.accessibility_disclosure),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showAccessibilityDisclosure = false
+                    AccessibilityAccess.settingsIntent(consented = true)?.let(accessibilitySettingsLauncher::launch)
+                }) { Text(stringResource(R.string.accessibility_enable)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAccessibilityDisclosure = false }) {
+                    Text(stringResource(R.string.accessibility_not_now))
+                }
+            },
+        )
+    }
 
     fun isDeviceAdminActive(): Boolean {
         val manager =
@@ -168,6 +204,7 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
     DisposableEffect(lifecycleOwner, isEnrolled) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                accessibilityEnabled = AccessibilityAccess.state(context) == "enabled"
                 notificationPermissionAllowed = hasNotificationPermission()
                 notificationAccessAllowed = NotificationAccessChecker(context).isEnabled()
                 fullScreenIntentAllowed = canUseFullScreenIntent()
@@ -329,6 +366,13 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
                             } else {
                                 null
                             },
+                        )
+                        ProtectionCheckRow(
+                            label = stringResource(R.string.accessibility_access_title),
+                            healthy = accessibilityEnabled,
+                            onRepair = if (!accessibilityEnabled) {
+                                { showAccessibilityDisclosure = true }
+                            } else null,
                         )
                         ProtectionCheckRow(
                             label = stringResource(R.string.protection_notifications),

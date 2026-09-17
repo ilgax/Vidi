@@ -94,7 +94,7 @@ class DeviceStoreLockPersistenceTest {
     }
 
     @Test
-    fun expiryOnlyClearsItsOwnRevision() = runBlocking {
+    fun localExpiryCannotClearEvenItsOwnRevision() = runBlocking {
         val backingStore = InMemoryPreferencesDataStore()
         val store = DeviceStore(backingStore)
 
@@ -103,8 +103,8 @@ class DeviceStoreLockPersistenceTest {
 
         assertFalse(store.clearLockStateAtRevision(4))
         assertEquals(lock(5, message = "new"), store.lockStateFlow.first())
-        assertTrue(store.clearLockStateAtRevision(5))
-        assertEquals(StoredLockState(revision = 5), store.lockStateFlow.first())
+        assertFalse(store.clearLockStateAtRevision(5))
+        assertEquals(lock(5, message = "new"), store.lockStateFlow.first())
     }
 
     @Test

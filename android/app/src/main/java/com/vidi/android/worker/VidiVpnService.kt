@@ -317,7 +317,7 @@ class VidiVpnService : VpnService() {
     private val enforcementRuntime by lazy { EnforcementRuntime.get(this) }
     private val browserAwareDnsClassifier by lazy {
         BrowserAwareDnsClassifier(
-            foregroundSnapshot = enforcementRuntime.foreground::snapshot,
+            foregroundSnapshot = enforcementRuntime.foreground::dnsSnapshot,
             nowElapsedRealtimeMs = { SystemClock.elapsedRealtime() },
             nowWallClockMs = { System.currentTimeMillis() },
             isBrowserPackage = browserPackageRegistry::isBrowser,
