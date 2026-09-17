@@ -771,8 +771,8 @@ def test_tagged_release_verifies_every_module_before_signing_or_publication():
         assert f"      - {job}" in workflow
 
     assert "python -m pytest" in workflow
-    assert workflow.count("go test ./...") == 2
-    assert workflow.count("go vet ./...") == 2
+    assert workflow.count("go test ./...") == 3
+    assert workflow.count("go vet ./...") == 3
     assert "npm run build" in workflow
     assert "android/gradlew -p android test" in workflow
     assert "bash scripts/tests/test_backupctl.sh" in workflow
