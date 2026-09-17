@@ -1,6 +1,7 @@
 package com.vidi.android.worker
 
 import com.vidi.android.data.local.StoredLockState
+import com.vidi.android.data.local.UNENROLLED_LOCK_REVISION
 
 internal enum class SecureLockSurface { NONE, ATTACHING, ACCESSIBILITY, APPLICATION }
 
@@ -22,7 +23,7 @@ internal interface SecureLockPlatform {
 
 /** Main-thread local state machine. Its inputs are committed authenticated state and OS events. */
 internal class SecureLockEnforcer(private val platform: SecureLockPlatform) {
-    var state = StoredLockState(revision = -1)
+    var state = StoredLockState(revision = UNENROLLED_LOCK_REVISION)
         private set
     var surface = SecureLockSurface.NONE
         private set
@@ -38,6 +39,21 @@ internal class SecureLockEnforcer(private val platform: SecureLockPlatform) {
         if (updated.revision > state.revision && updated.lockedUntil != null) pendingSystemLock = true
         state = updated
         reconcile()
+    }
+
+    /**
+     * Terminal in-memory reset for authoritative server-side enrollment
+     * termination only. After this, any revision from the next enrollment
+     * (including 0 or a lower revision than the previous one) is accepted.
+     */
+    fun resetForAuthoritativeUnenrollment() {
+        state = StoredLockState(revision = UNENROLLED_LOCK_REVISION)
+        platform.remove()
+        surface = SecureLockSurface.NONE
+        pendingSystemLock = false
+        systemLockSucceeded = false
+        lastAttempt = null
+        observedKeyguardLocked = false
     }
 
     fun reconcile() {

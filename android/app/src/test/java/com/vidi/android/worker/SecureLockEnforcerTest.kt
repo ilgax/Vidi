@@ -1,6 +1,7 @@
 package com.vidi.android.worker
 
 import com.vidi.android.data.local.StoredLockState
+import com.vidi.android.data.local.UNENROLLED_LOCK_REVISION
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -123,5 +124,24 @@ class SecureLockEnforcerTest {
         platform.now = 1_000
         enforcer.reconcile()
         assertTrue(enforcer.systemLockSucceeded)
+    }
+
+    @Test fun authoritativeUnenrollmentResetReleasesSurfaceAndAcceptsLowerNextEnrollmentRevision() {
+        val platform = Platform()
+        val enforcer = SecureLockEnforcer(platform)
+        enforcer.committed(lock)
+        assertEquals(SecureLockSurface.ACCESSIBILITY, enforcer.surface)
+
+        enforcer.resetForAuthoritativeUnenrollment()
+
+        assertEquals(StoredLockState(revision = UNENROLLED_LOCK_REVISION), enforcer.state)
+        assertEquals(SecureLockSurface.NONE, enforcer.surface)
+        assertFalse(enforcer.systemLockSucceeded)
+        assertEquals("remove", platform.calls.last())
+
+        // The next enrollment may start at revision 0 or any lower revision.
+        enforcer.committed(StoredLockState(0, "indefinite"))
+        assertEquals(StoredLockState(0, "indefinite"), enforcer.state)
+        assertEquals(SecureLockSurface.ACCESSIBILITY, enforcer.surface)
     }
 }

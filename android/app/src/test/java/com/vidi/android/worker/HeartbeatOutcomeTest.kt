@@ -46,16 +46,20 @@ class HeartbeatOutcomeTest {
 
     @Test
     fun shutdownActionsOrder() {
-        // MonitoringShutdown still performs the exact required sequence for
-        // an authoritative removal.
+        // MonitoringShutdown performs the exact required terminal sequence for
+        // an authoritative removal: Secure Lock release first.
         val actions = mutableListOf<String>()
         val shutdown = MonitoringShutdown(
+            releaseSecureLock = { actions += "release_secure_lock" },
             clearIdentity = { actions += "clear_identity" },
             cancelHeartbeatWork = { actions += "cancel_heartbeat" },
             stopVpn = { actions += "stop_vpn" },
         )
         kotlinx.coroutines.runBlocking { shutdown.run() }
-        assertEquals(listOf("clear_identity", "cancel_heartbeat", "stop_vpn"), actions)
+        assertEquals(
+            listOf("release_secure_lock", "clear_identity", "cancel_heartbeat", "stop_vpn"),
+            actions,
+        )
     }
 
     @Test

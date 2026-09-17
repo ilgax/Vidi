@@ -184,8 +184,15 @@ class HeartbeatWorker(
                 }
                 CheckinOutcome.DEVICE_REMOVED -> {
                     // Device removed server-side (authoritative 404 only).
+                    // Authoritative unenrollment is terminal: release Secure
+                    // Lock, reset the revision domain and clear the marker
+                    // before erasing identity and enrollment-owned work.
                     MandatoryUpdatePolicyChecker.clearForUnenrollment(applicationContext)
                     MonitoringShutdown(
+                        releaseSecureLock = {
+                            EnforcementRuntime.get(applicationContext)
+                                .clearForAuthoritativeUnenrollment()
+                        },
                         clearIdentity = { deviceStore.clear() },
                         cancelHeartbeatWork = {
                             WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_WORK_NAME)

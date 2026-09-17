@@ -9,6 +9,29 @@ internal data class SecureLockMarker(val revision: Long, val active: Boolean)
 internal interface SecureLockMarkerPersistence {
     fun read(): SecureLockMarker?
     fun commit(state: StoredLockState)
+
+    /**
+     * Terminal reset for authoritative server-side enrollment termination ONLY.
+     * This is the single operation allowed to bypass the marker's normal
+     * monotonic-revision protection. Ordinary lock/unlock handling must use
+     * [commit] and keeps its monotonic guarantees.
+     */
+    fun clearForAuthoritativeUnenrollment()
+}
+
+/**
+ * A marker is only persisted when it can still matter after a restart: an
+ * active intent or a non-zero revision. Writing an inactive revision-0 marker
+ * for a fresh/unenrolled identity would otherwise become a tombstone that
+ * blocks the next enrollment from persisting its own revision 0 or 1.
+ */
+internal fun shouldCommitSecureLockMarker(
+    current: SecureLockMarker?,
+    state: StoredLockState,
+): Boolean = when {
+    current == null -> state.revision > 0L || state.lockedUntil != null
+    current.revision >= state.revision -> false
+    else -> true
 }
 
 internal class SecureLockMarkerStore(context: Context) : SecureLockMarkerPersistence {
@@ -21,11 +44,16 @@ internal class SecureLockMarkerStore(context: Context) : SecureLockMarkerPersist
     } else null
 
     override fun commit(state: StoredLockState) = synchronized(writes) {
-        val current = read()
-        if (current != null && current.revision >= state.revision) return@synchronized
+        if (!shouldCommitSecureLockMarker(read(), state)) return@synchronized
         check(preferences.edit().putLong("revision", state.revision)
             .putBoolean("active", state.lockedUntil != null).commit()) {
             "Secure Lock intent could not be persisted"
+        }
+    }
+
+    override fun clearForAuthoritativeUnenrollment() = synchronized(writes) {
+        check(preferences.edit().remove("revision").remove("active").commit()) {
+            "Secure Lock marker could not be cleared"
         }
     }
 }

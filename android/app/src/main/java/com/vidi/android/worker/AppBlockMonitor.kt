@@ -39,6 +39,7 @@ internal class AppBlockMonitor(
     private val parentScope: CoroutineScope,
     private val foregroundAppTracker: ForegroundAppTracker,
     private val secureLockActive: () -> Boolean = { false },
+    private val onPolicyActiveChanged: (Boolean) -> Unit = {},
 ) {
     companion object {
         @Volatile
@@ -103,12 +104,18 @@ internal class AppBlockMonitor(
                     updated to bypass
                 }
                 .collectLatest { (updated, bypass) ->
+                    val wasActive = hasActivePolicy()
                     policy = updated
                     bypassBlocking = bypass
+                    val isActive = hasActivePolicy()
+                    if (wasActive != isActive) onPolicyActiveChanged(isActive)
                     wake.trySend(Unit)
                 }
         }
     }
+
+    /** Whether a non-empty app-block policy currently requires enforcement. */
+    fun hasActivePolicy(): Boolean = policy?.apps?.isNotEmpty() == true
 
     fun startMonitoring() {
         if (monitorJob != null) return

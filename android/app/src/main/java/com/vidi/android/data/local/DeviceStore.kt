@@ -87,6 +87,13 @@ internal data class StoredLockState(
     val imageUrl: String? = null,
 )
 
+/**
+ * Local revision sentinel after authoritative unenrollment. It is below every
+ * server revision (including 0), so the next enrollment's first lock/unlock is
+ * accepted even when the server starts its new revision domain at 0.
+ */
+internal const val UNENROLLED_LOCK_REVISION = -1L
+
 internal enum class LockStateUpdateStatus {
     APPLIED,
     STALE,
@@ -370,6 +377,26 @@ class DeviceStore internal constructor(
             }
         }
         return cleared
+    }
+
+    /**
+     * Terminal Secure Lock release for an authenticated server-side device
+     * removal only. Ordinary cleanup ([clearLockState], [clearLockStateAtRevision],
+     * [clear]) must never release an accepted lock.
+     *
+     * The device-protected marker is cleared first: clearing credentials alone
+     * would let [readLockState] revive the terminated lock from the marker.
+     * The lock revision is reset so a fresh enrollment starts from a clean
+     * revision namespace (including a lower revision than the old enrollment).
+     */
+    internal suspend fun clearLockForAuthoritativeUnenrollment() {
+        secureLockMarker?.clearForAuthoritativeUnenrollment()
+        dataStore.edit { prefs ->
+            prefs[LOCK_REVISION] = UNENROLLED_LOCK_REVISION
+            prefs.remove(LOCKED_UNTIL)
+            prefs.remove(LOCK_IMAGE_URL)
+            prefs.remove(LOCK_MESSAGE)
+        }
     }
 
     suspend fun clear() {

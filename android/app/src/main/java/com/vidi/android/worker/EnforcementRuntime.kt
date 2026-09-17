@@ -23,20 +23,46 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+/**
+ * The shared 500 ms UsageStats loop only runs while some consumer actually
+ * needs foreground discovery: the VPN/DNS evidence contract, or app blocking
+ * whose Accessibility primary signal is unavailable. Event-driven Accessibility
+ * blocking and ordinary process existence never start it.
+ */
+internal fun needsUsageStatsForegroundTracking(
+    vpnMonitoring: Boolean,
+    accessibilityConnected: Boolean,
+    appBlockPolicyActive: Boolean,
+): Boolean = vpnMonitoring || (appBlockPolicyActive && !accessibilityConnected)
+
 /** One enforcement owner per app process; a tunnel restart never replaces its state. */
 internal class EnforcementRuntime private constructor(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val store = DeviceStore(context)
     private val lockUpdates = Mutex()
     val foreground = ForegroundAppTracker(context, scope, reconcileEnforcement = ::reconcileLock)
-    private val appBlocking = AppBlockMonitor(context, store, scope, foreground,
-        secureLockActive = { reportedLock.active })
-    private val clients = EnforcementClients(
+    private val appBlocking: AppBlockMonitor = AppBlockMonitor(
+        context,
+        store,
+        scope,
+        foreground,
+        secureLockActive = { reportedLock.active },
+        onPolicyActiveChanged = { active ->
+            clients.set("policy", active)
+            refreshForegroundTracking()
+        },
+    )
+    private val clients: EnforcementClients = EnforcementClients(
         start = appBlocking::startMonitoring,
         stop = appBlocking::stopMonitoring,
     )
+    private val foregroundTracking = EnforcementClients(
+        start = foreground::start,
+        stop = foreground::stop,
+    )
+    @Volatile private var vpnMonitoring = false
 
-    private val overlay by lazy { SecureLockOverlay(context, { accessibilityService }, ::reconcileLock) }
+    private val overlay by lazy { SecureLockSurfaceHost.overlay(context) }
     private val keyguard = context.getSystemService(KeyguardManager::class.java)
     private val admin = context.getSystemService(DevicePolicyManager::class.java)
     private val enforcer by lazy {
@@ -53,8 +79,13 @@ internal class EnforcementRuntime private constructor(private val context: Conte
     @Volatile private var reportedLock = SecureLockHealth()
 
     init {
-        foreground.start()
+        // The policy-cache observer is cheap; the 500 ms tracker and the
+        // app-block monitor start only when a runtime lease requires them.
         appBlocking.start()
+        SecureLockSurfaceHost.setChangedListener(::reconcileLock)
+        // Adopt an AccessibilityService that connected before credential
+        // unlock through the Direct Boot pre-arm path.
+        SecureLockSurfaceHost.accessibilityService?.let(::accessibilityConnected)
         scope.launch(Dispatchers.Main.immediate) {
             val marker = SecureLockMarkerStore(context).read()
             if (marker != null) enforcer.committed(recoverSecureLockState(StoredLockState(), marker))
@@ -111,6 +142,23 @@ internal class EnforcementRuntime private constructor(private val context: Conte
         }
     }
 
+    /**
+     * Terminal Secure Lock release for an authenticated server-side device
+     * removal (HTTP 404 / DEVICE_REMOVED) only. This is the one lifecycle
+     * operation allowed to bypass monotonic revision protection: the device
+     * must not remain Secure Locked after authoritative unenrollment, and a
+     * fresh enrollment must be able to start from a clean revision domain.
+     */
+    suspend fun clearForAuthoritativeUnenrollment() = lockUpdates.withLock {
+        withContext(NonCancellable) {
+            withContext(Dispatchers.Main.immediate) {
+                enforcer.resetForAuthoritativeUnenrollment()
+                publishLockHealth()
+            }
+            store.clearLockForAuthoritativeUnenrollment()
+        }
+    }
+
     fun reconcileLock() {
         scope.launch(Dispatchers.Main.immediate) {
             enforcer.reconcile()
@@ -142,24 +190,41 @@ internal class EnforcementRuntime private constructor(private val context: Conte
         }
     }
 
-    fun setVpnMonitoring(active: Boolean) = clients.set("vpn", active)
+    fun setVpnMonitoring(active: Boolean) {
+        vpnMonitoring = active
+        clients.set("vpn", active)
+        refreshForegroundTracking()
+    }
 
-    @Volatile var accessibilityService: VidiAccessibilityService? = null
-        private set
+    private fun refreshForegroundTracking() {
+        foregroundTracking.set(
+            "usage_stats",
+            needsUsageStatsForegroundTracking(
+                vpnMonitoring = vpnMonitoring,
+                accessibilityConnected = accessibilityService != null,
+                appBlockPolicyActive = appBlocking.hasActivePolicy(),
+            ),
+        )
+    }
+
+    val accessibilityService: VidiAccessibilityService?
+        get() = SecureLockSurfaceHost.accessibilityService
 
     fun accessibilityConnected(service: VidiAccessibilityService) {
-        accessibilityService = service
+        SecureLockSurfaceHost.setAccessibility(service)
         foreground.setAccessibilityAvailable(true)
         clients.set("accessibility", true)
+        refreshForegroundTracking()
         overlay.capabilityChanged()
         reconcileLock()
     }
 
     fun accessibilityDisconnected(service: VidiAccessibilityService) {
         if (accessibilityService !== service) return
-        accessibilityService = null
+        SecureLockSurfaceHost.setAccessibility(null)
         foreground.setAccessibilityAvailable(false)
         clients.set("accessibility", false)
+        refreshForegroundTracking()
         appBlocking.foregroundChanged()
         overlay.capabilityChanged()
         reconcileLock()
@@ -176,6 +241,9 @@ internal class EnforcementRuntime private constructor(private val context: Conte
 
     companion object {
         @Volatile private var instance: EnforcementRuntime? = null
+
+        /** The already-created runtime, if any. Never constructs one. */
+        fun existing(): EnforcementRuntime? = instance
 
         fun get(context: Context): EnforcementRuntime = instance ?: synchronized(this) {
             instance ?: EnforcementRuntime(context.applicationContext).also { instance = it }

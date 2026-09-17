@@ -18,9 +18,10 @@ import java.time.ZonedDateTime
 class BootCompletedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_LOCKED_BOOT_COMPLETED) {
-            // Reading only the minimal device-protected marker intentionally leaves
-            // active intent unchanged. Android's credential keyguard owns this phase.
-            SecureLockMarkerStore(context).read()
+            // Pre-arm the best Direct Boot-safe Secure Lock blocker before the
+            // first credential unlock. This path reads only the minimal
+            // device-protected marker; credential presentation is never touched.
+            SecureLockDirectBoot.onLockedBoot(context)
             return
         }
         if (intent.action !in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_USER_UNLOCKED, Intent.ACTION_MY_PACKAGE_REPLACED)) {
