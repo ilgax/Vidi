@@ -149,6 +149,7 @@ class RelayDeploymentContract(unittest.TestCase):
         self.assertIn("COPY services/core/relaysecure", dockerfile)
         cleanup = (ROOT / "services/mdm/relay-storage.sql").read_text()
         self.assertIn("vidi-relay-sealed-v1", cleanup)
+        self.assertIn("SECURITY DEFINER SET search_path=public,pg_temp", cleanup)
         grants = (ROOT / "deploy/relay-grants.sql").read_text()
         self.assertIn(
             "SELECT(device_id,authorized_generation,authorized_identity_id,authorized_fingerprint,authorized_not_after)",
