@@ -113,17 +113,28 @@ class RelayDeploymentContract(unittest.TestCase):
         self.assertIn("AuthorizationMaxAge", mtls)
 
     def test_tagged_release_publishes_relay_image_and_runtime_contracts(self):
-        workflow = (ROOT / ".github/workflows/release-relay.yml").read_text()
-        self.assertIn('tags: ["v*"]', workflow)
+        workflow = (ROOT / ".github/workflows/release.yml").read_text()
+        verify_go = workflow.split("  verify-go:\n", 1)[1].split(
+            "  verify-dashboard:\n", 1
+        )[0]
+        release_matrix = workflow.split("  release:\n", 1)[1].split(
+            "    steps:\n", 1
+        )[0]
+        self.assertIn("working-directory: services/relay", verify_go)
+        self.assertIn("go test ./...", verify_go)
+        self.assertIn("go vet ./...", verify_go)
         self.assertIn(
-            "RELAY_IMAGE: ghcr.io/${{ github.repository_owner }}/vidi-relay", workflow
+            "- { name: relay, path: services/relay, context: . }", release_matrix
         )
-        self.assertIn("go-version-file: services/relay/go.mod", workflow)
         self.assertIn("docker/build-push-action@v7", workflow)
-        self.assertIn("context: .", workflow)
-        self.assertIn("file: services/relay/Dockerfile", workflow)
+        self.assertIn("context: ${{ matrix.service.context }}", workflow)
+        self.assertIn(
+            "file: ${{ matrix.service.path }}/Dockerfile${{ matrix.service.dist && '.ci' || '' }}",
+            workflow,
+        )
         self.assertIn("push: true", workflow)
         self.assertIn("type=semver,pattern={{version}}", workflow)
+        self.assertFalse((ROOT / ".github/workflows/release-relay.yml").exists())
         bundle = (ROOT / "deploy/production/release-bundle.py").read_text()
         self.assertIn('"deploy/relay.compose.yml"', bundle)
         self.assertIn('"deploy/relay-grants.sql"', bundle)

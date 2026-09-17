@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { sessionGuard } from './sessionGuard'
+import { queueIOSInstalledAppsRefresh } from './deviceDetailAutoRefresh'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -38,5 +39,13 @@ const router = createRouter({
 })
 
 router.beforeEach(sessionGuard)
+router.afterEach((to, from) => {
+  if (to.path === from.path) return
+  const rawDeviceId = to.params.id
+  const deviceId = Array.isArray(rawDeviceId) ? rawDeviceId[0] : rawDeviceId
+  if (to.matched.some((route) => route.path === '/devices/:id') && deviceId) {
+    queueIOSInstalledAppsRefresh(deviceId)
+  }
+})
 
 export default router
