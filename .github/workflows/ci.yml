@@ -336,6 +336,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: services/core/go.mod
+          cache-dependency-path: services/core/go.sum
       - name: Test Core
         run: go test ./...
       - name: Verify encrypted NanoMDM Relay storage
@@ -400,6 +401,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: services/dns/go.mod
+          cache-dependency-path: services/dns/go.sum
       - name: Test DNS
         run: go test ./...
       - name: Test DNS credential lifecycle against PostgreSQL
@@ -425,6 +427,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: services/core/go.mod
+          cache-dependency-path: services/core/go.sum
       - name: Lint Core
         uses: golangci/golangci-lint-action@v9
         with:
@@ -443,6 +446,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: services/dns/go.mod
+          cache-dependency-path: services/dns/go.sum
       - name: Lint DNS
         uses: golangci/golangci-lint-action@v9
         with:
@@ -483,6 +487,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: services/core/go.mod
+          cache-dependency-path: services/core/go.sum
       - name: Build cross-service transfer acceptance probe
         run: go -C ../core test -c -tags=integration -o "$RUNNER_TEMP/student-transfer-core-probe" ./internal/api
       - name: Test, lint, and typecheck Admin
@@ -612,6 +617,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: services/core/go.mod
+          cache-dependency-path: services/core/go.sum
       - name: Install isolated encryption test tools
         env:
           GOBIN: ${{ runner.temp }}/vidi-age/bin
