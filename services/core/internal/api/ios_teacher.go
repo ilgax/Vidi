@@ -13,7 +13,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// ── Teacher iOS status + on-demand inventory endpoints ────────────────────────
+// ── Teacher iOS status + on-demand inventory endpoints ───────────────────────
 //
 // All endpoints reuse teacher ownership checks and issue only trusted Vidi
 // commands. Teachers never submit arbitrary MDM plists or profiles.
@@ -170,6 +170,58 @@ func batteryLevelFromFields(fields map[string]any) *float64 {
 	return &level
 }
 
+const manualProfileListPendingStaleness = 15 * time.Minute
+
+// refreshProfileListForTeacher makes an explicit refresh useful even when an
+// older local ProfileList row never reached a terminal state. Recent pending
+// work is nudged through NanoMDM rather than duplicated. A command that has
+// remained pending beyond the manual-refresh window is retired locally so a
+// fresh, read-only ProfileList can be queued with a new UUID.
+func refreshProfileListForTeacher(ctx context.Context, deviceID uuid.UUID, enrollmentID string) error {
+	if _, err := enqueueCommand(ctx, deviceID, enrollmentID,
+		ProfileListCommandPlist(), CommandPurposeProfileList, "",
+	); err == nil {
+		return nil
+	} else if !errors.Is(err, errCommandDuplicatePending) {
+		return err
+	}
+
+	var createdAt time.Time
+	if err := dbForContext(ctx).QueryRow(ctx,
+		`SELECT created_at FROM mdm_commands
+		 WHERE device_id = $1 AND purpose = $2 AND state = ANY($3::text[])
+		 ORDER BY created_at DESC LIMIT 1`,
+		deviceID, CommandPurposeProfileList, cmdPendingStates(),
+	).Scan(&createdAt); err != nil {
+		return err
+	}
+
+	if time.Since(createdAt) < manualProfileListPendingStaleness {
+		_, err := nudgeComplianceCommand(ctx, enrollmentID)
+		return err
+	}
+
+	cutoff := time.Now().UTC().Add(-manualProfileListPendingStaleness)
+	if _, err := dbForContext(ctx).Exec(ctx,
+		`UPDATE mdm_commands
+		 SET state = $1, error_message = $2, completed_at = now()
+		 WHERE device_id = $3 AND purpose = $4 AND state = ANY($5::text[])
+		   AND created_at <= $6`,
+		CommandStateFailed, "stale ProfileList superseded by manual refresh",
+		deviceID, CommandPurposeProfileList, cmdPendingStates(), cutoff,
+	); err != nil {
+		return err
+	}
+
+	_, err := enqueueCommand(ctx, deviceID, enrollmentID,
+		ProfileListCommandPlist(), CommandPurposeProfileList, "",
+	)
+	if errors.Is(err, errCommandDuplicatePending) {
+		_, err = nudgeComplianceCommand(ctx, enrollmentID)
+	}
+	return err
+}
+
 // HandleTeacherRefreshIOSStatus issues a fresh ProfileList (and a
 // DeviceInformation when cached inventory is stale) for an owned iOS device.
 func HandleTeacherRefreshIOSStatus(w http.ResponseWriter, r *http.Request) {
@@ -178,9 +230,7 @@ func HandleTeacherRefreshIOSStatus(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, err := enqueueCommand(r.Context(), deviceID, udid,
-		ProfileListCommandPlist(), CommandPurposeProfileList, "",
-	); err != nil && !errors.Is(err, errCommandDuplicatePending) {
+	if err := refreshProfileListForTeacher(r.Context(), deviceID, udid); err != nil {
 		http.Error(w, "mdm command failed", http.StatusServiceUnavailable)
 		return
 	}
