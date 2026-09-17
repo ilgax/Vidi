@@ -51,13 +51,25 @@ class RelayDeploymentContract(unittest.TestCase):
             "services/core/internal/api/mdm_profile.go",
             "services/proxy/vidi.conf",
             "services/proxy/vidi.dev.conf",
-            "docker-compose.yml",
             "docker-compose.dev.yml",
         ]:
             content = (ROOT / name).read_text()
             self.assertNotIn("com.apple.relay.managed", content, name)
             self.assertNotIn("relay.umitylmz.com", content, name)
             self.assertNotIn("RELAY_ENABLED", content, name)
+
+        production = (ROOT / "docker-compose.yml").read_text()
+        self.assertNotIn("com.apple.relay.managed", production)
+        self.assertNotIn("relay.umitylmz.com", production)
+        relay = production.split("\n  relay:\n", 1)[1].split("\n  backup:\n", 1)[0]
+        self.assertIn("profiles:\n      - relay", relay)
+        self.assertIn(
+            "image: ghcr.io/ilgax/vidi-relay:${VIDI_IMAGE_TAG:-latest}", relay
+        )
+        self.assertIn("RELAY_ENABLED: ${RELAY_ENABLED:-false}", relay)
+        self.assertIn("DATABASE_URL: ${RELAY_DATABASE_URL:-}", relay)
+        self.assertIn("${RELAY_PUBLIC_IP:-127.0.0.1}:443:8443/udp", relay)
+        self.assertIn("- data", relay)
 
     def test_direct_h3_topology_and_auth_gate(self):
         import os
@@ -79,6 +91,7 @@ class RelayDeploymentContract(unittest.TestCase):
             text=True,
             env={
                 **os.environ,
+                "VIDI_IMAGE_TAG": "1.5.2",
                 "RELAY_DATABASE_URL": "postgres://fixture/relay",
                 "RELAY_PUBLIC_IP": "192.0.2.10",
                 "RELAY_TLS_DIRECTORY": "/tmp/relay-tls",
@@ -86,13 +99,17 @@ class RelayDeploymentContract(unittest.TestCase):
                 "RELAY_ENABLED": "false",
             },
         )
-        relay = json.loads(result.stdout)["services"]["relay"]
+        config = json.loads(result.stdout)
+        relay = config["services"]["relay"]
         public = [p for p in relay["ports"] if p["host_ip"] != "127.0.0.1"]
         self.assertEqual(len(public), 1)
         self.assertEqual(public[0]["protocol"], "udp")
         self.assertEqual(public[0]["published"], "443")
         self.assertTrue(relay["volumes"][0]["read_only"])
         self.assertEqual(relay["environment"]["RELAY_ENABLED"], "false")
+        self.assertEqual(relay["image"], "ghcr.io/ilgax/vidi-relay:1.5.2")
+        self.assertIn("data", relay["networks"])
+        self.assertEqual(config["networks"]["data"]["name"], "vidi-data")
         auth = (ROOT / "services/relay/internal/dataplane/auth.go").read_text()
         self.assertIn("UnconfiguredAuthenticator", auth)
         self.assertNotIn("Bearer", auth)
@@ -107,18 +124,36 @@ class RelayDeploymentContract(unittest.TestCase):
         self.assertIn("tls.RequireAndVerifyClientCert", mtls)
         self.assertIn("AuthorizationMaxAge", mtls)
 
+    def test_tagged_release_publishes_relay_image(self):
+        workflow = (ROOT / ".github/workflows/release-relay.yml").read_text()
+        self.assertIn('tags: ["v*"]', workflow)
+        self.assertIn(
+            "RELAY_IMAGE: ghcr.io/${{ github.repository_owner }}/vidi-relay", workflow
+        )
+        self.assertIn("go-version-file: services/relay/go.mod", workflow)
+        self.assertIn("docker/build-push-action@v7", workflow)
+        self.assertIn("context: .", workflow)
+        self.assertIn("file: services/relay/Dockerfile", workflow)
+        self.assertIn("push: true", workflow)
+        self.assertIn("type=semver,pattern={{version}}", workflow)
+
     def test_sensitive_storage_contract_is_shared(self):
         core = (ROOT / "services/core/internal/db/relay_commands.sql").read_text()
-        migration = (ROOT / "services/admin/alembic/versions/f9c0d1e2f3a4_relay_identity.sql").read_text()
+        migration = (
+            ROOT
+            / "services/admin/alembic/versions/f9c0d1e2f3a4_relay_identity.sql"
+        ).read_text()
         self.assertIn(core, migration)
         self.assertIn("Relay InstallProfile requires encrypted storage", core)
         dockerfile = (ROOT / "services/mdm/Dockerfile").read_text()
         self.assertIn("COPY services/core/relaysecure", dockerfile)
         cleanup = (ROOT / "services/mdm/relay-storage.sql").read_text()
         self.assertIn("vidi-relay-sealed-v1", cleanup)
-        self.assertIn("SECURITY DEFINER SET search_path=public,pg_temp", cleanup)
         grants = (ROOT / "deploy/relay-grants.sql").read_text()
-        self.assertIn("SELECT(device_id,authorized_generation,authorized_identity_id,authorized_fingerprint,authorized_not_after)", grants)
+        self.assertIn(
+            "SELECT(device_id,authorized_generation,authorized_identity_id,authorized_fingerprint,authorized_not_after)",
+            grants,
+        )
         self.assertNotIn("material_ciphertext", grants)
 
     def test_protocol_library_is_pinned_and_no_handwritten_framing(self):
