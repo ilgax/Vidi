@@ -26,8 +26,12 @@ export function secureLockStatus(
   const age = reportedAt ? now - Date.parse(reportedAt) : NaN
   const fresh = Number.isFinite(age) && age >= 0 && age < 5 * 60_000
   if (!desiredActive) return health.active || health.accessibility_overlay_active || health.application_overlay_active ? 'pending' : 'unlocked'
-  if (!fresh || !health.active || (!health.accessibility_overlay_active && !health.application_overlay_active)) {
+  if (!fresh || !health.active) {
     return 'enforcement_lost'
+  }
+  if (!health.accessibility_overlay_active && !health.application_overlay_active) {
+    return health.device_admin_active && health.system_lock_succeeded && health.keyguard_locked
+      ? 'degraded' : 'enforcement_lost'
   }
   if (!health.device_admin_active || !health.secure_credential || !health.accessibility_enabled ||
     !health.accessibility_connected || !health.accessibility_overlay_active ||

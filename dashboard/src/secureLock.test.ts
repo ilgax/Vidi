@@ -27,7 +27,8 @@ describe('Android Secure Lock', () => {
     expect(secureLockStatus(true, 51, {...healthy, accessibility_overlay_active: false, application_overlay_active: true}, report, now)).toBe('degraded')
   })
   it('requires current evidence of an attached blocker', () => {
-    expect(secureLockStatus(true, 51, {...healthy, accessibility_overlay_active: false}, report, now)).toBe('enforcement_lost')
+    expect(secureLockStatus(true, 51, {...healthy, accessibility_overlay_active: false}, report, now)).toBe('degraded')
+    expect(secureLockStatus(true, 51, {...healthy, accessibility_overlay_active: false, keyguard_locked: false}, report, now)).toBe('enforcement_lost')
     expect(secureLockStatus(true, 51, healthy, report, now + 300_000)).toBe('enforcement_lost')
   })
   it('keeps offline unlock pending until the device applies the newer revision', () => {

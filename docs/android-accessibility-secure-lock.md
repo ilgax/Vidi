@@ -121,8 +121,8 @@ and no duration selector or duration field in its lock request. It derives:
 | --- | --- |
 | Securely locked | Current applied revision, active Accessibility blocker, Device Admin, secure credential, connected/enabled Accessibility, successful system-lock call and locked keyguard |
 | Lock pending | Device has not applied desired revision, including an offline Unlock |
-| Locked · degraded | A blocker is active but fallback or a required security capability is missing |
-| Enforcement lost | Applied lock reports no blocker/inactive enforcement, or prior enforcement evidence is stale |
+| Locked · degraded | A blocker is active but fallback or a required security capability is missing; also a confirmed Device Admin/keyguard lock without an app-level blocker |
+| Enforcement lost | Applied lock reports inactive enforcement, neither a blocker nor a confirmed system lock, or prior enforcement evidence is stale |
 | Unlocked | Device reports the applied unlocked revision; a never-locked device also starts unlocked |
 
 Freshness uses the existing five-minute protection-evidence window. “Enforcement
