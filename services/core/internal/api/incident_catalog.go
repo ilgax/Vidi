@@ -133,6 +133,7 @@ func makeIncidentCatalog() map[string]IncidentType {
 	}
 	result[managedProfileIncident] = IncidentType{Type: managedProfileIncident, Audience: "teacher", Component: "device", Severity: "warning", WarningAfter: 600, AttentionAfter: 3600, Stability: 0, EvidenceClass: EvidenceState, Wired: true}
 	result[bootstrapProfileIncident] = IncidentType{Type: bootstrapProfileIncident, Audience: "teacher", Component: "device", Severity: "warning", AttentionAfter: 0, Stability: 0, EvidenceClass: EvidenceConfirmed, Push: true, Wired: true}
+	result["accessibility_disabled"] = IncidentType{Type: "accessibility_disabled", Audience: "teacher", Component: "device", Severity: "critical", AttentionAfter: 0, Stability: 0, EvidenceClass: EvidenceConfirmed, Tamper: true, Push: true, Wired: true}
 	return result
 }
 
