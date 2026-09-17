@@ -1,11 +1,11 @@
-# Standalone deployment contract; not included by production release automation.
-# Listener enablement is explicit and independent of fleet/profile delivery.
+# Opt-in Relay deployment contract. Production releases publish the Relay image;
+# listener enablement stays explicit and independent of fleet/profile delivery.
+name: vidi-relay
+
 services:
   relay:
     profiles: [relay-canary]
-    build:
-      context: ..
-      dockerfile: services/relay/Dockerfile
+    image: ghcr.io/ilgax/vidi-relay:${VIDI_IMAGE_TAG:-latest}
     environment:
       RELAY_ENABLED: ${RELAY_ENABLED:-false}
       # Existing service DB connection only; never a Relay device credential.
@@ -22,6 +22,9 @@ services:
         source: ${RELAY_AUTH_DIRECTORY:?Set the public Relay CA trust directory containing ca.pem}
         target: /run/relay-auth
         read_only: true
+    networks:
+      - data
+    restart: unless-stopped
     user: "65532:65532"
     read_only: true
     cap_drop: [ALL]
@@ -40,3 +43,8 @@ services:
       interval: 30s
       timeout: 3s
       retries: 3
+
+networks:
+  data:
+    external: true
+    name: vidi-data
