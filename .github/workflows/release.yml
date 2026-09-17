@@ -86,6 +86,12 @@ jobs:
           go vet ./...
           CGO_ENABLED=1 go test -race ./...
 
+      - name: Verify Relay
+        working-directory: services/relay
+        run: |
+          go test ./...
+          go vet ./...
+
   verify-dashboard:
     runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-medium"]') }}
     steps:
@@ -594,6 +600,7 @@ jobs:
           - { name: mdm, path: services/mdm, context: . }
           - { name: proxy, path: services/proxy, context: ., dist: dashboard/dist }
           - { name: backup, path: scripts, context: ./scripts }
+          - { name: relay, path: services/relay, context: . }
     steps:
       - uses: actions/checkout@v6
         with:
