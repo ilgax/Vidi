@@ -1,4 +1,17 @@
 {
+  "secure_lock": {
+    "securely_locked": "Securely locked",
+    "pending": "Lock pending",
+    "degraded": "Locked · degraded",
+    "enforcement_lost": "Enforcement lost",
+    "unlocked": "Unlocked",
+    "health_explanation": "Status uses the device’s latest enforcement report. Pending includes an unlock awaiting the device. Stale reports cannot confirm current enforcement.",
+    "accessibility": "Accessibility access",
+    "accessibility_enabled": "Enabled",
+    "accessibility_disabled": "Disabled",
+    "accessibility_not_setup": "Setup not presented",
+    "accessibility_unknown": "Not reported"
+  },
   "console": {
     "console": "CONSOLE",
     "workspace": "Workspace",
@@ -1373,6 +1386,13 @@
         "action": "Check the internet connection. On Android, check Vidi protection; on iPad, check the Vidi management and DNS profiles in Settings.",
         "dev_title": "DNS monitoring unavailable",
         "dev_description": "Vidi has not received expected DNS activity while the device is reachable."
+      },
+      "accessibility_disabled": {
+        "title": "Accessibility disabled",
+        "description": "The device explicitly reports that Vidi Accessibility access is disabled after setup was presented.",
+        "action": "Restore Vidi Accessibility access in Android settings.",
+        "dev_title": "Accessibility disabled",
+        "dev_description": "Explicit Android protection health reports disabled Accessibility."
       },
       "device_admin_revoked": {
         "title": "Device management removed",

@@ -1,4 +1,17 @@
 {
+  "secure_lock": {
+    "securely_locked": "Güvenli biçimde kilitli",
+    "pending": "Kilit işlemi bekleniyor",
+    "degraded": "Kilitli · koruma kısıtlı",
+    "enforcement_lost": "Kilitleme doğrulanamıyor",
+    "unlocked": "Kilit açık",
+    "health_explanation": "Durum, cihazın son kilitleme raporuna dayanır. Bekleyen işlem, cihazın henüz almadığı kilit açma talimatı da olabilir. Güncelliğini yitirmiş raporlar mevcut kilitlemeyi doğrulayamaz.",
+    "accessibility": "Erişilebilirlik erişimi",
+    "accessibility_enabled": "Etkin",
+    "accessibility_disabled": "Devre dışı",
+    "accessibility_not_setup": "Kurulum henüz gösterilmedi",
+    "accessibility_unknown": "Bildirilmedi"
+  },
   "console": {
     "console": "KONSOL",
     "workspace": "Çalışma alanı",
@@ -1373,6 +1386,13 @@
         "action": "İnternet bağlantısını kontrol edin. Android’de Vidi korumasını; iPad’de Ayarlar içindeki Vidi yönetim ve DNS profillerini kontrol edin.",
         "dev_title": "DNS izleme kullanılamıyor",
         "dev_description": "Cihaza ulaşılabiliyor ancak Vidi beklenen DNS etkinliğini almadı."
+      },
+      "accessibility_disabled": {
+        "title": "Erişilebilirlik devre dışı",
+        "description": "Cihaz, kurulum gösterildikten sonra Vidi Erişilebilirlik erişiminin devre dışı olduğunu açıkça bildiriyor.",
+        "action": "Android ayarlarında Vidi Erişilebilirlik erişimini yeniden etkinleştirin.",
+        "dev_title": "Erişilebilirlik devre dışı",
+        "dev_description": "Android koruma durumu, Erişilebilirliğin devre dışı olduğunu açıkça bildiriyor."
       },
       "device_admin_revoked": {
         "title": "Cihaz yönetimi kaldırıldı",
