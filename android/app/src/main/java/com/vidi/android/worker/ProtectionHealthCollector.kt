@@ -31,6 +31,8 @@ internal class ProtectionHealthCollector(
             context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         val admin = ComponentName(context, VidiAdminReceiver::class.java)
         return ProtectionHealthBody(
+            accessibility = AccessibilityAccess.state(context),
+            secure_lock = EnforcementRuntime.get(context).lockHealth(),
             vpn = vpnState(devModeActive(), vpnActive()),
             vpn_recovery = VpnResilienceStore.snapshot(context),
             device_admin = if (devicePolicyManager.isAdminActive(admin)) "active" else "inactive",

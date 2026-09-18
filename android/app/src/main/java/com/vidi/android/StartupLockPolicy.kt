@@ -13,17 +13,7 @@ internal fun startupLockAction(
     lockState: StoredLockState,
     now: ZonedDateTime,
 ): StartupLockAction {
-    val lockedUntil = lockState.lockedUntil ?: return StartupLockAction.NONE
-    if (lockedUntil == "indefinite") {
-        return StartupLockAction.SHOW
-    }
-    return runCatching {
-        if (ZonedDateTime.parse(lockedUntil).isAfter(now)) {
-            StartupLockAction.SHOW
-        } else {
-            StartupLockAction.CLEAR
-        }
-    }.getOrDefault(StartupLockAction.CLEAR)
+    return if (lockState.lockedUntil == null) StartupLockAction.NONE else StartupLockAction.SHOW
 }
 
 internal fun startupLockCleanupRevision(

@@ -62,6 +62,7 @@ internal object VpnRecoveryNudge {
                     val data = response.body()?.data
                     // Do not apply commands to a different enrollment after a concurrent logout.
                     if (response.isSuccessful && store.deviceIdFlow.first() == identity) {
+                        data?.lock?.let { EnforcementRuntime.get(context).applyAuthoritativeLock(it) }
                         data?.vpn_recovery_request?.let { AuthenticatedVpnRecovery(it, data.server_time, identity) }
                     } else null
                 }

@@ -433,15 +433,7 @@ func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var lockedUntil time.Time
-	if body.DurationMins != nil && *body.DurationMins > 0 {
-		lockedUntil = time.Now().UTC().Add(time.Duration(*body.DurationMins) * time.Minute)
-	} else {
-		lockedUntil = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
-	}
-
-	// Read command delivery readiness before mutating lock state so the
-	// dashboard receives a visible readiness error instead of false success.
+	// Delivery availability does not prevent committing desired state.
 	var udid, platform string
 	var pushToken *string
 	if err := db.Pool.QueryRow(r.Context(),
@@ -451,16 +443,7 @@ func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "device not found", http.StatusNotFound)
 		return
 	}
-	if platform == "android" {
-		if pushToken == nil || *pushToken == "" {
-			http.Error(w, "android device has not registered a Firebase push token", http.StatusConflict)
-			return
-		}
-		if !firebaseCommandReady() {
-			http.Error(w, "Firebase messaging is unavailable", http.StatusConflict)
-			return
-		}
-	}
+	lockedUntil := deviceLockUntil(platform, body.DurationMins, time.Now())
 
 	var lockRevision int64
 	if err := db.Pool.QueryRow(r.Context(),
@@ -546,16 +529,6 @@ func HandleTeacherUnlockDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "device not found", http.StatusNotFound)
 		return
 	}
-	if platform == "android" {
-		if pushToken == nil || *pushToken == "" {
-			http.Error(w, "android device has not registered a Firebase push token", http.StatusConflict)
-			return
-		}
-		if !firebaseCommandReady() {
-			http.Error(w, "Firebase messaging is unavailable", http.StatusConflict)
-			return
-		}
-	}
 
 	var lockRevision int64
 	if err := db.Pool.QueryRow(r.Context(),
@@ -585,10 +558,7 @@ func HandleTeacherUnlockDevice(w http.ResponseWriter, r *http.Request) {
 	if platform == "android" {
 		commandCtx, cancelCommand := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancelCommand()
-		if err := sendAndroidCommand(commandCtx, *pushToken, map[string]string{
-			"action":   "unlock",
-			"revision": fmt.Sprintf("%d", lockRevision),
-		}); err != nil {
+		if err := sendAndroidLockNudge(commandCtx, pushToken); err != nil {
 			slog.Error("unlock device: command delivery failed", "device_id", deviceID, "err", err)
 			deliveryStatus = "pending_reconciliation"
 			responseStatus = http.StatusAccepted
@@ -646,13 +616,20 @@ func sendDeviceLockCommand(
 		return enqueueIOSDeviceLock(ctx, deviceID, udid, lockMessage, "")
 
 	case "android":
-		if pushToken == nil || *pushToken == "" {
-			return fcm.ErrCommandTokenMissing
-		}
 		// Content-free nudge: FCM is not authenticated, so it never carries
 		// lock state. The device triggers an immediate heartbeat and applies
 		// the authoritative lock from the authenticated checkin response.
-		return sendAndroidCommand(ctx, *pushToken, map[string]string{"action": "checkin"})
+		return sendAndroidLockNudge(ctx, pushToken)
 	}
 	return nil
+}
+
+func sendAndroidLockNudge(ctx context.Context, pushToken *string) error {
+	if pushToken == nil || *pushToken == "" {
+		return fcm.ErrCommandTokenMissing
+	}
+	if !firebaseCommandReady() {
+		return fcm.ErrMessagingUnavailable
+	}
+	return sendAndroidCommand(ctx, *pushToken, map[string]string{"action": "checkin"})
 }

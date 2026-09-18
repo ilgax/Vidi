@@ -1,5 +1,11 @@
 # Android Protection Health and recovery
 
+For current Android lock and Accessibility acceptance use
+[Accessibility and Secure Lock](android-accessibility-secure-lock.md). Android
+Secure Lock is unlock-only, enforced locally by a pre-attached overlay and Device
+Admin system locking. The legacy LockActivity presentation checks below remain
+historical compatibility checks, not the primary Secure Lock acceptance path.
+
 This runbook exercises protection-health reporting, alert recovery, revisioned
 lock reconciliation, and restart behavior against the isolated development stack. It
 does not contact production, publish an image, create a release, or change
@@ -72,6 +78,9 @@ clearing enrollment or triggering an automatic lock. Current
 
 - Explicit Device Admin loss creates immediate Critical Attention and teacher
   push; Usage Access loss creates immediate Critical Attention without push.
+- Explicit Accessibility disabled after its disclosure was presented creates
+  immediate Critical Attention and teacher push; restoration resolves immediately.
+  Unreported/setup-incomplete/offline status alone never creates this incident.
 - VPN loss follows its delay and recovery rules. Consent-required or repeated
   interruption incidents can own the outage; a brief reconnect is not sustained
   recovery.
@@ -115,18 +124,18 @@ intent is `not_required` below the Android version requiring explicit access.
    confirm both the lock activity and lock notification clear within 60
    seconds.
 
-Firebase commands carry a monotonic lock revision. Duplicate, stale, and
-out-of-order Firebase commands must be ignored. Every heartbeat returns the
-complete server-authoritative desired state, including the revision, so a
-missed Firebase command is repaired after connectivity returns. An expired
-lock reconciles as unlocked without decreasing its revision.
+Firebase carries only a check-in nudge. Every authenticated heartbeat returns
+the complete server-authoritative desired state with its monotonic revision.
+An accepted Android lock remains active offline, regardless of timestamps;
+only a newer authenticated Unlock revision releases it.
 
 ## Restart recovery
 
 While a custom lock is active, run each scenario separately:
 
-1. Force-stop and reopen Vidi. Confirm enrollment persists and the next
-   heartbeat restores the authoritative lock.
+1. Force-stop and reopen Vidi. Confirm enrollment persists and local persisted
+   lock enforcement resumes without waiting for a heartbeat. Force-stop itself
+   is an OS limitation; Vidi cannot guarantee execution while force-stopped.
 2. Restart Core and the development gateway:
 
    ```powershell

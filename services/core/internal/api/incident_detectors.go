@@ -15,6 +15,11 @@ func observeProtectionIncidents(ctx context.Context, device, student uuid.UUID, 
 }
 
 func observeProtectionIncidentsAt(ctx context.Context, device, student uuid.UUID, h ProtectionHealth, now, observed time.Time) {
+	if observation := accessibilityIncidentObservation(device, student, h.Accessibility, now, observed); observation != nil {
+		if _, err := ObserveIncident(ctx, *observation); err != nil {
+			slog.Error("accessibility incident observation failed", "err", err)
+		}
+	}
 	observe := func(kind string, known, healthy, impact, confirmed bool) {
 		_, err := ObserveIncident(ctx, IncidentObservation{Type: kind, DeviceID: &device, StudentID: &student, At: now, EvidenceAt: &observed, Unavailable: !known, Healthy: healthy, Impacted: impact, Confirmed: confirmed, Details: map[string]any{"vpn": h.VPN, "dns_protection": h.DNSProtection, "device_admin": h.DeviceAdmin, "notification_access": h.NotificationAccess, "overlay_permission": h.OverlayPermission, "usage_access": h.UsageAccess}})
 		if err != nil {
@@ -42,6 +47,15 @@ func observeProtectionIncidentsAt(ctx context.Context, device, student uuid.UUID
 	// evidence. Do not claim blocking is impaired just because access is denied.
 	observe("notification_access_revoked", h.NotificationAccess == "allowed" || h.NotificationAccess == "denied", h.NotificationAccess == "allowed", blockingRequired, false)
 	observe("overlay_permission_revoked", h.OverlayPermission == "allowed" || h.OverlayPermission == "denied", h.OverlayPermission == "allowed", blockingRequired, false)
+}
+
+func accessibilityIncidentObservation(device, student uuid.UUID, state string, now, observed time.Time) *IncidentObservation {
+	if !oneOf(state, "enabled", "disabled") || !incidentEvidenceFresh(now, observed) {
+		return nil
+	}
+	return &IncidentObservation{Type: "accessibility_disabled", DeviceID: &device, StudentID: &student,
+		At: now, EvidenceAt: &observed, Healthy: state == "enabled", Impacted: state == "disabled",
+		Confirmed: state == "disabled", Details: map[string]any{"accessibility": state}}
 }
 
 func incidentBlockingRequired(policy *AppBlockPolicy, now time.Time) bool {

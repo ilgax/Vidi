@@ -12,14 +12,38 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-class VidiApp : Application() {
+class VidiApp : Application(), androidx.work.Configuration.Provider {
+    // Also supports lazy WorkManager initialization after a Direct Boot start.
+    override val workManagerConfiguration: androidx.work.Configuration
+        get() = androidx.work.Configuration.Builder().build()
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var initialized = false
 
     override fun onCreate() {
         super.onCreate()
+        if (!getSystemService(android.os.UserManager::class.java).isUserUnlocked) {
+            // ACTION_USER_UNLOCKED is delivered to registered receivers. Keep this
+            // callback credential-free until Android announces user availability.
+            val receiver = object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
+                    initializeAfterUnlock()
+                    unregisterReceiver(this)
+                }
+            }
+            androidx.core.content.ContextCompat.registerReceiver(this, receiver,
+                android.content.IntentFilter(android.content.Intent.ACTION_USER_UNLOCKED),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+        }
+        initializeAfterUnlock()
+    }
+
+    @Synchronized fun initializeAfterUnlock() {
+        if (initialized || !getSystemService(android.os.UserManager::class.java).isUserUnlocked) return
+        initialized = true
 
         val deviceStore = DeviceStore(this)
         ApiClient.init(deviceStore)
+        com.vidi.android.worker.EnforcementRuntime.get(this)
 
         appScope.launch {
             ProtectionHealthCollector.devModeOverride = deviceStore.devModeFlow.first()

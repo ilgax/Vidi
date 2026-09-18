@@ -44,6 +44,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val renderedLockState = MutableStateFlow(StoredLockState())
+    private val lockStateLoaded = MutableStateFlow(false)
     private lateinit var appUpdateCoordinator: AppUpdateCoordinator
     private val updateResultLauncher = registerForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult(),
@@ -64,6 +65,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             deviceStore.lockStateFlow.collect { lockState ->
                 renderedLockState.value = lockState
+                lockStateLoaded.value = true
             }
         }
         lifecycleScope.launch {
@@ -71,7 +73,7 @@ class MainActivity : ComponentActivity() {
             renderedLockState.value = lockState
             val startupNow = ZonedDateTime.now()
             when (startupLockAction(lockState, startupNow)) {
-                StartupLockAction.SHOW -> startLockActivity()
+                StartupLockAction.SHOW -> com.vidi.android.worker.EnforcementRuntime.get(this@MainActivity).reconcileLock()
                 StartupLockAction.CLEAR -> {
                     if (deviceStore.clearLockStateAtRevision(lockState.revision)) {
                         LockNotification.cancel(this@MainActivity)
@@ -83,6 +85,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val lockState by renderedLockState.collectAsState()
+            val lockLoaded by lockStateLoaded.collectAsState()
             val updateState by appUpdateCoordinator.state.collectAsState()
             val lockActive = startupLockAction(lockState, ZonedDateTime.now()) == StartupLockAction.SHOW
             MaterialTheme {
@@ -101,7 +104,7 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     when {
-                        lockActive -> Unit
+                        !lockLoaded || lockActive -> Unit
                         updateState.isRequired -> AppUpdateRequiredScreen(
                             onRetry = appUpdateCoordinator::retryRequiredUpdate,
                             onOpenPlayStore = {

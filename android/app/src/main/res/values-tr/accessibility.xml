@@ -1,0 +1,7 @@
+<resources>
+    <string name="accessibility_access_title">Erişilebilirlik erişimi</string>
+    <string name="accessibility_disclosure">Vidi, etkin uygulamanın değiştiğini algılamak için Android Erişilebilirlik hizmetini kullanır. Bu, okulun yapılandırdığı uygulama kısıtlamalarının hemen uygulanmasını sağlar.\n\nGüvenli Kilit etkinken Vidi, yetkili bir kilit açma talimatı alınana kadar Vidi kilit ekranını göstermek için Erişilebilirlik hizmetini de kullanır.\n\nVidi, ekran metinlerini, parolaları, mesajları veya sayfa içeriklerini okumak için Erişilebilirlik hizmetini kullanmaz; sizin adınıza dokunma, hareket veya başka işlemler gerçekleştirmez.\n\nÖn plandaki uygulama bilgisi, kısıtlamaları uygulamak için bu cihazda işlenir. Engellenmiş bir uygulamaya erişilmeye çalışıldığında Vidi, kısıtlamaların uygulanması ve denetim kayıtları için uygulama kimliğini, zamanı ve engelleme nedenini Vidi sunucusuna gönderebilir. Bu bilgiler reklam amacıyla kullanılmaz.</string>
+    <string name="accessibility_enable">Erişilebilirliği etkinleştir</string>
+    <string name="accessibility_not_now">Şimdi değil</string>
+    <string name="accessibility_service_description">Vidi, okulun yapılandırdığı uygulama kısıtlamalarını uygulamak için ön plandaki uygulama değişikliklerini algılar ve Güvenli Kilit etkinken engelleyici bir katman gösterir. Vidi ekran içeriğini okumaz; dokunma veya hareket işlemleri gerçekleştirmez.</string>
+</resources>

@@ -314,11 +314,10 @@ class VidiVpnService : VpnService() {
     private var cachedHiddenPackages: Set<String> = emptySet()
     private lateinit var connectivityManager: ConnectivityManager
     private val browserPackageRegistry by lazy { BrowserPackageRegistry(packageManager) }
-    private val foregroundAppTracker by lazy { ForegroundAppTracker(this, scope) }
-    private val appBlockMonitor by lazy { AppBlockMonitor(this, deviceStore, scope, foregroundAppTracker) }
+    private val enforcementRuntime by lazy { EnforcementRuntime.get(this) }
     private val browserAwareDnsClassifier by lazy {
         BrowserAwareDnsClassifier(
-            foregroundSnapshot = foregroundAppTracker::snapshot,
+            foregroundSnapshot = enforcementRuntime.foreground::dnsSnapshot,
             nowElapsedRealtimeMs = { SystemClock.elapsedRealtime() },
             nowWallClockMs = { System.currentTimeMillis() },
             isBrowserPackage = browserPackageRegistry::isBrowser,
@@ -415,8 +414,7 @@ class VidiVpnService : VpnService() {
         }
         registerBrowserPackageReceiver()
         refreshBrowserPackagesAsync()
-        foregroundAppTracker.start()
-        appBlockMonitor.start()
+        EnforcementRuntime.get(this)
         connectivityManager = getSystemService(ConnectivityManager::class.java)
         connectivityManager.registerDefaultNetworkCallback(networkCallback)
     }
@@ -663,7 +661,7 @@ class VidiVpnService : VpnService() {
         }
 
         startWorkerPool(runtime)
-        appBlockMonitor.startMonitoring()
+        enforcementRuntime.setVpnMonitoring(true)
         runtime.setReader(runtime.scope.launch {
             readPackets(runtime)
         })
@@ -910,7 +908,7 @@ class VidiVpnService : VpnService() {
 
     private fun stopTunnel() {
         cancelScheduledTunnelRecovery()
-        appBlockMonitor.stopMonitoring()
+        enforcementRuntime.setVpnMonitoring(false)
         unregisterUserSwitchReceiver()
         lifecycle.stopTunnel()
         _connectionState.value = false
@@ -927,8 +925,6 @@ class VidiVpnService : VpnService() {
     private fun stopVpn() {
         stopTunnel()
         unregisterBrowserPackageReceiver()
-        appBlockMonitor.stop()
-        foregroundAppTracker.stop()
         dnsFailOpenController.stop()
         lifecycle.stopService()
         scope.cancel()

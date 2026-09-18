@@ -246,10 +246,99 @@ class AndroidPackagingContractTest {
         assertFalse(turkish.any { it.startsWith("diagnostic_") })
     }
 
+    @Test
+    fun directBootPreArmsSecureLockWithoutCredentialState() {
+        val manifest = appFile("src/main/AndroidManifest.xml").readText()
+        val boot = appFile("src/main/java/com/vidi/android/worker/BootCompletedReceiver.kt").readText()
+        val directBoot = appFile("src/main/java/com/vidi/android/worker/SecureLockDirectBoot.kt").readText()
+        val service = appFile("src/main/java/com/vidi/android/worker/VidiAccessibilityService.kt").readText()
+
+        val accessibilityService = manifest
+            .substringAfter(".worker.VidiAccessibilityService")
+            .substringBefore("</service>")
+        assertTrue(accessibilityService.contains("android:directBootAware=\"true\""))
+        assertFalse(accessibilityService.contains("android:process"))
+
+        val lockedBoot = boot
+            .substringAfter("Intent.ACTION_LOCKED_BOOT_COMPLETED")
+            .substringBefore("return")
+        assertTrue(lockedBoot.contains("SecureLockDirectBoot.onLockedBoot(context)"))
+        assertFalse(lockedBoot.contains("DeviceStore"))
+        assertFalse(lockedBoot.contains("EnforcementRuntime"))
+        assertFalse(lockedBoot.contains("WorkManager"))
+
+        val directBootCode = codeOnly(directBoot)
+        assertTrue(directBootCode.contains("directBootSecureLockState"))
+        assertFalse(directBootCode.contains("DeviceStore"))
+        assertFalse(directBootCode.contains("WorkManager"))
+        assertFalse(directBootCode.contains("ApiClient"))
+        assertFalse(directBootCode.contains("HeartbeatWorker"))
+        assertFalse(directBootCode.contains("ImageLoader"))
+
+        assertTrue(service.contains("isUserUnlocked()"))
+        assertTrue(service.contains("SecureLockDirectBoot.onAccessibilityChanged(this)"))
+        assertFalse(codeOnly(service).contains("DeviceStore"))
+        assertFalse(codeOnly(service).contains("WorkManager"))
+    }
+
+    @Test
+    fun directBootHandoffHydratesMarkerBeforeAccessibilityAdoption() {
+        val runtime = appFile("src/main/java/com/vidi/android/worker/EnforcementRuntime.kt").readText()
+
+        val hydration = runtime.indexOf("initializeSecureLockHandoff(")
+        val markerRead = runtime.indexOf("marker = SecureLockMarkerStore(context).read()")
+        val listener = runtime.indexOf("SecureLockSurfaceHost.setChangedListener(::reconcileLock)")
+        val adoption = runtime.indexOf("SecureLockSurfaceHost.accessibilityService?.let(::accessibilityConnected)")
+        val deferred = runtime.indexOf("scope.launch(Dispatchers.Main.immediate)")
+
+        assertTrue(hydration >= 0)
+        assertTrue(markerRead > hydration)
+        assertTrue(listener > markerRead)
+        assertTrue(adoption > listener)
+        // Hydration stays synchronous in the helper and is never deferred to
+        // the credential DataStore coroutine or any scheduling assumption.
+        assertTrue(deferred > adoption)
+    }
+
+    @Test
+    fun foregroundPollingIsLeaseDrivenNotConstructionDriven() {
+        val runtime = appFile("src/main/java/com/vidi/android/worker/EnforcementRuntime.kt").readText()
+        val vpn = appFile("src/main/java/com/vidi/android/worker/VidiVpnService.kt").readText()
+
+        assertFalse(runtime.contains("foreground.start()"))
+        assertTrue(runtime.contains("needsUsageStatsForegroundTracking"))
+        assertTrue(runtime.contains("foregroundTracking.set"))
+        assertTrue(runtime.contains("appBlocking.hasActivePolicy()"))
+        // DNS foreground evidence stays on the existing UsageEvents path.
+        assertTrue(vpn.contains("foregroundSnapshot = enforcementRuntime.foreground::dnsSnapshot"))
+    }
+
+    @Test
+    fun authoritativeUnenrollmentIsTheOnlySecureLockReleaseBranch() {
+        val heartbeat = appFile("src/main/java/com/vidi/android/worker/HeartbeatWorker.kt").readText()
+
+        val removedBranch = heartbeat
+            .substringAfter("CheckinOutcome.DEVICE_REMOVED")
+            .substringBefore("CheckinOutcome.RETRY")
+        assertTrue(removedBranch.contains("clearForAuthoritativeUnenrollment"))
+        assertTrue(removedBranch.contains("releaseSecureLock ="))
+        assertTrue(removedBranch.contains("MonitoringShutdown"))
+
+        val retryBranch = heartbeat.substringAfter("CheckinOutcome.RETRY")
+        assertFalse(retryBranch.contains("clearForAuthoritativeUnenrollment"))
+        assertFalse(retryBranch.contains("MonitoringShutdown"))
+        assertFalse(retryBranch.contains("deviceStore.clear()"))
+    }
+
     private fun stringKeys(file: File): Set<String> =
         Regex("<string\\s+name=\"([^\"]+)\"").findAll(file.readText())
             .map { it.groupValues[1] }
             .toSet()
+
+    private fun codeOnly(source: String): String =
+        source
+            .replace(Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL), "")
+            .replace(Regex("//[^\n]*"), "")
 
     private fun appFile(relativePath: String): File = File(androidRoot(), "app/$relativePath")
 

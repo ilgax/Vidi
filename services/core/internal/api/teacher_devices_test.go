@@ -947,66 +947,11 @@ func TestLockDevice_OK_WithDuration(t *testing.T) {
 }
 
 func TestLockDevice_AndroidWithoutPushToken(t *testing.T) {
-	devID := uuid.New()
-	execCalled := false
-	old := db.Pool
-	db.Pool = &MockDB{
-		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-			execCalled = true
-			return pgconn.NewCommandTag("UPDATE 1"), nil
-		},
-		queryRowScanFn: func(dest ...any) error {
-			*dest[0].(*string) = "android-udid"
-			*dest[1].(*string) = "android"
-			*dest[2].(**string) = nil
-			return nil
-		},
-	}
-	defer func() { db.Pool = old }()
-
-	req := withTeacher(chiCtxWithID(
-		httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{}`)), "id", devID.String()),
-		teacherCtx{Role: "dev"})
-	rec := httptest.NewRecorder()
-	HandleTeacherLockDevice(rec, req)
-
-	assert.Equal(t, http.StatusConflict, rec.Code)
-	assert.Contains(t, rec.Body.String(), "has not registered a Firebase push token")
-	assert.False(t, execCalled)
+	testAndroidLockWithoutDelivery(t, true, true)
 }
 
-func TestLockDevice_V120FirebaseUnavailableDoesNotMutateState(t *testing.T) {
-	devID := uuid.New()
-	token := "android-token"
-	queryCalls := 0
-	oldReady := firebaseCommandReady
-	firebaseCommandReady = func() bool { return false }
-	t.Cleanup(func() { firebaseCommandReady = oldReady })
-
-	old := db.Pool
-	db.Pool = &MockDB{
-		queryRowScanFn: func(dest ...any) error {
-			queryCalls++
-			if queryCalls > 1 {
-				t.Fatal("lock state mutated while Firebase was unavailable")
-			}
-			*dest[0].(*string) = "android-udid"
-			*dest[1].(*string) = "android"
-			*dest[2].(**string) = &token
-			return nil
-		},
-	}
-	defer func() { db.Pool = old }()
-
-	req := withTeacher(chiCtxWithID(
-		httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{}`)), "id", devID.String()),
-		teacherCtx{Role: "dev"})
-	rec := httptest.NewRecorder()
-	HandleTeacherLockDevice(rec, req)
-
-	assert.Equal(t, http.StatusConflict, rec.Code)
-	assert.Contains(t, rec.Body.String(), "Firebase messaging is unavailable")
-	assert.Equal(t, 1, queryCalls)
+func TestLockDevice_FirebaseUnavailableCommitsDesiredLock(t *testing.T) {
+	testAndroidLockWithoutDelivery(t, true, false)
 }
 
 func TestLockDevice_FirebaseDeliveryErrorIsVisible(t *testing.T) {
@@ -1175,62 +1120,11 @@ func TestUnlockDevice_OK(t *testing.T) {
 }
 
 func TestUnlockDevice_AndroidWithoutPushToken(t *testing.T) {
-	devID := uuid.New()
-	execCalled := false
-	old := db.Pool
-	db.Pool = &MockDB{
-		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-			execCalled = true
-			return pgconn.NewCommandTag("UPDATE 1"), nil
-		},
-		queryRowScanFn: func(dest ...any) error {
-			*dest[0].(*string) = "android"
-			*dest[1].(**string) = nil
-			return nil
-		},
-	}
-	defer func() { db.Pool = old }()
-
-	req := withTeacher(chiCtxWithID(
-		httptest.NewRequest(http.MethodPost, "/", nil), "id", devID.String()),
-		teacherCtx{Role: "dev"})
-	rec := httptest.NewRecorder()
-	HandleTeacherUnlockDevice(rec, req)
-
-	assert.Equal(t, http.StatusConflict, rec.Code)
-	assert.False(t, execCalled)
+	testAndroidLockWithoutDelivery(t, false, true)
 }
 
-func TestUnlockDevice_V120FirebaseUnavailableDoesNotMutateState(t *testing.T) {
-	devID := uuid.New()
-	token := "android-token"
-	queryCalls := 0
-	oldReady := firebaseCommandReady
-	firebaseCommandReady = func() bool { return false }
-	t.Cleanup(func() { firebaseCommandReady = oldReady })
-
-	old := db.Pool
-	db.Pool = &MockDB{
-		queryRowScanFn: func(dest ...any) error {
-			queryCalls++
-			if queryCalls > 1 {
-				t.Fatal("unlock state mutated while Firebase was unavailable")
-			}
-			*dest[0].(*string) = "android"
-			*dest[1].(**string) = &token
-			return nil
-		},
-	}
-	defer func() { db.Pool = old }()
-
-	req := withTeacher(chiCtxWithID(
-		httptest.NewRequest(http.MethodPost, "/", nil), "id", devID.String()),
-		teacherCtx{Role: "dev"})
-	rec := httptest.NewRecorder()
-	HandleTeacherUnlockDevice(rec, req)
-
-	assert.Equal(t, http.StatusConflict, rec.Code)
-	assert.Equal(t, 1, queryCalls)
+func TestUnlockDevice_FirebaseUnavailableCommitsDesiredUnlock(t *testing.T) {
+	testAndroidLockWithoutDelivery(t, false, false)
 }
 
 func TestUnlockDevice_FirebaseDeliveryErrorIsVisible(t *testing.T) {
@@ -1312,6 +1206,7 @@ func TestSendDeviceLockCommand_Android_NilToken(t *testing.T) {
 }
 
 func TestSendDeviceLockCommand_Android_ContentFreeNudge(t *testing.T) {
+	allowAndroidCommands(t)
 	token := "fcm-token-abc"
 	message := "Focus on the lesson"
 	imageURL := "https://example.test/lock.png"

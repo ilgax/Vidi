@@ -140,6 +140,26 @@ waits for Play publication and the deployment's public smoke gate; if either
 fails, the server version may remain deployed, but an unpublished or
 publicly unhealthy version cannot become the Android latest policy value.
 
+### Android Secure Lock rollout prerequisite (legacy timed locks)
+
+Before any production release that contains the Android Accessibility-backed
+Secure Lock behavior, confirm that no Android device still carries legacy timed
+lock state. The new semantics interpret any non-null `locked_until` as Secure
+Lock until an explicit authenticated teacher Unlock, and there is **no
+automatic database migration** and no automatic startup cleanup. Run this query
+against the production database and require **zero rows**:
+
+```sql
+SELECT id, student_id, locked_until, lock_revision
+FROM devices
+WHERE platform = 'android'
+  AND locked_until IS NOT NULL;
+```
+
+Resolve any returned rows operationally (for example, an explicit teacher
+Unlock) before deploying. iOS lock rows and iOS timed semantics are unchanged.
+See [Android Accessibility and Secure Lock](android-accessibility-secure-lock.md).
+
 Pre-deploy backup: every deployment of an existing installation creates a new
 whole-cluster backup before stopping writers. The gate requires physical backup
 verification, encryption, signing, and successful download/checksum/signature

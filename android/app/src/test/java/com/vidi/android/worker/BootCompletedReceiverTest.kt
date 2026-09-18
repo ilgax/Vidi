@@ -21,7 +21,7 @@ class BootCompletedReceiverTest {
             ),
         )
         assertEquals(
-            StartupLockAction.CLEAR,
+            StartupLockAction.SHOW,
             startupLockAction(
                 StoredLockState(revision = 12L, lockedUntil = "not-a-timestamp"),
                 now,
