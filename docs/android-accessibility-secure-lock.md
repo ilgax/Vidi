@@ -119,11 +119,12 @@ are never intentionally rendered together.
 Every accepted window event reconciles the local blocker. An observed keyguard
 locked-to-unlocked transition triggers system relocking locally. Duplicate
 events are debounced using elapsed realtime; sleeping devices are not repeatedly
-locked for unrelated polling. Screen/user lifecycle events and the existing
-foreground poll also reconcile local state. None of these paths waits for a
-network response. Notification remains a status/tappable LockActivity fallback,
-without automatic full-screen Activity launch. LockActivity and screen pinning
-remain in the repository pending separate real-device parity validation.
+locked for unrelated polling. Screen/user lifecycle events, committed revisions
+and the lease-driven foreground poll (when a lease is active) also reconcile
+local state. None of these paths waits for a network response. Notification
+remains a status/tappable LockActivity fallback, without automatic full-screen
+Activity launch. LockActivity and screen pinning remain in the repository
+pending separate real-device parity validation.
 
 ## Boot recovery and Direct Boot enforcement
 
