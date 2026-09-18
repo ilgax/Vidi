@@ -202,7 +202,7 @@ func HandleTeacherIOSDNSDiagnosticStop(w http.ResponseWriter, r *http.Request) {
 }
 
 func diagnosticDoHURL(token string, withIdentity bool) (string, error) {
-	baseURL := envOr("FIX_ISSUE_PUBLIC_BASE", "https://panel.example.com")
+	baseURL := envOr("FIX_ISSUE_PUBLIC_BASE", "https://vidi.example.com")
 	if withIdentity {
 		baseURL = strings.TrimSpace(mdmServerURL)
 	}

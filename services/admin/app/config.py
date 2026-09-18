@@ -70,8 +70,10 @@ class Settings(BaseSettings):
     # RP_ORIGIN must match the exact origin the dashboard runs on (including port in dev)
     RP_ORIGIN: str = "https://panel.example.com"
 
-    # CORS allowed origins — comma-separated. Falls back to hardcoded defaults if empty.
-    CORS_ORIGINS: str = "https://panel.example.com"
+    # Browser trust for HTTP API and WebSocket access — comma-separated exact
+    # origins. The canonical Vidi origin and the alternate personalized frontend
+    # origin are both accepted; the fallback is the passkey RP origin.
+    CORS_ORIGINS: str = "https://vidi.example.com,https://panel.example.com"
 
     # ── Firebase Cloud Messaging ──────────────────────────────────────────────
     # Either paste the entire JSON string into FCM_CREDENTIALS_JSON

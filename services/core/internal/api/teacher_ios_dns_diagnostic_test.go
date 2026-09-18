@@ -58,7 +58,7 @@ func TestIOSDNSDiagnosticUsesStandardHTTPSHosts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if testA != "https://panel.example.com/dns-diagnostic/"+token+"/dns-query" {
+	if testA != "https://vidi.example.com/dns-diagnostic/"+token+"/dns-query" {
 		t.Fatalf("Test A URL = %q", testA)
 	}
 	if strings.Contains(testA, ":4443") {
@@ -99,7 +99,7 @@ func TestIOSDNSDiagnosticVariantsPreserveBaselineAndAddLifecycleExperiments(t *t
 	}
 }
 
-func TestDiagnosticDoHURLUsesConfiguredPanelOrigin(t *testing.T) {
+func TestDiagnosticDoHURLUsesConfiguredPublicOrigin(t *testing.T) {
 	t.Setenv("FIX_ISSUE_PUBLIC_BASE", "https://school.example.org")
 	got, err := diagnosticDoHURL("capability", false)
 	if err != nil || got != "https://school.example.org/dns-diagnostic/capability/dns-query" {

@@ -18,9 +18,14 @@ concurrency:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME_PREFIX: ghcr.io/${{ github.repository_owner }}/vidi
+  # Canonical Vidi/API/product origin, alternate personalized frontend origin,
+  # and the unchanged MDM origin are distinct release inputs.
+  PRODUCTION_VIDI_URL: ${{ vars.PRODUCTION_VIDI_URL }}
   PRODUCTION_PANEL_URL: ${{ vars.PRODUCTION_PANEL_URL }}
-  VIDI_API_BASE_URL: ${{ vars.PRODUCTION_PANEL_URL }}
   PRODUCTION_MDM_URL: ${{ vars.PRODUCTION_MDM_URL }}
+  # Android release builds target the canonical Vidi origin, never the
+  # alternate personalized panel hostname.
+  VIDI_API_BASE_URL: ${{ vars.PRODUCTION_VIDI_URL }}
 
 # Set repository variable CI_RUNNER_MODE=github to use GitHub-hosted ubuntu-latest.
 # Unset or any other value preserves the existing self-hosted Vidi runner labels.
@@ -40,7 +45,7 @@ jobs:
           python - <<'PY'
           import os
           from urllib.parse import urlsplit
-          for key in ("PRODUCTION_PANEL_URL", "PRODUCTION_MDM_URL"):
+          for key in ("PRODUCTION_VIDI_URL", "PRODUCTION_PANEL_URL", "PRODUCTION_MDM_URL"):
               value = os.environ[key]
               origin = urlsplit(value)
               if (origin.scheme != "https" or not origin.hostname
@@ -112,6 +117,8 @@ jobs:
           VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID }}
           VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
           VITE_FIREBASE_VAPID_KEY: ${{ vars.VITE_FIREBASE_VAPID_KEY }}
+          VITE_VIDI_ORIGIN: ${{ vars.PRODUCTION_VIDI_URL }}
+          VITE_PASSKEY_ORIGIN: ${{ vars.PRODUCTION_PANEL_URL }}
         run: |
           npm ci
           npm run build
@@ -351,11 +358,11 @@ jobs:
           dex_dir="$(mktemp -d)"
           unzip -q "$apk" 'classes*.dex' -d "$dex_dir"
           test -n "$(find "$dex_dir" -type f -name 'classes*.dex' -print -quit)"
-          if ! grep -aFq -- "${PRODUCTION_PANEL_URL%/}/" "$dex_dir"/classes*.dex; then
-            echo "APK does not contain the production panel endpoint" >&2
+          if ! grep -aFq -- "${PRODUCTION_VIDI_URL%/}/" "$dex_dir"/classes*.dex; then
+            echo "APK does not contain the canonical production Vidi endpoint" >&2
             exit 1
           fi
-          if grep -aEiq -- 'sayackac|sayackacnet|panel\.example\.com|mdm\.example\.com|http://10\.0\.2\.2:8000/' "$dex_dir"/classes*.dex; then
+          if grep -aEiq -- 'sayackac|sayackacnet|vidi\.example\.com|panel\.example\.com|mdm\.example\.com|http://10\.0\.2\.2:8000/' "$dex_dir"/classes*.dex; then
             echo "APK contains a debug, placeholder, or legacy public endpoint" >&2
             exit 1
           fi
@@ -850,7 +857,7 @@ jobs:
           sudo -n systemctl is-active --quiet vidi-operations-executor.service
           REMOTE
       - name: Recheck normal public production API
-        run: curl --fail --silent --show-error --max-time 20 --output /dev/null "${PRODUCTION_PANEL_URL}/api/health"
+        run: curl --fail --silent --show-error --max-time 20 --output /dev/null "${PRODUCTION_VIDI_URL}/api/health"
 
   deploy-production:
     name: Deploy production
@@ -950,12 +957,12 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-light"]') }}
     steps:
-      - name: Check public API, MDM, and DoH health responses are uncached
+      - name: Check canonical public API, MDM, DoH, WebSocket, and alternate panel frontend
         run: |
           set -euo pipefail
           headers="$(mktemp)"
           curl --fail --silent --show-error --max-time 20 --dump-header "$headers" --output /dev/null \
-            "${PRODUCTION_PANEL_URL}/api/health"
+            "${PRODUCTION_VIDI_URL}/api/health"
           grep -Eiq '^cache-control:.*(no-store|no-cache)' "$headers"
           headers="$(mktemp)"
           mdm_status="$(curl --silent --show-error --max-time 20 --dump-header "$headers" --output /dev/null --write-out '%{http_code}' \
@@ -968,7 +975,7 @@ jobs:
           headers="$(mktemp)"
           status="$(curl --silent --show-error --max-time 20 --dump-header "$headers" --output /dev/null --write-out '%{http_code}' \
             --request POST --header 'Content-Type: application/dns-message' --data-binary '' \
-            "${PRODUCTION_PANEL_URL}/dns-query" || true)"
+            "${PRODUCTION_VIDI_URL}/dns-query" || true)"
           case "$status" in
             2*|4*) ;;
             *) echo "Unexpected DoH status: $status" >&2; exit 1 ;;
@@ -978,12 +985,29 @@ jobs:
           status="$(curl --silent --show-error --max-time 20 --dump-header "$headers" --output /dev/null --write-out '%{http_code}' \
             --header 'Connection: Upgrade' --header 'Upgrade: websocket' \
             --header 'Sec-WebSocket-Version: 13' --header 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
-            "${PRODUCTION_PANEL_URL}/api/ws" || true)"
+            "${PRODUCTION_VIDI_URL}/api/ws" || true)"
           case "$status" in
             1*|4*) ;;
             *) echo "Unexpected WebSocket status: $status" >&2; exit 1 ;;
           esac
           grep -Eiq '^cache-control:.*(no-store|no-cache)' "$headers"
+          # The alternate personalized frontend keeps serving the same
+          # dashboard build on its own hostname and must not redirect to the
+          # canonical origin.
+          panel_result="$(curl --fail --silent --show-error --max-time 20 --location \
+            --output "$RUNNER_TEMP/vidi-panel-index.html" --write-out '%{http_code} %{url_effective}' \
+            "${PRODUCTION_PANEL_URL}/")"
+          panel_status="${panel_result%% *}"
+          panel_url="${panel_result#* }"
+          case "$panel_status" in
+            2*) ;;
+            *) echo "Unexpected panel frontend status: $panel_status" >&2; exit 1 ;;
+          esac
+          case "$panel_url" in
+            "$PRODUCTION_PANEL_URL"|"${PRODUCTION_PANEL_URL}/") ;;
+            *) echo "Panel frontend redirected away from ${PRODUCTION_PANEL_URL}: $panel_url" >&2; exit 1 ;;
+          esac
+          grep -Fq '<div id="app"></div>' "$RUNNER_TEMP/vidi-panel-index.html"
 
   signed-apk-acceptance:
     name: Manual signed APK acceptance

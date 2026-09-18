@@ -103,8 +103,11 @@ services:
     environment:
       CA_CERT_PATH: /app/certs/vidi_ca.crt
       CA_KEY_PATH: /app/certs/vidi_ca.key
-      WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-https://${PANEL_DOMAIN:-panel.example.com}}
-      FIX_ISSUE_PUBLIC_BASE: ${FIX_ISSUE_PUBLIC_BASE:-https://${PANEL_DOMAIN:-panel.example.com}}
+      # Browser trust accepts the canonical Vidi origin and the alternate
+      # personalized frontend origin. Both are exact origins, never a wildcard.
+      WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-https://${VIDI_DOMAIN:-vidi.example.com},https://${PANEL_DOMAIN:-panel.example.com}}
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://${VIDI_DOMAIN:-vidi.example.com},https://${PANEL_DOMAIN:-panel.example.com}}
+      FIX_ISSUE_PUBLIC_BASE: ${FIX_ISSUE_PUBLIC_BASE:-https://${VIDI_DOMAIN:-vidi.example.com}}
       MDM_SERVER_URL: ${MDM_SERVER_URL:-https://${MDM_DOMAIN:-mdm.example.com}}
       DNS_CREDENTIAL_KEY: ${DNS_CREDENTIAL_KEY:-}
       DNS_PUBLIC_URL: ${DNS_PUBLIC_URL:-}
@@ -294,6 +297,8 @@ services:
         VITE_FIREBASE_MESSAGING_SENDER_ID: ${VITE_FIREBASE_MESSAGING_SENDER_ID:-}
         VITE_FIREBASE_APP_ID: ${VITE_FIREBASE_APP_ID:-}
         VITE_FIREBASE_VAPID_KEY: ${VITE_FIREBASE_VAPID_KEY:-}
+        VITE_VIDI_ORIGIN: ${VITE_VIDI_ORIGIN:-https://${VIDI_DOMAIN:-vidi.example.com}}
+        VITE_PASSKEY_ORIGIN: ${VITE_PASSKEY_ORIGIN:-https://${PANEL_DOMAIN:-panel.example.com}}
     restart: "no"
     user: "0:0"
     network_mode: none
@@ -328,6 +333,8 @@ services:
         VITE_FIREBASE_MESSAGING_SENDER_ID: ${VITE_FIREBASE_MESSAGING_SENDER_ID:-}
         VITE_FIREBASE_APP_ID: ${VITE_FIREBASE_APP_ID:-}
         VITE_FIREBASE_VAPID_KEY: ${VITE_FIREBASE_VAPID_KEY:-}
+        VITE_VIDI_ORIGIN: ${VITE_VIDI_ORIGIN:-https://${VIDI_DOMAIN:-vidi.example.com}}
+        VITE_PASSKEY_ORIGIN: ${VITE_PASSKEY_ORIGIN:-https://${PANEL_DOMAIN:-panel.example.com}}
     restart: unless-stopped
     user: "101:101"
     read_only: true
@@ -339,6 +346,7 @@ services:
       - /tmp:size=32m,mode=1777
       - /etc/nginx/conf.d:size=1m,mode=0755,uid=101,gid=101
     environment:
+      VIDI_DOMAIN: ${VIDI_DOMAIN:-vidi.example.com}
       PANEL_DOMAIN: ${PANEL_DOMAIN:-panel.example.com}
       MDM_DOMAIN: ${MDM_DOMAIN:-mdm.example.com}
       DNS_PUBLIC_HOST: ${DNS_PUBLIC_HOST:-dns.example.com}

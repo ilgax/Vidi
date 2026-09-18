@@ -172,6 +172,9 @@ func main() {
 
 	r.Use(middleware.RequestID)
 	r.Use(vidiRequestLogger)
+	// Cross-origin dashboard API requests are allowed only for the exact
+	// configured browser origins; WebSocket origin checking stays separate.
+	r.Use(api.CORS)
 
 	// /internal/dns-stream is a persistent WebSocket — must NOT have a timeout.
 	r.Get("/internal/dns-stream", api.HandleDnsStream)

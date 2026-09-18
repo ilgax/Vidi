@@ -81,7 +81,9 @@ def test_production_public_defaults_are_exact(monkeypatch):
 
     assert settings.RP_ID == "panel.example.com"
     assert settings.RP_ORIGIN == "https://panel.example.com"
-    assert settings.CORS_ORIGINS == "https://panel.example.com"
+    assert settings.CORS_ORIGINS == (
+        "https://vidi.example.com,https://panel.example.com"
+    )
     assert settings.MDM_SERVER_URL == "https://mdm.example.com"
 
 
