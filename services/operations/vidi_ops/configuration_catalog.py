@@ -120,7 +120,7 @@ add(
     "access",
     "core",
     "origin_change",
-    ("PANEL_DOMAIN",),
+    ("VIDI_DOMAIN", "PANEL_DOMAIN"),
 )
 add("OPS_PUBLIC_ORIGIN", "origin", "access", "admin", "management_origin")
 add(
@@ -135,7 +135,7 @@ add(
     "VIDI_DOMAIN",
     "hostname",
     "network",
-    "proxy core cert-init",
+    "proxy",
     "origin_change",
     (
         "PANEL_DOMAIN",

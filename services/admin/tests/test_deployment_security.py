@@ -206,6 +206,15 @@ def test_specialized_service_domains_are_not_merged_into_vidi():
     assert "VIDI_DOMAIN" not in dns_block
 
 
+def test_live_public_examples_use_the_canonical_vidi_identity():
+    enrollment_smoke = (
+        REPO_ROOT / "scripts" / "tests" / "test_enrollment.py"
+    ).read_text(encoding="utf-8")
+
+    assert "python test_enrollment.py https://vidi.example.com" in enrollment_smoke
+    assert "panel.example.com" not in enrollment_smoke
+
+
 def test_webauthn_rp_identity_is_deployment_config_only():
     source = (
         REPO_ROOT / "services" / "admin" / "app" / "routers" / "passkey.py"
