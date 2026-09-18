@@ -207,7 +207,11 @@ def test_recovery_archives_must_match_exact_reviewed_checksums(tmp_path, fault):
 @pytest.mark.skipif(not shutil.which("dpkg-deb"), reason="Native Debian archive reader")
 def test_native_archive_inspection_reads_metadata_without_extraction(tmp_path):
     package = tmp_path / "package"
-    (package / "DEBIAN").mkdir(parents=True)
+    control = package / "DEBIAN"
+    control.mkdir(parents=True)
+    # dpkg-deb rejects a control directory created under a restrictive umask.
+    control.chmod(0o755)
+    package.chmod(0o755)
     (package / "DEBIAN/control").write_text(
         "Package: vidi-storage-fixture\nVersion: 1\nArchitecture: all\n"
         "Maintainer: Local test <local@example.test>\nDescription: Capacity fixture\n"
