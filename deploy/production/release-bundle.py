@@ -31,7 +31,9 @@ FILES = (
     "deploy/production/android-version-code.sh",
     "deploy/postgres/pg_hba.conf",
     "deploy/sync-proxy-certificates.sh",
+    "deploy/certbot-renewal-pre-hook.sh",
     "deploy/certbot-renewal-hook.sh",
+    "deploy/certbot-renewal-post-hook.sh",
 )
 MAX_FILE = 2 * 1024 * 1024
 MAX_ARCHIVE = 20 * 1024 * 1024

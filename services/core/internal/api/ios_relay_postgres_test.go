@@ -131,6 +131,14 @@ func TestRelayPostgresRuntimeAPIs(t *testing.T) {
 	response := request("PUT", "/relay/config", `{"fleet_enabled":false,"additional_excluded_domains":[" Login.Apple.Com. ","login.apple.com"]}`, "dev")
 	require.Equal(t, 200, response.Code, response.Body.String())
 	require.Contains(t, response.Body.String(), `"additional_excluded_domains":["login.apple.com"]`)
+	// Both mandatory Vidi roots are stripped from the editable projection and
+	// the persisted desired endpoint is the canonical Vidi hostname.
+	response = request("PUT", "/relay/config", `{"fleet_enabled":false,"additional_excluded_domains":["umitylmz.com","vidi.ilgax.dev","login.apple.com"]}`, "dev")
+	require.Equal(t, 200, response.Code, response.Body.String())
+	require.Contains(t, response.Body.String(), `"additional_excluded_domains":["login.apple.com"]`)
+	require.NotContains(t, response.Body.String(), `"additional_excluded_domains":["umitylmz.com"`)
+	require.NotContains(t, response.Body.String(), `"vidi.ilgax.dev"`)
+	require.Contains(t, response.Body.String(), "relay.vidi.ilgax.dev")
 	response = request("PUT", "/devices/"+f.device.String()+"/relay", `{"override":"enabled"}`, "dev")
 	require.Equal(t, 200, response.Code, response.Body.String())
 	require.Contains(t, response.Body.String(), `"override":"enabled"`)

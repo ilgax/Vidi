@@ -57,7 +57,39 @@ class RelayDeploymentContract(unittest.TestCase):
             content = (ROOT / name).read_text()
             self.assertNotIn("com.apple.relay.managed", content, name)
             self.assertNotIn("relay.umitylmz.com", content, name)
+            self.assertNotIn("relay.vidi.ilgax.dev", content, name)
             self.assertNotIn("RELAY_ENABLED", content, name)
+
+    def test_canonical_relay_hostname_and_mandatory_vidi_roots(self):
+        const = "https://relay.vidi.ilgax.dev/.well-known/masque/udp/{target_host}/{target_port}/"
+        config = (ROOT / "services/core/internal/relayconfig/config.go").read_text()
+        self.assertIn(const, config)
+        self.assertIn('"umitylmz.com"', config)
+        self.assertIn('"vidi.ilgax.dev"', config)
+        self.assertNotIn("relay.umitylmz.com", config)
+        profile = (ROOT / "services/core/internal/relayconfig/profile.go").read_text()
+        self.assertIn("IsMandatoryExclusion", profile)
+        self.assertNotIn("relay.umitylmz.com", profile)
+        api = (ROOT / "services/core/internal/api/ios_relay.go").read_text()
+        self.assertIn("relayconfig.IsMandatoryExclusion", api)
+        self.assertNotIn("relay.umitylmz.com", api)
+        dataplane = (ROOT / "services/relay/internal/dataplane/server.go").read_text()
+        self.assertIn(const, dataplane)
+        self.assertNotIn("relay.umitylmz.com", dataplane)
+        compose = (ROOT / "deploy/relay.compose.yml").read_text()
+        self.assertIn("relay.vidi.ilgax.dev", compose)
+        self.assertNotIn("relay.umitylmz.com", compose)
+        doc = (ROOT / "docs/ios-network-relay.md").read_text()
+        self.assertIn("relay.vidi.ilgax.dev", doc)
+        self.assertIn("vidi.ilgax.dev", doc)
+        self.assertNotIn("relay.umitylmz.com", doc)
+        migration = (
+            ROOT
+            / "services/admin/alembic/versions/a2b3c4d5e6f7_ios_relay_canonical_endpoint.py"
+        ).read_text()
+        self.assertIn("https://relay.umitylmz.com/.well-known/masque/udp/", migration)
+        self.assertIn("https://relay.vidi.ilgax.dev/.well-known/masque/udp/", migration)
+        self.assertIn("value->>'endpoint' = :old_endpoint", migration)
 
     def test_direct_h3_topology_and_auth_gate(self):
         import os

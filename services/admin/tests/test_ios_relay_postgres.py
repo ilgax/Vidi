@@ -16,7 +16,8 @@ from tests.test_blackbox_postgres import blackbox_db as blackbox_db  # noqa: PLC
 async def test_relay_migration_replay_and_blackbox_redaction(blackbox_db):
     connection, client, device, _ = blackbox_db
     await connection.execute(
-        "CREATE TABLE system_settings(key text PRIMARY KEY,value jsonb)"
+        "CREATE TABLE system_settings(key text PRIMARY KEY,value jsonb,"
+        "updated_at timestamptz NOT NULL DEFAULT now())"
     )
     before = await connection.fetchval(
         "SELECT ios_dns_config FROM devices WHERE id=$1", device
@@ -61,6 +62,49 @@ async def test_relay_migration_replay_and_blackbox_redaction(blackbox_db):
                     getattr(identity_migration, step)()
 
                 await conn.run_sync(apply_identity)
+
+        endpoint_spec = importlib.util.spec_from_file_location(
+            "relay_endpoint_migration",
+            Path("alembic/versions/a2b3c4d5e6f7_ios_relay_canonical_endpoint.py"),
+        )
+        endpoint_migration = importlib.util.module_from_spec(endpoint_spec)
+        endpoint_spec.loader.exec_module(endpoint_migration)
+
+        async def apply_endpoint(step):
+            async with engine.begin() as conn:
+
+                def apply(sync, step=step):
+                    endpoint_migration.op = Operations(MigrationContext.configure(sync))
+                    getattr(endpoint_migration, step)()
+
+                await conn.run_sync(apply)
+
+        async def endpoint_value():
+            return await connection.fetchval(
+                "SELECT value->>'endpoint' FROM system_settings WHERE key='ios_relay'"
+            )
+
+        assert await endpoint_value() == endpoint_migration.CANONICAL_ENDPOINT
+        # A custom endpoint is never overwritten.
+        await connection.execute(
+            "UPDATE system_settings SET value = jsonb_set(value::jsonb,'{endpoint}',to_jsonb('https://custom.example/'::text))::jsonb WHERE key='ios_relay'"
+        )
+        await apply_endpoint("upgrade")
+        assert await endpoint_value() == "https://custom.example/"
+        # Exactly the retired default moves, idempotently, and reverts narrowly.
+        await connection.execute(
+            "UPDATE system_settings SET value = jsonb_set(value::jsonb,'{endpoint}',to_jsonb($1::text))::jsonb WHERE key='ios_relay'",
+            endpoint_migration.RETIRED_ENDPOINT,
+        )
+        await apply_endpoint("upgrade")
+        assert await endpoint_value() == endpoint_migration.CANONICAL_ENDPOINT
+        await apply_endpoint("upgrade")
+        assert await endpoint_value() == endpoint_migration.CANONICAL_ENDPOINT
+        await apply_endpoint("downgrade")
+        assert await endpoint_value() == endpoint_migration.RETIRED_ENDPOINT
+        await apply_endpoint("upgrade")
+        assert await endpoint_value() == endpoint_migration.CANONICAL_ENDPOINT
+
         assert (
             await connection.fetchval(
                 "SELECT ios_dns_config FROM devices WHERE id=$1", device
@@ -99,3 +143,18 @@ async def test_relay_migration_replay_and_blackbox_redaction(blackbox_db):
         assert "relay.authenticated" in response.text
     finally:
         await engine.dispose()
+
+
+def test_relay_endpoint_migration_rewrites_only_the_retired_default():
+    migration = Path(
+        "alembic/versions/a2b3c4d5e6f7_ios_relay_canonical_endpoint.py"
+    ).read_text(encoding="utf-8")
+
+    assert 'revision = "a2b3c4d5e6f7"' in migration
+    assert 'down_revision = "f9c0d1e2f3a4"' in migration
+    assert "https://relay.umitylmz.com/.well-known/masque/udp/" in migration
+    assert "https://relay.vidi.ilgax.dev/.well-known/masque/udp/" in migration
+    assert "value->>'endpoint' = :old_endpoint" in migration
+    assert "key = 'ios_relay'" in migration
+    assert "DROP TABLE" not in migration
+    assert "DELETE" not in migration

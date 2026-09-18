@@ -41,7 +41,7 @@ type Config struct {
 }
 
 func DefaultConfig() Config {
-	return Config{Endpoint: "https://relay.umitylmz.com/.well-known/masque/udp/{target_host}/{target_port}/", MaxFlows: 2048, PerDeviceFlows: 128, MaxSessions: 512, IdleTimeout: 5 * time.Minute, MaxLifetime: 24 * time.Hour}
+	return Config{Endpoint: "https://relay.vidi.ilgax.dev/.well-known/masque/udp/{target_host}/{target_port}/", MaxFlows: 2048, PerDeviceFlows: 128, MaxSessions: 512, IdleTimeout: 5 * time.Minute, MaxLifetime: 24 * time.Hour}
 }
 
 type Server struct {

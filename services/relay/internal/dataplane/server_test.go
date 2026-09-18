@@ -326,3 +326,10 @@ func (b *synchronizedBuffer) Copy() []byte {
 	defer b.mu.Unlock()
 	return append([]byte(nil), b.data.Bytes()...)
 }
+
+func TestDefaultConfigUsesCanonicalVidiRelayEndpoint(t *testing.T) {
+	const want = "https://relay.vidi.ilgax.dev/.well-known/masque/udp/{target_host}/{target_port}/"
+	if got := DefaultConfig().Endpoint; got != want {
+		t.Fatalf("DefaultConfig().Endpoint = %q, want %q", got, want)
+	}
+}
