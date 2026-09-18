@@ -1063,6 +1063,8 @@
     "or": "or",
     "btn_passkey_waiting": "Waiting for authenticator…",
     "btn_passkey": "Sign In with Passkey",
+    "passkey_other_domain": "Use passkey on {host}",
+    "passkey_other_domain_help": "Passkeys are bound to {host}. Sign in there, or continue here with your password.",
     "script": {
       "err_teacher_only": "This dashboard is for teachers only.",
       "err_invalid": "Invalid name or password.",
@@ -1085,6 +1087,10 @@
     },
     "passkey": {
       "title": "Passkeys",
+      "domain_label": "Passkey domain",
+      "domain_help": "These passkeys are bound to {host}.",
+      "domain_other_origin": "Passkeys can only be added on {host}. Open that address to register a new passkey.",
+      "manage_on_domain": "Manage passkeys on {host}",
       "registered": "Passkey Registered",
       "description": "You can sign in without a password on this device.",
       "btn_removing": "Removing…",

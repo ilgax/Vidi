@@ -1,4 +1,4 @@
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {createPinia, setActivePinia} from 'pinia'
 
 const harness = vi.hoisted(() => {
@@ -41,6 +41,11 @@ vi.mock('@simplewebauthn/browser', () => ({
 
 import {useAuthStore} from './auth'
 import {startRegistration} from '@simplewebauthn/browser'
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
+})
 
 function user(id: string) {
   return {id, name: id, surname: null, role: 'teacher', is_active: true}
@@ -142,5 +147,20 @@ describe('passkey management API', () => {
     harness.api.get.mockResolvedValueOnce({data: {data: []}})
     await auth.listPasskeys()
     expect(auth.hasPasskey).toBe(false)
+  })
+
+  it('refuses to start a passkey ceremony from another frontend origin', async () => {
+    vi.stubEnv('VITE_PASSKEY_ORIGIN', 'https://panel.example.com')
+    vi.stubGlobal('window', {location: {origin: 'https://vidi.example.com'}})
+    const auth = useAuthStore()
+
+    await expect(auth.registerPasskey('Phone')).rejects.toThrow(
+      'Passkeys are bound to the configured passkey origin',
+    )
+    await expect(auth.loginWithPasskey()).rejects.toThrow(
+      'Passkeys are bound to the configured passkey origin',
+    )
+    expect(startRegistration).not.toHaveBeenCalled()
+    expect(harness.api.post).not.toHaveBeenCalled()
   })
 })

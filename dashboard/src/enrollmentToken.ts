@@ -1,4 +1,5 @@
 import type {IOSDNSSnapshot} from './iosDnsConfig'
+import {vidiPublicUrl} from './vidiOrigin'
 
 export interface EnrollmentToken {
   target_platform?: 'android' | 'ios' | null
@@ -18,7 +19,7 @@ export function tokenStatus(token: EnrollmentToken, now = Date.now()): 'used' | 
 }
 
 export function profileUrl(token: string): string {
-  return `${window.location.origin}/api/mdm/profile/${token}`
+  return vidiPublicUrl(`/api/mdm/profile/${token}`)
 }
 
 export function validExpiration(minutes: number): boolean {

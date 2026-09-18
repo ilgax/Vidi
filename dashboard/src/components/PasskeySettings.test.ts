@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import PasskeySettings from './PasskeySettings.vue'
@@ -15,6 +15,8 @@ const entries = [
   { id: 'a', name: 'Work laptop', created_at: '2026-08-21T10:00:00Z', last_used_at: '2026-09-08T10:00:00Z', transports: ['internal'], device_type: 'single_device' },
   { id: 'b', name: 'Security key', created_at: '2026-08-22T10:00:00Z', last_used_at: null, transports: ['usb'], device_type: 'single_device' },
 ]
+
+afterEach(() => vi.unstubAllEnvs())
 
 async function setup() {
   const wrapper = mount(PasskeySettings, {
@@ -129,5 +131,40 @@ describe('passkey management', () => {
     await wrapper.findAll('button').at(-1)!.trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('Work laptop')
+  })
+})
+
+describe('passkey domain binding', () => {
+  beforeEach(() => {
+    vi.resetAllMocks()
+    auth.listPasskeys.mockResolvedValue(entries)
+  })
+
+  it('shows the configured domain and keeps registration available on the RP origin', async () => {
+    // jsdom serves this suite from http://localhost:3000.
+    vi.stubEnv('VITE_PASSKEY_ORIGIN', 'http://localhost:3000')
+    const wrapper = await setup()
+
+    expect(wrapper.get('#passkey-domain').text()).toBe('localhost')
+    expect(wrapper.text()).toContain('These passkeys are bound to localhost.')
+    expect(wrapper.get('button').attributes('disabled')).toBeUndefined()
+  })
+
+  it('does not offer a registration ceremony from another frontend hostname', async () => {
+    vi.stubEnv('VITE_PASSKEY_ORIGIN', 'https://panel.example.com')
+    const wrapper = await setup()
+
+    expect(wrapper.get('#passkey-domain').text()).toBe('panel.example.com')
+    expect(wrapper.text()).toContain('Passkeys can only be added on panel.example.com')
+    expect(wrapper.get('a[href="https://panel.example.com/account"]').text()).toContain(
+      'Manage passkeys on panel.example.com',
+    )
+    expect(wrapper.find('button').exists()).toBe(false)
+
+    // Listing, renaming, and removal do not require a WebAuthn ceremony.
+    expect(wrapper.text()).toContain('Work laptop')
+    wrapper.findAllComponents({ name: 'OverflowMenu' })[0]!.vm.$emit('select', 'rename')
+    await flushPromises()
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
   })
 })
