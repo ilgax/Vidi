@@ -88,6 +88,34 @@ and password-confirmed removal target one UUID. Failed loading, cancellation,
 duplicates, the limit, invalid passwords and unsafe final removal have explicit
 error states. Successful changes refresh the list and passkey status.
 
+## Canonical domain migration and domain-bound passkeys
+
+Passkeys are intentionally the one domain-bound dashboard surface. The
+canonical Vidi origin (`VIDI_DOMAIN`, for example `vidi.example.com`) and the
+alternate personalized frontend origin (`PANEL_DOMAIN`, for example
+`panel.example.com`) serve the same dashboard build, but WebAuthn requires an
+exact relying-party identity. Vidi keeps the existing teacher RP:
+
+- `RP_ID` and `RP_ORIGIN` remain on the personalized panel hostname where
+  existing credentials were registered. Existing teacher passkeys stay valid
+  there; no credential migration, additional RP ID, or Host-derived RP
+  selection is introduced.
+- On the canonical Vidi origin, password login and the full dashboard/API work
+  normally. The frontend receives the configured passkey origin
+  (`VITE_PASSKEY_ORIGIN`) at build time and deliberately does not start a panel
+  RP ceremony from that origin.
+- The login page replaces the passkey action with a link to the equivalent
+  login page on the configured passkey origin. Account settings show a
+  “Passkey domain” row naming that host, state that the listed passkeys belong
+  to it, and disable adding while still allowing listing, renaming, and
+  password-confirmed removal of existing credentials.
+- Sessions, cookies, and local storage remain separate per browser origin: no
+  cross-domain token handoff, SSO bridge, or automatic session transfer exists.
+
+The RP identity continues to come only from trusted deployment configuration in
+`services/admin/app/routers/passkey.py`; request `Host`/`Origin` headers never
+select it.
+
 ## Deployment and rollback
 
 1. Run the normal production database backup and migration process.

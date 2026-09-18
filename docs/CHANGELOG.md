@@ -4,6 +4,10 @@ Selected release notes are recorded here; this is not a complete release
 inventory. Use Git tags and their commits for exact version contents, and the
 [documentation index](README.md) for current behavior and operating procedures.
 
+## [Unreleased]
+### Added
+- **Canonical Vidi domain**: `VIDI_DOMAIN` is now the canonical Vidi web/product/API hostname used for browser API and WebSocket calls, generated enrollment/fix-issue links, and the Android release API base. The alternate personalized frontend (`PANEL_DOMAIN`) serves the same dashboard build with no redirect between hosts. CORS/WebSocket allow-lists accept both exact origins and expose `X-New-Token`; passkeys remain intentionally bound to the configured panel RP origin with explicit EN/TR UI guidance. Existing installed clients keep working through the legacy proxy routes while new builds target the canonical origin. See [production deployment](production-deployment.md) and [passkeys](passkeys.md).
+
 ## [1.4.0] - 2026-09-09
 ### Added
 - **Android VPN Resilience v2**: verified Always-on/lockdown health, shared missing-service reconciliation, authenticated teacher Restart VPN requests/results, bounded recovery diagnostics and build metadata, repeated-interruption incidents with sustained-stability resolution, and an SM-X610 test matrix. Core applies a transactional startup migration; see [deployment and testing](android-vpn-resilience-v2.md).
