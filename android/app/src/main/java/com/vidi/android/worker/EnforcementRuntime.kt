@@ -79,16 +79,27 @@ internal class EnforcementRuntime private constructor(private val context: Conte
     @Volatile private var reportedLock = SecureLockHealth()
 
     init {
+        // Synchronous Direct Boot handoff: hydrate the active device-protected
+        // marker into the enforcer BEFORE any runtime callback (surface attach,
+        // Accessibility adoption) can reconcile the default unlocked state and
+        // remove the pre-armed blocker.
+        initializeSecureLockHandoff(
+            marker = SecureLockMarkerStore(context).read(),
+            enforcer = enforcer,
+            adoptRuntimeCallbacks = {
+                SecureLockSurfaceHost.setChangedListener(::reconcileLock)
+                // Adopt an AccessibilityService that connected before
+                // credential unlock through the Direct Boot pre-arm path.
+                SecureLockSurfaceHost.accessibilityService?.let(::accessibilityConnected)
+            },
+        )
         // The policy-cache observer is cheap; the 500 ms tracker and the
         // app-block monitor start only when a runtime lease requires them.
         appBlocking.start()
-        SecureLockSurfaceHost.setChangedListener(::reconcileLock)
-        // Adopt an AccessibilityService that connected before credential
-        // unlock through the Direct Boot pre-arm path.
-        SecureLockSurfaceHost.accessibilityService?.let(::accessibilityConnected)
         scope.launch(Dispatchers.Main.immediate) {
-            val marker = SecureLockMarkerStore(context).read()
-            if (marker != null) enforcer.committed(recoverSecureLockState(StoredLockState(), marker))
+            // The before-unlock surface may already be attached; reconcile with
+            // the hydrated state so the existing blocker is adopted in place.
+            enforcer.reconcile()
             publishLockHealth()
             // Credential-protected presentation is optional for enforcing the marker.
             store.lockStateFlow.collect { state ->

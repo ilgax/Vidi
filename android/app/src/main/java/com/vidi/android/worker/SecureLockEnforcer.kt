@@ -34,11 +34,25 @@ internal class SecureLockEnforcer(private val platform: SecureLockPlatform) {
     private var observedKeyguardLocked = false
 
     fun committed(updated: StoredLockState) {
-        if (updated.revision < state.revision) return
-        if (updated.revision == state.revision && (updated.lockedUntil != null) != (state.lockedUntil != null)) return
+        if (!adopt(updated)) return
+        reconcile()
+    }
+
+    /**
+     * Applies committed-state ordering without touching the platform. Used by
+     * the Direct Boot handoff to hydrate the active device-protected marker
+     * into the enforcer synchronously, before any surface callback can
+     * reconcile the default unlocked state and remove a pre-armed blocker.
+     *
+     * Returns false when the update is stale or would flip lock intent at an
+     * equal revision; those guarantees are unchanged.
+     */
+    fun adopt(updated: StoredLockState): Boolean {
+        if (updated.revision < state.revision) return false
+        if (updated.revision == state.revision && (updated.lockedUntil != null) != (state.lockedUntil != null)) return false
         if (updated.revision > state.revision && updated.lockedUntil != null) pendingSystemLock = true
         state = updated
-        reconcile()
+        return true
     }
 
     /**
@@ -79,4 +93,26 @@ internal class SecureLockEnforcer(private val platform: SecureLockPlatform) {
             systemLockSucceeded = platform.lockNow()
         }
     }
+}
+
+/**
+ * Explicit Direct Boot handoff ordering. The minimal device-protected marker is
+ * hydrated into the in-memory [SecureLockEnforcer] synchronously, and only then
+ * may [adoptRuntimeCallbacks] run. Callbacks such as Accessibility adoption or
+ * surface attach observation therefore reconcile an enforcer that already knows
+ * the active revision, and can never remove a valid pre-armed blocker by
+ * executing the default unlocked cleanup path.
+ *
+ * A missing marker leaves the enforcer in its unenrolled domain so the next
+ * enrollment's first lock at revision 0 is still accepted.
+ */
+internal fun initializeSecureLockHandoff(
+    marker: SecureLockMarker?,
+    enforcer: SecureLockEnforcer,
+    adoptRuntimeCallbacks: () -> Unit = {},
+) {
+    if (marker != null) {
+        enforcer.adopt(recoverSecureLockState(StoredLockState(), marker))
+    }
+    adoptRuntimeCallbacks()
 }

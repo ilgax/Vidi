@@ -144,13 +144,21 @@ as plain Android (non-Device-Owner) permits:
    presentation are never read and are never copied into device-protected
    storage.
 4. Lock intent stays active across the credential keyguard.
-5. At `ACTION_USER_UNLOCKED`, the same overlay instance is adopted: the
-   credential-aware runtime is initialized, full persisted presentation is
-   loaded and re-rendered in place, the same active revision is reconciled and
-   normal blocking/system-lock enforcement is attached before any Direct
-   Boot-only presentation is replaced. Ordinary app UI is not intentionally
-   exposed during the handoff and two independent blockers are not intentionally
-   shown.
+5. At `ACTION_USER_UNLOCKED`, the credential-aware runtime hydrates the active
+   device-protected marker into the in-memory `SecureLockEnforcer`
+   synchronously (`initializeSecureLockHandoff`) **before** it adopts a
+   pre-unlock Accessibility connection or registers any surface callback that
+   can reconcile. Surface reconciliation therefore always sees the locked
+   revision and cannot execute the unlocked cleanup path. The runtime then
+   adopts the same overlay instance, loads full persisted presentation and
+   re-renders it in place, reconciles the same active revision and attaches
+   normal blocking/system-lock enforcement before any Direct Boot-only
+   presentation is replaced. Ordinary app UI is not intentionally exposed
+   during the handoff; the pre-armed blocker is never intentionally removed or
+   recreated between generic and full presentation, and two independent
+   blockers are not intentionally shown. If the marker is missing or inactive,
+   the enforcer is not hydrated with an unlocked revision, so a fresh
+   enrollment still accepts its first lock at revision 0.
 
 The pre-unlock path uses only the device-protected marker, Direct Boot-safe
 Android system services, generic local presentation and the approved

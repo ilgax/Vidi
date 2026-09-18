@@ -282,6 +282,25 @@ class AndroidPackagingContractTest {
     }
 
     @Test
+    fun directBootHandoffHydratesMarkerBeforeAccessibilityAdoption() {
+        val runtime = appFile("src/main/java/com/vidi/android/worker/EnforcementRuntime.kt").readText()
+
+        val hydration = runtime.indexOf("initializeSecureLockHandoff(")
+        val markerRead = runtime.indexOf("marker = SecureLockMarkerStore(context).read()")
+        val listener = runtime.indexOf("SecureLockSurfaceHost.setChangedListener(::reconcileLock)")
+        val adoption = runtime.indexOf("SecureLockSurfaceHost.accessibilityService?.let(::accessibilityConnected)")
+        val deferred = runtime.indexOf("scope.launch(Dispatchers.Main.immediate)")
+
+        assertTrue(hydration >= 0)
+        assertTrue(markerRead > hydration)
+        assertTrue(listener > markerRead)
+        assertTrue(adoption > listener)
+        // Hydration stays synchronous in the helper and is never deferred to
+        // the credential DataStore coroutine or any scheduling assumption.
+        assertTrue(deferred > adoption)
+    }
+
+    @Test
     fun foregroundPollingIsLeaseDrivenNotConstructionDriven() {
         val runtime = appFile("src/main/java/com/vidi/android/worker/EnforcementRuntime.kt").readText()
         val vpn = appFile("src/main/java/com/vidi/android/worker/VidiVpnService.kt").readText()
