@@ -10,8 +10,9 @@ internal object AppBlockReadinessPolicy {
     fun resolve(
         usageAccessState: String,
         overlayAllowed: Boolean,
+        accessibilityAvailable: Boolean = false,
     ): AppBlockReadiness = when {
-        usageAccessState != "allowed" -> AppBlockReadiness.USAGE_ACCESS_REQUIRED
+        usageAccessState != "allowed" && !accessibilityAvailable -> AppBlockReadiness.USAGE_ACCESS_REQUIRED
         !overlayAllowed -> AppBlockReadiness.OVERLAY_PERMISSION_REQUIRED
         else -> AppBlockReadiness.READY
     }

@@ -556,6 +556,7 @@ jobs:
         run: |
           cd "$GITHUB_WORKSPACE"
           python3 -m unittest android.ci.test_prepare_google_services
+          python3 -m unittest android.ci.test_accessibility_contract
 
       - name: Prepare Firebase Android config for an untrusted PR
         if: ${{ github.event_name == 'pull_request_target' }}

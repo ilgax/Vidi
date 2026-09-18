@@ -4,7 +4,6 @@ import com.vidi.android.data.api.DesiredLockState
 import com.vidi.android.data.local.DeviceStore
 import com.vidi.android.data.local.LockStateUpdateStatus
 import com.vidi.android.data.local.StoredLockState
-import com.vidi.android.ui.LockExpiryPolicy
 
 internal data class LockReconcileResult(
     val status: LockReconcileStatus,
@@ -23,15 +22,16 @@ internal enum class LockReconcileStatus {
 
 internal class LockStateReconciler(private val store: DeviceStore) {
     suspend fun applyAuthoritative(state: DesiredLockState): LockReconcileResult {
-        val remaining = LockExpiryPolicy.remainingMillis(state.locked_until)
-        val locked = state.locked_until != null && (remaining == null || remaining > 0L)
+        val locked = state.locked_until != null
         val update = store.applyLockState(
             state = StoredLockState(
                 revision = state.revision,
-                lockedUntil = if (locked) state.locked_until else null,
+                lockedUntil = if (locked) "indefinite" else null,
                 message = if (locked) state.message else null,
                 imageUrl = if (locked) state.image_url else null,
             ),
+            // Equal authenticated state can repair presentation after an interrupted
+            // credential write, but DeviceStore never lets it change active intent.
             allowEqualRevision = true,
         )
         // Heartbeat must re-present an equal persisted state after restart even

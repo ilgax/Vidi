@@ -52,10 +52,8 @@ internal object LockNotification {
             .setPriority(Notification.PRIORITY_HIGH)
             .setCategory(Notification.CATEGORY_ALARM)
             .setContentIntent(fullScreenPendingIntent)
-            .setFullScreenIntent(fullScreenPendingIntent, true)
             .setAutoCancel(false)
             .setOngoing(true)
-        LockExpiryPolicy.remainingMillis(until)?.let(builder::setTimeoutAfter)
         manager.notify(REMOTE_LOCK_ID, builder.build())
     }
 

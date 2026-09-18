@@ -26,11 +26,11 @@ V90: CI executes the rendered Day 2 contract whenever any Compose, gateway, dash
 
 V91: Fresh Android enrollment requests notification permission, keeps notification and full-screen-intent readiness separate, and gives every urgent lock notification a tappable activity fallback.
 
-V92: Enrollment and Firebase token refresh update device authentication immediately and trigger a one-time heartbeat; Android lock and unlock reject missing push readiness and use high-priority FCM with the real send result.
+V92: Enrollment and Firebase token refresh update device authentication immediately and trigger a one-time heartbeat. Android lock/unlock commit desired revision even without push readiness; FCM is a content-free check-in nudge.
 
 V93: Foreground reopen resumes monitoring when enrollment and VPN consent persist, treats a null VPN interface as failure, and exposes live VPN state instead of equating server status with monitoring.
 
-V94: Day 2 full-screen-lock acceptance is exercised while the emulator screen is locked; while the device is in use Android may use the tappable heads-up fallback.
+V94: Secure Lock attaches its selected overlay before Device Admin system locking, without notification interaction. Legacy LockActivity remains available for compatibility; real-device acceptance is documented in android-accessibility-secure-lock.md.
 
 V95: The Android demo disables Android Private DNS and browser Secure DNS before asserting Vidi DNS visibility.
 
@@ -46,7 +46,7 @@ V107: Authenticated Android check-ins may report normalized VPN, Device Admin, n
 
 V108: Android protection-health persistence emits separate typed incidents from reliable reported signals, with per-type timing, severity and recovery evidence.
 
-V111: Android heartbeat reconciles server-authoritative lock state; stale revisions cannot regress state, equal revisions can restore presentation, and expiry never reduces the revision.
+V111: Android authenticated check-in reconciles server-authoritative lock state. Stale/equal revisions cannot change lock intent; only newer Unlock releases it. Android has no local expiry. A minimal device-protected marker preserves revision and active state through reboot.
 
 V112: Android refreshes and reports health after settings/network recovery, provides repair actions for every observable requirement, and treats only system Private DNS `off` as healthy.
 
@@ -56,7 +56,7 @@ V117: Android enrollment continues after the Device Admin settings activity when
 
 V118: The Day 3 operator runbook explicitly requires Chrome Secure DNS to be disabled because unmanaged Android apps cannot inspect or enforce that browser setting.
 
-V120: Android lock and unlock reject missing Firebase client readiness with `409` before mutating desired state, even when a device push token is present.
+V120: Android lock/unlock persist desired state when Firebase is unavailable and return pending reconciliation. Delivery status is separate from reported enforcement health. iOS lock timing is unchanged.
 
 V123: Android reports optional Usage Access health as `allowed|denied|unknown`; omission remains backward compatible, denial degrades protection, and returning from Settings triggers health refresh.
 

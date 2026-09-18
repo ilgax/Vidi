@@ -17,10 +17,19 @@ import java.time.ZonedDateTime
 
 class BootCompletedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_LOCKED_BOOT_COMPLETED) {
+            // Pre-arm the best Direct Boot-safe Secure Lock blocker before the
+            // first credential unlock. This path reads only the minimal
+            // device-protected marker; credential presentation is never touched.
+            SecureLockDirectBoot.onLockedBoot(context)
+            return
+        }
         if (intent.action !in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_USER_UNLOCKED, Intent.ACTION_MY_PACKAGE_REPLACED)) {
             return
         }
 
+        (context.applicationContext as com.vidi.android.VidiApp).initializeAfterUnlock()
+        EnforcementRuntime.get(context).reconcileLock()
         val pendingResult = goAsync()
         val appContext = context.applicationContext
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {

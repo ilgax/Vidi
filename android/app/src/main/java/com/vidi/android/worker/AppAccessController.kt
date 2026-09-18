@@ -61,6 +61,7 @@ internal object AppAccessNotifications {
                 val identity = store.deviceIdFlow.first() ?: return@withTimeoutOrNull
                 val response = ApiClient.api.checkin(com.vidi.android.data.api.CheckinRequestBody())
                 if (response.isSuccessful && store.deviceIdFlow.first() == identity) {
+                    response.body()?.data?.lock?.let { EnforcementRuntime.get(context).applyAuthoritativeLock(it) }
                     response.body()?.data?.app_access_decisions?.forEach { show(context, identity, it) }
                 }
             }

@@ -10,6 +10,8 @@ import (
 )
 
 type ProtectionHealth struct {
+	Accessibility string             `json:"accessibility,omitempty"`
+	SecureLock    *SecureLockHealth  `json:"secure_lock,omitempty"`
 	VPNRecovery   *VPNRecoveryHealth `json:"vpn_recovery,omitempty"`
 	VPN           string             `json:"vpn"`
 	DeviceAdmin   string             `json:"device_admin"`
@@ -61,6 +63,12 @@ func (h *ProtectionHealth) normalize() error {
 	if h == nil {
 		return nil
 	}
+	if h.Accessibility != "" && !oneOf(h.Accessibility, "enabled", "disabled", "not_setup", "unknown") {
+		return fmt.Errorf("invalid accessibility health")
+	}
+	if err := h.SecureLock.normalize(); err != nil {
+		return err
+	}
 	if err := h.VPNRecovery.normalize(); err != nil {
 		return err
 	}
@@ -111,6 +119,7 @@ func (h *ProtectionHealth) normalize() error {
 		return fmt.Errorf("invalid Android profile count")
 	}
 	if h.VPN == "active" &&
+		h.Accessibility != "disabled" &&
 		h.DeviceAdmin == "active" &&
 		h.Notifications != "denied" &&
 		(h.NotificationAccess == "" || h.NotificationAccess == "allowed") &&

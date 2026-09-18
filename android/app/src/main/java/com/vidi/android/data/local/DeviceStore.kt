@@ -13,6 +13,8 @@ import com.vidi.android.data.api.AppBlockAttempt
 import com.vidi.android.data.api.AppBlockPolicy
 import com.vidi.android.worker.AppBlockQuotaStore
 import com.vidi.android.worker.TrustedPolicyClock
+import com.vidi.android.worker.SecureLockMarkerStore
+import com.vidi.android.worker.recoverSecureLockState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -85,6 +87,13 @@ internal data class StoredLockState(
     val imageUrl: String? = null,
 )
 
+/**
+ * Local revision sentinel after authoritative unenrollment. It is below every
+ * server revision (including 0), so the next enrollment's first lock/unlock is
+ * accepted even when the server starts its new revision domain at 0.
+ */
+internal const val UNENROLLED_LOCK_REVISION = -1L
+
 internal enum class LockStateUpdateStatus {
     APPLIED,
     STALE,
@@ -102,6 +111,7 @@ internal data class LockStateUpdateResult(
 class DeviceStore internal constructor(
     private val dataStore: DataStore<Preferences>,
     private val appContext: Context? = null,
+    private val secureLockMarker: com.vidi.android.worker.SecureLockMarkerPersistence? = appContext?.let(::SecureLockMarkerStore),
 ) {
     constructor(context: Context) : this(context.dataStore, context.applicationContext)
 
@@ -212,13 +222,17 @@ class DeviceStore internal constructor(
                 state.revision < current.revision -> {
                     result = LockStateUpdateResult(LockStateUpdateStatus.STALE, current)
                 }
-                state.revision == current.revision && !allowEqualRevision -> {
+                state.revision == current.revision && (!allowEqualRevision ||
+                    (state.lockedUntil != null) != (current.lockedUntil != null)) -> {
                     result = LockStateUpdateResult(LockStateUpdateStatus.UNCHANGED, current)
                 }
                 state.revision == current.revision && state == current -> {
                     result = LockStateUpdateResult(LockStateUpdateStatus.UNCHANGED, current)
                 }
                 else -> {
+                    // Commit the minimal Direct Boot intent first. If the credential
+                    // store write is interrupted, readLockState recovers this revision.
+                    secureLockMarker?.commit(state)
                     writeLockState(prefs, state)
                     result = LockStateUpdateResult(LockStateUpdateStatus.APPLIED, state)
                 }
@@ -281,6 +295,7 @@ class DeviceStore internal constructor(
 
     suspend fun clearLockState() {
         dataStore.edit { prefs ->
+            if (readLockState(prefs).lockedUntil != null) return@edit
             prefs.remove(LOCKED_UNTIL)
             prefs.remove(LOCK_IMAGE_URL)
             prefs.remove(LOCK_MESSAGE)
@@ -354,7 +369,7 @@ class DeviceStore internal constructor(
     suspend fun clearLockStateAtRevision(revision: Long): Boolean {
         var cleared = false
         dataStore.edit { prefs ->
-            if ((prefs[LOCK_REVISION] ?: 0L) == revision) {
+            if (readLockState(prefs).lockedUntil == null && (prefs[LOCK_REVISION] ?: 0L) == revision) {
                 prefs.remove(LOCKED_UNTIL)
                 prefs.remove(LOCK_IMAGE_URL)
                 prefs.remove(LOCK_MESSAGE)
@@ -364,16 +379,41 @@ class DeviceStore internal constructor(
         return cleared
     }
 
-    suspend fun clear() {
-        dataStore.edit { it.clear() }
+    /**
+     * Terminal Secure Lock release for an authenticated server-side device
+     * removal only. Ordinary cleanup ([clearLockState], [clearLockStateAtRevision],
+     * [clear]) must never release an accepted lock.
+     *
+     * The device-protected marker is cleared first: clearing credentials alone
+     * would let [readLockState] revive the terminated lock from the marker.
+     * The lock revision is reset so a fresh enrollment starts from a clean
+     * revision namespace (including a lower revision than the old enrollment).
+     */
+    internal suspend fun clearLockForAuthoritativeUnenrollment() {
+        secureLockMarker?.clearForAuthoritativeUnenrollment()
+        dataStore.edit { prefs ->
+            prefs[LOCK_REVISION] = UNENROLLED_LOCK_REVISION
+            prefs.remove(LOCKED_UNTIL)
+            prefs.remove(LOCK_IMAGE_URL)
+            prefs.remove(LOCK_MESSAGE)
+        }
     }
 
-    private fun readLockState(prefs: Preferences): StoredLockState = StoredLockState(
+    suspend fun clear() {
+        dataStore.edit { prefs ->
+            val lock = readLockState(prefs)
+            prefs.clear()
+            // Enrollment teardown is not an authenticated newer Unlock revision.
+            writeLockState(prefs, lock)
+        }
+    }
+
+    private fun readLockState(prefs: Preferences): StoredLockState = recoverSecureLockState(StoredLockState(
         revision = prefs[LOCK_REVISION] ?: 0L,
         lockedUntil = prefs[LOCKED_UNTIL],
         message = prefs[LOCK_MESSAGE],
         imageUrl = prefs[LOCK_IMAGE_URL],
-    )
+    ), secureLockMarker?.read())
 
     private fun writeLockState(prefs: MutablePreferences, state: StoredLockState) {
         prefs[LOCK_REVISION] = state.revision

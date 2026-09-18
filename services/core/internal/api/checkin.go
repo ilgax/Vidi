@@ -224,7 +224,9 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 		        dns_monitoring_resumed_at, enrolled_at,
 		        EXISTS (SELECT 1 FROM alerts WHERE alerts.device_id = devices.id
 		                AND alerts.type = 'vpn_suspected' AND alerts.resolved_at IS NULL),
-		        locked_until, lock_message, lock_image_url, lock_revision, dev_portal_blocked
+		        CASE WHEN platform = 'android' AND locked_until IS NOT NULL
+                     THEN '9999-12-31 23:59:59+00'::timestamptz ELSE locked_until END,
+                lock_message, lock_image_url, lock_revision, dev_portal_blocked
 		 FROM devices WHERE id = $1`,
 		deviceID,
 	).Scan(

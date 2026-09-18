@@ -1,5 +1,9 @@
 # Google Play setup checklist
 
+An AAB containing VidiAccessibilityService also requires the manual
+[Accessibility declaration and reviewer video](android-accessibility-secure-lock.md#play-console-declaration).
+This feature does not submit that declaration or authorize production rollout.
+
 Use this checklist to configure optional Play distribution and verify a
 Play-installed release. Keep real credentials and deployment-specific Console
 values outside the repository. For server rollout, use

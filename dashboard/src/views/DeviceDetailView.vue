@@ -203,14 +203,17 @@
         <section class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
             <h2 class="compact-heading">{{ $t('device_detail.remote.title') }}</h2>
-            <span v-if="device.locked_until && isCurrentlyLocked(device.locked_until)" class="badge-red">{{ $t('device_detail.remote.locked') }}</span>
+            <span v-if="device.platform === 'android'" class="text-xs font-semibold">{{ $t(`secure_lock.${androidLockStatus}`) }}</span>
+            <span v-else-if="device.locked_until && isCurrentlyLocked(device.locked_until)" class="badge-red">{{ $t('device_detail.remote.locked') }}</span>
           </div>
-          <template v-if="device.locked_until && isCurrentlyLocked(device.locked_until)">
+          <p v-if="device.platform === 'android'" class="mt-2 text-xs text-slate-500">{{ $t('secure_lock.health_explanation') }}</p>
+          <template v-if="device.locked_until && (device.platform === 'android' || isCurrentlyLocked(device.locked_until))">
             <div class="mt-3 flex items-center gap-2 rounded-md border border-rose-100 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:border-rose-800/30 dark:bg-rose-900/10 dark:text-rose-400">
               <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
               </svg>
-              <span>{{ $t('device_detail.remote.locked_until', { time: fmtDate(device.locked_until) }) }}</span>
+              <span v-if="device.platform === 'android'">{{ $t('device_detail.remote.until_unlocked') }}</span>
+              <span v-else>{{ $t('device_detail.remote.locked_until', { time: fmtDate(device.locked_until) }) }}</span>
             </div>
             <button @click="unlockDevice" :disabled="locking" class="btn-secondary mt-2 w-full py-1.5 text-xs">
               {{ locking ? $t('device_detail.remote.unlocking') : $t('device_detail.remote.unlock') }}
@@ -219,6 +222,7 @@
           <template v-else>
             <div class="mt-3 space-y-2">
               <select
+                v-if="device.platform !== 'android'"
                 v-model="lockDuration"
                 class="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 shadow-sm outline-none transition-shadow focus:border-blue-500 focus:ring-2 focus:ring-blue-500/50 dark:border-slate-600 dark:bg-slate-800 dark:text-white"
               >
@@ -229,6 +233,7 @@
                 <option :value="120">{{ $t('device_detail.remote.durations.h2') }}</option>
                 <option :value="240">{{ $t('device_detail.remote.durations.h4') }}</option>
               </select>
+              <p v-if="device.platform === 'android'" class="text-xs text-slate-500">{{ $t('device_detail.remote.until_unlocked') }}</p>
               <input
                 v-model="lockMessage"
                 :placeholder="$t('device_detail.remote.msg_placeholder')"
@@ -648,6 +653,7 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
+import { deviceLockRequest, secureLockStatus, type SecureLockHealth } from '../secureLock'
 import ScreenTimePie from '../components/charts/ScreenTimePie.vue'
 import BrowsingActivityPanel from '../components/BrowsingActivityPanel.vue'
 import {isBrowsingVisibilityLimited} from '../browsingVisibility'
@@ -708,6 +714,7 @@ interface Device {
   enrolled_at: string
   dev_portal_blocked?: boolean
   locked_until: string | null
+  lock_revision: number
   command_delivery?: 'sent' | 'pending_reconciliation'
   protection_health: ProtectionHealth | null
   protection_health_reported_at: string | null
@@ -715,6 +722,8 @@ interface Device {
   ios?: IOSDeviceStatus | null
 }
 interface ProtectionHealth {
+  accessibility?: 'enabled' | 'disabled' | 'not_setup' | 'unknown'
+  secure_lock?: SecureLockHealth
   vpn_recovery?: VpnRecoveryHealth
   vpn: 'active' | 'inactive' | 'unknown'
   device_admin: 'active' | 'inactive'
@@ -802,6 +811,11 @@ const purging = ref(false)
 const locking = ref(false)
 const uploadingLockImage = ref(false)
 const lockDuration = ref(0)
+const androidLockStatus = computed(() => secureLockStatus(
+  device.value?.locked_until != null, device.value?.lock_revision ?? 0,
+  device.value?.protection_health?.secure_lock, device.value?.protection_health_reported_at ?? null,
+  relativeNow.value,
+))
 const lockMessage = ref('')
 const lockImageUrl = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
@@ -923,6 +937,9 @@ const protectionChecks = computed(() => {
   const health = device.value?.protection_health
   if (!health) return []
   return [
+    { key: 'accessibility', label: t('secure_lock.accessibility'),
+      value: t(`secure_lock.accessibility_${health.accessibility ?? 'unknown'}`),
+      healthy: health.accessibility !== 'disabled' },
     { key: 'vpn', label: t('device_detail.protection.checks.vpn'), value: t(`device_detail.protection.states.${health.vpn}`), healthy: health.vpn === 'active' },
     { key: 'device_admin', label: t('device_detail.protection.checks.device_admin'), value: t(`device_detail.protection.states.${health.device_admin}`), healthy: health.device_admin === 'active' },
     { key: 'notifications', label: t('device_detail.protection.checks.notifications'), value: t(`device_detail.protection.states.${health.notifications}`), healthy: health.notifications !== 'denied' },
@@ -1189,19 +1206,17 @@ async function lockDevice() {
   if (!(await confirm.show(t('device_detail.script.confirm_lock'), 'Lock'))) return
   locking.value = true
   try {
-    const { data } = await api.post(`/teacher/devices/${id}/lock`, { 
-      duration_mins: lockDuration.value || null,
-      message: lockMessage.value || null,
-      image_url: lockImageUrl.value || null
-    })
+    const { data } = await api.post(`/teacher/devices/${id}/lock`,
+      deviceLockRequest(device.value.platform, lockDuration.value, lockMessage.value, lockImageUrl.value))
     device.value.locked_until = data.data.locked_until
+    device.value.lock_revision = data.data.lock_revision
     lockMessage.value = ''
     lockImageUrl.value = ''
     toast.add(
-      data.data.command_delivery === 'pending_reconciliation'
+      device.value.platform === 'android' || data.data.command_delivery === 'pending_reconciliation'
         ? t('device_detail.script.lock_pending')
         : t('device_detail.script.lock_sent'),
-      data.data.command_delivery === 'pending_reconciliation' ? 'info' : 'success',
+      device.value.platform === 'android' || data.data.command_delivery === 'pending_reconciliation' ? 'info' : 'success',
     )
   } catch (e: any) {
     const reason = typeof e?.response?.data === 'string' ? e.response.data : ''
@@ -1252,6 +1267,7 @@ async function unlockDevice() {
   try {
     const { data } = await api.post(`/teacher/devices/${id}/unlock`)
     device.value.locked_until = data.data.locked_until
+    device.value.lock_revision = data.data.lock_revision
     toast.add(
       data.data.command_delivery === 'pending_reconciliation'
         ? t('device_detail.script.unlock_pending')

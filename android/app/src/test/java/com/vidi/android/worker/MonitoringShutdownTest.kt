@@ -6,9 +6,10 @@ import org.junit.Test
 
 class MonitoringShutdownTest {
     @Test
-    fun unenrollmentClearsIdentityCancelsHeartbeatAndStopsVpn() = runBlocking {
+    fun authoritativeUnenrollmentReleasesSecureLockBeforeErasingIdentityAndWork() = runBlocking {
         val actions = mutableListOf<String>()
         val shutdown = MonitoringShutdown(
+            releaseSecureLock = { actions += "release_secure_lock" },
             clearIdentity = { actions += "clear_identity" },
             cancelHeartbeatWork = { actions += "cancel_heartbeat" },
             stopVpn = { actions += "stop_vpn" },
@@ -17,7 +18,7 @@ class MonitoringShutdownTest {
         shutdown.run()
 
         assertEquals(
-            listOf("clear_identity", "cancel_heartbeat", "stop_vpn"),
+            listOf("release_secure_lock", "clear_identity", "cancel_heartbeat", "stop_vpn"),
             actions,
         )
     }

@@ -49,6 +49,8 @@ data class ProtectionHealthBody(
     val notification_access: String = "unknown",
     val android_profile_count: Int? = null,
     val vpn_recovery: com.vidi.android.worker.VpnRecoveryHealth? = null,
+    val accessibility: String = "not_setup",
+    val secure_lock: com.vidi.android.worker.SecureLockHealth? = null,
 )
 
 object DnsProtectionStates {

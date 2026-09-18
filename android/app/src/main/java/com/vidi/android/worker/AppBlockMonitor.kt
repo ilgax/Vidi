@@ -22,7 +22,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
@@ -39,6 +38,8 @@ internal class AppBlockMonitor(
     private val deviceStore: DeviceStore,
     private val parentScope: CoroutineScope,
     private val foregroundAppTracker: ForegroundAppTracker,
+    private val secureLockActive: () -> Boolean = { false },
+    private val onPolicyActiveChanged: (Boolean) -> Unit = {},
 ) {
     companion object {
         @Volatile
@@ -84,7 +85,7 @@ internal class AppBlockMonitor(
     private var bypassBlocking = false
     private var lastAppliedPolicyRevision: Long? = null
     private var lastReadiness: AppBlockReadiness? = null
-    private var shownPackage: String? = null
+    @Volatile private var shownPackage: String? = null
     private var shownReason: String? = null
     private val protectedPackages = AppBlockProtectedPackages.resolve(context)
     // This is app-block session state only. The reusable tracker remains live
@@ -103,17 +104,26 @@ internal class AppBlockMonitor(
                     updated to bypass
                 }
                 .collectLatest { (updated, bypass) ->
+                    val wasActive = hasActivePolicy()
                     policy = updated
                     bypassBlocking = bypass
+                    val isActive = hasActivePolicy()
+                    if (wasActive != isActive) onPolicyActiveChanged(isActive)
                     wake.trySend(Unit)
                 }
         }
     }
 
+    /** Whether a non-empty app-block policy currently requires enforcement. */
+    fun hasActivePolicy(): Boolean = policy?.apps?.isNotEmpty() == true
+
     fun startMonitoring() {
         if (monitorJob != null) return
         monitorJob = parentScope.launch(Dispatchers.Default) { runLoop() }
     }
+
+    fun foregroundChanged() { wake.trySend(Unit) }
+    fun isShowingBlocker(): Boolean = shownPackage != null
 
     /**
      * Tunnel-lifetime stop: cancels the foreground evaluation loop and hides
@@ -143,6 +153,11 @@ internal class AppBlockMonitor(
     private suspend fun runLoop() {
         try {
             while (parentScope.isActive) {
+                if (secureLockActive()) {
+                    pauseAppBlocking()
+                    awaitWake()
+                    continue
+                }
                 val currentPolicy = policy
                 if (currentPolicy?.revision != lastAppliedPolicyRevision) {
                     flushQuota(resume = false)
@@ -159,6 +174,7 @@ internal class AppBlockMonitor(
                 val readiness = AppBlockReadinessPolicy.resolve(
                     usageAccessState = usageAccessChecker.state(),
                     overlayAllowed = Settings.canDrawOverlays(context),
+                    accessibilityAvailable = foregroundAppTracker.accessibilityAvailable,
                 )
                 if (readiness != lastReadiness) {
                     lastReadiness = readiness
@@ -176,7 +192,7 @@ internal class AppBlockMonitor(
                 val snapshot = foregroundAppTracker.snapshot()
                 if (snapshot?.packageName == null) {
                     pauseAppBlocking()
-                    delay(POLL_INTERVAL_MS)
+                    withTimeoutOrNull(POLL_INTERVAL_MS) { wake.receive() }
                     continue
                 }
                 if (snapshot.observedAtElapsedRealtimeMs >= lastSessionStartElapsed) {
@@ -193,7 +209,7 @@ internal class AppBlockMonitor(
                     stopCounting()
                     clearBlocker()
                 }
-                delay(POLL_INTERVAL_MS)
+                withTimeoutOrNull(POLL_INTERVAL_MS) { wake.receive() }
             }
         } finally {
             withContext(NonCancellable) {
@@ -310,6 +326,10 @@ internal class AppBlockMonitor(
             }
         }
         val fallbackMessage = if (boundaryMessage == null) reasonMessage(reason) else null
+        if (secureLockActive()) {
+            clearBlocker()
+            return
+        }
         overlay.show(
             packageName,
             label,
