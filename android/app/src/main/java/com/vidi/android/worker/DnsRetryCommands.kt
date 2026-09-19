@@ -35,11 +35,16 @@ internal object DnsRetryCommandPolicy {
         expiry.isAfter(now) && !expiry.isAfter(now.plusSeconds(300))
     }.getOrDefault(false)
 
-    /** null means the DNS controller was unavailable: keep the request pending. */
-    fun checkStatus(recovered: Boolean?): String = when (recovered) {
+    /**
+     * Maps a typed forced-probe result. null means the DNS controller was
+     * unavailable: keep the request pending. FAIL_CLOSED disables emergency
+     * fallback but is not DNS recovery, so it reports still_degraded rather
+     * than fabricating success.
+     */
+    fun checkStatus(result: ForcedDnsProbeResult?): String = when (result) {
         null -> "received"
-        true -> "recovered"
-        false -> "still_degraded"
+        ForcedDnsProbeResult.RECOVERED -> "recovered"
+        ForcedDnsProbeResult.STILL_DEGRADED, ForcedDnsProbeResult.FAIL_CLOSED -> "still_degraded"
     }
 
     fun isTerminal(status: String): Boolean = status == "recovered" || status == "still_degraded"
@@ -151,18 +156,18 @@ internal object DnsRetryCommands {
         val checking = state.copy(status = "checking")
         save(context, checking)
         post(context, checking)
-        val recovered = try {
+        val probeResult = try {
             VidiVpnService.forceImmediateDnsProbe()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             null
         }
-        if (recovered == null) {
+        if (probeResult == null) {
             save(context, state.copy(status = "received"))
             return@withLock false
         }
-        val result = checking.copy(status = DnsRetryCommandPolicy.checkStatus(recovered))
+        val result = checking.copy(status = DnsRetryCommandPolicy.checkStatus(probeResult))
         val delivered = post(context, result)
         if (delivered) {
             save(context, result.copy(acknowledged = true))

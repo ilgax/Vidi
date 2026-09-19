@@ -121,11 +121,11 @@ class VidiVpnService : VpnService() {
 
         /**
          * Forces an immediate Vidi DoH probe on the running DNS controller.
-         * Returns null when no controller is running; this deliberately does
-         * not restart the VPN, because a teacher DNS retry must not change
-         * tunnel lifecycle.
+         * Returns the typed probe result, or null when no controller is
+         * running; this deliberately does not restart the VPN, because a
+         * teacher DNS retry must not change tunnel lifecycle.
          */
-        internal suspend fun forceImmediateDnsProbe(): Boolean? {
+        internal suspend fun forceImmediateDnsProbe(): ForcedDnsProbeResult? {
             val service = activeService?.takeIf { isDnsControllerRunning() } ?: return null
             return service.dnsFailOpenController.forceProbeNow()
         }

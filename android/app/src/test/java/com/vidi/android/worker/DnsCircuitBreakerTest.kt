@@ -784,7 +784,11 @@ class DnsCircuitBreakerTest {
         breaker.onValidatedInternetRestored()
 
         doh.nextOutcome = success()
-        assertTrue("a successful forced probe must report recovery", controller.forceProbeNow())
+        assertEquals(
+            "a successful forced probe must report recovery",
+            ForcedDnsProbeResult.RECOVERED,
+            controller.forceProbeNow(),
+        )
         assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
     }
 
@@ -809,8 +813,67 @@ class DnsCircuitBreakerTest {
         breaker.onValidatedInternetRestored()
 
         doh.nextOutcome = eligible()
-        assertFalse("a failed forced probe must not report recovery", controller.forceProbeNow())
+        assertEquals(
+            "a failed forced probe must not report recovery",
+            ForcedDnsProbeResult.STILL_DEGRADED,
+            controller.forceProbeNow(),
+        )
         assertEquals(DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
+    }
+
+    @Test
+    fun forcedProbeRunsARealRequestEvenWhileMonitored() = runBlocking {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        val doh = ScriptedDohClient()
+        val controller = testController(clock, breaker, doh, FakeFallbackResolver(), FakeNetworkProvider())
+        assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
+
+        doh.nextOutcome = success()
+        assertEquals(ForcedDnsProbeResult.RECOVERED, controller.forceProbeNow())
+        assertEquals(
+            "an explicit retry must make a real DoH request even when already monitored",
+            1,
+            doh.calls.count { it },
+        )
+    }
+
+    @Test
+    fun forcedProbeFailClosedIsNeverReportedAsRecovery() = runBlocking {
+        for (status in intArrayOf(401, 403, 429)) {
+            val clock = FakeClock()
+            val breaker = DnsCircuitBreaker(clock)
+            val doh = ScriptedDohClient()
+            val controller = testController(clock, breaker, doh, FakeFallbackResolver(), FakeNetworkProvider())
+
+            // Already MONITORED: the old short-circuit reported success without
+            // probing. A fail-closed probe must still report FAIL_CLOSED.
+            doh.nextOutcome = failClosed(status)
+            assertEquals(
+                "fail-closed $status must never be reported as recovery",
+                ForcedDnsProbeResult.FAIL_CLOSED,
+                controller.forceProbeNow(),
+            )
+            assertEquals(1, doh.calls.count { it })
+        }
+    }
+
+    @Test
+    fun forcedProbeFailClosedWhileDegradedDisablesFallbackWithoutClaimingRecovery() = runBlocking {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock)
+        val doh = ScriptedDohClient()
+        val controller = testController(clock, breaker, doh, FakeFallbackResolver(), FakeNetworkProvider())
+        openCircuit(clock, breaker)
+
+        doh.nextOutcome = failClosed(401)
+        assertEquals(ForcedDnsProbeResult.FAIL_CLOSED, controller.forceProbeNow())
+        assertEquals(
+            "existing fail-closed semantics still disable emergency fallback",
+            DnsCircuitBreaker.State.MONITORED,
+            breaker.currentState(),
+        )
+        assertFalse(breaker.shouldUseFallback())
     }
 
     @Test

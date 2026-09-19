@@ -87,10 +87,14 @@ never treats push delivery as recovery:
 4. Android durably records the request and runs a bounded check worker. If the
    VPN/DNS controller is running it forces an immediate DoH probe (never
    restarting the VPN); otherwise the request stays pending for a later
-   authenticated check-in. Results are reported with the same HMAC
-   device-token verification at `POST /api/mdm/checkin/dns-retry` using
-   `received`, `checking`, `recovered`, or `still_degraded`. An offline device
-   is represented truthfully as still pending/waiting and cannot be marked
+   authenticated check-in. The retry always performs a real DoH request even
+   when the local breaker is already MONITORED, and the result is derived from
+   that probe outcome: a fail-closed rejection (non-408 4xx or missing
+   identity) disables emergency fallback but is reported as `still_degraded`,
+   never `recovered`. Results are reported with the same HMAC device-token
+   verification at `POST /api/mdm/checkin/dns-retry` using `received`,
+   `checking`, `recovered`, or `still_degraded`. An offline device is
+   represented truthfully as still pending/waiting and cannot be marked
    recovered by a push.
 5. Server transactions enforce device binding, expiry, monotonic receipt and
    terminal-result idempotency. Requested/received/final events enter the

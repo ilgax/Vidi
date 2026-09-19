@@ -12,6 +12,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+/**
+ * Result of an explicit forced DoH probe (teacher DNS retry or a restored
+ * validated connection). The value is derived from the probe outcome itself,
+ * never from the breaker's current state: [FAIL_CLOSED] disables emergency
+ * fallback through existing breaker semantics, but is not DNS recovery and
+ * must never be reported as one.
+ */
+internal enum class ForcedDnsProbeResult {
+    RECOVERED,
+    STILL_DEGRADED,
+    FAIL_CLOSED,
+}
+
 internal class DnsFailOpenController(
     private val dohGateway: VidiDoHGateway,
     private val fallbackResolver: RawDnsFallbackResolver,
@@ -253,24 +266,35 @@ internal class DnsFailOpenController(
     }
 
     /**
-     * Forces an immediate probe sequence regardless of the 30-second cadence.
+     * Forces an actual Vidi DoH probe regardless of breaker state or the
+     * 30-second cadence.
      *
-     * A successful first probe moves DEGRADED -> RECOVERING. Because an
-     * explicit retry (teacher request or validated Internet returning) must
-     * end monitored as soon as the existing state machine allows, a single
-     * confirmation probe runs immediately when recovery is pending, instead
-     * of waiting another 30 seconds. Returns true when the circuit is no
-     * longer DEGRADED afterwards.
+     * This deliberately does NOT short-circuit when the breaker is already
+     * MONITORED: an explicit retry asks "did a real DoH check succeed right
+     * now?", never "is the breaker currently not DEGRADED?". The result is
+     * derived from the probe outcome:
+     *
+     *  - Success -> RECOVERED. A successful first probe moves
+     *    DEGRADED -> RECOVERING; because an explicit retry must end monitored
+     *    as soon as the existing state machine allows, one confirmation probe
+     *    runs immediately when recovery is still pending.
+     *  - Eligible infrastructure failure -> STILL_DEGRADED.
+     *  - FailClosed (non-408 4xx, missing identity) -> FAIL_CLOSED. The
+     *    breaker's existing fail-closed semantics still disable emergency
+     *    fallback, but this is never reported as recovery.
      */
-    suspend fun forceProbeNow(): Boolean {
-        if (breaker.currentState() == DnsCircuitBreaker.State.MONITORED) return true
+    suspend fun forceProbeNow(): ForcedDnsProbeResult {
         var outcome = runProbe()
         if (outcome is DohCallOutcome.Success &&
             breaker.currentState() == DnsCircuitBreaker.State.RECOVERING
         ) {
             outcome = runProbe()
         }
-        return breaker.currentState() != DnsCircuitBreaker.State.DEGRADED
+        return when (outcome) {
+            is DohCallOutcome.Success -> ForcedDnsProbeResult.RECOVERED
+            is DohCallOutcome.EligibleInfrastructure -> ForcedDnsProbeResult.STILL_DEGRADED
+            is DohCallOutcome.FailClosed -> ForcedDnsProbeResult.FAIL_CLOSED
+        }
     }
 
     fun currentProtection(): String = _dnsProtection.value

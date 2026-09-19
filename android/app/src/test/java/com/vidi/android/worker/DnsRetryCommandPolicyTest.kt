@@ -60,8 +60,23 @@ class DnsRetryCommandPolicyTest {
             "received",
             DnsRetryCommandPolicy.checkStatus(null),
         )
-        assertEquals("recovered", DnsRetryCommandPolicy.checkStatus(true))
-        assertEquals("still_degraded", DnsRetryCommandPolicy.checkStatus(false))
+        assertEquals(
+            "recovered",
+            DnsRetryCommandPolicy.checkStatus(ForcedDnsProbeResult.RECOVERED),
+        )
+        assertEquals(
+            "still_degraded",
+            DnsRetryCommandPolicy.checkStatus(ForcedDnsProbeResult.STILL_DEGRADED),
+        )
+    }
+
+    @Test
+    fun failClosedProbeIsNeverReportedAsRecovery() {
+        assertEquals(
+            "fail-closed must be reported as still degraded, not recovered",
+            "still_degraded",
+            DnsRetryCommandPolicy.checkStatus(ForcedDnsProbeResult.FAIL_CLOSED),
+        )
     }
 
     @Test
