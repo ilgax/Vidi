@@ -29,6 +29,7 @@ beforeEach(() => {
 afterEach(() => {
   scope?.stop()
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
   vi.useRealTimers()
 })
 
@@ -264,9 +265,14 @@ describe('enrollment token detail lifecycle', () => {
 })
 
 describe('enrollment compatibility', () => {
-  it('preserves the exact enrollment profile URL', () => {
+  it('preserves the exact enrollment profile URL in local development', () => {
     vi.stubGlobal('window', { location: { origin: 'https://vidi.example' } })
     expect(profileUrl(active.token)).toBe('https://vidi.example/api/mdm/profile/manual_code-123')
+  })
+  it('uses the canonical Vidi origin regardless of the current page hostname', () => {
+    vi.stubEnv('VITE_VIDI_ORIGIN', 'https://vidi.example.com')
+    vi.stubGlobal('window', { location: { origin: 'https://panel.example.com' } })
+    expect(profileUrl(active.token)).toBe('https://vidi.example.com/api/mdm/profile/manual_code-123')
   })
   it('gives use precedence over expiry and expires at the exact deadline', () => {
     const now = new Date(active.expires_at).getTime()

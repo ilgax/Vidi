@@ -29,6 +29,25 @@ import (
 
 type testAuth struct{ reject bool }
 
+// waitForAccounting polls the asynchronous proxy counters until the exact
+// totals are observed. It never relaxes the equality requirement; it only
+// stops the client's read completion from racing the server-side copy loop.
+func waitForAccounting(t *testing.T, s *Server, upload, download uint64) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for (s.UploadBytes.Load() != upload || s.DownloadBytes.Load() != download) &&
+		time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if s.UploadBytes.Load() != upload || s.DownloadBytes.Load() != download {
+		t.Fatalf(
+			"accounting mismatch: uploaded=%d downloaded=%d",
+			s.UploadBytes.Load(),
+			s.DownloadBytes.Load(),
+		)
+	}
+}
+
 func (a testAuth) Ready() bool { return true }
 func (a testAuth) Authenticate(context.Context, *http.Request) (Identity, error) {
 	if a.reject {
@@ -140,9 +159,7 @@ func TestTCPForwardingAndCancellation(t *testing.T) {
 				}
 				tracker.Flush(time.Now())
 			}
-			if s.UploadBytes.Load() != 15 || s.DownloadBytes.Load() != 15 {
-				t.Fatal("accounting mismatch")
-			}
+			waitForAccounting(t, s, 15, 15)
 			if tracker.Dropped.Load() == 0 {
 				t.Fatal("full telemetry queue did not drop")
 			}
@@ -199,9 +216,7 @@ func TestUDPForwardingAndIdleCleanup(t *testing.T) {
 				t.Fatal("echo mismatch")
 			}
 			awaitIdle(t, s)
-			if s.UploadBytes.Load() != 8 || s.DownloadBytes.Load() != 8 {
-				t.Fatal("accounting mismatch")
-			}
+			waitForAccounting(t, s, 8, 8)
 		})
 	}
 }
@@ -325,4 +340,11 @@ func (b *synchronizedBuffer) Copy() []byte {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return append([]byte(nil), b.data.Bytes()...)
+}
+
+func TestDefaultConfigUsesCanonicalVidiRelayEndpoint(t *testing.T) {
+	const want = "https://relay.vidi.ilgax.dev/.well-known/masque/udp/{target_host}/{target_port}/"
+	if got := DefaultConfig().Endpoint; got != want {
+		t.Fatalf("DefaultConfig().Endpoint = %q, want %q", got, want)
+	}
 }

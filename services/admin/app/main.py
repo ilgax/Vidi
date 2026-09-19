@@ -243,12 +243,17 @@ app.add_middleware(DevicePrivacyMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        origin.strip() for origin in settings.CORS_ORIGINS.split(",") if origin.strip()
+        origin.strip().rstrip("/")
+        for origin in settings.CORS_ORIGINS.split(",")
+        if origin.strip()
     ]
-    or [settings.RP_ORIGIN],
+    or [settings.RP_ORIGIN.rstrip("/")],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # Personalized-origin dashboards call the canonical API cross-origin and
+    # read the sliding-session header, so it must be explicitly exposed.
+    expose_headers=["X-New-Token"],
 )
 
 app.include_router(auth.router)

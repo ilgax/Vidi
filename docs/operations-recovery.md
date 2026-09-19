@@ -916,7 +916,7 @@ Configure the protected `operations-manager` environment with these secrets:
 The existing protected `production` environment continues using `PRODUCTION_HOST`,
 `PRODUCTION_USER`, `PRODUCTION_SSH_KEY`, and `PRODUCTION_HOST_FINGERPRINT` for the
 production executor and application. Do not point manager secrets at production.
-Both environments need `OPERATIONS_ORIGIN=https://vidi.ilgax.dev` and
+Both environments need `OPERATIONS_ORIGIN=https://ops.vidi.ilgax.dev` and
 `OPERATIONS_PRODUCTION_HOST_ID` (the existing registered production host's UUID)
 as variables, or equivalent repository variables. Existing production public-origin
 variables remain required. Configure noninteractive `sudo` for the trusted release
@@ -1001,7 +1001,7 @@ it, then unpack (replace the example variables with the recorded nonsecret value
 python3 release-bundle.py unpack --archive operations.tar --digest "$digest" \
   --release "$release" --commit "$commit" --destination source
 sudo env VIDI_OPERATIONS_RELEASE_MANAGED=1 VIDI_OPERATIONS_COMMIT="$commit" \
-  VIDI_OPERATIONS_ORIGIN=https://vidi.ilgax.dev \
+  VIDI_OPERATIONS_ORIGIN=https://ops.vidi.ilgax.dev \
   bash source/deploy/install-operations.sh manager "$release"
 ```
 
@@ -1016,7 +1016,7 @@ After its normal smoke tests, run on production:
 sudo /opt/vidi-operations/venv/bin/python \
   /opt/vidi-operations/current/services/operations/vidi_ops/operations_release.py \
   executor --release "$release" --commit "$commit" \
-  --origin https://vidi.ilgax.dev --host-id "$host_id" --since "$(date +%s)"
+  --origin https://ops.vidi.ilgax.dev --host-id "$host_id" --since "$(date +%s)"
 ```
 
 Then recheck the normal public application API health and remove the private incoming

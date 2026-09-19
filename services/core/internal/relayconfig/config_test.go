@@ -63,15 +63,15 @@ func TestOSModesAndAuthoritativeEvidence(t *testing.T) {
 
 func TestExclusionValidationAndSuffixBoundaries(t *testing.T) {
 	exclusions, err := (Config{AdditionalExcludedDomains: []string{"  LOGIN.APPLE.COM. ", "login.apple.com", "umitylmz.com"}}).Exclusions()
-	if err != nil || len(exclusions) != 4 {
+	if err != nil || len(exclusions) != 5 {
 		t.Fatalf("%v %v", exclusions, err)
 	}
-	for _, host := range []string{"umitylmz.com", "panel.umitylmz.com", "mdm.umitylmz.com", "dns.umitylmz.com", "relay.umitylmz.com", "future.umitylmz.com", "api.push.apple.com", "captive.apple.com"} {
+	for _, host := range []string{"umitylmz.com", "panel.umitylmz.com", "mdm.umitylmz.com", "dns.umitylmz.com", "future.umitylmz.com", "vidi.ilgax.dev", "ops.vidi.ilgax.dev", "relay.vidi.ilgax.dev", "panel.vidi.ilgax.dev", "api.push.apple.com", "captive.apple.com"} {
 		if !Excludes(host, exclusions) {
 			t.Errorf("missing exclusion %s", host)
 		}
 	}
-	for _, host := range []string{"notumitylmz.com", "umitylmz.com.evil.test", "apple.com", "icloud.com", "apps.apple.com", "192.0.2.1"} {
+	for _, host := range []string{"notumitylmz.com", "umitylmz.com.evil.test", "notvidi.ilgax.dev", "vidi.ilgax.dev.evil.test", "apple.com", "icloud.com", "apps.apple.com", "192.0.2.1"} {
 		if Excludes(host, exclusions) {
 			t.Errorf("overbroad exclusion %s", host)
 		}
@@ -94,6 +94,52 @@ func TestExclusionValidationAndSuffixBoundaries(t *testing.T) {
 	}
 	if _, err := (Config{AdditionalExcludedDomains: large}).Exclusions(); err == nil {
 		t.Fatal("unbounded bytes")
+	}
+}
+
+func TestCanonicalRelayEndpointAndMandatoryVidiRoots(t *testing.T) {
+	const canonical = "https://relay.vidi.ilgax.dev/.well-known/masque/udp/{target_host}/{target_port}/"
+	if Endpoint != canonical {
+		t.Fatalf("Endpoint = %q, want %q", Endpoint, canonical)
+	}
+
+	exclusions, err := (Config{}).Exclusions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{"umitylmz.com", "vidi.ilgax.dev", "push.apple.com", "captive.apple.com"} {
+		if !IsMandatoryExclusion(root) {
+			t.Fatalf("%s is not a mandatory exclusion", root)
+		}
+		if !Excludes(root, exclusions) {
+			t.Fatalf("%s is not excluded", root)
+		}
+	}
+	for _, host := range []string{"panel.umitylmz.com", "mdm.umitylmz.com", "dns.umitylmz.com", "vidi.ilgax.dev", "ops.vidi.ilgax.dev", "relay.vidi.ilgax.dev"} {
+		if !Excludes(host, exclusions) {
+			t.Fatalf("%s is not excluded", host)
+		}
+	}
+	for _, host := range []string{"notumitylmz.com", "notvidi.ilgax.dev"} {
+		if Excludes(host, exclusions) {
+			t.Fatalf("%s must not be excluded", host)
+		}
+	}
+
+	// The retired hostname template and every arbitrary endpoint stay rejected.
+	for _, endpoint := range []string{
+		"https://relay.umitylmz.com/.well-known/masque/udp/{target_host}/{target_port}/",
+		"http://relay.vidi.ilgax.dev/.well-known/masque/udp/{target_host}/{target_port}/",
+		"https://relay.vidi.ilgax.dev/",
+		"https://relay.vidi.ilgax.dev/?secret=1",
+		"https://evil.example/",
+	} {
+		if _, err := Resolve(testDevice("18.6"), Config{RelayEndpoint: endpoint}); err == nil {
+			t.Fatalf("unsafe endpoint accepted: %s", endpoint)
+		}
+	}
+	if _, err := Resolve(testDevice("18.6"), Config{RelayEndpoint: canonical}); err != nil {
+		t.Fatalf("canonical endpoint rejected: %v", err)
 	}
 }
 
@@ -253,7 +299,7 @@ func TestCanaryAndFleetRuntime(t *testing.T) {
 	if fleet.Revision() == disabled.Revision() {
 		t.Fatal("fleet change not fingerprinted")
 	}
-	for _, endpoint := range []string{"http://relay.umitylmz.com", "https://evil.example/", "https://relay.umitylmz.com/?secret=1"} {
+	for _, endpoint := range []string{"http://relay.vidi.ilgax.dev", "https://evil.example/", "https://relay.vidi.ilgax.dev/?secret=1", "https://relay.umitylmz.com/.well-known/masque/udp/{target_host}/{target_port}/"} {
 		if _, err := Resolve(device, Config{RelayEndpoint: endpoint}); err == nil {
 			t.Fatal("unsafe endpoint")
 		}

@@ -418,7 +418,7 @@ func HandleRelayConfig(w http.ResponseWriter, r *http.Request) {
 	c.RelayEndpoint = d.Endpoint
 	c.AdditionalExcludedDomains = []string{}
 	for _, domain := range d.Exclusions {
-		if domain != "umitylmz.com" && domain != "push.apple.com" && domain != "captive.apple.com" {
+		if !relayconfig.IsMandatoryExclusion(domain) {
 			c.AdditionalExcludedDomains = append(c.AdditionalExcludedDomains, domain)
 		}
 	}

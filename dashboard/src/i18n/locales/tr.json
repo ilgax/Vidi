@@ -1063,6 +1063,8 @@
     "or": "veya",
     "btn_passkey_waiting": "Doğrulayıcı bekleniyor…",
     "btn_passkey": "Geçiş Anahtarı ile Giriş Yap",
+    "passkey_other_domain": "{host} üzerinde geçiş anahtarı kullan",
+    "passkey_other_domain_help": "Geçiş anahtarları {host} alan adına bağlıdır. Orada giriş yapın veya burada şifrenizle devam edin.",
     "script": {
       "err_teacher_only": "Bu panel sadece öğretmenler içindir.",
       "err_invalid": "Geçersiz isim veya şifre.",
@@ -1085,6 +1087,10 @@
     },
     "passkey": {
       "title": "Geçiş Anahtarları",
+      "domain_label": "Geçiş anahtarı alan adı",
+      "domain_help": "Bu geçiş anahtarları {host} alan adına bağlıdır.",
+      "domain_other_origin": "Geçiş anahtarları yalnızca {host} üzerinde eklenebilir. Yeni bir geçiş anahtarı kaydetmek için o adresi açın.",
+      "manage_on_domain": "{host} üzerinde geçiş anahtarlarını yönet",
       "registered": "Geçiş Anahtarı Kayıtlı",
       "description": "Bu cihazda şifresiz giriş yapabilirsiniz.",
       "btn_removing": "Kaldırılıyor…",

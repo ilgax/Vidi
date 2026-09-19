@@ -25,17 +25,21 @@ func TestNewHub(t *testing.T) {
 	}
 }
 
-func TestV193CheckWSOriginUsesConfiguredProductionOrigin(t *testing.T) {
-	t.Setenv("WS_ALLOWED_ORIGINS", "https://panel.example.com")
+func TestCheckWSOriginUsesBothConfiguredProductionOrigins(t *testing.T) {
+	t.Setenv(
+		"WS_ALLOWED_ORIGINS",
+		"https://vidi.example.com,https://panel.example.com",
+	)
 
 	tests := []struct {
 		name   string
 		origin string
 		want   bool
 	}{
-		{name: "production panel", origin: "https://panel.example.com", want: true},
+		{name: "canonical vidi", origin: "https://vidi.example.com", want: true},
+		{name: "personalized panel", origin: "https://panel.example.com", want: true},
 		{name: "localhost is not production", origin: "http://localhost:5173", want: false},
-		{name: "legacy panel is not production", origin: "https://legacy.invalid", want: false},
+		{name: "unrelated origin is rejected", origin: "https://legacy.invalid", want: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

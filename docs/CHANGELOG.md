@@ -4,6 +4,12 @@ Selected release notes are recorded here; this is not a complete release
 inventory. Use Git tags and their commits for exact version contents, and the
 [documentation index](README.md) for current behavior and operating procedures.
 
+## [Unreleased]
+### Added
+- **Canonical Vidi domain**: `VIDI_DOMAIN` is now the canonical Vidi web/product/API hostname used for browser API and WebSocket calls, generated enrollment/fix-issue links, and the Android release API base. The alternate personalized frontend (`PANEL_DOMAIN`) serves the same dashboard build with no redirect between hosts. CORS/WebSocket allow-lists accept both exact origins and expose `X-New-Token`; passkeys remain intentionally bound to the configured panel RP origin with explicit EN/TR UI guidance. Existing installed clients keep working through the legacy proxy routes while new builds target the canonical origin. See [production deployment](production-deployment.md) and [passkeys](passkeys.md).
+- **Canonical Vidi Relay hostname**: the gated iOS Relay endpoint is now `relay.vidi.ilgax.dev`, and mandatory direct exclusions cover both `umitylmz.com` and `vidi.ilgax.dev`. The retired `relay.umitylmz.com` default is rewritten narrowly by an additive migration without touching custom configuration. See [network relay](ios-network-relay.md).
+- **Production certificate-hook packaging**: the bounded production release bundle now ships the pre, deploy, and post Certbot renewal hooks together so operators can install the documented proxy stop/synchronize/restore sequence.
+
 ## [1.4.0] - 2026-09-09
 ### Added
 - **Android VPN Resilience v2**: verified Always-on/lockdown health, shared missing-service reconciliation, authenticated teacher Restart VPN requests/results, bounded recovery diagnostics and build metadata, repeated-interruption incidents with sustained-stability resolution, and an SM-X610 test matrix. Core applies a transactional startup migration; see [deployment and testing](android-vpn-resilience-v2.md).

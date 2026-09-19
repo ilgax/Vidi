@@ -15,7 +15,7 @@ services:
       - "127.0.0.1:18090:8090/tcp"
     volumes:
       - type: bind
-        source: ${RELAY_TLS_DIRECTORY:?Set the public relay.umitylmz.com TLS directory}
+        source: ${RELAY_TLS_DIRECTORY:?Set the public relay.vidi.ilgax.dev TLS directory}
         target: /run/relay-tls
         read_only: true
       - type: bind

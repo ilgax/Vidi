@@ -182,7 +182,7 @@ jobs:
               - 'scripts/tests/deploy-rollback-rehearsal.sh'
               - 'scripts/tests/test_android_version_code.sh'
               - 'scripts/tests/deploy-android-policy-rehearsal.sh'
-              - 'deploy/certbot-renewal-hook.sh'
+              - 'deploy/certbot-renewal-*.sh'
               - 'deploy/production/**'
               - 'deploy/sync-proxy-certificates.sh'
               - 'deploy/postgres/**'
@@ -654,8 +654,8 @@ jobs:
           systemd-analyze verify deploy/systemd/vidi-runner-maintenance.service deploy/systemd/vidi-runner-maintenance.timer
           python3 scripts/tests/test_runner_maintenance.py -v
           bash -n services/mdm/init-db.sh services/proxy/cert-init.sh
-          bash -n deploy/sync-proxy-certificates.sh deploy/certbot-renewal-hook.sh deploy/production/deploy.sh deploy/production/android-version-code.sh scripts/tests/deploy-rollback-rehearsal.sh scripts/tests/test_android_version_code.sh scripts/tests/deploy-android-policy-rehearsal.sh deploy/load-deployed-image-tag.sh deploy/backup-watchdog.sh
-          shellcheck services/mdm/init-db.sh services/proxy/cert-init.sh deploy/sync-proxy-certificates.sh deploy/certbot-renewal-hook.sh deploy/production/deploy.sh deploy/production/android-version-code.sh scripts/tests/deploy-rollback-rehearsal.sh scripts/tests/test_android_version_code.sh scripts/tests/deploy-android-policy-rehearsal.sh deploy/load-deployed-image-tag.sh deploy/backup-watchdog.sh
+          bash -n deploy/sync-proxy-certificates.sh deploy/certbot-renewal-pre-hook.sh deploy/certbot-renewal-hook.sh deploy/certbot-renewal-post-hook.sh deploy/production/deploy.sh deploy/production/android-version-code.sh scripts/tests/deploy-rollback-rehearsal.sh scripts/tests/test_android_version_code.sh scripts/tests/deploy-android-policy-rehearsal.sh deploy/load-deployed-image-tag.sh deploy/backup-watchdog.sh
+          shellcheck services/mdm/init-db.sh services/proxy/cert-init.sh deploy/sync-proxy-certificates.sh deploy/certbot-renewal-pre-hook.sh deploy/certbot-renewal-hook.sh deploy/certbot-renewal-post-hook.sh deploy/production/deploy.sh deploy/production/android-version-code.sh scripts/tests/deploy-rollback-rehearsal.sh scripts/tests/test_android_version_code.sh scripts/tests/deploy-android-policy-rehearsal.sh deploy/load-deployed-image-tag.sh deploy/backup-watchdog.sh
           bash scripts/tests/deploy-rollback-rehearsal.sh
           bash scripts/tests/test_android_version_code.sh
           bash scripts/tests/deploy-android-policy-rehearsal.sh

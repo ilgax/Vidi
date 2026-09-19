@@ -18,10 +18,33 @@ import (
 const (
 	Identifier              = "com.vidi.ios.relay"
 	PayloadType             = "com.apple.relay.managed"
-	Endpoint                = "https://relay.umitylmz.com/.well-known/masque/udp/{target_host}/{target_port}/"
+	Endpoint                = "https://relay.vidi.ilgax.dev/.well-known/masque/udp/{target_host}/{target_port}/"
 	MaxAdditionalExclusions = 32
 	MaxExclusionBytes       = 4096
 )
+
+// MandatoryExclusions are trusted Vidi and Apple roots that must always remain
+// directly reachable outside the Relay. umitylmz.com still contains the
+// personalized panel, MDM, and DNS services; vidi.ilgax.dev contains canonical
+// Vidi infrastructure, Operations, and the Relay itself, so management and
+// recovery paths never recursively depend on a healthy Relay. These can never
+// be edited or removed through additional exclusions.
+var MandatoryExclusions = []string{
+	"umitylmz.com",
+	"vidi.ilgax.dev",
+	"push.apple.com",
+	"captive.apple.com",
+}
+
+// IsMandatoryExclusion reports whether domain is a trusted mandatory root.
+func IsMandatoryExclusion(domain string) bool {
+	for _, mandatory := range MandatoryExclusions {
+		if domain == mandatory {
+			return true
+		}
+	}
+	return false
+}
 
 type Override string
 
@@ -73,7 +96,10 @@ func (c Config) Exclusions() ([]string, error) {
 	if len(c.AdditionalExcludedDomains) > MaxAdditionalExclusions {
 		return nil, errors.New("too many relay exclusions")
 	}
-	seen := map[string]bool{"umitylmz.com": true, "push.apple.com": true, "captive.apple.com": true}
+	seen := make(map[string]bool, len(MandatoryExclusions)+len(c.AdditionalExcludedDomains))
+	for _, domain := range MandatoryExclusions {
+		seen[domain] = true
+	}
 	size := 0
 	for _, raw := range c.AdditionalExcludedDomains {
 		size += len(raw)
@@ -128,7 +154,7 @@ func NormalizeDomain(raw string) (string, error) {
 }
 
 // Excludes uses Apple's exact-or-subdomain matching, not a string suffix that
-// would incorrectly exclude notumitylmz.com.
+// would incorrectly exclude notumitylmz.com or notvidi.ilgax.dev.
 func Excludes(host string, domains []string) bool {
 	host, err := NormalizeDomain(host)
 	if err != nil {

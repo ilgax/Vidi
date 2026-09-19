@@ -193,7 +193,7 @@ clearing stored inventory. RemoveProfile uses `Identifier` with
 The Fix Issue page is reached at
 
 ```
-https://panel.example.com/fix-issue/<repair-token>
+https://vidi.example.com/fix-issue/<repair-token>
 ```
 
 Opening it never triggers MDM traffic. The page opens on the Checking state
@@ -273,14 +273,14 @@ Teachers cannot submit arbitrary MDM plists or profiles.
 Requirements: a real iPhone on iOS 16+ or iPad on iPadOS 16+ with no MDM
 profile, a push certificate installed in NanoMDM (`PUT /v1/pushcert`), `MDM_PUSH_TOPIC` set,
 and the CA certificate trusted by the device (serve the CA via
-`https://panel.example.com/vidi_ca.crt` and install it as a trust profile,
+`https://vidi.example.com/vidi_ca.crt` and install it as a trust profile,
 or use the development setup with the development CA).
 
 1. Create a student + **new** enrollment token in the dashboard (especially
    after the Legacy PKCS#12 compatibility fix; old unused tokens may retain a
    cached Modern-encoded identity).
 2. On the device, open Safari at
-   `https://panel.example.com/api/mdm/profile/{token}`.
+   `https://vidi.example.com/api/mdm/profile/{token}`.
 3. Install and trust the Vidi profile. The device performs Authenticate and
    TokenUpdate; Vidi's webhook creates the device row and enqueues the
    DeviceInformation / ProfileList bootstrap reports.
@@ -317,8 +317,8 @@ Deployment configuration used by the iOS client:
 - `NANOMDM_API_URL`, `NANOMDM_API_KEY` — NanoMDM management API (server-side
   only).
 - `NANOMDM_WEBHOOK_KEY` — webhook HMAC shared secret (fail-closed).
-- `FIX_ISSUE_PUBLIC_BASE` (optional) — public HTTPS panel origin for developer
-  DNS diagnostics; Compose defaults it from `PANEL_DOMAIN`.
+- `FIX_ISSUE_PUBLIC_BASE` (optional) — canonical public HTTPS origin for
+  developer DNS diagnostics; Compose defaults it from `VIDI_DOMAIN`.
 
 ## Profile integrity (1.5)
 

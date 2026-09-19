@@ -3,6 +3,7 @@ import {defineStore} from 'pinia'
 import {ref, computed} from 'vue'
 import api from '../api'
 import {requestFcmToken, revokeFcmToken} from '../firebase'
+import {isPasskeyOriginCurrent} from '../passkeyOrigin'
 import {useWsStore} from './ws'
 
 interface User {
@@ -105,6 +106,11 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function loginWithPasskey(): Promise<void> {
+    // Passkeys are domain-bound to the configured RP origin; never launch an
+    // incompatible ceremony from another frontend hostname.
+    if (!isPasskeyOriginCurrent()) {
+      throw new Error('Passkeys are bound to the configured passkey origin')
+    }
     await unregisterFcmToken()
     const beginResp = await api.post('/auth/passkey/auth/begin')
     const { options, session_key } = beginResp.data.data
@@ -117,6 +123,9 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function registerPasskey(name?: string): Promise<void> {
+    if (!isPasskeyOriginCurrent()) {
+      throw new Error('Passkeys are bound to the configured passkey origin')
+    }
     const beginResp = await api.post('/auth/passkey/register/begin', undefined, ownAccount)
     const { options, session_key } = beginResp.data.data
     const credential = await startRegistration(options)

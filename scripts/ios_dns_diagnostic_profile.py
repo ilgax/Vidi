@@ -2,7 +2,8 @@
 """Generate a temporary Apple DNS diagnostic .mobileconfig.
 
 The profile targets Vidi's maintenance-only diagnostic DoH route on standard
-HTTPS port 443. Test A defaults to panel.example.com and carries no identity.
+HTTPS port 443. Test A defaults to the canonical vidi.example.com origin and
+carries no identity.
 Test B should use mdm.example.com with a PKCS#12 identity referenced by
 PayloadCertificateUUID. The bearer token comes from a dev-only Vidi Maintenance
 Mode diagnostic session.
@@ -44,8 +45,8 @@ def main() -> int:
     parser.add_argument("--token", required=True, help="active Vidi maintenance DNS diagnostic session token")
     parser.add_argument(
         "--host",
-        default="panel.example.com",
-        help="diagnostic HTTPS hostname (default: panel.example.com)",
+        default="vidi.example.com",
+        help="diagnostic HTTPS hostname (default: vidi.example.com)",
     )
     parser.add_argument("--p12", type=Path, help="optional PKCS#12 identity file")
     parser.add_argument("--p12-password", default="", help="PKCS#12 password")

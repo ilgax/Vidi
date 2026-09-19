@@ -230,6 +230,8 @@ V260: Daily and weekly quota accounting is persisted by school-timezone day/week
 
 V273: Always-on and lockdown observations come from the live VpnService; unavailable, failed, or five-minute-stale observations remain not_currently_verified with last values/time retained, and never invent a disabled incident.
 
+V278: Canonical-domain migration supersedes the single-panel production-origin assumptions recorded in V184/V193. `VIDI_DOMAIN` is the canonical Vidi web/product/API/WebSocket/generated-link/Android origin; `PANEL_DOMAIN` remains the alternate personalized frontend and the existing WebAuthn RP origin. The shared dashboard build resolves HTTP API, WebSocket, and generated public links from `VITE_VIDI_ORIGIN` regardless of the serving hostname. Exact-origin CORS and WebSocket allow-lists accept both frontend origins, `X-New-Token` is exposed to approved cross-origin responses, and no wildcard is introduced. Compose derives canonical public defaults from `VIDI_DOMAIN` and browser allow-lists from both domains. No redirect exists between the two frontend hosts, sessions stay per-origin, and passkeys remain intentionally panel-bound with explicit UI guidance. Operations, MDM, and DNS identities are unchanged.
+
 ## Incidents
 
 A1: Teacher incidents describe understandable student/device consequences; dev incidents describe Vidi/system failures. Both is reserved for a shared technical cause with a distinct teacher consequence.

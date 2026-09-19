@@ -48,6 +48,7 @@ def test_dns_listener_and_secret_redaction(tmp_path):
     )
     config = (ROOT / "services/proxy/vidi.conf").read_text()
     for name, value in {
+        "VIDI_DOMAIN": "vidi.example.test",
         "PANEL_DOMAIN": "panel.example.test",
         "MDM_DOMAIN": "mdm.example.test",
         "DNS_PUBLIC_HOST": "dns.example.test",
@@ -140,7 +141,7 @@ def test_dns_listener_and_secret_redaction(tmp_path):
                     )
                     while conn.recv(65536):
                         pass
-            for host in ["panel.example.test", "mdm.example.test"]:
+            for host in ["vidi.example.test", "panel.example.test", "mdm.example.test"]:
                 with ssl._create_unverified_context().wrap_socket(
                     socket.create_connection(("127.0.0.1", tls_port)),
                     server_hostname=host,
@@ -154,7 +155,7 @@ def test_dns_listener_and_secret_redaction(tmp_path):
             process.terminate()
             process.wait(timeout=10)
     normal = (tmp_path / "normal.log").read_text()
-    assert normal.count("/api/normal-traffic") == 2
+    assert normal.count("/api/normal-traffic") == 3
     assert "dns.proxy_request" not in normal
     assert "/api/normal-traffic" in (tmp_path / "startup.log").read_text()
     logs = log.read_text() + (tmp_path / "startup.log").read_text() + normal

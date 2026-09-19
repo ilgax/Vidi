@@ -1,4 +1,5 @@
 import axios from 'axios'
+import {vidiApiBaseUrl} from './vidiOrigin'
 
 declare module 'axios' {
   interface AxiosRequestConfig { _skipImpersonate?: boolean }
@@ -6,7 +7,7 @@ declare module 'axios' {
 
 export const TOKEN_REFRESHED_EVENT = 'vidi:token-refreshed'
 
-const api = axios.create({ baseURL: '/api' })
+const api = axios.create({ baseURL: vidiApiBaseUrl() })
 
 // Attach JWT and optional impersonation header on every request
 api.interceptors.request.use((config) => {

@@ -31,7 +31,7 @@ func build(d Desired, archive []byte, password string, identity uuid.UUID) ([]by
 	// callers cannot construct an unsafe profile by skipping Resolve.
 	extras := make([]string, 0, len(d.Exclusions))
 	for _, domain := range d.Exclusions {
-		if domain != "umitylmz.com" && domain != "push.apple.com" && domain != "captive.apple.com" {
+		if !IsMandatoryExclusion(domain) {
 			extras = append(extras, domain)
 		}
 	}
