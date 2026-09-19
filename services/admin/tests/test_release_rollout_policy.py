@@ -156,7 +156,43 @@ def test_tagged_direct_apk_path_remains_enabled():
     assert "android-release-apk" in android_build
     assert "ANDROID_KEYSTORE_BASE64" in android_build
     assert "ANDROID_RELEASE_CERT_SHA256" in android_build
-    assert 'grep -aFq -- "${PRODUCTION_PANEL_URL%/}/"' in android_build
+    assert 'grep -aFq -- "${PRODUCTION_VIDI_URL%/}/"' in android_build
+    assert 'grep -aFq -- "${PRODUCTION_PANEL_URL%/}/"' not in android_build
+    assert "vidi\\.example\\.com" in android_build
+
+
+def test_release_separates_canonical_panel_and_mdm_origins():
+    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+
+    # The Android API base is the canonical Vidi origin, never the panel host.
+    assert "VIDI_API_BASE_URL: ${{ vars.PRODUCTION_VIDI_URL }}" in workflow
+    assert "VIDI_API_BASE_URL: ${{ vars.PRODUCTION_PANEL_URL }}" not in workflow
+    assert "PRODUCTION_VIDI_URL: ${{ vars.PRODUCTION_VIDI_URL }}" in workflow
+    assert "PRODUCTION_PANEL_URL: ${{ vars.PRODUCTION_PANEL_URL }}" in workflow
+    assert "PRODUCTION_MDM_URL: ${{ vars.PRODUCTION_MDM_URL }}" in workflow
+    assert (
+        'for key in ("PRODUCTION_VIDI_URL", "PRODUCTION_PANEL_URL", "PRODUCTION_MDM_URL"):'
+        in workflow
+    )
+
+    # Canonical API, DoH, and WebSocket smokes target the canonical origin.
+    smoke = workflow.split("  production-smoke:", 1)[1].split(
+        "  signed-apk-acceptance:", 1
+    )[0]
+    assert "${PRODUCTION_VIDI_URL}/api/health" in smoke
+    assert "${PRODUCTION_VIDI_URL}/dns-query" in smoke
+    assert "${PRODUCTION_VIDI_URL}/api/ws" in smoke
+    assert "${PRODUCTION_PANEL_URL}/api/health" not in smoke
+    # The alternate frontend still serves the dashboard without redirecting
+    # to the canonical origin.
+    assert "${PRODUCTION_PANEL_URL}/" in smoke
+    assert "url_effective" in smoke
+    assert '<div id="app"></div>' in smoke
+
+    # Dashboard builds embed the canonical API origin and the passkey RP origin.
+    dashboard = workflow.split("  verify-dashboard:", 1)[1]
+    assert "VITE_VIDI_ORIGIN: ${{ vars.PRODUCTION_VIDI_URL }}" in dashboard
+    assert "VITE_PASSKEY_ORIGIN: ${{ vars.PRODUCTION_PANEL_URL }}" in dashboard
 
 
 def test_tagged_production_deployment_remains_enabled():

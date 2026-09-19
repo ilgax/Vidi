@@ -2,7 +2,14 @@
   <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md p-6 space-y-5">
     <div class="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-2">
       <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wide">{{ t('account.passkey.title') }}</h3>
-      <button type="button" class="btn-secondary" :disabled="loading || loadFailed || passkeys.length >= 10" @click="open('add')">{{ t('account.passkey.add') }}</button>
+      <button v-if="passkeyAvailable" type="button" class="btn-secondary" :disabled="loading || loadFailed || passkeys.length >= 10" @click="open('add')">{{ t('account.passkey.add') }}</button>
+      <a v-else :href="configuredPasskeyAccount" class="btn-secondary">{{ t('account.passkey.manage_on_domain', { host: configuredPasskeyHost }) }}</a>
+    </div>
+    <div class="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/40 px-3 py-2 space-y-1">
+      <p class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide">{{ t('account.passkey.domain_label') }}</p>
+      <p id="passkey-domain" class="text-sm font-medium text-slate-900 dark:text-slate-100">{{ configuredPasskeyHost }}</p>
+      <p class="text-xs text-slate-500 dark:text-slate-400">{{ t('account.passkey.domain_help', { host: configuredPasskeyHost }) }}</p>
+      <p v-if="!passkeyAvailable" class="text-xs text-amber-700 dark:text-amber-400" role="status">{{ t('account.passkey.domain_other_origin', { host: configuredPasskeyHost }) }}</p>
     </div>
     <p v-if="loading" class="text-sm text-slate-500" role="status">{{ t('account.passkey.loading') }}</p>
     <div v-for="key in passkeys" :key="key.id" class="flex items-center justify-between gap-3 rounded-md border border-slate-200 dark:border-slate-800 px-3 py-2">
@@ -49,12 +56,16 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore, type PasskeyEntry } from '../stores/auth'
 import { useToast } from '../composables/useToast'
+import { isPasskeyOriginCurrent, passkeyAccountUrl, passkeyHost } from '../passkeyOrigin'
 import OverflowMenu from './OverflowMenu.vue'
 import UiDialog from './UiDialog.vue'
 
 const auth = useAuthStore()
 const toast = useToast()
 const { t, locale } = useI18n()
+const passkeyAvailable = isPasskeyOriginCurrent()
+const configuredPasskeyHost = passkeyHost()
+const configuredPasskeyAccount = passkeyAccountUrl()
 const passkeys = ref<PasskeyEntry[]>([])
 const loading = ref(true)
 const loadFailed = ref(false)
@@ -85,6 +96,8 @@ async function loadPasskeys() {
 }
 
 function open(action: 'add' | 'rename' | 'remove', key?: PasskeyEntry) {
+  // Registration is a WebAuthn ceremony bound to the configured RP origin.
+  if (action === 'add' && !passkeyAvailable) return
   selected.value = key || null
   name.value = action === 'rename' ? key?.name || '' : ''
   password.value = ''

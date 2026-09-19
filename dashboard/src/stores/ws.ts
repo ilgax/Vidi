@@ -1,5 +1,6 @@
 import {defineStore} from 'pinia'
 import {ref} from 'vue'
+import {vidiWsUrl} from '../vidiOrigin'
 
 type MessageHandler = (data: unknown) => void
 
@@ -30,7 +31,7 @@ export const useWsStore = defineStore('ws', () => {
   }
 
   function _openSocket(token: string): void {
-    const wsUrl = `${window.location.origin.replace(/^http/, 'ws')}/api/ws`
+    const wsUrl = vidiWsUrl()
     status.value = 'connecting'
 
     ws = new WebSocket(wsUrl)

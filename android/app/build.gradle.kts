@@ -48,7 +48,7 @@ if (playBundleRequested && integrityProjectNumber == null) {
 
 val productionApiBase = providers.environmentVariable("VIDI_API_BASE_URL")
     .map { it.trim().trimEnd('/') + "/" }
-    .orElse("https://panel.example.com/").get()
+    .orElse("https://vidi.example.com/").get()
 if (gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }) {
     val endpoint = try { URI(productionApiBase) } catch (_: Exception) { null }
     if (endpoint == null || endpoint.scheme != "https" || endpoint.host.isNullOrBlank() ||

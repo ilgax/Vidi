@@ -68,17 +68,44 @@ bash deploy/sync-proxy-certificates.sh
 
 ## Public certificate contract
 
-The active certificate must cover both `panel.example.com` and
-`mdm.example.com`. Certbot's live directory is
-`/etc/letsencrypt/live/panel.example.com`; `cert-init` reads only that
-directory and copies the matching pair to `proxy_tls`.
+The active certificate must cover every hostname served by the shared TLS
+listener: the canonical `vidi.example.com`, the alternate personalized
+`panel.example.com`, and `mdm.example.com`. Add any further shared hostname (for
+example the DNS public host) to the same SAN set. Certbot's live directory stays
+`/etc/letsencrypt/live/panel.example.com`; `cert-init` reads only that directory
+and copies the matching pair to `proxy_tls`. The lineage name is a deployment
+detail, not the served-identity list: the certificate itself must include the
+canonical Vidi SAN before the proxy accepts `vidi.example.com`. Operations keeps
+its own independent `ops.<operator-domain>` certificate and is not part of this
+certificate or volume.
 
-Cloudflare must use explicit records to the origin for both hosts, exclude
-both hosts from any wildcard redirect, use **Full (strict)** TLS, and allow
-WebSockets. API, WebSocket, DoH, and health responses must bypass edge caching;
-the proxy's request-URI map emits `Cache-Control: no-store` for those paths while
-dashboard static assets retain normal browser caching. Proxy caching is disabled
-for the protected upstream locations.
+Do not accept `vidi.example.com` at the proxy until its certificate and SAN
+coverage are verified, and do not remove `panel.example.com` coverage while
+legacy Android clients still use it.
+
+Cloudflare must use explicit records to the origin for `vidi.example.com`,
+`panel.example.com`, and `mdm.example.com`, exclude those hosts from any
+wildcard redirect, use **Full (strict)** TLS, and allow WebSockets. API,
+WebSocket, DoH, and health responses must bypass edge caching; the proxy's
+request-URI map emits `Cache-Control: no-store` for those paths while dashboard
+static assets retain normal browser caching. Proxy caching is disabled for the
+protected upstream locations.
+
+## Canonical-hostname rollout order
+
+Switch traffic to the canonical Vidi hostname only in this order:
+
+1. Create the public DNS record for `VIDI_DOMAIN`.
+2. Issue or verify public certificate coverage that includes the `VIDI_DOMAIN`
+   SAN (together with the existing panel/MDM SANs).
+3. Deploy the proxy configuration that accepts `VIDI_DOMAIN` alongside
+   `PANEL_DOMAIN`.
+4. Pass the canonical browser, HTTP API, and WebSocket smoke checks.
+5. Switch Android releases to the canonical Vidi API base
+   (`PRODUCTION_VIDI_URL`).
+6. Keep `PANEL_DOMAIN` available as the personalized frontend and the
+   compatibility API route until installed clients have moved to canonical
+   builds. Never redirect `PANEL_DOMAIN` to `VIDI_DOMAIN` or the reverse.
 
 ## DNS v2 certificate coverage
 

@@ -57,6 +57,28 @@ def test_catalog_covers_shipped_production_environment_readers():
     assert all(set(spec.dependencies) <= CATALOG.keys() for spec in CATALOG.values())
 
 
+def test_canonical_domain_catalog_lists_only_direct_consumers():
+    canonical = CATALOG["VIDI_DOMAIN"]
+
+    assert canonical.kind == "hostname"
+    assert canonical.workflow == "origin_change"
+    assert canonical.owners == ("proxy",)
+    assert "core" not in canonical.owners
+    assert "cert-init" not in canonical.owners
+    assert set(canonical.dependencies) == {
+        "PANEL_DOMAIN",
+        "CORS_ORIGINS",
+        "WS_ALLOWED_ORIGINS",
+        "FIX_ISSUE_PUBLIC_BASE",
+        "LETSENCRYPT_LIVE_DIR",
+    }
+    # The production WebSocket default derives from both frontend domains.
+    assert CATALOG["WS_ALLOWED_ORIGINS"].dependencies == (
+        "VIDI_DOMAIN",
+        "PANEL_DOMAIN",
+    )
+
+
 def test_inventory_masks_invalid_values_duplicates_interpolation_and_multiline(
     tmp_path,
 ):

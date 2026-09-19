@@ -99,7 +99,7 @@ add(
 )
 add("RP_NAME", "label", "access", "admin")
 add(
-    "RP_ORIGIN CORS_ORIGINS",
+    "RP_ORIGIN",
     "origins",
     "access",
     "admin",
@@ -107,12 +107,20 @@ add(
     ("PANEL_DOMAIN", "RP_ID"),
 )
 add(
+    "CORS_ORIGINS",
+    "origins",
+    "access",
+    "admin core",
+    "origin_change",
+    ("VIDI_DOMAIN", "PANEL_DOMAIN", "RP_ORIGIN"),
+)
+add(
     "WS_ALLOWED_ORIGINS",
     "origins",
     "access",
     "core",
     "origin_change",
-    ("PANEL_DOMAIN",),
+    ("VIDI_DOMAIN", "PANEL_DOMAIN"),
 )
 add("OPS_PUBLIC_ORIGIN", "origin", "access", "admin", "management_origin")
 add(
@@ -123,6 +131,20 @@ add(
     "paired_rotation",
 )
 
+add(
+    "VIDI_DOMAIN",
+    "hostname",
+    "network",
+    "proxy",
+    "origin_change",
+    (
+        "PANEL_DOMAIN",
+        "CORS_ORIGINS",
+        "WS_ALLOWED_ORIGINS",
+        "FIX_ISSUE_PUBLIC_BASE",
+        "LETSENCRYPT_LIVE_DIR",
+    ),
+)
 add(
     "PANEL_DOMAIN MDM_DOMAIN",
     "hostname",
@@ -202,6 +224,15 @@ add(
     "firebase",
     "proxy",
     "build",
+)
+
+add(
+    "VITE_VIDI_ORIGIN VITE_PASSKEY_ORIGIN",
+    "origin",
+    "build",
+    "proxy",
+    "build",
+    ("VIDI_DOMAIN", "PANEL_DOMAIN"),
 )
 
 # DSNs contain a public ingestion key. Presence is sufficient for this inventory.
@@ -324,7 +355,10 @@ DEFAULTS = {
     "RP_ID": {"admin": "panel.example.com"},
     "RP_NAME": {"admin": "Vidi"},
     "RP_ORIGIN": {"admin": "https://panel.example.com"},
-    "CORS_ORIGINS": {"admin": "https://panel.example.com"},
+    "CORS_ORIGINS": {
+        "admin": "https://vidi.example.com,https://panel.example.com",
+        "core": "https://vidi.example.com,https://panel.example.com",
+    },
     "FCM_CREDENTIALS_PATH": {"admin": "/app/secrets/fcm_credentials.json"},
     "CORE_API_URL": {"admin": "http://core:8002"},
     "DNS_PLUGIN_URL": {"admin": "http://dns:8053"},

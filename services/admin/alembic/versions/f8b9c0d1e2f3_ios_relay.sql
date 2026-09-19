@@ -28,6 +28,6 @@ CREATE TABLE relay_activity (
  PRIMARY KEY(device_id,bucket_start,hostname,destination_ip,transport,decision,reason)
 );
 CREATE INDEX relay_activity_retention ON relay_activity(bucket_start);
-INSERT INTO system_settings(key,value) VALUES('ios_relay','{"fleet_enabled":false,"additional_excluded_domains":[],"endpoint":"https://relay.umitylmz.com/.well-known/masque/udp/{target_host}/{target_port}/"}') ON CONFLICT(key) DO NOTHING;
+INSERT INTO system_settings(key,value) VALUES('ios_relay','{"fleet_enabled":false,"additional_excluded_domains":[],"endpoint":"https://relay.vidi.ilgax.dev/.well-known/masque/udp/{target_host}/{target_port}/"}') ON CONFLICT(key) DO NOTHING;
 ALTER TABLE device_blackbox_events DROP CONSTRAINT device_blackbox_events_service_check;
 ALTER TABLE device_blackbox_events ADD CONSTRAINT device_blackbox_events_service_check CHECK(service IN ('core','dns','mdm','admin','proxy','operations','android','relay'));

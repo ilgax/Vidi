@@ -6,5 +6,12 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts'],
+    // Production builds set VITE_VIDI_ORIGIN/VITE_PASSKEY_ORIGIN for the real
+    // bundle; unit tests must keep deterministic unset defaults and opt in
+    // per test with vi.stubEnv.
+    env: {
+      VITE_VIDI_ORIGIN: '',
+      VITE_PASSKEY_ORIGIN: '',
+    },
   },
 })

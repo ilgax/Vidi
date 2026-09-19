@@ -79,3 +79,5 @@ V263: iOS bootstrap suppresses a missing DeviceInformation/ProfileList report on
 V264: An mdm.Connect acknowledge event is a command result only when CommandUUID is non-empty after trimming; Idle/raw-only events remain heartbeat check-ins without command lookup.
 
 V266: NanoMDM webhook source/proxy IP is never persisted as device `last_ip` or used for IP intelligence; canonical iOS network identity remains supplied by authenticated DoH check-ins.
+
+V280: iOS generated enrollment/public links use the canonical Vidi origin (`VIDI_DOMAIN`) regardless of which frontend hostname served the dashboard. The NanoMDM URL embedded in MDM payloads continues to use `MDM_SERVER_URL`/`MDM_DOMAIN`, DNS v2 keeps `DNS_PUBLIC_URL`, and diagnostic/fix-issue public bases default to the canonical Vidi origin. This supersedes V4's single-`PANEL_DOMAIN` production naming while preserving the shared certificate SAN coverage for every hostname served by the listener.

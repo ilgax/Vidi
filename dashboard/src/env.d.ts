@@ -9,6 +9,8 @@ interface ImportMetaEnv {
   readonly VITE_FIREBASE_APP_ID: string
   readonly VITE_FIREBASE_VAPID_KEY: string
   readonly VITE_SENTRY_DSN: string
+  readonly VITE_VIDI_ORIGIN: string
+  readonly VITE_PASSKEY_ORIGIN: string
 }
 
 interface ImportMeta {

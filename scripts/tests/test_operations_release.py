@@ -640,3 +640,12 @@ def test_unmatched_pin_never_authenticates_or_uploads(monkeypatch, pinned_transp
     with pytest.raises(ValueError, match="No unique host key"):
         pinned_transport.transport(None, [], "true\n")
     assert calls == ["ssh-keyscan"]
+
+
+def test_operations_recovery_guidance_uses_the_migrated_operations_origin():
+    guide = (ROOT / "docs" / "operations-recovery.md").read_text(encoding="utf-8")
+
+    assert "https://vidi.ilgax.dev" not in guide
+    assert "OPERATIONS_ORIGIN=https://ops.vidi.ilgax.dev" in guide
+    assert "VIDI_OPERATIONS_ORIGIN=https://ops.vidi.ilgax.dev" in guide
+    assert "--origin https://ops.vidi.ilgax.dev --host-id" in guide

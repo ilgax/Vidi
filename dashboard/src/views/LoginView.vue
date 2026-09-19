@@ -58,6 +58,8 @@
       </div>
 
       <button
+        v-if="passkeyAvailable"
+        id="passkey-login"
         @click="submitPasskey"
         :disabled="loading || passkeyLoading"
         class="w-full btn-secondary py-2.5 text-sm flex items-center justify-center gap-2"
@@ -69,6 +71,20 @@
         <span v-if="passkeyLoading" class="inline-block h-4 w-4 border-2 border-slate-500 border-t-transparent rounded-full animate-spin"></span>
         {{ passkeyLoading ? $t('login.btn_passkey_waiting') : $t('login.btn_passkey') }}
       </button>
+      <div v-else class="space-y-2">
+        <a
+          id="passkey-origin-link"
+          :href="configuredPasskeyLogin"
+          class="w-full btn-secondary py-2.5 text-sm flex items-center justify-center gap-2"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-slate-500 dark:text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 7a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm0 0v2m-6 4a6 6 0 0 1 6-6" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 17H5a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2h4" />
+          </svg>
+          {{ $t('login.passkey_other_domain', { host: configuredPasskeyHost }) }}
+        </a>
+        <p class="text-xs text-slate-500 dark:text-slate-400">{{ $t('login.passkey_other_domain_help', { host: configuredPasskeyHost }) }}</p>
+      </div>
     </div></div>
   </div>
 </template>
@@ -79,6 +95,7 @@ import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
+import { isPasskeyOriginCurrent, passkeyHost, passkeyLoginUrl } from '../passkeyOrigin'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -89,6 +106,9 @@ const password = ref('')
 const loading = ref(false)
 const passkeyLoading = ref(false)
 const error = ref('')
+const passkeyAvailable = isPasskeyOriginCurrent()
+const configuredPasskeyHost = passkeyHost()
+const configuredPasskeyLogin = passkeyLoginUrl()
 
 async function submit() {
   loading.value = true
@@ -113,6 +133,9 @@ async function submit() {
 }
 
 async function submitPasskey() {
+  // Passkeys are bound to the configured relying-party origin. Never start a
+  // ceremony that the browser and RP are guaranteed to reject.
+  if (!passkeyAvailable) return
   passkeyLoading.value = true
   error.value = ''
   try {

@@ -5,7 +5,7 @@ Simulates the full Android enrollment + heartbeat flow against the
 production server (or any base URL you specify).
 
 Usage:
-    python test_enrollment.py https://panel.example.com  # explicit deployment
+    python test_enrollment.py https://vidi.example.com  # explicit deployment
     python test_enrollment.py http://localhost:8001    # local dev
 
 Steps:

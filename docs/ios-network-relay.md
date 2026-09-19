@@ -143,9 +143,13 @@ is enabled on supported OSes. The migration explicitly initializes fleet rollout
 **disabled** so `enabled` selects canaries and `inherit` stays off until fleet
 activation. Teacher ownership is checked under the existing request ownership gate.
 
-Mandatory suffix exclusions are `umitylmz.com`, `push.apple.com`, `captive.apple.com`.
-Vidi's root covers current/future subdomains. Runtime additions normalize lowercase
-ASCII/A-label names, strip a terminal dot, deduplicate and cap at 32/4096 input bytes.
+Mandatory suffix exclusions are `umitylmz.com`, `vidi.ilgax.dev`,
+`push.apple.com`, `captive.apple.com`. Both Vidi roots cover current/future
+subdomains: `umitylmz.com` still contains the personalized panel, MDM and DNS
+services, and `vidi.ilgax.dev` contains canonical Vidi infrastructure,
+Operations and the Relay itself, so management/recovery paths never recursively
+depend on a healthy Relay. Runtime additions normalize lowercase ASCII/A-label
+names, strip a terminal dot, deduplicate and cap at 32/4096 input bytes.
 URLs, paths, IP literals, wildcards, single labels and broad apple.com/icloud.com
 exclusions are rejected. Runtime endpoint configuration is deliberately restricted
 to the audited dedicated hostname/template; changing the host or protocol requires
@@ -253,11 +257,18 @@ or production Compose automation. It maps an explicitly selected public IP's
 UDP/443 directly to Relay UDP/8443 and exposes monitoring on loopback TCP/18090.
 The local audit Compose has monitoring only. The production listener remains explicitly disabled by default.
 
+The public `relay.vidi.ilgax.dev` DNS record must be DNS-only/direct to the Relay
+listener address; do not treat ordinary Cloudflare HTTP proxying or a Vidi nginx
+location as the Relay transport. The Relay listener's server certificate must
+contain the `relay.vidi.ilgax.dev` SAN; the previous Relay hostname's SAN is no
+longer required because no active Relay profile exists.
+
 ### Exact canary rollout (operator procedure; not executed)
 
 1. Keep fleet `fleet_enabled=false`, device overrides inherited, and both
    `RELAY_PROFILE_DELIVERY_ENABLED=false` / `RELAY_ENABLED=false`. Apply Alembic
-   through `f9c0d1e2f3a4`, Core's additive command migration, and the pinned patched
+   through `a2b3c4d5e6f7` (which includes the canonical Relay endpoint rewrite for
+   already-migrated rows), Core's additive command migration, and the pinned patched
    NanoMDM image plus `mdm-init` Relay storage hook. Never use an unpatched NanoMDM
    image with encrypted commands. The reader gets only `vidi_relay_queue` and the
    narrowly scoped `vidi_cancel_relay_command` capability, not command-body access.
@@ -273,10 +284,16 @@ The local audit Compose has monitoring only. The production listener remains exp
    status writes, safe Blackbox INSERT. Do not grant identity ciphertext SELECT.
    Use the reviewed column grants in `deploy/relay-grants.sql`, after creating a
    non-inheriting login role. Allow at most four connections: three existing workers plus one auth refresh.
-4. Provision `relay.umitylmz.com` A/AAAA and direct UDP/443 only in a separately
-   approved deployment. Keep nginx's TCP/443 management/DNS paths. Mount a public
-   server certificate (`fullchain.pem`, `privkey.pem`) read-only under
-   `/run/relay-tls`; UID 65532 must read it. Configure renewal plus graceful restart.
+4. Provision `relay.vidi.ilgax.dev` A/AAAA as DNS-only/direct to the Relay
+   listener address and direct UDP/443 only in a separately approved deployment.
+   Do not route it through ordinary Cloudflare HTTP proxying or any normal Vidi
+   nginx HTTP location: the Relay transport is direct QUIC/H3 on UDP/443, never
+   an HTTP reverse-proxy location. Keep nginx's TCP/443 management/DNS paths.
+   Mount a public server certificate (`fullchain.pem`, `privkey.pem`) whose SAN
+   contains `relay.vidi.ilgax.dev`, read-only under `/run/relay-tls`; UID 65532
+   must read it. The previous Relay hostname's SAN is no longer required
+   because no Relay profile was ever active. Configure renewal plus graceful
+   restart.
 5. Set `RELAY_DATABASE_URL`, `RELAY_PUBLIC_IP`, `RELAY_TLS_DIRECTORY`, and
    `RELAY_AUTH_DIRECTORY`. Explicitly start the listener with `RELAY_ENABLED=true`;
    require `/readyz` 200 with current authorization snapshots. Empty active-device
@@ -323,7 +340,7 @@ for each row, on both a 26+ strict device and an iPadOS 18 weaker device where a
 On one physical iPadOS 26+ device: install; inspect the separate Relay identity and
 Relay payload; confirm correct client certificate; exercise H3 TCP and CONNECT-UDP;
 verify canonical allow/block and Network Activity; verify iDNS v2 still works;
-verify direct `umitylmz.com` management recovery; disable that device; observe
+verify direct `umitylmz.com` and `vidi.ilgax.dev` management recovery; disable that device; observe
 RemoveProfile; verify ordinary networking returns. Record all twelve steps before
 changing this PR from draft.
 

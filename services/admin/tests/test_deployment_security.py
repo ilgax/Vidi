@@ -105,12 +105,15 @@ def test_nanomdm_receives_url_escaped_client_certificate():
 
 def test_proxy_uses_production_domains_and_certificate_paths():
     proxy = render_proxy()
+    source = PROXY_CONFIG.read_text(encoding="utf-8")
 
-    assert "${PANEL_DOMAIN}" in PROXY_CONFIG.read_text(encoding="utf-8")
-    assert "${MDM_DOMAIN}" in PROXY_CONFIG.read_text(encoding="utf-8")
-    assert "server_name panel.example.com;" in proxy
+    assert "${VIDI_DOMAIN}" in source
+    assert "${PANEL_DOMAIN}" in source
+    assert "${MDM_DOMAIN}" in source
+    assert "server_name vidi.example.com panel.example.com;" in proxy
     assert "server_name mdm.example.com;" in proxy
-    assert "wss://panel.example.com" in proxy
+    assert "wss://vidi.example.com" in proxy
+    assert "https://vidi.example.com" in proxy
     assert "proxy_cache off;" in proxy
     assert "map $request_uri $cache_control" in proxy
     assert 'default "";' in proxy
@@ -125,14 +128,112 @@ def test_proxy_uses_production_domains_and_certificate_paths():
     assert "/etc/letsencrypt" not in proxy
 
 
+def test_proxy_serves_both_frontend_hostnames_without_cross_redirects():
+    proxy = render_proxy()
+    https_server = proxy.split("server_name vidi.example.com panel.example.com;", 1)[
+        1
+    ].split("server_name mdm.example.com;", 1)[0]
+    http_server = proxy.split("listen 8080;", 1)[1].split("listen 8443 ssl;", 1)[0]
+
+    assert "server_name vidi.example.com panel.example.com;" in proxy
+    assert (
+        "server_name vidi.example.com panel.example.com mdm.example.com;" in http_server
+    )
+    # Both HTTP hosts redirect only to HTTPS on the same incoming host.
+    assert "return 301 https://$host$request_uri;" in http_server
+    assert "return 301 https://vidi.example.com" not in proxy
+    assert "return 301 https://panel.example.com" not in proxy
+    assert "return 302" not in proxy
+    assert "proxy_set_header Host $host;" in https_server
+    # No catch-all host is introduced and both servers are explicit.
+    assert "default_server" not in proxy
+    assert "server_name _" not in proxy
+
+
+def test_proxy_csp_allows_canonical_api_and_websocket_origin_only():
+    proxy = render_proxy()
+
+    assert (
+        "connect-src 'self' https://vidi.example.com wss://vidi.example.com "
+        "https://*.googleapis.com;" in proxy
+    )
+    assert "connect-src 'self' wss://panel.example.com" not in proxy
+    assert "connect-src *" not in proxy
+    assert "connect-src https:" not in proxy
+    assert "connect-src wss:" not in proxy
+
+
+def test_proxy_keeps_mdm_and_dns_blocks_unchanged():
+    proxy = render_proxy()
+    mdm = proxy.split("server_name mdm.example.com;", 1)[1].split(
+        "server_name ${DNS_PUBLIC_HOST};", 1
+    )[0]
+
+    assert "ssl_client_certificate /etc/nginx/certs/vidi_ca.crt;" in mdm
+    assert "ssl_verify_client optional;" in mdm
+    assert "proxy_pass http://mdm:9000;" in mdm
+    assert "proxy_set_header X-Ssl-Client-Cert $ssl_client_escaped_cert;" in mdm
+    assert "location = /dns-query" in mdm
+    dns = proxy.rsplit("server_name ${DNS_PUBLIC_HOST};", 1)[1]
+    assert "ssl_verify_client" not in dns
+    assert "ssl_client_certificate" not in dns
+
+
+def test_specialized_service_domains_are_not_merged_into_vidi():
+    compose = COMPOSE_FILE.read_text(encoding="utf-8")
+    proxy = render_proxy()
+    env_example = (REPO_ROOT / "docs" / ".env.example").read_text(encoding="utf-8")
+
+    # MDM and DNS keep their own identities and default variables.
+    assert "MDM_DOMAIN: ${MDM_DOMAIN:-mdm.example.com}" in compose
+    assert (
+        "MDM_SERVER_URL: ${MDM_SERVER_URL:-https://${MDM_DOMAIN:-mdm.example.com}}"
+        in compose
+    )
+    assert "DNS_PUBLIC_HOST: ${DNS_PUBLIC_HOST:-dns.example.com}" in compose
+    assert "DNS_PUBLIC_URL: ${DNS_PUBLIC_URL:-}" in compose
+    assert "MDM_DOMAIN=mdm.example.com" in env_example
+    assert "DNS_PUBLIC_HOST=dns.example.com" in env_example
+    # No api subdomain is introduced and VIDI_DOMAIN is not substituted into
+    # the MDM/DNS server blocks.
+    assert "api.vidi" not in proxy
+    assert "api.${VIDI_DOMAIN}" not in proxy
+    mdm_block = proxy.split("server_name mdm.example.com;", 1)[1].split(
+        "server_name ${DNS_PUBLIC_HOST};", 1
+    )[0]
+    assert "MDM_DOMAIN" not in mdm_block
+    dns_block = proxy.rsplit("server_name ${DNS_PUBLIC_HOST};", 1)[1]
+    assert "VIDI_DOMAIN" not in dns_block
+
+
+def test_live_public_examples_use_the_canonical_vidi_identity():
+    enrollment_smoke = (
+        REPO_ROOT / "scripts" / "tests" / "test_enrollment.py"
+    ).read_text(encoding="utf-8")
+
+    assert "python test_enrollment.py https://vidi.example.com" in enrollment_smoke
+    assert "panel.example.com" not in enrollment_smoke
+
+
+def test_webauthn_rp_identity_is_deployment_config_only():
+    source = (
+        REPO_ROOT / "services" / "admin" / "app" / "routers" / "passkey.py"
+    ).read_text(encoding="utf-8")
+
+    assert "def _get_rp_params() -> tuple[str, str]:" in source
+    assert "request.headers" not in source
+    rp_params = source.split("def _get_rp_params()", 1)[1].split("\n    return ", 1)[1]
+    assert rp_params.split("\n", 1)[0] == "settings.RP_ID, settings.RP_ORIGIN"
+
+
 def test_dns_certificate_assertions_require_authenticated_proxy_provenance():
     compose = COMPOSE_FILE.read_text(encoding="utf-8")
     proxy = render_proxy()
     env_example = (REPO_ROOT / "docs" / ".env.example").read_text(encoding="utf-8")
     dns = compose.split("\n  dns:\n", 1)[1].split("\n  mdm-init:\n", 1)[0]
-    panel = proxy.split("    server_name panel.example.com;", 1)[1].split(
-        "    server_name mdm.example.com;", 1
-    )[0]
+    panel = proxy.split("    server_name vidi.example.com panel.example.com;", 1)[
+        1
+    ].split("    server_name mdm.example.com;", 1)[0]
     mdm = proxy.split("    server_name mdm.example.com;", 1)[1]
 
     assert (
@@ -154,7 +255,11 @@ def test_core_websocket_origin_contract_has_production_default_and_dev_override(
     core = compose.split("\n  core:\n", 1)[1].split("\n  dns:\n", 1)[0]
 
     assert (
-        "WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-https://${PANEL_DOMAIN:-panel.example.com}}"
+        "WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-https://${VIDI_DOMAIN:-vidi.example.com},https://${PANEL_DOMAIN:-panel.example.com}}"
+        in core
+    )
+    assert (
+        "CORS_ORIGINS: ${CORS_ORIGINS:-https://${VIDI_DOMAIN:-vidi.example.com},https://${PANEL_DOMAIN:-panel.example.com}}"
         in core
     )
     assert (
@@ -485,7 +590,7 @@ def test_proxy_doh_does_not_use_panel_ip_rate_limit():
 
 def test_proxy_mdm_doh_uses_mtls_and_panel_doh_clears_certificate_headers():
     proxy = render_proxy()
-    panel = proxy.split("server_name panel.example.com;", 1)[1].split(
+    panel = proxy.split("server_name vidi.example.com panel.example.com;", 1)[1].split(
         "server_name mdm.example.com;", 1
     )[0]
     mdm = proxy.split("server_name mdm.example.com;", 1)[1]
@@ -517,7 +622,7 @@ def test_proxy_doh_locations_forward_the_real_client_ip():
     # these, the DNS service would log the proxy's private address and the
     # device's last_ip telemetry would stay blank.
     proxy = render_proxy()
-    panel = proxy.split("server_name panel.example.com;", 1)[1].split(
+    panel = proxy.split("server_name vidi.example.com panel.example.com;", 1)[1].split(
         "server_name mdm.example.com;", 1
     )[0]
     mdm = proxy.split("server_name mdm.example.com;", 1)[1]
@@ -706,7 +811,7 @@ def test_tagged_release_requires_signed_production_android_artifact():
     assert '(cd android/dist && sha256sum "vidi-${GITHUB_REF_NAME}.apk"' in workflow
     assert 'if [[ "${GITHUB_REF_TYPE:-branch}" == "tag" ]]; then' in workflow
     assert "unzip -q \"$apk\" 'classes*.dex'" in workflow
-    assert 'grep -aFq -- "${PRODUCTION_PANEL_URL%/}/"' in workflow
+    assert 'grep -aFq -- "${PRODUCTION_VIDI_URL%/}/"' in workflow
     assert "http://10\\.0\\.2\\.2:8000/" in workflow
     assert "https?://(localhost|" not in workflow
     assert 'strings "$dex_dir"/classes*.dex | grep' not in workflow
@@ -823,9 +928,13 @@ def test_production_domain_defaults_and_development_overrides_are_explicit():
 
     assert 'RP_ID: str = "panel.example.com"' in config
     assert 'RP_ORIGIN: str = "https://panel.example.com"' in config
-    assert 'CORS_ORIGINS: str = "https://panel.example.com"' in config
+    assert (
+        'CORS_ORIGINS: str = "https://vidi.example.com,https://panel.example.com"'
+        in config
+    )
     assert 'MDM_SERVER_URL: str = "https://mdm.example.com"' in config
-    assert "or [settings.RP_ORIGIN]" in main
+    assert 'or [settings.RP_ORIGIN.rstrip("/")]' in main
+    assert 'expose_headers=["X-New-Token"]' in main
     assert 'settings.CORS_ORIGINS.split(",")' in ws
     assert '"http://localhost:5173"' not in ws
     assert 'RP_ID = "localhost"' in dev_script
@@ -856,12 +965,13 @@ def test_release_toolchain_and_operator_contract_are_pinned():
     assert "targetSdk = 36" in android_gradle
     assert "minSdk = 33" in android_gradle
     for marker in (
+        "vidi.example.com",
         "panel.example.com",
         "mdm.example.com",
         "RP_ID",
         "RP_ORIGIN",
         "CORS_ORIGINS",
-        "wss://panel.example.com/api/ws",
+        "wss://vidi.example.com/api/ws",
         "Cloudflare",
         "Full (strict)",
         "passkey",
@@ -1206,7 +1316,12 @@ def test_runner_maintenance_is_installed_outside_application_checkout():
 
 def render_proxy():
     source = PROXY_CONFIG.read_text(encoding="utf-8")
-    assert "${PANEL_DOMAIN}" in source and "${MDM_DOMAIN}" in source
-    return source.replace("${PANEL_DOMAIN}", "panel.example.com").replace(
-        "${MDM_DOMAIN}", "mdm.example.com"
-    )
+    assert "${VIDI_DOMAIN}" in source and "${PANEL_DOMAIN}" in source
+    assert "${MDM_DOMAIN}" in source
+    for name, value in (
+        ("${VIDI_DOMAIN}", "vidi.example.com"),
+        ("${PANEL_DOMAIN}", "panel.example.com"),
+        ("${MDM_DOMAIN}", "mdm.example.com"),
+    ):
+        source = source.replace(name, value)
+    return source

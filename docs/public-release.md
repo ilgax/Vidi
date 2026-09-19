@@ -4,9 +4,9 @@ Copy [the environment template](.env.example) to `.env` and replace example valu
 
 ## Deployment identity
 
-- Set `PANEL_DOMAIN` and `MDM_DOMAIN` to bare DNS hostnames. The proxy template uses these for server names and WebSocket CSP. They must match the public certificate SANs.
-- Set `RP_ID` to the panel hostname, `CORS_ORIGINS` and `WS_ALLOWED_ORIGINS` to the panel HTTPS origin, and `MDM_SERVER_URL` to the MDM HTTPS origin. Set `DNS_DOMAIN` as described in the deployment guide. Compose derives the Core WebSocket and MDM defaults from the domain variables; explicit overrides still win.
-- Set `FIX_ISSUE_PUBLIC_BASE` if developer DNS diagnostics use a different public panel origin.
+- Set `VIDI_DOMAIN` to the canonical Vidi web/product/API hostname and `PANEL_DOMAIN` to the alternate personalized frontend hostname. Set `MDM_DOMAIN` to the MDM hostname. All are bare DNS hostnames; the proxy template uses them for server names and the canonical CSP. They must match the shared public certificate SANs.
+- Set `RP_ID` and `RP_ORIGIN` to the hostname and HTTPS origin where teacher passkeys were registered (normally `PANEL_DOMAIN`). Existing passkeys are only valid on that origin; the dashboard explains this instead of launching an incompatible ceremony elsewhere. Set `CORS_ORIGINS` and `WS_ALLOWED_ORIGINS` to both exact frontend HTTPS origins, and `MDM_SERVER_URL` to the MDM HTTPS origin. Set `DNS_DOMAIN` as described in the deployment guide. Compose derives the Core WebSocket, CORS, fix-issue, and MDM defaults from the domain variables; explicit overrides still win.
+- Set `FIX_ISSUE_PUBLIC_BASE` if developer DNS diagnostics use a different canonical public origin; its default derives from `VIDI_DOMAIN`.
 - Set `LETSENCRYPT_LIVE_DIR` to the certificate lineage on the host and use the certificate synchronization service. The example lineage is not a real installation. Read [certificate rotation](proxy-certificates.md) before changing it.
 - Configure the required authentication, database, device signing, NanoMDM and compliance secrets using [production deployment](production-deployment.md) and [iOS compliance](ios-app-compliance.md). Required-secret checks, HTTPS, proxy provenance checks and service isolation remain enabled.
 
@@ -14,7 +14,7 @@ Copy [the environment template](.env.example) to `.env` and replace example valu
 
 Release APK/AAB builds require `VIDI_API_BASE_URL` to be an explicit HTTPS deployment origin. Example domains, credentials, paths and query strings are rejected. Local emulator builds keep the documented development gateway.
 
-Set repository Actions variables `PRODUCTION_PANEL_URL` and `PRODUCTION_MDM_URL` to the corresponding HTTPS origins before releasing. The former also supplies `VIDI_API_BASE_URL`; artifact validation checks the configured origin in the APK. Configure your own release environments, signing secrets, runner labels and image registry access. The Compose/deployment image default remains the official Vidi image prefix; forks publishing their own images must update registry references in Compose, deployment and backup scripts together. Never substitute production signing or Firebase credentials with placeholders for publication.
+Set repository Actions variables `PRODUCTION_VIDI_URL` (canonical Vidi/API origin), `PRODUCTION_PANEL_URL` (alternate personalized frontend origin), and `PRODUCTION_MDM_URL` before releasing. `PRODUCTION_VIDI_URL` supplies `VIDI_API_BASE_URL` and artifact validation checks that canonical origin in the APK; `PRODUCTION_PANEL_URL` is smoke-tested as the dashboard frontend and must not redirect to the canonical host. Configure your own release environments, signing secrets, runner labels and image registry access. The Compose/deployment image default remains the official Vidi image prefix; forks publishing their own images must update registry references in Compose, deployment and backup scripts together. Never substitute production signing or Firebase credentials with placeholders for publication.
 
 ## Firebase
 

@@ -277,23 +277,54 @@ Production uses these exact public contracts:
 
 | Contract | Value |
 | --- | --- |
-| Dashboard and Android API | `https://panel.example.com` |
-| MDM profile and NanoMDM host | `https://mdm.example.com` |
+| Canonical Vidi web/product/API origin | `https://vidi.example.com` |
+| Canonical browser API base | `https://vidi.example.com/api` |
+| Canonical browser WebSocket URL | `wss://vidi.example.com/api/ws` |
+| Alternate personalized frontend origin | `https://panel.example.com` |
 | WebAuthn `RP_ID` | `panel.example.com` |
 | WebAuthn `RP_ORIGIN` | `https://panel.example.com` |
-| Admin `CORS_ORIGINS` | `https://panel.example.com` |
-| Browser WebSocket origin | `https://panel.example.com` |
-| Browser WebSocket URL | `wss://panel.example.com/api/ws` |
-| Core `WS_ALLOWED_ORIGINS` | `https://panel.example.com` |
+| Admin/Core `CORS_ORIGINS` | `https://vidi.example.com,https://panel.example.com` |
+| Core `WS_ALLOWED_ORIGINS` | `https://vidi.example.com,https://panel.example.com` |
+| `FIX_ISSUE_PUBLIC_BASE` | `https://vidi.example.com` |
+| MDM profile and NanoMDM host | `https://mdm.example.com` |
+| Operations console | Independent origin (`ops.<operator-domain>`); not served by this proxy |
 | Certificate live directory | `/etc/letsencrypt/live/panel.example.com` |
 
-Compose supplies the production Core default `WS_ALLOWED_ORIGINS=https://panel.example.com`. Core rejects browser origins when the allow-list is unset; `scripts/dev.ps1` explicitly supplies the two localhost origins for development.
+`VIDI_DOMAIN` is the canonical Vidi identity used for the API, browser WebSocket,
+generated public links, and the Android release API base. `PANEL_DOMAIN` is an
+alternate, cosmetic teacher frontend hostname serving the same dashboard build.
+There is intentionally no redirect between the two hosts. Compose derives the
+Core `WS_ALLOWED_ORIGINS` and `CORS_ORIGINS` defaults from both domains; the
+inherited allow-lists are exact origins. Core rejects browser WebSocket origins
+when its allow-list is unset, and unknown HTTP origins receive no CORS response
+headers. `scripts/dev.ps1` explicitly supplies the two localhost origins for
+development.
 
-Create explicit DNS records for both hosts pointing to the production origin. The Cloudflare wildcard redirect must exclude both `panel.example.com` and `mdm.example.com`; do not rely on the wildcard redirect for either host. Use TLS mode **Full (strict)**, enable WebSockets, and configure the API, WebSocket, DoH (`/dns-query`), and health routes as uncached. The Nginx configuration emits `Cache-Control: no-store` and disables proxy caching for these production paths.
+Create explicit DNS records for `vidi.example.com`, `panel.example.com`, and
+`mdm.example.com` pointing to the production origin. Cloudflare must exclude all
+three hosts from any wildcard redirect; do not rely on the wildcard redirect for
+any of them. Use TLS mode **Full (strict)**, enable WebSockets, and configure the
+API, WebSocket, DoH (`/dns-query`), and health routes as uncached. The Nginx
+configuration emits `Cache-Control: no-store` and disables proxy caching for
+these production paths.
 
-`panel.example.com` may use Cloudflare proxying. Nginx restores `CF-Connecting-IP` only from Cloudflare's published proxy ranges before applying rate limits or forwarding requests to Core, so device IP telemetry records the visitor address rather than a Cloudflare ASN. Keep `mdm.example.com` DNS-only because its MDM client-certificate flow must terminate at the origin. When Cloudflare publishes changed ranges, update `services/proxy/vidi.conf` from <https://www.cloudflare.com/ips/> before deployment.
+`vidi.example.com` and `panel.example.com` may use Cloudflare proxying. Nginx
+restores `CF-Connecting-IP` only from Cloudflare's published proxy ranges before
+applying rate limits or forwarding requests to Core, so device IP telemetry
+records the visitor address rather than a Cloudflare ASN. Keep
+`mdm.example.com` DNS-only because its MDM client-certificate flow must terminate
+at the origin. When Cloudflare publishes changed ranges, update
+`services/proxy/vidi.conf` from <https://www.cloudflare.com/ips/> before
+deployment. Operations is an independent service with its own origin,
+certificate, and availability architecture; it is not proxied here.
 
-The hostname migration invalidates the old browser origin for WebAuthn. Operators must ask every teacher to sign in with their password at the new panel, register a new passkey, and only then remove the old passkey; existing passkeys are not silently portable across origins.
+Passkeys are the one intentionally domain-bound surface: WebAuthn requires an
+exact RP identity. Existing teacher passkeys remain valid on `panel.example.com`
+only, because `RP_ID`/`RP_ORIGIN` stay on the personalized hostname. On
+`vidi.example.com`, password login and the full dashboard work, but the passkey
+UI deliberately does not launch an incompatible ceremony; it names the
+configured passkey domain and links teachers to the equivalent login page on
+`panel.example.com`. Sessions are not shared between the two origins.
 
 Before public APK publication, register package `dev.ilgax.vidi` and the exact release certificate SHA-256 fingerprint with Android Developer Console full distribution. Back up the signing keystore and recovery material in the protected key store, verify that the signing certificate remains valid beyond 2033-10-22, and test the registered certificate against the APK emitted by the workflow.
 
