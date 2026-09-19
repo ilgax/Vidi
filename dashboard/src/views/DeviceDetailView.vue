@@ -199,6 +199,7 @@
 
       <div class="grid items-start gap-3 lg:grid-cols-2">
         <VpnRecoveryPanel v-if="device.platform === 'android' && device.enrollment_status === 'enrolled'" :device-id="device.id" :health="device.protection_health?.vpn_recovery" :reported-at="device.protection_health_reported_at" :dev="isDev" />
+        <DnsRetryPanel v-if="showDnsRetry && device.enrollment_status === 'enrolled'" :device-id="device.id" :degraded="true" :dev="isDev" />
         <!-- Remote management -->
         <section class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
@@ -659,8 +660,10 @@ import BrowsingActivityPanel from '../components/BrowsingActivityPanel.vue'
 import {isBrowsingVisibilityLimited} from '../browsingVisibility'
 import UserSwitchPanel from '../components/UserSwitchPanel.vue'
 import VpnRecoveryPanel from '../components/VpnRecoveryPanel.vue'
+import DnsRetryPanel from '../components/DnsRetryPanel.vue'
 import DeviceDeveloper from '../components/DeviceDeveloper.vue'
 import type {VpnRecoveryHealth} from '../vpnRecovery'
+import {dnsRetryAvailable} from '../dnsRetry'
 import {
   buildScreenTimeChartItems,
   screenTimeDurationParts,
@@ -974,6 +977,12 @@ const protectionChecks = computed(() => {
 
 const protectionIssues = computed(() => protectionChecks.value.filter((check) => !check.healthy))
 const healthyProtectionChecks = computed(() => protectionChecks.value.filter((check) => check.healthy))
+
+const showDnsRetry = computed(() => dnsRetryAvailable(
+  device.value?.platform,
+  device.value?.dns_status,
+  device.value?.protection_health?.dns_protection,
+))
 
 // Only signals that directly affect browser observability participate here.
 // Other protection-health issues remain visible in their existing panel
