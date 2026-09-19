@@ -256,3 +256,13 @@ A16: Regression validation compiles all new alert templates and runs the full pr
 ## DNS v2 contract
 
 Apple DNS v2 authenticates canonical device ID plus 256-bit URL credential using hash-only verification and an uncached active-device check. Android signed tokens and legacy iOS certificate auth remain supported. See [DNS v2 architecture and rollout](dns-v2.md).
+
+## Media Activity
+
+M1: Android media activity is ingested only by the authenticated device endpoint from the signed `X-Device-ID` credential; device, student and teacher ownership are resolved server-side from device rows, and client-supplied student/device identity is never trusted.
+
+M2: Ingest is batched and idempotent by client activity and interval id; repeated batches, retries and duplicate interval ids never duplicate rows, package/title identity changes are rejected, invalid or future timestamps, negative durations and interval-inconsistent played durations are rejected, and all metadata is defensively bounded and trimmed.
+
+M3: Stored `observed_playing_ms` is recomputed from interval data instead of trusting the client aggregate; timeline playback durations, overall Media Time and per-app totals clip intervals to the selected range, and overall Media Time is the union of overlapping intervals so simultaneous sessions are never counted twice.
+
+M4: Media Activity follows the existing 30-day activity retention at interval level; expired intervals are removed, parent activities are recomputed from the remaining intervals, and parents without retained intervals are deleted.
