@@ -57,9 +57,6 @@ func TestDNSRetryPostgresLifecycle(t *testing.T) {
 		if _, err := pool.Exec(ctx, db.DNSRetrySchema); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := pool.Exec(ctx, db.DNSRetryCheckFailedSchema); err != nil {
-			t.Fatal(err)
-		}
 	}
 	previousPool, previousPush := db.Pool, sendDNSRetryNudge
 	db.Pool = pool
