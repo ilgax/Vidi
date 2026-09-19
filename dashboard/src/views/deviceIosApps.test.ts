@@ -122,8 +122,14 @@ function dispose(wrapper: VueWrapper): void {
   wrapper.unmount()
 }
 
-function refreshAppsButton(wrapper: VueWrapper) {
-  return wrapper.findAll('button').find(button => button.text() === 'Refresh Installed Apps')!
+const APPS_REFRESH_BUTTON_TEXTS = ['Refresh Installed Apps', 'Refreshing…', 'Working…']
+
+function appsRefreshButton(wrapper: VueWrapper) {
+  return wrapper.findAll('button').find(button => APPS_REFRESH_BUTTON_TEXTS.includes(button.text()))!
+}
+
+function appsRefreshDisabled(wrapper: VueWrapper): boolean {
+  return (appsRefreshButton(wrapper).element as HTMLButtonElement).disabled
 }
 
 describe('iOS device detail installed-app inventory lifecycle', () => {
@@ -133,16 +139,22 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
     expect(iosAppsGets()).toBe(1)
     expect(refreshPosts()).toBe(1)
     expect(wrapper.text()).toContain('Old Cached App')
+    expect(wrapper.text()).toContain('Refreshing…')
+    expect(wrapper.text()).toContain('Showing last known inventory while the device refreshes.')
+    expect(appsRefreshDisabled(wrapper)).toBe(true)
 
     const deviceGetsAfterOpen = deviceStatusGets()
     await settle(3000)
     expect(deviceStatusGets()).toBe(deviceGetsAfterOpen + 1)
     expect(iosAppsGets()).toBe(1)
+    expect(wrapper.text()).toContain('Refreshing…')
+    expect(appsRefreshDisabled(wrapper)).toBe(true)
 
     await settle(3000)
     expect(deviceStatusGets()).toBe(deviceGetsAfterOpen + 2)
     expect(iosAppsGets()).toBe(1)
     expect(wrapper.text()).toContain('Old Cached App')
+    expect(wrapper.text()).toContain('Refreshing…')
   })
 
   it('does not queue an iOS inventory refresh for Android devices', async () => {
@@ -167,6 +179,10 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
     expect(iosAppsGets()).toBe(2)
     expect(wrapper.text()).toContain('New Fresh App')
     expect(wrapper.text()).not.toContain('Old Cached App')
+    expect(wrapper.text()).not.toContain('Refreshing…')
+    expect(wrapper.text()).not.toContain('Showing last known inventory while the device refreshes.')
+    expect(wrapper.text()).toContain('Received')
+    expect(appsRefreshDisabled(wrapper)).toBe(false)
 
     const deviceGetsAfterSwap = deviceStatusGets()
     await settle(3000)
@@ -177,6 +193,7 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
     device = iosDevice(null, 'not_requested')
     const wrapper = await render()
     expect(refreshPosts()).toBe(1)
+    expect(wrapper.text()).toContain('Refreshing…')
 
     markFreshSnapshot('2026-09-19T19:30:15Z', [
       {bundle_id: 'com.vidi.first', name: 'First Inventory', version: '1.0', captured_at: '2026-09-19T19:30:15Z'},
@@ -185,12 +202,34 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
 
     expect(iosAppsGets()).toBe(2)
     expect(wrapper.text()).toContain('First Inventory')
+    expect(wrapper.text()).not.toContain('Refreshing…')
+    expect(appsRefreshDisabled(wrapper)).toBe(false)
+  })
+
+  it('waits for the first inventory instead of claiming an empty successful result', async () => {
+    device = iosDevice(null, 'not_requested')
+    installedApps = []
+    const wrapper = await render()
+
+    expect(wrapper.text()).toContain('Refreshing…')
+    expect(wrapper.text()).not.toContain('The device reported an empty visible-app list.')
+    expect(wrapper.text()).not.toContain('No app inventory has been requested yet.')
+    expect(wrapper.text()).not.toContain('Showing last known inventory while the device refreshes.')
+    expect(appsRefreshDisabled(wrapper)).toBe(true)
+
+    markFreshSnapshot('2026-09-19T19:30:15Z')
+    await settle(3000)
+
+    expect(wrapper.text()).toContain('The device reported an empty visible-app list.')
+    expect(wrapper.text()).not.toContain('Refreshing…')
+    expect(appsRefreshDisabled(wrapper)).toBe(false)
   })
 
   it('treats a fresh empty inventory as a successful result', async () => {
     device = iosDevice('2026-09-19T12:00:00Z', 'not_requested')
     const wrapper = await render()
     expect(wrapper.text()).toContain('Old Cached App')
+    expect(wrapper.text()).toContain('Showing last known inventory while the device refreshes.')
 
     markFreshSnapshot('2026-09-19T12:01:00Z')
     await settle(3000)
@@ -198,21 +237,48 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
     expect(iosAppsGets()).toBe(2)
     expect(wrapper.text()).not.toContain('Old Cached App')
     expect(wrapper.text()).toContain('The device reported an empty visible-app list.')
+    expect(wrapper.text()).not.toContain('Refreshing…')
+    expect(wrapper.text()).not.toContain('Showing last known inventory while the device refreshes.')
+    expect(appsRefreshDisabled(wrapper)).toBe(false)
 
     const deviceGetsAfterSwap = deviceStatusGets()
     await settle(3000)
     expect(deviceStatusGets()).toBe(deviceGetsAfterSwap)
   })
 
-  it('keeps cached apps visible while the server reports the refresh as pending', async () => {
+  it('ends the refreshing state when the fresh inventory reload fails after a newer timestamp', async () => {
     const wrapper = await render()
-    expect(wrapper.text()).toContain('Old Cached App')
+    const original = api.get.getMockImplementation()!
+    api.get.mockImplementation((url: string) => url === APPS_URL
+      ? Promise.reject(new Error('offline'))
+      : original(url))
 
-    device.ios.apps_state = 'pending'
+    markFreshSnapshot('2026-09-19T12:01:00Z')
     await settle(3000)
 
+    expect(iosAppsGets()).toBe(2)
     expect(wrapper.text()).toContain('Old Cached App')
-    expect(wrapper.text()).toContain('Pending')
+    expect(wrapper.text()).not.toContain('Refreshing…')
+    expect(appsRefreshDisabled(wrapper)).toBe(false)
+    expect(toast.add).toHaveBeenCalledWith('Failed to load installed apps.')
+
+    const deviceGetsAfterSwap = deviceStatusGets()
+    await settle(3000)
+    expect(deviceStatusGets()).toBe(deviceGetsAfterSwap)
+  })
+
+  it('shows the local refreshing state while the server keeps reporting apps_state success', async () => {
+    const wrapper = await render()
+    expect(device.ios.apps_state).toBe('success')
+    expect(wrapper.text()).toContain('Old Cached App')
+
+    await settle(3000)
+    expect(device.ios.apps_state).toBe('success')
+
+    expect(wrapper.text()).toContain('Refreshing…')
+    expect(wrapper.text()).toContain('Old Cached App')
+    expect(wrapper.text()).toContain('Showing last known inventory while the device refreshes.')
+    expect(appsRefreshDisabled(wrapper)).toBe(true)
   })
 
   it('preserves the cached list when the refresh POST fails and leaves no polling behind', async () => {
@@ -224,11 +290,33 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
 
     expect(refreshPosts()).toBe(1)
     expect(wrapper.text()).toContain('Old Cached App')
+    expect(wrapper.text()).not.toContain('Refreshing…')
+    expect(wrapper.text()).not.toContain('Showing last known inventory while the device refreshes.')
+    expect(appsRefreshDisabled(wrapper)).toBe(false)
     expect(toast.add).not.toHaveBeenCalled()
 
     const deviceGetsAfterOpen = deviceStatusGets()
     await settle(3000)
     expect(deviceStatusGets()).toBe(deviceGetsAfterOpen)
+  })
+
+  it('ends the manual refresh state with the existing error toast when the POST fails', async () => {
+    api.post.mockImplementation(async (url: string) => {
+      if (url === REFRESH_URL) throw new Error('offline')
+      return {data: {data: {}}}
+    })
+    const wrapper = await render()
+    expect(appsRefreshDisabled(wrapper)).toBe(false)
+
+    await appsRefreshButton(wrapper).trigger('click')
+    await settle()
+
+    expect(refreshPosts()).toBe(2)
+    expect(toast.add).toHaveBeenCalledWith('Failed to run the iOS action.')
+    expect(toast.add).not.toHaveBeenCalledWith('App inventory refresh queued.', 'info')
+    expect(wrapper.text()).toContain('Old Cached App')
+    expect(wrapper.text()).not.toContain('Refreshing…')
+    expect(appsRefreshDisabled(wrapper)).toBe(false)
   })
 
   it('keeps cached apps and retries on schedule when one status poll fails', async () => {
@@ -242,10 +330,13 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
     await settle(3000)
     expect(deviceStatusGets()).toBe(deviceGetsAfterOpen + 1)
     expect(wrapper.text()).toContain('Old Cached App')
+    expect(wrapper.text()).toContain('Refreshing…')
+    expect(appsRefreshDisabled(wrapper)).toBe(true)
 
     await settle(3000)
     expect(deviceStatusGets()).toBe(deviceGetsAfterOpen + 2)
     expect(wrapper.text()).toContain('Old Cached App')
+    expect(wrapper.text()).toContain('Refreshing…')
     expect(refreshPosts()).toBe(1)
   })
 
@@ -264,21 +355,33 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
     expect(iosAppsGets()).toBe(1)
     expect(refreshPosts()).toBe(1)
     expect(wrapper.text()).toContain('Old Cached App')
+    expect(wrapper.text()).not.toContain('Refreshing…')
+    expect(wrapper.text()).not.toContain('Showing last known inventory while the device refreshes.')
+    expect(wrapper.text()).toContain('Received')
+    expect(appsRefreshDisabled(wrapper)).toBe(false)
   })
 
   it('uses the same lifecycle for the manual Refresh Installed Apps action', async () => {
     const wrapper = await render()
     expect(refreshPosts()).toBe(1)
+    expect(appsRefreshDisabled(wrapper)).toBe(true)
 
-    await refreshAppsButton(wrapper).trigger('click')
+    await settle(60000)
+    expect(appsRefreshDisabled(wrapper)).toBe(false)
+
+    await appsRefreshButton(wrapper).trigger('click')
     await settle()
 
     expect(refreshPosts()).toBe(2)
     expect(toast.add).toHaveBeenCalledWith('App inventory refresh queued.', 'info')
+    expect(wrapper.text()).toContain('Refreshing…')
+    expect(appsRefreshDisabled(wrapper)).toBe(true)
 
     const deviceGetsAfterClick = deviceStatusGets()
     await settle(3000)
     expect(deviceStatusGets()).toBe(deviceGetsAfterClick + 1)
+    expect(wrapper.text()).toContain('Refreshing…')
+    expect(appsRefreshDisabled(wrapper)).toBe(true)
 
     markFreshSnapshot('2026-09-19T13:00:00Z', [
       {bundle_id: 'com.vidi.manual', name: 'Manual Refresh App', version: '3.0', captured_at: '2026-09-19T13:00:00Z'},
@@ -287,6 +390,8 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
 
     expect(iosAppsGets()).toBe(2)
     expect(wrapper.text()).toContain('Manual Refresh App')
+    expect(wrapper.text()).not.toContain('Refreshing…')
+    expect(appsRefreshDisabled(wrapper)).toBe(false)
 
     const deviceGetsAfterSwap = deviceStatusGets()
     await settle(3000)

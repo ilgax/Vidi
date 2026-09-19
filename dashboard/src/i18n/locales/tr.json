@@ -809,6 +809,8 @@
       "refresh_apps": "Yüklü Uygulamaları Yenile",
       "reconcile": "Vidi Profillerini Dengele",
       "working": "Çalışıyor…",
+      "refreshing": "Yenileniyor…",
+      "showing_cached_apps": "Cihaz yenilenirken son bilinen envanter gösteriliyor.",
       "apps_title": "Yüklü Uygulamalar (isteğe bağlı)",
       "apps_none": "Henüz uygulama envanteri istenmedi.",
       "apps_empty": "Cihaz görünür uygulama listesinin boş olduğunu bildirdi.",
