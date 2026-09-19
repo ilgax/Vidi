@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 internal class DnsFailOpenController(
     private val dohGateway: VidiDoHGateway,
@@ -21,6 +23,7 @@ internal class DnsFailOpenController(
     private val localIdentityPresent: () -> Boolean = { true },
     private val onFullStop: () -> Unit = {},
     private val onProbeLoopStarted: () -> Unit = {},
+    private val validatedInternetAvailable: () -> Boolean = { true },
 ) {
     companion object {
         const val DNS_PROTECTION_MONITORED = "monitored"
@@ -38,6 +41,11 @@ internal class DnsFailOpenController(
     private var probeJob: Job? = null
     private var lastProtectionReportMs = 0L
     private val transportResettable = dohGateway as? VidiDoHTransportResettable
+    private val probeMutex = Mutex()
+
+    /** Last observed validated-Internet state; null until the first refresh. */
+    @Volatile
+    private var lastValidatedInternet: Boolean? = null
 
     private enum class LifecycleState { NEW, STARTED, STOPPED }
     private val lifecycleLock = Any()
@@ -191,13 +199,34 @@ internal class DnsFailOpenController(
         }
     }
 
+    /**
+     * Re-reads validated physical Internet availability and feeds edges to
+     * the circuit breaker. Losing validation resets any partial failure
+     * sequence; restoring it re-arms probing immediately. It never marks Vidi
+     * healthy by itself.
+     */
+    internal fun refreshValidatedInternet(): Boolean {
+        val available = validatedInternetAvailable()
+        val previous = lastValidatedInternet
+        lastValidatedInternet = available
+        if (previous == true && !available) {
+            breaker.onValidatedInternetLost()
+        } else if (previous == false && available) {
+            breaker.onValidatedInternetRestored()
+        }
+        return available
+    }
+
     private fun startProbeLoop() {
         if (probeJob != null) return
         onProbeLoopStarted()
         probeJob = scope.launch {
             while (isActive) {
+                // A restored validated Internet connection makes the probe
+                // due immediately (within this tick) instead of waiting for
+                // the normal 30-second cadence.
+                refreshValidatedInternet()
                 if (breaker.shouldProbeNow(clock.elapsedMillis())) {
-                    breaker.markProbePerformed(clock.elapsedMillis())
                     runProbe()
                 }
                 delay(1_000L)
@@ -205,7 +234,10 @@ internal class DnsFailOpenController(
         }
     }
 
-    private suspend fun runProbe() {
+    private suspend fun runProbe(): DohCallOutcome = probeMutex.withLock {
+        // Every probe, forced or scheduled, re-arms the cadence so a forced
+        // probe can never be followed by an immediate duplicate from the loop.
+        breaker.markProbePerformed(clock.elapsedMillis())
         if (breaker.claimLastResortTransportRecovery(clock.elapsedMillis())) {
             logger.w("DNS protection degraded for 10 minutes; resetting DoH transport before probe")
             runCatching { transportResettable?.resetTransport() }
@@ -213,10 +245,32 @@ internal class DnsFailOpenController(
         }
         val outcome = queryVidi(DnsProbePayload.build(), isProbe = true)
         breaker.onProbeOutcome(outcome)
+        outcome
     }
 
     suspend fun probeOnce() {
         runProbe()
+    }
+
+    /**
+     * Forces an immediate probe sequence regardless of the 30-second cadence.
+     *
+     * A successful first probe moves DEGRADED -> RECOVERING. Because an
+     * explicit retry (teacher request or validated Internet returning) must
+     * end monitored as soon as the existing state machine allows, a single
+     * confirmation probe runs immediately when recovery is pending, instead
+     * of waiting another 30 seconds. Returns true when the circuit is no
+     * longer DEGRADED afterwards.
+     */
+    suspend fun forceProbeNow(): Boolean {
+        if (breaker.currentState() == DnsCircuitBreaker.State.MONITORED) return true
+        var outcome = runProbe()
+        if (outcome is DohCallOutcome.Success &&
+            breaker.currentState() == DnsCircuitBreaker.State.RECOVERING
+        ) {
+            outcome = runProbe()
+        }
+        return breaker.currentState() != DnsCircuitBreaker.State.DEGRADED
     }
 
     fun currentProtection(): String = _dnsProtection.value

@@ -54,6 +54,7 @@ private class FakeNetworkHandle(override val displayName: String = "wlan0") : Un
 private class FakeNetworkProvider : UnderlyingNetworkProvider {
     var network: UnderlyingNetworkHandle? = FakeNetworkHandle()
     var valid = true
+    var validatedInternet = true
     var startCalls = 0
     var stopCalls = 0
     var changed = 0
@@ -63,6 +64,7 @@ private class FakeNetworkProvider : UnderlyingNetworkProvider {
     override fun onNetworkChanged() { changed++ }
     override fun currentUnderlyingNetwork(): UnderlyingNetworkHandle? = network
     override fun isValidUnderlying(handle: UnderlyingNetworkHandle): Boolean = valid
+    override fun hasValidatedPhysicalInternet(): Boolean = validatedInternet
 }
 
 class DnsCircuitBreakerTest {
@@ -648,6 +650,169 @@ class DnsCircuitBreakerTest {
         assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
     }
 
+    // ── validated physical Internet gating (degradation eligibility) ─────────
+
+    @Test
+    fun eligibleFailuresWhileUnvalidatedNeverOpen() {
+        val clock = FakeClock()
+        val breaker = DnsCircuitBreaker(clock, validatedInternetAvailable = { false })
+        clock.advance(1_000)
+        repeat(6) {
+            breaker.onUserVidiOutcome(eligible())
+            clock.advance(5_000)
+        }
+        assertEquals(
+            "offline/unvalidated connectivity must never degrade DNS protection",
+            DnsCircuitBreaker.State.MONITORED,
+            breaker.currentState(),
+        )
+    }
+
+    @Test
+    fun failureWhileUnvalidatedAlsoResetsAPartialSequence() {
+        val clock = FakeClock()
+        var validated = true
+        val breaker = DnsCircuitBreaker(clock, validatedInternetAvailable = { validated })
+        clock.advance(1_000)
+        repeat(4) { breaker.onUserVidiOutcome(eligible()); clock.advance(500) }
+        // A failure reported while the device is not validated resets the
+        // sequence even without an explicit validation-loss callback.
+        validated = false
+        breaker.onUserVidiOutcome(eligible())
+        validated = true
+        clock.advance(15_000)
+        repeat(4) { breaker.onUserVidiOutcome(eligible()); clock.advance(500) }
+        assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
+        clock.advance(15_000)
+        breaker.onUserVidiOutcome(eligible())
+        assertEquals(DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
+    }
+
+    @Test
+    fun losingValidationResetsTheCurrentSequenceAndRestoresCleanly() {
+        val clock = FakeClock()
+        var validated = true
+        val breaker = DnsCircuitBreaker(clock, validatedInternetAvailable = { validated })
+        clock.advance(1_000)
+        repeat(4) { breaker.onUserVidiOutcome(eligible()); clock.advance(500) }
+        validated = false
+        breaker.onValidatedInternetLost()
+        validated = true
+        breaker.onValidatedInternetRestored()
+        clock.advance(15_000)
+        repeat(4) { breaker.onUserVidiOutcome(eligible()); clock.advance(500) }
+        assertEquals(
+            "failures from before validation loss must not combine with new ones",
+            DnsCircuitBreaker.State.MONITORED,
+            breaker.currentState(),
+        )
+        clock.advance(15_000)
+        breaker.onUserVidiOutcome(eligible())
+        assertEquals(DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
+    }
+
+    @Test
+    fun losingValidationWhileDegradedKeepsTheCircuitDegraded() {
+        val clock = FakeClock()
+        var validated = true
+        val breaker = DnsCircuitBreaker(clock, validatedInternetAvailable = { validated })
+        openCircuit(clock, breaker)
+
+        validated = false
+        breaker.onValidatedInternetLost()
+        assertEquals(
+            "validation loss must not force a degraded circuit healthy",
+            DnsCircuitBreaker.State.DEGRADED,
+            breaker.currentState(),
+        )
+        assertFalse(breaker.tryClaimRecoveryTrial())
+        assertEquals(DnsCircuitBreaker.Route.USE_FALLBACK, breaker.route())
+    }
+
+    @Test
+    fun restoringValidationRearmsProbingImmediately() {
+        val clock = FakeClock()
+        val provider = FakeNetworkProvider().apply { validatedInternet = true }
+        val breaker = DnsCircuitBreaker(clock) { provider.validatedInternet }
+        val controller = testController(
+            clock,
+            breaker,
+            ScriptedDohClient(),
+            FakeFallbackResolver(),
+            provider,
+            validatedInternetAvailable = provider::hasValidatedPhysicalInternet,
+        )
+        openCircuit(clock, breaker)
+        breaker.markProbePerformed(clock.now.get())
+        assertFalse(breaker.shouldProbeNow(clock.now.get()))
+
+        provider.validatedInternet = false
+        controller.refreshValidatedInternet()
+        assertEquals(DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
+
+        provider.validatedInternet = true
+        controller.refreshValidatedInternet()
+        assertTrue(
+            "validated Internet returning must make the next probe immediate",
+            breaker.shouldProbeNow(clock.now.get()),
+        )
+        assertEquals(
+            "connectivity restoration alone must not mark DNS healthy",
+            DnsFailOpenController.DNS_PROTECTION_DEGRADED,
+            controller.currentProtection(),
+        )
+    }
+
+    @Test
+    fun forcedProbeAfterValidationReturnsRecoversImmediately() = runBlocking {
+        val clock = FakeClock()
+        var validated = true
+        val breaker = DnsCircuitBreaker(clock) { validated }
+        val doh = ScriptedDohClient()
+        val controller = testController(
+            clock,
+            breaker,
+            doh,
+            FakeFallbackResolver(),
+            FakeNetworkProvider(),
+            validatedInternetAvailable = { validated },
+        )
+        openCircuit(clock, breaker)
+        validated = false
+        breaker.onValidatedInternetLost()
+        validated = true
+        breaker.onValidatedInternetRestored()
+
+        doh.nextOutcome = success()
+        assertTrue("a successful forced probe must report recovery", controller.forceProbeNow())
+        assertEquals(DnsCircuitBreaker.State.MONITORED, breaker.currentState())
+    }
+
+    @Test
+    fun failedForcedProbeAfterValidationReturnsStaysDegraded() = runBlocking {
+        val clock = FakeClock()
+        var validated = true
+        val breaker = DnsCircuitBreaker(clock) { validated }
+        val doh = ScriptedDohClient()
+        val controller = testController(
+            clock,
+            breaker,
+            doh,
+            FakeFallbackResolver(),
+            FakeNetworkProvider(),
+            validatedInternetAvailable = { validated },
+        )
+        openCircuit(clock, breaker)
+        validated = false
+        breaker.onValidatedInternetLost()
+        validated = true
+        breaker.onValidatedInternetRestored()
+
+        doh.nextOutcome = eligible()
+        assertFalse("a failed forced probe must not report recovery", controller.forceProbeNow())
+        assertEquals(DnsCircuitBreaker.State.DEGRADED, breaker.currentState())
+    }
+
     @Test
     fun repeatedControllerStartPreservesStateAndOwnsOneProviderAndProbeLoop() {
         val clock = FakeClock()
@@ -707,6 +872,7 @@ class DnsCircuitBreakerTest {
         networkProvider: UnderlyingNetworkProvider,
         onProtectionChanged: (DnsFailOpenController) -> Unit = {},
         onProbeLoopStarted: () -> Unit = {},
+        validatedInternetAvailable: () -> Boolean = { true },
     ): DnsFailOpenController = DnsFailOpenController(
         dohGateway = dohClient,
         fallbackResolver = fallback,
@@ -716,5 +882,6 @@ class DnsCircuitBreakerTest {
         clock = clock,
         onProtectionChanged = onProtectionChanged,
         onProbeLoopStarted = onProbeLoopStarted,
+        validatedInternetAvailable = validatedInternetAvailable,
     )
 }

@@ -50,6 +50,7 @@ class DnsAutoRecoveryTest {
         override fun onNetworkChanged() = Unit
         override fun currentUnderlyingNetwork(): UnderlyingNetworkHandle? = handle
         override fun isValidUnderlying(handle: UnderlyingNetworkHandle): Boolean = true
+        override fun hasValidatedPhysicalInternet(): Boolean = true
     }
 
     private fun openCircuit(clock: AutoRecoveryClock, breaker: DnsCircuitBreaker) {

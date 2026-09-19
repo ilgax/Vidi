@@ -38,15 +38,27 @@ internal fun interface MonotonicClock {
  *     immediately (revocation must not be bypassed by temporary degraded
  *     mode)
  *   - 429 NEVER opens the circuit
- *   - CancellationException never counts (handled by callers; not fed here)
+ *   - eligible failures only count while the device has a validated,
+ *     non-VPN (physical) Internet connection; unvalidated connectivity
+ *     (offline, captive portal, VPN-only) resets the sequence instead of
+ *     degrading DNS protection
+ *   - cancellationException never counts (handled by callers; not fed here)
  *   - probe successes: 1 -> RECOVERING, next successful idle probe ->
  *     MONITORED
  *   - probe eligible failure resets recovery successes, remains DEGRADED
  *   - network changes only re-arm probing; they never directly mark Vidi
  *     healthy
+ *   - losing validated Internet never forces a DEGRADED circuit back to
+ *     MONITORED; restoring it re-arms a probe immediately
  */
 internal class DnsCircuitBreaker(
     private val clock: MonotonicClock,
+    /**
+     * Whether Android currently has a validated, non-VPN (physical) Internet
+     * connection. Defaults to true for unit tests and legacy call sites; the
+     * VPN service injects the real ConnectivityManager-backed check.
+     */
+    private val validatedInternetAvailable: () -> Boolean = { true },
 ) {
     enum class State {
         MONITORED,
@@ -358,6 +370,32 @@ internal class DnsCircuitBreaker(
         }
     }
 
+    /**
+     * Validated physical Internet disappeared. Any partial failure sequence
+     * was measured under different connectivity and must not combine with
+     * failures after connectivity returns. The circuit state itself is
+     * preserved: a DEGRADED circuit stays DEGRADED until probes confirm Vidi
+     * is reachable again.
+     */
+    fun onValidatedInternetLost() {
+        synchronized(lock) {
+            resetFailureSequenceLocked()
+            recoverySuccesses = 0
+        }
+    }
+
+    /**
+     * Validated physical Internet returned. Re-arm probing immediately when
+     * the circuit is not MONITORED; this never marks Vidi healthy on its own.
+     */
+    fun onValidatedInternetRestored() {
+        synchronized(lock) {
+            if (state != State.MONITORED) {
+                lastProbeElapsed = clock.elapsedMillis() - PROBE_INTERVAL_MS
+            }
+        }
+    }
+
     /** Full service/process restart: begin believing Vidi is reachable. */
     fun resetToMonitored() {
         synchronized(lock) {
@@ -375,6 +413,13 @@ internal class DnsCircuitBreaker(
     fun currentState(): State = state
 
     private fun recordEligibleFailureLocked(reason: FailOpenEligibleReason) {
+        if (!validatedInternetAvailable()) {
+            // Offline/unvalidated/captive-portal/VPN-only connectivity can
+            // produce DoH failures that say nothing about Vidi DoH health.
+            // Never let them accumulate toward degradation.
+            resetFailureSequenceLocked()
+            return
+        }
         val now = clock.elapsedMillis()
         // Use the sequence count rather than a zero timestamp as the
         // uninitialized marker: a valid monotonic test clock may start at 0.

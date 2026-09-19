@@ -59,6 +59,13 @@ internal fun shouldShowMonitoringAction(
     vpnConnected: Boolean,
 ): Boolean = isEnrolled && !vpnConnected
 
+/**
+ * DNS protection is unhealthy exactly when the server-derived dns_status is
+ * degraded. The top badge uses the same input, so a "Degraded protection"
+ * badge can never coexist with an all-green protection list.
+ */
+internal fun dnsProtectionDegraded(dnsStatus: String?): Boolean = dnsStatus == "degraded"
+
 @Composable
 fun StatusScreen(onNavigateToEnroll: () -> Unit) {
     val context = LocalContext.current
@@ -341,6 +348,20 @@ fun StatusScreen(onNavigateToEnroll: () -> Unit) {
                         ProtectionCheckRow(
                             label = stringResource(R.string.protection_vpn),
                             healthy = vpnConnected,
+                        )
+                        // DNS protection is a distinct check from System
+                        // Private DNS below: red exactly when the server
+                        // derived dns_status is degraded, so the top badge
+                        // ("Degraded protection") can never contradict every
+                        // visible row.
+                        ProtectionCheckRow(
+                            label = stringResource(R.string.protection_dns),
+                            healthy = !dnsProtectionDegraded(dnsStatus),
+                            detail = if (dnsProtectionDegraded(dnsStatus)) {
+                                stringResource(R.string.dns_protection_degraded_detail)
+                            } else {
+                                stringResource(R.string.dns_protection_monitored_detail)
+                            },
                         )
                         AlwaysOnVpnSetup()
                         ProtectionCheckRow(
