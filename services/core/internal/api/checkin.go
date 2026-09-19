@@ -281,6 +281,15 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("checkin: VPN recovery request unavailable", "device_id", deviceID, "err", err)
 		}
 	}
+	if req.ProtectionHealth != nil {
+		// The durable teacher DNS retry travels on the authenticated check-in;
+		// old clients ignore the unknown field and simply let it expire.
+		if pending, err := pendingDNSRetry(r.Context(), deviceID, now); err == nil && pending != nil {
+			data["dns_retry_request"] = pending
+		} else if err != nil {
+			slog.Warn("checkin: DNS retry request unavailable", "device_id", deviceID, "err", err)
+		}
+	}
 	if policy, policyErr := appBlockPolicyForDevice(r.Context(), deviceID); policyErr == nil {
 		data["app_block_policy"] = policy
 	} else {

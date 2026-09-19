@@ -115,6 +115,21 @@ class VidiVpnService : VpnService() {
             !it.lifecycle.serviceStopped && !it.finalStopRequested
         } == true
 
+        internal fun isDnsControllerRunning(): Boolean = activeService?.let {
+            it.dnsControllerStarted && !it.lifecycle.serviceStopped && !it.finalStopRequested
+        } == true
+
+        /**
+         * Forces an immediate Vidi DoH probe on the running DNS controller.
+         * Returns the typed probe result, or null when no controller is
+         * running; this deliberately does not restart the VPN, because a
+         * teacher DNS retry must not change tunnel lifecycle.
+         */
+        internal suspend fun forceImmediateDnsProbe(): ForcedDnsProbeResult? {
+            val service = activeService?.takeIf { isDnsControllerRunning() } ?: return null
+            return service.dnsFailOpenController.forceProbeNow()
+        }
+
         internal fun verifyAlwaysOn() {
             val service = activeService ?: return
             if (Build.VERSION.SDK_INT < 29 || !service.lifecycle.isTunnelActive) return
@@ -346,6 +361,11 @@ class VidiVpnService : VpnService() {
     private val connectivityManagerForController by lazy {
         getSystemService(ConnectivityManager::class.java)
     }
+    private val underlyingNetworkTracker by lazy {
+        UnderlyingNetworkTracker(connectivityManagerForController)
+    }
+    @Volatile
+    private var dnsControllerStarted = false
     private val dnsFailOpenController: DnsFailOpenController by lazy {
         val dnsFallbackResolver =
             AndroidRawDnsFallbackResolver(
@@ -359,8 +379,11 @@ class VidiVpnService : VpnService() {
                 transportReset = { ApiClient.dnsDoHClient.connectionPool.evictAll() },
             ),
             fallbackResolver = dnsFallbackResolver,
-            networkProvider = UnderlyingNetworkTracker(connectivityManagerForController),
-            breaker = DnsCircuitBreaker(MonotonicClock { SystemClock.elapsedRealtime() }),
+            networkProvider = underlyingNetworkTracker,
+            breaker = DnsCircuitBreaker(
+                MonotonicClock { SystemClock.elapsedRealtime() },
+                validatedInternetAvailable = underlyingNetworkTracker::hasValidatedPhysicalInternet,
+            ),
             scope = scope,
             onProtectionChanged = { controller ->
                 updateDnsProtectionState(controller.currentProtection())
@@ -368,6 +391,7 @@ class VidiVpnService : VpnService() {
             },
             localIdentityPresent = { cachedDeviceId != null },
             onFullStop = { dnsFallbackResolver.close() },
+            validatedInternetAvailable = underlyingNetworkTracker::hasValidatedPhysicalInternet,
         )
     }
 
@@ -380,14 +404,22 @@ class VidiVpnService : VpnService() {
                 return
             }
             dnsFailOpenController.onNetworkChange()
+            dnsFailOpenController.refreshValidatedInternet()
             val now = SystemClock.elapsedRealtime()
             if (now - lastRecoveryCheckinAt < NETWORK_CHECKIN_DEBOUNCE_MS) return
             lastRecoveryCheckinAt = now
             HeartbeatWorker.triggerNow(applicationContext)
         }
 
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            // Validation can appear or disappear on the current network
+            // without an available/lost transition; react to that edge.
+            dnsFailOpenController.refreshValidatedInternet()
+        }
+
         override fun onLost(network: Network) {
             dnsFailOpenController.onNetworkChange()
+            dnsFailOpenController.refreshValidatedInternet()
         }
     }
 
@@ -454,6 +486,7 @@ class VidiVpnService : VpnService() {
         }
 
         dnsFailOpenController.start()
+        dnsControllerStarted = true
         updateDnsProtectionState(dnsFailOpenController.currentProtection())
 
         // START_STICKY/system Always-on must revalidate identity and authorized stops too.
@@ -925,6 +958,7 @@ class VidiVpnService : VpnService() {
     private fun stopVpn() {
         stopTunnel()
         unregisterBrowserPackageReceiver()
+        dnsControllerStarted = false
         dnsFailOpenController.stop()
         lifecycle.stopService()
         scope.cancel()

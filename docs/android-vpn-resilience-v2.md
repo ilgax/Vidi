@@ -16,12 +16,33 @@ The local operational history is capped at **32 events and 32 interruptions**. I
 
 ## DNS degradation and recovery
 
-The DNS circuit breaker is separate from tunnel restart. Five consecutive
-eligible DoH infrastructure failures within fifteen seconds can enter degraded
-mode. Eligible failures include transport/timeouts, HTTP 408/5xx and malformed
-DoH responses. Valid DNS answers, including blocked/NXDOMAIN responses, do not
-open the circuit. HTTP 429 and other non-408 4xx responses never authorize
-fallback; missing identity or an authorization failure disables it.
+**"DNS degraded" means Vidi DoH repeatedly failed while Android had a
+validated, non-VPN (physical) Internet connection.** The DNS circuit breaker is
+separate from tunnel restart. Five consecutive eligible DoH infrastructure
+failures within fifteen seconds can enter degraded mode. Eligible failures
+include transport/timeouts, HTTP 408/5xx and malformed DoH responses. Valid DNS
+answers, including blocked/NXDOMAIN responses, do not open the circuit. HTTP
+429 and other non-408 4xx responses never authorize fallback; missing identity
+or an authorization failure disables it.
+
+Eligible failures only count toward the threshold while a validated,
+non-VPN network is available. The check is deliberately separate from fallback
+network selection, which still accepts unvalidated captive-portal networks:
+
+- If the device is offline, on an unvalidated/captive-portal network, or only
+  Vidi's own VPN reports Internet, the current failure sequence resets and the
+  failure does not count. Offline connectivity can no longer degrade DNS
+  protection.
+- Losing validation while MONITORED resets the partial sequence. Restoring
+  validation starts a clean sequence and forces an immediate DoH probe instead
+  of waiting for the 30-second cadence.
+- Losing validation while already DEGRADED keeps the circuit DEGRADED with its
+  emergency fallback; connectivity loss never marks protection healthy.
+- A restored validated connection plus a successful forced probe recovers
+  toward MONITORED through the existing state machine (a successful probe
+  enters RECOVERING and one immediate confirmation probe completes recovery).
+  A failed probe remains DEGRADED. The device is never briefly marked healthy
+  before the retry finishes.
 
 Degraded mode uses the current usable, non-VPN underlying network's resolver
 and reports `dns_protection=degraded` with bounded reason/duration telemetry.
@@ -30,6 +51,12 @@ can remain active, so an active VPN alone does not prove monitored DNS.
 Thirty-second probes and a successful recovery trial restore monitored DoH;
 idle recovery also requires successive successful probes. A network change
 re-arms probing but never marks protection healthy by itself.
+
+The Android status screen exposes a dedicated **DNS protection** row
+(`Monitored DNS active` / `Emergency fallback active`) driven by the same
+server-derived `dns_status` as the top badge, so a "Degraded protection" badge
+can never coexist with an all-green protection list. System Private DNS remains
+a separate check.
 
 ## Authenticated teacher request lifecycle
 
@@ -41,9 +68,44 @@ re-arms probing but never marks protection healthy by itself.
 6. Healthy devices report `already_running` without teardown. `succeeded` and `already_running` require an active Vidi tunnel observed at report time. A service-start or push result is never success. A bounded delivery worker retries receipt/results; it does not reconnect VPNs. Heartbeats can also upload the persisted result.
 7. Server transactions enforce device binding, expiry, monotonic receipt and terminal-result idempotency. Requested, received and final events enter the existing activity audit trail, without internal retry spam. `GET` returns the most recent 20 requests. Per-device request storage retains at most 100; normal audit retention follows existing policy. Expiry is reconciled on request creation, authenticated command fetch/report and teacher status reads, including offline-device reads.
 
+## Teacher DNS retry
+
+When a teacher sees `DNS: Degraded` on an Android device, the dashboard offers
+**Retry DNS check**. It reuses the VPN recovery durable-command philosophy and
+never treats push delivery as recovery:
+
+1. `POST /api/teacher/devices/{id}/dns-retry` checks teacher ownership and that
+   the device is Android with currently server-derived degraded DNS. A
+   transaction locks the device, enforces one pending request, a **60-second
+   cooldown** and a **5-minute expiry**, and records the requester. A
+   non-degraded or non-Android device returns 409.
+2. A best-effort high-priority, five-minute-TTL nudge carrying only
+   `action=dns_retry_checkin` wakes the device. It contains no request ID,
+   identity, or credentials, and a delivered push is never reported as success.
+3. The signed-device check-in response carries `dns_retry_request`. Old clients
+   ignore the unknown field and remain compatible; the request simply expires.
+4. Android durably records the request and runs a bounded check worker. If the
+   VPN/DNS controller is running it forces an immediate DoH probe (never
+   restarting the VPN); otherwise the request stays pending for a later
+   authenticated check-in. The retry always performs a real DoH request even
+   when the local breaker is already MONITORED, and the result is derived from
+   that probe outcome: a fail-closed rejection (non-408 4xx or missing
+   identity) disables emergency fallback and is reported as the distinct
+   `check_failed` result, never `recovered` and never `still_degraded`
+   (the breaker was intentionally taken out of degraded mode). Results are
+   reported with the same HMAC device-token verification at
+   `POST /api/mdm/checkin/dns-retry` using `received`, `checking`,
+   `recovered`, `still_degraded`, or `check_failed`. An offline device is
+   represented truthfully as still pending/waiting and cannot be marked
+   recovered by a push.
+5. Server transactions enforce device binding, expiry, monotonic receipt and
+   terminal-result idempotency. Requested/received/final events enter the
+   activity trail. `GET` returns the most recent 20 requests and reconciles
+   expiry, including for offline devices.
+
 ## Deployment before tablet testing
 
-- Deploy matching **Admin**, **Core**, and **dashboard/proxy** release builds through the [production deployment script](production-deployment.md), which enforces Admin migrations and MDM initialization before Core startup. Core appends the named transactional startup migration `android_vpn_resilience_20260909`: `vpn_recovery_requests` and its pending-request/history indexes. VPN incidents use the existing Alerts v2 schema and indexes. Existing Alembic migrations must already be current; this feature introduces no separate Alembic step. Restarting Core applies the new migration once. Do not mark migration applied manually.
+- Deploy matching **Admin**, **Core**, and **dashboard/proxy** release builds through the [production deployment script](production-deployment.md), which enforces Admin migrations and MDM initialization before Core startup. Core appends the named transactional startup migrations `android_vpn_resilience_20260909` (`vpn_recovery_requests` and its pending-request/history indexes) and `android_dns_retry_20260919` (`dns_retry_requests`, its pending-request/history indexes, and the terminal `check_failed` result). VPN incidents use the existing Alerts v2 schema and indexes. Existing Alembic migrations must already be current; this feature introduces no separate Alembic step. Restarting Core applies the new migrations once. Do not mark migrations applied manually.
 - Old Android clients remain compatible. Restart VPN becomes available after the new Android build's first authenticated protection-health check-in. Confirm the diagnostics report capability **2**, the expected app version/code and build ID.
 - Use an APK signed with the certificate of the installed app, and a production/test server URL reachable by the tablet. A local debug APK defaults to `10.0.2.2` and cannot replace a production-signed install. Installing a test build does not change the server's minimum-version policy.
 - Ensure the device can receive notifications and FCM is configured. Normal-priority delivery can be delayed by Doze/offline conditions; foreground check-in remains a supported path.
@@ -78,6 +140,6 @@ For every failure capture the developer diagnostics, request ID, requested/recei
 
 ## Automated verification
 
-Run from module roots: `go test ./...`, `go vet ./...`, `golangci-lint run ./...`; `VIDI_TEST_POSTGRES_URL=... go test -tags=integration ./internal/api -run 'TestVPN(RecoveryPostgresLifecycle|ResilienceIncidentsPostgres)' -count=1`; Admin `pytest tests`, Ruff and mypy checks; dashboard `npm run build`; Android `./gradlew testDebugUnitTest lintDebug assembleDebug`. The PostgreSQL test creates/drops its own random schema, runs the exact migration twice, and exercises concurrent clicks, signed results, cross-device rejection, expiry, cooldown and incident deduplication/resolution.
+Run from module roots: `go test ./...`, `go vet ./...`, `golangci-lint run ./...`; `VIDI_TEST_POSTGRES_URL=... go test -tags=integration ./internal/api -run 'Test(VPN(RecoveryPostgresLifecycle|ResilienceIncidentsPostgres)|DNSRetryPostgresLifecycle)' -count=1`; Admin `pytest tests`, Ruff and mypy checks; dashboard `npm run build`; Android `./gradlew testDebugUnitTest lintDebug assembleDebug`. The PostgreSQL tests create/drop their own random schema, run the exact migrations twice, and exercise concurrent clicks, signed results, cross-device rejection, expiry, cooldown, offline-pending requests and incident deduplication/resolution.
 
 Platform references: [VpnService observation/preparation APIs](https://developer.android.com/reference/android/net/VpnService), [background foreground-service restrictions](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start), [VPN lifecycle and Always-on](https://developer.android.com/develop/connectivity/vpn), [Firebase priority, notification visibility and callback limits](https://firebase.google.com/docs/cloud-messaging/android-message-priority).

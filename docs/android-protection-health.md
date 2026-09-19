@@ -47,6 +47,16 @@ recent server-generated report time. Check the applicable health signals:
 8. Notification Access allowed when required for notification suppression
 9. DNS protection monitored, rather than emergency fallback
 
+The DNS protection row shows **Monitored DNS active** in the healthy state and
+**Emergency fallback active** in the degraded state. It is driven by the same
+server-derived `dns_status` as the top badge, so a "Degraded protection" badge
+always comes with a red DNS row. System Private DNS remains a separate check
+because it validates a different Android setting. "DNS degraded" specifically
+means Vidi DoH repeatedly failed while Android had a validated non-VPN
+Internet connection; missing/unvalidated connectivity never degrades DNS
+protection. Teachers can send **Retry DNS check** from the dashboard for
+Android devices that currently show degraded DNS.
+
 VPN diagnostics also report Always-on/lockdown observations, monitoring
 expectation and recovery state. Always-on is recommended, not required to start
 monitoring. Unknown or stale observations do not prove it was disabled. Use the

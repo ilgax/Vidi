@@ -305,6 +305,12 @@ async def transfer_student(
             {"now": now, "student": student_id, "source": source_id},
         )
         await session.execute(
+            text("""UPDATE dns_retry_requests SET status='expired',completed_at=:now
+            WHERE device_id IN (SELECT id FROM devices WHERE student_id=:student)
+            AND requested_by=:source AND completed_at IS NULL"""),
+            {"now": now, "student": student_id, "source": source_id},
+        )
+        await session.execute(
             text("""UPDATE app_access_requests SET responsible_teacher_id=:destination,
             status=CASE WHEN status='pending' THEN 'cancelled' ELSE status END,
             resolved_at=CASE WHEN status='pending' THEN :now ELSE resolved_at END

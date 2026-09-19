@@ -85,6 +85,30 @@ async def test_transfer_migration_retains_audit_on_downgrade_and_reupgrade(
     )
 
 
+async def test_transfer_expires_pending_dns_retry_requests(lifecycle_db):
+    session, _, _ = lifecycle_db
+    dev, source, student, device = await seed(session)
+    target = await destination(session)
+    await session.execute(
+        text(
+            """INSERT INTO dns_retry_requests(id,device_id,requested_by,status,requested_at,expires_at)
+            VALUES(:id,:device,:teacher,'requested',now(),now()+interval '5 minutes')"""
+        ),
+        {"id": uuid.uuid4(), "device": device.id, "teacher": source.id},
+    )
+    await session.commit()
+    await transfer_student(
+        session, dev, student.id, source.id, target.id, uuid.uuid4()
+    )
+    assert (
+        await session.execute(
+            text(
+                "SELECT status FROM dns_retry_requests WHERE completed_at IS NOT NULL"
+            )
+        )
+    ).scalar_one() == "expired"
+
+
 async def destination(session):
     teacher = User(
         id=uuid.uuid4(),

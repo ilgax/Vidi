@@ -33,6 +33,14 @@ internal interface UnderlyingNetworkProvider {
     fun onNetworkChanged()
     fun currentUnderlyingNetwork(): UnderlyingNetworkHandle?
     fun isValidUnderlying(handle: UnderlyingNetworkHandle): Boolean
+
+    /**
+     * Whether a validated PHYSICAL (non-VPN) network currently provides
+     * Internet access. This is deliberately separate from fallback network
+     * eligibility, which intentionally accepts unvalidated captive-portal
+     * networks.
+     */
+    fun hasValidatedPhysicalInternet(): Boolean
 }
 
 /**
@@ -64,6 +72,18 @@ internal class UnderlyingNetworkTracker(
          */
         internal fun isUsableUnderlying(hasInternet: Boolean, isVpn: Boolean): Boolean =
             hasInternet && !isVpn
+
+        /**
+         * Pure proof-of-Internet rule for DNS degradation eligibility. A
+         * network only proves Internet access when Android validated it and
+         * it is not a VPN, so Vidi's own tunnel can never qualify (and
+         * duplicate itself) as proof of connectivity.
+         */
+        internal fun isValidatedPhysicalInternet(
+            hasInternet: Boolean,
+            isValidated: Boolean,
+            isVpn: Boolean,
+        ): Boolean = hasInternet && isValidated && !isVpn
     }
 
     private val lock = Any()
@@ -132,6 +152,32 @@ internal class UnderlyingNetworkTracker(
             hasInternet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
             isVpn = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
         )
+
+    private fun isPhysicalInternet(capabilities: NetworkCapabilities): Boolean =
+        isValidatedPhysicalInternet(
+            hasInternet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+            isValidated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+            isVpn = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+        )
+
+    /**
+     * Scans all currently registered networks for a validated, non-VPN
+     * network. It intentionally does not reuse the cached fallback network:
+     * while Vidi's VPN is the default network, the active network is a VPN
+     * and the physical network is only visible through allNetworks().
+     */
+    override fun hasValidatedPhysicalInternet(): Boolean {
+        connectivityManager.activeNetwork?.let { active ->
+            connectivityManager.getNetworkCapabilities(active)?.let { capabilities ->
+                if (isPhysicalInternet(capabilities)) return true
+            }
+        }
+        for (network in connectivityManager.allNetworks) {
+            val capabilities = connectivityManager.getNetworkCapabilities(network) ?: continue
+            if (isPhysicalInternet(capabilities)) return true
+        }
+        return false
+    }
 
     /**
      * Returns the current usable underlying network, re-validating that the

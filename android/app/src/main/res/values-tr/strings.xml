@@ -93,6 +93,9 @@
     <string name="vpn_required">İzleme için VPN onayı gereklidir.</string>
     <string name="protection_health_title">Koruma durumu</string>
     <string name="protection_vpn">İzleme VPN’i</string>
+    <string name="protection_dns">DNS koruması</string>
+    <string name="dns_protection_monitored_detail">İzlenen DNS etkin</string>
+    <string name="dns_protection_degraded_detail">Acil durum yedeği etkin</string>
     <string name="protection_device_admin">Cihaz Yöneticisi</string>
     <string name="protection_notifications">Bildirimler</string>
     <string name="protection_notification_blocking">Bildirim engelleme</string>

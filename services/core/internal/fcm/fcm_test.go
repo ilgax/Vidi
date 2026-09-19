@@ -200,6 +200,30 @@ func TestOrdinaryCheckinNudgeIsContentFreeNormalPriorityAndExpiring(t *testing.T
 	}
 }
 
+func TestTeacherDNSRetryNudgePriorityAndContent(t *testing.T) {
+	old := sendCommandMessage
+	t.Cleanup(func() { sendCommandMessage = old })
+	sendCommandMessage = func(_ context.Context, msg *messaging.Message) (string, error) {
+		if msg.Android.Priority != "high" || len(msg.Data) != 1 ||
+			msg.Data["action"] != "dns_retry_checkin" || msg.Notification != nil ||
+			msg.Android.TTL == nil || msg.Android.TTL.Seconds() != 300 {
+			t.Fatalf("invalid DNS retry nudge: %+v", msg)
+		}
+		return "delivered", nil
+	}
+	if err := SendDNSRetryNudge(context.Background(), "device"); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(SendDNSRetryNudge(context.Background(), ""), ErrCommandTokenMissing) {
+		t.Fatal("missing token accepted")
+	}
+	sentErr := errors.New("delivery rejected")
+	sendCommandMessage = func(context.Context, *messaging.Message) (string, error) { return "", sentErr }
+	if !errors.Is(SendDNSRetryNudge(context.Background(), "device"), sentErr) {
+		t.Fatal("provider error lost")
+	}
+}
+
 func TestTeacherVPNRecoveryNudgePriorityAndContent(t *testing.T) {
 	old := sendCommandMessage
 	t.Cleanup(func() { sendCommandMessage = old })

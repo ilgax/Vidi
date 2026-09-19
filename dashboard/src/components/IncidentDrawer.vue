@@ -12,6 +12,7 @@
         <div class="drawer-actions">
           <RouterLink v-if="detail.incident.access_request_id" class="btn-primary" :to="{ path: '/blocks', query: { tab: 'requests', request: detail.incident.access_request_id } }">{{ $t('access.title') }}</RouterLink>
           <VpnRecoveryPanel v-if="!system && canRecover(detail.incident)" :device-id="detail.incident.device_id!" compact prominent />
+          <DnsRetryPanel v-if="!system && canRetryDns(detail.incident)" :device-id="detail.incident.device_id!" :degraded="true" compact prominent />
           <button v-if="!detail.incident.acknowledged" class="btn-secondary" :disabled="busy" @click="acknowledge">{{ $t('incidents.acknowledge') }}</button>
         </div>
       </header>
@@ -191,7 +192,7 @@ import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useWsStore } from '../stores/ws'
 import type { IncidentDetail } from '../incidents'
-import { canRecover } from '../incidentPresentation'
+import { canRecover, canRetryDns } from '../incidentPresentation'
 import { useIncidentPresentation } from '../composables/useIncidentPresentation'
 import UiDialog from './UiDialog.vue'
 import UiIcon from './UiIcon.vue'
@@ -199,6 +200,7 @@ import RunnerDiskEvidence from './RunnerDiskEvidence.vue'
 import BackgroundWorkEvidence from './BackgroundWorkEvidence.vue'
 import OperationsHealthEvidence from './OperationsHealthEvidence.vue'
 import VpnRecoveryPanel from './VpnRecoveryPanel.vue'
+import DnsRetryPanel from './DnsRetryPanel.vue'
 const props = defineProps<{ incidentId: string; system?: boolean }>()
 const emit = defineEmits<{ close: []; updated: [] }>()
 const { t } = useI18n(), ws = useWsStore()

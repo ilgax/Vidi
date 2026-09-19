@@ -19,7 +19,12 @@ def include_object(
                 )
             )
             or str(table.name)
-            in {"vpn_recovery_requests", "ios_native_clients", "device_blackbox_events"}
+            in {
+                "vpn_recovery_requests",
+                "dns_retry_requests",
+                "ios_native_clients",
+                "device_blackbox_events",
+            }
             or (
                 str(table.name) == "devices"
                 and kind == "column"

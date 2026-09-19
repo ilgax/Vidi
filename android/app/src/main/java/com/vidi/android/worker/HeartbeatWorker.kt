@@ -81,6 +81,7 @@ class HeartbeatWorker(
 
         VidiVpnService.reconcile(applicationContext, "heartbeat")
         VpnRecoveryCommands.upload(applicationContext)
+        DnsRetryCommands.resume(applicationContext)
 
         return try {
             val pushToken = deviceStore.pushTokenFlow.first()
@@ -155,6 +156,10 @@ class HeartbeatWorker(
                     }
                     data?.vpn_recovery_request?.let { request ->
                         VpnRecoveryCommands.accept(applicationContext, request, data.server_time, deviceId,
+                            fetchedSinceMs = checkinStartedAt)
+                    }
+                    data?.dns_retry_request?.let { request ->
+                        DnsRetryCommands.accept(applicationContext, request, data.server_time, deviceId,
                             fetchedSinceMs = checkinStartedAt)
                     }
                     data?.screen_time_request?.let { request ->

@@ -226,6 +226,22 @@ func SendCheckinNudge(ctx context.Context, token string) error {
 	return err
 }
 
+// SendDNSRetryNudge is reserved for an explicit teacher DNS retry request.
+// The marker contains no request ID or command; Android fetches the durable
+// request through the authenticated check-in. Push delivery never counts as
+// recovery.
+func SendDNSRetryNudge(ctx context.Context, token string) error {
+	if token == "" {
+		return ErrCommandTokenMissing
+	}
+	message := commandMessage(token, map[string]string{"action": "dns_retry_checkin"})
+	ttl := 5 * time.Minute
+	message.Android.TTL = &ttl
+	message.Android.CollapseKey = "dns_retry_checkin"
+	_, err := sendCommandMessage(ctx, message)
+	return err
+}
+
 // SendVPNRecoveryNudge is reserved for an explicit teacher request. The marker
 // contains no request ID or command. Android renders a local notification and
 // fetches authenticated state before using the delivered high-priority window.

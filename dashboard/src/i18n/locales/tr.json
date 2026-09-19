@@ -1851,6 +1851,28 @@
       "possible_vpn_conflict": "Olası VPN çakışması"
     }
   },
+  "dns_retry": {
+    "title": "Android DNS koruması",
+    "degraded": "Vidi DNS kullanılamıyor — acil durum yedeği etkin",
+    "retry": "DNS kontrolünü tekrarla",
+    "activity": "DNS kontrolü geçmişi",
+    "requested_at": "Öğretmen DNS kontrolü istedi · {time}",
+    "received_at": "Cihaz isteği aldı · {time}",
+    "load_failed": "DNS kontrol durumu yüklenemedi. Yenileyip tekrar deneyin.",
+    "request_failed": "DNS kontrolü istenemedi. Tekrar deneyin.",
+    "not_degraded": "DNS koruması artık düşük değil",
+    "cooldown": "DNS kontrol istekleri arasında 60 saniye bekleyin.",
+    "states": {
+      "requested": "İstendi",
+      "waiting_for_device": "Cihaz bekleniyor",
+      "received": "Cihaz isteği aldı",
+      "checking": "Kontrol ediliyor",
+      "recovered": "Kurtarıldı",
+      "still_degraded": "Hâlâ düşük",
+      "check_failed": "Kontrol başarısız",
+      "expired": "Süresi doldu"
+    }
+  },
   "refinement": {
     "actions_for": "{name} için işlemler",
     "alert_controls": "Uyarı kontrolleri",
