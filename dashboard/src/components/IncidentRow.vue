@@ -8,6 +8,7 @@
     </div>
     <div class="incident-actions">
       <VpnRecoveryPanel v-if="!system && canRecover(incident)" :device-id="incident.device_id!" compact prominent />
+      <DnsRetryPanel v-if="!system && canRetryDns(incident)" :device-id="incident.device_id!" :degraded="true" compact prominent />
       <OverflowMenu :label="$t('refinement.actions_for', { name: title(incident.type) })" :items="[{ id: 'details', label: $t('incidents.details') }, ...(!incident.acknowledged ? [{ id: 'acknowledge', label: $t('incidents.acknowledge'), disabled: busy }] : [])]" @select="action => action === 'acknowledge' ? $emit('acknowledge') : $emit('open')" />
     </div>
   </article>
@@ -15,10 +16,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Incident } from '../incidents'
-import { canRecover } from '../incidentPresentation'
+import { canRecover, canRetryDns } from '../incidentPresentation'
 import { useIncidentPresentation } from '../composables/useIncidentPresentation'
 import OverflowMenu from './OverflowMenu.vue'
 import VpnRecoveryPanel from './VpnRecoveryPanel.vue'
+import DnsRetryPanel from './DnsRetryPanel.vue'
 const props = defineProps<{ incident: Incident; system?: boolean; busy?: boolean }>()
 defineEmits<{ open: []; acknowledge: [] }>()
 const { title, age } = useIncidentPresentation(computed(() => !!props.system))

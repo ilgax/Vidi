@@ -31,6 +31,7 @@ private class FailOnUseDoh : VidiDoHGateway {
 /** Fake provider with a swappable network handle. */
 private class FakeProvider(
     private var handle: UnderlyingNetworkHandle?,
+    var validatedInternet: Boolean = true,
 ) : UnderlyingNetworkProvider {
     fun setHandle(new: UnderlyingNetworkHandle?) { handle = new }
     override fun start() {}
@@ -38,6 +39,7 @@ private class FakeProvider(
     override fun onNetworkChanged() {}
     override fun currentUnderlyingNetwork(): UnderlyingNetworkHandle? = handle
     override fun isValidUnderlying(handle: UnderlyingNetworkHandle): Boolean = true
+    override fun hasValidatedPhysicalInternet(): Boolean = validatedInternet
 }
 
 private class FakeHandle(override val displayName: String) : UnderlyingNetworkHandle
@@ -72,6 +74,64 @@ class UnderlyingNetworkSelectionTest {
         // Captive portals still attach INTERNET; VALIDATED is not required so
         // portal DNS keeps working.
         assertTrue(UnderlyingNetworkTracker.isUsableUnderlying(hasInternet = true, isVpn = false))
+    }
+
+    // ── Validated physical Internet (separate DNS degradation rule) ─────────
+
+    @Test
+    fun validatedNonVpnNetworkProvesInternet() {
+        assertTrue(
+            UnderlyingNetworkTracker.isValidatedPhysicalInternet(
+                hasInternet = true,
+                isValidated = true,
+                isVpn = false,
+            ),
+        )
+    }
+
+    @Test
+    fun unvalidatedOrInternetLessNetworkNeverProvesInternet() {
+        assertFalse(
+            UnderlyingNetworkTracker.isValidatedPhysicalInternet(
+                hasInternet = true,
+                isValidated = false,
+                isVpn = false,
+            ),
+        )
+        assertFalse(
+            UnderlyingNetworkTracker.isValidatedPhysicalInternet(
+                hasInternet = false,
+                isValidated = true,
+                isVpn = false,
+            ),
+        )
+    }
+
+    @Test
+    fun vpnIsNeverProofOfPhysicalInternet() {
+        // Vidi's own VPN may report INTERNET + VALIDATED; it must never make
+        // DoH failures count toward DNS degradation.
+        assertFalse(
+            UnderlyingNetworkTracker.isValidatedPhysicalInternet(
+                hasInternet = true,
+                isValidated = true,
+                isVpn = true,
+            ),
+        )
+    }
+
+    @Test
+    fun fallbackEligibilityIsUnchangedByValidationRule() {
+        // Captive-portal fallback intentionally remains usable without
+        // VALIDATED; only the degradation-threshold rule requires it.
+        assertTrue(UnderlyingNetworkTracker.isUsableUnderlying(hasInternet = true, isVpn = false))
+        assertFalse(
+            UnderlyingNetworkTracker.isValidatedPhysicalInternet(
+                hasInternet = true,
+                isValidated = false,
+                isVpn = false,
+            ),
+        )
     }
 
     // ── Fallback routing behavior through fakes ─────────────────────────────

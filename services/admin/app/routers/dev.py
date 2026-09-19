@@ -284,7 +284,19 @@ def _activity_from_http(event: AuditEvent) -> ActivityItem:
     description: str
     activity_type = "audit"
 
-    if event.action.startswith("teacher.vpn_restart."):
+    if event.action.startswith("teacher.dns_retry."):
+        result = event.action.removeprefix("teacher.dns_retry.")
+        descriptions = {
+            "requested": "Teacher requested DNS retry",
+            "received": "Device received DNS retry request",
+            "checking": "Device checking DNS protection",
+            "recovered": "DNS protection recovered",
+            "still_degraded": "DNS protection still degraded",
+            "expired": "DNS retry request expired while waiting for device",
+        }
+        activity_type = "dns_retry_" + result
+        description = descriptions.get(result, "DNS retry status updated")
+    elif event.action.startswith("teacher.vpn_restart."):
         result = event.action.removeprefix("teacher.vpn_restart.")
         descriptions = {
             "requested": "Teacher requested VPN restart",
@@ -303,6 +315,11 @@ def _activity_from_http(event: AuditEvent) -> ActivityItem:
         activity_type, description = (
             "vpn_restart_action",
             "Requested VPN recovery status",
+        )
+    elif path.endswith("/dns-retry"):
+        activity_type, description = (
+            "dns_retry_action",
+            "Requested DNS retry status",
         )
     elif path == "/api/teacher/students" and method == "POST":
         activity_type, description = "student_created", "Created a student"
@@ -682,6 +699,7 @@ async def get_teacher_activity(
             or_(
                 AuditEvent.action.like("teacher.http.%"),
                 AuditEvent.action.like("teacher.vpn_restart.%"),
+                AuditEvent.action.like("teacher.dns_retry.%"),
             ),
         )
         .order_by(AuditEvent.created_at.desc())

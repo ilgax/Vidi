@@ -43,7 +43,7 @@ NanoMDM schema and its separate database connection.
 | `devices`, inline device push credentials | Student FK cascade. Core identity/dev-mode caches are invalidated first; unavailable Core cleanup fails with 503 before commit. |
 | `enrollment_tokens`, `schedules`, `block_rules`, `category_policies`, `app_block_rules` | Audited user/device FK cascades delete owned capabilities and policy rows. |
 | `student_groups`, `student_group_members` | Teacher/student/group FK cascades. |
-| `screen_time_requests`, `screen_time_entries`, `vpn_recovery_requests` | Requester/device/request FK cascades. |
+| `screen_time_requests`, `screen_time_entries`, `vpn_recovery_requests`, `dns_retry_requests` | Requester/device/request FK cascades. Pending DNS retries are expired on student transfer. |
 | `user_fcm_tokens`, `passkey_credentials` | User FK cascades. JWT sessions require an existing active user and matching auth version. |
 | `passkey_challenges` | Explicit deletion of `reg:{user_id}` entries; anonymous authentication challenges have no account owner and expire after five minutes. |
 | `dns_logs`, `browsing_activities`, `app_block_attempts`, `alerts`, `android_user_switch_events` | Device FK cascades. |

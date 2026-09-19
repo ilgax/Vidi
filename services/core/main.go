@@ -194,6 +194,7 @@ func main() {
 		r.Post("/api/mdm/app-access", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDeviceCreateAccess))
 		r.Get("/api/mdm/app-access", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDeviceAccessState))
 		r.Post("/api/mdm/checkin/vpn-recovery", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleVPNRecoveryReport))
+		r.Post("/api/mdm/checkin/dns-retry", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDNSRetryReport))
 		r.Post("/api/mdm/checkin/devmode", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDevMode))
 		r.Post("/api/mdm/devportal/passphrase", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDevPortalPassphrase))
 		r.Post("/api/mdm/devportal/auth", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDevPortalAuth))
@@ -248,6 +249,8 @@ func main() {
 		r.Post("/api/teacher/devices/{id}/screen-time/requests", api.HandleTeacherCreateScreenTimeRequest)
 		r.Post("/api/teacher/devices/{id}/vpn-recovery", api.HandleTeacherCreateVPNRecovery)
 		r.Get("/api/teacher/devices/{id}/vpn-recovery", api.HandleTeacherGetVPNRecovery)
+		r.Post("/api/teacher/devices/{id}/dns-retry", api.HandleTeacherCreateDNSRetry)
+		r.Get("/api/teacher/devices/{id}/dns-retry", api.HandleTeacherGetDNSRetry)
 		r.Get("/api/teacher/devices/{id}/user-switches", api.HandleTeacherGetUserSwitches)
 
 		// Block rules

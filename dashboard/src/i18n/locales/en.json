@@ -1851,6 +1851,28 @@
       "possible_vpn_conflict": "Possible VPN conflict"
     }
   },
+  "dns_retry": {
+    "title": "Android DNS protection",
+    "degraded": "Vidi DNS unavailable — emergency fallback active",
+    "retry": "Retry DNS check",
+    "activity": "DNS retry activity",
+    "requested_at": "Teacher requested DNS check · {time}",
+    "received_at": "Device received request · {time}",
+    "load_failed": "Could not load DNS retry status. Refresh to retry.",
+    "request_failed": "Could not request a DNS check. Try again.",
+    "not_degraded": "DNS protection is no longer degraded",
+    "cooldown": "Wait 60 seconds between DNS check requests.",
+    "states": {
+      "requested": "Requested",
+      "waiting_for_device": "Waiting for device",
+      "received": "Device received request",
+      "checking": "Checking DNS protection",
+      "recovered": "Recovered",
+      "still_degraded": "Still degraded",
+      "check_failed": "Check failed",
+      "expired": "Expired"
+    }
+  },
   "refinement": {
     "actions_for": "Actions for {name}",
     "alert_controls": "Alert controls",
