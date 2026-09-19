@@ -198,6 +198,15 @@ class AndroidPackagingContractTest {
         assertTrue(listener.contains("onListenerConnected"))
         assertTrue(listener.contains("onListenerDisconnected"))
         assertTrue(listener.contains("MediaSessionCollector"))
+        // Checkpoint cadence is transition-driven, never an idle timer.
+        assertTrue(collector.contains("MediaCheckpointCadence"))
+        val startBody = collector.substringAfter("fun start()").substringBefore("fun stop()")
+        assertFalse(startBody.contains("SessionEvent.Checkpoint"))
+        // Session identity never relies on hash uniqueness.
+        assertFalse(collector.contains("sessionToken.hashCode()"))
+        assertTrue(collector.contains("MediaSessionIdentityIndex"))
+        // A fresh enrollment resyncs live sessions instead of leaking earlier media.
+        assertTrue(collector.contains("resyncActiveSessions"))
         // No media package is special-cased.
         assertFalse(collector.contains("com.spotify"))
         assertFalse(collector.contains("youtube"))

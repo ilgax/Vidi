@@ -491,12 +491,18 @@ class MediaActivityStateMachineTest {
         timeline.advance(12_000)
         machine.close("s1")
         // Tail still points at Usseewa, so it survives even after upload.
-        machine.markUploaded(listOf(machine.activities().single().client_activity_id))
+        val spotify = machine.activities().single()
+        machine.markUploaded(spotify.intervals.map { it.client_interval_id })
         assertTrue(machine.activities().isNotEmpty())
 
         machine.play("s2", "com.google.android.youtube", "Video A")
         timeline.advance(12_000)
         machine.close("s2")
+        machine.markUploaded(
+            machine.activities()
+                .filter { it.title == "Video A" }
+                .flatMap { activity -> activity.intervals.map { it.client_interval_id } },
+        )
         // Youtube is now the tail; the already-acked Spotify item can go.
         assertTrue(machine.activities().none { it.title == "Usseewa" })
         timeline.advance(1_000)
@@ -504,6 +510,72 @@ class MediaActivityStateMachineTest {
         timeline.advance(12_000)
         machine.close("s3")
         assertEquals(1, machine.activities().count { it.title == "Usseewa" })
+    }
+
+    @Test
+    fun `forward wall clock jump does not fabricate playback time`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa")
+        val startedWall = timeline.wall
+        timeline.elapsed += 60_000
+        timeline.wall += 6 * 60 * 60 * 1000L
+        machine.close("s1")
+
+        val interval = machine.activities().single().intervals.single()
+        assertEquals(60_000L, machine.activities().single().observed_playing_ms)
+        assertEquals(60_000L, interval.played_ms)
+        assertEquals(startedWall + 60_000L, interval.ended_at_ms)
+        assertEquals(interval.played_ms, interval.ended_at_ms - interval.started_at_ms)
+    }
+
+    @Test
+    fun `backward wall clock jump does not remove or create playback time`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa")
+        val startedWall = timeline.wall
+        timeline.elapsed += 60_000
+        timeline.wall -= 6 * 60 * 60 * 1000L
+        machine.close("s1")
+
+        val interval = machine.activities().single().intervals.single()
+        assertEquals(60_000L, machine.activities().single().observed_playing_ms)
+        assertEquals(60_000L, interval.played_ms)
+        assertEquals(startedWall + 60_000L, interval.ended_at_ms)
+        assertEquals(interval.played_ms, interval.ended_at_ms - interval.started_at_ms)
+    }
+
+    @Test
+    fun `repeated pause resume keeps every interval locally without a count cap`() {
+        val machine = newMachine()
+        repeat(200) { index ->
+            machine.play("s$index", "com.spotify.music", "Usseewa")
+            timeline.advance(11_000)
+            machine.close("s$index")
+            timeline.advance(1_000)
+        }
+
+        val activity = machine.activities().single()
+        assertEquals(200, activity.intervals.size)
+        assertEquals(200L * 11_000L, activity.observed_playing_ms)
+        assertTrue(activity.intervals.all { !it.uploaded })
+    }
+
+    @Test
+    fun `unacknowledged intervals beyond the request chunk size are never dropped`() {
+        val machine = newMachine()
+        repeat(MEDIA_ACTIVITY_MAX_INTERVALS_PER_REQUEST + 25) { index ->
+            machine.play("s$index", "com.spotify.music", "Usseewa")
+            timeline.advance(11_000)
+            machine.close("s$index")
+            timeline.advance(1_000)
+        }
+
+        val activity = machine.activities().single()
+        assertEquals(MEDIA_ACTIVITY_MAX_INTERVALS_PER_REQUEST + 25, activity.intervals.size)
+        assertEquals(
+            MEDIA_ACTIVITY_MAX_INTERVALS_PER_REQUEST + 25,
+            activity.intervals.map { it.client_interval_id }.toSet().size,
+        )
     }
 
     @Test

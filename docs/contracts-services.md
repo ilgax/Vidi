@@ -266,3 +266,7 @@ M2: Ingest is batched and idempotent by client activity and interval id; repeate
 M3: Stored `observed_playing_ms` is recomputed from interval data instead of trusting the client aggregate; timeline playback durations, overall Media Time and per-app totals clip intervals to the selected range, and overall Media Time is the union of overlapping intervals so simultaneous sessions are never counted twice.
 
 M4: Media Activity follows the existing 30-day activity retention at interval level; expired intervals are removed, parent activities are recomputed from the remaining intervals, and parents without retained intervals are deleted.
+
+M5: Media interval ingestion validates client ordering, a one-second span slack and a 24-hour maximum continuous interval, then normalizes each stored interval's effective span to the monotonic `played_ms` (`started_at + played_ms`, 1 ms floor) so wall-clock changes cannot fabricate or remove Media Time and `observed_playing_ms` agrees with the interval union it is recomputed from.
+
+M6: Teacher Media Activity summary clips every interval to the selected half-open range before aggregation; per-app totals group by the stable package name and use the most recent non-package display label, so one package produces one total even when its label changes.

@@ -19,10 +19,18 @@ per-app allowlist. `MediaSessionCollector` (see
 4. subscribes to active-session changes;
 5. registers and unregisters callbacks as controllers appear and disappear.
 
-Every controller is keyed by its `MediaSession.Token`, so multiple sessions can
-coexist, including multiple sessions from the same package. There is no
+Every controller is keyed by an internal, collision-safe identity derived from
+`MediaSession.Token` equality (`MediaSessionIdentityIndex`); hash codes are never
+used, so two distinct active tokens can never be conflated. Multiple sessions
+can coexist, including multiple sessions from the same package. There is no
 hardcoded media package allowlist or denylist and no YouTube/Spotify special
 case.
+
+Recording is gated on enrollment. Without a device identity the collector
+still observes callbacks cheaply but nothing is recorded or persisted, so media
+played while unenrolled can never enter the outbox. Authoritative unenrollment
+clears the durable outbox, and a fresh enrollment resyncs currently active
+sessions so observation restarts from that new enrollment point only.
 
 `onListenerDisconnected` and service teardown stop the collector without
 touching notification suppression behavior, which remains the only other
@@ -35,6 +43,15 @@ stopped, connecting, skipping, error, none and every other non-PLAYING state do
 not. Observed elapsed time uses monotonic `SystemClock.elapsedRealtime()`
 deltas; media position changes and playback speed never change Media Time, and
 persisted start/end timestamps are normal UTC instants.
+
+Monotonic duration is authoritative for the persisted representation: a
+continuous PLAYING interval's effective wall-clock span is always
+`started_at + played_ms` (with a 1 ms floor). Core normalizes incoming intervals
+to the same invariant after validating client ordering and a bounded maximum
+interval. A wall-clock jump forward during playback therefore cannot fabricate
+Media Time, a jump backward cannot remove it, ranges still clip correctly, and
+`observed_playing_ms` always agrees with the interval union. A real continuous
+PLAYING interval longer than 24 hours is rejected as implausible.
 
 ## Metadata
 
@@ -86,19 +103,34 @@ intervals, so the sum of app totals may exceed overall Media Time.
 
 The collector writes a durable outbox stored in a dedicated DataStore snapshot.
 The machine persists the merge tail, finalized activities with their intervals,
-and an approximately 30-second checkpoint of active playback. A process death
+and a checkpoint of active playback. The checkpoint cadence is event-driven: it
+runs only while at least one session is PLAYING, with one cadence shared by all
+simultaneous sessions, and stops when the last session stops, so an idle device
+never schedules a timer or periodically writes DataStore. A process death
 recovers only through the last checkpoint, so the worst case is a small
 undercount around the checkpoint, never fabricated hours. If the same
 back-to-back package/title qualifies after restart, the new interval continues
 the recovered logical activity.
 
+Unsynced valid telemetry is never discarded by a count limit. The local store
+has no activity-count cap: records leave only when they are sub-threshold,
+fully acknowledged and unable to merge again (non-tail), or past the normal
+30-day activity retention. An offline device therefore keeps every uploadable
+activity across process restarts and long offline periods.
+
 Uploads run through WorkManager with a connected-network constraint, a short
-debounce, and exponential backoff; callbacks never perform network I/O. Batches
-carry stable client-generated activity and interval ids. Offline playback keeps
-original timestamps and syncs when connectivity returns; server-side upserts
-ignore duplicate ids, so retries and duplicate batches never create duplicate
-rows. Media Activity upload failure never blocks or degrades device networking.
-Local unsynced data is pruned with the same 30-day activity horizon.
+debounce, and exponential backoff; callbacks never perform network I/O. A single
+activity may hold any number of intervals; each request carries at most the
+shared per-activity limit of 400 intervals (matching Core's
+`mediaActivityMaxIntervals`) and a subset that fits the 256 KiB telemetry body
+budget. Remaining intervals stay queued and are sent in later requests. Batches
+are acknowledged per interval id, so an activity is only treated as uploaded
+once every interval has been acknowledged; the client never truncates unsent
+intervals and then acknowledges the whole activity. Batches carry stable
+client-generated activity and interval ids. Offline playback keeps original
+timestamps and syncs when connectivity returns; server-side upserts ignore
+duplicate ids, so retries and duplicate batches never create duplicate rows.
+Media Activity upload failure never blocks or degrades device networking.
 
 ## Server and dashboard
 
@@ -107,9 +139,13 @@ Core exposes `POST /api/mdm/checkin/media-activity` for authenticated devices
 student and teacher ownership from the device row). Admin exposes
 `GET /api/teacher/media-activities` with `device_id`/`student_id`, `since`/
 `until`, `limit`, and a chronological cursor. The response contains the
-timeline items, union-of-interval overall Media Time, and per-app totals; items
-crossing a range boundary are clipped. Retention runs in Core's existing hourly
-cleanup loop at interval level.
+timeline items, union-of-interval overall Media Time, and per-app totals; both
+timeline items and summary intervals are clipped to the selected range, so an
+interval that crosses a boundary contributes only its intersection. Per-app
+totals group by the stable package name, using the most recent non-package
+display label, so one package produces exactly one total even if its label
+changes. Retention runs in Core's existing hourly cleanup loop at interval
+level.
 
 The student Activity tab gains an `All | Web | Media` category control and a
 `Today | 7 Days | 30 Days` range control. The Media view shows the compact total

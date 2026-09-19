@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
+import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.util.Log
@@ -12,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -35,15 +37,19 @@ class MediaSessionCollector(
     private val mediaSessionManager =
         appContext.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
     private val labelCache = mutableMapOf<String, String>()
+    private val identityIndex = MediaSessionIdentityIndex<MediaSession.Token>()
     private val bindings = mutableMapOf<String, ControllerBinding>()
     private val lastMetadata = mutableMapOf<String, MediaMetadataFields>()
     private val lastPlaybackState = mutableMapOf<String, Int>()
+    private val checkpointCadence = MediaCheckpointCadence()
     private var eventChannel = Channel<SessionEvent>(Channel.UNLIMITED)
     private var consumerJob: Job? = null
     private var checkpointJob: Job? = null
+    private var enrollmentJob: Job? = null
     private var started = false
 
     private data class ControllerBinding(
+        val token: MediaSession.Token,
         val controller: MediaController,
         val callback: MediaController.Callback,
     )
@@ -100,10 +106,15 @@ class MediaSessionCollector(
             Log.w(TAG, "MediaSession listener registration failed", it)
         }
         onActiveSessionsChanged(getActiveSessions(manager))
-        checkpointJob = scope.launch {
-            while (isActive) {
-                delay(checkpointIntervalMs)
-                eventChannel.trySend(SessionEvent.Checkpoint)
+        // Checkpointing follows real PLAYING transitions; an idle collector
+        // never schedules a timer and never periodically writes DataStore.
+        // A fresh enrollment resyncs live sessions so observation restarts
+        // from the new enrollment point without leaking earlier media.
+        enrollmentJob = scope.launch {
+            var wasEnrolled = true
+            runtime.enrollment.collect { enrolled ->
+                if (enrolled && !wasEnrolled) resyncActiveSessions()
+                wasEnrolled = enrolled
             }
         }
     }
@@ -113,6 +124,9 @@ class MediaSessionCollector(
         started = false
         checkpointJob?.cancel()
         checkpointJob = null
+        checkpointCadence.reset()
+        enrollmentJob?.cancel()
+        enrollmentJob = null
         runCatching {
             mediaSessionManager?.removeOnActiveSessionsChangedListener(sessionsChangedListener)
         }
@@ -121,6 +135,7 @@ class MediaSessionCollector(
         }
         lastMetadata.clear()
         lastPlaybackState.clear()
+        identityIndex.clear()
         eventChannel.close()
         consumerJob = null
     }
@@ -161,7 +176,7 @@ class MediaSessionCollector(
                 reInspect(key, controller)
                 continue
             }
-            bindController(key, controller)
+            bindController(key, controller.sessionToken, controller)
         }
         for (key in bindings.keys.toList()) {
             if (key !in seen) {
@@ -171,7 +186,7 @@ class MediaSessionCollector(
         }
     }
 
-    private fun bindController(key: String, controller: MediaController) {
+    private fun bindController(key: String, token: MediaSession.Token, controller: MediaController) {
         val packageName = controller.packageName ?: return
         val callback = object : MediaController.Callback() {
             override fun onPlaybackStateChanged(state: PlaybackState?) {
@@ -189,11 +204,14 @@ class MediaSessionCollector(
         }
         runCatching { controller.registerCallback(callback) }
             .onFailure { Log.w(TAG, "MediaSession callback registration failed", it) }
-        bindings[key] = ControllerBinding(controller, callback)
+        bindings[key] = ControllerBinding(token, controller, callback)
         val metadata = mediaMetadataFields(controller.metadata)
         lastMetadata[key] = metadata
         val stateCode = controller.playbackState?.state ?: PlaybackState.STATE_NONE
         lastPlaybackState[key] = stateCode
+        updateCheckpointCadence(
+            checkpointCadence.onSessionPlaying(key, stateCode == PlaybackState.STATE_PLAYING),
+        )
         Log.d(TAG, "controller discovered key=$key package=$packageName")
         eventChannel.trySend(
             SessionEvent.Added(
@@ -234,6 +252,7 @@ class MediaSessionCollector(
     private fun dispatchState(key: String, stateCode: Int) {
         lastPlaybackState[key] = stateCode
         val playing = stateCode == PlaybackState.STATE_PLAYING
+        updateCheckpointCadence(checkpointCadence.onSessionPlaying(key, playing))
         Log.d(TAG, "playback ${if (playing) "started" else "stopped"} key=$key state=$stateCode")
         eventChannel.trySend(
             SessionEvent.Playback(
@@ -262,6 +281,8 @@ class MediaSessionCollector(
         val binding = bindings.remove(key) ?: return
         lastMetadata.remove(key)
         lastPlaybackState.remove(key)
+        identityIndex.release(key)
+        updateCheckpointCadence(checkpointCadence.onSessionRemoved(key))
         runCatching { binding.controller.unregisterCallback(binding.callback) }
         eventChannel.trySend(SessionEvent.Removed(key))
     }
@@ -272,11 +293,56 @@ class MediaSessionCollector(
             .getOrDefault(emptyList())
 
     private fun sessionKeyFor(controller: MediaController): String {
-        bindings.entries.firstOrNull {
-            it.value.controller.sessionToken == controller.sessionToken
-        }?.let { return it.key }
-        val packageName = controller.packageName ?: "unknown"
-        return "$packageName#${controller.sessionToken.hashCode()}"
+        val token = controller.sessionToken
+        identityIndex.keyFor(token)?.let { return it }
+        return identityIndex.allocate(token)
+    }
+
+    // Re-establishes live sessions after enrollment, restarting observation
+    // from this point without depending on a future state callback.
+    private fun resyncActiveSessions() {
+        if (!started) return
+        for ((key, binding) in bindings) {
+            val packageName = binding.controller.packageName ?: continue
+            val metadata = mediaMetadataFields(binding.controller.metadata)
+            lastMetadata[key] = metadata
+            val stateCode = binding.controller.playbackState?.state ?: PlaybackState.STATE_NONE
+            lastPlaybackState[key] = stateCode
+            updateCheckpointCadence(
+                checkpointCadence.onSessionPlaying(key, stateCode == PlaybackState.STATE_PLAYING),
+            )
+            eventChannel.trySend(
+                SessionEvent.Added(
+                    key = key,
+                    packageName = packageName,
+                    appName = appLabel(packageName),
+                    metadata = metadata,
+                    playing = stateCode == PlaybackState.STATE_PLAYING,
+                ),
+            )
+        }
+    }
+
+    private fun updateCheckpointCadence(action: MediaCheckpointCadenceAction) {
+        when (action) {
+            MediaCheckpointCadenceAction.START -> {
+                if (started && checkpointJob == null) {
+                    checkpointJob = scope.launch {
+                        while (isActive) {
+                            delay(checkpointIntervalMs)
+                            eventChannel.trySend(SessionEvent.Checkpoint)
+                        }
+                    }
+                }
+            }
+
+            MediaCheckpointCadenceAction.STOP -> {
+                checkpointJob?.cancel()
+                checkpointJob = null
+            }
+
+            MediaCheckpointCadenceAction.NONE -> Unit
+        }
     }
 
     private fun appLabel(packageName: String): String = labelCache.getOrPut(packageName) {

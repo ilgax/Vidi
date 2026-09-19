@@ -63,7 +63,7 @@ class MediaMetadataPolicyTest {
             ),
         )
 
-        val body = record.toWireBody()
+        val body = record.toWireBody(record.intervals)
 
         assertEquals("2023-11-14T22:13:20Z", body.first_started_at)
         assertEquals("2023-11-14T22:13:32Z", body.last_ended_at)
@@ -74,31 +74,115 @@ class MediaMetadataPolicyTest {
     @Test
     fun `payload policy bounds batch size`() {
         val records = (1..30).map { index ->
-            MediaActivityRecord(
-                client_activity_id = "a$index",
-                package_name = "com.example.app",
-                app_name = "App",
+            activity(
+                id = "a$index",
                 title = "Track $index",
-                first_started_at_ms = 1_700_000_000_000L + index,
-                last_ended_at_ms = 1_700_000_012_000L + index,
-                observed_playing_ms = 12_000L,
-                intervals = listOf(
-                    MediaActivityIntervalRecord(
-                        client_interval_id = "i$index",
-                        started_at_ms = 1_700_000_000_000L + index,
-                        ended_at_ms = 1_700_000_012_000L + index,
-                        played_ms = 12_000L,
-                        end_reason = "paused",
-                    ),
-                ),
+                intervals = listOf(interval("i$index")),
             )
         }
 
         val fitted = MediaActivityPayloadPolicy.fit(records)
 
         assertEquals(MEDIA_ACTIVITY_UPLOAD_BATCH_SIZE, fitted.size)
-        assertTrue(fitted.all { it is MediaActivityRecord })
+        assertEquals(1, fitted.first().intervals.size)
     }
+
+    @Test
+    fun `maximum supported activity fits one request within the body budget`() {
+        // The client/server interval limit must agree, and one full chunk of
+        // bounded metadata must fit below the 256 KiB telemetry body budget so
+        // the client never has to truncate unsent intervals.
+        assertEquals(400, MEDIA_ACTIVITY_MAX_INTERVALS_PER_REQUEST)
+        val intervals = (0 until MEDIA_ACTIVITY_MAX_INTERVALS_PER_REQUEST).map { index ->
+            interval(
+                id = "interval-$index",
+                startedAtMs = 1_700_000_000_000L + index * 12_000L,
+            )
+        }
+        val record = activity(
+            id = "a1",
+            packageName = "😀".repeat(256),
+            appName = "😀".repeat(256),
+            title = "😀".repeat(256),
+            creator = "😀".repeat(256),
+            subtitle = "😀".repeat(256),
+            intervals = intervals,
+        )
+
+        val chunks = MediaActivityPayloadPolicy.fit(listOf(record))
+
+        assertEquals(1, chunks.size)
+        assertEquals(MEDIA_ACTIVITY_MAX_INTERVALS_PER_REQUEST, chunks.single().intervals.size)
+        assertTrue(MediaActivityPayloadPolicy.encodedSize(chunks) <= MediaActivityPayloadPolicy.MAX_BODY_BYTES)
+    }
+
+    @Test
+    fun `intervals beyond the per-request limit are chunked not dropped`() {
+        val intervals = (0 until MEDIA_ACTIVITY_MAX_INTERVALS_PER_REQUEST + 25).map { index ->
+            interval(
+                id = "interval-$index",
+                startedAtMs = 1_700_000_000_000L + index * 12_000L,
+            )
+        }
+        val record = activity(id = "a1", intervals = intervals)
+
+        val chunks = MediaActivityPayloadPolicy.fit(listOf(record))
+
+        assertEquals(1, chunks.size)
+        assertEquals(MEDIA_ACTIVITY_MAX_INTERVALS_PER_REQUEST, chunks.single().intervals.size)
+        // Remaining intervals stay local and are sent by the next request.
+        val sent = chunks.single().intervals.map { it.client_interval_id }.toSet()
+        val unsent = intervals.filterNot { it.client_interval_id in sent }
+        assertEquals(25, unsent.size)
+        assertTrue(unsent.all { !it.uploaded })
+    }
+
+    @Test
+    fun `acknowledged intervals are excluded from later chunks`() {
+        val intervals = (0 until 5).map { index -> interval("interval-$index") }
+        val record = activity(id = "a1", intervals = intervals)
+        val acknowledged = setOf("interval-0", "interval-1", "interval-2")
+        val runtimeRecord = record.copy(
+            intervals = intervals.map { if (it.client_interval_id in acknowledged) it.copy(uploaded = true) else it },
+        )
+
+        val chunks = MediaActivityPayloadPolicy.fit(listOf(runtimeRecord))
+
+        assertEquals(2, chunks.single().intervals.size)
+        assertTrue(chunks.single().intervals.none { it.uploaded })
+    }
+
+    private fun activity(
+        id: String,
+        packageName: String = "com.example.app",
+        appName: String = "App",
+        title: String = "Track",
+        creator: String? = null,
+        subtitle: String? = null,
+        intervals: List<MediaActivityIntervalRecord> = emptyList(),
+    ) = MediaActivityRecord(
+        client_activity_id = id,
+        package_name = packageName,
+        app_name = appName,
+        title = title,
+        creator = creator,
+        subtitle = subtitle,
+        first_started_at_ms = intervals.minOfOrNull { it.started_at_ms } ?: 1_700_000_000_000L,
+        last_ended_at_ms = intervals.maxOfOrNull { it.ended_at_ms } ?: 1_700_000_012_000L,
+        observed_playing_ms = intervals.sumOf { it.played_ms },
+        intervals = intervals,
+    )
+
+    private fun interval(
+        id: String,
+        startedAtMs: Long = 1_700_000_000_000L,
+    ) = MediaActivityIntervalRecord(
+        client_interval_id = id,
+        started_at_ms = startedAtMs,
+        ended_at_ms = startedAtMs + 12_000L,
+        played_ms = 12_000L,
+        end_reason = "paused",
+    )
 
     private fun MediaActivityBody.albumOrArtworkFieldIfAny(): Any? {
         // The wire model deliberately has no album/artwork fields.

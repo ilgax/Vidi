@@ -13,13 +13,17 @@ import (
 )
 
 const (
-	mediaActivityRetention         = 30 * 24 * time.Hour
-	mediaActivityBodyLimit         = 256 * 1024
-	mediaActivityMaxActivities     = 50
+	mediaActivityRetention     = 30 * 24 * time.Hour
+	mediaActivityBodyLimit     = 256 * 1024
+	mediaActivityMaxActivities = 50
+	// Per-request interval cap. Must match Android's
+	// MEDIA_ACTIVITY_MAX_INTERVALS_PER_REQUEST; the client chunks longer
+	// logical activities across requests instead of truncating them.
 	mediaActivityMaxIntervals      = 400
 	mediaActivityMaxRunes          = 256
 	mediaActivityFutureSkew        = 5 * time.Minute
 	mediaActivityMaxDurationMS     = int64(30 * 24 * 60 * 60 * 1000)
+	mediaActivityMaxIntervalMS     = int64(24 * 60 * 60 * 1000)
 	mediaActivityIntervalSlackMS   = int64(1000)
 	mediaActivityMaxEndReasonRunes = 32
 )
@@ -263,10 +267,10 @@ func normalizeMediaInterval(
 	if !startedAt.Before(endedAt) {
 		return normalizedMediaInterval{}, false
 	}
-	if startedAt.Before(mediaActivityEarliest) || endedAt.After(now.Add(mediaActivityFutureSkew)) {
+	if startedAt.Before(mediaActivityEarliest) {
 		return normalizedMediaInterval{}, false
 	}
-	if input.PlayedMS < 0 {
+	if input.PlayedMS < 0 || input.PlayedMS > mediaActivityMaxIntervalMS {
 		return normalizedMediaInterval{}, false
 	}
 	maxPlayedMS := endedAt.Sub(startedAt).Milliseconds() + mediaActivityIntervalSlackMS
@@ -277,10 +281,17 @@ func normalizeMediaInterval(
 	if !validMediaActivityEndReason(endReason) {
 		return normalizedMediaInterval{}, false
 	}
+	// Monotonic PLAYING duration is authoritative. The effective span always
+	// matches played_ms so a wall-clock jump can neither fabricate nor remove
+	// Media Time, while the interval still clips against wall-clock ranges.
+	effectiveEndedAt := startedAt.Add(time.Duration(max(input.PlayedMS, 1)) * time.Millisecond)
+	if effectiveEndedAt.After(now.Add(mediaActivityFutureSkew)) {
+		return normalizedMediaInterval{}, false
+	}
 	return normalizedMediaInterval{
 		ID:        intervalID,
 		StartedAt: startedAt,
-		EndedAt:   endedAt,
+		EndedAt:   effectiveEndedAt,
 		PlayedMS:  input.PlayedMS,
 		EndReason: endReason,
 	}, true

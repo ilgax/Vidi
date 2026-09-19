@@ -363,3 +363,89 @@ func TestMediaActivityPostgresRemovedDeviceNotFound(t *testing.T) {
 		t.Fatalf("removed device status = %d, want 404", w.Code)
 	}
 }
+
+func TestMediaActivityPostgresNormalizesWallClockJump(t *testing.T) {
+	dsn := os.Getenv("VIDI_TEST_POSTGRES_URL")
+	if dsn == "" {
+		t.Skip("VIDI_TEST_POSTGRES_URL is not set")
+	}
+	ctx := context.Background()
+	admin, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	schema := "media_activity_clock_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE") }()
+	config, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, mediaActivityPostgresSchema); err != nil {
+		t.Fatal(err)
+	}
+	previousPool := db.Pool
+	db.Pool = pool
+	defer func() { db.Pool = previousPool }()
+
+	student, device := uuid.New(), uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO devices VALUES ($1,$2,'android',NULL)`, device, student); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SECRET_KEY", "media-activity-integration-secret")
+	token := security.GenerateDeviceToken(device.String(), "media-activity-integration-secret")
+	now := time.Now().UTC()
+	started := now.Add(-30 * time.Minute)
+	input := mediaActivityInput{
+		ClientActivityID:  uuid.NewString(),
+		PackageName:       "com.spotify.music",
+		AppName:           "Spotify",
+		Title:             ptr("Usseewa"),
+		ObservedPlayingMS: 999_999, // Must never be trusted over intervals.
+		Intervals: []mediaActivityIntervalInput{
+			{
+				ClientIntervalID: uuid.NewString(),
+				// The client wall clock jumped forward during playback; the
+				// monotonic played duration is authoritative.
+				StartedAt: started,
+				EndedAt:   started.Add(20 * time.Minute),
+				PlayedMS:  60_000,
+				EndReason: "paused",
+			},
+		},
+	}
+	body, err := json.Marshal(mediaActivityCheckinRequest{Activities: []mediaActivityInput{input}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", "/api/mdm/checkin/media-activity", bytes.NewReader(body))
+	r.Header.Set("X-Device-ID", token)
+	w := httptest.NewRecorder()
+	HandleMediaActivityCheckin(w, r)
+	if w.Code != 200 {
+		t.Fatalf("batch status = %d body=%s", w.Code, w.Body.String())
+	}
+
+	var playedMS, spanMS, observedMS int64
+	if err := pool.QueryRow(ctx, `SELECT i.played_ms,
+        (EXTRACT(EPOCH FROM (i.ended_at - i.started_at)) * 1000)::bigint,
+        a.observed_playing_ms
+        FROM media_activity_intervals i
+        JOIN media_activities a ON a.id = i.media_activity_id
+        WHERE a.client_activity_id = $1`, input.ClientActivityID,
+	).Scan(&playedMS, &spanMS, &observedMS); err != nil {
+		t.Fatal(err)
+	}
+	if playedMS != 60_000 || spanMS != 60_000 || observedMS != 60_000 {
+		t.Fatalf("played=%d span=%d observed=%d, want 60000/60000/60000", playedMS, spanMS, observedMS)
+	}
+}

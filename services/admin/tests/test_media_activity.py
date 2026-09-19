@@ -166,6 +166,53 @@ class TestMediaAggregation:
             ("com.google.android.youtube", "YouTube", 4 * 60 * 1000),
         ]
 
+    def test_app_totals_use_package_identity_for_one_label_per_package(self):
+        start = datetime(2026, 9, 20, 20, 0, tzinfo=UTC)
+        rows = [
+            (
+                "com.spotify.music",
+                "Spotify",
+                start,
+                start + timedelta(minutes=5),
+            ),
+            (
+                "com.spotify.music",
+                "com.spotify.music",
+                start + timedelta(minutes=10),
+                start + timedelta(minutes=15),
+            ),
+            (
+                "com.spotify.music",
+                "Spotify Beta",
+                start + timedelta(minutes=20),
+                start + timedelta(minutes=25),
+            ),
+        ]
+
+        total, apps = app_totals(rows)
+
+        assert total == 15 * 60 * 1000
+        assert apps == [("com.spotify.music", "Spotify Beta", 15 * 60 * 1000)]
+
+    def test_app_totals_clip_before_union(self):
+        range_start = datetime(2026, 9, 20, 20, 0, tzinfo=UTC)
+        range_end = datetime(2026, 9, 20, 21, 0, tzinfo=UTC)
+        rows = []
+        for started_at, ended_at in [
+            (range_start - timedelta(minutes=10), range_start + timedelta(minutes=10)),
+            (range_end - timedelta(minutes=10), range_end + timedelta(minutes=20)),
+            (range_start - timedelta(hours=1), range_end + timedelta(hours=1)),
+        ]:
+            clipped = clip_interval(started_at, ended_at, range_start, range_end)
+            assert clipped is not None
+            rows.append(("com.example.app", "App", clipped[0], clipped[1]))
+
+        total, apps = app_totals(rows)
+
+        # All three clipped intervals cover the whole selected hour exactly once.
+        assert total == 60 * 60 * 1000
+        assert apps == [("com.example.app", "App", 60 * 60 * 1000)]
+
 
 # ── Query endpoint ────────────────────────────────────────────────────────
 
@@ -324,7 +371,13 @@ class TestMediaActivityEndpoint:
             side_effect=[scalar_result([]), row_result(summary_rows)]
         )
 
-        response = client.get("/api/teacher/media-activities")
+        response = client.get(
+            "/api/teacher/media-activities",
+            params={
+                "since": (start - timedelta(hours=1)).isoformat(),
+                "until": (start + timedelta(hours=1)).isoformat(),
+            },
+        )
 
         summary = response.json()["data"]["summary"]
         assert summary["total_playing_ms"] == 10 * 60 * 1000
@@ -334,6 +387,81 @@ class TestMediaActivityEndpoint:
                 "package_name": "com.google.android.youtube",
                 "app_name": "YouTube",
                 "playing_ms": 240_000,
+            },
+        ]
+
+    def test_summary_clips_intervals_crossing_range_boundaries(
+        self, client, mock_session, teacher_id
+    ):
+        teacher = make_user(teacher_id, "dev")
+        set_auth_override(client, mock_session, teacher)
+        range_start = datetime(2026, 9, 20, 0, 0, tzinfo=UTC)
+        range_end = datetime(2026, 9, 20, 1, 0, tzinfo=UTC)
+        summary_rows = [
+            # Crosses the start boundary: only 00:00-00:10 counts.
+            (
+                "com.spotify.music",
+                "Spotify",
+                range_start - timedelta(minutes=10),
+                range_start + timedelta(minutes=10),
+            ),
+            # Crosses the end boundary: only 00:50-01:00 counts.
+            (
+                "com.google.android.youtube",
+                "YouTube",
+                range_end - timedelta(minutes=10),
+                range_end + timedelta(minutes=20),
+            ),
+            # Crosses both boundaries: the whole hour counts once.
+            (
+                "com.example.app",
+                "App",
+                range_start - timedelta(hours=1),
+                range_end + timedelta(hours=1),
+            ),
+            # Simultaneous Spotify session overlapping the first clip.
+            (
+                "com.spotify.music",
+                "Spotify",
+                range_start - timedelta(minutes=5),
+                range_start + timedelta(minutes=5),
+            ),
+            # Simultaneous YouTube session inside the range.
+            (
+                "com.google.android.youtube",
+                "YouTube",
+                range_start,
+                range_start + timedelta(minutes=5),
+            ),
+        ]
+        mock_session.execute = AsyncMock(
+            side_effect=[scalar_result([]), row_result(summary_rows)]
+        )
+
+        response = client.get(
+            "/api/teacher/media-activities",
+            params={
+                "since": range_start.isoformat(),
+                "until": range_end.isoformat(),
+            },
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        summary = response.json()["data"]["summary"]
+        # The both-boundary row clips to the whole hour; the union never
+        # double-counts the overlapping Spotify/YouTube sessions.
+        assert summary["total_playing_ms"] == 60 * 60 * 1000
+        assert summary["apps"] == [
+            {"package_name": "com.example.app", "app_name": "App", "playing_ms": 60 * 60 * 1000},
+            {
+                "package_name": "com.google.android.youtube",
+                "app_name": "YouTube",
+                "playing_ms": 15 * 60 * 1000,
+            },
+            {
+                "package_name": "com.spotify.music",
+                "app_name": "Spotify",
+                "playing_ms": 10 * 60 * 1000,
             },
         ]
 

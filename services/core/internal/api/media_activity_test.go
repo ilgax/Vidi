@@ -95,11 +95,19 @@ func TestClassifyMediaActivitiesDropsInvalidIntervals(t *testing.T) {
 	cases := map[string]func(*mediaActivityIntervalInput){
 		"malformed interval id": func(in *mediaActivityIntervalInput) { in.ClientIntervalID = "x" },
 		"reversed interval":     func(in *mediaActivityIntervalInput) { in.EndedAt = in.StartedAt },
-		"future interval":       func(in *mediaActivityIntervalInput) { in.EndedAt = now.Add(time.Hour) },
-		"negative played":       func(in *mediaActivityIntervalInput) { in.PlayedMS = -1 },
-		"played beyond span":    func(in *mediaActivityIntervalInput) { in.PlayedMS = 120_000 },
-		"invalid end reason":    func(in *mediaActivityIntervalInput) { in.EndReason = "Paused!" },
-		"empty end reason":      func(in *mediaActivityIntervalInput) { in.EndReason = "" },
+		"future interval": func(in *mediaActivityIntervalInput) {
+			in.StartedAt = now.Add(time.Hour)
+			in.EndedAt = now.Add(2 * time.Hour)
+		},
+		"negative played":    func(in *mediaActivityIntervalInput) { in.PlayedMS = -1 },
+		"played beyond span": func(in *mediaActivityIntervalInput) { in.PlayedMS = 120_000 },
+		"played beyond max interval": func(in *mediaActivityIntervalInput) {
+			in.StartedAt = now.Add(-48 * time.Hour)
+			in.EndedAt = now
+			in.PlayedMS = mediaActivityMaxIntervalMS + 1
+		},
+		"invalid end reason": func(in *mediaActivityIntervalInput) { in.EndReason = "Paused!" },
+		"empty end reason":   func(in *mediaActivityIntervalInput) { in.EndReason = "" },
 	}
 	for name, mutate := range cases {
 		input := mediaTestInput(now)
@@ -123,6 +131,68 @@ func TestClassifyMediaActivitiesDropsInvalidIntervals(t *testing.T) {
 	valid, _ := classifyMediaActivities([]mediaActivityInput{input}, now)
 	if len(valid) != 1 || len(valid[0].Intervals) != 1 {
 		t.Fatalf("partial interval validation = %+v", valid)
+	}
+}
+
+func TestMediaActivityIntervalLimitMatchesClientContract(t *testing.T) {
+	// Must match Android's MEDIA_ACTIVITY_MAX_INTERVALS_PER_REQUEST; the client
+	// chunks longer logical activities instead of truncating them.
+	if mediaActivityMaxIntervals != 400 {
+		t.Fatalf("mediaActivityMaxIntervals = %d, want 400", mediaActivityMaxIntervals)
+	}
+}
+
+func TestNormalizeMediaIntervalUsesMonotonicPlayedDuration(t *testing.T) {
+	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
+	startedAt := now.Add(-30 * time.Minute)
+
+	// A wall-clock jump forward during playback must not stretch the stored
+	// span: the interval's effective end is start + monotonic played_ms.
+	forward := mediaActivityIntervalInput{
+		ClientIntervalID: uuid.NewString(),
+		StartedAt:        startedAt,
+		EndedAt:          startedAt.Add(30 * time.Minute),
+		PlayedMS:         60_000,
+		EndReason:        "paused",
+	}
+	interval, ok := normalizeMediaInterval(forward, now)
+	if !ok {
+		t.Fatal("forward clock jump interval was rejected")
+	}
+	if !interval.EndedAt.Equal(startedAt.Add(time.Minute)) {
+		t.Fatalf("effective end = %s, want %s", interval.EndedAt, startedAt.Add(time.Minute))
+	}
+	if interval.EndedAt.Sub(interval.StartedAt).Milliseconds() != interval.PlayedMS {
+		t.Fatalf(
+			"span %d does not match played %d",
+			interval.EndedAt.Sub(interval.StartedAt).Milliseconds(),
+			interval.PlayedMS,
+		)
+	}
+
+	// A small wall-clock drift inside the validation slack still normalizes to
+	// the monotonic duration.
+	drift := forward
+	drift.EndedAt = startedAt.Add(61 * time.Second)
+	interval, ok = normalizeMediaInterval(drift, now)
+	if !ok {
+		t.Fatal("drift interval was rejected")
+	}
+	if interval.EndedAt.Sub(interval.StartedAt).Milliseconds() != interval.PlayedMS {
+		t.Fatalf(
+			"drift span %d does not match played %d",
+			interval.EndedAt.Sub(interval.StartedAt).Milliseconds(),
+			interval.PlayedMS,
+		)
+	}
+
+	// A zero-duration PLAYING observation still stores an ordered interval.
+	zero := forward
+	zero.EndedAt = startedAt.Add(time.Second)
+	zero.PlayedMS = 0
+	interval, ok = normalizeMediaInterval(zero, now)
+	if !ok || !interval.EndedAt.After(interval.StartedAt) {
+		t.Fatal("zero played interval must keep an ordered span")
 	}
 }
 

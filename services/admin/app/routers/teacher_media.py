@@ -23,7 +23,7 @@ from app.schemas.media_activity import (
     MediaActivitySummary,
     MediaAppTotal,
 )
-from app.services.media_activity import app_totals, clips_for_activity
+from app.services.media_activity import app_totals, clip_interval, clips_for_activity
 
 router = APIRouter(prefix="/api/teacher", tags=["teacher-media"])
 
@@ -191,12 +191,14 @@ async def list_media_activities(
         summary_query = summary_query.where(User.id == student_id)
 
     summary_rows = (await session.execute(summary_query)).all()
-    total_playing_ms, totals = app_totals(
-        [
-            (package_name, app_name, _as_utc(started_at), _as_utc(ended_at))
-            for package_name, app_name, started_at, ended_at in summary_rows
-        ]
-    )
+    clipped_rows: list[tuple[str, str, datetime, datetime]] = []
+    for package_name, app_name, started_at, ended_at in summary_rows:
+        clipped = clip_interval(
+            _as_utc(started_at), _as_utc(ended_at), range_start, range_end
+        )
+        if clipped is not None:
+            clipped_rows.append((package_name, app_name, clipped[0], clipped[1]))
+    total_playing_ms, totals = app_totals(clipped_rows)
 
     return DataResponse(
         data=MediaActivityPage(

@@ -10,8 +10,13 @@ const val MEDIA_ACTIVITY_MIN_PLAYING_MS = 10_000L
 const val MEDIA_ACTIVITY_CHECKPOINT_INTERVAL_MS = 30_000L
 
 const val MEDIA_ACTIVITY_MAX_TEXT_CODE_POINTS = 256
-const val MEDIA_ACTIVITY_MAX_LOCAL_ACTIVITIES = 128
-const val MEDIA_ACTIVITY_MAX_INTERVALS_PER_ACTIVITY = 512
+
+/**
+ * Largest number of intervals sent for one activity in a single request.
+ * Must match Core's `mediaActivityMaxIntervals`; intervals beyond this are
+ * chunked into later requests, never dropped.
+ */
+const val MEDIA_ACTIVITY_MAX_INTERVALS_PER_REQUEST = 400
 const val MEDIA_ACTIVITY_LOCAL_RETENTION_MS = 30L * 24 * 60 * 60 * 1000
 
 @Serializable
@@ -21,6 +26,9 @@ data class MediaActivityIntervalRecord(
     val ended_at_ms: Long,
     val played_ms: Long,
     val end_reason: String,
+    // Per-interval acknowledgement: a batch may persist a subset of a logical
+    // activity's intervals, so only acknowledged intervals may be discarded.
+    val uploaded: Boolean = false,
 )
 
 @Serializable
@@ -36,9 +44,6 @@ data class MediaActivityRecord(
     val last_ended_at_ms: Long,
     val observed_playing_ms: Long,
     val intervals: List<MediaActivityIntervalRecord> = emptyList(),
-    // True only while every retained interval has been acknowledged. New
-    // intervals reset it so the tail can always be merged and re-uploaded.
-    val uploaded: Boolean = false,
 )
 
 @Serializable
@@ -199,7 +204,7 @@ class MediaActivityStateMachine(
             return
         }
         if (session.playing) {
-            closeInterval(session, endReason, nowElapsedMs, nowWallMs)
+            closeInterval(session, endReason, nowElapsedMs)
         }
     }
 
@@ -219,7 +224,7 @@ class MediaActivityStateMachine(
             // A real title change while PLAYING ends the current interval at
             // the metadata-change instant and starts the new item at the same
             // instant. Blank updates never reach this branch.
-            closeInterval(session, "metadata_changed", nowElapsedMs, nowWallMs)
+            closeInterval(session, "metadata_changed", nowElapsedMs)
             session.title = incomingTitle
             session.applyMetadataFields(metadata)
             startPlayback(session, nowElapsedMs, nowWallMs)
@@ -241,7 +246,7 @@ class MediaActivityStateMachine(
     ) {
         val session = sessions.remove(sessionKey) ?: return
         if (session.playing) {
-            closeInterval(session, "session_removed", nowElapsedMs, nowWallMs)
+            closeInterval(session, "session_removed", nowElapsedMs)
         }
     }
 
@@ -262,17 +267,52 @@ class MediaActivityStateMachine(
         .sortedBy { it.first_started_at_ms }
         .take(limit)
 
-    fun markUploaded(committedIds: Collection<String>): Boolean {
+    fun markUploaded(committedIntervalIds: Collection<String>): Boolean {
+        if (committedIntervalIds.isEmpty()) return false
+        val committed = committedIntervalIds.toHashSet()
         var changed = false
-        for (id in committedIds) {
-            val current = activities[id] ?: continue
-            if (!current.uploaded) {
-                activities[id] = current.copy(uploaded = true)
+        for ((activityId, activity) in activities) {
+            var activityChanged = false
+            val updatedIntervals = activity.intervals.map { interval ->
+                if (!interval.uploaded && interval.client_interval_id in committed) {
+                    activityChanged = true
+                    interval.copy(uploaded = true)
+                } else {
+                    interval
+                }
+            }
+            if (activityChanged) {
+                activities[activityId] = activity.copy(intervals = updatedIntervals)
                 changed = true
             }
         }
         if (changed) pruneActivities()
         return changed
+    }
+
+    /**
+     * Drops intervals the server permanently rejected and recomputes the parent
+     * from the remaining intervals. Rejected intervals can never be accepted, so
+     * they must not block later activity.
+     */
+    fun removeIntervals(clientIntervalIds: Collection<String>) {
+        if (clientIntervalIds.isEmpty()) return
+        val rejected = clientIntervalIds.toHashSet()
+        var changed = false
+        for ((activityId, activity) in activities) {
+            val remaining = activity.intervals.filterNot { it.client_interval_id in rejected }
+            if (remaining.size == activity.intervals.size) continue
+            activities[activityId] = activity.copy(
+                intervals = remaining,
+                observed_playing_ms = remaining.sumOf { it.played_ms },
+                first_started_at_ms = remaining.minOfOrNull { it.started_at_ms }
+                    ?: activity.first_started_at_ms,
+                last_ended_at_ms = remaining.maxOfOrNull { it.ended_at_ms }
+                    ?: activity.last_ended_at_ms,
+            )
+            changed = true
+        }
+        if (changed) pruneActivities()
     }
 
     fun removeActivities(activityIds: Collection<String>) {
@@ -370,7 +410,6 @@ class MediaActivityStateMachine(
         session: MediaSessionRuntime,
         reason: String,
         nowElapsedMs: Long,
-        nowWallMs: Long,
     ) {
         if (!session.playing) return
         session.accumulate(nowElapsedMs)
@@ -385,9 +424,10 @@ class MediaActivityStateMachine(
         session.intervalPlayedMs = 0L
         if (activityId == null || intervalId == null || startedAt == null) return
         val current = activities[activityId] ?: return
-        val endedAt = maxOf(nowWallMs, startedAt + played).let {
-            if (it <= startedAt) startedAt + 1 else it
-        }
+        // The effective span always matches the monotonic PLAYING duration, so
+        // a wall-clock jump can never add or remove reported Media Time while
+        // the interval still clips correctly against wall-clock ranges.
+        val endedAt = startedAt + maxOf(played, 1L)
         activities[activityId] = current.withInterval(
             MediaActivityIntervalRecord(
                 client_interval_id = intervalId,
@@ -420,12 +460,15 @@ class MediaActivityStateMachine(
             .filter { it.playing }
             .mapNotNull { it.activityId }
             .toSet()
+        // Unsynced valid telemetry is never discarded by a count limit: only
+        // sub-threshold records, fully acknowledged records that can no longer
+        // merge (non-tail), and data past the normal activity retention leave.
         val removable = activities.values.filter { activity ->
             activity.client_activity_id != mergeTailId &&
                 activity.client_activity_id !in openActivityIds &&
                 (
                     activity.observed_playing_ms < thresholdMs ||
-                        activity.uploaded ||
+                        activity.intervals.all { it.uploaded } ||
                         (nowWallMs != Long.MAX_VALUE &&
                             activity.last_ended_at_ms < nowWallMs - localRetentionMs)
                     )
@@ -434,19 +477,11 @@ class MediaActivityStateMachine(
             debugLog("discarded activity=$id")
             activities.remove(id)
         }
-        while (activities.size > MEDIA_ACTIVITY_MAX_LOCAL_ACTIVITIES) {
-            val oldest = activities.values.firstOrNull { activity ->
-                activity.client_activity_id != mergeTailId &&
-                    activity.client_activity_id !in openActivityIds
-            } ?: break
-            activities.remove(oldest.client_activity_id)
-        }
     }
 
     private fun MediaActivityRecord.isUploadable(): Boolean =
-        !uploaded &&
-            observed_playing_ms >= thresholdMs &&
-            intervals.isNotEmpty()
+        observed_playing_ms >= thresholdMs &&
+            intervals.any { !it.uploaded }
 
     private fun MediaActivityRecord.withInterval(
         interval: MediaActivityIntervalRecord,
@@ -454,8 +489,7 @@ class MediaActivityStateMachine(
         first_started_at_ms = minOf(first_started_at_ms, interval.started_at_ms),
         last_ended_at_ms = maxOf(last_ended_at_ms, interval.ended_at_ms),
         observed_playing_ms = observed_playing_ms + interval.played_ms,
-        intervals = (intervals + interval).takeLast(MEDIA_ACTIVITY_MAX_INTERVALS_PER_ACTIVITY),
-        uploaded = false,
+        intervals = intervals + interval,
     )
 
     private fun MediaSessionRuntime.accumulate(nowElapsedMs: Long) {
