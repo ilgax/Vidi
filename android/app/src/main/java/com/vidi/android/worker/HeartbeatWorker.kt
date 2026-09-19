@@ -82,6 +82,7 @@ class HeartbeatWorker(
         VidiVpnService.reconcile(applicationContext, "heartbeat")
         VpnRecoveryCommands.upload(applicationContext)
         DnsRetryCommands.resume(applicationContext)
+        MediaActivityUploadScheduler.enqueue(applicationContext, delayMs = 0L)
 
         return try {
             val pushToken = deviceStore.pushTokenFlow.first()
@@ -199,6 +200,9 @@ class HeartbeatWorker(
                                 .clearForAuthoritativeUnenrollment()
                         },
                         clearIdentity = { deviceStore.clear() },
+                        clearMediaActivity = {
+                            MediaActivityRuntime.get(applicationContext).clear()
+                        },
                         cancelHeartbeatWork = {
                             WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_WORK_NAME)
                             WorkManager.getInstance(context).cancelUniqueWork(MANUAL_WORK_NAME)

@@ -1,0 +1,315 @@
+package com.vidi.android.worker
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.PackageManager
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/**
+ * Observes every active MediaSession exposed to Vidi's approved notification
+ * listener. There is no package allowlist or denylist: all sessions Android
+ * reports are tracked, and each active controller is identified separately so
+ * simultaneous sessions (including same-package sessions) coexist.
+ *
+ * Callbacks only enqueue cheap events; persistence and upload scheduling run on
+ * a single consumer coroutine, never on the callback thread.
+ */
+class MediaSessionCollector(
+    context: Context,
+    private val runtime: MediaActivityRuntime,
+    private val scope: CoroutineScope,
+    private val listenerComponent: ComponentName,
+    private val checkpointIntervalMs: Long = MEDIA_ACTIVITY_CHECKPOINT_INTERVAL_MS,
+) {
+    private val appContext = context.applicationContext
+    private val mediaSessionManager =
+        appContext.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
+    private val labelCache = mutableMapOf<String, String>()
+    private val bindings = mutableMapOf<String, ControllerBinding>()
+    private val lastMetadata = mutableMapOf<String, MediaMetadataFields>()
+    private val lastPlaybackState = mutableMapOf<String, Int>()
+    private var eventChannel = Channel<SessionEvent>(Channel.UNLIMITED)
+    private var consumerJob: Job? = null
+    private var checkpointJob: Job? = null
+    private var started = false
+
+    private data class ControllerBinding(
+        val controller: MediaController,
+        val callback: MediaController.Callback,
+    )
+
+    private sealed interface SessionEvent {
+        data class Added(
+            val key: String,
+            val packageName: String,
+            val appName: String,
+            val metadata: MediaMetadataFields,
+            val playing: Boolean,
+        ) : SessionEvent
+
+        data class Playback(
+            val key: String,
+            val playing: Boolean,
+            val endReason: String,
+        ) : SessionEvent
+
+        data class Metadata(
+            val key: String,
+            val fields: MediaMetadataFields,
+        ) : SessionEvent
+
+        data class Removed(val key: String) : SessionEvent
+
+        data object Checkpoint : SessionEvent
+    }
+
+    private val sessionsChangedListener =
+        MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
+            onActiveSessionsChanged(controllers)
+        }
+
+    fun start() {
+        val manager = mediaSessionManager ?: return
+        if (started) return
+        started = true
+        if (eventChannel.isClosedForSend) {
+            eventChannel = Channel(Channel.UNLIMITED)
+        }
+        consumerJob = scope.launch {
+            for (event in eventChannel) {
+                try {
+                    handleEvent(event)
+                } catch (exception: Exception) {
+                    Log.w(TAG, "Media activity event failed", exception)
+                }
+            }
+        }
+        runCatching {
+            manager.addOnActiveSessionsChangedListener(sessionsChangedListener, listenerComponent)
+        }.onFailure {
+            Log.w(TAG, "MediaSession listener registration failed", it)
+        }
+        onActiveSessionsChanged(getActiveSessions(manager))
+        checkpointJob = scope.launch {
+            while (isActive) {
+                delay(checkpointIntervalMs)
+                eventChannel.trySend(SessionEvent.Checkpoint)
+            }
+        }
+    }
+
+    fun stop() {
+        if (!started) return
+        started = false
+        checkpointJob?.cancel()
+        checkpointJob = null
+        runCatching {
+            mediaSessionManager?.removeOnActiveSessionsChangedListener(sessionsChangedListener)
+        }
+        for (key in bindings.keys.toList()) {
+            unbind(key)
+        }
+        lastMetadata.clear()
+        lastPlaybackState.clear()
+        eventChannel.close()
+        consumerJob = null
+    }
+
+    private suspend fun handleEvent(event: SessionEvent) {
+        when (event) {
+            is SessionEvent.Added -> runtime.onSessionAdded(
+                event.key,
+                event.packageName,
+                event.appName,
+                event.metadata,
+                event.playing,
+            )
+
+            is SessionEvent.Playback ->
+                runtime.onPlaybackChanged(event.key, event.playing, event.endReason)
+
+            is SessionEvent.Metadata -> runtime.onMetadataChanged(event.key, event.fields)
+
+            is SessionEvent.Removed -> runtime.onSessionRemoved(event.key)
+
+            is SessionEvent.Checkpoint -> runtime.checkpoint()
+        }
+        if (runtime.hasPendingUploads()) {
+            MediaActivityUploadScheduler.enqueue(appContext)
+        }
+    }
+
+    private fun onActiveSessionsChanged(controllers: List<MediaController>?) {
+        if (!started) return
+        val current = controllers.orEmpty()
+        val seen = mutableSetOf<String>()
+        for (controller in current) {
+            val key = sessionKeyFor(controller)
+            seen += key
+            if (bindings.containsKey(key)) {
+                // Re-inspect state and metadata in case callbacks were missed.
+                reInspect(key, controller)
+                continue
+            }
+            bindController(key, controller)
+        }
+        for (key in bindings.keys.toList()) {
+            if (key !in seen) {
+                Log.d(TAG, "controller removed key=$key")
+                unbind(key)
+            }
+        }
+    }
+
+    private fun bindController(key: String, controller: MediaController) {
+        val packageName = controller.packageName ?: return
+        val callback = object : MediaController.Callback() {
+            override fun onPlaybackStateChanged(state: PlaybackState?) {
+                dispatchPlayback(key, state)
+            }
+
+            override fun onMetadataChanged(metadata: MediaMetadata?) {
+                dispatchMetadata(key, metadata)
+            }
+
+            override fun onSessionDestroyed() {
+                Log.d(TAG, "controller destroyed key=$key")
+                unbind(key)
+            }
+        }
+        runCatching { controller.registerCallback(callback) }
+            .onFailure { Log.w(TAG, "MediaSession callback registration failed", it) }
+        bindings[key] = ControllerBinding(controller, callback)
+        val metadata = mediaMetadataFields(controller.metadata)
+        lastMetadata[key] = metadata
+        val stateCode = controller.playbackState?.state ?: PlaybackState.STATE_NONE
+        lastPlaybackState[key] = stateCode
+        Log.d(TAG, "controller discovered key=$key package=$packageName")
+        eventChannel.trySend(
+            SessionEvent.Added(
+                key = key,
+                packageName = packageName,
+                appName = appLabel(packageName),
+                metadata = metadata,
+                playing = stateCode == PlaybackState.STATE_PLAYING,
+            ),
+        )
+    }
+
+    // A refresh can arrive between binding and the first callback; re-read the
+    // controller so a missed transition cannot strand an open interval.
+    private fun reInspect(key: String, controller: MediaController) {
+        val metadata = mediaMetadataFields(controller.metadata)
+        if (lastMetadata[key] != metadata) {
+            dispatchMetadataFields(key, metadata)
+        }
+        val stateCode = controller.playbackState?.state ?: PlaybackState.STATE_NONE
+        if (lastPlaybackState[key] != stateCode) {
+            dispatchState(key, stateCode)
+        }
+    }
+
+    private fun dispatchPlayback(key: String, state: PlaybackState?) {
+        val stateCode = state?.state ?: PlaybackState.STATE_NONE
+        if (lastPlaybackState[key] == stateCode &&
+            stateCode == PlaybackState.STATE_PLAYING
+        ) {
+            // Position-only callbacks: elapsed accounting still happens at the
+            // next real transition or checkpoint.
+            return
+        }
+        dispatchState(key, stateCode)
+    }
+
+    private fun dispatchState(key: String, stateCode: Int) {
+        lastPlaybackState[key] = stateCode
+        val playing = stateCode == PlaybackState.STATE_PLAYING
+        Log.d(TAG, "playback ${if (playing) "started" else "stopped"} key=$key state=$stateCode")
+        eventChannel.trySend(
+            SessionEvent.Playback(
+                key = key,
+                playing = playing,
+                endReason = if (playing) "" else MediaMetadataPolicy.endReasonFor(stateCode),
+            ),
+        )
+    }
+
+    private fun dispatchMetadata(key: String, metadata: MediaMetadata?) {
+        dispatchMetadataFields(key, mediaMetadataFields(metadata))
+    }
+
+    private fun dispatchMetadataFields(key: String, fields: MediaMetadataFields) {
+        if (lastMetadata[key] == fields) return
+        val previousTitle = lastMetadata[key]?.title
+        if (fields.title != null && fields.title != previousTitle) {
+            Log.d(TAG, "metadata title changed key=$key")
+        }
+        lastMetadata[key] = fields
+        eventChannel.trySend(SessionEvent.Metadata(key, fields))
+    }
+
+    private fun unbind(key: String) {
+        val binding = bindings.remove(key) ?: return
+        lastMetadata.remove(key)
+        lastPlaybackState.remove(key)
+        runCatching { binding.controller.unregisterCallback(binding.callback) }
+        eventChannel.trySend(SessionEvent.Removed(key))
+    }
+
+    private fun getActiveSessions(manager: MediaSessionManager): List<MediaController> =
+        runCatching { manager.getActiveSessions(listenerComponent) }
+            .onFailure { Log.w(TAG, "MediaSession enumeration failed", it) }
+            .getOrDefault(emptyList())
+
+    private fun sessionKeyFor(controller: MediaController): String {
+        bindings.entries.firstOrNull {
+            it.value.controller.sessionToken == controller.sessionToken
+        }?.let { return it.key }
+        val packageName = controller.packageName ?: "unknown"
+        return "$packageName#${controller.sessionToken.hashCode()}"
+    }
+
+    private fun appLabel(packageName: String): String = labelCache.getOrPut(packageName) {
+        runCatching {
+            val flags = PackageManager.ApplicationInfoFlags.of(0)
+            val info = appContext.packageManager.getApplicationInfo(packageName, flags)
+            appContext.packageManager.getApplicationLabel(info).toString().trim()
+        }.getOrNull()?.takeIf { it.isNotEmpty() } ?: packageName
+    }
+
+    private fun mediaMetadataFields(metadata: MediaMetadata?): MediaMetadataFields {
+        if (metadata == null) return MediaMetadataFields()
+        val displayTitle =
+            MediaMetadataPolicy.normalizeText(metadata.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE))
+        val title = displayTitle
+            ?: MediaMetadataPolicy.normalizeText(metadata.getString(MediaMetadata.METADATA_KEY_TITLE))
+        val artist =
+            MediaMetadataPolicy.normalizeText(metadata.getString(MediaMetadata.METADATA_KEY_ARTIST))
+        val creator = artist
+            ?: MediaMetadataPolicy.normalizeText(metadata.getString(MediaMetadata.METADATA_KEY_AUTHOR))
+        val subtitle = MediaMetadataPolicy.normalizeText(
+            metadata.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE),
+        )
+        val duration = metadata.getLong(MediaMetadata.METADATA_KEY_DURATION).takeIf { it > 0L }
+        return MediaMetadataFields(
+            title = title,
+            creator = creator,
+            subtitle = subtitle,
+            durationMs = duration,
+        )
+    }
+
+    companion object {
+        private const val TAG = "MediaActivity"
+    }
+}

@@ -1,0 +1,530 @@
+package com.vidi.android.worker
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+class MediaActivityStateMachineTest {
+    private var idCounter = 0
+    private val timeline = Timeline()
+
+    private fun newMachine(
+        state: MediaActivityStoreState = MediaActivityStoreState(),
+    ) = MediaActivityStateMachine(
+        initialState = state,
+        idFactory = { "id-${idCounter++}" },
+    )
+
+    private fun MediaActivityStateMachine.play(
+        key: String,
+        pkg: String,
+        title: String?,
+        appName: String = pkg,
+        metadata: MediaMetadataFields = MediaMetadataFields(title = title),
+    ) {
+        onSessionAdded(key, pkg, appName, metadata, playing = true, nowElapsedMs = timeline.elapsed, nowWallMs = timeline.wall)
+    }
+
+    private fun MediaActivityStateMachine.close(
+        key: String,
+        reason: String = "paused",
+    ) {
+        onPlaybackChanged(key, playing = false, endReason = reason, nowElapsedMs = timeline.elapsed, nowWallMs = timeline.wall)
+    }
+
+    private fun MediaActivityStateMachine.activities() = snapshot().activities
+
+    @Test
+    fun `1 playing time counts`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa")
+        timeline.advance(20_000)
+        machine.close("s1")
+
+        val activity = machine.activities().single()
+        assertEquals(20_000L, activity.observed_playing_ms)
+        assertEquals(1, activity.intervals.size)
+        assertEquals(20_000L, activity.intervals.single().played_ms)
+    }
+
+    @Test
+    fun `2 paused time does not count`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa")
+        timeline.advance(10_000)
+        machine.close("s1")
+        timeline.advance(60_000)
+        machine.checkpoint(timeline.elapsed, timeline.wall)
+        machine.onSessionRemoved("s1", timeline.elapsed, timeline.wall)
+
+        assertEquals(10_000L, machine.activities().single().observed_playing_ms)
+    }
+
+    @Test
+    fun `3 buffering time does not count`() {
+        val machine = newMachine()
+        machine.play("s1", "com.youtube", "Video A")
+        timeline.advance(5_000)
+        machine.close("s1", reason = "buffering")
+        timeline.advance(30_000)
+        machine.checkpoint(timeline.elapsed, timeline.wall)
+
+        assertEquals(5_000L, machine.activities().single().observed_playing_ms)
+        assertEquals("buffering", machine.activities().single().intervals.single().end_reason)
+    }
+
+    @Test
+    fun `4 stopped time does not count`() {
+        val machine = newMachine()
+        machine.play("s1", "com.youtube", "Video A")
+        timeline.advance(4_000)
+        machine.close("s1", reason = "stopped")
+        timeline.advance(30_000)
+        machine.checkpoint(timeline.elapsed, timeline.wall)
+
+        assertEquals(4_000L, machine.activities().single().observed_playing_ms)
+    }
+
+    @Test
+    fun `5 position changes do not change observed-time accounting`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa")
+        // Position callbacks while PLAYING carry no elapsed information and
+        // must not reset accumulated time.
+        machine.onPlaybackChanged("s1", true, "", timeline.elapsed, timeline.wall)
+        machine.onPlaybackChanged("s1", true, "", timeline.elapsed, timeline.wall)
+        timeline.advance(15_000)
+        machine.close("s1")
+
+        assertEquals(15_000L, machine.activities().single().observed_playing_ms)
+    }
+
+    @Test
+    fun `6 logical activity under ten seconds is discarded`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa")
+        timeline.advance(9_900)
+        machine.close("s1")
+        machine.play("s2", "com.youtube", "Video A")
+
+        val activities = machine.activities()
+        assertEquals(listOf("Video A"), activities.mapNotNull { it.title })
+        assertTrue(activities.none { it.title == "Usseewa" })
+    }
+
+    @Test
+    fun `7 exactly ten seconds is retained`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa")
+        timeline.advance(10_000)
+        machine.close("s1")
+        machine.play("s2", "com.youtube", "Video A")
+
+        val spotify = machine.activities().single { it.package_name == "com.spotify.music" }
+        assertEquals(10_000L, spotify.observed_playing_ms)
+    }
+
+    @Test
+    fun `8 two six-second same title intervals merge and are retained`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa")
+        timeline.advance(6_000)
+        machine.close("s1")
+        timeline.advance(3_000)
+        machine.play("s2", "com.spotify.music", "Usseewa")
+        timeline.advance(6_000)
+        machine.close("s2")
+
+        val activity = machine.activities().single()
+        assertEquals(12_000L, activity.observed_playing_ms)
+        assertEquals(2, activity.intervals.size)
+    }
+
+    @Test
+    fun `9 same package and title merge across a very long gap`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa")
+        timeline.advance(6_000)
+        machine.close("s1")
+        timeline.advance(20 * 60 * 60 * 1000L)
+        machine.play("s2", "com.spotify.music", "Usseewa")
+        timeline.advance(6_000)
+        machine.close("s2")
+
+        val activity = machine.activities().single()
+        assertEquals(12_000L, activity.observed_playing_ms)
+        assertEquals(2, activity.intervals.size)
+    }
+
+    @Test
+    fun `10 same title in different packages does not merge`() {
+        val machine = newMachine()
+        machine.play("s1", "com.android.chrome", "News")
+        timeline.advance(12_000)
+        machine.close("s1")
+        machine.play("s2", "com.google.android.youtube", "News")
+        timeline.advance(12_000)
+        machine.close("s2")
+
+        assertEquals(2, machine.activities().size)
+    }
+
+    @Test
+    fun `11 same package with different titles does not merge`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa")
+        timeline.advance(12_000)
+        machine.onMetadataChanged(
+            "s1",
+            MediaMetadataFields(title = "Odo"),
+            timeline.elapsed,
+            timeline.wall,
+        )
+        timeline.advance(12_000)
+        machine.close("s1")
+
+        val titles = machine.activities().map { it.title }
+        assertEquals(listOf("Usseewa", "Odo"), titles)
+    }
+
+    @Test
+    fun `12 a then b then a does not merge the two a activities`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa")
+        timeline.advance(12_000)
+        machine.close("s1")
+        machine.play("s2", "com.google.android.youtube", "Video A")
+        timeline.advance(12_000)
+        machine.close("s2")
+        machine.play("s3", "com.spotify.music", "Usseewa")
+        timeline.advance(12_000)
+        machine.close("s3")
+
+        val usseewa = machine.activities().filter { it.title == "Usseewa" }
+        assertEquals(2, usseewa.size)
+        assertNotEquals(usseewa[0].client_activity_id, usseewa[1].client_activity_id)
+    }
+
+    @Test
+    fun `13 null title lifecycles do not merge`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", title = null)
+        timeline.advance(12_000)
+        machine.close("s1")
+        machine.play("s2", "com.spotify.music", title = null)
+        timeline.advance(12_000)
+        machine.close("s2")
+
+        assertEquals(2, machine.activities().size)
+    }
+
+    @Test
+    fun `14 first title during uninterrupted playback enriches instead of splitting`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", title = null)
+        timeline.advance(5_000)
+        machine.onMetadataChanged(
+            "s1",
+            MediaMetadataFields(title = "Usseewa", creator = "Ado"),
+            timeline.elapsed,
+            timeline.wall,
+        )
+        timeline.advance(7_000)
+        machine.close("s1")
+
+        val activity = machine.activities().single()
+        assertEquals("Usseewa", activity.title)
+        assertEquals("Ado", activity.creator)
+        assertEquals(12_000L, activity.observed_playing_ms)
+        assertEquals(1, activity.intervals.size)
+    }
+
+    @Test
+    fun `15 blank metadata after a known title does not erase or split`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa")
+        timeline.advance(6_000)
+        machine.onMetadataChanged(
+            "s1",
+            MediaMetadataFields(title = null, creator = null),
+            timeline.elapsed,
+            timeline.wall,
+        )
+        timeline.advance(6_000)
+        machine.close("s1")
+
+        val activity = machine.activities().single()
+        assertEquals("Usseewa", activity.title)
+        assertEquals(12_000L, activity.observed_playing_ms)
+        assertEquals(1, activity.intervals.size)
+    }
+
+    @Test
+    fun `16 real title change while playing splits at the metadata-change instant`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa")
+        timeline.advance(12_000)
+        val splitWall = timeline.wall
+        machine.onMetadataChanged(
+            "s1",
+            MediaMetadataFields(title = "Odo"),
+            timeline.elapsed,
+            timeline.wall,
+        )
+        timeline.advance(7_000)
+        machine.close("s1")
+
+        val first = machine.activities().single { it.title == "Usseewa" }
+        val second = machine.activities().single { it.title == "Odo" }
+        assertEquals(12_000L, first.observed_playing_ms)
+        assertEquals(splitWall, first.last_ended_at_ms)
+        assertEquals(7_000L, second.observed_playing_ms)
+        assertEquals(splitWall, second.first_started_at_ms)
+        assertEquals("metadata_changed", first.intervals.single().end_reason)
+    }
+
+    @Test
+    fun `17 multiple simultaneous sessions are independently retained`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa")
+        timeline.advance(2_000)
+        machine.play("s2", "com.google.android.youtube", "Video A")
+        timeline.advance(8_000)
+        machine.close("s1")
+        machine.close("s2")
+
+        val spotify = machine.activities().single { it.package_name == "com.spotify.music" }
+        val youtube = machine.activities().single { it.package_name == "com.google.android.youtube" }
+        assertEquals(10_000L, spotify.observed_playing_ms)
+        assertEquals(8_000L, youtube.observed_playing_ms)
+    }
+
+    @Test
+    fun `18 overlapping sessions keep separate activity durations`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa")
+        machine.play("s2", "com.google.android.youtube", "Video A")
+        timeline.advance(10_000)
+        machine.close("s1")
+        machine.close("s2")
+
+        // Per-activity durations are independent; overall union-of-interval
+        // time is computed server-side and never double-counts.
+        assertEquals(10_000L, machine.activities().single { it.package_name == "com.spotify.music" }.observed_playing_ms)
+        assertEquals(10_000L, machine.activities().single { it.package_name == "com.google.android.youtube" }.observed_playing_ms)
+    }
+
+    @Test
+    fun `19 per-app totals remain independent across multiple items`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa")
+        timeline.advance(12_000)
+        machine.close("s1")
+        machine.play("s2", "com.spotify.music", "Odo")
+        timeline.advance(12_000)
+        machine.close("s2")
+        machine.play("s3", "com.google.android.youtube", "Video A")
+        timeline.advance(12_000)
+        machine.close("s3")
+
+        val spotify = machine.activities().filter { it.package_name == "com.spotify.music" }
+        assertEquals(2, spotify.size)
+        assertEquals(24_000L, spotify.sumOf { it.observed_playing_ms })
+        assertEquals(12_000L, machine.activities().single { it.package_name == "com.google.android.youtube" }.observed_playing_ms)
+    }
+
+    @Test
+    fun `20 controller removal while playing closes safely`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa")
+        timeline.advance(12_000)
+        machine.onSessionRemoved("s1", timeline.elapsed, timeline.wall)
+
+        val activity = machine.activities().single()
+        assertEquals(12_000L, activity.observed_playing_ms)
+        assertEquals("session_removed", activity.intervals.single().end_reason)
+        assertTrue(machine.snapshot().active_sessions.isEmpty())
+    }
+
+    @Test
+    fun `21 duplicate callbacks do not double-count`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa")
+        machine.onSessionAdded(
+            "s1",
+            "com.spotify.music",
+            "Spotify",
+            MediaMetadataFields(title = "Usseewa"),
+            playing = true,
+            nowElapsedMs = timeline.elapsed,
+            nowWallMs = timeline.wall,
+        )
+        machine.onPlaybackChanged("s1", true, "", timeline.elapsed, timeline.wall)
+        timeline.advance(12_000)
+        machine.close("s1")
+        machine.close("s1")
+
+        val activity = machine.activities().single()
+        assertEquals(12_000L, activity.observed_playing_ms)
+        assertEquals(1, activity.intervals.size)
+    }
+
+    @Test
+    fun `22 process recreation continues the same logical activity without duplicates`() {
+        val first = newMachine()
+        first.play("s1", "com.spotify.music", "Usseewa")
+        timeline.advance(12_000)
+        first.checkpoint(timeline.elapsed, timeline.wall)
+        val persisted = first.snapshot()
+
+        val second = newMachine(persisted)
+        second.recover()
+        timeline.advance(3_000)
+        second.play("s9", "com.spotify.music", "Usseewa")
+        timeline.advance(6_000)
+        second.close("s9")
+
+        val activity = second.activities().single()
+        assertEquals(18_000L, activity.observed_playing_ms)
+        assertEquals(2, activity.intervals.size)
+    }
+
+    @Test
+    fun `23 crash recovery never assumes infinite continued playback`() {
+        val first = newMachine()
+        first.play("s1", "com.spotify.music", "Usseewa")
+        val startedWall = timeline.wall
+        timeline.advance(MEDIA_ACTIVITY_CHECKPOINT_INTERVAL_MS)
+        first.checkpoint(timeline.elapsed, timeline.wall)
+        val persisted = first.snapshot()
+        // Process dies; hours pass before the listener reconnects.
+        timeline.advance(6 * 60 * 60 * 1000L)
+
+        val second = newMachine(persisted)
+        second.recover()
+
+        val interval = second.activities().single().intervals.single()
+        assertEquals(MEDIA_ACTIVITY_CHECKPOINT_INTERVAL_MS, second.activities().single().observed_playing_ms)
+        assertEquals(startedWall + MEDIA_ACTIVITY_CHECKPOINT_INTERVAL_MS, interval.ended_at_ms)
+    }
+
+    @Test
+    fun `device-wide merge tail with overlap makes resumed a a new activity`() {
+        val machine = newMachine()
+        machine.play("sA", "com.spotify.music", "Usseewa")
+        timeline.advance(12_000)
+        machine.play("sB", "com.google.android.youtube", "Video A")
+        timeline.advance(1_000)
+        machine.close("sA")
+        machine.close("sB")
+        timeline.advance(1_000)
+        machine.play("sA2", "com.spotify.music", "Usseewa")
+        timeline.advance(12_000)
+        machine.close("sA2")
+
+        val usseewa = machine.activities().filter { it.title == "Usseewa" }
+        assertEquals(2, usseewa.size)
+    }
+
+    @Test
+    fun `continuous a is not split by an overlapping session`() {
+        val machine = newMachine()
+        machine.play("sA", "com.spotify.music", "Usseewa")
+        timeline.advance(4_000)
+        machine.play("sB", "com.google.android.youtube", "Video A")
+        timeline.advance(4_000)
+        machine.close("sB")
+        timeline.advance(4_000)
+        machine.close("sA")
+
+        val usseewa = machine.activities().single { it.title == "Usseewa" }
+        assertEquals(12_000L, usseewa.observed_playing_ms)
+        assertEquals(1, usseewa.intervals.size)
+    }
+
+    @Test
+    fun `sub-threshold tail waits for the same item and crosses the threshold`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa")
+        timeline.advance(6_000)
+        machine.close("s1")
+        machine.checkpoint(timeline.elapsed, timeline.wall)
+        // Still the merge tail: it may grow.
+        timeline.advance(60_000)
+        machine.play("s2", "com.spotify.music", "Usseewa")
+        timeline.advance(6_000)
+        machine.close("s2")
+
+        val activity = machine.activities().single()
+        assertEquals(12_000L, activity.observed_playing_ms)
+    }
+
+    @Test
+    fun `title change while paused does not split the previous interval`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa")
+        timeline.advance(12_000)
+        machine.close("s1")
+        machine.onMetadataChanged(
+            "s1",
+            MediaMetadataFields(title = "Odo"),
+            timeline.elapsed,
+            timeline.wall,
+        )
+        machine.play("s1b", "com.spotify.music", "Odo")
+        timeline.advance(7_000)
+        machine.close("s1b")
+
+        val titles = machine.activities().map { it.title }
+        assertEquals(listOf("Usseewa", "Odo"), titles)
+        assertEquals(12_000L, machine.activities().single { it.title == "Usseewa" }.observed_playing_ms)
+    }
+
+    @Test
+    fun `uploaded non-tail activities are pruned but the tail is retained for merging`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa")
+        timeline.advance(12_000)
+        machine.close("s1")
+        // Tail still points at Usseewa, so it survives even after upload.
+        machine.markUploaded(listOf(machine.activities().single().client_activity_id))
+        assertTrue(machine.activities().isNotEmpty())
+
+        machine.play("s2", "com.google.android.youtube", "Video A")
+        timeline.advance(12_000)
+        machine.close("s2")
+        // Youtube is now the tail; the already-acked Spotify item can go.
+        assertTrue(machine.activities().none { it.title == "Usseewa" })
+        timeline.advance(1_000)
+        machine.play("s3", "com.spotify.music", "Usseewa")
+        timeline.advance(12_000)
+        machine.close("s3")
+        assertEquals(1, machine.activities().count { it.title == "Usseewa" })
+    }
+
+    @Test
+    fun `snapshot round-trips through serialization`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa", metadata = MediaMetadataFields(title = "Usseewa", creator = "Ado"))
+        timeline.advance(12_000)
+        machine.checkpoint(timeline.elapsed, timeline.wall)
+        val encoded = Json.encodeToString(machine.snapshot())
+        val decoded = Json.decodeFromString<MediaActivityStoreState>(encoded)
+
+        assertEquals(machine.snapshot(), decoded)
+    }
+
+    private class Timeline {
+        var elapsed: Long = 0L
+        var wall: Long = 1_700_000_000_000L
+
+        fun advance(ms: Long) {
+            elapsed += ms
+            wall += ms
+        }
+    }
+}

@@ -406,6 +406,9 @@ class DeviceStore internal constructor(
             // Enrollment teardown is not an authenticated newer Unlock revision.
             writeLockState(prefs, lock)
         }
+        // Media activity is enrollment-owned telemetry: never let a previous
+        // enrollment's unsynced media upload under a fresh device identity.
+        appContext?.let { MediaActivityStore(it).clear() }
     }
 
     private fun readLockState(prefs: Preferences): StoredLockState = recoverSecureLockState(StoredLockState(

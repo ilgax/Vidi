@@ -8,12 +8,14 @@ package com.vidi.android.worker
 internal class MonitoringShutdown(
     private val releaseSecureLock: suspend () -> Unit,
     private val clearIdentity: suspend () -> Unit,
-    private val cancelHeartbeatWork: () -> Unit,
+    private val clearMediaActivity: suspend () -> Unit,
+    private val cancelHeartbeatWork: suspend () -> Unit,
     private val stopVpn: () -> Unit,
 ) {
     suspend fun run() {
         releaseSecureLock()
         clearIdentity()
+        clearMediaActivity()
         cancelHeartbeatWork()
         stopVpn()
     }

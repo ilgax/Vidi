@@ -180,6 +180,30 @@ class AndroidPackagingContractTest {
     }
 
     @Test
+    fun mediaActivityUsesNotificationListenerSessionsWithoutPrivilegedPermissions() {
+        val manifest = appFile("src/main/AndroidManifest.xml").readText()
+        val collector = appFile(
+            "src/main/java/com/vidi/android/worker/MediaSessionCollector.kt",
+        ).readText()
+        val listener = appFile(
+            "src/main/java/com/vidi/android/worker/VidiNotificationListenerService.kt",
+        ).readText()
+
+        assertFalse(manifest.contains("MEDIA_CONTENT_CONTROL"))
+        assertFalse(manifest.contains("QUERY_ALL_PACKAGES"))
+        assertTrue(collector.contains("getActiveSessions"))
+        assertTrue(collector.contains("addOnActiveSessionsChangedListener"))
+        assertTrue(collector.contains("registerCallback"))
+        assertTrue(collector.contains("unregisterCallback"))
+        assertTrue(listener.contains("onListenerConnected"))
+        assertTrue(listener.contains("onListenerDisconnected"))
+        assertTrue(listener.contains("MediaSessionCollector"))
+        // No media package is special-cased.
+        assertFalse(collector.contains("com.spotify"))
+        assertFalse(collector.contains("youtube"))
+    }
+
+    @Test
     fun notificationAccessDetailIntentUsesFlattenedComponentName() {
         val source = appFile(
             "src/main/java/com/vidi/android/worker/NotificationAccess.kt",
