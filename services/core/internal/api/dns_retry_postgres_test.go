@@ -57,6 +57,9 @@ func TestDNSRetryPostgresLifecycle(t *testing.T) {
 		if _, err := pool.Exec(ctx, db.DNSRetrySchema); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := pool.Exec(ctx, db.DNSRetryCheckFailedSchema); err != nil {
+			t.Fatal(err)
+		}
 	}
 	previousPool, previousPush := db.Pool, sendDNSRetryNudge
 	db.Pool = pool
@@ -170,8 +173,14 @@ func TestDNSRetryPostgresLifecycle(t *testing.T) {
 	if w := report(otherDevice, "recovered"); w.Code != 404 {
 		t.Fatalf("cross-device report accepted: %d", w.Code)
 	}
-	if w := report(device, "still_degraded"); w.Code != 200 {
-		t.Fatalf("still degraded: %d %s", w.Code, w.Body)
+	if w := report(device, "check_failed"); w.Code != 200 {
+		t.Fatalf("check failed: %d %s", w.Code, w.Body)
+	}
+	if w := report(device, "recovered"); w.Code != 200 {
+		t.Fatalf("check_failed replay: %d %s", w.Code, w.Body)
+	}
+	if err := pool.QueryRow(ctx, `SELECT status FROM dns_retry_requests WHERE id=$1`, pending.ID).Scan(&status); err != nil || status != "check_failed" {
+		t.Fatal("check_failed result overwritten", err, status)
 	}
 	if w := create(teacher); w.Code != 429 {
 		t.Fatalf("cooldown after terminal result: %d %s", w.Code, w.Body)

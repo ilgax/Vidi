@@ -38,16 +38,19 @@ internal object DnsRetryCommandPolicy {
     /**
      * Maps a typed forced-probe result. null means the DNS controller was
      * unavailable: keep the request pending. FAIL_CLOSED disables emergency
-     * fallback but is not DNS recovery, so it reports still_degraded rather
-     * than fabricating success.
+     * fallback by taking the breaker out of DEGRADED, so it is neither
+     * recovery nor "still degraded": report the distinct check_failed result
+     * instead of fabricating success.
      */
     fun checkStatus(result: ForcedDnsProbeResult?): String = when (result) {
         null -> "received"
         ForcedDnsProbeResult.RECOVERED -> "recovered"
-        ForcedDnsProbeResult.STILL_DEGRADED, ForcedDnsProbeResult.FAIL_CLOSED -> "still_degraded"
+        ForcedDnsProbeResult.STILL_DEGRADED -> "still_degraded"
+        ForcedDnsProbeResult.FAIL_CLOSED -> "check_failed"
     }
 
-    fun isTerminal(status: String): Boolean = status == "recovered" || status == "still_degraded"
+    fun isTerminal(status: String): Boolean =
+        status == "recovered" || status == "still_degraded" || status == "check_failed"
 }
 
 @Serializable

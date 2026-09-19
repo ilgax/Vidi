@@ -1869,6 +1869,7 @@
       "checking": "Kontrol ediliyor",
       "recovered": "Kurtarıldı",
       "still_degraded": "Hâlâ düşük",
+      "check_failed": "Kontrol başarısız",
       "expired": "Süresi doldu"
     }
   },

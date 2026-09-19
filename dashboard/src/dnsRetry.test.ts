@@ -17,6 +17,7 @@ describe('DNS retry presentation', () => {
     expect(dnsRetryRequestState({...request, status: 'checking'}, now)).toBe('checking')
     expect(dnsRetryRequestState({...request, status: 'recovered', completed_at: request.requested_at}, now + 400_000)).toBe('recovered')
     expect(dnsRetryRequestState({...request, status: 'still_degraded', completed_at: request.requested_at}, now + 400_000)).toBe('still_degraded')
+    expect(dnsRetryRequestState({...request, status: 'check_failed', completed_at: request.requested_at}, now + 400_000)).toBe('check_failed')
   })
 
   it('enforces one pending request and the 60-second cooldown', () => {

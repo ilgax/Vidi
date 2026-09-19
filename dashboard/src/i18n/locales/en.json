@@ -1869,6 +1869,7 @@
       "checking": "Checking DNS protection",
       "recovered": "Recovered",
       "still_degraded": "Still degraded",
+      "check_failed": "Check failed",
       "expired": "Expired"
     }
   },

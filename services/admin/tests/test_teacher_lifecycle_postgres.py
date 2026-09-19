@@ -93,6 +93,7 @@ async def lifecycle_db(monkeypatch):
             await connection.execute((core / filename).read_text())
         await connection.execute((core / "vpn_resilience.go").read_text().split("`")[1])
         await connection.execute((core / "dns_retry.go").read_text().split("`")[1])
+        await connection.execute((core / "dns_retry.go").read_text().split("`")[3])
         await connection.execute((core / "app_access.go").read_text().split("`")[1])
         await connection.execute(
             (core / "student_transfer.go").read_text().split("`")[1]

@@ -31,7 +31,7 @@ func TestDNSRetryRequestStateDerivation(t *testing.T) {
 func TestDNSRetryReportValidation(t *testing.T) {
 	now := time.Now()
 	s := DNSRetryRequest{ID: uuid.New(), Status: "requested", RequestedAt: now, ExpiresAt: now.Add(dnsRetryTTL)}
-	for _, status := range []string{"received", "checking", "recovered", "still_degraded"} {
+	for _, status := range []string{"received", "checking", "recovered", "still_degraded", "check_failed"} {
 		got, err := dnsRetryReportStatus(s, DNSRetryReport{RequestID: s.ID, Status: status}, now)
 		if err != nil || got != status {
 			t.Fatalf("%s: %s %v", status, got, err)

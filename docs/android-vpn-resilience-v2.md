@@ -90,10 +90,12 @@ never treats push delivery as recovery:
    authenticated check-in. The retry always performs a real DoH request even
    when the local breaker is already MONITORED, and the result is derived from
    that probe outcome: a fail-closed rejection (non-408 4xx or missing
-   identity) disables emergency fallback but is reported as `still_degraded`,
-   never `recovered`. Results are reported with the same HMAC device-token
-   verification at `POST /api/mdm/checkin/dns-retry` using `received`,
-   `checking`, `recovered`, or `still_degraded`. An offline device is
+   identity) disables emergency fallback and is reported as the distinct
+   `check_failed` result, never `recovered` and never `still_degraded`
+   (the breaker was intentionally taken out of degraded mode). Results are
+   reported with the same HMAC device-token verification at
+   `POST /api/mdm/checkin/dns-retry` using `received`, `checking`,
+   `recovered`, `still_degraded`, or `check_failed`. An offline device is
    represented truthfully as still pending/waiting and cannot be marked
    recovered by a push.
 5. Server transactions enforce device binding, expiry, monotonic receipt and
@@ -103,7 +105,7 @@ never treats push delivery as recovery:
 
 ## Deployment before tablet testing
 
-- Deploy matching **Admin**, **Core**, and **dashboard/proxy** release builds through the [production deployment script](production-deployment.md), which enforces Admin migrations and MDM initialization before Core startup. Core appends the named transactional startup migrations `android_vpn_resilience_20260909` (`vpn_recovery_requests` and its pending-request/history indexes) and `android_dns_retry_20260919` (`dns_retry_requests` and its pending-request/history indexes). VPN incidents use the existing Alerts v2 schema and indexes. Existing Alembic migrations must already be current; this feature introduces no separate Alembic step. Restarting Core applies the new migrations once. Do not mark migrations applied manually.
+- Deploy matching **Admin**, **Core**, and **dashboard/proxy** release builds through the [production deployment script](production-deployment.md), which enforces Admin migrations and MDM initialization before Core startup. Core appends the named transactional startup migrations `android_vpn_resilience_20260909` (`vpn_recovery_requests` and its pending-request/history indexes), `android_dns_retry_20260919` (`dns_retry_requests` and its pending-request/history indexes), and `android_dns_retry_check_failed_20260919` (extends the DNS retry result constraint with the terminal `check_failed` status). VPN incidents use the existing Alerts v2 schema and indexes. Existing Alembic migrations must already be current; this feature introduces no separate Alembic step. Restarting Core applies the new migrations once. Do not mark migrations applied manually.
 - Old Android clients remain compatible. Restart VPN becomes available after the new Android build's first authenticated protection-health check-in. Confirm the diagnostics report capability **2**, the expected app version/code and build ID.
 - Use an APK signed with the certificate of the installed app, and a production/test server URL reachable by the tablet. A local debug APK defaults to `10.0.2.2` and cannot replace a production-signed install. Installing a test build does not change the server's minimum-version policy.
 - Ensure the device can receive notifications and FCM is configured. Normal-priority delivery can be delayed by Doze/offline conditions; foreground check-in remains a supported path.

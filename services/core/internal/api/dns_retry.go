@@ -64,7 +64,7 @@ func dnsRetryReportStatus(s DNSRetryRequest, report DNSRetryReport, now time.Tim
 	if !now.Before(s.ExpiresAt) {
 		return "expired", nil
 	}
-	if !oneOf(report.Status, "received", "checking", "recovered", "still_degraded") {
+	if !oneOf(report.Status, "received", "checking", "recovered", "still_degraded", "check_failed") {
 		return "", errors.New("invalid DNS retry result")
 	}
 	if report.Status == "received" && s.ReceivedAt != nil {
