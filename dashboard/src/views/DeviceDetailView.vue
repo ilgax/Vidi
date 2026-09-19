@@ -691,6 +691,11 @@ import { visibleOverviewItems } from '../deviceDetailCollections'
 import { privateRelayAttemptStateFor } from '../privateRelayAttempt'
 import { shouldAutoRequestScreenTime } from '../screenTimeRefresh'
 import {
+  IOS_APPS_POLL_INTERVAL_MS,
+  isNewerInstalledAppsTimestamp,
+  iosAppsPollTimedOut,
+} from '../iosAppsRefresh'
+import {
   isUserSwitchSummaryForDevice,
   mergeUserSwitchLiveSummary,
   normalizeUserSwitchHistory,
@@ -913,6 +918,7 @@ wsStore.on('alert_resolved', handleWsAlertResolved)
 wsStore.on('screen_time_result', handleWsScreenTime)
 wsStore.on('android_user_switch', handleWsUserSwitch)
 onUnmounted(() => {
+  viewDisposed = true
   wsStore.off('dns_log', handleWsDns)
   wsStore.off('alert', handleWsAlert)
   wsStore.off('device_health', handleWsDeviceHealth)
@@ -927,6 +933,7 @@ onUnmounted(() => {
     clearInterval(relativeClock)
     relativeClock = null
   }
+  stopIOSAppsPolling()
   stopScreenTimePolling()
 })
 
@@ -1100,10 +1107,17 @@ const iosApps = ref<IOSApp[]>([])
 const iosAppsLoading = ref(false)
 const iosAppsVisible = ref(false)
 
+let iosAppsPoll: ReturnType<typeof setInterval> | null = null
+let iosAppsPollGeneration = 0
+let iosAppsPollStartedAt = 0
+let iosAppsPollInFlight = false
+let iosAppsRefreshInFlight = false
+let viewDisposed = false
+
 async function refreshIOSStatus() {
   iosWorking.value = true
   try {
-    await api.post(`/teacher/devices/${id}/ios/refresh`)
+    await api.post(`/teacher/devices/${encodeURIComponent(id)}/ios/refresh`)
     toast.add(t('device_detail.ios.status_queued'), 'info')
   } catch {
     toast.add(t('device_detail.ios.err_action'))
@@ -1112,28 +1126,84 @@ async function refreshIOSStatus() {
   }
 }
 
+async function loadIOSApps(options: { showSkeleton?: boolean } = {}): Promise<void> {
+  const generation = iosAppsPollGeneration
+  const showSkeleton = options.showSkeleton ?? true
+  iosAppsVisible.value = true
+  if (showSkeleton) iosAppsLoading.value = true
+  try {
+    const { data } = await api.get(`/teacher/devices/${encodeURIComponent(id)}/ios/apps`)
+    if (generation !== iosAppsPollGeneration) return
+    iosApps.value = (data.data as IOSApp[]) ?? []
+  } catch {
+    if (generation === iosAppsPollGeneration) toast.add(t('device_detail.ios.err_apps'))
+  } finally {
+    if (showSkeleton && generation === iosAppsPollGeneration) iosAppsLoading.value = false
+  }
+}
+
+// Single owner of the automatic and manual open-refresh lifecycle: capture the
+// current full-inventory baseline, queue the on-demand InstalledApplicationList,
+// then watch the lightweight device endpoint for a newer stored snapshot.
+async function startIOSAppsRefresh(options: { silent?: boolean } = {}): Promise<boolean> {
+  if (iosAppsRefreshInFlight) return false
+  const baseline = device.value?.ios?.installed_apps_timestamp ?? null
+  stopIOSAppsPolling()
+  iosAppsRefreshInFlight = true
+  try {
+    await api.post(`/teacher/devices/${encodeURIComponent(id)}/ios/apps/refresh`)
+  } catch {
+    if (!options.silent) toast.add(t('device_detail.ios.err_action'))
+    return false
+  } finally {
+    iosAppsRefreshInFlight = false
+  }
+  if (viewDisposed) return false
+  const generation = iosAppsPollGeneration
+  iosAppsPollStartedAt = Date.now()
+  iosAppsPoll = setInterval(() => { void pollIOSAppsRefresh(generation, baseline) }, IOS_APPS_POLL_INTERVAL_MS)
+  return true
+}
+
 async function refreshIOSApps() {
   iosAppsWorking.value = true
   try {
-    await api.post(`/teacher/devices/${id}/ios/apps/refresh`)
-    toast.add(t('device_detail.ios.apps_queued'), 'info')
-  } catch {
-    toast.add(t('device_detail.ios.err_action'))
+    if (await startIOSAppsRefresh()) toast.add(t('device_detail.ios.apps_queued'), 'info')
   } finally {
     iosAppsWorking.value = false
   }
 }
 
-async function loadIOSApps() {
-  iosAppsVisible.value = true
-  iosAppsLoading.value = true
+function stopIOSAppsPolling(): void {
+  iosAppsPollGeneration += 1
+  if (iosAppsPoll !== null) {
+    clearInterval(iosAppsPoll)
+    iosAppsPoll = null
+  }
+}
+
+async function pollIOSAppsRefresh(generation: number, baseline: string | null): Promise<void> {
+  if (generation !== iosAppsPollGeneration) return
+  if (iosAppsPollInFlight) return
+  if (iosAppsPollTimedOut(iosAppsPollStartedAt, Date.now())) {
+    stopIOSAppsPolling()
+    return
+  }
+  iosAppsPollInFlight = true
   try {
-    const { data } = await api.get(`/teacher/devices/${id}/ios/apps`)
-    iosApps.value = (data.data as IOSApp[]) ?? []
+    const { data } = await api.get(`/teacher/devices/${encodeURIComponent(id)}`)
+    if (generation !== iosAppsPollGeneration) return
+    const fresh = data.data as Device
+    if (!fresh?.ios) return
+    device.value = fresh
+    if (!isNewerInstalledAppsTimestamp(baseline, fresh.ios.installed_apps_timestamp ?? null)) return
+    stopIOSAppsPolling()
+    await loadIOSApps({ showSkeleton: false })
   } catch {
-    toast.add(t('device_detail.ios.err_apps'))
+    // A temporary status failure keeps the cached inventory and retries on the
+    // next interval until the polling timeout ends the cycle.
   } finally {
-    iosAppsLoading.value = false
+    iosAppsPollInFlight = false
   }
 }
 
@@ -1325,6 +1395,7 @@ function stopScreenTimePolling() {
 }
 
 function syncScreenTimePolling() {
+  if (viewDisposed) return
   if (screenTime.value?.pending_request) {
     if (screenTimePoll === null) {
       screenTimePoll = setInterval(() => { void fetchScreenTime(false) }, 3000)
@@ -1447,7 +1518,8 @@ async function load() {
       void maybeAutoRefreshScreenTime()
     }
     if (device.value.platform === 'ios') {
-      void loadIOSApps()
+      await loadIOSApps()
+      void startIOSAppsRefresh({ silent: true })
     }
 
     const sRes = await api.get(`/teacher/students/${device.value.student_id}`)

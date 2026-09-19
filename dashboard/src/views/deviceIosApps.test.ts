@@ -1,0 +1,331 @@
+// @vitest-environment jsdom
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {mount, type VueWrapper} from '@vue/test-utils'
+import {createI18n} from 'vue-i18n'
+import DeviceDetailView from './DeviceDetailView.vue'
+import en from '../i18n/locales/en.json'
+
+const api = vi.hoisted(() => ({get: vi.fn(), post: vi.fn()}))
+const toast = vi.hoisted(() => ({add: vi.fn()}))
+vi.mock('../api', () => ({default: api}))
+vi.mock('vue-router', () => ({useRoute: () => ({params: {id: 'device-1'}, query: {}}), useRouter: () => ({push: vi.fn()})}))
+vi.mock('../stores/auth', () => ({useAuthStore: () => ({effectiveRole: 'teacher'})}))
+vi.mock('../stores/ws', () => ({useWsStore: () => ({on: vi.fn(), off: vi.fn()})}))
+vi.mock('../composables/useToast', () => ({useToast: () => toast}))
+
+interface IOSAppRow { bundle_id: string; name: string; version: string | null; captured_at: string }
+
+const CACHED_APPS: IOSAppRow[] = [
+  {bundle_id: 'com.vidi.old', name: 'Old Cached App', version: '1.0', captured_at: '2026-09-19T12:00:00Z'},
+]
+
+const DEVICE_URL = '/teacher/devices/device-1'
+const APPS_URL = '/teacher/devices/device-1/ios/apps'
+const REFRESH_URL = '/teacher/devices/device-1/ios/apps/refresh'
+const SCREEN_TIME_URL = '/teacher/devices/device-1/screen-time'
+
+let device: any
+let installedApps: IOSAppRow[]
+let screenTime: any
+let wrappers: VueWrapper[] = []
+
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value))
+
+function baseDevice(platform: string): any {
+  return {
+    id: 'device-1', student_id: 'student-1', udid: 'udid-1', platform,
+    name: 'Tablet', model: 'Model', os_version: '17.0',
+    last_checkin: null, last_management_checkin: null, last_dns_at: null,
+    last_private_relay_attempt_at: null, last_ip: null, last_asn: null, last_ip_type: null,
+    enrollment_status: 'enrolled', management_status: 'online', dns_status: 'active',
+    vpn_suspected: false, enrolled_at: '2026-01-01T00:00:00Z',
+    locked_until: null, lock_revision: 0,
+    protection_health: null, protection_health_reported_at: null, integrity: null,
+  }
+}
+
+function iosDevice(timestamp: string | null = '2026-09-19T12:00:00Z', appsState = 'success'): any {
+  return {
+    ...baseDevice('ios'),
+    ios: {
+      mdm_state: 'enrolled', last_mdm_contact: null, profiles: [],
+      inventory_timestamp: null, inventory_state: 'not_requested',
+      profiles_state: 'not_requested', apps_state: appsState,
+      installed_apps_timestamp: timestamp,
+      dns_state: 'not_requested', management_removed: false,
+    },
+  }
+}
+
+function androidDevice(): any {
+  return baseDevice('android')
+}
+
+function markFreshSnapshot(timestamp: string, apps: IOSAppRow[] = []): void {
+  device.ios.installed_apps_timestamp = timestamp
+  device.ios.apps_state = 'success'
+  installedApps = apps
+}
+
+const deviceStatusGets = () => api.get.mock.calls.filter(([url]) => url === DEVICE_URL).length
+const iosAppsGets = () => api.get.mock.calls.filter(([url]) => url === APPS_URL).length
+const screenTimeGets = () => api.get.mock.calls.filter(([url]) => url === SCREEN_TIME_URL).length
+const refreshPosts = () => api.post.mock.calls.filter(([url]) => url === REFRESH_URL).length
+
+async function settle(ms = 0): Promise<void> {
+  await vi.advanceTimersByTimeAsync(ms)
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']})
+  vi.resetAllMocks()
+  device = iosDevice()
+  installedApps = clone(CACHED_APPS)
+  screenTime = {pending_request: null, snapshot: null, latest_result: null}
+  api.get.mockImplementation(async (url: string) => {
+    let data: unknown
+    if (url === DEVICE_URL) data = clone(device)
+    else if (url === APPS_URL) data = clone(installedApps)
+    else if (url === SCREEN_TIME_URL) data = clone(screenTime)
+    else if (url.includes('/dns-stats')) data = {total: 0, blocked: 0, top_domains: []}
+    else if (url.includes('/dns-logs') || url.endsWith('/user-switches')) data = {items: [], next_cursor: null}
+    else if (url.includes('/students/')) data = {name: 'Ada', surname: 'Student'}
+    else data = {}
+    return {data: {data}}
+  })
+  api.post.mockResolvedValue({data: {data: {delivery: 'pending_reconciliation'}}})
+})
+
+afterEach(() => {
+  for (const wrapper of wrappers.splice(0)) wrapper.unmount()
+  vi.useRealTimers()
+})
+
+async function render(): Promise<VueWrapper> {
+  const wrapper = mount(DeviceDetailView, {global: {
+    plugins: [createI18n({legacy: false, locale: 'en', messages: {en}})],
+    stubs: {
+      RouterLink: true, IncidentSummary: true, BrowsingActivityPanel: true, UserSwitchPanel: true,
+      VpnRecoveryPanel: true, IOSCompliancePanel: true, IOSProfileIntegrityPanel: true,
+      IOSRelayPanel: true, DnsRetryPanel: true, DeviceDeveloper: true, UiIcon: true, UiDialog: true,
+      OverflowMenu: true,
+    },
+  }})
+  wrappers.push(wrapper)
+  await settle()
+  return wrapper
+}
+
+function dispose(wrapper: VueWrapper): void {
+  const index = wrappers.indexOf(wrapper)
+  if (index >= 0) wrappers.splice(index, 1)
+  wrapper.unmount()
+}
+
+function refreshAppsButton(wrapper: VueWrapper) {
+  return wrapper.findAll('button').find(button => button.text() === 'Refresh Installed Apps')!
+}
+
+describe('iOS device detail installed-app inventory lifecycle', () => {
+  it('shows cached apps, queues exactly one refresh and keeps waiting on the same timestamp', async () => {
+    const wrapper = await render()
+
+    expect(iosAppsGets()).toBe(1)
+    expect(refreshPosts()).toBe(1)
+    expect(wrapper.text()).toContain('Old Cached App')
+
+    const deviceGetsAfterOpen = deviceStatusGets()
+    await settle(3000)
+    expect(deviceStatusGets()).toBe(deviceGetsAfterOpen + 1)
+    expect(iosAppsGets()).toBe(1)
+
+    await settle(3000)
+    expect(deviceStatusGets()).toBe(deviceGetsAfterOpen + 2)
+    expect(iosAppsGets()).toBe(1)
+    expect(wrapper.text()).toContain('Old Cached App')
+  })
+
+  it('does not queue an iOS inventory refresh for Android devices', async () => {
+    device = androidDevice()
+    const wrapper = await render()
+
+    expect(refreshPosts()).toBe(0)
+    expect(iosAppsGets()).toBe(0)
+    expect(api.get).toHaveBeenCalledWith(SCREEN_TIME_URL)
+    expect(wrapper.text()).toContain('Screen Time')
+  })
+
+  it('replaces the visible list and stops polling when a newer timestamp arrives', async () => {
+    const wrapper = await render()
+    expect(wrapper.text()).toContain('Old Cached App')
+
+    markFreshSnapshot('2026-09-19T12:01:00Z', [
+      {bundle_id: 'com.vidi.new', name: 'New Fresh App', version: '2.0', captured_at: '2026-09-19T12:01:00Z'},
+    ])
+    await settle(3000)
+
+    expect(iosAppsGets()).toBe(2)
+    expect(wrapper.text()).toContain('New Fresh App')
+    expect(wrapper.text()).not.toContain('Old Cached App')
+
+    const deviceGetsAfterSwap = deviceStatusGets()
+    await settle(3000)
+    expect(deviceStatusGets()).toBe(deviceGetsAfterSwap)
+  })
+
+  it('recognizes the first snapshot when there is no baseline timestamp', async () => {
+    device = iosDevice(null, 'not_requested')
+    const wrapper = await render()
+    expect(refreshPosts()).toBe(1)
+
+    markFreshSnapshot('2026-09-19T19:30:15Z', [
+      {bundle_id: 'com.vidi.first', name: 'First Inventory', version: '1.0', captured_at: '2026-09-19T19:30:15Z'},
+    ])
+    await settle(3000)
+
+    expect(iosAppsGets()).toBe(2)
+    expect(wrapper.text()).toContain('First Inventory')
+  })
+
+  it('treats a fresh empty inventory as a successful result', async () => {
+    device = iosDevice('2026-09-19T12:00:00Z', 'not_requested')
+    const wrapper = await render()
+    expect(wrapper.text()).toContain('Old Cached App')
+
+    markFreshSnapshot('2026-09-19T12:01:00Z')
+    await settle(3000)
+
+    expect(iosAppsGets()).toBe(2)
+    expect(wrapper.text()).not.toContain('Old Cached App')
+    expect(wrapper.text()).toContain('The device reported an empty visible-app list.')
+
+    const deviceGetsAfterSwap = deviceStatusGets()
+    await settle(3000)
+    expect(deviceStatusGets()).toBe(deviceGetsAfterSwap)
+  })
+
+  it('keeps cached apps visible while the server reports the refresh as pending', async () => {
+    const wrapper = await render()
+    expect(wrapper.text()).toContain('Old Cached App')
+
+    device.ios.apps_state = 'pending'
+    await settle(3000)
+
+    expect(wrapper.text()).toContain('Old Cached App')
+    expect(wrapper.text()).toContain('Pending')
+  })
+
+  it('preserves the cached list when the refresh POST fails and leaves no polling behind', async () => {
+    api.post.mockImplementation(async (url: string) => {
+      if (url === REFRESH_URL) throw new Error('offline')
+      return {data: {data: {}}}
+    })
+    const wrapper = await render()
+
+    expect(refreshPosts()).toBe(1)
+    expect(wrapper.text()).toContain('Old Cached App')
+    expect(toast.add).not.toHaveBeenCalled()
+
+    const deviceGetsAfterOpen = deviceStatusGets()
+    await settle(3000)
+    expect(deviceStatusGets()).toBe(deviceGetsAfterOpen)
+  })
+
+  it('keeps cached apps and retries on schedule when one status poll fails', async () => {
+    const wrapper = await render()
+    const original = api.get.getMockImplementation()!
+    api.get.mockImplementation((url: string) => url === DEVICE_URL
+      ? Promise.reject(new Error('offline'))
+      : original(url))
+
+    const deviceGetsAfterOpen = deviceStatusGets()
+    await settle(3000)
+    expect(deviceStatusGets()).toBe(deviceGetsAfterOpen + 1)
+    expect(wrapper.text()).toContain('Old Cached App')
+
+    await settle(3000)
+    expect(deviceStatusGets()).toBe(deviceGetsAfterOpen + 2)
+    expect(wrapper.text()).toContain('Old Cached App')
+    expect(refreshPosts()).toBe(1)
+  })
+
+  it('stops polling after the 60 second window without touching cached apps or the command', async () => {
+    const wrapper = await render()
+    const deviceGetsAfterOpen = deviceStatusGets()
+
+    await settle(60000)
+    const checks = deviceStatusGets() - deviceGetsAfterOpen
+    expect(checks).toBeGreaterThan(0)
+    expect(checks).toBeLessThanOrEqual(20)
+
+    const deviceGetsAtTimeout = deviceStatusGets()
+    await settle(3000)
+    expect(deviceStatusGets()).toBe(deviceGetsAtTimeout)
+    expect(iosAppsGets()).toBe(1)
+    expect(refreshPosts()).toBe(1)
+    expect(wrapper.text()).toContain('Old Cached App')
+  })
+
+  it('uses the same lifecycle for the manual Refresh Installed Apps action', async () => {
+    const wrapper = await render()
+    expect(refreshPosts()).toBe(1)
+
+    await refreshAppsButton(wrapper).trigger('click')
+    await settle()
+
+    expect(refreshPosts()).toBe(2)
+    expect(toast.add).toHaveBeenCalledWith('App inventory refresh queued.', 'info')
+
+    const deviceGetsAfterClick = deviceStatusGets()
+    await settle(3000)
+    expect(deviceStatusGets()).toBe(deviceGetsAfterClick + 1)
+
+    markFreshSnapshot('2026-09-19T13:00:00Z', [
+      {bundle_id: 'com.vidi.manual', name: 'Manual Refresh App', version: '3.0', captured_at: '2026-09-19T13:00:00Z'},
+    ])
+    await settle(3000)
+
+    expect(iosAppsGets()).toBe(2)
+    expect(wrapper.text()).toContain('Manual Refresh App')
+
+    const deviceGetsAfterSwap = deviceStatusGets()
+    await settle(3000)
+    expect(deviceStatusGets()).toBe(deviceGetsAfterSwap)
+  })
+
+  it('ignores a delayed status response that resolves after unmount', async () => {
+    const wrapper = await render()
+    let resolvePoll: ((value: unknown) => void) | null = null
+    const original = api.get.getMockImplementation()!
+    api.get.mockImplementation((url: string) => url === DEVICE_URL
+      ? new Promise(resolve => { resolvePoll = resolve })
+      : original(url))
+
+    await settle(3000)
+    expect(resolvePoll).not.toBeNull()
+
+    dispose(wrapper)
+    device.ios.installed_apps_timestamp = '2026-09-19T19:30:15Z'
+    resolvePoll!({data: {data: clone(device)}})
+    await settle()
+
+    expect(iosAppsGets()).toBe(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('clears the Android ScreenTime poll and relative clock on unmount', async () => {
+    device = androidDevice()
+    screenTime = {pending_request: {id: 'request-1', status: 'pending', expires_at: '2026-09-19T13:00:00Z', requested_at: '2026-09-19T12:00:00Z'}, snapshot: null, latest_result: null}
+    const wrapper = await render()
+
+    expect(screenTimeGets()).toBe(1)
+    await settle(3000)
+    expect(screenTimeGets()).toBe(2)
+
+    dispose(wrapper)
+    const readsAtUnmount = screenTimeGets()
+    await settle(30000)
+    expect(screenTimeGets()).toBe(readsAtUnmount)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})

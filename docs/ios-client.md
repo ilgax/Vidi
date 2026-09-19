@@ -268,6 +268,15 @@ Actions (teacher-owned, via the existing ownership checks):
   exposed across teachers).
 Teachers cannot submit arbitrary MDM plists or profiles.
 
+Opening an iOS device detail view immediately shows the cached full
+installed-application inventory, then queues a fresh full
+`InstalledApplicationList` and watches `installed_apps_timestamp` on the
+lightweight device endpoint for up to 60 seconds. The visible list is replaced
+when the backend persists a newer snapshot. The server-side MDM command keeps
+running even after dashboard polling stops. This is installed-application
+inventory only — never app usage or screen time, and separate from the filtered
+app-compliance mechanism.
+
 ## 11. Manual first-enrollment test
 
 Requirements: a real iPhone on iOS 16+ or iPad on iPadOS 16+ with no MDM
