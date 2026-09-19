@@ -157,6 +157,27 @@
       "last_observed": "Last observed:"
     }
   },
+  "media_activity": {
+    "title": "Media",
+    "description": "Observed playback on this device, not account history.",
+    "total_label": "Total media time",
+    "played": "{duration} played",
+    "untitled": "Media playback",
+    "empty": "No observed media activity in this period.",
+    "loading": "Loading media activity…",
+    "error": "Couldn't load media activity.",
+    "retry": "Retry",
+    "view_all": "View all",
+    "show_less": "Show less",
+    "load_more": "Load more",
+    "loading_more": "Loading…",
+    "load_more_error": "Couldn't load more media activity.",
+    "loaded_count": "{count} loaded",
+    "entry_range": "{range} · {app}",
+    "duration_hours": "{hours}h {minutes}m",
+    "duration_minutes": "{minutes}m {seconds}s",
+    "duration_seconds": "{seconds}s"
+  },
   "btn": {
     "prev": "Previous",
     "next": "Next",
@@ -558,6 +579,16 @@
   "student_detail": {
     "breadcrumbs": {
       "students": "Students"
+    },
+    "activity": {
+      "categories": "Activity categories",
+      "range": "Activity range",
+      "filter_all": "All",
+      "filter_web": "Web",
+      "filter_media": "Media",
+      "range_today": "Today",
+      "range_7d": "7 Days",
+      "range_30d": "30 Days"
     },
     "devices": {
       "no_enrollment": "No device enrolled",
