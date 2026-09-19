@@ -1,0 +1,367 @@
+package api
+
+import (
+	"context"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"core/internal/db"
+	"core/internal/security"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+func mediaTestInput(now time.Time) mediaActivityInput {
+	startedAt := now.Add(-2 * time.Minute)
+	return mediaActivityInput{
+		ClientActivityID:  uuid.NewString(),
+		PackageName:       "com.spotify.music",
+		AppName:           "Spotify",
+		Title:             ptr("  Usseewa  "),
+		Creator:           ptr("Ado"),
+		ObservedPlayingMS: 999_999,
+		Intervals: []mediaActivityIntervalInput{
+			{
+				ClientIntervalID: uuid.NewString(),
+				StartedAt:        startedAt,
+				EndedAt:          startedAt.Add(60 * time.Second),
+				PlayedMS:         60_000,
+				EndReason:        "paused",
+			},
+			{
+				ClientIntervalID: uuid.NewString(),
+				StartedAt:        startedAt.Add(90 * time.Second),
+				EndedAt:          startedAt.Add(120 * time.Second),
+				PlayedMS:         30_000,
+				EndReason:        "metadata_changed",
+			},
+		},
+	}
+}
+
+func TestClassifyMediaActivitiesValidatesFields(t *testing.T) {
+	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
+
+	valid, rejected := classifyMediaActivities([]mediaActivityInput{mediaTestInput(now)}, now)
+	if len(valid) != 1 || len(rejected) != 0 {
+		t.Fatalf("valid batch = %d valid/%d rejected", len(valid), len(rejected))
+	}
+	normalized := valid[0]
+	if normalized.Title == nil || *normalized.Title != "Usseewa" {
+		t.Fatalf("title was not trimmed: %v", normalized.Title)
+	}
+	if normalized.PackageName != "com.spotify.music" || normalized.AppName != "Spotify" {
+		t.Fatalf("identity = %q/%q", normalized.PackageName, normalized.AppName)
+	}
+	if len(normalized.Intervals) != 2 {
+		t.Fatalf("intervals = %d, want 2", len(normalized.Intervals))
+	}
+
+	cases := map[string]func(*mediaActivityInput){
+		"malformed activity id": func(in *mediaActivityInput) { in.ClientActivityID = "not-a-uuid" },
+		"nil activity id":       func(in *mediaActivityInput) { in.ClientActivityID = uuid.Nil.String() },
+		"blank package":         func(in *mediaActivityInput) { in.PackageName = "  " },
+		"package with newline":  func(in *mediaActivityInput) { in.PackageName = "com.spotify\nmusic" },
+		"oversized title": func(in *mediaActivityInput) {
+			in.Title = ptr(strings.Repeat("a", mediaActivityMaxRunes+1))
+		},
+		"negative duration": func(in *mediaActivityInput) { in.MediaDurationMS = ptr(int64(-1)) },
+		"absurd duration":   func(in *mediaActivityInput) { in.MediaDurationMS = ptr(mediaActivityMaxDurationMS + 1) },
+		"negative observed": func(in *mediaActivityInput) { in.ObservedPlayingMS = -1 },
+		"too many intervals": func(in *mediaActivityInput) {
+			in.Intervals = make([]mediaActivityIntervalInput, mediaActivityMaxIntervals+1)
+		},
+		"no valid intervals": func(in *mediaActivityInput) { in.Intervals = nil },
+	}
+	for name, mutate := range cases {
+		input := mediaTestInput(now)
+		mutate(&input)
+		valid, rejected := classifyMediaActivities([]mediaActivityInput{input}, now)
+		if len(valid) != 0 || len(rejected) != 1 {
+			t.Fatalf("%s: valid=%d rejected=%d, want rejected", name, len(valid), len(rejected))
+		}
+		if _, err := uuid.Parse(rejected[0]); name != "malformed activity id" && err != nil {
+			t.Fatalf("%s: rejected id %q is not a uuid", name, rejected[0])
+		}
+	}
+}
+
+func TestClassifyMediaActivitiesDropsInvalidIntervals(t *testing.T) {
+	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
+	cases := map[string]func(*mediaActivityIntervalInput){
+		"malformed interval id": func(in *mediaActivityIntervalInput) { in.ClientIntervalID = "x" },
+		"reversed interval":     func(in *mediaActivityIntervalInput) { in.EndedAt = in.StartedAt },
+		"future interval":       func(in *mediaActivityIntervalInput) { in.EndedAt = now.Add(time.Hour) },
+		"negative played":       func(in *mediaActivityIntervalInput) { in.PlayedMS = -1 },
+		"played beyond span":    func(in *mediaActivityIntervalInput) { in.PlayedMS = 120_000 },
+		"invalid end reason":    func(in *mediaActivityIntervalInput) { in.EndReason = "Paused!" },
+		"empty end reason":      func(in *mediaActivityIntervalInput) { in.EndReason = "" },
+	}
+	for name, mutate := range cases {
+		input := mediaTestInput(now)
+		badIntervalID := input.Intervals[0].ClientIntervalID
+		mutate(&input.Intervals[0])
+		valid, rejected := classifyMediaActivities([]mediaActivityInput{input}, now)
+		if len(valid) != 1 || len(rejected) != 0 {
+			t.Fatalf("%s: valid=%d rejected=%d", name, len(valid), len(rejected))
+		}
+		if len(valid[0].Intervals) != 1 {
+			t.Fatalf("%s: intervals = %d, want the one valid sibling", name, len(valid[0].Intervals))
+		}
+		if valid[0].Intervals[0].ID.String() == badIntervalID {
+			t.Fatalf("%s: invalid interval was accepted", name)
+		}
+	}
+
+	// A later valid interval survives an invalid sibling.
+	input := mediaTestInput(now)
+	input.Intervals[0].PlayedMS = -1
+	valid, _ := classifyMediaActivities([]mediaActivityInput{input}, now)
+	if len(valid) != 1 || len(valid[0].Intervals) != 1 {
+		t.Fatalf("partial interval validation = %+v", valid)
+	}
+}
+
+func TestClassifyMediaActivitiesFallsBackToPackageName(t *testing.T) {
+	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
+	input := mediaTestInput(now)
+	input.AppName = "   "
+	valid, rejected := classifyMediaActivities([]mediaActivityInput{input}, now)
+	if len(valid) != 1 || len(rejected) != 0 {
+		t.Fatalf("valid=%d rejected=%d", len(valid), len(rejected))
+	}
+	if valid[0].AppName != input.PackageName {
+		t.Fatalf("app name = %q, want package fallback", valid[0].AppName)
+	}
+}
+
+func TestClassifyMediaActivitiesRejectsDuplicateIdentity(t *testing.T) {
+	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
+	batch := []mediaActivityInput{mediaTestInput(now), mediaTestInput(now)}
+	batch[1].ClientActivityID = batch[0].ClientActivityID
+
+	valid, rejected := classifyMediaActivities(batch, now)
+	if len(valid) != 1 || len(rejected) != 1 {
+		t.Fatalf("valid=%d rejected=%d, want one of each", len(valid), len(rejected))
+	}
+}
+
+func TestClassifyMediaActivitiesRejectsOversizedBatchAtHandler(t *testing.T) {
+	t.Setenv("SECRET_KEY", "test-secret-key")
+	deviceID := uuid.New()
+	token := security.GenerateDeviceToken(deviceID.String(), "test-secret-key")
+	activities := make([]string, mediaActivityMaxActivities+1)
+	for index := range activities {
+		activities[index] = "{}"
+	}
+	r := httptest.NewRequest(
+		"POST",
+		"/api/mdm/checkin/media-activity",
+		bodyFromString(`{"activities":[`+strings.Join(activities, ",")+`]}`),
+	)
+	r.Header.Set("X-Device-ID", token)
+	w := httptest.NewRecorder()
+	HandleMediaActivityCheckin(w, r)
+	if w.Code != 400 {
+		t.Fatalf("oversized batch status = %d, want 400", w.Code)
+	}
+}
+
+func TestHandleMediaActivityCheckinRejectsUnsignedDevice(t *testing.T) {
+	r := httptest.NewRequest("POST", "/api/mdm/checkin/media-activity", bodyFromString(`{}`))
+	r.Header.Set("X-Device-ID", uuid.NewString())
+	w := httptest.NewRecorder()
+	HandleMediaActivityCheckin(w, r)
+	if w.Code != 401 {
+		t.Fatalf("unsigned identity accepted: %d", w.Code)
+	}
+}
+
+func TestPersistMediaActivitiesRecomputesAggregateFromIntervals(t *testing.T) {
+	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
+	input := mediaTestInput(now)
+	valid, rejected := classifyMediaActivities([]mediaActivityInput{input}, now)
+	if len(valid) != 1 || len(rejected) != 0 {
+		t.Fatalf("classification failed")
+	}
+
+	oldPool := db.Pool
+	defer func() { db.Pool = oldPool }()
+	var statements []string
+	var arguments [][]any
+	activityRowID := uuid.New()
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				*(dest[0].(*uuid.UUID)) = activityRowID
+				*(dest[1].(*string)) = "com.spotify.music"
+				*(dest[2].(**string)) = ptr("Usseewa")
+				return nil
+			}}
+		},
+		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			statements = append(statements, sql)
+			arguments = append(arguments, args)
+			return pgconn.NewCommandTag("INSERT 0 1"), nil
+		},
+	}
+
+	result, err := persistMediaActivities(context.Background(), uuid.New(), valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.CommittedActivityIDs) != 1 || len(result.CommittedIntervalIDs) != 2 {
+		t.Fatalf("result = %+v", result)
+	}
+	if len(result.RejectedActivityIDs) != 0 {
+		t.Fatalf("unexpected rejections: %v", result.RejectedActivityIDs)
+	}
+
+	var sawRecompute bool
+	for _, statement := range statements {
+		if strings.Contains(statement, "UPDATE media_activities") {
+			sawRecompute = true
+			if !strings.Contains(statement, "observed_playing_ms = s.observed_playing_ms") {
+				t.Fatalf("aggregate not recomputed from intervals: %q", statement)
+			}
+			if !strings.Contains(statement, "COALESCE(a.creator, $3)") {
+				t.Fatalf("missing metadata enrichment: %q", statement)
+			}
+		}
+		if strings.Contains(statement, "INSERT INTO media_activity_intervals") &&
+			!strings.Contains(statement, "ON CONFLICT (media_activity_id, client_interval_id) DO NOTHING") {
+			t.Fatalf("interval insert is not idempotent: %q", statement)
+		}
+	}
+	for _, args := range arguments {
+		for _, arg := range args {
+			if value, ok := arg.(int64); ok && value == 999_999 {
+				t.Fatalf("client aggregate was persisted: %v", args)
+			}
+		}
+	}
+	if !sawRecompute {
+		t.Fatalf("no recompute statement issued: %v", statements)
+	}
+}
+
+func TestPersistMediaActivitiesRejectsIdentityConflict(t *testing.T) {
+	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
+	input := mediaTestInput(now)
+	valid, _ := classifyMediaActivities([]mediaActivityInput{input}, now)
+
+	oldPool := db.Pool
+	defer func() { db.Pool = oldPool }()
+	executed := 0
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				*(dest[0].(*uuid.UUID)) = uuid.New()
+				*(dest[1].(*string)) = "com.other.app"
+				*(dest[2].(**string)) = ptr("Usseewa")
+				return nil
+			}}
+		},
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			executed++
+			return pgconn.NewCommandTag("INSERT 0 1"), nil
+		},
+	}
+
+	result, err := persistMediaActivities(context.Background(), uuid.New(), valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.RejectedActivityIDs) != 1 || len(result.CommittedActivityIDs) != 0 {
+		t.Fatalf("identity conflict not rejected: %+v", result)
+	}
+	if executed != 0 {
+		t.Fatalf("identity conflict still wrote %d statements", executed)
+	}
+}
+
+func TestPersistMediaActivitiesInsertsNewActivity(t *testing.T) {
+	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
+	input := mediaTestInput(now)
+	valid, _ := classifyMediaActivities([]mediaActivityInput{input}, now)
+
+	oldPool := db.Pool
+	defer func() { db.Pool = oldPool }()
+	var insertArgs []any
+	db.Pool = &MockDB{
+		QueryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
+			return &MockRow{ScanFunc: func(dest ...any) error {
+				return pgx.ErrNoRows
+			}}
+		},
+		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			if strings.Contains(sql, "INSERT INTO media_activities") {
+				insertArgs = args
+			}
+			return pgconn.NewCommandTag("INSERT 0 1"), nil
+		},
+	}
+
+	result, err := persistMediaActivities(context.Background(), uuid.New(), valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.CommittedActivityIDs) != 1 {
+		t.Fatalf("result = %+v", result)
+	}
+	if insertArgs == nil {
+		t.Fatal("new activity was not inserted")
+	}
+	// The new row uses interval-derived bounds (60s + 30s played, 2 minutes
+	// first-to-last), never the bogus client aggregate.
+	if got := insertArgs[11].(int64); got != 90_000 {
+		t.Fatalf("stored observed_playing_ms = %d, want 90000", got)
+	}
+}
+
+func TestCleanupMediaActivitiesUsesThirtyDayIntervalCutoff(t *testing.T) {
+	old := db.Pool
+	defer func() { db.Pool = old }()
+
+	var statement string
+	var cutoff time.Time
+	db.Pool = &MockDB{
+		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			statement = sql
+			if len(args) != 1 {
+				t.Fatalf("cleanup args = %d, want 1", len(args))
+			}
+			var ok bool
+			cutoff, ok = args[0].(time.Time)
+			if !ok {
+				t.Fatalf("cleanup cutoff type = %T, want time.Time", args[0])
+			}
+			return pgconn.NewCommandTag("DELETE 3"), nil
+		},
+	}
+
+	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.FixedZone("UTC+3", 3*60*60))
+	if err := CleanupMediaActivities(context.Background(), now); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(statement, "DELETE FROM media_activity_intervals") ||
+		!strings.Contains(statement, "ended_at < $1") {
+		t.Fatalf("unexpected media interval cleanup SQL: %q", statement)
+	}
+	if !strings.Contains(statement, "MIN(i.started_at)") ||
+		!strings.Contains(statement, "SUM(i.played_ms)") ||
+		!strings.Contains(statement, "ended_at >= $1") {
+		t.Fatalf("parent recompute missing from cleanup SQL: %q", statement)
+	}
+	if !strings.Contains(statement, "DELETE FROM media_activities") {
+		t.Fatalf("empty parent deletion missing from cleanup SQL: %q", statement)
+	}
+	expected := now.UTC().Add(-30 * 24 * time.Hour)
+	if !cutoff.Equal(expected) {
+		t.Fatalf("cleanup cutoff = %s, want %s", cutoff, expected)
+	}
+}

@@ -1,0 +1,498 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+)
+
+const (
+	mediaActivityRetention         = 30 * 24 * time.Hour
+	mediaActivityBodyLimit         = 256 * 1024
+	mediaActivityMaxActivities     = 50
+	mediaActivityMaxIntervals      = 400
+	mediaActivityMaxRunes          = 256
+	mediaActivityFutureSkew        = 5 * time.Minute
+	mediaActivityMaxDurationMS     = int64(30 * 24 * 60 * 60 * 1000)
+	mediaActivityIntervalSlackMS   = int64(1000)
+	mediaActivityMaxEndReasonRunes = 32
+)
+
+var mediaActivityEarliest = time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)
+
+type mediaActivityIntervalInput struct {
+	ClientIntervalID string    `json:"client_interval_id"`
+	StartedAt        time.Time `json:"started_at"`
+	EndedAt          time.Time `json:"ended_at"`
+	PlayedMS         int64     `json:"played_ms"`
+	EndReason        string    `json:"end_reason"`
+}
+
+type mediaActivityInput struct {
+	ClientActivityID  string                       `json:"client_activity_id"`
+	PackageName       string                       `json:"package_name"`
+	AppName           string                       `json:"app_name"`
+	Title             *string                      `json:"title"`
+	Creator           *string                      `json:"creator"`
+	Subtitle          *string                      `json:"subtitle"`
+	MediaDurationMS   *int64                       `json:"media_duration_ms"`
+	ObservedPlayingMS int64                        `json:"observed_playing_ms"`
+	Intervals         []mediaActivityIntervalInput `json:"intervals"`
+}
+
+type mediaActivityCheckinRequest struct {
+	Activities []mediaActivityInput `json:"activities"`
+}
+
+type normalizedMediaInterval struct {
+	ID        uuid.UUID
+	StartedAt time.Time
+	EndedAt   time.Time
+	PlayedMS  int64
+	EndReason string
+}
+
+type normalizedMediaActivity struct {
+	ClientActivityID uuid.UUID
+	PackageName      string
+	AppName          string
+	Title            *string
+	Creator          *string
+	Subtitle         *string
+	MediaDurationMS  *int64
+	Intervals        []normalizedMediaInterval
+}
+
+type mediaActivityIngestResult struct {
+	CommittedActivityIDs []string `json:"committed_activity_ids"`
+	RejectedActivityIDs  []string `json:"rejected_activity_ids"`
+	CommittedIntervalIDs []string `json:"committed_interval_ids"`
+	RejectedIntervalIDs  []string `json:"rejected_interval_ids"`
+}
+
+func newMediaActivityIngestResult() mediaActivityIngestResult {
+	return mediaActivityIngestResult{
+		CommittedActivityIDs: make([]string, 0),
+		RejectedActivityIDs:  make([]string, 0),
+		CommittedIntervalIDs: make([]string, 0),
+		RejectedIntervalIDs:  make([]string, 0),
+	}
+}
+
+func HandleMediaActivityCheckin(w http.ResponseWriter, r *http.Request) {
+	limitBody(w, r, mediaActivityBodyLimit)
+	deviceID, ok := deviceIDFromCheckin(w, r)
+	if !ok {
+		return
+	}
+	var body mediaActivityCheckinRequest
+	if err := decodeSingleJSON(r, &body); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "request body too large") {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+		} else {
+			http.Error(w, "invalid request body", http.StatusBadRequest)
+		}
+		return
+	}
+	if len(body.Activities) > mediaActivityMaxActivities {
+		http.Error(w, "too many media activities", http.StatusBadRequest)
+		return
+	}
+
+	// Resolve the authenticated device exactly like the checkin path: a
+	// removed or unknown device is authoritative 404, a database outage is a
+	// retryable 503. Student/tenant association is derived from this device
+	// row, never from client-supplied identity.
+	var studentID uuid.UUID
+	if err := dbForContext(r.Context()).QueryRow(r.Context(),
+		"SELECT student_id FROM devices WHERE id = $1 AND removed_at IS NULL", deviceID,
+	).Scan(&studentID); err != nil {
+		if isNoRows(err) {
+			http.Error(w, "device not found", http.StatusNotFound)
+			return
+		}
+		slog.Error("media-activity: device lookup failed", "device_id", deviceID, "err", err)
+		http.Error(w, "media activity persistence unavailable", http.StatusServiceUnavailable)
+		return
+	}
+
+	now := time.Now().UTC()
+	valid, rejectedActivities := classifyMediaActivities(body.Activities, now)
+	result, err := persistMediaActivities(r.Context(), deviceID, valid)
+	if err != nil {
+		if errors.Is(err, errMediaActivityPersist) {
+			http.Error(w, "media activity persistence unavailable", http.StatusServiceUnavailable)
+		} else {
+			slog.Error("media-activity: batch persistence failed", "device_id", deviceID, "err", err)
+			http.Error(w, "media activity persistence unavailable", http.StatusServiceUnavailable)
+		}
+		return
+	}
+	result.RejectedActivityIDs = append(result.RejectedActivityIDs, rejectedActivities...)
+
+	slog.Debug("media-activity: batch persisted",
+		"device_id", deviceID,
+		"activities", len(result.CommittedActivityIDs),
+		"intervals", len(result.CommittedIntervalIDs),
+		"rejected_activities", len(result.RejectedActivityIDs),
+		"rejected_intervals", len(result.RejectedIntervalIDs),
+	)
+	writeJSON(w, http.StatusOK, result)
+}
+
+// classifyMediaActivities validates and normalizes a device batch. Invalid
+// entries are reported per item so one corrupt activity cannot poison the rest
+// of a batch.
+func classifyMediaActivities(
+	inputs []mediaActivityInput,
+	now time.Time,
+) ([]normalizedMediaActivity, []string) {
+	valid := make([]normalizedMediaActivity, 0, len(inputs))
+	rejectedActivities := make([]string, 0)
+	seenActivities := make(map[uuid.UUID]struct{}, len(inputs))
+	seenIntervals := make(map[uuid.UUID]struct{})
+
+	for _, input := range inputs {
+		activityID, err := uuid.Parse(strings.TrimSpace(input.ClientActivityID))
+		if err != nil || activityID == uuid.Nil {
+			appendRejectedMediaID(&rejectedActivities, input.ClientActivityID)
+			continue
+		}
+		if _, exists := seenActivities[activityID]; exists {
+			appendRejectedMediaID(&rejectedActivities, input.ClientActivityID)
+			continue
+		}
+		normalized, intervals, ok := normalizeMediaActivity(input, activityID, now)
+		if !ok {
+			appendRejectedMediaID(&rejectedActivities, input.ClientActivityID)
+			continue
+		}
+		seenActivities[activityID] = struct{}{}
+		normalized.Intervals = normalized.Intervals[:0]
+		for _, interval := range intervals {
+			if _, exists := seenIntervals[interval.ID]; exists {
+				continue
+			}
+			seenIntervals[interval.ID] = struct{}{}
+			normalized.Intervals = append(normalized.Intervals, interval)
+		}
+		if len(normalized.Intervals) == 0 {
+			appendRejectedMediaID(&rejectedActivities, input.ClientActivityID)
+			continue
+		}
+		valid = append(valid, normalized)
+	}
+	return valid, rejectedActivities
+}
+
+func normalizeMediaActivity(
+	input mediaActivityInput,
+	activityID uuid.UUID,
+	now time.Time,
+) (normalizedMediaActivity, []normalizedMediaInterval, bool) {
+	packageName := strings.TrimSpace(input.PackageName)
+	if !validMediaActivityText(packageName, mediaActivityMaxRunes) {
+		return normalizedMediaActivity{}, nil, false
+	}
+	appName := strings.TrimSpace(input.AppName)
+	if !validMediaActivityText(appName, mediaActivityMaxRunes) {
+		appName = packageName
+	}
+	title, ok := normalizedMediaText(input.Title)
+	if !ok {
+		return normalizedMediaActivity{}, nil, false
+	}
+	creator, ok := normalizedMediaText(input.Creator)
+	if !ok {
+		return normalizedMediaActivity{}, nil, false
+	}
+	subtitle, ok := normalizedMediaText(input.Subtitle)
+	if !ok {
+		return normalizedMediaActivity{}, nil, false
+	}
+	if input.MediaDurationMS != nil &&
+		(*input.MediaDurationMS < 0 || *input.MediaDurationMS > mediaActivityMaxDurationMS) {
+		return normalizedMediaActivity{}, nil, false
+	}
+	if input.ObservedPlayingMS < 0 || len(input.Intervals) > mediaActivityMaxIntervals {
+		return normalizedMediaActivity{}, nil, false
+	}
+
+	normalized := normalizedMediaActivity{
+		ClientActivityID: activityID,
+		PackageName:      packageName,
+		AppName:          appName,
+		Title:            title,
+		Creator:          creator,
+		Subtitle:         subtitle,
+		MediaDurationMS:  input.MediaDurationMS,
+	}
+	intervals := make([]normalizedMediaInterval, 0, len(input.Intervals))
+	for _, raw := range input.Intervals {
+		interval, valid := normalizeMediaInterval(raw, now)
+		if !valid {
+			continue
+		}
+		intervals = append(intervals, interval)
+	}
+	if len(intervals) == 0 {
+		return normalizedMediaActivity{}, nil, false
+	}
+	return normalized, intervals, true
+}
+
+func normalizeMediaInterval(
+	input mediaActivityIntervalInput,
+	now time.Time,
+) (normalizedMediaInterval, bool) {
+	intervalID, err := uuid.Parse(strings.TrimSpace(input.ClientIntervalID))
+	if err != nil || intervalID == uuid.Nil {
+		return normalizedMediaInterval{}, false
+	}
+	startedAt := input.StartedAt.UTC()
+	endedAt := input.EndedAt.UTC()
+	if startedAt.IsZero() || endedAt.IsZero() {
+		return normalizedMediaInterval{}, false
+	}
+	if !startedAt.Before(endedAt) {
+		return normalizedMediaInterval{}, false
+	}
+	if startedAt.Before(mediaActivityEarliest) || endedAt.After(now.Add(mediaActivityFutureSkew)) {
+		return normalizedMediaInterval{}, false
+	}
+	if input.PlayedMS < 0 {
+		return normalizedMediaInterval{}, false
+	}
+	maxPlayedMS := endedAt.Sub(startedAt).Milliseconds() + mediaActivityIntervalSlackMS
+	if input.PlayedMS > maxPlayedMS {
+		return normalizedMediaInterval{}, false
+	}
+	endReason := strings.TrimSpace(input.EndReason)
+	if !validMediaActivityEndReason(endReason) {
+		return normalizedMediaInterval{}, false
+	}
+	return normalizedMediaInterval{
+		ID:        intervalID,
+		StartedAt: startedAt,
+		EndedAt:   endedAt,
+		PlayedMS:  input.PlayedMS,
+		EndReason: endReason,
+	}, true
+}
+
+func validMediaActivityText(value string, maxRunes int) bool {
+	if value == "" || utf8.RuneCountInString(value) > maxRunes {
+		return false
+	}
+	return !strings.ContainsAny(value, "\x00\r\n")
+}
+
+// normalizedMediaText trims an optional metadata string, treats blank as
+// absent, and enforces the defensive length bound without splitting Unicode.
+func normalizedMediaText(value *string) (*string, bool) {
+	if value == nil {
+		return nil, true
+	}
+	trimmed := strings.TrimSpace(*value)
+	if trimmed == "" {
+		return nil, true
+	}
+	if utf8.RuneCountInString(trimmed) > mediaActivityMaxRunes {
+		return nil, false
+	}
+	return &trimmed, true
+}
+
+func validMediaActivityEndReason(value string) bool {
+	if value == "" || utf8.RuneCountInString(value) > mediaActivityMaxEndReasonRunes {
+		return false
+	}
+	for index, char := range value {
+		if char == '_' || (char >= 'a' && char <= 'z') || (char >= '0' && char <= '9') {
+			if index == 0 && (char < 'a' || char > 'z') {
+				return false
+			}
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func appendRejectedMediaID(rejected *[]string, raw string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || containsString(*rejected, trimmed) {
+		return
+	}
+	*rejected = append(*rejected, trimmed)
+}
+
+var errMediaActivityPersist = errors.New("media activity persistence failed")
+
+func persistMediaActivities(
+	ctx context.Context,
+	deviceID uuid.UUID,
+	activities []normalizedMediaActivity,
+) (mediaActivityIngestResult, error) {
+	result := newMediaActivityIngestResult()
+	if len(activities) == 0 {
+		return result, nil
+	}
+	err := withDBTransaction(ctx, func(executor sqlExecutor) error {
+		for _, activity := range activities {
+			activityRowID, identityConflict, err := upsertMediaActivity(ctx, executor, deviceID, activity)
+			if err != nil {
+				return err
+			}
+			if identityConflict {
+				result.RejectedActivityIDs = append(
+					result.RejectedActivityIDs, activity.ClientActivityID.String(),
+				)
+				continue
+			}
+			for _, interval := range activity.Intervals {
+				if _, err := executor.Exec(ctx,
+					`INSERT INTO media_activity_intervals
+					 (id, client_interval_id, media_activity_id, device_id, started_at, ended_at, played_ms, end_reason)
+					 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+					 ON CONFLICT (media_activity_id, client_interval_id) DO NOTHING`,
+					uuid.New(), interval.ID, activityRowID, deviceID,
+					interval.StartedAt, interval.EndedAt, interval.PlayedMS, interval.EndReason,
+				); err != nil {
+					return err
+				}
+				result.CommittedIntervalIDs = append(
+					result.CommittedIntervalIDs, interval.ID.String(),
+				)
+			}
+			if _, err := executor.Exec(ctx,
+				`UPDATE media_activities a SET
+				     first_started_at = s.first_started_at,
+				     last_ended_at = s.last_ended_at,
+				     observed_playing_ms = s.observed_playing_ms,
+				     title = COALESCE(a.title, $2),
+				     creator = COALESCE(a.creator, $3),
+				     subtitle = COALESCE(a.subtitle, $4),
+				     media_duration_ms = COALESCE(a.media_duration_ms, $5),
+				     app_name = COALESCE(NULLIF(a.app_name, ''), $6),
+				     updated_at = now()
+				 FROM (
+				     SELECT MIN(started_at) AS first_started_at,
+				            MAX(ended_at) AS last_ended_at,
+				            COALESCE(SUM(played_ms), 0) AS observed_playing_ms
+				     FROM media_activity_intervals
+				     WHERE media_activity_id = $1
+				 ) s
+				 WHERE a.id = $1`,
+				activityRowID, activity.Title, activity.Creator, activity.Subtitle,
+				activity.MediaDurationMS, activity.AppName,
+			); err != nil {
+				return err
+			}
+			result.CommittedActivityIDs = append(
+				result.CommittedActivityIDs, activity.ClientActivityID.String(),
+			)
+		}
+		return nil
+	})
+	if err != nil {
+		return newMediaActivityIngestResult(), errors.Join(errMediaActivityPersist, err)
+	}
+	return result, nil
+}
+
+// upsertMediaActivity locates the logical activity by its stable client ID and
+// rejects identity conflicts (package or title changes) instead of mutating the
+// original merge identity. Client activity-level durations are recomputed from
+// intervals by the caller and are never trusted as the only source of truth.
+func upsertMediaActivity(
+	ctx context.Context,
+	executor sqlExecutor,
+	deviceID uuid.UUID,
+	activity normalizedMediaActivity,
+) (uuid.UUID, bool, error) {
+	var activityRowID uuid.UUID
+	var existingPackage string
+	var existingTitle *string
+	err := executor.QueryRow(ctx,
+		`SELECT id, package_name, title FROM media_activities
+		 WHERE device_id = $1 AND client_activity_id = $2 FOR UPDATE`,
+		deviceID, activity.ClientActivityID,
+	).Scan(&activityRowID, &existingPackage, &existingTitle)
+	if err == nil {
+		return activityRowID, mediaActivityIdentityConflicts(existingPackage, existingTitle, activity), nil
+	}
+	if !isNoRows(err) {
+		return uuid.Nil, false, err
+	}
+
+	newActivityID := uuid.New()
+	firstStartedAt, lastEndedAt, observedPlayingMS := mediaActivityBounds(activity.Intervals)
+	tag, err := executor.Exec(ctx,
+		`INSERT INTO media_activities
+		 (id, client_activity_id, device_id, package_name, app_name, title, creator, subtitle,
+		  media_duration_ms, first_started_at, last_ended_at, observed_playing_ms)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		 ON CONFLICT (device_id, client_activity_id) DO NOTHING`,
+		newActivityID, activity.ClientActivityID, deviceID, activity.PackageName, activity.AppName,
+		activity.Title, activity.Creator, activity.Subtitle, activity.MediaDurationMS,
+		firstStartedAt, lastEndedAt, observedPlayingMS,
+	)
+	if err != nil {
+		return uuid.Nil, false, err
+	}
+	if tag.RowsAffected() == 1 {
+		return newActivityID, false, nil
+	}
+
+	// A concurrent batch inserted the same stable activity ID. Lock and treat
+	// it exactly like a retry of the original insert.
+	err = executor.QueryRow(ctx,
+		`SELECT id, package_name, title FROM media_activities
+		 WHERE device_id = $1 AND client_activity_id = $2 FOR UPDATE`,
+		deviceID, activity.ClientActivityID,
+	).Scan(&activityRowID, &existingPackage, &existingTitle)
+	if isNoRows(err) {
+		return uuid.Nil, true, nil
+	}
+	if err != nil {
+		return uuid.Nil, false, err
+	}
+	return activityRowID, mediaActivityIdentityConflicts(existingPackage, existingTitle, activity), nil
+}
+
+func mediaActivityIdentityConflicts(
+	existingPackage string,
+	existingTitle *string,
+	activity normalizedMediaActivity,
+) bool {
+	if existingPackage != activity.PackageName {
+		return true
+	}
+	if existingTitle != nil && activity.Title != nil && *existingTitle != *activity.Title {
+		return true
+	}
+	return false
+}
+
+func mediaActivityBounds(intervals []normalizedMediaInterval) (time.Time, time.Time, int64) {
+	firstStartedAt := intervals[0].StartedAt
+	lastEndedAt := intervals[0].EndedAt
+	var observedPlayingMS int64
+	for _, interval := range intervals {
+		if interval.StartedAt.Before(firstStartedAt) {
+			firstStartedAt = interval.StartedAt
+		}
+		if interval.EndedAt.After(lastEndedAt) {
+			lastEndedAt = interval.EndedAt
+		}
+		observedPlayingMS += interval.PlayedMS
+	}
+	return firstStartedAt, lastEndedAt, observedPlayingMS
+}

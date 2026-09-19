@@ -1,0 +1,365 @@
+//go:build integration
+
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"core/internal/db"
+	"core/internal/security"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const mediaActivityPostgresSchema = `
+CREATE TABLE users (id uuid PRIMARY KEY);
+CREATE TABLE devices (
+    id uuid PRIMARY KEY,
+    student_id uuid,
+    platform text,
+    removed_at timestamptz
+);
+CREATE TABLE media_activities (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    client_activity_id uuid NOT NULL,
+    device_id uuid NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    package_name text NOT NULL,
+    app_name text NOT NULL,
+    title text,
+    creator text,
+    subtitle text,
+    media_duration_ms bigint,
+    first_started_at timestamptz NOT NULL,
+    last_ended_at timestamptz NOT NULL,
+    observed_playing_ms bigint NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (device_id, client_activity_id)
+);
+CREATE TABLE media_activity_intervals (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    client_interval_id uuid NOT NULL,
+    media_activity_id uuid NOT NULL REFERENCES media_activities(id) ON DELETE CASCADE,
+    device_id uuid NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    started_at timestamptz NOT NULL,
+    ended_at timestamptz NOT NULL,
+    played_ms bigint NOT NULL,
+    end_reason text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (media_activity_id, client_interval_id)
+);
+`
+
+func sameInstant(left, right time.Time) bool {
+	return left.Sub(right).Abs() < time.Millisecond
+}
+
+func TestMediaActivityPostgresLifecycle(t *testing.T) {
+	dsn := os.Getenv("VIDI_TEST_POSTGRES_URL")
+	if dsn == "" {
+		t.Skip("VIDI_TEST_POSTGRES_URL is not set")
+	}
+	ctx := context.Background()
+	admin, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	schema := "media_activity_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE") }()
+	config, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, mediaActivityPostgresSchema); err != nil {
+		t.Fatal(err)
+	}
+	previousPool := db.Pool
+	db.Pool = pool
+	defer func() { db.Pool = previousPool }()
+
+	teacher, student, device := uuid.New(), uuid.New(), uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO users (id) VALUES ($1)`, teacher); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO devices VALUES ($1,$2,'android',NULL)`, device, student); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("SECRET_KEY", "media-activity-integration-secret")
+	token := security.GenerateDeviceToken(device.String(), "media-activity-integration-secret")
+	now := time.Now().UTC()
+
+	started := now.Add(-10 * time.Minute)
+	input := mediaActivityInput{
+		ClientActivityID:  uuid.NewString(),
+		PackageName:       "com.spotify.music",
+		AppName:           "Spotify",
+		Title:             ptr("Usseewa"),
+		ObservedPlayingMS: 123_456_789, // Must be ignored in favor of intervals.
+		Intervals: []mediaActivityIntervalInput{
+			{
+				ClientIntervalID: uuid.NewString(),
+				StartedAt:        started,
+				EndedAt:          started.Add(6 * time.Second),
+				PlayedMS:         6_000,
+				EndReason:        "paused",
+			},
+			{
+				ClientIntervalID: uuid.NewString(),
+				StartedAt:        started.Add(3 * time.Minute),
+				EndedAt:          started.Add(3*time.Minute + 6*time.Second),
+				PlayedMS:         6_000,
+				EndReason:        "paused",
+			},
+		},
+	}
+	submit := func(activities ...mediaActivityInput) (*httptest.ResponseRecorder, mediaActivityIngestResult) {
+		body, err := json.Marshal(mediaActivityCheckinRequest{Activities: activities})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("POST", "/api/mdm/checkin/media-activity", bytes.NewReader(body))
+		r.Header.Set("X-Device-ID", token)
+		w := httptest.NewRecorder()
+		HandleMediaActivityCheckin(w, r)
+		var result mediaActivityIngestResult
+		if w.Code == 200 {
+			var envelope struct {
+				Data mediaActivityIngestResult `json:"data"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &envelope); err != nil {
+				t.Fatalf("decode ingest result: %v (body=%s)", err, w.Body.String())
+			}
+			result = envelope.Data
+		}
+		return w, result
+	}
+
+	// 1. Valid authenticated batch upload.
+	w, result := submit(input)
+	if w.Code != 200 {
+		t.Fatalf("batch status = %d body=%s", w.Code, w.Body.String())
+	}
+	if len(result.CommittedActivityIDs) != 1 || len(result.CommittedIntervalIDs) != 2 {
+		t.Fatalf("ingest result = %+v body=%s", result, w.Body.String())
+	}
+	var observed, intervalCount int64
+	var first, last time.Time
+	if err := pool.QueryRow(ctx, `SELECT observed_playing_ms, first_started_at, last_ended_at,
+        (SELECT count(*) FROM media_activity_intervals i WHERE i.media_activity_id = a.id)
+        FROM media_activities a WHERE client_activity_id = $1`, input.ClientActivityID,
+	).Scan(&observed, &first, &last, &intervalCount); err != nil {
+		t.Fatal(err)
+	}
+	if observed != 12_000 || intervalCount != 2 {
+		t.Fatalf("aggregate = %d over %d intervals, want 12000/2", observed, intervalCount)
+	}
+	if !sameInstant(first, started) || !sameInstant(last, started.Add(3*time.Minute+6*time.Second)) {
+		t.Fatalf("bounds = %s..%s", first, last)
+	}
+
+	// 2. Repeated batch is idempotent.
+	if _, repeated := submit(input); len(repeated.CommittedActivityIDs) != 1 {
+		t.Fatalf("repeated batch = %+v", repeated)
+	}
+	var activityCount int64
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM media_activities WHERE device_id = $1`, device).Scan(&activityCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM media_activity_intervals WHERE device_id = $1`, device).Scan(&intervalCount); err != nil {
+		t.Fatal(err)
+	}
+	if activityCount != 1 || intervalCount != 2 {
+		t.Fatalf("duplicate batch created %d activities/%d intervals", activityCount, intervalCount)
+	}
+
+	// 3. Later intervals append and missing metadata enriches.
+	enriched := input
+	enriched.AppName = "Spotify"
+	enriched.Creator = ptr("Ado")
+	enriched.Subtitle = ptr("Album edition")
+	enriched.MediaDurationMS = ptr(int64(200_000))
+	enriched.Intervals = []mediaActivityIntervalInput{
+		{
+			ClientIntervalID: uuid.NewString(),
+			StartedAt:        started.Add(5 * time.Minute),
+			EndedAt:          started.Add(5*time.Minute + 7*time.Second),
+			PlayedMS:         7_000,
+			EndReason:        "stopped",
+		},
+	}
+	if _, appendResult := submit(enriched); len(appendResult.CommittedActivityIDs) != 1 {
+		t.Fatalf("append result = %+v", appendResult)
+	}
+	var creator, subtitle string
+	var duration *int64
+	if err := pool.QueryRow(ctx, `SELECT observed_playing_ms,
+        (SELECT count(*) FROM media_activity_intervals i WHERE i.media_activity_id = a.id),
+        coalesce(creator,''), coalesce(subtitle,''), media_duration_ms
+        FROM media_activities a WHERE client_activity_id = $1`, input.ClientActivityID,
+	).Scan(&observed, &intervalCount, &creator, &subtitle, &duration); err != nil {
+		t.Fatal(err)
+	}
+	if observed != 19_000 || intervalCount != 3 {
+		t.Fatalf("after append = %dms over %d intervals", observed, intervalCount)
+	}
+	if creator != "Ado" || subtitle != "Album edition" || duration == nil || *duration != 200_000 {
+		t.Fatalf("metadata enrichment failed: creator=%q subtitle=%q duration=%v", creator, subtitle, duration)
+	}
+
+	// 4. Title identity conflict is rejected without touching persisted rows.
+	conflict := input
+	conflict.Title = ptr("Odo")
+	w, conflictResult := submit(conflict)
+	if w.Code != 200 || len(conflictResult.RejectedActivityIDs) != 1 {
+		t.Fatalf("title conflict was not rejected: %d %+v", w.Code, conflictResult)
+	}
+	var title string
+	if err := pool.QueryRow(ctx, `SELECT coalesce(title,'') FROM media_activities WHERE client_activity_id = $1`, input.ClientActivityID).Scan(&title); err != nil {
+		t.Fatal(err)
+	}
+	if title != "Usseewa" {
+		t.Fatalf("persisted title changed to %q", title)
+	}
+
+	// 5. Interval-level retention recomputes parents and deletes empties.
+	oldStart := now.Add(-41 * 24 * time.Hour)
+	oldActivity := mediaActivityInput{
+		ClientActivityID: uuid.NewString(),
+		PackageName:      "com.spotify.music",
+		AppName:          "Spotify",
+		Title:            ptr("Old Song"),
+		Intervals: []mediaActivityIntervalInput{
+			{
+				ClientIntervalID: uuid.NewString(),
+				StartedAt:        oldStart,
+				EndedAt:          oldStart.Add(time.Minute),
+				PlayedMS:         60_000,
+				EndReason:        "stopped",
+			},
+		},
+	}
+	oldInterval := mediaActivityIntervalInput{
+		ClientIntervalID: uuid.NewString(),
+		StartedAt:        now.Add(-40 * 24 * time.Hour),
+		EndedAt:          now.Add(-40*24*time.Hour + time.Minute),
+		PlayedMS:         60_000,
+		EndReason:        "stopped",
+	}
+	batchWithOld := input
+	batchWithOld.Intervals = []mediaActivityIntervalInput{oldInterval}
+	if _, retentionIngest := submit(oldActivity, batchWithOld); len(retentionIngest.CommittedActivityIDs) != 2 {
+		t.Fatalf("retention seed = %+v", retentionIngest)
+	}
+
+	if err := CleanupMediaActivities(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT observed_playing_ms,
+        (SELECT count(*) FROM media_activity_intervals i WHERE i.media_activity_id = a.id),
+        first_started_at, last_ended_at
+        FROM media_activities a WHERE client_activity_id = $1`, input.ClientActivityID,
+	).Scan(&observed, &intervalCount, &first, &last); err != nil {
+		t.Fatal(err)
+	}
+	if observed != 19_000 || intervalCount != 3 {
+		t.Fatalf("partial retention recompute = %dms over %d intervals", observed, intervalCount)
+	}
+	if !sameInstant(first, started) || !sameInstant(last, started.Add(5*time.Minute+7*time.Second)) {
+		t.Fatalf("recomputed bounds = %s..%s", first, last)
+	}
+	var remaining int64
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM media_activities WHERE client_activity_id = $1`, oldActivity.ClientActivityID).Scan(&remaining); err != nil {
+		t.Fatal(err)
+	}
+	if remaining != 0 {
+		t.Fatal("activity with only expired intervals was not deleted")
+	}
+
+	// 6. New intervals can still be appended after retention.
+	afterRetention := input
+	afterRetention.Intervals = []mediaActivityIntervalInput{
+		{
+			ClientIntervalID: uuid.NewString(),
+			StartedAt:        now.Add(-30 * time.Second),
+			EndedAt:          now.Add(-20 * time.Second),
+			PlayedMS:         10_000,
+			EndReason:        "paused",
+		},
+	}
+	if _, appendAfter := submit(afterRetention); len(appendAfter.CommittedActivityIDs) != 1 {
+		t.Fatalf("post-retention append = %+v", appendAfter)
+	}
+	if err := pool.QueryRow(ctx, `SELECT observed_playing_ms FROM media_activities WHERE client_activity_id = $1`, input.ClientActivityID).Scan(&observed); err != nil {
+		t.Fatal(err)
+	}
+	if observed != 29_000 {
+		t.Fatalf("post-retention aggregate = %d, want 29000", observed)
+	}
+}
+
+func TestMediaActivityPostgresRemovedDeviceNotFound(t *testing.T) {
+	dsn := os.Getenv("VIDI_TEST_POSTGRES_URL")
+	if dsn == "" {
+		t.Skip("VIDI_TEST_POSTGRES_URL is not set")
+	}
+	ctx := context.Background()
+	admin, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	schema := "media_activity_removed_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE") }()
+	config, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, mediaActivityPostgresSchema); err != nil {
+		t.Fatal(err)
+	}
+	previousPool := db.Pool
+	db.Pool = pool
+	defer func() { db.Pool = previousPool }()
+
+	device := uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO devices VALUES ($1,$2,'android',now())`, device, uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SECRET_KEY", "media-activity-integration-secret")
+	token := security.GenerateDeviceToken(device.String(), "media-activity-integration-secret")
+	r := httptest.NewRequest("POST", "/api/mdm/checkin/media-activity", strings.NewReader(`{"activities":[]}`))
+	r.Header.Set("X-Device-ID", token)
+	w := httptest.NewRecorder()
+	HandleMediaActivityCheckin(w, r)
+	if w.Code != 404 {
+		t.Fatalf("removed device status = %d, want 404", w.Code)
+	}
+}
