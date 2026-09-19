@@ -88,6 +88,7 @@ data class CheckinResponseData(
     val lock: DesiredLockState? = null,
     val screen_time_request: ScreenTimeRequest? = null,
     val vpn_recovery_request: VpnRecoveryRequest? = null,
+    val dns_retry_request: DnsRetryRequest? = null,
     val user_switch_ack: UserSwitchAck? = null,
     val app_block_policy: AppBlockPolicy? = null,
     val app_block_attempt_ack: AppBlockAttemptAck? = null,
@@ -104,6 +105,15 @@ data class VpnRecoveryReport(
     val request_id: String,
     val status: String,
     val tunnel_active: Boolean = false,
+)
+
+@Serializable
+data class DnsRetryRequest(val id: String, val expires_at: String)
+
+@Serializable
+data class DnsRetryReport(
+    val request_id: String,
+    val status: String,
 )
 
 @Serializable

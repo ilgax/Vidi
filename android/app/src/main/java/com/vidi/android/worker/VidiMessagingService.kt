@@ -24,11 +24,16 @@ class VidiMessagingService : FirebaseMessagingService() {
         // FCM invokes this on its worker thread. Stay inside that callback for
         // at most four seconds; no WorkManager job inherits its FGS exemption.
         runBlocking {
-            if (message.data["action"] == "app_access_checkin") {
+            val action = message.data["action"]
+            if (action == "app_access_checkin") {
                 AppAccessNotifications.receive(applicationContext)
                 return@runBlocking
             }
-            VpnRecoveryNudge.receive(applicationContext, message.data["action"],
+            if (action == DnsRetryNudge.ACTION) {
+                DnsRetryNudge.receive(applicationContext, action)
+                return@runBlocking
+            }
+            VpnRecoveryNudge.receive(applicationContext, action,
                 message.priority == RemoteMessage.PRIORITY_HIGH)
         }
     }
