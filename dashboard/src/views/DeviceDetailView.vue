@@ -480,7 +480,9 @@
           </div>
           <div class="rounded-md border px-4 py-3">
             <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.apps_state') }}</p>
-            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">{{ iosStateLabel(device.ios?.apps_state) }}</p>
+            <p class="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">
+              {{ iosAppsRefreshing ? $t('device_detail.ios.refreshing') : iosStateLabel(device.ios?.apps_state) }}
+            </p>
           </div>
           <div class="rounded-md border px-4 py-3">
             <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">{{ $t('device_detail.ios.dns_state') }}</p>
@@ -524,16 +526,25 @@
           <button class="btn-secondary" :disabled="iosWorking" @click="refreshIOSStatus">
             {{ iosWorking ? $t('device_detail.ios.working') : $t('device_detail.ios.refresh_status') }}
           </button>
-          <button class="btn-secondary" :disabled="iosAppsWorking" @click="refreshIOSApps">
-            {{ iosAppsWorking ? $t('device_detail.ios.working') : $t('device_detail.ios.refresh_apps') }}
+          <button class="btn-secondary" :disabled="iosAppsWorking || iosAppsRefreshing" @click="refreshIOSApps">
+            {{ iosAppsWorking
+              ? $t('device_detail.ios.working')
+              : (iosAppsRefreshing ? $t('device_detail.ios.refreshing') : $t('device_detail.ios.refresh_apps')) }}
           </button>
         </div>
 
         <div v-if="iosAppsVisible">
           <p class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('device_detail.ios.apps_title') }}</p>
+          <p
+            v-if="iosAppsRefreshing && iosApps.length"
+            class="mb-2 text-xs text-slate-500 dark:text-slate-400"
+            role="status"
+          >{{ $t('device_detail.ios.showing_cached_apps') }}</p>
           <div v-if="iosAppsLoading" class="skeleton h-16 w-full rounded-md"></div>
           <div v-else-if="!iosApps.length" class="text-sm text-slate-500 dark:text-slate-400 italic">
-            {{ iosInfo?.apps_state === 'success' ? $t('device_detail.ios.apps_empty') : $t('device_detail.ios.apps_none') }}
+            {{ iosAppsRefreshing
+              ? $t('device_detail.ios.refreshing')
+              : (iosInfo?.apps_state === 'success' ? $t('device_detail.ios.apps_empty') : $t('device_detail.ios.apps_none')) }}
           </div>
           <ul v-else class="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-md">
             <li v-for="app in iosApps" :key="app.bundle_id" class="flex items-center justify-between gap-3 px-4 py-2 text-sm">
@@ -934,6 +945,7 @@ onUnmounted(() => {
     relativeClock = null
   }
   stopIOSAppsPolling()
+  iosAppsRefreshing.value = false
   stopScreenTimePolling()
 })
 
@@ -1103,6 +1115,7 @@ const iosStorageLabel = computed(() => {
 
 const iosWorking = ref(false)
 const iosAppsWorking = ref(false)
+const iosAppsRefreshing = ref(false)
 const iosApps = ref<IOSApp[]>([])
 const iosAppsLoading = ref(false)
 const iosAppsVisible = ref(false)
@@ -1149,19 +1162,24 @@ async function startIOSAppsRefresh(options: { silent?: boolean } = {}): Promise<
   if (iosAppsRefreshInFlight) return false
   const baseline = device.value?.ios?.installed_apps_timestamp ?? null
   stopIOSAppsPolling()
+  const refreshGeneration = iosAppsPollGeneration
+  iosAppsRefreshing.value = true
   iosAppsRefreshInFlight = true
   try {
     await api.post(`/teacher/devices/${encodeURIComponent(id)}/ios/apps/refresh`)
   } catch {
     if (!options.silent) toast.add(t('device_detail.ios.err_action'))
+    if (refreshGeneration === iosAppsPollGeneration) iosAppsRefreshing.value = false
     return false
   } finally {
     iosAppsRefreshInFlight = false
   }
-  if (viewDisposed) return false
-  const generation = iosAppsPollGeneration
+  if (viewDisposed) {
+    if (refreshGeneration === iosAppsPollGeneration) iosAppsRefreshing.value = false
+    return false
+  }
   iosAppsPollStartedAt = Date.now()
-  iosAppsPoll = setInterval(() => { void pollIOSAppsRefresh(generation, baseline) }, IOS_APPS_POLL_INTERVAL_MS)
+  iosAppsPoll = setInterval(() => { void pollIOSAppsRefresh(refreshGeneration, baseline) }, IOS_APPS_POLL_INTERVAL_MS)
   return true
 }
 
@@ -1187,6 +1205,7 @@ async function pollIOSAppsRefresh(generation: number, baseline: string | null): 
   if (iosAppsPollInFlight) return
   if (iosAppsPollTimedOut(iosAppsPollStartedAt, Date.now())) {
     stopIOSAppsPolling()
+    iosAppsRefreshing.value = false
     return
   }
   iosAppsPollInFlight = true
@@ -1198,7 +1217,9 @@ async function pollIOSAppsRefresh(generation: number, baseline: string | null): 
     device.value = fresh
     if (!isNewerInstalledAppsTimestamp(baseline, fresh.ios.installed_apps_timestamp ?? null)) return
     stopIOSAppsPolling()
+    const completedGeneration = iosAppsPollGeneration
     await loadIOSApps({ showSkeleton: false })
+    if (completedGeneration === iosAppsPollGeneration) iosAppsRefreshing.value = false
   } catch {
     // A temporary status failure keeps the cached inventory and retries on the
     // next interval until the polling timeout ends the cycle.

@@ -809,6 +809,8 @@
       "refresh_apps": "Refresh Installed Apps",
       "reconcile": "Reconcile Vidi Profiles",
       "working": "Working…",
+      "refreshing": "Refreshing…",
+      "showing_cached_apps": "Showing last known inventory while the device refreshes.",
       "apps_title": "Installed Apps (on-demand)",
       "apps_none": "No app inventory has been requested yet.",
       "apps_empty": "The device reported an empty visible-app list.",
