@@ -92,6 +92,7 @@ async def lifecycle_db(monkeypatch):
         for filename in ["incidents.sql", "incidents_review.sql", "ios_compliance.sql"]:
             await connection.execute((core / filename).read_text())
         await connection.execute((core / "vpn_resilience.go").read_text().split("`")[1])
+        await connection.execute((core / "dns_retry.go").read_text().split("`")[1])
         await connection.execute((core / "app_access.go").read_text().split("`")[1])
         await connection.execute(
             (core / "student_transfer.go").read_text().split("`")[1]
@@ -327,6 +328,7 @@ async def test_teacher_purge_cascades_real_foreign_keys(lifecycle_db, students, 
         "incident_user_locales",
         "incident_observation_receipts",
         "vpn_recovery_requests",
+        "dns_retry_requests",
         "dns_log_receipts",
     ]
     tables += [
