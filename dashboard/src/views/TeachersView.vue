@@ -35,9 +35,10 @@
               </td>
               <td class="px-5 py-3 text-xs font-medium text-slate-500 dark:text-slate-400">{{ fmtDate(t.created_at) }}</td>
               <td class="px-5 py-3 text-right space-x-4">
+                <button v-if="t.is_active && canImpersonate" @click="impersonate(t)" class="text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 transition-colors">{{ $t('teachers.impersonate') }}</button>
                 <button @click="openActivity(t)" class="text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 transition-colors">{{ $t('btn.activity') }}</button>
                 <button @click="openEdit(t)" class="text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 transition-colors">{{ $t('btn.edit') }}</button>
-                <OverflowMenu :label="$t('refinement.actions_for', { name: displayName(t) })" :items="[{ id: 'toggle', label: t.is_active ? $t('btn.disable') : $t('btn.enable'), disabled: !!purgingTeacherId }, ...(!t.is_active ? [{ id: 'delete', label: purgingTeacherId === t.id ? $t('impersonate.purge.deleting') : $t('teachers.purge.button'), destructive: true, disabled: !!purgingTeacherId }] : [])]" @select="action => action === 'toggle' ? toggleActive(t) : deleteTeacher(t)" />
+                <OverflowMenu :label="$t('refinement.actions_for', { name: displayName(t) })" :items="[{ id: 'toggle', label: t.is_active ? $t('btn.disable') : $t('btn.enable'), disabled: !!purgingTeacherId }, ...(!t.is_active ? [{ id: 'delete', label: purgingTeacherId === t.id ? $t('teachers.purge.deleting') : $t('teachers.purge.button'), destructive: true, disabled: !!purgingTeacherId }] : [])]" @select="action => action === 'toggle' ? toggleActive(t) : deleteTeacher(t)" />
               </td>
             </tr>
           </tbody>
@@ -138,7 +139,9 @@ import { useTeacherPurge } from '../composables/useTeacherPurge'
 import OverflowMenu from '../components/OverflowMenu.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import api from '../api'
+import { useAuthStore } from '../stores/auth'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
 
@@ -170,6 +173,9 @@ const paged = computed(() => {
 const toast = useToast()
 const confirm = useConfirm()
 const { t } = useI18n()
+const auth = useAuthStore()
+const router = useRouter()
+const canImpersonate = computed(() => auth.user?.role === 'dev' && !auth.impersonateUser)
 
 const showCreate = ref(false)
 const showEdit = ref(false)
@@ -186,6 +192,12 @@ const saving = ref(false)
 function displayName(teacher: Teacher): string {
   if (teacher.name && teacher.surname) return `${teacher.name} ${teacher.surname}`
   return teacher.name ?? teacher.surname ?? t('teachers.script.unnamed')
+}
+
+function impersonate(teacher: Teacher) {
+  if (!canImpersonate.value || !teacher.is_active) return
+  auth.startImpersonating({ ...teacher, role: 'teacher' })
+  void router.push('/')
 }
 
 function fmtDate(iso: string): string {

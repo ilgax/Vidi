@@ -1,5 +1,6 @@
 import axios from 'axios'
 import {vidiApiBaseUrl} from './vidiOrigin'
+import {storedTeacherImpersonationId} from './impersonation'
 
 declare module 'axios' {
   interface AxiosRequestConfig { _skipImpersonate?: boolean }
@@ -14,7 +15,7 @@ api.interceptors.request.use((config) => {
   const token = localStorage.getItem('token')
   if (token) config.headers.Authorization = `Bearer ${token}`
   if (!(config as any)._skipImpersonate) {
-    const impersonateId = localStorage.getItem('impersonate_id')
+    const impersonateId = storedTeacherImpersonationId()
     if (impersonateId) config.headers['X-Impersonate'] = impersonateId
   }
   return config

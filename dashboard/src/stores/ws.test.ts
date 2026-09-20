@@ -61,7 +61,8 @@ describe('dashboard WebSocket endpoint', () => {
 
   it('sends the unchanged auth frame and impersonation identity', () => {
     const store = useWsStore()
-    storage.set('impersonate_id', 'student-1')
+    storage.set('impersonate_id', 'teacher-1')
+    storage.set('impersonate_user', JSON.stringify({ id: 'teacher-1', role: 'teacher' }))
 
     store.connect('jwt-token')
     FakeWebSocket.instances[0].onopen?.()
@@ -69,7 +70,7 @@ describe('dashboard WebSocket endpoint', () => {
     expect(JSON.parse(FakeWebSocket.instances[0].sent[0])).toEqual({
       type: 'auth',
       token: 'jwt-token',
-      impersonate_id: 'student-1',
+      impersonate_id: 'teacher-1',
     })
   })
 

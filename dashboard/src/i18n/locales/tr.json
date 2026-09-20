@@ -62,7 +62,6 @@
     "tokens": "Kayıt Kodları",
     "teachers": "Öğretmenler",
     "metrics": "Metrikler",
-    "impersonate": "Kullanıcı Görünümü",
     "android_updates": "Android Güncellemeleri"
   },
   "app": {
@@ -562,6 +561,12 @@
       "active": "Aktif",
       "inactive": "Pasif"
     },
+    "purge": {
+      "button": "Kalıcı olarak sil",
+      "deleting": "Siliniyor…",
+      "confirm": "Devre dışı öğrenci {name} kalıcı olarak silinsin mi? Kaldırılmış cihazları ve ilişkili veriler de kalıcı olarak silinir. Bu işlem geri alınamaz.",
+      "error": "Öğrenci kalıcı olarak silinemedi."
+    },
     "modal": {
       "title": "Yeni Öğrenci",
       "first_name": "Ad",
@@ -956,8 +961,10 @@
     }
   },
   "teachers": {
+    "impersonate": "Öğretmen olarak görüntüle",
     "purge": {
       "button": "Kalıcı olarak sil",
+      "deleting": "Siliniyor…",
       "confirm": "{name} öğretmeni kalıcı olarak silinsin mi? Bu işlem geri alınamaz. Bu öğretmenin {count} öğrencisi var.",
       "owns_students": "{name} öğretmeninin {count} öğrencisi var. Kalıcı silme işlemine devam etmek için öğrenciler ve ilişkili verileri de kalıcı olarak silinmelidir. Bu işlem geri alınamaz.",
       "continue": "Kalıcı silme işlemine devam et",
@@ -1169,27 +1176,6 @@
       "btn_remove_confirm": "Kaldır",
       "msg_passkey_rem": "Geçiş anahtarı kaldırıldı.",
       "err_passkey_rem": "Geçiş anahtarı silinemedi."
-    }
-  },
-  "impersonate": {
-    "title": "Kullanıcı Olarak Görüntüle",
-    "search": "Kullanıcıları isme göre ara…",
-    "teachers": "Öğretmenler",
-    "active": "Aktif",
-    "disabled": "Devre Dışı",
-    "btn_impersonate": "Bu Kullanıcıyı Görüntüle",
-    "students": "Öğrenciler",
-    "empty": "\"{search}\" ile eşleşen kullanıcı yok.",
-    "purge": {
-      "button": "Kalıcı Olarak Sil",
-      "deleting": "Siliniyor…",
-      "confirm": "Devre dışı test öğrencisi {name} kalıcı olarak silinsin mi? Kaldırılmış cihazları ve ilgili verileri de kalıcı olarak silinir. Bu işlem geri alınamaz.",
-      "success": "Öğrenci kalıcı olarak silindi.",
-      "error": "Öğrenci kalıcı olarak silinemedi."
-    },
-    "script": {
-      "unnamed": "(isimsiz)",
-      "err_load": "Kullanıcılar yüklenemedi."
     }
   },
   "user_switch": {

@@ -265,7 +265,7 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			"SELECT is_active, role FROM users WHERE id = $1", targetID,
 		).Scan(&targetActive, &targetRole); queryErr != nil ||
 			!targetActive ||
-			(targetRole != "teacher" && targetRole != "dev") {
+			(targetRole != "teacher") {
 			_ = conn.WriteControl(
 				websocket.CloseMessage,
 				websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "impersonation target unavailable"),
@@ -327,7 +327,7 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 						"SELECT is_active, role FROM users WHERE id = $1", teacherID,
 					).Scan(&targetActive, &targetRole); err != nil ||
 						!targetActive ||
-						(targetRole != "teacher" && targetRole != "dev") {
+						(targetRole != "teacher") {
 						cancel()
 						slog.Info("ws closing: impersonation target unavailable", "teacher_id", teacherID)
 						_ = conn.Close()

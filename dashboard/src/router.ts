@@ -22,7 +22,7 @@ const router = createRouter({
     { path: '/students/:id', component: () => import('./views/StudentDetailView.vue') },
     { path: '/devices/:id', component: () => import('./views/DeviceDetailView.vue') },
     { path: '/teachers', component: () => import('./views/TeachersView.vue'), meta: { requiresRole: 'dev' } },
-    { path: '/impersonate', component: () => import('./views/ImpersonateView.vue'), meta: { requiresRole: 'dev' } },
+    { path: '/impersonate', redirect: '/teachers' },
     { path: '/metrics', component: () => import('./views/MetricsView.vue'), meta: { requiresRole: 'dev' } },
     { path: '/backups', component: () => import('./views/BackupsView.vue'), meta: { requiresRole: 'dev' } },
     { path: '/android-updates', component: () => import('./views/AndroidUpdatesView.vue'), meta: { requiresRole: 'dev' } },

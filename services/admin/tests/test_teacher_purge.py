@@ -156,7 +156,7 @@ def test_purge_authorization_predicate_against_real_rows():
     assert actual == [("owned",), ("legacy",)]
 
 
-def test_impersonation_listing_exposes_only_allowed_teacher_purge_actions(
+def test_developer_user_listing_exposes_only_teachers_and_allowed_purge_actions(
     client, mock_session
 ):
     dev = make_user(uuid.uuid4(), "dev")
@@ -165,6 +165,7 @@ def test_impersonation_listing_exposes_only_allowed_teacher_purge_actions(
         make_user(uuid.uuid4(), is_active=False),
         make_user(uuid.uuid4()),
         make_user(uuid.uuid4(), created_by=uuid.uuid4(), is_active=False),
+        make_user(uuid.uuid4(), "student"),
     ]
     counts = MagicMock()
     counts.all.return_value = [(users[0].id, 2), (users[1].id, 1)]
@@ -175,3 +176,4 @@ def test_impersonation_listing_exposes_only_allowed_teacher_purge_actions(
     data = response.json()["data"]
     assert [item["can_purge"] for item in data] == [True, True, False, False]
     assert [item["student_count"] for item in data] == [2, 1, 0, 0]
+    assert all(item["role"] == "teacher" for item in data)

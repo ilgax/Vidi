@@ -262,6 +262,38 @@ func TestRequireTeacher_DevImpersonatesTeacher(t *testing.T) {
 	assert.Equal(t, "dev", got.ActorRole)
 }
 
+func TestRequireTeacher_DevCannotImpersonateStudent(t *testing.T) {
+	t.Setenv("SECRET_KEY", "test-secret")
+	devID := uuid.New()
+	studentID := uuid.New()
+	old := db.Pool
+	db.Pool = &MockDB{
+		queryRowScanFns: []func(dest ...any) error{
+			func(dest ...any) error {
+				*dest[0].(*string) = "dev"
+				*dest[1].(*bool) = true
+				*dest[2].(*int) = 0
+				return nil
+			},
+			func(dest ...any) error {
+				*dest[0].(*string) = "student"
+				*dest[1].(*bool) = true
+				return nil
+			},
+		},
+	}
+	defer func() { db.Pool = old }()
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Authorization", "Bearer "+makeJWT(t, devID, "test-secret"))
+	req.Header.Set("X-Impersonate", studentID.String())
+	rec := httptest.NewRecorder()
+
+	RequireTeacher(sentinelHandler).ServeHTTP(rec, req)
+
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+}
+
 func TestRequireTeacher_StaleTokenVersion(t *testing.T) {
 	t.Setenv("SECRET_KEY", "test-secret")
 	uid := uuid.New()
