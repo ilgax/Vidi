@@ -110,6 +110,25 @@ async function api(req, res) {
   if (path.startsWith('/teacher/incidents/mutes/')) return send({})
   if (/^\/teacher\/tokens\/[^/]+/.test(path)) { const token = tokens.find(t => t.id === path.split('/')[3]); if (req.method === 'DELETE' && token) tokens.splice(tokens.indexOf(token), 1); return send(token) }
   if (path.startsWith('/teacher/blocks/')) { const i = blocks.findIndex(b => b.id === path.split('/')[3]); if (req.method === 'DELETE' && i >= 0) blocks.splice(i, 1); return send({}) }
+  if (path === '/teacher/overview/screen-time') {
+    const window = url.searchParams.get('window') === '30d' ? '30d' : url.searchParams.get('window') === '7d' ? '7d' : 'today'
+    const factor = window === '30d' ? 1.9 : window === '7d' ? 1.35 : 1
+    const categories = [
+      {id: 'games', minutes: 12},
+      {id: 'audio', minutes: 97},
+      {id: 'video', minutes: 46},
+      {id: 'social', minutes: 31},
+      {id: 'productivity', minutes: 62},
+      {id: 'other', minutes: 21},
+    ].map(category => ({...category, average_ms: Math.round(category.minutes * factor) * 60000}))
+    const total = categories.reduce((sum, category) => sum + category.average_ms, 0)
+    return send({
+      window, timezone: 'Europe/Istanbul', generated_at: new Date().toISOString(),
+      average_ms: total, coverage: {reporting_students: 9, total_students: 12, eligible_devices: 14}, pending_requests: 0,
+      categories: categories.map(category => ({id: category.id, average_ms: category.average_ms, share: category.average_ms / total})),
+    })
+  }
+  if (path === '/teacher/overview/usage-refresh' && req.method === 'POST') return send({requested: 0, pending: 0, failed: 0})
   if (path.endsWith('/screen-time') && url.searchParams.has('window')) {
     const days = url.searchParams.get('window') === '30d' ? 30 : url.searchParams.get('window') === '7d' ? 7 : 1
     return send({snapshots: Array.from({length: days}, (_, day) => {

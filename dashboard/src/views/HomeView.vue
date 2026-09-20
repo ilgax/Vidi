@@ -71,7 +71,7 @@
       </div>
 
       <section class="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
-        <StudentScreenTimeCard :window="dnsWindow" :devices="[...deviceMap.values()]" :student-ids="[...studentMap.keys()]" :timezone="dnsSnapshot?.chart.timezone ?? ''" />
+        <StudentScreenTimeCard :window="dnsWindow" />
 
         <div class="card min-w-0 top-domains-card">
           <div class="mb-4 flex flex-wrap items-start justify-between gap-3">

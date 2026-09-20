@@ -174,6 +174,18 @@ def test_day2_gateway_preserves_route_ownership_and_websocket_upgrade():
     assert "ssl_certificate" not in gateway
     assert "/etc/letsencrypt" not in gateway
 
+    # Development gateway keeps the same Core/Admin ownership matrix as
+    # production: the new aggregate read and the existing collection POST reach
+    # Core, while the Admin media read stays on the Admin prefix.
+    core_pattern = re.compile(
+        r"^/api/teacher/(devices|overview|blocks|app-blocking|access-requests|categories|incidents|system-incidents|alerts|maintenance|relay)(?:/|$)"
+    )
+    assert core_pattern.search("/api/teacher/overview/screen-time")
+    assert core_pattern.search("/api/teacher/overview/usage-refresh")
+    assert not core_pattern.search("/api/teacher/media-activities")
+    assert "location /api/mdm/checkin {" in gateway
+    assert "/api/mdm/checkin/media-activity".startswith("/api/mdm/checkin")
+
 
 def test_day2_cli_never_rotates_existing_values_and_resets_only_day2_data():
     script = (_root() / "scripts" / "dev.ps1").read_text(encoding="utf-8")
