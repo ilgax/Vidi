@@ -123,6 +123,16 @@ jobs:
           npm ci
           npm run build
 
+      - name: Install Playwright browsers for the CSP smoke suite
+        working-directory: dashboard
+        run: |
+          npx playwright install chromium firefox
+          npx playwright install-deps chromium firefox || true
+
+      - name: Render the production proxy and run the browser CSP smoke suite
+        working-directory: dashboard
+        run: npm run test:csp
+
       - name: Upload dashboard dist
         uses: actions/upload-artifact@v7
         with:

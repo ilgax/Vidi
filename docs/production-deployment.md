@@ -328,6 +328,63 @@ configured passkey domain and links teachers to the equivalent login page on
 
 Before public APK publication, register package `dev.ilgax.vidi` and the exact release certificate SHA-256 fingerprint with Android Developer Console full distribution. Back up the signing keystore and recovery material in the protected key store, verify that the signing certificate remains valid beyond 2033-10-22, and test the registered certificate against the APK emitted by the workflow.
 
+## Dashboard CSP and Firebase worker
+
+The production dashboard `Content-Security-Policy` is delivered only by the
+proxy response header in `services/proxy/vidi.conf`. `dashboard/index.html` must
+never contain a CSP `<meta>` element: the header and a meta policy are enforced
+together, so a stale meta policy can block the canonical API from the alternate
+panel hostname even when the Nginx header already permits it. The dashboard
+build fails if a meta policy reappears in `index.html` or the emitted
+`dist/index.html`.
+
+The header policy permits the canonical HTTPS/WSS origin from `VIDI_DOMAIN` and
+the existing Firebase connection targets. The Firebase Messaging compat worker
+imports two pinned scripts from `www.gstatic.com`; only the exact
+`/firebase-messaging-sw.js` response receives those two source expressions,
+through the `$vidi_firebase_worker_script_sources` Nginx map keyed by normalized
+`$uri` (empty for every other response). Document, asset, API, MDM, and
+similarly named responses never receive the worker allowance, and `worker-src
+'self'` makes same-origin worker creation explicit. The exact `location =
+/firebase-messaging-sw.js` uses `try_files $uri =404`, so a missing worker never
+falls back to the SPA document. The MDM server keeps its own unchanged policy.
+
+Pinning the SDK URLs is not an integrity guarantee for third-party bytes.
+Self-hosting or bundling the Firebase worker SDK remains a separate follow-up;
+until then, a version bump must update both the worker imports and the proxy map
+together because the CSP contract tests fail otherwise.
+
+`npm run test:csp` in `dashboard/` renders the production Nginx template with
+isolated test certificates and controlled API fixtures, then runs the login,
+header, negative-policy, and worker-activation checks in real Chromium and
+Firefox. It requires Docker and
+`npx playwright install chromium firefox`. The suite builds a synthetic
+two-origin bundle into a temporary directory; it never overwrites the real
+configured `dashboard/dist` artifact. CI and the release `verify-dashboard` job
+both run it. `npm run test:csp:sensitivity` re-runs the harness with each
+original defect reintroduced in an isolated copy and requires the matching
+browser test to fail, which proves the regression coverage is effective.
+
+To accept the fix after deploying the next patch tag:
+
+1. Hard reload the dashboard document (or reload so the document revalidates)
+   so the browser replaces the previous HTML and its stale meta policy. Do not
+   delete user data or relax browser security.
+2. From the alternate panel hostname, sign in with a password, confirm the
+   request reaches the canonical `/api/auth/login`, and confirm the session
+   stays on the panel hostname.
+3. Repeat the password login from the canonical hostname.
+4. Inspect the document, worker, and API response headers: exactly one enforced
+   CSP, no `gstatic` allowance outside `/firebase-messaging-sw.js`, and the
+   existing HSTS, anti-framing, nosniff, referrer, permissions, and API
+   `no-store` headers.
+5. Confirm the Firebase Messaging worker registers and activates and that both
+   pinned `gstatic` imports load under the worker response policy.
+
+If a browser still enforces the old policy after that reload, clear only the
+demonstrably stale dashboard document/worker entries for that origin; do not
+purge unrelated application data.
+
 ## Apple MDM activation (APNs push certificate)
 
 iOS device management is dormant until the APNs MDM push certificate is provisioned. While `MDM_PUSH_TOPIC` is blank in `.env`, the profile endpoint returns `503` ("MDM push topic is not configured") — the combined `.mobileconfig` is never handed out in a silently-degraded state. `-retro` is also disabled so certificate-authorization associations can only be created at `Authenticate` time, never retroactively against an existing enrollment.
