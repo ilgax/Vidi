@@ -1,10 +1,11 @@
 import {screenTimeCategories} from './studentScreenTime'
+import type {DnsWindow} from './types'
 
 // Response of GET /teacher/overview/screen-time. The server aggregates with the
 // same semantics as summarizeStudentScreenTime; presentation labels and colors
 // stay here.
 export interface OverviewScreenTimeResponse {
-  window: string
+  window: DnsWindow
   timezone: string
   generated_at: string
   average_ms: number
@@ -20,38 +21,139 @@ export interface OverviewScreenTimeCategory {
   share: number
 }
 
-function finite(value: unknown, fallback = 0): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
+const windows = new Set<DnsWindow>(['today', '7d', '30d'])
+
+export function isValidOverviewWindow(value: unknown): value is DnsWindow {
+  return typeof value === 'string' && windows.has(value as DnsWindow)
 }
 
-function count(value: unknown): number {
-  return Math.max(0, Math.trunc(finite(value)))
-}
-
-export function normalizeOverviewScreenTime(raw: unknown): OverviewScreenTimeResponse | null {
-  if (!raw || typeof raw !== 'object') return null
-  const source = raw as Record<string, unknown>
-  const coverage = (source.coverage && typeof source.coverage === 'object' ? source.coverage : {}) as Record<string, unknown>
-  const rawCategories = Array.isArray(source.categories) ? source.categories : []
-  return {
-    window: typeof source.window === 'string' ? source.window : 'today',
-    timezone: typeof source.timezone === 'string' ? source.timezone : '',
-    generated_at: typeof source.generated_at === 'string' ? source.generated_at : '',
-    average_ms: Math.max(0, finite(source.average_ms)),
-    coverage: {
-      reporting_students: count(coverage.reporting_students),
-      total_students: count(coverage.total_students),
-      eligible_devices: count(coverage.eligible_devices),
-    },
-    categories: rawCategories
-      .filter((category): category is {id: string; average_ms: number; share: number} => {
-        if (!category || typeof category !== 'object') return false
-        const candidate = category as Record<string, unknown>
-        return typeof candidate.id === 'string' && Number.isFinite(candidate.average_ms) && Number.isFinite(candidate.share)
-      })
-      .map(category => ({id: category.id, average_ms: Math.max(0, category.average_ms), share: Math.max(0, category.share)})),
-    pending_requests: count(source.pending_requests),
+export function isValidTimeZone(timezone: string): boolean {
+  if (!timezone) return false
+  try {
+    new Intl.DateTimeFormat('en-US', {timeZone: timezone}).format(0)
+    return true
+  } catch {
+    return false
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function nonNegativeNumber(value: unknown): number | null {
+  const number = finiteNumber(value)
+  return number !== null && number >= 0 ? number : null
+}
+
+function nonNegativeCount(value: unknown): number | null {
+  const number = finiteNumber(value)
+  return number !== null && Number.isInteger(number) && number >= 0 ? number : null
+}
+
+function parseableTimestamp(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length === 0) return null
+  const parsed = Date.parse(value)
+  return Number.isFinite(parsed) ? value : null
+}
+
+/**
+ * Strictly validates the aggregate response. Malformed envelopes are rejected
+ * instead of being defaulted into a legitimate-looking zero summary, so the
+ * caller keeps the last authorized data and an honest error indication.
+ * Unknown extra fields are ignored for forward compatibility.
+ */
+export function normalizeOverviewScreenTime(raw: unknown, requestedWindow: DnsWindow): OverviewScreenTimeResponse | null {
+  if (!isRecord(raw)) return null
+  if (raw.window !== requestedWindow || !isValidOverviewWindow(raw.window)) return null
+  const timezone = typeof raw.timezone === 'string' ? raw.timezone : ''
+  if (!isValidTimeZone(timezone)) return null
+  const generatedAt = parseableTimestamp(raw.generated_at)
+  if (generatedAt === null) return null
+  const averageMs = nonNegativeNumber(raw.average_ms)
+  if (averageMs === null) return null
+  const pendingRequests = nonNegativeCount(raw.pending_requests)
+  if (pendingRequests === null) return null
+  if (!isRecord(raw.coverage)) return null
+  const reportingStudents = nonNegativeCount(raw.coverage.reporting_students)
+  const totalStudents = nonNegativeCount(raw.coverage.total_students)
+  const eligibleDevices = nonNegativeCount(raw.coverage.eligible_devices)
+  if (reportingStudents === null || totalStudents === null || eligibleDevices === null) return null
+  if (!Array.isArray(raw.categories)) return null
+  const categories: {id: string; average_ms: number; share: number}[] = []
+  for (const category of raw.categories) {
+    if (!isRecord(category)) return null
+    if (typeof category.id !== 'string' || category.id.length === 0) return null
+    const categoryAverage = nonNegativeNumber(category.average_ms)
+    const categoryShare = nonNegativeNumber(category.share)
+    if (categoryAverage === null || categoryShare === null) return null
+    categories.push({id: category.id, average_ms: categoryAverage, share: categoryShare})
+  }
+  return {
+    window: raw.window,
+    timezone,
+    generated_at: generatedAt,
+    average_ms: averageMs,
+    coverage: {
+      reporting_students: reportingStudents,
+      total_students: totalStudents,
+      eligible_devices: eligibleDevices,
+    },
+    categories,
+    pending_requests: pendingRequests,
+  }
+}
+
+function timeZoneParts(timezone: string, timestamp: number): {year: number; month: number; day: number; hour: number; minute: number; second: number} | null {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    }).formatToParts(timestamp)
+    const part = (type: string) => Number(parts.find(candidate => candidate.type === type)?.value)
+    const values = {year: part('year'), month: part('month'), day: part('day'), hour: part('hour'), minute: part('minute'), second: part('second')}
+    return Object.values(values).every(Number.isFinite) ? values : null
+  } catch {
+    return null
+  }
+}
+
+/** School-local calendar day (`YYYY-MM-DD`) in the authoritative timezone. */
+export function schoolLocalDay(timezone: string, timestamp = Date.now()): string | null {
+  const parts = timeZoneParts(timezone, timestamp)
+  if (!parts) return null
+  return `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`
+}
+
+function timeZoneOffsetMs(timezone: string, timestamp: number): number | null {
+  const parts = timeZoneParts(timezone, timestamp)
+  if (!parts) return null
+  const asUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second)
+  return asUtc - (timestamp - timestamp % 1000)
+}
+
+/**
+ * UTC instant of the next school-local midnight, using only the authoritative
+ * timezone. Handles DST transitions by re-resolving the offset for the
+ * candidate instant.
+ */
+export function nextSchoolMidnight(timezone: string, timestamp = Date.now()): number | null {
+  const parts = timeZoneParts(timezone, timestamp)
+  if (!parts) return null
+  const nextDayUtcGuess = Date.UTC(parts.year, parts.month - 1, parts.day + 1, 0, 0, 0)
+  let candidate = nextDayUtcGuess
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const offset = timeZoneOffsetMs(timezone, candidate)
+    if (offset === null) return null
+    const resolved = nextDayUtcGuess - offset
+    if (resolved === candidate) break
+    candidate = resolved
+  }
+  return candidate
 }
 
 // Positive-contribution categories in the fixed catalog order, with the
