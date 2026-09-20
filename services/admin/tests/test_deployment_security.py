@@ -697,6 +697,21 @@ def test_proxy_routes_teacher_apis_to_their_owning_services():
     assert "proxy_pass http://admin:8000" in admin_routes
     assert "proxy_pass http://admin:8000" in lock_image
 
+    # Exact path ownership for the overview aggregate, usage refresh, Media
+    # Activity read, and media ingest matrix. Nginx evaluates regex locations
+    # before the non-`^~` Admin teacher prefix, so the Core regex must match the
+    # overview paths and must not capture the Admin media read.
+    core_pattern = re.compile(
+        r"^/api/teacher/(devices|overview|blocks|app-blocking|access-requests|categories|incidents|system-incidents|alerts|maintenance|relay|android-update-policy)(?:/|$)"
+    )
+    assert core_pattern.search("/api/teacher/overview/screen-time")
+    assert core_pattern.search("/api/teacher/overview/usage-refresh")
+    assert core_pattern.search("/api/teacher/devices/device-1/screen-time")
+    assert not core_pattern.search("/api/teacher/media-activities")
+    mdm_checkin = proxy.split("location /api/mdm/checkin {", 1)[1].split("}", 1)[0]
+    assert "proxy_pass http://core:8002" in mdm_checkin
+    assert "/api/mdm/checkin/media-activity".startswith("/api/mdm/checkin")
+
 
 def test_proxy_healthcheck_does_not_require_public_tls():
     proxy = render_proxy()

@@ -1,0 +1,787 @@
+{
+  "source": "Shared deterministic fixture for dashboard summarizeStudentScreenTime (TypeScript reference) and Core summarizeOverviewScreenTime (Go). Generate expected values with the TypeScript reference; never hand-edit them.",
+  "cases": [
+    {
+      "name": "istanbul_mixed_devices_days_and_categories",
+      "timezone": "Europe/Istanbul",
+      "now": "2026-09-10T12:00:00Z",
+      "window": "7d",
+      "scope": {
+        "total_students": 5,
+        "eligible_devices": 6,
+        "pending_requests": 2
+      },
+      "reports": [
+        {
+          "student_id": "11111111-1111-4111-8111-111111111111",
+          "device_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "snapshot": {
+            "day_start": "2026-09-09T21:00:00Z",
+            "captured_at": "2026-09-10T11:00:00Z",
+            "total_foreground_ms": 3600000,
+            "entries": [
+              {
+                "package_name": "app.audio",
+                "app_category": 1,
+                "foreground_ms": 1200000
+              },
+              {
+                "package_name": "app.social",
+                "app_category": 4,
+                "foreground_ms": 2400000
+              }
+            ]
+          }
+        },
+        {
+          "student_id": "11111111-1111-4111-8111-111111111111",
+          "device_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "snapshot": {
+            "day_start": "2026-09-09T21:00:00Z",
+            "captured_at": "2026-09-10T10:30:00Z",
+            "total_foreground_ms": 1800000,
+            "entries": [
+              {
+                "package_name": "app.game",
+                "app_category": 0,
+                "foreground_ms": 600000
+              },
+              {
+                "package_name": "app.unknown",
+                "app_category": 99,
+                "foreground_ms": 300000
+              },
+              {
+                "package_name": "app.nocategory",
+                "foreground_ms": 900000
+              }
+            ]
+          }
+        },
+        {
+          "student_id": "11111111-1111-4111-8111-111111111111",
+          "device_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "snapshot": {
+            "day_start": "2026-09-08T21:00:00Z",
+            "captured_at": "2026-09-09T12:00:00Z",
+            "total_foreground_ms": 7200000,
+            "entries": [
+              {
+                "package_name": "app.video",
+                "app_category": 2,
+                "foreground_ms": 7200000
+              }
+            ]
+          }
+        },
+        {
+          "student_id": "22222222-2222-4222-8222-222222222222",
+          "device_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          "snapshot": {
+            "day_start": "2026-09-09T21:00:00Z",
+            "captured_at": "2026-09-10T09:00:00Z",
+            "total_foreground_ms": 600000,
+            "entries": [
+              {
+                "package_name": "app.zero",
+                "app_category": 3,
+                "foreground_ms": 0
+              },
+              {
+                "package_name": "app.productivity",
+                "app_category": 7,
+                "foreground_ms": 900000
+              }
+            ]
+          }
+        },
+        {
+          "student_id": "22222222-2222-4222-8222-222222222222",
+          "device_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          "snapshot": {
+            "day_start": "2026-09-08T21:00:00Z",
+            "captured_at": "2026-09-09T18:00:00Z",
+            "total_foreground_ms": 1000000,
+            "entries": [
+              {
+                "package_name": "app.audio",
+                "app_category": 1,
+                "foreground_ms": 400000
+              }
+            ]
+          }
+        },
+        {
+          "student_id": "33333333-3333-4333-8333-333333333333",
+          "device_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+          "snapshot": {
+            "day_start": "2026-09-07T21:00:00Z",
+            "captured_at": "2026-09-08T08:00:00Z",
+            "total_foreground_ms": 0,
+            "entries": []
+          }
+        },
+        {
+          "student_id": "33333333-3333-4333-8333-333333333333",
+          "device_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+          "snapshot": {
+            "day_start": "2026-09-09T21:00:00Z",
+            "captured_at": "2026-09-10T09:30:00Z",
+            "total_foreground_ms": null,
+            "entries": [
+              {
+                "package_name": "app.video",
+                "app_category": 2,
+                "foreground_ms": 1000000
+              }
+            ]
+          }
+        },
+        {
+          "student_id": "44444444-4444-4444-8444-444444444444",
+          "device_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+          "snapshot": {
+            "day_start": "2026-09-03T21:00:00Z",
+            "captured_at": "2026-09-04T10:00:00Z",
+            "total_foreground_ms": 600000,
+            "entries": [
+              {
+                "package_name": "app.news",
+                "app_category": 5,
+                "foreground_ms": 600000
+              }
+            ]
+          }
+        },
+        {
+          "student_id": "44444444-4444-4444-8444-444444444444",
+          "device_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+          "snapshot": {
+            "day_start": "2026-09-02T21:00:00Z",
+            "captured_at": "2026-09-03T10:00:00Z",
+            "total_foreground_ms": 9000000,
+            "entries": [
+              {
+                "package_name": "app.maps",
+                "app_category": 6,
+                "foreground_ms": 9000000
+              }
+            ]
+          }
+        },
+        {
+          "student_id": "44444444-4444-4444-8444-444444444444",
+          "device_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+          "snapshot": {
+            "day_start": "2026-09-09T21:00:00Z",
+            "captured_at": "2026-09-10T13:00:00Z",
+            "total_foreground_ms": 5000000,
+            "entries": [
+              {
+                "package_name": "app.games",
+                "app_category": 0,
+                "foreground_ms": 5000000
+              }
+            ]
+          }
+        },
+        {
+          "student_id": "55555555-5555-4555-8555-555555555555",
+          "device_id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+          "snapshot": {
+            "day_start": "2026-09-09T21:00:00Z",
+            "captured_at": "2026-09-10T10:00:00Z",
+            "total_foreground_ms": -5000,
+            "entries": [
+              {
+                "package_name": "app.audio",
+                "app_category": 1,
+                "foreground_ms": 5000
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "coverage": {
+          "reporting_students": 4,
+          "total_students": 5,
+          "eligible_devices": 6
+        },
+        "average_ms": 1925000,
+        "categories": [
+          {
+            "id": "games",
+            "average_ms": 75000,
+            "share": 0.03896103896103896
+          },
+          {
+            "id": "audio",
+            "average_ms": 200000,
+            "share": 0.1038961038961039
+          },
+          {
+            "id": "video",
+            "average_ms": 900000,
+            "share": 0.4675324675324675
+          },
+          {
+            "id": "social",
+            "average_ms": 300000,
+            "share": 0.15584415584415584
+          },
+          {
+            "id": "news",
+            "average_ms": 150000,
+            "share": 0.07792207792207792
+          },
+          {
+            "id": "productivity",
+            "average_ms": 75000,
+            "share": 0.03896103896103896
+          },
+          {
+            "id": "other",
+            "average_ms": 225000,
+            "share": 0.11688311688311688
+          }
+        ]
+      },
+      "students": [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+        "33333333-3333-4333-8333-333333333333",
+        "44444444-4444-4444-8444-444444444444",
+        "55555555-5555-4555-8555-555555555555"
+      ],
+      "devices": [
+        {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "student_id": "11111111-1111-4111-8111-111111111111"
+        },
+        {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "student_id": "11111111-1111-4111-8111-111111111111"
+        },
+        {
+          "id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          "student_id": "22222222-2222-4222-8222-222222222222"
+        },
+        {
+          "id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+          "student_id": "33333333-3333-4333-8333-333333333333"
+        },
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+          "student_id": "44444444-4444-4444-8444-444444444444"
+        },
+        {
+          "id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+          "student_id": "55555555-5555-4555-8555-555555555555"
+        }
+      ]
+    },
+    {
+      "name": "istanbul_production_representable",
+      "timezone": "Europe/Istanbul",
+      "now": "2026-09-10T12:00:00Z",
+      "window": "7d",
+      "scope": {
+        "total_students": 5,
+        "eligible_devices": 6,
+        "pending_requests": 2
+      },
+      "reports": [
+        {
+          "student_id": "11111111-1111-4111-8111-111111111111",
+          "device_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "snapshot": {
+            "day_start": "2026-09-09T21:00:00Z",
+            "captured_at": "2026-09-10T11:00:00Z",
+            "total_foreground_ms": 3600000,
+            "entries": [
+              {
+                "package_name": "app.audio",
+                "app_category": 1,
+                "foreground_ms": 1200000
+              },
+              {
+                "package_name": "app.social",
+                "app_category": 4,
+                "foreground_ms": 2400000
+              }
+            ]
+          }
+        },
+        {
+          "student_id": "11111111-1111-4111-8111-111111111111",
+          "device_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "snapshot": {
+            "day_start": "2026-09-09T21:00:00Z",
+            "captured_at": "2026-09-10T10:30:00Z",
+            "total_foreground_ms": 1800000,
+            "entries": [
+              {
+                "package_name": "app.game",
+                "app_category": 0,
+                "foreground_ms": 600000
+              },
+              {
+                "package_name": "app.unknown",
+                "app_category": 99,
+                "foreground_ms": 300000
+              },
+              {
+                "package_name": "app.nocategory",
+                "foreground_ms": 900000
+              }
+            ]
+          }
+        },
+        {
+          "student_id": "11111111-1111-4111-8111-111111111111",
+          "device_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "snapshot": {
+            "day_start": "2026-09-08T21:00:00Z",
+            "captured_at": "2026-09-09T12:00:00Z",
+            "total_foreground_ms": 7200000,
+            "entries": [
+              {
+                "package_name": "app.video",
+                "app_category": 2,
+                "foreground_ms": 7200000
+              }
+            ]
+          }
+        },
+        {
+          "student_id": "22222222-2222-4222-8222-222222222222",
+          "device_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          "snapshot": {
+            "day_start": "2026-09-09T21:00:00Z",
+            "captured_at": "2026-09-10T09:00:00Z",
+            "total_foreground_ms": 600000,
+            "entries": [
+              {
+                "package_name": "app.productivity",
+                "app_category": 7,
+                "foreground_ms": 900000
+              }
+            ]
+          }
+        },
+        {
+          "student_id": "22222222-2222-4222-8222-222222222222",
+          "device_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          "snapshot": {
+            "day_start": "2026-09-08T21:00:00Z",
+            "captured_at": "2026-09-09T18:00:00Z",
+            "total_foreground_ms": 1000000,
+            "entries": [
+              {
+                "package_name": "app.audio",
+                "app_category": 1,
+                "foreground_ms": 400000
+              }
+            ]
+          }
+        },
+        {
+          "student_id": "33333333-3333-4333-8333-333333333333",
+          "device_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+          "snapshot": {
+            "day_start": "2026-09-07T21:00:00Z",
+            "captured_at": "2026-09-08T08:00:00Z",
+            "total_foreground_ms": 0,
+            "entries": []
+          }
+        },
+        {
+          "student_id": "44444444-4444-4444-8444-444444444444",
+          "device_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+          "snapshot": {
+            "day_start": "2026-09-03T21:00:00Z",
+            "captured_at": "2026-09-04T10:00:00Z",
+            "total_foreground_ms": 600000,
+            "entries": [
+              {
+                "package_name": "app.news",
+                "app_category": 5,
+                "foreground_ms": 600000
+              }
+            ]
+          }
+        },
+        {
+          "student_id": "44444444-4444-4444-8444-444444444444",
+          "device_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+          "snapshot": {
+            "day_start": "2026-09-02T21:00:00Z",
+            "captured_at": "2026-09-03T10:00:00Z",
+            "total_foreground_ms": 9000000,
+            "entries": [
+              {
+                "package_name": "app.maps",
+                "app_category": 6,
+                "foreground_ms": 9000000
+              }
+            ]
+          }
+        },
+        {
+          "student_id": "44444444-4444-4444-8444-444444444444",
+          "device_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+          "snapshot": {
+            "day_start": "2026-09-09T21:00:00Z",
+            "captured_at": "2026-09-10T13:00:00Z",
+            "total_foreground_ms": 5000000,
+            "entries": [
+              {
+                "package_name": "app.games",
+                "app_category": 0,
+                "foreground_ms": 5000000
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "coverage": {
+          "reporting_students": 4,
+          "total_students": 5,
+          "eligible_devices": 6
+        },
+        "average_ms": 1925000,
+        "categories": [
+          {
+            "id": "games",
+            "average_ms": 75000,
+            "share": 0.03896103896103896
+          },
+          {
+            "id": "audio",
+            "average_ms": 200000,
+            "share": 0.1038961038961039
+          },
+          {
+            "id": "video",
+            "average_ms": 900000,
+            "share": 0.4675324675324675
+          },
+          {
+            "id": "social",
+            "average_ms": 300000,
+            "share": 0.15584415584415584
+          },
+          {
+            "id": "news",
+            "average_ms": 150000,
+            "share": 0.07792207792207792
+          },
+          {
+            "id": "productivity",
+            "average_ms": 75000,
+            "share": 0.03896103896103896
+          },
+          {
+            "id": "other",
+            "average_ms": 225000,
+            "share": 0.11688311688311688
+          }
+        ]
+      },
+      "students": [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+        "33333333-3333-4333-8333-333333333333",
+        "44444444-4444-4444-8444-444444444444",
+        "55555555-5555-4555-8555-555555555555"
+      ],
+      "devices": [
+        {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "student_id": "11111111-1111-4111-8111-111111111111"
+        },
+        {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "student_id": "11111111-1111-4111-8111-111111111111"
+        },
+        {
+          "id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          "student_id": "22222222-2222-4222-8222-222222222222"
+        },
+        {
+          "id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+          "student_id": "33333333-3333-4333-8333-333333333333"
+        },
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+          "student_id": "44444444-4444-4444-8444-444444444444"
+        },
+        {
+          "id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+          "student_id": "55555555-5555-4555-8555-555555555555"
+        }
+      ]
+    },
+    {
+      "name": "new_york_dst_window",
+      "timezone": "America/New_York",
+      "now": "2026-03-10T12:00:00Z",
+      "window": "7d",
+      "scope": {
+        "total_students": 2,
+        "eligible_devices": 3,
+        "pending_requests": 0
+      },
+      "reports": [
+        {
+          "student_id": "11111111-1111-4111-8111-111111111111",
+          "device_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "snapshot": {
+            "day_start": "2026-03-08T05:00:00Z",
+            "captured_at": "2026-03-08T12:00:00Z",
+            "total_foreground_ms": 1000000,
+            "entries": [
+              {
+                "package_name": "app.audio",
+                "app_category": 1,
+                "foreground_ms": 1000000
+              }
+            ]
+          }
+        },
+        {
+          "student_id": "11111111-1111-4111-8111-111111111111",
+          "device_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "snapshot": {
+            "day_start": "2026-03-04T05:00:00Z",
+            "captured_at": "2026-03-04T12:00:00Z",
+            "total_foreground_ms": 2000000,
+            "entries": [
+              {
+                "package_name": "app.audio",
+                "app_category": 1,
+                "foreground_ms": 2000000
+              }
+            ]
+          }
+        },
+        {
+          "student_id": "11111111-1111-4111-8111-111111111111",
+          "device_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "snapshot": {
+            "day_start": "2026-03-03T05:00:00Z",
+            "captured_at": "2026-03-03T12:00:00Z",
+            "total_foreground_ms": 9000000,
+            "entries": [
+              {
+                "package_name": "app.audio",
+                "app_category": 1,
+                "foreground_ms": 9000000
+              }
+            ]
+          }
+        },
+        {
+          "student_id": "22222222-2222-4222-8222-222222222222",
+          "device_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          "snapshot": {
+            "day_start": "2026-03-09T04:00:00Z",
+            "captured_at": "2026-03-09T10:00:00Z",
+            "total_foreground_ms": 3000000,
+            "entries": [
+              {
+                "package_name": "app.video",
+                "app_category": 2,
+                "foreground_ms": 3000000
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "coverage": {
+          "reporting_students": 2,
+          "total_students": 2,
+          "eligible_devices": 3
+        },
+        "average_ms": 2250000,
+        "categories": [
+          {
+            "id": "audio",
+            "average_ms": 750000,
+            "share": 0.3333333333333333
+          },
+          {
+            "id": "video",
+            "average_ms": 1500000,
+            "share": 0.6666666666666666
+          }
+        ]
+      },
+      "students": [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222"
+      ],
+      "devices": [
+        {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "student_id": "11111111-1111-4111-8111-111111111111"
+        },
+        {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "student_id": "11111111-1111-4111-8111-111111111111"
+        },
+        {
+          "id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          "student_id": "22222222-2222-4222-8222-222222222222"
+        }
+      ]
+    },
+    {
+      "name": "today_calendar_and_missing_day_start",
+      "timezone": "UTC",
+      "now": "2026-09-10T12:00:00Z",
+      "window": "today",
+      "scope": {
+        "total_students": 2,
+        "eligible_devices": 3,
+        "pending_requests": 1
+      },
+      "reports": [
+        {
+          "student_id": "11111111-1111-4111-8111-111111111111",
+          "device_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "snapshot": {
+            "captured_at": "2026-09-10T08:00:00Z",
+            "total_foreground_ms": 1000,
+            "entries": [
+              {
+                "package_name": "app.games",
+                "app_category": 0,
+                "foreground_ms": 1000
+              }
+            ]
+          }
+        },
+        {
+          "student_id": "22222222-2222-4222-8222-222222222222",
+          "device_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          "snapshot": {
+            "captured_at": "2026-09-09T23:00:00Z",
+            "total_foreground_ms": 5000,
+            "entries": [
+              {
+                "package_name": "app.games",
+                "app_category": 0,
+                "foreground_ms": 5000
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "coverage": {
+          "reporting_students": 1,
+          "total_students": 2,
+          "eligible_devices": 3
+        },
+        "average_ms": 1000,
+        "categories": [
+          {
+            "id": "games",
+            "average_ms": 1000,
+            "share": 1
+          }
+        ]
+      },
+      "students": [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222"
+      ],
+      "devices": [
+        {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "student_id": "11111111-1111-4111-8111-111111111111"
+        },
+        {
+          "id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          "student_id": "22222222-2222-4222-8222-222222222222"
+        },
+        {
+          "id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+          "student_id": "22222222-2222-4222-8222-222222222222"
+        }
+      ]
+    },
+    {
+      "name": "no_valid_observations",
+      "timezone": "Europe/Istanbul",
+      "now": "2026-09-10T12:00:00Z",
+      "window": "30d",
+      "scope": {
+        "total_students": 4,
+        "eligible_devices": 3,
+        "pending_requests": 0
+      },
+      "reports": [
+        {
+          "student_id": "11111111-1111-4111-8111-111111111111",
+          "device_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "snapshot": {
+            "day_start": "2026-01-01T21:00:00Z",
+            "captured_at": "2026-01-02T10:00:00Z",
+            "total_foreground_ms": 600000,
+            "entries": [
+              {
+                "package_name": "app.audio",
+                "app_category": 1,
+                "foreground_ms": 600000
+              }
+            ]
+          }
+        },
+        {
+          "student_id": "22222222-2222-4222-8222-222222222222",
+          "device_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "snapshot": {
+            "day_start": "2026-09-09T21:00:00Z",
+            "captured_at": "2026-09-10T11:00:00Z",
+            "total_foreground_ms": null,
+            "entries": []
+          }
+        }
+      ],
+      "expected": {
+        "coverage": {
+          "reporting_students": 0,
+          "total_students": 4,
+          "eligible_devices": 3
+        },
+        "average_ms": 0,
+        "categories": []
+      },
+      "students": [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+        "33333333-3333-4333-8333-333333333333",
+        "44444444-4444-4444-8444-444444444444"
+      ],
+      "devices": [
+        {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "student_id": "11111111-1111-4111-8111-111111111111"
+        },
+        {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "student_id": "22222222-2222-4222-8222-222222222222"
+        },
+        {
+          "id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+          "student_id": "44444444-4444-4444-8444-444444444444"
+        }
+      ]
+    }
+  ]
+}

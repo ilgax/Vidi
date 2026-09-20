@@ -217,6 +217,7 @@ func main() {
 
 		// Devices
 		r.Get("/api/teacher/devices", api.HandleTeacherListDevices)
+		r.Get("/api/teacher/overview/screen-time", api.HandleTeacherOverviewScreenTime)
 		r.Post("/api/teacher/overview/usage-refresh", api.HandleTeacherRefreshOverviewUsage)
 		r.Get("/api/teacher/devices/{id}", api.HandleTeacherGetDevice)
 		r.Get("/api/teacher/devices/{id}/relay", api.HandleGetRelay)
