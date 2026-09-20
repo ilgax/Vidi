@@ -243,7 +243,10 @@ fun EnrollScreen(onEnrollSuccess: () -> Unit) {
                         val vpnStartError = persistIdentityThenStartVpn(
                             deviceId = deviceData.id,
                             persistIdentity = {
-                                deviceStore.saveDeviceData(deviceData.id)
+                                deviceStore.saveDeviceData(
+                                    deviceData.id,
+                                    deviceData.enrollment_generation,
+                                )
                                 ApiClient.updateDeviceId(deviceData.id)
                             },
                             startVpn = {

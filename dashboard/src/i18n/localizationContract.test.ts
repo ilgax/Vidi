@@ -72,6 +72,8 @@ describe('V182 dashboard localization contract', () => {
       'web_activity.browser.brave',
       'web_activity.browser.samsung_internet',
       'web_activity.visited',
+      'media_activity.entry_range',
+      'student_detail.activity.filter_web',
     ])
     const unexpectedIdenticalValues = Object.keys(english).filter((key) => (
       english[key] === turkish[key] && !allowedIdenticalValues.has(key)

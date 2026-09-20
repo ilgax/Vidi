@@ -256,3 +256,27 @@ A16: Regression validation compiles all new alert templates and runs the full pr
 ## DNS v2 contract
 
 Apple DNS v2 authenticates canonical device ID plus 256-bit URL credential using hash-only verification and an uncached active-device check. Android signed tokens and legacy iOS certificate auth remain supported. See [DNS v2 architecture and rollout](dns-v2.md).
+
+## Media Activity
+
+M1: Android media activity is ingested only by the authenticated device endpoint from the signed `X-Device-ID` credential; device, student and teacher ownership are resolved server-side from device rows, and client-supplied student/device identity is never trusted.
+
+M2: Ingest is batched and idempotent by client activity and interval id; repeated batches, retries and duplicate interval ids never duplicate rows, package/title identity changes are rejected, invalid or future timestamps, negative durations and interval-inconsistent played durations are rejected, and all metadata is defensively bounded and trimmed.
+
+M3: Stored `observed_playing_ms` is recomputed from interval data instead of trusting the client aggregate; timeline playback durations, overall Media Time and per-app totals clip intervals to the selected range, and overall Media Time is the union of overlapping intervals so simultaneous sessions are never counted twice.
+
+M4: Media Activity follows the existing 30-day activity retention at interval level; expired intervals are removed, parent activities are recomputed from the remaining intervals, and parents without retained intervals are deleted.
+
+M5: Media interval ingestion validates client ordering, a one-second span slack and a 24-hour maximum continuous interval, then normalizes each stored interval's effective span to the monotonic `played_ms` (`started_at + played_ms`, 1 ms floor) so wall-clock changes cannot fabricate or remove Media Time and `observed_playing_ms` agrees with the interval union it is recomputed from.
+
+M6: Teacher Media Activity summary clips every interval to the selected half-open range before aggregation; per-app totals group by the stable package name and use the most recent non-package display label, so one package produces one total even when its label changes.
+
+M7: Media interval ingest returns complete per-item outcomes: invalid intervals are reported in `rejected_interval_ids` (including safely identifiable non-UUID ids) instead of being silently dropped, valid siblings are committed, duplicates remain idempotently committed, identity-conflict activities report their intervals as rejected too, and no interval can end up in neither list.
+
+M8: Core rejects already-expired intervals at ingest rather than briefly persisting data outside the 30-day activity retention window, and accepts legitimate continuous PLAYING intervals up to that same horizon so a long session is never lost to an arbitrary client/server duration mismatch.
+
+M9: Android enrollment/reactivation rotates a server-generated `devices.media_enrollment_generation` UUID and returns it in the enrollment response; authenticated check-in also returns the current value so previously enrolled devices can bind Media Activity without re-enrolling. Media Activity ingestion requires the matching `X-Vidi-Enrollment-Generation` header in addition to the signed device token and rejects a missing, malformed or stale generation without persisting any activity, so a reactivated device row that reuses the same signed token cannot receive a previous enrollment's telemetry.
+
+M10: Media Activity ingestion accepts continuous PLAYING intervals up to the 30-day retention horizon as a defensive bound; Android rolls longer continuous playback into bounded internal intervals, so the client never loses a long session to a client/server duration mismatch.
+
+M11: Media Activity ingestion takes the authoritative device row lock (`SELECT ... FOR UPDATE`) and verifies device presence, `removed_at IS NULL` and the requested enrollment generation inside the same transaction that upserts activities and intervals. Enrollment/reactivation updates the same row transactionally, so the two lifecycles serialize: media that locks first commits as part of its enrollment, and a stale batch that arrives after reactivation commits is rejected with 409 and persists zero rows. A preflight response is never the sole guarantee.

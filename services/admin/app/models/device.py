@@ -54,6 +54,14 @@ class Device(Base):
     ios_enrollment_generation: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
     )
+    # Server-generated Media Activity enrollment instance identifier. Rotated
+    # on every Android enrollment/reactivation and never treated as a
+    # credential on its own.
+    media_enrollment_generation: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=False,
+        server_default=text("gen_random_uuid()"),
+    )
     name: Mapped[str | None] = mapped_column(Text, nullable=True)
     model: Mapped[str | None] = mapped_column(Text, nullable=True)
     os_version: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -82,6 +82,7 @@ class HeartbeatWorker(
         VidiVpnService.reconcile(applicationContext, "heartbeat")
         VpnRecoveryCommands.upload(applicationContext)
         DnsRetryCommands.resume(applicationContext)
+        MediaActivityUploadScheduler.enqueue(applicationContext, delayMs = 0L)
 
         return try {
             val pushToken = deviceStore.pushTokenFlow.first()
@@ -112,17 +113,27 @@ class HeartbeatWorker(
                     data?.app_block_policy?.let { policy ->
                         deviceStore.saveAppBlockPolicy(policy)
                     }
+                    data?.media_enrollment_generation?.let { generation ->
+                        // Lets a device enrolled before this field existed bind
+                        // Media Activity uploads without re-enrolling.
+                        deviceStore.saveEnrollmentGeneration(generation)
+                    }
                     data?.server_time?.let { raw ->
                         val serverTime = runCatching { java.time.Instant.parse(raw) }.getOrNull()
                         if (serverTime != null) {
                             val anchorElapsed = android.os.SystemClock.elapsedRealtime()
-                            AppBlockMonitor.reloadTrustedTime(serverTime, anchorElapsed)
-                            deviceStore.saveTrustedTimeAnchor(
-                                TrustedPolicyClock.Anchor(
-                                    serverTime = serverTime,
-                                    elapsedRealtimeMillis = anchorElapsed,
-                                ),
+                            val trustedAnchor = TrustedPolicyClock.Anchor(
+                                serverTime = serverTime,
+                                elapsedRealtimeMillis = anchorElapsed,
+                                bootId = SystemBootIdProvider(applicationContext).current(),
                             )
+                            AppBlockMonitor.reloadTrustedTime(serverTime, anchorElapsed)
+                            deviceStore.saveTrustedTimeAnchor(trustedAnchor)
+                            // Media Activity projects its monotonic intervals onto
+                            // this authenticated UTC anchor instead of the
+                            // user-controlled device wall clock.
+                            MediaActivityRuntime.get(applicationContext)
+                                .updateTrustedAnchor(trustedAnchor)
                         }
                     }
                     data?.app_block_attempt_ack?.let { ack ->
@@ -199,6 +210,12 @@ class HeartbeatWorker(
                                 .clearForAuthoritativeUnenrollment()
                         },
                         clearIdentity = { deviceStore.clear() },
+                        clearMediaActivity = {
+                            MediaActivityRuntime.get(applicationContext).clear()
+                            WorkManager.getInstance(context).cancelUniqueWork(
+                                MediaActivityUploadScheduler.UNIQUE_WORK,
+                            )
+                        },
                         cancelHeartbeatWork = {
                             WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_WORK_NAME)
                             WorkManager.getInstance(context).cancelUniqueWork(MANUAL_WORK_NAME)

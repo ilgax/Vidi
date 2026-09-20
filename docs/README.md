@@ -10,6 +10,7 @@ diaries are kept in Git history rather than maintained as separate guides.
 | --- | --- |
 | [Android emulator development](android-emulator.md) | Isolated setup, enrollment and real Firebase smoke checks |
 | [Android Protection Health](android-protection-health.md) | Permissions, incidents, lock reconciliation and recovery |
+| [Android Media Activity](android-media-activity.md) | MediaSession collection, merge semantics, privacy and limitations |
 | [Android policy testing](android-policy-testing.md) | Screen time, app blocking and DNS categories |
 | [Temporary app access](android-app-access.md) | Student requests, teacher decisions, grants and online enforcement |
 | [Android VPN resilience](android-vpn-resilience-v2.md) | Recovery architecture, DNS fallback and tablet acceptance |

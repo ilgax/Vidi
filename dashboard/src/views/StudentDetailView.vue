@@ -91,10 +91,40 @@
           </div>
         </section>
         <section v-if="activeTab === 'activity'" class="space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex rounded-lg border border-slate-200 p-0.5 dark:border-slate-700" role="group" :aria-label="$t('student_detail.activity.categories')">
+            <button
+              v-for="option in activityCategories"
+              :key="option.value"
+              type="button"
+              :class="activityCategory === option.value ? 'rounded-md bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white dark:bg-slate-100 dark:text-slate-900' : 'rounded-md px-2.5 py-1 text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'"
+              :aria-pressed="activityCategory === option.value"
+              @click="activityCategory = option.value"
+            >
+              {{ $t(option.labelKey) }}
+            </button>
+          </div>
+          <div class="flex rounded-lg border border-slate-200 p-0.5 dark:border-slate-700" role="group" :aria-label="$t('student_detail.activity.range')">
+            <button
+              v-for="option in activityRanges"
+              :key="option.value"
+              type="button"
+              :class="activityRange === option.value ? 'rounded-md bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white dark:bg-slate-100 dark:text-slate-900' : 'rounded-md px-2.5 py-1 text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'"
+              :aria-pressed="activityRange === option.value"
+              @click="activityRange = option.value"
+            >
+              {{ $t(option.labelKey) }}
+            </button>
+          </div>
+        </div>
+
+        <template v-if="activityCategory !== 'media'">
         <BrowsingActivityPanel
           v-if="androidDeviceIds.length"
           :student-id="id"
           :device-ids="androidDeviceIds"
+          :since="activitySince"
+          :until="activityUntil"
         />
 
         <!-- DNS Logs -->
@@ -136,6 +166,15 @@
             </table>
           </div>
         </div>
+        </template>
+
+        <MediaActivityPanel
+          v-if="activityCategory !== 'web' && androidDeviceIds.length"
+          :student-id="id"
+          :device-ids="androidDeviceIds"
+          :since="activitySince"
+          :until="activityUntil"
+        />
         </section>
         <IncidentSummary v-if="activeTab === 'alerts'" :student-id="id" dense />
       </div>
@@ -189,11 +228,12 @@ import IncidentSummary from '../components/IncidentSummary.vue'
 import IssueTokenDialog from '../components/IssueTokenDialog.vue'
 import StudentTransfer from '../components/StudentTransfer.vue'
 import { useAuthStore } from '../stores/auth'
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import BrowsingActivityPanel from '../components/BrowsingActivityPanel.vue'
+import MediaActivityPanel from '../components/MediaActivityPanel.vue'
 import { deviceDisplayName } from '../deviceDisplay'
 import { useWsStore } from '../stores/ws'
 import { useToast } from '../composables/useToast'
@@ -284,6 +324,29 @@ const actingId = ref<string | null>(null)
 const lastActivity = computed(() => devices.value.flatMap(d => [d.last_dns_at, d.last_management_checkin ?? d.last_checkin]).filter((v): v is string => !!v && Number.isFinite(Date.parse(v))).sort((a, b) => Date.parse(b) - Date.parse(a))[0])
 const androidDeviceIds = computed(() => devices.value.filter((device) => device.platform === 'android').map((device) => device.id))
 
+const activityCategories = [
+  { value: 'all' as const, labelKey: 'student_detail.activity.filter_all' },
+  { value: 'web' as const, labelKey: 'student_detail.activity.filter_web' },
+  { value: 'media' as const, labelKey: 'student_detail.activity.filter_media' },
+]
+const activityRanges = [
+  { value: 'today' as const, labelKey: 'student_detail.activity.range_today' },
+  { value: '7d' as const, labelKey: 'student_detail.activity.range_7d' },
+  { value: '30d' as const, labelKey: 'student_detail.activity.range_30d' },
+]
+const activityCategory = ref<'all' | 'web' | 'media'>('all')
+const activityRange = ref<'today' | '7d' | '30d'>('today')
+const activityBounds = computed(() => {
+  const end = new Date()
+  const start = new Date()
+  start.setHours(0, 0, 0, 0)
+  if (activityRange.value === '7d') start.setDate(start.getDate() - 6)
+  if (activityRange.value === '30d') start.setDate(start.getDate() - 29)
+  return { since: start.toISOString(), until: end.toISOString() }
+})
+const activitySince = computed(() => activityBounds.value.since)
+const activityUntil = computed(() => activityBounds.value.until)
+
 const wsStore = useWsStore()
 
 let dnsRaf: number | null = null
@@ -354,7 +417,7 @@ async function load() {
       api.get(`/teacher/students/${id}`),
       api.get('/teacher/devices'),
       api.get('/teacher/schedules'),
-      api.get('/teacher/dns-stats', { params: { student_id: id, window: 'today' } }),
+      api.get('/teacher/dns-stats', { params: { student_id: id, window: activityRange.value } }),
       api.get('/teacher/dns-logs', { params: { student_id: id, limit: 10 } }),
       Promise.resolve({data:{data:[]}}),
     ])
@@ -371,6 +434,21 @@ async function load() {
     loading.value = false
   }
 }
+
+async function refreshStats() {
+  try {
+    const response = await api.get('/teacher/dns-stats', {
+      params: { student_id: id, window: activityRange.value },
+    })
+    stats.value = response.data.data ?? null
+  } catch {
+    // Keep the previous snapshot on a transient failure.
+  }
+}
+
+watch(activityRange, () => {
+  void refreshStats()
+})
 
 async function unenroll(deviceId: string) {
   if (!(await confirm.show(t('student_detail.script.confirm_unenroll')))) return

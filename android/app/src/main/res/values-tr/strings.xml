@@ -99,7 +99,7 @@
     <string name="protection_device_admin">Cihaz Yöneticisi</string>
     <string name="protection_notifications">Bildirimler</string>
     <string name="protection_notification_blocking">Bildirim engelleme</string>
-    <string name="notification_access_required">Vidi’nin engellenen uygulamaların bildirimlerini kapatabilmesi için Bildirim Erişimine izin verin.</string>
+    <string name="notification_access_required">Vidi’nin engellenen uygulamaların bildirimlerini kapatabilmesi ve bu cihazda oynatılan medyanın başlığını ve sanatçısını kaydedebilmesi için Bildirim Erişimine izin verin.</string>
     <string name="protection_full_screen">Tam ekran kilit uyarıları</string>
     <string name="protection_private_dns">Sistem Özel DNS’i</string>
     <string name="protection_usage_access">Kullanım Erişimi</string>

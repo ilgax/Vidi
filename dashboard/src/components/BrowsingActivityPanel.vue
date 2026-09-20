@@ -100,6 +100,8 @@ const props = withDefaults(defineProps<{
   deviceId?: string
   studentId?: string
   deviceIds?: readonly string[]
+  since?: string
+  until?: string
   limitedVisibility?: boolean
 }>(), {
   deviceIds: () => [],
@@ -159,10 +161,18 @@ async function fetchPage(before: string | null = null): Promise<BrowsingActivity
     params: browsingActivityRequestParams({
       deviceId: props.deviceId,
       studentId: props.studentId,
+      since: props.since,
+      until: props.until,
       before,
     }),
   })
   return scopedPage(normalizeBrowsingActivityPage(response.data?.data))
+}
+
+async function reload(): Promise<void> {
+  activities.value = []
+  nextCursor.value = null
+  await loadInitial()
 }
 
 async function loadInitial(): Promise<void> {
@@ -237,6 +247,9 @@ function browserLabel(activity: BrowsingActivity): string {
 wsStore.on('browsing_activity', handleWsBrowsingActivity)
 watch(() => wsStore.status, (status, previousStatus) => {
   if (mounted && status === 'connected' && previousStatus !== 'connected') void refreshNewest()
+})
+watch(() => [props.since, props.until], () => {
+  if (mounted) void reload()
 })
 
 onMounted(() => {

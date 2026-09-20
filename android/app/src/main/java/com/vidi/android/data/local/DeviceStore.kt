@@ -88,6 +88,17 @@ internal data class StoredLockState(
 )
 
 /**
+ * Non-secret enrollment generation bound to the signed device credential.
+ * Generation changes on every enrollment so telemetry captured under one
+ * enrollment can never be uploaded under a later one, even when the signed
+ * token payload is reused by a reactivated device row.
+ */
+data class EnrollmentIdentity(
+    val token: String,
+    val generation: String,
+)
+
+/**
  * Local revision sentinel after authoritative unenrollment. It is below every
  * server revision (including 0), so the next enrollment's first lock/unlock is
  * accepted even when the server starts its new revision domain at 0.
@@ -125,6 +136,7 @@ class DeviceStore internal constructor(
 
     companion object {
         val DEVICE_ID = stringPreferencesKey("device_id")
+        val ENROLLMENT_GENERATION = stringPreferencesKey("enrollment_generation")
         val DNS_STATUS = stringPreferencesKey("dns_status")
         val PUSH_TOKEN = stringPreferencesKey("push_token")
         val LOCKED_UNTIL = stringPreferencesKey("locked_until")
@@ -143,9 +155,19 @@ class DeviceStore internal constructor(
         internal val APP_BLOCK_QUOTA_USAGE = stringPreferencesKey("app_block_quota_usage")
         val TRUSTED_SERVER_TIME = stringPreferencesKey("trusted_server_time")
         val TRUSTED_ANCHOR_ELAPSED = longPreferencesKey("trusted_anchor_elapsed_ms")
+        val TRUSTED_ANCHOR_BOOT_ID = longPreferencesKey("trusted_anchor_boot_id")
     }
 
     val deviceIdFlow: Flow<String?> = dataStore.data.map { it[DEVICE_ID] }
+    val enrollmentIdentityFlow: Flow<EnrollmentIdentity?> = dataStore.data.map { prefs ->
+        val token = prefs[DEVICE_ID]
+        val generation = prefs[ENROLLMENT_GENERATION]
+        if (token.isNullOrEmpty() || generation.isNullOrEmpty()) {
+            null
+        } else {
+            EnrollmentIdentity(token, generation)
+        }
+    }
     val dnsStatusFlow: Flow<String?> = dataStore.data.map { it[DNS_STATUS] }
     val pushTokenFlow: Flow<String?> = dataStore.data.map { it[PUSH_TOKEN] }
     val lockedUntilFlow: Flow<String?> = dataStore.data.map { it[LOCKED_UNTIL] }
@@ -176,11 +198,46 @@ class DeviceStore internal constructor(
     internal val appBlockAttemptsFlow: Flow<List<AppBlockAttempt>> =
         dataStore.data.map { preferences -> AppBlockAttemptLedger.decode(preferences[APP_BLOCK_ATTEMPTS]) }
 
-    suspend fun saveDeviceData(deviceId: String) {
+    suspend fun saveDeviceData(deviceId: String, generation: String?) {
         dataStore.edit { prefs ->
             prefs[DEVICE_ID] = deviceId
+            // The server is the sole source of the enrollment instance
+            // identifier. Never invent one locally.
+            if (generation.isNullOrEmpty()) {
+                prefs.remove(ENROLLMENT_GENERATION)
+            } else {
+                prefs[ENROLLMENT_GENERATION] = generation
+            }
             prefs[DNS_STATUS] = "unknown"
         }
+    }
+
+    /**
+     * Persists the server-provided enrollment generation learned from an
+     * authenticated heartbeat, so an already-enrolled device upgraded to this
+     * build can bind Media Activity without re-enrolling. Ignored when the
+     * device has no token.
+     */
+    suspend fun saveEnrollmentGeneration(generation: String) {
+        if (generation.isEmpty()) return
+        dataStore.edit { prefs ->
+            if (!prefs[DEVICE_ID].isNullOrEmpty()) {
+                prefs[ENROLLMENT_GENERATION] = generation
+            }
+        }
+    }
+
+    /**
+     * Current enrollment identity (signed device token + server enrollment
+     * generation). Returns null when either is missing: media activity is then
+     * not recordable or uploadable.
+     */
+    suspend fun enrollmentIdentity(): EnrollmentIdentity? {
+        val prefs = dataStore.data.first()
+        val token = prefs[DEVICE_ID]
+        val generation = prefs[ENROLLMENT_GENERATION]
+        if (token.isNullOrEmpty() || generation.isNullOrEmpty()) return null
+        return EnrollmentIdentity(token, generation)
     }
 
     suspend fun saveDnsStatus(status: String) {
@@ -193,6 +250,7 @@ class DeviceStore internal constructor(
         dataStore.edit { prefs ->
             prefs[TRUSTED_SERVER_TIME] = anchor.serverTime.toString()
             prefs[TRUSTED_ANCHOR_ELAPSED] = anchor.elapsedRealtimeMillis
+            prefs[TRUSTED_ANCHOR_BOOT_ID] = anchor.bootId
         }
     }
 
@@ -208,7 +266,11 @@ class DeviceStore internal constructor(
             runCatching { Instant.parse(raw) }.getOrNull()
         } ?: return null
         val anchorElapsed = prefs[TRUSTED_ANCHOR_ELAPSED] ?: return null
-        return TrustedPolicyClock.Anchor(serverTime, anchorElapsed)
+        return TrustedPolicyClock.Anchor(
+            serverTime = serverTime,
+            elapsedRealtimeMillis = anchorElapsed,
+            bootId = prefs[TRUSTED_ANCHOR_BOOT_ID] ?: 0L,
+        )
     }
 
     internal suspend fun applyLockState(
@@ -406,6 +468,9 @@ class DeviceStore internal constructor(
             // Enrollment teardown is not an authenticated newer Unlock revision.
             writeLockState(prefs, lock)
         }
+        // Media activity is enrollment-owned telemetry: never let a previous
+        // enrollment's unsynced media upload under a fresh device identity.
+        appContext?.let { MediaActivityStore(it).clear() }
     }
 
     private fun readLockState(prefs: Preferences): StoredLockState = recoverSecureLockState(StoredLockState(
