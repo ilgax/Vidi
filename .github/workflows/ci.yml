@@ -522,6 +522,10 @@ jobs:
           node-version: '24'
       - name: Install dependencies
         run: npm ci
+      - name: Install Playwright browsers for the CSP smoke suite
+        run: |
+          npx playwright install chromium firefox
+          npx playwright install-deps chromium firefox || true
       - name: Typecheck
         run: npx vue-tsc --noEmit
       - name: Build
@@ -533,6 +537,8 @@ jobs:
           name: dashboard-dist
           path: dashboard/dist
           retention-days: 1
+      - name: Render the production proxy and run the browser CSP smoke suite
+        run: npm run test:csp
 
   android-verify:
     runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-heavy"]') }}

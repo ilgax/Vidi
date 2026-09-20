@@ -6,9 +6,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "npm run test:unit && npm run check:service-worker && vue-tsc -b && vite build",
+    "build": "npm run test:unit && npm run check:service-worker && vue-tsc -b && vite build && npm run check:dist-csp",
     "check:service-worker": "node --check public/firebase-messaging-sw.js",
+    "check:dist-csp": "node scripts/check-built-csp.mjs",
     "test:unit": "vitest run",
+    "test:csp": "node scripts/csp-smoke.mjs",
+    "test:csp:sensitivity": "node scripts/csp-sensitivity.mjs",
     "preview": "vite preview",
     "preview:ui": "node scripts/preview-console.mjs"
   },
@@ -25,6 +28,7 @@
     "vue-router": "^5.0.4"
   },
   "devDependencies": {
+    "@playwright/test": "1.63.0",
     "@tailwindcss/vite": "^4.2.2",
     "@types/node": "^24.12.0",
     "@types/qrcode": "^1.5.6",

@@ -69,6 +69,8 @@ android/app/google-services.json
 # Clients - Web
 dashboard/node_modules/
 dashboard/dist/
+dashboard/test/csp/.cache/
+dashboard/test/csp/test-results/
 
 # Services - Go Binaries
 *.exe

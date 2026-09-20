@@ -163,6 +163,70 @@ def test_proxy_csp_allows_canonical_api_and_websocket_origin_only():
     assert "connect-src wss:" not in proxy
 
 
+def test_dashboard_source_html_has_no_csp_meta_element():
+    html = (COMPOSE_FILE.parent / "dashboard" / "index.html").read_text(encoding="utf-8")
+
+    assert "http-equiv" not in html
+    assert "content-security-policy" not in html.lower()
+    assert '<div id="app"></div>' in html
+
+
+def test_proxy_worker_script_allowance_is_exact_and_worker_only():
+    proxy = render_proxy()
+    worker = (
+        COMPOSE_FILE.parent / "dashboard" / "public" / "firebase-messaging-sw.js"
+    ).read_text(encoding="utf-8")
+    imports = re.findall(r"importScripts\('([^']+)'\)", worker)
+
+    assert len(imports) == 2
+    assert all("firebasejs/12.11.0/" in url for url in imports)
+    assert "map $uri $vidi_firebase_worker_script_sources" in proxy
+    assert (
+        '    /firebase-messaging-sw.js "'
+        + " ".join(imports)
+        + '";'
+        in proxy
+    )
+    # Only the exact worker map carries the third-party script sources.
+    assert proxy.count("firebasejs/12.11.0") == 2
+    assert proxy.count("https://www.gstatic.com") == 2
+
+    dashboard = proxy.split("    server_name vidi.example.com panel.example.com;", 1)[
+        1
+    ].split("    server_name mdm.example.com;", 1)[0]
+    mdm = proxy.split("    server_name mdm.example.com;", 1)[1]
+    assert (
+        "script-src 'self' https://*.firebaseio.com https://apis.google.com "
+        "$vidi_firebase_worker_script_sources;" in dashboard
+    )
+    assert "worker-src 'self';" in dashboard
+    assert "gstatic" not in mdm
+    assert "$vidi_firebase_worker_script_sources" not in mdm
+    assert "worker-src" not in mdm
+    # One enforced policy per server block: no second, more restrictive policy
+    # is added alongside the mapped one.
+    assert dashboard.count("add_header Content-Security-Policy") == 1
+
+    worker_location = re.search(
+        r"location = /firebase-messaging-sw\.js\s*\{(.*?)\n\s*\}", dashboard, re.DOTALL
+    )
+    assert worker_location is not None
+    assert "try_files $uri =404;" in worker_location.group(1)
+    assert "add_header" not in worker_location.group(1)
+    assert "proxy_pass" not in worker_location.group(1)
+
+
+def test_proxy_worker_map_defaults_to_no_script_allowance():
+    proxy = render_proxy()
+    block = proxy.split("map $uri $vidi_firebase_worker_script_sources {", 1)[1].split(
+        "}", 1
+    )[0]
+
+    assert block.count('default "";') == 1
+    assert "~" not in block
+    assert "*" not in block
+
+
 def test_proxy_keeps_mdm_and_dns_blocks_unchanged():
     proxy = render_proxy()
     mdm = proxy.split("server_name mdm.example.com;", 1)[1].split(
