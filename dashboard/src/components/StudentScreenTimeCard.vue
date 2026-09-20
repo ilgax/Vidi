@@ -196,12 +196,18 @@ function stopObservation() {
 
 function ensureObservationActive() {
   if (disposed) return
-  if (Date.now() >= observationDeadline) { usageRefreshing.value = false; return }
+  // Settled or cancelled observations never restart, even when a failed read
+  // continuation reaches this point.
+  if (!usageRefreshing.value) return
+  const remaining = observationDeadline - Date.now()
+  if (remaining <= 0) { usageRefreshing.value = false; return }
   if (pollTimer !== undefined || document.hidden) return
+  // The poll cadence stays five seconds but never outlives the original
+  // observation deadline, so the indicator expires without a successful read.
   pollTimer = setTimeout(() => {
     pollTimer = undefined
     void pollObservation()
-  }, 5_000)
+  }, Math.max(1, Math.min(5_000, remaining)))
 }
 
 async function pollObservation() {
@@ -375,6 +381,10 @@ async function readAggregate(): Promise<void> {
       resetCalendarState()
       return
     }
+    // A failed or malformed read never strands an unfinished observation: the
+    // bounded scheduler retries until a result settles it or the original
+    // deadline expires.
+    if (usageRefreshing.value) ensureObservationActive()
     if (boundaryPending) scheduleBoundaryRecovery()
   } finally {
     inFlight = false
@@ -456,7 +466,15 @@ function handleVisibilityChange() {
   wasHidden = false
   // An expired observation must stop presenting a spinner even when the
   // returning read fails or is malformed.
-  if (Date.now() >= observationDeadline) stopObservation()
+  if (Date.now() >= observationDeadline) {
+    stopObservation()
+  } else if (usageRefreshing.value) {
+    // Resume the unfinished observation window before the returning read, so
+    // its outcome (success, failure, or malformed payload) cannot strand the
+    // bounded scheduler. The original deadline still bounds it, and settled
+    // zero-pending collections stay settled.
+    ensureObservationActive()
+  }
   const deferred = dirtyRefresh
   dirtyRefresh = false
   if (coalesceTimer !== undefined) { clearTimeout(coalesceTimer); coalesceTimer = undefined }
