@@ -253,6 +253,8 @@
       "error": "Ekran süresi yüklenemedi. Tekrar deneyin.",
       "coverage": "{total} öğrenciden {count} öğrenci",
       "partial_error": "Bazı cihazlar yüklenemedi.",
+      "collection_uncertain": "Toplama doğrulanamadı. Son kullanılabilir özet gösteriliyor.",
+      "collection_partial": "Bazı cihaz istekleri gönderilemedi.",
       "reload": "Yenile",
       "hours_minutes": "{hours}sa {minutes}dk",
       "minutes": "{minutes}dk",

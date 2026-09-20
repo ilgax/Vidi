@@ -5,6 +5,7 @@
         <h3 class="text-sm font-semibold text-slate-900 dark:text-white">{{ t('home.screen_time.title') }}</h3>
         <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ t('home.screen_time.description') }}</p>
         <span v-if="usageRefreshing" class="text-xs text-slate-500" role="status">{{ t('device_detail.screen_time.refreshing') }}</span>
+        <span v-if="collectionWarningKey" class="collection-warning mt-1 block text-xs font-medium text-amber-700 dark:text-amber-300" role="status">{{ t(collectionWarningKey) }}</span>
       </div>
       <span class="today-badge">{{ t(rangeLabel) }}</span>
     </div>
@@ -61,7 +62,7 @@ import api from '../api'
 import {isAxiosError} from 'axios'
 import type {DnsWindow} from './charts/types'
 import {useWsStore} from '../stores/ws'
-import {normalizeOverviewScreenTime, overviewScreenTimeCategories, type OverviewScreenTimeCategory, type OverviewScreenTimeResponse} from './charts/overviewScreenTime'
+import {nextSchoolMidnight, normalizeOverviewScreenTime, overviewScreenTimeCategories, schoolLocalDay, type OverviewScreenTimeCategory, type OverviewScreenTimeResponse} from './charts/overviewScreenTime'
 
 const props = defineProps<{window?: DnsWindow}>()
 const {t, locale} = useI18n()
@@ -71,6 +72,9 @@ const summary = ref<OverviewScreenTimeResponse | null>(null)
 const loading = ref(false)
 const failed = ref(false)
 const usageRefreshing = ref(false)
+// Collection outcome is tracked separately from summary reads: a successful
+// cached GET never proves a failed or response-lost collection succeeded.
+const collectionStatus = ref<'idle' | 'observed' | 'uncertain' | 'partial'>('idle')
 
 // Cancellation/generation guards stop stale responses from overwriting the
 // current window or actor scope.
@@ -81,14 +85,23 @@ let trailingRead = false
 let controller: AbortController | null = null
 let coalesceTimer: ReturnType<typeof setTimeout> | undefined
 let pollTimer: ReturnType<typeof setTimeout> | undefined
+let boundaryTimer: ReturnType<typeof setTimeout> | undefined
 let observationDeadline = 0
 let collectionSettled = false
 let lastReadObservedCollection = false
 let lastObservedPending: number | null = null
+let dirtyRefresh = false
+let wasHidden = false
+let straddleRetry = false
 
 const selectedWindow = computed(() => props.window ?? 'today')
 const rangeLabel = computed(() => selectedWindow.value === '30d' ? 'home.analytics.range_30d' : selectedWindow.value === '7d' ? 'home.analytics.range_7d' : 'home.analytics.range_today')
 const emptyKey = computed(() => failed.value ? 'home.screen_time.error' : 'home.screen_time.empty')
+const collectionWarningKey = computed(() => {
+  if (collectionStatus.value === 'partial') return 'home.screen_time.collection_partial'
+  if (collectionStatus.value === 'uncertain') return 'home.screen_time.collection_uncertain'
+  return ''
+})
 const categories = computed(() => overviewScreenTimeCategories(summary.value))
 const reportingStudents = computed(() => summary.value?.coverage.reporting_students ?? 0)
 const totalStudents = computed(() => summary.value?.coverage.total_students ?? 0)
@@ -135,11 +148,16 @@ function percent(share: number) { return new Intl.NumberFormat(locale.value, {st
 
 // The screen_time_result stream is coalesced: at most one aggregate read in
 // flight and at most one trailing read, and a continuous stream cannot postpone
-// the 300 ms timer forever.
+// the 300 ms timer forever. While hidden, refresh reasons fold into one dirty
+// flag instead of starting hidden-page reads.
 function requestRefresh() {
-  if (disposed || coalesceTimer !== undefined) return
+  if (disposed) return
+  if (document.hidden) { dirtyRefresh = true; return }
+  if (coalesceTimer !== undefined) return
   coalesceTimer = setTimeout(() => {
     coalesceTimer = undefined
+    if (disposed) return
+    if (document.hidden) { dirtyRefresh = true; return }
     void readAggregate()
   }, 300)
 }
@@ -181,14 +199,37 @@ function settleObservationFromRead(observedCollection: boolean, pendingRequests:
   ensureObservationActive()
 }
 
+// The overview window is a school-local calendar period. Reconcile at the next
+// authoritative-zone midnight instead of trusting a fixed browser interval, and
+// never extend the collection deadline for a date rollover.
+function clearBoundaryTimer() {
+  if (boundaryTimer !== undefined) { clearTimeout(boundaryTimer); boundaryTimer = undefined }
+}
+
+function scheduleBoundary() {
+  clearBoundaryTimer()
+  if (disposed) return
+  const timezone = summary.value?.timezone
+  if (!timezone) return
+  const next = nextSchoolMidnight(timezone, Date.now())
+  if (next === null) return
+  boundaryTimer = setTimeout(() => {
+    boundaryTimer = undefined
+    straddleRetry = false
+    requestRefresh()
+  }, Math.max(1_000, next + 1_000 - Date.now()))
+}
+
 async function readAggregate(): Promise<void> {
   if (disposed) return
+  if (document.hidden) { dirtyRefresh = true; return }
   if (inFlight) { trailingRead = true; return }
   inFlight = true
   loading.value = true
   const requestGeneration = generation
   const requestWindow = selectedWindow.value
   const observedCollection = collectionSettled
+  const readStartedAt = Date.now()
   controller = new AbortController()
   try {
     const response = await api.get('/teacher/overview/screen-time', {
@@ -197,10 +238,29 @@ async function readAggregate(): Promise<void> {
       signal: controller.signal,
     })
     if (disposed || requestGeneration !== generation) return
-    const data = normalizeOverviewScreenTime(response.data?.data)
+    const data = normalizeOverviewScreenTime(response.data?.data, requestWindow)
     if (!data) throw new Error('malformed overview summary')
+    const currentDay = schoolLocalDay(data.timezone, Date.now())
+    const generatedDay = schoolLocalDay(data.timezone, Date.parse(data.generated_at))
+    if (generatedDay !== null && currentDay !== null && generatedDay !== currentDay) {
+      // A previous school day can never be presented as the current period.
+      // Re-read once when the request straddled midnight; otherwise keep the
+      // last authorized data with an honest error indication.
+      scheduleBoundary()
+      const readStartedDay = schoolLocalDay(data.timezone, readStartedAt)
+      if (!straddleRetry && readStartedDay !== null && readStartedDay !== currentDay) {
+        straddleRetry = true
+        requestRefresh()
+        return
+      }
+      straddleRetry = true
+      failed.value = true
+      return
+    }
+    straddleRetry = false
     summary.value = data
     failed.value = false
+    scheduleBoundary()
     settleObservationFromRead(observedCollection, data.pending_requests)
   } catch (error) {
     if (disposed || requestGeneration !== generation) return
@@ -216,7 +276,8 @@ async function readAggregate(): Promise<void> {
     loading.value = false
     if (!disposed && trailingRead) {
       trailingRead = false
-      void readAggregate()
+      if (document.hidden) dirtyRefresh = true
+      else void readAggregate()
     }
   }
 }
@@ -233,10 +294,18 @@ async function requestCollection() {
   try {
     const response = await api.post('/teacher/overview/usage-refresh', undefined, {timeout: 15_000})
     if (disposed) return
-    const pending = response.data?.data?.pending
-    // The collection boundary is settled now. A post-collection status read
-    // resolves the GET/POST race even when the cached read saw pending 0.
+    const payload = response.data?.data
+    const pending = payload?.pending
+    const failedRequests = payload?.failed
+    // The collection boundary is settled now. A partial collection failure is
+    // reported separately from cached-read success, and zero pending alone is
+    // never treated as proof that every device request succeeded.
     collectionSettled = true
+    if (typeof failedRequests === 'number' && failedRequests > 0) {
+      collectionStatus.value = 'partial'
+    } else if (collectionStatus.value === 'idle') {
+      collectionStatus.value = 'observed'
+    }
     if (typeof pending === 'number' && pending === 0 && lastReadObservedCollection && lastObservedPending === 0) {
       stopObservation()
       return
@@ -246,8 +315,10 @@ async function requestCollection() {
   } catch {
     if (disposed) return
     // The response may have been lost after committing requests. A coalesced
-    // recovery read and bounded polling resolve it without another POST.
+    // recovery read and bounded polling resolve it without another POST; the
+    // uncertain state stays visible because a cached GET cannot confirm it.
     collectionSettled = true
+    if (collectionStatus.value === 'idle') collectionStatus.value = 'uncertain'
     ensureObservationActive()
     requestRefresh()
   }
@@ -256,9 +327,12 @@ async function requestCollection() {
 watch(selectedWindow, () => {
   generation++
   clearSelection()
+  clearBoundaryTimer()
+  straddleRetry = false
   if (coalesceTimer !== undefined) { clearTimeout(coalesceTimer); coalesceTimer = undefined }
   if (controller) { controller.abort(); controller = null }
   trailingRead = false
+  dirtyRefresh = false
   summary.value = null
   failed.value = false
   void readAggregate()
@@ -270,11 +344,21 @@ watch(() => ws.status, (status, previous) => {
 
 function handleVisibilityChange() {
   if (document.hidden) {
+    wasHidden = true
     if (pollTimer !== undefined) { clearTimeout(pollTimer); pollTimer = undefined }
     return
   }
-  // One reconciliation on return; the original observation deadline is intact.
-  if (collectionSettled && lastObservedPending === 0) return
+  if (disposed || !wasHidden) return
+  wasHidden = false
+  const deferred = dirtyRefresh
+  dirtyRefresh = false
+  if (coalesceTimer !== undefined) { clearTimeout(coalesceTimer); coalesceTimer = undefined }
+  // One reconciliation on return. Zero pending is not proof that the cached
+  // summary is current, so this runs even after the observation settled or the
+  // deadline passed; the original deadline is never extended. A deferred
+  // hidden refresh is folded into the same coalesced read.
+  if (inFlight) { trailingRead = true; return }
+  if (deferred) { requestRefresh(); return }
   void readAggregate()
 }
 
@@ -290,6 +374,7 @@ onUnmounted(() => {
   document.removeEventListener('visibilitychange', handleVisibilityChange)
   clearTimeout(coalesceTimer)
   clearTimeout(pollTimer)
+  clearBoundaryTimer()
   if (controller) controller.abort()
 })
 </script>

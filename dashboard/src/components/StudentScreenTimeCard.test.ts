@@ -18,6 +18,7 @@ vi.mock('../stores/ws', async () => {
 const wrappers: VueWrapper[] = []
 const SUMMARY_URL = '/teacher/overview/screen-time'
 
+type TestWindow = 'today' | '7d' | '30d'
 interface SummaryOverrides {
   average_ms?: number
   reporting_students?: number
@@ -25,13 +26,15 @@ interface SummaryOverrides {
   eligible_devices?: number
   categories?: {id: string; average_ms: number; share: number}[]
   pending_requests?: number
+  timezone?: string
+  generated_at?: string
 }
 
-function aggregate(overrides: SummaryOverrides = {}) {
+function aggregate(overrides: SummaryOverrides = {}, window: TestWindow = 'today') {
   return {data: {data: {
-    window: 'today',
-    timezone: 'Europe/Istanbul',
-    generated_at: '2026-09-10T12:00:00Z',
+    window,
+    timezone: overrides.timezone ?? 'Europe/Istanbul',
+    generated_at: overrides.generated_at ?? '2026-09-10T12:00:00Z',
     average_ms: overrides.average_ms ?? 3_600_000,
     coverage: {
       reporting_students: overrides.reporting_students ?? 2,
@@ -42,11 +45,11 @@ function aggregate(overrides: SummaryOverrides = {}) {
     pending_requests: overrides.pending_requests ?? 0,
   }}}
 }
-function mixedCategories() {
+function mixedCategories(window: TestWindow = 'today') {
   return aggregate({categories: [
     {id: 'audio', average_ms: 1_200_000, share: 1 / 3},
     {id: 'social', average_ms: 2_400_000, share: 2 / 3},
-  ], average_ms: 3_600_000})
+  ], average_ms: 3_600_000}, window)
 }
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -70,7 +73,7 @@ afterEach(() => {
   Object.defineProperty(document, 'hidden', {value: false, configurable: true})
 })
 
-async function render(props: {window?: 'today' | '7d' | '30d'} = {}) {
+async function render(props: {window?: TestWindow} = {}) {
   const wrapper = mount(StudentScreenTimeCard, {
     props,
     global: {plugins: [createI18n({legacy: false, locale: 'en', messages: {en}})]},
@@ -221,7 +224,7 @@ describe('overview screen time', () => {
     await flushPromises()
     expect(api.get).toHaveBeenLastCalledWith(SUMMARY_URL, expect.objectContaining({params: {window: '7d'}}))
     expect(wrapper.find('.screen-time-ring').exists()).toBe(false)
-    fresh.resolve(aggregate({average_ms: 7_200_000}))
+    fresh.resolve(aggregate({average_ms: 7_200_000}, '7d'))
     await flushPromises()
     expect(wrapper.get('.ring-label strong').text()).toBe('2h 0m')
     expect(wrapper.get('.today-badge').text()).toBe('7 Days')
@@ -262,23 +265,6 @@ describe('overview screen time', () => {
     expect(api.get).toHaveBeenCalledTimes(2)
     expect(api.get.mock.calls.every(call => call[0] === SUMMARY_URL)).toBe(true)
     expect(api.post).toHaveBeenCalledTimes(1)
-  })
-
-  it('pauses observation reads while hidden and resumes with one reconciliation', async () => {
-    api.post.mockResolvedValue({data: {data: {pending: 2}}})
-    api.get.mockResolvedValue(aggregate({pending_requests: 1}))
-    await render()
-    await vi.advanceTimersByTimeAsync(300)
-    const beforeHidden = summaryCalls()
-    setHidden(true)
-    await vi.advanceTimersByTimeAsync(15_000)
-    expect(summaryCalls()).toBe(beforeHidden)
-    setHidden(false)
-    await flushPromises()
-    expect(summaryCalls()).toBe(beforeHidden + 1)
-    api.get.mockResolvedValue(aggregate({pending_requests: 0}))
-    await vi.advanceTimersByTimeAsync(5_000)
-    expect(wrappers[0]!.text()).not.toContain('Refreshing…')
   })
 
   it('unmounts without leaving timers, subscriptions, or requests behind', async () => {
@@ -358,5 +344,254 @@ describe('overview screen time', () => {
     expect(wrapper.find('.screen-time-selection button').exists()).toBe(false)
     expect(wrapper.findAll('.screen-time-segment')).toHaveLength(1)
     expect(wrapper.get('.ring-label strong').text()).toBe('1h 0m')
+  })
+
+  it('rejects malformed aggregate payloads without clearing data or observation', async () => {
+    api.post.mockResolvedValue({data: {data: {pending: 2}}})
+    api.get.mockResolvedValue(aggregate({pending_requests: 1}))
+    const wrapper = await render()
+    await vi.advanceTimersByTimeAsync(300)
+    const beforeMalformed = summaryCalls()
+    api.get.mockResolvedValue({data: {data: {}}})
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(summaryCalls()).toBeGreaterThan(beforeMalformed)
+    expect(wrapper.get('.ring-label strong').text()).toBe('1h 0m')
+    expect(wrapper.text()).toContain('Some devices could not be loaded.')
+    const afterMalformed = summaryCalls()
+    api.get.mockResolvedValue(aggregate({pending_requests: 1}))
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(summaryCalls()).toBeGreaterThan(afterMalformed)
+  })
+
+  it('rejects an aggregate for a different window and a structurally invalid empty result stays an error', async () => {
+    api.get.mockResolvedValue(aggregate({}, 'today'))
+    const wrapper = await render({window: '7d'})
+    expect(wrapper.find('.screen-time-ring').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Screen time could not be loaded. Try again.')
+    api.get.mockResolvedValue({data: {data: {}}})
+    await wrapper.get('.screen-time-footer button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Screen time could not be loaded. Try again.')
+    expect(wrapper.text()).not.toContain('No screen-time reports for this period.')
+  })
+
+  it('accepts a valid all-zero result after a malformed response', async () => {
+    api.get.mockResolvedValue({data: {data: {}}})
+    const wrapper = await render()
+    expect(wrapper.text()).toContain('Screen time could not be loaded. Try again.')
+    api.get.mockResolvedValue(aggregate({reporting_students: 0, average_ms: 0, categories: [], pending_requests: 0}))
+    await wrapper.get('.screen-time-footer button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('No screen-time reports for this period.')
+    expect(wrapper.text()).not.toContain('Screen time could not be loaded.')
+  })
+})
+
+describe('visibility handling', () => {
+  it('reconciles on visibility return even after a settled zero-pending collection', async () => {
+    api.get.mockResolvedValue(aggregate({pending_requests: 0}))
+    const wrapper = await render()
+    await vi.advanceTimersByTimeAsync(300)
+    const before = summaryCalls()
+    expect(wrapper.text()).not.toContain('Refreshing…')
+    setHidden(true)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(summaryCalls()).toBe(before)
+    api.get.mockResolvedValue(aggregate({pending_requests: 0, average_ms: 7_200_000}))
+    setHidden(false)
+    await flushPromises()
+    expect(summaryCalls()).toBe(before + 1)
+    expect(wrapper.get('.ring-label strong').text()).toBe('2h 0m')
+  })
+
+  it('folds a hidden result-event burst into one reconciliation', async () => {
+    api.post.mockReturnValue(new Promise(() => {}))
+    const wrapper = await render()
+    const handler = resultHandler()
+    setHidden(true)
+    for (let i = 0; i < 5; i++) handler()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(summaryCalls()).toBe(1)
+    api.get.mockResolvedValue(aggregate({average_ms: 7_200_000}))
+    setHidden(false)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(summaryCalls()).toBe(2)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(summaryCalls()).toBe(2)
+    expect(wrapper.get('.ring-label strong').text()).toBe('2h 0m')
+  })
+
+  it('defers a hidden reconnect into a single reconciliation', async () => {
+    api.post.mockReturnValue(new Promise(() => {}))
+    await render()
+    setHidden(true)
+    useWsStore().status = 'connected'
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(summaryCalls()).toBe(1)
+    setHidden(false)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(summaryCalls()).toBe(2)
+  })
+
+  it('prevents an in-flight read trailing refresh from launching hidden reads', async () => {
+    api.post.mockReturnValue(new Promise(() => {}))
+    await render()
+    const handler = resultHandler()
+    const first = deferred<ReturnType<typeof aggregate>>()
+    api.get.mockReturnValue(first.promise)
+    handler()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(summaryCalls()).toBe(2)
+    handler()
+    await vi.advanceTimersByTimeAsync(300)
+    setHidden(true)
+    first.resolve(aggregate())
+    await flushPromises()
+    expect(summaryCalls()).toBe(2)
+    setHidden(false)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(summaryCalls()).toBe(3)
+  })
+
+  it('reconciles after visibility return past the deadline without posting again', async () => {
+    api.post.mockResolvedValue({data: {data: {pending: 2}}})
+    api.get.mockResolvedValue(aggregate({pending_requests: 2}))
+    const wrapper = await render()
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(wrapper.text()).not.toContain('Refreshing…')
+    const before = summaryCalls()
+    setHidden(true)
+    await vi.advanceTimersByTimeAsync(10_000)
+    setHidden(false)
+    await flushPromises()
+    expect(summaryCalls()).toBe(before + 1)
+    expect(api.post).toHaveBeenCalledTimes(1)
+    const afterReturn = summaryCalls()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(summaryCalls()).toBe(afterReturn)
+    expect(wrapper.text()).not.toContain('Refreshing…')
+  })
+})
+
+describe('school-day rollover', () => {
+  it('refreshes at the school-local midnight rather than the browser midnight', async () => {
+    vi.setSystemTime(new Date('2026-09-10T20:59:30Z'))
+    api.get.mockResolvedValueOnce(aggregate({average_ms: 3_600_000, generated_at: '2026-09-10T20:00:00Z'}))
+    api.get.mockResolvedValue(aggregate({average_ms: 7_200_000, generated_at: '2026-09-10T21:00:05Z'}))
+    api.post.mockReturnValue(new Promise(() => {}))
+    const wrapper = await render()
+    expect(wrapper.get('.ring-label strong').text()).toBe('1h 0m')
+    await vi.advanceTimersByTimeAsync(32_000)
+    await flushPromises()
+    expect(wrapper.get('.ring-label strong').text()).toBe('2h 0m')
+  })
+
+  for (const window of ['7d', '30d'] as const) {
+    it(`refreshes ${window} at the school-local midnight`, async () => {
+      vi.setSystemTime(new Date('2026-09-10T20:59:30Z'))
+      api.get.mockResolvedValueOnce(aggregate({average_ms: 1_200_000, generated_at: '2026-09-10T20:00:00Z'}, window))
+      api.get.mockResolvedValue(aggregate({average_ms: 2_400_000, generated_at: '2026-09-10T21:00:05Z'}, window))
+      api.post.mockReturnValue(new Promise(() => {}))
+      const wrapper = await render({window})
+      expect(wrapper.get('.ring-label strong').text()).toBe('20m')
+      await vi.advanceTimersByTimeAsync(32_000)
+      await flushPromises()
+      expect(wrapper.get('.ring-label strong').text()).toBe('40m')
+    })
+  }
+
+  it('crosses a daylight-saving school midnight', async () => {
+    vi.setSystemTime(new Date('2026-03-08T04:59:30Z'))
+    api.get.mockResolvedValueOnce(aggregate({average_ms: 600_000, timezone: 'America/New_York', generated_at: '2026-03-08T04:00:00Z'}))
+    api.get.mockResolvedValue(aggregate({average_ms: 1_800_000, timezone: 'America/New_York', generated_at: '2026-03-08T05:00:05Z'}))
+    api.post.mockReturnValue(new Promise(() => {}))
+    const wrapper = await render()
+    expect(wrapper.get('.ring-label strong').text()).toBe('10m')
+    await vi.advanceTimersByTimeAsync(32_000)
+    await flushPromises()
+    expect(wrapper.get('.ring-label strong').text()).toBe('30m')
+  })
+
+  it('defers a school-midnight refresh until visibility returns', async () => {
+    vi.setSystemTime(new Date('2026-09-10T20:59:30Z'))
+    api.get.mockResolvedValueOnce(aggregate({average_ms: 3_600_000, generated_at: '2026-09-10T20:00:00Z'}))
+    api.get.mockResolvedValue(aggregate({average_ms: 7_200_000, generated_at: '2026-09-10T21:00:05Z'}))
+    api.post.mockReturnValue(new Promise(() => {}))
+    const wrapper = await render()
+    setHidden(true)
+    await vi.advanceTimersByTimeAsync(40_000)
+    expect(summaryCalls()).toBe(1)
+    setHidden(false)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(summaryCalls()).toBe(2)
+    expect(wrapper.get('.ring-label strong').text()).toBe('2h 0m')
+  })
+
+  it('does not present a previous-period result as current after midnight', async () => {
+    // The request starts before midnight and the server answers with the old
+    // period; the card must re-read instead of finalizing yesterday under Today.
+    vi.setSystemTime(new Date('2026-09-10T20:59:59.900Z'))
+    const straddling = deferred<ReturnType<typeof aggregate>>()
+    api.get.mockReturnValueOnce(straddling.promise)
+    api.get.mockResolvedValue(aggregate({average_ms: 7_200_000, generated_at: '2026-09-10T21:00:01Z'}))
+    api.post.mockReturnValue(new Promise(() => {}))
+    const wrapper = await render()
+    await vi.advanceTimersByTimeAsync(200)
+    vi.setSystemTime(new Date('2026-09-10T21:00:00.200Z'))
+    straddling.resolve(aggregate({average_ms: 3_600_000, generated_at: '2026-09-10T20:59:59.800Z'}))
+    await flushPromises()
+    expect(wrapper.find('.screen-time-ring').exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(300)
+    await flushPromises()
+    expect(wrapper.get('.ring-label strong').text()).toBe('2h 0m')
+  })
+})
+
+describe('collection failure reporting', () => {
+  it('keeps an honest warning when the collection response is lost while cached reads succeed', async () => {
+    api.post.mockRejectedValue(new Error('timeout'))
+    api.get.mockResolvedValue(aggregate({pending_requests: 0}))
+    const wrapper = await render()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(wrapper.get('.collection-warning').text()).toContain('could not be confirmed')
+    expect(wrapper.get('.ring-label strong').text()).toBe('1h 0m')
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(summaryCalls()).toBeGreaterThan(1)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(wrapper.get('.collection-warning').text()).toContain('could not be confirmed')
+    expect(api.post).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports a partial collection failure separately from a successful cached read', async () => {
+    api.post.mockResolvedValue({data: {data: {requested: 1, pending: 2, failed: 1}}})
+    api.get.mockResolvedValue(aggregate({pending_requests: 2}))
+    const wrapper = await render()
+    await flushPromises()
+    expect(wrapper.get('.collection-warning').text()).toContain('could not be submitted')
+    api.get.mockResolvedValue(aggregate({pending_requests: 0}))
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(wrapper.get('.collection-warning').text()).toContain('could not be submitted')
+    expect(wrapper.text()).not.toContain('Refreshing…')
+  })
+
+  it('does not use a zero pending count alone to clear a lost collection response', async () => {
+    api.post.mockRejectedValue(new Error('timeout'))
+    api.get.mockResolvedValue(aggregate({pending_requests: 2}))
+    const wrapper = await render()
+    await flushPromises()
+    expect(wrapper.get('.collection-warning').text()).toContain('could not be confirmed')
+    await vi.advanceTimersByTimeAsync(300)
+    expect(wrapper.get('.collection-warning').text()).toContain('could not be confirmed')
+    api.get.mockResolvedValue(aggregate({average_ms: 7_200_000, pending_requests: 0}))
+    await vi.advanceTimersByTimeAsync(5_000)
+    await flushPromises()
+    expect(wrapper.get('.ring-label strong').text()).toBe('2h 0m')
+    expect(wrapper.get('.collection-warning').text()).toContain('could not be confirmed')
+    expect(api.post).toHaveBeenCalledTimes(1)
   })
 })
