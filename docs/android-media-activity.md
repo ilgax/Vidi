@@ -64,20 +64,28 @@ persisted start/end timestamps are normal UTC instants.
 Monotonic `elapsedRealtime` is authoritative for duration, and UTC timestamps
 are derived from the authenticated Vidi server-time anchor already used by
 `TrustedPolicyClock` rather than the user-controlled device wall clock. Each
-interval retains its monotonic coordinate. When a trusted anchor exists, every
-retained interval and open session is projected as
-`trusted_server_time + (interval_elapsed - anchor_elapsed)`; changing the
-Android wall clock forward or backward has zero effect on duration, ordering or
-overlap, and genuine simultaneous sessions keep their exact overlap. Playback
-that happens before any trusted anchor is retained locally with provisional
-timestamps and never uploads until the immediate post-enrollment heartbeat (or
-the next one) supplies the anchor, at which point the whole local timeline is
-re-projected onto it. A persisted anchor from a previous boot is treated as
-unavailable exactly like `TrustedPolicyClock`; intervals orphaned by a reboot
-are finalized relative to the fresh anchor so durations are preserved and a
-poisoned future timestamp cannot survive indefinitely. Each continuous PLAYING
-interval's effective span still matches `played_ms`, which Core validates and
-normalizes to as well.
+interval and checkpoint records both its monotonic coordinate and an explicit
+Android boot identity (`Settings.Global.BOOT_COUNT`). Coordinates and persisted
+anchors may only be projected through an anchor from the same boot; a
+previous-boot anchor is never valid merely because the current elapsed clock
+later exceeds its old value, and elapsed-value heuristics cannot confuse the two
+boots. When a trusted anchor exists, every retained interval and open session
+is projected as `trusted_server_time + (interval_elapsed - anchor_elapsed)`, so
+wall-clock changes forward or backward have zero effect on duration, ordering or
+overlap, and genuine simultaneous sessions keep their exact overlap.
+
+Playback that happens before any trusted anchor is retained locally as
+untrusted and never uploads until the immediate post-enrollment heartbeat (or
+the next one) supplies a same-boot anchor, at which point the whole local
+timeline is re-projected. If the device reboots before that ever happens there
+is no trustworthy UTC mapping: those unanchored previous-boot intervals are
+discarded rather than uploaded with invented device-wall timestamps.
+Already-trusted intervals from a previous boot keep the UTC values that were
+established while a valid same-boot anchor existed. Local retention never uses
+the device wall clock: trusted intervals use trusted UTC retention, same-boot
+untrusted intervals age monotonically, and previous-boot untrusted data is
+dropped. Each continuous PLAYING interval's effective span still matches
+`played_ms`, which Core validates and normalizes to as well.
 
 ## Metadata
 
@@ -169,7 +177,11 @@ the minimum unit, after retries, are the failing **intervals** quarantined.
 Quarantine is interval-scoped: the problematic material is retained locally for
 diagnostics but the package + exact title merge identity is never poisoned, so
 later playback on the same item uploads normally, and one failing batch can
-never suppress unrelated activities. Only item-level
+never suppress unrelated activities. The 10-second threshold is measured over
+only the time that is represented or representable server-side: already
+acknowledged intervals plus trusted, non-quarantined intervals. Quarantined,
+untrusted and removed time never satisfies the threshold, while already
+uploaded time does because the server already holds it. Only item-level
 `rejected_activity_ids`/`rejected_interval_ids` from an HTTP 200 response remove
 exact items. A 409 means Core rotated the enrollment generation; the batch is
 abandoned without retry or deletion. Batches carry stable client-generated

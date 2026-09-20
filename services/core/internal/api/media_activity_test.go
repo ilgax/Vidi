@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -396,14 +397,20 @@ func TestPersistMediaActivitiesRecomputesAggregateFromIntervals(t *testing.T) {
 	var statements []string
 	var arguments [][]any
 	activityRowID := uuid.New()
+	generation := uuid.New()
 	db.Pool = &MockDB{
-		QueryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
-			return &MockRow{ScanFunc: func(dest ...any) error {
+		queryRowScanFns: []func(dest ...any) error{
+			func(dest ...any) error {
+				*(dest[0].(*uuid.UUID)) = uuid.New()
+				*(dest[1].(*uuid.UUID)) = generation
+				return nil
+			},
+			func(dest ...any) error {
 				*(dest[0].(*uuid.UUID)) = activityRowID
 				*(dest[1].(*string)) = "com.spotify.music"
 				*(dest[2].(**string)) = ptr("Usseewa")
 				return nil
-			}}
+			},
 		},
 		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 			statements = append(statements, sql)
@@ -412,7 +419,7 @@ func TestPersistMediaActivitiesRecomputesAggregateFromIntervals(t *testing.T) {
 		},
 	}
 
-	result, err := persistMediaActivities(context.Background(), uuid.New(), valid)
+	result, err := persistMediaActivities(context.Background(), uuid.New(), generation, valid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -459,14 +466,20 @@ func TestPersistMediaActivitiesRejectsIdentityConflict(t *testing.T) {
 	oldPool := db.Pool
 	defer func() { db.Pool = oldPool }()
 	executed := 0
+	generation := uuid.New()
 	db.Pool = &MockDB{
-		QueryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
-			return &MockRow{ScanFunc: func(dest ...any) error {
+		queryRowScanFns: []func(dest ...any) error{
+			func(dest ...any) error {
+				*(dest[0].(*uuid.UUID)) = uuid.New()
+				*(dest[1].(*uuid.UUID)) = generation
+				return nil
+			},
+			func(dest ...any) error {
 				*(dest[0].(*uuid.UUID)) = uuid.New()
 				*(dest[1].(*string)) = "com.other.app"
 				*(dest[2].(**string)) = ptr("Usseewa")
 				return nil
-			}}
+			},
 		},
 		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
 			executed++
@@ -474,7 +487,7 @@ func TestPersistMediaActivitiesRejectsIdentityConflict(t *testing.T) {
 		},
 	}
 
-	result, err := persistMediaActivities(context.Background(), uuid.New(), valid)
+	result, err := persistMediaActivities(context.Background(), uuid.New(), generation, valid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -489,6 +502,70 @@ func TestPersistMediaActivitiesRejectsIdentityConflict(t *testing.T) {
 	}
 }
 
+func TestPersistMediaActivitiesRejectsStaleGenerationInTransaction(t *testing.T) {
+	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
+	input := mediaTestInput(now)
+	valid, _, _ := classifyMediaActivities([]mediaActivityInput{input}, now)
+
+	oldPool := db.Pool
+	defer func() { db.Pool = oldPool }()
+	executed := 0
+	db.Pool = &MockDB{
+		queryRowScanFns: []func(dest ...any) error{
+			func(dest ...any) error {
+				*(dest[0].(*uuid.UUID)) = uuid.New()
+				// The device row has already rotated to a newer generation.
+				*(dest[1].(*uuid.UUID)) = uuid.New()
+				return nil
+			},
+		},
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			executed++
+			return pgconn.NewCommandTag("INSERT 0 1"), nil
+		},
+	}
+
+	result, err := persistMediaActivities(context.Background(), uuid.New(), uuid.New(), valid)
+	if !errors.Is(err, errMediaActivityStaleGeneration) {
+		t.Fatalf("stale generation err = %v, want stale-generation sentinel", err)
+	}
+	if len(result.CommittedActivityIDs) != 0 || len(result.CommittedIntervalIDs) != 0 {
+		t.Fatalf("stale generation committed rows: %+v", result)
+	}
+	if executed != 0 {
+		t.Fatalf("stale generation still wrote %d statements", executed)
+	}
+}
+
+func TestPersistMediaActivitiesReportsRemovedDevice(t *testing.T) {
+	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
+	valid, _, _ := classifyMediaActivities([]mediaActivityInput{mediaTestInput(now)}, now)
+
+	oldPool := db.Pool
+	defer func() { db.Pool = oldPool }()
+	executed := 0
+	db.Pool = &MockDB{
+		queryRowScanFns: []func(dest ...any) error{
+			func(dest ...any) error { return pgx.ErrNoRows },
+		},
+		ExecFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			executed++
+			return pgconn.NewCommandTag("INSERT 0 1"), nil
+		},
+	}
+
+	result, err := persistMediaActivities(context.Background(), uuid.New(), uuid.New(), valid)
+	if !errors.Is(err, errMediaActivityDeviceNotFound) {
+		t.Fatalf("removed device err = %v, want not-found sentinel", err)
+	}
+	if len(result.CommittedActivityIDs) != 0 {
+		t.Fatalf("removed device committed rows: %+v", result)
+	}
+	if executed != 0 {
+		t.Fatalf("removed device still wrote %d statements", executed)
+	}
+}
+
 func TestPersistMediaActivitiesInsertsNewActivity(t *testing.T) {
 	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
 	input := mediaTestInput(now)
@@ -497,11 +574,15 @@ func TestPersistMediaActivitiesInsertsNewActivity(t *testing.T) {
 	oldPool := db.Pool
 	defer func() { db.Pool = oldPool }()
 	var insertArgs []any
+	generation := uuid.New()
 	db.Pool = &MockDB{
-		QueryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
-			return &MockRow{ScanFunc: func(dest ...any) error {
-				return pgx.ErrNoRows
-			}}
+		queryRowScanFns: []func(dest ...any) error{
+			func(dest ...any) error {
+				*(dest[0].(*uuid.UUID)) = uuid.New()
+				*(dest[1].(*uuid.UUID)) = generation
+				return nil
+			},
+			func(dest ...any) error { return pgx.ErrNoRows },
 		},
 		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 			if strings.Contains(sql, "INSERT INTO media_activities") {
@@ -511,7 +592,7 @@ func TestPersistMediaActivitiesInsertsNewActivity(t *testing.T) {
 		},
 	}
 
-	result, err := persistMediaActivities(context.Background(), uuid.New(), valid)
+	result, err := persistMediaActivities(context.Background(), uuid.New(), generation, valid)
 	if err != nil {
 		t.Fatal(err)
 	}

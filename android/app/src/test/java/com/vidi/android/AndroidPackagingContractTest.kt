@@ -194,6 +194,12 @@ class AndroidPackagingContractTest {
         val interceptor = appFile(
             "src/main/java/com/vidi/android/data/api/ApiClient.kt",
         ).readText()
+        val bootIdentity = appFile(
+            "src/main/java/com/vidi/android/worker/BootIdentity.kt",
+        ).readText()
+        val runtime = appFile(
+            "src/main/java/com/vidi/android/worker/MediaActivityRuntime.kt",
+        ).readText()
 
         assertFalse(manifest.contains("MEDIA_CONTENT_CONTROL"))
         assertFalse(manifest.contains("QUERY_ALL_PACKAGES"))
@@ -221,6 +227,10 @@ class AndroidPackagingContractTest {
         assertTrue(worker.contains("confirmed.enrollment.token"))
         assertFalse(worker.contains("removeActivities(chunks"))
         assertTrue(interceptor.contains("request.header(\"X-Device-ID\") != null"))
+        // Monotonic media time is scoped to an explicit Android boot identity.
+        assertTrue(bootIdentity.contains("Settings.Global.BOOT_COUNT"))
+        assertTrue(runtime.contains("bootIdProvider"))
+        assertTrue(runtime.contains("TrustedMediaProjection"))
         // No media package is special-cased.
         assertFalse(collector.contains("com.spotify"))
         assertFalse(collector.contains("youtube"))

@@ -155,6 +155,7 @@ class DeviceStore internal constructor(
         internal val APP_BLOCK_QUOTA_USAGE = stringPreferencesKey("app_block_quota_usage")
         val TRUSTED_SERVER_TIME = stringPreferencesKey("trusted_server_time")
         val TRUSTED_ANCHOR_ELAPSED = longPreferencesKey("trusted_anchor_elapsed_ms")
+        val TRUSTED_ANCHOR_BOOT_ID = longPreferencesKey("trusted_anchor_boot_id")
     }
 
     val deviceIdFlow: Flow<String?> = dataStore.data.map { it[DEVICE_ID] }
@@ -249,6 +250,7 @@ class DeviceStore internal constructor(
         dataStore.edit { prefs ->
             prefs[TRUSTED_SERVER_TIME] = anchor.serverTime.toString()
             prefs[TRUSTED_ANCHOR_ELAPSED] = anchor.elapsedRealtimeMillis
+            prefs[TRUSTED_ANCHOR_BOOT_ID] = anchor.bootId
         }
     }
 
@@ -264,7 +266,11 @@ class DeviceStore internal constructor(
             runCatching { Instant.parse(raw) }.getOrNull()
         } ?: return null
         val anchorElapsed = prefs[TRUSTED_ANCHOR_ELAPSED] ?: return null
-        return TrustedPolicyClock.Anchor(serverTime, anchorElapsed)
+        return TrustedPolicyClock.Anchor(
+            serverTime = serverTime,
+            elapsedRealtimeMillis = anchorElapsed,
+            bootId = prefs[TRUSTED_ANCHOR_BOOT_ID] ?: 0L,
+        )
     }
 
     internal suspend fun applyLockState(

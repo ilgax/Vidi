@@ -124,39 +124,22 @@ func HandleMediaActivityCheckin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Resolve the authenticated device exactly like the checkin path: a
-	// removed or unknown device is authoritative 404, a database outage is a
-	// retryable 503. Student/tenant association is derived from this device
-	// row, never from client-supplied identity.
-	var studentID uuid.UUID
-	var deviceGeneration uuid.UUID
-	if err := dbForContext(r.Context()).QueryRow(r.Context(),
-		"SELECT student_id, media_enrollment_generation FROM devices WHERE id = $1 AND removed_at IS NULL", deviceID,
-	).Scan(&studentID, &deviceGeneration); err != nil {
-		if isNoRows(err) {
-			http.Error(w, "device not found", http.StatusNotFound)
-			return
-		}
-		slog.Error("media-activity: device lookup failed", "device_id", deviceID, "err", err)
-		http.Error(w, "media activity persistence unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	if deviceGeneration != enrollmentGeneration {
-		// A stale batch from a previous enrollment can never be attributed to
-		// the current one, even when a reactivated device row reuses the same
-		// signed token payload.
-		slog.Info("media-activity: stale enrollment generation", "device_id", deviceID)
-		http.Error(w, "stale enrollment generation", http.StatusConflict)
-		return
-	}
-
+	// The authoritative device/generation check runs inside the persistence
+	// transaction with a row lock, so media ingestion and enrollment
+	// removal/reactivation serialize on the device row. The preflight query is
+	// deliberately gone: a check outside the transaction could be invalidated by a
+	// reactivation before the insert commits.
 	now := time.Now().UTC()
 	valid, rejectedActivities, rejectedIntervals := classifyMediaActivities(body.Activities, now)
-	result, err := persistMediaActivities(r.Context(), deviceID, valid)
+	result, err := persistMediaActivities(r.Context(), deviceID, enrollmentGeneration, valid)
 	if err != nil {
-		if errors.Is(err, errMediaActivityPersist) {
-			http.Error(w, "media activity persistence unavailable", http.StatusServiceUnavailable)
-		} else {
+		switch {
+		case errors.Is(err, errMediaActivityDeviceNotFound):
+			http.Error(w, "device not found", http.StatusNotFound)
+		case errors.Is(err, errMediaActivityStaleGeneration):
+			slog.Info("media-activity: stale enrollment generation", "device_id", deviceID)
+			http.Error(w, "stale enrollment generation", http.StatusConflict)
+		default:
 			slog.Error("media-activity: batch persistence failed", "device_id", deviceID, "err", err)
 			http.Error(w, "media activity persistence unavailable", http.StatusServiceUnavailable)
 		}
@@ -375,18 +358,57 @@ func appendRejectedMediaID(rejected *[]string, raw string) {
 	*rejected = append(*rejected, trimmed)
 }
 
-var errMediaActivityPersist = errors.New("media activity persistence failed")
+var (
+	errMediaActivityPersist         = errors.New("media activity persistence failed")
+	errMediaActivityDeviceNotFound  = errors.New("media activity device not found")
+	errMediaActivityStaleGeneration = errors.New("media activity stale enrollment generation")
+)
+
+// lockAndVerifyMediaDevice takes the authoritative device row lock and checks
+// presence/removal plus the enrollment generation inside the caller's
+// transaction. Enrollment/reactivation updates the same row transactionally,
+// so the two lifecycles serialize and a stale batch can never be inserted
+// after a reactivation commits.
+func lockAndVerifyMediaDevice(
+	ctx context.Context,
+	executor sqlExecutor,
+	deviceID uuid.UUID,
+	expectedGeneration uuid.UUID,
+) error {
+	var studentID uuid.UUID
+	var deviceGeneration uuid.UUID
+	err := executor.QueryRow(ctx,
+		`SELECT student_id, media_enrollment_generation
+		 FROM devices
+		 WHERE id = $1 AND removed_at IS NULL
+		 FOR UPDATE`, deviceID,
+	).Scan(&studentID, &deviceGeneration)
+	if err != nil {
+		if isNoRows(err) {
+			return errMediaActivityDeviceNotFound
+		}
+		return err
+	}
+	if deviceGeneration != expectedGeneration {
+		return errMediaActivityStaleGeneration
+	}
+	return nil
+}
 
 func persistMediaActivities(
 	ctx context.Context,
 	deviceID uuid.UUID,
+	enrollmentGeneration uuid.UUID,
 	activities []normalizedMediaActivity,
 ) (mediaActivityIngestResult, error) {
 	result := newMediaActivityIngestResult()
-	if len(activities) == 0 {
-		return result, nil
-	}
 	err := withDBTransaction(ctx, func(executor sqlExecutor) error {
+		if err := lockAndVerifyMediaDevice(ctx, executor, deviceID, enrollmentGeneration); err != nil {
+			return err
+		}
+		if len(activities) == 0 {
+			return nil
+		}
 		for _, activity := range activities {
 			activityRowID, identityConflict, err := upsertMediaActivity(ctx, executor, deviceID, activity)
 			if err != nil {

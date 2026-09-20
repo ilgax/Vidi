@@ -38,8 +38,13 @@ class MediaActivityQueueTest {
         override val active = state.map { it != null }
     }
 
+    private class FakeBootIdProvider(var value: Long = 1L) : BootIdProvider {
+        override fun current(): Long = value
+    }
+
     private inner class FakeTrustedAnchorSource(
         private val clock: Clock,
+        private val boot: FakeBootIdProvider,
         var enabled: Boolean = true,
         var serverTimeMs: Long? = null,
     ) : MediaTrustedAnchorSource {
@@ -48,6 +53,7 @@ class MediaActivityQueueTest {
             return TrustedPolicyClock.Anchor(
                 serverTime = Instant.ofEpochMilli(serverTimeMs ?: clock.wall),
                 elapsedRealtimeMillis = clock.elapsed,
+                bootId = boot.value,
             )
         }
     }
@@ -66,12 +72,14 @@ class MediaActivityQueueTest {
             EnrollmentIdentity("token-A", "generation-A"),
         ),
         trustedSource: MediaTrustedAnchorSource? = null,
+        boot: FakeBootIdProvider = FakeBootIdProvider(),
     ) = MediaActivityRuntime(
         persistence,
         { clock.elapsed },
         { clock.wall },
         enrollmentSource = source,
-        trustedAnchorSource = trustedSource ?: FakeTrustedAnchorSource(clock),
+        trustedAnchorSource = trustedSource ?: FakeTrustedAnchorSource(clock, boot),
+        bootIdProvider = { boot.value },
     )
 
     private suspend fun recordPlaying(
@@ -541,37 +549,118 @@ class MediaActivityQueueTest {
     }
 
     @Test
-    fun `reboot resets elapsed and a fresh anchor finalizes retained duration`() = runBlocking {
+    fun `reboot discards unanchored previous-boot intervals, never fabricates UTC`() = runBlocking {
         val persistence = FakePersistence()
         val clock = Clock()
-        clock.elapsed = 9_000_000L
-        val trusted = FakeTrustedAnchorSource(clock, enabled = false)
-        val runtime = runtime(persistence, clock, trustedSource = trusted)
+        val boot = FakeBootIdProvider(1L)
+        clock.elapsed = 30_000L
+        val trusted = FakeTrustedAnchorSource(clock, boot, enabled = false)
+        val runtime = runtime(persistence, clock, trustedSource = trusted, boot = boot)
         recordPlaying(runtime, "s1", "com.spotify.music", "Usseewa", 12_000, clock)
         assertTrue(runtime.pendingUploads(10).isEmpty())
 
-        // Reboot: elapsedRealtime restarts and the authenticated heartbeat
-        // supplies a fresh anchor.
-        clock.elapsed = 1_000L
+        // Reboot where the old coordinate (30s) is far below the new boot's
+        // elapsed clock: only boot identity can detect this.
+        boot.value = 2L
+        clock.elapsed = 300_000L
         clock.wall = 1_700_000_000_000L
         runtime.updateTrustedAnchor(
             TrustedPolicyClock.Anchor(
                 serverTime = Instant.ofEpochMilli(clock.wall),
                 elapsedRealtimeMillis = clock.elapsed,
+                bootId = 2L,
             ),
         )
 
-        val pending = runtime.pendingUploads(10).single()
+        assertTrue(runtime.pendingUploads(10).isEmpty())
+        val activity = persistence.state.activities.single()
+        assertTrue(activity.intervals.isEmpty())
+        assertEquals(0L, activity.observed_playing_ms)
+    }
+
+    @Test
+    fun `same-boot untrusted interval projects after a fresh anchor`() = runBlocking {
+        val persistence = FakePersistence()
+        val clock = Clock()
+        val boot = FakeBootIdProvider(1L)
+        clock.elapsed = 30_000L
+        val trusted = FakeTrustedAnchorSource(clock, boot, enabled = false)
+        val first = runtime(persistence, clock, trustedSource = trusted, boot = boot)
+        recordPlaying(first, "s1", "com.spotify.music", "Usseewa", 12_000, clock)
+        assertTrue(first.pendingUploads(10).isEmpty())
+
+        // Process restart within the same boot: the interval coordinate is
+        // older than the current elapsed clock but still belongs to this boot.
+        clock.elapsed = 300_000L
+        val second = runtime(persistence, clock, trustedSource = trusted, boot = boot)
+        second.updateTrustedAnchor(
+            TrustedPolicyClock.Anchor(
+                serverTime = Instant.ofEpochMilli(clock.wall),
+                elapsedRealtimeMillis = clock.elapsed,
+                bootId = 1L,
+            ),
+        )
+
+        val pending = second.pendingUploads(10).single()
         assertEquals(12_000L, pending.observed_playing_ms)
         assertTrue(pending.intervals.all { it.wall_trusted })
-        assertTrue(pending.last_ended_at_ms <= clock.wall)
+    }
+
+    @Test
+    fun `already-trusted previous-boot intervals keep their UTC timestamps`() = runBlocking {
+        val persistence = FakePersistence()
+        val clock = Clock()
+        val boot = FakeBootIdProvider(1L)
+        val runtime = runtime(persistence, clock, boot = boot)
+        recordPlaying(runtime, "s1", "com.spotify.music", "Usseewa", 12_000, clock)
+        val trustedBefore = persistence.state.activities.single().intervals.single()
+        assertTrue(trustedBefore.wall_trusted)
+
+        boot.value = 2L
+        clock.elapsed = 300_000L
+        runtime.updateTrustedAnchor(
+            TrustedPolicyClock.Anchor(
+                serverTime = Instant.ofEpochMilli(clock.wall),
+                elapsedRealtimeMillis = clock.elapsed,
+                bootId = 2L,
+            ),
+        )
+
+        val trustedAfter = persistence.state.activities.single().intervals.single()
+        assertTrue(trustedAfter.wall_trusted)
+        assertEquals(trustedBefore.started_at_ms, trustedAfter.started_at_ms)
+        assertEquals(trustedBefore.ended_at_ms, trustedAfter.ended_at_ms)
+        assertTrue(runtime.pendingUploads(10).isNotEmpty())
+    }
+
+    @Test
+    fun `untrusted retention ignores device wall clock manipulation`() = runBlocking {
+        val persistence = FakePersistence()
+        val clock = Clock()
+        val trusted = FakeTrustedAnchorSource(clock, FakeBootIdProvider(1L), enabled = false)
+        val runtime = runtime(persistence, clock, trustedSource = trusted)
+        recordPlaying(runtime, "s1", "com.spotify.music", "Usseewa", 12_000, clock)
+
+        // A student sets the clock one year forward: nothing may be deleted.
+        clock.wall += 365L * 24L * 60L * 60L * 1000L
+        assertTrue(runtime.pendingUploads(10).isEmpty())
+        assertTrue(persistence.state.activities.single().intervals.isNotEmpty())
+
+        // And one year backward: still nothing may be deleted.
+        clock.wall -= 730L * 24L * 60L * 60L * 1000L
+        assertTrue(persistence.state.activities.single().intervals.isNotEmpty())
+
+        // Monotonic age alone eventually applies retention.
+        clock.elapsed = MEDIA_ACTIVITY_LOCAL_RETENTION_MS + 60_000L
+        assertTrue(runtime.pendingUploads(10).isEmpty())
+        assertTrue(persistence.state.activities.single().intervals.isEmpty())
     }
 
     @Test
     fun `playback before a trusted anchor uploads only after the anchor arrives`() = runBlocking {
         val persistence = FakePersistence()
         val clock = Clock()
-        val trusted = FakeTrustedAnchorSource(clock, enabled = false)
+        val trusted = FakeTrustedAnchorSource(clock, FakeBootIdProvider(1L), enabled = false)
         val runtime = runtime(persistence, clock, trustedSource = trusted)
         recordPlaying(runtime, "s1", "com.spotify.music", "Usseewa", 12_000, clock)
 
@@ -582,6 +671,7 @@ class MediaActivityQueueTest {
             TrustedPolicyClock.Anchor(
                 serverTime = Instant.ofEpochMilli(clock.wall),
                 elapsedRealtimeMillis = clock.elapsed,
+                bootId = 1L,
             ),
         )
 
@@ -598,7 +688,7 @@ class MediaActivityQueueTest {
         val clock = Clock()
         val trueTime = 1_750_000_000_000L
         clock.wall = 1L
-        val trusted = FakeTrustedAnchorSource(clock, serverTimeMs = trueTime)
+        val trusted = FakeTrustedAnchorSource(clock, FakeBootIdProvider(1L), serverTimeMs = trueTime)
         val runtime = runtime(persistence, clock, trustedSource = trusted)
         recordPlaying(runtime, "s1", "com.spotify.music", "Usseewa", 12_000, clock)
 

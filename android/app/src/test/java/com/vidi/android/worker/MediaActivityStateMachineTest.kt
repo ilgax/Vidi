@@ -13,6 +13,8 @@ class MediaActivityStateMachineTest {
     private var idCounter = 0
     private val timeline = Timeline()
 
+    private var bootId = 1L
+
     private fun newMachine(
         state: MediaActivityStoreState = MediaActivityStoreState(),
         retentionMs: Long = MEDIA_ACTIVITY_LOCAL_RETENTION_MS,
@@ -20,6 +22,7 @@ class MediaActivityStateMachineTest {
         initialState = state,
         localRetentionMs = retentionMs,
         idFactory = { "id-${idCounter++}" },
+        bootIdProvider = { bootId },
     )
 
     private fun MediaActivityStateMachine.play(
@@ -648,7 +651,12 @@ class MediaActivityStateMachineTest {
 
         val pending = machine.pendingUploads(10).single()
         assertEquals(activity.client_activity_id, pending.client_activity_id)
-        assertEquals(1, pending.intervals.count { !it.upload_quarantined && !it.uploaded })
+        assertEquals(
+            12_000L,
+            pending.intervals
+                .filter { !it.upload_quarantined && !it.uploaded }
+                .sumOf { it.played_ms },
+        )
     }
 
     @Test
@@ -759,7 +767,7 @@ class MediaActivityStateMachineTest {
     }
 
     @Test
-    fun `orphaned pre reboot intervals are shifted out of the future`() {
+    fun `unanchored previous-boot intervals are discarded not fabricated`() {
         val machine = newMachine()
         machine.onSessionAdded(
             "s1",
@@ -767,7 +775,7 @@ class MediaActivityStateMachineTest {
             "Spotify",
             MediaMetadataFields(title = "Usseewa"),
             playing = true,
-            nowElapsedMs = 9_000_000L,
+            nowElapsedMs = 30_000L,
             nowWallMs = timeline.wall,
             wallTrusted = false,
         )
@@ -776,24 +784,140 @@ class MediaActivityStateMachineTest {
             "s1",
             playing = false,
             endReason = "paused",
-            nowElapsedMs = 9_012_000L,
+            nowElapsedMs = 42_000L,
             nowWallMs = timeline.wall,
             wallTrusted = false,
         )
 
-        // After reboot the elapsed coordinates predate the new boot, so the
-        // anchor cannot project them. They are finalized relative to trusted
-        // now instead of remaining in the future.
-        val trustedNow = timeline.wall - 12_000L
+        // The new boot's elapsed clock is already far past the old coordinate
+        // (30s <= 5m), so only the boot identity can detect the reboot.
+        bootId = 2L
         machine.reprojectIntervals(
-            project = { null },
-            trustedNowMs = trustedNow,
+            project = { elapsed -> timeline.wall + elapsed },
+            trustedNowMs = timeline.wall,
+            currentBootId = 2L,
+        )
+
+        val activity = machine.activities().single()
+        assertTrue(activity.intervals.isEmpty())
+        assertEquals(0L, activity.observed_playing_ms)
+        assertFalse(machine.hasPendingUploads())
+    }
+
+    @Test
+    fun `same-boot interval at a lower elapsed coordinate still projects`() {
+        val machine = newMachine()
+        machine.onSessionAdded(
+            "s1",
+            "com.spotify.music",
+            "Spotify",
+            MediaMetadataFields(title = "Usseewa"),
+            playing = true,
+            nowElapsedMs = 30_000L,
+            nowWallMs = timeline.wall,
+            wallTrusted = false,
+        )
+        timeline.advance(12_000)
+        machine.onPlaybackChanged(
+            "s1",
+            playing = false,
+            endReason = "paused",
+            nowElapsedMs = 42_000L,
+            nowWallMs = timeline.wall,
+            wallTrusted = false,
+        )
+
+        // Same boot: current elapsed is far ahead of the interval coordinate,
+        // which must still project normally.
+        val anchorWall = timeline.wall + 5 * 60_000L
+        val anchorElapsed = 300_000L
+        machine.reprojectIntervals(
+            project = { elapsed -> anchorWall + (elapsed - anchorElapsed) },
+            trustedNowMs = anchorWall,
+            currentBootId = bootId,
         )
 
         val interval = machine.activities().single().intervals.single()
         assertTrue(interval.wall_trusted)
-        assertEquals(trustedNow, interval.ended_at_ms)
+        assertEquals(anchorWall + 30_000L - anchorElapsed, interval.started_at_ms)
         assertEquals(12_000L, interval.played_ms)
+    }
+
+    @Test
+    fun `previous-boot intervals already trusted keep their UTC values`() {
+        val machine = newMachine()
+        machine.onSessionAdded(
+            "s1",
+            "com.spotify.music",
+            "Spotify",
+            MediaMetadataFields(title = "Usseewa"),
+            playing = true,
+            nowElapsedMs = timeline.elapsed,
+            nowWallMs = timeline.wall,
+            wallTrusted = true,
+        )
+        timeline.advance(12_000)
+        machine.onPlaybackChanged(
+            "s1",
+            playing = false,
+            endReason = "paused",
+            nowElapsedMs = timeline.elapsed,
+            nowWallMs = timeline.wall,
+            wallTrusted = true,
+        )
+        val before = machine.activities().single().intervals.single()
+
+        bootId = 2L
+        machine.reprojectIntervals(
+            project = { null },
+            trustedNowMs = timeline.wall + 60_000L,
+            currentBootId = 2L,
+        )
+
+        val after = machine.activities().single().intervals.single()
+        assertTrue(after.wall_trusted)
+        assertEquals(before.started_at_ms, after.started_at_ms)
+        assertEquals(before.ended_at_ms, after.ended_at_ms)
+    }
+
+    @Test
+    fun `quarantined time does not satisfy the upload threshold`() {
+        // Uploaded 12s + new 2s: the server already owns 12s, so 2s may upload.
+        val uploadedMachine = newMachine()
+        uploadedMachine.play("s1", "com.spotify.music", "Track A")
+        timeline.advance(12_000)
+        uploadedMachine.close("s1")
+        val uploadedInterval = uploadedMachine.activities().single().intervals.single()
+        uploadedMachine.markUploaded(listOf(uploadedInterval.client_interval_id))
+        uploadedMachine.play("s2", "com.spotify.music", "Track A")
+        timeline.advance(2_000)
+        uploadedMachine.close("s2")
+        assertTrue(uploadedMachine.hasPendingUploads())
+
+        // Quarantined 12s + new 2s: only 2s is representable, so no upload.
+        val quarantinedMachine = newMachine()
+        quarantinedMachine.play("s1", "com.spotify.music", "Track A")
+        timeline.advance(12_000)
+        quarantinedMachine.close("s1")
+        val quarantinedInterval = quarantinedMachine.activities().single().intervals.single()
+        quarantinedMachine.quarantineIntervals(listOf(quarantinedInterval.client_interval_id))
+        quarantinedMachine.play("s2", "com.spotify.music", "Track A")
+        timeline.advance(2_000)
+        quarantinedMachine.close("s2")
+        assertFalse(quarantinedMachine.hasPendingUploads())
+
+        // Quarantined 12s + new 10s: the new valid interval reaches 10s.
+        quarantinedMachine.play("s3", "com.spotify.music", "Track A")
+        timeline.advance(10_000)
+        quarantinedMachine.close("s3")
+        assertTrue(quarantinedMachine.hasPendingUploads())
+        val pending = quarantinedMachine.pendingUploads(10).single()
+        assertEquals(
+            12_000L,
+            pending.intervals
+                .filter { !it.upload_quarantined && !it.uploaded }
+                .sumOf { it.played_ms },
+        )
     }
 
     @Test

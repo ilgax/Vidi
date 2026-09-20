@@ -122,22 +122,18 @@ class HeartbeatWorker(
                         val serverTime = runCatching { java.time.Instant.parse(raw) }.getOrNull()
                         if (serverTime != null) {
                             val anchorElapsed = android.os.SystemClock.elapsedRealtime()
-                            AppBlockMonitor.reloadTrustedTime(serverTime, anchorElapsed)
-                            deviceStore.saveTrustedTimeAnchor(
-                                TrustedPolicyClock.Anchor(
-                                    serverTime = serverTime,
-                                    elapsedRealtimeMillis = anchorElapsed,
-                                ),
+                            val trustedAnchor = TrustedPolicyClock.Anchor(
+                                serverTime = serverTime,
+                                elapsedRealtimeMillis = anchorElapsed,
+                                bootId = SystemBootIdProvider(applicationContext).current(),
                             )
+                            AppBlockMonitor.reloadTrustedTime(serverTime, anchorElapsed)
+                            deviceStore.saveTrustedTimeAnchor(trustedAnchor)
                             // Media Activity projects its monotonic intervals onto
                             // this authenticated UTC anchor instead of the
                             // user-controlled device wall clock.
-                            MediaActivityRuntime.get(applicationContext).updateTrustedAnchor(
-                                TrustedPolicyClock.Anchor(
-                                    serverTime = serverTime,
-                                    elapsedRealtimeMillis = anchorElapsed,
-                                ),
-                            )
+                            MediaActivityRuntime.get(applicationContext)
+                                .updateTrustedAnchor(trustedAnchor)
                         }
                     }
                     data?.app_block_attempt_ack?.let { ack ->

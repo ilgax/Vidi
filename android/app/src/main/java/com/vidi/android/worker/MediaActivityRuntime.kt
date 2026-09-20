@@ -37,6 +37,7 @@ class MediaActivityRuntime internal constructor(
         EnrollmentIdentity("test-token", "test-generation"),
     ),
     private val trustedAnchorSource: MediaTrustedAnchorSource = StaticTrustedAnchorSource(null),
+    private val bootIdProvider: () -> Long = { 0L },
 ) {
     private val mutex = Mutex()
     private var machine: MediaActivityStateMachine? = null
@@ -62,11 +63,14 @@ class MediaActivityRuntime internal constructor(
             anchorLoaded = true
             val identity = enrollmentSource.current() ?: return@withLock
             val restored = machine ?: return@withLock
+            val bootId = currentBootId()
+            if (anchor.bootId != bootId) return@withLock
             val elapsed = elapsedClock()
             if (elapsed < anchor.elapsedRealtimeMillis) return@withLock
             if (restored.reprojectIntervals(
                     projector(anchor, elapsed),
                     TrustedMediaProjection.project(anchor, elapsed),
+                    bootId,
                 )
             ) {
                 persist(restored, identity.generation)
@@ -100,15 +104,18 @@ class MediaActivityRuntime internal constructor(
      * treated exactly like [TrustedPolicyClock]: unavailable until a fresh
      * authenticated heartbeat arrives.
      */
+    private fun currentBootId(): Long = bootIdProvider()
+
+    /**
+     * A cached anchor is usable only when it belongs to the current boot and
+     * the current boot's elapsed clock has already passed it. A persisted
+     * anchor from a previous boot is never valid, regardless of numeric
+     * elapsed values.
+     */
     private fun validAnchor(): TrustedPolicyClock.Anchor? {
         val anchor = trustedAnchor ?: return null
+        if (anchor.bootId != currentBootId()) return null
         return if (elapsedClock() >= anchor.elapsedRealtimeMillis) anchor else null
-    }
-
-    private fun trustedNow(anchor: TrustedPolicyClock.Anchor): Long? {
-        val elapsed = elapsedClock()
-        if (elapsed < anchor.elapsedRealtimeMillis) return null
-        return TrustedMediaProjection.project(anchor, elapsed)
     }
 
     private suspend fun loaded(identity: EnrollmentIdentity): MediaActivityStateMachine {
@@ -133,26 +140,32 @@ class MediaActivityRuntime internal constructor(
         ensureAnchorLoaded()
         val anchor = validAnchor()
 
-        val restored = MediaActivityStateMachine(state, debugLog = debugLog)
+        val restored = MediaActivityStateMachine(
+            state,
+            bootIdProvider = ::currentBootId,
+            debugLog = debugLog,
+        )
         restored.recover()
+        val bootId = currentBootId()
+        var trustedNow: Long? = null
         if (anchor != null) {
             val elapsed = elapsedClock()
+            trustedNow = TrustedMediaProjection.project(anchor, elapsed)
             restored.reprojectIntervals(
                 projector(anchor, elapsed),
-                TrustedMediaProjection.project(anchor, elapsed),
+                trustedNow,
+                bootId,
             )
         }
-        // Untrusted (no anchor yet) intervals keep their provisional values and
-        // are never uploaded; retention still applies coarsely.
-        restored.pruneExpired(trustedNowOrLocal(anchor))
+        // Untrusted intervals never upload; same-boot untrusted age is measured
+        // monotonically and trusted intervals use trusted UTC retention.
+        restored.pruneExpired(trustedNow, elapsedClock(), bootId)
         machine = restored
         machineGeneration = generation
         persist(restored, generation)
         return restored
     }
 
-    private fun trustedNowOrLocal(anchor: TrustedPolicyClock.Anchor?): Long =
-        anchor?.let { trustedNow(it) } ?: wallClock()
 
     private suspend fun persist(restored: MediaActivityStateMachine, generation: String) {
         persistence.save(
@@ -166,27 +179,27 @@ class MediaActivityRuntime internal constructor(
         appName: String,
         metadata: MediaMetadataFields,
         playing: Boolean,
-    ) = mutate { restored, elapsed, wall, trusted ->
-        restored.onSessionAdded(sessionKey, packageName, appName, metadata, playing, elapsed, wall, trusted)
+    ) = mutate { restored, elapsed, wall, trustedNow ->
+        restored.onSessionAdded(sessionKey, packageName, appName, metadata, playing, elapsed, wall, trustedNow != null)
     }
 
     suspend fun onPlaybackChanged(sessionKey: String, playing: Boolean, endReason: String) =
-        mutate { restored, elapsed, wall, trusted ->
-            restored.onPlaybackChanged(sessionKey, playing, endReason, elapsed, wall, trusted)
+        mutate { restored, elapsed, wall, trustedNow ->
+            restored.onPlaybackChanged(sessionKey, playing, endReason, elapsed, wall, trustedNow != null)
         }
 
     suspend fun onMetadataChanged(sessionKey: String, metadata: MediaMetadataFields) =
-        mutate { restored, elapsed, wall, trusted ->
-            restored.onMetadataChanged(sessionKey, metadata, elapsed, wall, trusted)
+        mutate { restored, elapsed, wall, trustedNow ->
+            restored.onMetadataChanged(sessionKey, metadata, elapsed, wall, trustedNow != null)
         }
 
     suspend fun onSessionRemoved(sessionKey: String) =
-        mutate { restored, elapsed, wall, trusted ->
-            restored.onSessionRemoved(sessionKey, elapsed, wall, trusted)
+        mutate { restored, elapsed, wall, trustedNow ->
+            restored.onSessionRemoved(sessionKey, elapsed, wall, trustedNow != null)
         }
 
-    suspend fun checkpoint() = mutate { restored, elapsed, wall, trusted ->
-        restored.checkpoint(elapsed, wall, trusted)
+    suspend fun checkpoint() = mutate { restored, elapsed, _, trustedNow ->
+        restored.checkpoint(elapsed, trustedNow, currentBootId())
     }
 
     suspend fun hasPendingUploads(): Boolean = mutex.withLock {
@@ -209,17 +222,21 @@ class MediaActivityRuntime internal constructor(
     ) {
         ensureAnchorLoaded()
         val anchor = validAnchor()
+        val elapsed = elapsedClock()
+        val bootId = currentBootId()
         var changed = false
+        var trustedNow: Long? = null
         if (anchor != null) {
             // A new anchor may have arrived since the last inspection; keep the
             // whole local timeline on one mapping.
-            val elapsed = elapsedClock()
+            trustedNow = TrustedMediaProjection.project(anchor, elapsed)
             changed = restored.reprojectIntervals(
                 projector(anchor, elapsed),
-                TrustedMediaProjection.project(anchor, elapsed),
+                trustedNow,
+                bootId,
             )
         }
-        if (restored.pruneExpired(trustedNowOrLocal(anchor))) {
+        if (restored.pruneExpired(trustedNow, elapsed, bootId)) {
             changed = true
         }
         if (changed) persist(restored, identity.generation)
@@ -276,15 +293,15 @@ class MediaActivityRuntime internal constructor(
     }
 
     private suspend fun mutate(
-        block: (MediaActivityStateMachine, Long, Long, Boolean) -> Unit,
+        block: (MediaActivityStateMachine, Long, Long, Long?) -> Unit,
     ) {
         mutex.withLock {
             val identity = enrollmentSource.current() ?: return@withLock
             val restored = loaded(identity)
             val elapsed = elapsedClock()
-            val projected = validAnchor()?.let { TrustedMediaProjection.project(it, elapsed) }
-            val wall = projected ?: wallClock()
-            block(restored, elapsed, wall, projected != null)
+            val trustedNow = validAnchor()?.let { TrustedMediaProjection.project(it, elapsed) }
+            val wall = trustedNow ?: wallClock()
+            block(restored, elapsed, wall, trustedNow)
             persist(restored, identity.generation)
         }
     }
@@ -297,11 +314,13 @@ class MediaActivityRuntime internal constructor(
             instance ?: synchronized(this) {
                 instance ?: run {
                     val deviceStore = DeviceStore(context.applicationContext)
+                    val bootIdProvider = SystemBootIdProvider(context.applicationContext)
                     MediaActivityRuntime(
                         MediaActivityStore(context.applicationContext),
                         debugLog = { Log.d("MediaActivity", it) },
                         enrollmentSource = DeviceStoreEnrollmentSource(deviceStore),
                         trustedAnchorSource = DeviceStoreTrustedAnchorSource(deviceStore),
+                        bootIdProvider = { bootIdProvider.current() },
                     ).also { instance = it }
                 }
             }

@@ -44,9 +44,10 @@ data class MediaActivityIntervalRecord(
     // server-time anchor. Null for legacy records only.
     val started_elapsed_ms: Long? = null,
     // True once started_at_ms/ended_at_ms are projected from a trusted anchor
-    // (or finalized best-effort after reboot). Untrusted intervals never
-    // upload.
+    // in the same boot. Untrusted intervals never upload.
     val wall_trusted: Boolean = false,
+    // Android boot that produced started_elapsed_ms.
+    val boot_id: Long = 0,
 )
 
 @Serializable
@@ -79,6 +80,7 @@ data class MediaSessionCheckpoint(
     val media_duration_ms: Long? = null,
     val started_elapsed_ms: Long? = null,
     val wall_trusted: Boolean = false,
+    val boot_id: Long = 0,
 )
 
 @Serializable
@@ -111,6 +113,7 @@ private data class MediaSessionRuntime(
     var intervalStartedAtMs: Long? = null,
     var intervalStartedElapsedMs: Long? = null,
     var intervalWallTrusted: Boolean = true,
+    var intervalBootId: Long = 0,
     var intervalPlayedMs: Long = 0L,
     var elapsedAnchorMs: Long? = null,
 )
@@ -132,6 +135,7 @@ class MediaActivityStateMachine(
     private val localRetentionMs: Long = MEDIA_ACTIVITY_LOCAL_RETENTION_MS,
     private val segmentMs: Long = MEDIA_ACTIVITY_MAX_INTERVAL_SEGMENT_MS,
     private val idFactory: () -> String = { UUID.randomUUID().toString() },
+    private val bootIdProvider: () -> Long = { 0L },
     private val debugLog: (String) -> Unit = {},
 ) {
     private val activities = LinkedHashMap<String, MediaActivityRecord>()
@@ -183,6 +187,7 @@ class MediaActivityStateMachine(
                     end_reason = "checkpoint_recovered",
                     started_elapsed_ms = checkpoint.started_elapsed_ms,
                     wall_trusted = checkpoint.wall_trusted,
+                    boot_id = checkpoint.boot_id,
                 )
             )
             recovered += checkpoint.client_activity_id
@@ -287,13 +292,17 @@ class MediaActivityStateMachine(
         }
     }
 
-    fun checkpoint(nowElapsedMs: Long, nowWallMs: Long, wallTrusted: Boolean = true) {
+    fun checkpoint(
+        nowElapsedMs: Long,
+        trustedNowMs: Long? = null,
+        currentBootId: Long = bootIdProvider(),
+    ) {
         for (session in sessions.values) {
             if (!session.playing) continue
             session.accumulate(nowElapsedMs)
             rollActiveSegments(session, nowElapsedMs)
         }
-        pruneExpired(nowWallMs)
+        pruneExpired(trustedNowMs, nowElapsedMs, currentBootId)
     }
 
     /**
@@ -303,17 +312,40 @@ class MediaActivityStateMachine(
      * no-time-limit merge rule still works, while expired playback can never
      * satisfy the 10-second threshold.
      */
-    fun pruneExpired(nowWallMs: Long): Boolean {
-        val cutoff = nowWallMs - localRetentionMs
+    fun pruneExpired(
+        trustedNowMs: Long? = null,
+        nowElapsedMs: Long = -1L,
+        currentBootId: Long = bootIdProvider(),
+    ): Boolean {
+        val trustedCutoff = trustedNowMs?.let { it - localRetentionMs }
         var changed = false
         for ((activityId, activity) in activities) {
-            val retained = activity.intervals.filter { it.ended_at_ms >= cutoff }
+            val retained = activity.intervals.filterNot { interval ->
+                when {
+                    interval.wall_trusted -> {
+                        // Trusted UTC retention only, never the device wall clock.
+                        trustedCutoff != null && interval.ended_at_ms < trustedCutoff
+                    }
+
+                    interval.boot_id == currentBootId && interval.started_elapsed_ms != null -> {
+                        // Same-boot untrusted age is measured monotonically.
+                        val endElapsed = interval.started_elapsed_ms + interval.played_ms
+                        nowElapsedMs >= 0 && nowElapsedMs - endElapsed > localRetentionMs
+                    }
+
+                    else -> {
+                        // Previous-boot untrusted data has no trustworthy UTC
+                        // mapping and can never upload; drop it.
+                        true
+                    }
+                }
+            }
             if (retained.size == activity.intervals.size) continue
             activities[activityId] = activity.recomputeFromIntervals(retained)
             changed = true
             debugLog("expired intervals pruned activity=$activityId removed=${activity.intervals.size - retained.size}")
         }
-        pruneActivities(nowWallMs)
+        pruneActivities()
         return changed
     }
 
@@ -324,20 +356,34 @@ class MediaActivityStateMachine(
      * shifted back so no poisoned future timestamp survives, preserving exact
      * durations and relative order.
      */
-    fun reprojectIntervals(project: (Long) -> Long?, trustedNowMs: Long?): Boolean {
+    fun reprojectIntervals(
+        project: (Long) -> Long?,
+        trustedNowMs: Long? = null,
+        currentBootId: Long = bootIdProvider(),
+    ): Boolean {
         var changed = false
         for ((activityId, activity) in activities) {
             var activityChanged = false
-            val updated = activity.intervals.map { interval ->
-                val elapsed = interval.started_elapsed_ms ?: return@map interval
-                val projected = project(elapsed) ?: return@map interval
-                val candidate = interval.copy(
-                    started_at_ms = projected,
-                    ended_at_ms = projected + maxOf(interval.played_ms, 1L),
-                    wall_trusted = true,
-                )
-                if (candidate != interval) activityChanged = true
-                candidate
+            val updated = activity.intervals.mapNotNull { interval ->
+                val elapsed = interval.started_elapsed_ms
+                if (elapsed != null && interval.boot_id == currentBootId) {
+                    // Same boot: always re-project onto the latest anchor so the
+                    // whole local timeline shares one consistent UTC mapping.
+                    val projected = project(elapsed) ?: return@mapNotNull interval
+                    val candidate = interval.copy(
+                        started_at_ms = projected,
+                        ended_at_ms = projected + maxOf(interval.played_ms, 1L),
+                        wall_trusted = true,
+                    )
+                    if (candidate != interval) activityChanged = true
+                    return@mapNotNull candidate
+                }
+                if (interval.wall_trusted) return@mapNotNull interval
+                // Never fabricate a trusted UTC value for playback that was
+                // never anchored before a reboot.
+                activityChanged = true
+                debugLog("discarded unanchored previous-boot interval activity=$activityId")
+                null
             }
             if (activityChanged) {
                 activities[activityId] = activity.recomputeFromIntervals(updated)
@@ -345,6 +391,7 @@ class MediaActivityStateMachine(
             }
         }
         for (session in sessions.values) {
+            if (session.intervalBootId != currentBootId) continue
             val elapsed = session.intervalStartedElapsedMs ?: continue
             val projected = project(elapsed) ?: continue
             if (session.intervalStartedAtMs != projected || !session.intervalWallTrusted) {
@@ -352,9 +399,6 @@ class MediaActivityStateMachine(
                 session.intervalWallTrusted = true
                 changed = true
             }
-        }
-        if (trustedNowMs != null && finalizeOrphanedIntervals(trustedNowMs)) {
-            changed = true
         }
         return changed
     }
@@ -464,6 +508,7 @@ class MediaActivityStateMachine(
                     media_duration_ms = session.durationMs,
                     started_elapsed_ms = session.intervalStartedElapsedMs,
                     wall_trusted = session.intervalWallTrusted,
+                    boot_id = session.intervalBootId,
                 )
             },
     )
@@ -492,6 +537,7 @@ class MediaActivityStateMachine(
                     end_reason = "segment_rollover",
                     started_elapsed_ms = startedElapsed,
                     wall_trusted = session.intervalWallTrusted,
+                    boot_id = session.intervalBootId,
                 )
             )
             session.intervalId = idFactory()
@@ -515,6 +561,7 @@ class MediaActivityStateMachine(
         session.intervalStartedAtMs = nowWallMs
         session.intervalStartedElapsedMs = nowElapsedMs
         session.intervalWallTrusted = wallTrusted
+        session.intervalBootId = bootIdProvider()
         val effectiveTitle = session.title
         val tail = mergeTailId?.let(activities::get)
         val merges = tail != null &&
@@ -571,12 +618,14 @@ class MediaActivityStateMachine(
         val startedAt = session.intervalStartedAtMs
         val startedElapsed = session.intervalStartedElapsedMs
         val wallTrusted = session.intervalWallTrusted
+        val bootId = session.intervalBootId
         val played = session.intervalPlayedMs
         session.elapsedAnchorMs = null
         session.intervalId = null
         session.intervalStartedAtMs = null
         session.intervalStartedElapsedMs = null
         session.intervalWallTrusted = true
+        session.intervalBootId = 0L
         session.intervalPlayedMs = 0L
         if (activityId == null || intervalId == null || startedAt == null) return
         val current = activities[activityId] ?: return
@@ -591,36 +640,10 @@ class MediaActivityStateMachine(
                 end_reason = reason,
                 started_elapsed_ms = startedElapsed,
                 wall_trusted = wallTrusted,
+                boot_id = bootId,
             )
         )
         debugLog("interval closed activity=$activityId played=${played}ms reason=$reason")
-    }
-
-    private fun finalizeOrphanedIntervals(trustedNowMs: Long): Boolean {
-        var changed = false
-        for ((activityId, activity) in activities) {
-            val orphaned = activity.intervals.filter {
-                it.started_elapsed_ms != null && !it.wall_trusted
-            }
-            if (orphaned.isEmpty()) continue
-            val maxEnd = orphaned.maxOf { it.ended_at_ms }
-            val shift = maxOf(0L, maxEnd - trustedNowMs)
-            val updated = activity.intervals.map { interval ->
-                if (interval.started_elapsed_ms != null && !interval.wall_trusted) {
-                    interval.copy(
-                        started_at_ms = interval.started_at_ms - shift,
-                        ended_at_ms = interval.ended_at_ms - shift,
-                        wall_trusted = true,
-                    )
-                } else {
-                    interval
-                }
-            }
-            activities[activityId] = activity.recomputeFromIntervals(updated)
-            changed = true
-            debugLog("finalized orphaned intervals activity=$activityId shift=${shift}ms")
-        }
-        return changed
     }
 
     private fun applyMetadataToActivity(session: MediaSessionRuntime) {
@@ -640,7 +663,7 @@ class MediaActivityStateMachine(
      * again. Quarantined material is retained for diagnostics until the normal
      * retention horizon.
      */
-    private fun pruneActivities(nowWallMs: Long = Long.MAX_VALUE) {
+    private fun pruneActivities() {
         val openActivityIds = sessions.values
             .filter { it.playing }
             .mapNotNull { it.activityId }
@@ -649,11 +672,9 @@ class MediaActivityStateMachine(
             activity.client_activity_id != mergeTailId &&
                 activity.client_activity_id !in openActivityIds &&
                 (
-                    activity.observed_playing_ms < thresholdMs ||
+                    activity.effectiveUploadDurationMs() < thresholdMs ||
                         (activity.intervals.isNotEmpty() &&
-                            activity.intervals.all { it.uploaded }) ||
-                        (nowWallMs != Long.MAX_VALUE &&
-                            activity.last_ended_at_ms < nowWallMs - localRetentionMs)
+                            activity.intervals.all { it.uploaded })
                     )
         }.map { it.client_activity_id }
         for (id in removable) {
@@ -662,8 +683,19 @@ class MediaActivityStateMachine(
         }
     }
 
+    /**
+     * Duration that is actually represented or representable server-side:
+     * already-acknowledged intervals plus trusted, non-quarantined intervals.
+     * Quarantined and untrusted time never satisfies the 10-second threshold,
+     * while already-uploaded time does (the server already has it).
+     */
+    private fun MediaActivityRecord.effectiveUploadDurationMs(): Long =
+        intervals
+            .filter { it.uploaded || (it.wall_trusted && !it.upload_quarantined) }
+            .sumOf { it.played_ms }
+
     private fun MediaActivityRecord.isUploadable(): Boolean =
-        observed_playing_ms >= thresholdMs &&
+        effectiveUploadDurationMs() >= thresholdMs &&
             intervals.any { !it.uploaded && !it.upload_quarantined && it.wall_trusted }
 
     private fun MediaActivityRecord.recomputeFromIntervals(

@@ -783,3 +783,202 @@ func TestMediaActivityPostgresEnrollmentGenerationIsolation(t *testing.T) {
 		t.Fatalf("current enrollment persisted %d activities, want 1", persisted)
 	}
 }
+
+// TestMediaActivityPostgresGenerationRaceRemovalCommitsFirst proves the
+// authoritative device/generation check is serialized with enrollment
+// lifecycle changes by the device row lock: a stale batch blocked behind a
+// committed reactivation is rejected with zero rows.
+func TestMediaActivityPostgresGenerationRaceRemovalCommitsFirst(t *testing.T) {
+	pool, device, token, generationA := mediaActivityTestEnv(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	inputA := mediaActivityInput{
+		ClientActivityID: uuid.NewString(),
+		PackageName:      "com.spotify.music",
+		AppName:          "Spotify",
+		Title:            ptr("Old Song"),
+		Intervals: []mediaActivityIntervalInput{
+			{
+				ClientIntervalID: uuid.NewString(),
+				StartedAt:        now.Add(-5 * time.Minute),
+				EndedAt:          now.Add(-4 * time.Minute),
+				PlayedMS:         60_000,
+				EndReason:        "paused",
+			},
+		},
+	}
+	inputB := inputA
+	inputB.ClientActivityID = uuid.NewString()
+	inputB.Title = ptr("New Song")
+	inputB.Intervals[0].ClientIntervalID = uuid.NewString()
+
+	// Hold the device row lock in an uncommitted reactivation transaction and
+	// rotate the generation to B.
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	txB, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	generationB := uuid.New()
+	if _, err := txB.Exec(ctx,
+		`UPDATE devices SET removed_at = NULL, media_enrollment_generation = $2 WHERE id = $1`,
+		device, generationB,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	// Start the stale A request. It must block on the device FOR UPDATE lock
+	// inside its own persistence transaction.
+	resultCh := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		w, _ := submitMediaBatch(t, token, generationA, inputA)
+		resultCh <- w
+	}()
+
+	// Wait until the handler's backend is actively waiting on a lock for the
+	// device row inside its persistence transaction.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var waiting int
+		if err := pool.QueryRow(ctx,
+			`SELECT count(*) FROM pg_stat_activity
+			 WHERE state = 'active'
+			   AND wait_event_type = 'Lock'
+			   AND query ILIKE '%media_enrollment_generation%'`,
+		).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("stale media transaction never blocked on the device lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if err := txB.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case w := <-resultCh:
+		if w.Code != http.StatusConflict {
+			t.Fatalf("stale generation status = %d body=%s", w.Code, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), "stale enrollment generation") {
+			t.Fatalf("stale generation body = %q", w.Body.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("stale media transaction did not finish")
+	}
+
+	var persisted int64
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM media_activities WHERE device_id = $1`, device,
+	).Scan(&persisted); err != nil {
+		t.Fatal(err)
+	}
+	if persisted != 0 {
+		t.Fatalf("stale enrollment persisted %d activities", persisted)
+	}
+
+	w, result := submitMediaBatch(t, token, generationB, inputB)
+	if w.Code != 200 || len(result.CommittedActivityIDs) != 1 {
+		t.Fatalf("current generation ingest = %d %+v body=%s", w.Code, result, w.Body.String())
+	}
+}
+
+// TestMediaActivityPostgresGenerationRaceMediaCommitsFirst proves the inverse
+// ordering: when the media transaction takes the device lock first, its rows
+// are historically part of the current enrollment and later reactivation does
+// not retroactively invalidate them; subsequent stale batches are rejected.
+func TestMediaActivityPostgresGenerationRaceMediaCommitsFirst(t *testing.T) {
+	pool, device, _, generationA := mediaActivityTestEnv(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	activityID := uuid.New()
+
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var studentID, lockedGeneration uuid.UUID
+	if err := tx.QueryRow(ctx,
+		`SELECT student_id, media_enrollment_generation FROM devices
+		 WHERE id = $1 AND removed_at IS NULL FOR UPDATE`, device,
+	).Scan(&studentID, &lockedGeneration); err != nil {
+		t.Fatal(err)
+	}
+	if lockedGeneration != generationA {
+		t.Fatalf("locked generation = %s, want %s", lockedGeneration, generationA)
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO media_activities
+		 (id, client_activity_id, device_id, package_name, app_name, title,
+		  first_started_at, last_ended_at, observed_playing_ms)
+		 VALUES ($1, $2, $3, 'com.spotify.music', 'Spotify', 'Old Song', $4, $5, 60000)`,
+		activityID, uuid.New(), device, now.Add(-5*time.Minute), now.Add(-4*time.Minute),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	generationB := uuid.New()
+	if _, err := pool.Exec(ctx,
+		`UPDATE devices SET media_enrollment_generation = $2 WHERE id = $1`,
+		device, generationB,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	var persisted int64
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM media_activities WHERE device_id = $1`, device,
+	).Scan(&persisted); err != nil {
+		t.Fatal(err)
+	}
+	if persisted != 1 {
+		t.Fatalf("media-first transaction lost its row: %d", persisted)
+	}
+
+	// A never-arrived stale batch is rejected without adding rows.
+	staleActivity := mediaActivityInput{
+		ClientActivityID: uuid.NewString(),
+		PackageName:      "com.spotify.music",
+		AppName:          "Spotify",
+		Title:            ptr("Stale Song"),
+		Intervals: []mediaActivityIntervalInput{
+			{
+				ClientIntervalID: uuid.NewString(),
+				StartedAt:        now.Add(-3 * time.Minute),
+				EndedAt:          now.Add(-2 * time.Minute),
+				PlayedMS:         60_000,
+				EndReason:        "paused",
+			},
+		},
+	}
+	token := security.GenerateDeviceToken(device.String(), "media-activity-integration-secret")
+	w, _ := submitMediaBatch(t, token, generationA, staleActivity)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("post-rotation stale status = %d body=%s", w.Code, w.Body.String())
+	}
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM media_activities WHERE device_id = $1`, device,
+	).Scan(&persisted); err != nil {
+		t.Fatal(err)
+	}
+	if persisted != 1 {
+		t.Fatalf("stale batch changed persisted count to %d", persisted)
+	}
+}
