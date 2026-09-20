@@ -157,6 +157,27 @@
       "last_observed": "Son gözlem:"
     }
   },
+  "media_activity": {
+    "title": "Medya",
+    "description": "Hesap geçmişi değil, bu cihazda gözlemlenen oynatma.",
+    "total_label": "Toplam medya süresi",
+    "played": "{duration} oynatıldı",
+    "untitled": "Medya oynatma",
+    "empty": "Bu dönemde gözlemlenen medya etkinliği yok.",
+    "loading": "Medya etkinliği yükleniyor…",
+    "error": "Medya etkinliği yüklenemedi.",
+    "retry": "Yeniden dene",
+    "view_all": "Tümünü gör",
+    "show_less": "Daha az göster",
+    "load_more": "Daha fazla yükle",
+    "loading_more": "Yükleniyor…",
+    "load_more_error": "Daha fazla medya etkinliği yüklenemedi.",
+    "loaded_count": "{count} yüklendi",
+    "entry_range": "{range} · {app}",
+    "duration_hours": "{hours} sa {minutes} dk",
+    "duration_minutes": "{minutes} dk {seconds} sn",
+    "duration_seconds": "{seconds} sn"
+  },
   "btn": {
     "prev": "Önceki",
     "next": "Sonraki",
@@ -558,6 +579,16 @@
   "student_detail": {
     "breadcrumbs": {
       "students": "Öğrenciler"
+    },
+    "activity": {
+      "categories": "Etkinlik kategorileri",
+      "range": "Etkinlik aralığı",
+      "filter_all": "Tümü",
+      "filter_web": "Web",
+      "filter_media": "Medya",
+      "range_today": "Bugün",
+      "range_7d": "7 Gün",
+      "range_30d": "30 Gün"
     },
     "devices": {
       "no_enrollment": "Kayıtlı cihaz yok",

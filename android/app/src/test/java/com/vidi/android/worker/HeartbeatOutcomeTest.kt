@@ -52,12 +52,19 @@ class HeartbeatOutcomeTest {
         val shutdown = MonitoringShutdown(
             releaseSecureLock = { actions += "release_secure_lock" },
             clearIdentity = { actions += "clear_identity" },
+            clearMediaActivity = { actions += "clear_media_activity" },
             cancelHeartbeatWork = { actions += "cancel_heartbeat" },
             stopVpn = { actions += "stop_vpn" },
         )
         kotlinx.coroutines.runBlocking { shutdown.run() }
         assertEquals(
-            listOf("release_secure_lock", "clear_identity", "cancel_heartbeat", "stop_vpn"),
+            listOf(
+                "release_secure_lock",
+                "clear_identity",
+                "clear_media_activity",
+                "cancel_heartbeat",
+                "stop_vpn",
+            ),
             actions,
         )
     }

@@ -38,6 +38,7 @@ from app.models.mdm import (
     RepairJob,
     RepairToken,
 )
+from app.models.media_activity import MediaActivity, MediaActivityInterval
 from app.models.passkey_challenge import PasskeyChallenge
 from app.models.passkey_credential import PasskeyCredential
 from app.models.schedule import Schedule
@@ -74,6 +75,8 @@ __all__ = [
     "MdmInstalledApp",
     "MdmInventory",
     "MdmProfile",
+    "MediaActivity",
+    "MediaActivityInterval",
     "PasskeyChallenge",
     "PasskeyCredential",
     "RelayActivity",

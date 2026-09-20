@@ -55,6 +55,9 @@ type deviceResponse struct {
 	Integrity                  *DeviceIntegrityDetail `json:"integrity"`
 	IOS                        *iosDeviceStatus       `json:"ios,omitempty"`
 	EnrolledAt                 time.Time              `json:"enrolled_at"`
+	// Enrollment instance for Media Activity binding. Serialized only on the
+	// enrollment response; omitempty keeps it off teacher device reads.
+	EnrollmentGeneration string `json:"enrollment_generation,omitempty"`
 
 	// integrityScanFields are the raw database destinations for the integrity
 	// columns; they are not serialized. All six columns are nullable by

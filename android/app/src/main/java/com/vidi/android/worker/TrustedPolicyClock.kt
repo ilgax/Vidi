@@ -16,6 +16,10 @@ internal class TrustedPolicyClock(
     internal data class Anchor(
         val serverTime: Instant,
         val elapsedRealtimeMillis: Long,
+        // Boot that produced this anchor. An anchor from a previous boot is
+        // never valid merely because the current elapsed clock later exceeds
+        // its old value.
+        val bootId: Long = 0L,
     )
 
     internal val hasAnchor: Boolean

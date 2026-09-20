@@ -51,6 +51,18 @@ interface VidiApi {
     @POST("/api/mdm/checkin/screen-time")
     suspend fun submitScreenTime(@Body body: ScreenTimeCheckinBody): Response<ScreenTimeRequest>
 
+    @POST("/api/mdm/checkin/media-activity")
+    suspend fun submitMediaActivities(
+        // Explicit enrollment token for the batch. The auth interceptor never
+        // overwrites this header, so a captured batch cannot be re-authenticated
+        // under a later enrollment.
+        @retrofit2.http.Header("X-Device-ID") deviceToken: String,
+        // Server-verifiable enrollment instance. Core rejects the batch when
+        // this no longer matches the device row (reactivation rotated it).
+        @retrofit2.http.Header("X-Vidi-Enrollment-Generation") enrollmentGeneration: String,
+        @Body body: MediaActivityCheckinBody,
+    ): Response<DataResponse<MediaActivityIngestResult>>
+
     @POST("/api/mdm/checkin/devmode")
     suspend fun setDevMode(@Body body: DevModeRequest): Response<Unit>
 

@@ -63,6 +63,11 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 	var studentID uuid.UUID
 	var deviceID uuid.UUID
 	var reactivated bool
+	// Fresh Media Activity enrollment instance for this enrollment attempt. It
+	// rotates on reactivation even though the device UUID and signed token stay
+	// the same, so telemetry can be bound to the exact enrollment that produced
+	// it. It is an instance identifier, never a standalone credential.
+	enrollmentGeneration := uuid.New()
 	err := withDBTransaction(ctx, func(executor sqlExecutor) error {
 		var tokenID uuid.UUID
 		var preDeviceID *uuid.UUID
@@ -163,13 +168,14 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 				     locked_until = NULL,
 				     lock_message = NULL,
 				     lock_image_url = NULL,
-				     lock_revision = lock_revision + 1
+				     lock_revision = lock_revision + 1,
+				     media_enrollment_generation = $10
 				 WHERE id = $7
 				   AND student_id = $8
 				   AND udid = $9
 				   AND removed_at IS NOT NULL`,
 				body.Platform, body.Name, body.Model, body.OsVersion, body.PushToken,
-				now, existingDeviceID, studentID, udid,
+				now, existingDeviceID, studentID, udid, enrollmentGeneration,
 			)
 			if err != nil {
 				return fmt.Errorf("reactivate retired device: %w", err)
@@ -192,10 +198,10 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 				deviceID = *preDeviceID
 			}
 			if err := executor.QueryRow(ctx,
-				`INSERT INTO devices (id, student_id, udid, platform, name, model, os_version, push_token)
-				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+				`INSERT INTO devices (id, student_id, udid, platform, name, model, os_version, push_token, media_enrollment_generation)
+				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 				 RETURNING id`,
-				deviceID, studentID, udid, body.Platform, body.Name, body.Model, body.OsVersion, body.PushToken,
+				deviceID, studentID, udid, body.Platform, body.Name, body.Model, body.OsVersion, body.PushToken, enrollmentGeneration,
 			).Scan(&deviceID); err != nil {
 				return fmt.Errorf("create enrollment device: %w", err)
 			}
@@ -275,6 +281,8 @@ func HandleEnroll(w http.ResponseWriter, r *http.Request) {
 		EnrollmentStatus: "enrolled",
 		EnrolledAt:       now,
 		GracePeriodMins:  20,
+		// Media Activity binds uploads to this exact enrollment instance.
+		EnrollmentGeneration: enrollmentGeneration.String(),
 	}
 	writeJSON(w, http.StatusCreated, resp)
 }

@@ -180,6 +180,63 @@ class AndroidPackagingContractTest {
     }
 
     @Test
+    fun mediaActivityUsesNotificationListenerSessionsWithoutPrivilegedPermissions() {
+        val manifest = appFile("src/main/AndroidManifest.xml").readText()
+        val collector = appFile(
+            "src/main/java/com/vidi/android/worker/MediaSessionCollector.kt",
+        ).readText()
+        val listener = appFile(
+            "src/main/java/com/vidi/android/worker/VidiNotificationListenerService.kt",
+        ).readText()
+        val worker = appFile(
+            "src/main/java/com/vidi/android/worker/MediaActivityUploadWorker.kt",
+        ).readText()
+        val interceptor = appFile(
+            "src/main/java/com/vidi/android/data/api/ApiClient.kt",
+        ).readText()
+        val bootIdentity = appFile(
+            "src/main/java/com/vidi/android/worker/BootIdentity.kt",
+        ).readText()
+        val runtime = appFile(
+            "src/main/java/com/vidi/android/worker/MediaActivityRuntime.kt",
+        ).readText()
+
+        assertFalse(manifest.contains("MEDIA_CONTENT_CONTROL"))
+        assertFalse(manifest.contains("QUERY_ALL_PACKAGES"))
+        assertTrue(collector.contains("getActiveSessions"))
+        assertTrue(collector.contains("addOnActiveSessionsChangedListener"))
+        assertTrue(collector.contains("registerCallback"))
+        assertTrue(collector.contains("unregisterCallback"))
+        assertTrue(listener.contains("onListenerConnected"))
+        assertTrue(listener.contains("onListenerDisconnected"))
+        assertTrue(listener.contains("MediaSessionCollector"))
+        // Checkpoint cadence is transition-driven, never an idle timer.
+        assertTrue(collector.contains("MediaCheckpointCadence"))
+        assertTrue(collector.contains("initiallyEnrolled = false"))
+        val startBody = collector.substringAfter("fun start()").substringBefore("fun stop()")
+        assertFalse(startBody.contains("SessionEvent.Checkpoint"))
+        // Session identity never relies on hash uniqueness.
+        assertFalse(collector.contains("sessionToken.hashCode()"))
+        assertTrue(collector.contains("MediaSessionIdentityIndex"))
+        // A fresh enrollment resyncs live sessions instead of leaking earlier media.
+        assertTrue(collector.contains("resyncActiveSessions"))
+        // Uploads are bound to the captured enrollment and never deleted on a
+        // batch-level failure.
+        assertTrue(worker.contains("enrollment changed before send"))
+        assertTrue(worker.contains("quarantineIntervals"))
+        assertTrue(worker.contains("confirmed.enrollment.token"))
+        assertFalse(worker.contains("removeActivities(chunks"))
+        assertTrue(interceptor.contains("request.header(\"X-Device-ID\") != null"))
+        // Monotonic media time is scoped to an explicit Android boot identity.
+        assertTrue(bootIdentity.contains("Settings.Global.BOOT_COUNT"))
+        assertTrue(runtime.contains("bootIdProvider"))
+        assertTrue(runtime.contains("TrustedMediaProjection"))
+        // No media package is special-cased.
+        assertFalse(collector.contains("com.spotify"))
+        assertFalse(collector.contains("youtube"))
+    }
+
+    @Test
     fun notificationAccessDetailIntentUsesFlattenedComponentName() {
         val source = appFile(
             "src/main/java/com/vidi/android/worker/NotificationAccess.kt",

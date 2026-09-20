@@ -157,11 +157,15 @@ export function browsingActivityBelongsToScope(
 export function browsingActivityRequestParams(scope: {
   deviceId?: string
   studentId?: string
+  since?: string
+  until?: string
   before?: string | null
 }): Record<string, string | number> {
   const params: Record<string, string | number> = {limit: 20}
   if (scope.deviceId) params.device_id = scope.deviceId
   else if (scope.studentId) params.student_id = scope.studentId
+  if (scope.since) params.since = scope.since
+  if (scope.until) params.until = scope.until
   if (scope.before !== null && scope.before !== undefined) params.before = scope.before
   return params
 }

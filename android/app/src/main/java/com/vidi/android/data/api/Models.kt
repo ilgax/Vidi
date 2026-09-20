@@ -70,6 +70,10 @@ data class DeviceRead(
     val student_id: String,
     val udid: String,
     val platform: String,
+    // Server-generated Media Activity enrollment instance. Null on older
+    // servers; media activity stays disabled until an authenticated heartbeat
+    // provides it.
+    val enrollment_generation: String? = null,
     val enrollment_status: String = "enrolled",
     // Deprecated compatibility alias. The server defines this as enrollment
     // only; it never carries DNS silence or VPN risk.
@@ -95,6 +99,9 @@ data class CheckinResponseData(
     val app_access_decisions: List<AppAccessRequest> = emptyList(),
     val dev_portal_blocked: Boolean = false,
     val server_time: String? = null,
+    // Server enrollment generation learned from the authenticated heartbeat
+    // for devices enrolled before this field existed.
+    val media_enrollment_generation: String? = null,
 )
 
 @Serializable

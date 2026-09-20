@@ -158,7 +158,7 @@ describe('student and policy workflows', () => {
   }
   it('switches student panels through query state, preserves other query filters, and restores a direct tab link', async () => {
     const router = await route('/students/student-one?tab=devices&filter=keep')
-    const wrapper = keep(mount(StudentDetailView, { attachTo: document.body, global: { plugins: [i18n(), router], stubs: { IncidentSummary: true, IssueTokenDialog: true, BrowsingActivityPanel: true } } }))
+    const wrapper = keep(mount(StudentDetailView, { attachTo: document.body, global: { plugins: [i18n(), router], stubs: { IncidentSummary: true, IssueTokenDialog: true, BrowsingActivityPanel: true, MediaActivityPanel: true } } }))
     await flushPromises()
     expect(wrapper.get('[aria-selected=true]').text()).toBe('Devices')
     expect(wrapper.find('.student-device-grid').exists()).toBe(true)

@@ -218,6 +218,7 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 		lockImageURL     *string
 		lockRevision     int64
 		devPortalBlocked bool
+		mediaGeneration  uuid.UUID
 	)
 	if err := db.Pool.QueryRow(r.Context(),
 		`SELECT removed_at, last_management_checkin, last_dns_at, protection_health,
@@ -226,13 +227,14 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 		                AND alerts.type = 'vpn_suspected' AND alerts.resolved_at IS NULL),
 		        CASE WHEN platform = 'android' AND locked_until IS NOT NULL
                      THEN '9999-12-31 23:59:59+00'::timestamptz ELSE locked_until END,
-                lock_message, lock_image_url, lock_revision, dev_portal_blocked
+                lock_message, lock_image_url, lock_revision, dev_portal_blocked,
+                media_enrollment_generation
 		 FROM devices WHERE id = $1`,
 		deviceID,
 	).Scan(
 		&removedAt, &lastManagement, &lastDNS, &protectionJSON, &dnsResumedAt,
 		&enrolledAt, &vpnSuspected, &lockedUntil, &lockMessage, &lockImageURL,
-		&lockRevision, &devPortalBlocked,
+		&lockRevision, &devPortalBlocked, &mediaGeneration,
 	); err != nil {
 		slog.Error("checkin: failed to read derived device state", "device_id", deviceID, "err", err)
 	}
@@ -270,6 +272,11 @@ func HandleCheckin(w http.ResponseWriter, r *http.Request) {
 		"lock":               lock,
 		"dev_portal_blocked": devPortalBlocked,
 		"server_time":        now.UTC().Format(time.RFC3339Nano),
+	}
+	if mediaGeneration != uuid.Nil {
+		// Lets already-enrolled clients learn the server enrollment generation
+		// after an upgrade without re-enrolling. Older clients ignore it.
+		data["media_enrollment_generation"] = mediaGeneration.String()
 	}
 	if pendingScreenTime != nil {
 		data["screen_time_request"] = pendingScreenTime
