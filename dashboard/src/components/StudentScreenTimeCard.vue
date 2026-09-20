@@ -8,11 +8,11 @@
       </div>
       <span class="today-badge">{{ t(rangeLabel) }}</span>
     </div>
-    <p v-if="loading && !reports.length" class="empty-state" role="status">{{ t('home.screen_time.loading') }}</p>
-    <div v-else-if="summary.studentCount" class="screen-time-content">
+    <p v-if="loading && !summary" class="empty-state" role="status">{{ t('home.screen_time.loading') }}</p>
+    <div v-else-if="reportingStudents" class="screen-time-content">
       <div class="screen-time-ring">
-        <svg viewBox="0 0 220 220" role="group" :aria-label="$t('home.screen_time.chart_label', {duration: duration(summary.averageMs)})">
-          <circle v-if="summary.averageMs === 0" cx="110" cy="110" r="88" fill="none" stroke="var(--line)" stroke-width="28" />
+        <svg viewBox="0 0 220 220" role="group" :aria-label="$t('home.screen_time.chart_label', {duration: duration(averageMs)})">
+          <circle v-if="averageMs === 0" cx="110" cy="110" r="88" fill="none" stroke="var(--line)" stroke-width="28" />
           <path v-for="segment in segments" :key="segment.id" :d="segment.path" :fill="segment.color"
             class="screen-time-segment" :class="{'is-highlighted': highlightedId === segment.id, 'is-muted': highlightedId && highlightedId !== segment.id}"
             :style="{'--offset-x': `${segment.offsetX}px`, '--offset-y': `${segment.offsetY}px`}"
@@ -24,13 +24,13 @@
           </path>
         </svg>
         <div class="ring-label" aria-hidden="true">
-          <strong>{{ duration(highlightedCategory?.averageMs ?? summary.averageMs) }}</strong>
+          <strong>{{ duration(highlightedCategory?.averageMs ?? averageMs) }}</strong>
           <span v-if="highlightedCategory">{{ t(`home.screen_time.categories.${highlightedCategory.id}`) }} · {{ percent(highlightedCategory.share) }}</span>
           <span v-else>{{ t('home.screen_time.average') }}</span>
         </div>
       </div>
       <ul class="screen-time-legend">
-        <li v-for="category in summary.categories" :key="category.id">
+        <li v-for="category in categories" :key="category.id">
           <button type="button" class="category-button" :class="{'is-highlighted': highlightedId === category.id, 'is-selected': selectedId === category.id}"
             :disabled="category.share === 0" :aria-label="categoryTooltip(category)" :aria-pressed="selectedId === category.id" :title="categoryTooltip(category)"
             @pointerenter="hoveredId = category.share > 0 ? category.id : null" @pointerleave="hoveredId = null"
@@ -45,10 +45,10 @@
     <p v-else class="empty-state" role="status">{{ t(emptyKey) }}</p>
     <div v-if="selectedCategory" class="screen-time-selection">
       <span role="status">{{ t('home.screen_time.selected', {category: t(`home.screen_time.categories.${selectedCategory.id}`), duration: duration(selectedCategory.averageMs), percent: percent(selectedCategory.share)}) }}</span>
-      <button v-if="selectedCategory" type="button" class="text-xs font-semibold underline underline-offset-2" @click="clearSelection">{{ t('home.screen_time.clear_selection') }}</button>
+      <button type="button" class="text-xs font-semibold underline underline-offset-2" @click="clearSelection">{{ t('home.screen_time.clear_selection') }}</button>
     </div>
     <div class="screen-time-footer">
-      <p>{{ t('home.screen_time.coverage', {count: summary.studentCount, total: studentIds.length}) }}<span v-if="failed && summary.studentCount"> {{ t('home.screen_time.partial_error') }}</span></p>
+      <p>{{ t('home.screen_time.coverage', {count: reportingStudents, total: totalStudents}) }}<span v-if="failed && reportingStudents"> {{ t('home.screen_time.partial_error') }}</span></p>
       <button type="button" class="text-xs font-semibold underline underline-offset-2" :disabled="loading" @click="refresh">{{ t('home.screen_time.reload') }}</button>
     </div>
   </div>
@@ -61,45 +61,57 @@ import api from '../api'
 import {isAxiosError} from 'axios'
 import type {DnsWindow} from './charts/types'
 import {useWsStore} from '../stores/ws'
-import {summarizeStudentScreenTime, type StudentScreenTimeSnapshot} from './charts/studentScreenTime'
+import {normalizeOverviewScreenTime, overviewScreenTimeCategories, type OverviewScreenTimeCategory, type OverviewScreenTimeResponse} from './charts/overviewScreenTime'
 
-const props = defineProps<{devices: {id: string; student_id: string; platform?: string; enrollment_status: string}[]; studentIds: string[]; timezone: string; window?: DnsWindow}>()
+const props = defineProps<{window?: DnsWindow}>()
 const {t, locale} = useI18n()
 const ws = useWsStore()
-const reports = ref<{deviceId: string; studentId: string; snapshot: StudentScreenTimeSnapshot}[]>([])
+
+const summary = ref<OverviewScreenTimeResponse | null>(null)
 const loading = ref(false)
 const failed = ref(false)
 const usageRefreshing = ref(false)
-let usagePoll: ReturnType<typeof setTimeout> | undefined
-let usagePollUntil = 0
-const now = ref(Date.now())
+
+// Cancellation/generation guards stop stale responses from overwriting the
+// current window or actor scope.
 let disposed = false
-let refreshAgain = false
 let generation = 0
+let inFlight = false
+let trailingRead = false
+let controller: AbortController | null = null
+let coalesceTimer: ReturnType<typeof setTimeout> | undefined
+let pollTimer: ReturnType<typeof setTimeout> | undefined
+let observationDeadline = 0
+let collectionSettled = false
+let lastReadObservedCollection = false
+let lastObservedPending: number | null = null
+
 const selectedWindow = computed(() => props.window ?? 'today')
 const rangeLabel = computed(() => selectedWindow.value === '30d' ? 'home.analytics.range_30d' : selectedWindow.value === '7d' ? 'home.analytics.range_7d' : 'home.analytics.range_today')
-let timer: ReturnType<typeof setInterval> | undefined
 const emptyKey = computed(() => failed.value ? 'home.screen_time.error' : 'home.screen_time.empty')
-const summary = computed(() => summarizeStudentScreenTime(reports.value, props.timezone, now.value, selectedWindow.value))
-type Category = ReturnType<typeof summarizeStudentScreenTime>['categories'][number]
+const categories = computed(() => overviewScreenTimeCategories(summary.value))
+const reportingStudents = computed(() => summary.value?.coverage.reporting_students ?? 0)
+const totalStudents = computed(() => summary.value?.coverage.total_students ?? 0)
+const averageMs = computed(() => summary.value?.average_ms ?? 0)
 const hoveredId = ref<string | null>(null)
 const focusedId = ref<string | null>(null)
 const selectedId = ref<string | null>(null)
 const highlightedId = computed(() => [hoveredId.value, focusedId.value, selectedId.value]
-  .find(id => summary.value.categories.some(category => category.id === id && category.share > 0)))
-const highlightedCategory = computed(() => summary.value.categories.find(category => category.id === highlightedId.value))
-const selectedCategory = computed(() => summary.value.categories.find(category => category.id === selectedId.value))
-function categoryTooltip(category: Category) {
+  .find(id => categories.value.some(category => category.id === id && category.share > 0)))
+const highlightedCategory = computed(() => categories.value.find(category => category.id === highlightedId.value))
+const selectedCategory = computed(() => categories.value.find(category => category.id === selectedId.value))
+
+function categoryTooltip(category: OverviewScreenTimeCategory) {
   return t('home.screen_time.category_tooltip', {category: t(`home.screen_time.categories.${category.id}`), duration: duration(category.averageMs), percent: percent(category.share)})
 }
 function toggleSelection(id: string) { selectedId.value = selectedId.value === id ? null : id }
 function clearSelection() { selectedId.value = null; hoveredId.value = null; focusedId.value = null }
-watch(summary, value => {
-  if (!value.categories.some(category => category.id === selectedId.value && category.share > 0)) selectedId.value = null
+watch(categories, value => {
+  if (!value.some(category => category.id === selectedId.value && category.share > 0)) selectedId.value = null
 })
 const segments = computed(() => {
   let offset = 0
-  return summary.value.categories.filter(category => category.share > 0).map(category => {
+  return categories.value.filter(category => category.share > 0).map(category => {
     const start = offset * Math.PI * 2 - Math.PI / 2
     const end = start + category.share * Math.PI * 2
     const middle = (start + end) / 2
@@ -120,82 +132,166 @@ function duration(ms: number) {
   return minutes >= 60 ? t('home.screen_time.hours_minutes', {hours: Math.floor(minutes / 60), minutes: minutes % 60}) : t('home.screen_time.minutes', {minutes})
 }
 function percent(share: number) { return new Intl.NumberFormat(locale.value, {style: 'percent', maximumFractionDigits: 0}).format(share) }
-async function refresh() {
-  if (disposed) return
-  if (loading.value) { refreshAgain = true; return }
-  loading.value = true
-  failed.value = false
-  const requestGeneration = generation
-  const window = selectedWindow.value
-  let readFailed = false
-  const eligible = props.devices.filter(device => device.platform === 'android' && device.enrollment_status === 'enrolled' && props.studentIds.includes(device.student_id))
-  const results: typeof reports.value = []
-  let next = 0
-  await Promise.all(Array.from({length: Math.min(4, eligible.length)}, async () => {
-    while (next < eligible.length && !disposed) {
-      const device = eligible[next++]!
-      try {
-        const response = await api.get(`/teacher/devices/${encodeURIComponent(device.id)}/screen-time`, {params: {window}, timeout: 10_000})
-        const data = response.data?.data
-        for (const snapshot of data?.snapshots ?? []) results.push({deviceId: device.id, studentId: device.student_id, snapshot})
-      } catch (error) {
-        readFailed = true
-        // Preserve transient failures, but discard data when access or enrollment
-        // is no longer valid (the device list may not have caught up yet).
-        if (!isAxiosError(error) || ![401, 403, 404].includes(error.response?.status ?? 0)) {
-          results.push(...reports.value.filter(report => report.deviceId === device.id && report.studentId === device.student_id))
-        }
-      }
-    }
-  }))
-  if (disposed) return
-  if (requestGeneration === generation) {
-    reports.value = results
-    failed.value = readFailed
-    now.value = Date.now()
-  }
-  loading.value = false
-  if (refreshAgain) { refreshAgain = false; void refresh() }
+
+// The screen_time_result stream is coalesced: at most one aggregate read in
+// flight and at most one trailing read, and a continuous stream cannot postpone
+// the 300 ms timer forever.
+function requestRefresh() {
+  if (disposed || coalesceTimer !== undefined) return
+  coalesceTimer = setTimeout(() => {
+    coalesceTimer = undefined
+    void readAggregate()
+  }, 300)
 }
-watch(selectedWindow, () => {
-  generation++
-  reports.value = []
-  clearSelection()
-  void refresh()
-})
-async function requestUsageRefresh() {
+
+function stopObservation() {
+  if (pollTimer !== undefined) { clearTimeout(pollTimer); pollTimer = undefined }
+  usageRefreshing.value = false
+}
+
+function ensureObservationActive() {
+  if (disposed) return
+  if (Date.now() >= observationDeadline) { usageRefreshing.value = false; return }
+  if (pollTimer !== undefined || document.hidden) return
+  pollTimer = setTimeout(() => {
+    pollTimer = undefined
+    void pollObservation()
+  }, 5_000)
+}
+
+async function pollObservation() {
+  if (disposed) return
+  if (Date.now() >= observationDeadline) { usageRefreshing.value = false; return }
+  await readAggregate()
+  if (disposed) return
+  if (collectionSettled && lastReadObservedCollection && lastObservedPending === 0) { stopObservation(); return }
+  ensureObservationActive()
+}
+
+function settleObservationFromRead(observedCollection: boolean, pendingRequests: number) {
+  lastObservedPending = pendingRequests
+  lastReadObservedCollection = observedCollection
+  if (!collectionSettled || !observedCollection) {
+    // The collection POST may still commit requests; a cached zero cannot end
+    // the observation window yet.
+    ensureObservationActive()
+    return
+  }
+  if (pendingRequests === 0) { stopObservation(); return }
+  ensureObservationActive()
+}
+
+async function readAggregate(): Promise<void> {
+  if (disposed) return
+  if (inFlight) { trailingRead = true; return }
+  inFlight = true
+  loading.value = true
+  const requestGeneration = generation
+  const requestWindow = selectedWindow.value
+  const observedCollection = collectionSettled
+  controller = new AbortController()
+  try {
+    const response = await api.get('/teacher/overview/screen-time', {
+      params: {window: requestWindow},
+      timeout: 10_000,
+      signal: controller.signal,
+    })
+    if (disposed || requestGeneration !== generation) return
+    const data = normalizeOverviewScreenTime(response.data?.data)
+    if (!data) throw new Error('malformed overview summary')
+    summary.value = data
+    failed.value = false
+    settleObservationFromRead(observedCollection, data.pending_requests)
+  } catch (error) {
+    if (disposed || requestGeneration !== generation) return
+    failed.value = true
+    // Authorization or ownership denial clears cached data; transient failures
+    // keep the last authorized summary with an honest error indication.
+    if (isAxiosError(error) && [401, 403, 404].includes(error.response?.status ?? 0)) {
+      summary.value = null
+      stopObservation()
+    }
+  } finally {
+    inFlight = false
+    loading.value = false
+    if (!disposed && trailingRead) {
+      trailingRead = false
+      void readAggregate()
+    }
+  }
+}
+
+async function refresh() {
+  await readAggregate()
+}
+
+async function requestCollection() {
+  if (disposed) return
   usageRefreshing.value = true
-  // Bound the fallback even when push is delayed or a device is powered off.
-  usagePollUntil = Date.now() + 60_000
+  collectionSettled = false
+  observationDeadline = Date.now() + 60_000
   try {
     const response = await api.post('/teacher/overview/usage-refresh', undefined, {timeout: 15_000})
     if (disposed) return
-    if (!(response.data?.data?.pending > 0)) { usageRefreshing.value = false; return }
+    const pending = response.data?.data?.pending
+    // The collection boundary is settled now. A post-collection status read
+    // resolves the GET/POST race even when the cached read saw pending 0.
+    collectionSettled = true
+    if (typeof pending === 'number' && pending === 0 && lastReadObservedCollection && lastObservedPending === 0) {
+      stopObservation()
+      return
+    }
+    ensureObservationActive()
+    requestRefresh()
   } catch {
-    // The response may have been lost after committing requests. Cached data
-    // and the result-event subscription remain usable; polling is best effort.
+    if (disposed) return
+    // The response may have been lost after committing requests. A coalesced
+    // recovery read and bounded polling resolve it without another POST.
+    collectionSettled = true
+    ensureObservationActive()
+    requestRefresh()
   }
-  if (!disposed) scheduleUsagePoll()
 }
-function scheduleUsagePoll() {
-  if (disposed) return
-  if (Date.now() >= usagePollUntil) { usageRefreshing.value = false; return }
-  usagePoll = setTimeout(async () => {
-    await refresh()
-    scheduleUsagePoll()
-  }, 5_000)
-}
+
+watch(selectedWindow, () => {
+  generation++
+  clearSelection()
+  if (coalesceTimer !== undefined) { clearTimeout(coalesceTimer); coalesceTimer = undefined }
+  if (controller) { controller.abort(); controller = null }
+  trailingRead = false
+  summary.value = null
+  failed.value = false
+  void readAggregate()
+})
 // Reconcile results that may have arrived while the existing socket was offline.
 watch(() => ws.status, (status, previous) => {
-  if (status === 'connected' && previous !== 'connected') void refresh()
+  if (status === 'connected' && previous !== 'connected') requestRefresh()
 })
+
+function handleVisibilityChange() {
+  if (document.hidden) {
+    if (pollTimer !== undefined) { clearTimeout(pollTimer); pollTimer = undefined }
+    return
+  }
+  // One reconciliation on return; the original observation deadline is intact.
+  if (collectionSettled && lastObservedPending === 0) return
+  void readAggregate()
+}
+
 onMounted(() => {
-  void refresh()
-  void requestUsageRefresh()
-  ws.on('screen_time_result', refresh)
-  timer = setInterval(() => { now.value = Date.now() }, 60_000)
+  void readAggregate()
+  void requestCollection()
+  ws.on('screen_time_result', requestRefresh)
+  document.addEventListener('visibilitychange', handleVisibilityChange)
 })
-onUnmounted(() => { disposed = true; ws.off('screen_time_result', refresh); clearInterval(timer); clearTimeout(usagePoll) })
+onUnmounted(() => {
+  disposed = true
+  ws.off('screen_time_result', requestRefresh)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
+  clearTimeout(coalesceTimer)
+  clearTimeout(pollTimer)
+  if (controller) controller.abort()
+})
 </script>
 
 <style scoped>
