@@ -37,6 +37,15 @@ export function isValidTimeZone(timezone: string): boolean {
   }
 }
 
+/**
+ * Monotonic elapsed-time source for server-clock anchoring. Unlike `Date.now`,
+ * a device wall-clock change cannot move reporting-period boundaries built from
+ * this value.
+ */
+export function monotonicNow(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now()
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

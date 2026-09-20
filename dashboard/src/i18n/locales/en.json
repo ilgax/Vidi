@@ -255,6 +255,7 @@
       "partial_error": "Some devices could not be loaded.",
       "collection_uncertain": "Collection could not be confirmed. Showing the last available summary.",
       "collection_partial": "Some device requests could not be submitted.",
+      "previous_period": "Showing {date} data. Current period is loading or unavailable.",
       "reload": "Reload",
       "hours_minutes": "{hours}h {minutes}m",
       "minutes": "{minutes}m",

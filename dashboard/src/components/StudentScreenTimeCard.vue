@@ -6,6 +6,7 @@
         <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ t('home.screen_time.description') }}</p>
         <span v-if="usageRefreshing" class="text-xs text-slate-500" role="status">{{ t('device_detail.screen_time.refreshing') }}</span>
         <span v-if="collectionWarningKey" class="collection-warning mt-1 block text-xs font-medium text-amber-700 dark:text-amber-300" role="status">{{ t(collectionWarningKey) }}</span>
+        <span v-if="periodWarning" class="period-warning mt-1 block text-xs font-medium text-amber-700 dark:text-amber-300" role="status">{{ periodWarning }}</span>
       </div>
       <span class="today-badge">{{ t(rangeLabel) }}</span>
     </div>
@@ -62,7 +63,7 @@ import api from '../api'
 import {isAxiosError} from 'axios'
 import type {DnsWindow} from './charts/types'
 import {useWsStore} from '../stores/ws'
-import {nextSchoolMidnight, normalizeOverviewScreenTime, overviewScreenTimeCategories, schoolLocalDay, type OverviewScreenTimeCategory, type OverviewScreenTimeResponse} from './charts/overviewScreenTime'
+import {monotonicNow, nextSchoolMidnight, normalizeOverviewScreenTime, overviewScreenTimeCategories, schoolLocalDay, type OverviewScreenTimeCategory, type OverviewScreenTimeResponse} from './charts/overviewScreenTime'
 
 const props = defineProps<{window?: DnsWindow}>()
 const {t, locale} = useI18n()
@@ -75,6 +76,9 @@ const usageRefreshing = ref(false)
 // Collection outcome is tracked separately from summary reads: a successful
 // cached GET never proves a failed or response-lost collection succeeded.
 const collectionStatus = ref<'idle' | 'observed' | 'uncertain' | 'partial'>('idle')
+// True while the displayed summary belongs to a school-local period that is no
+// longer current (midnight rollover not yet reconciled).
+const periodStale = ref(false)
 
 // Cancellation/generation guards stop stale responses from overwriting the
 // current window or actor scope.
@@ -86,13 +90,23 @@ let controller: AbortController | null = null
 let coalesceTimer: ReturnType<typeof setTimeout> | undefined
 let pollTimer: ReturnType<typeof setTimeout> | undefined
 let boundaryTimer: ReturnType<typeof setTimeout> | undefined
+let recoveryTimer: ReturnType<typeof setTimeout> | undefined
 let observationDeadline = 0
 let collectionSettled = false
 let lastReadObservedCollection = false
 let lastObservedPending: number | null = null
 let dirtyRefresh = false
-let wasHidden = false
+// A card may mount while the document is already hidden; initialize from the
+// real state so the first visible transition consumes startup work.
+let wasHidden = typeof document !== 'undefined' && document.hidden
 let straddleRetry = false
+let boundaryPending = false
+let recoveryAttempt = 0
+const boundaryRecoveryDelays = [5_000, 15_000, 30_000]
+// Authenticated server-time anchor. Period boundaries and rollover scheduling
+// follow server evidence plus monotonic elapsed time, never the browser clock.
+let serverClock: {timezone: string; generatedMs: number; monotonicMs: number} | null = null
+let summaryPeriodDay: string | null = null
 
 const selectedWindow = computed(() => props.window ?? 'today')
 const rangeLabel = computed(() => selectedWindow.value === '30d' ? 'home.analytics.range_30d' : selectedWindow.value === '7d' ? 'home.analytics.range_7d' : 'home.analytics.range_today')
@@ -101,6 +115,10 @@ const collectionWarningKey = computed(() => {
   if (collectionStatus.value === 'partial') return 'home.screen_time.collection_partial'
   if (collectionStatus.value === 'uncertain') return 'home.screen_time.collection_uncertain'
   return ''
+})
+const periodWarning = computed(() => {
+  if (!periodStale.value || !summary.value) return ''
+  return t('home.screen_time.previous_period', {date: formatSchoolDate(summary.value.generated_at, summary.value.timezone)})
 })
 const categories = computed(() => overviewScreenTimeCategories(summary.value))
 const reportingStudents = computed(() => summary.value?.coverage.reporting_students ?? 0)
@@ -145,6 +163,15 @@ function duration(ms: number) {
   return minutes >= 60 ? t('home.screen_time.hours_minutes', {hours: Math.floor(minutes / 60), minutes: minutes % 60}) : t('home.screen_time.minutes', {minutes})
 }
 function percent(share: number) { return new Intl.NumberFormat(locale.value, {style: 'percent', maximumFractionDigits: 0}).format(share) }
+function formatSchoolDate(iso: string, timezone: string): string {
+  const parsed = Date.parse(iso)
+  if (!Number.isFinite(parsed)) return iso
+  try {
+    return new Intl.DateTimeFormat(locale.value, {dateStyle: 'medium', timeZone: timezone}).format(parsed)
+  } catch {
+    return new Date(parsed).toLocaleDateString(locale.value)
+  }
+}
 
 // The screen_time_result stream is coalesced: at most one aggregate read in
 // flight and at most one trailing read, and a continuous stream cannot postpone
@@ -199,25 +226,109 @@ function settleObservationFromRead(observedCollection: boolean, pendingRequests:
   ensureObservationActive()
 }
 
-// The overview window is a school-local calendar period. Reconcile at the next
-// authoritative-zone midnight instead of trusting a fixed browser interval, and
-// never extend the collection deadline for a date rollover.
+// ── Authenticated server-time calendar context ────────────────────────────────
+// Period boundaries use the last validated school timezone plus monotonic
+// elapsed time from the accepted response's generated_at. The browser wall
+// clock never decides which reporting period is current.
+
+function estimatedServerNow(): number | null {
+  if (!serverClock) return null
+  return serverClock.generatedMs + (monotonicNow() - serverClock.monotonicMs)
+}
+
+function currentServerDay(): string | null {
+  if (!serverClock) return null
+  const estimated = estimatedServerNow()
+  return estimated === null ? null : schoolLocalDay(serverClock.timezone, estimated)
+}
+
 function clearBoundaryTimer() {
   if (boundaryTimer !== undefined) { clearTimeout(boundaryTimer); boundaryTimer = undefined }
 }
 
+function clearRecoveryTimer() {
+  if (recoveryTimer !== undefined) { clearTimeout(recoveryTimer); recoveryTimer = undefined }
+}
+
+function markPeriodStaleIfNeeded() {
+  if (!summaryPeriodDay) return
+  const day = currentServerDay()
+  if (day !== null && day !== summaryPeriodDay) periodStale.value = true
+}
+
 function scheduleBoundary() {
   clearBoundaryTimer()
-  if (disposed) return
-  const timezone = summary.value?.timezone
-  if (!timezone) return
-  const next = nextSchoolMidnight(timezone, Date.now())
+  if (disposed || !serverClock) return
+  const estimated = estimatedServerNow()
+  if (estimated === null) return
+  const next = nextSchoolMidnight(serverClock.timezone, Math.floor(estimated))
   if (next === null) return
-  boundaryTimer = setTimeout(() => {
-    boundaryTimer = undefined
-    straddleRetry = false
-    requestRefresh()
-  }, Math.max(1_000, next + 1_000 - Date.now()))
+  boundaryTimer = setTimeout(handleBoundary, Math.max(1_000, next + 1_000 - estimated))
+}
+
+// Bounded recovery for a failed midnight reconciliation. At most one retry is
+// queued; after exhaustion the stale state stays explicit and the next school
+// midnight is still scheduled.
+function scheduleBoundaryRecovery() {
+  if (disposed || !serverClock || recoveryTimer !== undefined) return
+  if (recoveryAttempt >= boundaryRecoveryDelays.length) { scheduleBoundary(); return }
+  const delay = boundaryRecoveryDelays[recoveryAttempt]
+  recoveryAttempt += 1
+  recoveryTimer = setTimeout(() => {
+    recoveryTimer = undefined
+    if (disposed) return
+    if (document.hidden) { dirtyRefresh = true; return }
+    void readAggregate()
+  }, delay)
+}
+
+function handleBoundary() {
+  boundaryTimer = undefined
+  if (disposed) return
+  boundaryPending = true
+  straddleRetry = false
+  markPeriodStaleIfNeeded()
+  // Keep the daily cadence independent of any single successful read.
+  scheduleBoundary()
+  requestRefresh()
+}
+
+function resetCalendarState() {
+  clearBoundaryTimer()
+  clearRecoveryTimer()
+  serverClock = null
+  summaryPeriodDay = null
+  periodStale.value = false
+  boundaryPending = false
+  recoveryAttempt = 0
+  straddleRetry = false
+}
+
+// A response older than the server-time estimate is never committed as the
+// current period. One coalesced retry covers ambiguous latency near midnight.
+function isPreviousPeriodResponse(data: OverviewScreenTimeResponse): boolean {
+  if (!serverClock || serverClock.timezone !== data.timezone) return false
+  const estimated = estimatedServerNow()
+  if (estimated === null) return false
+  const estimatedDay = schoolLocalDay(data.timezone, estimated)
+  const generatedDay = schoolLocalDay(data.timezone, Date.parse(data.generated_at))
+  if (estimatedDay === null || generatedDay === null) return false
+  return generatedDay < estimatedDay
+}
+
+function commitSummary(data: OverviewScreenTimeResponse, observedCollection: boolean) {
+  const generatedMs = Date.parse(data.generated_at)
+  serverClock = {timezone: data.timezone, generatedMs, monotonicMs: monotonicNow()}
+  summaryPeriodDay = schoolLocalDay(data.timezone, generatedMs)
+  summary.value = data
+  failed.value = false
+  periodStale.value = false
+  boundaryPending = false
+  straddleRetry = false
+  recoveryAttempt = 0
+  clearRecoveryTimer()
+  scheduleBoundary()
+  settleObservationFromRead(observedCollection, data.pending_requests)
 }
 
 async function readAggregate(): Promise<void> {
@@ -229,7 +340,6 @@ async function readAggregate(): Promise<void> {
   const requestGeneration = generation
   const requestWindow = selectedWindow.value
   const observedCollection = collectionSettled
-  const readStartedAt = Date.now()
   controller = new AbortController()
   try {
     const response = await api.get('/teacher/overview/screen-time', {
@@ -240,28 +350,20 @@ async function readAggregate(): Promise<void> {
     if (disposed || requestGeneration !== generation) return
     const data = normalizeOverviewScreenTime(response.data?.data, requestWindow)
     if (!data) throw new Error('malformed overview summary')
-    const currentDay = schoolLocalDay(data.timezone, Date.now())
-    const generatedDay = schoolLocalDay(data.timezone, Date.parse(data.generated_at))
-    if (generatedDay !== null && currentDay !== null && generatedDay !== currentDay) {
-      // A previous school day can never be presented as the current period.
-      // Re-read once when the request straddled midnight; otherwise keep the
-      // last authorized data with an honest error indication.
+    if (isPreviousPeriodResponse(data)) {
       scheduleBoundary()
-      const readStartedDay = schoolLocalDay(data.timezone, readStartedAt)
-      if (!straddleRetry && readStartedDay !== null && readStartedDay !== currentDay) {
+      markPeriodStaleIfNeeded()
+      boundaryPending = true
+      if (!straddleRetry) {
         straddleRetry = true
         requestRefresh()
-        return
+      } else {
+        straddleRetry = false
+        scheduleBoundaryRecovery()
       }
-      straddleRetry = true
-      failed.value = true
       return
     }
-    straddleRetry = false
-    summary.value = data
-    failed.value = false
-    scheduleBoundary()
-    settleObservationFromRead(observedCollection, data.pending_requests)
+    commitSummary(data, observedCollection)
   } catch (error) {
     if (disposed || requestGeneration !== generation) return
     failed.value = true
@@ -270,7 +372,10 @@ async function readAggregate(): Promise<void> {
     if (isAxiosError(error) && [401, 403, 404].includes(error.response?.status ?? 0)) {
       summary.value = null
       stopObservation()
+      resetCalendarState()
+      return
     }
+    if (boundaryPending) scheduleBoundaryRecovery()
   } finally {
     inFlight = false
     loading.value = false
@@ -327,8 +432,7 @@ async function requestCollection() {
 watch(selectedWindow, () => {
   generation++
   clearSelection()
-  clearBoundaryTimer()
-  straddleRetry = false
+  resetCalendarState()
   if (coalesceTimer !== undefined) { clearTimeout(coalesceTimer); coalesceTimer = undefined }
   if (controller) { controller.abort(); controller = null }
   trailingRead = false
@@ -350,13 +454,17 @@ function handleVisibilityChange() {
   }
   if (disposed || !wasHidden) return
   wasHidden = false
+  // An expired observation must stop presenting a spinner even when the
+  // returning read fails or is malformed.
+  if (Date.now() >= observationDeadline) stopObservation()
   const deferred = dirtyRefresh
   dirtyRefresh = false
   if (coalesceTimer !== undefined) { clearTimeout(coalesceTimer); coalesceTimer = undefined }
   // One reconciliation on return. Zero pending is not proof that the cached
   // summary is current, so this runs even after the observation settled or the
   // deadline passed; the original deadline is never extended. A deferred
-  // hidden refresh is folded into the same coalesced read.
+  // hidden refresh (events, reconnect, boundary, recovery) folds into the same
+  // coalesced read.
   if (inFlight) { trailingRead = true; return }
   if (deferred) { requestRefresh(); return }
   void readAggregate()
@@ -375,6 +483,7 @@ onUnmounted(() => {
   clearTimeout(coalesceTimer)
   clearTimeout(pollTimer)
   clearBoundaryTimer()
+  clearRecoveryTimer()
   if (controller) controller.abort()
 })
 </script>

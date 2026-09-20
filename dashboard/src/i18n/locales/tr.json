@@ -255,6 +255,7 @@
       "partial_error": "Bazı cihazlar yüklenemedi.",
       "collection_uncertain": "Toplama doğrulanamadı. Son kullanılabilir özet gösteriliyor.",
       "collection_partial": "Bazı cihaz istekleri gönderilemedi.",
+      "previous_period": "{date} tarihli veriler gösteriliyor. Güncel dönem yükleniyor veya kullanılamıyor.",
       "reload": "Yenile",
       "hours_minutes": "{hours}sa {minutes}dk",
       "minutes": "{minutes}dk",
