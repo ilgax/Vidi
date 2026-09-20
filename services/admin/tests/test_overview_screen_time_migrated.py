@@ -228,6 +228,10 @@ async def migrate_and_seed(dsn: str, probe: str) -> None:
         )
         assert result.returncode == 0, result.stdout + result.stderr
         assert "PASS" in result.stdout
+        # Surface the executed probe so the run log proves the migrated-schema
+        # assertion ran instead of being skipped.
+        print(result.stdout)
+        print(result.stderr)
     finally:
         await admin.execute(f'DROP DATABASE IF EXISTS "{database}" WITH (FORCE)')
         await admin.close()
