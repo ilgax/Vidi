@@ -365,7 +365,7 @@ jobs:
         run: |
           python3 ../../scripts/tests/operations-health-projection.py "$VIDI_TEST_OPERATIONS_HEALTH_REPORT"
           go test -race -tags=integration ./internal/api -run '^TestRelay' -count=1
-          go test -tags=integration ./internal/api -run '^Test(RelayPostgres|IOSDNSPostgres|OverviewUsagePostgres|IncidentsPostgres|VPNRecoveryPostgresLifecycle|VPNResilienceIncidentsPostgres|RemovalEntryPointsUseIncidentLifecyclePostgres|AppAccessPostgres|MediaActivityPostgres|OwnershipGate|QueuedWebsocketPayload|TeacherDeviceListEnrichesIOS|TransferredAccessIncidents)' -count=1
+          go test -tags=integration ./internal/api -run '^Test(RelayPostgres|IOSDNSPostgres|OverviewUsagePostgres|OverviewScreenTimePostgres|IncidentsPostgres|VPNRecoveryPostgresLifecycle|VPNResilienceIncidentsPostgres|RemovalEntryPointsUseIncidentLifecyclePostgres|AppAccessPostgres|MediaActivityPostgres|OwnershipGate|QueuedWebsocketPayload|TeacherDeviceListEnrichesIOS|TransferredAccessIncidents)' -count=1
           go test -tags=integration ./internal/db -run '^Test(IOSComplianceMigration|NativeRetirementMigration|BackgroundWorkMigration)Postgres$' -count=1
       - name: Vet Core
         run: go vet ./...
@@ -463,7 +463,10 @@ jobs:
         working-directory: services/admin
     services:
       lifecycle-postgres:
-        image: postgres:16-alpine
+        # TimescaleDB 2.30.0 / PostgreSQL 16: the Admin suite runs the real
+        # `alembic upgrade head` chain (including the screen-time and Media
+        # Activity migrations) against this service.
+        image: timescale/timescaledb:latest-pg16@sha256:75d58b53f3337a6babd3a1cce5e503f2300bdede62dd7d743651deb1a95b6d76
         env:
           POSTGRES_USER: vidi_test
           POSTGRES_PASSWORD: vidi_test_password
