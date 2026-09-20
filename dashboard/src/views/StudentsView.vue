@@ -63,7 +63,7 @@
                 </span>
               </td>
               <td class="px-5 py-3 text-right">
-                <OverflowMenu :label="$t('refinement.actions_for', { name: displayName(s) })" :items="[{ id: 'delete', label: $t('btn.delete'), destructive: true, disabled: deleting === s.id }]" @select="deleteStudent(s.id)" />
+                <OverflowMenu :label="$t('refinement.actions_for', { name: displayName(s) })" :items="studentActions(s)" @select="action => action === 'purge' ? purgeStudent(s) : deleteStudent(s.id)" />
               </td>
             </tr>
           </tbody>
@@ -233,6 +233,7 @@ const newSurname = ref('')
 const creating = ref(false)
 const createError = ref('')
 const deleting = ref<string | null>(null)
+const purging = ref<string | null>(null)
 const showGroups = ref(false)
 const newGroupName = ref('')
 const groupSaving = ref(false)
@@ -346,6 +347,28 @@ async function createStudent() {
     createError.value = t('students.script.err_create')
   } finally {
     creating.value = false
+  }
+}
+
+function studentActions(student: Student) {
+  if (isDev.value && !student.is_active) {
+    return [{ id: 'purge', label: purging.value === student.id ? t('students.purge.deleting') : t('students.purge.button'), destructive: true, disabled: purging.value !== null }]
+  }
+  return [{ id: 'delete', label: t('btn.delete'), destructive: true, disabled: deleting.value === student.id }]
+}
+
+async function purgeStudent(student: Student) {
+  if (purging.value || student.is_active) return
+  const name = displayName(student)
+  if (!(await confirm.show(t('students.purge.confirm', { name }), t('students.purge.button')))) return
+  purging.value = student.id
+  try {
+    await api.delete(`/teacher/students/${encodeURIComponent(student.id)}/purge`)
+    await load()
+  } catch {
+    toast.add(t('students.purge.error'))
+  } finally {
+    purging.value = null
   }
 }
 

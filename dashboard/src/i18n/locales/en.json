@@ -62,7 +62,6 @@
     "tokens": "Enrollment",
     "teachers": "Teachers",
     "metrics": "Metrics",
-    "impersonate": "Impersonate",
     "android_updates": "Android Updates"
   },
   "app": {
@@ -562,6 +561,12 @@
       "active": "Active",
       "inactive": "Inactive"
     },
+    "purge": {
+      "button": "Permanently delete",
+      "deleting": "Deleting…",
+      "confirm": "Permanently delete disabled student {name}? Their removed devices and related data will also be permanently deleted. This cannot be undone.",
+      "error": "Failed to permanently delete student."
+    },
     "modal": {
       "title": "New Student",
       "first_name": "First Name",
@@ -956,8 +961,10 @@
     }
   },
   "teachers": {
+    "impersonate": "View as teacher",
     "purge": {
       "button": "Delete permanently",
+      "deleting": "Deleting…",
       "confirm": "Permanently delete teacher {name}? This cannot be undone. This teacher owns {count} students.",
       "owns_students": "Teacher {name} owns {count} students. Permanent deletion cannot continue unless those students and their associated data are also permanently deleted. This cannot be undone.",
       "continue": "Continue to permanent deletion",
@@ -1169,27 +1176,6 @@
       "btn_remove_confirm": "Remove",
       "msg_passkey_rem": "Passkey removed.",
       "err_passkey_rem": "Could not delete passkey."
-    }
-  },
-  "impersonate": {
-    "title": "Impersonate User",
-    "search": "Search users by name…",
-    "teachers": "Teachers",
-    "active": "Active",
-    "disabled": "Disabled",
-    "btn_impersonate": "Impersonate",
-    "students": "Students",
-    "empty": "No users match \"{search}\".",
-    "purge": {
-      "button": "Permanently Delete",
-      "deleting": "Deleting…",
-      "confirm": "Permanently delete disabled test student {name}? Their removed devices and related data will also be permanently deleted. This cannot be undone.",
-      "success": "Student permanently deleted.",
-      "error": "Failed to permanently delete student."
-    },
-    "script": {
-      "unnamed": "(unnamed)",
-      "err_load": "Failed to load users."
     }
   },
   "user_switch": {

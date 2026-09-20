@@ -443,9 +443,9 @@ async def list_users(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DataResponse[list[UserSummary]]:
     result = await session.execute(
-        select(User).where(User.role != "dev").order_by(User.role, User.name)
+        select(User).where(User.role == "teacher").order_by(User.name)
     )
-    users = result.scalars().all()
+    users = [user for user in result.scalars().all() if user.role == "teacher"]
     counts = (
         await session.execute(
             select(User.created_by, func.count(User.id))

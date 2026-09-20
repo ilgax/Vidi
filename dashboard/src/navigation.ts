@@ -17,7 +17,6 @@ const items: NavigationItem[] = [
   { path: '/operations', label: 'console.operations', icon: 'tool', group: 'operations', devOnly: true },
   { path: '/metrics', label: 'nav.metrics', icon: 'chart', group: 'operations', devOnly: true },
   { path: '/teachers', label: 'nav.teachers', icon: 'people', group: 'operations', devOnly: true },
-  { path: '/impersonate', label: 'nav.impersonate', icon: 'switch', group: 'operations', devOnly: true },
   { path: '/backups', label: 'console.backups', icon: 'archive', group: 'operations', devOnly: true },
   { path: '/android-updates', label: 'nav.android_updates', icon: 'download', group: 'operations', devOnly: true },
   { path: '/maintenance', label: 'home.maintenance.title', icon: 'tool', group: 'operations', devOnly: true },

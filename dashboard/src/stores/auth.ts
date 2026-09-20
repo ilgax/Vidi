@@ -4,6 +4,7 @@ import {ref, computed} from 'vue'
 import api from '../api'
 import {requestFcmToken, revokeFcmToken} from '../firebase'
 import {isPasskeyOriginCurrent} from '../passkeyOrigin'
+import {storedTeacherImpersonationId} from '../impersonation'
 import {useWsStore} from './ws'
 
 interface User {
@@ -37,6 +38,11 @@ export const useAuthStore = defineStore('auth', () => {
   } catch {
     _parsedImpersonate = null
   }
+  if (_parsedImpersonate?.role !== 'teacher' || storedTeacherImpersonationId() === null) {
+    _parsedImpersonate = null
+    localStorage.removeItem('impersonate_id')
+    localStorage.removeItem('impersonate_user')
+  }
   const impersonateUser = ref<User | null>(_parsedImpersonate)
   const effectiveRole = computed(() => impersonateUser.value?.role ?? user.value?.role ?? '')
 
@@ -47,6 +53,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function startImpersonating(target: User): void {
+    if (user.value?.role !== 'dev' || target.role !== 'teacher') return
     impersonateUser.value = target
     localStorage.setItem('impersonate_id', target.id)
     localStorage.setItem('impersonate_user', JSON.stringify(target))

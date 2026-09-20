@@ -149,7 +149,7 @@ func RequireTeacher(next http.Handler) http.Handler {
 				http.Error(w, "impersonation target not found", http.StatusNotFound)
 				return
 			}
-			if targetRole != "teacher" && targetRole != "dev" {
+			if targetRole != "teacher" {
 				http.Error(w, "teacher access required", http.StatusForbidden)
 				return
 			}

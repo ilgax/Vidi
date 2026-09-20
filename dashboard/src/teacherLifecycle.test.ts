@@ -5,15 +5,14 @@ import { createI18n } from 'vue-i18n'
 import { defineComponent } from 'vue'
 import en from './i18n/locales/en.json'
 import TeachersView from './views/TeachersView.vue'
-import ImpersonateView from './views/ImpersonateView.vue'
 import ConfirmModal from './components/ConfirmModal.vue'
 import OverflowMenu from './components/OverflowMenu.vue'
 import { useConfirmState } from './composables/useConfirm'
 
-const { get, put, remove, impersonate } = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), remove: vi.fn(), impersonate: vi.fn() }))
+const { get, put, remove, impersonate, routerPush } = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), remove: vi.fn(), impersonate: vi.fn(), routerPush: vi.fn() }))
 vi.mock('./api', () => ({ default: { get, put, delete: remove } }))
-vi.mock('./stores/auth', () => ({ useAuthStore: () => ({ effectiveRole: 'dev', startImpersonating: impersonate }) }))
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+vi.mock('./stores/auth', () => ({ useAuthStore: () => ({ user: { role: 'dev' }, impersonateUser: null, effectiveRole: 'dev', startImpersonating: impersonate }) }))
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: routerPush }) }))
 const teacher = (active = false, count = 0) => ({ id: 'teacher-one', name: 'Ada', surname: 'Yılmaz', role: 'teacher', is_active: active, student_count: count, can_purge: !active, created_at: new Date().toISOString() })
 const wrappers: VueWrapper[] = []
 function render(view: any) {
@@ -115,19 +114,15 @@ describe('teacher lifecycle', () => {
     expect(wrapper.findComponent(OverflowMenu).props('items').every((i: any) => !i.disabled)).toBe(true)
   })
 
-  it('shows purge for legacy disabled teachers and impersonation only for active teachers', async () => {
+  it('offers teacher impersonation in the Teachers tab only for active teachers', async () => {
     get.mockResolvedValue({ data: { data: [teacher(), { ...teacher(true), id: 'active', name: 'Active' }, { ...teacher(), id: 'other', name: 'Other dev', can_purge: false }] } })
-    const wrapper = render(ImpersonateView)
+    const wrapper = render(TeachersView)
     await flushPromises()
     const rows = wrapper.findAll('tr')
-    expect(rows[0]!.text()).toContain('Delete permanently')
-    expect(rows[0]!.text()).not.toContain('Impersonate')
-    expect(rows[2]!.find('button').exists()).toBe(false)
-    await rows[1]!.get('button').trigger('click')
-    expect(impersonate).toHaveBeenCalledWith(expect.objectContaining({ id: 'active' }))
-    await rows[0]!.get('button').trigger('click'); await flushPromises()
-    await click('Delete permanently')
-    expect(remove).toHaveBeenCalledWith('/dev/teachers/teacher-one/purge', { params: { cascade_students: false } })
-    expect(wrapper.text()).not.toContain('Ada Yılmaz')
+    expect(rows[1]!.text()).not.toContain('View as teacher')
+    expect(rows[2]!.text()).toContain('View as teacher')
+    await rows[2]!.get('button').trigger('click')
+    expect(impersonate).toHaveBeenCalledWith(expect.objectContaining({ id: 'active', role: 'teacher' }))
+    expect(routerPush).toHaveBeenCalledWith('/')
   })
 })

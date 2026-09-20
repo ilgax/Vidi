@@ -75,6 +75,11 @@ async def get_current_user(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="User to impersonate not found",
             )
+        if target.role != "teacher":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only teachers can be impersonated",
+            )
         if target.role == "teacher":
             from app.core.student_transfer import lock_teacher_ownership
 

@@ -1,6 +1,7 @@
 import {defineStore} from 'pinia'
 import {ref} from 'vue'
 import {vidiWsUrl} from '../vidiOrigin'
+import {storedTeacherImpersonationId} from '../impersonation'
 
 type MessageHandler = (data: unknown) => void
 
@@ -37,7 +38,7 @@ export const useWsStore = defineStore('ws', () => {
     ws = new WebSocket(wsUrl)
 
     ws.onopen = () => {
-      const impersonateId = localStorage.getItem('impersonate_id')
+      const impersonateId = storedTeacherImpersonationId()
       ws?.send(JSON.stringify({
         type: 'auth',
         token,

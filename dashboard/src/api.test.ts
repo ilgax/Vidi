@@ -35,16 +35,28 @@ function captureWith(responseHeaders: Record<string, string> = {}) {
 }
 
 describe('dashboard API client', () => {
-  it('keeps the bearer and impersonation headers unchanged', async () => {
+  it('keeps the bearer and teacher impersonation headers unchanged', async () => {
     storage.set('token', 'jwt-token')
-    storage.set('impersonate_id', 'student-1')
+    storage.set('impersonate_id', 'teacher-1')
+    storage.set('impersonate_user', JSON.stringify({ id: 'teacher-1', role: 'teacher' }))
     const captured = captureWith()
 
     await api.get('/teacher/devices')
 
     const headers = captured().headers
     expect(headers.Authorization).toBe('Bearer jwt-token')
-    expect(headers['X-Impersonate']).toBe('student-1')
+    expect(headers['X-Impersonate']).toBe('teacher-1')
+  })
+
+  it('does not attach a legacy student impersonation header', async () => {
+    storage.set('token', 'jwt-token')
+    storage.set('impersonate_id', 'student-1')
+    storage.set('impersonate_user', JSON.stringify({ id: 'student-1', role: 'student' }))
+    const captured = captureWith()
+
+    await api.get('/teacher/devices')
+
+    expect(captured().headers['X-Impersonate']).toBeUndefined()
   })
 
   it('reads a cross-origin X-New-Token refresh and replaces the stored token', async () => {
