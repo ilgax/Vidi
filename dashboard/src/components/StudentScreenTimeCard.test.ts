@@ -357,6 +357,11 @@ describe('overview screen time', () => {
     expect(summaryCalls()).toBeGreaterThan(beforeMalformed)
     expect(wrapper.get('.ring-label strong').text()).toBe('1h 0m')
     expect(wrapper.text()).toContain('Some devices could not be loaded.')
+    // An array-valued payload is rejected the same way and keeps prior state.
+    api.get.mockResolvedValue({data: {data: []}})
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(wrapper.get('.ring-label strong').text()).toBe('1h 0m')
+    expect(wrapper.text()).toContain('Some devices could not be loaded.')
     const afterMalformed = summaryCalls()
     api.get.mockResolvedValue(aggregate({pending_requests: 1}))
     await vi.advanceTimersByTimeAsync(5_000)
