@@ -188,6 +188,12 @@ class AndroidPackagingContractTest {
         val listener = appFile(
             "src/main/java/com/vidi/android/worker/VidiNotificationListenerService.kt",
         ).readText()
+        val worker = appFile(
+            "src/main/java/com/vidi/android/worker/MediaActivityUploadWorker.kt",
+        ).readText()
+        val interceptor = appFile(
+            "src/main/java/com/vidi/android/data/api/ApiClient.kt",
+        ).readText()
 
         assertFalse(manifest.contains("MEDIA_CONTENT_CONTROL"))
         assertFalse(manifest.contains("QUERY_ALL_PACKAGES"))
@@ -207,6 +213,13 @@ class AndroidPackagingContractTest {
         assertTrue(collector.contains("MediaSessionIdentityIndex"))
         // A fresh enrollment resyncs live sessions instead of leaking earlier media.
         assertTrue(collector.contains("resyncActiveSessions"))
+        // Uploads are bound to the captured enrollment and never deleted on a
+        // batch-level failure.
+        assertTrue(worker.contains("enrollment changed before send"))
+        assertTrue(worker.contains("quarantineActivities"))
+        assertTrue(worker.contains("confirmed.enrollment.token"))
+        assertFalse(worker.contains("removeActivities(chunks"))
+        assertTrue(interceptor.contains("request.header(\"X-Device-ID\") != null"))
         // No media package is special-cased.
         assertFalse(collector.contains("com.spotify"))
         assertFalse(collector.contains("youtube"))

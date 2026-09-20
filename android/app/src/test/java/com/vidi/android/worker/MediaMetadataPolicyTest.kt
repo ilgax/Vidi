@@ -152,6 +152,35 @@ class MediaMetadataPolicyTest {
         assertTrue(chunks.single().intervals.none { it.uploaded })
     }
 
+    @Test
+    fun `reduced batch limits retain every remaining interval`() {
+        val records = (1..5).map { index ->
+            activity(
+                id = "a$index",
+                title = "Track $index",
+                intervals = listOf(
+                    interval("i$index-1"),
+                    interval("i$index-2"),
+                ),
+            )
+        }
+
+        val chunks = MediaActivityPayloadPolicy.fit(
+            records,
+            maxActivities = 2,
+            maxIntervals = 1,
+        )
+
+        assertEquals(2, chunks.size)
+        assertTrue(chunks.all { it.intervals.size == 1 })
+        // Nothing was dropped: the remaining intervals are still local and
+        // will be sent by later requests after acknowledgement.
+        val sent = chunks.flatMap { chunk -> chunk.intervals.map { it.client_interval_id } }.toSet()
+        val unsent = records.flatMap { it.intervals }.filterNot { it.client_interval_id in sent }
+        assertEquals(8, unsent.size)
+        assertTrue(unsent.all { !it.uploaded })
+    }
+
     private fun activity(
         id: String,
         packageName: String = "com.example.app",

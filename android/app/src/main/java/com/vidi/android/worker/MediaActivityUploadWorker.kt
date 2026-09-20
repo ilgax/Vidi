@@ -8,14 +8,13 @@ import androidx.work.WorkerParameters
 import com.vidi.android.data.api.ApiClient
 import com.vidi.android.data.api.MediaActivityCheckinBody
 import com.vidi.android.data.api.MediaActivityIngestResult
-import com.vidi.android.data.local.DeviceStore
-import kotlinx.coroutines.flow.first
 
 /**
  * Uploads finalized logical media activities in bounded batches, acknowledging
- * individual intervals. Client ids are stable, so retries and duplicate batches
- * are idempotent server-side and no unsent interval is ever discarded by the
- * client.
+ * individual intervals. Each request is explicitly authenticated with the
+ * enrollment token captured with the batch and is aborted if enrollment changed
+ * before sending, so retries are idempotent and no unsent interval is ever
+ * discarded by the client.
  */
 class MediaActivityUploadWorker(
     context: Context,
@@ -23,34 +22,42 @@ class MediaActivityUploadWorker(
 ) : CoroutineWorker(context, workerParams) {
 
     override suspend fun doWork(): Result {
-        val deviceStore = DeviceStore(applicationContext)
-        val deviceId = deviceStore.deviceIdFlow.first()
-        if (deviceId.isNullOrEmpty()) return Result.success()
-        ApiClient.updateDeviceId(deviceId)
-
         val runtime = MediaActivityRuntime.get(applicationContext)
-        val pending = runtime.pendingUploads(MEDIA_ACTIVITY_UPLOAD_BATCH_SIZE)
-        if (pending.isEmpty()) return Result.success()
-        val chunks = MediaActivityPayloadPolicy.fit(pending)
-        if (chunks.isEmpty()) return Result.success()
+        val batchLimit = inputData.getInt(
+            MediaActivityUploadScheduler.KEY_BATCH_LIMIT,
+            MEDIA_ACTIVITY_UPLOAD_BATCH_SIZE,
+        )
+        val intervalLimit = inputData.getInt(
+            MediaActivityUploadScheduler.KEY_INTERVAL_LIMIT,
+            MEDIA_ACTIVITY_MAX_INTERVALS_PER_REQUEST,
+        )
+        val session = MediaActivityUploadSession(runtime)
+        val prepared = session.prepare(batchLimit, intervalLimit) ?: return Result.success()
+        val confirmed = session.confirm(prepared)
+        if (confirmed == null) {
+            // Enrollment changed (or ended) after the batch was captured. Local
+            // state for the previous enrollment is gone; never send it under a
+            // later enrollment.
+            Log.w("MediaActivity", "enrollment changed before send; batch aborted without sending")
+            return Result.success()
+        }
         Log.d(
             "MediaActivity",
-            "batch queued activities=${chunks.size} intervals=${chunks.sumOf { it.intervals.size }}",
+            "batch queued activities=${confirmed.chunks.size} intervals=${confirmed.chunks.sumOf { it.intervals.size }}",
         )
 
+        val body = MediaActivityCheckinBody(
+            activities = confirmed.chunks.map { it.activity.toWireBody(it.intervals) },
+        )
         val response = try {
-            ApiClient.api.submitMediaActivities(
-                MediaActivityCheckinBody(
-                    activities = chunks.map { it.activity.toWireBody(it.intervals) },
-                ),
-            )
+            ApiClient.api.submitMediaActivities(confirmed.enrollment.token, body)
         } catch (exception: Exception) {
             Log.w("MediaActivity", "batch upload failed", exception)
             return Result.retry()
         }
 
-        return when {
-            response.isSuccessful -> {
+        return when (response.code()) {
+            in 200..299 -> {
                 val result = response.body()?.data ?: MediaActivityIngestResult()
                 runtime.markUploaded(result.committed_interval_ids)
                 runtime.removeIntervals(result.rejected_interval_ids)
@@ -64,20 +71,71 @@ class MediaActivityUploadWorker(
                         applicationContext,
                         delayMs = 0L,
                         policy = ExistingWorkPolicy.APPEND_OR_REPLACE,
+                        batchLimit = batchLimit,
+                        intervalLimit = intervalLimit,
                     )
                 }
                 Result.success()
             }
 
-            response.code() == 400 || response.code() == 413 || response.code() == 422 -> {
-                // A permanently malformed batch must not block later activity.
-                // Per-item rejections arrive as HTTP 200 with rejected ids.
-                Log.w(
-                    "MediaActivity",
-                    "batch dropped status=${response.code()} activities=${chunks.size}",
-                )
-                runtime.removeActivities(chunks.map { it.activity.client_activity_id })
-                Result.success()
+            400, 413, 422 -> {
+                val activityIds = confirmed.chunks.map { it.activity.client_activity_id }
+                when (
+                    MediaActivityUploadFailurePolicy.decide(
+                        response.code(),
+                        runAttemptCount,
+                        batchLimit,
+                        intervalLimit,
+                    )
+                ) {
+                    MediaActivityUploadFailureDecision.SPLIT_AND_RETRY -> {
+                        val nextBatchLimit =
+                            MediaActivityUploadFailurePolicy.halveBatchLimit(batchLimit)
+                        val nextIntervalLimit =
+                            MediaActivityUploadFailurePolicy.halveIntervalLimit(intervalLimit)
+                        Log.w(
+                            "MediaActivity",
+                            "batch rejected status=${response.code()}; retrying smaller batch=$nextBatchLimit intervals=$nextIntervalLimit",
+                        )
+                        MediaActivityUploadScheduler.enqueue(
+                            applicationContext,
+                            delayMs = 0L,
+                            policy = ExistingWorkPolicy.APPEND_OR_REPLACE,
+                            batchLimit = nextBatchLimit,
+                            intervalLimit = nextIntervalLimit,
+                        )
+                        Result.success()
+                    }
+
+                    MediaActivityUploadFailureDecision.QUARANTINE_AND_CONTINUE -> {
+                        // Never delete valid telemetry for an unexplained
+                        // batch-level failure. Preserve it locally and let later
+                        // activity upload normally.
+                        Log.w(
+                            "MediaActivity",
+                            "batch quarantined status=${response.code()} activities=${activityIds.size}",
+                        )
+                        runtime.quarantineActivities(activityIds)
+                        if (runtime.hasPendingUploads()) {
+                            MediaActivityUploadScheduler.enqueue(
+                                applicationContext,
+                                delayMs = 0L,
+                                policy = ExistingWorkPolicy.APPEND_OR_REPLACE,
+                                batchLimit = batchLimit,
+                                intervalLimit = intervalLimit,
+                            )
+                        }
+                        Result.success()
+                    }
+
+                    MediaActivityUploadFailureDecision.RETRY -> {
+                        Log.w(
+                            "MediaActivity",
+                            "batch upload retry status=${response.code()} attempt=$runAttemptCount",
+                        )
+                        Result.retry()
+                    }
+                }
             }
 
             else -> {

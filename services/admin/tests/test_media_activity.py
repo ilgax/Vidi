@@ -194,6 +194,61 @@ class TestMediaAggregation:
         assert total == 15 * 60 * 1000
         assert apps == [("com.spotify.music", "Spotify Beta", 15 * 60 * 1000)]
 
+    def test_app_totals_sequential_intervals_after_backward_correction_sum_actual_time(self):
+        # The Android monotonic timebase keeps sequential intervals disjoint
+        # across a backward wall-clock correction: contiguous, never overlap.
+        start = datetime(2026, 9, 20, 20, 0, tzinfo=UTC)
+        rows = [
+            ("com.spotify.music", "Spotify", start, start + timedelta(minutes=10)),
+            (
+                "com.spotify.music",
+                "Spotify",
+                start + timedelta(minutes=10),
+                start + timedelta(minutes=20),
+            ),
+        ]
+
+        total, apps = app_totals(rows)
+
+        assert total == 20 * 60 * 1000
+        assert apps == [("com.spotify.music", "Spotify", 20 * 60 * 1000)]
+
+    def test_app_totals_concurrent_intervals_across_correction_count_overlap_once(self):
+        start = datetime(2026, 9, 20, 20, 0, tzinfo=UTC)
+        rows = [
+            ("com.spotify.music", "Spotify", start, start + timedelta(minutes=12)),
+            (
+                "com.google.android.youtube",
+                "YouTube",
+                start + timedelta(minutes=1),
+                start + timedelta(minutes=11),
+            ),
+        ]
+
+        total, apps = app_totals(rows)
+
+        assert total == 12 * 60 * 1000
+        assert apps == [
+            ("com.spotify.music", "Spotify", 12 * 60 * 1000),
+            ("com.google.android.youtube", "YouTube", 10 * 60 * 1000),
+        ]
+
+    def test_app_totals_accepts_long_continuous_sessions(self):
+        start = datetime(2026, 9, 19, 12, 0, tzinfo=UTC)
+        rows = [
+            (
+                "com.spotify.music",
+                "Spotify",
+                start,
+                start + timedelta(hours=25),
+            ),
+        ]
+
+        total, apps = app_totals(rows)
+
+        assert total == 25 * 60 * 60 * 1000
+        assert apps == [("com.spotify.music", "Spotify", 25 * 60 * 60 * 1000)]
+
     def test_app_totals_clip_before_union(self):
         range_start = datetime(2026, 9, 20, 20, 0, tzinfo=UTC)
         range_end = datetime(2026, 9, 20, 21, 0, tzinfo=UTC)

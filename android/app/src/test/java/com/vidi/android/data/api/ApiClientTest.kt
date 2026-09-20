@@ -22,6 +22,17 @@ class ApiClientTest {
                 "persisted-device-id",
                 ApiClient.applyDeviceAuthentication(request).header("X-Device-ID"),
             )
+
+            // Request-scoped identity is never overwritten by the mutable
+            // global cache.
+            val scoped = Request.Builder()
+                .url("http://localhost/api/mdm/checkin/media-activity")
+                .header("X-Device-ID", "batch-enrollment-token")
+                .build()
+            assertEquals(
+                "batch-enrollment-token",
+                ApiClient.applyDeviceAuthentication(scoped).header("X-Device-ID"),
+            )
         } finally {
             ApiClient.updateDeviceId(null)
         }

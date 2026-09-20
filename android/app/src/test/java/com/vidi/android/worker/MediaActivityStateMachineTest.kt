@@ -1,6 +1,7 @@
 package com.vidi.android.worker
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -576,6 +577,65 @@ class MediaActivityStateMachineTest {
             MEDIA_ACTIVITY_MAX_INTERVALS_PER_REQUEST + 25,
             activity.intervals.map { it.client_interval_id }.toSet().size,
         )
+    }
+
+    @Test
+    fun `continuous playing beyond a day keeps one logical activity`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Long Mix")
+        timeline.advance(25 * 60 * 60 * 1000L)
+        machine.close("s1")
+
+        val activity = machine.activities().single()
+        assertEquals(25 * 60 * 60 * 1000L, activity.observed_playing_ms)
+        assertEquals(1, activity.intervals.size)
+        assertEquals(activity.observed_playing_ms, activity.intervals.single().played_ms)
+    }
+
+    @Test
+    fun `expired tail intervals are pruned but merge identity survives`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa")
+        timeline.advance(12_000)
+        machine.close("s1")
+        val activityId = machine.activities().single().client_activity_id
+
+        timeline.advance(MEDIA_ACTIVITY_LOCAL_RETENTION_MS + 60_000)
+        assertTrue(machine.pruneExpired(timeline.wall))
+
+        val pruned = machine.activities().single()
+        assertEquals(activityId, pruned.client_activity_id)
+        assertEquals(0, pruned.intervals.size)
+        assertEquals(0L, pruned.observed_playing_ms)
+
+        // Two seconds merge into the same identity but stay under the threshold.
+        machine.play("s2", "com.spotify.music", "Usseewa")
+        timeline.advance(2_000)
+        machine.close("s2")
+        assertTrue(machine.pendingUploads(10).isEmpty())
+
+        machine.play("s3", "com.spotify.music", "Usseewa")
+        timeline.advance(8_000)
+        machine.close("s3")
+        val pending = machine.pendingUploads(10).single()
+        assertEquals(activityId, pending.client_activity_id)
+        assertEquals(10_000L, pending.observed_playing_ms)
+    }
+
+    @Test
+    fun `quarantined activities are excluded from upload but retained`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Usseewa")
+        timeline.advance(12_000)
+        machine.close("s1")
+        val activityId = machine.activities().single().client_activity_id
+
+        machine.quarantineActivities(listOf(activityId))
+
+        assertTrue(machine.pendingUploads(10).isEmpty())
+        assertFalse(machine.hasPendingUploads())
+        assertTrue(machine.activities().single().quarantined)
+        assertTrue(machine.activities().single().intervals.isNotEmpty())
     }
 
     @Test

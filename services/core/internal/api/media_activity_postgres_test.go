@@ -241,33 +241,37 @@ func TestMediaActivityPostgresLifecycle(t *testing.T) {
 	}
 
 	// 5. Interval-level retention recomputes parents and deletes empties.
+	// Seed already-stored rows directly: live ingest now rejects expired
+	// intervals instead of briefly persisting data outside retention.
+	oldActivityClientID := uuid.NewString()
+	oldActivityRowID := uuid.New()
 	oldStart := now.Add(-41 * 24 * time.Hour)
-	oldActivity := mediaActivityInput{
-		ClientActivityID: uuid.NewString(),
-		PackageName:      "com.spotify.music",
-		AppName:          "Spotify",
-		Title:            ptr("Old Song"),
-		Intervals: []mediaActivityIntervalInput{
-			{
-				ClientIntervalID: uuid.NewString(),
-				StartedAt:        oldStart,
-				EndedAt:          oldStart.Add(time.Minute),
-				PlayedMS:         60_000,
-				EndReason:        "stopped",
-			},
-		},
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO media_activities
+		 (id, client_activity_id, device_id, package_name, app_name, title,
+		  first_started_at, last_ended_at, observed_playing_ms)
+		 VALUES ($1, $2, $3, 'com.spotify.music', 'Spotify', 'Old Song', $4, $5, 60000)`,
+		oldActivityRowID, oldActivityClientID, device, oldStart, oldStart.Add(time.Minute),
+	); err != nil {
+		t.Fatal(err)
 	}
-	oldInterval := mediaActivityIntervalInput{
-		ClientIntervalID: uuid.NewString(),
-		StartedAt:        now.Add(-40 * 24 * time.Hour),
-		EndedAt:          now.Add(-40*24*time.Hour + time.Minute),
-		PlayedMS:         60_000,
-		EndReason:        "stopped",
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO media_activity_intervals
+		 (client_interval_id, media_activity_id, device_id, started_at, ended_at, played_ms, end_reason)
+		 VALUES ($1, $2, $3, $4, $5, 60000, 'stopped')`,
+		uuid.New(), oldActivityRowID, device, oldStart, oldStart.Add(time.Minute),
+	); err != nil {
+		t.Fatal(err)
 	}
-	batchWithOld := input
-	batchWithOld.Intervals = []mediaActivityIntervalInput{oldInterval}
-	if _, retentionIngest := submit(oldActivity, batchWithOld); len(retentionIngest.CommittedActivityIDs) != 2 {
-		t.Fatalf("retention seed = %+v", retentionIngest)
+	oldIntervalStart := now.Add(-40 * 24 * time.Hour)
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO media_activity_intervals
+		 (client_interval_id, media_activity_id, device_id, started_at, ended_at, played_ms, end_reason)
+		 SELECT $1, a.id, $2, $3, $4, 60000, 'stopped'
+		 FROM media_activities a WHERE a.client_activity_id = $5`,
+		uuid.New(), device, oldIntervalStart, oldIntervalStart.Add(time.Minute), input.ClientActivityID,
+	); err != nil {
+		t.Fatal(err)
 	}
 
 	if err := CleanupMediaActivities(ctx, now); err != nil {
@@ -287,7 +291,7 @@ func TestMediaActivityPostgresLifecycle(t *testing.T) {
 		t.Fatalf("recomputed bounds = %s..%s", first, last)
 	}
 	var remaining int64
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM media_activities WHERE client_activity_id = $1`, oldActivity.ClientActivityID).Scan(&remaining); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM media_activities WHERE client_activity_id = $1`, oldActivityClientID).Scan(&remaining); err != nil {
 		t.Fatal(err)
 	}
 	if remaining != 0 {
@@ -447,5 +451,246 @@ func TestMediaActivityPostgresNormalizesWallClockJump(t *testing.T) {
 	}
 	if playedMS != 60_000 || spanMS != 60_000 || observedMS != 60_000 {
 		t.Fatalf("played=%d span=%d observed=%d, want 60000/60000/60000", playedMS, spanMS, observedMS)
+	}
+}
+
+func mediaActivityTestEnv(t *testing.T) (*pgxpool.Pool, uuid.UUID, string) {
+	t.Helper()
+	dsn := os.Getenv("VIDI_TEST_POSTGRES_URL")
+	if dsn == "" {
+		t.Skip("VIDI_TEST_POSTGRES_URL is not set")
+	}
+	ctx := context.Background()
+	admin, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := "media_activity_edge_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	config, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, mediaActivityPostgresSchema); err != nil {
+		t.Fatal(err)
+	}
+	device := uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO devices VALUES ($1,$2,'android',NULL)`, device, uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SECRET_KEY", "media-activity-integration-secret")
+	token := security.GenerateDeviceToken(device.String(), "media-activity-integration-secret")
+	previousPool := db.Pool
+	db.Pool = pool
+	t.Cleanup(func() {
+		db.Pool = previousPool
+		pool.Close()
+		_, _ = admin.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
+		admin.Close()
+	})
+	return pool, device, token
+}
+
+func submitMediaBatch(t *testing.T, token string, activities ...mediaActivityInput) (*httptest.ResponseRecorder, mediaActivityIngestResult) {
+	t.Helper()
+	body, err := json.Marshal(mediaActivityCheckinRequest{Activities: activities})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", "/api/mdm/checkin/media-activity", bytes.NewReader(body))
+	r.Header.Set("X-Device-ID", token)
+	w := httptest.NewRecorder()
+	HandleMediaActivityCheckin(w, r)
+	var result mediaActivityIngestResult
+	if w.Code == 200 {
+		var envelope struct {
+			Data mediaActivityIngestResult `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &envelope); err != nil {
+			t.Fatalf("decode ingest result: %v (body=%s)", err, w.Body.String())
+		}
+		result = envelope.Data
+	}
+	return w, result
+}
+
+func TestMediaActivityPostgresPartialIntervalRejection(t *testing.T) {
+	pool, _, token := mediaActivityTestEnv(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	activityClientID := uuid.NewString()
+	validIntervalID := uuid.NewString()
+	invalidIntervalID := uuid.NewString()
+	input := mediaActivityInput{
+		ClientActivityID: activityClientID,
+		PackageName:      "com.spotify.music",
+		AppName:          "Spotify",
+		Title:            ptr("Usseewa"),
+		Intervals: []mediaActivityIntervalInput{
+			{
+				ClientIntervalID: validIntervalID,
+				StartedAt:        now.Add(-8 * time.Minute),
+				EndedAt:          now.Add(-7 * time.Minute),
+				PlayedMS:         60_000,
+				EndReason:        "paused",
+			},
+			{
+				ClientIntervalID: invalidIntervalID,
+				StartedAt:        now.Add(-6 * time.Minute),
+				EndedAt:          now.Add(-5 * time.Minute),
+				PlayedMS:         -1,
+				EndReason:        "paused",
+			},
+		},
+	}
+
+	w, result := submitMediaBatch(t, token, input)
+	if w.Code != 200 {
+		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
+	}
+	if len(result.CommittedActivityIDs) != 1 || len(result.CommittedIntervalIDs) != 1 ||
+		result.CommittedIntervalIDs[0] != validIntervalID {
+		t.Fatalf("partial ingest result = %+v", result)
+	}
+	if len(result.RejectedIntervalIDs) != 1 || result.RejectedIntervalIDs[0] != invalidIntervalID {
+		t.Fatalf("invalid interval was not explicitly rejected: %+v", result)
+	}
+	var observed, intervals int64
+	if err := pool.QueryRow(ctx, `SELECT a.observed_playing_ms,
+        (SELECT count(*) FROM media_activity_intervals i WHERE i.media_activity_id = a.id)
+        FROM media_activities a WHERE a.client_activity_id = $1`, activityClientID,
+	).Scan(&observed, &intervals); err != nil {
+		t.Fatal(err)
+	}
+	if observed != 60_000 || intervals != 1 {
+		t.Fatalf("stored %dms over %d intervals", observed, intervals)
+	}
+
+	// Retrying the same batch is idempotent and reports the same items.
+	if _, retry := submitMediaBatch(t, token, input); len(retry.CommittedIntervalIDs) != 1 ||
+		len(retry.RejectedIntervalIDs) != 1 {
+		t.Fatalf("retry result = %+v", retry)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM media_activity_intervals WHERE media_activity_id = (SELECT id FROM media_activities WHERE client_activity_id = $1)`, activityClientID).Scan(&intervals); err != nil {
+		t.Fatal(err)
+	}
+	if intervals != 1 {
+		t.Fatalf("retry duplicated intervals: %d", intervals)
+	}
+
+	// A later valid interval appends while the invalid id stays rejected.
+	laterIntervalID := uuid.NewString()
+	later := input
+	later.Intervals = []mediaActivityIntervalInput{
+		{
+			ClientIntervalID: laterIntervalID,
+			StartedAt:        now.Add(-4 * time.Minute),
+			EndedAt:          now.Add(-3 * time.Minute),
+			PlayedMS:         30_000,
+			EndReason:        "stopped",
+		},
+		input.Intervals[1],
+	}
+	if _, laterResult := submitMediaBatch(t, token, later); len(laterResult.CommittedIntervalIDs) != 1 ||
+		laterResult.CommittedIntervalIDs[0] != laterIntervalID ||
+		len(laterResult.RejectedIntervalIDs) != 1 {
+		t.Fatalf("later interval result = %+v", laterResult)
+	}
+	if err := pool.QueryRow(ctx, `SELECT observed_playing_ms,
+        (SELECT count(*) FROM media_activity_intervals i WHERE i.media_activity_id = a.id)
+        FROM media_activities a WHERE a.client_activity_id = $1`, activityClientID,
+	).Scan(&observed, &intervals); err != nil {
+		t.Fatal(err)
+	}
+	if observed != 90_000 || intervals != 2 {
+		t.Fatalf("after later append = %dms over %d intervals", observed, intervals)
+	}
+}
+
+func TestMediaActivityPostgresAcceptsLongContinuousSession(t *testing.T) {
+	pool, _, token := mediaActivityTestEnv(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	startedAt := now.Add(-25 * time.Hour)
+	input := mediaActivityInput{
+		ClientActivityID: uuid.NewString(),
+		PackageName:      "com.spotify.music",
+		AppName:          "Spotify",
+		Title:            ptr("Long Mix"),
+		Intervals: []mediaActivityIntervalInput{
+			{
+				ClientIntervalID: uuid.NewString(),
+				StartedAt:        startedAt,
+				EndedAt:          now,
+				PlayedMS:         int64(25 * time.Hour / time.Millisecond),
+				EndReason:        "stopped",
+			},
+		},
+	}
+
+	w, result := submitMediaBatch(t, token, input)
+	if w.Code != 200 || len(result.CommittedActivityIDs) != 1 {
+		t.Fatalf("long session rejected: %d %+v body=%s", w.Code, result, w.Body.String())
+	}
+	var observed, span, intervals int64
+	if err := pool.QueryRow(ctx, `SELECT a.observed_playing_ms,
+        (EXTRACT(EPOCH FROM (i.ended_at - i.started_at)) * 1000)::bigint,
+        (SELECT count(*) FROM media_activity_intervals j WHERE j.media_activity_id = a.id)
+        FROM media_activity_intervals i
+        JOIN media_activities a ON a.id = i.media_activity_id
+        WHERE a.client_activity_id = $1`, input.ClientActivityID,
+	).Scan(&observed, &span, &intervals); err != nil {
+		t.Fatal(err)
+	}
+	expected := int64(25 * time.Hour / time.Millisecond)
+	if observed != expected || span != expected || intervals != 1 {
+		t.Fatalf("long session stored observed=%d span=%d intervals=%d, want %d", observed, span, intervals, expected)
+	}
+}
+
+func TestMediaActivityPostgresRejectsExpiredIntervals(t *testing.T) {
+	pool, _, token := mediaActivityTestEnv(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	startedAt := now.Add(-31 * 24 * time.Hour)
+	input := mediaActivityInput{
+		ClientActivityID: uuid.NewString(),
+		PackageName:      "com.spotify.music",
+		AppName:          "Spotify",
+		Title:            ptr("Expired"),
+		Intervals: []mediaActivityIntervalInput{
+			{
+				ClientIntervalID: uuid.NewString(),
+				StartedAt:        startedAt,
+				EndedAt:          startedAt.Add(time.Minute),
+				PlayedMS:         60_000,
+				EndReason:        "paused",
+			},
+		},
+	}
+
+	w, result := submitMediaBatch(t, token, input)
+	if w.Code != 200 {
+		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
+	}
+	if len(result.CommittedActivityIDs) != 0 || len(result.CommittedIntervalIDs) != 0 {
+		t.Fatalf("expired interval was committed: %+v", result)
+	}
+	if len(result.RejectedActivityIDs) != 1 || len(result.RejectedIntervalIDs) != 1 {
+		t.Fatalf("expired interval was not explicitly rejected: %+v", result)
+	}
+	var activities int64
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM media_activities`).Scan(&activities); err != nil {
+		t.Fatal(err)
+	}
+	if activities != 0 {
+		t.Fatalf("expired activity was persisted: %d", activities)
 	}
 }

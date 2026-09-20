@@ -76,6 +76,68 @@ class MediaCheckpointCadenceTest {
     }
 
     @Test
+    fun `unenrollment stops an active cadence immediately`() {
+        val cadence = MediaCheckpointCadence()
+        cadence.onSessionPlaying("a", true)
+
+        assertEquals(MediaCheckpointCadenceAction.STOP, cadence.onEnrollmentChanged(false))
+        assertFalse(cadence.isActive)
+    }
+
+    @Test
+    fun `playback transitions while unenrolled never restart the cadence`() {
+        val cadence = MediaCheckpointCadence()
+        cadence.onEnrollmentChanged(false)
+
+        assertEquals(MediaCheckpointCadenceAction.NONE, cadence.onSessionPlaying("a", true))
+        assertEquals(MediaCheckpointCadenceAction.NONE, cadence.onSessionPlaying("b", true))
+        assertEquals(MediaCheckpointCadenceAction.NONE, cadence.onSessionPlaying("a", false))
+        assertFalse(cadence.isActive)
+    }
+
+    @Test
+    fun `listener starting unenrolled with an active session starts no cadence`() {
+        val cadence = MediaCheckpointCadence(initiallyEnrolled = false)
+
+        assertEquals(MediaCheckpointCadenceAction.NONE, cadence.onSessionPlaying("a", true))
+        assertFalse(cadence.isActive)
+    }
+
+    @Test
+    fun `fresh enrollment with an already playing session starts one cadence`() {
+        val cadence = MediaCheckpointCadence(initiallyEnrolled = false)
+        cadence.onSessionPlaying("a", true)
+
+        assertEquals(MediaCheckpointCadenceAction.START, cadence.onEnrollmentChanged(true))
+        assertTrue(cadence.isActive)
+        assertEquals(MediaCheckpointCadenceAction.NONE, cadence.onEnrollmentChanged(true))
+    }
+
+    @Test
+    fun `syncPlayingSessions starts once for multiple sessions`() {
+        val cadence = MediaCheckpointCadence()
+
+        assertEquals(
+            MediaCheckpointCadenceAction.START,
+            cadence.syncPlayingSessions(listOf("a", "b", "c")),
+        )
+        assertTrue(cadence.isActive)
+        assertEquals(MediaCheckpointCadenceAction.NONE, cadence.syncPlayingSessions(listOf("a", "b", "c")))
+        assertEquals(MediaCheckpointCadenceAction.STOP, cadence.syncPlayingSessions(emptyList()))
+        assertFalse(cadence.isActive)
+    }
+
+    @Test
+    fun `sync while unenrolled stays stopped until enrollment`() {
+        val cadence = MediaCheckpointCadence(initiallyEnrolled = false)
+
+        assertEquals(MediaCheckpointCadenceAction.NONE, cadence.syncPlayingSessions(listOf("a", "b")))
+        assertFalse(cadence.isActive)
+        assertEquals(MediaCheckpointCadenceAction.START, cadence.onEnrollmentChanged(true))
+        assertTrue(cadence.isActive)
+    }
+
+    @Test
     fun `idle state transitions never produce a start`() {
         val cadence = MediaCheckpointCadence()
         val actions = mutableListOf<MediaCheckpointCadenceAction>()

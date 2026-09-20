@@ -41,7 +41,7 @@ class MediaSessionCollector(
     private val bindings = mutableMapOf<String, ControllerBinding>()
     private val lastMetadata = mutableMapOf<String, MediaMetadataFields>()
     private val lastPlaybackState = mutableMapOf<String, Int>()
-    private val checkpointCadence = MediaCheckpointCadence()
+    private val checkpointCadence = MediaCheckpointCadence(initiallyEnrolled = false)
     private var eventChannel = Channel<SessionEvent>(Channel.UNLIMITED)
     private var consumerJob: Job? = null
     private var checkpointJob: Job? = null
@@ -106,15 +106,26 @@ class MediaSessionCollector(
             Log.w(TAG, "MediaSession listener registration failed", it)
         }
         onActiveSessionsChanged(getActiveSessions(manager))
-        // Checkpointing follows real PLAYING transitions; an idle collector
-        // never schedules a timer and never periodically writes DataStore.
-        // A fresh enrollment resyncs live sessions so observation restarts
-        // from the new enrollment point without leaking earlier media.
+        // Checkpointing follows real PLAYING transitions and enrollment; an idle or
+        // unenrolled collector never schedules a timer and never periodically
+        // writes DataStore. A fresh enrollment resyncs live sessions so
+        // observation restarts from the new enrollment point without leaking
+        // earlier media.
         enrollmentJob = scope.launch {
-            var wasEnrolled = true
+            var previous: Boolean? = null
             runtime.enrollment.collect { enrolled ->
-                if (enrolled && !wasEnrolled) resyncActiveSessions()
-                wasEnrolled = enrolled
+                updateCheckpointCadence(checkpointCadence.onEnrollmentChanged(enrolled))
+                if (enrolled) {
+                    if (previous == false) resyncActiveSessions()
+                    updateCheckpointCadence(
+                        checkpointCadence.syncPlayingSessions(
+                            lastPlaybackState
+                                .filterValues { it == PlaybackState.STATE_PLAYING }
+                                .keys,
+                        ),
+                    )
+                }
+                previous = enrolled
             }
         }
     }

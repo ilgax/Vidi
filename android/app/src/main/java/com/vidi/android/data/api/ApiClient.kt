@@ -56,6 +56,12 @@ object ApiClient {
 
     internal fun applyDeviceAuthentication(request: Request): Request {
         val requestBuilder = request.newBuilder()
+        // Request-scoped identity always wins: telemetry batches bind to the
+        // exact enrollment that produced them and must never be silently
+        // re-authenticated as a later enrollment from the mutable global cache.
+        if (request.header("X-Device-ID") != null) {
+            return request
+        }
         val deviceId = syncCachedDeviceId()
         if (!deviceId.isNullOrEmpty()) {
             requestBuilder.header("X-Device-ID", deviceId)

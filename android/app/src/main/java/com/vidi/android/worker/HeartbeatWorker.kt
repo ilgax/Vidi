@@ -202,6 +202,9 @@ class HeartbeatWorker(
                         clearIdentity = { deviceStore.clear() },
                         clearMediaActivity = {
                             MediaActivityRuntime.get(applicationContext).clear()
+                            WorkManager.getInstance(context).cancelUniqueWork(
+                                MediaActivityUploadScheduler.UNIQUE_WORK,
+                            )
                         },
                         cancelHeartbeatWork = {
                             WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_WORK_NAME)

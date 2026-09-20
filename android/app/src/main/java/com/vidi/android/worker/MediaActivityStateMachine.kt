@@ -44,6 +44,9 @@ data class MediaActivityRecord(
     val last_ended_at_ms: Long,
     val observed_playing_ms: Long,
     val intervals: List<MediaActivityIntervalRecord> = emptyList(),
+    // Persistently rejected by a batch-level failure: retained locally (never
+    // silently deleted) but excluded from upload so it cannot block later data.
+    val quarantined: Boolean = false,
 )
 
 @Serializable
@@ -66,6 +69,11 @@ data class MediaActivityStoreState(
     val activities: List<MediaActivityRecord> = emptyList(),
     val merge_tail_activity_id: String? = null,
     val active_sessions: List<MediaSessionCheckpoint> = emptyList(),
+    // Enrollment generation that produced this outbox; null on empty state.
+    val enrollment_generation: String? = null,
+    // Stable monotonic-to-wall projection so process recreation cannot
+    // manufacture or remove time across wall-clock corrections.
+    val timebase: MediaTimebaseState? = null,
 )
 
 data class MediaMetadataFields(
@@ -254,7 +262,40 @@ class MediaActivityStateMachine(
         for (session in sessions.values) {
             if (session.playing) session.accumulate(nowElapsedMs)
         }
+        pruneExpired(nowWallMs)
+    }
+
+    /**
+     * Removes intervals past the normal activity retention horizon from every
+     * record, including the merge tail, and recomputes the retained aggregate.
+     * Merge identity (package + exact title) survives with zero intervals so the
+     * no-time-limit merge rule still works, while expired playback can never
+     * satisfy the 10-second threshold.
+     */
+    fun pruneExpired(nowWallMs: Long): Boolean {
+        val cutoff = nowWallMs - localRetentionMs
+        var changed = false
+        for ((activityId, activity) in activities) {
+            val retained = activity.intervals.filter { it.ended_at_ms >= cutoff }
+            if (retained.size == activity.intervals.size) continue
+            activities[activityId] = activity.recomputeFromIntervals(retained)
+            changed = true
+            debugLog("expired intervals pruned activity=$activityId removed=${activity.intervals.size - retained.size}")
+        }
         pruneActivities(nowWallMs)
+        return changed
+    }
+
+    fun quarantineActivities(activityIds: Collection<String>) {
+        if (activityIds.isEmpty()) return
+        val ids = activityIds.toHashSet()
+        for (id in ids) {
+            val current = activities[id] ?: continue
+            if (!current.quarantined) {
+                activities[id] = current.copy(quarantined = true)
+                debugLog("quarantined activity=$id")
+            }
+        }
     }
 
     fun hasPlayingSessions(): Boolean = sessions.values.any { it.playing }
@@ -480,8 +521,18 @@ class MediaActivityStateMachine(
     }
 
     private fun MediaActivityRecord.isUploadable(): Boolean =
-        observed_playing_ms >= thresholdMs &&
+        !quarantined &&
+            observed_playing_ms >= thresholdMs &&
             intervals.any { !it.uploaded }
+
+    private fun MediaActivityRecord.recomputeFromIntervals(
+        retained: List<MediaActivityIntervalRecord>,
+    ): MediaActivityRecord = copy(
+        intervals = retained,
+        observed_playing_ms = retained.sumOf { it.played_ms },
+        first_started_at_ms = retained.minOfOrNull { it.started_at_ms } ?: first_started_at_ms,
+        last_ended_at_ms = retained.maxOfOrNull { it.ended_at_ms } ?: last_ended_at_ms,
+    )
 
     private fun MediaActivityRecord.withInterval(
         interval: MediaActivityIntervalRecord,

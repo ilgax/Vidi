@@ -270,3 +270,7 @@ M4: Media Activity follows the existing 30-day activity retention at interval le
 M5: Media interval ingestion validates client ordering, a one-second span slack and a 24-hour maximum continuous interval, then normalizes each stored interval's effective span to the monotonic `played_ms` (`started_at + played_ms`, 1 ms floor) so wall-clock changes cannot fabricate or remove Media Time and `observed_playing_ms` agrees with the interval union it is recomputed from.
 
 M6: Teacher Media Activity summary clips every interval to the selected half-open range before aggregation; per-app totals group by the stable package name and use the most recent non-package display label, so one package produces one total even when its label changes.
+
+M7: Media interval ingest returns complete per-item outcomes: invalid intervals are reported in `rejected_interval_ids` (including safely identifiable non-UUID ids) instead of being silently dropped, valid siblings are committed, duplicates remain idempotently committed, identity-conflict activities report their intervals as rejected too, and no interval can end up in neither list.
+
+M8: Core rejects already-expired intervals at ingest rather than briefly persisting data outside the 30-day activity retention window, and accepts legitimate continuous PLAYING intervals up to that same horizon so a long session is never lost to an arbitrary client/server duration mismatch.

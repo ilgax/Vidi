@@ -46,9 +46,14 @@ func mediaTestInput(now time.Time) mediaActivityInput {
 func TestClassifyMediaActivitiesValidatesFields(t *testing.T) {
 	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
 
-	valid, rejected := classifyMediaActivities([]mediaActivityInput{mediaTestInput(now)}, now)
-	if len(valid) != 1 || len(rejected) != 0 {
-		t.Fatalf("valid batch = %d valid/%d rejected", len(valid), len(rejected))
+	valid, rejectedActivities, rejectedIntervals := classifyMediaActivities(
+		[]mediaActivityInput{mediaTestInput(now)}, now,
+	)
+	if len(valid) != 1 || len(rejectedActivities) != 0 || len(rejectedIntervals) != 0 {
+		t.Fatalf(
+			"valid batch = %d valid/%d rejected activities/%d rejected intervals",
+			len(valid), len(rejectedActivities), len(rejectedIntervals),
+		)
 	}
 	normalized := valid[0]
 	if normalized.Title == nil || *normalized.Title != "Usseewa" {
@@ -80,13 +85,109 @@ func TestClassifyMediaActivitiesValidatesFields(t *testing.T) {
 	for name, mutate := range cases {
 		input := mediaTestInput(now)
 		mutate(&input)
-		valid, rejected := classifyMediaActivities([]mediaActivityInput{input}, now)
-		if len(valid) != 0 || len(rejected) != 1 {
-			t.Fatalf("%s: valid=%d rejected=%d, want rejected", name, len(valid), len(rejected))
+		valid, rejectedActivities, _ := classifyMediaActivities([]mediaActivityInput{input}, now)
+		if len(valid) != 0 || len(rejectedActivities) != 1 {
+			t.Fatalf(
+				"%s: valid=%d rejected=%d, want rejected",
+				name, len(valid), len(rejectedActivities),
+			)
 		}
-		if _, err := uuid.Parse(rejected[0]); name != "malformed activity id" && err != nil {
-			t.Fatalf("%s: rejected id %q is not a uuid", name, rejected[0])
+		if _, err := uuid.Parse(rejectedActivities[0]); name != "malformed activity id" && err != nil {
+			t.Fatalf("%s: rejected id %q is not a uuid", name, rejectedActivities[0])
 		}
+	}
+}
+
+func TestClassifyMediaActivitiesReportsEveryRejectedInterval(t *testing.T) {
+	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
+
+	// One valid plus one invalid interval must commit the valid sibling and
+	// explicitly reject the invalid one.
+	input := mediaTestInput(now)
+	badIntervalID := input.Intervals[0].ClientIntervalID
+	input.Intervals[0].PlayedMS = -1
+
+	valid, rejectedActivities, rejectedIntervals := classifyMediaActivities([]mediaActivityInput{input}, now)
+	if len(valid) != 1 || len(rejectedActivities) != 0 {
+		t.Fatalf("valid=%d rejected activities=%d", len(valid), len(rejectedActivities))
+	}
+	if len(valid[0].Intervals) != 1 {
+		t.Fatalf("valid intervals = %d, want the valid sibling", len(valid[0].Intervals))
+	}
+	if len(rejectedIntervals) != 1 || rejectedIntervals[0] != badIntervalID {
+		t.Fatalf("rejected intervals = %v, want [%s]", rejectedIntervals, badIntervalID)
+	}
+
+	// Multiple valid and multiple invalid intervals stay separated.
+	multi := mediaTestInput(now)
+	multi.Intervals = []mediaActivityIntervalInput{
+		{ClientIntervalID: uuid.NewString(), StartedAt: now.Add(-6 * time.Minute), EndedAt: now.Add(-5 * time.Minute), PlayedMS: 60_000, EndReason: "paused"},
+		{ClientIntervalID: uuid.NewString(), StartedAt: now.Add(-4 * time.Minute), EndedAt: now.Add(-3 * time.Minute), PlayedMS: -1, EndReason: "paused"},
+		{ClientIntervalID: uuid.NewString(), StartedAt: now.Add(-2 * time.Minute), EndedAt: now.Add(-time.Minute), PlayedMS: 60_000, EndReason: "stopped"},
+		{ClientIntervalID: "not-a-uuid", StartedAt: now.Add(-time.Minute), EndedAt: now, PlayedMS: 60_000, EndReason: "paused"},
+	}
+	valid, rejectedActivities, rejectedIntervals = classifyMediaActivities([]mediaActivityInput{multi}, now)
+	if len(valid) != 1 || len(rejectedActivities) != 0 {
+		t.Fatalf("multi valid=%d rejected activities=%d", len(valid), len(rejectedActivities))
+	}
+	if len(valid[0].Intervals) != 2 {
+		t.Fatalf("multi valid intervals = %d, want 2", len(valid[0].Intervals))
+	}
+	if len(rejectedIntervals) != 2 {
+		t.Fatalf("multi rejected intervals = %v, want 2", rejectedIntervals)
+	}
+	if !containsString(rejectedIntervals, "not-a-uuid") {
+		t.Fatalf("unparseable interval id was not reported: %v", rejectedIntervals)
+	}
+
+	// All intervals invalid rejects the activity and reports every interval.
+	allBad := mediaTestInput(now)
+	for index := range allBad.Intervals {
+		allBad.Intervals[index].PlayedMS = -1
+	}
+	valid, rejectedActivities, rejectedIntervals = classifyMediaActivities([]mediaActivityInput{allBad}, now)
+	if len(valid) != 0 || len(rejectedActivities) != 1 {
+		t.Fatalf("all-invalid valid=%d rejected=%d", len(valid), len(rejectedActivities))
+	}
+	if len(rejectedIntervals) != 2 {
+		t.Fatalf("all-invalid rejected intervals = %v, want 2", rejectedIntervals)
+	}
+}
+
+func TestClassifyMediaActivitiesHandlesDuplicateIntervalIDsDeterministically(t *testing.T) {
+	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
+	input := mediaTestInput(now)
+	duplicate := uuid.NewString()
+	input.Intervals[0].ClientIntervalID = duplicate
+	input.Intervals[1].ClientIntervalID = duplicate
+
+	valid, rejectedActivities, rejectedIntervals := classifyMediaActivities([]mediaActivityInput{input}, now)
+	if len(valid) != 1 || len(rejectedActivities) != 0 || len(rejectedIntervals) != 0 {
+		t.Fatalf(
+			"duplicate ids: valid=%d rejected activities=%d rejected intervals=%v",
+			len(valid), len(rejectedActivities), rejectedIntervals,
+		)
+	}
+	// Both occurrences remain valid siblings; the database unique constraint
+	// makes the retry idempotent.
+	if len(valid[0].Intervals) != 2 {
+		t.Fatalf("duplicate intervals = %d, want 2", len(valid[0].Intervals))
+	}
+}
+
+func TestClassifyMediaActivitiesRejectsExpiredIntervals(t *testing.T) {
+	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
+	input := mediaTestInput(now)
+	expiredID := input.Intervals[0].ClientIntervalID
+	input.Intervals[0].StartedAt = now.Add(-mediaActivityRetention - time.Hour)
+	input.Intervals[0].EndedAt = now.Add(-mediaActivityRetention - 30*time.Minute)
+
+	valid, rejectedActivities, rejectedIntervals := classifyMediaActivities([]mediaActivityInput{input}, now)
+	if len(valid) != 1 || len(rejectedActivities) != 0 {
+		t.Fatalf("valid=%d rejected activities=%d", len(valid), len(rejectedActivities))
+	}
+	if len(rejectedIntervals) != 1 || rejectedIntervals[0] != expiredID {
+		t.Fatalf("expired interval was not rejected: %v", rejectedIntervals)
 	}
 }
 
@@ -102,7 +203,7 @@ func TestClassifyMediaActivitiesDropsInvalidIntervals(t *testing.T) {
 		"negative played":    func(in *mediaActivityIntervalInput) { in.PlayedMS = -1 },
 		"played beyond span": func(in *mediaActivityIntervalInput) { in.PlayedMS = 120_000 },
 		"played beyond max interval": func(in *mediaActivityIntervalInput) {
-			in.StartedAt = now.Add(-48 * time.Hour)
+			in.StartedAt = now.Add(-31 * 24 * time.Hour)
 			in.EndedAt = now
 			in.PlayedMS = mediaActivityMaxIntervalMS + 1
 		},
@@ -111,24 +212,28 @@ func TestClassifyMediaActivitiesDropsInvalidIntervals(t *testing.T) {
 	}
 	for name, mutate := range cases {
 		input := mediaTestInput(now)
-		badIntervalID := input.Intervals[0].ClientIntervalID
+		originalIntervalID := input.Intervals[0].ClientIntervalID
 		mutate(&input.Intervals[0])
-		valid, rejected := classifyMediaActivities([]mediaActivityInput{input}, now)
-		if len(valid) != 1 || len(rejected) != 0 {
-			t.Fatalf("%s: valid=%d rejected=%d", name, len(valid), len(rejected))
+		expectedRejectedID := strings.TrimSpace(input.Intervals[0].ClientIntervalID)
+		valid, rejectedActivities, rejectedIntervals := classifyMediaActivities([]mediaActivityInput{input}, now)
+		if len(valid) != 1 || len(rejectedActivities) != 0 {
+			t.Fatalf("%s: valid=%d rejected activities=%d", name, len(valid), len(rejectedActivities))
 		}
 		if len(valid[0].Intervals) != 1 {
 			t.Fatalf("%s: intervals = %d, want the one valid sibling", name, len(valid[0].Intervals))
 		}
-		if valid[0].Intervals[0].ID.String() == badIntervalID {
+		if valid[0].Intervals[0].ID.String() == originalIntervalID {
 			t.Fatalf("%s: invalid interval was accepted", name)
+		}
+		if !containsString(rejectedIntervals, expectedRejectedID) {
+			t.Fatalf("%s: invalid interval was not explicitly rejected: %v", name, rejectedIntervals)
 		}
 	}
 
 	// A later valid interval survives an invalid sibling.
 	input := mediaTestInput(now)
 	input.Intervals[0].PlayedMS = -1
-	valid, _ := classifyMediaActivities([]mediaActivityInput{input}, now)
+	valid, _, _ := classifyMediaActivities([]mediaActivityInput{input}, now)
 	if len(valid) != 1 || len(valid[0].Intervals) != 1 {
 		t.Fatalf("partial interval validation = %+v", valid)
 	}
@@ -200,9 +305,9 @@ func TestClassifyMediaActivitiesFallsBackToPackageName(t *testing.T) {
 	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
 	input := mediaTestInput(now)
 	input.AppName = "   "
-	valid, rejected := classifyMediaActivities([]mediaActivityInput{input}, now)
-	if len(valid) != 1 || len(rejected) != 0 {
-		t.Fatalf("valid=%d rejected=%d", len(valid), len(rejected))
+	valid, rejectedActivities, _ := classifyMediaActivities([]mediaActivityInput{input}, now)
+	if len(valid) != 1 || len(rejectedActivities) != 0 {
+		t.Fatalf("valid=%d rejected=%d", len(valid), len(rejectedActivities))
 	}
 	if valid[0].AppName != input.PackageName {
 		t.Fatalf("app name = %q, want package fallback", valid[0].AppName)
@@ -214,9 +319,9 @@ func TestClassifyMediaActivitiesRejectsDuplicateIdentity(t *testing.T) {
 	batch := []mediaActivityInput{mediaTestInput(now), mediaTestInput(now)}
 	batch[1].ClientActivityID = batch[0].ClientActivityID
 
-	valid, rejected := classifyMediaActivities(batch, now)
-	if len(valid) != 1 || len(rejected) != 1 {
-		t.Fatalf("valid=%d rejected=%d, want one of each", len(valid), len(rejected))
+	valid, rejectedActivities, _ := classifyMediaActivities(batch, now)
+	if len(valid) != 1 || len(rejectedActivities) != 1 {
+		t.Fatalf("valid=%d rejected=%d, want one of each", len(valid), len(rejectedActivities))
 	}
 }
 
@@ -254,8 +359,8 @@ func TestHandleMediaActivityCheckinRejectsUnsignedDevice(t *testing.T) {
 func TestPersistMediaActivitiesRecomputesAggregateFromIntervals(t *testing.T) {
 	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
 	input := mediaTestInput(now)
-	valid, rejected := classifyMediaActivities([]mediaActivityInput{input}, now)
-	if len(valid) != 1 || len(rejected) != 0 {
+	valid, rejectedActivities, _ := classifyMediaActivities([]mediaActivityInput{input}, now)
+	if len(valid) != 1 || len(rejectedActivities) != 0 {
 		t.Fatalf("classification failed")
 	}
 
@@ -322,7 +427,7 @@ func TestPersistMediaActivitiesRecomputesAggregateFromIntervals(t *testing.T) {
 func TestPersistMediaActivitiesRejectsIdentityConflict(t *testing.T) {
 	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
 	input := mediaTestInput(now)
-	valid, _ := classifyMediaActivities([]mediaActivityInput{input}, now)
+	valid, _, _ := classifyMediaActivities([]mediaActivityInput{input}, now)
 
 	oldPool := db.Pool
 	defer func() { db.Pool = oldPool }()
@@ -349,6 +454,9 @@ func TestPersistMediaActivitiesRejectsIdentityConflict(t *testing.T) {
 	if len(result.RejectedActivityIDs) != 1 || len(result.CommittedActivityIDs) != 0 {
 		t.Fatalf("identity conflict not rejected: %+v", result)
 	}
+	if len(result.RejectedIntervalIDs) != 2 {
+		t.Fatalf("identity conflict did not reject its intervals: %+v", result)
+	}
 	if executed != 0 {
 		t.Fatalf("identity conflict still wrote %d statements", executed)
 	}
@@ -357,7 +465,7 @@ func TestPersistMediaActivitiesRejectsIdentityConflict(t *testing.T) {
 func TestPersistMediaActivitiesInsertsNewActivity(t *testing.T) {
 	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
 	input := mediaTestInput(now)
-	valid, _ := classifyMediaActivities([]mediaActivityInput{input}, now)
+	valid, _, _ := classifyMediaActivities([]mediaActivityInput{input}, now)
 
 	oldPool := db.Pool
 	defer func() { db.Pool = oldPool }()

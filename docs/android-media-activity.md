@@ -29,8 +29,19 @@ case.
 Recording is gated on enrollment. Without a device identity the collector
 still observes callbacks cheaply but nothing is recorded or persisted, so media
 played while unenrolled can never enter the outbox. Authoritative unenrollment
-clears the durable outbox, and a fresh enrollment resyncs currently active
-sessions so observation restarts from that new enrollment point only.
+clears the durable outbox, cancels the media upload work, and stops the
+checkpoint cadence. A fresh enrollment resyncs currently active sessions so
+observation restarts from that new enrollment point only.
+
+Upload batches are bound to the enrollment that created them. The outbox is
+stamped with a non-secret enrollment generation that changes on every
+enrollment (even when a reactivated device row reuses the same signed token
+payload). The upload request carries the captured enrollment token explicitly,
+the shared auth interceptor never overwrites an explicitly supplied
+`X-Device-ID`, and the worker re-checks the exact token and generation
+immediately before sending and aborts if either changed. A worker that survived
+unenrollment can therefore never authenticate its captured batch under a later
+enrollment.
 
 `onListenerDisconnected` and service teardown stop the collector without
 touching notification suppression behavior, which remains the only other
@@ -44,14 +55,19 @@ not. Observed elapsed time uses monotonic `SystemClock.elapsedRealtime()`
 deltas; media position changes and playback speed never change Media Time, and
 persisted start/end timestamps are normal UTC instants.
 
-Monotonic duration is authoritative for the persisted representation: a
-continuous PLAYING interval's effective wall-clock span is always
-`started_at + played_ms` (with a 1 ms floor). Core normalizes incoming intervals
-to the same invariant after validating client ordering and a bounded maximum
-interval. A wall-clock jump forward during playback therefore cannot fabricate
-Media Time, a jump backward cannot remove it, ranges still clip correctly, and
-`observed_playing_ms` always agrees with the interval union. A real continuous
-PLAYING interval longer than 24 hours is rejected as implausible.
+Monotonic duration is authoritative for the persisted representation. A stable
+persisted monotonic-to-wall timebase projects `elapsedRealtime` to UTC: the
+projection follows forward wall-clock corrections and never moves backward, so
+its offset is non-decreasing and the mapping is strictly increasing with slope
+at least one. Sequential intervals across a backward correction stay contiguous
+instead of falsely overlapping, genuinely concurrent sessions keep their exact
+overlap, and wall corrections can neither stretch nor shrink aggregate Media
+Time. Each continuous PLAYING interval's effective span is
+`started_at + played_ms` (with a 1 ms floor), which Core validates and
+normalizes to as well. Reboots and process recreation restore or safely
+re-anchor the timebase so no time is manufactured or removed. A real continuous
+PLAYING interval is accepted up to the 30-day retention horizon; Android never
+splits a continuous session.
 
 ## Metadata
 
@@ -104,9 +120,10 @@ intervals, so the sum of app totals may exceed overall Media Time.
 The collector writes a durable outbox stored in a dedicated DataStore snapshot.
 The machine persists the merge tail, finalized activities with their intervals,
 and a checkpoint of active playback. The checkpoint cadence is event-driven: it
-runs only while at least one session is PLAYING, with one cadence shared by all
-simultaneous sessions, and stops when the last session stops, so an idle device
-never schedules a timer or periodically writes DataStore. A process death
+runs only while the device is enrolled and at least one session is PLAYING, with
+one cadence shared by all simultaneous sessions, and stops when the last session
+stops or when enrollment ends, so an idle or unenrolled device never schedules
+a timer or periodically writes DataStore. A process death
 recovers only through the last checkpoint, so the worst case is a small
 undercount around the checkpoint, never fabricated hours. If the same
 back-to-back package/title qualifies after restart, the new interval continues
@@ -126,11 +143,35 @@ shared per-activity limit of 400 intervals (matching Core's
 budget. Remaining intervals stay queued and are sent in later requests. Batches
 are acknowledged per interval id, so an activity is only treated as uploaded
 once every interval has been acknowledged; the client never truncates unsent
-intervals and then acknowledges the whole activity. Batches carry stable
-client-generated activity and interval ids. Offline playback keeps original
-timestamps and syncs when connectivity returns; server-side upserts ignore
-duplicate ids, so retries and duplicate batches never create duplicate rows.
-Media Activity upload failure never blocks or degrades device networking.
+intervals and then acknowledges the whole activity.
+
+Core returns explicit per-interval rejections: a bad interval never poisons
+valid siblings, unparseable ids are reported back when safe, duplicates are
+handled deterministically by the database unique constraint, and every interval
+ends up either committed or rejected. Rejected intervals are removed locally
+only after that explicit server rejection.
+
+Batch-level failures never delete valid telemetry. HTTP 413 halves the batch and
+per-request interval limits and retries without losing data (and is logged as a
+contract mismatch, since the client already enforces 256 KiB); 400/422 retry
+with WorkManager backoff and, after repeated unexplained failures, quarantine
+the batch locally so it is preserved but cannot block later activity. Only
+item-level `rejected_activity_ids`/`rejected_interval_ids` from an HTTP 200
+response remove exact items. Batches carry stable client-generated activity and
+interval ids. Offline playback keeps original timestamps and syncs when
+connectivity returns; server-side upserts ignore duplicate ids, so retries and
+duplicate batches never create duplicate rows. Media Activity upload failure
+never blocks or degrades device networking.
+
+Retention is enforced on every record, including the merge tail, and runs both
+on checkpoint and whenever pending upload state is inspected or reconnected, so
+stale offline data is pruned without waiting for a new MediaSession event or the
+hourly server pass. Expired intervals are removed and the retained aggregate is
+recomputed; the package + exact title merge identity survives indefinitely with
+zero intervals so the no-time-limit merge rule still works, while expired
+playback can never satisfy the 10-second threshold. Core also rejects
+already-expired intervals at ingest instead of briefly storing data outside the
+retention window.
 
 ## Server and dashboard
 

@@ -54,13 +54,17 @@ internal object MediaActivityPayloadPolicy {
 
     private val json = Json { encodeDefaults = true }
 
-    fun fit(records: List<MediaActivityRecord>): List<MediaActivityUploadChunk> {
+    fun fit(
+        records: List<MediaActivityRecord>,
+        maxActivities: Int = MEDIA_ACTIVITY_UPLOAD_BATCH_SIZE,
+        maxIntervals: Int = MEDIA_ACTIVITY_MAX_INTERVALS_PER_REQUEST,
+    ): List<MediaActivityUploadChunk> {
         val chunks = mutableListOf<MediaActivityUploadChunk>()
         for (record in records) {
-            if (chunks.size >= MEDIA_ACTIVITY_UPLOAD_BATCH_SIZE) break
+            if (chunks.size >= maxActivities) break
             var unsent = record.intervals
                 .filterNot { it.uploaded }
-                .take(MEDIA_ACTIVITY_MAX_INTERVALS_PER_REQUEST)
+                .take(maxIntervals)
             if (unsent.isEmpty()) continue
             if (chunks.isNotEmpty()) {
                 while (unsent.size > 1 && encodedSize(chunks + chunk(record, unsent)) > MAX_BODY_BYTES) {

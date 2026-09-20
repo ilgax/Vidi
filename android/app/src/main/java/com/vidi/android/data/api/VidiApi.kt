@@ -53,6 +53,10 @@ interface VidiApi {
 
     @POST("/api/mdm/checkin/media-activity")
     suspend fun submitMediaActivities(
+        // Explicit enrollment token for the batch. The auth interceptor never
+        // overwrites this header, so a captured batch cannot be re-authenticated
+        // under a later enrollment.
+        @retrofit2.http.Header("X-Device-ID") deviceToken: String,
         @Body body: MediaActivityCheckinBody,
     ): Response<DataResponse<MediaActivityIngestResult>>
 

@@ -19,11 +19,13 @@ const (
 	// Per-request interval cap. Must match Android's
 	// MEDIA_ACTIVITY_MAX_INTERVALS_PER_REQUEST; the client chunks longer
 	// logical activities across requests instead of truncating them.
-	mediaActivityMaxIntervals      = 400
-	mediaActivityMaxRunes          = 256
-	mediaActivityFutureSkew        = 5 * time.Minute
-	mediaActivityMaxDurationMS     = int64(30 * 24 * 60 * 60 * 1000)
-	mediaActivityMaxIntervalMS     = int64(24 * 60 * 60 * 1000)
+	mediaActivityMaxIntervals  = 400
+	mediaActivityMaxRunes      = 256
+	mediaActivityFutureSkew    = 5 * time.Minute
+	mediaActivityMaxDurationMS = int64(30 * 24 * 60 * 60 * 1000)
+	// A legitimate continuous PLAYING interval cannot exceed the default
+	// activity retention horizon; Android never splits a continuous session.
+	mediaActivityMaxIntervalMS     = int64(30 * 24 * 60 * 60 * 1000)
 	mediaActivityIntervalSlackMS   = int64(1000)
 	mediaActivityMaxEndReasonRunes = 32
 )
@@ -127,7 +129,7 @@ func HandleMediaActivityCheckin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now().UTC()
-	valid, rejectedActivities := classifyMediaActivities(body.Activities, now)
+	valid, rejectedActivities, rejectedIntervals := classifyMediaActivities(body.Activities, now)
 	result, err := persistMediaActivities(r.Context(), deviceID, valid)
 	if err != nil {
 		if errors.Is(err, errMediaActivityPersist) {
@@ -139,6 +141,7 @@ func HandleMediaActivityCheckin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result.RejectedActivityIDs = append(result.RejectedActivityIDs, rejectedActivities...)
+	result.RejectedIntervalIDs = append(result.RejectedIntervalIDs, rejectedIntervals...)
 
 	slog.Debug("media-activity: batch persisted",
 		"device_id", deviceID,
@@ -150,17 +153,18 @@ func HandleMediaActivityCheckin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
-// classifyMediaActivities validates and normalizes a device batch. Invalid
-// entries are reported per item so one corrupt activity cannot poison the rest
-// of a batch.
+// classifyMediaActivities validates and normalizes a device batch. Activity
+// metadata failures and interval failures are reported separately so one bad
+// interval never poisons valid siblings and every interval ends up either
+// committed or explicitly rejected.
 func classifyMediaActivities(
 	inputs []mediaActivityInput,
 	now time.Time,
-) ([]normalizedMediaActivity, []string) {
+) ([]normalizedMediaActivity, []string, []string) {
 	valid := make([]normalizedMediaActivity, 0, len(inputs))
 	rejectedActivities := make([]string, 0)
+	rejectedIntervals := make([]string, 0)
 	seenActivities := make(map[uuid.UUID]struct{}, len(inputs))
-	seenIntervals := make(map[uuid.UUID]struct{})
 
 	for _, input := range inputs {
 		activityID, err := uuid.Parse(strings.TrimSpace(input.ClientActivityID))
@@ -172,37 +176,35 @@ func classifyMediaActivities(
 			appendRejectedMediaID(&rejectedActivities, input.ClientActivityID)
 			continue
 		}
-		normalized, intervals, ok := normalizeMediaActivity(input, activityID, now)
+		normalized, activityRejectedIntervals, ok := normalizeMediaActivity(input, activityID, now)
 		if !ok {
+			for _, intervalID := range activityRejectedIntervals {
+				appendRejectedMediaID(&rejectedIntervals, intervalID)
+			}
 			appendRejectedMediaID(&rejectedActivities, input.ClientActivityID)
 			continue
 		}
 		seenActivities[activityID] = struct{}{}
-		normalized.Intervals = normalized.Intervals[:0]
-		for _, interval := range intervals {
-			if _, exists := seenIntervals[interval.ID]; exists {
-				continue
-			}
-			seenIntervals[interval.ID] = struct{}{}
-			normalized.Intervals = append(normalized.Intervals, interval)
-		}
-		if len(normalized.Intervals) == 0 {
-			appendRejectedMediaID(&rejectedActivities, input.ClientActivityID)
-			continue
+		for _, intervalID := range activityRejectedIntervals {
+			appendRejectedMediaID(&rejectedIntervals, intervalID)
 		}
 		valid = append(valid, normalized)
 	}
-	return valid, rejectedActivities
+	return valid, rejectedActivities, rejectedIntervals
 }
 
+// normalizeMediaActivity returns the normalized activity, the identifiers of
+// intervals that were explicitly rejected, and whether the activity itself can
+// be persisted with at least one valid interval.
 func normalizeMediaActivity(
 	input mediaActivityInput,
 	activityID uuid.UUID,
 	now time.Time,
-) (normalizedMediaActivity, []normalizedMediaInterval, bool) {
+) (normalizedMediaActivity, []string, bool) {
+	rejectedIntervals := make([]string, 0, len(input.Intervals))
 	packageName := strings.TrimSpace(input.PackageName)
 	if !validMediaActivityText(packageName, mediaActivityMaxRunes) {
-		return normalizedMediaActivity{}, nil, false
+		return normalizedMediaActivity{}, rejectedIntervals, false
 	}
 	appName := strings.TrimSpace(input.AppName)
 	if !validMediaActivityText(appName, mediaActivityMaxRunes) {
@@ -210,22 +212,22 @@ func normalizeMediaActivity(
 	}
 	title, ok := normalizedMediaText(input.Title)
 	if !ok {
-		return normalizedMediaActivity{}, nil, false
+		return normalizedMediaActivity{}, rejectedIntervals, false
 	}
 	creator, ok := normalizedMediaText(input.Creator)
 	if !ok {
-		return normalizedMediaActivity{}, nil, false
+		return normalizedMediaActivity{}, rejectedIntervals, false
 	}
 	subtitle, ok := normalizedMediaText(input.Subtitle)
 	if !ok {
-		return normalizedMediaActivity{}, nil, false
+		return normalizedMediaActivity{}, rejectedIntervals, false
 	}
 	if input.MediaDurationMS != nil &&
 		(*input.MediaDurationMS < 0 || *input.MediaDurationMS > mediaActivityMaxDurationMS) {
-		return normalizedMediaActivity{}, nil, false
+		return normalizedMediaActivity{}, rejectedIntervals, false
 	}
 	if input.ObservedPlayingMS < 0 || len(input.Intervals) > mediaActivityMaxIntervals {
-		return normalizedMediaActivity{}, nil, false
+		return normalizedMediaActivity{}, rejectedIntervals, false
 	}
 
 	normalized := normalizedMediaActivity{
@@ -241,14 +243,16 @@ func normalizeMediaActivity(
 	for _, raw := range input.Intervals {
 		interval, valid := normalizeMediaInterval(raw, now)
 		if !valid {
+			appendRejectedMediaID(&rejectedIntervals, raw.ClientIntervalID)
 			continue
 		}
 		intervals = append(intervals, interval)
 	}
 	if len(intervals) == 0 {
-		return normalizedMediaActivity{}, nil, false
+		return normalizedMediaActivity{}, rejectedIntervals, false
 	}
-	return normalized, intervals, true
+	normalized.Intervals = intervals
+	return normalized, rejectedIntervals, true
 }
 
 func normalizeMediaInterval(
@@ -286,6 +290,11 @@ func normalizeMediaInterval(
 	// Media Time, while the interval still clips against wall-clock ranges.
 	effectiveEndedAt := startedAt.Add(time.Duration(max(input.PlayedMS, 1)) * time.Millisecond)
 	if effectiveEndedAt.After(now.Add(mediaActivityFutureSkew)) {
+		return normalizedMediaInterval{}, false
+	}
+	// Already-expired intervals are rejected instead of briefly stored and
+	// waiting for the hourly retention pass.
+	if effectiveEndedAt.Before(now.Add(-mediaActivityRetention)) {
 		return normalizedMediaInterval{}, false
 	}
 	return normalizedMediaInterval{
@@ -338,7 +347,7 @@ func validMediaActivityEndReason(value string) bool {
 
 func appendRejectedMediaID(rejected *[]string, raw string) {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || containsString(*rejected, trimmed) {
+	if trimmed == "" || len(trimmed) > 128 || containsString(*rejected, trimmed) {
 		return
 	}
 	*rejected = append(*rejected, trimmed)
@@ -365,6 +374,13 @@ func persistMediaActivities(
 				result.RejectedActivityIDs = append(
 					result.RejectedActivityIDs, activity.ClientActivityID.String(),
 				)
+				// Report the intervals too so the client can drop them and
+				// never strands an interval in neither committed nor rejected.
+				for _, interval := range activity.Intervals {
+					result.RejectedIntervalIDs = append(
+						result.RejectedIntervalIDs, interval.ID.String(),
+					)
+				}
 				continue
 			}
 			for _, interval := range activity.Intervals {
