@@ -113,12 +113,26 @@ class HeartbeatWorker(
                     data?.app_block_policy?.let { policy ->
                         deviceStore.saveAppBlockPolicy(policy)
                     }
+                    data?.media_enrollment_generation?.let { generation ->
+                        // Lets a device enrolled before this field existed bind
+                        // Media Activity uploads without re-enrolling.
+                        deviceStore.saveEnrollmentGeneration(generation)
+                    }
                     data?.server_time?.let { raw ->
                         val serverTime = runCatching { java.time.Instant.parse(raw) }.getOrNull()
                         if (serverTime != null) {
                             val anchorElapsed = android.os.SystemClock.elapsedRealtime()
                             AppBlockMonitor.reloadTrustedTime(serverTime, anchorElapsed)
                             deviceStore.saveTrustedTimeAnchor(
+                                TrustedPolicyClock.Anchor(
+                                    serverTime = serverTime,
+                                    elapsedRealtimeMillis = anchorElapsed,
+                                ),
+                            )
+                            // Media Activity projects its monotonic intervals onto
+                            // this authenticated UTC anchor instead of the
+                            // user-controlled device wall clock.
+                            MediaActivityRuntime.get(applicationContext).updateTrustedAnchor(
                                 TrustedPolicyClock.Anchor(
                                     serverTime = serverTime,
                                     elapsedRealtimeMillis = anchorElapsed,

@@ -97,6 +97,19 @@ func HandleMediaActivityCheckin(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// The generation is an enrollment-instance identifier, not a replacement
+	// credential: X-Device-ID still authenticates the request, and the
+	// generation must match what is currently stored for that device.
+	generationHeader := strings.TrimSpace(r.Header.Get("X-Vidi-Enrollment-Generation"))
+	if generationHeader == "" {
+		http.Error(w, "missing enrollment generation", http.StatusBadRequest)
+		return
+	}
+	enrollmentGeneration, err := uuid.Parse(generationHeader)
+	if err != nil || enrollmentGeneration == uuid.Nil {
+		http.Error(w, "invalid enrollment generation", http.StatusBadRequest)
+		return
+	}
 	var body mediaActivityCheckinRequest
 	if err := decodeSingleJSON(r, &body); err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "request body too large") {
@@ -116,15 +129,24 @@ func HandleMediaActivityCheckin(w http.ResponseWriter, r *http.Request) {
 	// retryable 503. Student/tenant association is derived from this device
 	// row, never from client-supplied identity.
 	var studentID uuid.UUID
+	var deviceGeneration uuid.UUID
 	if err := dbForContext(r.Context()).QueryRow(r.Context(),
-		"SELECT student_id FROM devices WHERE id = $1 AND removed_at IS NULL", deviceID,
-	).Scan(&studentID); err != nil {
+		"SELECT student_id, media_enrollment_generation FROM devices WHERE id = $1 AND removed_at IS NULL", deviceID,
+	).Scan(&studentID, &deviceGeneration); err != nil {
 		if isNoRows(err) {
 			http.Error(w, "device not found", http.StatusNotFound)
 			return
 		}
 		slog.Error("media-activity: device lookup failed", "device_id", deviceID, "err", err)
 		http.Error(w, "media activity persistence unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if deviceGeneration != enrollmentGeneration {
+		// A stale batch from a previous enrollment can never be attributed to
+		// the current one, even when a reactivated device row reuses the same
+		// signed token payload.
+		slog.Info("media-activity: stale enrollment generation", "device_id", deviceID)
+		http.Error(w, "stale enrollment generation", http.StatusConflict)
 		return
 	}
 

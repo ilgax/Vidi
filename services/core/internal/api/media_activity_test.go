@@ -339,10 +339,37 @@ func TestClassifyMediaActivitiesRejectsOversizedBatchAtHandler(t *testing.T) {
 		bodyFromString(`{"activities":[`+strings.Join(activities, ",")+`]}`),
 	)
 	r.Header.Set("X-Device-ID", token)
+	r.Header.Set("X-Vidi-Enrollment-Generation", uuid.NewString())
 	w := httptest.NewRecorder()
 	HandleMediaActivityCheckin(w, r)
 	if w.Code != 400 {
 		t.Fatalf("oversized batch status = %d, want 400", w.Code)
+	}
+}
+
+func TestHandleMediaActivityCheckinRequiresEnrollmentGeneration(t *testing.T) {
+	t.Setenv("SECRET_KEY", "test-secret-key")
+	deviceID := uuid.New()
+	token := security.GenerateDeviceToken(deviceID.String(), "test-secret-key")
+
+	for name, generation := range map[string]string{
+		"missing generation":   "",
+		"malformed generation": "not-a-uuid",
+		"nil generation":       uuid.Nil.String(),
+	} {
+		r := httptest.NewRequest("POST", "/api/mdm/checkin/media-activity", bodyFromString(`{"activities":[]}`))
+		r.Header.Set("X-Device-ID", token)
+		if generation != "" {
+			r.Header.Set("X-Vidi-Enrollment-Generation", generation)
+		}
+		w := httptest.NewRecorder()
+		HandleMediaActivityCheckin(w, r)
+		if w.Code != 400 {
+			t.Fatalf("%s status = %d, want 400", name, w.Code)
+		}
+		if !strings.Contains(w.Body.String(), "enrollment generation") {
+			t.Fatalf("%s body = %q", name, w.Body.String())
+		}
 	}
 }
 

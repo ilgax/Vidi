@@ -15,8 +15,10 @@ class MediaActivityStateMachineTest {
 
     private fun newMachine(
         state: MediaActivityStoreState = MediaActivityStoreState(),
+        retentionMs: Long = MEDIA_ACTIVITY_LOCAL_RETENTION_MS,
     ) = MediaActivityStateMachine(
         initialState = state,
+        localRetentionMs = retentionMs,
         idFactory = { "id-${idCounter++}" },
     )
 
@@ -623,19 +625,175 @@ class MediaActivityStateMachineTest {
     }
 
     @Test
-    fun `quarantined activities are excluded from upload but retained`() {
+    fun `quarantined intervals are excluded from upload but merge identity survives`() {
         val machine = newMachine()
         machine.play("s1", "com.spotify.music", "Usseewa")
         timeline.advance(12_000)
         machine.close("s1")
-        val activityId = machine.activities().single().client_activity_id
+        val activity = machine.activities().single()
+        val quarantinedIntervalId = activity.intervals.single().client_interval_id
 
-        machine.quarantineActivities(listOf(activityId))
+        machine.quarantineIntervals(listOf(quarantinedIntervalId))
 
         assertTrue(machine.pendingUploads(10).isEmpty())
         assertFalse(machine.hasPendingUploads())
-        assertTrue(machine.activities().single().quarantined)
-        assertTrue(machine.activities().single().intervals.isNotEmpty())
+        val retained = machine.activities().single()
+        assertTrue(retained.intervals.single().upload_quarantined)
+        assertEquals(activity.client_activity_id, retained.client_activity_id)
+
+        // Later playback on the same package/title is independently uploadable.
+        machine.play("s2", "com.spotify.music", "Usseewa")
+        timeline.advance(12_000)
+        machine.close("s2")
+
+        val pending = machine.pendingUploads(10).single()
+        assertEquals(activity.client_activity_id, pending.client_activity_id)
+        assertEquals(1, pending.intervals.count { !it.upload_quarantined && !it.uploaded })
+    }
+
+    @Test
+    fun `continuous playback rolls into bounded segments without splitting the activity`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Long Mix")
+        val segment = MEDIA_ACTIVITY_MAX_INTERVAL_SEGMENT_MS
+        val total = 25 * 60 * 60 * 1000L
+
+        // Checkpoint in bounded steps while playback continues.
+        var remaining = total
+        while (remaining > 0) {
+            val step = minOf(remaining, segment)
+            timeline.advance(step)
+            remaining -= step
+            machine.checkpoint(timeline.elapsed, timeline.wall)
+        }
+        machine.close("s1")
+
+        val activity = machine.activities().single()
+        assertEquals(1, machine.activities().size)
+        assertEquals(total, activity.observed_playing_ms)
+        assertEquals(total, activity.intervals.sumOf { it.played_ms })
+        assertTrue(activity.intervals.size >= 25)
+        assertTrue(activity.intervals.all { it.played_ms <= segment })
+
+        // Segments are contiguous in monotonic terms: no gap, no overlap.
+        val ordered = activity.intervals.sortedBy { it.started_elapsed_ms }
+        for (index in 1 until ordered.size) {
+            assertEquals(
+                ordered[index - 1].started_elapsed_ms!! + ordered[index - 1].played_ms,
+                ordered[index].started_elapsed_ms,
+            )
+        }
+    }
+
+    @Test
+    fun `ongoing playback becomes uploadable without a pause`() {
+        val machine = newMachine()
+        machine.play("s1", "com.spotify.music", "Long Mix")
+        timeline.advance(MEDIA_ACTIVITY_MAX_INTERVAL_SEGMENT_MS + 30_000)
+        machine.checkpoint(timeline.elapsed, timeline.wall)
+
+        assertTrue(machine.hasPlayingSessions())
+        val pending = machine.pendingUploads(10).single()
+        assertEquals(MEDIA_ACTIVITY_MAX_INTERVAL_SEGMENT_MS, pending.intervals.single().played_ms)
+    }
+
+    @Test
+    fun `synthetic multi month playback stays one activity with exact duration`() {
+        val machine = newMachine(retentionMs = 365L * 24L * 60L * 60L * 1000L)
+        machine.play("s1", "com.spotify.music", "Endless Mix")
+        val segment = MEDIA_ACTIVITY_MAX_INTERVAL_SEGMENT_MS
+        val total = 31L * 24L * 60L * 60L * 1000L
+        var remaining = total
+        while (remaining > 0) {
+            val step = minOf(remaining, segment)
+            timeline.advance(step)
+            remaining -= step
+            machine.checkpoint(timeline.elapsed, timeline.wall)
+        }
+        machine.close("s1")
+
+        val activity = machine.activities().single()
+        assertEquals(total, activity.observed_playing_ms)
+        assertEquals(total, activity.intervals.sumOf { it.played_ms })
+        assertTrue(activity.intervals.size >= 744)
+        assertTrue(activity.intervals.all { it.played_ms <= segment })
+    }
+
+    @Test
+    fun `untrusted intervals never upload until reprojected`() {
+        val machine = newMachine()
+        machine.onSessionAdded(
+            "s1",
+            "com.spotify.music",
+            "Spotify",
+            MediaMetadataFields(title = "Usseewa"),
+            playing = true,
+            nowElapsedMs = timeline.elapsed,
+            nowWallMs = timeline.wall,
+            wallTrusted = false,
+        )
+        timeline.advance(12_000)
+        machine.onPlaybackChanged(
+            "s1",
+            playing = false,
+            endReason = "paused",
+            nowElapsedMs = timeline.elapsed,
+            nowWallMs = timeline.wall,
+            wallTrusted = false,
+        )
+        assertFalse(machine.hasPendingUploads())
+
+        // A trusted anchor arrives: all monotonic intervals reproject at once.
+        val anchorWall = timeline.wall + 5 * 60_000L
+        val anchorElapsed = timeline.elapsed
+        machine.reprojectIntervals(
+            project = { elapsed -> anchorWall + (elapsed - anchorElapsed) },
+            trustedNowMs = anchorWall,
+        )
+
+        assertTrue(machine.hasPendingUploads())
+        val interval = machine.activities().single().intervals.single()
+        assertTrue(interval.wall_trusted)
+        assertEquals(anchorWall - 12_000L, interval.started_at_ms)
+        assertEquals(12_000L, interval.played_ms)
+    }
+
+    @Test
+    fun `orphaned pre reboot intervals are shifted out of the future`() {
+        val machine = newMachine()
+        machine.onSessionAdded(
+            "s1",
+            "com.spotify.music",
+            "Spotify",
+            MediaMetadataFields(title = "Usseewa"),
+            playing = true,
+            nowElapsedMs = 9_000_000L,
+            nowWallMs = timeline.wall,
+            wallTrusted = false,
+        )
+        timeline.advance(12_000)
+        machine.onPlaybackChanged(
+            "s1",
+            playing = false,
+            endReason = "paused",
+            nowElapsedMs = 9_012_000L,
+            nowWallMs = timeline.wall,
+            wallTrusted = false,
+        )
+
+        // After reboot the elapsed coordinates predate the new boot, so the
+        // anchor cannot project them. They are finalized relative to trusted
+        // now instead of remaining in the future.
+        val trustedNow = timeline.wall - 12_000L
+        machine.reprojectIntervals(
+            project = { null },
+            trustedNowMs = trustedNow,
+        )
+
+        val interval = machine.activities().single().intervals.single()
+        assertTrue(interval.wall_trusted)
+        assertEquals(trustedNow, interval.ended_at_ms)
+        assertEquals(12_000L, interval.played_ms)
     }
 
     @Test

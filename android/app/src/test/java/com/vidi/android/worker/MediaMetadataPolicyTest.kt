@@ -211,6 +211,7 @@ class MediaMetadataPolicyTest {
         ended_at_ms = startedAtMs + 12_000L,
         played_ms = 12_000L,
         end_reason = "paused",
+        wall_trusted = true,
     )
 
     private fun MediaActivityBody.albumOrArtworkFieldIfAny(): Any? {

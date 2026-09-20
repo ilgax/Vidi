@@ -33,15 +33,21 @@ clears the durable outbox, cancels the media upload work, and stops the
 checkpoint cadence. A fresh enrollment resyncs currently active sessions so
 observation restarts from that new enrollment point only.
 
-Upload batches are bound to the enrollment that created them. The outbox is
-stamped with a non-secret enrollment generation that changes on every
-enrollment (even when a reactivated device row reuses the same signed token
-payload). The upload request carries the captured enrollment token explicitly,
-the shared auth interceptor never overwrites an explicitly supplied
-`X-Device-ID`, and the worker re-checks the exact token and generation
-immediately before sending and aborts if either changed. A worker that survived
-unenrollment can therefore never authenticate its captured batch under a later
-enrollment.
+Upload batches are bound to the enrollment that created them. Core generates a
+server-side `media_enrollment_generation` UUID on every Android
+enrollment/reactivation (even when a reactivated device row reuses the same
+signed token payload) and returns it in the enrollment response; an
+authenticated heartbeat also returns it so devices enrolled before the field
+existed can bind without re-enrolling. Android persists it next to the signed
+token and stamps the outbox with it. The upload request carries the captured
+token in `X-Device-ID` and the generation in `X-Vidi-Enrollment-Generation`;
+the shared auth interceptor never overwrites an explicit `X-Device-ID`, and the
+worker re-checks the exact token and generation immediately before sending.
+Core authenticates the token normally and additionally requires the generation
+to match the current device row, rejecting a mismatch with 409 without
+persisting anything. A worker that survived unenrollment can therefore never
+authenticate its captured batch under a later enrollment, even after the same
+device row is reactivated.
 
 `onListenerDisconnected` and service teardown stop the collector without
 touching notification suppression behavior, which remains the only other
@@ -55,19 +61,23 @@ not. Observed elapsed time uses monotonic `SystemClock.elapsedRealtime()`
 deltas; media position changes and playback speed never change Media Time, and
 persisted start/end timestamps are normal UTC instants.
 
-Monotonic duration is authoritative for the persisted representation. A stable
-persisted monotonic-to-wall timebase projects `elapsedRealtime` to UTC: the
-projection follows forward wall-clock corrections and never moves backward, so
-its offset is non-decreasing and the mapping is strictly increasing with slope
-at least one. Sequential intervals across a backward correction stay contiguous
-instead of falsely overlapping, genuinely concurrent sessions keep their exact
-overlap, and wall corrections can neither stretch nor shrink aggregate Media
-Time. Each continuous PLAYING interval's effective span is
-`started_at + played_ms` (with a 1 ms floor), which Core validates and
-normalizes to as well. Reboots and process recreation restore or safely
-re-anchor the timebase so no time is manufactured or removed. A real continuous
-PLAYING interval is accepted up to the 30-day retention horizon; Android never
-splits a continuous session.
+Monotonic `elapsedRealtime` is authoritative for duration, and UTC timestamps
+are derived from the authenticated Vidi server-time anchor already used by
+`TrustedPolicyClock` rather than the user-controlled device wall clock. Each
+interval retains its monotonic coordinate. When a trusted anchor exists, every
+retained interval and open session is projected as
+`trusted_server_time + (interval_elapsed - anchor_elapsed)`; changing the
+Android wall clock forward or backward has zero effect on duration, ordering or
+overlap, and genuine simultaneous sessions keep their exact overlap. Playback
+that happens before any trusted anchor is retained locally with provisional
+timestamps and never uploads until the immediate post-enrollment heartbeat (or
+the next one) supplies the anchor, at which point the whole local timeline is
+re-projected onto it. A persisted anchor from a previous boot is treated as
+unavailable exactly like `TrustedPolicyClock`; intervals orphaned by a reboot
+are finalized relative to the fresh anchor so durations are preserved and a
+poisoned future timestamp cannot survive indefinitely. Each continuous PLAYING
+interval's effective span still matches `played_ms`, which Core validates and
+normalizes to as well.
 
 ## Metadata
 
@@ -153,15 +163,27 @@ only after that explicit server rejection.
 
 Batch-level failures never delete valid telemetry. HTTP 413 halves the batch and
 per-request interval limits and retries without losing data (and is logged as a
-contract mismatch, since the client already enforces 256 KiB); 400/422 retry
-with WorkManager backoff and, after repeated unexplained failures, quarantine
-the batch locally so it is preserved but cannot block later activity. Only
-item-level `rejected_activity_ids`/`rejected_interval_ids` from an HTTP 200
-response remove exact items. Batches carry stable client-generated activity and
-interval ids. Offline playback keeps original timestamps and syncs when
-connectivity returns; server-side upserts ignore duplicate ids, so retries and
-duplicate batches never create duplicate rows. Media Activity upload failure
+contract mismatch, since the client already enforces 256 KiB). HTTP 400/422
+bisect the batch the same way so a single problematic item is isolated; only at
+the minimum unit, after retries, are the failing **intervals** quarantined.
+Quarantine is interval-scoped: the problematic material is retained locally for
+diagnostics but the package + exact title merge identity is never poisoned, so
+later playback on the same item uploads normally, and one failing batch can
+never suppress unrelated activities. Only item-level
+`rejected_activity_ids`/`rejected_interval_ids` from an HTTP 200 response remove
+exact items. A 409 means Core rotated the enrollment generation; the batch is
+abandoned without retry or deletion. Batches carry stable client-generated
+activity and interval ids. Offline playback keeps original timestamps and syncs
+when connectivity returns; server-side upserts ignore duplicate ids, so retries
+and duplicate batches never create duplicate rows. Media Activity upload failure
 never blocks or degrades device networking.
+
+A continuously PLAYING session is rolled into a new internal interval at each
+one-hour boundary during the existing checkpoint cadence. The logical activity,
+package and title do not change, segments are contiguous with no gap, STATE_PLAYING continues uninterrupted,
+and total duration is exact. This keeps
+uploads flowing while playback continues and keeps every interval far below
+Core's defensive 30-day bound.
 
 Retention is enforced on every record, including the merge tail, and runs both
 on checkpoint and whenever pending upload state is inspected or reconnected, so

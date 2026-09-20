@@ -63,7 +63,7 @@ internal object MediaActivityPayloadPolicy {
         for (record in records) {
             if (chunks.size >= maxActivities) break
             var unsent = record.intervals
-                .filterNot { it.uploaded }
+                .filterNot { it.uploaded || it.upload_quarantined || !it.wall_trusted }
                 .take(maxIntervals)
             if (unsent.isEmpty()) continue
             if (chunks.isNotEmpty()) {

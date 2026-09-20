@@ -197,42 +197,46 @@ class DeviceStore internal constructor(
     internal val appBlockAttemptsFlow: Flow<List<AppBlockAttempt>> =
         dataStore.data.map { preferences -> AppBlockAttemptLedger.decode(preferences[APP_BLOCK_ATTEMPTS]) }
 
-    suspend fun saveDeviceData(deviceId: String) {
+    suspend fun saveDeviceData(deviceId: String, generation: String?) {
         dataStore.edit { prefs ->
             prefs[DEVICE_ID] = deviceId
-            // Every enrollment gets a fresh generation even if the signed token
-            // payload is reused by a reactivated device row.
-            prefs[ENROLLMENT_GENERATION] = java.util.UUID.randomUUID().toString()
+            // The server is the sole source of the enrollment instance
+            // identifier. Never invent one locally.
+            if (generation.isNullOrEmpty()) {
+                prefs.remove(ENROLLMENT_GENERATION)
+            } else {
+                prefs[ENROLLMENT_GENERATION] = generation
+            }
             prefs[DNS_STATUS] = "unknown"
         }
     }
 
     /**
-     * Returns the current enrollment identity, lazily creating a generation for
-     * a device enrolled before generations existed. Returns null when the
-     * device is not enrolled.
+     * Persists the server-provided enrollment generation learned from an
+     * authenticated heartbeat, so an already-enrolled device upgraded to this
+     * build can bind Media Activity without re-enrolling. Ignored when the
+     * device has no token.
      */
-    suspend fun ensureEnrollmentIdentity(): EnrollmentIdentity? {
+    suspend fun saveEnrollmentGeneration(generation: String) {
+        if (generation.isEmpty()) return
+        dataStore.edit { prefs ->
+            if (!prefs[DEVICE_ID].isNullOrEmpty()) {
+                prefs[ENROLLMENT_GENERATION] = generation
+            }
+        }
+    }
+
+    /**
+     * Current enrollment identity (signed device token + server enrollment
+     * generation). Returns null when either is missing: media activity is then
+     * not recordable or uploadable.
+     */
+    suspend fun enrollmentIdentity(): EnrollmentIdentity? {
         val prefs = dataStore.data.first()
         val token = prefs[DEVICE_ID]
-        if (token.isNullOrEmpty()) return null
-        val existing = prefs[ENROLLMENT_GENERATION]?.takeIf { it.isNotEmpty() }
-        if (existing != null) return EnrollmentIdentity(token, existing)
-
-        var identity: EnrollmentIdentity? = null
-        dataStore.edit { editable ->
-            val currentToken = editable[DEVICE_ID]
-            if (currentToken.isNullOrEmpty()) {
-                editable.remove(ENROLLMENT_GENERATION)
-                return@edit
-            }
-            val generation = editable[ENROLLMENT_GENERATION]?.takeIf { it.isNotEmpty() }
-                ?: java.util.UUID.randomUUID().toString().also {
-                    editable[ENROLLMENT_GENERATION] = it
-                }
-            identity = EnrollmentIdentity(currentToken, generation)
-        }
-        return identity
+        val generation = prefs[ENROLLMENT_GENERATION]
+        if (token.isNullOrEmpty() || generation.isNullOrEmpty()) return null
+        return EnrollmentIdentity(token, generation)
     }
 
     suspend fun saveDnsStatus(status: String) {

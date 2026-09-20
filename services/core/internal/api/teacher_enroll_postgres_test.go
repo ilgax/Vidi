@@ -370,9 +370,9 @@ CREATE TABLE devices (
     model TEXT,
     os_version TEXT,
     push_token TEXT,
-    status TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
     removed_at TIMESTAMPTZ,
-    enrolled_at TIMESTAMPTZ NOT NULL,
+    enrolled_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_checkin TIMESTAMPTZ,
     last_ip TEXT,
     last_asn TEXT,
@@ -392,7 +392,8 @@ CREATE TABLE devices (
     locked_until TIMESTAMPTZ,
     lock_message TEXT,
     lock_image_url TEXT,
-    lock_revision BIGINT NOT NULL DEFAULT 0
+    lock_revision BIGINT NOT NULL DEFAULT 0,
+    media_enrollment_generation UUID NOT NULL DEFAULT gen_random_uuid()
 );
 CREATE TABLE alerts (
     id UUID PRIMARY KEY,
@@ -478,6 +479,28 @@ INSERT INTO devices (
 	}
 }
 
+func performIntegrationEnrollmentResponse(t *testing.T, token, udid, name, model, osVersion, pushToken string) (int, string, string) {
+	t.Helper()
+	body := fmt.Sprintf(`{"token":%q,"udid":%q,"platform":"android","name":%q,"model":%q,"os_version":%q,"push_token":%q}`,
+		token, udid, name, model, osVersion, pushToken)
+	req := httptest.NewRequest(http.MethodPost, "/api/mdm/enroll", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	HandleEnroll(rec, req)
+	if rec.Code != http.StatusCreated {
+		return rec.Code, rec.Body.String(), ""
+	}
+	var response struct {
+		Data struct {
+			ID                   string `json:"id"`
+			EnrollmentGeneration string `json:"enrollment_generation"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		return rec.Code, fmt.Sprintf("decode enrollment response: %v", err), ""
+	}
+	return rec.Code, response.Data.ID, response.Data.EnrollmentGeneration
+}
+
 func performIntegrationEnrollment(t *testing.T, token, udid, name, model, osVersion, pushToken string) (int, string) {
 	t.Helper()
 	body := fmt.Sprintf(`{"token":%q,"udid":%q,"platform":"android","name":%q,"model":%q,"os_version":%q,"push_token":%q}`,
@@ -497,4 +520,92 @@ func performIntegrationEnrollment(t *testing.T, token, udid, name, model, osVers
 		return rec.Code, fmt.Sprintf("decode enrollment response: %v", err)
 	}
 	return rec.Code, response.Data.ID
+}
+
+func TestEnrollPostgresRotatesMediaEnrollmentGeneration(t *testing.T) {
+	dsn := os.Getenv("VIDI_TEST_POSTGRES_URL")
+	if dsn == "" {
+		t.Skip("VIDI_TEST_POSTGRES_URL is not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect to test PostgreSQL: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	createEnrollmentIntegrationSchema(t, ctx, pool)
+
+	oldPool := db.Pool
+	db.Pool = pool
+	t.Setenv("SECRET_KEY", "integration-secret")
+	t.Cleanup(func() { db.Pool = oldPool })
+
+	teacherID := uuid.New()
+	studentID := uuid.New()
+	insertEnrollmentIntegrationUser(t, ctx, pool, teacherID, nil)
+	insertEnrollmentIntegrationUser(t, ctx, pool, studentID, &teacherID)
+
+	deviceID := uuid.New()
+	insertEnrollmentIntegrationDevice(t, ctx, pool, enrollmentDeviceFixture{
+		id:         deviceID,
+		studentID:  studentID,
+		udid:       "rotate-generation-udid",
+		status:     "removed",
+		enrolledAt: time.Now().UTC(),
+	})
+	var generationBefore uuid.UUID
+	if err := pool.QueryRow(ctx,
+		"SELECT media_enrollment_generation FROM devices WHERE id = $1", deviceID,
+	).Scan(&generationBefore); err != nil {
+		t.Fatalf("read generation before reactivation: %v", err)
+	}
+	if generationBefore == uuid.Nil {
+		t.Fatal("device row must have a server-generated media enrollment generation")
+	}
+
+	reactivateTokenID := uuid.New()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO enrollment_tokens (id, token, student_id, expires_at)
+		 VALUES ($1, $2, $3, $4)`,
+		reactivateTokenID, "rotate-generation-token", studentID, time.Now().UTC().Add(time.Hour),
+	); err != nil {
+		t.Fatalf("insert reactivation token: %v", err)
+	}
+	status, _, responseGeneration := performIntegrationEnrollmentResponse(
+		t, "rotate-generation-token", "rotate-generation-udid", "", "", "", "",
+	)
+	if status != http.StatusCreated || responseGeneration == "" {
+		t.Fatalf("reactivation = %d generation=%q", status, responseGeneration)
+	}
+	if responseGeneration == generationBefore.String() {
+		t.Fatal("reactivation must rotate the media enrollment generation")
+	}
+	var generationAfter uuid.UUID
+	if err := pool.QueryRow(ctx,
+		"SELECT media_enrollment_generation FROM devices WHERE id = $1", deviceID,
+	).Scan(&generationAfter); err != nil {
+		t.Fatalf("read generation after reactivation: %v", err)
+	}
+	if generationAfter.String() != responseGeneration {
+		t.Fatalf("response generation %q does not match stored %q", responseGeneration, generationAfter)
+	}
+
+	// A fresh enrollment receives its own distinct generation.
+	freshTokenID := uuid.New()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO enrollment_tokens (id, token, student_id, expires_at)
+		 VALUES ($1, $2, $3, $4)`,
+		freshTokenID, "fresh-generation-token", studentID, time.Now().UTC().Add(time.Hour),
+	); err != nil {
+		t.Fatalf("insert fresh token: %v", err)
+	}
+	status, _, freshGeneration := performIntegrationEnrollmentResponse(
+		t, "fresh-generation-token", "fresh-generation-udid", "", "", "", "",
+	)
+	if status != http.StatusCreated || freshGeneration == "" {
+		t.Fatalf("fresh enrollment = %d generation=%q", status, freshGeneration)
+	}
+	if freshGeneration == responseGeneration {
+		t.Fatal("fresh enrollment must not reuse another device generation")
+	}
 }

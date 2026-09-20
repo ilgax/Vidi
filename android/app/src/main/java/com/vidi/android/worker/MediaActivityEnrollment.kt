@@ -20,7 +20,7 @@ internal interface MediaActivityEnrollmentSource {
 internal class DeviceStoreEnrollmentSource(
     private val deviceStore: DeviceStore,
 ) : MediaActivityEnrollmentSource {
-    override suspend fun current(): EnrollmentIdentity? = deviceStore.ensureEnrollmentIdentity()
+    override suspend fun current(): EnrollmentIdentity? = deviceStore.enrollmentIdentity()
 
     override val active: Flow<Boolean> =
         deviceStore.deviceIdFlow.map { !it.isNullOrEmpty() }

@@ -17,43 +17,58 @@ import org.junit.Test
 
 class DeviceStoreEnrollmentIdentityTest {
     @Test
-    fun `enrollment creates a fresh generation and clears with identity`() = runBlocking {
-        val backingStore = EnrollmentPreferencesDataStore()
-        val store = DeviceStore(backingStore)
+    fun `enrollment persists the server generation and clear removes it`() = runBlocking {
+        val store = DeviceStore(EnrollmentPreferencesDataStore())
 
-        store.saveDeviceData("token-A")
-        val first = store.ensureEnrollmentIdentity()
-        assertNotNull(first)
-        assertEquals("token-A", first!!.token)
+        store.saveDeviceData("token-A", "generation-A")
+        val identity = store.enrollmentIdentity()
+        assertNotNull(identity)
+        assertEquals("token-A", identity!!.token)
+        assertEquals("generation-A", identity.generation)
 
-        // Re-enrollment always gets a distinct generation, even for the same
-        // signed token payload.
-        store.saveDeviceData("token-A")
-        val second = store.ensureEnrollmentIdentity()
-        assertNotNull(second)
-        assertNotEquals(first.generation, second!!.generation)
+        // Re-enrollment with the same signed token payload rotates the server
+        // generation.
+        store.saveDeviceData("token-A", "generation-B")
+        val rotated = store.enrollmentIdentity()
+        assertNotNull(rotated)
+        assertEquals("generation-B", rotated!!.generation)
+        assertNotEquals(identity.generation, rotated.generation)
 
         store.clear()
-        assertNull(store.ensureEnrollmentIdentity())
+        assertNull(store.enrollmentIdentity())
+    }
+
+    @Test
+    fun `missing server generation disables the media identity`() = runBlocking {
+        val store = DeviceStore(EnrollmentPreferencesDataStore())
+
+        store.saveDeviceData("legacy-token", null)
+
+        assertNull(store.enrollmentIdentity())
         assertNull(store.enrollmentIdentityFlow.first())
     }
 
     @Test
-    fun `legacy enrolled device lazily receives one stable generation`() = runBlocking {
-        val backingStore = EnrollmentPreferencesDataStore()
-        val store = DeviceStore(backingStore)
-        store.saveDeviceData("legacy-token")
-        backingStore.updateData { prefs ->
-            val mutable = prefs.toMutablePreferences()
-            mutable.remove(DeviceStore.ENROLLMENT_GENERATION)
-            mutable
-        }
+    fun `heartbeat-learned generation binds an existing enrollment`() = runBlocking {
+        val store = DeviceStore(EnrollmentPreferencesDataStore())
+        store.saveDeviceData("existing-token", null)
+        assertNull(store.enrollmentIdentity())
 
-        val first = store.ensureEnrollmentIdentity()
-        val second = store.ensureEnrollmentIdentity()
+        store.saveEnrollmentGeneration("learned-generation")
 
-        assertNotNull(first)
-        assertEquals(first, second)
+        val identity = store.enrollmentIdentity()
+        assertNotNull(identity)
+        assertEquals("existing-token", identity!!.token)
+        assertEquals("learned-generation", identity.generation)
+    }
+
+    @Test
+    fun `learned generation is ignored without a device token`() = runBlocking {
+        val store = DeviceStore(EnrollmentPreferencesDataStore())
+
+        store.saveEnrollmentGeneration("orphan-generation")
+
+        assertNull(store.enrollmentIdentity())
     }
 }
 

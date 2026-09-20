@@ -9,6 +9,14 @@ const val MEDIA_ACTIVITY_MIN_PLAYING_MS = 10_000L
 /** Crash-safety checkpoint cadence while at least one session is PLAYING. */
 const val MEDIA_ACTIVITY_CHECKPOINT_INTERVAL_MS = 30_000L
 
+/**
+ * A continuously PLAYING segment is rolled into a new internal interval at
+ * this boundary. This keeps uploads flowing during very long sessions and
+ * bounds every interval well below any defensive server cap. It never creates
+ * a new logical activity.
+ */
+const val MEDIA_ACTIVITY_MAX_INTERVAL_SEGMENT_MS = 60L * 60L * 1000L
+
 const val MEDIA_ACTIVITY_MAX_TEXT_CODE_POINTS = 256
 
 /**
@@ -29,6 +37,16 @@ data class MediaActivityIntervalRecord(
     // Per-interval acknowledgement: a batch may persist a subset of a logical
     // activity's intervals, so only acknowledged intervals may be discarded.
     val uploaded: Boolean = false,
+    // Interval-scoped upload quarantine for an unexplained permanent failure.
+    // The merge identity and later intervals are never poisoned.
+    val upload_quarantined: Boolean = false,
+    // Monotonic coordinate used to project this interval onto the trusted
+    // server-time anchor. Null for legacy records only.
+    val started_elapsed_ms: Long? = null,
+    // True once started_at_ms/ended_at_ms are projected from a trusted anchor
+    // (or finalized best-effort after reboot). Untrusted intervals never
+    // upload.
+    val wall_trusted: Boolean = false,
 )
 
 @Serializable
@@ -44,9 +62,6 @@ data class MediaActivityRecord(
     val last_ended_at_ms: Long,
     val observed_playing_ms: Long,
     val intervals: List<MediaActivityIntervalRecord> = emptyList(),
-    // Persistently rejected by a batch-level failure: retained locally (never
-    // silently deleted) but excluded from upload so it cannot block later data.
-    val quarantined: Boolean = false,
 )
 
 @Serializable
@@ -62,6 +77,8 @@ data class MediaSessionCheckpoint(
     val creator: String? = null,
     val subtitle: String? = null,
     val media_duration_ms: Long? = null,
+    val started_elapsed_ms: Long? = null,
+    val wall_trusted: Boolean = false,
 )
 
 @Serializable
@@ -69,11 +86,8 @@ data class MediaActivityStoreState(
     val activities: List<MediaActivityRecord> = emptyList(),
     val merge_tail_activity_id: String? = null,
     val active_sessions: List<MediaSessionCheckpoint> = emptyList(),
-    // Enrollment generation that produced this outbox; null on empty state.
+    // Server-generated enrollment generation that produced this outbox.
     val enrollment_generation: String? = null,
-    // Stable monotonic-to-wall projection so process recreation cannot
-    // manufacture or remove time across wall-clock corrections.
-    val timebase: MediaTimebaseState? = null,
 )
 
 data class MediaMetadataFields(
@@ -95,19 +109,28 @@ private data class MediaSessionRuntime(
     var activityId: String? = null,
     var intervalId: String? = null,
     var intervalStartedAtMs: Long? = null,
+    var intervalStartedElapsedMs: Long? = null,
+    var intervalWallTrusted: Boolean = true,
     var intervalPlayedMs: Long = 0L,
     var elapsedAnchorMs: Long? = null,
 )
 
 /**
- * Pure MediaSession playback accounting. Only STATE_PLAYING wall-clock time is
- * counted (via monotonic elapsed-time deltas), and logical activities merge by
- * package + exact trimmed title across the device-wide merge tail.
+ * Pure MediaSession playback accounting. Only STATE_PLAYING time is counted
+ * via monotonic elapsed deltas; logical activities merge by package + exact
+ * trimmed title across the device-wide merge tail.
+ *
+ * Interval wall timestamps are supplied by the runtime already projected onto
+ * the trusted server-time anchor (or provisionally while no anchor exists).
+ * The machine additionally tracks each interval's monotonic coordinate so the
+ * runtime can re-project all intervals consistently when a trusted anchor
+ * arrives, without the device wall clock ever affecting duration or overlap.
  */
 class MediaActivityStateMachine(
     initialState: MediaActivityStoreState = MediaActivityStoreState(),
     private val thresholdMs: Long = MEDIA_ACTIVITY_MIN_PLAYING_MS,
     private val localRetentionMs: Long = MEDIA_ACTIVITY_LOCAL_RETENTION_MS,
+    private val segmentMs: Long = MEDIA_ACTIVITY_MAX_INTERVAL_SEGMENT_MS,
     private val idFactory: () -> String = { UUID.randomUUID().toString() },
     private val debugLog: (String) -> Unit = {},
 ) {
@@ -138,7 +161,7 @@ class MediaActivityStateMachine(
         for (checkpoint in persistedCheckpoints) {
             val played = checkpoint.played_ms.coerceAtLeast(0L)
             val startedAt = checkpoint.started_at_ms
-            val endedAt = (startedAt + played).let { if (it <= startedAt) startedAt + 1 else it }
+            val endedAt = startedAt + maxOf(played, 1L)
             val activity = activities[checkpoint.client_activity_id] ?: MediaActivityRecord(
                 client_activity_id = checkpoint.client_activity_id,
                 package_name = checkpoint.package_name,
@@ -158,6 +181,8 @@ class MediaActivityStateMachine(
                     ended_at_ms = endedAt,
                     played_ms = played,
                     end_reason = "checkpoint_recovered",
+                    started_elapsed_ms = checkpoint.started_elapsed_ms,
+                    wall_trusted = checkpoint.wall_trusted,
                 )
             )
             recovered += checkpoint.client_activity_id
@@ -175,11 +200,12 @@ class MediaActivityStateMachine(
         playing: Boolean,
         nowElapsedMs: Long,
         nowWallMs: Long,
+        wallTrusted: Boolean = true,
     ) {
         val existing = sessions[sessionKey]
         if (existing != null) {
-            onMetadataChanged(sessionKey, metadata, nowElapsedMs, nowWallMs)
-            onPlaybackChanged(sessionKey, playing, "session_updated", nowElapsedMs, nowWallMs)
+            onMetadataChanged(sessionKey, metadata, nowElapsedMs, nowWallMs, wallTrusted)
+            onPlaybackChanged(sessionKey, playing, "session_updated", nowElapsedMs, nowWallMs, wallTrusted)
             return
         }
         val session = MediaSessionRuntime(
@@ -192,7 +218,7 @@ class MediaActivityStateMachine(
             durationMs = metadata.durationMs,
         )
         sessions[sessionKey] = session
-        if (playing) startPlayback(session, nowElapsedMs, nowWallMs)
+        if (playing) startPlayback(session, nowElapsedMs, nowWallMs, wallTrusted)
     }
 
     fun onPlaybackChanged(
@@ -201,13 +227,14 @@ class MediaActivityStateMachine(
         endReason: String,
         nowElapsedMs: Long,
         nowWallMs: Long,
+        wallTrusted: Boolean = true,
     ) {
         val session = sessions[sessionKey] ?: return
         if (playing) {
             if (session.playing) {
                 session.accumulate(nowElapsedMs)
             } else {
-                startPlayback(session, nowElapsedMs, nowWallMs)
+                startPlayback(session, nowElapsedMs, nowWallMs, wallTrusted)
             }
             return
         }
@@ -221,6 +248,7 @@ class MediaActivityStateMachine(
         metadata: MediaMetadataFields,
         nowElapsedMs: Long,
         nowWallMs: Long,
+        wallTrusted: Boolean = true,
     ) {
         val session = sessions[sessionKey] ?: return
         val incomingTitle = metadata.title
@@ -235,7 +263,7 @@ class MediaActivityStateMachine(
             closeInterval(session, "metadata_changed", nowElapsedMs)
             session.title = incomingTitle
             session.applyMetadataFields(metadata)
-            startPlayback(session, nowElapsedMs, nowWallMs)
+            startPlayback(session, nowElapsedMs, nowWallMs, wallTrusted)
             return
         }
         if (incomingTitle != null) session.title = incomingTitle
@@ -251,6 +279,7 @@ class MediaActivityStateMachine(
         sessionKey: String,
         nowElapsedMs: Long,
         nowWallMs: Long,
+        wallTrusted: Boolean = true,
     ) {
         val session = sessions.remove(sessionKey) ?: return
         if (session.playing) {
@@ -258,9 +287,11 @@ class MediaActivityStateMachine(
         }
     }
 
-    fun checkpoint(nowElapsedMs: Long, nowWallMs: Long) {
+    fun checkpoint(nowElapsedMs: Long, nowWallMs: Long, wallTrusted: Boolean = true) {
         for (session in sessions.values) {
-            if (session.playing) session.accumulate(nowElapsedMs)
+            if (!session.playing) continue
+            session.accumulate(nowElapsedMs)
+            rollActiveSegments(session, nowElapsedMs)
         }
         pruneExpired(nowWallMs)
     }
@@ -286,14 +317,64 @@ class MediaActivityStateMachine(
         return changed
     }
 
-    fun quarantineActivities(activityIds: Collection<String>) {
-        if (activityIds.isEmpty()) return
-        val ids = activityIds.toHashSet()
-        for (id in ids) {
-            val current = activities[id] ?: continue
-            if (!current.quarantined) {
-                activities[id] = current.copy(quarantined = true)
-                debugLog("quarantined activity=$id")
+    /**
+     * Re-projects every interval and open session onto a trusted UTC anchor.
+     * [project] returns null for elapsed coordinates that cannot be projected
+     * (for example a previous boot). Orphaned provisional intervals are then
+     * shifted back so no poisoned future timestamp survives, preserving exact
+     * durations and relative order.
+     */
+    fun reprojectIntervals(project: (Long) -> Long?, trustedNowMs: Long?): Boolean {
+        var changed = false
+        for ((activityId, activity) in activities) {
+            var activityChanged = false
+            val updated = activity.intervals.map { interval ->
+                val elapsed = interval.started_elapsed_ms ?: return@map interval
+                val projected = project(elapsed) ?: return@map interval
+                val candidate = interval.copy(
+                    started_at_ms = projected,
+                    ended_at_ms = projected + maxOf(interval.played_ms, 1L),
+                    wall_trusted = true,
+                )
+                if (candidate != interval) activityChanged = true
+                candidate
+            }
+            if (activityChanged) {
+                activities[activityId] = activity.recomputeFromIntervals(updated)
+                changed = true
+            }
+        }
+        for (session in sessions.values) {
+            val elapsed = session.intervalStartedElapsedMs ?: continue
+            val projected = project(elapsed) ?: continue
+            if (session.intervalStartedAtMs != projected || !session.intervalWallTrusted) {
+                session.intervalStartedAtMs = projected
+                session.intervalWallTrusted = true
+                changed = true
+            }
+        }
+        if (trustedNowMs != null && finalizeOrphanedIntervals(trustedNowMs)) {
+            changed = true
+        }
+        return changed
+    }
+
+    fun quarantineIntervals(clientIntervalIds: Collection<String>) {
+        if (clientIntervalIds.isEmpty()) return
+        val ids = clientIntervalIds.toHashSet()
+        for ((activityId, activity) in activities) {
+            var changed = false
+            val updated = activity.intervals.map { interval ->
+                if (!interval.upload_quarantined && interval.client_interval_id in ids) {
+                    changed = true
+                    interval.copy(upload_quarantined = true)
+                } else {
+                    interval
+                }
+            }
+            if (changed) {
+                activities[activityId] = activity.copy(intervals = updated)
+                debugLog("quarantined intervals activity=$activityId count=${ids.size}")
             }
         }
     }
@@ -343,14 +424,7 @@ class MediaActivityStateMachine(
         for ((activityId, activity) in activities) {
             val remaining = activity.intervals.filterNot { it.client_interval_id in rejected }
             if (remaining.size == activity.intervals.size) continue
-            activities[activityId] = activity.copy(
-                intervals = remaining,
-                observed_playing_ms = remaining.sumOf { it.played_ms },
-                first_started_at_ms = remaining.minOfOrNull { it.started_at_ms }
-                    ?: activity.first_started_at_ms,
-                last_ended_at_ms = remaining.maxOfOrNull { it.ended_at_ms }
-                    ?: activity.last_ended_at_ms,
-            )
+            activities[activityId] = activity.recomputeFromIntervals(remaining)
             changed = true
         }
         if (changed) pruneActivities()
@@ -388,22 +462,59 @@ class MediaActivityStateMachine(
                     creator = session.creator,
                     subtitle = session.subtitle,
                     media_duration_ms = session.durationMs,
+                    started_elapsed_ms = session.intervalStartedElapsedMs,
+                    wall_trusted = session.intervalWallTrusted,
                 )
             },
     )
 
     fun activity(activityId: String): MediaActivityRecord? = activities[activityId]
 
+    /**
+     * Rolls an uninterrupted PLAYING session into bounded internal intervals at
+     * [segmentMs] boundaries. The logical activity, title and package are
+     * unchanged, segments are contiguous (no gap), and total duration is
+     * exact. Rollover also makes ongoing playback uploadable without a pause.
+     */
+    private fun rollActiveSegments(session: MediaSessionRuntime, nowElapsedMs: Long) {
+        while (session.playing && session.intervalPlayedMs >= segmentMs) {
+            val activityId = session.activityId ?: return
+            val intervalId = session.intervalId ?: return
+            val startedAt = session.intervalStartedAtMs ?: return
+            val startedElapsed = session.intervalStartedElapsedMs ?: return
+            val current = activities[activityId] ?: return
+            activities[activityId] = current.withInterval(
+                MediaActivityIntervalRecord(
+                    client_interval_id = intervalId,
+                    started_at_ms = startedAt,
+                    ended_at_ms = startedAt + segmentMs,
+                    played_ms = segmentMs,
+                    end_reason = "segment_rollover",
+                    started_elapsed_ms = startedElapsed,
+                    wall_trusted = session.intervalWallTrusted,
+                )
+            )
+            session.intervalId = idFactory()
+            session.intervalStartedAtMs = startedAt + segmentMs
+            session.intervalStartedElapsedMs = startedElapsed + segmentMs
+            session.intervalPlayedMs -= segmentMs
+            debugLog("segment rollover activity=$activityId elapsed=$nowElapsedMs")
+        }
+    }
+
     private fun startPlayback(
         session: MediaSessionRuntime,
         nowElapsedMs: Long,
         nowWallMs: Long,
+        wallTrusted: Boolean,
     ) {
         session.playing = true
         session.elapsedAnchorMs = nowElapsedMs
         session.intervalPlayedMs = 0L
         session.intervalId = idFactory()
         session.intervalStartedAtMs = nowWallMs
+        session.intervalStartedElapsedMs = nowElapsedMs
+        session.intervalWallTrusted = wallTrusted
         val effectiveTitle = session.title
         val tail = mergeTailId?.let(activities::get)
         val merges = tail != null &&
@@ -458,16 +569,18 @@ class MediaActivityStateMachine(
         val activityId = session.activityId
         val intervalId = session.intervalId
         val startedAt = session.intervalStartedAtMs
+        val startedElapsed = session.intervalStartedElapsedMs
+        val wallTrusted = session.intervalWallTrusted
         val played = session.intervalPlayedMs
         session.elapsedAnchorMs = null
         session.intervalId = null
         session.intervalStartedAtMs = null
+        session.intervalStartedElapsedMs = null
+        session.intervalWallTrusted = true
         session.intervalPlayedMs = 0L
         if (activityId == null || intervalId == null || startedAt == null) return
         val current = activities[activityId] ?: return
-        // The effective span always matches the monotonic PLAYING duration, so
-        // a wall-clock jump can never add or remove reported Media Time while
-        // the interval still clips correctly against wall-clock ranges.
+        // The effective span always matches the monotonic PLAYING duration.
         val endedAt = startedAt + maxOf(played, 1L)
         activities[activityId] = current.withInterval(
             MediaActivityIntervalRecord(
@@ -476,9 +589,38 @@ class MediaActivityStateMachine(
                 ended_at_ms = endedAt,
                 played_ms = played,
                 end_reason = reason,
+                started_elapsed_ms = startedElapsed,
+                wall_trusted = wallTrusted,
             )
         )
         debugLog("interval closed activity=$activityId played=${played}ms reason=$reason")
+    }
+
+    private fun finalizeOrphanedIntervals(trustedNowMs: Long): Boolean {
+        var changed = false
+        for ((activityId, activity) in activities) {
+            val orphaned = activity.intervals.filter {
+                it.started_elapsed_ms != null && !it.wall_trusted
+            }
+            if (orphaned.isEmpty()) continue
+            val maxEnd = orphaned.maxOf { it.ended_at_ms }
+            val shift = maxOf(0L, maxEnd - trustedNowMs)
+            val updated = activity.intervals.map { interval ->
+                if (interval.started_elapsed_ms != null && !interval.wall_trusted) {
+                    interval.copy(
+                        started_at_ms = interval.started_at_ms - shift,
+                        ended_at_ms = interval.ended_at_ms - shift,
+                        wall_trusted = true,
+                    )
+                } else {
+                    interval
+                }
+            }
+            activities[activityId] = activity.recomputeFromIntervals(updated)
+            changed = true
+            debugLog("finalized orphaned intervals activity=$activityId shift=${shift}ms")
+        }
+        return changed
     }
 
     private fun applyMetadataToActivity(session: MediaSessionRuntime) {
@@ -494,22 +636,22 @@ class MediaActivityStateMachine(
 
     /**
      * A different logical item becoming the merge tail finalizes earlier
-     * sub-threshold or already-acked records: neither can ever merge again.
+     * sub-threshold or fully acknowledged records: neither can ever merge
+     * again. Quarantined material is retained for diagnostics until the normal
+     * retention horizon.
      */
     private fun pruneActivities(nowWallMs: Long = Long.MAX_VALUE) {
         val openActivityIds = sessions.values
             .filter { it.playing }
             .mapNotNull { it.activityId }
             .toSet()
-        // Unsynced valid telemetry is never discarded by a count limit: only
-        // sub-threshold records, fully acknowledged records that can no longer
-        // merge (non-tail), and data past the normal activity retention leave.
         val removable = activities.values.filter { activity ->
             activity.client_activity_id != mergeTailId &&
                 activity.client_activity_id !in openActivityIds &&
                 (
                     activity.observed_playing_ms < thresholdMs ||
-                        activity.intervals.all { it.uploaded } ||
+                        (activity.intervals.isNotEmpty() &&
+                            activity.intervals.all { it.uploaded }) ||
                         (nowWallMs != Long.MAX_VALUE &&
                             activity.last_ended_at_ms < nowWallMs - localRetentionMs)
                     )
@@ -521,9 +663,8 @@ class MediaActivityStateMachine(
     }
 
     private fun MediaActivityRecord.isUploadable(): Boolean =
-        !quarantined &&
-            observed_playing_ms >= thresholdMs &&
-            intervals.any { !it.uploaded }
+        observed_playing_ms >= thresholdMs &&
+            intervals.any { !it.uploaded && !it.upload_quarantined && it.wall_trusted }
 
     private fun MediaActivityRecord.recomputeFromIntervals(
         retained: List<MediaActivityIntervalRecord>,

@@ -12,7 +12,7 @@ import com.vidi.android.data.api.MediaActivityIngestResult
 /**
  * Uploads finalized logical media activities in bounded batches, acknowledging
  * individual intervals. Each request is explicitly authenticated with the
- * enrollment token captured with the batch and is aborted if enrollment changed
+ * captured enrollment token and generation and is aborted if either changed
  * before sending, so retries are idempotent and no unsent interval is ever
  * discarded by the client.
  */
@@ -50,7 +50,11 @@ class MediaActivityUploadWorker(
             activities = confirmed.chunks.map { it.activity.toWireBody(it.intervals) },
         )
         val response = try {
-            ApiClient.api.submitMediaActivities(confirmed.enrollment.token, body)
+            ApiClient.api.submitMediaActivities(
+                confirmed.enrollment.token,
+                confirmed.enrollment.generation,
+                body,
+            )
         } catch (exception: Exception) {
             Log.w("MediaActivity", "batch upload failed", exception)
             return Result.retry()
@@ -78,8 +82,17 @@ class MediaActivityUploadWorker(
                 Result.success()
             }
 
+            409 -> {
+                // Core rotated the enrollment generation: this batch belongs to a
+                // closed enrollment. Never retry it under the current identity.
+                Log.w("MediaActivity", "enrollment generation closed; batch abandoned")
+                Result.success()
+            }
+
             400, 413, 422 -> {
-                val activityIds = confirmed.chunks.map { it.activity.client_activity_id }
+                val intervalIds = confirmed.chunks.flatMap { chunk ->
+                    chunk.intervals.map { it.client_interval_id }
+                }
                 when (
                     MediaActivityUploadFailurePolicy.decide(
                         response.code(),
@@ -95,7 +108,7 @@ class MediaActivityUploadWorker(
                             MediaActivityUploadFailurePolicy.halveIntervalLimit(intervalLimit)
                         Log.w(
                             "MediaActivity",
-                            "batch rejected status=${response.code()}; retrying smaller batch=$nextBatchLimit intervals=$nextIntervalLimit",
+                            "batch rejected status=${response.code()}; isolating smaller batch=$nextBatchLimit intervals=$nextIntervalLimit",
                         )
                         MediaActivityUploadScheduler.enqueue(
                             applicationContext,
@@ -108,14 +121,14 @@ class MediaActivityUploadWorker(
                     }
 
                     MediaActivityUploadFailureDecision.QUARANTINE_AND_CONTINUE -> {
-                        // Never delete valid telemetry for an unexplained
-                        // batch-level failure. Preserve it locally and let later
-                        // activity upload normally.
+                        // Minimum unit still fails: quarantine only these
+                        // intervals, never the merge identity, and let later
+                        // playback on the same package/title upload normally.
                         Log.w(
                             "MediaActivity",
-                            "batch quarantined status=${response.code()} activities=${activityIds.size}",
+                            "batch quarantined status=${response.code()} intervals=${intervalIds.size}",
                         )
-                        runtime.quarantineActivities(activityIds)
+                        runtime.quarantineIntervals(intervalIds)
                         if (runtime.hasPendingUploads()) {
                             MediaActivityUploadScheduler.enqueue(
                                 applicationContext,

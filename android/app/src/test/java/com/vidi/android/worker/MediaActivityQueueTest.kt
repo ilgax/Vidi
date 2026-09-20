@@ -2,6 +2,7 @@ package com.vidi.android.worker
 
 import com.vidi.android.data.local.EnrollmentIdentity
 import com.vidi.android.data.local.MediaActivityPersistence
+import java.time.Instant
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
@@ -37,6 +38,20 @@ class MediaActivityQueueTest {
         override val active = state.map { it != null }
     }
 
+    private inner class FakeTrustedAnchorSource(
+        private val clock: Clock,
+        var enabled: Boolean = true,
+        var serverTimeMs: Long? = null,
+    ) : MediaTrustedAnchorSource {
+        override suspend fun current(): TrustedPolicyClock.Anchor? {
+            if (!enabled) return null
+            return TrustedPolicyClock.Anchor(
+                serverTime = Instant.ofEpochMilli(serverTimeMs ?: clock.wall),
+                elapsedRealtimeMillis = clock.elapsed,
+            )
+        }
+    }
+
     private class Clock(var elapsed: Long = 0L, var wall: Long = WALL) {
         fun advance(ms: Long) {
             elapsed += ms
@@ -50,11 +65,13 @@ class MediaActivityQueueTest {
         source: MediaActivityEnrollmentSource = StaticEnrollmentSource(
             EnrollmentIdentity("token-A", "generation-A"),
         ),
+        trustedSource: MediaTrustedAnchorSource? = null,
     ) = MediaActivityRuntime(
         persistence,
         { clock.elapsed },
         { clock.wall },
         enrollmentSource = source,
+        trustedAnchorSource = trustedSource ?: FakeTrustedAnchorSource(clock),
     )
 
     private suspend fun recordPlaying(
@@ -123,38 +140,78 @@ class MediaActivityQueueTest {
     }
 
     @Test
-    fun `rejected intervals are removed and cannot block later activity`() = runBlocking {
+    fun `explicit rejected interval removes only that interval`() = runBlocking {
+        val persistence = FakePersistence()
+        val clock = Clock()
+        val runtime = runtime(persistence, clock)
+        recordPlaying(runtime, "s1", "com.spotify.music", "Usseewa", 6_000, clock)
+        clock.advance(1_000)
+        recordPlaying(runtime, "s2", "com.spotify.music", "Usseewa", 6_000, clock)
+        val activity = runtime.pendingUploads(10).single()
+        val rejected = activity.intervals.first().client_interval_id
+        val retained = activity.intervals.last().client_interval_id
+
+        runtime.removeIntervals(listOf(rejected))
+
+        val updated = persistence.state.activities.single()
+        assertEquals(1, updated.intervals.size)
+        assertEquals(retained, updated.intervals.single().client_interval_id)
+        assertEquals(6_000L, updated.observed_playing_ms)
+    }
+
+    @Test
+    fun `explicit rejected activity removes only that logical activity`() = runBlocking {
         val persistence = FakePersistence()
         val clock = Clock()
         val runtime = runtime(persistence, clock)
         recordPlaying(runtime, "s1", "com.spotify.music", "Usseewa", 12_000, clock)
-        val intervalId = runtime.pendingUploads(10).single().intervals.single().client_interval_id
+        recordPlaying(runtime, "s2", "com.google.android.youtube", "Video A", 12_000, clock)
+        val spotify = runtime.pendingUploads(10).single { it.package_name == "com.spotify.music" }
 
-        runtime.removeIntervals(listOf(intervalId))
+        runtime.removeActivities(listOf(spotify.client_activity_id))
 
-        assertTrue(runtime.pendingUploads(10).isEmpty())
-        assertTrue(persistence.state.activities.single().intervals.isEmpty())
+        val pending = runtime.pendingUploads(10)
+        assertEquals(1, pending.size)
+        assertEquals("com.google.android.youtube", pending.single().package_name)
     }
 
     @Test
-    fun `quarantined activity is preserved but cannot block later activity`() = runBlocking {
+    fun `quarantined interval does not poison later same-title playback`() = runBlocking {
         val persistence = FakePersistence()
         val clock = Clock()
         val runtime = runtime(persistence, clock)
-        recordPlaying(runtime, "s1", "com.spotify.music", "Bad Batch", 12_000, clock)
-        val quarantined = runtime.pendingUploads(10).single()
-        runtime.quarantineActivities(listOf(quarantined.client_activity_id))
+        recordPlaying(runtime, "s1", "com.spotify.music", "Track A", 12_000, clock)
+        val activity = runtime.pendingUploads(10).single()
+        val failingIntervalId = activity.intervals.single().client_interval_id
 
-        recordPlaying(runtime, "s2", "com.google.android.youtube", "Video A", 12_000, clock)
-        val pending = runtime.pendingUploads(10)
-        assertEquals(listOf("Video A"), pending.map { it.title })
-        assertTrue(
-            persistence.state.activities.any {
-                it.client_activity_id == quarantined.client_activity_id &&
-                    it.quarantined &&
-                    it.intervals.isNotEmpty()
-            },
+        runtime.quarantineIntervals(listOf(failingIntervalId))
+        assertTrue(runtime.pendingUploads(10).isEmpty())
+        // The quarantined material is retained for diagnostics.
+        assertTrue(persistence.state.activities.single().intervals.single().upload_quarantined)
+
+        // Continues on the same package/title merge identity.
+        recordPlaying(runtime, "s2", "com.spotify.music", "Track A", 12_000, clock)
+
+        val pending = runtime.pendingUploads(10).single()
+        assertEquals(activity.client_activity_id, pending.client_activity_id)
+        assertEquals(
+            1,
+            pending.intervals.count { !it.upload_quarantined && !it.uploaded },
         )
+    }
+
+    @Test
+    fun `valid activity is not quarantined by a sibling failure`() = runBlocking {
+        val persistence = FakePersistence()
+        val clock = Clock()
+        val runtime = runtime(persistence, clock)
+        recordPlaying(runtime, "s1", "com.spotify.music", "Failing", 12_000, clock)
+        recordPlaying(runtime, "s2", "com.google.android.youtube", "Good Video", 12_000, clock)
+        val failing = runtime.pendingUploads(10).single { it.title == "Failing" }
+        runtime.quarantineIntervals(failing.intervals.map { it.client_interval_id })
+
+        val pending = runtime.pendingUploads(10)
+        assertEquals(listOf("Good Video"), pending.map { it.title })
     }
 
     @Test
@@ -261,7 +318,6 @@ class MediaActivityQueueTest {
         assertTrue(runtime.pendingUploads(10).isEmpty())
         assertTrue(persistence.state.activities.isEmpty())
 
-        // Media observed while unenrolled must not enter the outbox.
         recordPlaying(runtime, "s2", "com.google.android.youtube", "Unenrolled Video", 12_000, clock)
         runtime.checkpoint()
         assertTrue(persistence.state.activities.isEmpty())
@@ -285,7 +341,7 @@ class MediaActivityQueueTest {
     fun `captured batch is never sent under a later enrollment`() = runBlocking {
         val persistence = FakePersistence()
         val clock = Clock()
-        val source = FakeEnrollmentSource(EnrollmentIdentity("token-A", "generation-A"))
+        val source = FakeEnrollmentSource(EnrollmentIdentity("shared-token", "generation-A"))
         val runtime = runtime(persistence, clock, source)
         recordPlaying(runtime, "s1", "com.spotify.music", "Old Song", 12_000, clock)
 
@@ -295,13 +351,12 @@ class MediaActivityQueueTest {
         assertEquals("generation-A", prepared!!.enrollment.generation)
 
         // Authoritative unenrollment and a fresh enrollment that reuses the
-        // same signed token payload but a new generation.
+        // same signed token payload but a new server generation.
         source.state.value = null
         runtime.clear()
-        source.state.value = EnrollmentIdentity("token-A", "generation-B")
+        source.state.value = EnrollmentIdentity("shared-token", "generation-B")
 
         assertNull(session.confirm(prepared))
-        // B starts clean and uploads its own media normally.
         recordPlaying(runtime, "s2", "com.google.android.youtube", "New Video", 12_000, clock)
         val preparedB = session.prepare(MEDIA_ACTIVITY_UPLOAD_BATCH_SIZE, MEDIA_ACTIVITY_MAX_INTERVALS_PER_REQUEST)
         assertNotNull(preparedB)
@@ -325,7 +380,7 @@ class MediaActivityQueueTest {
     }
 
     @Test
-    fun `fresh enrollment with a reactivated token never inherits old telemetry`() = runBlocking {
+    fun `reactivated enrollment never inherits old telemetry`() = runBlocking {
         val persistence = FakePersistence()
         val clock = Clock()
         val source = FakeEnrollmentSource(EnrollmentIdentity("shared-token", "generation-A"))
@@ -333,8 +388,6 @@ class MediaActivityQueueTest {
         recordPlaying(runtime, "s1", "com.spotify.music", "Old Song", 12_000, clock)
         assertTrue(runtime.pendingUploads(10).isNotEmpty())
 
-        // Re-enrollment can reuse the device row and signed token payload; the
-        // generation still changes, so the outbox must be discarded.
         source.state.value = EnrollmentIdentity("shared-token", "generation-B")
 
         assertTrue(runtime.pendingUploads(10).isEmpty())
@@ -343,6 +396,8 @@ class MediaActivityQueueTest {
         assertEquals("New Song", runtime.pendingUploads(10).single().title)
     }
 
+    // ── Trusted timestamp projection ─────────────────────────────────────
+
     @Test
     fun `sequential same activity across a backward wall correction totals actual playing time`() = runBlocking {
         val persistence = FakePersistence()
@@ -350,45 +405,8 @@ class MediaActivityQueueTest {
         val runtime = runtime(persistence, clock)
         recordPlaying(runtime, "s1", "com.spotify.music", "Usseewa", 10 * 60_000L, clock)
 
-        // Device wall clock is corrected backward five minutes.
-        clock.wall -= 5 * 60_000L
-        recordPlaying(runtime, "s2", "com.spotify.music", "Usseewa", 10 * 60_000L, clock)
-
-        val activity = persistence.state.activities.single()
-        assertEquals(20 * 60_000L, activity.observed_playing_ms)
-        val intervals = activity.intervals.sortedBy { it.started_at_ms }
-        assertEquals(20 * 60_000L, intervals.sumOf { it.played_ms })
-        assertTrue(
-            "sequential intervals must never falsely overlap",
-            intervals[1].started_at_ms >= intervals[0].ended_at_ms,
-        )
-    }
-
-    @Test
-    fun `sequential different apps across a backward wall correction stay disjoint`() = runBlocking {
-        val persistence = FakePersistence()
-        val clock = Clock()
-        val runtime = runtime(persistence, clock)
-        recordPlaying(runtime, "s1", "com.spotify.music", "Track", 10 * 60_000L, clock)
-
-        clock.wall -= 5 * 60_000L
-        recordPlaying(runtime, "s2", "com.google.android.youtube", "Video", 10 * 60_000L, clock)
-
-        val spotify = persistence.state.activities.single { it.package_name == "com.spotify.music" }
-        val youtube = persistence.state.activities.single { it.package_name == "com.google.android.youtube" }
-        assertEquals(10 * 60_000L, spotify.observed_playing_ms)
-        assertEquals(10 * 60_000L, youtube.observed_playing_ms)
-        assertTrue(youtube.first_started_at_ms >= spotify.last_ended_at_ms)
-    }
-
-    @Test
-    fun `forward wall correction between intervals keeps actual playing time`() = runBlocking {
-        val persistence = FakePersistence()
-        val clock = Clock()
-        val runtime = runtime(persistence, clock)
-        recordPlaying(runtime, "s1", "com.spotify.music", "Usseewa", 10 * 60_000L, clock)
-
-        clock.wall += 5 * 60_000L
+        // Device wall clock corrected backward one hour.
+        clock.wall -= 60 * 60_000L
         recordPlaying(runtime, "s2", "com.spotify.music", "Usseewa", 10 * 60_000L, clock)
 
         val activity = persistence.state.activities.single()
@@ -399,7 +417,24 @@ class MediaActivityQueueTest {
     }
 
     @Test
-    fun `concurrent sessions across a wall correction keep their overlap`() = runBlocking {
+    fun `sequential same activity across a forward wall correction totals actual playing time`() = runBlocking {
+        val persistence = FakePersistence()
+        val clock = Clock()
+        val runtime = runtime(persistence, clock)
+        recordPlaying(runtime, "s1", "com.spotify.music", "Usseewa", 10 * 60_000L, clock)
+
+        clock.wall += 60 * 60_000L
+        recordPlaying(runtime, "s2", "com.spotify.music", "Usseewa", 10 * 60_000L, clock)
+
+        val activity = persistence.state.activities.single()
+        assertEquals(20 * 60_000L, activity.observed_playing_ms)
+        val intervals = activity.intervals.sortedBy { it.started_at_ms }
+        assertEquals(20 * 60_000L, intervals.sumOf { it.played_ms })
+        assertTrue(intervals[1].started_at_ms >= intervals[0].ended_at_ms)
+    }
+
+    @Test
+    fun `concurrent sessions across a backward wall correction keep their overlap`() = runBlocking {
         val persistence = FakePersistence()
         val clock = Clock()
         val runtime = runtime(persistence, clock)
@@ -411,7 +446,7 @@ class MediaActivityQueueTest {
             playing = true,
         )
         clock.advance(60_000)
-        clock.wall -= 5 * 60_000L
+        clock.wall -= 60 * 60_000L
         runtime.onSessionAdded(
             "s2",
             "com.google.android.youtube",
@@ -428,21 +463,70 @@ class MediaActivityQueueTest {
         val youtube = persistence.state.activities.single { it.package_name == "com.google.android.youtube" }
         assertEquals(12 * 60_000L, spotify.observed_playing_ms)
         assertEquals(10 * 60_000L, youtube.observed_playing_ms)
-        assertTrue(
-            "concurrent sessions must still overlap",
-            youtube.first_started_at_ms < spotify.last_ended_at_ms,
-        )
+        assertTrue(youtube.first_started_at_ms < spotify.last_ended_at_ms)
     }
 
     @Test
-    fun `process recreation with persisted timebase continues without false overlap`() = runBlocking {
+    fun `concurrent sessions across a forward wall correction keep their overlap`() = runBlocking {
+        val persistence = FakePersistence()
+        val clock = Clock()
+        val runtime = runtime(persistence, clock)
+        runtime.onSessionAdded(
+            "s1",
+            "com.spotify.music",
+            "Spotify",
+            MediaMetadataFields(title = "Track"),
+            playing = true,
+        )
+        clock.advance(60_000)
+        clock.wall += 60 * 60_000L
+        runtime.onSessionAdded(
+            "s2",
+            "com.google.android.youtube",
+            "YouTube",
+            MediaMetadataFields(title = "Video"),
+            playing = true,
+        )
+        clock.advance(10 * 60_000L)
+        runtime.onPlaybackChanged("s2", playing = false, endReason = "paused")
+        clock.advance(60_000)
+        runtime.onPlaybackChanged("s1", playing = false, endReason = "paused")
+
+        val spotify = persistence.state.activities.single { it.package_name == "com.spotify.music" }
+        val youtube = persistence.state.activities.single { it.package_name == "com.google.android.youtube" }
+        assertEquals(12 * 60_000L, spotify.observed_playing_ms)
+        assertEquals(10 * 60_000L, youtube.observed_playing_ms)
+        assertTrue(youtube.first_started_at_ms < spotify.last_ended_at_ms)
+    }
+
+    @Test
+    fun `clock jump forward one day then restored still uploads valid timestamps`() = runBlocking {
+        val persistence = FakePersistence()
+        val clock = Clock()
+        val trueStart = clock.wall
+        val runtime = runtime(persistence, clock)
+        recordPlaying(runtime, "s1", "com.spotify.music", "Usseewa", 12_000, clock)
+
+        // Student sets the clock one day forward, then restores it.
+        clock.wall += 24 * 60 * 60_000L
+        recordPlaying(runtime, "s2", "com.spotify.music", "Usseewa", 12_000, clock)
+        clock.wall -= 24 * 60 * 60_000L
+        recordPlaying(runtime, "s3", "com.spotify.music", "Usseewa", 12_000, clock)
+
+        val pending = runtime.pendingUploads(10).single()
+        assertEquals(36_000L, pending.observed_playing_ms)
+        assertTrue(pending.last_ended_at_ms >= trueStart)
+        assertTrue(pending.last_ended_at_ms <= clock.wall + 1_000)
+    }
+
+    @Test
+    fun `process recreation keeps projected intervals consistent`() = runBlocking {
         val persistence = FakePersistence()
         val clock = Clock()
         val first = runtime(persistence, clock)
         recordPlaying(first, "s1", "com.spotify.music", "Usseewa", 10 * 60_000L, clock)
         clock.wall -= 5 * 60_000L
         first.checkpoint()
-        assertNotNull(persistence.state.timebase)
 
         val second = runtime(persistence, clock)
         recordPlaying(second, "s2", "com.spotify.music", "Usseewa", 10 * 60_000L, clock)
@@ -450,7 +534,79 @@ class MediaActivityQueueTest {
         val activity = persistence.state.activities.single()
         assertEquals(20 * 60_000L, activity.observed_playing_ms)
         val intervals = activity.intervals.sortedBy { it.started_at_ms }
-        assertTrue(intervals[1].started_at_ms >= intervals[0].ended_at_ms)
+        assertTrue(
+            "intervals=$intervals activity=$activity",
+            intervals[1].started_at_ms >= intervals[0].ended_at_ms,
+        )
+    }
+
+    @Test
+    fun `reboot resets elapsed and a fresh anchor finalizes retained duration`() = runBlocking {
+        val persistence = FakePersistence()
+        val clock = Clock()
+        clock.elapsed = 9_000_000L
+        val trusted = FakeTrustedAnchorSource(clock, enabled = false)
+        val runtime = runtime(persistence, clock, trustedSource = trusted)
+        recordPlaying(runtime, "s1", "com.spotify.music", "Usseewa", 12_000, clock)
+        assertTrue(runtime.pendingUploads(10).isEmpty())
+
+        // Reboot: elapsedRealtime restarts and the authenticated heartbeat
+        // supplies a fresh anchor.
+        clock.elapsed = 1_000L
+        clock.wall = 1_700_000_000_000L
+        runtime.updateTrustedAnchor(
+            TrustedPolicyClock.Anchor(
+                serverTime = Instant.ofEpochMilli(clock.wall),
+                elapsedRealtimeMillis = clock.elapsed,
+            ),
+        )
+
+        val pending = runtime.pendingUploads(10).single()
+        assertEquals(12_000L, pending.observed_playing_ms)
+        assertTrue(pending.intervals.all { it.wall_trusted })
+        assertTrue(pending.last_ended_at_ms <= clock.wall)
+    }
+
+    @Test
+    fun `playback before a trusted anchor uploads only after the anchor arrives`() = runBlocking {
+        val persistence = FakePersistence()
+        val clock = Clock()
+        val trusted = FakeTrustedAnchorSource(clock, enabled = false)
+        val runtime = runtime(persistence, clock, trustedSource = trusted)
+        recordPlaying(runtime, "s1", "com.spotify.music", "Usseewa", 12_000, clock)
+
+        assertTrue(runtime.pendingUploads(10).isEmpty())
+        assertTrue(persistence.state.activities.single().intervals.none { it.uploaded })
+
+        runtime.updateTrustedAnchor(
+            TrustedPolicyClock.Anchor(
+                serverTime = Instant.ofEpochMilli(clock.wall),
+                elapsedRealtimeMillis = clock.elapsed,
+            ),
+        )
+
+        val pending = runtime.pendingUploads(10).single()
+        assertEquals(12_000L, pending.observed_playing_ms)
+        val interval = pending.intervals.single()
+        assertTrue(interval.wall_trusted)
+        assertEquals(clock.wall - 12_000L, interval.started_at_ms)
+    }
+
+    @Test
+    fun `wildly incorrect wall clock never changes projected timestamps`() = runBlocking {
+        val persistence = FakePersistence()
+        val clock = Clock()
+        val trueTime = 1_750_000_000_000L
+        clock.wall = 1L
+        val trusted = FakeTrustedAnchorSource(clock, serverTimeMs = trueTime)
+        val runtime = runtime(persistence, clock, trustedSource = trusted)
+        recordPlaying(runtime, "s1", "com.spotify.music", "Usseewa", 12_000, clock)
+
+        val pending = runtime.pendingUploads(10).single()
+        val interval = pending.intervals.single()
+        assertTrue(interval.started_at_ms >= trueTime)
+        assertEquals(trueTime, interval.started_at_ms)
+        assertEquals(12_000L, interval.played_ms)
     }
 
     @Test
@@ -462,7 +618,6 @@ class MediaActivityQueueTest {
         val activity = runtime.pendingUploads(10).single()
         runtime.markUploaded(activity.intervals.map { it.client_interval_id })
 
-        // More than the default activity retention passes with no other media.
         clock.advance(MEDIA_ACTIVITY_LOCAL_RETENTION_MS + 60_000)
         runtime.checkpoint()
 
@@ -471,12 +626,10 @@ class MediaActivityQueueTest {
         assertEquals(0, pruned.intervals.size)
         assertEquals(0L, pruned.observed_playing_ms)
 
-        // A new two-second interval merges into the same identity but cannot upload.
         recordPlaying(runtime, "s2", "com.spotify.music", "Usseewa", 2_000, clock)
         assertTrue(runtime.pendingUploads(10).isEmpty())
         assertEquals(activity.client_activity_id, persistence.state.activities.single().client_activity_id)
 
-        // Eight more retained seconds cross the threshold.
         recordPlaying(runtime, "s3", "com.spotify.music", "Usseewa", 8_000, clock)
         val pending = runtime.pendingUploads(10).single()
         assertEquals(activity.client_activity_id, pending.client_activity_id)
@@ -492,62 +645,44 @@ class MediaActivityQueueTest {
         assertTrue(runtime.pendingUploads(10).isNotEmpty())
 
         clock.advance(MEDIA_ACTIVITY_LOCAL_RETENTION_MS + 60_000)
-        // Inspecting pending work on reconnect prunes expired telemetry even
-        // though no new MediaSession event occurred.
         assertTrue(runtime.pendingUploads(10).isEmpty())
         assertTrue(persistence.state.activities.single().intervals.isEmpty())
     }
 
     @Test
-    fun `continuous playing beyond a day is retained as one logical activity`() = runBlocking {
+    fun `continuous playback rolls into bounded intervals and stays uploadable`() = runBlocking {
         val persistence = FakePersistence()
         val clock = Clock()
         val runtime = runtime(persistence, clock)
-        val twentyFiveHours = 25 * 60 * 60 * 1000L
-        recordPlaying(runtime, "s1", "com.spotify.music", "Long Mix", twentyFiveHours, clock)
+        runtime.onSessionAdded(
+            "s1",
+            "com.spotify.music",
+            "Spotify",
+            MediaMetadataFields(title = "Long Mix"),
+            playing = true,
+        )
+        val total = 25L * 60L * 60L * 1000L
+        val segment = MEDIA_ACTIVITY_MAX_INTERVAL_SEGMENT_MS
+        var remaining = total
+        while (remaining > 0) {
+            val step = minOf(remaining, segment)
+            clock.advance(step)
+            remaining -= step
+            runtime.checkpoint()
+        }
+
+        // Ongoing playback is uploadable before any pause.
+        val pendingWhilePlaying = runtime.pendingUploads(10).single()
+        assertEquals(1, persistence.state.activities.size)
+        assertTrue(pendingWhilePlaying.intervals.isNotEmpty())
+
+        runtime.onPlaybackChanged("s1", playing = false, endReason = "stopped")
 
         val activity = persistence.state.activities.single()
-        assertEquals(1, persistence.state.activities.size)
-        assertEquals(twentyFiveHours, activity.observed_playing_ms)
-        assertEquals(1, activity.intervals.size)
-        assertEquals(twentyFiveHours, activity.intervals.single().played_ms)
-        assertEquals(activity.observed_playing_ms, activity.intervals.single().played_ms)
-    }
-
-    @Test
-    fun `explicit rejected interval removes only that interval`() = runBlocking {
-        val persistence = FakePersistence()
-        val clock = Clock()
-        val runtime = runtime(persistence, clock)
-        recordPlaying(runtime, "s1", "com.spotify.music", "Usseewa", 6_000, clock)
-        clock.advance(1_000)
-        recordPlaying(runtime, "s2", "com.spotify.music", "Usseewa", 6_000, clock)
-        val activity = runtime.pendingUploads(10).single()
-        val rejected = activity.intervals.first().client_interval_id
-        val retained = activity.intervals.last().client_interval_id
-
-        runtime.removeIntervals(listOf(rejected))
-
-        val updated = persistence.state.activities.single()
-        assertEquals(1, updated.intervals.size)
-        assertEquals(retained, updated.intervals.single().client_interval_id)
-        assertEquals(6_000L, updated.observed_playing_ms)
-    }
-
-    @Test
-    fun `explicit rejected activity removes only that logical activity`() = runBlocking {
-        val persistence = FakePersistence()
-        val clock = Clock()
-        val runtime = runtime(persistence, clock)
-        recordPlaying(runtime, "s1", "com.spotify.music", "Usseewa", 12_000, clock)
-        recordPlaying(runtime, "s2", "com.google.android.youtube", "Video A", 12_000, clock)
-        val spotify = runtime.pendingUploads(10).single { it.package_name == "com.spotify.music" }
-
-        runtime.removeActivities(listOf(spotify.client_activity_id))
-
-        val pending = runtime.pendingUploads(10)
-        assertEquals(1, pending.size)
-        assertEquals("com.google.android.youtube", pending.single().package_name)
+        assertEquals(total, activity.observed_playing_ms)
+        assertEquals(total, activity.intervals.sumOf { it.played_ms })
+        assertTrue(activity.intervals.size >= 25)
+        assertTrue(activity.intervals.all { it.played_ms <= segment })
     }
 
     private companion object {

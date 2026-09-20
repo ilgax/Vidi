@@ -206,6 +206,7 @@ class AndroidPackagingContractTest {
         assertTrue(listener.contains("MediaSessionCollector"))
         // Checkpoint cadence is transition-driven, never an idle timer.
         assertTrue(collector.contains("MediaCheckpointCadence"))
+        assertTrue(collector.contains("initiallyEnrolled = false"))
         val startBody = collector.substringAfter("fun start()").substringBefore("fun stop()")
         assertFalse(startBody.contains("SessionEvent.Checkpoint"))
         // Session identity never relies on hash uniqueness.
@@ -216,7 +217,7 @@ class AndroidPackagingContractTest {
         // Uploads are bound to the captured enrollment and never deleted on a
         // batch-level failure.
         assertTrue(worker.contains("enrollment changed before send"))
-        assertTrue(worker.contains("quarantineActivities"))
+        assertTrue(worker.contains("quarantineIntervals"))
         assertTrue(worker.contains("confirmed.enrollment.token"))
         assertFalse(worker.contains("removeActivities(chunks"))
         assertTrue(interceptor.contains("request.header(\"X-Device-ID\") != null"))

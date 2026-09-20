@@ -57,6 +57,9 @@ interface VidiApi {
         // overwrites this header, so a captured batch cannot be re-authenticated
         // under a later enrollment.
         @retrofit2.http.Header("X-Device-ID") deviceToken: String,
+        // Server-verifiable enrollment instance. Core rejects the batch when
+        // this no longer matches the device row (reactivation rotated it).
+        @retrofit2.http.Header("X-Vidi-Enrollment-Generation") enrollmentGeneration: String,
         @Body body: MediaActivityCheckinBody,
     ): Response<DataResponse<MediaActivityIngestResult>>
 

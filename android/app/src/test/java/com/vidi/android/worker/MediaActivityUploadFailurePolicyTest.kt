@@ -1,6 +1,8 @@
 package com.vidi.android.worker
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MediaActivityUploadFailurePolicyTest {
@@ -23,29 +25,46 @@ class MediaActivityUploadFailurePolicyTest {
     }
 
     @Test
-    fun `unexplained validation failures retry then quarantine`() {
-        assertEquals(
-            MediaActivityUploadFailureDecision.RETRY,
-            MediaActivityUploadFailurePolicy.decide(400, 0, batchLimit = 25, intervalLimit = 400),
-        )
-        assertEquals(
-            MediaActivityUploadFailureDecision.RETRY,
-            MediaActivityUploadFailurePolicy.decide(
-                422,
-                MediaActivityUploadFailurePolicy.QUARANTINE_AFTER_ATTEMPTS - 1,
-                batchLimit = 25,
-                intervalLimit = 400,
-            ),
-        )
-        assertEquals(
-            MediaActivityUploadFailureDecision.QUARANTINE_AND_CONTINUE,
-            MediaActivityUploadFailurePolicy.decide(
-                400,
-                MediaActivityUploadFailurePolicy.QUARANTINE_AFTER_ATTEMPTS,
-                batchLimit = 25,
-                intervalLimit = 400,
-            ),
-        )
+    fun `validation failures bisect before any quarantine`() {
+        for (status in listOf(400, 422)) {
+            assertEquals(
+                MediaActivityUploadFailureDecision.SPLIT_AND_RETRY,
+                MediaActivityUploadFailurePolicy.decide(status, 0, batchLimit = 25, intervalLimit = 400),
+            )
+            assertEquals(
+                MediaActivityUploadFailureDecision.SPLIT_AND_RETRY,
+                MediaActivityUploadFailurePolicy.decide(status, 0, batchLimit = 2, intervalLimit = 1),
+            )
+            assertEquals(
+                MediaActivityUploadFailureDecision.SPLIT_AND_RETRY,
+                MediaActivityUploadFailurePolicy.decide(status, 5, batchLimit = 1, intervalLimit = 2),
+            )
+        }
+    }
+
+    @Test
+    fun `only the minimum unit quarantines and only after retries`() {
+        assertFalse(MediaActivityUploadFailurePolicy.canSplit(1, 1))
+        for (status in listOf(400, 422)) {
+            assertEquals(
+                MediaActivityUploadFailureDecision.RETRY,
+                MediaActivityUploadFailurePolicy.decide(
+                    status,
+                    MediaActivityUploadFailurePolicy.QUARANTINE_AFTER_ATTEMPTS - 1,
+                    batchLimit = 1,
+                    intervalLimit = 1,
+                ),
+            )
+            assertEquals(
+                MediaActivityUploadFailureDecision.QUARANTINE_AND_CONTINUE,
+                MediaActivityUploadFailurePolicy.decide(
+                    status,
+                    MediaActivityUploadFailurePolicy.QUARANTINE_AFTER_ATTEMPTS,
+                    batchLimit = 1,
+                    intervalLimit = 1,
+                ),
+            )
+        }
     }
 
     @Test
@@ -56,5 +75,12 @@ class MediaActivityUploadFailurePolicyTest {
                 MediaActivityUploadFailurePolicy.decide(status, 3, batchLimit = 25, intervalLimit = 400),
             )
         }
+    }
+
+    @Test
+    fun `split decision is available while any unit can shrink`() {
+        assertTrue(MediaActivityUploadFailurePolicy.canSplit(25, 400))
+        assertTrue(MediaActivityUploadFailurePolicy.canSplit(2, 1))
+        assertTrue(MediaActivityUploadFailurePolicy.canSplit(1, 2))
     }
 }

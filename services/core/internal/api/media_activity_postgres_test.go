@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -25,7 +26,8 @@ CREATE TABLE devices (
     id uuid PRIMARY KEY,
     student_id uuid,
     platform text,
-    removed_at timestamptz
+    removed_at timestamptz,
+    media_enrollment_generation uuid NOT NULL DEFAULT gen_random_uuid()
 );
 CREATE TABLE media_activities (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -99,7 +101,11 @@ func TestMediaActivityPostgresLifecycle(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO users (id) VALUES ($1)`, teacher); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO devices VALUES ($1,$2,'android',NULL)`, device, student); err != nil {
+	generation := uuid.New()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO devices (id, student_id, platform, removed_at, media_enrollment_generation)
+		 VALUES ($1,$2,'android',NULL,$3)`, device, student, generation,
+	); err != nil {
 		t.Fatal(err)
 	}
 
@@ -138,6 +144,7 @@ func TestMediaActivityPostgresLifecycle(t *testing.T) {
 		}
 		r := httptest.NewRequest("POST", "/api/mdm/checkin/media-activity", bytes.NewReader(body))
 		r.Header.Set("X-Device-ID", token)
+		r.Header.Set("X-Vidi-Enrollment-Generation", generation.String())
 		w := httptest.NewRecorder()
 		HandleMediaActivityCheckin(w, r)
 		var result mediaActivityIngestResult
@@ -354,13 +361,18 @@ func TestMediaActivityPostgresRemovedDeviceNotFound(t *testing.T) {
 	defer func() { db.Pool = previousPool }()
 
 	device := uuid.New()
-	if _, err := pool.Exec(ctx, `INSERT INTO devices VALUES ($1,$2,'android',now())`, device, uuid.New()); err != nil {
+	generation := uuid.New()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO devices (id, student_id, platform, removed_at, media_enrollment_generation)
+		 VALUES ($1,$2,'android',now(),$3)`, device, uuid.New(), generation,
+	); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("SECRET_KEY", "media-activity-integration-secret")
 	token := security.GenerateDeviceToken(device.String(), "media-activity-integration-secret")
 	r := httptest.NewRequest("POST", "/api/mdm/checkin/media-activity", strings.NewReader(`{"activities":[]}`))
 	r.Header.Set("X-Device-ID", token)
+	r.Header.Set("X-Vidi-Enrollment-Generation", generation.String())
 	w := httptest.NewRecorder()
 	HandleMediaActivityCheckin(w, r)
 	if w.Code != 404 {
@@ -402,7 +414,11 @@ func TestMediaActivityPostgresNormalizesWallClockJump(t *testing.T) {
 	defer func() { db.Pool = previousPool }()
 
 	student, device := uuid.New(), uuid.New()
-	if _, err := pool.Exec(ctx, `INSERT INTO devices VALUES ($1,$2,'android',NULL)`, device, student); err != nil {
+	generation := uuid.New()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO devices (id, student_id, platform, removed_at, media_enrollment_generation)
+		 VALUES ($1,$2,'android',NULL,$3)`, device, student, generation,
+	); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("SECRET_KEY", "media-activity-integration-secret")
@@ -433,6 +449,7 @@ func TestMediaActivityPostgresNormalizesWallClockJump(t *testing.T) {
 	}
 	r := httptest.NewRequest("POST", "/api/mdm/checkin/media-activity", bytes.NewReader(body))
 	r.Header.Set("X-Device-ID", token)
+	r.Header.Set("X-Vidi-Enrollment-Generation", generation.String())
 	w := httptest.NewRecorder()
 	HandleMediaActivityCheckin(w, r)
 	if w.Code != 200 {
@@ -454,7 +471,7 @@ func TestMediaActivityPostgresNormalizesWallClockJump(t *testing.T) {
 	}
 }
 
-func mediaActivityTestEnv(t *testing.T) (*pgxpool.Pool, uuid.UUID, string) {
+func mediaActivityTestEnv(t *testing.T) (*pgxpool.Pool, uuid.UUID, string, uuid.UUID) {
 	t.Helper()
 	dsn := os.Getenv("VIDI_TEST_POSTGRES_URL")
 	if dsn == "" {
@@ -482,7 +499,11 @@ func mediaActivityTestEnv(t *testing.T) (*pgxpool.Pool, uuid.UUID, string) {
 		t.Fatal(err)
 	}
 	device := uuid.New()
-	if _, err := pool.Exec(ctx, `INSERT INTO devices VALUES ($1,$2,'android',NULL)`, device, uuid.New()); err != nil {
+	generation := uuid.New()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO devices (id, student_id, platform, removed_at, media_enrollment_generation)
+		 VALUES ($1,$2,'android',NULL,$3)`, device, uuid.New(), generation,
+	); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("SECRET_KEY", "media-activity-integration-secret")
@@ -495,10 +516,10 @@ func mediaActivityTestEnv(t *testing.T) (*pgxpool.Pool, uuid.UUID, string) {
 		_, _ = admin.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
 		admin.Close()
 	})
-	return pool, device, token
+	return pool, device, token, generation
 }
 
-func submitMediaBatch(t *testing.T, token string, activities ...mediaActivityInput) (*httptest.ResponseRecorder, mediaActivityIngestResult) {
+func submitMediaBatch(t *testing.T, token string, generation uuid.UUID, activities ...mediaActivityInput) (*httptest.ResponseRecorder, mediaActivityIngestResult) {
 	t.Helper()
 	body, err := json.Marshal(mediaActivityCheckinRequest{Activities: activities})
 	if err != nil {
@@ -506,6 +527,7 @@ func submitMediaBatch(t *testing.T, token string, activities ...mediaActivityInp
 	}
 	r := httptest.NewRequest("POST", "/api/mdm/checkin/media-activity", bytes.NewReader(body))
 	r.Header.Set("X-Device-ID", token)
+	r.Header.Set("X-Vidi-Enrollment-Generation", generation.String())
 	w := httptest.NewRecorder()
 	HandleMediaActivityCheckin(w, r)
 	var result mediaActivityIngestResult
@@ -522,7 +544,7 @@ func submitMediaBatch(t *testing.T, token string, activities ...mediaActivityInp
 }
 
 func TestMediaActivityPostgresPartialIntervalRejection(t *testing.T) {
-	pool, _, token := mediaActivityTestEnv(t)
+	pool, _, token, generation := mediaActivityTestEnv(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
 	activityClientID := uuid.NewString()
@@ -551,7 +573,7 @@ func TestMediaActivityPostgresPartialIntervalRejection(t *testing.T) {
 		},
 	}
 
-	w, result := submitMediaBatch(t, token, input)
+	w, result := submitMediaBatch(t, token, generation, input)
 	if w.Code != 200 {
 		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
 	}
@@ -574,7 +596,7 @@ func TestMediaActivityPostgresPartialIntervalRejection(t *testing.T) {
 	}
 
 	// Retrying the same batch is idempotent and reports the same items.
-	if _, retry := submitMediaBatch(t, token, input); len(retry.CommittedIntervalIDs) != 1 ||
+	if _, retry := submitMediaBatch(t, token, generation, input); len(retry.CommittedIntervalIDs) != 1 ||
 		len(retry.RejectedIntervalIDs) != 1 {
 		t.Fatalf("retry result = %+v", retry)
 	}
@@ -598,7 +620,7 @@ func TestMediaActivityPostgresPartialIntervalRejection(t *testing.T) {
 		},
 		input.Intervals[1],
 	}
-	if _, laterResult := submitMediaBatch(t, token, later); len(laterResult.CommittedIntervalIDs) != 1 ||
+	if _, laterResult := submitMediaBatch(t, token, generation, later); len(laterResult.CommittedIntervalIDs) != 1 ||
 		laterResult.CommittedIntervalIDs[0] != laterIntervalID ||
 		len(laterResult.RejectedIntervalIDs) != 1 {
 		t.Fatalf("later interval result = %+v", laterResult)
@@ -615,7 +637,7 @@ func TestMediaActivityPostgresPartialIntervalRejection(t *testing.T) {
 }
 
 func TestMediaActivityPostgresAcceptsLongContinuousSession(t *testing.T) {
-	pool, _, token := mediaActivityTestEnv(t)
+	pool, _, token, generation := mediaActivityTestEnv(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
 	startedAt := now.Add(-25 * time.Hour)
@@ -635,7 +657,7 @@ func TestMediaActivityPostgresAcceptsLongContinuousSession(t *testing.T) {
 		},
 	}
 
-	w, result := submitMediaBatch(t, token, input)
+	w, result := submitMediaBatch(t, token, generation, input)
 	if w.Code != 200 || len(result.CommittedActivityIDs) != 1 {
 		t.Fatalf("long session rejected: %d %+v body=%s", w.Code, result, w.Body.String())
 	}
@@ -656,7 +678,7 @@ func TestMediaActivityPostgresAcceptsLongContinuousSession(t *testing.T) {
 }
 
 func TestMediaActivityPostgresRejectsExpiredIntervals(t *testing.T) {
-	pool, _, token := mediaActivityTestEnv(t)
+	pool, _, token, generation := mediaActivityTestEnv(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
 	startedAt := now.Add(-31 * 24 * time.Hour)
@@ -676,7 +698,7 @@ func TestMediaActivityPostgresRejectsExpiredIntervals(t *testing.T) {
 		},
 	}
 
-	w, result := submitMediaBatch(t, token, input)
+	w, result := submitMediaBatch(t, token, generation, input)
 	if w.Code != 200 {
 		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
 	}
@@ -692,5 +714,72 @@ func TestMediaActivityPostgresRejectsExpiredIntervals(t *testing.T) {
 	}
 	if activities != 0 {
 		t.Fatalf("expired activity was persisted: %d", activities)
+	}
+}
+
+func TestMediaActivityPostgresEnrollmentGenerationIsolation(t *testing.T) {
+	pool, device, token, generationA := mediaActivityTestEnv(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	inputA := mediaActivityInput{
+		ClientActivityID: uuid.NewString(),
+		PackageName:      "com.spotify.music",
+		AppName:          "Spotify",
+		Title:            ptr("Old Song"),
+		Intervals: []mediaActivityIntervalInput{
+			{
+				ClientIntervalID: uuid.NewString(),
+				StartedAt:        now.Add(-5 * time.Minute),
+				EndedAt:          now.Add(-4 * time.Minute),
+				PlayedMS:         60_000,
+				EndReason:        "paused",
+			},
+		},
+	}
+
+	// Authoritative removal, then the same device row is reactivated with a
+	// fresh server generation while the signed token payload stays identical.
+	generationB := uuid.New()
+	if _, err := pool.Exec(ctx,
+		`UPDATE devices SET removed_at = NULL, media_enrollment_generation = $2 WHERE id = $1`,
+		device, generationB,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	// The prepared request from enrollment A arrives after reactivation.
+	w, _ := submitMediaBatch(t, token, generationA, inputA)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("stale generation status = %d body=%s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "stale enrollment generation") {
+		t.Fatalf("stale generation body = %q", w.Body.String())
+	}
+	var persisted int64
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM media_activities WHERE device_id = $1`, device,
+	).Scan(&persisted); err != nil {
+		t.Fatal(err)
+	}
+	if persisted != 0 {
+		t.Fatalf("stale enrollment persisted %d activities", persisted)
+	}
+
+	// The current enrollment uploads normally with the same token.
+	inputB := inputA
+	inputB.ClientActivityID = uuid.NewString()
+	inputB.Title = ptr("New Song")
+	inputB.Intervals[0].ClientIntervalID = uuid.NewString()
+	w, result := submitMediaBatch(t, token, generationB, inputB)
+	if w.Code != 200 || len(result.CommittedActivityIDs) != 1 {
+		t.Fatalf("current generation ingest = %d %+v body=%s", w.Code, result, w.Body.String())
+	}
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM media_activities WHERE device_id = $1`, device,
+	).Scan(&persisted); err != nil {
+		t.Fatal(err)
+	}
+	if persisted != 1 {
+		t.Fatalf("current enrollment persisted %d activities, want 1", persisted)
 	}
 }

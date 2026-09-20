@@ -19,10 +19,14 @@ import kotlinx.coroutines.sync.withLock
  * callbacks, the upload worker and unenrollment all mutate the same durable
  * outbox, so every read-modify-write is serialized and persisted here.
  *
- * Recording and upload are gated on the exact enrollment identity. The outbox
- * is stamped with the enrollment generation that produced it and discarded when
- * it no longer matches, so media from one enrollment can never be uploaded
- * under another.
+ * Two boundaries protect the data:
+ *  - enrollment: the outbox is stamped with the server-generated enrollment
+ *    generation and discarded when it no longer matches, so media from one
+ *    enrollment can never be uploaded under another;
+ *  - trust: interval coordinates are projected onto an authenticated Vidi
+ *    server-time anchor, so the Android wall clock can never change duration,
+ *    ordering or overlap. Untrusted intervals are retained locally but never
+ *    uploaded until an anchor exists.
  */
 class MediaActivityRuntime internal constructor(
     private val persistence: MediaActivityPersistence,
@@ -32,16 +36,80 @@ class MediaActivityRuntime internal constructor(
     private val enrollmentSource: MediaActivityEnrollmentSource = StaticEnrollmentSource(
         EnrollmentIdentity("test-token", "test-generation"),
     ),
+    private val trustedAnchorSource: MediaTrustedAnchorSource = StaticTrustedAnchorSource(null),
 ) {
     private val mutex = Mutex()
     private var machine: MediaActivityStateMachine? = null
     private var machineGeneration: String? = null
-    private var timebase: MediaTimebase? = null
+
+    @Volatile
+    private var trustedAnchor: TrustedPolicyClock.Anchor? = null
+    private var anchorLoaded = false
 
     /** Emits enrollment transitions so the collector can resync live sessions. */
     val enrollment: Flow<Boolean> = enrollmentSource.active.distinctUntilChanged()
 
     internal suspend fun currentEnrollment(): EnrollmentIdentity? = enrollmentSource.current()
+
+    /**
+     * Accepts a freshly authenticated heartbeat anchor. All retained intervals
+     * are re-projected onto it immediately so a single consistent UTC mapping
+     * governs the whole local timeline.
+     */
+    internal suspend fun updateTrustedAnchor(anchor: TrustedPolicyClock.Anchor) {
+        mutex.withLock {
+            trustedAnchor = anchor
+            anchorLoaded = true
+            val identity = enrollmentSource.current() ?: return@withLock
+            val restored = machine ?: return@withLock
+            val elapsed = elapsedClock()
+            if (elapsed < anchor.elapsedRealtimeMillis) return@withLock
+            if (restored.reprojectIntervals(
+                    projector(anchor, elapsed),
+                    TrustedMediaProjection.project(anchor, elapsed),
+                )
+            ) {
+                persist(restored, identity.generation)
+            }
+        }
+    }
+
+    private suspend fun ensureAnchorLoaded() {
+        if (anchorLoaded) return
+        anchorLoaded = true
+        trustedAnchor = trustedAnchorSource.current()
+    }
+
+    private fun projector(
+        anchor: TrustedPolicyClock.Anchor,
+        nowElapsedMs: Long,
+    ): (Long) -> Long? = { elapsed ->
+        // Projectable while the coordinate cannot be newer than the monotonic
+        // clock. An elapsed value greater than now can only come from a
+        // previous boot (elapsedRealtime reset); it is an orphan.
+        if (elapsed <= nowElapsedMs) {
+            TrustedMediaProjection.project(anchor, elapsed)
+        } else {
+            null
+        }
+    }
+
+    /**
+     * The cached anchor is only usable when the current boot's elapsed clock
+     * has already passed it. A persisted anchor from a previous boot is
+     * treated exactly like [TrustedPolicyClock]: unavailable until a fresh
+     * authenticated heartbeat arrives.
+     */
+    private fun validAnchor(): TrustedPolicyClock.Anchor? {
+        val anchor = trustedAnchor ?: return null
+        return if (elapsedClock() >= anchor.elapsedRealtimeMillis) anchor else null
+    }
+
+    private fun trustedNow(anchor: TrustedPolicyClock.Anchor): Long? {
+        val elapsed = elapsedClock()
+        if (elapsed < anchor.elapsedRealtimeMillis) return null
+        return TrustedMediaProjection.project(anchor, elapsed)
+    }
 
     private suspend fun loaded(identity: EnrollmentIdentity): MediaActivityStateMachine {
         val generation = identity.generation
@@ -51,7 +119,6 @@ class MediaActivityRuntime internal constructor(
             // state to the new enrollment.
             machine = null
             machineGeneration = null
-            timebase = null
         }
 
         val persisted = persistence.load()
@@ -63,27 +130,33 @@ class MediaActivityRuntime internal constructor(
             persistence.clear()
         }
         val state = if (belongsToCurrent) persisted else MediaActivityStoreState()
-        val restoredTimebase = MediaTimebase(state.timebase)
-        timebase = restoredTimebase
-        val nowWall = restoredTimebase.project(elapsedClock(), wallClock())
+        ensureAnchorLoaded()
+        val anchor = validAnchor()
 
         val restored = MediaActivityStateMachine(state, debugLog = debugLog)
         restored.recover()
-        // Expired data is pruned on load/reconnect without waiting for a new
-        // MediaSession event, including acknowledged merge-tail history.
-        restored.pruneExpired(nowWall)
+        if (anchor != null) {
+            val elapsed = elapsedClock()
+            restored.reprojectIntervals(
+                projector(anchor, elapsed),
+                TrustedMediaProjection.project(anchor, elapsed),
+            )
+        }
+        // Untrusted (no anchor yet) intervals keep their provisional values and
+        // are never uploaded; retention still applies coarsely.
+        restored.pruneExpired(trustedNowOrLocal(anchor))
         machine = restored
         machineGeneration = generation
         persist(restored, generation)
         return restored
     }
 
+    private fun trustedNowOrLocal(anchor: TrustedPolicyClock.Anchor?): Long =
+        anchor?.let { trustedNow(it) } ?: wallClock()
+
     private suspend fun persist(restored: MediaActivityStateMachine, generation: String) {
         persistence.save(
-            restored.snapshot().copy(
-                enrollment_generation = generation,
-                timebase = timebase?.state(),
-            ),
+            restored.snapshot().copy(enrollment_generation = generation),
         )
     }
 
@@ -93,27 +166,27 @@ class MediaActivityRuntime internal constructor(
         appName: String,
         metadata: MediaMetadataFields,
         playing: Boolean,
-    ) = mutate { restored, elapsed, wall ->
-        restored.onSessionAdded(sessionKey, packageName, appName, metadata, playing, elapsed, wall)
+    ) = mutate { restored, elapsed, wall, trusted ->
+        restored.onSessionAdded(sessionKey, packageName, appName, metadata, playing, elapsed, wall, trusted)
     }
 
     suspend fun onPlaybackChanged(sessionKey: String, playing: Boolean, endReason: String) =
-        mutate { restored, elapsed, wall ->
-            restored.onPlaybackChanged(sessionKey, playing, endReason, elapsed, wall)
+        mutate { restored, elapsed, wall, trusted ->
+            restored.onPlaybackChanged(sessionKey, playing, endReason, elapsed, wall, trusted)
         }
 
     suspend fun onMetadataChanged(sessionKey: String, metadata: MediaMetadataFields) =
-        mutate { restored, elapsed, wall ->
-            restored.onMetadataChanged(sessionKey, metadata, elapsed, wall)
+        mutate { restored, elapsed, wall, trusted ->
+            restored.onMetadataChanged(sessionKey, metadata, elapsed, wall, trusted)
         }
 
     suspend fun onSessionRemoved(sessionKey: String) =
-        mutate { restored, elapsed, wall ->
-            restored.onSessionRemoved(sessionKey, elapsed, wall)
+        mutate { restored, elapsed, wall, trusted ->
+            restored.onSessionRemoved(sessionKey, elapsed, wall, trusted)
         }
 
-    suspend fun checkpoint() = mutate { restored, elapsed, wall ->
-        restored.checkpoint(elapsed, wall)
+    suspend fun checkpoint() = mutate { restored, elapsed, wall, trusted ->
+        restored.checkpoint(elapsed, wall, trusted)
     }
 
     suspend fun hasPendingUploads(): Boolean = mutex.withLock {
@@ -134,10 +207,22 @@ class MediaActivityRuntime internal constructor(
         restored: MediaActivityStateMachine,
         identity: EnrollmentIdentity,
     ) {
-        val wall = requireNotNull(timebase).project(elapsedClock(), wallClock())
-        if (restored.pruneExpired(wall)) {
-            persist(restored, identity.generation)
+        ensureAnchorLoaded()
+        val anchor = validAnchor()
+        var changed = false
+        if (anchor != null) {
+            // A new anchor may have arrived since the last inspection; keep the
+            // whole local timeline on one mapping.
+            val elapsed = elapsedClock()
+            changed = restored.reprojectIntervals(
+                projector(anchor, elapsed),
+                TrustedMediaProjection.project(anchor, elapsed),
+            )
         }
+        if (restored.pruneExpired(trustedNowOrLocal(anchor))) {
+            changed = true
+        }
+        if (changed) persist(restored, identity.generation)
     }
 
     suspend fun markUploaded(committedIntervalIds: Collection<String>): Boolean = mutex.withLock {
@@ -168,12 +253,13 @@ class MediaActivityRuntime internal constructor(
         }
     }
 
-    suspend fun quarantineActivities(activityIds: Collection<String>) {
-        if (activityIds.isEmpty()) return
+    /** Quarantines only the failing intervals; merge identity is never poisoned. */
+    suspend fun quarantineIntervals(clientIntervalIds: Collection<String>) {
+        if (clientIntervalIds.isEmpty()) return
         mutex.withLock {
             val identity = enrollmentSource.current() ?: return@withLock
             val restored = loaded(identity)
-            restored.quarantineActivities(activityIds)
+            restored.quarantineIntervals(clientIntervalIds)
             persist(restored, identity.generation)
         }
     }
@@ -184,19 +270,21 @@ class MediaActivityRuntime internal constructor(
             persistence.clear()
             machine = null
             machineGeneration = null
-            timebase = null
+            trustedAnchor = null
+            anchorLoaded = false
         }
     }
 
     private suspend fun mutate(
-        block: (MediaActivityStateMachine, Long, Long) -> Unit,
+        block: (MediaActivityStateMachine, Long, Long, Boolean) -> Unit,
     ) {
         mutex.withLock {
             val identity = enrollmentSource.current() ?: return@withLock
             val restored = loaded(identity)
             val elapsed = elapsedClock()
-            val wall = requireNotNull(timebase).project(elapsed, wallClock())
-            block(restored, elapsed, wall)
+            val projected = validAnchor()?.let { TrustedMediaProjection.project(it, elapsed) }
+            val wall = projected ?: wallClock()
+            block(restored, elapsed, wall, projected != null)
             persist(restored, identity.generation)
         }
     }
@@ -213,6 +301,7 @@ class MediaActivityRuntime internal constructor(
                         MediaActivityStore(context.applicationContext),
                         debugLog = { Log.d("MediaActivity", it) },
                         enrollmentSource = DeviceStoreEnrollmentSource(deviceStore),
+                        trustedAnchorSource = DeviceStoreTrustedAnchorSource(deviceStore),
                     ).also { instance = it }
                 }
             }
@@ -227,4 +316,10 @@ internal class StaticEnrollmentSource(
     override suspend fun current(): EnrollmentIdentity? = state.value
 
     override val active: Flow<Boolean> = state.map { it != null }
+}
+
+internal class StaticTrustedAnchorSource(
+    private val anchor: TrustedPolicyClock.Anchor?,
+) : MediaTrustedAnchorSource {
+    override suspend fun current(): TrustedPolicyClock.Anchor? = anchor
 }
