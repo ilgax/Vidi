@@ -24,6 +24,7 @@ def test_budget_matches_the_existing_deployment_contract():
     spec.loader.exec_module(capacity)
     assert capacity.POOL_SETTINGS == budget.POOLS
     assert capacity.OPERATIONAL_HEADROOM == budget.HEADROOM
+    assert capacity.RELAY_CONNECTION_BUDGET == budget.RELAY_BUDGET
     for replicas in (1, 2, 3):
         config = configuration({"ADMIN_DB_MAX_OVERFLOW": "0", "CORE_DB_MAX_CONNS": "7"})
         config["services"]["admin"]["deploy"] = {"replicas": replicas}
@@ -130,9 +131,10 @@ def host(tmp_path):
 
 def test_review_contains_live_and_proposed_budget_without_secret_data(host):
     data = budget.inspect(host, {"CORE_DB_MAX_CONNS": "15"})
-    assert data["configured"]["total"] == 37
-    assert data["proposed"]["total"] == 40
-    assert data["running"]["total"] == 37
+    # 37 application-pool connections + Relay's fixed 4-connection contract.
+    assert data["configured"]["total"] == 41
+    assert data["proposed"]["total"] == 44
+    assert data["running"]["total"] == 41
     assert data["usable"] == 97 and data["headroom"] == 20 and data["safe"]
     assert len(data["changes"]) == 6
     assert "private" not in canonical(data)
@@ -242,9 +244,9 @@ def test_out_of_range_current_limit_is_visible_and_can_be_reduced(host):
     (host.root / ".env").write_text("NANOMDM_DB_MAX_CONNS=40\n")
     data = budget.inspect(host, {})
     assert not data["safe"] and not data["valid_settings"]
-    assert data["configured"]["total"] == 69
+    assert data["configured"]["total"] == 73
     repaired = budget.inspect(host, {"NANOMDM_DB_MAX_CONNS": "8"})
-    assert repaired["safe"] and repaired["proposed"]["total"] == 37
+    assert repaired["safe"] and repaired["proposed"]["total"] == 41
 
 
 def test_raw_projection_overflow_and_failure_do_not_expose_values():
@@ -266,6 +268,6 @@ def test_invalid_existing_pool_value_can_be_reviewed_without_exposing_it(host, v
         row for row in data["configured"]["rows"] if row["key"] == "CORE_DB_MAX_CONNS"
     )
     assert row["value"] is None and row["source"] == "invalid"
-    assert data["safe"] and data["proposed"]["total"] == 37
+    assert data["safe"] and data["proposed"]["total"] == 41
     assert "private-invalid-pool-canary" not in canonical(data)
     assert budget.consume(host, data["inspection_id"])["CORE_DB_MAX_CONNS"] == "12"

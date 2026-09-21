@@ -26,7 +26,8 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-    # App pool budget: Admin 10 + Core 14 + DNS 5 + NanoMDM 8 = 37.
+    # App pool budget: Admin 10 + Core 14 + DNS 5 + NanoMDM 8 + Relay 4 = 41.
+    # Relay owns a separate least-privilege role (3 workers + 1 auth refresh).
     # The release gate checks live capacity plus 20 operational slots.
     command: ["postgres", "-c", "hba_file=/etc/postgresql/vidi-pg_hba.conf", "-c", "max_connections=100"]
     volumes:
@@ -115,7 +116,6 @@ services:
       IOS_COMPLIANCE_ACTIVE_KEY: ${IOS_COMPLIANCE_ACTIVE_KEY:-}
       RUNNER_HEALTH_AUTH_KEY: ${RUNNER_HEALTH_AUTH_KEY:-}
       IOS_COMPLIANCE_KEYS: ${IOS_COMPLIANCE_KEYS:-}
-      RELAY_PROFILE_DELIVERY_ENABLED: ${RELAY_PROFILE_DELIVERY_ENABLED:-false}
       RELAY_CA_CERT_FILE: ${RELAY_ISSUER_DIRECTORY:+/run/relay-issuer/ca.pem}
       RELAY_CA_KEY_FILE: ${RELAY_ISSUER_DIRECTORY:+/run/relay-issuer/key.pem}
       RELAY_STORAGE_KEYRING_FILE: ${RELAY_STORAGE_DIRECTORY:+/run/relay-storage/keys.json}

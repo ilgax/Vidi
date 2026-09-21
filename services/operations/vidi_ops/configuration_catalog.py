@@ -267,19 +267,22 @@ add(
 )
 add("IOS_COMPLIANCE_KEYS", "secret", "apple", "core", "compliance_rotation")
 add(
-    "RELAY_PROFILE_DELIVERY_ENABLED RELAY_ENABLED",
-    "boolean",
-    "apple",
-    "core relay",
-    "relay_rollout",
-)
-add(
     "RELAY_CA_CERT_FILE RELAY_CA_KEY_FILE RELAY_STORAGE_KEYRING_FILE RELAY_ISSUER_DIRECTORY RELAY_STORAGE_DIRECTORY RELAY_AUTH_DIRECTORY BACKUP_RELAY_CA_CERT_FILE BACKUP_RELAY_CA_KEY_FILE BACKUP_RELAY_KEYRING_FILE",
     "path",
     "certificates",
     "core",
     "relay_recovery",
 )
+add(
+    "RELAY_DATABASE_URL",
+    "secret",
+    "database",
+    "relay",
+    "database_rotation",
+    ("POSTGRES_PASSWORD",),
+)
+add("RELAY_PUBLIC_IP", "hostname", "network", "relay", "deployment")
+add("RELAY_TLS_DIRECTORY", "path", "certificates", "relay", "tls_renewal")
 add("CA_CERT_PATH CA_KEY_PATH", "path", "certificates", "core", "ca_recovery")
 add("CA_CERT_PEM CA_KEY_PEM", "secret", "certificates", "core", "ca_recovery")
 add(

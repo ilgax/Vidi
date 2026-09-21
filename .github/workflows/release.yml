@@ -215,7 +215,7 @@ jobs:
           bash -n scripts/backup-entrypoint.sh
           bash -n deploy/verify-backup.sh
           bash -n services/proxy/cert-init.sh
-          bash -n deploy/sync-proxy-certificates.sh
+          bash -n deploy/sync-proxy-certificates.sh deploy/sync-relay-certificates.sh
           bash -n deploy/certbot-renewal-pre-hook.sh deploy/certbot-renewal-hook.sh deploy/certbot-renewal-post-hook.sh
           bash -n deploy/production/deploy.sh
           bash -n deploy/production/android-version-code.sh

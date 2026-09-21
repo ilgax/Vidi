@@ -114,12 +114,15 @@ class Adapter:
         self.loaded_inputs = {}
         self.timers = BackupTimers(self)
 
-    def compose(self, *arguments):
+    def _active_tag(self):
         marker = self.root / ".deploy/image-tag.env"
         if not marker.is_file() or not TAG.fullmatch(
             "v" + marker.read_text().strip().removeprefix("VIDI_IMAGE_TAG=")
         ):
             raise ValueError("An immutable active release image tag is required")
+
+    def compose(self, *arguments):
+        self._active_tag()
         return [
             "docker",
             "compose",
@@ -129,6 +132,27 @@ class Adapter:
             ".deploy/image-tag.env",
             "-f",
             "docker-compose.yml",
+            *arguments,
+        ]
+
+    def compose_for_logs(self, *arguments):
+        # Relay is a normal production service in its own Compose project; every
+        # other source stays in the base Vidi project.
+        if arguments[:1] == ("logs",) and "relay" in arguments:
+            return self.relay_compose(*arguments)
+        return self.compose(*arguments)
+
+    def relay_compose(self, *arguments):
+        self._active_tag()
+        return [
+            "docker",
+            "compose",
+            "--env-file",
+            ".env",
+            "--env-file",
+            ".deploy/image-tag.env",
+            "-f",
+            "deploy/relay.compose.yml",
             *arguments,
         ]
 
@@ -410,7 +434,9 @@ class Adapter:
                 else "Backup inventory is unavailable; verify the backup image and R2 configuration",
             }
         if action == "search_logs":
-            return log_capture.capture(self.runner, self.compose, arguments, self.role)
+            return log_capture.capture(
+                self.runner, self.compose_for_logs, arguments, self.role
+            )
         if action == "logs":
             service = arguments["service"]
             command = (

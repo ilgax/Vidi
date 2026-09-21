@@ -55,6 +55,19 @@ case "${1:-}" in
     [[ "$*" == *"--entrypoint /usr/bin/nsenter"* ]]
     exit 0 ;;
 esac
+if [[ "$1 $2 $3" == 'compose -f deploy/relay.compose.yml' ]]; then
+  shift 3
+  case "$*" in
+    'config --quiet') fail_at relay-config ;;
+    'pull relay') fail_at relay-pull ;;
+    'up -d --force-recreate --remove-orphans --wait --wait-timeout 180 relay')
+      fail_at relay-start
+      touch "$s/relay-ready" ;;
+    ps|'logs --no-color --tail=150 relay') ;;
+    *) echo "Unexpected fake Relay Compose call: $*" >&2; exit 92 ;;
+  esac
+  exit 0
+fi
 [[ "$1 $2 $3" == 'compose -f docker-compose.yml' ]]
 shift 3
 if [[ ${REHEARSAL_BUNDLE:-} == true ]]; then
@@ -227,6 +240,10 @@ for name in bundle.FILES:
         path.write_bytes(data)
 (runtime / "docker-compose.yml").write_text("old-runtime\n")
 (candidate / "docker-compose.yml").write_text("new-runtime\n")
+# Model a pre-Relay previous release: its Relay compose file is an opt-in
+# profile without a managed container name, and it predates the certificate helper.
+(runtime / "deploy/relay.compose.yml").write_text("services:\n  relay:\n    profiles: [legacy-opt-in]\n")
+(runtime / "deploy/sync-relay-certificates.sh").unlink()
 archive = runtime.parent / "bundle.tar"
 digest = bundle.pack(candidate, archive, "v2.0.0", "a" * 40)
 code = bundle.activate(runtime, archive, digest, "v2.0.0")
@@ -376,12 +393,18 @@ for scenario in success stopped-database database-start revision repeat config p
       if [[ "$expected" == 70 ]]; then
         test ! -f "$state/core" && test ! -f "$state/mdm"
         test -f "$repo_dir/.deploy/recovery-required"
+        # Failed automatic rollback still removes the newer-release Relay
+        # container so it cannot stay orphaned outside the restored topology.
+        require_command 'docker rm -f relay'
         if [[ "$scenario" == bundle-recovery-failed ]]; then
           grep -q 'Recovery failed; retain the recorded target' "$state/stderr"
         else
           grep -q 'manual recovery required' "$state/stderr"
         fi
       elif [[ "$expected" == 42 ]]; then
+        # Rolling back to a release that never managed Relay removes the
+        # container only; Relay data and keys are never touched.
+        require_command 'docker rm -f relay'
         require_command '2.0.0|docker compose -f docker-compose.yml ps'
         for service in proxy dns core admin mdm mdm-init cert-init; do
           require_command "logs --no-color --tail=150 $service"
@@ -396,6 +419,8 @@ for scenario in success stopped-database database-start revision repeat config p
       else
         before '--exit-code-from mdm-init mdm-init' '--wait-timeout 180 mdm'
         before '--wait-timeout 180 mdm' '--wait-timeout 180 core'
+        # A successful normal deployment starts and health-gates Relay.
+        require_command 'docker compose -f deploy/relay.compose.yml up -d'
         test "$(<"$repo_dir/.deploy/active-release")" = v2.0.0
         test "$(<"$repo_dir/.deploy/db-revision")" = newrev
         grep -Fxq 'VIDI_IMAGE_TAG=2.0.0' "$repo_dir/.deploy/image-tag.env"

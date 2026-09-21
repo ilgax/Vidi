@@ -17,6 +17,9 @@ POOL_SETTINGS = {
     "dns": {"DNS_DB_MAX_CONNS": 5},
     "mdm": {"NANOMDM_DB_MAX_CONNS": 8},
 }
+# The always-running Relay service owns a separate least-privilege connection:
+# three policy/telemetry workers plus one authorization refresh connection.
+RELAY_CONNECTION_BUDGET = 4
 
 
 class CapacityError(Exception):
@@ -55,7 +58,7 @@ def connection_budget(config: dict[str, Any]) -> int:
                 setting,
                 allow_zero=setting == "ADMIN_DB_MAX_OVERFLOW",
             )
-    return total
+    return total + RELAY_CONNECTION_BUDGET
 
 
 def verify_capacity(budget: int, maximum: int, reserved: int, used: int) -> None:
