@@ -53,8 +53,11 @@ compose() {
 
 relay_compose() {
   # Relay is a normal production service on the reviewed direct UDP/443 topology.
-  # Its Compose project is separate so the ordinary nginx HTTP stack never owns it.
-  docker compose -f deploy/relay.compose.yml "$@"
+  # Its Compose project is separate so the ordinary nginx HTTP stack never owns
+  # it. Compose resolves .env from the first -f file's directory, so the
+  # production /opt/vidi/.env must be passed explicitly (VIDI_IMAGE_TAG is
+  # already exported).
+  docker compose --env-file .env -f deploy/relay.compose.yml "$@"
 }
 
 # Rollback across the pre-Relay boundary: a restored older release has no Relay

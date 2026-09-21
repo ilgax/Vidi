@@ -69,16 +69,27 @@ INSTALLER
     [[ "$*" == *"--entrypoint /usr/bin/nsenter"* ]]
     exit 0 ;;
 esac
-if [[ "$1 $2 $3" == 'compose -f deploy/relay.compose.yml' ]]; then
-  shift 3
-  case "$*" in
+if [[ " $* " == *" -f deploy/relay.compose.yml "* ]]; then
+  # The production .env must be passed explicitly: Compose resolves .env from
+  # the first -f file's directory, not the deployment root.
+  [[ " $* " == *" --env-file .env "* ]] || {
+    echo "Relay Compose call does not load the production .env" >&2
+    exit 93
+  }
+  relay_args=("$@")
+  relay_index=0
+  while [[ ${relay_args[$relay_index]} != "-f" ]]; do
+    relay_index=$((relay_index + 1))
+  done
+  relay_command=("${relay_args[@]:relay_index+2}")
+  case "${relay_command[*]}" in
     'config --quiet') fail_at relay-config ;;
     'pull relay') fail_at relay-pull ;;
     'up -d --force-recreate --remove-orphans --wait --wait-timeout 180 relay')
       fail_at relay-start
       touch "$s/relay-ready" ;;
     ps|'logs --no-color --tail=150 relay') ;;
-    *) echo "Unexpected fake Relay Compose call: $*" >&2; exit 92 ;;
+    *) echo "Unexpected fake Relay Compose call: ${relay_command[*]}" >&2; exit 92 ;;
   esac
   exit 0
 fi
@@ -457,7 +468,7 @@ for scenario in success stopped-database database-start revision repeat config p
         before '--exit-code-from mdm-init mdm-init' '--wait-timeout 180 mdm'
         before '--wait-timeout 180 mdm' '--wait-timeout 180 core'
         # A successful normal deployment starts and health-gates Relay.
-        require_command 'docker compose -f deploy/relay.compose.yml up -d'
+        require_command 'docker compose --env-file .env -f deploy/relay.compose.yml up -d'
         test "$(<"$repo_dir/.deploy/active-release")" = v2.0.0
         test "$(<"$repo_dir/.deploy/db-revision")" = newrev
         grep -Fxq 'VIDI_IMAGE_TAG=2.0.0' "$repo_dir/.deploy/image-tag.env"

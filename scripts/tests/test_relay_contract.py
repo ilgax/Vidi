@@ -163,9 +163,53 @@ class RelayDeploymentContract(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_relay_compose_loads_the_deployment_env_explicitly(self):
+        deploy = (ROOT / "deploy/production/deploy.sh").read_text()
+        self.assertIn(
+            "docker compose --env-file .env -f deploy/relay.compose.yml", deploy
+        )
+        # Functional regression: Compose resolves .env from the first -f file's
+        # directory, so a relay file under deploy/ must be paired with an
+        # explicit --env-file or the deployment-root .env is never read.
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "deploy").mkdir()
+            (root / ".env").write_text("RELAY_DATABASE_URL=postgres://fixture/relay\n")
+            (root / "deploy/relay.compose.yml").write_text(
+                "name: relay-fixture\nservices:\n  relay:\n    image: busybox\n"
+                "    environment:\n      DATABASE_URL: ${RELAY_DATABASE_URL:?missing}\n"
+            )
+            implicit = subprocess.run(
+                ["docker", "compose", "-f", "deploy/relay.compose.yml", "config", "--quiet"],
+                cwd=root,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(implicit.returncode, 0)
+            explicit = subprocess.run(
+                [
+                    "docker",
+                    "compose",
+                    "--env-file",
+                    ".env",
+                    "-f",
+                    "deploy/relay.compose.yml",
+                    "config",
+                    "--quiet",
+                ],
+                cwd=root,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(explicit.returncode, 0, explicit.stderr)
+
     def test_relay_is_started_by_normal_production_deployment(self):
         deploy = (ROOT / "deploy/production/deploy.sh").read_text()
-        self.assertIn("docker compose -f deploy/relay.compose.yml", deploy)
+        self.assertIn("--env-file .env -f deploy/relay.compose.yml", deploy)
         self.assertIn("relay_compose config --quiet", deploy)
         self.assertIn("relay_compose pull relay", deploy)
         self.assertIn("relay_compose up -d", deploy)
