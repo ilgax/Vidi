@@ -18,6 +18,9 @@ type Authenticator interface {
 
 var ErrAuthenticationUnavailable = errors.New("relay authentication not configured")
 
+// UnconfiguredAuthenticator is a fail-closed test double only. Production
+// startup never selects it: missing CA trust or database authorization fails
+// startup instead of serving a degraded process.
 type UnconfiguredAuthenticator struct{}
 
 func (UnconfiguredAuthenticator) Ready() bool { return false }

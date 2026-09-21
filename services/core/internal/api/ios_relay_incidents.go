@@ -35,7 +35,7 @@ func relayObservations(s relayStatus, ready bool, now time.Time) []IncidentObser
 	return out
 }
 func observeRelayStatus(ctx context.Context, s relayStatus) {
-	for _, o := range relayObservations(s, relayDeliveryReady(), time.Now()) {
+	for _, o := range relayObservations(s, relayInfrastructureReady(), time.Now()) {
 		_, _ = ObserveIncident(ctx, o)
 	}
 }

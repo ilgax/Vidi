@@ -129,6 +129,39 @@ control changes only the minimum supported version at runtime; Core reads it on
 each device-policy request, so changing the minimum does not restart or
 recreate Core.
 
+### iOS Network Relay service
+
+Relay is part of the normal production topology. `deploy/production/deploy.sh`
+validates `deploy/relay.compose.yml`, pulls the Relay image, recreates the
+`vidi-relay` Compose project and includes it in the health gate and rollback, so
+production deployments start and update the real H3/QUIC dataplane without a
+manual opt-in invocation. Required host configuration — `RELAY_DATABASE_URL`,
+`RELAY_PUBLIC_IP`, `RELAY_TLS_DIRECTORY`, `RELAY_AUTH_DIRECTORY`, plus the issuing
+CA and storage keyring mounts — must be present; missing values fail the
+deployment visibly. These are infrastructure configuration, not rollout gates.
+The container healthcheck requires both `/livez` and `/readyz`, so a live but
+unauthorized-backend process is not accepted; an empty authorization snapshot is
+valid and Relay stays ready with `fleet_enabled=false`. Relay uses a fixed
+4-connection budget on its dedicated least-privilege role (3 workers + 1
+authorization refresh), included in the documented 41-connection total. Legacy
+Relay enable/delivery keys left in an older `.env` are ignored by Core, Relay and
+Compose, and may be removed later as ordinary cleanup. Which devices use Relay
+is decided only by the global `ios_relay` runtime and per-device
+`runtime_override`; see [iOS Network Relay](ios-network-relay.md).
+
+The same deployment step refreshes the installed Certbot renewal hooks as stable
+root-owned wrappers around the active release hooks, then verifies their
+ownership, mode and routing before reporting a healthy rollout. A release
+upgraded from directly copied hooks therefore needs no manual recopy, and a
+failure to install the required renewal plumbing fails the deployment instead of
+reporting success.
+
+The host backup-runtime helper is upgraded as late as practical and is
+cross-version safe: it always extracts the two historical installer assets and
+only probes for the Certbot hook installer, so an older immutable image that
+predates that asset remains a valid rollback target. A new image's embedded
+installer still fails closed when its own required hook asset is missing.
+
 ### Play rollout policy
 
 Google Play distribution is **opt-in**: `PLAY_PUBLISH_ENABLED=true`, the Play
@@ -225,10 +258,11 @@ The locked deployment path now enforces:
 5. Start NanoMDM with the explicit `timezone=UTC` DSN and wait for health. Only
    then start Core, whose serialized internal migrations run before workers,
    and wait for Core health.
-6. Reconcile Admin/MDM/Core/DNS/proxy with the complete application health gate
-   and no dependency traversal that could restart initializers. Read the final
-   database revision; persist image-tag, revision and active-release receipts;
-   install the existing backup runtime and clear `.deploy/recovery-required`.
+6. Reconcile Admin/MDM/Core/DNS/proxy/Relay with the complete application
+   health gate and no dependency traversal that could restart initializers.
+   Read the final database revision; persist image-tag, revision and
+   active-release receipts; install the existing backup runtime, refresh the
+   Certbot renewal hooks and clear `.deploy/recovery-required`.
 
 Each initializer and Admin/MDM/Core/full health gate is bounded at 180 seconds;
 timed-out initializers are explicitly stopped. Preparation failure leaves the

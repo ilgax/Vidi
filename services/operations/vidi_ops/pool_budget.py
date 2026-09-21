@@ -19,6 +19,9 @@ POOLS = {
 }
 KEYS = {key for settings in POOLS.values() for key in settings}
 HEADROOM = 20
+# Relay runs as its own normal production service with a fixed least-privilege
+# contract: three policy/telemetry workers plus one authorization refresh.
+RELAY_BUDGET = 4
 LIVE_SQL = """SELECT json_build_object(
  'maximum',current_setting('max_connections')::int,
  'reserved',current_setting('superuser_reserved_connections')::int
@@ -72,7 +75,7 @@ def configured_budget(config, *, tolerate_invalid=False):
                 }
             )
             total = None if value is None or total is None else total + replicas * value
-    return {"rows": rows, "total": total}
+    return {"rows": rows, "total": None if total is None else total + RELAY_BUDGET}
 
 
 def bounded(command, *, env=None, limit=1048576, timeout=30):
@@ -189,7 +192,7 @@ def running_budget(runner, compose):
             except (ValueError, KeyError, TypeError):
                 complete = False
                 rows.append({"service": service, "status": "unverified"})
-    return {"rows": rows, "total": total if complete else None}, identities
+    return {"rows": rows, "total": total + RELAY_BUDGET if complete else None}, identities
 
 
 def inspect(adapter, changes):
@@ -329,10 +332,11 @@ def parse_budget(output, *, allow_invalid=False):
                 raise ValueError("Invalid budget projection")
             if total is not None:
                 total += replicas * value
+    expected = None if total is None else total + RELAY_BUDGET
     if (
         keys != KEYS
-        or (total is not None and type(data["total"]) is not int)
-        or data["total"] != total
+        or (expected is not None and type(data["total"]) is not int)
+        or data["total"] != expected
     ):
         raise ValueError("Invalid budget total")
     return data

@@ -8,7 +8,16 @@ from typing import Any
 
 RESULT_LIMIT = 131072
 
-SERVICES = ("admin", "core", "dns", "mdm", "proxy", "postgres")
+# The normal production service set. Relay runs in its own Compose project but is
+# a first-class production service: health, resources, logs, configuration and
+# maintenance evidence all treat it like every other service.
+SERVICES = ("admin", "core", "dns", "mdm", "proxy", "postgres", "relay")
+# Receipts written before Relay became first-class cannot be resumed with a
+# fabricated Relay identity; they require an explicit recovery review.
+LEGACY_SERVICES = tuple(name for name in SERVICES if name != "relay")
+# Services that accept application log reads through Compose. PostgreSQL and every
+# other service are routed by the executor to the project that owns them.
+ALL_LOG_SERVICES = ("admin", "core", "dns", "mdm", "proxy", "relay")
 HOST_ROLES = ("production", "verifier")
 TIMERS = (
     "vidi-backup.timer",

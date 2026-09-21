@@ -5,7 +5,7 @@ describe('Relay Network Activity', () => {
     const summary = activitySummary([])
     expect(summary.destinations).toEqual([])
     expect(summary.series).toEqual([])
-    expect(relayCopy('en').gate).toContain('not configured')
+    expect(relayCopy('en').enabled).toBe('Enabled')
   })
   it('aggregates periodic traffic without inventing new connections', () => {
     const base: RelayBucket = {start: '2026-09-16T10:00:00Z', hostname: '', ip: '2001:db8::1', transport: 'udp', decision: 'allow', connections: 1, blocked: 0, uploaded: 100, downloaded: 200, flow_milliseconds: 60000}
@@ -17,6 +17,7 @@ describe('Relay Network Activity', () => {
   })
   it('labels weaker and pending-auth states honestly in both locales', () => {
     expect(relayStateLabel('en', 'weaker')).toContain('user-disableable')
-    expect(relayStateLabel('tr', 'authentication_not_configured')).toContain('yapılandırılmadı')
+    expect(relayStateLabel('tr', 'issuing_identity_unavailable')).toContain('kullanılamıyor')
+    expect(relayStateLabel('en', 'storage_key_unavailable')).toContain('storage unavailable')
   })
 })

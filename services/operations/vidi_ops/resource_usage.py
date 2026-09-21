@@ -125,6 +125,11 @@ class ResourceCollector:
                 if row.get("Service") not in SERVICES:
                     continue
                 service, identity = row["Service"], row.get("ID", "")
+                if row.get("State") is None and not identity:
+                    # A first-class service that could not be observed (for
+                    # example a failed Relay project lookup) still appears in
+                    # service evidence but has no container to inspect.
+                    continue
                 if (
                     service in expected.values()
                     or identity in expected

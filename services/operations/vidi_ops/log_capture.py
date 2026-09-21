@@ -7,7 +7,14 @@ import time
 import uuid
 from datetime import datetime
 
-from .contracts import RESULT_LIMIT, SERVICES, TIMERS, canonical, redact
+from .contracts import (
+    ALL_LOG_SERVICES,
+    RESULT_LIMIT,
+    SERVICES,
+    TIMERS,
+    canonical,
+    redact,
+)
 
 LEVELS = {"debug", "info", "warning", "error", "critical", "unknown"}
 ALIASES = {
@@ -23,7 +30,6 @@ TIMESTAMP = re.compile(
 )
 LIMIT = 500
 CORRELATION_KEYS = ("device_id", "message_id", "command_uuid")
-OPTIONAL_SERVICES = ("relay",)
 LOG_UNITS = ("vidi-operations.service", "vidi-operations-executor.service")
 
 
@@ -52,7 +58,7 @@ def validate_query(arguments, role):
         raise ValueError("Unknown log search arguments")
     result = {"severity": "all", "request_id": "", **arguments}
     sources = (
-        SERVICES + OPTIONAL_SERVICES + TIMERS[:3] + LOG_UNITS + ("all", "operations")
+        SERVICES + TIMERS[:3] + LOG_UNITS + ("all", "operations")
         if role == "production"
         else TIMERS[3:]
     )
@@ -186,7 +192,9 @@ def capture(runner, compose, arguments, role, *, clock=time.time):
         raise ValueError("Log time range has not started")
     service = query["service"]
     if service in {"all", "operations"}:
-        sources = (*SERVICES[:5], *LOG_UNITS) if service == "all" else LOG_UNITS
+        # Explicit semantic set: "all" covers every application log source
+        # (including Relay) plus the Operations units, never a positional slice.
+        sources = (*ALL_LOG_SERVICES, *LOG_UNITS) if service == "all" else LOG_UNITS
         captures = [
             capture(runner, compose, {**query, "service": source}, role, clock=clock)
             for source in sources
@@ -247,7 +255,7 @@ def capture(runner, compose, arguments, role, *, clock=time.time):
             str(until),
             service,
         )
-        if service in SERVICES + OPTIONAL_SERVICES
+        if service in SERVICES
         else [
             "journalctl",
             "--quiet",

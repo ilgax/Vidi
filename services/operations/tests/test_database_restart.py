@@ -27,7 +27,9 @@ def test_restart_keeps_boot_and_container_and_replay_does_not_stop_again(host):
     assert result["data"]["maintenance"]["database_restart_confirmed"] is True
     assert not result["data"]["maintenance"]["reboot_confirmed"]
     assert system.boot == boot and not calls(runner, "reboot")
-    assert [command[-1] for command in calls(runner, "stop")] == ["dns", "postgres"]
+    stops = calls(runner, "stop")
+    assert [command[-1] for command in stops] == ["proxy", "relay", "postgres"]
+    assert "deploy/relay.compose.yml" in stops[1]
     assert calls(runner, "start") == [
         ["docker", "start", receipt["containers"]["postgres"]["id"]]
     ]
@@ -87,7 +89,7 @@ def test_successful_stop_command_cannot_hide_running_writer(host, monkeypatch):
 
     def still_running(command, **kwargs):
         result = original(command, **kwargs)
-        if "stop" in command and command[-1] == "dns":
+        if "stop" in command and command[-1] == "proxy":
             runner.containers["core"]["running"] = True
         return result
 

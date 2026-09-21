@@ -80,7 +80,9 @@ const (
 	Install Action = "install"
 	Remove  Action = "remove"
 	Current Action = "current"
-	Blocked Action = "rollout_blocked"
+	// Blocked means an install is wanted but real Relay infrastructure is not
+	// usable. It is not a rollout gate and never rewrites desired state.
+	Blocked Action = "infrastructure_unavailable"
 )
 
 // Observation is only ProfileList evidence, never evidence of packet forwarding.

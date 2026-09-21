@@ -92,7 +92,7 @@ func TestRelayGatePreservesRepairAndExistingCommands(t *testing.T) {
 	if err := checkRelayCommandGate(InstallProfileCommandPlist(payload), "com.vidi.other"); err != nil {
 		t.Fatal(err)
 	}
-	if len(desiredProfiles()) != 2 || relayDeliveryReady() {
-		t.Fatal("Relay must be registered but delivery gated")
+	if len(desiredProfiles()) != 2 || relayInfrastructureReady() {
+		t.Fatal("Relay must be registered but require real infrastructure")
 	}
 }

@@ -173,12 +173,35 @@ def test_adapter_can_capture_logs_during_interrupted_maintenance_without_mutatio
     assert adapter.maintenance.owner.read_text() == "pending-maintenance\n"
 
 
-def test_relay_is_optional_log_source_not_required_host_service():
-    from vidi_ops.contracts import SERVICES
+def test_relay_is_a_first_class_production_log_source():
+    from vidi_ops.contracts import ALL_LOG_SERVICES, SERVICES
     from vidi_ops.log_capture import validate_query
 
-    assert "relay" not in SERVICES
+    assert "relay" in SERVICES and "relay" in ALL_LOG_SERVICES
     query = validate_query(
         {"service": "relay", "since": 100, "until": 200}, "production"
     )
     assert query["service"] == "relay"
+
+
+def test_relay_log_capture_uses_its_normal_production_compose_project(tmp_path):
+    import time
+
+    from vidi_ops.executor import Adapter
+
+    (tmp_path / ".deploy").mkdir()
+    (tmp_path / ".deploy/image-tag.env").write_text("VIDI_IMAGE_TAG=1.4.2\n")
+    runner = Runner("level=info relay diagnostics")
+    adapter = Adapter(tmp_path, "production", tmp_path / "state", runner)
+    now = int(time.time())
+    result = adapter.execute(
+        "search_logs",
+        {**QUERY, "service": "relay", "since": now - 60, "until": now},
+        None,
+    )
+    assert result["exit_code"] == 0
+    assert len(runner.commands) == 1
+    command = runner.commands[0]
+    assert "deploy/relay.compose.yml" in command
+    assert command[-1] == "relay"
+    assert "docker-compose.yml" not in command

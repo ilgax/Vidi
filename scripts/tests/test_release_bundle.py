@@ -186,6 +186,69 @@ rm -f .deploy/recovery-required
                         candidate, BUNDLE.sha(candidate.read_bytes()), "v1.4.2"
                     )
 
+    @unittest.skipUnless(os.name == "posix", "Linux rollback bundle pointers")
+    def test_rollback_accepts_a_pre_relay_bundle_with_fewer_files(self):
+        # The preceding release predates a newly bundled file. Rollback must
+        # validate exactly what that bundle declared instead of rejecting it.
+        old_names = [
+            name
+            for name in BUNDLE.FILES
+            if name != "deploy/sync-relay-certificates.sh"
+        ]
+        old_files = {name: (self.source / name).read_bytes() for name in old_names}
+        old_manifest = {
+            "format": 1,
+            "release": "v1.4.1",
+            "commit": "b" * 40,
+            "files": {name: BUNDLE.sha(data) for name, data in old_files.items()},
+        }
+        new_files = {name: (self.source / name).read_bytes() for name in BUNDLE.FILES}
+        new_manifest = {
+            "format": 1,
+            "release": "v1.4.2",
+            "commit": "a" * 40,
+            "files": {name: BUNDLE.sha(data) for name, data in new_files.items()},
+        }
+        state = self.runtime / ".deploy"
+        state.mkdir(parents=True, exist_ok=True)
+        bundles = state / "bundles"
+        bundles.mkdir(exist_ok=True)
+        previous = BUNDLE.materialize(bundles, "b" * 64, old_manifest, old_files)
+        current = BUNDLE.materialize(bundles, "a" * 64, new_manifest, new_files)
+        BUNDLE.switch_link(state / "current-bundle", current)
+        BUNDLE.switch_link(state / "previous-bundle", previous)
+        (state / "bundle-attempt.json").write_text(
+            json.dumps(
+                {
+                    "status": "deploying",
+                    "bundle": "a" * 64,
+                    "release": "v1.4.2",
+                    "previous_release": "v1.4.1",
+                }
+            )
+        )
+        (state / "recovery-required").write_text("v1.4.2")
+        (state / "active-release").write_text("v1.4.1")
+        operation_lock = state / "operations.lock"
+        deployment_lock = state / "production-deploy.lock"
+        operation_lock.touch()
+        deployment_lock.touch()
+        descriptors = [
+            os.open(operation_lock, os.O_RDWR),
+            os.open(deployment_lock, os.O_RDWR),
+        ]
+        self.addCleanup(lambda: [os.close(fd) for fd in descriptors])
+        with patch.dict(
+            os.environ,
+            {
+                "VIDI_OPERATIONS_LOCK_FD": str(descriptors[0]),
+                "VIDI_DEPLOYMENT_LOCK_FD": str(descriptors[1]),
+            },
+        ):
+            BUNDLE.rollback_files(self.runtime, "v1.4.1", "a" * 64)
+        self.assertEqual((state / "current-bundle").resolve(), previous)
+        self.assertFalse((previous / "deploy/sync-relay-certificates.sh").exists())
+
     @unittest.skipUnless(
         os.name == "posix", "Linux activation is exercised in the container rehearsal"
     )

@@ -1,13 +1,12 @@
-# Opt-in Relay deployment contract. Production releases publish the Relay image;
-# listener enablement stays explicit and independent of fleet/profile delivery.
+# Normal production Relay service. The real H3/QUIC dataplane always starts;
+# which devices authorize is decided only by Core's global/device runtime.
 name: vidi-relay
 
 services:
   relay:
-    profiles: [relay-canary]
+    container_name: relay
     image: ghcr.io/ilgax/vidi-relay:${VIDI_IMAGE_TAG:-latest}
     environment:
-      RELAY_ENABLED: ${RELAY_ENABLED:-false}
       # Existing service DB connection only; never a Relay device credential.
       DATABASE_URL: ${RELAY_DATABASE_URL:?Set the dedicated least-privilege Relay database connection}
     ports:

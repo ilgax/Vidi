@@ -35,6 +35,12 @@ def main():
     with tempfile.TemporaryDirectory(prefix=project) as temporary:
         root = Path(temporary)
         path = root / "compose.json"
+        relay_path = root / "relay.json"
+        relay_writer = (
+            "trap 'exit 0' TERM INT; while true; do psql -X -q -v ON_ERROR_STOP=1 "
+            "-c \"INSERT INTO maintenance_writer(service) VALUES ('relay')\" || exit 1; "
+            "sleep 1; done"
+        )
         services = {
             "postgres": {
                 "image": IMAGE,
@@ -73,7 +79,7 @@ def main():
             }
         }
         for service in SERVICES:
-            if service == "postgres":
+            if service in {"postgres", "relay"}:
                 continue
             services[service] = {
                 "image": IMAGE,
@@ -99,9 +105,51 @@ def main():
             ),
             encoding="utf-8",
         )
+        # Relay runs as its own Compose project on the base project's network,
+        # exactly like production's deploy/relay.compose.yml.
+        relay_path.write_text(
+            json.dumps(
+                {
+                    "services": {
+                        "relay": {
+                            "image": IMAGE,
+                            "restart": "unless-stopped",
+                            "mem_limit": "64m",
+                            "cpus": 0.25,
+                            "environment": {
+                                "PGHOST": "postgres",
+                                "PGUSER": "fixture",
+                                "PGDATABASE": "fixture",
+                                "PGPASSWORD": password,
+                            },
+                            "entrypoint": ["sh", "-c"],
+                            "command": [relay_writer],
+                        }
+                    },
+                    "networks": {
+                        "default": {"external": True, "name": project + "_default"}
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
 
         def compose(*args):
             return ["docker", "compose", "-p", project, "-f", str(path), *args]
+
+        def relay_compose(*args):
+            return [
+                "docker",
+                "compose",
+                "-p",
+                project + "-relay",
+                "-f",
+                str(relay_path),
+                *args,
+            ]
+
+        def compose_for_service(service, *args):
+            return relay_compose(*args) if service == "relay" else compose(*args)
 
         def checked(args, **kwargs):
             code, output = runner.run(args, **kwargs)
@@ -110,7 +158,14 @@ def main():
             return output.strip()
 
         worker = HostMaintenance(
-            SimpleNamespace(root=root, state=root, runner=runner, compose=compose)
+            SimpleNamespace(
+                root=root,
+                state=root,
+                runner=runner,
+                compose=compose,
+                relay_compose=relay_compose,
+                compose_for_service=compose_for_service,
+            )
         )
         try:
             checked(compose("up", "-d", "--wait", "postgres"), timeout=120)
@@ -120,9 +175,12 @@ def main():
                 )
             )
             checked(
-                compose("up", "-d", *[s for s in SERVICES if s != "postgres"]),
+                compose(
+                    "up", "-d", *[s for s in SERVICES if s not in {"postgres", "relay"}]
+                ),
                 timeout=120,
             )
+            checked(relay_compose("up", "-d"), timeout=120)
             for _ in range(60):
                 if (
                     checked(
@@ -131,7 +189,7 @@ def main():
                             "SELECT count(DISTINCT service) FROM maintenance_writer",
                         )
                     )
-                    == "5"
+                    == "6"
                 ):
                     break
                 time.sleep(0.5)
@@ -139,14 +197,10 @@ def main():
                 raise RuntimeError("Synthetic writers did not all reach PostgreSQL")
             receipt = {"containers": worker.containers()}
             before = worker.database_process()
-            checked(
-                compose(
-                    "stop", "--timeout", "10", "proxy", "admin", "core", "mdm", "dns"
-                )
-            )
+            worker.stop_writers(runner.run)
             worker.check_containers(receipt, writers_only=True, stopped=True)
             count = checked(command(compose, "SELECT count(*) FROM maintenance_writer"))
-            checked(compose("stop", "--timeout", "30", "postgres"))
+            worker.stop_postgres(runner.run)
             worker.check_containers(receipt, stopped=True)
             worker.start_postgres(runner.run, receipt)
             after = worker.database_process()
@@ -160,7 +214,8 @@ def main():
             worker.start_postgres(runner.run, receipt)
             assert worker.database_process() == after
             assert worker.postgres_health(receipt) == "healthy"
-            checked(compose("start", "proxy", "admin", "core", "mdm", "dns"))
+            checked(compose("start", *worker.WRITER_SERVICES))
+            checked(relay_compose("start", "relay"))
             for _ in range(60):
                 if int(
                     checked(command(compose, "SELECT count(*) FROM maintenance_writer"))
@@ -174,15 +229,22 @@ def main():
                 "PASS: actual writer drain, clean PostgreSQL stop, retained container/data, fresh process and healthy restart; replay did not restart again; synthetic writers resumed"
             )
         finally:
-            # This freshly generated file/project owns all containers, its private
-            # internal network and anonymous fixture volumes. No host ports exist.
+            # These freshly generated files/projects own all containers, their
+            # private internal network and anonymous fixture volumes. No host
+            # ports exist. Stop the Relay project before its shared network.
+            relay_result = subprocess.run(
+                relay_compose("down", "--volumes"),
+                capture_output=True,
+                timeout=120,
+                check=False,
+            )
             result = subprocess.run(
                 compose("down", "--volumes"),
                 capture_output=True,
                 timeout=120,
                 check=False,
             )
-            if result.returncode:
+            if relay_result.returncode or result.returncode:
                 raise RuntimeError("Disposable database restart cleanup failed")
 
 

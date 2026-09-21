@@ -48,7 +48,6 @@ func configureRelayIdentity(t *testing.T) {
 	t.Setenv("RELAY_CA_CERT_FILE", filepath.Join(directory, "ca.pem"))
 	t.Setenv("RELAY_CA_KEY_FILE", filepath.Join(directory, "key.pem"))
 	t.Setenv("RELAY_STORAGE_KEYRING_FILE", filepath.Join(directory, "keys.json"))
-	t.Setenv("RELAY_PROFILE_DELIVERY_ENABLED", "true")
 }
 func TestRelayIdentityPostgresConcurrentEncryptionRotation(t *testing.T) {
 	f := newRelayFixture(t)

@@ -159,8 +159,8 @@ def main():
             for name in pool_budget.POOLS:
                 containers[name] = application(name)
             data = pool_budget.inspect(adapter, {"CORE_DB_MAX_CONNS": "15"})
-            assert data["configured"]["total"] == data["running"]["total"] == 37
-            assert data["safe"] and data["proposed"]["total"] == 40
+            assert data["configured"]["total"] == data["running"]["total"] == 41
+            assert data["safe"] and data["proposed"]["total"] == 44
             assert "private-pool-canary" not in canonical(data)
             assert len(canonical(data)) < 16384
             changes = pool_budget.consume(adapter, data["inspection_id"])
@@ -172,7 +172,7 @@ def main():
             verified = pool_budget.verify_applied(adapter, changes)
             assert (
                 verified["exit_code"] == 0
-                and verified["data"]["running"]["total"] == 40
+                and verified["data"]["running"]["total"] == 44
             )
             valid = environment.read_bytes()
             environment.write_text(

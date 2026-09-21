@@ -1,4 +1,5 @@
-// Relay owns its H3 listener; production activation awaits a trusted identity adapter.
+// Relay owns the production H3/QUIC listener. Missing trust, TLS or database
+// infrastructure fails startup visibly; usage is decided by Core's runtime.
 package main
 
 import (
@@ -14,11 +15,11 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"relay/internal/activity"
 	"relay/internal/backend"
 	"relay/internal/dataplane"
 	"relay/internal/policycache"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -52,7 +53,7 @@ func monitor(servers ...*dataplane.Server) http.Handler {
 				_, _ = io.WriteString(w, servers[0].Metrics())
 				return
 			}
-			_, _ = io.WriteString(w, "# HELP vidi_relay_delivery_ready Whether Relay can be installed safely.\n# TYPE vidi_relay_delivery_ready gauge\nvidi_relay_delivery_ready 0\n")
+			_, _ = io.WriteString(w, "# Relay dataplane metrics unavailable\n")
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -61,14 +62,18 @@ func monitor(servers ...*dataplane.Server) http.Handler {
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "--healthcheck" {
+		// Process liveness is not enough: the dataplane must report ready with
+		// fresh authorization snapshots before deployment accepts this container.
 		client := &http.Client{Timeout: 2 * time.Second}
-		resp, err := client.Get("http://127.0.0.1:8090/livez")
-		if err != nil {
-			os.Exit(1)
-		}
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			os.Exit(1)
+		for _, path := range []string{"/livez", "/readyz"} {
+			resp, err := client.Get("http://127.0.0.1:8090" + path)
+			if err != nil {
+				os.Exit(1)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				os.Exit(1)
+			}
 		}
 		return
 	}
@@ -98,17 +103,28 @@ func main() {
 		defer done()
 		_ = server.Shutdown(shutdown)
 	}()
-	if !auth.Ready() {
-		slog.Warn("Relay listener disabled", "service", "relay", "event_type", "relay.rollout_blocked", "reason", transport.Blocker)
-	}
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		slog.Error("Relay monitor unavailable", "service", "relay", "event_type", "relay.monitor_failed")
 		os.Exit(1)
 	}
 }
 
+// relayTLSFiles prefers the versioned generation pointer written by the
+// certificate helper and falls back to the flat pair for a pre-generation
+// deployment. A present but unusable pointer never silently falls back: startup
+// fails visibly instead of serving stale certificate material.
+func relayTLSFiles(root string) (string, string) {
+	current := filepath.Join(root, "current")
+	if _, err := os.Lstat(current); err == nil {
+		return filepath.Join(current, "fullchain.pem"), filepath.Join(current, "privkey.pem")
+	}
+	return filepath.Join(root, "fullchain.pem"), filepath.Join(root, "privkey.pem")
+}
+
 // The production adapter verifies dedicated Relay certificates and bounded current-device authorization.
-func startRelay(ctx context.Context, auth dataplane.Authenticator) (*dataplane.Server, func(), error) {
+// The process is always the real dataplane: TLS, the H3/QUIC listener, policy
+// and telemetry workers, and authorization snapshots are required infrastructure.
+func startRelay(ctx context.Context, auth *dataplane.MTLSAuthenticator) (*dataplane.Server, func(), error) {
 	workerCtx, cancel := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	tracker := activity.New(2048, 16384, 32)
@@ -119,43 +135,43 @@ func startRelay(ctx context.Context, auth dataplane.Authenticator) (*dataplane.S
 	cache := policycache.New(classifier)
 	tracker.PolicyState = cache.State
 	config := dataplane.DefaultConfig()
-	if auth.Ready() {
-		cert, err := tls.LoadX509KeyPair("/run/relay-tls/fullchain.pem", "/run/relay-tls/privkey.pem")
-		if err != nil {
-			cancel()
-			return nil, func() {}, errors.New("public relay TLS unavailable")
-		}
-		adapter, ok := auth.(*dataplane.MTLSAuthenticator)
-		if !ok {
-			cancel()
-			return nil, func() {}, errors.New("production mTLS adapter required")
-		}
-		config.TLS = adapter.TLSConfig(cert)
+	if auth == nil {
+		cancel()
+		return nil, func() {}, errors.New("production mTLS adapter required")
 	}
+	certificate, privateKey := relayTLSFiles("/run/relay-tls")
+	cert, err := tls.LoadX509KeyPair(certificate, privateKey)
+	if err != nil {
+		cancel()
+		return nil, func() {}, errors.New("public relay TLS unavailable")
+	}
+	config.TLS = auth.TLSConfig(cert)
 	relay, err := dataplane.New(config, auth, cache, tracker)
 	if err != nil {
 		cancel()
 		return nil, func() {}, err
 	}
-	var pool *pgxpool.Pool
-	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
-		poolConfig, e := pgxpool.ParseConfig(dsn)
-		if e != nil {
-			cancel()
-			return nil, func() {}, errors.New("invalid relay database configuration")
-		}
-		poolConfig.MaxConns = 3
-		poolConfig.MinConns = 0
-		poolConfig.ConnConfig.RuntimeParams["application_name"] = "vidi-relay"
-		pool, e = pgxpool.NewWithConfig(workerCtx, poolConfig)
-		if e != nil {
-			cancel()
-			return nil, func() {}, errors.New("relay database unavailable")
-		}
-		workers.Add(2)
-		go func() { defer workers.Done(); backend.RunPolicy(workerCtx, pool, cache) }()
-		go func() { defer workers.Done(); backend.RunTelemetry(workerCtx, pool, tracker) }()
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		cancel()
+		return nil, func() {}, errors.New("relay database unavailable")
 	}
+	poolConfig, e := pgxpool.ParseConfig(dsn)
+	if e != nil {
+		cancel()
+		return nil, func() {}, errors.New("invalid relay database configuration")
+	}
+	poolConfig.MaxConns = 3
+	poolConfig.MinConns = 0
+	poolConfig.ConnConfig.RuntimeParams["application_name"] = "vidi-relay"
+	pool, e := pgxpool.NewWithConfig(workerCtx, poolConfig)
+	if e != nil {
+		cancel()
+		return nil, func() {}, errors.New("relay database unavailable")
+	}
+	workers.Add(2)
+	go func() { defer workers.Done(); backend.RunPolicy(workerCtx, pool, cache) }()
+	go func() { defer workers.Done(); backend.RunTelemetry(workerCtx, pool, tracker) }()
 	workers.Add(1)
 	go func() {
 		defer workers.Done()
@@ -187,30 +203,26 @@ func startRelay(ctx context.Context, auth dataplane.Authenticator) (*dataplane.S
 			_ = closer.Close()
 		}
 	}
-	if auth.Ready() {
-		listener, e := net.ListenPacket("udp", ":8443")
-		if e != nil {
-			stop()
-			return nil, func() {}, errors.New("relay listener unavailable")
-		}
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			defer func() { _ = listener.Close() }()
-			if e := relay.Serve(listener); e != nil && workerCtx.Err() == nil {
-				slog.Error("Relay listener stopped", "service", "relay", "event_type", "relay.transport_failed")
-			}
-		}()
+	listener, e := net.ListenPacket("udp", ":8443")
+	if e != nil {
+		stop()
+		return nil, func() {}, errors.New("relay listener unavailable")
 	}
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		defer func() { _ = listener.Close() }()
+		if e := relay.Serve(listener); e != nil && workerCtx.Err() == nil {
+			slog.Error("Relay listener stopped", "service", "relay", "event_type", "relay.transport_failed")
+		}
+	}()
 	return relay, stop, nil
 }
 
-// Production never selects a test adapter. Disabled deployments expose health
-// only. Enabling the listener is separate from Core's fleet/canary profile gate.
-func productionAuth(ctx context.Context) (dataplane.Authenticator, func(), error) {
-	if strings.TrimSpace(os.Getenv("RELAY_ENABLED")) != "true" {
-		return dataplane.UnconfiguredAuthenticator{}, func() {}, nil
-	}
+// Production always initializes the real adapter. Missing CA trust, database
+// connectivity or authorization initialization fails startup visibly; no
+// rollout switch can downgrade Relay to a process that only serves health.
+func productionAuth(ctx context.Context) (*dataplane.MTLSAuthenticator, func(), error) {
 	pem, err := os.ReadFile("/run/relay-auth/ca.pem")
 	if err != nil {
 		return nil, func() {}, errors.New("relay trust unavailable")

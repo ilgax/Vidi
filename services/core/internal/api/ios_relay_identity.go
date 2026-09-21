@@ -21,18 +21,27 @@ func relayKeys() (*relaysecure.Keyring, error) {
 func relayIssuer() (*relayidentity.Issuer, error) {
 	return relayidentity.Load(os.Getenv("RELAY_CA_CERT_FILE"), os.Getenv("RELAY_CA_KEY_FILE"))
 }
-func relayDeliveryReady() bool {
-	// This asserts operators installed the encrypted-storage NanoMDM image/schema.
-	// The worker also checks the actual schema contract before enqueuing.
-	if os.Getenv("RELAY_PROFILE_DELIVERY_ENABLED") != "true" {
-		return false
+
+// relayAuthenticationState reports which dedicated Relay infrastructure is
+// usable. It is not a rollout control: desired state is policy, and a missing
+// keyring or issuing identity fails visibly as infrastructure/authentication
+// state instead of silently disabling Relay delivery.
+func relayAuthenticationState() (string, bool) {
+	if _, err := relayKeys(); err != nil {
+		return "storage_key_unavailable", false
 	}
-	_, err := relayKeys()
-	if err != nil {
-		return false
+	if _, err := relayIssuer(); err != nil {
+		return "issuing_identity_unavailable", false
 	}
-	_, err = relayIssuer()
-	return err == nil
+	return "dedicated_pkcs12", true
+}
+
+// relayInfrastructureReady reports whether the real Relay storage keyring and
+// issuing certificate/key are usable for the encrypted dedicated-identity path.
+// The worker still validates the actual NanoMDM storage contract before enqueue.
+func relayInfrastructureReady() bool {
+	_, ready := relayAuthenticationState()
+	return ready
 }
 func relayIdentityAAD(device, generation, identity uuid.UUID) string {
 	return "vidi/relay/identity/v1:" + device.String() + ":" + generation.String() + ":" + identity.String()

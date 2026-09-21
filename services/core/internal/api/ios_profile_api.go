@@ -133,27 +133,23 @@ func HandleIOSProfileRepairDelivery(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(status)
 }
+
+// authorizeProfileRepairDelivery authorizes the exact tracked Relay command
+// immediately before NanoMDM handoff. Relay desired-state reconciliation does
+// not depend on the Profile Repair rollout: any pending sealed Relay install is
+// delivered while its device is active and its desired hash is current. A stale
+// hash (runtime/device/OS/identity change) returns 410 and fences the command.
 func authorizeProfileRepairDelivery(ctx context.Context, command uuid.UUID, enrollment string) (int, error) {
 	status := http.StatusGone
 	err := withDBTransaction(ctx, func(tx sqlExecutor) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('ios-profile-repair-runtime',0))`); err != nil {
-			return err
-		}
 		var id uuid.UUID
-		err := tx.QueryRow(ctx, `SELECT c.device_id FROM mdm_commands c JOIN devices d ON d.id=c.device_id AND d.ios_enrollment_generation=c.profile_generation JOIN ios_profile_integrity p ON p.device_id=d.id AND p.generation=d.ios_enrollment_generation AND p.repair_command_uuid=c.command_uuid JOIN users u ON u.id=d.student_id
-   WHERE c.command_uuid=$1 AND c.enrollment_id=$2 AND d.udid=$2 AND c.profile_identifier='com.vidi.ios.relay' AND c.request_type='InstallProfile' AND c.state IN ('queued','pending','not_now') AND p.state IN ('missing','outdated') AND p.observed_at BETWEEN now()-interval '45 minutes' AND now() AND d.removed_at IS NULL AND d.management_ready_at IS NOT NULL AND u.is_active`, command, enrollment).Scan(&id)
+		err := tx.QueryRow(ctx, `SELECT c.device_id FROM mdm_commands c JOIN devices d ON d.id=c.device_id AND d.ios_enrollment_generation=c.profile_generation JOIN users u ON u.id=d.student_id
+   WHERE c.command_uuid=$1 AND c.enrollment_id=$2 AND d.udid=$2 AND c.profile_identifier='com.vidi.ios.relay' AND c.request_type='InstallProfile' AND c.state IN ('queued','pending','not_now') AND d.removed_at IS NULL AND d.management_ready_at IS NOT NULL AND u.is_active`, command, enrollment).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
-		}
-		enabled, err := profileRepairRuntime(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		if !enabled {
-			return nil
 		}
 		s, err := loadRelayStatus(ctx, tx, id)
 		if err != nil {
@@ -163,7 +159,7 @@ func authorizeProfileRepairDelivery(ctx context.Context, command uuid.UUID, enro
 		if err = tx.QueryRow(ctx, `SELECT relay_desired_hash FROM mdm_commands WHERE command_uuid=$1`, command).Scan(&hash); err != nil {
 			return err
 		}
-		if relayDeliveryReady() && hash == s.Revision && (s.Desired.Mode == relayconfig.Strict || s.Desired.Mode == relayconfig.Weaker) {
+		if relayInfrastructureReady() && hash == s.Revision && (s.Desired.Mode == relayconfig.Strict || s.Desired.Mode == relayconfig.Weaker) {
 			status = http.StatusNoContent
 		}
 		return nil

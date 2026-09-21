@@ -6,9 +6,10 @@ registry now has two ownership kinds:
 
 - **bootstrap**: Enrollment + DNS, installed manually during enrollment. This
   is observation-only. Vidi never installs/replaces its MDM payload through MDM.
-- **managed**: currently Network Relay. Repair uses the existing Relay reconciler,
-  encrypted dedicated identity, authentication gates, and command deduplication.
-  There is no arbitrary-profile or arbitrary-command teacher API.
+- **managed**: currently Network Relay. Relay desired-state reconciliation owns
+  Relay install/replace/remove through the encrypted dedicated identity and
+  command deduplication; it does not depend on this feature's rollout. There is
+  no arbitrary-profile or arbitrary-command teacher API.
 
 ## Evidence and scope
 
@@ -89,13 +90,19 @@ Teachers cannot mutate rollout.
 
 A teacher's **Repair now** action accepts no profile bytes or identifier. It uses
 the trusted managed entry, checks ownership, active generation, fresh positive
-missing/outdated evidence and effective rollout, and shares Relay's locked outbox.
-Bootstrap and unknown/stale states are ineligible. Pending commands are deduplicated.
-One failed attempt cannot loop on the same observation; another fresh observation
-is required. NanoMDM rechecks rollout, generation, fresh evidence, desired Relay
-revision and delivery readiness immediately before handing off an install.
-Switching off prevents subsequent handoffs; it cannot retract a command already
-received by Apple.
+missing/outdated evidence and this feature's effective rollout, and shares Relay's
+locked outbox. Bootstrap and unknown/stale states are ineligible. Pending commands
+are deduplicated. One failed attempt cannot loop on the same observation; another
+fresh observation is required. NanoMDM rechecks the active device/generation,
+desired Relay revision and Relay delivery infrastructure immediately before
+handing off an install; the Profile Repair rollout is not part of that handoff
+decision. Switching this feature off prevents manual repair requests and cannot
+retract a command already received by Apple, but does **not** stop automatic
+Relay desired-state convergence.
+
+Relay lifecycle itself is independent: when effective Relay runtime is enabled
+and authoritative inventory says the managed profile is missing/outdated, Relay's
+reconciler installs or replaces it automatically, with or without Profile Repair.
 
 InstallProfile acknowledgement records delivery progress, never healthy integrity.
 Only a subsequent fresh matching ProfileList resolves the episode. Profile presence
@@ -134,11 +141,13 @@ UUID and state only, never payload bodies, credentials or signer certificates.
 PostgreSQL tests cannot prove what an Apple device actually reports.
 
 Keep global repair disabled. Select one owned enrolled unsupervised iPad, refresh
-status, inspect the safe metadata, and enable only its device override after review.
-Keep Relay's dedicated identity and delivery gates enabled for that same canary.
-After each install ACK, require a later matching ProfileList. Disable the override
-to stop subsequent repair handoffs. Keep a separate re-enrollment path available
-for bootstrap investigations; never try to reinstall bootstrap through MDM.
+status, inspect the safe metadata, and enable only its device override after
+review. Ensure the Relay issuing CA and storage keyring infrastructure are
+mounted; Relay convergence does not wait for this feature's rollout. After each
+install ACK, require a later matching ProfileList. Disable the device override to
+stop subsequent Relay installs and trigger removal. Keep a separate re-enrollment
+path available for bootstrap investigations; never try to reinstall bootstrap
+through MDM.
 
 | Physical test | Acceptance evidence |
 | --- | --- |

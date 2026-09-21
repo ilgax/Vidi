@@ -1,4 +1,4 @@
-"""Deployment and isolation contracts for the H3 Relay with authentication-gated rollout."""
+"""Deployment and isolation contracts for the always-running H3 Relay."""
 
 import json
 import subprocess
@@ -6,45 +6,30 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+OBSOLETE_GATES = ("RELAY_PROFILE_DELIVERY_ENABLED", "RELAY_ENABLED")
 
 
 class RelayDeploymentContract(unittest.TestCase):
-    def test_local_monitor_has_no_public_dataplane_or_backend_access(self):
-        result = subprocess.run(
-            [
-                "docker",
-                "compose",
-                "-f",
-                str(ROOT / "deploy/relay-audit.compose.yml"),
-                "config",
-                "--format",
-                "json",
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        config = json.loads(result.stdout)
-        self.assertEqual(set(config["services"]), {"relay-audit"})
-        relay = config["services"]["relay-audit"]
-        self.assertEqual(relay["environment"], {"RELAY_ENABLED": "false"})
-        self.assertEqual(len(relay["ports"]), 1)
-        port = relay["ports"][0]
-        self.assertEqual(port["host_ip"], "127.0.0.1")
-        self.assertEqual(port["target"], 8090)
-        self.assertEqual(port["protocol"], "tcp")
-        self.assertNotIn("volumes", relay)
-        self.assertNotIn("depends_on", relay)
-        self.assertNotIn("network_mode", relay)
-        self.assertNotIn("backend", relay["networks"])
-        self.assertTrue(relay["read_only"])
-        self.assertEqual(relay["user"], "65532:65532")
-        self.assertEqual(relay["cap_drop"], ["ALL"])
-        self.assertEqual(
-            relay["healthcheck"]["test"], ["CMD", "/relay", "--healthcheck"]
-        )
-        self.assertLessEqual(relay["pids_limit"], 64)
-        self.assertLessEqual(int(relay["mem_limit"]), 256 * 1024 * 1024)
+    def test_no_obsolete_relay_rollout_switches_remain(self):
+        """The only Relay policy controls are fleet_enabled and runtime_override."""
+        excluded = {".git", "node_modules", "__pycache__", ".pytest_cache", "dist"}
+        suffixes = {
+            ".go", ".py", ".ts", ".vue", ".md", ".yml", ".yaml", ".sh", ".sql",
+            ".json", ".conf", ".env", ".example", ".txt",
+        }
+        offenders = []
+        for path in ROOT.rglob("*"):
+            if not path.is_file() or path.suffix not in suffixes:
+                continue
+            if path.resolve() == Path(__file__).resolve():
+                continue
+            if any(part in excluded for part in path.parts):
+                continue
+            content = path.read_text(errors="ignore")
+            for gate in OBSOLETE_GATES:
+                if gate in content:
+                    offenders.append(f"{path.relative_to(ROOT)}: {gate}")
+        self.assertEqual(offenders, [], "obsolete Relay rollout switches remain")
 
     def test_bootstrap_and_proxy_do_not_advertise_relay(self):
         for name in [
@@ -91,7 +76,7 @@ class RelayDeploymentContract(unittest.TestCase):
         self.assertIn("https://relay.vidi.ilgax.dev/.well-known/masque/udp/", migration)
         self.assertIn("value->>'endpoint' = :old_endpoint", migration)
 
-    def test_direct_h3_topology_and_auth_gate(self):
+    def test_direct_h3_topology_and_normal_production_service(self):
         import os
 
         result = subprocess.run(
@@ -100,8 +85,6 @@ class RelayDeploymentContract(unittest.TestCase):
                 "compose",
                 "-f",
                 str(ROOT / "deploy/relay.compose.yml"),
-                "--profile",
-                "relay-canary",
                 "config",
                 "--format",
                 "json",
@@ -116,33 +99,168 @@ class RelayDeploymentContract(unittest.TestCase):
                 "RELAY_PUBLIC_IP": "192.0.2.10",
                 "RELAY_TLS_DIRECTORY": "/tmp/relay-tls",
                 "RELAY_AUTH_DIRECTORY": "/tmp/relay-auth",
-                "RELAY_ENABLED": "false",
             },
         )
         config = json.loads(result.stdout)
         relay = config["services"]["relay"]
+        # No opt-in Compose profile and no rollout environment switch remain.
+        self.assertNotIn("profiles", relay)
+        self.assertNotIn("RELAY_ENABLED", relay["environment"])
+        self.assertEqual(relay["environment"]["DATABASE_URL"], "postgres://fixture/relay")
         public = [p for p in relay["ports"] if p["host_ip"] != "127.0.0.1"]
         self.assertEqual(len(public), 1)
         self.assertEqual(public[0]["protocol"], "udp")
         self.assertEqual(public[0]["published"], "443")
         self.assertTrue(relay["volumes"][0]["read_only"])
-        self.assertEqual(relay["environment"]["RELAY_ENABLED"], "false")
         self.assertEqual(relay["image"], "ghcr.io/ilgax/vidi-relay:1.5.2")
+        self.assertEqual(relay["user"], "65532:65532")
+        self.assertTrue(relay["read_only"])
+        self.assertEqual(relay["cap_drop"], ["ALL"])
         self.assertIn("data", relay["networks"])
         self.assertEqual(config["networks"]["data"]["name"], "vidi-data")
         auth = (ROOT / "services/relay/internal/dataplane/auth.go").read_text()
+        # The fail-closed test double still exists, but production never selects it.
         self.assertIn("UnconfiguredAuthenticator", auth)
-        self.assertNotIn("Bearer", auth)
+        self.assertIn("fail-closed test double", auth)
+        service = (ROOT / "services/relay/cmd/relay/main.go").read_text()
+        self.assertNotIn("RELAY_ENABLED", service)
+        self.assertIn("productionAuth", service)
         profile = (ROOT / "services/core/internal/relayconfig/profile.go").read_text()
         self.assertNotIn('"HTTP2RelayURL"', profile)
         self.assertNotIn('"AdditionalHTTPHeaderFields"', profile)
-        control = (ROOT / "deploy/relay-control.compose.yml").read_text()
-        self.assertIn("RELAY_PROFILE_DELIVERY_ENABLED:-false", control)
         self.assertIn('"PayloadCertificateUUID"', profile)
         self.assertIn('"com.apple.security.pkcs12"', profile)
         mtls = (ROOT / "services/relay/internal/dataplane/mtls.go").read_text()
         self.assertIn("tls.RequireAndVerifyClientCert", mtls)
         self.assertIn("AuthorizationMaxAge", mtls)
+
+    def test_legacy_env_keys_are_harmless_during_upgrade(self):
+        import os
+
+        # A production .env upgraded from a previous release may still contain the
+        # removed switches. They must not be required or fatal anywhere.
+        result = subprocess.run(
+            [
+                "docker",
+                "compose",
+                "-f",
+                str(ROOT / "deploy/relay.compose.yml"),
+                "config",
+                "--quiet",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "VIDI_IMAGE_TAG": "1.5.2",
+                "RELAY_DATABASE_URL": "postgres://fixture/relay",
+                "RELAY_PUBLIC_IP": "192.0.2.10",
+                "RELAY_TLS_DIRECTORY": "/tmp/relay-tls",
+                "RELAY_AUTH_DIRECTORY": "/tmp/relay-auth",
+                **{gate: "true" for gate in OBSOLETE_GATES},
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_relay_is_started_by_normal_production_deployment(self):
+        deploy = (ROOT / "deploy/production/deploy.sh").read_text()
+        self.assertIn("docker compose -f deploy/relay.compose.yml", deploy)
+        self.assertIn("relay_compose config --quiet", deploy)
+        self.assertIn("relay_compose pull relay", deploy)
+        self.assertIn("relay_compose up -d", deploy)
+        self.assertIn("relay_compose logs", deploy)
+        self.assertNotIn("--profile relay-canary", deploy)
+        # Normal deployment never depends on the unbundled control overlay.
+        self.assertNotIn("relay-control.compose.yml", deploy)
+        bundle = (ROOT / "deploy/production/release-bundle.py").read_text()
+        self.assertIn('"deploy/relay.compose.yml"', bundle)
+        self.assertIn('"deploy/sync-relay-certificates.sh"', bundle)
+        self.assertIn('"deploy/relay-tls-generation.sh"', bundle)
+        self.assertNotIn("relay-control.compose.yml", bundle)
+
+    def test_rollback_removes_relay_only_for_a_pre_relay_release(self):
+        deploy = (ROOT / "deploy/production/deploy.sh").read_text()
+        self.assertIn("relay_managed=true", deploy)
+        self.assertIn("relay_is_available()", deploy)
+        self.assertIn("remove_unmanaged_relay()", deploy)
+        self.assertIn('if [[ "$relay_managed" == true ]]', deploy)
+        # Removing an unmanaged Relay container must not touch its data.
+        remove = deploy.split("remove_unmanaged_relay()", 1)[1].split("}", 1)[0]
+        self.assertIn("docker rm -f relay", remove)
+        self.assertNotIn("volume", remove)
+        self.assertNotIn("rm -rf", remove)
+
+    def test_fleet_enabled_seed_remains_disabled(self):
+        seed = (
+            ROOT / "services/admin/alembic/versions/f8b9c0d1e2f3_ios_relay.sql"
+        ).read_text()
+        self.assertIn('"fleet_enabled":false', seed)
+        for path in (ROOT / "services/admin/alembic/versions").glob("*.py"):
+            self.assertNotRegex(
+                path.read_text(),
+                r'fleet_enabled["\']?\s*[:=]\s*true',
+                str(path),
+            )
+
+    def test_relay_certificate_renewal_is_isolated_from_proxy(self):
+        hook = (ROOT / "deploy/certbot-renewal-hook.sh").read_text()
+        relay = (ROOT / "deploy/sync-relay-certificates.sh").read_text()
+        generation = (ROOT / "deploy/relay-tls-generation.sh").read_text()
+        proxy = (ROOT / "deploy/sync-proxy-certificates.sh").read_text()
+        self.assertIn("sync-relay-certificates.sh", hook)
+        self.assertIn("sync-proxy-certificates.sh", hook)
+        self.assertIn('basename "$lineage"', hook)
+        self.assertIn('/etc/vidi/relay/tls', relay)
+        self.assertIn("install -o 65532 -g 65532 -m 0440", generation)
+        # Exact hostname verification rejects lookalike SANs.
+        self.assertIn('-verify_hostname "$relay_domain"', relay)
+        self.assertNotIn("DNS:$relay_domain", relay)
+        self.assertIn("do not match", relay)
+        self.assertIn("--healthcheck", relay)
+        # Certbot live symlinks are canonicalized and confined to the lineage.
+        self.assertIn("realpath -e", relay)
+        self.assertIn("escapes the Certbot lineage", relay)
+        # Pair activation is a single atomic pointer switch.
+        self.assertIn("relay_tls_switch", relay)
+        self.assertIn("mv -Tf", generation)
+        self.assertNotIn("proxy_tls", relay)
+        self.assertNotIn("cert-init", relay)
+        self.assertNotIn("/etc/vidi/relay", proxy)
+        self.assertNotIn("sync-relay-certificates.sh", proxy)
+
+    def test_installed_certbot_hooks_are_upgraded_by_deployment(self):
+        deploy = (ROOT / "deploy/production/deploy.sh").read_text()
+        installer = (ROOT / "scripts/install-production-backup-runtime").read_text()
+        helper = (ROOT / "scripts/vidi-install-backup-runtime").read_text()
+        dockerfile = (ROOT / "scripts/Dockerfile").read_text()
+        hook_installer = (ROOT / "scripts/install-certbot-hooks").read_text()
+        self.assertIn("verify_certbot_hooks", deploy)
+        self.assertIn("helper_supports_hooks", deploy)
+        self.assertIn("install-certbot-hooks", installer)
+        self.assertIn("install-certbot-hooks", helper)
+        self.assertIn("install-certbot-hooks", dockerfile)
+        self.assertIn("renewal-hooks", hook_installer)
+        self.assertIn("certbot-renewal-$phase-hook.sh", hook_installer)
+        self.assertIn("must run as root", hook_installer)
+
+    def test_host_helper_tolerates_pre_relay_backup_images(self):
+        helper = (ROOT / "scripts/vidi-install-backup-runtime").read_text()
+        deploy = (ROOT / "deploy/production/deploy.sh").read_text()
+        installer = (ROOT / "scripts/install-production-backup-runtime").read_text()
+        # The two historical assets stay required; the Certbot hook asset is
+        # probed so an older immutable image remains a valid rollback target.
+        self.assertIn("install-certbot-hooks", helper)
+        self.assertIn('rm -f "$tmp/install-certbot-hooks"', helper)
+        self.assertIn("if ! docker cp", deploy)
+        # A new image's own installer still fails closed when the asset is absent.
+        self.assertIn('[[ -s "$hook_installer" ]]', installer)
+        self.assertIn("Missing packaged Certbot hook installer", installer)
+        # The host helper is replaced as late as practical in the installer.
+        self.assertLess(
+            installer.index("VIDI_ROOT=\"$root\" bash \"$hook_installer\""),
+            installer.index("/usr/local/sbin/vidi-install-backup-runtime"),
+        )
 
     def test_tagged_release_publishes_relay_image_and_runtime_contracts(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()

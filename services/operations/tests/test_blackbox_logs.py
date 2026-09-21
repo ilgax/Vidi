@@ -71,11 +71,13 @@ def test_malformed_filters_do_not_reach_executor(patch):
 def test_all_sources_are_bounded_read_only_and_failures_are_explicit():
     runner = Runner("2026-09-15T00:00:00Z level=info msg=ok")
     result = read(runner, {**QUERY, "service": "all"})
-    assert len(result["data"]["entries"]) == 7
-    assert len(runner.commands) == 7
+    assert len(result["data"]["entries"]) == 8
+    # Six application services including Relay, plus the two Operations units.
+    assert len(runner.commands) == 8
     assert all(
         "logs" in command or command[0] == "journalctl" for command in runner.commands
     )
+    assert any(command[-1] == "relay" for command in runner.commands)
     assert not CAPABILITIES["search_logs"].disruptive
     assert read(Runner(code=1), {**QUERY, "service": "all"})["exit_code"] != 0
     with pytest.raises(ValueError):

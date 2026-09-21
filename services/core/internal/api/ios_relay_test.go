@@ -22,11 +22,19 @@ func TestRelayHealthConservativeIndependentEvidence(t *testing.T) {
 		relay, dns, mdm *time.Time
 		policy, want    string
 	}{{&fresh, &fresh, &fresh, "healthy", "healthy"}, {&sleep, &sleep, nil, "healthy", "healthy"}, {&stale, &fresh, &fresh, "healthy", "relay_absent_with_dns_evidence"}, {&fresh, &stale, nil, "healthy", "dns_inconsistency"}, {nil, nil, &fresh, "healthy", "network_investigation"}, {&stale, &stale, &stale, "healthy", "likely_offline"}, {&fresh, &fresh, nil, "fail_open", "fail_open"}, {&fresh, &fresh, nil, "last_known_good", "last_known_good"}} {
-		if got := relayHealth(relayconfig.Strict, true, tc.relay, tc.dns, tc.mdm, tc.policy, now); got != tc.want {
+		if got := relayHealth(relayconfig.Strict, "dedicated_pkcs12", tc.relay, tc.dns, tc.mdm, tc.policy, now); got != tc.want {
 			t.Fatalf("%s != %s", got, tc.want)
 		}
 	}
-	if got := relayHealth(relayconfig.Strict, false, &stale, &fresh, &fresh, "healthy", now); got != "authentication_not_configured" {
+	// Infrastructure state is reported as-is for an enabled desired state; it
+	// never rewrites the policy desired state into disabled.
+	if got := relayHealth(relayconfig.Strict, "storage_key_unavailable", &stale, &fresh, &fresh, "healthy", now); got != "storage_key_unavailable" {
+		t.Fatal(got)
+	}
+	if got := relayHealth(relayconfig.Strict, "issuing_identity_unavailable", &stale, &fresh, &fresh, "healthy", now); got != "issuing_identity_unavailable" {
+		t.Fatal(got)
+	}
+	if got := relayHealth(relayconfig.FleetDisabled, "storage_key_unavailable", &stale, &fresh, &fresh, "healthy", now); got != string(relayconfig.FleetDisabled) {
 		t.Fatal(got)
 	}
 }

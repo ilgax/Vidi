@@ -66,6 +66,57 @@ cd /opt/vidi
 bash deploy/sync-proxy-certificates.sh
 ```
 
+## Relay certificate renewal
+
+`relay.vidi.ilgax.dev` uses its own dedicated Certbot lineage and never shares
+the proxy certificate or the `vidi-proxy-tls` volume. The deploy hook routes by
+the renewed lineage name: a `relay.vidi.ilgax.dev` renewal runs
+`deploy/sync-relay-certificates.sh`; every other lineage runs the proxy helper.
+
+Certbot normally installs `fullchain.pem`/`privkey.pem` as symlinks into
+`/etc/letsencrypt/archive/<lineage>/`. The Relay helper accepts those symlinks
+only after canonicalization (`realpath -e`) proves each one resolves to a regular
+PEM file inside this lineage's live directory or archive; absolute escapes and
+certificates from another lineage are rejected.
+
+The Relay helper validates the renewed pair before installing anything:
+
+1. the lineage/domain context names `relay.vidi.ilgax.dev`;
+2. the resolved pair stays inside the Relay Certbot lineage;
+3. `fullchain.pem` carries the `relay.vidi.ilgax.dev` SAN and is not expired;
+4. the certificate public key and `privkey.pem` match;
+5. the pair is written as a new versioned generation under
+   `/etc/vidi/relay/tls/generations/` with numeric `65532:65532`, mode `0440`
+   (no host `/etc/passwd` entry is required);
+6. one atomic rename switches `/etc/vidi/relay/tls/current`, so Relay never
+   loads a certificate from one generation with a key from another. Relay reads
+   the pair through that pointer and falls back to the flat pair only when no
+   pointer exists at all (pre-generation deployment);
+7. only the Relay container is force-recreated, then `/livez` **and** `/readyz`
+   must both pass through the container healthcheck before the helper reports
+   success.
+   A failed restart restores the previous generation pointer before exiting
+   non-zero.
+
+The installed Certbot hooks are stable root-owned wrappers that exec the bounded
+hook from the active release. A normal production deployment refreshes and
+verifies them (ownership, mode `0755`, routing) and fails the rollout if the
+required renewal plumbing is missing, so upgrading from a release whose
+`/etc/letsencrypt/renewal-hooks/*/vidi-proxy` files were direct copies needs no
+manual recopy step.
+
+The proxy helper never writes `/etc/vidi/relay`, and the Relay helper never runs
+`cert-init`, touches `proxy_tls`, or reloads Nginx. To synchronize the Relay
+certificate manually:
+
+```bash
+cd /opt/vidi
+RENEWED_LINEAGE=/etc/letsencrypt/live/relay.vidi.ilgax.dev \
+  bash deploy/sync-relay-certificates.sh
+```
+
+See [iOS Network Relay](ios-network-relay.md) for the dataplane contract.
+
 ## Public certificate contract
 
 The active certificate must cover every hostname served by the shared TLS
