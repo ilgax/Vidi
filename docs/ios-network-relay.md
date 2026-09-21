@@ -329,11 +329,17 @@ included in the documented 41-connection application budget.
 
 Certificate renewal is lineage-aware: the Certbot deploy hook routes the
 `relay.vidi.ilgax.dev` lineage to `deploy/sync-relay-certificates.sh`, which
-validates the SAN and keypair, installs `65532:65532` mode `0440` copies into
-`/etc/vidi/relay/tls`, force-recreates only Relay and requires `/readyz`. The
-proxy helper never writes Relay TLS and the Relay helper never touches
-`proxy_tls`, `cert-init` or Nginx. A host `/etc/passwd` entry for UID 65532 is
-not required; numeric ownership is the contract.
+accepts Certbot's live-directory symlinks only when they resolve inside the Relay
+lineage, validates SAN/keypair, writes a new versioned generation under
+`/etc/vidi/relay/tls/generations/` (`65532:65532`, mode `0440`) and switches the
+`current` pointer with one atomic rename so a certificate and key can never come
+from different generations. It then force-recreates only Relay and requires
+`/readyz`, restoring the previous pointer if readiness fails. The proxy helper
+never writes Relay TLS and the Relay helper never touches `proxy_tls`,
+`cert-init` or Nginx. A host `/etc/passwd` entry for UID 65532 is not required;
+numeric ownership is the contract. Normal deployment installs/refreshes and
+verifies the `/etc/letsencrypt/renewal-hooks/*/vidi-proxy` wrappers, so a release
+upgrade needs no manual hook recopy.
 
 ## Policy and reconciliation lifecycle
 

@@ -52,8 +52,12 @@ migration and NanoMDM's root build context, which shares the encryption codec.
 - Unsupervised enrollment can be removed. Pre-26 Relay remains user-disableable.
 - Telemetry is bounded best effort; full queues, exhausted retries and process loss
   can drop data. Retention may be delayed while its backend worker is unavailable.
-- Public DNS/TLS, protected issuer/keyring mounts, least-privilege DB grants,
-  encrypted backup recovery and operational alert provisioning remain deployment work.
+- Public Relay DNS, the dedicated TLS certificate, protected issuer/keyring
+  mounts and the least-privilege Relay DB role/grants have since been provisioned
+  on the production host. Physical-iPad profile installation, H3 transport and
+  CONNECT-UDP acceptance remain **NOT RUN**; automated loopback tests are still
+  not device evidence. Encrypted backup recovery and operational alert
+  provisioning remain deployment work.
 - The Relay service is a normal production service and always runs its real
   listener. Global `fleet_enabled` remains **disabled** by default; activation
   starts with one explicit device override, then a small batch, and only later a

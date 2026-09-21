@@ -149,6 +149,13 @@ Compose, and may be removed later as ordinary cleanup. Which devices use Relay
 is decided only by the global `ios_relay` runtime and per-device
 `runtime_override`; see [iOS Network Relay](ios-network-relay.md).
 
+The same deployment step refreshes the installed Certbot renewal hooks as stable
+root-owned wrappers around the active release hooks, then verifies their
+ownership, mode and routing before reporting a healthy rollout. A release
+upgraded from directly copied hooks therefore needs no manual recopy, and a
+failure to install the required renewal plumbing fails the deployment instead of
+reporting success.
+
 ### Play rollout policy
 
 Google Play distribution is **opt-in**: `PLAY_PUBLISH_ENABLED=true`, the Play
