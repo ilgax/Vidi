@@ -187,43 +187,59 @@ func TestProfileIntegrityPostgresNewGenerationExpectation(t *testing.T) {
 	require.Equal(t, m, got)
 }
 
-func TestProfileIntegrityPostgresRepairGateAndAck(t *testing.T) {
+// Relay desired-state reconciliation owns its lifecycle and never waits for the
+// Profile Repair rollout. NanoMDM delivery authorization only checks the pending
+// sealed command against the current Relay desired state.
+func TestProfileIntegrityPostgresRelayConvergesWithoutRepairRollout(t *testing.T) {
 	f := newRelayFixture(t)
 	configureRelayIdentity(t)
 	_, err := f.pool.Exec(f.ctx, `INSERT INTO mdm_inventory VALUES($1,'{"OSVersion":"26.0"}',now())`, f.device)
 	require.NoError(t, err)
 	_, err = f.pool.Exec(f.ctx, `INSERT INTO ios_relay_devices(device_id,runtime_override) VALUES($1,'enabled')`, f.device)
 	require.NoError(t, err)
-	c := profileInventoryCommand(t, f)
-	r := profileInventoryReport(t, f)
-	require.NoError(t, acceptProfileInventory(f.ctx, c, r))
-	require.Equal(t, 0, f.count(t, `SELECT count(*) FROM mdm_commands WHERE request_type='InstallProfile'`))
+
+	// Profile Repair rollout is disabled for both global and device.
 	enabled, err := profileRepairRuntime(f.ctx, f.pool, f.device)
 	require.NoError(t, err)
 	require.False(t, enabled)
-	_, err = f.pool.Exec(f.ctx, `INSERT INTO ios_profile_repair_devices VALUES($1,'enabled')`, f.device)
-	require.NoError(t, err)
 	allowed, err := profileRepairAllowed(f.ctx, f.pool, f.device)
 	require.NoError(t, err)
-	require.True(t, allowed)
-	// Concurrent teacher/worker requests use Relay's locked sealed outbox. NanoMDM
-	// is deliberately unavailable: preparation must still be durable and unique.
-	var group sync.WaitGroup
-	for range 8 {
-		group.Go(func() { _ = requireProfileRepair(f.ctx, f.device) })
-	}
-	group.Wait()
+	require.False(t, allowed)
+
+	// A fresh ProfileList that omits the managed Relay profile still converges
+	// automatically: enabled + missing -> InstallProfile.
+	c := profileInventoryCommand(t, f)
+	r := profileInventoryReport(t, f)
+	require.NoError(t, acceptProfileInventory(f.ctx, c, r))
 	require.Equal(t, 1, f.count(t, `SELECT count(*) FROM mdm_commands WHERE request_type='InstallProfile'`))
+
+	// Manual "Repair now" remains gated by its own rollout.
+	require.Error(t, requireProfileRepair(f.ctx, f.device))
+
+	// NanoMDM handoff authorization does not depend on the Profile Repair
+	// rollout either: the pending command matches the current desired state.
 	var repair uuid.UUID
 	require.NoError(t, f.pool.QueryRow(f.ctx, `SELECT command_uuid FROM mdm_commands WHERE request_type='InstallProfile'`).Scan(&repair))
 	status, err := authorizeProfileRepairDelivery(f.ctx, repair, f.device.String())
 	require.NoError(t, err)
 	require.Equal(t, 204, status)
-	_, err = f.pool.Exec(f.ctx, `UPDATE ios_profile_repair_devices SET runtime_override='disabled' WHERE device_id=$1`, f.device)
+
+	// Changing the effective Relay runtime changes the desired hash. The stale
+	// pending install is fenced immediately before handoff.
+	_, err = f.pool.Exec(f.ctx, `UPDATE ios_relay_devices SET runtime_override='disabled' WHERE device_id=$1`, f.device)
 	require.NoError(t, err)
 	status, err = authorizeProfileRepairDelivery(f.ctx, repair, f.device.String())
 	require.NoError(t, err)
 	require.Equal(t, 410, status)
+
+	// Re-enabling the device override matches the original sealed install again;
+	// it was never replaced, so the same command can still be delivered.
+	_, err = f.pool.Exec(f.ctx, `UPDATE ios_relay_devices SET runtime_override='enabled' WHERE device_id=$1`, f.device)
+	require.NoError(t, err)
+	status, err = authorizeProfileRepairDelivery(f.ctx, repair, f.device.String())
+	require.NoError(t, err)
+	require.Equal(t, 204, status)
+
 	// ACK is delivery only. The old observation must not become healthy.
 	require.NoError(t, updateCommandState(f.ctx, repair, CommandStateAcked, ""))
 	summary, err := loadIntegritySummary(f.ctx, f.device, relayconfig.Identifier, "managed", "Relay")

@@ -39,7 +39,8 @@ type DesiredProfile struct {
 	Reconcile func(context.Context, uuid.UUID) error
 }
 
-// desiredProfiles is the trusted registry; Relay installation is authentication-gated.
+// desiredProfiles is the trusted registry. Relay installation always uses the
+// encrypted dedicated-identity path; there is no arbitrary-profile upload API.
 func desiredProfiles() []DesiredProfile {
 	return []DesiredProfile{{Identifier: bootstrapRegistryIdentifier, Ownership: "bootstrap", DisplayName: "Enrollment + DNS", Resolve: func(ctx context.Context, id uuid.UUID) (profileSummary, error) {
 		return loadIntegritySummary(ctx, id, bootstrapRegistryIdentifier, "bootstrap", "Enrollment + DNS")

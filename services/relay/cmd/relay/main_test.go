@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
@@ -14,6 +16,17 @@ func TestMonitorDoesNotClaimForwardingHealth(t *testing.T) {
 		if recorder.Code != status {
 			t.Errorf("%s: status %d", path, recorder.Code)
 		}
+	}
+}
+
+// Production startup cannot be downgraded by a rollout switch: missing CA
+// trust must fail closed.
+func TestProductionAuthFailsClosedWithoutTrustInfrastructure(t *testing.T) {
+	if _, err := os.Stat("/run/relay-auth/ca.pem"); err == nil {
+		t.Skip("host provides Relay trust; the failure path is not exercisable")
+	}
+	if _, _, err := productionAuth(context.Background()); err == nil {
+		t.Fatal("production authentication must fail without CA trust")
 	}
 }
 

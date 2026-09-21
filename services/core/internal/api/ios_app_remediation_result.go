@@ -40,7 +40,7 @@ func dispatchRemediationCommand(ctx context.Context, tx sqlExecutor, r IOSAppRem
 		}
 	}
 	if (kind == "takeover" || kind == "remove") && !remediationFresh(r.ConfirmationAt, time.Now().UTC()) {
-		// The live delivery gate retires queued stale commands too. If delivery
+		// The live freshness window retires queued stale commands too. If delivery
 		// already occurred, wait for its authoritative result; never start a prompt
 		// again just because the clock advanced.
 		var delivered *time.Time

@@ -54,7 +54,7 @@ func relayRuntime(ctx context.Context, exec sqlExecutor) (relayconfig.Config, er
 	return c, nil
 }
 func loadRelayStatus(ctx context.Context, exec sqlExecutor, id uuid.UUID) (relayStatus, error) {
-	s := relayStatus{Authentication: "not_configured", PolicyState: "unknown"}
+	s := relayStatus{Authentication: "issuing_identity_unavailable", PolicyState: "unknown"}
 	device := relayconfig.Device{ID: id}
 	var removed bool
 	var reported *time.Time
@@ -82,8 +82,10 @@ func loadRelayStatus(ctx context.Context, exec sqlExecutor, id uuid.UUID) (relay
 	if err != nil {
 		return s, err
 	}
-	if relayDeliveryReady() {
-		s.Authentication = "dedicated_pkcs12"
+	// Authentication state reflects the real keyring/issuer infrastructure. It
+	// is independent of the policy desired state and is never a rollout gate.
+	s.Authentication, _ = relayAuthenticationState()
+	if s.Authentication == "dedicated_pkcs12" {
 		var version string
 		e := exec.QueryRow(ctx, `SELECT material_key_version FROM ios_relay_identities WHERE device_id=$1`, id).Scan(&version)
 		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
@@ -114,21 +116,20 @@ func loadRelayStatus(ctx context.Context, exec sqlExecutor, id uuid.UUID) (relay
 	if s.Observation.Pending {
 		s.ProfileState = "pending"
 	}
-	s.Health = relayHealth(s.Desired.Mode, relayDeliveryReady(), s.LastAuthenticated, s.DNS, s.Management, s.PolicyState, time.Now())
-	if s.Authentication == "storage_key_unavailable" {
-		s.Health = "storage_key_unavailable"
-	}
+	s.Health = relayHealth(s.Desired.Mode, s.Authentication, s.LastAuthenticated, s.DNS, s.Management, s.PolicyState, time.Now())
 	return s, nil
 }
 
 // Absence uses 6h/18h evidence windows. Profile presence never proves transport health.
-func relayHealth(mode relayconfig.Mode, ready bool, relay, dns, mdm *time.Time, policy string, now time.Time) string {
+// Authentication reports the actual infrastructure/authentication state and never
+// downgrades the policy desired state.
+func relayHealth(mode relayconfig.Mode, authentication string, relay, dns, mdm *time.Time, policy string, now time.Time) string {
 	switch mode {
 	case relayconfig.Unknown, relayconfig.Unsupported, relayconfig.DisabledMode, relayconfig.FleetDisabled:
 		return string(mode)
 	}
-	if !ready {
-		return "authentication_not_configured"
+	if authentication != "dedicated_pkcs12" {
+		return authentication
 	}
 	fresh := func(at *time.Time, window time.Duration) bool {
 		return at != nil && !at.After(now) && now.Sub(*at) < window
@@ -187,7 +188,8 @@ func reconcileRelayDevice(ctx context.Context, id uuid.UUID) error {
 			return err
 		}
 		var material relayidentity.Material
-		if relayDeliveryReady() && !s.Observation.Pending && (s.Desired.Mode == relayconfig.Strict || s.Desired.Mode == relayconfig.Weaker) {
+		infrastructureReady := relayInfrastructureReady()
+		if infrastructureReady && !s.Observation.Pending && (s.Desired.Mode == relayconfig.Strict || s.Desired.Mode == relayconfig.Weaker) {
 			material, err = ensureRelayIdentity(ctx, exec, id)
 			if err != nil {
 				return err
@@ -202,27 +204,17 @@ func reconcileRelayDevice(ctx context.Context, id uuid.UUID) error {
 		if _, err = exec.Exec(ctx, `INSERT INTO ios_relay_devices(device_id,desired_hash,desired_uuid,mode,profile_state,resolved_at) VALUES($1,$2,$3,$4,$5,now()) ON CONFLICT(device_id) DO UPDATE SET desired_hash=EXCLUDED.desired_hash,desired_uuid=EXCLUDED.desired_uuid,mode=EXCLUDED.mode,profile_state=EXCLUDED.profile_state,resolved_at=now()`, id, s.Revision, s.Desired.PayloadUUID(), s.Desired.Mode, s.ProfileState); err != nil {
 			return err
 		}
-		refresh = !s.Observation.Pending && s.ProfileState == "unknown" && (s.Observation.Installed || (relayDeliveryReady() && (s.Desired.Mode == relayconfig.Strict || s.Desired.Mode == relayconfig.Weaker)))
-		action := relayconfig.DeliveryAction(s.Desired, s.Observation, time.Now(), relayDeliveryReady())
+		refresh = !s.Observation.Pending && s.ProfileState == "unknown" && (s.Observation.Installed || (infrastructureReady && (s.Desired.Mode == relayconfig.Strict || s.Desired.Mode == relayconfig.Weaker)))
+		action := relayconfig.DeliveryAction(s.Desired, s.Observation, time.Now(), infrastructureReady)
 		if ctx.Value(profileRepairTeacherKey{}) != nil && action != relayconfig.Install {
 			return nil
 		}
 		if action == relayconfig.Install {
-			if _, err := exec.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('ios-profile-repair-runtime',0))`); err != nil {
-				return err
-			}
-			if _, err := exec.Exec(ctx, `SELECT id FROM devices WHERE id=$1 FOR UPDATE`, id); err != nil {
-				return err
-			}
-			allowed, err := profileRepairAllowed(ctx, exec, id)
-			if err != nil {
-				return err
-			}
-			if !allowed {
-				return nil
-			}
-			if !relayDeliveryReady() {
-				return nil
+			// Relay owns its lifecycle. Profile Repair rollout never gates Relay
+			// desired-state convergence; infrastructure readiness is validated and
+			// reported separately, and an unsafe plaintext install is never emitted.
+			if !relayInfrastructureReady() {
+				return errors.New("relay infrastructure unavailable")
 			}
 			if enrollment == "" {
 				return errors.New("relay installation requires enrollment")

@@ -4,17 +4,21 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"core/internal/db"
 	"core/internal/relayconfig"
 )
 
@@ -69,7 +73,10 @@ func TestRelayPostgresReconcileRuntimeAndOwnership(t *testing.T) {
 	s, err = loadRelayStatus(f.ctx, f.pool, f.device)
 	require.NoError(t, err)
 	require.Equal(t, relayconfig.Weaker, s.Desired.Mode)
-	require.Equal(t, "authentication_not_configured", s.Health)
+	// Desired state is policy and stays enabled; health reports the real
+	// infrastructure state instead of downgrading desired to disabled.
+	require.Equal(t, "storage_key_unavailable", s.Health)
+	require.Equal(t, "storage_key_unavailable", s.Authentication)
 	old := s.Desired.PayloadUUID()
 	require.Equal(t, 0, f.count(t, "SELECT count(*) FROM mdm_commands"))
 	_, err = f.pool.Exec(f.ctx, `WITH inventory AS (UPDATE mdm_inventory SET payload='{"OSVersion":"26.0"}') INSERT INTO mdm_profiles(device_id,identifier,installed,observed_payload_identifier,observed_payload_uuid,installed_at) VALUES($1,$2,true,$2,$3,now())`, f.device, relayconfig.Identifier, old)
@@ -112,6 +119,152 @@ func TestRelayPostgresReconcileRuntimeAndOwnership(t *testing.T) {
 	}
 }
 
+// relayStubQueue provides an HTTP NanoMDM endpoint and an empty encrypted
+// Relay queue, so durable install commands stay pending exactly as in production.
+func relayStubQueue(t *testing.T) {
+	t.Helper()
+	stubNanoEnqueue(t)
+	previous := db.NanoMDMPool
+	db.NanoMDMPool = &MockDB{QueryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
+		return &MockRow{ScanFunc: func(...any) error { return pgx.ErrNoRows }}
+	}}
+	t.Cleanup(func() { db.NanoMDMPool = previous })
+}
+
+func setRelayGlobal(t *testing.T, f incidentFixture, enabled bool) {
+	t.Helper()
+	raw, err := json.Marshal(map[string]bool{"fleet_enabled": enabled})
+	require.NoError(t, err)
+	_, err = f.pool.Exec(f.ctx, `INSERT INTO system_settings(key,value) VALUES('ios_relay',$1::json) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, raw)
+	require.NoError(t, err)
+}
+
+func setRelayOverride(t *testing.T, f incidentFixture, value string) {
+	t.Helper()
+	_, err := f.pool.Exec(f.ctx, `INSERT INTO ios_relay_devices(device_id,runtime_override) VALUES($1,$2) ON CONFLICT(device_id) DO UPDATE SET runtime_override=EXCLUDED.runtime_override`, f.device, value)
+	require.NoError(t, err)
+}
+
+func relayInventory(t *testing.T, f incidentFixture, installed bool, payloadUUID string) {
+	t.Helper()
+	_, err := f.pool.Exec(f.ctx, `INSERT INTO mdm_profile_list_inventory(device_id,captured_at) VALUES($1,now()) ON CONFLICT(device_id) DO UPDATE SET captured_at=now();
+ INSERT INTO mdm_profiles(device_id,identifier,installed,observed_payload_identifier,observed_payload_uuid,installed_at) VALUES($1,$2,$3,$2,$4,now()) ON CONFLICT(device_id,identifier) DO UPDATE SET installed=EXCLUDED.installed,observed_payload_identifier=EXCLUDED.observed_payload_identifier,observed_payload_uuid=EXCLUDED.observed_payload_uuid,installed_at=EXCLUDED.installed_at`,
+		pgx.QueryExecModeSimpleProtocol, f.device, relayconfig.Identifier, installed, payloadUUID)
+	require.NoError(t, err)
+}
+
+// The only Relay rollout controls are the global runtime and the per-device
+// override. Infrastructure readiness never rewrites desired state.
+func TestRelayPostgresTwoControlMatrix(t *testing.T) {
+	f := newRelayFixture(t)
+	configureRelayIdentity(t)
+	relayStubQueue(t)
+	_, err := f.pool.Exec(f.ctx, `INSERT INTO mdm_inventory VALUES($1,'{"OSVersion":"26.0"}',now())`, f.device)
+	require.NoError(t, err)
+	status := func() relayStatus {
+		s, e := loadRelayStatus(f.ctx, f.pool, f.device)
+		require.NoError(t, e)
+		return s
+	}
+	reset := func() {
+		_, e := f.pool.Exec(f.ctx, `DELETE FROM mdm_commands`)
+		require.NoError(t, e)
+	}
+
+	// A: global off + inherit -> desired disabled; installed Relay is removed.
+	setRelayGlobal(t, f, false)
+	setRelayOverride(t, f, "inherit")
+	relayInventory(t, f, true, "00000000-0000-0000-0000-000000000001")
+	require.NoError(t, reconcileRelayDevice(f.ctx, f.device))
+	require.Equal(t, relayconfig.FleetDisabled, status().Desired.Mode)
+	require.Equal(t, 1, f.count(t, `SELECT count(*) FROM mdm_commands WHERE request_type='RemoveProfile'`))
+	require.Equal(t, 0, f.count(t, `SELECT count(*) FROM mdm_commands WHERE request_type='InstallProfile'`))
+	reset()
+
+	// B: global off + device enabled -> desired enabled; install reconciles.
+	setRelayOverride(t, f, "enabled")
+	relayInventory(t, f, false, "")
+	require.NoError(t, reconcileRelayDevice(f.ctx, f.device))
+	s := status()
+	require.Equal(t, relayconfig.Strict, s.Desired.Mode)
+	require.NotEmpty(t, s.Desired.IdentityRevision)
+	require.Equal(t, 1, f.count(t, `SELECT count(*) FROM mdm_commands WHERE request_type='InstallProfile'`))
+	reset()
+
+	// C: global on + inherit -> desired enabled; install reconciles.
+	setRelayGlobal(t, f, true)
+	setRelayOverride(t, f, "inherit")
+	relayInventory(t, f, false, "")
+	require.NoError(t, reconcileRelayDevice(f.ctx, f.device))
+	require.Equal(t, relayconfig.Strict, status().Desired.Mode)
+	require.Equal(t, 1, f.count(t, `SELECT count(*) FROM mdm_commands WHERE request_type='InstallProfile'`))
+	reset()
+
+	// D: global on + device disabled -> desired disabled; profile is removed.
+	setRelayOverride(t, f, "disabled")
+	relayInventory(t, f, true, "00000000-0000-0000-0000-000000000002")
+	require.NoError(t, reconcileRelayDevice(f.ctx, f.device))
+	require.Equal(t, relayconfig.DisabledMode, status().Desired.Mode)
+	require.Equal(t, 1, f.count(t, `SELECT count(*) FROM mdm_commands WHERE request_type='RemoveProfile'`))
+}
+
+// A device whose effective runtime is enabled keeps Desired: Enabled while
+// Relay infrastructure is broken, no unsafe install is emitted, and restoring
+// infrastructure converges automatically without changing any toggle.
+func TestRelayPostgresInfrastructureFailureKeepsDesiredEnabled(t *testing.T) {
+	f := newRelayFixture(t)
+	configureRelayIdentity(t)
+	relayStubQueue(t)
+	keyring := os.Getenv("RELAY_STORAGE_KEYRING_FILE")
+	cert := os.Getenv("RELAY_CA_CERT_FILE")
+	key := os.Getenv("RELAY_CA_KEY_FILE")
+	_, err := f.pool.Exec(f.ctx, `INSERT INTO mdm_inventory VALUES($1,'{"OSVersion":"26.0"}',now());INSERT INTO ios_relay_devices(device_id,runtime_override) VALUES($1,'enabled');INSERT INTO mdm_profile_list_inventory(device_id,captured_at) VALUES($1,now())`, pgx.QueryExecModeSimpleProtocol, f.device)
+	require.NoError(t, err)
+
+	// Broken encrypted storage: desired stays enabled, health reports storage.
+	t.Setenv("RELAY_STORAGE_KEYRING_FILE", filepath.Join(t.TempDir(), "missing.json"))
+	require.NoError(t, reconcileRelayDevice(f.ctx, f.device))
+	s, err := loadRelayStatus(f.ctx, f.pool, f.device)
+	require.NoError(t, err)
+	require.Equal(t, relayconfig.Strict, s.Desired.Mode)
+	require.Equal(t, "storage_key_unavailable", s.Authentication)
+	require.Equal(t, "storage_key_unavailable", s.Health)
+	require.Equal(t, 0, f.count(t, `SELECT count(*) FROM mdm_commands WHERE request_type='InstallProfile'`))
+
+	// Missing issuing identity only: same truthfulness, no install.
+	t.Setenv("RELAY_STORAGE_KEYRING_FILE", keyring)
+	t.Setenv("RELAY_CA_CERT_FILE", filepath.Join(t.TempDir(), "missing.pem"))
+	require.NoError(t, reconcileRelayDevice(f.ctx, f.device))
+	s, err = loadRelayStatus(f.ctx, f.pool, f.device)
+	require.NoError(t, err)
+	require.Equal(t, relayconfig.Strict, s.Desired.Mode)
+	require.Equal(t, "issuing_identity_unavailable", s.Health)
+	require.Equal(t, 0, f.count(t, `SELECT count(*) FROM mdm_commands WHERE request_type='InstallProfile'`))
+
+	// Restored infrastructure: the same desired-enabled device converges with no
+	// rollout toggle changed.
+	t.Setenv("RELAY_CA_CERT_FILE", cert)
+	t.Setenv("RELAY_CA_KEY_FILE", key)
+	require.NoError(t, reconcileRelayDevice(f.ctx, f.device))
+	require.Equal(t, 1, f.count(t, `SELECT count(*) FROM mdm_commands WHERE request_type='InstallProfile'`))
+}
+
+// Stale or absent ProfileList evidence must request fresh inventory instead of
+// inventing installed/missing state.
+func TestRelayPostgresStaleProfileListRequestsFreshInventory(t *testing.T) {
+	f := newRelayFixture(t)
+	configureRelayIdentity(t)
+	relayStubQueue(t)
+	_, err := f.pool.Exec(f.ctx, `INSERT INTO mdm_inventory VALUES($1,'{"OSVersion":"26.0"}',now());INSERT INTO ios_relay_devices(device_id,runtime_override) VALUES($1,'enabled');INSERT INTO mdm_profile_list_inventory(device_id,captured_at) VALUES($1,now()-interval '1 hour')`, pgx.QueryExecModeSimpleProtocol, f.device)
+	require.NoError(t, err)
+	require.NoError(t, reconcileRelayDevice(f.ctx, f.device))
+	s, err := loadRelayStatus(f.ctx, f.pool, f.device)
+	require.NoError(t, err)
+	require.Equal(t, "unknown", s.ProfileState)
+	require.Equal(t, 0, f.count(t, `SELECT count(*) FROM mdm_commands WHERE request_type='InstallProfile'`))
+	require.Equal(t, 1, f.count(t, `SELECT count(*) FROM mdm_commands WHERE request_type='ProfileList'`))
+}
+
 func TestRelayPostgresRuntimeAPIs(t *testing.T) {
 	f := newRelayFixture(t)
 	stubNanoEnqueue(t)
@@ -142,7 +295,7 @@ func TestRelayPostgresRuntimeAPIs(t *testing.T) {
 	response = request("PUT", "/devices/"+f.device.String()+"/relay", `{"override":"enabled"}`, "dev")
 	require.Equal(t, 200, response.Code, response.Body.String())
 	require.Contains(t, response.Body.String(), `"override":"enabled"`)
-	require.Contains(t, response.Body.String(), `"authentication":"not_configured"`)
+	require.Contains(t, response.Body.String(), `"authentication":"storage_key_unavailable"`)
 	require.Equal(t, 0, f.count(t, "SELECT count(*) FROM mdm_commands WHERE request_type='InstallProfile'"))
 	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM mdm_commands WHERE request_type='ProfileList'"))
 }

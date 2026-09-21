@@ -54,13 +54,6 @@ func dispatchRelayDevice(ctx context.Context, id uuid.UUID) error {
 		if err != nil {
 			return err
 		}
-		if _, err = exec.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('ios-profile-repair-runtime',0))`); err != nil {
-			return err
-		}
-		repairEnabled, err := profileRepairRuntime(ctx, exec, id)
-		if err != nil {
-			return err
-		}
 		for _, w := range pending {
 			var active bool
 			var result *string
@@ -70,7 +63,7 @@ func dispatchRelayDevice(ctx context.Context, id uuid.UUID) error {
 				return errors.New("relay storage contract unavailable")
 			}
 			desired := status.Desired.Mode == relayconfig.Strict || status.Desired.Mode == relayconfig.Weaker
-			obsolete := !repairEnabled || !desired || status.Enrollment != w.enrollment || status.Revision != w.revision || time.Since(w.created) > 24*time.Hour
+			obsolete := !desired || status.Enrollment != w.enrollment || status.Revision != w.revision || time.Since(w.created) > 24*time.Hour
 			state := ""
 			if result != nil && *result != "NotNow" {
 				if *result == "Acknowledged" {
@@ -99,7 +92,7 @@ func dispatchRelayDevice(ctx context.Context, id uuid.UUID) error {
 				continue
 			}
 			if !exists {
-				if !relayDeliveryReady() || !relaysecure.IsCommand([]byte(w.body)) {
+				if !relayInfrastructureReady() || !relaysecure.IsCommand([]byte(w.body)) {
 					return errors.New("relay delivery unavailable")
 				}
 				if _, err = nanoEnqueueRaw(ctx, w.enrollment, []byte(w.body)); err != nil {

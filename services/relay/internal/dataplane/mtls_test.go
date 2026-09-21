@@ -124,6 +124,21 @@ func TestMTLSCertificateValidation(t *testing.T) {
 	}
 }
 
+// An empty authorization snapshot is a valid production state while the global
+// Relay runtime is disabled. Readiness is about infrastructure, not device count.
+func TestMTLSEmptyAuthorizationSnapshotIsReady(t *testing.T) {
+	auth := NewMTLSAuthenticator(x509.NewCertPool())
+	if err := auth.Replace(nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if !auth.Ready() {
+		t.Fatal("empty authorization snapshot must be ready")
+	}
+	if got := auth.AuthorizedDevices(); got != 0 {
+		t.Fatalf("authorized devices: %d", got)
+	}
+}
+
 func TestMTLSHandshakeAndRepeatedSessions(t *testing.T) {
 	auth, certificate, _ := authFixture(t, nil)
 	_, config, address, _ := fixture(t, auth, time.Second)
