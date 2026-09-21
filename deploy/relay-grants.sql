@@ -1,6 +1,10 @@
 -- Operator-run after migrations; never run automatically. Provision a dedicated
 -- LOGIN role separately, then: psql -v relay_role=vidi_relay -f relay-grants.sql
 -- The role must not inherit broader application privileges.
+-- The dedicated role also needs CONNECT on the application database; hardened
+-- clusters may have revoked the PUBLIC default, which otherwise surfaces as
+-- SQLSTATE 42501 during Relay authorization refresh.
+SELECT format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), :'relay_role') \gexec
 GRANT USAGE ON SCHEMA public TO :"relay_role";
 GRANT SELECT(id,student_id,platform,removed_at,ios_enrollment_generation) ON devices TO :"relay_role";
 GRANT SELECT(id,created_by,role) ON users TO :"relay_role";
