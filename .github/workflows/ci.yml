@@ -662,8 +662,8 @@ jobs:
           systemd-analyze verify deploy/systemd/vidi-runner-maintenance.service deploy/systemd/vidi-runner-maintenance.timer
           python3 scripts/tests/test_runner_maintenance.py -v
           bash -n services/mdm/init-db.sh services/proxy/cert-init.sh
-          bash -n deploy/sync-proxy-certificates.sh deploy/sync-relay-certificates.sh deploy/certbot-renewal-pre-hook.sh deploy/certbot-renewal-hook.sh deploy/certbot-renewal-post-hook.sh deploy/production/deploy.sh deploy/production/android-version-code.sh scripts/tests/deploy-rollback-rehearsal.sh scripts/tests/test_android_version_code.sh scripts/tests/deploy-android-policy-rehearsal.sh deploy/load-deployed-image-tag.sh deploy/backup-watchdog.sh
-          shellcheck services/mdm/init-db.sh services/proxy/cert-init.sh deploy/sync-proxy-certificates.sh deploy/sync-relay-certificates.sh deploy/certbot-renewal-pre-hook.sh deploy/certbot-renewal-hook.sh deploy/certbot-renewal-post-hook.sh deploy/production/deploy.sh deploy/production/android-version-code.sh scripts/tests/deploy-rollback-rehearsal.sh scripts/tests/test_android_version_code.sh scripts/tests/deploy-android-policy-rehearsal.sh deploy/load-deployed-image-tag.sh deploy/backup-watchdog.sh
+          bash -n deploy/sync-proxy-certificates.sh deploy/sync-relay-certificates.sh deploy/relay-tls-generation.sh deploy/certbot-renewal-pre-hook.sh deploy/certbot-renewal-hook.sh deploy/certbot-renewal-post-hook.sh deploy/production/deploy.sh deploy/production/android-version-code.sh scripts/tests/deploy-rollback-rehearsal.sh scripts/tests/test_android_version_code.sh scripts/tests/deploy-android-policy-rehearsal.sh deploy/load-deployed-image-tag.sh deploy/backup-watchdog.sh
+          shellcheck services/mdm/init-db.sh services/proxy/cert-init.sh deploy/sync-proxy-certificates.sh deploy/sync-relay-certificates.sh deploy/relay-tls-generation.sh deploy/certbot-renewal-pre-hook.sh deploy/certbot-renewal-hook.sh deploy/certbot-renewal-post-hook.sh deploy/production/deploy.sh deploy/production/android-version-code.sh scripts/tests/deploy-rollback-rehearsal.sh scripts/tests/test_android_version_code.sh scripts/tests/deploy-android-policy-rehearsal.sh deploy/load-deployed-image-tag.sh deploy/backup-watchdog.sh
           bash scripts/tests/deploy-rollback-rehearsal.sh
           bash scripts/tests/test_android_version_code.sh
           bash scripts/tests/deploy-android-policy-rehearsal.sh
@@ -710,8 +710,8 @@ jobs:
         run: |
           bash scripts/tests/test_backupctl.sh
           bash scripts/tests/verifier-report-rehearsal.sh
-          bash -n scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh deploy/load-deployed-image-tag.sh deploy/verify-backup.sh deploy/backup-watchdog.sh
-          shellcheck scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh deploy/load-deployed-image-tag.sh deploy/verify-backup.sh deploy/backup-watchdog.sh
+          bash -n scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/install-certbot-hooks scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh deploy/load-deployed-image-tag.sh deploy/verify-backup.sh deploy/backup-watchdog.sh
+          shellcheck scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/install-certbot-hooks scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh deploy/load-deployed-image-tag.sh deploy/verify-backup.sh deploy/backup-watchdog.sh
           python3 scripts/tests/test_systemd_units.py -v
           docker compose -f deploy/backup-verifier.compose.yml config --quiet
           docker compose -f deploy/backup-recovery.compose.yml config --quiet

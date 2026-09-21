@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Sync the dedicated relay.vidi.ilgax.dev certificate into the Relay TLS
 # directory. Lineage-aware: it never copies the panel/proxy certificate and it
-# never writes into the proxy TLS volume.
+# never writes into the proxy TLS volume. Certbot's live-directory symlinks are
+# accepted only when they resolve inside this lineage's Certbot archive.
 set -Eeuo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -10,68 +11,94 @@ cd "$repo_root"
 # shellcheck source=operations-lock.sh
 # shellcheck disable=SC1091
 source "$repo_root/deploy/operations-lock.sh"
+# shellcheck source=relay-tls-generation.sh
+# shellcheck disable=SC1091
+source "$repo_root/deploy/relay-tls-generation.sh"
 
 relay_domain="${RELAY_DOMAIN:-relay.vidi.ilgax.dev}"
 install_dir="${RELAY_TLS_DIRECTORY:-/etc/vidi/relay/tls}"
-lineage="${RENEWED_LINEAGE:-/etc/letsencrypt/live/$relay_domain}"
+lineage="${RENEWED_LINEAGE:-}"
 
-# Certbot context must name the Relay lineage/domain. Refuse anything else so a
-# manual or misconfigured invocation cannot move another certificate here.
-if [[ -n "${RENEWED_LINEAGE:-}" && "$(basename "$RENEWED_LINEAGE")" != "$relay_domain" ]]; then
-  echo "Refusing to sync non-Relay lineage into Relay TLS: $(basename "$RENEWED_LINEAGE")" >&2
+if [[ -z "$lineage" ]]; then
+  if [[ -n "${RENEWED_DOMAINS:-}" && " ${RENEWED_DOMAINS} " != *" $relay_domain "* ]]; then
+    echo "Renewal does not include $relay_domain; Relay TLS unchanged." >&2
+    exit 0
+  fi
+  lineage="/etc/letsencrypt/live/$relay_domain"
+fi
+
+# Resolve the lineage directory and require the dedicated Relay name. A panel or
+# any other lineage must never reach the Relay bind mount.
+if [[ ! -d "$lineage" || -L "$lineage" ]]; then
+  echo "Relay certificate lineage is unavailable: $lineage" >&2
+  exit 66
+fi
+lineage="$(realpath -e -- "$lineage")"
+if [[ "$(basename "$lineage")" != "$relay_domain" ]]; then
+  echo "Refusing to sync non-Relay lineage into Relay TLS: $(basename "$lineage")" >&2
   exit 64
 fi
-if [[ -n "${RENEWED_DOMAINS:-}" && " $RENEWED_DOMAINS " != *" $relay_domain "* ]]; then
-  echo "Renewal does not include $relay_domain; Relay TLS unchanged." >&2
-  exit 0
-fi
-if [[ -L "$install_dir" || ! -d "$install_dir" ]]; then
+certbot_root="$(dirname "$(dirname "$lineage")")"
+live_root="$(dirname "$lineage")"
+allowed_archive="$certbot_root/archive/$relay_domain"
+if [[ ! -d "$install_dir" || -L "$install_dir" ]]; then
   echo "Relay TLS directory is unavailable: $install_dir" >&2
   exit 66
 fi
 
-fullchain="$lineage/fullchain.pem"
-privkey="$lineage/privkey.pem"
-for file in "$fullchain" "$privkey"; do
-  if [[ ! -s "$file" || -L "$file" ]]; then
-    echo "Renewed Relay certificate material is missing: $file" >&2
+# Certbot normally installs fullchain.pem/privkey.pem as symlinks into
+# /etc/letsencrypt/archive/<lineage>/. Accept them, but only when they resolve
+# to regular files inside this lineage's live directory or archive.
+resolve_renewed_file() {
+  local name=$1 resolved
+  resolved="$(realpath -e -- "$lineage/$name" 2>/dev/null)" || {
+    echo "Renewed Relay certificate material is missing: $lineage/$name" >&2
     exit 66
+  }
+  if [[ ! -f "$resolved" || "$resolved" != *.pem ]]; then
+    echo "Renewed Relay certificate material is not a regular PEM file: $lineage/$name" >&2
+    exit 65
   fi
-done
+  if [[ "$resolved" != "$allowed_archive/"* && "$resolved" != "$live_root/$relay_domain/"* ]]; then
+    echo "Renewed Relay certificate escapes the Certbot lineage: $name -> $resolved" >&2
+    exit 65
+  fi
+  printf '%s\n' "$resolved"
+}
+
+resolved_fullchain="$(resolve_renewed_file fullchain.pem)"
+resolved_privkey="$(resolve_renewed_file privkey.pem)"
 
 # Validate the renewed pair: SAN coverage, validity and a matching keypair.
-if ! openssl x509 -in "$fullchain" -noout -text | grep -Fq "DNS:$relay_domain"; then
+if ! openssl x509 -in "$resolved_fullchain" -noout -text | grep -Fq "DNS:$relay_domain"; then
   echo "Renewed certificate does not cover $relay_domain" >&2
   exit 65
 fi
-if ! openssl x509 -in "$fullchain" -noout -checkend 0 >/dev/null; then
+if ! openssl x509 -in "$resolved_fullchain" -noout -checkend 0 >/dev/null; then
   echo "Renewed Relay certificate is expired" >&2
   exit 65
 fi
-cert_public="$(openssl x509 -in "$fullchain" -noout -pubkey | openssl pkey -pubin -outform DER | sha256sum)"
-key_public="$(openssl pkey -in "$privkey" -pubout -outform DER | sha256sum)"
+cert_public="$(openssl x509 -in "$resolved_fullchain" -noout -pubkey | openssl pkey -pubin -outform DER | sha256sum)"
+key_public="$(openssl pkey -in "$resolved_privkey" -pubout -outform DER | sha256sum)"
 if [[ "$cert_public" != "$key_public" ]]; then
   echo "Renewed Relay certificate and private key do not match" >&2
   exit 65
 fi
 
-# Same-directory temporary files keep the final rename atomic. Numeric
-# ownership is the contract; the host needs no passwd entry for UID 65532.
-umask 077
-staging="$(mktemp -d "$install_dir/.relay-tls-sync.XXXXXX")"
-trap 'rm -rf -- "$staging"' EXIT
-install -o 65532 -g 65532 -m 0440 "$fullchain" "$staging/fullchain.pem"
-install -o 65532 -g 65532 -m 0440 "$privkey" "$staging/privkey.pem"
-mv -f "$staging/fullchain.pem" "$install_dir/fullchain.pem"
-mv -f "$staging/privkey.pem" "$install_dir/privkey.pem"
-rm -rf -- "$staging"
-trap - EXIT
+# Keep a consistent pre-existing pair addressable before switching generations.
+relay_tls_baseline "$install_dir"
+previous_generation="$(relay_tls_current_target "$install_dir" || true)"
 
-# The Relay listener reads the pair at startup. Recreate only Relay, then
-# require the real dataplane readiness contract (livez AND readyz).
+generation="$(relay_tls_stage "$install_dir" "$resolved_fullchain" "$resolved_privkey")"
+relay_tls_switch "$install_dir" "$generation"
+
+# The Relay listener reads the pair through the pointer at startup. Recreate
+# only Relay, then require the real dataplane readiness contract. Pruning keeps
+# the rollback generation until activation has actually succeeded.
 tag_file=".deploy/image-tag.env"
 if [[ ! -s "$tag_file" || ! -f deploy/relay.compose.yml ]]; then
-  echo "Relay TLS material synchronized; relay.compose.yml or active release tag is unavailable, so Relay was not restarted."
+  relay_tls_prune "$install_dir"
+  echo "Relay TLS generation $generation activated; relay.compose.yml or active release tag is unavailable, so Relay was not restarted."
   exit 0
 fi
 
@@ -80,18 +107,29 @@ relay_compose() {
 }
 
 if ! relay_compose ps --status running --services 2>/dev/null | grep -qx 'relay'; then
-  echo "Relay TLS material synchronized; Relay is not running."
+  relay_tls_prune "$install_dir"
+  echo "Relay TLS generation $generation activated; Relay is not running."
   exit 0
 fi
 
 relay_compose up -d --no-deps --force-recreate relay
 for _ in $(seq 1 30); do
   if docker exec relay /relay --healthcheck >/dev/null 2>&1; then
-    echo "Relay TLS certificate synchronized and Relay is ready."
+    relay_tls_prune "$install_dir"
+    echo "Relay TLS generation $generation activated and Relay is ready."
     exit 0
   fi
   sleep 2
 done
 
-echo "Relay TLS certificate synchronized but Relay did not become ready." >&2
+# A failed restart must not leave the new generation active with a Relay that
+# cannot load it. Restore the previous consistent generation when one exists.
+if [[ -n "$previous_generation" ]]; then
+  relay_tls_switch "$install_dir" "$previous_generation"
+  relay_compose up -d --no-deps --force-recreate relay || true
+  echo "Relay did not become ready; restored Relay TLS generation $previous_generation." >&2
+else
+  echo "Relay did not become ready after activating generation $generation." >&2
+fi
+relay_tls_prune "$install_dir"
 exit 1

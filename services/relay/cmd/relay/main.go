@@ -1,4 +1,5 @@
-// Relay owns its H3 listener; production activation awaits a trusted identity adapter.
+// Relay owns the production H3/QUIC listener. Missing trust, TLS or database
+// infrastructure fails startup visibly; usage is decided by Core's runtime.
 package main
 
 import (
@@ -14,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"relay/internal/activity"
 	"relay/internal/backend"
 	"relay/internal/dataplane"
@@ -107,6 +109,18 @@ func main() {
 	}
 }
 
+// relayTLSFiles prefers the versioned generation pointer written by the
+// certificate helper and falls back to the flat pair for a pre-generation
+// deployment. A present but unusable pointer never silently falls back: startup
+// fails visibly instead of serving stale certificate material.
+func relayTLSFiles(root string) (string, string) {
+	current := filepath.Join(root, "current")
+	if _, err := os.Lstat(current); err == nil {
+		return filepath.Join(current, "fullchain.pem"), filepath.Join(current, "privkey.pem")
+	}
+	return filepath.Join(root, "fullchain.pem"), filepath.Join(root, "privkey.pem")
+}
+
 // The production adapter verifies dedicated Relay certificates and bounded current-device authorization.
 // The process is always the real dataplane: TLS, the H3/QUIC listener, policy
 // and telemetry workers, and authorization snapshots are required infrastructure.
@@ -125,7 +139,8 @@ func startRelay(ctx context.Context, auth *dataplane.MTLSAuthenticator) (*datapl
 		cancel()
 		return nil, func() {}, errors.New("production mTLS adapter required")
 	}
-	cert, err := tls.LoadX509KeyPair("/run/relay-tls/fullchain.pem", "/run/relay-tls/privkey.pem")
+	certificate, privateKey := relayTLSFiles("/run/relay-tls")
+	cert, err := tls.LoadX509KeyPair(certificate, privateKey)
 	if err != nil {
 		cancel()
 		return nil, func() {}, errors.New("public relay TLS unavailable")

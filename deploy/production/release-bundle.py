@@ -32,6 +32,7 @@ FILES = (
     "deploy/postgres/pg_hba.conf",
     "deploy/sync-proxy-certificates.sh",
     "deploy/sync-relay-certificates.sh",
+    "deploy/relay-tls-generation.sh",
     "deploy/certbot-renewal-pre-hook.sh",
     "deploy/certbot-renewal-hook.sh",
     "deploy/certbot-renewal-post-hook.sh",
