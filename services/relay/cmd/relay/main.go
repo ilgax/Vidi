@@ -85,13 +85,14 @@ func main() {
 	defer cancel()
 	auth, authStop, err := productionAuth(ctx)
 	if err != nil {
-		slog.Error("Relay authentication initialization failed", "service", "relay", "event_type", "relay.authentication_unavailable")
+		// reason carries only fixed, secret-free classification strings.
+		slog.Error("Relay authentication initialization failed", "service", "relay", "event_type", "relay.authentication_unavailable", "reason", err.Error())
 		os.Exit(1)
 	}
 	defer authStop()
 	relay, stop, err := startRelay(ctx, auth)
 	if err != nil {
-		slog.Error("Relay initialization failed", "service", "relay", "event_type", "relay.start_failed")
+		slog.Error("Relay initialization failed", "service", "relay", "event_type", "relay.start_failed", "reason", err.Error())
 		os.Exit(1)
 	}
 	defer stop()
