@@ -176,6 +176,7 @@ class RelayDeploymentContract(unittest.TestCase):
         bundle = (ROOT / "deploy/production/release-bundle.py").read_text()
         self.assertIn('"deploy/relay.compose.yml"', bundle)
         self.assertIn('"deploy/sync-relay-certificates.sh"', bundle)
+        self.assertIn('"deploy/relay-tls-generation.sh"', bundle)
         self.assertNotIn("relay-control.compose.yml", bundle)
 
     def test_rollback_removes_relay_only_for_a_pre_relay_release(self):
@@ -205,19 +206,41 @@ class RelayDeploymentContract(unittest.TestCase):
     def test_relay_certificate_renewal_is_isolated_from_proxy(self):
         hook = (ROOT / "deploy/certbot-renewal-hook.sh").read_text()
         relay = (ROOT / "deploy/sync-relay-certificates.sh").read_text()
+        generation = (ROOT / "deploy/relay-tls-generation.sh").read_text()
         proxy = (ROOT / "deploy/sync-proxy-certificates.sh").read_text()
         self.assertIn("sync-relay-certificates.sh", hook)
         self.assertIn("sync-proxy-certificates.sh", hook)
         self.assertIn('basename "$lineage"', hook)
         self.assertIn('/etc/vidi/relay/tls', relay)
-        self.assertIn("install -o 65532 -g 65532 -m 0440", relay)
+        self.assertIn("install -o 65532 -g 65532 -m 0440", generation)
         self.assertIn("DNS:$relay_domain", relay)
         self.assertIn("do not match", relay)
         self.assertIn("--healthcheck", relay)
+        # Certbot live symlinks are canonicalized and confined to the lineage.
+        self.assertIn("realpath -e", relay)
+        self.assertIn("escapes the Certbot lineage", relay)
+        # Pair activation is a single atomic pointer switch.
+        self.assertIn("relay_tls_switch", relay)
+        self.assertIn("mv -Tf", generation)
         self.assertNotIn("proxy_tls", relay)
         self.assertNotIn("cert-init", relay)
         self.assertNotIn("/etc/vidi/relay", proxy)
         self.assertNotIn("sync-relay-certificates.sh", proxy)
+
+    def test_installed_certbot_hooks_are_upgraded_by_deployment(self):
+        deploy = (ROOT / "deploy/production/deploy.sh").read_text()
+        installer = (ROOT / "scripts/install-production-backup-runtime").read_text()
+        helper = (ROOT / "scripts/vidi-install-backup-runtime").read_text()
+        dockerfile = (ROOT / "scripts/Dockerfile").read_text()
+        hook_installer = (ROOT / "scripts/install-certbot-hooks").read_text()
+        self.assertIn("verify_certbot_hooks", deploy)
+        self.assertIn("helper_supports_hooks", deploy)
+        self.assertIn("install-certbot-hooks", installer)
+        self.assertIn("install-certbot-hooks", helper)
+        self.assertIn("install-certbot-hooks", dockerfile)
+        self.assertIn("renewal-hooks", hook_installer)
+        self.assertIn("certbot-renewal-$phase-hook.sh", hook_installer)
+        self.assertIn("must run as root", hook_installer)
 
     def test_tagged_release_publishes_relay_image_and_runtime_contracts(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()

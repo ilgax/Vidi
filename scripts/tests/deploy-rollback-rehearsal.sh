@@ -210,7 +210,7 @@ run_deploy() {
     REHEARSAL_FAILURE="$failure" REHEARSAL_UNMARKED="$unmarked" \
     REHEARSAL_EMPTY_DB="$empty_database" BACKUP_WORK_HOST_DIR="$state" \
     REHEARSAL_BUNDLE="$bundled" REHEARSAL_TAMPER="$tampered" \
-    REHEARSAL_RECOVERY="$recovery" \
+    REHEARSAL_RECOVERY="$recovery" VIDI_CERTBOT_HOOKS_ROOT="$state/certbot" \
     "${command[@]}" \
     >"$state/stdout" 2>"$state/stderr" || status=$?
   if [[ "$status" != "$expected" ]]; then
@@ -311,6 +311,13 @@ for scenario in success stopped-database database-start revision repeat config p
   printf 'VIDI_IMAGE_TAG=1.2.3\n' >"$repo_dir/.deploy/image-tag.env"
   printf 'oldrev\n' >"$state/db-revision"
   touch "$state/postgres-running"
+  # Required renewal plumbing fixture: deployment verifies these wrappers.
+  for phase in pre deploy post; do
+    directory="$state/certbot/renewal-hooks/$phase"
+    mkdir -p "$directory"
+    printf '#!/usr/bin/env bash\nexec bash /opt/vidi/deploy/certbot-renewal-%s-hook.sh\n' "$phase" >"$directory/vidi-proxy"
+    chmod 0755 "$directory/vidi-proxy"
+  done
   if [[ "$scenario" == stopped-database || "$scenario" == database-start ]]; then
     rm -f "$state/postgres-running"
   fi

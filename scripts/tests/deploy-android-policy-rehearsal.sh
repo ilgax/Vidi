@@ -22,6 +22,12 @@ printf 'v1.2.2\n' >"$repo_dir/.deploy/active-release"
 printf 'oldrev\n' >"$repo_dir/.deploy/db-revision"
 printf 'oldrev\n' >"$db_state"
 printf '{"android_latest_release":"v1.2.2","android_latest_version_code":1202}\n' >"$policy_state"
+for phase in pre deploy post; do
+  mkdir -p "$work_dir/certbot/renewal-hooks/$phase"
+  printf '#!/usr/bin/env bash\nexec bash /opt/vidi/deploy/certbot-renewal-%s-hook.sh\n' "$phase" >"$work_dir/certbot/renewal-hooks/$phase/vidi-proxy"
+  chmod 0755 "$work_dir/certbot/renewal-hooks/$phase/vidi-proxy"
+done
+export VIDI_CERTBOT_HOOKS_ROOT="$work_dir/certbot"
 
 bash -n \
   "$source_root/scripts/install-production-backup-runtime" \
@@ -77,6 +83,12 @@ INSTALLER
 #!/usr/bin/env bash
 exit 0
 HELPER
+        ;;
+      fake-backup-runtime-container:/usr/local/share/vidi/install-certbot-hooks)
+        cat >"$destination" <<'HOOKS'
+#!/usr/bin/env bash
+exit 0
+HOOKS
         ;;
       *)
         echo "unexpected backup runtime extraction path: $source_path" >&2

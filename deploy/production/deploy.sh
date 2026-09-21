@@ -271,12 +271,21 @@ SQL_INITIAL_DATABASE
 install_backup_runtime() {
   local backup_image="ghcr.io/ilgax/vidi-backup:${VIDI_IMAGE_TAG:?VIDI_IMAGE_TAG is required}"
   local runtime_helper=/usr/local/sbin/vidi-install-backup-runtime
+  local helper_supports_hooks=false
 
-  if [[ ${EUID:-$(id -u)} -eq 0 && -x "$runtime_helper" ]]; then
+  # The installed helper may predate newly packaged assets. Only use it when it
+  # knows how to extract the current installer set; otherwise the bootstrap
+  # below installs the updated helper together with the Certbot renewal hooks.
+  if [[ -x "$runtime_helper" ]] \
+    && grep -Fq 'install-certbot-hooks' "$runtime_helper" 2>/dev/null; then
+    helper_supports_hooks=true
+  fi
+
+  if [[ "$helper_supports_hooks" == true && ${EUID:-$(id -u)} -eq 0 ]]; then
     "$runtime_helper"
     return
   fi
-  if [[ -x "$runtime_helper" ]] \
+  if [[ "$helper_supports_hooks" == true ]] \
     && command -v sudo >/dev/null 2>&1 \
     && sudo -n -l "$runtime_helper" >/dev/null 2>&1; then
     sudo -n "$runtime_helper"
@@ -287,11 +296,12 @@ install_backup_runtime() {
   # rootful Docker access, so this does not expand its effective privilege. The
   # bootstrap installs a sudoers rule for only /usr/local/sbin/vidi-install-backup-runtime;
   # subsequent releases use that narrow command instead of this fallback.
-  local container_id temp_dir installer packaged_helper deploy_user
+  local container_id temp_dir installer packaged_helper hook_installer deploy_user
   container_id=""
   temp_dir=$(mktemp -d)
   installer="$temp_dir/install-production-backup-runtime"
   packaged_helper="$temp_dir/vidi-install-backup-runtime"
+  hook_installer="$temp_dir/install-certbot-hooks"
   deploy_user=""
   if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
     deploy_user=$(id -un)
@@ -312,10 +322,15 @@ install_backup_runtime() {
   docker cp \
     "$container_id:/usr/local/share/vidi/vidi-install-backup-runtime" \
     "$packaged_helper"
+  docker cp \
+    "$container_id:/usr/local/share/vidi/install-certbot-hooks" \
+    "$hook_installer"
   test -s "$installer"
   test -s "$packaged_helper"
+  test -s "$hook_installer"
   chmod 0500 "$installer"
   chmod 0555 "$packaged_helper"
+  chmod 0500 "$hook_installer"
 
   if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
     "$installer" "$release"
@@ -340,6 +355,32 @@ install_backup_runtime() {
 
   cleanup_backup_runtime_extract
   trap - RETURN
+}
+
+# Required renewal plumbing is part of a healthy production rollout. The
+# installed hooks must be stable wrappers that exec the active release hook.
+verify_certbot_hooks() {
+  local hooks_root=${VIDI_CERTBOT_HOOKS_ROOT:-/etc/letsencrypt}
+  local expected_owner=root:root phase file actual
+  if [[ -n ${VIDI_CERTBOT_HOOKS_ROOT:-} ]]; then
+    expected_owner="$(id -un):$(id -gn)"
+  fi
+  for phase in pre deploy post; do
+    file="$hooks_root/renewal-hooks/$phase/vidi-proxy"
+    if [[ ! -f "$file" || -L "$file" ]]; then
+      echo "Missing installed Certbot $phase hook: $file" >&2
+      return 1
+    fi
+    actual="$(stat -c '%U:%G:%a' "$file")" || return 1
+    if [[ "$actual" != "$expected_owner:755" ]]; then
+      echo "Certbot $phase hook has unexpected ownership/mode: $actual" >&2
+      return 1
+    fi
+    if ! grep -Fq "certbot-renewal-$phase-hook.sh" "$file"; then
+      echo "Certbot $phase hook does not route through the active release" >&2
+      return 1
+    fi
+  done
 }
 
 cleanup_legacy_ios_dns_diagnostic() {
@@ -567,6 +608,9 @@ persist_db_revision "$deployed_db_revision"
 # soon as systemd activates it can now derive the correct backup manifest release.
 persist_active_release "$release"
 install_backup_runtime
+# The installer refreshes the installed Certbot hooks; verify the required
+# renewal plumbing before reporting a healthy rollout.
+verify_certbot_hooks
 rm -f .deploy/recovery-required
 trap - ERR
 echo "Vidi $release is healthy."

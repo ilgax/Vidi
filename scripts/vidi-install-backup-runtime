@@ -59,7 +59,11 @@ docker cp \
 docker cp \
   "$container_id:/usr/local/share/vidi/vidi-install-backup-runtime" \
   "$tmp/vidi-install-backup-runtime"
+docker cp \
+  "$container_id:/usr/local/share/vidi/install-certbot-hooks" \
+  "$tmp/install-certbot-hooks"
 chmod 0500 "$tmp/install-production-backup-runtime"
 chmod 0555 "$tmp/vidi-install-backup-runtime"
+chmod 0500 "$tmp/install-certbot-hooks"
 
 "$tmp/install-production-backup-runtime" "$release"
