@@ -156,6 +156,12 @@ upgraded from directly copied hooks therefore needs no manual recopy, and a
 failure to install the required renewal plumbing fails the deployment instead of
 reporting success.
 
+The host backup-runtime helper is upgraded as late as practical and is
+cross-version safe: it always extracts the two historical installer assets and
+only probes for the Certbot hook installer, so an older immutable image that
+predates that asset remains a valid rollback target. A new image's embedded
+installer still fails closed when its own required hook asset is missing.
+
 ### Play rollout policy
 
 Google Play distribution is **opt-in**: `PLAY_PUBLISH_ENABLED=true`, the Play

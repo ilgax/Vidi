@@ -710,8 +710,8 @@ jobs:
         run: |
           bash scripts/tests/test_backupctl.sh
           bash scripts/tests/verifier-report-rehearsal.sh
-          bash -n scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/install-certbot-hooks scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh deploy/load-deployed-image-tag.sh deploy/verify-backup.sh deploy/backup-watchdog.sh
-          shellcheck scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/install-certbot-hooks scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh deploy/load-deployed-image-tag.sh deploy/verify-backup.sh deploy/backup-watchdog.sh
+          bash -n scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/install-certbot-hooks scripts/install-production-backup-runtime scripts/vidi-install-backup-runtime scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh deploy/load-deployed-image-tag.sh deploy/verify-backup.sh deploy/backup-watchdog.sh
+          shellcheck scripts/backupctl scripts/backup-entrypoint.sh scripts/backup.sh scripts/configure-r2-retention.sh scripts/install-certbot-hooks scripts/install-production-backup-runtime scripts/vidi-install-backup-runtime scripts/tests/backup-integration.sh scripts/tests/test_backupctl.sh deploy/load-deployed-image-tag.sh deploy/verify-backup.sh deploy/backup-watchdog.sh
           python3 scripts/tests/test_systemd_units.py -v
           docker compose -f deploy/backup-verifier.compose.yml config --quiet
           docker compose -f deploy/backup-recovery.compose.yml config --quiet

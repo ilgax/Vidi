@@ -49,7 +49,21 @@ case "${1:-}" in
   container) exit 1 ;;
   create) echo fake-backup-runtime-container; exit 0 ;;
   cp)
-    printf '#!/usr/bin/env bash\nexit 0\n' >"$3"
+    if [[ "$2" == *install-certbot-hooks* && ${REHEARSAL_OLD_BACKUP_IMAGE:-} == true ]]; then
+      exit 1
+    fi
+    if [[ "$2" == *install-production-backup-runtime* ]]; then
+      cat >"$3" <<'INSTALLER'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+if [[ -n ${REHEARSAL_INSTALLER_MARKER:-} ]]; then
+  printf 'old-installer:%s\n' "$1" >"$REHEARSAL_INSTALLER_MARKER"
+fi
+exit 0
+INSTALLER
+    else
+      printf '#!/usr/bin/env bash\nexit 0\n' >"$3"
+    fi
     exit 0 ;;
   run)
     [[ "$*" == *"--entrypoint /usr/bin/nsenter"* ]]
@@ -293,7 +307,7 @@ sys.exit(code)
 PY
 
 for scenario in success stopped-database database-start revision repeat config pull preflight capacity cert unmarked-target \
-  backup backup-exit backup-report backup-schema backup-stale missing-release \
+  backup backup-exit backup-report backup-schema backup-stale missing-release certbot-hooks \
   bundle-admin bundle-stack bundle-tampered bundle-recover bundle-recovery-failed \
   first-bundle-admin first-bundle-core first-bundle-backup first-bundle-backup-identity first-bundle-no-checkpoint first-bundle-wrong-checkpoint \
   admin mdm-init mdm core stack persistent-init rollback-admin \
@@ -318,6 +332,11 @@ for scenario in success stopped-database database-start revision repeat config p
     printf '#!/usr/bin/env bash\nexec bash /opt/vidi/deploy/certbot-renewal-%s-hook.sh\n' "$phase" >"$directory/vidi-proxy"
     chmod 0755 "$directory/vidi-proxy"
   done
+  if [[ "$scenario" == certbot-hooks ]]; then
+    # A late plumbing failure: the release installed and verified almost
+    # everything, then found the required deploy hook missing.
+    rm -f "$state/certbot/renewal-hooks/deploy/vidi-proxy"
+  fi
   if [[ "$scenario" == stopped-database || "$scenario" == database-start ]]; then
     rm -f "$state/postgres-running"
   fi
@@ -335,6 +354,7 @@ for scenario in success stopped-database database-start revision repeat config p
   expected=42
   case "$scenario" in
     success|stopped-database|repeat|first-install) failure=''; expected=0 ;;
+    certbot-hooks) failure=''; expected=1 ;;
     unmarked-target) unmarked=target; expected=70 ;;
     unsafe-*) failure=${scenario#unsafe-}; unmarked=previous; expected=70 ;;
     persistent-init|rollback-admin) expected=70 ;;
@@ -423,6 +443,16 @@ for scenario in success stopped-database database-start revision repeat config p
         grep -Fxq 'VIDI_IMAGE_TAG=1.2.3' "$repo_dir/.deploy/image-tag.env"
         test "$(<"$state/core")" = 1.2.3
         test ! -f "$repo_dir/.deploy/recovery-required"
+      elif [[ "$expected" == 1 ]]; then
+        # The late Certbot-hook verification failure rolled back to the
+        # pre-Relay release instead of reporting a healthy rollout.
+        grep -q 'Missing installed Certbot deploy hook' "$state/stderr"
+        grep -q 'Deployment failed; restoring v1.2.3' "$state/stderr"
+        test "$(<"$repo_dir/.deploy/active-release")" = v1.2.3
+        grep -Fxq 'VIDI_IMAGE_TAG=1.2.3' "$repo_dir/.deploy/image-tag.env"
+        test "$(<"$state/core")" = 1.2.3 && test "$(<"$state/mdm")" = 1.2.3
+        test ! -f "$repo_dir/.deploy/recovery-required"
+        require_command 'docker rm -f relay'
       else
         before '--exit-code-from mdm-init mdm-init' '--wait-timeout 180 mdm'
         before '--wait-timeout 180 mdm' '--wait-timeout 180 core'
@@ -434,6 +464,17 @@ for scenario in success stopped-database database-start revision repeat config p
         test ! -f "$repo_dir/.deploy/recovery-required"
       fi ;;
   esac
+  if [[ "$scenario" == certbot-hooks ]]; then
+    # The new host backup helper stays installed after rollback. Invoking it
+    # against the old release image (which lacks install-certbot-hooks) must
+    # reconcile successfully through that image's own installer.
+    marker="$state/old-installer-ran"
+    PATH="$fake_bin:$PATH" REHEARSAL_STATE="$state" \
+      REHEARSAL_OLD_BACKUP_IMAGE=true REHEARSAL_INSTALLER_MARKER="$marker" \
+      VIDI_ROOT="$repo_dir" \
+      bash "$source_root/scripts/vidi-install-backup-runtime"
+    test "$(<"$marker")" = "old-installer:v1.2.3"
+  fi
   if [[ "$scenario" == repeat ]]; then
     run_deploy 0
     test "$(<"$state/clock")" = existing-clock
@@ -446,4 +487,4 @@ for scenario in success stopped-database database-start revision repeat config p
   fi
   echo "PASS: $scenario"
 done
-echo 'Deployment rollback/order rehearsal passed (41 scenarios, no production contact).'
+echo 'Deployment rollback/order rehearsal passed (42 scenarios, no production contact).'

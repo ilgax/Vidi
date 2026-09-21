@@ -213,7 +213,9 @@ class RelayDeploymentContract(unittest.TestCase):
         self.assertIn('basename "$lineage"', hook)
         self.assertIn('/etc/vidi/relay/tls', relay)
         self.assertIn("install -o 65532 -g 65532 -m 0440", generation)
-        self.assertIn("DNS:$relay_domain", relay)
+        # Exact hostname verification rejects lookalike SANs.
+        self.assertIn('-verify_hostname "$relay_domain"', relay)
+        self.assertNotIn("DNS:$relay_domain", relay)
         self.assertIn("do not match", relay)
         self.assertIn("--healthcheck", relay)
         # Certbot live symlinks are canonicalized and confined to the lineage.
@@ -241,6 +243,24 @@ class RelayDeploymentContract(unittest.TestCase):
         self.assertIn("renewal-hooks", hook_installer)
         self.assertIn("certbot-renewal-$phase-hook.sh", hook_installer)
         self.assertIn("must run as root", hook_installer)
+
+    def test_host_helper_tolerates_pre_relay_backup_images(self):
+        helper = (ROOT / "scripts/vidi-install-backup-runtime").read_text()
+        deploy = (ROOT / "deploy/production/deploy.sh").read_text()
+        installer = (ROOT / "scripts/install-production-backup-runtime").read_text()
+        # The two historical assets stay required; the Certbot hook asset is
+        # probed so an older immutable image remains a valid rollback target.
+        self.assertIn("install-certbot-hooks", helper)
+        self.assertIn('rm -f "$tmp/install-certbot-hooks"', helper)
+        self.assertIn("if ! docker cp", deploy)
+        # A new image's own installer still fails closed when the asset is absent.
+        self.assertIn('[[ -s "$hook_installer" ]]', installer)
+        self.assertIn("Missing packaged Certbot hook installer", installer)
+        # The host helper is replaced as late as practical in the installer.
+        self.assertLess(
+            installer.index("VIDI_ROOT=\"$root\" bash \"$hook_installer\""),
+            installer.index("/usr/local/sbin/vidi-install-backup-runtime"),
+        )
 
     def test_tagged_release_publishes_relay_image_and_runtime_contracts(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()

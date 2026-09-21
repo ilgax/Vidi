@@ -322,15 +322,20 @@ install_backup_runtime() {
   docker cp \
     "$container_id:/usr/local/share/vidi/vidi-install-backup-runtime" \
     "$packaged_helper"
-  docker cp \
+  # Newer images ship the Certbot hook installer; historical images predate it.
+  # The installer extracted from the same image decides whether it is required.
+  if ! docker cp \
     "$container_id:/usr/local/share/vidi/install-certbot-hooks" \
-    "$hook_installer"
+    "$hook_installer" >/dev/null 2>&1; then
+    rm -f "$hook_installer"
+  fi
   test -s "$installer"
   test -s "$packaged_helper"
-  test -s "$hook_installer"
   chmod 0500 "$installer"
   chmod 0555 "$packaged_helper"
-  chmod 0500 "$hook_installer"
+  if [[ -s "$hook_installer" ]]; then
+    chmod 0500 "$hook_installer"
+  fi
 
   if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
     "$installer" "$release"
