@@ -3,13 +3,26 @@ package backend
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
 	"relay/internal/dataplane"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// refreshError keeps startup diagnostics useful without exposing credentials or
+// query text. A server-side failure reports only its SQLSTATE; anything else is
+// classified as a connection failure.
+func refreshError(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code != "" {
+		return fmt.Errorf("relay authorization refresh unavailable (sqlstate %s)", pgErr.Code)
+	}
+	return errors.New("relay authorization refresh unavailable (connection)")
+}
 
 // Runtime enablement is evaluated from authoritative records on EVERY refresh,
 // not from stale profile observations or cached mode strings.
@@ -23,7 +36,7 @@ func RefreshAuthorization(ctx context.Context, pool *pgxpool.Pool, auth *datapla
  AND (r.runtime_override='enabled' OR (r.runtime_override='inherit' AND COALESCE((SELECT value->>'fleet_enabled' FROM system_settings WHERE key='ios_relay'),'false')='true'))
  LIMIT 50001`)
 	if err != nil {
-		return errors.New("relay authorization refresh unavailable")
+		return refreshError(err)
 	}
 	defer rows.Close()
 	entries := []dataplane.Authorization{}
@@ -34,8 +47,8 @@ func RefreshAuthorization(ctx context.Context, pool *pgxpool.Pool, auth *datapla
 		}
 		entries = append(entries, e)
 	}
-	if rows.Err() != nil {
-		return errors.New("relay authorization refresh unavailable")
+	if err := rows.Err(); err != nil {
+		return refreshError(err)
 	}
 	return auth.Replace(entries, time.Now())
 }

@@ -3,12 +3,14 @@ package backend
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"os"
 	"relay/internal/dataplane"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -79,4 +81,20 @@ func TestPostgresAuthorizationRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(1)
+}
+
+func TestRefreshErrorKeepsDiagnosticsSecretFree(t *testing.T) {
+	pg := refreshError(&pgconn.PgError{Code: "42501", Message: "permission denied for table devices"})
+	if pg.Error() != "relay authorization refresh unavailable (sqlstate 42501)" {
+		t.Fatalf("sqlstate classification: %v", pg)
+	}
+	connection := refreshError(errors.New("dial tcp: lookup postgres: no such host"))
+	if connection.Error() != "relay authorization refresh unavailable (connection)" {
+		t.Fatalf("connection classification: %v", connection)
+	}
+	for _, err := range []error{pg, connection} {
+		if strings.Contains(err.Error(), "permission denied") || strings.Contains(err.Error(), "postgres") {
+			t.Fatalf("diagnostic leaked detail: %v", err)
+		}
+	}
 }
