@@ -70,7 +70,7 @@ def test_projection_separates_liveness_from_measurements_and_never_exports_label
 ):
     store, clock, host = fixture(tmp_path)
     report = project_health(store)
-    assert len(report["hosts"][0]["checks"]) == 16
+    assert len(report["hosts"][0]["checks"]) == 17
     assert {check["status"] for check in report["hosts"][0]["checks"]} == {"healthy"}
     canary = uuid.uuid4().hex
     with store.connect() as connection:
@@ -301,3 +301,37 @@ def test_authenticated_observation_response_reaches_the_native_report(tmp_path):
             assert host["token"] not in canonical(report)
         finally:
             executor.client.close()
+
+
+def test_relay_service_health_projects_failure_and_recovers(tmp_path):
+    store, clock, host = fixture(tmp_path)
+    sample = observation(clock[0])
+    next(
+        row for row in sample["services"] if row["Service"] == "relay"
+    )["Health"] = "unhealthy"
+    store.observe(host["id"], "revision", sample, [])
+    checks = {
+        (c["kind"], c["key"]): c for c in project_health(store)["hosts"][0]["checks"]
+    }
+    assert checks["service", "relay"]["status"] == "failure"
+    assert checks["service", "core"]["status"] == "healthy"
+    # Stable recovery flows through the same generic service signal.
+    store.observe(host["id"], "revision", observation(clock[0]), [])
+    checks = {
+        (c["kind"], c["key"]): c for c in project_health(store)["hosts"][0]["checks"]
+    }
+    assert checks["service", "relay"]["status"] == "healthy"
+
+
+def test_relay_absent_from_service_evidence_is_unavailable(tmp_path):
+    store, clock, host = fixture(tmp_path)
+    sample = observation(clock[0])
+    sample["services"] = [
+        row for row in sample["services"] if row["Service"] != "relay"
+    ]
+    store.observe(host["id"], "revision", sample, [])
+    checks = {
+        (c["kind"], c["key"]): c for c in project_health(store)["hosts"][0]["checks"]
+    }
+    assert checks["service", "relay"]["status"] == "unavailable"
+    assert checks["service", "core"]["status"] == "healthy"

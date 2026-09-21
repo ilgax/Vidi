@@ -550,8 +550,9 @@ def test_reboot_persists_and_recovers_once_with_same_database_container(host):
     commands = [command for command, _ in runner.calls]
     assert sum(command[:2] == ["systemctl", "reboot"] for command in commands) == 1
     stops = [command for command in commands if "stop" in command]
-    assert stops[0][-5:] == ["proxy", "admin", "core", "mdm", "dns"]
-    assert stops[1][-1] == "postgres"
+    assert stops[0][-5:] == ["admin", "core", "dns", "mdm", "proxy"]
+    assert stops[1][-1] == "relay" and "deploy/relay.compose.yml" in stops[1]
+    assert stops[2][-1] == "postgres"
 
 
 @pytest.mark.parametrize("failure", ["exit", "schema", "old", "incomplete"])
@@ -816,3 +817,57 @@ def test_maintenance_allowlist_and_corrupt_receipt(host):
     worker.path.write_text('{"secret":"never publish"}')
     assert worker.status()["receipt_unavailable"]
     assert "never publish" not in canonical(worker.status())
+
+
+def test_maintenance_receipt_records_all_seven_service_identities(host):
+    _adapter, worker, *_ = host
+    execute(host)
+    assert set(worker.read()["containers"]) == set(SERVICES)
+    assert "relay" in worker.read()["containers"]
+
+
+def test_pre_relay_maintenance_receipt_requires_fresh_review(host):
+    _adapter, worker, runner, *_ = host
+    receipt = {
+        "id": IDENTITY,
+        "fingerprint": "a" * 64,
+        "release": "v1.4.2",
+        "bundle": "b" * 64,
+        "boot_before": BOOT,
+        "created": 100.0,
+        "updated": 100.0,
+        "stage": "draining",
+        "containers": {
+            service: runner.containers[service]
+            for service in SERVICES
+            if service != "relay"
+        },
+    }
+    worker.path.write_text(canonical(receipt))
+    with pytest.raises(ValueError, match="Pre-Relay maintenance receipt"):
+        worker.read()
+    assert worker.status()["receipt_unavailable"] is True
+    assert (
+        worker.can_continue("reboot_host", {"maintenance_id": IDENTITY}, "revision")
+        is False
+    )
+
+
+def test_maintenance_refuses_to_continue_when_relay_did_not_stop(host, monkeypatch):
+    _adapter, worker, runner, *_ = host
+    original = runner.run
+
+    def relay_still_running(command, **kwargs):
+        result = original(command, **kwargs)
+        if "stop" in command and command[-1] == "relay":
+            runner.containers["relay"]["running"] = True
+        return result
+
+    monkeypatch.setattr(runner, "run", relay_still_running)
+    with pytest.raises(ValueError, match="requires recovery"):
+        execute(host)
+    assert worker.read()["stage"] == "recovery_required"
+    assert runner.containers["postgres"]["running"]
+    assert not any(
+        command[-1] == "postgres" for command, _ in runner.calls if "stop" in command
+    )

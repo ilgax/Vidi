@@ -242,3 +242,24 @@ def test_resource_history_keeps_cpu_and_container_incarnation(tmp_path):
         item["container_resources"][0]["container_id"]
         for item in store.samples(host["id"])
     ] == ["a" * 64, "b" * 64]
+
+
+def test_relay_container_resources_are_included():
+    relay = {**container(), "service": "relay", "container_id": "b" * 64}
+    runner = Runner(json.dumps(relay))
+    result = ResourceCollector(runner).containers(
+        [{"Service": "relay", "ID": "b" * 64}]
+    )
+    assert result == [relay]
+
+
+def test_unobservable_service_row_does_not_drop_other_resource_evidence():
+    runner = Runner(json.dumps(container()))
+    result = ResourceCollector(runner).containers(
+        [
+            {"Service": "relay", "ID": None, "State": None},
+            {"Service": "core", "ID": "a" * 64},
+        ]
+    )
+    assert result == [container()]
+    assert len(runner.calls) == 1

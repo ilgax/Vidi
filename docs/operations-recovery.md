@@ -380,8 +380,9 @@ status. Credentials and key material are redacted before filtering or persistenc
 there is no raw-log download or arbitrary file/command input. Unrecognized severity
 or request-ID formats remain unknown instead of being inferred from message text.
 
-Production sources are the six application/database services and the three backup
-timer service journals. The verifier exposes only its verification journal. Log
+Production sources are the seven application/database services (including the
+Relay dataplane) and the three backup timer service journals. The verifier
+exposes only its verification journal. Log
 search requires an authenticated Operations session and an executor advertising
 `search_logs`. An older executor retains its existing basic log-view action until
 it is upgraded. Search remains available during interrupted maintenance.

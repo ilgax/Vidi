@@ -452,3 +452,55 @@ def test_reconcile_does_not_resolve_uncertain_database_restart(setup):
     )
     rows = {row["id"]: row for row in store.operations()}
     assert rows[operation["id"]]["status"] == "unknown"
+
+
+def test_relay_must_return_running_and_healthy_for_recovery(setup):
+    store, _, clock = setup
+    operation = submit(setup)
+    clock[0] += 10
+    ready(setup, operation)
+    clock[0] += 10
+    host = store.hosts()[0]["id"]
+
+    def observe_relay(state, health):
+        store.observe(
+            host,
+            "rev",
+            {
+                "observed_at": clock[0],
+                "release": "v1.4.2",
+                "releases": {"state": "idle"},
+                "service_probe": "ok",
+                "services": [
+                    {"Service": name, "State": "running", "Health": "healthy"}
+                    for name in SERVICES
+                    if name != "relay"
+                ]
+                + [{"Service": "relay", "State": state, "Health": health}],
+                "host_maintenance": {
+                    "current": {
+                        "id": IDENTITY,
+                        "stage": "ready",
+                        "local_completed_at": 100005.0,
+                        "kind": "reboot",
+                        "database_restart_confirmed": False,
+                    }
+                },
+            },
+            CAPABILITIES,
+        )
+
+    probe(setup)
+    observe_relay("running", "unhealthy")
+    ready(setup, operation)
+    assert store.operations()[0]["status"] == "running"
+    assert (
+        store.operations()[0]["result"]["public_checks"]["local_services_healthy"]
+        is False
+    )
+    observe_relay("exited", "healthy")
+    ready(setup, operation)
+    assert store.operations()[0]["status"] == "running"
+    observe_relay("running", "healthy")
+    ready(setup, operation)
+    assert store.operations()[0]["status"] == "succeeded"

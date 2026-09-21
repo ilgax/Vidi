@@ -258,10 +258,11 @@ The locked deployment path now enforces:
 5. Start NanoMDM with the explicit `timezone=UTC` DSN and wait for health. Only
    then start Core, whose serialized internal migrations run before workers,
    and wait for Core health.
-6. Reconcile Admin/MDM/Core/DNS/proxy with the complete application health gate
-   and no dependency traversal that could restart initializers. Read the final
-   database revision; persist image-tag, revision and active-release receipts;
-   install the existing backup runtime and clear `.deploy/recovery-required`.
+6. Reconcile Admin/MDM/Core/DNS/proxy/Relay with the complete application
+   health gate and no dependency traversal that could restart initializers.
+   Read the final database revision; persist image-tag, revision and
+   active-release receipts; install the existing backup runtime, refresh the
+   Certbot renewal hooks and clear `.deploy/recovery-required`.
 
 Each initializer and Admin/MDM/Core/full health gate is bounded at 180 seconds;
 timed-out initializers are explicitly stopped. Preparation failure leaves the

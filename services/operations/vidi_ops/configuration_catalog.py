@@ -69,7 +69,7 @@ add(
     "DATABASE_URL",
     "secret",
     "database",
-    "admin core dns",
+    "admin core dns relay",
     "database_rotation",
     ("POSTGRES_PASSWORD",),
 )
@@ -273,16 +273,18 @@ add(
     "core",
     "relay_recovery",
 )
+# These are host-side Compose inputs for the relay project, not container
+# environment values; the Relay container itself carries DATABASE_URL.
 add(
     "RELAY_DATABASE_URL",
     "secret",
     "database",
-    "relay",
+    "deployment",
     "database_rotation",
     ("POSTGRES_PASSWORD",),
 )
-add("RELAY_PUBLIC_IP", "hostname", "network", "relay", "deployment")
-add("RELAY_TLS_DIRECTORY", "path", "certificates", "relay", "tls_renewal")
+add("RELAY_PUBLIC_IP", "hostname", "network", "deployment", "deployment")
+add("RELAY_TLS_DIRECTORY", "path", "certificates", "deployment", "tls_renewal")
 add("CA_CERT_PATH CA_KEY_PATH", "path", "certificates", "core", "ca_recovery")
 add("CA_CERT_PEM CA_KEY_PEM", "secret", "certificates", "core", "ca_recovery")
 add(
