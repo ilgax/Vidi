@@ -69,8 +69,11 @@ resolve_renewed_file() {
 resolved_fullchain="$(resolve_renewed_file fullchain.pem)"
 resolved_privkey="$(resolve_renewed_file privkey.pem)"
 
-# Validate the renewed pair: SAN coverage, validity and a matching keypair.
-if ! openssl x509 -in "$resolved_fullchain" -noout -text | grep -Fq "DNS:$relay_domain"; then
+# Validate the renewed pair: exact hostname coverage, validity and a matching
+# keypair. OpenSSL's hostname verifier rejects suffix/prefix lookalikes such as
+# relay.vidi.ilgax.dev.example.com that a substring SAN search would accept.
+if ! openssl verify -partial_chain -CAfile "$resolved_fullchain" \
+  -verify_hostname "$relay_domain" "$resolved_fullchain" >/dev/null 2>&1; then
   echo "Renewed certificate does not cover $relay_domain" >&2
   exit 65
 fi

@@ -88,7 +88,7 @@ def test_certificate_hooks_have_valid_shell_syntax_and_are_documented():
     assert "/renewal-hooks/pre/vidi-proxy" in runbook
     assert "/renewal-hooks/deploy/vidi-proxy" in runbook
     assert "/renewal-hooks/post/vidi-proxy" in runbook
-def _make_certbot_lineage(root: Path, domain: str):
+def _make_certbot_lineage(root: Path, domain: str, san: str | None = None):
     """Create a realistic Certbot live/archive layout with live symlinks."""
     live = root / "live" / domain
     archive = root / "archive" / domain
@@ -96,6 +96,7 @@ def _make_certbot_lineage(root: Path, domain: str):
     archive.mkdir(parents=True)
     certificate = archive / "fullchain1.pem"
     private_key = archive / "privkey1.pem"
+    subject_alt_name = san or domain
     subprocess.run(
         [
             "openssl",
@@ -113,7 +114,7 @@ def _make_certbot_lineage(root: Path, domain: str):
             "-subj",
             f"/CN={domain}",
             "-addext",
-            f"subjectAltName=DNS:{domain}",
+            f"subjectAltName=DNS:{subject_alt_name}",
         ],
         check=True,
         capture_output=True,
@@ -163,7 +164,8 @@ def test_relay_renewal_routes_only_to_the_relay_tls_helper():
     assert "realpath -e" in relay
     assert "allowed_archive=" in relay
     assert "escapes the Certbot lineage" in relay
-    assert "DNS:$relay_domain" in relay
+    assert '-verify_hostname "$relay_domain"' in relay
+    assert "DNS:$relay_domain" not in relay
     assert "do not match" in relay
 
     # Pair activation is one atomic pointer switch over versioned generations.
@@ -452,3 +454,26 @@ def test_failed_relay_activation_restores_the_previous_generation(tmp_path):
     assert (active / "fullchain.pem").read_bytes() == (previous / "fullchain.pem").read_bytes()
     assert (active / "privkey.pem").read_bytes() == (previous / "privkey.pem").read_bytes()
     assert (active / "fullchain.pem").read_bytes() != renewed
+
+
+def test_relay_sync_rejects_lookalike_san_hostnames(tmp_path):
+    root = tmp_path / "letsencrypt"
+    live = _make_certbot_lineage(
+        root, "relay.vidi.ilgax.dev", san="relay.vidi.ilgax.dev.example.com"
+    )
+    repo = _relay_sync_harness(tmp_path)
+    tls = tmp_path / "relay-tls"
+    tls.mkdir()
+    result = subprocess.run(
+        ["bash", str(repo / "deploy" / "sync-relay-certificates.sh")],
+        env={
+            **os.environ,
+            "RENEWED_LINEAGE": str(live),
+            "RELAY_TLS_DIRECTORY": str(tls),
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "does not cover relay.vidi.ilgax.dev" in result.stderr
+    assert not (tls / "current").exists()
