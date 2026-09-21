@@ -66,6 +66,35 @@ cd /opt/vidi
 bash deploy/sync-proxy-certificates.sh
 ```
 
+## Relay certificate renewal
+
+`relay.vidi.ilgax.dev` uses its own dedicated Certbot lineage and never shares
+the proxy certificate or the `vidi-proxy-tls` volume. The deploy hook routes by
+the renewed lineage name: a `relay.vidi.ilgax.dev` renewal runs
+`deploy/sync-relay-certificates.sh`; every other lineage runs the proxy helper.
+
+The Relay helper validates the renewed pair before installing anything:
+
+1. the lineage/domain context names `relay.vidi.ilgax.dev`;
+2. `fullchain.pem` carries the `relay.vidi.ilgax.dev` SAN and is not expired;
+3. the certificate public key and `privkey.pem` match;
+4. copies are installed atomically into `/etc/vidi/relay/tls` with numeric
+   `65532:65532`, mode `0440` (no host `/etc/passwd` entry is required);
+5. only the Relay container is force-recreated, then `/livez` **and** `/readyz`
+   must pass through the container healthcheck before the helper reports success.
+
+The proxy helper never writes `/etc/vidi/relay`, and the Relay helper never runs
+`cert-init`, touches `proxy_tls`, or reloads Nginx. To synchronize the Relay
+certificate manually:
+
+```bash
+cd /opt/vidi
+RENEWED_LINEAGE=/etc/letsencrypt/live/relay.vidi.ilgax.dev \
+  bash deploy/sync-relay-certificates.sh
+```
+
+See [iOS Network Relay](ios-network-relay.md) for the dataplane contract.
+
 ## Public certificate contract
 
 The active certificate must cover every hostname served by the shared TLS

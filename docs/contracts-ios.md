@@ -2,7 +2,7 @@
 
 Stable identifiers are retained for code and regression-test references. Feature guides provide operational detail.
 
-## Network Relay v1 (dedicated identity, canary-first)
+## Network Relay v1 (dedicated identity, always-running dataplane)
 
 Relay is a separate trusted managed profile, `com.vidi.ios.relay`. Its dedicated
 PKCS#12 client identity and Relay payload share the same profile. Bootstrap MDM,
@@ -14,8 +14,12 @@ UDP/443 must work. Policy shares DNS's canonical evaluator; Network Activity use
 Relay aggregates without adding DNS queries. No TLS/content inspection occurs.
 
 Core and NanoMDM retain encrypted pending Relay commands and scrub terminal bodies.
-An explicit deployment gate and fleet-disabled default precede canary activation.
-No physical-iPad acceptance has been run. See the [identity, storage, rollout and
+The Relay service is part of the normal production deployment and always runs its
+real H3/QUIC listener. Only two operator policy controls decide which devices use
+it: the global `ios_relay.fleet_enabled` runtime and each device's
+`runtime_override` (`inherit | enabled | disabled`). Infrastructure readiness is
+reported separately and never acts as a rollout switch or rewrites desired state.
+No physical-iPad acceptance has been run. See the [identity, storage, lifecycle and
 rollback contract](ios-network-relay.md).
 
 ## Existing iOS contracts

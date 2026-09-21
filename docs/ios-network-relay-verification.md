@@ -54,5 +54,7 @@ migration and NanoMDM's root build context, which shares the encryption codec.
   can drop data. Retention may be delayed while its backend worker is unavailable.
 - Public DNS/TLS, protected issuer/keyring mounts, least-privilege DB grants,
   encrypted backup recovery and operational alert provisioning remain deployment work.
-- Fleet, delivery and listener defaults remain off. Production rollout starts with
-  one explicit canary, then a small batch, and only later an explicit fleet change.
+- The Relay service is a normal production service and always runs its real
+  listener. Global `fleet_enabled` remains **disabled** by default; activation
+  starts with one explicit device override, then a small batch, and only later a
+  global enable after evidence. There is no delivery/listener boolean.

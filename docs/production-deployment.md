@@ -129,6 +129,26 @@ control changes only the minimum supported version at runtime; Core reads it on
 each device-policy request, so changing the minimum does not restart or
 recreate Core.
 
+### iOS Network Relay service
+
+Relay is part of the normal production topology. `deploy/production/deploy.sh`
+validates `deploy/relay.compose.yml`, pulls the Relay image, recreates the
+`vidi-relay` Compose project and includes it in the health gate and rollback, so
+production deployments start and update the real H3/QUIC dataplane without a
+manual opt-in invocation. Required host configuration — `RELAY_DATABASE_URL`,
+`RELAY_PUBLIC_IP`, `RELAY_TLS_DIRECTORY`, `RELAY_AUTH_DIRECTORY`, plus the issuing
+CA and storage keyring mounts — must be present; missing values fail the
+deployment visibly. These are infrastructure configuration, not rollout gates.
+The container healthcheck requires both `/livez` and `/readyz`, so a live but
+unauthorized-backend process is not accepted; an empty authorization snapshot is
+valid and Relay stays ready with `fleet_enabled=false`. Relay uses a fixed
+4-connection budget on its dedicated least-privilege role (3 workers + 1
+authorization refresh), included in the documented 41-connection total. Legacy
+Relay enable/delivery keys left in an older `.env` are ignored by Core, Relay and
+Compose, and may be removed later as ordinary cleanup. Which devices use Relay
+is decided only by the global `ios_relay` runtime and per-device
+`runtime_override`; see [iOS Network Relay](ios-network-relay.md).
+
 ### Play rollout policy
 
 Google Play distribution is **opt-in**: `PLAY_PUBLISH_ENABLED=true`, the Play

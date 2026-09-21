@@ -1,7 +1,11 @@
 # Vidi iOS Network Relay v1 — dedicated-identity draft
 
-**PR #46 remains draft. No real-device profile installation, production deployment,
-DNS provisioning or physical-iPad acceptance has occurred.** Base: iDNS v2 PR #45.
+**Physical-iPad acceptance remains NOT RUN.** Production Relay infrastructure is
+now provisioned (public `relay.vidi.ilgax.dev` -> the dedicated listener address,
+dedicated issuer CA and storage keyring, dataplane trust CA, least-privilege DB
+role/grants and a dedicated Let's Encrypt certificate), and Relay is part of the
+normal production deployment. Profile installation, H3 transport and CONNECT-UDP
+on physical iPads have not been tested. Base: iDNS v2 PR #45.
 
 ## Final v1 authentication: dedicated same-profile PKCS#12
 
@@ -103,7 +107,7 @@ V1 intentionally uses **HTTP/3 + QUIC + MASQUE**, including TCP CONNECT and
 CONNECT-UDP. HTTP/2 fallback is a future compatibility enhancement, **not a release
 blocker**. No Rust service is introduced. V1 requires working QUIC/UDP 443;
 networks blocking it may not support V1. The accepted operational response is to
-disable that canary and remove its Relay profile. H2 should be added if real
+disable that device override and remove its Relay profile. H2 should be added if real
 school/home network evidence justifies it, using the same auth/policy/activity
 interfaces and a maintained transport adapter.
 
@@ -123,7 +127,7 @@ Relay entry: whole-device eligible traffic with exclusions, not domain selection
 | Relay policy snapshot | Background minute refresh in a repeatable-read transaction; immutable bounded snapshots; last known good on failure; allow with explicit degradation when no snapshot/index is usable |
 | Accounting | Atomic byte deltas, periodic sampling, minute buckets, bounded nonblocking queue, replay-safe asynchronous SQL ingestion, visible loss counters |
 | Core/runtime | Developer fleet setting/exclusions and device overrides; authoritative DeviceInformation; registered desired-profile hashes; ProfileList presence; encrypted install/replace/remove; OS/identity revisions; independent removal |
-| Device Detail | EN/TR Relay state and developer controls; teacher read-only; Relay Network Activity, hourly traffic and top destinations; honest empty/gated states |
+| Device Detail | EN/TR Relay state and developer controls; teacher read-only; Relay Network Activity, hourly traffic and top destinations; honest empty/infrastructure states |
 | Diagnostics | Safe sampled structured events; Blackbox desired/ack/removal/auth/policy transitions; optional Operations log source |
 | Alerts v2 | Developer-facing profile/policy incidents and 6h/18h absence, suppressed while authentication is unconfigured; no short-idle alerts |
 
@@ -139,9 +143,10 @@ ProfileList proves presence/version only. Runtime, OS and profile reports feed t
 same trusted registry; no teacher/developer arbitrary-profile upload API exists.
 
 `inherit | enabled | disabled` is developer-only. The underlying default contract
-is enabled on supported OSes. The migration explicitly initializes fleet rollout
-**disabled** so `enabled` selects canaries and `inherit` stays off until fleet
-activation. Teacher ownership is checked under the existing request ownership gate.
+is enabled on supported OSes. The migration explicitly initializes the global
+Relay runtime **disabled** so explicitly enabled devices are selected while
+`inherit` stays off until global activation. Teacher ownership is checked under
+the existing request ownership gate.
 
 Mandatory suffix exclusions are `umitylmz.com`, `vidi.ilgax.dev`,
 `push.apple.com`, `captive.apple.com`. Both Vidi roots cover current/future
@@ -245,70 +250,125 @@ exists. There is no per-device incident attributed to an unverified header/CN.
 Blackbox records low-volume transitions; allowed/blocked flow diagnoses are sampled
 service logs. Raw packets/requests are never persisted.
 
-## Deployment prerequisites and topology audit
+## Production deployment and topology
 
 Existing nginx owns TCP/443 for Panel, MDM and DoH. Its ordinary HTTP reverse-proxy
 locations do not provide transparent MASQUE H3 or CONNECT-UDP. **Relay never goes
 through those locations.** Only the secret-free `/api/teacher/relay` control route
 is added to Core's existing proxy route. Panel/MDM/DNS networking stays intact.
 
-`deploy/relay.compose.yml` is an opt-in standalone contract, not included by release
-or production Compose automation. It maps an explicitly selected public IP's
-UDP/443 directly to Relay UDP/8443 and exposes monitoring on loopback TCP/18090.
-The local audit Compose has monitoring only. The production listener remains explicitly disabled by default.
-
 The public `relay.vidi.ilgax.dev` DNS record must be DNS-only/direct to the Relay
 listener address; do not treat ordinary Cloudflare HTTP proxying or a Vidi nginx
 location as the Relay transport. The Relay listener's server certificate must
-contain the `relay.vidi.ilgax.dev` SAN; the previous Relay hostname's SAN is no
-longer required because no active Relay profile exists.
+contain the `relay.vidi.ilgax.dev` SAN.
 
-### Exact canary rollout (operator procedure; not executed)
+`deploy/relay.compose.yml` is a normal production Compose project, started by
+`deploy/production/deploy.sh` on every release (config validation, pull, health
+gate and rollback included). It maps the selected public IP's UDP/443 directly to
+Relay UDP/8443 and exposes monitoring on loopback TCP/18090. There is no opt-in
+Compose profile and no separate dataplane switch: the real H3/QUIC dataplane
+always starts. Its container hardening is unchanged (non-root
+65532, read-only root, capability drop, resource limits, health check).
 
-1. Keep fleet `fleet_enabled=false`, device overrides inherited, and both
-   `RELAY_PROFILE_DELIVERY_ENABLED=false` / `RELAY_ENABLED=false`. Apply Alembic
-   through `a2b3c4d5e6f7` (which includes the canonical Relay endpoint rewrite for
-   already-migrated rows), Core's additive command migration, and the pinned patched
-   NanoMDM image plus `mdm-init` Relay storage hook. Never use an unpatched NanoMDM
-   image with encrypted commands. The reader gets only `vidi_relay_queue` and the
-   narrowly scoped `vidi_cancel_relay_command` capability, not command-body access.
+Required Relay infrastructure configuration (missing values fail deployment
+visibly; they are configuration, not rollout state):
+
+- `RELAY_DATABASE_URL` — dedicated least-privilege Relay DB connection.
+- `RELAY_PUBLIC_IP` — dedicated public listener address.
+- `RELAY_TLS_DIRECTORY` — `relay.vidi.ilgax.dev` fullchain/privkey.
+- `RELAY_AUTH_DIRECTORY` — public Relay CA trust (`ca.pem`).
+- `RELAY_ISSUER_DIRECTORY` / `RELAY_STORAGE_DIRECTORY` — issuing CA and versioned
+  storage keyring mounts for encrypted identity/command delivery.
+
+Provisioning (all prerequisites, none of them a rollout gate):
+
+1. Apply Alembic through `a2b3c4d5e6f7` (which includes the canonical Relay
+   endpoint rewrite for already-migrated rows), Core's additive command migration,
+   and the pinned patched NanoMDM image plus `mdm-init` Relay storage hook. Never
+   use an unpatched NanoMDM image with encrypted commands. The reader gets only
+   `vidi_relay_queue` and the narrowly scoped `vidi_cancel_relay_command`
+   capability, not command-body access.
 2. Provision a dedicated Relay issuing CA with client certificate signing usage
    and subject `CN=Vidi Relay Issuing CA`, separate from bootstrap identity keys.
    Provision a random 32-byte dedicated storage key and versioned JSON keyring.
    Protect both at owner/group read-only permissions appropriate to Core UID 65534
-   and NanoMDM UID 65534; no world-readable private keys. Use the optional
-   `deploy/relay-control.compose.yml` overlay with `RELAY_ISSUER_DIRECTORY` and
-   `RELAY_STORAGE_DIRECTORY`. Only the public CA goes in `RELAY_AUTH_DIRECTORY`.
+   and NanoMDM UID 65534; no world-readable private keys. The base
+   `docker-compose.yml` mounts `RELAY_ISSUER_DIRECTORY` / `RELAY_STORAGE_DIRECTORY`
+   into Core/NanoMDM through the base Compose wiring; no separate overlay is
+   required or shipped. Only the public CA goes in `RELAY_AUTH_DIRECTORY`; no
+   service regenerates or replaces provisioned material.
 3. Provision a least-privilege Relay DB role: canonical policy SELECT, **public
-   authorization columns only** on `ios_relay_identities`, inventory/runtime/device SELECT, aggregate/receipt writes, Relay
-   status writes, safe Blackbox INSERT. Do not grant identity ciphertext SELECT.
-   Use the reviewed column grants in `deploy/relay-grants.sql`, after creating a
-   non-inheriting login role. Allow at most four connections: three existing workers plus one auth refresh.
+   authorization columns only** on `ios_relay_identities`, inventory/runtime/device
+   SELECT, aggregate/receipt writes, Relay status writes, safe Blackbox INSERT. Do
+   not grant identity ciphertext SELECT. Use the reviewed column grants in
+   `deploy/relay-grants.sql`, after creating a non-inheriting login role. Allow at
+   most four connections: three existing workers plus one auth refresh.
 4. Provision `relay.vidi.ilgax.dev` A/AAAA as DNS-only/direct to the Relay
    listener address and direct UDP/443 only in a separately approved deployment.
    Do not route it through ordinary Cloudflare HTTP proxying or any normal Vidi
-   nginx HTTP location: the Relay transport is direct QUIC/H3 on UDP/443, never
-   an HTTP reverse-proxy location. Keep nginx's TCP/443 management/DNS paths.
-   Mount a public server certificate (`fullchain.pem`, `privkey.pem`) whose SAN
-   contains `relay.vidi.ilgax.dev`, read-only under `/run/relay-tls`; UID 65532
-   must read it. The previous Relay hostname's SAN is no longer required
-   because no Relay profile was ever active. Configure renewal plus graceful
-   restart.
-5. Set `RELAY_DATABASE_URL`, `RELAY_PUBLIC_IP`, `RELAY_TLS_DIRECTORY`, and
-   `RELAY_AUTH_DIRECTORY`. Explicitly start the listener with `RELAY_ENABLED=true`;
-   require `/readyz` 200 with current authorization snapshots. Empty active-device
-   snapshots are valid. No device private key/keyring is mounted in the Relay service.
-6. Verify encrypted backup recovery includes Relay CA/keyring. Enable Core delivery
-   explicitly with `RELAY_PROFILE_DELIVERY_ENABLED=true`; leave fleet disabled.
-   Enable **one** developer-selected iPadOS 26+ canary through its device override.
-   Complete the minimum physical acceptance below. Then a small batch, and only
-   later an explicit fleet-default change after evidence. Deployment alone does
-   not enable any device.
-7. Monitor `/livez`, `/readyz`, active/accepted/denied/auth-rejected flows, telemetry
-   loss, policy degradation and UDP drops. Treat listener outage, auth freshness
-   expiry, policy fail-open, and telemetry loss as different incidents. Capture
-   optional Operations `relay` logs only through the configured Relay Compose file.
-   No minute-scale device-absence alerts; retain the 6h/18h evidence philosophy.
+   nginx HTTP location: the Relay transport is direct QUIC/H3 on UDP/443, never an
+   HTTP reverse-proxy location. Keep nginx's TCP/443 management/DNS paths. Mount a
+   public server certificate (`fullchain.pem`, `privkey.pem`) whose SAN contains
+   `relay.vidi.ilgax.dev`, read-only under `/run/relay-tls`; UID 65532 must read
+   it. Configure renewal plus graceful restart.
+5. Verify encrypted backup recovery includes Relay CA/keyring. Deployment starts
+   the Relay service and requires `/readyz` 200 with current authorization
+   snapshots. Empty active-device snapshots are valid. No device private
+   key/keyring is mounted in the Relay service.
+6. Monitor `/livez`, `/readyz`, active/accepted/denied/auth-rejected flows,
+   telemetry loss, policy degradation and UDP drops. Treat listener outage, auth
+   freshness expiry, policy fail-open and telemetry loss as different incidents.
+   Capture Operations `relay` logs through the normal production project. No
+   minute-scale device-absence alerts; retain the 6h/18h evidence philosophy.
+
+Deployment accepts the Relay container only when its healthcheck passes both
+`/livez` and `/readyz`; an empty authorized-device snapshot is valid and Relay
+stays ready while `fleet_enabled=false`. Relay uses a fixed 4-connection budget on
+its dedicated least-privilege role (3 workers + 1 authorization refresh), which is
+included in the documented 41-connection application budget.
+
+Certificate renewal is lineage-aware: the Certbot deploy hook routes the
+`relay.vidi.ilgax.dev` lineage to `deploy/sync-relay-certificates.sh`, which
+validates the SAN and keypair, installs `65532:65532` mode `0440` copies into
+`/etc/vidi/relay/tls`, force-recreates only Relay and requires `/readyz`. The
+proxy helper never writes Relay TLS and the Relay helper never touches
+`proxy_tls`, `cert-init` or Nginx. A host `/etc/passwd` entry for UID 65532 is
+not required; numeric ownership is the contract.
+
+## Policy and reconciliation lifecycle
+
+Relay has exactly two operator policy controls:
+
+- `system_settings["ios_relay"].fleet_enabled` — global runtime.
+- `ios_relay_devices.runtime_override` — `inherit | enabled | disabled`.
+
+Effective desired state:
+
+| Global | Override | Desired |
+| --- | --- | --- |
+| false | inherit | disabled |
+| false | enabled | enabled |
+| true | inherit | enabled |
+| true | disabled | disabled |
+
+Infrastructure readiness is independent and never a third rollout switch. When
+effective desired state is enabled, Core automatically issues/reuses the encrypted
+identity and converges the managed `com.vidi.ios.relay` profile (install when
+missing, replace safely when outdated, no-op when current, request fresh
+ProfileList when inventory is stale). A missing keyring or issuing identity
+reports `storage_key_unavailable` / `issuing_identity_unavailable` health and
+blocks unsafe installs, but never rewrites desired state to disabled. Restoring
+infrastructure converges the same device with no toggle change. The Relay service
+already runs; flipping policy needs no Core restart or redeploy.
+
+Relay's reconciler owns Relay lifecycle. The Profile Repair rollout is a generic
+profile-integrity feature and never decides whether Relay may satisfy its own
+desired state. Manual "Repair now" may use the same reconciler but is not required
+before automatic convergence.
+
+The always-running dataplane authorizes only current effective-enabled devices.
+An empty authorization snapshot is valid, so running Relay does not enable it for
+every iPad. Explicitly disabled or stale/rotated/removed identities are rejected.
 
 ### Storage keyring rotation and recovery
 
@@ -370,16 +430,17 @@ bypass-proof or physically accepted by this branch.
 
 ## Exact rollback/removal path
 
-No device has been installed by this branch. Stopping a local monitor is safe.
-After eventual approved activation:
+No device has been installed by this branch. After eventual approved activation:
 
 1. Set the affected device override to `disabled` through Device Detail or the
-   developer PUT endpoint. Keep the service running for other devices. Fleet
-   `fleet_enabled=false` disables **inherit** devices; explicitly enabled canaries
-   must also be disabled individually.
+   developer PUT endpoint. This is the immediate per-device recovery path. Keep
+   the service running for other devices. Fleet `fleet_enabled=false` disables
+   **inherit** devices; explicitly enabled devices remain enabled and must be
+   disabled individually.
 2. Core cancels superseded encrypted Relay installs, then reconciles only
-   `RemoveProfile(Identifier=com.vidi.ios.relay)`, with pending-command dedup. If ProfileList is stale it requests fresh inventory.
-   The stable direct exclusions let APNs/MDM deliver recovery while Relay is broken.
+   `RemoveProfile(Identifier=com.vidi.ios.relay)`, with pending-command dedup. If
+   ProfileList is stale it requests fresh inventory. The stable direct exclusions
+   let APNs/MDM deliver recovery while Relay is broken.
 3. Verify the RemoveProfile acknowledgement **and** subsequent fresh ProfileList
    absence. Offline devices remain pending. Never remove/reinstall the bootstrap.
 4. Runtime disablement already revokes certificate authorization within the bounded
@@ -390,10 +451,11 @@ After eventual approved activation:
    its settings and Relay Blackbox events; it does not touch iDNS/device enrollment.
    Back up aggregate data if retention is needed. No downgrade runs automatically.
 
-Set the deployment delivery gate false to prevent further installs while retaining
-removal and command cancellation. Do not remove the keyring or patched NanoMDM
-adapter while ciphertext still needs retry/delivery. Disabling fleet defaults does
-not disable explicit canaries. Never remove/reinstall the bootstrap profile.
+To stop further installs while retaining removal and command cancellation, either
+disable devices individually or set `fleet_enabled=false` for inherit devices.
+There is no separate delivery/listener boolean to flip. Do not remove the keyring
+or patched NanoMDM adapter while ciphertext still needs retry/delivery. Never
+remove/reinstall the bootstrap profile.
 
 ## Verification
 
@@ -403,10 +465,12 @@ are not evidence of Apple identity delivery or unsupervised bypass resistance.
 
 ## Profile integrity and repair rollout
 
-[Profile integrity](ios-profile-integrity.md) consumes Relay's desired identity and
-routes restoration through its existing reconciler. The profile-repair rollout
-(default disabled) and Relay's stricter delivery/identity gates must both permit
-installs. NanoMDM revalidates each pending repair before handoff. An install ACK is
+[Profile integrity](ios-profile-integrity.md) consumes Relay's desired identity.
+Relay desired-state reconciliation owns Relay install/repair/removal and does not
+depend on the Profile Repair rollout. NanoMDM revalidates each pending sealed
+Relay install against the current desired hash before handoff. An install ACK is
 not recovery: a subsequent matching ProfileList is required. Existing explicit
 Relay disable/removal remains lifecycle reconciliation. Relay telemetry continues
-to own transport health independently of manifest presence.
+to own transport health independently of manifest presence. The Profile Repair
+rollout remains a separate generic feature for profile integrity and future
+managed profiles; it neither gates nor enables Relay.
