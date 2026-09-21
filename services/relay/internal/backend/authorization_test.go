@@ -85,15 +85,19 @@ func TestPostgresAuthorizationRevocation(t *testing.T) {
 
 func TestRefreshErrorKeepsDiagnosticsSecretFree(t *testing.T) {
 	pg := refreshError(&pgconn.PgError{Code: "42501", Message: "permission denied for table devices"})
-	if pg.Error() != "relay authorization refresh unavailable (sqlstate 42501)" {
-		t.Fatalf("sqlstate classification: %v", pg)
+	if pg.Error() != "relay authorization refresh unavailable (sqlstate 42501: permission denied for table devices)" {
+		t.Fatalf("permission classification: %v", pg)
 	}
-	connection := refreshError(errors.New("dial tcp: lookup postgres: no such host"))
+	other := refreshError(&pgconn.PgError{Code: "28P01", Message: `password authentication failed for user "fixture"`})
+	if other.Error() != "relay authorization refresh unavailable (sqlstate 28P01)" {
+		t.Fatalf("sqlstate classification: %v", other)
+	}
+	connection := refreshError(errors.New("dial tcp: lookup relay-db: no such host"))
 	if connection.Error() != "relay authorization refresh unavailable (connection)" {
 		t.Fatalf("connection classification: %v", connection)
 	}
-	for _, err := range []error{pg, connection} {
-		if strings.Contains(err.Error(), "permission denied") || strings.Contains(err.Error(), "postgres") {
+	for _, err := range []error{pg, other, connection} {
+		if strings.Contains(err.Error(), "fixture") || strings.Contains(err.Error(), "relay-db") {
 			t.Fatalf("diagnostic leaked detail: %v", err)
 		}
 	}

@@ -13,12 +13,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// refreshError keeps startup diagnostics useful without exposing credentials or
-// query text. A server-side failure reports only its SQLSTATE; anything else is
-// classified as a connection failure.
+// refreshError keeps startup diagnostics useful without exposing credentials,
+// query text or row data. A server-side failure reports its SQLSTATE; a
+// permission-denied failure also reports PostgreSQL's fixed object message
+// (for example "permission denied for table devices"), which is schema metadata.
 func refreshError(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code != "" {
+		if pgErr.Code == "42501" {
+			return fmt.Errorf("relay authorization refresh unavailable (sqlstate 42501: %s)", pgErr.Message)
+		}
 		return fmt.Errorf("relay authorization refresh unavailable (sqlstate %s)", pgErr.Code)
 	}
 	return errors.New("relay authorization refresh unavailable (connection)")
