@@ -75,6 +75,7 @@ def test_certificate_hooks_have_valid_shell_syntax_and_are_documented():
     root = _repo_root()
     scripts = [
         root / "deploy" / "sync-proxy-certificates.sh",
+        root / "deploy" / "sync-relay-certificates.sh",
         root / "deploy" / "certbot-renewal-pre-hook.sh",
         root / "deploy" / "certbot-renewal-hook.sh",
         root / "deploy" / "certbot-renewal-post-hook.sh",
@@ -85,3 +86,51 @@ def test_certificate_hooks_have_valid_shell_syntax_and_are_documented():
     assert "/renewal-hooks/pre/vidi-proxy" in runbook
     assert "/renewal-hooks/deploy/vidi-proxy" in runbook
     assert "/renewal-hooks/post/vidi-proxy" in runbook
+
+
+def test_relay_renewal_routes_only_to_the_relay_tls_helper():
+    root = _repo_root()
+    hook = (root / "deploy" / "certbot-renewal-hook.sh").read_text(encoding="utf-8")
+    relay = (root / "deploy" / "sync-relay-certificates.sh").read_text(
+        encoding="utf-8"
+    )
+    proxy = (root / "deploy" / "sync-proxy-certificates.sh").read_text(
+        encoding="utf-8"
+    )
+
+    # Lineage name wins over any domain context so a combined panel certificate
+    # can never skip proxy synchronization.
+    assert 'basename "$lineage"' in hook
+    assert "sync-relay-certificates.sh" in hook
+    assert "sync-proxy-certificates.sh" in hook
+    assert "RENEWED_DOMAINS" in hook
+
+    # Relay helper validates and installs only into the Relay directory.
+    assert 'relay_domain="${RELAY_DOMAIN:-relay.vidi.ilgax.dev}"' in relay
+    assert 'install_dir="${RELAY_TLS_DIRECTORY:-/etc/vidi/relay/tls}"' in relay
+    assert "DNS:$relay_domain" in relay
+    assert "do not match" in relay
+    assert "install -o 65532 -g 65532 -m 0440" in relay
+    assert "mv -f" in relay
+    assert "mktemp -d" in relay
+    assert "--force-recreate relay" in relay
+    assert "docker exec relay /relay --healthcheck" in relay
+    # Relay material must never enter the proxy volume and vice versa.
+    assert "proxy_tls" not in relay
+    assert "cert-init" not in relay
+    assert "/etc/vidi/relay" not in proxy
+    assert "sync-relay-certificates.sh" not in proxy
+    # Numeric ownership is the contract; no host passwd entry is required.
+    assert "/etc/passwd" not in relay
+    compose = (root / "deploy" / "relay.compose.yml").read_text(encoding="utf-8")
+    assert 'user: "65532:65532"' in compose
+    assert "/etc/passwd" not in compose
+
+
+def test_relay_certificate_sync_is_in_the_bounded_bundle():
+    root = _repo_root()
+    bundle = _production_bundle(root)
+    assert "deploy/sync-relay-certificates.sh" in bundle.FILES
+    assert "deploy/relay-control.compose.yml" not in bundle.FILES
+    runbook = (root / "docs" / "proxy-certificates.md").read_text(encoding="utf-8")
+    assert "sync-relay-certificates.sh" in runbook
