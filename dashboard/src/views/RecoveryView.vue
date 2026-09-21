@@ -194,7 +194,7 @@ const reviewedSecurityPackages = ref<SecurityUpdateSnapshot['packages']>([])
 const reviewedPoolBudget = ref<PoolBudgetSnapshot>()
 const host = computed(() => hosts.value.find(value => value.id === hostId.value))
 const sections = computed(() => ['overview', 'logs', 'services', 'maintenance', 'configuration', 'backups', 'resources', 'database', 'releases', 'history', 'monitoring', 'access'].map(id => ({id, label: id === 'logs' ? (locale.value === 'tr' ? 'Günlükler' : 'Logs') : id === 'resources' ? (locale.value === 'tr' ? 'Kaynaklar' : 'Resources') : id === 'monitoring' ? (locale.value === 'tr' ? 'İzleme' : 'Monitoring') : (c.value as any)[id]})))
-const logServices = computed(() => host.value?.role === 'production' ? ['admin', 'core', 'dns', 'mdm', 'proxy', 'postgres'] : host.value?.observation.timers?.map(timer => timer.name) ?? [])
+const logServices = computed(() => host.value?.role === 'production' ? ['admin', 'core', 'dns', 'mdm', 'proxy', 'postgres', 'relay'] : host.value?.observation.timers?.map(timer => timer.name) ?? [])
 const visibleActions = computed(() => {
   const actions: Record<string, string[]> = {overview: ['diagnostics'], resources: ['diagnostics'], services: ['reconcile', 'reload_proxy'], database: ['database'], maintenance: ['diagnostics'], releases: ['diagnostics', 'reconcile'], configuration: ['configuration', 'restore_configuration'], backups: ['backup_inventory', 'backup', 'verify_backup']}
   return (catalog.value[host.value?.role ?? ''] ?? []).filter(action => actions[tab.value]?.includes(action.action) && host.value?.capabilities.includes(action.action))

@@ -231,6 +231,18 @@ for unit in \
   install -m 0644 "$tmp/$unit" "/etc/systemd/system/$unit"
 done
 
+# Renewal plumbing is part of a healthy production deployment. The installed
+# hooks become stable wrappers around the active release's bounded hook, which
+# also upgrades hooks copied by a pre-wrapper release.
+hook_installer="$runtime_source_dir/install-certbot-hooks"
+[[ -s "$hook_installer" ]] || {
+  echo "Missing packaged Certbot hook installer: $hook_installer" >&2
+  exit 66
+}
+VIDI_ROOT="$root" bash "$hook_installer"
+
+# Replace the host helper as late as practical: if the hook step above fails, a
+# partially upgraded host keeps its older helper instead of mixing generations.
 install -o root -g root -m 0755 \
   "$helper_source" \
   /usr/local/sbin/vidi-install-backup-runtime

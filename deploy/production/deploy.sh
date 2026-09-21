@@ -51,6 +51,27 @@ compose() {
   docker compose -f docker-compose.yml "$@"
 }
 
+relay_compose() {
+  # Relay is a normal production service on the reviewed direct UDP/443 topology.
+  # Its Compose project is separate so the ordinary nginx HTTP stack never owns it.
+  docker compose -f deploy/relay.compose.yml "$@"
+}
+
+# Rollback across the pre-Relay boundary: a restored older release has no Relay
+# service. Detect whether the restored files manage Relay; only ever remove the
+# container, never the issuing CA, keyring, TLS files or database state.
+relay_managed=true
+relay_is_available() {
+  # A managed Relay service declares its fixed container name (also used by the
+  # certificate helper). Pre-Relay releases shipped an opt-in canary profile
+  # without it and never managed a dataplane.
+  [[ -f deploy/relay.compose.yml ]] || return 1
+  grep -q 'container_name: relay' deploy/relay.compose.yml
+}
+remove_unmanaged_relay() {
+  docker rm -f relay >/dev/null 2>&1 || true
+}
+
 # Foreground one-shot services need their exit status, not a transient Running
 # state from `up --wait`. Bound SQL/initialization and stop them on failure.
 initialize_service() {
@@ -74,7 +95,12 @@ start_writers() {
 health_gate() {
   # Initializers have completed with writers stopped. Do not start them again
   # through dependency traversal, or recreate PostgreSQL during an app release.
-  compose up -d --no-deps --remove-orphans --wait --wait-timeout 180 admin mdm core dns proxy
+  compose up -d --no-deps --remove-orphans --wait --wait-timeout 180 admin mdm core dns proxy || return $?
+  # Relay always runs the real H3/QUIC dataplane; Core's global/device runtime
+  # decides which devices it authorizes. Pre-Relay rollback targets skip it.
+  if [[ "$relay_managed" == true ]]; then
+    relay_compose up -d --force-recreate --remove-orphans --wait --wait-timeout 180 relay
+  fi
 }
 
 cutover_started=false
@@ -245,12 +271,21 @@ SQL_INITIAL_DATABASE
 install_backup_runtime() {
   local backup_image="ghcr.io/ilgax/vidi-backup:${VIDI_IMAGE_TAG:?VIDI_IMAGE_TAG is required}"
   local runtime_helper=/usr/local/sbin/vidi-install-backup-runtime
+  local helper_supports_hooks=false
 
-  if [[ ${EUID:-$(id -u)} -eq 0 && -x "$runtime_helper" ]]; then
+  # The installed helper may predate newly packaged assets. Only use it when it
+  # knows how to extract the current installer set; otherwise the bootstrap
+  # below installs the updated helper together with the Certbot renewal hooks.
+  if [[ -x "$runtime_helper" ]] \
+    && grep -Fq 'install-certbot-hooks' "$runtime_helper" 2>/dev/null; then
+    helper_supports_hooks=true
+  fi
+
+  if [[ "$helper_supports_hooks" == true && ${EUID:-$(id -u)} -eq 0 ]]; then
     "$runtime_helper"
     return
   fi
-  if [[ -x "$runtime_helper" ]] \
+  if [[ "$helper_supports_hooks" == true ]] \
     && command -v sudo >/dev/null 2>&1 \
     && sudo -n -l "$runtime_helper" >/dev/null 2>&1; then
     sudo -n "$runtime_helper"
@@ -261,11 +296,12 @@ install_backup_runtime() {
   # rootful Docker access, so this does not expand its effective privilege. The
   # bootstrap installs a sudoers rule for only /usr/local/sbin/vidi-install-backup-runtime;
   # subsequent releases use that narrow command instead of this fallback.
-  local container_id temp_dir installer packaged_helper deploy_user
+  local container_id temp_dir installer packaged_helper hook_installer deploy_user
   container_id=""
   temp_dir=$(mktemp -d)
   installer="$temp_dir/install-production-backup-runtime"
   packaged_helper="$temp_dir/vidi-install-backup-runtime"
+  hook_installer="$temp_dir/install-certbot-hooks"
   deploy_user=""
   if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
     deploy_user=$(id -un)
@@ -286,10 +322,20 @@ install_backup_runtime() {
   docker cp \
     "$container_id:/usr/local/share/vidi/vidi-install-backup-runtime" \
     "$packaged_helper"
+  # Newer images ship the Certbot hook installer; historical images predate it.
+  # The installer extracted from the same image decides whether it is required.
+  if ! docker cp \
+    "$container_id:/usr/local/share/vidi/install-certbot-hooks" \
+    "$hook_installer" >/dev/null 2>&1; then
+    rm -f "$hook_installer"
+  fi
   test -s "$installer"
   test -s "$packaged_helper"
   chmod 0500 "$installer"
   chmod 0555 "$packaged_helper"
+  if [[ -s "$hook_installer" ]]; then
+    chmod 0500 "$hook_installer"
+  fi
 
   if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
     "$installer" "$release"
@@ -314,6 +360,32 @@ install_backup_runtime() {
 
   cleanup_backup_runtime_extract
   trap - RETURN
+}
+
+# Required renewal plumbing is part of a healthy production rollout. The
+# installed hooks must be stable wrappers that exec the active release hook.
+verify_certbot_hooks() {
+  local hooks_root=${VIDI_CERTBOT_HOOKS_ROOT:-/etc/letsencrypt}
+  local expected_owner=root:root phase file actual
+  if [[ -n ${VIDI_CERTBOT_HOOKS_ROOT:-} ]]; then
+    expected_owner="$(id -un):$(id -gn)"
+  fi
+  for phase in pre deploy post; do
+    file="$hooks_root/renewal-hooks/$phase/vidi-proxy"
+    if [[ ! -f "$file" || -L "$file" ]]; then
+      echo "Missing installed Certbot $phase hook: $file" >&2
+      return 1
+    fi
+    actual="$(stat -c '%U:%G:%a' "$file")" || return 1
+    if [[ "$actual" != "$expected_owner:755" ]]; then
+      echo "Certbot $phase hook has unexpected ownership/mode: $actual" >&2
+      return 1
+    fi
+    if ! grep -Fq "certbot-renewal-$phase-hook.sh" "$file"; then
+      echo "Certbot $phase hook does not route through the active release" >&2
+      return 1
+    fi
+  done
 }
 
 cleanup_legacy_ios_dns_diagnostic() {
@@ -342,6 +414,10 @@ capture_failure_diagnostics() {
     echo "Recent logs for $service:" >&2
     compose logs --no-color --tail=150 "$service" >&2 || true
   done
+  if [[ -f deploy/relay.compose.yml ]]; then
+    echo "Recent logs for relay:" >&2
+    relay_compose logs --no-color --tail=150 relay >&2 || true
+  fi
 }
 
 rollback() {
@@ -361,14 +437,17 @@ rollback() {
   # Also stop a timed-out initializer: killing the Compose client alone does
   # not guarantee that its container (or database session) has exited.
   if ! compose stop --timeout 30 admin core dns mdm mdm-init cert-init; then
+    remove_unmanaged_relay
     echo "Cannot stop cutover containers; manual recovery required" >&2
     exit 70
   fi
   if [[ ${VIDI_RECONCILING_INTERRUPTED:-} == 1 ]]; then
+    remove_unmanaged_relay
     echo "Recovery failed; retain the recorded target and schema for another guarded recovery attempt. Writers remain stopped." >&2
     exit 70
   fi
   if [[ "$rollback_compatible" != true ]]; then
+    remove_unmanaged_relay
     echo "Previous release has no verified observation-v1 compatibility contract; manual recovery required. Writers remain stopped; retain schema, keys, queues and the UTC clock marker. Deploy a corrected release using this script." >&2
     exit 70
   fi
@@ -376,6 +455,9 @@ rollback() {
   rollback_failed() {
     trap - ERR
     compose stop --timeout 30 admin core dns mdm mdm-init cert-init || true
+    # Never leave a newer-release Relay container orphaned outside a restored
+    # deployment; only the container is removed, never Relay data or keys.
+    remove_unmanaged_relay
     echo "Automatic rollback failed; manual recovery required. Writers remain stopped where possible; retain all data and keys." >&2
     exit 70
   }
@@ -401,6 +483,7 @@ rollback() {
     # reapply an older view or relax the UTC role default on rollback.
     if ! initialize_service mdm-init; then
       compose stop --timeout 30 mdm-init || true
+      remove_unmanaged_relay
       echo "NanoMDM contract initialization failed during rollback; manual recovery required" >&2
       exit 70
     fi
@@ -417,6 +500,15 @@ rollback() {
     # ERR traps do not re-enter while handling ERR. Check each rollback step
     # explicitly, including functions, so a second failure also stops writers.
     compose config --quiet || rollback_failed
+    if relay_is_available; then
+      relay_managed=true
+      relay_compose pull relay || rollback_failed
+    else
+      # The restored release predates managed Relay. Remove only the container
+      # started by the failed newer release; issuer/keyring/TLS/DB state stays.
+      relay_managed=false
+      remove_unmanaged_relay
+    fi
     compose pull admin core dns mdm proxy backup || rollback_failed
     initialize_service cert-init || rollback_failed
     compose up -d --no-deps --force-recreate --wait --wait-timeout 180 admin || rollback_failed
@@ -439,11 +531,15 @@ export VIDI_IMAGE_TAG="${release#v}"
 command -v timeout >/dev/null
 command -v python3 >/dev/null
 compose config --quiet
+# Required Relay infrastructure is configuration, not a rollout gate: missing
+# RELAY_DATABASE_URL/RELAY_PUBLIC_IP/TLS/auth paths fail here, visibly.
+relay_compose config --quiet
 
 trap rollback ERR
 
 # Do not pull the database image during an application release.
 compose pull admin core dns mdm proxy backup
+relay_compose pull relay
 if ! compatible_core_image "$VIDI_IMAGE_TAG"; then
   echo "Target Core lacks the required observation-v1 deployment contract; refusing to start it" >&2
   exit 70
@@ -517,6 +613,9 @@ persist_db_revision "$deployed_db_revision"
 # soon as systemd activates it can now derive the correct backup manifest release.
 persist_active_release "$release"
 install_backup_runtime
+# The installer refreshes the installed Certbot hooks; verify the required
+# renewal plumbing before reporting a healthy rollout.
+verify_certbot_hooks
 rm -f .deploy/recovery-required
 trap - ERR
 echo "Vidi $release is healthy."

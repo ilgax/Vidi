@@ -106,7 +106,7 @@ const tr: typeof en = {
 }
 const c = computed(() => locale.value === 'tr' ? tr : en)
 const labels = computed<Record<string, string>>(() => ({cpu_busy_percent: c.value.cpu, memory_used_percent: c.value.memory, disk_used_percent: c.value.diskUsed, inodes_used_percent: c.value.inodes, swap_used_percent: c.value.swap, cpu_iowait_percent: c.value.iowait, cpu_steal_percent: c.value.steal, docker_images_bytes: c.value.images, docker_containers_bytes: c.value.dockerContainers, docker_volumes_bytes: c.value.volumes, docker_build_cache_bytes: c.value.cache}))
-const services = ['admin', 'core', 'dns', 'mdm', 'proxy', 'postgres']
+const services = ['admin', 'core', 'dns', 'mdm', 'proxy', 'postgres', 'relay']
 const fresh = computed(() => props.host.online && freshResource(props.host.observation.observed_at, props.now))
 const diskFresh = computed(() => props.host.online && freshResource(props.host.observation.docker_disk?.observed_at, props.now, 360))
 const cards = computed(() => [

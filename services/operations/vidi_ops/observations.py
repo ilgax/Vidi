@@ -50,7 +50,7 @@ class Inodes(ObservationRecord):
 
 
 class Service(ObservationRecord):
-    Service: Literal["admin", "core", "dns", "mdm", "proxy", "postgres"]
+    Service: Literal["admin", "core", "dns", "mdm", "proxy", "postgres", "relay"]
     State: str | None = Field(max_length=30, default=None)
     Health: str | None = Field(max_length=30, default=None)
     ExitCode: int | None = None
@@ -96,7 +96,7 @@ class CPU(ObservationRecord):
 
 
 class ContainerResources(ObservationRecord):
-    service: Literal["admin", "core", "dns", "mdm", "proxy", "postgres"]
+    service: Literal["admin", "core", "dns", "mdm", "proxy", "postgres", "relay"]
     container_id: str = Field(pattern=r"^[a-f0-9]{64}$")
     restart_count: int = Field(ge=0)
     oom_killed: bool
@@ -201,12 +201,12 @@ class HostObservation(ObservationRecord):
     cpu: CPU | None = None
     docker_disk: DockerDisk | None = None
     container_resources: list[ContainerResources] = Field(
-        max_length=6, default_factory=list
+        max_length=7, default_factory=list
     )
     load: list[Annotated[float, Field(ge=0)]] | None = Field(
         min_length=3, max_length=3, default=None
     )
-    services: list[Service] = Field(max_length=6, default_factory=list)
+    services: list[Service] = Field(max_length=7, default_factory=list)
     timers: list[Timer] = Field(max_length=8, default_factory=list)
     service_probe: Literal["ok", "unavailable"] | None = None
     backup_verification: Verification | None = None

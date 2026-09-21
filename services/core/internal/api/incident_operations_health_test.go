@@ -30,7 +30,7 @@ func operationsReportFixture(now time.Time, role string) operationsHealthReport 
 		add("capacity", key)
 	}
 	if role == "production" {
-		for _, key := range []string{"admin", "core", "dns", "mdm", "proxy", "postgres"} {
+		for _, key := range []string{"admin", "core", "dns", "mdm", "proxy", "postgres", "relay"} {
 			add("service", key)
 		}
 		for _, key := range []string{"vidi-backup.timer", "vidi-backup-request.timer", "vidi-backup-watchdog.timer"} {

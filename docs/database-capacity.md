@@ -13,8 +13,10 @@ Service pools reuse connections between requests.
 | Core, NanoMDM reader | 2 | Keeps a minimum of 1; surplus idle connections expire | `CORE_NANOMDM_DB_MAX_CONNS=2` |
 | DNS | 5 | Keeps a minimum of 1; surplus idle connections expire | `DNS_DB_MAX_CONNS=5` |
 | NanoMDM | 8 | Retains at most 2; surplus idle connections expire after one minute | `NANOMDM_DB_MAX_CONNS=8` |
+| Relay | 4 | 3 policy/telemetry workers; 1 authorization refresh; separate least-privilege role | fixed contract (no pool-size variable) |
 
-These defaults total **37 per service set**. Every additional process or replica
+These defaults total **41 per service set** (37 application pools plus Relay's
+fixed 4-connection contract). Every additional process or replica
 has its own pool. Core and DNS expire surplus idle connections after one minute,
 checked every 30 seconds. Admin uses LIFO reuse and checks connections before use.
 Excess requests wait for a connection; larger pools are not a substitute for

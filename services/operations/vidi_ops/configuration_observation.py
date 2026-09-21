@@ -22,6 +22,7 @@ CONTAINERS = (
     "mdm",
     "postgres",
     "proxy",
+    "relay",
     "backup",
     "mdm-init",
     "cert-init",
@@ -258,12 +259,13 @@ def parse_inspection(service, output):
     return {"status": "running", "values": values, "mounts": mounts}
 
 
-def observe_containers(runner, compose):
+def observe_containers(runner, compose_service):
+    """observe_containers routes each service to the Compose project that owns it."""
     observed = {}
     for service in CONTAINERS:
         try:
             code, output = runner.run(
-                compose("ps", "--all", "--quiet", service), timeout=5
+                compose_service(service, "ps", "--all", "--quiet", service), timeout=5
             )
             ids = output.split()
             if code != 0:

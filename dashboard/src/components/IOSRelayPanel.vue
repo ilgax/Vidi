@@ -5,7 +5,7 @@
     <template v-if="status">
       <p class="text-sm">{{ label(status.desired.mode) }} · {{ text.profile }}: {{ label(status.profile_state) }}</p>
       <p class="text-sm" role="status">{{ label(status.health) }}</p>
-      <p v-if="status.authentication === 'not_configured'" class="rounded bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">{{ developer ? text.gate : text.readOnlyGate }}</p>
+      <p v-if="status.authentication !== 'dedicated_pkcs12'" role="alert" class="rounded bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">{{ label(status.authentication) }}</p>
       <p class="text-xs text-slate-500">{{ text.last }}: {{ status.last_authenticated_at ? new Date(status.last_authenticated_at).toLocaleString() : text.none }}</p>
       <div v-if="developer" class="space-y-2 border-t pt-3 dark:border-slate-700">
         <label class="text-sm">{{ text.override }}<select v-model="override" class="input mt-1" :disabled="busy"><option value="inherit">{{ text.inherit }}</option><option value="enabled">{{ text.enabled }}</option><option value="disabled">{{ text.disabled }}</option></select></label>

@@ -31,6 +31,8 @@ FILES = (
     "deploy/production/android-version-code.sh",
     "deploy/postgres/pg_hba.conf",
     "deploy/sync-proxy-certificates.sh",
+    "deploy/sync-relay-certificates.sh",
+    "deploy/relay-tls-generation.sh",
     "deploy/certbot-renewal-pre-hook.sh",
     "deploy/certbot-renewal-hook.sh",
     "deploy/certbot-renewal-post-hook.sh",
@@ -533,14 +535,22 @@ def rollback_files(root, release, expected_bundle):
         raise ValueError("Rollback does not match the in-progress cutover")
     manifest_path = safe_parent(previous, "manifest.json")
     manifest = json.loads(manifest_path.read_bytes())
+    previous_files = manifest.get("files")
+    if not isinstance(previous_files, dict) or not previous_files:
+        raise ValueError("Previous bundle has no file manifest")
     files = {}
-    for name in FILES:
+    for name in previous_files:
+        # Validate exactly what the preceding bundle declared. A release that
+        # predates a newly added bundle file (for example the Relay certificate
+        # helper) must still be a valid rollback target.
+        if name not in FILES:
+            raise ValueError("Previous bundle contains an unsupported entry")
         with safe_parent(previous, name).open("rb") as handle:
             data = handle.read(MAX_FILE + 1)
         if len(data) > MAX_FILE:
             raise ValueError("Previous bundle exceeds its size limit")
         files[name] = sha(data)
-    if manifest.get("release") != release or manifest.get("files") != files:
+    if manifest.get("release") != release or previous_files != files:
         raise ValueError("Previous bundle is damaged or belongs to another release")
     switch_link(state / "current-bundle", previous)
 

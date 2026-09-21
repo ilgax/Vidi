@@ -72,7 +72,7 @@ func (r operationsHealthReport) valid(now time.Time) bool {
 			expected["worker:"+key] = true
 		}
 		if host.Role == "production" {
-			for _, key := range []string{"admin", "core", "dns", "mdm", "proxy", "postgres"} {
+			for _, key := range []string{"admin", "core", "dns", "mdm", "proxy", "postgres", "relay"} {
 				expected["service:"+key] = true
 			}
 			for _, key := range []string{"vidi-backup.timer", "vidi-backup-request.timer", "vidi-backup-watchdog.timer"} {

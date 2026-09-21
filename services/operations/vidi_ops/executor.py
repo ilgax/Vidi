@@ -114,12 +114,15 @@ class Adapter:
         self.loaded_inputs = {}
         self.timers = BackupTimers(self)
 
-    def compose(self, *arguments):
+    def _active_tag(self):
         marker = self.root / ".deploy/image-tag.env"
         if not marker.is_file() or not TAG.fullmatch(
             "v" + marker.read_text().strip().removeprefix("VIDI_IMAGE_TAG=")
         ):
             raise ValueError("An immutable active release image tag is required")
+
+    def compose(self, *arguments):
+        self._active_tag()
         return [
             "docker",
             "compose",
@@ -129,6 +132,77 @@ class Adapter:
             ".deploy/image-tag.env",
             "-f",
             "docker-compose.yml",
+            *arguments,
+        ]
+
+    def relay_managed(self):
+        """Whether the active release manages the Relay production service."""
+        path = self.root / "deploy/relay.compose.yml"
+        try:
+            return path.is_file() and "container_name: relay" in path.read_text()
+        except OSError:
+            return False
+
+    def compose_for_service(self, service, *arguments):
+        """Route service commands to the Compose project that owns the service.
+
+        Relay runs in its own project; every other normal service stays in the
+        base Vidi project. Keep this the single routing decision.
+        """
+        if service == "relay":
+            return self.relay_compose(*arguments)
+        return self.compose(*arguments)
+
+    def compose_for_logs(self, *arguments):
+        service = arguments[-1] if arguments else ""
+        return self.compose_for_service(service, *arguments)
+
+    @staticmethod
+    def _ps_rows(output):
+        if len(output) > 1048576:
+            raise ValueError("Service state is oversized")
+        rows = (
+            json.loads(output)
+            if output.startswith("[")
+            else [json.loads(line) for line in output.splitlines() if line.strip()]
+        )
+        if not isinstance(rows, list) or len(rows) > 200:
+            raise ValueError("Invalid service state")
+        return [row for row in rows if isinstance(row, dict)]
+
+    @staticmethod
+    def _combine_service_rows(rows):
+        """Merge base and Relay project rows into one stable service set."""
+        services, identities, combined = set(), set(), []
+        for row in rows:
+            service = row.get("Service")
+            identity = row.get("ID")
+            if service not in SERVICES or service in services:
+                continue
+            if identity and identity in identities:
+                continue
+            services.add(service)
+            if identity:
+                identities.add(identity)
+            combined.append(
+                {
+                    key: row.get(key)
+                    for key in ("Service", "State", "Health", "ExitCode")
+                }
+            )
+        return combined
+
+    def relay_compose(self, *arguments):
+        self._active_tag()
+        return [
+            "docker",
+            "compose",
+            "--env-file",
+            ".env",
+            "--env-file",
+            ".deploy/image-tag.env",
+            "-f",
+            "deploy/relay.compose.yml",
             *arguments,
         ]
 
@@ -334,32 +408,41 @@ class Adapter:
         if self.role == "production":
             data["releases"] = read_releases(self.root)
             data["host_maintenance"] = self.maintenance.status()
+            rows, base_ok = [], True
             try:
                 code, output = self.runner.run(
                     self.compose("ps", "--all", "--format", "json")
                 )
-                rows = (
-                    json.loads(output)
-                    if output.startswith("[")
-                    else [json.loads(line) for line in output.splitlines()]
-                )
-                data["services"] = (
-                    [
-                        {
-                            key: row.get(key)
-                            for key in ("Service", "State", "Health", "ExitCode")
-                        }
-                        for row in rows
-                        if row.get("Service") in SERVICES
-                    ]
-                    if code == 0
-                    else []
-                )
-                data["service_probe"] = "ok" if code == 0 else "unavailable"
                 if code == 0:
-                    data["container_resources"] = self.resources.containers(rows)
+                    rows.extend(self._ps_rows(output))
+                else:
+                    base_ok = False
             except (ValueError, OSError):
-                data["service_probe"] = "unavailable"
+                base_ok = False
+            if self.relay_managed():
+                try:
+                    code, output = self.runner.run(
+                        self.relay_compose("ps", "--all", "--format", "json")
+                    )
+                    if code == 0:
+                        rows.extend(self._ps_rows(output))
+                except (ValueError, OSError):
+                    pass
+                if not any(row.get("Service") == "relay" for row in rows):
+                    # Relay is a first-class production service. A failed lookup
+                    # keeps an unavailable record instead of silently omitting it.
+                    rows.append(
+                        {
+                            "Service": "relay",
+                            "State": None,
+                            "Health": None,
+                            "ExitCode": None,
+                        }
+                    )
+            data["services"] = self._combine_service_rows(rows)
+            data["service_probe"] = "ok" if base_ok else "unavailable"
+            if base_ok:
+                data["container_resources"] = self.resources.containers(rows)
         permitted = {
             "production": TIMERS[:3],
             "verifier": TIMERS[3:4],
@@ -385,7 +468,8 @@ class Adapter:
         if action == "configuration":
             before = self.revision()
             data = inventory(
-                self.root / ".env", observe_containers(self.runner, self.compose)
+                self.root / ".env",
+                observe_containers(self.runner, self.compose_for_service),
             )
             if before != self.revision():
                 raise ValueError("Configuration changed during inspection; refresh it")
@@ -410,12 +494,19 @@ class Adapter:
                 else "Backup inventory is unavailable; verify the backup image and R2 configuration",
             }
         if action == "search_logs":
-            return log_capture.capture(self.runner, self.compose, arguments, self.role)
+            return log_capture.capture(
+                self.runner, self.compose_for_logs, arguments, self.role
+            )
         if action == "logs":
             service = arguments["service"]
             command = (
-                self.compose(
-                    "logs", "--no-color", "--tail", str(arguments["lines"]), service
+                self.compose_for_service(
+                    service,
+                    "logs",
+                    "--no-color",
+                    "--tail",
+                    str(arguments["lines"]),
+                    service,
                 )
                 if service in SERVICES
                 else [

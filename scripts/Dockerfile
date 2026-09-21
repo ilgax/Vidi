@@ -25,6 +25,7 @@ COPY backup-dispatch /usr/local/bin/backup-dispatch
 COPY backup-entrypoint.sh /usr/local/bin/backup-entrypoint
 COPY install-production-backup-runtime /usr/local/share/vidi/install-production-backup-runtime
 COPY vidi-install-backup-runtime /usr/local/share/vidi/vidi-install-backup-runtime
+COPY install-certbot-hooks /usr/local/share/vidi/install-certbot-hooks
 COPY backup.sh .
 RUN sed -i 's/\r$//' \
       /usr/local/bin/backupctl \
@@ -32,6 +33,7 @@ RUN sed -i 's/\r$//' \
       /usr/local/bin/backup-entrypoint \
       /usr/local/share/vidi/install-production-backup-runtime \
       /usr/local/share/vidi/vidi-install-backup-runtime \
+      /usr/local/share/vidi/install-certbot-hooks \
       backup.sh \
     && chmod 755 \
       /usr/local/bin/backupctl \
@@ -39,6 +41,7 @@ RUN sed -i 's/\r$//' \
       /usr/local/bin/backup-entrypoint \
       /usr/local/share/vidi/install-production-backup-runtime \
       /usr/local/share/vidi/vidi-install-backup-runtime \
+      /usr/local/share/vidi/install-certbot-hooks \
       backup.sh \
     && mkdir -p /var/lib/vidi-backup /restore-output /postgres-data \
     && chown -R 1000:1000 /var/lib/vidi-backup /restore-output \

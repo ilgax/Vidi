@@ -49,12 +49,39 @@ case "${1:-}" in
   container) exit 1 ;;
   create) echo fake-backup-runtime-container; exit 0 ;;
   cp)
-    printf '#!/usr/bin/env bash\nexit 0\n' >"$3"
+    if [[ "$2" == *install-certbot-hooks* && ${REHEARSAL_OLD_BACKUP_IMAGE:-} == true ]]; then
+      exit 1
+    fi
+    if [[ "$2" == *install-production-backup-runtime* ]]; then
+      cat >"$3" <<'INSTALLER'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+if [[ -n ${REHEARSAL_INSTALLER_MARKER:-} ]]; then
+  printf 'old-installer:%s\n' "$1" >"$REHEARSAL_INSTALLER_MARKER"
+fi
+exit 0
+INSTALLER
+    else
+      printf '#!/usr/bin/env bash\nexit 0\n' >"$3"
+    fi
     exit 0 ;;
   run)
     [[ "$*" == *"--entrypoint /usr/bin/nsenter"* ]]
     exit 0 ;;
 esac
+if [[ "$1 $2 $3" == 'compose -f deploy/relay.compose.yml' ]]; then
+  shift 3
+  case "$*" in
+    'config --quiet') fail_at relay-config ;;
+    'pull relay') fail_at relay-pull ;;
+    'up -d --force-recreate --remove-orphans --wait --wait-timeout 180 relay')
+      fail_at relay-start
+      touch "$s/relay-ready" ;;
+    ps|'logs --no-color --tail=150 relay') ;;
+    *) echo "Unexpected fake Relay Compose call: $*" >&2; exit 92 ;;
+  esac
+  exit 0
+fi
 [[ "$1 $2 $3" == 'compose -f docker-compose.yml' ]]
 shift 3
 if [[ ${REHEARSAL_BUNDLE:-} == true ]]; then
@@ -197,7 +224,7 @@ run_deploy() {
     REHEARSAL_FAILURE="$failure" REHEARSAL_UNMARKED="$unmarked" \
     REHEARSAL_EMPTY_DB="$empty_database" BACKUP_WORK_HOST_DIR="$state" \
     REHEARSAL_BUNDLE="$bundled" REHEARSAL_TAMPER="$tampered" \
-    REHEARSAL_RECOVERY="$recovery" \
+    REHEARSAL_RECOVERY="$recovery" VIDI_CERTBOT_HOOKS_ROOT="$state/certbot" \
     "${command[@]}" \
     >"$state/stdout" 2>"$state/stderr" || status=$?
   if [[ "$status" != "$expected" ]]; then
@@ -227,6 +254,10 @@ for name in bundle.FILES:
         path.write_bytes(data)
 (runtime / "docker-compose.yml").write_text("old-runtime\n")
 (candidate / "docker-compose.yml").write_text("new-runtime\n")
+# Model a pre-Relay previous release: its Relay compose file is an opt-in
+# profile without a managed container name, and it predates the certificate helper.
+(runtime / "deploy/relay.compose.yml").write_text("services:\n  relay:\n    profiles: [legacy-opt-in]\n")
+(runtime / "deploy/sync-relay-certificates.sh").unlink()
 archive = runtime.parent / "bundle.tar"
 digest = bundle.pack(candidate, archive, "v2.0.0", "a" * 40)
 code = bundle.activate(runtime, archive, digest, "v2.0.0")
@@ -276,7 +307,7 @@ sys.exit(code)
 PY
 
 for scenario in success stopped-database database-start revision repeat config pull preflight capacity cert unmarked-target \
-  backup backup-exit backup-report backup-schema backup-stale missing-release \
+  backup backup-exit backup-report backup-schema backup-stale missing-release certbot-hooks \
   bundle-admin bundle-stack bundle-tampered bundle-recover bundle-recovery-failed \
   first-bundle-admin first-bundle-core first-bundle-backup first-bundle-backup-identity first-bundle-no-checkpoint first-bundle-wrong-checkpoint \
   admin mdm-init mdm core stack persistent-init rollback-admin \
@@ -294,6 +325,18 @@ for scenario in success stopped-database database-start revision repeat config p
   printf 'VIDI_IMAGE_TAG=1.2.3\n' >"$repo_dir/.deploy/image-tag.env"
   printf 'oldrev\n' >"$state/db-revision"
   touch "$state/postgres-running"
+  # Required renewal plumbing fixture: deployment verifies these wrappers.
+  for phase in pre deploy post; do
+    directory="$state/certbot/renewal-hooks/$phase"
+    mkdir -p "$directory"
+    printf '#!/usr/bin/env bash\nexec bash /opt/vidi/deploy/certbot-renewal-%s-hook.sh\n' "$phase" >"$directory/vidi-proxy"
+    chmod 0755 "$directory/vidi-proxy"
+  done
+  if [[ "$scenario" == certbot-hooks ]]; then
+    # A late plumbing failure: the release installed and verified almost
+    # everything, then found the required deploy hook missing.
+    rm -f "$state/certbot/renewal-hooks/deploy/vidi-proxy"
+  fi
   if [[ "$scenario" == stopped-database || "$scenario" == database-start ]]; then
     rm -f "$state/postgres-running"
   fi
@@ -311,6 +354,7 @@ for scenario in success stopped-database database-start revision repeat config p
   expected=42
   case "$scenario" in
     success|stopped-database|repeat|first-install) failure=''; expected=0 ;;
+    certbot-hooks) failure=''; expected=1 ;;
     unmarked-target) unmarked=target; expected=70 ;;
     unsafe-*) failure=${scenario#unsafe-}; unmarked=previous; expected=70 ;;
     persistent-init|rollback-admin) expected=70 ;;
@@ -376,12 +420,18 @@ for scenario in success stopped-database database-start revision repeat config p
       if [[ "$expected" == 70 ]]; then
         test ! -f "$state/core" && test ! -f "$state/mdm"
         test -f "$repo_dir/.deploy/recovery-required"
+        # Failed automatic rollback still removes the newer-release Relay
+        # container so it cannot stay orphaned outside the restored topology.
+        require_command 'docker rm -f relay'
         if [[ "$scenario" == bundle-recovery-failed ]]; then
           grep -q 'Recovery failed; retain the recorded target' "$state/stderr"
         else
           grep -q 'manual recovery required' "$state/stderr"
         fi
       elif [[ "$expected" == 42 ]]; then
+        # Rolling back to a release that never managed Relay removes the
+        # container only; Relay data and keys are never touched.
+        require_command 'docker rm -f relay'
         require_command '2.0.0|docker compose -f docker-compose.yml ps'
         for service in proxy dns core admin mdm mdm-init cert-init; do
           require_command "logs --no-color --tail=150 $service"
@@ -393,15 +443,38 @@ for scenario in success stopped-database database-start revision repeat config p
         grep -Fxq 'VIDI_IMAGE_TAG=1.2.3' "$repo_dir/.deploy/image-tag.env"
         test "$(<"$state/core")" = 1.2.3
         test ! -f "$repo_dir/.deploy/recovery-required"
+      elif [[ "$expected" == 1 ]]; then
+        # The late Certbot-hook verification failure rolled back to the
+        # pre-Relay release instead of reporting a healthy rollout.
+        grep -q 'Missing installed Certbot deploy hook' "$state/stderr"
+        grep -q 'Deployment failed; restoring v1.2.3' "$state/stderr"
+        test "$(<"$repo_dir/.deploy/active-release")" = v1.2.3
+        grep -Fxq 'VIDI_IMAGE_TAG=1.2.3' "$repo_dir/.deploy/image-tag.env"
+        test "$(<"$state/core")" = 1.2.3 && test "$(<"$state/mdm")" = 1.2.3
+        test ! -f "$repo_dir/.deploy/recovery-required"
+        require_command 'docker rm -f relay'
       else
         before '--exit-code-from mdm-init mdm-init' '--wait-timeout 180 mdm'
         before '--wait-timeout 180 mdm' '--wait-timeout 180 core'
+        # A successful normal deployment starts and health-gates Relay.
+        require_command 'docker compose -f deploy/relay.compose.yml up -d'
         test "$(<"$repo_dir/.deploy/active-release")" = v2.0.0
         test "$(<"$repo_dir/.deploy/db-revision")" = newrev
         grep -Fxq 'VIDI_IMAGE_TAG=2.0.0' "$repo_dir/.deploy/image-tag.env"
         test ! -f "$repo_dir/.deploy/recovery-required"
       fi ;;
   esac
+  if [[ "$scenario" == certbot-hooks ]]; then
+    # The new host backup helper stays installed after rollback. Invoking it
+    # against the old release image (which lacks install-certbot-hooks) must
+    # reconcile successfully through that image's own installer.
+    marker="$state/old-installer-ran"
+    PATH="$fake_bin:$PATH" REHEARSAL_STATE="$state" \
+      REHEARSAL_OLD_BACKUP_IMAGE=true REHEARSAL_INSTALLER_MARKER="$marker" \
+      VIDI_ROOT="$repo_dir" \
+      bash "$source_root/scripts/vidi-install-backup-runtime"
+    test "$(<"$marker")" = "old-installer:v1.2.3"
+  fi
   if [[ "$scenario" == repeat ]]; then
     run_deploy 0
     test "$(<"$state/clock")" = existing-clock
@@ -414,4 +487,4 @@ for scenario in success stopped-database database-start revision repeat config p
   fi
   echo "PASS: $scenario"
 done
-echo 'Deployment rollback/order rehearsal passed (41 scenarios, no production contact).'
+echo 'Deployment rollback/order rehearsal passed (42 scenarios, no production contact).'

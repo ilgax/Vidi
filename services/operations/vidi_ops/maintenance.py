@@ -12,7 +12,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .configuration import atomic_write
-from .contracts import SERVICES, canonical, digest
+from .contracts import LEGACY_SERVICES, SERVICES, canonical, digest
 from .release_reporting import read_releases
 from .ubuntu_apt_guard import coordination, show_command
 
@@ -112,7 +112,7 @@ class Receipt(Record):
         "ready",
         "recovery_required",
     ]
-    containers: dict[str, Container] = Field(max_length=6)
+    containers: dict[str, Container] = Field(max_length=7)
     backup: dict | None = None
     reboot_requested_at: float | None = None
     local_completed_at: float | None = None
@@ -178,6 +178,13 @@ class HostMaintenance:
             raise ValueError("Invalid maintenance receipt")
         receipt = Receipt.model_validate_json(self.path.read_bytes()).model_dump()
         if set(receipt["containers"]) != set(SERVICES):
+            if set(receipt["containers"]) == set(LEGACY_SERVICES):
+                # A pre-Relay receipt has no Relay identity and cannot be resumed
+                # safely after upgrade. Require an explicit recovery review rather
+                # than fabricating a Relay container identity.
+                raise ValueError(
+                    "Pre-Relay maintenance receipt requires a fresh recovery review"
+                )
             raise ValueError("Incomplete container identities in maintenance receipt")
         return receipt
 
@@ -303,16 +310,39 @@ class HostMaintenance:
         except (OSError, ValueError):
             return "unavailable"
 
+    WRITER_SERVICES = tuple(
+        name for name in SERVICES if name not in {"postgres", "relay"}
+    )
+
+    def stop_writers(self, run):
+        # Normal application services first, then Relay through its own Compose
+        # project, so every writer is stopped before PostgreSQL.
+        code, _ = run(
+            self.adapter.compose("stop", "--timeout", "60", *self.WRITER_SERVICES)
+        )
+        if code:
+            raise ValueError("Writer shutdown failed; reboot was not requested")
+        code, _ = run(self.adapter.relay_compose("stop", "--timeout", "60", "relay"))
+        if code:
+            raise ValueError("Relay shutdown failed; reboot was not requested")
+
+    def stop_postgres(self, run, message="PostgreSQL shutdown failed; reboot was not requested"):
+        code, _ = run(self.adapter.compose("stop", "--timeout", "120", "postgres"))
+        if code:
+            raise ValueError(message)
+
     def containers(self, names=SERVICES):
         result = {}
         for service in names:
             code, output = self.adapter.runner.run(
-                self.adapter.compose("ps", "--all", "--quiet", service)
+                self.adapter.compose_for_service(
+                    service, "ps", "--all", "--quiet", service
+                )
             )
             identity = output.strip()
             if code or not re.fullmatch(r"[a-f0-9]{12,64}", identity):
                 raise ValueError(
-                    "All six deployed containers must be present for maintenance"
+                    "All seven deployed containers must be present for maintenance"
                 )
             code, output = self.adapter.runner.run(
                 ["docker", "inspect", "--format", CONTAINER_FORMAT, identity]
@@ -755,32 +785,12 @@ class HostMaintenance:
                         return self.skip_window(run, receipt)
                     if not receipt["drain_started"]:
                         self.save(receipt, drain_started=True)
-                    # Stop every writer before PostgreSQL. Docker preserves the
-                    # explicit stopped state across daemon/host restarts.
-                    code, _ = run(
-                        self.adapter.compose(
-                            "stop",
-                            "--timeout",
-                            "60",
-                            "proxy",
-                            "admin",
-                            "core",
-                            "mdm",
-                            "dns",
-                        )
-                    )
-                    if code:
-                        raise ValueError(
-                            "Writer shutdown failed; reboot was not requested"
-                        )
+                    # Stop every writer (including Relay) before PostgreSQL.
+                    # Docker preserves the explicit stopped state across
+                    # daemon/host restarts.
+                    self.stop_writers(run)
                     self.check_containers(receipt, writers_only=True, stopped=True)
-                    code, _ = run(
-                        self.adapter.compose("stop", "--timeout", "120", "postgres")
-                    )
-                    if code:
-                        raise ValueError(
-                            "PostgreSQL shutdown failed; reboot was not requested"
-                        )
+                    self.stop_postgres(run)
                     self.check_containers(receipt, stopped=True)
                     if receipt["kind"] == "security_updates":
                         self.save(receipt, "updating", package_started=True)
@@ -848,28 +858,15 @@ class HostMaintenance:
                         ):
                             raise ValueError("Release changed before package recovery")
                         # A failed service recovery may have restarted writers.
-                        # Drain them before finishing the reviewed package plan.
-                        for command in (
-                            self.adapter.compose(
-                                "stop",
-                                "--timeout",
-                                "60",
-                                "proxy",
-                                "admin",
-                                "core",
-                                "mdm",
-                                "dns",
-                            ),
-                            self.adapter.compose(
-                                "stop", "--timeout", "120", "postgres"
-                            ),
-                        ):
-                            code, _ = run(command)
-                            if code:
-                                raise ValueError(
-                                    "Service shutdown failed before package recovery"
-                                )
-                        self.check_containers(receipt, postgres_only=True, stopped=True)
+                        # Drain them (including Relay) before finishing the
+                        # reviewed package plan.
+                        self.stop_writers(run)
+                        self.check_containers(receipt, writers_only=True, stopped=True)
+                        self.stop_postgres(
+                            run,
+                            message="Service shutdown failed before package recovery",
+                        )
+                        self.check_containers(receipt, stopped=True)
                         self.update_packages(run, receipt, "recover")
                     self.save(
                         receipt,

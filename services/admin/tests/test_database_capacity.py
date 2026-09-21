@@ -12,7 +12,7 @@ def config():
 
 def test_default_budget_fits_repaired_server_but_rejects_original_limit():
     budget = capacity.connection_budget(config())
-    assert budget == 37
+    assert budget == 41
     capacity.verify_capacity(budget, 100, 3, 46)
     with pytest.raises(capacity.CapacityError, match="live limit 25"):
         capacity.verify_capacity(budget, 25, 3, 20)
@@ -23,11 +23,11 @@ def test_overrides_replicas_and_reserved_slots_are_counted():
     cfg["services"]["admin"]["deploy"] = {"replicas": 3}
     cfg["services"]["mdm"]["environment"]["NANOMDM_DB_MAX_CONNS"] = "40"
     budget = capacity.connection_budget(cfg)
-    assert budget == 89
+    assert budget == 93
     with pytest.raises(capacity.CapacityError):
         capacity.verify_capacity(budget, 100, 3, 20)
     with pytest.raises(capacity.CapacityError):
-        capacity.verify_capacity(37, 60, 4, 20)
+        capacity.verify_capacity(41, 60, 4, 20)
 
 
 @pytest.mark.parametrize("value", ["", "0", "-1", "many", "2147483648"])
@@ -41,7 +41,7 @@ def test_invalid_or_unlimited_pool_is_rejected(value):
 def test_zero_overflow_is_allowed_but_extra_workers_are_rejected():
     cfg = config()
     cfg["services"]["admin"]["environment"]["ADMIN_DB_MAX_OVERFLOW"] = "0"
-    assert capacity.connection_budget(cfg) == 32
+    assert capacity.connection_budget(cfg) == 36
     cfg["services"]["admin"]["environment"]["WEB_CONCURRENCY"] = "4"
     with pytest.raises(capacity.CapacityError, match="multiple workers"):
         capacity.connection_budget(cfg)
@@ -51,7 +51,7 @@ def test_pressure_blocks_cutover_even_when_configured_budget_fits():
     with pytest.raises(
         capacity.CapacityError, match="already under connection pressure"
     ):
-        capacity.verify_capacity(37, 100, 3, 87)
+        capacity.verify_capacity(41, 100, 3, 87)
 
 
 @pytest.mark.parametrize(

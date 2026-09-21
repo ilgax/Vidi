@@ -6,12 +6,14 @@ if (( $# != 0 )); then
   exit 64
 fi
 
-if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
+# VIDI_ROOT is a verification-only override used by tests. Production execution
+# arrives through the narrow sudo helper or the privileged bootstrap with the
+# default path, where root is still required.
+root=${VIDI_ROOT:-/opt/vidi}
+if [[ ${EUID:-$(id -u)} -ne 0 && -z "${VIDI_ROOT:-}" ]]; then
   echo "vidi-install-backup-runtime must run as root" >&2
   exit 77
 fi
-
-root=/opt/vidi
 tag_file="$root/.deploy/image-tag.env"
 release_file="$root/.deploy/active-release"
 
@@ -53,12 +55,28 @@ cleanup() {
 trap cleanup EXIT
 
 container_id=$(docker create --entrypoint /bin/true "$backup_image")
+
+# The two historical assets are required by every image generation.
 docker cp \
   "$container_id:/usr/local/share/vidi/install-production-backup-runtime" \
   "$tmp/install-production-backup-runtime"
 docker cp \
   "$container_id:/usr/local/share/vidi/vidi-install-backup-runtime" \
   "$tmp/vidi-install-backup-runtime"
+
+# install-certbot-hooks is only present since the Relay release. An older image
+# legitimately predates it and its own installer does not need it; a new image's
+# installer requires it and fails on its own when a supposedly new image is
+# incomplete. Compatibility is therefore decided by the installer embedded in
+# the selected immutable image, never by assuming the asset exists.
+if docker cp \
+  "$container_id:/usr/local/share/vidi/install-certbot-hooks" \
+  "$tmp/install-certbot-hooks" >/dev/null 2>&1; then
+  chmod 0500 "$tmp/install-certbot-hooks"
+else
+  rm -f "$tmp/install-certbot-hooks"
+fi
+
 chmod 0500 "$tmp/install-production-backup-runtime"
 chmod 0555 "$tmp/vidi-install-backup-runtime"
 
