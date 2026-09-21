@@ -83,6 +83,7 @@ def _run_helper(tmp_path: Path, kind: str, asset_present: bool):
         },
         capture_output=True,
         text=True,
+    check=False,
     )
     return result, marker
 

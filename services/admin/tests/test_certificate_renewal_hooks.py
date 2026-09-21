@@ -205,6 +205,7 @@ def test_relay_sync_accepts_real_certbot_live_symlinks(tmp_path):
         },
         capture_output=True,
         text=True,
+    check=False,
     )
     assert result.returncode == 0, result.stderr
     current = tls / "current"
@@ -249,6 +250,7 @@ def test_relay_sync_rejects_symlinks_escaping_the_lineage(tmp_path):
             },
             capture_output=True,
             text=True,
+        check=False,
         )
         assert result.returncode != 0
         assert "escapes the Certbot lineage" in result.stderr
@@ -270,6 +272,7 @@ def test_relay_sync_never_accepts_the_panel_lineage(tmp_path):
         },
         capture_output=True,
         text=True,
+    check=False,
     )
     assert result.returncode != 0
     assert "non-Relay lineage" in result.stderr
@@ -344,6 +347,7 @@ def test_old_installed_certbot_hooks_are_upgraded_to_stable_wrappers(tmp_path):
             env=environment,
             capture_output=True,
             text=True,
+        check=False,
         )
         assert result.returncode == 0, result.stderr
     for phase in ("pre", "deploy", "post"):
@@ -446,6 +450,7 @@ def test_failed_relay_activation_restores_the_previous_generation(tmp_path):
         },
         capture_output=True,
         text=True,
+    check=False,
     )
     assert result.returncode != 0
     assert "restored Relay TLS generation" in result.stderr
@@ -473,6 +478,7 @@ def test_relay_sync_rejects_lookalike_san_hostnames(tmp_path):
         },
         capture_output=True,
         text=True,
+    check=False,
     )
     assert result.returncode != 0
     assert "does not cover relay.vidi.ilgax.dev" in result.stderr
