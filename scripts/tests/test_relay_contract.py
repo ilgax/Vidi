@@ -351,6 +351,10 @@ class RelayDeploymentContract(unittest.TestCase):
             "SELECT(device_id,authorized_generation,authorized_identity_id,authorized_fingerprint,authorized_not_after)",
             grants,
         )
+        # The dedicated role needs CONNECT on the application database too; a
+        # hardened cluster that revoked PUBLIC CONNECT otherwise fails Relay
+        # authorization refresh with SQLSTATE 42501.
+        self.assertIn("GRANT CONNECT ON DATABASE", grants)
         self.assertNotIn("material_ciphertext", grants)
 
     def test_protocol_library_is_pinned_and_no_handwritten_framing(self):
