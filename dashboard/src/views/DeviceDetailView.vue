@@ -662,6 +662,7 @@ import IOSRelayPanel from '../components/IOSRelayPanel.vue'
 import OverflowMenu from '../components/OverflowMenu.vue'
 import IncidentSummary from '../components/IncidentSummary.vue'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import {useRefreshResource, currentResourceKey} from '../composables/useRefreshResource'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
@@ -855,7 +856,7 @@ function flushDns() {
     dnsRaf = null
     return
   }
-  dnsLogs.value.unshift(...dnsBuffer)
+  dnsLogs.value = [...new Map([...dnsBuffer, ...dnsLogs.value].map(row => [row.id, row])).values()]
   if (dnsLogs.value.length > 50) {
     dnsLogs.value = dnsLogs.value.slice(0, 50)
   }
@@ -1524,17 +1525,10 @@ async function fetchUserSwitchHistory(showError = true): Promise<void> {
   }
 }
 
-async function load() {
+async function load(initialDevice: Device) {
   loading.value = true
   try {
-    const [devRes, alertRes, statsRes] = await Promise.all([
-      api.get(`/teacher/devices/${id}`),
-      Promise.resolve({data:{data:[]}}),
-      api.get(`/teacher/dns-stats?device_id=${id}`),
-    ])
-
-    device.value = devRes.data.data as Device
-    dnsStats.value = statsRes.data.data as DNSStats
+    device.value = initialDevice
     if (device.value.platform === 'android') {
       await Promise.all([fetchScreenTime(false), fetchUserSwitchHistory(false)])
       void maybeAutoRefreshScreenTime()
@@ -1548,11 +1542,7 @@ async function load() {
     const student = sRes.data.data as { name?: string | null; surname?: string | null }
     studentName.value = [student.name, student.surname].filter(Boolean).join(' ') || device.value.student_id
 
-    alerts.value = (alertRes.data.data as Alert[]).filter(a => a.device_id === id)
 
-    const { items, next_cursor } = await fetchDnsPage(null)
-    dnsLogs.value = items
-    dnsCursor.value = next_cursor
   } catch (e: any) {
     toast.add(t('device_detail.script.err_load'))
   } finally {
@@ -1560,11 +1550,12 @@ async function load() {
   }
 }
 
-async function fetchDnsPage(cursor: number | null): Promise<{ items: DNSLog[]; next_cursor: number | null }> {
+async function fetchDnsPage(cursor: number | null, signal?: AbortSignal): Promise<{ items: DNSLog[]; next_cursor: number | null }> {
   const params = new URLSearchParams({ device_id: id, limit: String(DNS_PAGE) })
   if (cursor !== null) params.set('before', String(cursor))
-  const { data } = await api.get(`/teacher/dns-logs?${params}`)
+  const { data } = await api.get(`/teacher/dns-logs?${params}`, {signal})
    const page = data.data
+   if (!page || !Array.isArray(page.items) || page.items.some((row: DNSLog) => !Number.isSafeInteger(row.id) || typeof row.domain !== 'string') || (page.next_cursor !== null && !Number.isSafeInteger(page.next_cursor))) throw new Error('Invalid DNS page')
    return { items: page.items as DNSLog[], next_cursor: page.next_cursor as number | null }
 }
 
@@ -1638,8 +1629,58 @@ function ipTypeLabel(ipType: string | null): string {
   return ipType ? t(`app.ip_types.${ipType}`, ipType) : t('device_detail.info.none')
 }
 
+const deviceResource = useRefreshResource(currentResourceKey('device-detail', id), {
+  async read(signal) {
+    const response = await api.get(`/teacher/devices/${id}`, {signal})
+    const value = response.data?.data
+    if (!value || value.id !== id || !['android', 'ios'].includes(value.platform)) throw new Error('Invalid device snapshot')
+    return value as Device
+  },
+})
+const dnsFeedResource = useRefreshResource(currentResourceKey('device-dns-feed', id), {read: signal => fetchDnsPage(null, signal)})
+const dnsStatsResource = useRefreshResource(currentResourceKey('device-dns-statistics', id), {
+  async read(signal) {
+    const response = await api.get(`/teacher/dns-stats?device_id=${id}`, {signal})
+    const value = response.data?.data
+    if (!value || !Number.isSafeInteger(value.total) || !Number.isSafeInteger(value.blocked) || !Array.isArray(value.top_domains)) throw new Error('Invalid DNS statistics')
+    return value as DNSStats
+  },
+  coalesceMs: 1000,
+})
+let deviceInitialized = false
+function initializeVisibleDevice() {
+  if (document.hidden || viewDisposed || deviceInitialized || !deviceResource.snapshot.value) return
+  deviceInitialized = true
+  void load(deviceResource.snapshot.value)
+}
+watch(deviceResource.snapshot, value => {
+  device.value = value
+  initializeVisibleDevice()
+})
+watch(dnsStatsResource.snapshot, value => { dnsStats.value = value })
+watch(dnsFeedResource.snapshot, page => {
+  if (!page) { dnsLogs.value = []; dnsCursor.value = null; return }
+  const first = dnsLogs.value.length === 0
+  dnsLogs.value = [...new Map([...page.items, ...dnsLogs.value].map(row => [row.id, row])).values()].sort((a, b) => b.id - a.id)
+  if (first) dnsCursor.value = page.next_cursor
+})
+function reconcileDeviceReads() {
+  dnsBuffer.length = 0
+  deviceResource.fenceRead(); dnsFeedResource.fenceRead(); dnsStatsResource.fenceRead()
+}
+function refreshDeviceDnsStats() { dnsStatsResource.refresh() }
+wsStore.on('dns_statistics', refreshDeviceDnsStats, {device: id})
+wsStore.on('reconcile', reconcileDeviceReads)
+wsStore.on('resync_required', reconcileDeviceReads)
+document.addEventListener('visibilitychange', initializeVisibleDevice)
+onUnmounted(() => {
+  wsStore.off('dns_statistics', refreshDeviceDnsStats)
+  wsStore.off('reconcile', reconcileDeviceReads); wsStore.off('resync_required', reconcileDeviceReads)
+  document.removeEventListener('visibilitychange', initializeVisibleDevice)
+})
+
 onMounted(() => {
   relativeClock = setInterval(() => { relativeNow.value = Date.now() }, 60_000)
-  load()
+  initializeVisibleDevice()
 })
 </script>

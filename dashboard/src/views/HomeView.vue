@@ -27,19 +27,21 @@
       <div class="overview-stats">
         <RouterLink to="/students" class="overview-stat"><div class="stat-label">{{ $t('home.summary.students') }}<UiIcon name="people" /></div><strong>{{ studentCount.toLocaleString() }}</strong><span class="stat-footnote">{{ $t('console.student_directory') }}<UiIcon name="arrow" /></span></RouterLink>
         <RouterLink to="/students" class="overview-stat"><div class="stat-label">{{ $t('home.summary.devices') }}<UiIcon name="device" /></div><strong>{{ deviceCount.toLocaleString() }}</strong><span class="stat-footnote">{{ $t('console.across_workspace') }}<UiIcon name="arrow" /></span></RouterLink>
-        <RouterLink to="/alerts" class="overview-stat"><div class="stat-label">{{ $t('incidents.attention') }}<UiIcon name="bell" /></div><strong :class="{ 'text-amber-600 dark:text-amber-400': alertCount > 0 }">{{ alertCount.toLocaleString() }}</strong><span class="stat-footnote">{{ $t('console.open_attention') }}<UiIcon name="arrow" /></span></RouterLink>
-        <div class="overview-stat"><div class="stat-label">{{ $t('console.dns_queries') }}<UiIcon name="globe" /></div><strong>{{ dnsTotal.toLocaleString() }}</strong><span class="stat-footnote">{{ $t(dnsWindowLabel) }} · {{ dnsBlocked.toLocaleString() }} {{ $t('home.analytics.blocked') }}</span></div>
+        <RouterLink to="/alerts" class="overview-stat"><div class="stat-label">{{ $t('incidents.attention') }}<UiIcon name="bell" /></div><strong :class="{ 'text-amber-600 dark:text-amber-400': (alertCount ?? 0) > 0 }">{{ alertCount?.toLocaleString() ?? $t('app.not_available') }}</strong><span class="stat-footnote">{{ $t('console.open_attention') }}<UiIcon name="arrow" /></span></RouterLink>
+        <div class="overview-stat"><div class="stat-label">{{ $t('console.dns_queries') }}<UiIcon name="globe" /></div><strong>{{ dnsTotal?.toLocaleString() ?? $t('app.not_available') }}</strong><span class="stat-footnote">{{ $t(dnsWindowLabel) }} · {{ dnsBlocked?.toLocaleString() ?? $t('app.not_available') }} {{ $t('home.analytics.blocked') }}</span></div>
       </div>
 
-      <p v-if="dnsIncomplete" role="status" class="text-xs text-amber-700 dark:text-amber-300">{{ $t('home.analytics.incomplete') }}</p>
+      <p v-if="incidentCounts.error.value" role="status" class="text-xs text-amber-700 dark:text-amber-300">{{ $t('app.not_available') }}</p>
+      <p v-if="dnsFeedResource.error.value" role="status" class="text-xs text-amber-700 dark:text-amber-300">{{ $t('app.not_available') }}</p>
+      <p v-if="dnsIncomplete || dnsResource.error.value" role="status" class="text-xs text-amber-700 dark:text-amber-300">{{ $t('home.analytics.incomplete') }}</p>
       <div class="overview-primary-grid">
       <section class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900" :aria-busy="dnsRefreshing">
         <div class="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <div class="min-w-0">
             <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1">
               <h3 class="text-base font-semibold text-slate-900 dark:text-white">{{ $t('home.analytics.title') }}</h3>
-              <span class="text-xs tabular-nums text-slate-500 dark:text-slate-400"><span class="font-semibold text-slate-900 dark:text-slate-100">{{ dnsTotal.toLocaleString() }}</span> {{ $t('home.analytics.queries') }}</span>
-              <span class="text-xs tabular-nums text-slate-500 dark:text-slate-400"><span class="font-semibold text-rose-600 dark:text-rose-400">{{ dnsBlocked.toLocaleString() }}</span> {{ $t('home.analytics.blocked') }}</span>
+              <span class="text-xs tabular-nums text-slate-500 dark:text-slate-400"><span class="font-semibold text-slate-900 dark:text-slate-100">{{ dnsTotal?.toLocaleString() ?? $t('app.not_available') }}</span> {{ $t('home.analytics.queries') }}</span>
+              <span class="text-xs tabular-nums text-slate-500 dark:text-slate-400"><span class="font-semibold text-rose-600 dark:text-rose-400">{{ dnsBlocked?.toLocaleString() ?? $t('app.not_available') }}</span> {{ $t('home.analytics.blocked') }}</span>
             </div>
             <p class="mt-1 max-w-2xl text-xs leading-5 text-slate-500 dark:text-slate-400">{{ $t('home.analytics.description') }}</p>
           </div>
@@ -264,7 +266,7 @@ const loading = ref(true)
 const studentCount = ref(0)
 const deviceCount = ref(0)
 const incidentCounts = useIncidentCounts()
-const alertCount = computed(() => incidentCounts.counts.value?.teacher ?? 0)
+const alertCount = computed(() => incidentCounts.counts.value?.teacher ?? null)
 function refreshIncidentCount() { incidentCounts.refresh() }
 const alerts = ref<Alert[]>([])
 const deviceMap = ref<Map<string, Device>>(new Map())
@@ -293,8 +295,8 @@ const dnsFilters: ReadonlyArray<{value: DnsStatusFilter; labelKey: string}> = [
   {value: 'blocked', labelKey: 'home.analytics.blocked'},
 ]
 
-const dnsTotal = computed(() => dnsSnapshot.value?.total ?? 0)
-const dnsBlocked = computed(() => dnsSnapshot.value?.blocked ?? 0)
+const dnsTotal = computed(() => dnsSnapshot.value?.total ?? null)
+const dnsBlocked = computed(() => dnsSnapshot.value?.blocked ?? null)
 const topDomains = computed(() => (dnsSnapshot.value?.top_domains ?? []).slice(0, 4))
 const percentFormatter = computed(() => new Intl.NumberFormat(locale.value, {style: 'percent', maximumFractionDigits: 1}))
 const displayedDnsActivity = computed(() => {
@@ -504,7 +506,25 @@ function acceptDnsSnapshot(value: DnsStatsSnapshot | null) {
   dnsSnapshot.value = reconcileDnsSnapshot(value); dnsIncomplete.value = false
 }
 function refreshDnsAnalytics() { dnsResource.refresh() }
-function resyncDns() { dnsReconciliationEpoch++; dnsIncomplete.value = true; pendingDnsEvents.clear(); pendingDnsBytes = 0; refreshDnsAnalytics() }
+const dnsFeedResource = acquireRefreshResource(currentResourceKey('dns-recent-feed'), {
+  async read(signal) {
+    const response = await api.get('/teacher/dns-logs', {params: {limit: DNS_LIVE_BUFFER_LIMIT}, signal})
+    const rows = response.data?.data?.items
+    if (!Array.isArray(rows) || rows.some(row => !isDnsLog(row))) throw new Error('Invalid DNS feed')
+    return rows as DnsLogEntry[]
+  },
+})
+const stopDnsFeed = watch(dnsFeedResource.snapshot, rows => {
+  if (!rows) { liveDnsLogs.value = []; return }
+  for (const log of rows) rememberDnsLogId(seenDnsIds, seenDnsOrder, log.id, DNS_SEEN_ID_LIMIT)
+  if (dnsPaused.value) pendingLogs.value = mergeRecentDnsLogs(pendingLogs.value, rows, DNS_LIVE_BUFFER_LIMIT)
+  else liveDnsLogs.value = mergeRecentDnsLogs(liveDnsLogs.value, rows, DNS_LIVE_BUFFER_LIMIT)
+})
+function resyncDns() {
+  dnsReconciliationEpoch++; dnsIncomplete.value = true
+  pendingDnsEvents.clear(); pendingDnsBytes = 0; dnsBuffer.length = 0
+  dnsResource.fenceRead(); dnsFeedResource.fenceRead()
+}
 
 function setDnsWindow(windowName: DnsWindow) {
   if (dnsWindow.value === windowName) return
@@ -541,7 +561,7 @@ function formatActivityTooltip(point: DnsActivityPoint): string {
 }
 
 function topDomainPercent(domain: {count: number}): string {
-  return percentFormatter.value.format(dnsQueryShare(domain.count, dnsTotal.value))
+  return percentFormatter.value.format(dnsQueryShare(domain.count, dnsTotal.value ?? 0))
 }
 
 async function clearDnsLogs() {
@@ -621,13 +641,12 @@ async function loadHome() {
   startupPending = false
   void refreshIncidentCount()
   try {
-    const [studentsResponse, devicesResponse, alertsResponse, , maintenanceResponse, logsResponse] = await Promise.all([
+    const [studentsResponse, devicesResponse, alertsResponse, , maintenanceResponse] = await Promise.all([
       api.get('/teacher/students'),
       api.get('/teacher/devices'),
       Promise.resolve({data:{data:[]}}),
       Promise.resolve(null),
       isDev.value ? api.get('/teacher/maintenance') : Promise.resolve({data: {data: {enabled: false}}}),
-      api.get('/teacher/dns-logs', {params: {limit: DNS_LIVE_BUFFER_LIMIT}}),
     ])
 
     if (homeDisposed) return
@@ -645,11 +664,6 @@ async function loadHome() {
     const maintenanceData = maintenanceResponse.data.data as any
     maintenanceOn.value = maintenanceData.enabled !== undefined ? maintenanceData.enabled : Boolean(maintenanceData)
 
-    const initialLogs = (logsResponse.data.data?.items ?? []) as DnsLogEntry[]
-    for (const log of initialLogs) {
-      if (isDnsLog(log)) rememberDnsLogId(seenDnsIds, seenDnsOrder, log.id, DNS_SEEN_ID_LIMIT)
-    }
-    liveDnsLogs.value = mergeRecentDnsLogs([], initialLogs, DNS_LIVE_BUFFER_LIMIT)
   } catch (error: any) {
     toast.add(t('home.script.err_load'))
   } finally {
@@ -659,7 +673,7 @@ async function loadHome() {
 onMounted(() => { void loadHome(); document.addEventListener('visibilitychange', loadHome) })
 
 onUnmounted(() => {
-  homeDisposed = true; dnsRequestSerial++; dnsResource.release(); stopDnsSnapshot(); stopDnsLoading()
+  homeDisposed = true; dnsRequestSerial++; dnsFeedResource.release(); stopDnsFeed(); dnsResource.release(); stopDnsSnapshot(); stopDnsLoading()
   pendingDnsEvents.clear(); dnsBuffer.length = 0
   document.removeEventListener('visibilitychange', loadHome)
   wsStore.off('dns_statistics', refreshDnsAnalytics)

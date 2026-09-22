@@ -123,3 +123,20 @@ func TestWSSubscriptionsHandlerNegotiation(t *testing.T) {
 	// Wait for the actual handlers to unregister before restoring the shared DB.
 	require.Eventually(t, func() bool { GlobalHub.mu.RLock(); defer GlobalHub.mu.RUnlock(); return len(GlobalHub.clients) == 0 }, time.Second, time.Millisecond)
 }
+
+func TestWSSubscriptionsWorkspaceStatisticsBurstCoalescesByResource(t *testing.T) {
+	for _, devices := range []int{10, 100, 500} {
+		c := &Client{v2: newWSV2()}
+		c.v2.generation = 1
+		c.v2.subscriptions = []resolvedSubscription{{wsSubscription: wsSubscription{Topic: "dns_statistics", Scope: wsScope{Authorized: true}}}}
+		for i := 0; i < devices; i++ {
+			c.enqueueV2(MustMarshal(map[string]any{"type": "dns_log", "data": map[string]any{"device_id": uuid.New().String(), "id": i + 1}}))
+		}
+		if c.v2.closed || len(c.v2.state) != 1 || len(c.v2.telemetry) != 0 {
+			t.Fatalf("%d devices: state=%d telemetry=%d closed=%v", devices, len(c.v2.state), len(c.v2.telemetry), c.v2.closed)
+		}
+		if c.v2.state[0].statistics == nil || !c.v2.state[0].statistics.Scope.Authorized {
+			t.Fatal("missing authorized resource descriptor")
+		}
+	}
+}

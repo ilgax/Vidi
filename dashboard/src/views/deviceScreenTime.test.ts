@@ -22,6 +22,8 @@ const snapshot = (entries: unknown = [
 })
 let read: {snapshot: ReturnType<typeof snapshot> | null; pending_request: unknown; latest_result: unknown}
 beforeEach(() => {
+  Object.defineProperty(document, 'hidden', {value: false, configurable: true})
+  vi.useFakeTimers()
   vi.resetAllMocks()
   read = {snapshot: snapshot(), pending_request: null, latest_result: null}
   api.get.mockImplementation(async (url: string) => {
@@ -34,7 +36,7 @@ beforeEach(() => {
     return {data: {data}}
   })
 })
-afterEach(() => {for (const wrapper of wrappers.splice(0)) wrapper.unmount()})
+afterEach(() => {for (const wrapper of wrappers.splice(0)) wrapper.unmount(); vi.useRealTimers()})
 
 async function render() {
   const wrapper = mount(DeviceDetailView, {global: {
@@ -45,6 +47,7 @@ async function render() {
     },
   }})
   wrappers.push(wrapper)
+  await vi.advanceTimersByTimeAsync(300)
   await flushPromises()
   return wrapper
 }

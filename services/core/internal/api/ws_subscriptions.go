@@ -95,6 +95,7 @@ type queuedWS struct {
 	control    bool
 	mandatory  bool
 	version    uint64
+	statistics *resolvedSubscription
 }
 type wsV2 struct {
 	delivery       sync.RWMutex // fences replacement against an already authorized write
@@ -110,6 +111,7 @@ type wsV2 struct {
 	wake           chan struct{}
 	tokens         float64
 	refill         time.Time
+	statisticsSent map[string]time.Time // at most one key per installed descriptor (32)
 }
 
 func newWSV2() *wsV2 {
@@ -260,6 +262,7 @@ func (c *Client) replaceSubscriptions(body []byte) {
 	s.subscriptions = resolved
 	s.generation = replacement.Generation
 	s.fingerprint = fingerprint
+	s.statisticsSent = nil
 	// Old generation data must never leak after replacement. Reconciliation is
 	// explicit in the client once the latest acknowledgement arrives.
 	s.telemetry = nil
@@ -294,6 +297,19 @@ func (c *Client) queueV2(q queuedWS, telemetry bool) {
 	}
 	if !q.control {
 		q.generation = s.generation
+	}
+	if q.statistics != nil {
+		installed := false
+		for _, current := range s.subscriptions {
+			if current == *q.statistics {
+				installed = true
+				break
+			}
+		}
+		if !installed {
+			s.mu.Unlock()
+			return
+		}
 	}
 	if telemetry {
 		if len(s.telemetry) >= wsTelemetryLimit || s.telemetryBytes+len(q.body) > wsTelemetryBytes || len(q.body) > wsBatchBytes-256 {
@@ -350,15 +366,25 @@ func (c *Client) enqueueV2(message []byte) {
 		return false
 	}
 	raw := wants(event.Type)
-	stats := event.Type == "dns_log" && wants("dns_statistics")
+	var statistics []resolvedSubscription
+	if event.Type == "dns_log" {
+		for _, descriptor := range s.subscriptions {
+			if descriptor.Topic == "dns_statistics" && (descriptor.Scope.Authorized || descriptor.student != "" || descriptor.device == event.field("device_id")) {
+				statistics = append(statistics, descriptor)
+			}
+		}
+	}
 	s.mu.Unlock()
 	if raw {
 		var version uint64
 		_ = json.Unmarshal(event.Data["version"], &version)
 		c.queueV2(queuedWS{body: message, version: version, key: event.Type + ":" + event.field("device_id") + ":" + event.field("operation_id")}, event.Type == "dns_log" || event.Type == "browsing_activity")
 	}
-	if stats {
-		c.queueV2(queuedWS{body: MustMarshal(map[string]any{"type": "dns_statistics", "data": map[string]any{"device_id": event.field("device_id")}}), key: "dns_statistics:" + event.field("device_id")}, false)
+	for _, descriptor := range statistics {
+		// This is a scope invalidation, with no row/device information. Student
+		// hints may conservatively over-invalidate; delivery reauthorizes the
+		// current student scope without caching its device membership.
+		c.queueV2(queuedWS{body: MustMarshal(map[string]any{"type": "dns_statistics", "data": map[string]any{}}), key: "dns_statistics:" + string(MustMarshal(descriptor.Scope)), statistics: &descriptor}, false)
 	}
 }
 
@@ -384,8 +410,17 @@ func (c *Client) writeV2(items []queuedWS, batch bool) error {
 	generation, subscriptions := s.generation, s.subscriptions
 	s.mu.Unlock()
 	var deviceIDs []uuid.UUID
+	var studentIDs []uuid.UUID
 	events := make([]wsEvent, len(items))
 	for i, q := range items {
+		if q.statistics != nil {
+			if id, e := uuid.Parse(q.statistics.device); e == nil {
+				deviceIDs = append(deviceIDs, id)
+			}
+			if id, e := uuid.Parse(q.statistics.student); e == nil {
+				studentIDs = append(studentIDs, id)
+			}
+		}
 		_ = json.Unmarshal(q.body, &events[i])
 		if id, e := uuid.Parse(events[i].field("device_id")); e == nil {
 			deviceIDs = append(deviceIDs, id)
@@ -398,6 +433,26 @@ func (c *Client) writeV2(items []queuedWS, batch bool) error {
 		return fmt.Errorf("account unavailable")
 	}
 	students := map[string]string{}
+	authorizedStudents := map[string]bool{}
+	if len(studentIDs) > 0 {
+		rows, e := dbForContext(ctx).Query(ctx, `SELECT id FROM users WHERE id=ANY($1::uuid[]) AND role='student' AND ($3 OR created_by=$2)`, studentIDs, teacher, c.realDev)
+		if e != nil {
+			return e
+		}
+		for rows.Next() {
+			var id uuid.UUID
+			if e = rows.Scan(&id); e != nil {
+				rows.Close()
+				return e
+			}
+			authorizedStudents[id.String()] = true
+		}
+		e = rows.Err()
+		rows.Close()
+		if e != nil {
+			return e
+		}
+	}
 	if len(deviceIDs) > 0 {
 		rows, e := dbForContext(ctx).Query(ctx, `SELECT d.id,d.student_id FROM devices d JOIN users s ON s.id=d.student_id WHERE d.id=ANY($1::uuid[]) AND ($3 OR s.created_by=$2)`, deviceIDs, teacher, c.realDev)
 		if e != nil {
@@ -426,6 +481,21 @@ func (c *Client) writeV2(items []queuedWS, batch bool) error {
 			continue
 		}
 		if !q.mandatory && q.generation != generation {
+			continue
+		}
+		if q.statistics != nil {
+			d := *q.statistics
+			installed := false
+			for _, current := range subscriptions {
+				if current == d {
+					installed = true
+					break
+				}
+			}
+			_, ownedDevice := students[d.device]
+			if installed && (d.Scope.Authorized || ownedDevice || authorizedStudents[d.student]) {
+				single = MustMarshal(map[string]any{"type": "resource_invalidated", "data": map[string]any{"resource": "dns_statistics", "scope": d.Scope}, "generation": generation})
+			}
 			continue
 		}
 		if wsMandatory(event.Type) {
@@ -514,10 +584,25 @@ func (c *Client) writePumpV2() {
 			}
 			var items []queuedWS
 			batch := false
-			if len(s.state) > 0 {
-				items = []queuedWS{s.state[0]}
-				s.state[0] = queuedWS{}
-				s.state = s.state[1:]
+			eligible := -1
+			for i, q := range s.state {
+				if q.statistics == nil || time.Since(s.statisticsSent[q.key]) >= time.Second {
+					eligible = i
+					break
+				}
+			}
+			if eligible >= 0 {
+				q := s.state[eligible]
+				items = []queuedWS{q}
+				copy(s.state[eligible:], s.state[eligible+1:])
+				s.state[len(s.state)-1] = queuedWS{}
+				s.state = s.state[:len(s.state)-1]
+				if q.statistics != nil {
+					if s.statisticsSent == nil {
+						s.statisticsSent = make(map[string]time.Time)
+					}
+					s.statisticsSent[q.key] = time.Now()
+				}
 			} else if s.needsResync {
 				s.needsResync = false
 				items = []queuedWS{{body: MustMarshal(map[string]any{"type": "resync_required", "data": map[string]any{"reason": "telemetry_overflow"}}), control: true}}

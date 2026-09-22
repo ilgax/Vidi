@@ -77,7 +77,8 @@ async function settle(ms = 0): Promise<void> {
 }
 
 beforeEach(() => {
-  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']})
+  Object.defineProperty(document, 'hidden', {value: false, configurable: true})
+  vi.useFakeTimers()
   vi.resetAllMocks()
   device = iosDevice()
   installedApps = clone(CACHED_APPS)
@@ -112,7 +113,7 @@ async function render(): Promise<VueWrapper> {
     },
   }})
   wrappers.push(wrapper)
-  await settle()
+  await settle(300)
   return wrapper
 }
 

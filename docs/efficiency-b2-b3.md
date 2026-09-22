@@ -207,3 +207,41 @@ fixed in `a375d59404f541150c13d5e4069d25b720021f90`. A subsequent local Ruff che
 also found and fixed import ordering in the new Admin ownership test. These are
 review fixes on the same feature branch. Remote CI after the fixes is not claimed
 as complete in this document; the PR checks are authoritative for current state.
+
+## PR #55 review continuation
+
+Continuation fetched heads on 2026-09-22: feature
+`816a3db963f9005e9d5fd5ed1faaa14c22cf6e0a`, base
+`f8a3ff6a455cad56b01697a76cb35809a642da2b`. Neither was reset.
+
+R1-02: first-read failures now have four automatic retries (5/10/20/30 seconds),
+with a 90-second recovery ceiling and any existing observation deadline as an
+additional ceiling. Read errors retain authorized snapshots, recover independently
+of pending counts, and clear without clearing mutation errors. An exhausted budget
+retains the warning; external reconciliation can attempt another read but cannot
+silently replenish the automatic retry budget. Authorization failures stop work.
+
+R1-03: VPN/DNS presentation uses authenticated response `meta.server_time` (HTTP
+Date for compatible servers) plus monotonic elapsed time. A single next-boundary
+timer advances cooldown, waiting, expiry, and VPN evidence freshness without GETs.
+History/action response data shapes are unchanged; server-time metadata is additive.
+Mounted full/compact panel regressions cover early terminal results and clock jumps.
+
+R1-04: desired/pending and accepted subscription generations are separate. A still
+accepted stream is usable only while all its descriptors remain desired in the same
+socket identity; removal or hiding immediately fences it. Rejection, generation-zero
+rate-limit responses and five-second missing acknowledgements enter degraded state,
+request read reconciliation, retry at 1/2/4 seconds, then close for reauthentication.
+Stale acknowledgements cannot replace a newer pending set.
+
+R1-05 work in progress: browsing subscriptions now bind to actual device/student
+scope and rebind on identity/window changes. Mounted tests cover connected hide/show,
+deduplicated recovery, preserving the oldest cursor, missing scope, late responses,
+and disposal. Home recent DNS history now reconciles separately from its statistics.
+Device DNS/statistics and device-state snapshots use shared, read-only reconciliation;
+refresh-on-open mutations remain in a once-only initializer. Existing inventory and
+screen-time operation observation are still pending the Stage 3 implementation.
+
+These are review-fix checkpoints, not satisfaction of the combined delivery gates.
+The earlier green base-controlled CI run does not cover WSSubscriptionsPostgres or
+any new Stage 3 tests. Exact-head CI and measurements remain required.

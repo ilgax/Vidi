@@ -18,6 +18,7 @@ export const useWsStore = defineStore('ws', () => {
   const status = ref<'disconnected' | 'connecting' | 'connected'>('disconnected')
   const pendingCount = ref(0)
   const protocolVersion = ref<1 | 2>(1)
+  const subscriptionState = ref<'pending' | 'active' | 'degraded'>('pending')
   let ws: WebSocket | null = null
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
   let subscriptionTimer: ReturnType<typeof setTimeout> | null = null
@@ -26,6 +27,10 @@ export const useWsStore = defineStore('ws', () => {
   let epoch = 0
   let generation = 0
   let acknowledged = 0
+  let pending: {generation: number; descriptors: SubscriptionDescriptor[]} | null = null
+  let accepted: SubscriptionDescriptor[] = []
+  let acknowledgementTimer: ReturnType<typeof setTimeout> | null = null
+  let recoveryAttempts = 0
   let reconnectDelay = 3000
   const handlers = new Map<string, Set<MessageHandler>>()
   const references = new Map<string, {descriptor: SubscriptionDescriptor; count: number}>()
@@ -35,13 +40,37 @@ export const useWsStore = defineStore('ws', () => {
   function clearTimers() {
     if (reconnectTimer !== null) clearTimeout(reconnectTimer)
     if (subscriptionTimer !== null) clearTimeout(subscriptionTimer)
+    if (acknowledgementTimer !== null) clearTimeout(acknowledgementTimer)
+    acknowledgementTimer = null
     reconnectTimer = subscriptionTimer = null
   }
   function sendSubscriptions() {
     subscriptionTimer = null
     if (status.value !== 'connected' || protocolVersion.value !== 2 || !ws) return
-    acknowledged = 0
-    ws.send(JSON.stringify({type: 'subscriptions_set', generation: ++generation, subscriptions: hidden() ? [] : [...references.values()].map(v => v.descriptor)}))
+    if (acknowledgementTimer !== null) clearTimeout(acknowledgementTimer)
+    pending = {generation: ++generation, descriptors: hidden() ? [] : [...references.values()].map(v => v.descriptor)}
+    subscriptionState.value = 'pending'
+    ws.send(JSON.stringify({type: 'subscriptions_set', generation: pending.generation, subscriptions: pending.descriptors}))
+    const sentGeneration = pending.generation
+    acknowledgementTimer = setTimeout(() => {
+      acknowledgementTimer = null
+      if (pending?.generation === sentGeneration) recoverSubscriptions()
+    }, 5000)
+  }
+  function recoverSubscriptions() {
+    if (acknowledgementTimer !== null) clearTimeout(acknowledgementTimer)
+    acknowledgementTimer = null
+    pending = null; subscriptionState.value = 'degraded'
+    emit('resync_required', {reason: 'subscription_unconfirmed'})
+    // Reuse the desired set without probing rejected resources or partially
+    // installing it. A fresh connection reauthorizes after bounded retries.
+    if (subscriptionTimer !== null) clearTimeout(subscriptionTimer)
+    subscriptionTimer = null
+    if (++recoveryAttempts > 3) { ws?.close(); return }
+    subscriptionTimer = setTimeout(sendSubscriptions, 1000 * 2 ** (recoveryAttempts - 1))
+  }
+  function acceptedStreamIsDesired() {
+    return !hidden() && accepted.every(descriptor => references.has(JSON.stringify(descriptor)))
   }
   function scheduleSubscriptions() {
     if (subscriptionTimer === null) subscriptionTimer = setTimeout(sendSubscriptions, 250)
@@ -79,18 +108,22 @@ export const useWsStore = defineStore('ws', () => {
         if (msg.type === 'auth_ok') {
           protocolVersion.value = msg.protocol_version === 2 ? 2 : 1
           status.value = 'connected'; reconnectDelay = 3000; generation = acknowledged = 0
+          accepted = []; pending = null; recoveryAttempts = 0
           if (protocolVersion.value === 2) sendSubscriptions()
-          else emit('reconcile', {reason: 'legacy_reconnect'})
+          else { subscriptionState.value = 'active'; emit('reconcile', {reason: 'legacy_reconnect'}) }
           return
         }
         if (msg.type === 'subscriptions_ack') {
-          if (msg.data?.generation === generation && msg.data?.accepted === true) {
-            acknowledged = generation
+          if (!pending) return
+          if (msg.data?.generation === pending.generation && msg.data?.accepted === true) {
+            acknowledged = pending.generation; accepted = pending.descriptors; pending = null
+            if (acknowledgementTimer !== null) clearTimeout(acknowledgementTimer)
+            acknowledgementTimer = null; recoveryAttempts = 0; subscriptionState.value = 'active'
             if (!hidden()) emit('reconcile', {reason: 'subscriptions'})
-          } else if (msg.data?.generation === generation) emit('resync_required', {reason: 'subscription_rejected'})
+          } else if (msg.data?.accepted === false && (msg.data?.generation === pending.generation || msg.data?.generation === 0)) recoverSubscriptions()
           return
         }
-        if (msg.generation !== undefined && (msg.generation !== generation || acknowledged !== generation)) return
+        if (msg.generation !== undefined && (msg.generation !== acknowledged || !acceptedStreamIsDesired())) return
         if (msg.type === 'dns_log' || msg.type === 'dns_logs_batch') {
           if (hidden()) return
           for (const row of normalizeDnsEvents(msg.data, msg.type === 'dns_logs_batch')) {
@@ -102,6 +135,7 @@ export const useWsStore = defineStore('ws', () => {
     }
     socket.onclose = () => {
       if (!current()) return
+      clearTimers(); pending = null; accepted = []; subscriptionState.value = 'degraded'
       status.value = 'disconnected'; acknowledged = 0
       const delay = reconnectDelay; reconnectDelay = Math.min(reconnectDelay * 2, 60000)
       reconnectTimer = setTimeout(() => { reconnectTimer = null; if (current() && currentToken) openSocket(currentToken, currentTeacher) }, delay)
@@ -112,6 +146,7 @@ export const useWsStore = defineStore('ws', () => {
     ++epoch; currentToken = null; currentTeacher = null; clearTimers()
     references.clear()
     ws?.close(); ws = null; status.value = 'disconnected'; acknowledged = 0; pendingCount.value = 0
+    accepted = []; pending = null; subscriptionState.value = 'pending'
     invalidateRefreshScope(); emit('scope_changed', {})
   }
   function sessionIdentity(token: string | null): string | null {
@@ -147,5 +182,5 @@ export const useWsStore = defineStore('ws', () => {
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', visibilityChanged)
   onScopeDispose(() => { disconnect(); if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', visibilityChanged) })
   function resetPendingCount() { pendingCount.value = 0 }
-  return {status, pendingCount, protocolVersion, connect, disconnect, on, off, subscribe, resetPendingCount}
+  return {status, pendingCount, protocolVersion, subscriptionState, connect, disconnect, on, off, subscribe, resetPendingCount}
 })
