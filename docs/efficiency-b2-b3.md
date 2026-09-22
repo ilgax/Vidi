@@ -197,6 +197,9 @@ canonical-target/enrollment bound, transactionally serialized and reauthorized
 before replay. Changed intent returns 409. No-header clients retain natural
 pending deduplication. Overview receipts preserve aggregate counts without a
 per-device frontend fan-out; no-op repairs have confirmed no-change receipts.
+A repair deferred by Relay's existing observation freshness gate retains its
+legacy HTTP 200 no-op response; it never attaches an old failed command as newly
+accepted work. Matching keyed replays return the same no-change receipt.
 
 Minimal session hints contain only action/operation IDs, keyed by identity and
 bounded to 64; logout/scope change clears them. An ambiguous inventory acceptance

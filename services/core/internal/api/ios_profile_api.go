@@ -115,11 +115,17 @@ func HandleIOSProfileRepair(w http.ResponseWriter, r *http.Request) {
 		}
 		// A permitted request can still be deferred by Relay's fresher evidence
 		// gate. Never present an old failed/verified command as a new acceptance.
-		return tx.QueryRow(nested, `SELECT c.command_uuid FROM ios_profile_integrity p
+		err := tx.QueryRow(nested, `SELECT c.command_uuid FROM ios_profile_integrity p
  JOIN devices d ON d.id=p.device_id AND d.ios_enrollment_generation=p.generation
  JOIN mdm_commands c ON c.command_uuid=p.repair_command_uuid AND c.enrollment_id=d.udid
  WHERE p.device_id=$1 AND p.identifier='com.vidi.ios.relay' AND c.request_type='InstallProfile'
  AND (c.state IN ('queued','pending','not_now') OR (c.state='acknowledged' AND p.observed_at<=c.acknowledged_at))`, id).Scan(&command)
+		if isNoRows(err) {
+			// Preserve the existing successful no-op response; the receipt can
+			// confirm this intent without inventing an accepted command.
+			return nil
+		}
+		return err
 	}, func() uuid.UUID { return command }, func(_ sqlExecutor, source uuid.UUID) error { command = source; replayed = true; return nil })
 	if err != nil {
 		code = http.StatusConflict
