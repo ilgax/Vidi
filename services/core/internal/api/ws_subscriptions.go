@@ -628,6 +628,13 @@ func (c *Client) writePumpV2() {
 					n++
 				}
 				if n > 0 {
+					// A timer flush covers the rows already queued for this batch.
+					// Rows arriving during its protected write start the next window;
+					// otherwise a sustained stream degenerates into tiny DB/network
+					// writes until the producer happens to leave an empty queue.
+					if batch {
+						flush = false
+					}
 					items = append(items, s.telemetry[:n]...)
 					for _, q := range items {
 						s.telemetryBytes -= len(q.body)

@@ -64,7 +64,12 @@ for (const count of [10, 100, 500]) it(`measures actual mounted reads and render
   phase = 'event_burst'; chartUpdates = 0
   for (let i = 1; i <= count; i++) {emit('dns_log', {id: i, device_id: `device-${(i-1)%count}`, domain: 'fixture.example', queried_at: new Date().toISOString(), blocked: false}); emit('dns_statistics'); await vi.advanceTimersByTimeAsync(10)}
   await vi.advanceTimersByTimeAsync(1000); summarize('two_home_consumers', phase)
+  if (process.env.VIDI_MEASUREMENT_BASELINE !== '1') {
+    const snapshots = requests.filter(r => r.phase === phase && r.url === '/teacher/dns-stats').length
+    expect(chartUpdates).toBeLessThanOrEqual(2 * (Math.ceil((count * 10 + 1000) / 500) + snapshots))
+  }
   phase = 'hidden'; chartUpdates = 0; visibility(true); await vi.advanceTimersByTimeAsync(60000); summarize('two_home_consumers', phase)
+  if (process.env.VIDI_MEASUREMENT_BASELINE !== '1') expect(requests.filter(r => r.phase === 'hidden')).toHaveLength(0)
   phase = 'reconnect_visible'; visibility(false); fixture.ws.status = 'disconnected'; await vi.advanceTimersByTimeAsync(1); fixture.ws.status = 'connected'; emit('reconcile'); await vi.advanceTimersByTimeAsync(1200); summarize('two_home_consumers', phase)
   wrappers.splice(0).forEach(w => w.unmount())
   reports.push({devices: count, view: 'two_home_consumers', phase: 'disposed', timers: vi.getTimerCount(), listeners: [...fixture.listeners.values()].reduce((n,s) => n+s.size,0)})

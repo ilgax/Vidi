@@ -11,6 +11,7 @@
  * tests can prove what actually reached the server.
  */
 import {appendFileSync, existsSync, readFileSync, statSync} from 'node:fs'
+import {spawn} from 'node:child_process'
 import {createServer} from 'node:http'
 import {resolve, sep} from 'node:path'
 
@@ -57,7 +58,7 @@ function apiHandler(req, res) {
   const url = new URL(req.url ?? '/', 'http://fixture')
   if (req.method === 'OPTIONS') {
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS')
-    res.setHeader('Access-Control-Allow-Headers', 'authorization,content-type,x-impersonate')
+    res.setHeader('Access-Control-Allow-Headers', 'authorization,content-type,x-impersonate,idempotency-key')
     res.setHeader('Access-Control-Max-Age', '600')
     record({service: 'api', method: 'OPTIONS', path: url.pathname, origin: req.headers.origin ?? ''})
     res.writeHead(204)
@@ -70,6 +71,7 @@ function apiHandler(req, res) {
   req.on('end', () => {
     const body = Buffer.concat(chunks).toString('utf8')
     const state = control()
+    const operation = state.operations === 'on' ? JSON.parse(readFileSync(resolve(STATE, 'operations.json'), 'utf8')) : null
     record({
       service: 'api',
       method: req.method,
@@ -87,15 +89,15 @@ function apiHandler(req, res) {
       if (params.get('username') !== 'teacher@test' || params.get('password') !== 'correct-password') {
         return writeJson(res, 401, {detail: 'invalid credentials'})
       }
-      return writeJson(res, 200, {access_token: 'test-access-token', token_type: 'bearer'})
+      return writeJson(res, 200, {access_token: operation?.token ?? 'test-access-token', token_type: 'bearer'})
     }
 
     if (url.pathname === '/api/auth/me') {
-      if (req.headers.authorization !== 'Bearer test-access-token') {
+      if (req.headers.authorization !== `Bearer ${operation?.token ?? 'test-access-token'}`) {
         return writeJson(res, 401, {detail: 'unauthorized'})
       }
       return writeJson(res, 200, {
-        data: {id: 'teacher-1', name: 'Test', surname: 'Teacher', role: 'teacher', is_active: true},
+        data: {id: operation?.teacher ?? 'teacher-1', name: 'Test', surname: 'Teacher', role: 'teacher', is_active: true},
       })
     }
 
@@ -145,7 +147,11 @@ function sdkHandler(req, res) {
   res.end(data)
 }
 
-for (const port of [8000, 8002]) {
+if (process.env.VIDI_BROWSER_DATABASE) {
+  const core = spawn('/fixture/core-browser', ['-test.run=^TestDeviceOperationsBrowserFixture$', '-test.timeout=30m'], {stdio: 'inherit'})
+  core.on('exit', code => process.exit(code || 1))
+}
+for (const port of process.env.VIDI_BROWSER_DATABASE ? [8000] : [8000, 8002]) {
   createServer(apiHandler).listen(port, '0.0.0.0')
 }
 createServer(sdkHandler).listen(9000, '0.0.0.0')

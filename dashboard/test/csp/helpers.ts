@@ -11,6 +11,7 @@ export interface FixtureRequest {
   contentType?: string
   status?: number
   bytes?: number
+  idempotency?: boolean
 }
 
 export interface HarnessState {
@@ -26,6 +27,7 @@ export interface HarnessState {
   workerImports: string[]
   mutation: string
   nginxImage: string
+  operations?: boolean
 }
 
 const statePath = process.env.VIDI_CSP_STATE

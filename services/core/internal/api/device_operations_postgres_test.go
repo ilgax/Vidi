@@ -491,6 +491,8 @@ func TestDeviceOperationsMigratedSchemaProbe(t *testing.T) {
 	})
 
 	t.Run("compact page query budget and public reference privacy", func(t *testing.T) {
+		_, err := pool.Exec(ctx, `INSERT INTO screen_time_requests(device_id,requested_by,status,expires_at,range_start,range_end,completed_at,captured_at,total_foreground_ms) SELECT $1,$2,'completed',now()+interval '10 minutes',now()-interval '1 hour',now(),now(),now(),0 FROM generate_series(1,60)`, device, teacher)
+		require.NoError(t, err)
 		var ref uuid.UUID
 		require.NoError(t, pool.QueryRow(ctx, `SELECT panel_ref FROM devices WHERE id=$1`, device).Scan(&ref))
 		public := "dvc_" + strings.ReplaceAll(ref.String(), "-", "")
@@ -505,6 +507,17 @@ func TestDeviceOperationsMigratedSchemaProbe(t *testing.T) {
 			require.Equal(t, 200, response.Code, response.Body.String())
 			require.LessOrEqual(t, len(counter.queries), 12)
 			require.Zero(t, counter.execs)
+			var envelope struct {
+				Data struct {
+					Items  []deviceOperation `json:"items"`
+					Active []deviceOperation `json:"active"`
+					Next   string            `json:"next_cursor"`
+				} `json:"data"`
+			}
+			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &envelope))
+			require.Len(t, envelope.Data.Items, map[string]int{"20": 20, "50": 50}[limit])
+			require.NotEmpty(t, envelope.Data.Next)
+			require.NotEmpty(t, envelope.Data.Active, "pending sources must survive a full page of newer completed history")
 			t.Logf("status limit=%s handler data queries=%d, writes=%d (auth/reference projection excluded)", limit, len(counter.queries), counter.execs)
 		}
 		token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sub": teacher.String(), "ver": 0, "exp": time.Now().Add(time.Minute).Unix()}).SignedString([]byte(jwtSecret()))
@@ -569,6 +582,47 @@ func TestDeviceOperationsMigratedSchemaProbe(t *testing.T) {
 		t.Fatal("committed operation identity was not delivered")
 	})
 
+	t.Run("legacy metadata discovery transfer and device deletion", func(t *testing.T) {
+		target, newOwner := uuid.New(), uuid.New()
+		_, err := pool.Exec(ctx, `INSERT INTO users(id,password_hash,role) VALUES($1,'fixture','teacher')`, newOwner)
+		require.NoError(t, err)
+		pupil := uuid.New()
+		_, err = pool.Exec(ctx, `INSERT INTO users(id,password_hash,role,created_by) VALUES($1,'fixture','student',$2)`, pupil, teacher)
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, `INSERT INTO devices(id,student_id,udid,platform) VALUES($1,$2,$3,'android')`, target, pupil, "legacy-"+target.String())
+		require.NoError(t, err)
+		op := operationIDFrom(t, call("POST", "/devices/"+target.String()+"/screen-time/requests", uuid.NewString(), teacher))
+		var source uuid.UUID
+		require.NoError(t, pool.QueryRow(ctx, `SELECT screen_time_id FROM device_operations WHERE operation_id=$1`, op).Scan(&source))
+		_, err = pool.Exec(ctx, `DELETE FROM device_operations WHERE operation_id=$1`, op)
+		require.NoError(t, err)
+		// Execute the exact migration discovery section over source records with no
+		// metadata. All domain tables came from the real production migration chain.
+		sql, err := os.ReadFile("../db/device_operations.sql")
+		require.NoError(t, err)
+		discovery := strings.Split(strings.Split(string(sql), "-- Metadata-only discovery.")[1], "-- PostgreSQL delivers NOTIFY")[0]
+		discovery = discovery[strings.Index(discovery, "INSERT INTO device_operations"):]
+		_, err = pool.Exec(ctx, discovery)
+		require.NoError(t, err)
+		require.NoError(t, pool.QueryRow(ctx, `SELECT operation_id FROM device_operations WHERE screen_time_id=$1`, source).Scan(&op))
+		_, err = pool.Exec(ctx, discovery)
+		require.NoError(t, err)
+		var repeated string
+		require.NoError(t, pool.QueryRow(ctx, `SELECT operation_id FROM device_operations WHERE screen_time_id=$1`, source).Scan(&repeated))
+		require.Equal(t, op, repeated)
+		var sources int
+		require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM screen_time_requests WHERE device_id=$1`, target).Scan(&sources))
+		require.Equal(t, 1, sources)
+		_, err = pool.Exec(ctx, `UPDATE users SET created_by=$2 WHERE id=$1`, pupil, newOwner)
+		require.NoError(t, err)
+		require.Equal(t, 404, call("GET", "/operations/"+op, "", teacher).Code)
+		require.Equal(t, 200, call("GET", "/operations/"+op, "", newOwner).Code)
+		_, err = pool.Exec(ctx, `DELETE FROM devices WHERE id=$1`, target)
+		require.NoError(t, err)
+		require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM device_operations WHERE operation_id=$1`, op).Scan(&sources))
+		require.Zero(t, sources)
+		require.Equal(t, 404, call("GET", "/operations/"+op, "", newOwner).Code)
+	})
 	measureRealtimePostgres(t, pool)
 	t.Logf("production-chain operations probe: acceptance, receipt replay, status, ownership, version, source retention; %s", time.Now().UTC().Format(time.RFC3339))
 }

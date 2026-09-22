@@ -83,7 +83,7 @@ BEGIN
   INSERT INTO device_operations(device_id,kind,screen_time_id,vpn_recovery_id,dns_retry_id,mdm_command_id,enrollment_generation,enrolled_at,accepted_at,updated_at)
   SELECT NEW.device_id,family,
    CASE WHEN family='screen_time' THEN source_id END,CASE WHEN family='vpn_recovery' THEN source_id END,CASE WHEN family='dns_retry' THEN source_id END,
-   CASE WHEN TG_TABLE_NAME='mdm_commands' THEN source_id END,d.ios_enrollment_generation,d.enrolled_at,accepted,accepted
+   CASE WHEN TG_TABLE_NAME='mdm_commands' THEN source_id END,COALESCE((to_jsonb(NEW)->>'profile_generation')::uuid,d.ios_enrollment_generation),CASE WHEN accepted>=d.enrolled_at THEN d.enrolled_at END,accepted,accepted
   FROM devices d WHERE d.id=NEW.device_id ON CONFLICT DO NOTHING;
  ELSIF TG_TABLE_NAME='mdm_commands' THEN
   IF (NEW.state,NEW.completed_at,NEW.acknowledged_at,NEW.profile_processed_at) IS DISTINCT FROM (OLD.state,OLD.completed_at,OLD.acknowledged_at,OLD.profile_processed_at) THEN
