@@ -4,7 +4,7 @@ import {mount, type VueWrapper} from '@vue/test-utils'
 import {createI18n} from 'vue-i18n'
 import DeviceDetailView from './DeviceDetailView.vue'
 import en from '../i18n/locales/en.json'
-import {currentResourceKey} from '../composables/useRefreshResource'
+import {newRecoveryHint, submissionStorageKey, writeRecoveryHint} from '../composables/operationRecoveryHints'
 
 const api = vi.hoisted(() => ({get: vi.fn(), post: vi.fn()}))
 const toast = vi.hoisted(() => ({add: vi.fn()}))
@@ -85,6 +85,7 @@ async function settle(ms = 0): Promise<void> {
 
 beforeEach(() => {
   sessionStorage.clear()
+  localStorage.setItem('token', `fixture.${btoa(JSON.stringify({sub: '11111111-1111-4111-8111-111111111111', ver: 0}))}.fixture`)
   Object.defineProperty(document, 'hidden', {value: false, configurable: true})
   vi.useFakeTimers()
   vi.resetAllMocks()
@@ -453,8 +454,7 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
 })
 
 it('reload resolves an ambiguous inventory acceptance without another POST', async () => {
-  const storage = `vidi-operation:${JSON.stringify(currentResourceKey('ios_inventory', 'device-1'))}`
-  sessionStorage.setItem(storage, JSON.stringify({client_request_id: '11111111-1111-4111-8111-111111111111'}))
+  writeRecoveryHint(submissionStorageKey('device-1', 'ios_inventory'), newRecoveryHint('11111111-1111-4111-8111-111111111111'))
   operation = {protocol_version: 1, operation_id: OP_ID, kind: 'ios_inventory', device_id: 'device-1', version: 1, state: 'waiting_for_device', terminal: false, evidence: 'none', accepted_at: new Date().toISOString(), updated_at: new Date().toISOString(), expires_at: null}
   const original = api.get.getMockImplementation()!
   api.get.mockImplementation((url: string, options?: any) => url === '/teacher/operations/lookup'
@@ -468,7 +468,7 @@ it('reload resolves an ambiguous inventory acceptance without another POST', asy
 })
 
 it('a missing receipt after reload remains unconfirmed and never silently resubmits', async () => {
-  sessionStorage.setItem(`vidi-operation:${JSON.stringify(currentResourceKey('ios_inventory', 'device-1'))}`, JSON.stringify({client_request_id: '11111111-1111-4111-8111-111111111111'}))
+  writeRecoveryHint(submissionStorageKey('device-1', 'ios_inventory'), newRecoveryHint('11111111-1111-4111-8111-111111111111'))
   const original = api.get.getMockImplementation()!
   api.get.mockImplementation((url: string, options?: any) => url === '/teacher/operations/lookup'
     ? Promise.resolve({data: {data: {confirmed: false}}}) : original(url, options))

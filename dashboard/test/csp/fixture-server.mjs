@@ -93,11 +93,18 @@ function apiHandler(req, res) {
     }
 
     if (url.pathname === '/api/auth/me') {
-      if (req.headers.authorization !== `Bearer ${operation?.token ?? 'test-access-token'}`) {
-        return writeJson(res, 401, {detail: 'unauthorized'})
-      }
+      // Only these test-owned credentials stand in for Admin authentication.
+      // Real Core still authenticates every operation/socket request itself.
+      const identities = operation ? [
+        {token: operation.token, id: operation.teacher, role: 'teacher'},
+        {token: operation.rotatedToken, id: operation.teacher, role: 'teacher'},
+        {token: operation.otherToken, id: operation.otherTeacher, role: 'teacher'},
+        {token: operation.developerToken, id: operation.developer, role: 'dev'},
+      ] : [{token: 'test-access-token', id: 'teacher-1', role: 'teacher'}]
+      const identity = identities.find(item => req.headers.authorization === `Bearer ${item.token}`)
+      if (!identity) return writeJson(res, 401, {detail: 'unauthorized'})
       return writeJson(res, 200, {
-        data: {id: operation?.teacher ?? 'teacher-1', name: 'Test', surname: 'Teacher', role: 'teacher', is_active: true},
+        data: {id: identity.id, name: 'Test', surname: 'Teacher', role: identity.role, is_active: true},
       })
     }
 

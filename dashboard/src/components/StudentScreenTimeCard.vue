@@ -322,7 +322,10 @@ function bindAggregate() {
       if (!data) throw new Error('malformed overview summary')
       return {data, observedCollection}
     },
-    recoverWhen: () => usageRefreshing.value || summary.value === null,
+    // Aggregate collection has its own bounded read budget and no slow domain
+    // monitoring. Keep that policy explicit now that read recovery is separate
+    // from the coordinator's fast observation deadline.
+    recoverWhen: () => monotonicNow() < observationDeadline && (usageRefreshing.value || summary.value === null),
     // A zero observed before acceptance commits cannot settle collection.
     pending: value => !value.observedCollection || value.data.pending_requests > 0 || isPreviousPeriodResponse(value.data),
   })

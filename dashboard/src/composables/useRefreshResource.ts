@@ -1,3 +1,4 @@
+import {clearRecoveryHints} from './operationRecoveryHints'
 import {computed, onScopeDispose, readonly, ref, shallowRef, watch, type Ref} from 'vue'
 
 export interface ResourceKey {
@@ -37,9 +38,9 @@ const resources = new Map<string, Resource<unknown>>()
 const hidden = () => typeof document !== 'undefined' && document.hidden
 const now = () => performance.now()
 let ownership = 0
-export function invalidateRefreshScope() {
+export function invalidateRefreshScope(preserveRecoveryHints = false) {
   ownership++
-  if (typeof sessionStorage !== 'undefined') for (const key of Object.keys(sessionStorage)) if (key.startsWith('vidi-operation:')) sessionStorage.removeItem(key)
+  clearRecoveryHints(preserveRecoveryHints)
   for (const resource of resources.values()) resource.invalidate()
   resources.clear()
 }
@@ -113,8 +114,7 @@ function createResource<T>(options: RefreshOptions<T>, remove: () => void): Reso
   let expiry: ReturnType<typeof setTimeout> | undefined
   const delays = [5000, 10000, 20000, 30000]
   function recovering() {
-    return (options.recoverWhen?.() ?? true) && error.value !== null && retry <= delays.length && now() < recoveryDeadline &&
-      (!observed || now() < deadline)
+    return (options.recoverWhen?.() ?? true) && error.value !== null && retry <= delays.length && now() < recoveryDeadline
   }
   function stopObservation() {
     observing.value = false
@@ -204,7 +204,7 @@ function createResource<T>(options: RefreshOptions<T>, remove: () => void): Reso
         loading.value = false; controller = null; settled.value++; expire()
         if (trailing || dirty) refresh()
         else if (error.value !== null) {
-          if (recovering() && notBefore < recoveryDeadline && (!observed || notBefore < deadline)) schedule(notBefore - now())
+          if (recovering() && notBefore < recoveryDeadline) schedule(notBefore - now())
         }
         else if (observing.value) schedule(Math.min(5000, Math.max(1, deadline - now())))
         else if (options.passiveMs && (!options.pending || snapshot.value !== null && options.pending(snapshot.value))) schedule(options.passiveMs)

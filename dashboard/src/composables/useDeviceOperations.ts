@@ -3,6 +3,7 @@ import api from '../api'
 import {useWsStore} from '../stores/ws'
 import {currentResourceKey, useScopedRefreshResource} from './useRefreshResource'
 import {responseTimeAnchor} from './useServerBoundaryClock'
+import {newRecoveryHint, readRecoveryHint, recoveryHintEpoch, removeRecoveryHint, submissionStorageKey, writeRecoveryHint} from './operationRecoveryHints'
 
 export interface DeviceOperation {
   protocol_version: 1
@@ -22,21 +23,37 @@ export interface DeviceOperation {
 }
 const kinds = new Set(['screen_time', 'vpn_recovery', 'dns_retry', 'ios_inventory', 'ios_status', 'ios_profile_repair', 'lock'])
 const states = new Set(['accepted', 'queued', 'waiting_for_device', 'device_received', 'verifying', 'verified', 'failed', 'rejected', 'unsupported', 'expired', 'superseded', 'cancelled', 'partial', 'responded_without_verification'])
-const submissionStorageKey = (device: string, kind: DeviceOperation['kind']) => `vidi-operation:${JSON.stringify(currentResourceKey(kind, device))}`
-
+// Persistent hints use a stable authorization namespace; in-flight work also
+// checks the ephemeral ownership generation so a transfer fences late results.
+function submissionContext(device: string, kind: DeviceOperation['kind']) {
+  const storageKey = submissionStorageKey(device, kind)
+  const identity = JSON.stringify(currentResourceKey(kind, device))
+  const epoch = recoveryHintEpoch()
+  return {storageKey, current: () => epoch === recoveryHintEpoch() && identity === JSON.stringify(currentResourceKey(kind, device))}
+}
+function acceptedLookup(lookup: any, device: string, kind: DeviceOperation['kind']) {
+  if (lookup?.data?.data?.confirmed !== true) throw new Error('Operation acceptance remains unconfirmed')
+  const receipt = lookup.data.data
+  if (receipt.operation === null && receipt.kind === kind && receipt.result_code === 'no_change') {
+    return {data: {data: null, meta: {operation: null, server_time: lookup.data.meta?.server_time}}}
+  }
+  const operation = validateOperation(receipt.operation, device)
+  if (operation.kind !== kind) throw new Error('Operation scope mismatch')
+  return {data: {data: null, meta: {operation, server_time: lookup.data.meta?.server_time}}}
+}
 /** A reload must resolve an ambiguous prior acceptance before refresh-on-open. */
 export async function recoverDeviceOperationSubmission(device: string, kind: DeviceOperation['kind']) {
-  const storageKey = submissionStorageKey(device, kind)
-  let hint: {client_request_id?: string; operation_id?: string} | null = null
-  try {hint = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null')} catch {return null}
-  if (!hint || hint.operation_id || !/^[0-9a-f-]{36}$/.test(hint.client_request_id ?? '')) return null
+  const context = submissionContext(device, kind)
+  const hint = readRecoveryHint(context.storageKey)
+  if (!hint || hint.operation_id) return null
   if (document.hidden) throw new Error('Acceptance recovery deferred')
   const lookup = await api.get('/teacher/operations/lookup', {params: {client_request_id: hint.client_request_id}})
-  if (storageKey !== submissionStorageKey(device, kind) || lookup.data?.data?.confirmed !== true) throw new Error('Operation acceptance remains unconfirmed')
-  const operation = validateOperation(lookup.data.data.operation, device)
-  if (operation.kind !== kind) throw new Error('Operation scope mismatch')
-  try {sessionStorage.setItem(storageKey, JSON.stringify({...hint, operation_id: operation.operation_id}))} catch {}
-  return {data: {data: null, meta: {operation, server_time: lookup.data.meta?.server_time}}}
+  if (!context.current()) throw new Error('Operation identity changed')
+  const response = acceptedLookup(lookup, device, kind)
+  const operation = response.data.meta.operation
+  if (operation) writeRecoveryHint(context.storageKey, {...hint, operation_id: operation.operation_id})
+  else removeRecoveryHint(context.storageKey)
+  return response
 }
 export function validateOperation(value: unknown, device: string): DeviceOperation {
   const o = value as DeviceOperation
@@ -64,7 +81,10 @@ export function useDeviceOperations(target: MaybeRefOrGetter<string>) {
       previous = operations
       return {operations: [...operations.values()], ...responseTimeAnchor(response)}
     },
-    pending: page => page.operations.some(operation => !operation.terminal),
+    // Server expiry bounds healthy monitoring, not the independent read-error
+    // budget. A scheduled boundary read may reconcile expiry without inventing
+    // a terminal result locally; no-expiry desired state keeps slow monitoring.
+    pending: page => page.operations.some(operation => !operation.terminal && (!operation.expires_at || Date.parse(operation.expires_at) > page.serverTime + Math.max(0, performance.now() - page.receivedAt))),
     observationIDs: page => page.operations.filter(operation => !operation.terminal).map(operation => operation.operation_id),
     observationMs: page => Math.max(0, ...page.operations.filter(o => !o.terminal).map(o => o.expires_at ? Date.parse(o.expires_at) - page.serverTime : 60_000)),
     passiveMs: 30_000,
@@ -83,38 +103,27 @@ export function useDeviceOperations(target: MaybeRefOrGetter<string>) {
 /** A new key belongs to one explicit action. Recovery only performs GETs. */
 export async function submitDeviceOperation(device: string, kind: DeviceOperation['kind'], path: string, body?: unknown) {
   const key = crypto.randomUUID()
-  const storageKey = submissionStorageKey(device, kind)
-  const sameIdentity = () => storageKey === submissionStorageKey(device, kind)
+  const context = submissionContext(device, kind)
+  const hint = newRecoveryHint(key)
   const remember = (id?: string) => {
-    if (!sameIdentity()) return
-    try {
-      const keys = Object.keys(sessionStorage).filter(key => key.startsWith('vidi-operation:'))
-      for (const old of keys.slice(0, Math.max(0, keys.length - 63))) sessionStorage.removeItem(old)
-      sessionStorage.setItem(storageKey, JSON.stringify({client_request_id: key, ...(id ? {operation_id: id} : {})}))
-    } catch { /* In-memory status recovery still works when browser storage is unavailable. */ }
+    if (context.current()) writeRecoveryHint(context.storageKey, {...hint, ...(id ? {operation_id: id} : {})})
   }
   remember()
   try {
     const response = await api.post(path, body, {headers: {'Idempotency-Key': key}})
-    if (!sameIdentity()) throw new Error('Operation identity changed')
+    if (!context.current()) throw new Error('Operation identity changed')
     const id = response.data?.meta?.operation?.operation_id
     if (typeof id !== 'string' || !/^op_[0-9a-f]{32}$/.test(id)) throw new Error('Operation acceptance unconfirmed')
     remember(id)
     return response
   } catch (cause) {
-    if (!sameIdentity()) throw cause
+    if (!context.current()) throw cause
     // A successful status read must not erase uncertainty about this POST.
     const lookup = await api.get('/teacher/operations/lookup', {params: {client_request_id: key}}).catch(() => null)
-    if (sameIdentity() && lookup?.data?.data?.confirmed === true) {
-      if (lookup.data.data.operation === null && lookup.data.data.kind === kind && lookup.data.data.result_code === 'no_change') {
-        try {sessionStorage.removeItem(storageKey)} catch {}
-        return {data: {data: null, meta: {operation: null, server_time: lookup.data.meta?.server_time}}}
-      }
-      const operation = validateOperation(lookup.data.data.operation, device)
-      if (operation.kind !== kind) throw cause
-      remember(operation.operation_id)
-      return {data: {data: null, meta: {operation, server_time: lookup.data.meta?.server_time}}}
-    }
-    throw cause
+    if (!context.current() || lookup?.data?.data?.confirmed !== true) throw cause
+    const response = acceptedLookup(lookup, device, kind)
+    if (response.data.meta.operation) remember(response.data.meta.operation.operation_id)
+    else removeRecoveryHint(context.storageKey)
+    return response
   }
 }

@@ -72,6 +72,7 @@ watch(
   ([token, recovery]) => {
     if (recovery) wsStore.disconnect()
     else if (token) wsStore.connect(token)
+    else wsStore.disconnect()
   },
   { immediate: true },
 )

@@ -41,7 +41,10 @@ func TestDeviceOperationsBrowserFixture(t *testing.T) {
 	t.Setenv("WS_ALLOWED_ORIGINS", "https://canonical.test,https://panel.test")
 	t.Setenv("CORS_ORIGINS", "https://canonical.test,https://panel.test")
 	teacher, student, device := uuid.New(), uuid.New(), uuid.New()
+	otherTeacher, developer := uuid.New(), uuid.New()
 	enrollment := "browser-fixture-" + device.String()
+	_, err = pool.Exec(ctx, `INSERT INTO users(id,password_hash,role,name) VALUES($1,'fixture','teacher','Other Test'),($2,'fixture','dev','Developer Test')`, otherTeacher, developer)
+	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `INSERT INTO users(id,password_hash,role,name) VALUES($1,'fixture','teacher','Test')`, teacher)
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `INSERT INTO users(id,password_hash,role,name,created_by) VALUES($1,'fixture','student','Browser Student',$2)`, student, teacher)
@@ -51,9 +54,17 @@ func TestDeviceOperationsBrowserFixture(t *testing.T) {
 	require.NoError(t, replaceInstalledApps(ctx, device, []reportedApp{{Identifier: "test.cached", Name: "Cached Fixture App", Version: "1"}}))
 	var ref uuid.UUID
 	require.NoError(t, pool.QueryRow(ctx, `SELECT panel_ref FROM devices WHERE id=$1`, device).Scan(&ref))
-	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sub": teacher.String(), "ver": 0, "exp": time.Now().Add(time.Hour).Unix()}).SignedString([]byte(jwtSecret()))
-	require.NoError(t, err)
-	fixture, _ := json.Marshal(map[string]string{"device": "dvc_" + strings.ReplaceAll(ref.String(), "-", ""), "teacher": teacher.String(), "token": token})
+	signToken := func(actor uuid.UUID, version int, lifetime time.Duration) string {
+		token, signErr := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sub": actor.String(), "ver": version, "exp": time.Now().Add(lifetime).Unix()}).SignedString([]byte(jwtSecret()))
+		require.NoError(t, signErr)
+		return token
+	}
+	fixture, _ := json.Marshal(map[string]string{
+		"device": "dvc_" + strings.ReplaceAll(ref.String(), "-", ""), "teacher": teacher.String(),
+		"token": signToken(teacher, 0, time.Hour), "rotatedToken": signToken(teacher, 0, 2*time.Hour),
+		"otherToken": signToken(otherTeacher, 0, time.Hour), "developerToken": signToken(developer, 0, time.Hour),
+		"otherTeacher": otherTeacher.String(), "developer": developer.String(), "staleToken": signToken(teacher, 1, time.Hour),
+	})
 	// Local fixture credentials stay in the test-owned mount, never stdout/logs.
 	require.NoError(t, os.WriteFile(filepath.Join(state, "operations.json"), fixture, 0600))
 	GlobalHub = NewHub()

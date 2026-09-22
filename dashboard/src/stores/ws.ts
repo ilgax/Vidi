@@ -2,6 +2,7 @@ import {defineStore} from 'pinia'
 import {onScopeDispose, ref} from 'vue'
 import {vidiWsUrl} from '../vidiOrigin'
 import {invalidateRefreshScope} from '../composables/useRefreshResource'
+import {retainRecoveryIdentity} from '../composables/operationRecoveryHints'
 import {storedTeacherImpersonationId} from '../impersonation'
 
 type MessageHandler = (data: unknown) => void
@@ -156,11 +157,18 @@ export const useWsStore = defineStore('ws', () => {
   function connect(token: string) {
     const teacher = storedTeacherImpersonationId()
     if (currentToken === token && currentTeacher === teacher && ws && ws.readyState < 2) return
+    const coldStart = currentToken === null
     const changed = currentTeacher !== teacher || sessionIdentity(currentToken) !== sessionIdentity(token)
     if (changed && currentToken !== null) references.clear()
     ++epoch; clearTimers(); ws?.close(); ws = null
     currentToken = token; currentTeacher = teacher; reconnectDelay = 3000
-    if (changed) { invalidateRefreshScope(); pendingCount.value = 0; emit('scope_changed', {}) }
+    if (changed) {
+      // A new document has no in-memory resources, but may have an unresolved
+      // same-session acceptance. Its stable context is checked before recovery.
+      invalidateRefreshScope(coldStart)
+      retainRecoveryIdentity(token, teacher)
+      pendingCount.value = 0; emit('scope_changed', {})
+    }
     openSocket(token, teacher)
   }
   function on(type: string, handler: MessageHandler, scope: ResourceScope = {authorized: true}): void {

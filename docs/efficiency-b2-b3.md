@@ -6,7 +6,9 @@ are closed. No deployment or physical-device validation has been performed.
 
 Original base: `f8a3ff6a455cad56b01697a76cb35809a642da2b`.
 Continuation started at `816a3db963f9005e9d5fd5ed1faaa14c22cf6e0a`.
-Both remote refs were fetched again on 2026-09-22 and remained at those SHAs.
+The R2 correction pass fetched both refs on 2026-09-22: feature head
+`b4d4bfe00c369e901cb44af4af34d53ea1379869`, with master still at the original base.
+No later feature commits were present.
 Work is isolated from the original checkout and its unrelated files.
 
 ## Traceability and source inventory
@@ -95,12 +97,16 @@ without indefinite debounce. Scope changes abort/fence reads and final disposal
 removes timers/listeners. Initially hidden consumers do not start reads.
 
 Initial read recovery does not require an earlier snapshot: four retries at
-5/10/20/30 seconds within a 90-second read budget, respecting Retry-After and any
-original observation deadline. Authorization failures clear state and stop work.
+5/10/20/30 seconds within a 90-second read budget, respecting Retry-After even
+for manual reads. This recovery budget is independent of expired fast observation;
+passive scheduling cannot reset exhausted error recovery. Overview explicitly
+retains its own collection-observation recovery limit. Authorization failures clear state and stop work.
 Transient errors retain a dated authorized snapshot. Read warnings, mutation
 uncertainty and device outcomes are separate. A successful GET cannot confirm a
 lost POST. Status observation is five seconds for a bounded foreground session,
-then visible-only 30 seconds for still-pending work without a domain expiry.
+then visible-only 30 seconds for still-pending work. An authenticated expiry bounds
+healthy monitoring; a final bounded read may reconcile an elapsed boundary without
+manufacturing a terminal failure. Persistent desired state has no synthetic expiry.
 A newly accepted identity may start its own session; an old expired session is not
 restarted by reconnect or a late read. Expiry has its own monotonic timer.
 
@@ -201,13 +207,28 @@ A repair deferred by Relay's existing observation freshness gate retains its
 legacy HTTP 200 no-op response; it never attaches an old failed command as newly
 accepted work. Matching keyed replays return the same no-change receipt.
 
-Minimal session hints contain only action/operation IDs, keyed by identity and
-bounded to 64; logout/scope change clears them. An ambiguous inventory acceptance
+Version-2 session hints contain only action/operation IDs and creation/expiry times,
+with 24-hour retention and a 64-entry limit. Keys bind actor UUID, authentication
+version, effective teacher/self context, public target and family; neither JWTs
+nor the ephemeral ownership counter are persisted. Cold startup keeps matching
+hints while invalidating memory caches. Token rotation preserves the same context;
+logout, account/impersonation/version changes and ownership invalidation clear
+hints and fence late results. Invalid/obsolete storage is discarded safely. An ambiguous inventory acceptance
 is looked up on reload before any refresh-on-open submission. Missing/expired
 receipt does not silently resubmit that intent; an explicit new action is needed.
 A committed revision is fetched once across mounted consumers, including empty
 inventory; download errors retry reads, never a scan. Navigation or browser timeout
-ends observation, not accepted work.
+ends observation, not accepted work. A recovered terminal inventory receipt is
+consumed as the prior action; it suppresses that visit's automatic resubmission.
+Ordinary visits and explicit refresh retain their existing behavior.
+
+Shared operation copy is selected by kind, state, result code and evidence.
+Server-only iOS lock clearing explicitly cannot remotely unlock the iPad; OS lock
+acknowledgement and Android applied-revision reports do not assert physical lock
+verification. DNS `still_degraded` remains unsuccessful protection, and profile
+acknowledgement awaits observed evidence. Unknown evidence has neutral copy.
+English and Turkish use the same tested presentation mapping; current protection
+health remains separate from historical operation progress.
 
 ## Validation and remaining gates
 

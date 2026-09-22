@@ -1208,8 +1208,11 @@ async function startIOSAppsRefresh(options: {silent?: boolean} = {}): Promise<bo
     const recovered = options.silent ? await recoverDeviceOperationSubmission(id, 'ios_inventory') : null
     const response = recovered ?? await submitDeviceOperation(id, 'ios_inventory', `/teacher/devices/${encodeURIComponent(id)}/ios/apps/refresh`)
     if (viewDisposed) return false
-    inventoryOperationID.value = response.data.meta.operation!.operation_id
-    operations.fenceRead(); operations.observe(60_000)
+    const operation = response.data.meta.operation
+    inventoryOperationID.value = operation?.operation_id ?? null
+    operations.fenceRead()
+    if (operation?.terminal || !operation) inventoryObservation.stop()
+    else operations.observe(60_000)
     return true
   } catch {
     if (!viewDisposed) {

@@ -1,5 +1,55 @@
 # B2/B3 continuation validation
 
+## R2 correction pass (2026-09-22)
+
+Starting feature head: `b4d4bfe00c369e901cb44af4af34d53ea1379869`; freshly fetched
+master: `f8a3ff6a455cad56b01697a76cb35809a642da2b`. No intervening feature commits
+were present. This pass changes R2-01/02/03 only, preserving the existing server
+operation/schema/dispatch contracts. The final pushed SHA and inspected CI run
+are recorded in PR #55; older evidence below is historical, not proof for R2.
+
+| Finding | Correction | Runtime regression | Result |
+| --- | --- | --- | --- |
+| R2-01 | GET recovery no longer ends with fast observation. Four retries and 90-second budget remain bounded, with Retry-After and authoritative expiry respected. Overview retains its explicit prior budget. | Real mounted nested operation consumers: HTTP/malformed failure after ~90 seconds, completion available from 120 seconds, convergence by 240 seconds without events/actions/POSTs; exhaustion, persistent work, expiry, hidden return, authorization, sharing and disposal. | Focused tests pass; final command totals below. |
+| R2-02 | Stable actor/version/effective-context/target/family session hint, separate memory invalidation, 24-hour/64-entry bounds, scope fences and lookup before automatic inventory submission. | Actual built App + Core acceptance: lost POST response and first lookup, terminal result before real page.reload, original receipt recovered, no extra scan; canonical/alternate origins and both browsers. Store tests cover scope changes, missing/wrong receipts, malformed/unavailable storage and no-change receipts. | Final browser and command results below. |
+| R2-03 | Shared evidence-specific presentation with English/Turkish copy. | Mapping and mounted component fixtures distinguish server clearing, OS acknowledgement, Android reports, degraded DNS, unobserved profile repair and unknown evidence; timestamps/read errors retained. | 34 presentation/component tests pass. |
+
+The initial exact-source mounted reproduction failed both slow-monitor recovery
+cases and retry-budget exhaustion; the original shared component failed both
+localized server-only clearing cases. The initial Chromium reload reproduction
+submitted a different client request ID. Firefox initially stopped at the fixture
+notification prompt before reaching the assertion; that failure is not evidence
+of the application bug. The first corrected browser run passed all 42 cases.
+The expanded token-rotation fixture subsequently exposed its Admin stand-in
+accepting only the original test token; the stand-in now explicitly recognizes
+only its known synthetic rotated/other-actor credentials. Core still performs
+actual operation/socket authentication and authorization. No CSP bypass or
+production authentication change was introduced. Further fixture checks use the
+real `/account` route (the former `/settings` assertion redirected to Home), and
+space navigation/reconnect journeys to respect the unchanged production 10r/s,
+burst-20 limiter. A prior unpaced Firefox return received an availability error;
+that failed run is not counted as passed validation.
+
+R2 local validation (same implementation tree; exact pushed-head CI is recorded
+in PR #55):
+
+| Check | Exact command / result |
+| --- | --- |
+| Dashboard | `npm run build`: **97 files / 695 tests pass**, worker syntax, `vue-tsc -b`, Vite and built-CSP checks pass. All 63 overview lifecycle/calendar tests are retained. |
+| Core | `go test ./...`, `CGO_ENABLED=1 go test -race ./...`, `go vet ./...`: pass. |
+| Production-chain operations | `go test -c -race -tags=integration -o <probe> ./internal/api`, then `VIDI_TEST_POSTGRES_URL=<isolated> VIDI_TRANSFER_CORE_PROBE=<probe> python -m pytest tests/test_device_operations_migrated.py -q -s`: **1 pass**, with actual operation/inventory/socket subprocess probes and the complete migration chain. |
+| Existing PostgreSQL families | Same broad API/DB selectors documented below, including `WSSubscriptionsPostgres`, `OverviewScreenTimePostgres`, `MediaActivityPostgres`, ownership/transfer and migration families: pass. |
+| Admin | `python -m pytest tests/ -q --tb=short`: **530 pass**, four dependency deprecation warnings. `ruff check .`: pass; `mypy app/`: **70 files pass**. |
+| Browser | `PATH=/usr/local/go/bin:$PATH VIDI_TEST_PYTHON=/tmp/vidi-v2-venv/bin/python npm run test:csp -- --operations`: final result recorded in PR #55. |
+
+Local versions remain Go 1.26.5, Node 22.23.2/npm 10.9.8, Python 3.12.3;
+CI uses the repository-pinned toolchains. No workflow, selector, permission,
+concurrency, secret or production policy changes are part of this correction. Deployment and physical
+device verification remain unperformed.
+
+## Earlier combined-feature evidence
+
+
 This is local fixture evidence for PR #55, recorded on 2026-09-22. The continuation
 started at `816a3db963f9005e9d5fd5ed1faaa14c22cf6e0a`; the freshly fetched base remained
 `f8a3ff6a455cad56b01697a76cb35809a642da2b`. Implementation checkpoints are `6ad773f`,
@@ -8,7 +58,9 @@ profile-repair acceptance guard and test refinements. The exact pushed SHA and
 subsequent CI run/checkout/selector evidence belong in the PR description. A green
 base-controlled `pull_request_target` run alone is not proof of the new selectors.
 
-**Remaining gate at this checkpoint: exact-head CI execution and inspection.**
+**Historical checkpoint:** exact-head CI subsequently passed at `b4d4bfe` in
+[run 35741891282](https://github.com/ilgax/Vidi/actions/runs/35741891282), as recorded
+in PR #55. That run is baseline evidence only for this correction pass.
 Deployment and physical Android/iOS verification have not occurred. OS responses
 are local fixtures; no physical lock/tunnel behavior is inferred from them.
 

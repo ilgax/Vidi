@@ -4,7 +4,56 @@ import {clearRequests, cspViolations, requests, setControl, state, submitPasswor
 
 test.describe('real Core operations behind the rendered production policy', () => {
   test.skip(!state.operations, 'run the existing harness with --operations')
+  // Keep the rendered 10r/s, burst-20 policy intact between fixture journeys.
+  test.beforeEach(async ({page}) => {await page.waitForTimeout(2500)})
   for (const origin of [state.canonical, state.panel]) {
+    test(`recovers ambiguous completed inventory across a real reload from ${origin}`, async ({page}) => {
+      const fixture = JSON.parse(readFileSync(`${state.stateDir}/operations.json`, 'utf8')) as {device: string; token: string; rotatedToken: string}
+      setControl({operations: 'on'}); clearRequests()
+      await page.addInitScript(() => {localStorage.setItem('locale', 'en'); Object.defineProperty(window.Notification, 'permission', {configurable: true, get: () => 'denied'}); Object.defineProperty(window.Notification, 'requestPermission', {configurable: true, value: async () => 'denied'})})
+      await submitPasswordLogin(page, origin); await waitForDashboard(page, origin)
+      await page.waitForTimeout(2500)
+      const refreshPath = `/api/teacher/devices/${fixture.device}/ios/apps/refresh`
+      let operationID = '', requestID = '', submissions = 0, lookupFailed = false
+      const lookups: string[] = []
+      await page.route(`**${refreshPath}`, async route => {
+        submissions++; requestID ||= route.request().headers()['idempotency-key']!
+        const response = await route.fetch() // Actual Core acceptance commits first.
+        operationID = (await response.json()).meta.operation.operation_id
+        await route.abort('failed') // Lose only the response, not the accepted work.
+      })
+      await page.route('**/api/teacher/operations/lookup?*', async route => {
+        lookups.push(new URL(route.request().url()).searchParams.get('client_request_id')!)
+        if (!lookupFailed) {lookupFailed = true; await route.abort('failed')} else await route.continue()
+      })
+      await page.goto(`${origin}/devices/${fixture.device}`)
+      await expect.poll(() => lookupFailed).toBe(true)
+      const hints = () => page.evaluate(() => Object.entries(sessionStorage).filter(([key]) => key.startsWith('vidi-operation:')).map(([,value]) => JSON.parse(value)))
+      await expect.poll(async () => (await hints()).some(h => h.client_request_id === requestID && !h.operation_id)).toBe(true)
+      await page.waitForTimeout(2500) // Drain the production proxy burst before reconnect/reload.
+      // Normal authenticated rotation changes token bytes, not the receipt owner.
+      await page.evaluate(token => window.dispatchEvent(new CustomEvent('vidi:token-refreshed', {detail: token})), fixture.rotatedToken)
+      await expect.poll(async () => (await hints()).some(h => h.client_request_id === requestID && !h.operation_id)).toBe(true)
+      await page.waitForTimeout(2500)
+      // Pause the actual reload until the original operation is already terminal.
+      // Pending-command deduplication therefore cannot hide a second submission.
+      await page.route(`${origin}/devices/${fixture.device}`, async route => {
+        setControl({operations: 'on', inventory: 'complete'})
+        await expect.poll(async () => {
+          const response = await page.request.get(`${state.canonical}/api/teacher/operations/${operationID}`, {headers: {Authorization: `Bearer ${fixture.token}`}})
+          return response.ok() && (await response.json()).data.terminal
+        }, {intervals: [1000]}).toBe(true)
+        await route.continue()
+      })
+      await page.reload()
+      await expect.poll(() => lookups.length).toBe(2)
+      expect(lookups).toEqual([requestID, requestID])
+      await expect(page.getByText('The device reported an empty visible-app list.', {exact: true})).toBeVisible()
+      await expect(page.getByRole('status').filter({hasText: 'Result verified'}).first()).toBeVisible()
+      await page.waitForTimeout(1200)
+      expect(submissions).toBe(1)
+      expect(requests().filter(r => r.method === 'POST' && r.path === refreshPath)).toHaveLength(1)
+    })
     test(`authenticated v2 inventory workflow from ${origin}`, async ({page}) => {
       const fixture = JSON.parse(readFileSync(`${state.stateDir}/operations.json`, 'utf8')) as {device: string}
       setControl({operations: 'on'})
@@ -57,8 +106,58 @@ test.describe('real Core operations behind the rendered production policy', () =
       expect(requests().filter(r => r.method === 'POST' && r.path === refreshPath)).toHaveLength(1)
       expect(requests().filter(r => r.method === 'GET' && r.path === appsPath)).toHaveLength(2)
       expect((await cspViolations(page)).filter(v => v.violatedDirective.startsWith('connect-src'))).toEqual([])
-      await page.goto(`${origin}/settings`)
+      await page.goto(`${origin}/account`)
+      await expect(page).toHaveURL(`${origin}/account`)
       await expect.poll(() => sent.filter(frame => frame.type === 'subscriptions_set').at(-1)?.subscriptions?.some((s: any) => s.topic === 'dns_log')).toBe(false)
     })
   }
+  for (const change of ['actor', 'impersonation', 'authentication-version'] as const) {
+    test(`does not reuse unresolved acceptance after ${change} changes`, async ({page}) => {
+      const fixture = JSON.parse(readFileSync(`${state.stateDir}/operations.json`, 'utf8')) as Record<string, string>
+      setControl({operations: 'on'}); clearRequests()
+      await page.addInitScript(() => {
+        localStorage.setItem('locale', 'en')
+        Object.defineProperty(window.Notification, 'permission', {configurable: true, get: () => 'denied'})
+        Object.defineProperty(window.Notification, 'requestPermission', {configurable: true, value: async () => 'denied'})
+      })
+      await submitPasswordLogin(page, state.canonical); await waitForDashboard(page, state.canonical)
+      await page.waitForTimeout(2500)
+      if (change === 'impersonation') await page.evaluate(({token, teacher}) => {
+        localStorage.setItem('token', token)
+        localStorage.setItem('impersonate_id', teacher)
+        localStorage.setItem('impersonate_user', JSON.stringify({id: teacher, role: 'teacher'}))
+      }, {token: fixture.developerToken!, teacher: fixture.teacher!})
+      let requestID = '', lookups = 0, posts = 0
+      const refreshPath = `/api/teacher/devices/${fixture.device}/ios/apps/refresh`
+      await page.route(`**${refreshPath}`, async route => {
+        posts++; requestID ||= route.request().headers()['idempotency-key']!
+        await route.fetch(); await route.abort('failed')
+      })
+      await page.route('**/api/teacher/operations/lookup?*', async route => {lookups++; await route.abort('failed')})
+      await page.goto(`${state.canonical}/devices/${fixture.device}`)
+      await expect.poll(() => lookups).toBe(1)
+      await expect.poll(() => page.evaluate(() => Object.keys(sessionStorage).filter(k => k.startsWith('vidi-operation:')).length)).toBe(1)
+      await page.waitForTimeout(2500)
+      const nextToken = change === 'actor' ? fixture.otherToken! : change === 'impersonation' ? fixture.developerToken! : fixture.staleToken!
+      const headers: Record<string, string> = {Authorization: `Bearer ${nextToken}`}
+      if (change === 'impersonation') headers['X-Impersonate'] = fixture.otherTeacher!
+      // The browser hint cannot authorize lookup across either actor/context.
+      const foreign = await page.request.get(`${state.canonical}/api/teacher/operations/lookup?client_request_id=${requestID}`, {headers})
+      if (foreign.ok()) expect((await foreign.json()).data.confirmed).toBe(false)
+      else expect([401, 403, 404]).toContain(foreign.status())
+      await page.evaluate(({token, teacher}) => {
+        localStorage.setItem('token', token)
+        if (teacher) {
+          localStorage.setItem('impersonate_id', teacher)
+          localStorage.setItem('impersonate_user', JSON.stringify({id: teacher, role: 'teacher'}))
+        }
+      }, {token: nextToken, teacher: change === 'impersonation' ? fixture.otherTeacher! : null})
+      await page.reload()
+      if (change === 'authentication-version') await expect(page).toHaveURL(`${state.canonical}/login`)
+      await expect.poll(() => page.evaluate(() => Object.keys(sessionStorage).filter(k => k.startsWith('vidi-operation:')).length)).toBe(0)
+      await page.waitForTimeout(1200)
+      expect(lookups).toBe(1); expect(posts).toBe(1)
+    })
+  }
+
 })
