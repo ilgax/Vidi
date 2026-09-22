@@ -132,3 +132,71 @@ operation progress UI, and associated schema/API/gateway changes are outstanding
 The full requested privacy/lifecycle/browser failure matrix and 10/100/500-device
 before/after measurements are also outstanding. No efficiency numbers or physical
 outcomes should be inferred from passing targeted tests.
+
+## Validation record (2026-09-22)
+
+Last implementation commit: `eb236e62cfea5d309ce97711f2c26f321b8ccd77`.
+Upstream was fetched again before handoff and remained
+`f8a3ff6a455cad56b01697a76cb35809a642da2b`. Work used an isolated worktree;
+the original checkout's untracked file was not touched. No agents edited shared
+files, and no production resources were used.
+
+Environment: Linux amd64; Go 1.26.5; Node 22.23.2; npm 10.9.8;
+Python 3.12.3; isolated PostgreSQL 16 Alpine. Dashboard dependencies were reused
+from the existing local install; no broad dependency upgrade was made.
+
+| Command / scope | Observed result | Limits |
+| --- | --- | --- |
+| `cd dashboard && npm run build` | 90 test files, 604 tests passed; vue-tsc, Vite, worker syntax and built CSP checks passed | Final recovery-panel tests use mounted Vue components; no B3 operation DTO exists to test |
+| `cd services/core && go test ./...` | Passed on the last implementation commit | Unit/fixture execution, not physical-device evidence |
+| `cd services/core && go vet ./...` | Passed on the last implementation commit | Static analysis |
+| `cd services/core && go test -race ./internal/api -run 'Test(WSSubscriptions\|HandleWebSocket\|Hub\|CheckWS)' -count=1` | Passed | Targeted race run, not the full requested failure matrix |
+| `PATH=/usr/local/go/bin:$PATH scripts/tests/core-realtime-postgres.sh` | Passed with `-race -tags=integration` | Actual sockets and isolated DB: mixed owners, references, transfer-before-write and incident boundary; includes `OwnershipGate`, `QueuedWebsocketPayload`, `OverviewScreenTimePostgres`, `MediaActivityPostgres` |
+| `cd services/admin && python -m pytest tests/test_browser_websocket_owner.py tests/test_cors.py tests/test_deployment_security.py tests/test_day2_demo.py -q` | 75 passed | Uses the existing test venv; deprecated TestClient warnings remain |
+| `cd dashboard && npm run test:csp` | 34 passed in Chromium and Firefox through rendered production Nginx | Canonical/alternate login, worker and negative CSP coverage; existing fixture does **not** implement authenticated v2 socket negotiation |
+| `git diff --check` | Passed | Formatting only |
+
+Socket tests initially required sandbox escalation for loopback listeners. One
+automatic approval review timed out; its permitted retry succeeded. Admin tests
+stalled in sandbox TestClient execution, were interrupted, and passed in a bounded
+120-second authorized retry. No test failure is represented as a successful run.
+PostgreSQL and browser harnesses clean only their uniquely named test resources.
+No global prune, cache deletion or runner-maintenance change was performed.
+
+The workflow selector now includes `WSSubscriptionsPostgres` while retaining
+`OverviewScreenTimePostgres` and `MediaActivityPostgres`. CI uses
+`pull_request_target`, so base-controlled workflow definitions can omit the new
+selector. A green remote job must not be cited as executing that new integration
+family without inspecting the actual command. Local integration execution above
+is the present evidence. The requested 10/100/500-device measurements (frames,
+bytes, HTTP phases, query counts and convergence latency) were **not performed**.
+Unit assertions establish queue bounds; they are not throughput measurements.
+
+## Deployment and rollback status
+
+No deployment, release tag, publication, production setting change or physical
+device verification occurred. This draft is not a deployable completion of B2+B3.
+The implemented socket rollout is compatible with Core-first deployment: legacy
+clients retain individual messages, and new dashboards detect old Core and use
+legacy decoding/reconciliation. Browser rollback does not affect accepted domain
+work. There are no operation schema migrations, new HTTP routes or new CORS
+headers in this partial implementation; B3's additive migration/route/rollback
+review remains outstanding. Existing Android Secure Lock, iOS timing and Relay
+execution semantics were not modified.
+
+## Traceability at handoff
+
+| Scope | Status |
+| --- | --- |
+| E03 | Negotiated scoped delivery and focused authorization tests implemented; full matrix outstanding |
+| E10 | Coordinator and several consumers migrated; overview/device/related-panel migration incomplete |
+| E11 | DNS batching, bounded Home reconciliation/rendering implemented; full fixture measurements outstanding |
+| E13 | Python browser socket owner retired after consumer inventory; owner/origin regression tests passed |
+| E09 / S05 | Not implemented; none of the seven domain families has the requested common durable adapter/receipt/API/UI in this branch |
+
+Timers removed: VPN/DNS five-second intervals, compliance thirty-second interval,
+Home DNS sixty-second interval, and app incident-badge debounce timer. Their read
+scheduling now belongs to shared resources. The overview calendar/recovery timers,
+device screen-time loop and whole-device inventory loop remain, explicitly as
+unmet work. No competing device-operation worker or infrastructure-control-plane
+integration was introduced.
