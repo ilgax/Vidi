@@ -493,7 +493,7 @@ func (c *Client) writeV2(items []queuedWS, batch bool) error {
 	return c.Conn.WriteMessage(websocket.TextMessage, single)
 }
 func (c *Client) writePumpV2() {
-	defer c.Conn.Close()
+	defer func() { _ = c.Conn.Close() }()
 	ticker := time.NewTicker(wsBatchWindow)
 	defer ticker.Stop()
 	for {

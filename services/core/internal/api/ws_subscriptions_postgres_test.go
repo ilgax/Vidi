@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"core/internal/db"
+
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
