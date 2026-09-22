@@ -200,3 +200,10 @@ scheduling now belongs to shared resources. The overview calendar/recovery timer
 device screen-time loop and whole-device inventory loop remain, explicitly as
 unmet work. No competing device-operation worker or infrastructure-control-plane
 integration was introduced.
+
+Remote CI follow-up: the initial PR head `884b71e4133e6a6fa4e7e0bcd113c70315859526`
+failed Core lint on an unchecked deferred Close and import grouping. Both were
+fixed in `a375d59404f541150c13d5e4069d25b720021f90`. A subsequent local Ruff check
+also found and fixed import ordering in the new Admin ownership test. These are
+review fixes on the same feature branch. Remote CI after the fixes is not claimed
+as complete in this document; the PR checks are authoritative for current state.

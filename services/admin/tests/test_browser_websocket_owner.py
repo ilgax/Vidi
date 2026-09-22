@@ -3,8 +3,9 @@ from pathlib import Path
 
 
 def test_admin_does_not_register_browser_websocket():
-    from app.main import app
     from starlette.routing import WebSocketRoute
+
+    from app.main import app
 
     assert not any(isinstance(route, WebSocketRoute) and route.path == '/api/ws' for route in app.routes)
 
