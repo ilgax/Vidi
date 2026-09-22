@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -337,6 +339,19 @@ func TestDeviceOperationsMigratedSchemaProbe(t *testing.T) {
 		result = call("GET", "/operations/"+id, "", teacher)
 		require.Contains(t, result.Body.String(), `"state":"verified"`)
 		require.Contains(t, result.Body.String(), `"evidence":"observed_profile"`)
+		// Manual eligibility (45 minutes) cannot override Relay's fresher gate.
+		_, err = pool.Exec(ctx, `UPDATE mdm_commands SET state='failed',created_at=now()-interval '40 minutes',acknowledged_at=NULL WHERE command_uuid=$1`, command)
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, `UPDATE ios_profile_integrity SET state='missing',observed_at=now()-interval '30 minutes',first_drift_at=now()-interval '30 minutes',repair_command_uuid=$1 WHERE device_id=$2`, command, ios)
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, `UPDATE mdm_profile_list_inventory SET captured_at=now()-interval '30 minutes' WHERE device_id=$1`, ios)
+		require.NoError(t, err)
+		allowed, checkErr = profileRepairAllowed(ctx, dbForContext(ctx), ios)
+		require.NoError(t, checkErr)
+		require.True(t, allowed)
+		rejected := call("POST", "/devices/"+ios.String()+"/ios/profile-repair", uuid.NewString(), teacher)
+		require.Equal(t, http.StatusConflict, rejected.Code, rejected.Body.String())
+		require.NotContains(t, rejected.Body.String(), id)
 	})
 	t.Run("Core restart and lost NanoMDM acceptance recover the same full inventory", func(t *testing.T) {
 		nano := newNanoComplianceFixture(t, false)
@@ -370,11 +385,22 @@ func TestDeviceOperationsMigratedSchemaProbe(t *testing.T) {
 		nanomdmApiUrl = server.URL
 		t.Cleanup(func() { nanomdmApiUrl = oldURL })
 		key := uuid.NewString()
-		id := operationIDFrom(t, call("POST", "/devices/"+ios.String()+"/ios/apps/refresh", key, teacher))
-		require.EqualValues(t, 1, enqueues.Load())
+		executable, e := os.Executable()
+		require.NoError(t, e)
+		receiptFile := filepath.Join(t.TempDir(), "accepted-operation")
+		child := exec.CommandContext(ctx, executable, "-test.run=^TestDeviceOperationAcceptanceProcess$", "-test.timeout=30s")
+		child.Env = append(os.Environ(), "VIDI_OPERATION_CHILD_DSN="+dsn, "VIDI_OPERATION_CHILD_TEACHER="+teacher.String(), "VIDI_OPERATION_CHILD_DEVICE="+ios.String(), "VIDI_OPERATION_CHILD_KEY="+key, "VIDI_OPERATION_CHILD_RECEIPT="+receiptFile)
+		output, e := child.CombinedOutput()
+		require.NoError(t, e, string(output))
+		public, e := os.ReadFile(receiptFile)
+		require.NoError(t, e)
+		id := string(public)
+		require.Regexp(t, publicOperationID, id)
+		require.Zero(t, enqueues.Load(), "accepting process exited before transport")
 		var command uuid.UUID
 		require.NoError(t, pool.QueryRow(ctx, `SELECT mdm_command_id FROM device_operations WHERE operation_id=$1`, id).Scan(&command))
-		// Drop all process-local Core connections; durable identity and source survive.
+		// The accepting process is gone. Reconstruct Core's pool and dispatcher
+		// from source rows, then inject an accepted delivery with a lost response.
 		reopened, e := pgxpool.New(ctx, dsn)
 		require.NoError(t, e)
 		defer reopened.Close()
@@ -382,6 +408,11 @@ func TestDeviceOperationsMigratedSchemaProbe(t *testing.T) {
 		db.Pool = &db.ScopedPool{Pool: reopened}
 		defer func() { db.Pool = beforePool }()
 		require.Equal(t, id, operationIDFrom(t, call("POST", "/devices/"+ios.String()+"/ios/apps/refresh", key, teacher)))
+		_, err = pool.Exec(ctx, `UPDATE mdm_commands SET read_dispatch_after=now()-interval '1 second' WHERE command_uuid=$1`, command)
+		require.NoError(t, err)
+		recoveryStarted := time.Now()
+		require.ErrorIs(t, dispatchTrackedReadCommand(ctx, command), errTransientNanoEnqueue)
+		require.EqualValues(t, 1, enqueues.Load())
 		_, err = pool.Exec(ctx, `UPDATE mdm_commands SET read_dispatch_after=now()-interval '1 second' WHERE command_uuid=$1`, command)
 		require.NoError(t, err)
 		var workers sync.WaitGroup
@@ -407,6 +438,7 @@ func TestDeviceOperationsMigratedSchemaProbe(t *testing.T) {
 		require.Contains(t, result.Body.String(), `"evidence":"committed_snapshot"`)
 		require.NoError(t, dispatchTrackedReadCommand(ctx, command))
 		require.EqualValues(t, 1, enqueues.Load())
+		t.Logf("operation fixture convergence after process exit, lost enqueue response, two claims and durable empty result: %s (retry eligibility advanced explicitly; not production latency)", time.Since(recoveryStarted))
 	})
 
 	t.Run("Android authenticated results and enrollment fencing", func(t *testing.T) {
@@ -522,6 +554,16 @@ func TestDeviceOperationsMigratedSchemaProbe(t *testing.T) {
 		}
 		token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sub": teacher.String(), "ver": 0, "exp": time.Now().Add(time.Minute).Unix()}).SignedString([]byte(jwtSecret()))
 		require.NoError(t, err)
+		// Count the actual authenticated/public-reference route separately from
+		// the bounded handler reads above, including gate/projection queries.
+		queryCounter := &realtimeQueryCounter{}
+		config := pool.Config().Copy()
+		config.ConnConfig.Tracer = queryCounter
+		measuredPool, err := pgxpool.NewWithConfig(ctx, config)
+		require.NoError(t, err)
+		previousPool := db.Pool
+		db.Pool = &db.ScopedPool{Pool: measuredPool}
+		defer func() { db.Pool = previousPool; measuredPool.Close() }()
 		router := chi.NewRouter()
 		router.With(RequireTeacher).Get("/devices/{id}/operations", HandleTeacherDeviceOperations)
 		req := httptest.NewRequest("GET", "/devices/"+public+"/operations", nil)
@@ -533,6 +575,7 @@ func TestDeviceOperationsMigratedSchemaProbe(t *testing.T) {
 		require.NotContains(t, response.Body.String(), device.String())
 		require.NotContains(t, response.Body.String(), "command_uuid")
 		require.NotContains(t, response.Body.String(), "enrollment")
+		t.Logf("authenticated public-reference status page: total queries=%d, handler=5, middleware/ownership/privacy=%d", queryCounter.count.Load(), queryCounter.count.Load()-5)
 	})
 	t.Run("committed operation hint through authenticated v2 socket", func(t *testing.T) {
 		oldHub := GlobalHub
@@ -625,4 +668,38 @@ func TestDeviceOperationsMigratedSchemaProbe(t *testing.T) {
 	})
 	measureRealtimePostgres(t, pool)
 	t.Logf("production-chain operations probe: acceptance, receipt replay, status, ownership, version, source retention; %s", time.Now().UTC().Format(time.RFC3339))
+}
+
+// A real separate process accepts and exits before transport. It shares no Go
+// heap, pool, hub, timers or operation state with the recovering process.
+func TestDeviceOperationAcceptanceProcess(t *testing.T) {
+	dsn := os.Getenv("VIDI_OPERATION_CHILD_DSN")
+	if dsn == "" {
+		t.Skip("restart fixture child only")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	require.NoError(t, err)
+	db.Pool = &db.ScopedPool{Pool: pool}
+	db.NanoMDMPool = nil
+	teacher := uuid.MustParse(os.Getenv("VIDI_OPERATION_CHILD_TEACHER"))
+	router := chi.NewRouter()
+	router.Post("/devices/{id}/ios/apps/refresh", HandleTeacherRefreshIOSApps)
+	request := httptest.NewRequest("POST", "/devices/"+os.Getenv("VIDI_OPERATION_CHILD_DEVICE")+"/ios/apps/refresh", nil)
+	request.Header.Set("Idempotency-Key", os.Getenv("VIDI_OPERATION_CHILD_KEY"))
+	request = request.WithContext(context.WithValue(ctx, ctxTeacherKey{}, teacherCtx{ID: teacher, Role: "teacher", ActorID: teacher, ActorRole: "teacher"}))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	require.Equal(t, 202, response.Code, response.Body.String())
+	var envelope struct {
+		Meta struct {
+			Operation struct {
+				ID string `json:"operation_id"`
+			} `json:"operation"`
+		} `json:"meta"`
+	}
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &envelope))
+	require.Regexp(t, publicOperationID, envelope.Meta.Operation.ID)
+	require.NoError(t, os.WriteFile(os.Getenv("VIDI_OPERATION_CHILD_RECEIPT"), []byte(envelope.Meta.Operation.ID), 0600))
+	os.Exit(0) // Deliberately bypass process cleanup, like a crash after commit.
 }

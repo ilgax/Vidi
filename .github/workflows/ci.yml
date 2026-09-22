@@ -508,9 +508,20 @@ jobs:
             cd ../core/internal/api
             "$VIDI_TRANSFER_CORE_PROBE" -test.run='^Test(OwnershipGateSerializesAgainstTransferAndReusesConnection|QueuedWebsocketPayloadRechecksTransferredOwnership)$'
           )
-          python -m pytest tests/ -v --cov=app --cov-report=term
+          python -m pytest tests/ --ignore=tests/test_device_operations_migrated.py -v --cov=app --cov-report=term
           ruff check .
           mypy app/
+      - name: Test operation and inventory recovery through the production migration chain
+        env:
+          VIDI_TEST_POSTGRES_URL: postgres://vidi_test:vidi_test_password@127.0.0.1:${{ job.services.lifecycle-postgres.ports['5432'] }}/vidi_test
+          VIDI_TRANSFER_CORE_PROBE: ${{ runner.temp }}/student-transfer-core-probe
+          VIDI_REALTIME_MEASUREMENTS: ${{ runner.temp }}/realtime-measurements.json
+        run: python -m pytest tests/test_device_operations_migrated.py -v -s
+      - uses: actions/upload-artifact@v7
+        with:
+          name: realtime-fixture-measurements
+          path: ${{ runner.temp }}/realtime-measurements.json
+          retention-days: 7
 
   dashboard-check:
     runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-medium"]') }}
@@ -535,7 +546,14 @@ jobs:
       - name: Typecheck
         run: npx vue-tsc -b
       - name: Build
+        env:
+          VIDI_HTTP_MEASUREMENTS: ${{ runner.temp }}/http-render-measurements.json
         run: npm run build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: http-render-fixture-measurements
+          path: ${{ runner.temp }}/http-render-measurements.json
+          retention-days: 7
       - name: Upload dashboard dist for proxy contract
         if: ${{ needs.changes.outputs.proxy-image == 'true' }}
         uses: actions/upload-artifact@v7

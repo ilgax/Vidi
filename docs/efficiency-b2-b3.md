@@ -216,8 +216,7 @@ named test containers/volumes/artifacts are cleaned; no production access/prune.
 Passed checkpoints during continuation (not yet final-head CI):
 
 - Full Core `go test -race ./...` and `go vet ./...`.
-- Dashboard build/unit: 92 files/629 tests before final related-panel/measurement
-  additions; `vue-tsc -b`, Vite, worker syntax and built CSP checks passed.
+- Dashboard build/unit: 93 files/632 tests; `vue-tsc -b`, Vite, worker syntax and built CSP checks passed.
 - All 530 Admin tests with isolated PostgreSQL, including real production-chain
   operation probe, route ownership, migration and schema ownership; Ruff passed.
 - Broad existing Core PostgreSQL selections retained overview/media/ownership/
@@ -225,17 +224,18 @@ Passed checkpoints during continuation (not yet final-head CI):
 - Seven-family production-chain probe: concurrent acceptance, actor lookup,
   retention, current intent/enrollment, empty inventory correlation, actual Android
   results, composite status, observed profile evidence, lost NanoMDM response,
-  Core pool restart, two-worker claim and committed authenticated v2 notification.
+  actual acceptance-process exit, two-worker claim and committed authenticated v2 notification.
 - Rendered production Nginx: all 38 Chromium/Firefox tests passed (the existing 34
   CSP/login/worker checks plus four real Core authenticated-v2 inventory workflows
   across canonical/alternate origins). No CSP bypass or production credentials.
 - Actual sockets at 10/100/500 devices: legacy/v2 paced fixtures pass, zero foreign
   raw rows on v2 one-device view and zero raw rows on hidden/non-DNS views. Detailed
-  HTTP/render/overflow measurements are being finalized, not production estimates.
+  [HTTP/render/overflow measurements](efficiency-b2-b3-validation.md) distinguish
+  fixture behavior from production estimates.
 
-**Unmet gates until final evidence is recorded:** final combined regression run,
-final-head reviewed CI execution/selector inspection, complete measurement report,
-and final diff/security review. Physical Android/iOS devices and deployment remain
+**Unmet gate at this local evidence checkpoint:** exact-head reviewed CI
+execution and selector inspection. The PR records the subsequent run and checkout
+SHA separately; these local results do not substitute for that gate. Physical Android/iOS devices and deployment remain
 unverified. Passing a fixture does not establish physical OS behavior. Keep PR #55
 draft while required delivery evidence remains unavailable.
 

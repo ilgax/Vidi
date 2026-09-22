@@ -72,7 +72,7 @@ func operationNotificationSession(ctx context.Context) {
 			continue
 		}
 		attempt, cancel := context.WithTimeout(ctx, 5*time.Second)
-		rows, err := dbForContext(attempt).Query(attempt, `SELECT created_by FROM users WHERE id=(SELECT student_id FROM devices WHERE id=$1) UNION SELECT id FROM users WHERE role='dev' AND is_active`, hint.DeviceID)
+		rows, err := dbForContext(attempt).Query(attempt, `SELECT created_by FROM users WHERE id=(SELECT student_id FROM devices WHERE id=$1) AND created_by IS NOT NULL UNION SELECT id FROM users WHERE role='dev' AND is_active`, hint.DeviceID)
 		var recipients []string
 		if err == nil {
 			for rows.Next() {

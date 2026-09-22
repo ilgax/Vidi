@@ -190,7 +190,7 @@ func measureRealtimePostgres(t *testing.T, pool *pgxpool.Pool) {
 					}
 				}
 				publish := func(owner, student, device uuid.UUID, id int) {
-					GlobalHub.Broadcast(owner.String(), MustMarshal(map[string]any{"type": "dns_log", "data": map[string]any{"id": id, "device_id": device.String(), "student_id": student.String(), "domain": "fixture.example", "timestamp": "2026-09-22T12:00:00Z", "blocked": false}}))
+					GlobalHub.Broadcast(owner.String(), MustMarshal(map[string]any{"type": "dns_log", "data": map[string]any{"id": id, "device_id": device.String(), "domain": "fixture.example", "queried_at": "2026-09-22T12:00:00Z", "blocked": false}}))
 				}
 				authenticationQueries := queries.count.Swap(0)
 				for i, device := range devices {
