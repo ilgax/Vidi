@@ -1,12 +1,13 @@
 <template>
   <p v-if="resource.error.value" role="status" class="text-xs text-amber-700 dark:text-amber-300">{{ t('device_operations.read_failed') }}</p>
   <p v-if="latest" role="status" class="text-xs text-slate-500 dark:text-slate-400">
-    {{ t(`device_operations.states.${latest.state}`) }}
+    {{ t(operationPresentationKey(latest)) }}
     <span v-if="latest.accepted_at"> · {{ new Date(latest.accepted_at).toLocaleString() }}</span>
   </p>
 </template>
 <script setup lang="ts">
 import {computed} from 'vue'
+import {operationPresentationKey} from '../deviceOperationPresentation'
 import {useI18n} from 'vue-i18n'
 import {useDeviceOperations, type DeviceOperation} from '../composables/useDeviceOperations'
 const props = defineProps<{deviceId: string; kind: DeviceOperation['kind']}>()

@@ -2048,6 +2048,21 @@
       "cancelled": "İptal edildi",
       "partial": "Kısmen tamamlandı",
       "responded_without_verification": "Cihaz yanıtladı; fiziksel sonuç doğrulanmadı"
+    },
+    "results": {
+      "lock_cleared": "Kilit isteği sunucuda temizlendi. Bu işlem iPad’in kilidini uzaktan açmaz.",
+      "lock_acknowledged": "Cihaz kilitleme komutunu onayladı. Fiziksel kilit durumu doğrulanmadı.",
+      "lock_reported": "Cihaz, istenen durumu uyguladığını bildiriyor. Güvenli fiziksel uygulama bağımsız olarak doğrulanmadı.",
+      "dns_degraded": "DNS kontrolü tamamlandı. Koruma hâlâ zayıflamış durumda.",
+      "profile_pending": "Cihaz profil komutunu onayladı. Onarımın doğrulanması için gözlemlenen profil kanıtı bekleniyor.",
+      "command_acknowledged": "Cihaz komutu onayladı. Sonuç doğrulanmadı.",
+      "unconfirmed": "İşlemin sonucu doğrulanmadı.",
+      "device_busy": "Cihaz meşgul; komutu kabul etmesi bekleniyor.",
+      "consent_required": "Cihazda kullanıcı onayı gerekiyor.",
+      "background_start_restricted": "Cihaz arka planda kurtarma işlemini kısıtladı.",
+      "monitoring_not_expected": "Cihazın mevcut durumunda koruma izlemesi beklenmiyor.",
+      "check_failed": "Cihaz koruma kontrolünü tamamlayamadı.",
+      "permission_denied": "Cihaz toplama iznini reddetti."
     }
   }
 }

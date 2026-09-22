@@ -2048,6 +2048,21 @@
       "cancelled": "Cancelled",
       "partial": "Partially completed",
       "responded_without_verification": "Device responded; physical outcome is not verified"
+    },
+    "results": {
+      "lock_cleared": "Lock request cleared on the server. This does not remotely unlock the iPad.",
+      "lock_acknowledged": "Device acknowledged the lock command. The physical lock state is not verified.",
+      "lock_reported": "The device reports that it applied the requested state. Secure physical enforcement is not independently verified.",
+      "dns_degraded": "DNS check completed. Protection is still degraded.",
+      "profile_pending": "Device acknowledged the profile command. Repair verification is pending observed profile evidence.",
+      "command_acknowledged": "Device acknowledged the command. The result is not verified.",
+      "unconfirmed": "The operation outcome is not confirmed.",
+      "device_busy": "Device is busy; waiting for it to accept the command.",
+      "consent_required": "Device consent is required.",
+      "background_start_restricted": "The device restricted recovery in the background.",
+      "monitoring_not_expected": "Protection monitoring is not expected in the current device state.",
+      "check_failed": "The device could not complete the protection check.",
+      "permission_denied": "The device denied collection permission."
     }
   }
 }
