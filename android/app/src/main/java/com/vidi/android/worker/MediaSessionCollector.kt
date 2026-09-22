@@ -11,6 +11,9 @@ import android.media.session.PlaybackState
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.channels.BufferOverflow
+import java.util.concurrent.Executors
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -47,6 +50,10 @@ class MediaSessionCollector(
     private var checkpointJob: Job? = null
     private var enrollmentJob: Job? = null
     private var started = false
+    private var artworkJob: Job? = null
+    private val artworkProcessor = MediaArtworkProcessor(appContext)
+    private val artworkRequests = Channel<ArtworkRequest>(16, BufferOverflow.DROP_OLDEST)
+    private data class ArtworkRequest(val epoch: Long, val identity: com.vidi.android.data.local.EnrollmentIdentity, val key: String, val title: String?, val packageName: String, val metadata: MediaMetadata?)
 
     private data class ControllerBinding(
         val token: MediaSession.Token,
@@ -55,6 +62,7 @@ class MediaSessionCollector(
     )
 
     private sealed interface SessionEvent {
+        data class Artwork(val epoch: Long, val key: String, val title: String?, val packageName: String, val metadata: MediaMetadata?) : SessionEvent
         data class Added(
             val key: String,
             val packageName: String,
@@ -91,6 +99,20 @@ class MediaSessionCollector(
         if (eventChannel.isClosedForSend) {
             eventChannel = Channel(Channel.UNLIMITED)
         }
+        artworkJob = scope.launch(artworkDispatcher) {
+            for (request in artworkRequests) {
+                try {
+                    if (runtime.currentEnrollment() != request.identity || request.epoch != runtime.assetObservationEpoch) continue
+                    val icon = artworkProcessor.appIcon(request.packageName)
+                    runtime.enrichAssets(request.identity, request.key, request.title, null, icon, request.epoch)
+                    if (runtime.hasPendingUploads()) MediaActivityUploadScheduler.enqueue(appContext)
+                    val artwork = artworkProcessor.artwork(request.metadata)
+                    runtime.enrichAssets(request.identity, request.key, request.title, artwork, null, request.epoch)
+                    if (runtime.hasPendingUploads()) MediaActivityUploadScheduler.enqueue(appContext)
+                } catch (_: Exception) { /* Image failures never affect playback. */ }
+            }
+        }
+        MediaAssetUploadWorker.enqueue(appContext)
         consumerJob = scope.launch {
             for (event in eventChannel) {
                 try {
@@ -133,6 +155,8 @@ class MediaSessionCollector(
     fun stop() {
         if (!started) return
         started = false
+        artworkJob?.cancel()
+        artworkJob = null
         checkpointJob?.cancel()
         checkpointJob = null
         checkpointCadence.reset()
@@ -169,6 +193,12 @@ class MediaSessionCollector(
             is SessionEvent.Removed -> runtime.onSessionRemoved(event.key)
 
             is SessionEvent.Checkpoint -> runtime.checkpoint()
+            is SessionEvent.Artwork -> {
+                val identity = runtime.currentEnrollment()
+                if (identity != null && event.epoch == runtime.assetObservationEpoch) {
+                    artworkRequests.trySend(ArtworkRequest(event.epoch, identity, event.key, event.title, event.packageName, event.metadata))
+                }
+            }
         }
         if (runtime.hasPendingUploads()) {
             MediaActivityUploadScheduler.enqueue(appContext)
@@ -233,6 +263,12 @@ class MediaSessionCollector(
                 playing = stateCode == PlaybackState.STATE_PLAYING,
             ),
         )
+        dispatchArtwork(key, controller.metadata)
+    }
+
+    private fun dispatchArtwork(key: String, metadata: MediaMetadata?) {
+        val packageName = bindings[key]?.controller?.packageName ?: return
+        eventChannel.trySend(SessionEvent.Artwork(runtime.assetObservationEpoch, key, lastMetadata[key]?.title, packageName, metadata))
     }
 
     // A refresh can arrive between binding and the first callback; re-read the
@@ -242,6 +278,7 @@ class MediaSessionCollector(
         if (lastMetadata[key] != metadata) {
             dispatchMetadataFields(key, metadata)
         }
+        dispatchArtwork(key, controller.metadata)
         val stateCode = controller.playbackState?.state ?: PlaybackState.STATE_NONE
         if (lastPlaybackState[key] != stateCode) {
             dispatchState(key, stateCode)
@@ -276,6 +313,7 @@ class MediaSessionCollector(
 
     private fun dispatchMetadata(key: String, metadata: MediaMetadata?) {
         dispatchMetadataFields(key, mediaMetadataFields(metadata))
+        dispatchArtwork(key, metadata)
     }
 
     private fun dispatchMetadataFields(key: String, fields: MediaMetadataFields) {
@@ -284,7 +322,7 @@ class MediaSessionCollector(
         if (fields.title != null && fields.title != previousTitle) {
             Log.d(TAG, "metadata title changed key=$key")
         }
-        lastMetadata[key] = fields
+        lastMetadata[key] = fields.copy(title = fields.title ?: previousTitle)
         eventChannel.trySend(SessionEvent.Metadata(key, fields))
     }
 
@@ -331,6 +369,7 @@ class MediaSessionCollector(
                     playing = stateCode == PlaybackState.STATE_PLAYING,
                 ),
             )
+            dispatchArtwork(key, binding.controller.metadata)
         }
     }
 
@@ -387,6 +426,9 @@ class MediaSessionCollector(
     }
 
     companion object {
+        private val artworkDispatcher = Executors.newSingleThreadExecutor { task ->
+            Thread(task, "media-artwork").apply { isDaemon = true }
+        }.asCoroutineDispatcher()
         private const val TAG = "MediaActivity"
     }
 }

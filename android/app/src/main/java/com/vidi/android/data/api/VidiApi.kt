@@ -63,6 +63,14 @@ interface VidiApi {
         @Body body: MediaActivityCheckinBody,
     ): Response<DataResponse<MediaActivityIngestResult>>
 
+    @retrofit2.http.PUT("/api/mdm/checkin/media-assets/{sha256}")
+    suspend fun submitMediaAsset(
+        @retrofit2.http.Path("sha256") sha256: String,
+        @retrofit2.http.Header("X-Device-ID") deviceToken: String,
+        @retrofit2.http.Header("X-Vidi-Enrollment-Generation") enrollmentGeneration: String,
+        @Body body: okhttp3.RequestBody,
+    ): Response<Unit>
+
     @POST("/api/mdm/checkin/devmode")
     suspend fun setDevMode(@Body body: DevModeRequest): Response<Unit>
 

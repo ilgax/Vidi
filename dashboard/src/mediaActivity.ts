@@ -7,6 +7,8 @@ export interface MediaActivity {
   title: string | null
   creator: string | null
   subtitle: string | null
+  artwork_sha256?: string | null
+  app_icon_sha256?: string | null
   media_duration_ms: number | null
   first_started_at: string
   last_ended_at: string
@@ -15,6 +17,8 @@ export interface MediaActivity {
 }
 
 export interface MediaAppTotal {
+  icon_device_id?: string | null
+  app_icon_sha256?: string | null
   package_name: string
   app_name: string
   playing_ms: number
@@ -41,6 +45,10 @@ function nonNegativeInteger(value: unknown): number | null {
 
 function optionalString(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null
+}
+
+function optionalHash(value: unknown): string | null {
+  return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) ? value : null
 }
 
 function nonEmptyString(value: unknown): string | null {
@@ -84,6 +92,8 @@ export function normalizeMediaActivity(value: unknown): MediaActivity | null {
     title: optionalString(value.title),
     creator: optionalString(value.creator),
     subtitle: optionalString(value.subtitle),
+    artwork_sha256: optionalHash(value.artwork_sha256),
+    app_icon_sha256: optionalHash(value.app_icon_sha256),
     media_duration_ms: nonNegativeInteger(value.media_duration_ms),
     first_started_at: firstStartedAt,
     last_ended_at: lastEndedAt,
@@ -105,6 +115,8 @@ export function normalizeMediaActivitySummary(value: unknown): MediaActivitySumm
             package_name: packageName,
             app_name: nonEmptyString(entry.app_name) ?? packageName,
             playing_ms: playingMs,
+            icon_device_id: optionalString(entry.icon_device_id),
+            app_icon_sha256: optionalHash(entry.app_icon_sha256),
           }
         })
         .filter((entry): entry is MediaAppTotal => entry !== null)

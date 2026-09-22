@@ -141,8 +141,10 @@ describe('media activity UI contract', () => {
     expect(studentSource).toContain('activityRange')
   })
 
-  it('never renders album, artwork, thumbnails or foreground state', () => {
-    expect(panelSource).not.toMatch(/album|artwork|thumbnail|foreground|screen_on|picture-in-picture/i)
+  it('uses authenticated artwork without album names or foreground inference', () => {
+    expect(panelSource).not.toMatch(/album|foreground|screen_on|picture-in-picture/i)
+    expect(panelSource).toContain('MediaActivityImage')
+    expect(panelSource).toContain(':artwork-sha256="activity.artwork_sha256"')
     expect(panelSource).not.toContain('<img')
   })
 
