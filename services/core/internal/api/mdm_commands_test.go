@@ -273,7 +273,7 @@ func TestNanoEnqueueRaw_EscapesEnrollmentPathAndUsesPut(t *testing.T) {
 	}
 }
 
-func TestEnqueueCommand_Non2xxFailsSafely(t *testing.T) {
+func TestEnqueueCommand_TransientFailureRetainsAcceptedRead(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
@@ -306,8 +306,8 @@ func TestEnqueueCommand_Non2xxFailsSafely(t *testing.T) {
 
 	_, err := enqueueCommand(context.Background(), uuid.New(), "enr-1",
 		ProfileListCommandPlist(), CommandPurposeProfileList, "")
-	assert.Error(t, err)
-	assert.True(t, markFailed, "non-2xx enqueue must mark the command failed")
+	assert.NoError(t, err)
+	assert.False(t, markFailed, "transport uncertainty must retain the accepted same-UUID read for recovery")
 }
 
 func TestEnqueueCommand_EnqueueJSONErrorDetected(t *testing.T) {

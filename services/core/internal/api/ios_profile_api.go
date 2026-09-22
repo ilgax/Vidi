@@ -102,12 +102,53 @@ func HandleIOSProfileRepair(w http.ResponseWriter, r *http.Request) {
 	}
 	// There is exactly one repairable trusted entry today. No profile bytes or
 	// identifiers are accepted from the caller.
-	err := requireProfileRepair(context.WithValue(r.Context(), profileRepairTeacherKey{}, teacherFromCtx(r.Context())), id)
+
+	code := http.StatusOK
+	command := uuid.Nil
+	replayed := false
+	operationID, err := acceptDeviceOperation(r, id, "ios_profile_repair", struct{}{}, &code, func(tx sqlExecutor) error {
+		nested := withDBPool(r.Context(), incidentTxDB{tx})
+		nested = context.WithValue(nested, operationAcceptanceKey{}, true)
+		nested = context.WithValue(nested, profileRepairTeacherKey{}, teacherFromCtx(r.Context()))
+		if err := requireProfileRepair(nested, id); err != nil {
+			return err
+		}
+		// A permitted request can still be deferred by Relay's fresher evidence
+		// gate. Never present an old failed/verified command as a new acceptance.
+		err := tx.QueryRow(nested, `SELECT c.command_uuid FROM ios_profile_integrity p
+ JOIN devices d ON d.id=p.device_id AND d.ios_enrollment_generation=p.generation
+ JOIN mdm_commands c ON c.command_uuid=p.repair_command_uuid AND c.enrollment_id=d.udid
+ WHERE p.device_id=$1 AND p.identifier='com.vidi.ios.relay' AND c.request_type='InstallProfile'
+ AND (c.state IN ('queued','pending','not_now') OR (c.state='acknowledged' AND p.observed_at<=c.acknowledged_at))`, id).Scan(&command)
+		if isNoRows(err) {
+			// Preserve the existing successful no-op response; the receipt can
+			// confirm this intent without inventing an accepted command.
+			return nil
+		}
+		return err
+	}, func() uuid.UUID { return command }, func(_ sqlExecutor, source uuid.UUID) error { command = source; replayed = true; return nil })
 	if err != nil {
-		http.Error(w, "profile repair is not currently available", http.StatusConflict)
+		code = http.StatusConflict
+		if errors.Is(err, errOperationKeyInvalid) {
+			code = http.StatusBadRequest
+		}
+		http.Error(w, "profile repair is not currently available", code)
 		return
 	}
-	HandleIOSProfileIntegrity(w, r)
+	if !replayed {
+		_ = reconcileRelayDevice(r.Context(), id)
+	}
+	profiles, err := collectProfileSummaries(r.Context(), id)
+	if err != nil {
+		http.Error(w, "integrity unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	enabled, err := profileRepairRuntime(r.Context(), dbForContext(r.Context()), id)
+	if err != nil {
+		http.Error(w, "rollout unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	writeJSONMeta(w, http.StatusOK, map[string]any{"profiles": profiles, "repair_enabled": enabled}, operationMetadata(operationID))
 }
 
 // NanoMDM checks the exact tracked Relay command immediately before handoff.

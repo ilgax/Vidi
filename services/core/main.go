@@ -139,6 +139,7 @@ func main() {
 		os.Exit(1)
 	}
 	api.StartIncidentWorker(bgCtx)
+	api.StartDeviceOperationNotifications(bgCtx)
 	api.StartRelayReconciler(bgCtx)
 	api.StartProfileIntegrityRefresh(bgCtx)
 	api.StartDatabaseCapacityMonitor(bgCtx)
@@ -217,6 +218,9 @@ func main() {
 		r.Use(api.RequireTeacher)
 
 		// Devices
+		r.Get("/api/teacher/operations/lookup", api.HandleTeacherOperationLookup)
+		r.Get("/api/teacher/operations/{operation_id}", api.HandleTeacherGetOperation)
+		r.Get("/api/teacher/devices/{id}/operations", api.HandleTeacherDeviceOperations)
 		r.Get("/api/teacher/devices", api.HandleTeacherListDevices)
 		r.Get("/api/teacher/overview/screen-time", api.HandleTeacherOverviewScreenTime)
 		r.Post("/api/teacher/overview/usage-refresh", api.HandleTeacherRefreshOverviewUsage)

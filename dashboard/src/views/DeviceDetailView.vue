@@ -1,5 +1,6 @@
 <template>
   <div class="space-y-4">
+    <p v-if="deviceResource.error.value" role="status" class="text-xs text-amber-700">{{ $t('app.data_stale') }}</p>
     <!-- Breadcrumbs -->
     <div class="flex flex-wrap items-center gap-1.5 text-xs">
       <RouterLink to="/students" class="font-medium text-slate-500 transition-colors hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200">&larr; {{ $t('device_detail.breadcrumbs.students') }}</RouterLink>
@@ -92,6 +93,8 @@
         </section>
       </div>
 
+      <DeviceOperationStatus :device-id="id" kind="lock" />
+      <DeviceOperationStatus v-if="device.platform === 'android'" :device-id="id" kind="screen_time" />
       <!-- Permanent cleanup is intentionally separate from teacher unenroll. -->
       <section
         v-if="isDev && device.enrollment_status === 'removed'"
@@ -533,6 +536,11 @@
           </button>
         </div>
 
+        <DeviceOperationStatus :device-id="id" kind="ios_inventory" />
+        <DeviceOperationStatus :device-id="id" kind="ios_status" />
+        <p v-if="inventoryReadError" role="status" class="text-xs text-amber-700">{{ $t('device_detail.ios.err_apps') }}</p>
+        <p v-if="inventoryUnconfirmed" role="status" class="text-xs text-amber-700">{{ $t('device_operations.observation_ended') }}</p>
+        <p v-if="inventoryCapturedAt" class="text-xs text-slate-500">{{ new Date(inventoryCapturedAt).toLocaleString() }}</p>
         <div v-if="iosAppsVisible">
           <p class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">{{ $t('device_detail.ios.apps_title') }}</p>
           <p
@@ -614,6 +622,8 @@
           </div>
         </section>
 
+        <p v-if="dnsFeedResource.error.value || dnsFeedResource.snapshot.value && dnsFeedResource.stale.value" role="status" class="text-xs text-amber-700">{{ $t('app.data_stale') }}</p>
+        <p v-if="dnsStatsResource.error.value || dnsStatsResource.snapshot.value && dnsStatsResource.stale.value" role="status" class="text-xs text-amber-700">{{ $t('home.analytics.incomplete') }}</p>
         <!-- Recent DNS logs stay useful without expanding the overview by 100 rows. -->
         <section class="rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
@@ -661,7 +671,8 @@
 import IOSRelayPanel from '../components/IOSRelayPanel.vue'
 import OverflowMenu from '../components/OverflowMenu.vue'
 import IncidentSummary from '../components/IncidentSummary.vue'
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, toRaw } from 'vue'
+import {acquireRefreshResource, useRefreshResource, useObservationWindow, currentResourceKey} from '../composables/useRefreshResource'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
@@ -689,6 +700,8 @@ import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
 import IOSProfileIntegrityPanel from '../components/IOSProfileIntegrityPanel.vue'
 import IOSCompliancePanel from '../components/IOSCompliancePanel.vue'
+import {useDeviceOperations, submitDeviceOperation, recoverDeviceOperationSubmission} from '../composables/useDeviceOperations'
+import DeviceOperationStatus from '../components/DeviceOperationStatus.vue'
 import { iosBatteryPercentage } from '../iosFormatting'
 import { deviceDisplayName } from '../deviceDisplay'
 import {
@@ -701,11 +714,7 @@ import {
 import { visibleOverviewItems } from '../deviceDetailCollections'
 import { privateRelayAttemptStateFor } from '../privateRelayAttempt'
 import { shouldAutoRequestScreenTime } from '../screenTimeRefresh'
-import {
-  IOS_APPS_POLL_INTERVAL_MS,
-  isNewerInstalledAppsTimestamp,
-  iosAppsPollTimedOut,
-} from '../iosAppsRefresh'
+
 import {
   isUserSwitchSummaryForDevice,
   mergeUserSwitchLiveSummary,
@@ -844,8 +853,10 @@ const auth = useAuthStore()
 const isDev = computed(() => auth.effectiveRole === 'dev' && !auth.impersonateUser)
 
 let dnsRaf: number | null = null
-let screenTimePoll: ReturnType<typeof setInterval> | null = null
-let screenTimeFetchInFlight: Promise<boolean> | null = null
+let screenTimeResource: ReturnType<typeof acquireRefreshResource<ScreenTimeRead>> | null = null
+let stopScreenSnapshot: (() => void) | undefined
+let stopScreenError: (() => void) | undefined
+let stopScreenLoading: (() => void) | undefined
 let relativeClock: ReturnType<typeof setInterval> | null = null
 let lastFlush = performance.now()
 const dnsBuffer: (DNSLog & { device_id: string })[] = []
@@ -855,7 +866,7 @@ function flushDns() {
     dnsRaf = null
     return
   }
-  dnsLogs.value.unshift(...dnsBuffer)
+  dnsLogs.value = [...new Map([...dnsBuffer, ...dnsLogs.value].map(row => [row.id, row])).values()]
   if (dnsLogs.value.length > 50) {
     dnsLogs.value = dnsLogs.value.slice(0, 50)
   }
@@ -869,6 +880,7 @@ function handleWsDns(data: unknown) {
   const log = data as DNSLog & { device_id: string }
   if (log.device_id === id) {
     dnsBuffer.unshift(log)
+    if (dnsBuffer.length > 50) dnsBuffer.length = 50
 
     if (!dnsRaf) {
       const loop = (time: number) => {
@@ -914,7 +926,7 @@ function handleWsUserSwitch(data: unknown) {
   if (!isUserSwitchSummaryForDevice(data, id)) return
   const merged = mergeUserSwitchLiveSummary(userSwitchHistory.value, data)
   if (merged) userSwitchHistory.value = merged
-  void fetchUserSwitchHistory(false)
+  userSwitchResource?.refresh()
 }
 
 function handleWsScreenTime(data: unknown) {
@@ -922,12 +934,12 @@ function handleWsScreenTime(data: unknown) {
   if (result.device_id === id) void fetchScreenTime(false)
 }
 
-wsStore.on('dns_log', handleWsDns)
+wsStore.on('dns_log', handleWsDns, {device: id})
 wsStore.on('alert', handleWsAlert)
-wsStore.on('device_health', handleWsDeviceHealth)
+wsStore.on('device_health', handleWsDeviceHealth, {device: id})
 wsStore.on('alert_resolved', handleWsAlertResolved)
-wsStore.on('screen_time_result', handleWsScreenTime)
-wsStore.on('android_user_switch', handleWsUserSwitch)
+wsStore.on('screen_time_result', handleWsScreenTime, {device: id})
+wsStore.on('android_user_switch', handleWsUserSwitch, {device: id})
 onUnmounted(() => {
   viewDisposed = true
   wsStore.off('dns_log', handleWsDns)
@@ -945,7 +957,6 @@ onUnmounted(() => {
     relativeClock = null
   }
   stopIOSAppsPolling()
-  iosAppsRefreshing.value = false
   stopScreenTimePolling()
 })
 
@@ -1115,22 +1126,36 @@ const iosStorageLabel = computed(() => {
 
 const iosWorking = ref(false)
 const iosAppsWorking = ref(false)
-const iosAppsRefreshing = ref(false)
+const inventoryObservation = useObservationWindow()
+const iosAppsRefreshing = inventoryObservation.active
+const operations = useDeviceOperations(id)
+watch(() => operations.snapshot.value?.operations.filter(o => o.kind === 'screen_time').map(o => `${o.operation_id}:${o.version}:${o.state}`).join(','), value => {
+  if (value && screenTimeResource) screenTimeResource.refresh()
+})
+watch(() => operations.snapshot.value?.operations.filter(o => ['lock','ios_status','ios_profile_repair'].includes(o.kind)).map(o => `${o.operation_id}:${o.version}:${o.state}`).join(','), value => {
+  if (value) deviceResource.refresh()
+})
+const inventoryOperationID = ref<string | null>(null)
+const inventoryCapturedAt = ref<string | null>(null)
+const inventoryReadError = ref(false)
+const inventoryUnconfirmed = ref(false)
+let inventoryResource: ReturnType<typeof acquireRefreshResource<{apps: IOSApp[]; capturedAt: string | null; revision: string}>> | undefined
+let stopInventorySnapshot: (() => void) | undefined
+let stopInventoryError: (() => void) | undefined
+let stopInventoryLoading: (() => void) | undefined
+let requestedInventoryRevision = ''
 const iosApps = ref<IOSApp[]>([])
 const iosAppsLoading = ref(false)
 const iosAppsVisible = ref(false)
 
-let iosAppsPoll: ReturnType<typeof setInterval> | null = null
-let iosAppsPollGeneration = 0
-let iosAppsPollStartedAt = 0
-let iosAppsPollInFlight = false
 let iosAppsRefreshInFlight = false
 let viewDisposed = false
 
 async function refreshIOSStatus() {
   iosWorking.value = true
   try {
-    await api.post(`/teacher/devices/${encodeURIComponent(id)}/ios/refresh`)
+    await submitDeviceOperation(id, 'ios_status', `/teacher/devices/${encodeURIComponent(id)}/ios/refresh`)
+    operations.fenceRead(); operations.observe(60_000)
     toast.add(t('device_detail.ios.status_queued'), 'info')
   } catch {
     toast.add(t('device_detail.ios.err_action'))
@@ -1139,49 +1164,79 @@ async function refreshIOSStatus() {
   }
 }
 
-async function loadIOSApps(options: { showSkeleton?: boolean } = {}): Promise<void> {
-  const generation = iosAppsPollGeneration
-  const showSkeleton = options.showSkeleton ?? true
+async function loadIOSApps(revision = ''): Promise<void> {
+  if (inventoryResource && requestedInventoryRevision === revision) return
+  requestedInventoryRevision = revision
+  stopInventorySnapshot?.(); stopInventoryError?.(); stopInventoryLoading?.(); inventoryResource?.release()
   iosAppsVisible.value = true
-  if (showSkeleton) iosAppsLoading.value = true
-  try {
-    const { data } = await api.get(`/teacher/devices/${encodeURIComponent(id)}/ios/apps`)
-    if (generation !== iosAppsPollGeneration) return
-    iosApps.value = (data.data as IOSApp[]) ?? []
-  } catch {
-    if (generation === iosAppsPollGeneration) toast.add(t('device_detail.ios.err_apps'))
-  } finally {
-    if (showSkeleton && generation === iosAppsPollGeneration) iosAppsLoading.value = false
-  }
+  let cached: {apps: IOSApp[]; capturedAt: string | null; revision: string} | null = null
+  inventoryResource = acquireRefreshResource(currentResourceKey('ios-installed-apps', id, revision), {
+    async read(signal) {
+      if (cached) return cached
+      const response = await api.get(`/teacher/devices/${encodeURIComponent(id)}/ios/apps`, {signal})
+      const apps = response.data?.data
+      const meta = response.data?.meta
+      if (!Array.isArray(apps) || apps.some(app => !app || typeof app.bundle_id !== 'string' || typeof app.name !== 'string') || !meta || (meta.captured_at !== null && !Number.isFinite(Date.parse(meta.captured_at))) || typeof meta.revision !== 'string') throw new Error('Invalid full inventory snapshot')
+      if (revision && meta.revision !== revision) throw new Error('Inventory revision changed')
+      cached = {apps, capturedAt: meta.captured_at, revision: meta.revision}
+      return cached
+    },
+  })
+  stopInventorySnapshot = watch(inventoryResource.snapshot, value => {
+    if (value) {
+      iosApps.value = value.apps; inventoryCapturedAt.value = value.capturedAt
+      reconcileInventoryDownload()
+      if (device.value?.ios && value.capturedAt) {
+        device.value.ios.installed_apps_timestamp = value.capturedAt
+        device.value.ios.apps_state = 'success'
+      }
+    }
+  }, {immediate: true})
+  stopInventoryError = watch(inventoryResource.error, value => {inventoryReadError.value = Boolean(value)
+    if ([401,403,404].includes((value as {response?: {status?: number}})?.response?.status ?? 0)) {iosApps.value = []; inventoryCapturedAt.value = null}
+  }, {immediate: true})
+  stopInventoryLoading = watch(inventoryResource.loading, value => {iosAppsLoading.value = value && !inventoryCapturedAt.value}, {immediate: true})
 }
 
-// Single owner of the automatic and manual open-refresh lifecycle: capture the
-// current full-inventory baseline, queue the on-demand InstalledApplicationList,
-// then watch the lightweight device endpoint for a newer stored snapshot.
-async function startIOSAppsRefresh(options: { silent?: boolean } = {}): Promise<boolean> {
-  if (iosAppsRefreshInFlight) return false
-  const baseline = device.value?.ios?.installed_apps_timestamp ?? null
-  stopIOSAppsPolling()
-  const refreshGeneration = iosAppsPollGeneration
-  iosAppsRefreshing.value = true
-  iosAppsRefreshInFlight = true
+// Only acceptance mutates. Every observation reads the shared compact resource;
+// a correlated committed receipt triggers one inventory download for its revision.
+async function startIOSAppsRefresh(options: {silent?: boolean} = {}): Promise<boolean> {
+  if (iosAppsRefreshInFlight || document.hidden || viewDisposed) return false
+  iosAppsRefreshInFlight = true; inventoryUnconfirmed.value = false
+  inventoryObservation.start(60_000)
   try {
-    await api.post(`/teacher/devices/${encodeURIComponent(id)}/ios/apps/refresh`)
+    const recovered = options.silent ? await recoverDeviceOperationSubmission(id, 'ios_inventory') : null
+    const response = recovered ?? await submitDeviceOperation(id, 'ios_inventory', `/teacher/devices/${encodeURIComponent(id)}/ios/apps/refresh`)
+    if (viewDisposed) return false
+    const operation = response.data.meta.operation
+    inventoryOperationID.value = operation?.operation_id ?? null
+    operations.fenceRead()
+    if (operation?.terminal || !operation) inventoryObservation.stop()
+    else operations.observe(60_000)
+    return true
   } catch {
-    if (!options.silent) toast.add(t('device_detail.ios.err_action'))
-    if (refreshGeneration === iosAppsPollGeneration) iosAppsRefreshing.value = false
+    if (!viewDisposed) {
+      inventoryUnconfirmed.value = true; inventoryObservation.stop()
+      if (!options.silent) toast.add(t('device_detail.ios.err_action'))
+      operations.refresh()
+    }
     return false
-  } finally {
-    iosAppsRefreshInFlight = false
-  }
-  if (viewDisposed) {
-    if (refreshGeneration === iosAppsPollGeneration) iosAppsRefreshing.value = false
-    return false
-  }
-  iosAppsPollStartedAt = Date.now()
-  iosAppsPoll = setInterval(() => { void pollIOSAppsRefresh(refreshGeneration, baseline) }, IOS_APPS_POLL_INTERVAL_MS)
-  return true
+  } finally {iosAppsRefreshInFlight = false}
 }
+function reconcileInventoryDownload() {
+  const page = operations.snapshot.value
+  if (!page || device.value?.platform !== 'ios') return
+  const completed = page.operations.filter(operation => operation.kind === 'ios_inventory' && operation.terminal && operation.state === 'verified' && operation.snapshot)
+    .sort((a, b) => Date.parse(b.snapshot!.captured_at) - Date.parse(a.snapshot!.captured_at))[0]
+  if (completed?.snapshot && completed.snapshot.revision !== requestedInventoryRevision && completed.snapshot.revision !== inventoryResource?.snapshot.value?.revision && (inventoryResource?.snapshot.value || inventoryResource?.error.value)) void loadIOSApps(completed.snapshot.revision)
+  const own = page.operations.find(operation => operation.operation_id === inventoryOperationID.value)
+  if (own?.terminal) {inventoryObservation.stop(); inventoryUnconfirmed.value = own.state !== 'verified'}
+}
+watch(operations.snapshot, reconcileInventoryDownload)
+watch(iosAppsRefreshing, (active, previous) => {if (!active && previous && !viewDisposed && inventoryOperationID.value) {
+  const own = operations.snapshot.value?.operations.find(operation => operation.operation_id === inventoryOperationID.value)
+  if (!own?.terminal) inventoryUnconfirmed.value = true
+}})
 
 async function refreshIOSApps() {
   iosAppsWorking.value = true
@@ -1193,39 +1248,8 @@ async function refreshIOSApps() {
 }
 
 function stopIOSAppsPolling(): void {
-  iosAppsPollGeneration += 1
-  if (iosAppsPoll !== null) {
-    clearInterval(iosAppsPoll)
-    iosAppsPoll = null
-  }
-}
-
-async function pollIOSAppsRefresh(generation: number, baseline: string | null): Promise<void> {
-  if (generation !== iosAppsPollGeneration) return
-  if (iosAppsPollInFlight) return
-  if (iosAppsPollTimedOut(iosAppsPollStartedAt, Date.now())) {
-    stopIOSAppsPolling()
-    iosAppsRefreshing.value = false
-    return
-  }
-  iosAppsPollInFlight = true
-  try {
-    const { data } = await api.get(`/teacher/devices/${encodeURIComponent(id)}`)
-    if (generation !== iosAppsPollGeneration) return
-    const fresh = data.data as Device
-    if (!fresh?.ios) return
-    device.value = fresh
-    if (!isNewerInstalledAppsTimestamp(baseline, fresh.ios.installed_apps_timestamp ?? null)) return
-    stopIOSAppsPolling()
-    const completedGeneration = iosAppsPollGeneration
-    await loadIOSApps({ showSkeleton: false })
-    if (completedGeneration === iosAppsPollGeneration) iosAppsRefreshing.value = false
-  } catch {
-    // A temporary status failure keeps the cached inventory and retries on the
-    // next interval until the polling timeout ends the cycle.
-  } finally {
-    iosAppsPollInFlight = false
-  }
+  inventoryObservation.stop()
+  stopInventorySnapshot?.(); stopInventoryError?.(); stopInventoryLoading?.(); inventoryResource?.release()
 }
 
 const screenTimeState = computed(() => {
@@ -1306,8 +1330,11 @@ async function lockDevice() {
   if (!(await confirm.show(t('device_detail.script.confirm_lock'), 'Lock'))) return
   locking.value = true
   try {
-    const { data } = await api.post(`/teacher/devices/${id}/lock`,
+    const { data } = await submitDeviceOperation(id, 'lock', `/teacher/devices/${id}/lock`,
       deviceLockRequest(device.value.platform, lockDuration.value, lockMessage.value, lockImageUrl.value))
+    operations.fenceRead(); operations.observe(60_000)
+    deviceResource.fenceRead()
+    if (!data.data) return
     device.value.locked_until = data.data.locked_until
     device.value.lock_revision = data.data.lock_revision
     lockMessage.value = ''
@@ -1365,7 +1392,10 @@ async function unlockDevice() {
   if (!(await confirm.show(t('device_detail.script.confirm_unlock'), 'Unlock'))) return
   locking.value = true
   try {
-    const { data } = await api.post(`/teacher/devices/${id}/unlock`)
+    const { data } = await submitDeviceOperation(id, 'lock', `/teacher/devices/${id}/unlock`)
+    operations.fenceRead(); operations.observe(60_000)
+    deviceResource.fenceRead()
+    if (!data.data) return
     device.value.locked_until = data.data.locked_until
     device.value.lock_revision = data.data.lock_revision
     toast.add(
@@ -1409,53 +1439,31 @@ function expandDnsLogs(): void {
 }
 
 function stopScreenTimePolling() {
-  if (screenTimePoll !== null) {
-    clearInterval(screenTimePoll)
-    screenTimePoll = null
-  }
+  stopScreenSnapshot?.(); stopScreenError?.(); stopScreenLoading?.(); screenTimeResource?.release(); screenTimeResource = null
 }
-
-function syncScreenTimePolling() {
-  if (viewDisposed) return
-  if (screenTime.value?.pending_request) {
-    if (screenTimePoll === null) {
-      screenTimePoll = setInterval(() => { void fetchScreenTime(false) }, 3000)
-    }
-  } else {
-    stopScreenTimePolling()
-    screenTimeDelivery.value = null
+async function fetchScreenTime(_showError = true): Promise<boolean> {
+  if (viewDisposed || document.hidden) return false
+  if (!screenTimeResource) {
+    screenTimeResource = acquireRefreshResource(currentResourceKey('device-screen-time', id), {
+      async read(signal) {
+        const response = await api.get(`/teacher/devices/${id}/screen-time`, {signal})
+        const value = response.data?.data as ScreenTimeRead
+        if (!value || !('pending_request' in value) || !('snapshot' in value) || !('latest_result' in value) ||
+          value.pending_request && (typeof value.pending_request.id !== 'string' || !Number.isFinite(Date.parse(value.pending_request.expires_at))) ||
+          value.snapshot && (!Array.isArray(value.snapshot.entries) || !Number.isFinite(value.snapshot.total_foreground_ms))) throw new Error('Invalid screen-time snapshot')
+        return value
+      },
+    })
+    stopScreenSnapshot = watch(screenTimeResource.snapshot, value => {
+      if (value?.snapshot?.request_id !== screenTime.value?.snapshot?.request_id && value?.snapshot) screenTimeRequestFailed.value = false
+      screenTime.value = value
+      if (!value?.pending_request) screenTimeDelivery.value = null
+    }, {immediate: true})
+    stopScreenError = watch(screenTimeResource.error, value => { screenTimeDisconnected.value = Boolean(value) }, {immediate: true})
+    stopScreenLoading = watch(screenTimeResource.loading, value => { screenTimeLoading.value = value }, {immediate: true})
   }
-}
-
-async function fetchScreenTime(showError = true): Promise<boolean> {
-  if (screenTimeFetchInFlight) return screenTimeFetchInFlight
-
-  const request = (async () => {
-    screenTimeLoading.value = true
-    const previousSnapshotId = screenTime.value?.snapshot?.request_id
-    try {
-      const response = await api.get(`/teacher/devices/${id}/screen-time`)
-      const next = response.data.data as ScreenTimeRead
-      screenTime.value = next
-      screenTimeDisconnected.value = false
-      if (next.snapshot && next.snapshot.request_id !== previousSnapshotId) screenTimeRequestFailed.value = false
-      return true
-    } catch (error: any) {
-      if (screenTime.value?.pending_request) screenTimeDisconnected.value = true
-      if (showError) toast.add(t('device_detail.screen_time.err_load'))
-      return false
-    } finally {
-      screenTimeLoading.value = false
-      syncScreenTimePolling()
-    }
-  })()
-
-  screenTimeFetchInFlight = request
-  try {
-    return await request
-  } finally {
-    if (screenTimeFetchInFlight === request) screenTimeFetchInFlight = null
-  }
+  await screenTimeResource.readNow()
+  return screenTimeResource.snapshot.value !== null && !screenTimeResource.error.value
 }
 
 async function requestScreenTime(options: { silent?: boolean } = {}): Promise<void> {
@@ -1464,8 +1472,11 @@ async function requestScreenTime(options: { silent?: boolean } = {}): Promise<vo
   requestingScreenTime.value = true
   screenTimeRequestFailed.value = false
   try {
-    const response = await api.post(`/teacher/devices/${id}/screen-time/requests`)
-    screenTimeDelivery.value = response.data.data.delivery
+    const response = await submitDeviceOperation(id, 'screen_time', `/teacher/devices/${id}/screen-time/requests`)
+    screenTimeDelivery.value = response.data.data?.delivery ?? 'pending_reconciliation'
+    operations.fenceRead(); operations.observe(60_000)
+    screenTimeResource?.fenceRead()
+  userSwitchResource?.fenceRead()
     screenTimeDisconnected.value = false
     if (!silent) {
       toast.add(
@@ -1508,32 +1519,33 @@ function fmtDuration(milliseconds: number): string {
   return t('device_detail.screen_time.duration_minutes', { minutes })
 }
 
+let userSwitchResource: ReturnType<typeof acquireRefreshResource<UserSwitchHistory>> | undefined
+let stopUserSwitchWatch: (() => void) | undefined
 async function fetchUserSwitchHistory(showError = true): Promise<void> {
-  if (device.value && device.value.platform !== 'android') return
-  userSwitchLoading.value = true
-  userSwitchError.value = false
-  try {
-    const response = await api.get(`/teacher/devices/${encodeURIComponent(id)}/user-switches`, {params: {limit: 20}})
-    userSwitchHistory.value = normalizeUserSwitchHistory(response.data?.data)
-  } catch {
-    userSwitchError.value = true
-    if (showError) toast.add(t('user_switch.error'))
-  } finally {
-    userSwitchLoading.value = false
+  if (device.value?.platform !== 'android') return
+  if (!userSwitchResource) {
+    userSwitchResource = acquireRefreshResource(currentResourceKey('user-switches', id), {
+      async read(signal) {
+        const response = await api.get(`/teacher/devices/${encodeURIComponent(id)}/user-switches`, {params: {limit: 20}, signal})
+        const raw = response.data?.data
+        if (!raw || !Array.isArray(raw.events) || typeof raw.switch_count_30d !== 'number' || typeof raw.dropped_count !== 'number') throw new Error('Invalid user-switch history')
+        return normalizeUserSwitchHistory(raw)
+      },
+    })
+    stopUserSwitchWatch = watch([userSwitchResource.snapshot, userSwitchResource.loading, userSwitchResource.error], ([value, loading, error]) => {
+      userSwitchHistory.value = value
+      userSwitchLoading.value = loading
+      userSwitchError.value = error !== null
+    }, {immediate: true})
   }
+  await userSwitchResource.readNow(showError)
 }
+onUnmounted(() => {stopUserSwitchWatch?.(); userSwitchResource?.release()})
 
-async function load() {
+async function load(initialDevice: Device) {
   loading.value = true
   try {
-    const [devRes, alertRes, statsRes] = await Promise.all([
-      api.get(`/teacher/devices/${id}`),
-      Promise.resolve({data:{data:[]}}),
-      api.get(`/teacher/dns-stats?device_id=${id}`),
-    ])
-
-    device.value = devRes.data.data as Device
-    dnsStats.value = statsRes.data.data as DNSStats
+    device.value = structuredClone(toRaw(initialDevice))
     if (device.value.platform === 'android') {
       await Promise.all([fetchScreenTime(false), fetchUserSwitchHistory(false)])
       void maybeAutoRefreshScreenTime()
@@ -1547,11 +1559,7 @@ async function load() {
     const student = sRes.data.data as { name?: string | null; surname?: string | null }
     studentName.value = [student.name, student.surname].filter(Boolean).join(' ') || device.value.student_id
 
-    alerts.value = (alertRes.data.data as Alert[]).filter(a => a.device_id === id)
 
-    const { items, next_cursor } = await fetchDnsPage(null)
-    dnsLogs.value = items
-    dnsCursor.value = next_cursor
   } catch (e: any) {
     toast.add(t('device_detail.script.err_load'))
   } finally {
@@ -1559,11 +1567,12 @@ async function load() {
   }
 }
 
-async function fetchDnsPage(cursor: number | null): Promise<{ items: DNSLog[]; next_cursor: number | null }> {
+async function fetchDnsPage(cursor: number | null, signal?: AbortSignal): Promise<{ items: DNSLog[]; next_cursor: number | null }> {
   const params = new URLSearchParams({ device_id: id, limit: String(DNS_PAGE) })
   if (cursor !== null) params.set('before', String(cursor))
-  const { data } = await api.get(`/teacher/dns-logs?${params}`)
+  const { data } = await api.get(`/teacher/dns-logs?${params}`, {signal})
    const page = data.data
+   if (!page || !Array.isArray(page.items) || page.items.some((row: DNSLog) => !Number.isSafeInteger(row.id) || typeof row.domain !== 'string') || (page.next_cursor !== null && !Number.isSafeInteger(page.next_cursor))) throw new Error('Invalid DNS page')
    return { items: page.items as DNSLog[], next_cursor: page.next_cursor as number | null }
 }
 
@@ -1637,8 +1646,60 @@ function ipTypeLabel(ipType: string | null): string {
   return ipType ? t(`app.ip_types.${ipType}`, ipType) : t('device_detail.info.none')
 }
 
+const deviceResource = useRefreshResource(currentResourceKey('device-detail', id), {
+  async read(signal) {
+    const response = await api.get(`/teacher/devices/${id}`, {signal})
+    const value = response.data?.data
+    if (!value || value.id !== id || !['android', 'ios'].includes(value.platform)) throw new Error('Invalid device snapshot')
+    return value as Device
+  },
+})
+const dnsFeedResource = useRefreshResource(currentResourceKey('device-dns-feed', id), {read: signal => fetchDnsPage(null, signal)})
+const dnsStatsResource = useRefreshResource(currentResourceKey('device-dns-statistics', id), {
+  async read(signal) {
+    const response = await api.get(`/teacher/dns-stats?device_id=${id}`, {signal})
+    const value = response.data?.data
+    if (!value || !Number.isSafeInteger(value.total) || !Number.isSafeInteger(value.blocked) || !Array.isArray(value.top_domains)) throw new Error('Invalid DNS statistics')
+    return value as DNSStats
+  },
+  coalesceMs: 1000,
+})
+let deviceInitialized = false
+function initializeVisibleDevice() {
+  if (document.hidden || viewDisposed || deviceInitialized || !deviceResource.snapshot.value) return
+  deviceInitialized = true
+  void load(deviceResource.snapshot.value)
+}
+watch(deviceResource.snapshot, value => {
+  device.value = structuredClone(toRaw(value))
+  initializeVisibleDevice()
+})
+watch(dnsStatsResource.snapshot, value => { dnsStats.value = value })
+watch(dnsFeedResource.snapshot, page => {
+  if (!page) { dnsLogs.value = []; dnsCursor.value = null; return }
+  const first = dnsLogs.value.length === 0
+  dnsLogs.value = [...new Map([...page.items, ...dnsLogs.value].map(row => [row.id, row])).values()].sort((a, b) => b.id - a.id).slice(0, Math.max(DNS_PAGE, dnsLogs.value.length))
+  if (first) dnsCursor.value = page.next_cursor
+})
+function reconcileDeviceReads() {
+  screenTimeResource?.fenceRead()
+  userSwitchResource?.fenceRead()
+  dnsBuffer.length = 0
+  deviceResource.fenceRead(); dnsFeedResource.fenceRead(); dnsStatsResource.fenceRead()
+}
+function refreshDeviceDnsStats() { dnsStatsResource.refresh() }
+wsStore.on('dns_statistics', refreshDeviceDnsStats, {device: id})
+wsStore.on('reconcile', reconcileDeviceReads)
+wsStore.on('resync_required', reconcileDeviceReads)
+document.addEventListener('visibilitychange', initializeVisibleDevice)
+onUnmounted(() => {
+  wsStore.off('dns_statistics', refreshDeviceDnsStats)
+  wsStore.off('reconcile', reconcileDeviceReads); wsStore.off('resync_required', reconcileDeviceReads)
+  document.removeEventListener('visibilitychange', initializeVisibleDevice)
+})
+
 onMounted(() => {
   relativeClock = setInterval(() => { relativeNow.value = Date.now() }, 60_000)
-  load()
+  initializeVisibleDevice()
 })
 </script>

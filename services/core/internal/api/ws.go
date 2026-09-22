@@ -56,12 +56,15 @@ type Client struct {
 	ownershipProtection bool
 	realDev             bool
 	send                chan []byte
+	v2                  *wsV2
+	done                chan struct{}
 }
 
 type wsAuthFrame struct {
-	Type          string `json:"type"`
-	Token         string `json:"token"`
-	ImpersonateID string `json:"impersonate_id,omitempty"`
+	Type            string          `json:"type"`
+	ProtocolVersion json.RawMessage `json:"protocol_version,omitempty"`
+	Token           string          `json:"token"`
+	ImpersonateID   string          `json:"impersonate_id,omitempty"`
 }
 
 type validatedJWT struct {
@@ -111,6 +114,9 @@ func (h *Hub) Unregister(c *Client) {
 		if client == c {
 			h.clients[c.TeacherID] = append(clients[:i], clients[i+1:]...)
 			clients[len(clients)-1] = nil
+			if c.done != nil {
+				close(c.done)
+			}
 			if c.send != nil {
 				close(c.send)
 			}
@@ -125,14 +131,30 @@ func (h *Hub) Unregister(c *Client) {
 
 func (h *Hub) Broadcast(teacherID string, message []byte) {
 	h.mu.RLock()
-	defer h.mu.RUnlock()
-	if clients, ok := h.clients[teacherID]; ok {
-		for _, c := range clients {
-			select {
-			case c.send <- message:
-			default:
-				slog.Warn("ws broadcast dropped (slow client)", "teacher_id", teacherID)
+	clients := append([]*Client(nil), h.clients[teacherID]...)
+	h.mu.RUnlock()
+	for _, c := range clients {
+		if c.v2 != nil {
+			c.enqueueV2(message)
+			continue
+		}
+		// Legacy queue close and send remain serialized by the Hub mutex. No DB
+		// or network work occurs while that mutex is held.
+		dropped := false
+		h.mu.RLock()
+		for _, live := range h.clients[teacherID] {
+			if live == c {
+				select {
+				case c.send <- message:
+				default:
+					dropped = true
+				}
+				break
 			}
+		}
+		h.mu.RUnlock()
+		if dropped {
+			slog.Warn("ws broadcast dropped (slow legacy client)", "teacher_id", teacherID)
 		}
 	}
 }
@@ -190,7 +212,7 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		slog.Error("ws upgrade failed", "err", err)
 		return
 	}
-	conn.SetReadLimit(1024 * 1024)
+	conn.SetReadLimit(wsSubscriptionBytes)
 	defer func() { _ = conn.Close() }()
 
 	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
@@ -204,6 +226,10 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if len(auth.ProtocolVersion) > 0 && string(auth.ProtocolVersion) != "2" {
+		_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "unsupported protocol version"), time.Now().Add(time.Second))
+		return
+	}
 	identity, err := validateJWToken(auth.Token)
 	if err != nil {
 		_ = conn.WriteControl(
@@ -276,8 +302,11 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		teacherID = targetID
 	}
 
-	client := &Client{Hub: GlobalHub, Conn: conn, TeacherID: teacherID.String(), ownershipProtection: true, realDev: role == "dev" && auth.ImpersonateID == "", send: make(chan []byte, 64)}
-	if !GlobalHub.TryRegister(client) {
+	client := &Client{Hub: GlobalHub, Conn: conn, TeacherID: teacherID.String(), ownershipProtection: true, realDev: role == "dev" && auth.ImpersonateID == "", send: make(chan []byte, 64), done: make(chan struct{})}
+	if len(auth.ProtocolVersion) > 0 {
+		client.v2 = newWSV2()
+	}
+	if !client.Hub.TryRegister(client) {
 		_ = conn.WriteControl(
 			websocket.CloseMessage,
 			websocket.FormatCloseMessage(websocket.CloseTryAgainLater, "too many connections"),
@@ -285,15 +314,23 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		)
 		return
 	}
-	if err := conn.WriteJSON(map[string]string{"type": "auth_ok"}); err != nil {
-		GlobalHub.Unregister(client)
+	ack := map[string]any{"type": "auth_ok"}
+	if client.v2 != nil {
+		ack["protocol_version"] = 2
+	}
+	if err := conn.WriteJSON(ack); err != nil {
+		client.Hub.Unregister(client)
 		return
 	}
 
-	go client.writePump()
+	if client.v2 != nil {
+		go client.writePumpV2()
+	} else {
+		go client.writePump()
+	}
 
 	defer func() {
-		GlobalHub.Unregister(client)
+		client.Hub.Unregister(client)
 	}()
 
 	_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
@@ -348,8 +385,15 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 	// Keep connection open and read (to detect closure)
 	for {
-		if _, _, err := conn.ReadMessage(); err != nil {
+		kind, body, err := conn.ReadMessage()
+		if err != nil {
 			break
+		}
+		if client.v2 != nil {
+			if kind != websocket.TextMessage {
+				break
+			}
+			client.replaceSubscriptions(body)
 		}
 	}
 }

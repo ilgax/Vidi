@@ -28,7 +28,14 @@ func websocketMessageOwned(ctx context.Context, teacher uuid.UUID, message []byt
 	if role != "teacher" && role != "dev" {
 		return false
 	}
+	if !wsKnownEvent(envelope.Type) {
+		return false
+	}
 	if envelope.Type == "student_transferred" {
+		var studentID, transferID uuid.UUID
+		if len(envelope.Data) != 2 || json.Unmarshal(envelope.Data["student_id"], &studentID) != nil || json.Unmarshal(envelope.Data["transfer_id"], &transferID) != nil || studentID == uuid.Nil || transferID == uuid.Nil {
+			return false
+		}
 		return true
 	} // only transfer/student identifiers, no student payload
 	if role == "dev" {
@@ -38,6 +45,17 @@ func websocketMessageOwned(ctx context.Context, teacher uuid.UUID, message []byt
 	_ = json.Unmarshal(envelope.Data["device_id"], &device)
 	_ = json.Unmarshal(envelope.Data["student_id"], &student)
 	var allowed bool
+	if envelope.Type == "incident_updated" {
+		_ = json.Unmarshal(envelope.Data["id"], &incident)
+		id, err := uuid.Parse(incident)
+		if err != nil {
+			return false
+		}
+		err = dbForContext(ctx).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM incidents i WHERE i.id=$1 AND i.audience IN ('teacher','both') AND (
+            EXISTS(SELECT 1 FROM users s WHERE s.id=i.student_id AND s.created_by=$2) OR
+            EXISTS(SELECT 1 FROM incident_affected a JOIN users s ON s.id=a.student_id WHERE a.incident_id=i.id AND s.created_by=$2)))`, id, teacher).Scan(&allowed)
+		return err == nil && allowed
+	}
 	if device != "" {
 		id, err := uuid.Parse(device)
 		if err != nil {
@@ -54,17 +72,7 @@ func websocketMessageOwned(ctx context.Context, teacher uuid.UUID, message []byt
 		err = dbForContext(ctx).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND created_by=$2 AND role='student')`, id, teacher).Scan(&allowed)
 		return err == nil && allowed
 	}
-	if envelope.Type == "incident_updated" {
-		_ = json.Unmarshal(envelope.Data["id"], &incident)
-		id, err := uuid.Parse(incident)
-		if err != nil {
-			return false
-		}
-		err = dbForContext(ctx).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM incidents i WHERE i.id=$1 AND i.audience IN ('teacher','both') AND (
-            EXISTS(SELECT 1 FROM users s WHERE s.id=i.student_id AND s.created_by=$2) OR
-            EXISTS(SELECT 1 FROM incident_affected a JOIN users s ON s.id=a.student_id WHERE a.incident_id=i.id AND s.created_by=$2)))`, id, teacher).Scan(&allowed)
-		return err == nil && allowed
-	}
+
 	return false
 }
 

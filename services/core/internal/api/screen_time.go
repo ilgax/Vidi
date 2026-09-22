@@ -200,7 +200,9 @@ func HandleTeacherCreateScreenTimeRequest(w http.ResponseWriter, r *http.Request
 	expiresAt := now.Add(screenTimeRequestTTL)
 	rangeStart, rangeEnd := schoolDayRange(now)
 	var request screenTimeRequestState
-	err = withDBTransaction(r.Context(), func(executor sqlExecutor) error {
+	responseCode := http.StatusAccepted
+	replayed := false
+	operationID, err := acceptDeviceOperation(r, deviceID, "screen_time", struct{}{}, &responseCode, func(executor sqlExecutor) error {
 		if _, err := executor.Exec(r.Context(),
 			`UPDATE screen_time_requests
 			 SET status = 'expired', failure_code = 'expired'
@@ -254,15 +256,27 @@ func HandleTeacherCreateScreenTimeRequest(w http.ResponseWriter, r *http.Request
 			deviceID, now,
 		))
 		return err
+	}, func() uuid.UUID { return request.ID }, func(executor sqlExecutor, source uuid.UUID) error {
+		replayed = true
+		var err error
+		request, err = scanScreenTimeRequest(executor.QueryRow(r.Context(), `SELECT `+screenTimeRequestSelectColumns+` FROM screen_time_requests WHERE id=$1 AND device_id=$2`, source, deviceID))
+		return err
 	})
 	if err != nil {
 		slog.Error("screen-time request persistence failed", "device_id", deviceID, "err", err)
-		http.Error(w, "screen-time request unavailable", http.StatusServiceUnavailable)
+		code := http.StatusServiceUnavailable
+		if errors.Is(err, errOperationIntentConflict) {
+			code = http.StatusConflict
+		}
+		if errors.Is(err, errOperationKeyInvalid) {
+			code = http.StatusBadRequest
+		}
+		http.Error(w, "screen-time request unavailable", code)
 		return
 	}
 
 	delivery := "pending_reconciliation"
-	if platform == "android" && pushToken != nil && *pushToken != "" && firebaseCommandReady() {
+	if !replayed && platform == "android" && pushToken != nil && *pushToken != "" && firebaseCommandReady() {
 		commandCtx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		err := sendScreenTimeRequestCommand(commandCtx, *pushToken, request)
 		cancel()
@@ -274,10 +288,10 @@ func HandleTeacherCreateScreenTimeRequest(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	writeJSON(w, http.StatusAccepted, map[string]any{
+	writeJSONMeta(w, http.StatusAccepted, map[string]any{
 		"request":  request.response(),
 		"delivery": delivery,
-	})
+	}, operationMetadata(operationID))
 }
 
 var sendScreenTimeRequestCommand = func(ctx context.Context, token string, request screenTimeRequestState) error {

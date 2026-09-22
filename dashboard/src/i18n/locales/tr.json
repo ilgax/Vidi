@@ -111,7 +111,8 @@
       "dev": "Geliştirici",
       "teacher": "Öğretmen",
       "student": "Öğrenci"
-    }
+    },
+    "data_stale": "Gösterilen veriler güncel olmayabilir. Başarılı bir yenileme bekleniyor."
   },
   "web_activity": {
     "title": "Web etkinliği",
@@ -272,6 +273,7 @@
       }
     },
     "analytics": {
+      "incomplete": "DNS toplamları eksik. Anlık görüntü yenileniyor…",
       "title": "DNS etkinliği",
       "description": "İzin verilen ve engellenen DNS sorguları.",
       "range_today": "Bugün",
@@ -1644,11 +1646,31 @@
         "dev_title": "Bildirim kuyruğu gecikiyor",
         "dev_description": "Planlanan bildirim denemeleri gecikmiş. Gelecekteki denemeler sayılmaz."
       },
-      "host_capacity_pressure": {"title": "Sunucu kaynak baskısı", "dev_title": "Sunucu kaynak baskısı", "dev_description": "Yeni bir kaynak ölçümü uyarı sınırına ulaştı."},
-      "host_service_failed": {"title": "Sunucu servisi dikkat gerektiriyor", "dev_title": "Sunucu servisi dikkat gerektiriyor", "dev_description": "Bir servis hata durumu veya başarısız sağlık kontrolü bildirdi."},
-      "host_timer_failed": {"title": "Yedekleme zamanlaması dikkat gerektiriyor", "dev_title": "Yedekleme zamanlaması dikkat gerektiriyor", "dev_description": "Zamanlayıcı tanımı, etkinleştirme veya son iş incelenmeli."},
-      "host_worker_stale": {"title": "Sunucu çalışanı kanıtı gecikti", "dev_title": "Sunucu çalışanı kanıtı gecikti", "dev_description": "Çalışan bağlantısı veya kaynak gözlemi gecikti."},
-      "operations_health_unavailable": {"title": "Operasyon sağlık akışı kullanılamıyor", "dev_title": "Operasyon sağlık akışı kullanılamıyor", "dev_description": "Daha önce bağlanan sağlık akışında geçerli güncel rapor yok."},
+      "host_capacity_pressure": {
+        "title": "Sunucu kaynak baskısı",
+        "dev_title": "Sunucu kaynak baskısı",
+        "dev_description": "Yeni bir kaynak ölçümü uyarı sınırına ulaştı."
+      },
+      "host_service_failed": {
+        "title": "Sunucu servisi dikkat gerektiriyor",
+        "dev_title": "Sunucu servisi dikkat gerektiriyor",
+        "dev_description": "Bir servis hata durumu veya başarısız sağlık kontrolü bildirdi."
+      },
+      "host_timer_failed": {
+        "title": "Yedekleme zamanlaması dikkat gerektiriyor",
+        "dev_title": "Yedekleme zamanlaması dikkat gerektiriyor",
+        "dev_description": "Zamanlayıcı tanımı, etkinleştirme veya son iş incelenmeli."
+      },
+      "host_worker_stale": {
+        "title": "Sunucu çalışanı kanıtı gecikti",
+        "dev_title": "Sunucu çalışanı kanıtı gecikti",
+        "dev_description": "Çalışan bağlantısı veya kaynak gözlemi gecikti."
+      },
+      "operations_health_unavailable": {
+        "title": "Operasyon sağlık akışı kullanılamıyor",
+        "dev_title": "Operasyon sağlık akışı kullanılamıyor",
+        "dev_description": "Daha önce bağlanan sağlık akışında geçerli güncel rapor yok."
+      },
       "certificate_expiring": {
         "title": "Sertifikanın süresi dolmak üzere",
         "dev_title": "Sertifikanın süresi dolmak üzere",
@@ -2007,5 +2029,40 @@
     "desired_enabled": "Etkin",
     "desired_disabled": "Devre dışı",
     "desired_unknown": "Bilinmiyor"
+  },
+  "device_operations": {
+    "observation_ended": "Gözlem doğrulama olmadan sona erdi. Kabul edilen cihaz işlemi daha sonra tamamlanabilir.",
+    "read_failed": "İşlem durumu alınamıyor. Son doğrulanmış durum gösteriliyor.",
+    "states": {
+      "accepted": "Kabul edildi",
+      "queued": "Sırada",
+      "waiting_for_device": "Cihaz bekleniyor",
+      "device_received": "Cihaza ulaştı",
+      "verifying": "Sonuç kontrol ediliyor",
+      "verified": "Sonuç doğrulandı",
+      "failed": "Başarısız",
+      "rejected": "İstek reddedildi",
+      "unsupported": "Desteklenmiyor",
+      "expired": "Süresi doldu",
+      "superseded": "Daha yeni işlemle değiştirildi",
+      "cancelled": "İptal edildi",
+      "partial": "Kısmen tamamlandı",
+      "responded_without_verification": "Cihaz yanıtladı; fiziksel sonuç doğrulanmadı"
+    },
+    "results": {
+      "lock_cleared": "Kilit isteği sunucuda temizlendi. Bu işlem iPad’in kilidini uzaktan açmaz.",
+      "lock_acknowledged": "Cihaz kilitleme komutunu onayladı. Fiziksel kilit durumu doğrulanmadı.",
+      "lock_reported": "Cihaz, istenen durumu uyguladığını bildiriyor. Güvenli fiziksel uygulama bağımsız olarak doğrulanmadı.",
+      "dns_degraded": "DNS kontrolü tamamlandı. Koruma hâlâ zayıflamış durumda.",
+      "profile_pending": "Cihaz profil komutunu onayladı. Onarımın doğrulanması için gözlemlenen profil kanıtı bekleniyor.",
+      "command_acknowledged": "Cihaz komutu onayladı. Sonuç doğrulanmadı.",
+      "unconfirmed": "İşlemin sonucu doğrulanmadı.",
+      "device_busy": "Cihaz meşgul; komutu kabul etmesi bekleniyor.",
+      "consent_required": "Cihazda kullanıcı onayı gerekiyor.",
+      "background_start_restricted": "Cihaz arka planda kurtarma işlemini kısıtladı.",
+      "monitoring_not_expected": "Cihazın mevcut durumunda koruma izlemesi beklenmiyor.",
+      "check_failed": "Cihaz koruma kontrolünü tamamlayamadı.",
+      "permission_denied": "Cihaz toplama iznini reddetti."
+    }
   }
 }

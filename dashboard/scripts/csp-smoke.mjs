@@ -50,9 +50,10 @@ const OLD_META =
   "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' wss:;\" />"
 
 function parseArgs() {
-  const options = {mutation: '', grep: '', project: ''}
+  const options = {mutation: '', grep: '', project: '', operations: false}
   for (const arg of process.argv.slice(2)) {
-    if (arg.startsWith('--mutation=')) options.mutation = arg.slice('--mutation='.length)
+    if (arg === '--operations') options.operations = true
+    else if (arg.startsWith('--mutation=')) options.mutation = arg.slice('--mutation='.length)
     else if (arg.startsWith('--grep=')) options.grep = arg.slice('--grep='.length)
     else if (arg.startsWith('--project=')) options.project = arg.slice('--project='.length)
     else throw new Error(`Unknown argument: ${arg}`)
@@ -319,7 +320,8 @@ async function main() {
   const fixtureName = `vidi-csp-fixture-${uid}`
   const nginxName = `vidi-csp-nginx-${uid}`
   const missingNginxName = `vidi-csp-nginx-missing-${uid}`
-  const containers = [fixtureName, nginxName, missingNginxName]
+  const postgresName = `vidi-csp-postgres-${uid}`
+  const containers = [fixtureName, nginxName, missingNginxName, ...(options.operations ? [postgresName] : [])]
   let exitCode = 0
   let proxy = null
 
@@ -364,18 +366,52 @@ async function main() {
 
     run('docker', ['network', 'create', networkName])
 
+    let operationArgs = []
+    if (options.operations) {
+      console.log('csp-smoke: preparing real Core handlers and production migration chain')
+      const binary = join(work, 'core-browser-fixture')
+      run(process.env.VIDI_TEST_GO || 'go', ['test', '-c', '-tags=integration', '-o', binary, './internal/api'], {
+        cwd: join(repoRoot, 'services/core'), env: {...process.env, CGO_ENABLED: '0'},
+      })
+      chmodSync(binary, 0o755)
+      const databasePort = await freePort()
+      run('docker', ['run', '-d', '--name', postgresName, '--network', networkName,
+        '--network-alias', 'operations-db', '-p', `127.0.0.1:${databasePort}:5432`,
+        '-e', 'POSTGRES_USER=vidi_test', '-e', 'POSTGRES_PASSWORD=vidi_test_password', '-e', 'POSTGRES_DB=vidi_test',
+        'timescale/timescaledb:latest-pg16@sha256:75d58b53f3337a6babd3a1cce5e503f2300bdede62dd7d743651deb1a95b6d76'])
+      let ready = false
+      for (let attempt = 0; attempt < 60; attempt++) {
+        const check = spawnSync('docker', ['exec', postgresName, 'pg_isready', '-h', '127.0.0.1', '-U', 'vidi_test', '-d', 'vidi_test'])
+        if (check.status === 0) {ready = true; break}
+        await new Promise(resolve => setTimeout(resolve, 500))
+      }
+      if (!ready) throw new Error('isolated operation database did not become ready')
+      run(process.env.VIDI_TEST_PYTHON || 'python3', ['-m', 'alembic', 'upgrade', 'head'], {
+        cwd: join(repoRoot, 'services/admin'),
+        env: {...process.env, SECRET_KEY: 'browser-fixture-secret-not-production', DEV_PASSWORD: 'browser-fixture-password', NANOMDM_WEBHOOK_KEY: 'browser-fixture-webhook', NANOMDM_API_KEY: 'browser-fixture-api', DNS_CREDENTIAL_KEY: 'ab'.repeat(32), DNS_PUBLIC_URL: 'https://dns.test', DATABASE_URL: `postgresql+asyncpg://vidi_test:vidi_test_password@127.0.0.1:${databasePort}/vidi_test`},
+      })
+      operationArgs = ['-v', `${binary}:/fixture/core-browser:ro`,
+        '-e', 'VIDI_BROWSER_DATABASE=postgres://vidi_test:vidi_test_password@operations-db:5432/vidi_test?sslmode=disable']
+    }
     console.log('csp-smoke: starting controlled upstream fixture')
     run('docker', [
       'run', '-d', '--name', fixtureName, '--network', networkName,
+      '--user', `${process.getuid()}:${process.getgid()}`,
       '--network-alias', 'admin', '--network-alias', 'core', '--network-alias', 'gstatic',
       '--network-alias', 'mdm', '--network-alias', 'dns',
       '-v', `${resolve(dashboardRoot, 'test/csp/fixture-server.mjs')}:/fixture/server.mjs:ro`,
       '-v', `${sdkCache}:/fixture/sdk:ro`,
       '-v', `${stateDir}:/state`,
       '-e', 'VIDI_CSP_STATE=/state',
-      FIXTURE_IMAGE, 'node', '/fixture/server.mjs',
+      ...operationArgs, FIXTURE_IMAGE, 'node', '/fixture/server.mjs',
     ])
 
+    if (options.operations) {
+      for (let attempt = 0; attempt < 120 && !existsSync(join(stateDir, 'operations.json')); attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 500))
+      }
+      if (!existsSync(join(stateDir, 'operations.json'))) throw new Error('Core browser fixture did not become ready')
+    }
     const nginxMounts = [
       '-v', `${templatePath}:/etc/nginx/templates/default.conf.template:ro`,
       '-v', `${gstaticConfPath}:/etc/nginx/conf.d/zz-gstatic.conf:ro`,
@@ -465,6 +501,7 @@ async function main() {
       ),
       mutation: options.mutation,
       nginxImage: NGINX_IMAGE,
+      operations: options.operations,
     }
     const statePath = join(work, 'state.json')
     writeFileSync(statePath, `${JSON.stringify(state, null, 2)}\n`)
@@ -491,7 +528,7 @@ async function main() {
   } finally {
     if (proxy) proxy.close()
     for (const name of containers) {
-      spawnSync('docker', ['rm', '-f', name], {stdio: 'ignore'})
+      spawnSync('docker', ['rm', '-fv', name], {stdio: 'ignore'})
     }
     spawnSync('docker', ['network', 'rm', networkName], {stdio: 'ignore'})
     if (process.env.VIDI_CSP_KEEP === '1') {

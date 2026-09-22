@@ -39,7 +39,8 @@
 import IOSAppRemediationStatus from './IOSAppRemediationStatus.vue'
 import IOSAppRemediationRollout from './IOSAppRemediationRollout.vue'
 import type { IOSAppRemediation } from '../iosAppRemediation'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
+import {currentResourceKey, useScopedRefreshResource} from '../composables/useRefreshResource'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useAuthStore } from '../stores/auth'
@@ -54,43 +55,45 @@ interface ComplianceState {
   seed_fingerprint?: string
   apps: { bundle_id: string; display_name: string; observation: string; last_detected_at?: string; remediation?: IOSAppRemediation }[]
 }
-const state = ref<ComplianceState | null>(null), error = ref(false), working = ref(false)
+const state = ref<ComplianceState | null>(null), readError = ref(false), mutationError = ref(false), working = ref(false)
+const error = computed(() => readError.value || mutationError.value)
 const secret = ref<{ seed: string; future_slots: string[] } | null>(null)
 watch(developer, () => { secret.value = null })
-let poll: ReturnType<typeof setInterval> | undefined
 let hide: ReturnType<typeof setTimeout> | undefined
 let disposed = false
-async function load() {
-  try {
-    const response = await api.get('/teacher/devices/' + props.deviceId + '/ios/compliance')
-    if (!disposed) { state.value = response.data.data; error.value = false }
-  } catch { if (!disposed) error.value = true }
-}
+const resource = useScopedRefreshResource(() => currentResourceKey('ios-compliance', props.deviceId), key => ({
+  async read(signal) {
+    const response = await api.get('/teacher/devices/' + key.target + '/ios/compliance', {signal})
+    const value = response.data?.data
+    if (!value || !Array.isArray(value.apps) || typeof value.freshness !== 'string') throw new Error('Invalid compliance snapshot')
+    return value as ComplianceState
+  },
+  passiveMs: 30_000,
+}))
+watch(resource.snapshot, value => { state.value = value }, {immediate: true})
+watch(resource.error, value => { readError.value = !!value })
+async function load() { resource.refresh() }
 async function secretAction(action: 'reveal' | 'rotate') {
   if (!developer.value || !window.confirm(t('compliance.confirm_' + action))) return
-  working.value = true
+  const target = props.deviceId
+  working.value = true; mutationError.value = false
   secret.value = null
   try {
     // Sensitive material is requested only after explicit confirmation.
     const response = await api.post('/teacher/devices/' + props.deviceId + '/ios/compliance/secret', { action, confirmed: true })
-    if (action === 'reveal' && !disposed && developer.value) {
+    if (action === 'reveal' && !disposed && developer.value && target === props.deviceId) {
       secret.value = response.data.data
       clearTimeout(hide)
       hide = setTimeout(() => { secret.value = null }, 60000)
     }
     await load()
-  } catch { error.value = true }
-  finally { working.value = false }
+  } catch { if (!disposed && target === props.deviceId) mutationError.value = true }
+  finally { if (!disposed && target === props.deviceId) working.value = false }
 }
-async function incidentChanged(data: unknown) {
-  const id = (data as { id?: string })?.id
-  if (!id) return
-  try {
-    const incident = (await api.get('/teacher/incidents/' + id)).data.data.incident
-    if (incident.device_id === props.deviceId) await load()
-  } catch { /* Ownership and audience remain enforced by the incident API. */ }
-}
-onMounted(() => { void load(); poll = setInterval(load, 30000) })
+watch(() => props.deviceId, () => {clearTimeout(hide); secret.value = null; mutationError.value = false; working.value = false}, {flush: 'sync'})
+function incidentChanged() { resource.refresh() }
+ws.on('reconcile', incidentChanged)
+ws.on('resync_required', incidentChanged)
 ws.on('incident_updated', incidentChanged)
-onUnmounted(() => { disposed = true; clearInterval(poll); clearTimeout(hide); secret.value = null; ws.off('incident_updated', incidentChanged) })
+onUnmounted(() => { disposed = true; clearTimeout(hide); secret.value = null; ws.off('incident_updated', incidentChanged); ws.off('reconcile', incidentChanged); ws.off('resync_required', incidentChanged) })
 </script>

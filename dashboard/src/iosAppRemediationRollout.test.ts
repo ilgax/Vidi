@@ -22,6 +22,7 @@ function effective() { return deviceValue === 'enabled' || (deviceValue === 'inh
 async function panel(locale = 'en') {
   const wrapper = mount(IOSCompliancePanel, { props: { deviceId: 'fixture' }, global: { plugins: [createI18n({ legacy: false, locale, messages: { en, tr } })] } })
   wrappers.push(wrapper)
+  await vi.advanceTimersByTimeAsync(300)
   await flushPromises()
   return wrapper
 }
@@ -38,8 +39,10 @@ async function answer(accepted: boolean) {
   state.value = null
   resolve(accepted)
   await flushPromises()
+  await vi.advanceTimersByTimeAsync(300)
 }
 beforeEach(() => {
+  vi.useFakeTimers()
   vi.resetAllMocks()
   auth.user = { role: 'dev' }; auth.impersonateUser = null
   globalValue = 'disabled'; deviceValue = 'inherit'
@@ -60,6 +63,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   wrappers.splice(0).forEach(w => w.unmount())
+  vi.useRealTimers()
   useConfirmState().value?.resolve(false)
   useConfirmState().value = null
 })
@@ -93,7 +97,7 @@ it.each(['global', 'device'])('requires confirmation for explicit %s enable and 
   expect(api.put).toHaveBeenCalledExactlyOnceWith(scope === 'global' ? globalPath : devicePath, { value: 'enabled' })
   expect(api.get).toHaveBeenCalledWith(globalPath)
   expect(api.get).toHaveBeenCalledWith(devicePath)
-  expect(api.get).toHaveBeenCalledWith(compliancePath)
+  expect(api.get).toHaveBeenCalledWith(compliancePath, expect.objectContaining({signal: expect.any(AbortSignal)}))
   expect(w.get('[data-testid="remediation-effective"]').text()).toBe('Effective remediation: Enabled')
 })
 it.each(['global', 'device'])('cancels %s enabling without mutation or optimistic state', async scope => {

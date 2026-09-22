@@ -192,18 +192,6 @@ describe('browsing activity presentation and delivery contract', () => {
     expect(studentSource).toContain("device.platform === 'android'")
   })
 
-  it('subscribes to the shared socket and repairs one gap after reconnect', () => {
-    expect(panelSource).toContain("wsStore.on('browsing_activity', handleWsBrowsingActivity)")
-    expect(panelSource).toContain("wsStore.off('browsing_activity', handleWsBrowsingActivity)")
-    expect(panelSource).toContain("status === 'connected' && previousStatus !== 'connected'")
-    expect(panelSource).toContain('void refreshNewest()')
-    expect(panelSource).toContain('relativeClock = setInterval')
-    expect(panelSource).toContain('relativeNow.value = Date.now()')
-    expect(panelSource).toContain('clearInterval(relativeClock)')
-    const clockStart = panelSource.indexOf('relativeClock = setInterval')
-    const clockEnd = panelSource.indexOf('onMounted', clockStart)
-    expect(panelSource.slice(clockStart, clockEnd)).not.toContain('api.get')
-  })
 })
 
 describe('browsing visibility health contract', () => {

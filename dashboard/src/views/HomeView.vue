@@ -25,20 +25,24 @@
 
     <template v-else>
       <div class="overview-stats">
-        <RouterLink to="/students" class="overview-stat"><div class="stat-label">{{ $t('home.summary.students') }}<UiIcon name="people" /></div><strong>{{ studentCount.toLocaleString() }}</strong><span class="stat-footnote">{{ $t('console.student_directory') }}<UiIcon name="arrow" /></span></RouterLink>
-        <RouterLink to="/students" class="overview-stat"><div class="stat-label">{{ $t('home.summary.devices') }}<UiIcon name="device" /></div><strong>{{ deviceCount.toLocaleString() }}</strong><span class="stat-footnote">{{ $t('console.across_workspace') }}<UiIcon name="arrow" /></span></RouterLink>
-        <RouterLink to="/alerts" class="overview-stat"><div class="stat-label">{{ $t('incidents.attention') }}<UiIcon name="bell" /></div><strong :class="{ 'text-amber-600 dark:text-amber-400': alertCount > 0 }">{{ alertCount.toLocaleString() }}</strong><span class="stat-footnote">{{ $t('console.open_attention') }}<UiIcon name="arrow" /></span></RouterLink>
-        <div class="overview-stat"><div class="stat-label">{{ $t('console.dns_queries') }}<UiIcon name="globe" /></div><strong>{{ dnsTotal.toLocaleString() }}</strong><span class="stat-footnote">{{ $t(dnsWindowLabel) }} · {{ dnsBlocked.toLocaleString() }} {{ $t('home.analytics.blocked') }}</span></div>
+        <RouterLink to="/students" class="overview-stat"><div class="stat-label">{{ $t('home.summary.students') }}<UiIcon name="people" /></div><strong>{{ studentCount?.toLocaleString() ?? '—' }}</strong><span class="stat-footnote">{{ $t('console.student_directory') }}<UiIcon name="arrow" /></span></RouterLink>
+        <RouterLink to="/students" class="overview-stat"><div class="stat-label">{{ $t('home.summary.devices') }}<UiIcon name="device" /></div><strong>{{ deviceCount?.toLocaleString() ?? '—' }}</strong><span class="stat-footnote">{{ $t('console.across_workspace') }}<UiIcon name="arrow" /></span></RouterLink>
+        <RouterLink to="/alerts" class="overview-stat"><div class="stat-label">{{ $t('incidents.attention') }}<UiIcon name="bell" /></div><strong :class="{ 'text-amber-600 dark:text-amber-400': (alertCount ?? 0) > 0 }">{{ alertCount?.toLocaleString() ?? $t('app.not_available') }}</strong><span class="stat-footnote">{{ $t('console.open_attention') }}<UiIcon name="arrow" /></span></RouterLink>
+        <div class="overview-stat"><div class="stat-label">{{ $t('console.dns_queries') }}<UiIcon name="globe" /></div><strong>{{ dnsTotal?.toLocaleString() ?? $t('app.not_available') }}</strong><span class="stat-footnote">{{ $t(dnsWindowLabel) }} · {{ dnsBlocked?.toLocaleString() ?? $t('app.not_available') }} {{ $t('home.analytics.blocked') }}</span></div>
       </div>
 
+      <p v-if="incidentCounts.error.value" role="status" class="text-xs text-amber-700 dark:text-amber-300">{{ $t('app.not_available') }}</p>
+      <p v-if="dnsFeedResource.error.value || dnsFeedResource.snapshot.value && dnsFeedResource.stale.value" role="status" class="text-xs text-amber-700 dark:text-amber-300">{{ $t('app.data_stale') }}</p>
+      <p v-if="studentsResource.error.value || devicesResource.error.value" role="status" class="text-xs text-amber-700 dark:text-amber-300">{{ $t('app.data_stale') }}</p>
+      <p v-if="dnsIncomplete || dnsResource.error.value" role="status" class="text-xs text-amber-700 dark:text-amber-300">{{ $t('home.analytics.incomplete') }}</p>
       <div class="overview-primary-grid">
       <section class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900" :aria-busy="dnsRefreshing">
         <div class="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <div class="min-w-0">
             <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1">
               <h3 class="text-base font-semibold text-slate-900 dark:text-white">{{ $t('home.analytics.title') }}</h3>
-              <span class="text-xs tabular-nums text-slate-500 dark:text-slate-400"><span class="font-semibold text-slate-900 dark:text-slate-100">{{ dnsTotal.toLocaleString() }}</span> {{ $t('home.analytics.queries') }}</span>
-              <span class="text-xs tabular-nums text-slate-500 dark:text-slate-400"><span class="font-semibold text-rose-600 dark:text-rose-400">{{ dnsBlocked.toLocaleString() }}</span> {{ $t('home.analytics.blocked') }}</span>
+              <span class="text-xs tabular-nums text-slate-500 dark:text-slate-400"><span class="font-semibold text-slate-900 dark:text-slate-100">{{ dnsTotal?.toLocaleString() ?? $t('app.not_available') }}</span> {{ $t('home.analytics.queries') }}</span>
+              <span class="text-xs tabular-nums text-slate-500 dark:text-slate-400"><span class="font-semibold text-rose-600 dark:text-rose-400">{{ dnsBlocked?.toLocaleString() ?? $t('app.not_available') }}</span> {{ $t('home.analytics.blocked') }}</span>
             </div>
             <p class="mt-1 max-w-2xl text-xs leading-5 text-slate-500 dark:text-slate-400">{{ $t('home.analytics.description') }}</p>
           </div>
@@ -191,12 +195,13 @@
 <script setup lang="ts">
 import UiIcon from '../components/UiIcon.vue'
 import IncidentSummary from '../components/IncidentSummary.vue'
-import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
+import {computed, onUnmounted, ref, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import api from '../api'
+import {useIncidentCounts} from '../composables/useIncidentCounts'
+import {acquireRefreshResource, currentResourceKey, useRefreshResource} from '../composables/useRefreshResource'
 import {useWsStore} from '../stores/ws'
 import {useAuthStore} from '../stores/auth'
-import {useToast} from '../composables/useToast'
 import {useConfirm} from '../composables/useConfirm'
 import DnsActivityArea from '../components/charts/DnsActivityArea.vue'
 import StudentScreenTimeCard from '../components/StudentScreenTimeCard.vue'
@@ -220,16 +225,8 @@ import type {
   DnsStatusFilter,
   DnsWindow,
 } from '../components/charts/types'
-import {mergeUserSwitchLiveSummary, normalizeUserSwitchHistory, type UserSwitchHistory, type UserSwitchLiveSummary} from '../userSwitches'
 
-interface Alert {
-  id: string
-  device_id: string
-  type: string
-  score: number
-  triggered_at: string
-  acknowledged: boolean
-}
+
 
 interface Device {
   id: string
@@ -250,7 +247,6 @@ interface Student {
 }
 
 const DNS_PAGE = 15
-const toast = useToast()
 const confirm = useConfirm()
 const wsStore = useWsStore()
 const authStore = useAuthStore()
@@ -258,15 +254,12 @@ const {t, locale} = useI18n()
 const isDev = computed(() => authStore.effectiveRole === 'dev')
 
 const loading = ref(true)
-const studentCount = ref(0)
-const deviceCount = ref(0)
-const alertCount = ref(0)
-async function refreshIncidentCount() { try { alertCount.value = (await api.get('/teacher/incidents/counts')).data.data.teacher } catch { /* Keep the last known count. */ } }
-const alerts = ref<Alert[]>([])
+const studentCount = ref<number | null>(null)
+const deviceCount = ref<number | null>(null)
+const incidentCounts = useIncidentCounts()
+const alertCount = computed(() => incidentCounts.counts.value?.teacher ?? null)
 const deviceMap = ref<Map<string, Device>>(new Map())
 const studentMap = ref<Map<string, Student>>(new Map())
-const userSwitchSummaries = ref<Record<string, UserSwitchHistory>>({})
-const userSwitchLoading = ref<Record<string, boolean>>({})
 const dnsSnapshot = ref<DnsStatsSnapshot | null>(null)
 const dnsWindow = ref<DnsWindow>('today')
 const dnsRefreshing = ref(false)
@@ -289,8 +282,8 @@ const dnsFilters: ReadonlyArray<{value: DnsStatusFilter; labelKey: string}> = [
   {value: 'blocked', labelKey: 'home.analytics.blocked'},
 ]
 
-const dnsTotal = computed(() => dnsSnapshot.value?.total ?? 0)
-const dnsBlocked = computed(() => dnsSnapshot.value?.blocked ?? 0)
+const dnsTotal = computed(() => dnsSnapshot.value?.total ?? null)
+const dnsBlocked = computed(() => dnsSnapshot.value?.blocked ?? null)
 const topDomains = computed(() => (dnsSnapshot.value?.top_domains ?? []).slice(0, 4))
 const percentFormatter = computed(() => new Intl.NumberFormat(locale.value, {style: 'percent', maximumFractionDigits: 1}))
 const displayedDnsActivity = computed(() => {
@@ -314,10 +307,13 @@ const activityLabels = computed(() => ({
 const seenDnsIds = new Set<number>()
 const seenDnsOrder: number[] = []
 const pendingDnsEvents = new Map<number, DnsLogEntry>()
+const dnsIncomplete = ref(false)
+let pendingDnsBytes = 0
+let dnsReconciliationEpoch = 0
+let homeDisposed = false
 const dnsBuffer: DnsLogEntry[] = []
 let dnsRaf: number | null = null
 let lastFlush = performance.now()
-let dnsRefreshTimer: ReturnType<typeof setInterval> | null = null
 let dnsRequestSerial = 0
 
 function finiteNumber(value: unknown): number {
@@ -338,6 +334,7 @@ function fallbackChartRange(windowName: DnsWindow): {start: string; end: string}
 
 function normalizeDnsStats(raw: unknown, windowName: DnsWindow): DnsStatsSnapshot {
   const source = (raw && typeof raw === 'object' ? raw : {}) as Record<string, any>
+  if (typeof source.total !== 'number' || !Number.isFinite(source.total) || typeof source.blocked !== 'number' || !Array.isArray(source.top_domains) || source.chart?.window !== windowName || !Array.isArray(source.chart?.activity) || !Array.isArray(source.chart?.breakdown) || !Number.isFinite(Date.parse(source.chart?.generated_at))) throw new Error('Invalid DNS snapshot')
   const chart = source.chart && typeof source.chart === 'object' ? source.chart as Record<string, any> : {}
   const fallback = fallbackChartRange(windowName)
   return {
@@ -387,6 +384,7 @@ function reconcileDnsSnapshot(base: DnsStatsSnapshot): DnsStatsSnapshot {
   for (const [id] of pendingDnsEvents) {
     if (id <= settledCutoff) pendingDnsEvents.delete(id)
   }
+  pendingDnsBytes = [...pendingDnsEvents.values()].reduce((sum, event) => sum + new TextEncoder().encode(JSON.stringify(event)).byteLength, 0)
   return next
 }
 
@@ -397,6 +395,12 @@ function isDnsLog(value: unknown): value is DnsLogEntry {
 }
 
 function flushDns() {
+  if (homeDisposed) return
+  if (dnsSnapshot.value && !dnsIncomplete.value) {
+    let next = dnsSnapshot.value
+    for (const event of eventsAfterCutoff([...pendingDnsEvents.values()], next.chart.through_log_id ?? -1)) next = applyLiveDnsLog(next, event)
+    dnsSnapshot.value = next
+  }
   if (dnsBuffer.length === 0) {
     dnsRaf = null
     return
@@ -412,12 +416,18 @@ function flushDns() {
 }
 
 function handleWsMessage(data: unknown) {
-  if (!isDnsLog(data) || !rememberDnsLogId(seenDnsIds, seenDnsOrder, data.id, DNS_SEEN_ID_LIMIT)) return
+  if (homeDisposed || document.hidden || !isDnsLog(data) || !rememberDnsLogId(seenDnsIds, seenDnsOrder, data.id, DNS_SEEN_ID_LIMIT)) return
 
   const currentCutoff = dnsSnapshot.value?.chart.through_log_id ?? -1
   if (data.id > currentCutoff) {
-    pendingDnsEvents.set(data.id, data)
-    if (dnsSnapshot.value) dnsSnapshot.value = applyLiveDnsLog(dnsSnapshot.value, data)
+    {
+      pendingDnsEvents.set(data.id, data)
+      pendingDnsBytes += new TextEncoder().encode(JSON.stringify(data)).byteLength
+      if (pendingDnsEvents.size > 2000 || pendingDnsBytes > 1024 * 1024) {
+        pendingDnsEvents.clear(); pendingDnsBytes = 0; dnsIncomplete.value = true; dnsReconciliationEpoch++
+        refreshDnsAnalytics()
+      }
+    }
   }
 
   dnsBuffer.unshift(data)
@@ -438,41 +448,46 @@ function handleWsMessage(data: unknown) {
   }
 }
 
-function handleWsAlert(data: unknown) {
-  const alert = data as Alert
-  if (!alerts.value.find((item) => item.id === alert.id)) {
-    alerts.value.unshift(alert)
-    void refreshIncidentCount()
-    if (alert.type === 'android_user_switch') void fetchUserSwitchSummary(alert.device_id, true)
-  }
+function createDnsResource(windowName: DnsWindow) {
+  return acquireRefreshResource(currentResourceKey('dns-statistics', undefined, windowName), {
+    async read(signal) {
+      const epoch = dnsReconciliationEpoch
+      const response = await api.get('/teacher/dns-stats', {params: {window: windowName, top_n: 4}, signal})
+      if (epoch !== dnsReconciliationEpoch) throw new Error('DNS snapshot predates dropped deltas')
+      return normalizeDnsStats(response.data?.data, windowName)
+    },
+    coalesceMs: 1000,
+    passiveMs: 60_000,
+  })
 }
-
-function handleWsAlertResolved(data: unknown) {
-  const resolved = data as {id: string}
-  alerts.value = alerts.value.filter((alert) => alert.id !== resolved.id)
-  void refreshIncidentCount()
+let dnsResource = createDnsResource(dnsWindow.value)
+let stopDnsSnapshot = watch(dnsResource.snapshot, acceptDnsSnapshot)
+let stopDnsLoading = watch(dnsResource.loading, value => { dnsRefreshing.value = value })
+function acceptDnsSnapshot(value: DnsStatsSnapshot | null) {
+  if (homeDisposed) return
+  if (!value) { dnsSnapshot.value = null; return }
+  if (value.chart.window !== dnsWindow.value) return
+  dnsSnapshot.value = reconcileDnsSnapshot(value); dnsIncomplete.value = false
 }
-
-function handleWsUserSwitch(data: unknown) {
-  const update = data as Partial<UserSwitchLiveSummary>
-  if (typeof update.device_id !== 'string') return
-  const merged = mergeUserSwitchLiveSummary(userSwitchSummaries.value[update.device_id], update)
-  if (merged) userSwitchSummaries.value = {...userSwitchSummaries.value, [update.device_id]: merged}
-  void fetchUserSwitchSummary(update.device_id, true)
-}
-
-async function refreshDnsAnalytics(windowName: DnsWindow = dnsWindow.value) {
-  const serial = ++dnsRequestSerial
-  dnsRefreshing.value = true
-  try {
-    const response = await api.get('/teacher/dns-stats', {params: {window: windowName, top_n: 4}})
-    if (serial !== dnsRequestSerial) return
-    dnsSnapshot.value = reconcileDnsSnapshot(normalizeDnsStats(response.data?.data, windowName))
-  } catch (error: any) {
-    if (serial === dnsRequestSerial) toast.add(t('home.script.err_load'))
-  } finally {
-    if (serial === dnsRequestSerial) dnsRefreshing.value = false
-  }
+function refreshDnsAnalytics() { dnsResource.refresh() }
+const dnsFeedResource = acquireRefreshResource(currentResourceKey('dns-recent-feed'), {
+  async read(signal) {
+    const response = await api.get('/teacher/dns-logs', {params: {limit: DNS_LIVE_BUFFER_LIMIT}, signal})
+    const rows = response.data?.data?.items
+    if (!Array.isArray(rows) || rows.some(row => !isDnsLog(row))) throw new Error('Invalid DNS feed')
+    return rows as DnsLogEntry[]
+  },
+})
+const stopDnsFeed = watch(dnsFeedResource.snapshot, rows => {
+  if (!rows) { liveDnsLogs.value = []; return }
+  for (const log of rows) rememberDnsLogId(seenDnsIds, seenDnsOrder, log.id, DNS_SEEN_ID_LIMIT)
+  if (dnsPaused.value) pendingLogs.value = mergeRecentDnsLogs(pendingLogs.value, rows, DNS_LIVE_BUFFER_LIMIT)
+  else liveDnsLogs.value = mergeRecentDnsLogs(liveDnsLogs.value, rows, DNS_LIVE_BUFFER_LIMIT)
+})
+function resyncDns() {
+  dnsReconciliationEpoch++; dnsIncomplete.value = true
+  pendingDnsEvents.clear(); pendingDnsBytes = 0; dnsBuffer.length = 0
+  dnsResource.fenceRead(); dnsFeedResource.fenceRead()
 }
 
 function setDnsWindow(windowName: DnsWindow) {
@@ -510,7 +525,7 @@ function formatActivityTooltip(point: DnsActivityPoint): string {
 }
 
 function topDomainPercent(domain: {count: number}): string {
-  return percentFormatter.value.format(dnsQueryShare(domain.count, dnsTotal.value))
+  return percentFormatter.value.format(dnsQueryShare(domain.count, dnsTotal.value ?? 0))
 }
 
 async function clearDnsLogs() {
@@ -532,31 +547,6 @@ function fmtTime(iso: string): string {
   return new Date(iso).toLocaleTimeString()
 }
 
-function loadVisibleUserSwitchSummaries(alertsToCheck: Alert[]): void {
-  const deviceIds = [...new Set(
-    alertsToCheck
-      .filter((alert) => alert.type === 'android_user_switch')
-      .map((alert) => alert.device_id),
-  )]
-  void Promise.all(deviceIds.map((deviceId) => fetchUserSwitchSummary(deviceId)))
-}
-
-async function fetchUserSwitchSummary(deviceId: string, force = false): Promise<void> {
-  if (!force && (userSwitchSummaries.value[deviceId] || userSwitchLoading.value[deviceId])) return
-  userSwitchLoading.value = {...userSwitchLoading.value, [deviceId]: true}
-  try {
-    const response = await api.get(`/teacher/devices/${encodeURIComponent(deviceId)}/user-switches`, {params: {limit: 1}})
-    userSwitchSummaries.value = {
-      ...userSwitchSummaries.value,
-      [deviceId]: normalizeUserSwitchHistory(response.data?.data),
-    }
-  } catch {
-    // Keep the home view usable when an older Core has not deployed T85 yet.
-  } finally {
-    userSwitchLoading.value = {...userSwitchLoading.value, [deviceId]: false}
-  }
-}
-
 function toggleDnsPause() {
   dnsPaused.value = !dnsPaused.value
   if (!dnsPaused.value) {
@@ -567,68 +557,59 @@ function toggleDnsPause() {
 
 watch(dnsWindow, (windowName) => {
   dnsPage.value = 0
-  if (!loading.value) void refreshDnsAnalytics(windowName)
+  dnsRequestSerial++
+  pendingDnsEvents.clear(); pendingDnsBytes = 0; dnsBuffer.length = 0
+  dnsIncomplete.value = true
+  stopDnsSnapshot(); stopDnsLoading(); dnsResource.release()
+  dnsResource = createDnsResource(windowName)
+  stopDnsSnapshot = watch(dnsResource.snapshot, acceptDnsSnapshot, {immediate: true})
+  stopDnsLoading = watch(dnsResource.loading, value => { dnsRefreshing.value = value })
 })
 
 wsStore.on('dns_log', handleWsMessage)
-wsStore.on('alert', handleWsAlert)
-wsStore.on('alert_resolved', handleWsAlertResolved)
-wsStore.on('android_user_switch', handleWsUserSwitch)
+wsStore.on('dns_statistics', refreshDnsAnalytics)
+wsStore.on('reconcile', resyncDns)
+wsStore.on('resync_required', resyncDns)
 
-onMounted(async () => {
-  void refreshIncidentCount()
-  wsStore.on('incident_updated', refreshIncidentCount)
-  dnsRefreshTimer = setInterval(() => void refreshDnsAnalytics(), 60_000)
-  try {
-    const [studentsResponse, devicesResponse, alertsResponse, statsResponse, maintenanceResponse, logsResponse] = await Promise.all([
-      api.get('/teacher/students'),
-      api.get('/teacher/devices'),
-      Promise.resolve({data:{data:[]}}),
-      api.get('/teacher/dns-stats', {params: {window: dnsWindow.value, top_n: 4}}),
-      isDev.value ? api.get('/teacher/maintenance') : Promise.resolve({data: {data: {enabled: false}}}),
-      api.get('/teacher/dns-logs', {params: {limit: DNS_LIVE_BUFFER_LIMIT}}),
-    ])
-
-    const students = studentsResponse.data.data as Student[]
-    const devices = devicesResponse.data.data as Device[]
-    studentCount.value = students.length
-    deviceCount.value = devices.length
-    deviceMap.value = new Map(devices.map((device) => [device.id, device]))
-    studentMap.value = new Map(students.map((student) => [student.id, student]))
-
-    alerts.value = alertsResponse.data.data as Alert[]
-    void refreshIncidentCount()
-    loadVisibleUserSwitchSummaries(alerts.value.slice(0, 5))
-    dnsSnapshot.value = reconcileDnsSnapshot(normalizeDnsStats(statsResponse.data?.data, dnsWindow.value))
-
-    const maintenanceData = maintenanceResponse.data.data as any
-    maintenanceOn.value = maintenanceData.enabled !== undefined ? maintenanceData.enabled : Boolean(maintenanceData)
-
-    const initialLogs = (logsResponse.data.data?.items ?? []) as DnsLogEntry[]
-    for (const log of initialLogs) {
-      if (isDnsLog(log)) rememberDnsLogId(seenDnsIds, seenDnsOrder, log.id, DNS_SEEN_ID_LIMIT)
-    }
-    liveDnsLogs.value = mergeRecentDnsLogs([], initialLogs, DNS_LIVE_BUFFER_LIMIT)
-  } catch (error: any) {
-    toast.add(t('home.script.err_load'))
-  } finally {
-    loading.value = false
-  }
+const studentsResource = useRefreshResource(currentResourceKey('workspace-students'), {
+  async read(signal) {
+    const response = await api.get('/teacher/students', {signal})
+    const rows = response.data?.data
+    if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== 'string')) throw new Error('Invalid student list')
+    return rows as Student[]
+  },
 })
+const devicesResource = useRefreshResource(currentResourceKey('workspace-devices'), {
+  async read(signal) {
+    const response = await api.get('/teacher/devices', {signal})
+    const rows = response.data?.data
+    if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== 'string' || typeof row.student_id !== 'string')) throw new Error('Invalid device list')
+    return rows as Device[]
+  },
+})
+watch(studentsResource.snapshot, rows => {studentCount.value = rows?.length ?? null; studentMap.value = new Map((rows ?? []).map(row => [row.id, row]))})
+watch(devicesResource.snapshot, rows => {deviceCount.value = rows?.length ?? null; deviceMap.value = new Map((rows ?? []).map(row => [row.id, row]))})
+watch([studentsResource.loading, devicesResource.loading], () => {loading.value = studentsResource.loading.value || devicesResource.loading.value})
+if (isDev.value) {
+  const maintenance = useRefreshResource(currentResourceKey('maintenance'), {
+    async read(signal) {const response = await api.get('/teacher/maintenance', {signal}); const value = response.data?.data; if (typeof value?.enabled !== 'boolean') throw new Error('Invalid maintenance state'); return value.enabled as boolean},
+  })
+  watch(maintenance.snapshot, value => {if (value !== null) maintenanceOn.value = value})
+}
+function reconcileHomeReads() {studentsResource.fenceRead(); devicesResource.fenceRead()}
+wsStore.on('reconcile', reconcileHomeReads); wsStore.on('resync_required', reconcileHomeReads)
 
 onUnmounted(() => {
-  wsStore.off('incident_updated', refreshIncidentCount)
+  homeDisposed = true; dnsRequestSerial++; dnsFeedResource.release(); stopDnsFeed(); dnsResource.release(); stopDnsSnapshot(); stopDnsLoading()
+  pendingDnsEvents.clear(); dnsBuffer.length = 0
+  wsStore.off('reconcile', reconcileHomeReads); wsStore.off('resync_required', reconcileHomeReads)
+  wsStore.off('dns_statistics', refreshDnsAnalytics)
+  wsStore.off('reconcile', resyncDns)
+  wsStore.off('resync_required', resyncDns)
   wsStore.off('dns_log', handleWsMessage)
-  wsStore.off('alert', handleWsAlert)
-  wsStore.off('alert_resolved', handleWsAlertResolved)
-  wsStore.off('android_user_switch', handleWsUserSwitch)
   if (dnsRaf !== null) {
     cancelAnimationFrame(dnsRaf)
     dnsRaf = null
-  }
-  if (dnsRefreshTimer !== null) {
-    clearInterval(dnsRefreshTimer)
-    dnsRefreshTimer = null
   }
 })
 </script>

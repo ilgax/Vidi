@@ -37,10 +37,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
+import {currentResourceKey, useScopedRefreshResource} from '../composables/useRefreshResource'
+import {responseTimeAnchor, useServerBoundaryClock} from '../composables/useServerBoundaryClock'
+import {useWsStore} from '../stores/ws'
 import type { AccessRequest, AccessDuration } from './accessRequests'
 import { activeAccess, pendingAccess } from './accessRequests'
 
@@ -48,12 +51,12 @@ const { t } = useI18n()
 const route = useRoute()
 const selected = computed(() => typeof route.query.request === 'string' ? route.query.request : '')
 const requests = ref<AccessRequest[]>([])
-const loading = ref(false)
+
 const pages = ref(1)
 const hasMore = ref(false)
-const error = ref('')
+const mutationError = ref('')
 const busy = ref('')
-const now = ref(Date.now())
+
 const durations: AccessDuration[] = ['10m', '30m', '1h', 'day']
 const pending = computed(() => requests.value.filter(r => pendingAccess(r, now.value)))
 const active = computed(() => requests.value.filter(r => activeAccess(r, now.value)))
@@ -61,51 +64,58 @@ const history = computed(() => requests.value.filter(r => !pendingAccess(r, now.
 const expired = (r: AccessRequest) => Date.parse(r.expires_at) <= now.value
 const date = (iso: string) => new Date(iso).toLocaleString()
 const remaining = (r: AccessRequest) => Math.max(0, Math.ceil((Date.parse(r.grant!.expires_at) - now.value) / 60000))
-let generation = 0
 let disposed = false
 let focused = ''
-async function load() {
-  const current = ++generation
-  loading.value = true
-  try {
-    const response = await api.get<{ data: AccessRequest[] }>('/teacher/access-requests')
-    let items = response.data.data
-    let lastPage = items
-    for (let page = 1; page < pages.value; page++) {
-      const next = await api.get<{ data: AccessRequest[] }>('/teacher/access-requests', { params: { offset: page * 200 } })
-      lastPage = next.data.data
-      items = [...items, ...lastPage]
+function rows(value: unknown): AccessRequest[] {
+  if (!Array.isArray(value) || value.some(r => !r || typeof r.id !== 'string' || typeof r.status !== 'string' || !Number.isFinite(Date.parse(r.expires_at)))) throw new Error('Invalid access history')
+  return value
+}
+const resource = useScopedRefreshResource(() => currentResourceKey('access-requests', undefined, JSON.stringify({pages: pages.value, selected: selected.value})), key => {
+  const scope = JSON.parse(key.filters!) as {pages: number; selected: string}
+  return {async read(signal) {
+    const response = await api.get('/teacher/access-requests', {signal})
+    let items = rows(response.data.data), lastPage = items
+    for (let page = 1; page < scope.pages; page++) {
+      if (document.hidden) throw new Error('Read deferred while hidden')
+      const next = await api.get('/teacher/access-requests', {signal, params: {offset: page * 200}})
+      lastPage = rows(next.data.data); items = [...items, ...lastPage]
     }
     const more = lastPage.length === 200
-    if (selected.value && !items.some(r => r.id === selected.value)) {
-      const detail = await api.get<{ data: AccessRequest[] }>('/teacher/access-requests', { params: { request: selected.value } })
-      items = [...detail.data.data, ...items]
+    if (scope.selected && !items.some(r => r.id === scope.selected)) {
+      if (document.hidden) throw new Error('Read deferred while hidden')
+      const detail = await api.get('/teacher/access-requests', {signal, params: {request: scope.selected}})
+      items = [...rows(detail.data.data), ...items]
     }
-    if (current !== generation || disposed) return
-    requests.value = [...new Map(items.map(r => [r.id, r])).values()]
-    hasMore.value = more
-    error.value = selected.value && !items.some(r => r.id === selected.value) ? t('access.unavailable') : ''
-    if (selected.value && focused !== selected.value) {
-      await nextTick()
-      document.getElementById('access-' + selected.value)?.scrollIntoView?.({ block: 'center' })
-      focused = selected.value
-    }
-  } catch { if (current === generation && !disposed) error.value = t('access.error') }
-  finally { if (current === generation && !disposed) loading.value = false }
-}
+    return {items: [...new Map(items.map(r => [r.id, r])).values()], more, ...responseTimeAnchor(response)}
+  }, passiveMs: 30_000}
+})
+const loading = resource.loading
+const error = computed(() => mutationError.value || (resource.error.value ? t('access.error') : resource.snapshot.value && selected.value && !requests.value.some(r => r.id === selected.value) ? t('access.unavailable') : ''))
+const anchor = computed(() => resource.snapshot.value)
+const clock = useServerBoundaryClock(anchor, () => anchor.value ? requests.value.flatMap(r => [Date.parse(r.expires_at), ...(r.grant ? [Date.parse(r.grant.expires_at), Math.floor((anchor.value!.serverTime + performance.now() - anchor.value!.receivedAt) / 60000 + 1) * 60000] : [])]) : [])
+const now = clock.now
+watch(resource.snapshot, async value => {
+  requests.value = value?.items ?? []; hasMore.value = value?.more ?? false
+  if (value && selected.value && focused !== selected.value) {
+    await nextTick()
+    if (!disposed) document.getElementById('access-' + selected.value)?.scrollIntoView?.({block: 'center'})
+    focused = selected.value
+  }
+}, {immediate: true})
+async function load() {await resource.readNow(true)}
 async function resolve(request: AccessRequest, action: 'approve' | 'deny' | 'revoke', duration?: AccessDuration) {
   busy.value = request.id
-  ++generation // Ignore reads begun before this mutation.
+  resource.fenceRead() // Ignore reads begun before this mutation.
   try {
     const response = await api.post<{ data: AccessRequest }>(`/teacher/access-requests/${request.id}`, { action, requested_duration: duration })
     const data = response.data.data
     if (!disposed) requests.value = requests.value.map(r => r.id === data.id ? data : r)
-    error.value = ''
-  } catch { error.value = t('access.error') }
-  finally { busy.value = ''; if (!disposed) await load() }
+    if (!disposed) mutationError.value = ''
+  } catch { if (!disposed) mutationError.value = t('access.error') }
+  finally { if (!disposed) {busy.value = ''; resource.fenceRead()} }
 }
-let refresh: ReturnType<typeof setInterval>
-onMounted(() => { void load(); refresh = setInterval(() => { now.value = Date.now(); if (!busy.value && !loading.value) void load() }, 5000) })
-watch(selected, () => { void load() })
-onUnmounted(() => { disposed = true; ++generation; clearInterval(refresh) })
+const ws = useWsStore()
+const refresh = () => resource.refresh()
+ws.on('incident_updated', refresh); ws.on('reconcile', refresh); ws.on('resync_required', refresh)
+onUnmounted(() => {disposed = true; ws.off('incident_updated', refresh); ws.off('reconcile', refresh); ws.off('resync_required', refresh)})
 </script>

@@ -1,4 +1,5 @@
 import axios from 'axios'
+import {clearRecoveryHints} from './composables/operationRecoveryHints'
 import {vidiApiBaseUrl} from './vidiOrigin'
 import {storedTeacherImpersonationId} from './impersonation'
 
@@ -33,6 +34,7 @@ api.interceptors.response.use(
   },
   (err) => {
     if (err.response?.status === 401) {
+      clearRecoveryHints()
       localStorage.removeItem('token')
       localStorage.removeItem('impersonate_id')
       localStorage.removeItem('impersonate_user')
