@@ -155,8 +155,10 @@ func relayHealth(mode relayconfig.Mode, authentication string, relay, dns, mdm *
 	return "likely_offline"
 }
 func reconcileRelayDevice(ctx context.Context, id uuid.UUID) error {
-	if err := dispatchRelayDevice(ctx, id); err != nil {
-		return err
+	if ctx.Value(operationAcceptanceKey{}) != true {
+		if err := dispatchRelayDevice(ctx, id); err != nil {
+			return err
+		}
 	}
 	var status relayStatus
 	var queued *mdmCommandResult
@@ -247,11 +249,15 @@ func reconcileRelayDevice(ctx context.Context, id uuid.UUID) error {
 		result, err := insertQueuedCommandWithExecutor(ctx, exec, id, enrollment, commandID, command, relayPurpose, relayconfig.Identifier)
 		if err == nil {
 			queued = &result
+			_, err = exec.Exec(ctx, `UPDATE mdm_commands SET relay_desired_hash=$2 WHERE command_uuid=$1`, commandID, s.Revision)
 		}
 		return err
 	})
 	if err != nil {
 		return err
+	}
+	if ctx.Value(operationAcceptanceKey{}) == true {
+		return nil
 	}
 	observeRelayStatus(ctx, status)
 	if refresh && enrollment != "" {
@@ -261,15 +267,7 @@ func reconcileRelayDevice(ctx context.Context, id uuid.UUID) error {
 		}
 	}
 	if queued != nil {
-		if queued.RequestType == "InstallProfile" {
-			return dispatchRelayDevice(ctx, id)
-		}
-		_, err = nanoEnqueueRaw(ctx, enrollment, command)
-		if err != nil {
-			_ = markCommandFailed(ctx, queued.CommandUUID, "relay command enqueue failed")
-			return errors.New("relay command enqueue failed")
-		}
-		RecordBlackbox(ctx, id, "management", "relay.command_queued", "info", map[string]any{"command_uuid": queued.CommandUUID.String()})
+		return dispatchRelayDevice(ctx, id)
 	}
 	return nil
 }

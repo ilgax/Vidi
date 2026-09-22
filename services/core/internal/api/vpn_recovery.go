@@ -126,7 +126,7 @@ func HandleTeacherCreateVPNRecovery(w http.ResponseWriter, r *http.Request) {
 	var notificationVisible bool
 	created := false
 	responseCode := http.StatusAccepted
-	err := withDBTransaction(r.Context(), func(executor sqlExecutor) error {
+	operationID, err := acceptDeviceOperation(r, deviceID, "vpn_recovery", struct{}{}, &responseCode, func(executor sqlExecutor) error {
 		// The device lock serializes first requests too, when there is no request row to lock yet.
 		var platform string
 		var capability int
@@ -175,9 +175,17 @@ func HandleTeacherCreateVPNRecovery(w http.ResponseWriter, r *http.Request) {
 		}
 		created = true
 		return nil
+	}, func() uuid.UUID { return request.ID }, func(executor sqlExecutor, source uuid.UUID) error {
+		var err error
+		request, err = scanVPNRequest(executor.QueryRow(r.Context(), `SELECT `+vpnRequestColumns+` FROM vpn_recovery_requests WHERE id=$1 AND device_id=$2`, source, deviceID))
+		return err
 	})
 	if err != nil {
-		if responseCode != http.StatusConflict {
+		if errors.Is(err, errOperationIntentConflict) {
+			responseCode = http.StatusConflict
+		} else if errors.Is(err, errOperationKeyInvalid) {
+			responseCode = http.StatusBadRequest
+		} else if responseCode != http.StatusConflict {
 			responseCode = http.StatusServiceUnavailable
 		}
 		http.Error(w, http.StatusText(responseCode), responseCode)
@@ -193,7 +201,7 @@ func HandleTeacherCreateVPNRecovery(w http.ResponseWriter, r *http.Request) {
 		cancel()
 	}
 	request.Status = vpnRequestStatus(request, now)
-	writeJSONMeta(w, responseCode, request, map[string]any{"server_time": time.Now().UTC()})
+	writeJSONMeta(w, responseCode, request, operationMetadata(operationID))
 }
 
 func HandleTeacherGetVPNRecovery(w http.ResponseWriter, r *http.Request) {

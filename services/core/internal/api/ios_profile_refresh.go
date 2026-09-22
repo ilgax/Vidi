@@ -59,6 +59,7 @@ func StartProfileIntegrityRefresh(ctx context.Context) {
 				return
 			case <-timer.C:
 				attempt, cancel := context.WithTimeout(ctx, 50*time.Second)
+				_ = reconcileTrackedReadCommands(attempt)
 				_ = refreshProfileIntegrity(attempt)
 				cancel()
 			}

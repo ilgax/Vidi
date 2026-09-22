@@ -141,6 +141,15 @@ CREATE OR REPLACE VIEW vidi_app_compliance_queue AS
  (c.request_type IN ('InstallApplication','ManagedApplicationList','RemoveApplication') AND c.command LIKE '%<!--vidi-app-remediation-v1-->%');
 -- END COMPLIANCE RESULT CLOCK
 SELECT format('GRANT SELECT ON vidi_app_compliance_queue TO %I', :'reader_role') \gexec
+-- BEGIN DEVICE OPERATION RECOVERY
+-- Trusted ordinary command recovery never exposes InstallProfile archives.
+CREATE OR REPLACE VIEW vidi_device_operation_queue AS
+ SELECT q.id,c.command_uuid,q.active,r.status,r.result
+ FROM enrollment_queue q JOIN commands c ON c.command_uuid=q.command_uuid
+ LEFT JOIN command_results r ON r.id=q.id AND r.command_uuid=q.command_uuid
+ WHERE c.request_type IN ('InstalledApplicationList','DeviceInformation','ProfileList','DeviceLock','RemoveProfile');
+-- END DEVICE OPERATION RECOVERY
+SELECT format('GRANT SELECT ON vidi_device_operation_queue TO %I', :'reader_role') \gexec
 SQL
 
 # Additive, replay-safe hook; encrypted Relay commands require this image/schema.

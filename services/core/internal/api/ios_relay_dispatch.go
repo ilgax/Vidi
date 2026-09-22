@@ -16,6 +16,9 @@ import (
 // Durable encrypted outbox. Locks serialize enqueue against runtime changes.
 // Ambiguous HTTP responses retain the UUID; retries check NanoMDM before enqueue.
 func dispatchRelayDevice(ctx context.Context, id uuid.UUID) error {
+	if err := dispatchRelayRemovals(ctx, id); err != nil {
+		return err
+	}
 	var refreshEnrollment string
 	err := withDBTransaction(ctx, func(exec sqlExecutor) error {
 		if _, err := exec.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('relay-runtime',0)),pg_advisory_xact_lock(hashtextextended($1,0))`, "relay:"+id.String()); err != nil {

@@ -1,247 +1,259 @@
 # Efficiency B2 + B3 implementation record
 
-Starting upstream: `f8a3ff6a455cad56b01697a76cb35809a642da2b`, fetched 2026-09-22.
-Branch: `feat/efficiency-b2-b3-realtime-operations`. This document distinguishes
-implemented contracts from outstanding gates; it is not deployment approval.
+PR: [#55](https://github.com/ilgax/Vidi/pull/55), branch
+`feat/efficiency-b2-b3-realtime-operations`. Draft until the validation gates below
+are closed. No deployment or physical-device validation has been performed.
 
-## Source inventory at the starting commit
+Original base: `f8a3ff6a455cad56b01697a76cb35809a642da2b`.
+Continuation started at `816a3db963f9005e9d5fd5ed1faaa14c22cf6e0a`.
+Both remote refs were fetched again on 2026-09-22 and remained at those SHAs.
+Work is isolated from the original checkout and its unrelated files.
 
-| Producer / event | Audience and resource | Durable read / action | Consumers and recovery |
-| --- | --- | --- | --- |
-| `dns_log.go`: `dns_log`, `browsing_activity` | Owning teacher; device | DNS log and analytics reads; DNS ingestion | Home, student and device feeds; buffered tables, Home snapshot interval |
-| `screen_time.go`: `screen_time_result` | Owning teacher; device | Screen-time requests, entries, snapshots; device/overview collection POST | Overview aggregate and device screen time; bounded observation |
-| `protection_health.go`: `device_health` | Owning teacher; device | Device reported protection health | Device page, VPN/DNS panels |
-| `user_switch.go`: `android_user_switch` | Owning teacher; device | User-switch history and summary | Home/device summaries |
-| `incident_delivery.go`: `incident_updated` | Selected teacher/dev/both audience, including affected students | Incidents and count reads; incident actions | App badge, Home, incident list/drawer/summary, compliance panel |
-| `student_transfer.go`: `student_transferred` | Previous and new teacher; identifiers only | Durable transfer receipt, current ownership | App ownership invalidation; no student payload permitted |
-| Core `/internal/broadcast` | Internal-authenticated recipient; delivery authorization still required | No durable source of its own | Compatibility publication entrypoint |
-| Admin `routers/ws.py`, `core/ws_manager.py` | Duplicate browser socket | No publisher imports/callers outside the router found | Production and day2 gateways already select Core |
+## Traceability and source inventory
 
-`alert` and `alert_resolved` remain legacy listeners in Home/student/device views;
-no active producer was found in the scoped Core/Admin source search. The separate
-Operations manager/executor product is not a device-operation dispatcher.
-
-## Domain operation inventory (existing execution remains authoritative)
-
-| Family | Source / acceptance | Dispatch and ingestion | Lifetime / evidence |
-| --- | --- | --- | --- |
-| Android screen time | `screen_time_requests`, entries; device and overview POST | Authenticated check-in/heartbeat pending reconciliation; screen-time result ingestion | Ten-minute domain TTL, existing cleanup; only committed snapshot verifies collection |
-| Android VPN recovery | `vpn_recovery_requests`; teacher POST | Authenticated pending reconciliation and recovery report | Existing expiry/cooldown and bounded history; received, attempted, active tunnel differ |
-| DNS retry | `dns_retry_requests`; teacher POST | Authenticated pending reconciliation and report | Existing expiry/cooldown; `still_degraded` is a completed unsuccessful check |
-| iOS full inventory | `mdm_commands`, installed apps; apps refresh POST | NanoMDM enqueue and command callback | Must correlate full-list purpose and committed receipt, not timestamp alone |
-| iOS status | ProfileList and conditionally DeviceInformation command rows | Existing NanoMDM enqueue/callback | Composite partial progress; retain stale-pending refresh behavior |
-| iOS profile repair | Desired profile hashes, repair jobs, command rows | Existing repair reconciler; Relay encrypted same-UUID delivery where applicable | Desired revision/enrollment binding and observed profile evidence |
-| Android/iOS lock | Revisioned desired state and platform command/evidence | Existing policy reconciliation / NanoMDM | Android persists until newer authenticated Unlock or authoritative unenrollment; iOS timed semantics remain |
-
-## Required implementation gates
-
-A: negotiated subscriptions, bounded queues/batches and delivery authorization.
-B: shared read coordinator, consumer migration and bounded DNS rendering.
-C: durable public operation identities/receipts/adapters, compact reads and recovery.
-D: inventory correlation/UI adoption and Python browser socket retirement.
-E: runtime/privacy/PostgreSQL/browser tests, fixture measurements, PR evidence.
-
-These gates are outstanding until supported by the implementation and recorded
-commands below. No production or physical-device validation has been performed.
-
-## Implemented real-time contract
-
-Auth remains the first frame at `/api/ws`. `protocol_version: 2` negotiates v2;
-`auth_ok.protocol_version` confirms it. Omission selects the existing individual
-legacy messages. Explicit other values (including null) are rejected. Credentials
-remain in the auth frame. New dashboards accept legacy `auth_ok` and reconcile
-without waiting for subscription acknowledgements. Legacy mode still receives
-unscoped raw feeds and has no claimed bandwidth savings.
-
-Example replacement (the entire set, including an empty set to unsubscribe):
-
-```json
-{"type":"subscriptions_set","generation":1,"subscriptions":[{"topic":"dns_log","scope":{"device":"dvc_00000000000000000000000000000000"}}]}
-```
-
-Implemented topic allowlist: `dns_log`, `dns_statistics`, `screen_time_result`,
-`device_health`, `android_user_switch`, `browsing_activity`, and reserved
-`operation_updated` (its durable producer is still an outstanding B3 gate).
-Each descriptor selects exactly one of `authorized:true`, `device`, or `student`.
-Teachers and impersonated views submit public device references; real developers
-may also submit canonical IDs. Student scopes resolve against current ownership
-at delivery. Identical descriptors are deduplicated; generations are positive
-JavaScript-safe integers. Stale generations cannot overwrite newer ones; equal
-generations are idempotent only for the same set. Rejections preserve the prior
-set and disclose no resource-existence details.
-
-Limits: 32 descriptors; 16 KiB incoming frames; 5 replacements/second, burst 10;
-128 optional telemetry events / 128 KiB; 16 state/control entries; DNS batches
-of at most 50 rows / 64 KiB with a 250 ms flush. State overflow closes the socket.
-Telemetry overflow sets a sticky marker outside the telemetry queue, emitted as
-`resync_required` before subsequent affected telemetry. No persistent replay log
-or new worker/broker is introduced.
-
-`subscriptions_ack.data` contains generation, accepted, and (on acceptance) the
-public descriptors. `dns_logs_batch.data` contains individual DNS data rows;
-`resource_invalidated.data` contains resource and public device reference.
-Resource frames carry generation. `screen_time_result` and `dns_statistics` are
-compact invalidations on v2. Incident and identifier-only transfer notifications
-remain independent of subscriptions. Unknown server events fail closed.
-
-Delivery authorizes canonical DNS IDs using one set query, then projects public
-references using another set query. The existing ownership lease remains held
-through the network write: this does **not** implement E04/B6B or eliminate a
-network-held DB connection. Incident audience checks precede device routing checks.
-The Hub mutex is released before database or network work. Auth acknowledgement
-precedes writer startup; all subsequent ordinary writes use the single writer.
-
-## Implemented dashboard work and remaining migration
-
-The store uses token plus effective impersonation identity, fences replaced socket
-callbacks, reference counts scopes, replays current subscriptions after auth, and
-accepts only the latest acknowledgement. Hidden documents release resource feeds.
-Legacy and batched DNS rows share validation. Device and student views request
-narrow scopes; Home requests the authorized workspace feed.
-
-The shared read coordinator has ephemeral identity/resource keys, one read in
-flight and one trailing refresh, fixed coalescing, cancellation/disposal fencing,
-hidden startup handling, visible reconciliation, bounded retry backoff, separate
-monotonic observation expiry, and authorization-failure clearing. It is used by
-Home DNS statistics, shared incident counts (including the app badge), compliance,
-VPN recovery and DNS retry. Compact recovery panels now read their own requests.
-The compliance secret-hide timer remains: it is a privacy control, not polling.
-
-Home chart/table deltas flush at most twice per second. The reconciliation map is
-bounded by 2,000 rows / 1 MiB. Overflow clears deltas, labels totals incomplete,
-and requests a snapshot; an earlier in-flight snapshot cannot clear that warning.
-The existing table pause continues to allow chart updates. School-calendar logic
-in the overview is retained and its independent 60-second expiry timer fixes a
-GET spanning the observation deadline. **The overview still needs full migration
-to the shared coordinator; the device screen-time and inventory loops also remain.**
-
-## Admin ownership
-
-`app/routers/ws.py`, `app/core/ws_manager.py`, router registration, and tests solely
-for that retired implementation were removed. Repository-wide imports/callers
-found no internal publisher depending on the manager; Core's authenticated
-`/internal/broadcast` remains intact. A route test asserts that Admin exposes no
-browser socket. The separate Operations service was not modified.
-
-## Unmet delivery gates
-
-This branch is **not the completed combined B2/B3 feature**. B3 durable adapters,
-public operation identities, acceptance receipts/idempotency, compact operation
-APIs, per-family dispatch/crash evidence, correlated inventory completion, common
-operation progress UI, and associated schema/API/gateway changes are outstanding.
-The full requested privacy/lifecycle/browser failure matrix and 10/100/500-device
-before/after measurements are also outstanding. No efficiency numbers or physical
-outcomes should be inferred from passing targeted tests.
-
-## Validation record (2026-09-22)
-
-Last implementation commit: `eb236e62cfea5d309ce97711f2c26f321b8ccd77`.
-Upstream was fetched again before handoff and remained
-`f8a3ff6a455cad56b01697a76cb35809a642da2b`. Work used an isolated worktree;
-the original checkout's untracked file was not touched. No agents edited shared
-files, and no production resources were used.
-
-Environment: Linux amd64; Go 1.26.5; Node 22.23.2; npm 10.9.8;
-Python 3.12.3; isolated PostgreSQL 16 Alpine. Dashboard dependencies were reused
-from the existing local install; no broad dependency upgrade was made.
-
-| Command / scope | Observed result | Limits |
+| Scope | Implemented behavior | Principal consumers / durable source |
 | --- | --- | --- |
-| `cd dashboard && npm run build` | 90 test files, 604 tests passed; vue-tsc, Vite, worker syntax and built CSP checks passed | Final recovery-panel tests use mounted Vue components; no B3 operation DTO exists to test |
-| `cd services/core && go test ./...` | Passed on the last implementation commit | Unit/fixture execution, not physical-device evidence |
-| `cd services/core && go vet ./...` | Passed on the last implementation commit | Static analysis |
-| `cd services/core && go test -race ./internal/api -run 'Test(WSSubscriptions\|HandleWebSocket\|Hub\|CheckWS)' -count=1` | Passed | Targeted race run, not the full requested failure matrix |
-| `PATH=/usr/local/go/bin:$PATH scripts/tests/core-realtime-postgres.sh` | Passed with `-race -tags=integration` | Actual sockets and isolated DB: mixed owners, references, transfer-before-write and incident boundary; includes `OwnershipGate`, `QueuedWebsocketPayload`, `OverviewScreenTimePostgres`, `MediaActivityPostgres` |
-| `cd services/admin && python -m pytest tests/test_browser_websocket_owner.py tests/test_cors.py tests/test_deployment_security.py tests/test_day2_demo.py -q` | 75 passed | Uses the existing test venv; deprecated TestClient warnings remain |
-| `cd dashboard && npm run test:csp` | 34 passed in Chromium and Firefox through rendered production Nginx | Canonical/alternate login, worker and negative CSP coverage; existing fixture does **not** implement authenticated v2 socket negotiation |
-| `git diff --check` | Passed | Formatting only |
+| E03 | Negotiated, authenticated, replaceable subscriptions; delivery-time scope/ownership/privacy checks | One Core browser socket, app control handlers, Home/student/device pages and nested browsing panels |
+| E10 | Shared keyed reads, bounded recovery, independent observation expiry and server-anchored presentation | Overview aggregate, DNS snapshots/history, incident counts, device screen time/inventory, VPN/DNS/compliance/profile/access panels |
+| E11 | Bounded DNS queues, encoded batches, chart/table flushes, sticky loss notification, read-only reconciliation | Durable DNS logs/statistics; DNS remains resolution activity |
+| E13 | Removed Admin browser router/connection manager after caller/import and gateway inventory | Core owns `/api/ws`; authenticated Admin-to-Core publication remains; separate Operations service unchanged |
+| E09 | Seven source adapters, stable public identities, atomic acceptance receipts, compact status and committed invalidations | Existing domain records and retry owners remain authoritative |
+| S05 | Full-inventory command/enrollment receipt; compact observation; one app-list download per completed revision | Device detail and shared operation status; no full-device inventory polling |
 
-Socket tests initially required sandbox escalation for loopback listeners. One
-automatic approval review timed out; its permitted retry succeeded. Admin tests
-stalled in sandbox TestClient execution, were interrupted, and passed in a bounded
-120-second authorized retry. No test failure is represented as a successful run.
-PostgreSQL and browser harnesses clean only their uniquely named test resources.
-No global prune, cache deletion or runner-maintenance change was performed.
+| Producer / topic | Audience and scope | Reads / actions / recovery |
+| --- | --- | --- |
+| DNS ingestion: `dns_log`, `browsing_activity` | Current owning teacher, device/student/workspace | Bounded DNS/history/statistics reads; no mutation on resync |
+| DNS delivery: `dns_statistics` | Subscribed resource, compact v2 invalidation | One invalidation/second/resource plus trailing; Home/device/student snapshots |
+| Screen-time ingestion: `screen_time_result` | Current owning teacher, device/student/workspace | Overview's one aggregate read or device snapshot; explicit collection POST only |
+| Health ingestion: `device_health` | Current owning teacher, device/student/workspace | Device snapshot and recovery-panel evidence |
+| User-switch ingestion: `android_user_switch` | Current owning teacher, device/student/workspace | Device bounded switch history; no orphan Home raw listener |
+| Incident delivery: `incident_updated` | Existing teacher/dev/both and affected-student authorization | App badge, Home/incident/compliance counts; selective teacher/developer push unchanged |
+| Transfer: `student_transferred` | Old/new teacher, identifier-only exception | App clears ownership scope, caches and queued work; no student payload |
+| Operation source triggers: `operation_updated` | Authorized subscribed device/student/workspace | Compact public ID/version hint after commit; snapshots recover lost notifications |
+| `/internal/broadcast` | Authenticated internal sender, delivery authorization still applies | Existing publication mechanism, no durable event log |
 
-The workflow selector now includes `WSSubscriptionsPostgres` while retaining
-`OverviewScreenTimePostgres` and `MediaActivityPostgres`. CI uses
-`pull_request_target`, so base-controlled workflow definitions can omit the new
-selector. A green remote job must not be cited as executing that new integration
-family without inspecting the actual command. Local integration execution above
-is the present evidence. The requested 10/100/500-device measurements (frames,
-bytes, HTTP phases, query counts and convergence latency) were **not performed**.
-Unit assertions establish queue bounds; they are not throughput measurements.
+`alert`/`alert_resolved` have compatibility listeners but no active scoped producer
+was found. The separate **Operations manager/executor** is not used by these device
+operations. Relay network observations, DNS, media playback and foreground usage
+remain separate measures. B1B/B4/B5/B6/B7/B8 are excluded.
 
-## Deployment and rollback status
+## Socket contract
 
-No deployment, release tag, publication, production setting change or physical
-device verification occurred. This draft is not a deployable completion of B2+B3.
-The implemented socket rollout is compatible with Core-first deployment: legacy
-clients retain individual messages, and new dashboards detect old Core and use
-legacy decoding/reconciliation. Browser rollback does not affect accepted domain
-work. There are no operation schema migrations, new HTTP routes or new CORS
-headers in this partial implementation; B3's additive migration/route/rollback
-review remains outstanding. Existing Android Secure Lock, iOS timing and Relay
-execution semantics were not modified.
+Authentication is the first frame at `/api/ws`; credentials never enter URLs or
+subscription descriptors. `protocol_version:2` negotiates v2 and is acknowledged
+in `auth_ok`; omission selects individually shaped legacy messages. Unknown
+explicit versions are rejected. A new dashboard accepts an old Core's legacy
+`auth_ok` without waiting for subscription acknowledgements. Legacy delivery has
+no claimed scoped-bandwidth savings.
 
-## Traceability at handoff
+`subscriptions_set` atomically replaces the entire set, including empty sets.
+Each descriptor names one allowlisted topic and exactly one scope:
+`authorized:true`, `device:"dvc_..."`, or `student:"..."`. Real dev raw IDs follow
+the existing contract. The allowlist is `dns_log`, `dns_statistics`,
+`screen_time_result`, `device_health`, `android_user_switch`, `browsing_activity`,
+and `operation_updated`. V2 starts with no resource subscriptions. Incident and
+identifier-only ownership/control notifications remain independent of raw feeds.
 
-| Scope | Status |
-| --- | --- |
-| E03 | Negotiated scoped delivery and focused authorization tests implemented; full matrix outstanding |
-| E10 | Coordinator and several consumers migrated; overview/device/related-panel migration incomplete |
-| E11 | DNS batching, bounded Home reconciliation/rendering implemented; full fixture measurements outstanding |
-| E13 | Python browser socket owner retired after consumer inventory; owner/origin regression tests passed |
-| E09 / S05 | Not implemented; none of the seven domain families has the requested common durable adapter/receipt/API/UI in this branch |
+Generation is a positive JS-safe integer. Identical repetitions are idempotent;
+stale/conflicting generations do not replace the accepted set. Invalid resources
+are rejected without revealing existence. Client desired/pending and accepted
+sets are separate. A rejected addition may retain only streams still fully within
+the current desired scope; removals/hidden/identity changes never revive old data.
+An acknowledgement timeout is five seconds; coalesced recovery uses 1/2/4-second
+retries, then reconnect. Generation-zero rate rejection is handled explicitly.
+The UI reports degraded state and requests authorized snapshots during recovery.
 
-Timers removed: VPN/DNS five-second intervals, compliance thirty-second interval,
-Home DNS sixty-second interval, and app incident-badge debounce timer. Their read
-scheduling now belongs to shared resources. The overview calendar/recovery timers,
-device screen-time loop and whole-device inventory loop remain, explicitly as
-unmet work. No competing device-operation worker or infrastructure-control-plane
-integration was introduced.
+Limits are constants: 32 descriptors, 16 KiB input, five replacements/second with
+burst ten, 128 telemetry events/128 KiB, 16 state entries, 50 DNS rows/64 KiB per
+batch and a 250 ms flush. DNS-statistics invalidations coalesce by subscribed
+resource rather than source device; a 500-device workspace uses one state key.
+Operation hints coalesce by operation/version. Telemetry loss sets an out-of-band
+sticky marker; `resync_required` precedes subsequent affected telemetry. State
+lane overflow closes the socket. There is one ordinary writer and no replay log.
 
-Remote CI follow-up: the initial PR head `884b71e4133e6a6fa4e7e0bcd113c70315859526`
-failed Core lint on an unchecked deferred Close and import grouping. Both were
-fixed in `a375d59404f541150c13d5e4069d25b720021f90`. A subsequent local Ruff check
-also found and fixed import ordering in the new Admin ownership test. These are
-review fixes on the same feature branch. Remote CI after the fixes is not claimed
-as complete in this document; the PR checks are authoritative for current state.
+Canonical IDs are authorized before projection. Batched delivery uses set-based
+ownership/reference reads and rechecks the accepted generation, current teacher,
+student/device scope and incident audience. Unknown server events fail closed.
+The ownership gate **stays held through the protected network write**; this does
+not implement B6B or remove network-held database connections. Hub map locks do
+not enclose DB/network calls.
 
-## PR #55 review continuation
+Client identity includes session/account and effective impersonation target. Old
+callbacks are fenced. Subscriptions are reference counted with disposers. Hidden
+pages release resource streams; visible return/reconnect/resync reads each active
+resource without repeating refresh-on-open mutations. Device/student child
+browsing consumers have explicit narrow scopes. Feed and statistics loss/error
+states are separate; old in-flight snapshots cannot clear a newer loss marker.
 
-Continuation fetched heads on 2026-09-22: feature
-`816a3db963f9005e9d5fd5ed1faaa14c22cf6e0a`, base
-`f8a3ff6a455cad56b01697a76cb35809a642da2b`. Neither was reset.
+## Shared reads and UI
 
-R1-02: first-read failures now have four automatic retries (5/10/20/30 seconds),
-with a 90-second recovery ceiling and any existing observation deadline as an
-additional ceiling. Read errors retain authorized snapshots, recover independently
-of pending counts, and clear without clearing mutation errors. An exhausted budget
-retains the warning; external reconciliation can attempt another read but cannot
-silently replenish the automatic retry budget. Authorization failures stop work.
+Keys include actor/session version, effective scope, ownership generation,
+resource/endpoint, target and window/filters. The ephemeral registry is capped at
+128 resources; no persistent student cache is introduced. Consumers share one
+GET and one trailing read. Events coalesce at 300 ms (DNS statistics one second)
+without indefinite debounce. Scope changes abort/fence reads and final disposal
+removes timers/listeners. Initially hidden consumers do not start reads.
 
-R1-03: VPN/DNS presentation uses authenticated response `meta.server_time` (HTTP
-Date for compatible servers) plus monotonic elapsed time. A single next-boundary
-timer advances cooldown, waiting, expiry, and VPN evidence freshness without GETs.
-History/action response data shapes are unchanged; server-time metadata is additive.
-Mounted full/compact panel regressions cover early terminal results and clock jumps.
+Initial read recovery does not require an earlier snapshot: four retries at
+5/10/20/30 seconds within a 90-second read budget, respecting Retry-After and any
+original observation deadline. Authorization failures clear state and stop work.
+Transient errors retain a dated authorized snapshot. Read warnings, mutation
+uncertainty and device outcomes are separate. A successful GET cannot confirm a
+lost POST. Status observation is five seconds for a bounded foreground session,
+then visible-only 30 seconds for still-pending work without a domain expiry.
+A newly accepted identity may start its own session; an old expired session is not
+restarted by reconnect or a late read. Expiry has its own monotonic timer.
 
-R1-04: desired/pending and accepted subscription generations are separate. A still
-accepted stream is usable only while all its descriptors remain desired in the same
-socket identity; removal or hiding immediately fences it. Rejection, generation-zero
-rate-limit responses and five-second missing acknowledgements enter degraded state,
-request read reconciliation, retry at 1/2/4 seconds, then close for reauthentication.
-Stale acknowledgements cannot replace a newer pending set.
+Overview remains one aggregate read and preserves strict numerical/category/
+coverage validation, server-anchored school calendar, straddle protection,
+independent midnight scheduling/recovery, hidden startup and collection warnings.
+Receipt recovery confirms a lost collection POST without resubmitting it. Its
+60-second observation is separate from the source request's ten-minute lifetime.
+VPN/DNS eligibility and health freshness use authenticated server time plus
+monotonic elapsed time and one next-boundary timer, independent of settled GETs.
 
-R1-05 work in progress: browsing subscriptions now bind to actual device/student
-scope and rebind on identity/window changes. Mounted tests cover connected hide/show,
-deduplicated recovery, preserving the oldest cursor, missing scope, late responses,
-and disposal. Home recent DNS history now reconciles separately from its statistics.
-Device DNS/statistics and device-state snapshots use shared, read-only reconciliation;
-refresh-on-open mutations remain in a once-only initializer. Existing inventory and
-screen-time operation observation are still pending the Stage 3 implementation.
+Removed loops: overview custom polling/coalescing, device screen-time polling,
+full-device iOS app polling, VPN/DNS history polling, profile-integrity interval,
+and Access Requests' five-second interval. Compliance retains its 30-second
+visible fallback via the coordinator and its separate secret-hide privacy timer.
+Presentation-only relative-date timers remain. Existing confirmations and EN/TR
+text remain, with a compact shared operation status at existing controls.
 
-These are review-fix checkpoints, not satisfaction of the combined delivery gates.
-The earlier green base-controlled CI run does not cover WSSubscriptionsPostgres or
-any new Stage 3 tests. Exact-head CI and measurements remain required.
+DNS chart/table flushes are capped at two/second except authoritative snapshot or
+window replacement. Reconciliation deltas are capped at 2,000 rows/1 MiB; overflow
+clears deltas, marks totals incomplete and requests a snapshot. Table pause does
+not pause chart updates. Feed/dedup buffers remain finite; no global-ID gaps are
+inferred. Ownership/window/disposal fences clear old buffers.
+
+## Source adapters and evidence
+
+| Family | Authoritative source / dispatch owner | Projection and completion evidence |
+| --- | --- | --- |
+| Android screen time (including overview) | `screen_time_requests`, entries/snapshots; existing authenticated check-in reconciliation | Pending is waiting; permission denial is rejected; only a committed snapshot verifies collection. Existing ten-minute TTL/retention/weighting preserved |
+| Android VPN recovery | `vpn_recovery_requests` and authenticated reports; existing pending reconciliation | Requested/received/recovering remain distinct; succeeded/already-running are device-reported tunnel evidence; consent/background restrictions retained |
+| Android DNS retry | `dns_retry_requests` and reports; existing pending reconciliation | Received/checking distinct; `still_degraded` is terminal with unsuccessful protection outcome, not transport failure; unsupported platforms unchanged |
+| iOS full inventory | Full `ios:InstalledAppList` command plus `mdm_inventory_receipts`; existing profile/inventory worker | Verified only after full inventory and receipt commit together for matching command/purpose/enrollment. Empty full inventory is valid; filtered compliance/remediation scans cannot complete it |
+| iOS status | ProfileList plus conditionally stale DeviceInformation; bounded linked child summaries | Composite waiting/partial progress; persisted per-command inventory receipts. Existing 15-minute stale-pending policy and manual pending nudge retained |
+| iOS desired-profile repair | Existing repair jobs, desired hash/revision, command and observed profile records; existing Relay/profile reconciler | OS ACK enters verifying; matching subsequent profile evidence verifies presence/absence. Newer desired hash/enrollment supersedes old evidence. Relay archives remain encrypted |
+| Android/iOS lock | Existing desired revision and device/MDM evidence | Android matching revision is reported applied, never physical proof and never generically expired. Newer Unlock/authoritative unenrollment preserved. iOS DeviceLock ACK lacks physical proof; timed semantics remain, and clearing server intent cannot unlock the OS screen |
+
+Ordinary reads never create commands. Source triggers allocate random public
+`op_<128-bit hex>` IDs in the accepting transaction; source FKs and deletion rules
+bound identity lifetime. Metadata-only backfill makes existing rows discoverable
+without resending work or inventing historical milestones. Versions increment
+only for persisted meaningful changes. Source enrollment retirement prevents old
+Android requests from redispatching after reactivation; it does not clear Secure
+Lock or invent a generic lock TTL. Source-retired requests project cancellation;
+new enrollment projects supersession.
+
+The existing profile/inventory worker repairs the demonstrated trusted-read and
+iOS DeviceLock commit-to-dispatch gap: committed 30-second claims, ten candidates
+per tick, bounded attempts/backoff, ten-second transport timeout, same UUID, and a
+restricted NanoMDM durable queue/result lookup before retries. Transport ambiguity
+remains pending. Desired Relay removal uses the existing Relay dispatcher with
+committed claims and current-intent checks; InstallProfile keeps its encrypted
+specialized path. No second sender/worker or arbitrary plist API was added.
+
+## Additive schema / API
+
+Core migration `device_operations_20260922` adds source-linked
+`device_operations`, 24-hour minimal `device_operation_receipts`, bounded composite
+`device_operation_commands`, `mdm_inventory_receipts`, inventory correlation
+columns and trusted-command dispatch metadata. It stores no generic action body,
+profile archive, secret, push token or lock presentation. Device/source/user
+purges cascade and can shorten receipt retention. Lock identity history is capped
+at 100 prior revisions. Receipt cleanup is bounded at 500 rows/worker tick.
+
+Admin Alembic `d5e6f7a8b9c0` follows `c4d5e6f7a8b9` and extends the existing strict
+blackbox validator with the three safe profile-integrity scalar keys already
+emitted by Core. The real production chain exposed this existing validator/trigger
+mismatch. Secret/type/size checks remain. The additive allowlist is retained on
+rollback while older Core writers can still emit those keys. Core schema ownership
+exclusions cover all new tables/columns.
+
+NanoMDM initialization adds restricted `vidi_device_operation_queue` for trusted
+read/lock/remove results. It excludes InstallProfile/archive bodies and grants
+only the existing dedicated Core reader. Existing Relay role CONNECT/encryption/
+authentication contracts remain unchanged.
+
+Authenticated Core endpoints (literal lookup registered first):
+
+- `GET /api/teacher/devices/{id}/operations`: active set separate from recent
+  history, default 20/max 50, public cursor, bounded active source scopes.
+- `GET /api/teacher/operations/{operation_id}`: one compact versioned projection.
+- `GET /api/teacher/operations/lookup?client_request_id=UUID`: actor/effective-role/
+  context-bound read-only acceptance recovery; missing is unconfirmed, not rejected.
+
+All reads have authoritative `meta.server_time` and real non-2xx failures. There
+is no inventory body/enrichment/`attachIOSStatus` in operation reads. Set-based
+source/child loading measured five handler data queries at page limits 20 and 50,
+including the handler ownership check but excluding middleware/privacy work.
+Production/day2 routes select Core. Browser CORS covers `Idempotency-Key`; exact
+origins and CSP are unchanged.
+
+Existing action response `data` shapes/statuses are retained; `meta.operation`
+adds stable identity. UUID keys are actor/effective-context scoped, input-digest/
+canonical-target/enrollment bound, transactionally serialized and reauthorized
+before replay. Changed intent returns 409. No-header clients retain natural
+pending deduplication. Overview receipts preserve aggregate counts without a
+per-device frontend fan-out; no-op repairs have confirmed no-change receipts.
+
+Minimal session hints contain only action/operation IDs, keyed by identity and
+bounded to 64; logout/scope change clears them. An ambiguous inventory acceptance
+is looked up on reload before any refresh-on-open submission. Missing/expired
+receipt does not silently resubmit that intent; an explicit new action is needed.
+A committed revision is fetched once across mounted consumers, including empty
+inventory; download errors retry reads, never a scan. Navigation or browser timeout
+ends observation, not accepted work.
+
+## Validation and remaining gates
+
+Local environment: Linux amd64, Go 1.26.5, Node 22.23.2/npm 10.9.8, Python 3.12.3,
+Vitest 4.1.10. PostgreSQL fixtures use the pinned PostgreSQL-16 Timescale image and
+real Admin Alembic then Core migration chain (Core applied twice). Only uniquely
+named test containers/volumes/artifacts are cleaned; no production access/prune.
+
+Passed checkpoints during continuation (not yet final-head CI):
+
+- Full Core `go test -race ./...` and `go vet ./...`.
+- Dashboard build/unit: 92 files/629 tests before final related-panel/measurement
+  additions; `vue-tsc -b`, Vite, worker syntax and built CSP checks passed.
+- All 530 Admin tests with isolated PostgreSQL, including real production-chain
+  operation probe, route ownership, migration and schema ownership; Ruff passed.
+- Broad existing Core PostgreSQL selections retained overview/media/ownership/
+  socket/Relay/profile/app-access/removal and DB migration families.
+- Seven-family production-chain probe: concurrent acceptance, actor lookup,
+  retention, current intent/enrollment, empty inventory correlation, actual Android
+  results, composite status, observed profile evidence, lost NanoMDM response,
+  Core pool restart, two-worker claim and committed authenticated v2 notification.
+- Rendered production Nginx: all 38 Chromium/Firefox tests passed (the existing 34
+  CSP/login/worker checks plus four real Core authenticated-v2 inventory workflows
+  across canonical/alternate origins). No CSP bypass or production credentials.
+- Actual sockets at 10/100/500 devices: legacy/v2 paced fixtures pass, zero foreign
+  raw rows on v2 one-device view and zero raw rows on hidden/non-DNS views. Detailed
+  HTTP/render/overflow measurements are being finalized, not production estimates.
+
+**Unmet gates until final evidence is recorded:** final combined regression run,
+final-head reviewed CI execution/selector inspection, complete measurement report,
+and final diff/security review. Physical Android/iOS devices and deployment remain
+unverified. Passing a fixture does not establish physical OS behavior. Keep PR #55
+draft while required delivery evidence remains unavailable.
+
+CI trust boundary: `pull_request_target` uses base-controlled workflow definitions.
+Run 35711612564 at 816a3db did not run `WSSubscriptionsPostgres`; its green result is
+not new-feature coverage. The feature workflow retains old overview/media selectors,
+adds the socket family, executes the real-chain operation probe through Admin tests,
+and extends the existing one-worker browser job. Use reviewed manual dispatch on
+the exact feature SHA and inspect actual checkout/commands; never merge to activate
+new tests or weaken trust/permissions. Full Core race is distinct from Relay race.
+
+## Deployment / rollback (not performed)
+
+Use the existing immutable release mechanism: additive Admin/Core migrations and
+restricted NanoMDM view/grant first, compatible Core/proxy routes next, dashboard
+last. Verify the restricted Nano reader against the new view before enabling the
+new dispatcher. Legacy clients remain authorized through their documented mode.
+Retain additive schema on code rollback; do not delete pending accepted work,
+rewind unrelated Relay/media/security migrations or remove ownership/privacy gates.
+Browser rollback is not cancellation. No tag, release, publication, merge or
+production deployment is authorized or performed by this PR continuation.

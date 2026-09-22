@@ -914,6 +914,8 @@ func TestLockDevice_OK_WithDuration(t *testing.T) {
 		},
 		QueryRowFunc: func(_ context.Context, sql string, _ ...any) pgx.Row {
 			switch {
+			case strings.Contains(sql, "read_dispatch_lease_until"):
+				return &MockRow{ScanFunc: func(...any) error { return pgx.ErrNoRows }}
 			case strings.Contains(sql, "SELECT udid, platform, push_token"):
 				return &MockRow{ScanFunc: func(dest ...any) error {
 					*dest[0].(*string) = "udid-y"

@@ -102,12 +102,41 @@ func HandleIOSProfileRepair(w http.ResponseWriter, r *http.Request) {
 	}
 	// There is exactly one repairable trusted entry today. No profile bytes or
 	// identifiers are accepted from the caller.
-	err := requireProfileRepair(context.WithValue(r.Context(), profileRepairTeacherKey{}, teacherFromCtx(r.Context())), id)
+
+	code := http.StatusOK
+	command := uuid.Nil
+	replayed := false
+	operationID, err := acceptDeviceOperation(r, id, "ios_profile_repair", struct{}{}, &code, func(tx sqlExecutor) error {
+		nested := withDBPool(r.Context(), incidentTxDB{tx})
+		nested = context.WithValue(nested, operationAcceptanceKey{}, true)
+		nested = context.WithValue(nested, profileRepairTeacherKey{}, teacherFromCtx(r.Context()))
+		if err := requireProfileRepair(nested, id); err != nil {
+			return err
+		}
+		return tx.QueryRow(nested, `SELECT command_uuid FROM mdm_commands WHERE device_id=$1 AND profile_identifier='com.vidi.ios.relay' AND request_type='InstallProfile' ORDER BY created_at DESC LIMIT 1`, id).Scan(&command)
+	}, func() uuid.UUID { return command }, func(_ sqlExecutor, source uuid.UUID) error { command = source; replayed = true; return nil })
 	if err != nil {
-		http.Error(w, "profile repair is not currently available", http.StatusConflict)
+		code = http.StatusConflict
+		if errors.Is(err, errOperationKeyInvalid) {
+			code = http.StatusBadRequest
+		}
+		http.Error(w, "profile repair is not currently available", code)
 		return
 	}
-	HandleIOSProfileIntegrity(w, r)
+	if !replayed {
+		_ = reconcileRelayDevice(r.Context(), id)
+	}
+	profiles, err := collectProfileSummaries(r.Context(), id)
+	if err != nil {
+		http.Error(w, "integrity unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	enabled, err := profileRepairRuntime(r.Context(), dbForContext(r.Context()), id)
+	if err != nil {
+		http.Error(w, "rollout unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	writeJSONMeta(w, http.StatusOK, map[string]any{"profiles": profiles, "repair_enabled": enabled}, operationMetadata(operationID))
 }
 
 // NanoMDM checks the exact tracked Relay command immediately before handoff.

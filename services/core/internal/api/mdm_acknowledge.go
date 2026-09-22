@@ -137,6 +137,9 @@ func handleAcknowledge(ctx context.Context, payload []byte, enrollmentID string)
 
 	switch status {
 	case "Acknowledged":
+		if (cmd.RequestType == "InstalledApplicationList" && cmd.Purpose == CommandPurposeInstalledAppList) || cmd.RequestType == "DeviceInformation" {
+			return acceptOperationInventory(ctx, cmd, report)
+		}
 		if err := completeCommand(ctx, cmd, status, ""); err != nil {
 			return err
 		}

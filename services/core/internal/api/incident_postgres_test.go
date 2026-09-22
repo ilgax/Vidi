@@ -72,7 +72,7 @@ func newIncidentFixture(t *testing.T) incidentFixture {
 	require.NoError(t, err)
 	f := incidentFixture{ctx: withDBPool(ctx, pool), pool: pool, teacher: uuid.New(), other: uuid.New(), dev: uuid.New(), student: uuid.New(), otherStudent: uuid.New(), device: uuid.New(), otherDevice: uuid.New()}
 	_, err = pool.Exec(ctx, `ALTER TABLE devices ADD platform text DEFAULT 'android', ADD udid text, ADD os_version text, ADD app_block_policy_revision bigint DEFAULT 0, ADD management_ready_at timestamptz, ADD last_management_checkin timestamptz;
- ALTER TABLE mdm_commands ADD enrollment_id text DEFAULT '', ADD plist text DEFAULT '', ADD profile_identifier text DEFAULT '', ADD desired_revision bigint DEFAULT 0, ADD completed_at timestamptz, ADD error_message text, ADD acknowledged_at timestamptz;`)
+ ALTER TABLE mdm_commands ADD enrollment_id text DEFAULT '', ADD plist text DEFAULT '', ADD profile_identifier text DEFAULT '', ADD desired_revision bigint DEFAULT 0, ADD completed_at timestamptz, ADD error_message text, ADD acknowledged_at timestamptz, ADD read_dispatch_lease_until timestamptz, ADD read_dispatch_after timestamptz DEFAULT now(), ADD read_dispatch_attempts integer DEFAULT 0, ADD read_dispatch_claim uuid;`)
 	require.NoError(t, err)
 	complianceDDL, err := os.ReadFile("../db/ios_compliance.sql")
 	require.NoError(t, err)

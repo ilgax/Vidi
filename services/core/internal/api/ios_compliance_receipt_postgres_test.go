@@ -89,6 +89,11 @@ func newNanoComplianceFixture(t *testing.T, legacyView bool) nanoComplianceFixtu
 	var repeated time.Time
 	require.NoError(t, writer.QueryRow(ctx, "SELECT compliance_clock_started_at FROM nanomdm_schema_meta").Scan(&repeated))
 	require.True(t, clock.Equal(repeated))
+	recovery := strings.Split(strings.Split(string(script), "-- BEGIN DEVICE OPERATION RECOVERY")[1], "-- END DEVICE OPERATION RECOVERY")[0]
+	_, err = writer.Exec(ctx, recovery)
+	require.NoError(t, err)
+	_, err = writer.Exec(ctx, `GRANT SELECT ON vidi_device_operation_queue TO `+pgx.Identifier{role}.Sanitize())
+	require.NoError(t, err)
 	// Model a deployment that established the UTC contract yesterday.
 	clock = time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Microsecond)
 	_, err = writer.Exec(ctx, "UPDATE nanomdm_schema_meta SET compliance_clock_started_at=$1", clock)

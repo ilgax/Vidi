@@ -230,24 +230,57 @@ func HandleTeacherRefreshIOSStatus(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := refreshProfileListForTeacher(r.Context(), deviceID, udid); err != nil {
-		http.Error(w, "mdm command failed", http.StatusServiceUnavailable)
-		return
-	}
-	stale, err := inventoryIsStale(r.Context(), deviceID)
-	if err != nil {
-		http.Error(w, "mdm inventory state unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	if stale {
-		if _, err := enqueueCommand(r.Context(), deviceID, udid,
-			DeviceInformationCommandPlist(), CommandPurposeDeviceInformation, "",
-		); err != nil && !errors.Is(err, errCommandDuplicatePending) {
-			http.Error(w, "mdm command failed", http.StatusServiceUnavailable)
-			return
+
+	code := http.StatusAccepted
+	command := uuid.Nil
+	var children []uuid.UUID
+	var nudgePending bool
+	operationID, err := acceptDeviceOperation(r, deviceID, "ios_status", struct{}{}, &code, func(tx sqlExecutor) error {
+		var err error
+		if err = tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM mdm_commands WHERE device_id=$1 AND purpose=$2 AND state=ANY($3::text[]) AND created_at>now()-interval '15 minutes')`, deviceID, CommandPurposeProfileList, cmdPendingStates()).Scan(&nudgePending); err != nil {
+			return err
 		}
+		command, err = acceptTeacherReadCommand(r.Context(), tx, deviceID, udid, CommandPurposeProfileList, ProfileListCommandPlist(), true)
+		if err != nil {
+			return err
+		}
+		children = append(children, command)
+		stale, err := inventoryIsStale(withDBPool(r.Context(), incidentTxDB{tx}), deviceID)
+		if err != nil {
+			return err
+		}
+		if stale {
+			child, err := acceptTeacherReadCommand(r.Context(), tx, deviceID, udid, CommandPurposeDeviceInformation, DeviceInformationCommandPlist(), false)
+			if err != nil {
+				return err
+			}
+			children = append(children, child)
+			_, err = tx.Exec(r.Context(), `INSERT INTO device_operation_commands(operation_id,command_uuid) SELECT operation_id,$2 FROM device_operations WHERE mdm_command_id=$1 ON CONFLICT DO NOTHING`, command, child)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}, func() uuid.UUID { return command }, func(_ sqlExecutor, source uuid.UUID) error { command = source; return nil })
+	if err != nil {
+		code = http.StatusServiceUnavailable
+		if errors.Is(err, errOperationIntentConflict) {
+			code = http.StatusConflict
+		}
+		if errors.Is(err, errOperationKeyInvalid) {
+			code = http.StatusBadRequest
+		}
+		http.Error(w, "status request unavailable", code)
+		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]string{"delivery": "pending_reconciliation"})
+	if nudgePending {
+		_, _ = nudgeComplianceCommand(r.Context(), udid)
+	}
+	for _, child := range children {
+		_, _ = dbForContext(r.Context()).Exec(r.Context(), `UPDATE mdm_commands SET read_dispatch_lease_until=NULL WHERE command_uuid=$1 AND read_dispatch_claim=$1`, child)
+		_ = dispatchTrackedReadCommand(r.Context(), child)
+	}
+	writeJSONMeta(w, http.StatusAccepted, map[string]string{"delivery": "pending_reconciliation"}, operationMetadata(operationID))
 }
 
 // HandleTeacherRefreshIOSApps issues an on-demand InstalledApplicationList for
@@ -258,13 +291,38 @@ func HandleTeacherRefreshIOSApps(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, err := enqueueCommand(r.Context(), deviceID, udid,
-		InstalledApplicationListCommandPlist(), CommandPurposeInstalledAppList, "",
-	); err != nil && !errors.Is(err, errCommandDuplicatePending) {
-		http.Error(w, "mdm command failed", http.StatusServiceUnavailable)
+
+	code := http.StatusAccepted
+	command := uuid.Nil
+	replayed := false
+	accepted, err := acceptDeviceOperation(r, deviceID, "ios_inventory", struct{}{}, &code, func(tx sqlExecutor) error {
+		nested := withDBPool(r.Context(), incidentTxDB{tx})
+		command = uuid.New()
+		_, err := insertQueuedCommandIfNoPending(nested, deviceID, udid, command, replaceCommandUUID(InstalledApplicationListCommandPlist(), command.String()), CommandPurposeInstalledAppList, "")
+		if errors.Is(err, errCommandDuplicatePending) {
+			return tx.QueryRow(r.Context(), `SELECT command_uuid FROM mdm_commands WHERE device_id=$1 AND purpose=$2 AND state=ANY($3::text[]) ORDER BY created_at DESC LIMIT 1`, deviceID, CommandPurposeInstalledAppList, cmdPendingStates()).Scan(&command)
+		}
+		return err
+	}, func() uuid.UUID { return command }, func(_ sqlExecutor, source uuid.UUID) error { command = source; replayed = true; return nil })
+	if err != nil {
+		code = http.StatusServiceUnavailable
+		if errors.Is(err, errOperationIntentConflict) {
+			code = http.StatusConflict
+		}
+		if errors.Is(err, errOperationKeyInvalid) {
+			code = http.StatusBadRequest
+		}
+		http.Error(w, "inventory request unavailable", code)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]string{"delivery": "pending_reconciliation"})
+	if !replayed {
+		// Relinquish only this insertion's claim. An expired lease already claimed
+		// by another worker is never cleared by a delayed request handler.
+		_, _ = dbForContext(r.Context()).Exec(r.Context(), `UPDATE mdm_commands SET read_dispatch_lease_until=NULL WHERE command_uuid=$1 AND read_dispatch_claim=$1`, command)
+		// A best-effort immediate attempt shares the worker's durable lease/UUID.
+		_ = dispatchTrackedReadCommand(r.Context(), command)
+	}
+	writeJSONMeta(w, code, map[string]string{"delivery": "pending_reconciliation"}, operationMetadata(accepted))
 }
 
 // HandleTeacherReconcileIOSProfiles re-evaluates Vidi's desired profiles and
@@ -275,16 +333,43 @@ func HandleTeacherReconcileIOSProfiles(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := reconcileDesiredProfilesAfterReport(r.Context(), deviceID); err != nil {
-		http.Error(w, "reconciliation failed", http.StatusServiceUnavailable)
+
+	code := http.StatusOK
+	command := uuid.Nil
+	replayed := false
+	operationID, err := acceptDeviceOperation(r, deviceID, "ios_profile_repair", struct{ Action string }{"reconcile"}, &code, func(tx sqlExecutor) error {
+		nested := withDBPool(r.Context(), incidentTxDB{tx})
+		nested = context.WithValue(nested, operationAcceptanceKey{}, true)
+		if err := reconcileDesiredProfilesAfterReport(nested, deviceID); err != nil {
+			return err
+		}
+		err := tx.QueryRow(nested, `SELECT command_uuid FROM mdm_commands WHERE device_id=$1 AND profile_identifier='com.vidi.ios.relay' AND state=ANY($2::text[]) ORDER BY created_at DESC LIMIT 1`, deviceID, cmdPendingStates()).Scan(&command)
+		if isNoRows(err) {
+			return nil
+		}
+		return err
+	}, func() uuid.UUID { return command }, func(_ sqlExecutor, source uuid.UUID) error { replayed = true; command = source; return nil })
+	if err != nil {
+		code = http.StatusServiceUnavailable
+		if errors.Is(err, errOperationIntentConflict) {
+			code = 409
+		}
+		if errors.Is(err, errOperationKeyInvalid) {
+			code = 400
+		}
+		http.Error(w, "reconciliation unavailable", code)
 		return
 	}
+	if !replayed {
+		_ = reconcileRelayDevice(r.Context(), deviceID)
+	}
+
 	summaries, err := collectProfileSummaries(r.Context(), deviceID)
 	if err != nil {
 		http.Error(w, "could not read profile state", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, summaries)
+	writeJSONMeta(w, http.StatusOK, summaries, operationMetadata(operationID))
 }
 
 // HandleTeacherListIOSApps returns the stored on-demand app inventory for an
@@ -320,7 +405,19 @@ func HandleTeacherListIOSApps(w http.ResponseWriter, r *http.Request) {
 		}
 		apps = append(apps, a)
 	}
-	writeJSON(w, http.StatusOK, apps)
+	if rows.Err() != nil {
+		http.Error(w, "could not read app inventory", http.StatusServiceUnavailable)
+		return
+	}
+	rows.Close()
+	var captured *time.Time
+	var revision string
+	err = dbForContext(r.Context()).QueryRow(r.Context(), `SELECT i.captured_at,COALESCE(r.revision,'') FROM devices d LEFT JOIN mdm_installed_app_inventory i ON i.device_id=d.id LEFT JOIN mdm_inventory_receipts r ON r.command_uuid=i.command_uuid AND r.generation=i.generation AND r.resource='installed_apps' WHERE d.id=$1`, deviceID).Scan(&captured, &revision)
+	if err != nil {
+		http.Error(w, "could not read app inventory", http.StatusServiceUnavailable)
+		return
+	}
+	writeJSONMeta(w, http.StatusOK, apps, map[string]any{"server_time": time.Now().UTC(), "captured_at": captured, "revision": revision})
 }
 
 // ownedIOSDevice resolves and authorizes an iOS device by path id.

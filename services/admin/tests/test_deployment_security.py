@@ -748,7 +748,7 @@ def test_proxy_routes_teacher_apis_to_their_owning_services():
     proxy = render_proxy()
 
     core_routes = proxy.split(
-        "location ~ ^/api/teacher/(devices|overview|blocks|app-blocking|access-requests|categories|incidents|system-incidents|alerts|maintenance|relay|android-update-policy)(?:/|$)",
+        "location ~ ^/api/teacher/(devices|operations|overview|blocks|app-blocking|access-requests|categories|incidents|system-incidents|alerts|maintenance|relay|android-update-policy)(?:/|$)",
         1,
     )[1].split("}", 1)[0]
     admin_routes = proxy.split("location /api/teacher", 1)[1].split("}", 1)[0]
@@ -765,8 +765,11 @@ def test_proxy_routes_teacher_apis_to_their_owning_services():
     # before the non-`^~` Admin teacher prefix, so the Core regex must match the
     # overview paths and must not capture the Admin media read.
     core_pattern = re.compile(
-        r"^/api/teacher/(devices|overview|blocks|app-blocking|access-requests|categories|incidents|system-incidents|alerts|maintenance|relay|android-update-policy)(?:/|$)"
+        r"^/api/teacher/(devices|operations|overview|blocks|app-blocking|access-requests|categories|incidents|system-incidents|alerts|maintenance|relay|android-update-policy)(?:/|$)"
     )
+    assert core_pattern.search("/api/teacher/operations/lookup")
+    assert core_pattern.search("/api/teacher/operations/op_fixture")
+    assert core_pattern.search("/api/teacher/devices/device-1/operations")
     assert core_pattern.search("/api/teacher/overview/screen-time")
     assert core_pattern.search("/api/teacher/overview/usage-refresh")
     assert core_pattern.search("/api/teacher/devices/device-1/screen-time")

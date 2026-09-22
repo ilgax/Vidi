@@ -306,7 +306,7 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	if len(auth.ProtocolVersion) > 0 {
 		client.v2 = newWSV2()
 	}
-	if !GlobalHub.TryRegister(client) {
+	if !client.Hub.TryRegister(client) {
 		_ = conn.WriteControl(
 			websocket.CloseMessage,
 			websocket.FormatCloseMessage(websocket.CloseTryAgainLater, "too many connections"),
@@ -319,7 +319,7 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		ack["protocol_version"] = 2
 	}
 	if err := conn.WriteJSON(ack); err != nil {
-		GlobalHub.Unregister(client)
+		client.Hub.Unregister(client)
 		return
 	}
 
@@ -330,7 +330,7 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	defer func() {
-		GlobalHub.Unregister(client)
+		client.Hub.Unregister(client)
 	}()
 
 	_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))

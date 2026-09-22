@@ -103,7 +103,7 @@ func HandleTeacherCreateDNSRetry(w http.ResponseWriter, r *http.Request) {
 	var token *string
 	created := false
 	responseCode := http.StatusAccepted
-	err := withDBTransaction(r.Context(), func(executor sqlExecutor) error {
+	operationID, err := acceptDeviceOperation(r, deviceID, "dns_retry", struct{}{}, &responseCode, func(executor sqlExecutor) error {
 		var platform string
 		var protectionJSON []byte
 		var lastDNS *time.Time
@@ -164,9 +164,17 @@ func HandleTeacherCreateDNSRetry(w http.ResponseWriter, r *http.Request) {
 		}
 		created = true
 		return nil
+	}, func() uuid.UUID { return request.ID }, func(executor sqlExecutor, source uuid.UUID) error {
+		var err error
+		request, err = scanDNSRetryRequest(executor.QueryRow(r.Context(), `SELECT `+dnsRetryColumns+` FROM dns_retry_requests WHERE id=$1 AND device_id=$2`, source, deviceID))
+		return err
 	})
 	if err != nil {
-		if responseCode != http.StatusConflict {
+		if errors.Is(err, errOperationIntentConflict) {
+			responseCode = http.StatusConflict
+		} else if errors.Is(err, errOperationKeyInvalid) {
+			responseCode = http.StatusBadRequest
+		} else if responseCode != http.StatusConflict {
 			responseCode = http.StatusServiceUnavailable
 		}
 		http.Error(w, http.StatusText(responseCode), responseCode)
@@ -182,7 +190,7 @@ func HandleTeacherCreateDNSRetry(w http.ResponseWriter, r *http.Request) {
 		cancel()
 	}
 	request.Status = dnsRetryRequestStatus(request, now)
-	writeJSONMeta(w, responseCode, request, map[string]any{"server_time": time.Now().UTC()})
+	writeJSONMeta(w, responseCode, request, operationMetadata(operationID))
 }
 
 func HandleTeacherGetDNSRetry(w http.ResponseWriter, r *http.Request) {
