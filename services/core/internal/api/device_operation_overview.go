@@ -3,9 +3,10 @@ package api
 import (
 	"crypto/sha256"
 	"errors"
-	"github.com/google/uuid"
 	"net/http"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // One acceptance receipt covers the existing aggregate action. Savepoints keep

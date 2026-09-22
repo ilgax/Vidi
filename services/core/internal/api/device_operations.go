@@ -247,7 +247,7 @@ func HandleTeacherGetOperation(w http.ResponseWriter, r *http.Request) {
 	}
 	values, err := readDeviceOperations(r, " AND o.operation_id=$3", id)
 	if err != nil {
-		http.Error(w, "operation unavailable", 503)
+		http.Error(w, "operation unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	if len(values) != 1 {
@@ -265,7 +265,7 @@ func HandleTeacherDeviceOperations(w http.ResponseWriter, r *http.Request) {
 	}
 	owned, err := deviceOwned(r.Context(), dbForContext(r.Context()), id, teacherFromCtx(r.Context()))
 	if err != nil {
-		http.Error(w, "operations unavailable", 503)
+		http.Error(w, "operations unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	if !owned {
@@ -293,12 +293,12 @@ func HandleTeacherDeviceOperations(w http.ResponseWriter, r *http.Request) {
  OR o.kind='ios_profile_repair' AND c.state='acknowledged' AND receipt.command_uuid IS NULL
  OR o.kind='lock' AND o.lock_revision=d.lock_revision OR EXISTS(SELECT 1 FROM device_operation_commands child JOIN mdm_commands child_command ON child_command.command_uuid=child.command_uuid WHERE child.operation_id=o.operation_id AND child_command.state IN ('queued','pending','not_now'))) ORDER BY o.accepted_at DESC NULLS LAST,o.operation_id LIMIT 129`, id)
 	if err != nil || len(active) > 128 {
-		http.Error(w, "operations unavailable", 503)
+		http.Error(w, "operations unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	history, err := readDeviceOperations(r, ` AND o.device_id=$3 AND NOT EXISTS(SELECT 1 FROM device_operation_commands linked WHERE linked.command_uuid=o.mdm_command_id) AND ($4='' OR (COALESCE(o.accepted_at,'-infinity'::timestamptz),o.operation_id)<(SELECT COALESCE(x.accepted_at,'-infinity'::timestamptz),x.operation_id FROM device_operations x WHERE x.operation_id=$4 AND x.device_id=$3)) ORDER BY o.accepted_at DESC NULLS LAST,o.operation_id DESC LIMIT $5`, id, cursor, limit+1)
 	if err != nil {
-		http.Error(w, "operations unavailable", 503)
+		http.Error(w, "operations unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	next := ""
@@ -332,7 +332,7 @@ func HandleTeacherOperationLookup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		http.Error(w, "acceptance lookup unavailable", 503)
+		http.Error(w, "acceptance lookup unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	if operation == nil {
@@ -345,7 +345,7 @@ func HandleTeacherOperationLookup(w http.ResponseWriter, r *http.Request) {
 	}
 	values, err := readDeviceOperations(r, " AND o.operation_id=$3", *operation)
 	if err != nil || len(values) != 1 {
-		http.Error(w, "acceptance lookup unavailable", 503)
+		http.Error(w, "acceptance lookup unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	writeJSONMeta(w, 200, map[string]any{"confirmed": true, "operation": values[0]}, map[string]any{"server_time": time.Now().UTC()})

@@ -12,7 +12,7 @@ import (
 // webhook response. A retry after process death either sees this receipt or
 // commits the same command's result, including a valid empty full inventory.
 func acceptOperationInventory(ctx context.Context, cmd mdmCommandRow, report commandReport) error {
-	if !(cmd.RequestType == "InstalledApplicationList" && cmd.Purpose == CommandPurposeInstalledAppList || cmd.RequestType == "DeviceInformation" && cmd.Purpose == CommandPurposeDeviceInformation) {
+	if (cmd.RequestType != "InstalledApplicationList" || cmd.Purpose != CommandPurposeInstalledAppList) && (cmd.RequestType != "DeviceInformation" || cmd.Purpose != CommandPurposeDeviceInformation) {
 		return fmt.Errorf("not a full inventory command")
 	}
 	if err := validateCommandReport(cmd.RequestType, report); err != nil {

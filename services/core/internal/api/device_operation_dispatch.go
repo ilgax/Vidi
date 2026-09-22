@@ -8,9 +8,10 @@ import (
 	"fmt"
 	"time"
 
-	"core/internal/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"core/internal/db"
 )
 
 func recoverableReadCommand(purpose string) bool {

@@ -5,10 +5,11 @@ import (
 	"errors"
 	"time"
 
-	"core/internal/db"
-	"core/internal/relayconfig"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"core/internal/db"
+	"core/internal/relayconfig"
 )
 
 // Relay's existing reconciler owns removal retries too. Session advisory locks
