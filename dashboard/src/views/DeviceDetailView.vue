@@ -869,6 +869,7 @@ function handleWsDns(data: unknown) {
   const log = data as DNSLog & { device_id: string }
   if (log.device_id === id) {
     dnsBuffer.unshift(log)
+    if (dnsBuffer.length > 50) dnsBuffer.length = 50
 
     if (!dnsRaf) {
       const loop = (time: number) => {

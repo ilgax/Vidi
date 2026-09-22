@@ -49,17 +49,18 @@ export const useWsStore = defineStore('ws', () => {
   function subscribe(descriptor: SubscriptionDescriptor): () => void {
     const key = JSON.stringify(descriptor)
     const previous = references.get(key)
+    const subscription = previous ?? {descriptor, count: 1}
     if (previous) previous.count++
     else {
       if (references.size >= 32) throw new Error('Too many realtime resource scopes')
-      references.set(key, {descriptor, count: 1}); scheduleSubscriptions()
+      references.set(key, subscription); scheduleSubscriptions()
     }
     let disposed = false
     return () => {
       if (disposed) return
       disposed = true
       const entry = references.get(key)
-      if (entry && --entry.count === 0) { references.delete(key); scheduleSubscriptions() }
+      if (entry === subscription && --entry.count === 0) { references.delete(key); scheduleSubscriptions() }
     }
   }
   function openSocket(token: string, teacher: string | null) {
@@ -109,6 +110,7 @@ export const useWsStore = defineStore('ws', () => {
   }
   function disconnect() {
     ++epoch; currentToken = null; currentTeacher = null; clearTimers()
+    references.clear()
     ws?.close(); ws = null; status.value = 'disconnected'; acknowledged = 0; pendingCount.value = 0
     invalidateRefreshScope(); emit('scope_changed', {})
   }
@@ -120,6 +122,7 @@ export const useWsStore = defineStore('ws', () => {
     const teacher = storedTeacherImpersonationId()
     if (currentToken === token && currentTeacher === teacher && ws && ws.readyState < 2) return
     const changed = currentTeacher !== teacher || sessionIdentity(currentToken) !== sessionIdentity(token)
+    if (changed && currentToken !== null) references.clear()
     ++epoch; clearTimers(); ws?.close(); ws = null
     currentToken = token; currentTeacher = teacher; reconnectDelay = 3000
     if (changed) { invalidateRefreshScope(); pendingCount.value = 0; emit('scope_changed', {}) }

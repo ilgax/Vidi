@@ -40,7 +40,7 @@ import {currentResourceKey, useRefreshResource} from '../composables/useRefreshR
 import {useWsStore} from '../stores/ws'
 import {useI18n} from 'vue-i18n'
 import api from '../api'
-import {alwaysOnState, canRequestVpnRestart, vpnHealthState, vpnRequestState, VpnRequestReadGuard, type VpnRecoveryHealth, type VpnRecoveryRequest} from '../vpnRecovery'
+import {alwaysOnState, canRequestVpnRestart, vpnHealthState, vpnRequestState, type VpnRecoveryHealth, type VpnRecoveryRequest} from '../vpnRecovery'
 
 const props = withDefaults(defineProps<{deviceId: string; health?: VpnRecoveryHealth | null; reportedAt?: string | null; dev?: boolean; compact?: boolean; prominent?: boolean}>(), {reportedAt: null, compact: false, dev: false})
 const {t} = useI18n()
@@ -49,25 +49,22 @@ const now = ref(Date.now())
 const busy = ref(false)
 const error = ref('')
 let disposed = false
-const readGuard = new VpnRequestReadGuard()
 const date = (value: string | number) => new Date(value).toLocaleString()
 
 const ws = useWsStore()
 const resource = useRefreshResource(currentResourceKey('vpn-recovery', props.deviceId), {
   async read(signal) {
-    const revision = readGuard.beginRead()
     const response = await api.get(`/teacher/devices/${props.deviceId}/vpn-recovery`, {signal})
     const rows = response.data?.data
     if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== 'string' || typeof row.status !== 'string' || !Number.isFinite(Date.parse(row.expires_at)))) throw new Error('Invalid operation history')
-    return {rows: rows as VpnRecoveryRequest[], revision}
+    return rows as VpnRecoveryRequest[]
   },
-  pending: value => !readGuard.isCurrent(value.revision) || value.rows.some(row => !row.completed_at && !['expired', 'failed'].includes(row.status)),
+  pending: value => value.some(row => !row.completed_at && !['expired', 'failed'].includes(row.status)),
   passiveMs: 30_000,
 })
 watch(resource.snapshot, value => {
   if (!value) { requests.value = []; return }
-  if (!readGuard.isCurrent(value.revision)) return
-  requests.value = value.rows; now.value = Date.now()
+  requests.value = value; now.value = Date.now()
 }, {immediate: true})
 watch(resource.error, value => { if (value) error.value = t('vpn_recovery.load_failed') })
 function refresh() { resource.refresh() }
@@ -82,7 +79,7 @@ async function restart() {
   try {
     const response = await api.post(`/teacher/devices/${props.deviceId}/vpn-recovery`)
     if (disposed) return
-    readGuard.requestSubmitted()
+    resource.fenceRead()
     resource.observe(60_000)
     requests.value = [response.data.data, ...requests.value.filter(r => r.id !== response.data.data.id)].slice(0, 20)
   } catch (cause: unknown) {

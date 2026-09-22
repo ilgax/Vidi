@@ -44,7 +44,6 @@ import {useWsStore} from '../stores/ws'
 import {useI18n} from 'vue-i18n'
 import api from '../api'
 import {canRequestDnsRetry, dnsRetryRequestState, type DnsRetryRequest} from '../dnsRetry'
-import {VpnRequestReadGuard} from '../vpnRecovery'
 
 const props = withDefaults(defineProps<{deviceId: string; degraded?: boolean; compact?: boolean; prominent?: boolean}>(), {degraded: false, compact: false})
 const {t} = useI18n()
@@ -53,25 +52,22 @@ const now = ref(Date.now())
 const busy = ref(false)
 const error = ref('')
 let disposed = false
-const readGuard = new VpnRequestReadGuard()
 const date = (value: string | number) => new Date(value).toLocaleString()
 
 const ws = useWsStore()
 const resource = useRefreshResource(currentResourceKey('dns-retry', props.deviceId), {
   async read(signal) {
-    const revision = readGuard.beginRead()
     const response = await api.get(`/teacher/devices/${props.deviceId}/dns-retry`, {signal})
     const rows = response.data?.data
     if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== 'string' || typeof row.status !== 'string' || !Number.isFinite(Date.parse(row.expires_at)))) throw new Error('Invalid operation history')
-    return {rows: rows as DnsRetryRequest[], revision}
+    return rows as DnsRetryRequest[]
   },
-  pending: value => !readGuard.isCurrent(value.revision) || value.rows.some(row => !row.completed_at && !['expired', 'failed'].includes(row.status)),
+  pending: value => value.some(row => !row.completed_at && !['expired', 'failed'].includes(row.status)),
   passiveMs: 30_000,
 })
 watch(resource.snapshot, value => {
   if (!value) { requests.value = []; return }
-  if (!readGuard.isCurrent(value.revision)) return
-  requests.value = value.rows; now.value = Date.now()
+  requests.value = value; now.value = Date.now()
 }, {immediate: true})
 watch(resource.error, value => { if (value) error.value = t('dns_retry.load_failed') })
 function refresh() { resource.refresh() }
@@ -86,7 +82,7 @@ async function retry() {
   try {
     const response = await api.post(`/teacher/devices/${props.deviceId}/dns-retry`)
     if (disposed) return
-    readGuard.requestSubmitted()
+    resource.fenceRead()
     resource.observe(60_000)
     requests.value = [response.data.data, ...requests.value.filter(r => r.id !== response.data.data.id)].slice(0, 20)
   } catch (cause: unknown) {

@@ -21,6 +21,7 @@ interface Resource<T> {
   loading: Ref<boolean>
   observing: Ref<boolean>
   refresh: () => void
+  fenceRead: () => void
   observe: (durationMs: number) => void
   stopObservation: () => void
   dispose: () => void
@@ -71,6 +72,7 @@ function createResource<T>(options: RefreshOptions<T>, remove: () => void): Reso
   let dirty = true
   let trailing = false
   let epoch = 0
+  let readRevision = 0
   let deadline = 0
   let observed = false
   let retry = 0
@@ -114,17 +116,18 @@ function createResource<T>(options: RefreshOptions<T>, remove: () => void): Reso
     if (loading.value) { trailing = true; return }
     expire(); loading.value = true; dirty = false; trailing = false
     const generation = epoch
+    const revision = readRevision
     controller = new AbortController()
     try {
       const value = await options.read(controller.signal)
-      if (disposed || generation !== epoch) return
+      if (disposed || generation !== epoch || revision !== readRevision) return
       snapshot.value = value; error.value = null; stale.value = false; retry = 0; notBefore = 0
       if (options.pending) {
         if (!options.pending(value)) stopObservation()
         else if (!observed) { observed = true; deadline = now() + 60_000; observing.value = true; armExpiry() }
       }
     } catch (cause) {
-      if (disposed || generation !== epoch) return
+      if (disposed || generation !== epoch || revision !== readRevision) return
       error.value = cause; stale.value = true
       const response = (cause as {response?: {status?: number; headers?: Record<string, unknown>}})?.response
       if (response?.status === 401 || response?.status === 403 || response?.status === 404) {
@@ -165,5 +168,5 @@ function createResource<T>(options: RefreshOptions<T>, remove: () => void): Reso
     snapshot.value = null; error.value = null; loading.value = false; observing.value = false
     remove()
   }
-  return {snapshot: readonly(snapshot) as Ref<T | null>, error: readonly(error), stale: readonly(stale), loading: readonly(loading), observing: readonly(observing), refresh, observe, stopObservation, dispose, invalidate() { consumers = 1; dispose() }, retain() { consumers++ }}
+  return {snapshot: readonly(snapshot) as Ref<T | null>, error: readonly(error), stale: readonly(stale), loading: readonly(loading), observing: readonly(observing), refresh, fenceRead() { readRevision++; refresh() }, observe, stopObservation, dispose, invalidate() { consumers = 1; dispose() }, retain() { consumers++ }}
 }
