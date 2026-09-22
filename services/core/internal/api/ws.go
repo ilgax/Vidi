@@ -140,17 +140,22 @@ func (h *Hub) Broadcast(teacherID string, message []byte) {
 		}
 		// Legacy queue close and send remain serialized by the Hub mutex. No DB
 		// or network work occurs while that mutex is held.
+		dropped := false
 		h.mu.RLock()
 		for _, live := range h.clients[teacherID] {
 			if live == c {
 				select {
 				case c.send <- message:
 				default:
+					dropped = true
 				}
 				break
 			}
 		}
 		h.mu.RUnlock()
+		if dropped {
+			slog.Warn("ws broadcast dropped (slow legacy client)", "teacher_id", teacherID)
+		}
 	}
 }
 
