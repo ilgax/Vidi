@@ -47,6 +47,8 @@ type mediaActivityInput struct {
 	Title             *string                      `json:"title"`
 	Creator           *string                      `json:"creator"`
 	Subtitle          *string                      `json:"subtitle"`
+	ArtworkSHA256     *string                      `json:"artwork_sha256"`
+	AppIconSHA256     *string                      `json:"app_icon_sha256"`
 	MediaDurationMS   *int64                       `json:"media_duration_ms"`
 	ObservedPlayingMS int64                        `json:"observed_playing_ms"`
 	Intervals         []mediaActivityIntervalInput `json:"intervals"`
@@ -71,6 +73,8 @@ type normalizedMediaActivity struct {
 	Title            *string
 	Creator          *string
 	Subtitle         *string
+	ArtworkSHA256    *string
+	AppIconSHA256    *string
 	MediaDurationMS  *int64
 	Intervals        []normalizedMediaInterval
 }
@@ -207,6 +211,11 @@ func normalizeMediaActivity(
 	now time.Time,
 ) (normalizedMediaActivity, []string, bool) {
 	rejectedIntervals := make([]string, 0, len(input.Intervals))
+	for _, hash := range []*string{input.ArtworkSHA256, input.AppIconSHA256} {
+		if hash != nil && !validMediaAssetHash(*hash) {
+			return normalizedMediaActivity{}, rejectedIntervals, false
+		}
+	}
 	packageName := strings.TrimSpace(input.PackageName)
 	if !validMediaActivityText(packageName, mediaActivityMaxRunes) {
 		return normalizedMediaActivity{}, rejectedIntervals, false
@@ -243,6 +252,8 @@ func normalizeMediaActivity(
 		Creator:          creator,
 		Subtitle:         subtitle,
 		MediaDurationMS:  input.MediaDurationMS,
+		ArtworkSHA256:    input.ArtworkSHA256,
+		AppIconSHA256:    input.AppIconSHA256,
 	}
 	intervals := make([]normalizedMediaInterval, 0, len(input.Intervals))
 	for _, raw := range input.Intervals {
@@ -452,6 +463,8 @@ func persistMediaActivities(
 				     subtitle = COALESCE(a.subtitle, $4),
 				     media_duration_ms = COALESCE(a.media_duration_ms, $5),
 				     app_name = COALESCE(NULLIF(a.app_name, ''), $6),
+				     artwork_sha256 = COALESCE($7, a.artwork_sha256),
+				     app_icon_sha256 = COALESCE($8, a.app_icon_sha256),
 				     updated_at = now()
 				 FROM (
 				     SELECT MIN(started_at) AS first_started_at,
@@ -462,7 +475,7 @@ func persistMediaActivities(
 				 ) s
 				 WHERE a.id = $1`,
 				activityRowID, activity.Title, activity.Creator, activity.Subtitle,
-				activity.MediaDurationMS, activity.AppName,
+				activity.MediaDurationMS, activity.AppName, activity.ArtworkSHA256, activity.AppIconSHA256,
 			); err != nil {
 				return err
 			}

@@ -613,10 +613,23 @@ func TestCleanupMediaActivitiesUsesThirtyDayIntervalCutoff(t *testing.T) {
 	old := db.Pool
 	defer func() { db.Pool = old }()
 
-	var statement string
+	var statement, assetStatement string
 	var cutoff time.Time
 	db.Pool = &MockDB{
 		ExecFunc: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			if strings.Contains(sql, "SELECT id FROM devices") {
+				if !strings.Contains(sql, "ORDER BY id FOR UPDATE") {
+					t.Fatal("cleanup must serialize reference changes")
+				}
+				return pgconn.NewCommandTag("SELECT 1"), nil
+			}
+			if strings.Contains(sql, "DELETE FROM media_activity_assets") {
+				assetStatement = sql
+				if len(args) != 0 {
+					t.Fatal("asset cleanup must use retained references")
+				}
+				return pgconn.NewCommandTag("DELETE 2"), nil
+			}
 			statement = sql
 			if len(args) != 1 {
 				t.Fatalf("cleanup args = %d, want 1", len(args))
@@ -645,6 +658,10 @@ func TestCleanupMediaActivitiesUsesThirtyDayIntervalCutoff(t *testing.T) {
 	}
 	if !strings.Contains(statement, "DELETE FROM media_activities") {
 		t.Fatalf("empty parent deletion missing from cleanup SQL: %q", statement)
+	}
+	if !strings.Contains(assetStatement, "a.device_id = asset.device_id") ||
+		!strings.Contains(assetStatement, "a.artwork_sha256 = asset.sha256 OR a.app_icon_sha256 = asset.sha256") {
+		t.Fatalf("asset cleanup must be device-scoped and preserve both references: %q", assetStatement)
 	}
 	expected := now.UTC().Add(-30 * 24 * time.Hour)
 	if !cutoff.Equal(expected) {

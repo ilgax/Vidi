@@ -23,6 +23,7 @@ class MediaActivityUploadWorker(
 
     override suspend fun doWork(): Result {
         val runtime = MediaActivityRuntime.get(applicationContext)
+        MediaAssetUploadWorker.enqueue(applicationContext)
         val batchLimit = inputData.getInt(
             MediaActivityUploadScheduler.KEY_BATCH_LIMIT,
             MEDIA_ACTIVITY_UPLOAD_BATCH_SIZE,
@@ -63,9 +64,8 @@ class MediaActivityUploadWorker(
         return when (response.code()) {
             in 200..299 -> {
                 val result = response.body()?.data ?: MediaActivityIngestResult()
-                runtime.markUploaded(result.committed_interval_ids)
-                runtime.removeIntervals(result.rejected_interval_ids)
-                runtime.removeActivities(result.rejected_activity_ids)
+                runtime.acknowledge(confirmed, result)
+                MediaAssetUploadWorker.enqueue(applicationContext)
                 Log.d(
                     "MediaActivity",
                     "batch uploaded committed=${result.committed_interval_ids.size} rejected_intervals=${result.rejected_interval_ids.size} rejected_activities=${result.rejected_activity_ids.size}",

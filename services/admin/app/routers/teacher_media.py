@@ -1,11 +1,12 @@
 import base64
 import binascii
 import json
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,7 +14,11 @@ from app.core.limiter import limiter
 from app.core.permissions import require_teacher
 from app.database import get_session
 from app.models.device import Device
-from app.models.media_activity import MediaActivity, MediaActivityInterval
+from app.models.media_activity import (
+    MediaActivity,
+    MediaActivityAsset,
+    MediaActivityInterval,
+)
 from app.models.user import User
 from app.routers._teacher_helpers import _get_owned_device, _get_owned_student
 from app.schemas import DataResponse
@@ -70,7 +75,13 @@ def _decode_media_cursor(value: str) -> tuple[datetime, uuid.UUID]:
         if last_ended_at.tzinfo is None or not 2000 <= last_ended_at.year <= 2100:
             raise ValueError("invalid cursor timestamp")
         return last_ended_at.astimezone(UTC), activity_id
-    except (binascii.Error, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+    except (
+        binascii.Error,
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+        TypeError,
+        ValueError,
+    ):
         raise HTTPException(
             status_code=400,
             detail="Invalid media activity cursor",
@@ -93,9 +104,7 @@ async def list_media_activities(
     """Return device-observed media activity with seen union-of-interval totals."""
     range_end = _as_utc(until) if until is not None else datetime.now(UTC)
     range_start = (
-        _as_utc(since)
-        if since is not None
-        else range_end - DEFAULT_MEDIA_RANGE
+        _as_utc(since) if since is not None else range_end - DEFAULT_MEDIA_RANGE
     )
     if range_start >= range_end:
         raise HTTPException(status_code=400, detail="Invalid media activity range")
@@ -170,6 +179,8 @@ async def list_media_activities(
         select(
             MediaActivity.package_name,
             MediaActivity.app_name,
+            MediaActivity.device_id,
+            MediaActivity.app_icon_sha256,
             MediaActivityInterval.started_at,
             MediaActivityInterval.ended_at,
         )
@@ -192,7 +203,19 @@ async def list_media_activities(
 
     summary_rows = (await session.execute(summary_query)).all()
     clipped_rows: list[tuple[str, str, datetime, datetime]] = []
-    for package_name, app_name, started_at, ended_at in summary_rows:
+    icons: dict[str, tuple[datetime, uuid.UUID, str]] = {}
+    for (
+        package_name,
+        app_name,
+        icon_device,
+        icon_hash,
+        started_at,
+        ended_at,
+    ) in summary_rows:
+        if icon_hash and re.fullmatch(r"[0-9a-f]{64}", icon_hash):
+            candidate = (_as_utc(ended_at), icon_device, icon_hash)
+            if package_name not in icons or candidate > icons[package_name]:
+                icons[package_name] = candidate
         clipped = clip_interval(
             _as_utc(started_at), _as_utc(ended_at), range_start, range_end
         )
@@ -204,7 +227,9 @@ async def list_media_activities(
         data=MediaActivityPage(
             items=items,
             next_cursor=(
-                _encode_media_cursor(activities[-1]) if len(activities) == limit else None
+                _encode_media_cursor(activities[-1])
+                if len(activities) == limit
+                else None
             ),
             summary=MediaActivitySummary(
                 total_playing_ms=total_playing_ms,
@@ -213,9 +238,41 @@ async def list_media_activities(
                         package_name=package_name,
                         app_name=app_name,
                         playing_ms=playing_ms,
+                        icon_device_id=icons[package_name][1]
+                        if package_name in icons
+                        else None,
+                        app_icon_sha256=icons[package_name][2]
+                        if package_name in icons
+                        else None,
                     )
                     for package_name, app_name, playing_ms in totals
                 ],
             ),
         )
+    )
+
+
+@router.get("/media-assets/{device_id}/{sha256}")
+async def get_media_asset(
+    device_id: uuid.UUID,
+    sha256: str,
+    teacher: Annotated[User, Depends(require_teacher)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> Response:
+    if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+        raise HTTPException(status_code=400, detail="Invalid media asset hash")
+    if teacher.role != "dev":
+        await _get_owned_device(device_id, teacher, session)
+    asset = await session.get(MediaActivityAsset, (device_id, sha256))
+    if asset is None:
+        raise HTTPException(status_code=404, detail="Media asset not found")
+    return Response(
+        content=asset.body,
+        media_type=asset.mime_type,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            # The HTTP cache outlives auth/impersonation contexts; only the
+            # dashboard's scoped in-memory cache may reuse artwork responses.
+            "Cache-Control": "private, no-store",
+        },
     )

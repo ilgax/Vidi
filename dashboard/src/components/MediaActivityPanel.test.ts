@@ -184,3 +184,22 @@ describe('media activity panel', () => {
     expect(wrapper.text()).toContain('Usseewa')
   })
 })
+
+it('renders summary application icons separately from timeline artwork', async () => {
+  const artwork = 'a'.repeat(64)
+  const icon = 'b'.repeat(64)
+  const page = mediaPage()
+  api.get.mockImplementation((path: string) => Promise.resolve(path === '/teacher/media-activities'
+    ? {data: {data: {...page, items: [{...page.items[0], artwork_sha256: artwork, app_icon_sha256: icon}],
+      summary: {total_playing_ms: 252000, apps: [{package_name: 'spotify', app_name: 'Spotify', playing_ms: 252000, icon_device_id: 'device-1', app_icon_sha256: icon}]}}}}
+    : {status: 200, data: new Blob(['image'], {type: 'image/png'})}))
+  URL.createObjectURL = vi.fn().mockReturnValueOnce('blob:app-icon').mockReturnValueOnce('blob:artwork')
+  URL.revokeObjectURL = vi.fn()
+  const wrapper = render()
+  await flushPromises()
+  expect(wrapper.findAll('img')).toHaveLength(2)
+  expect(wrapper.findAll('img')[0]!.classes()).toContain('object-contain')
+  expect(wrapper.findAll('img')[1]!.classes()).toContain('object-cover')
+  expect(api.get).toHaveBeenCalledWith(`/teacher/media-assets/device-1/${icon}`, expect.objectContaining({responseType: 'blob'}))
+  expect(wrapper.text()).toContain('4m 12s')
+})

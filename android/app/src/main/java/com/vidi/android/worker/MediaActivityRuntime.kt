@@ -38,10 +38,13 @@ class MediaActivityRuntime internal constructor(
     ),
     private val trustedAnchorSource: MediaTrustedAnchorSource = StaticTrustedAnchorSource(null),
     private val bootIdProvider: () -> Long = { 0L },
+    private val assets: MediaAssetStore? = null,
 ) {
     private val mutex = Mutex()
     private var machine: MediaActivityStateMachine? = null
     private var machineGeneration: String? = null
+    @Volatile internal var assetObservationEpoch: Long = 0L
+        private set
 
     @Volatile
     private var trustedAnchor: TrustedPolicyClock.Anchor? = null
@@ -120,10 +123,12 @@ class MediaActivityRuntime internal constructor(
 
     private suspend fun loaded(identity: EnrollmentIdentity): MediaActivityStateMachine {
         val generation = identity.generation
+        runCatching { assets?.activate(generation) }
         machine?.let { current ->
             if (machineGeneration == generation) return current
             // Enrollment changed inside the process: never attribute in-memory
             // state to the new enrollment.
+            assetObservationEpoch++
             machine = null
             machineGeneration = null
         }
@@ -192,6 +197,60 @@ class MediaActivityRuntime internal constructor(
         mutate { restored, elapsed, wall, trustedNow ->
             restored.onMetadataChanged(sessionKey, metadata, elapsed, wall, trustedNow != null)
         }
+
+    internal suspend fun enrichAssets(
+        identity: EnrollmentIdentity, key: String, title: String?,
+        artwork: NormalizedMediaAsset?, icon: NormalizedMediaAsset?,
+        observationEpoch: Long? = null,
+    ) = mutex.withLock {
+        if (enrollmentSource.current() != identity) return@withLock
+        val restored = loaded(identity)
+        if (observationEpoch != null && observationEpoch != assetObservationEpoch) return@withLock
+        if (artwork == null && icon == null) return@withLock
+        val artworkHash = runCatching { artwork?.let { assets?.put(it) } }.getOrNull()
+        val iconHash = runCatching { icon?.let { assets?.put(it) } }.getOrNull()
+        restored.enrichAssets(key, title, artworkHash, iconHash)
+        persist(restored, identity.generation)
+    }
+
+    internal suspend fun acknowledge(
+        prepared: PreparedMediaActivityUpload,
+        result: com.vidi.android.data.api.MediaActivityIngestResult,
+    ) = mutex.withLock {
+        if (enrollmentSource.current() != prepared.enrollment) return@withLock
+        val restored = loaded(prepared.enrollment)
+        val committed = prepared.chunks.filter { it.activity.client_activity_id in result.committed_activity_ids }
+        // Eligibility is durable before interval acknowledgement; a crash can
+        // only cause an idempotent activity retry, never lose the image retry.
+        runCatching {
+            assets?.eligible(committed.flatMap { listOfNotNull(it.activity.artwork_sha256, it.activity.app_icon_sha256) })
+        }
+        val safeIds = prepared.chunks.filter {
+            val current = restored.activity(it.activity.client_activity_id)
+            current?.artwork_sha256 == it.activity.artwork_sha256 && current?.app_icon_sha256 == it.activity.app_icon_sha256
+        }.flatMap { it.intervals }.map { it.client_interval_id }.toSet()
+        restored.markUploaded(result.committed_interval_ids.filter { it in safeIds })
+        restored.removeIntervals(result.rejected_interval_ids)
+        restored.removeActivities(result.rejected_activity_ids)
+        persist(restored, prepared.enrollment.generation)
+    }
+
+    internal suspend fun pendingAssets(identity: EnrollmentIdentity): List<String> = mutex.withLock {
+        if (enrollmentSource.current() != identity) return@withLock emptyList()
+        loaded(identity)
+        runCatching { assets?.pending().orEmpty() }.getOrDefault(emptyList())
+    }
+
+    internal suspend fun readAsset(identity: EnrollmentIdentity, hash: String): NormalizedMediaAsset? = mutex.withLock {
+        if (enrollmentSource.current() != identity) return@withLock null
+        loaded(identity)
+        runCatching { assets?.read(hash) }.getOrNull()
+    }
+
+    internal suspend fun finishAsset(identity: EnrollmentIdentity, hash: String, success: Boolean) = mutex.withLock {
+        if (enrollmentSource.current() == identity) runCatching { assets?.finish(hash, success) }
+        Unit
+    }
 
     suspend fun onSessionRemoved(sessionKey: String) =
         mutate { restored, elapsed, wall, trustedNow ->
@@ -285,6 +344,8 @@ class MediaActivityRuntime internal constructor(
     suspend fun clear() {
         mutex.withLock {
             persistence.clear()
+            runCatching { assets?.clear() }
+            assetObservationEpoch++
             machine = null
             machineGeneration = null
             trustedAnchor = null
@@ -317,6 +378,7 @@ class MediaActivityRuntime internal constructor(
                     val bootIdProvider = SystemBootIdProvider(context.applicationContext)
                     MediaActivityRuntime(
                         MediaActivityStore(context.applicationContext),
+                        assets = MediaAssetStore(java.io.File(context.filesDir, "media_activity_assets")),
                         debugLog = { Log.d("MediaActivity", it) },
                         enrollmentSource = DeviceStoreEnrollmentSource(deviceStore),
                         trustedAnchorSource = DeviceStoreTrustedAnchorSource(deviceStore),

@@ -59,6 +59,8 @@ data class MediaActivityRecord(
     val creator: String? = null,
     val subtitle: String? = null,
     val media_duration_ms: Long? = null,
+    val artwork_sha256: String? = null,
+    val app_icon_sha256: String? = null,
     val first_started_at_ms: Long,
     val last_ended_at_ms: Long,
     val observed_playing_ms: Long,
@@ -78,6 +80,8 @@ data class MediaSessionCheckpoint(
     val creator: String? = null,
     val subtitle: String? = null,
     val media_duration_ms: Long? = null,
+    val artwork_sha256: String? = null,
+    val app_icon_sha256: String? = null,
     val started_elapsed_ms: Long? = null,
     val wall_trusted: Boolean = false,
     val boot_id: Long = 0,
@@ -97,6 +101,8 @@ data class MediaMetadataFields(
     val creator: String? = null,
     val subtitle: String? = null,
     val durationMs: Long? = null,
+    val artworkSha256: String? = null,
+    val appIconSha256: String? = null,
 )
 
 private data class MediaSessionRuntime(
@@ -107,6 +113,8 @@ private data class MediaSessionRuntime(
     var creator: String?,
     var subtitle: String?,
     var durationMs: Long?,
+    var artworkSha256: String? = null,
+    var appIconSha256: String? = null,
     var playing: Boolean = false,
     var activityId: String? = null,
     var intervalId: String? = null,
@@ -174,6 +182,8 @@ class MediaActivityStateMachine(
                 creator = checkpoint.creator,
                 subtitle = checkpoint.subtitle,
                 media_duration_ms = checkpoint.media_duration_ms,
+                artwork_sha256 = checkpoint.artwork_sha256,
+                app_icon_sha256 = checkpoint.app_icon_sha256,
                 first_started_at_ms = startedAt,
                 last_ended_at_ms = endedAt,
                 observed_playing_ms = 0L,
@@ -221,6 +231,8 @@ class MediaActivityStateMachine(
             creator = metadata.creator,
             subtitle = metadata.subtitle,
             durationMs = metadata.durationMs,
+            artworkSha256 = metadata.artworkSha256?.takeIf { MEDIA_ASSET_HASH.matches(it) },
+            appIconSha256 = metadata.appIconSha256?.takeIf { MEDIA_ASSET_HASH.matches(it) },
         )
         sessions[sessionKey] = session
         if (playing) startPlayback(session, nowElapsedMs, nowWallMs, wallTrusted)
@@ -257,6 +269,9 @@ class MediaActivityStateMachine(
     ) {
         val session = sessions[sessionKey] ?: return
         val incomingTitle = metadata.title
+        if (incomingTitle != null && session.title != null && incomingTitle != session.title) {
+            session.artworkSha256 = null
+        }
         if (session.playing &&
             incomingTitle != null &&
             session.title != null &&
@@ -278,6 +293,14 @@ class MediaActivityStateMachine(
             // or missing creator/subtitle/duration without splitting.
             applyMetadataToActivity(session)
         }
+    }
+
+    fun enrichAssets(sessionKey: String, expectedTitle: String?, artwork: String?, icon: String?) {
+        val session = sessions[sessionKey] ?: return
+        if (session.title != expectedTitle) return
+        session.applyMetadataFields(MediaMetadataFields(artworkSha256 = artwork, appIconSha256 = icon))
+        val activity = session.activityId?.let(activities::get) ?: return
+        if (activity.title == session.title) applyMetadataToActivity(session)
     }
 
     fun onSessionRemoved(
@@ -506,6 +529,8 @@ class MediaActivityStateMachine(
                     creator = session.creator,
                     subtitle = session.subtitle,
                     media_duration_ms = session.durationMs,
+                    artwork_sha256 = session.artworkSha256,
+                    app_icon_sha256 = session.appIconSha256,
                     started_elapsed_ms = session.intervalStartedElapsedMs,
                     wall_trusted = session.intervalWallTrusted,
                     boot_id = session.intervalBootId,
@@ -654,6 +679,14 @@ class MediaActivityStateMachine(
             creator = current.creator ?: session.creator,
             subtitle = current.subtitle ?: session.subtitle,
             media_duration_ms = current.media_duration_ms ?: session.durationMs,
+            artwork_sha256 = session.artworkSha256 ?: current.artwork_sha256,
+            app_icon_sha256 = session.appIconSha256 ?: current.app_icon_sha256,
+            // Re-send an acknowledged interval idempotently to persist late
+            // image enrichment even after playback stopped.
+            intervals = if ((session.artworkSha256 != null && session.artworkSha256 != current.artwork_sha256) ||
+                (session.appIconSha256 != null && session.appIconSha256 != current.app_icon_sha256)) {
+                current.intervals.map { if (it.uploaded) it.copy(uploaded = false) else it }
+            } else current.intervals,
         )
     }
 
@@ -725,6 +758,8 @@ class MediaActivityStateMachine(
     }
 
     private fun MediaSessionRuntime.applyMetadataFields(metadata: MediaMetadataFields) {
+        metadata.artworkSha256?.takeIf { MEDIA_ASSET_HASH.matches(it) }?.let { artworkSha256 = it }
+        metadata.appIconSha256?.takeIf { MEDIA_ASSET_HASH.matches(it) }?.let { appIconSha256 = it }
         if (metadata.creator != null) creator = metadata.creator
         if (metadata.subtitle != null) subtitle = metadata.subtitle
         if (metadata.durationMs != null) durationMs = metadata.durationMs

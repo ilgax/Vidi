@@ -19,6 +19,8 @@ data class MediaActivityBody(
     val title: String? = null,
     val creator: String? = null,
     val subtitle: String? = null,
+    val artwork_sha256: String? = null,
+    val app_icon_sha256: String? = null,
     val media_duration_ms: Long? = null,
     val first_started_at: String,
     val last_ended_at: String,

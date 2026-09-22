@@ -423,7 +423,7 @@ class TestMediaActivityEndpoint:
             ),
         ]
         mock_session.execute = AsyncMock(
-            side_effect=[scalar_result([]), row_result(summary_rows)]
+            side_effect=[scalar_result([]), row_result([(p, n, uuid.uuid4(), None, s, e) for p, n, s, e in summary_rows])]
         )
 
         response = client.get(
@@ -436,14 +436,14 @@ class TestMediaActivityEndpoint:
 
         summary = response.json()["data"]["summary"]
         assert summary["total_playing_ms"] == 10 * 60 * 1000
-        assert summary["apps"] == [
+        assert summary["apps"] == [dict(item, icon_device_id=None, app_icon_sha256=None) for item in [
             {"package_name": "com.spotify.music", "app_name": "Spotify", "playing_ms": 600_000},
             {
                 "package_name": "com.google.android.youtube",
                 "app_name": "YouTube",
                 "playing_ms": 240_000,
             },
-        ]
+        ]]
 
     def test_summary_clips_intervals_crossing_range_boundaries(
         self, client, mock_session, teacher_id
@@ -490,7 +490,7 @@ class TestMediaActivityEndpoint:
             ),
         ]
         mock_session.execute = AsyncMock(
-            side_effect=[scalar_result([]), row_result(summary_rows)]
+            side_effect=[scalar_result([]), row_result([(p, n, uuid.uuid4(), None, s, e) for p, n, s, e in summary_rows])]
         )
 
         response = client.get(
@@ -506,7 +506,7 @@ class TestMediaActivityEndpoint:
         # The both-boundary row clips to the whole hour; the union never
         # double-counts the overlapping Spotify/YouTube sessions.
         assert summary["total_playing_ms"] == 60 * 60 * 1000
-        assert summary["apps"] == [
+        assert summary["apps"] == [dict(item, icon_device_id=None, app_icon_sha256=None) for item in [
             {"package_name": "com.example.app", "app_name": "App", "playing_ms": 60 * 60 * 1000},
             {
                 "package_name": "com.google.android.youtube",
@@ -518,7 +518,7 @@ class TestMediaActivityEndpoint:
                 "app_name": "Spotify",
                 "playing_ms": 10 * 60 * 1000,
             },
-        ]
+        ]]
 
     def test_pagination_cursor_round_trip(self, client, mock_session, teacher_id):
         teacher = make_user(teacher_id, "dev")
@@ -597,7 +597,7 @@ class TestMediaActivityEndpoint:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
-    def test_response_never_contains_album_or_artwork(
+    def test_response_contains_hashes_but_no_album_or_source_artwork(
         self, client, mock_session, teacher_id
     ):
         teacher = make_user(teacher_id, "dev")
@@ -616,7 +616,10 @@ class TestMediaActivityEndpoint:
         item = response.json()["data"]["items"][0]
         assert set(item.keys()) == set(MediaActivityRead.model_fields.keys())
         assert "album" not in response.text.lower()
-        assert "artwork" not in response.text.lower()
+        assert item["artwork_sha256"] is None
+        assert item["app_icon_sha256"] is None
+        assert "uri" not in item
+        assert "artwork_bytes" not in item
 
 
 # ── Persistence contract ──────────────────────────────────────────────────
@@ -660,7 +663,7 @@ class TestMediaActivityPersistence:
         assert "media_activity_intervals" in migration
         assert "uq_media_activities_client_activity" in migration
         assert "uq_media_activity_intervals_client" in migration
-        # No album/artwork/foreground state may ever be added to this feature.
+        # The original migration contains no artwork backfill, album names, or foreground state.
         assert "album" not in migration.lower()
         assert "artwork" not in migration.lower()
         assert "foreground" not in migration.lower()

@@ -92,8 +92,8 @@ dropped. Each continuous PLAYING interval's effective span still matches
 Title uses `METADATA_KEY_DISPLAY_TITLE` then `METADATA_KEY_TITLE`. Display
 subtitle uses `METADATA_KEY_DISPLAY_SUBTITLE`. Creator uses `METADATA_KEY_ARTIST`
 then `METADATA_KEY_AUTHOR`. Duration comes from `METADATA_KEY_DURATION` when
-present. Album and artwork are never read, persisted, or uploaded; artwork
-bitmaps/URIs never cross the collector. Strings are trimmed, blank strings
+present. Album **names** are never collected. MediaSession artwork is processed
+separately as described below. Strings are trimmed, blank strings
 become null, and length is bounded without splitting Unicode. The app display
 name comes from `PackageManager` with the package name as fallback.
 
@@ -227,8 +227,10 @@ The student Activity tab gains an `All | Web | Media` category control and a
 and per-app breakdown plus timeline entries of the form
 `23:04-23:08 · Spotify / Usseewa / Ado / 4m 12s played`, with `Media playback`
 as the neutral fallback when no title is available. Media participates in the
-All view. No album, artwork, thumbnails, foreground status, or content
-classification is shown.
+All view. Timeline rows use a fixed 48×48 decorative thumbnail area: media
+artwork, then the application icon, then the existing generic music icon. The
+summary shows small application icons only, never track/video artwork. No hero
+image, foreground-app inference, or content classification is added.
 
 ## Privacy
 
@@ -236,7 +238,8 @@ Notification Access is the existing permission boundary. Its in-app string now
 states that Vidi records the title and artist of media playing on the device.
 Only observed device media activity is described, never account history. No
 alerts, no degraded-device status, no media blocking or remote controls, and no
-album/artwork collection are part of V1.
+album-name collection are included. Only the normalized thumbnails described
+below may leave the device.
 
 ## Limitations imposed by Android
 
@@ -250,3 +253,76 @@ album/artwork collection are part of V1.
   revoked, collection pauses until access returns, with no backfill for the gap.
 - MediaSession reports PLAYING as the app describes it; Android does not expose
   an independent verification of actual audio output.
+
+## Artwork and application icons
+
+Artwork comes exclusively from the existing MediaSession metadata, trying usable
+bitmaps in order: `DISPLAY_ICON`, `ART`, then `ALBUM_ART`. Album artwork is an
+image fallback; album names are still not collected. Only if all bitmap candidates
+fail, equivalent `DISPLAY_ICON_URI`, `ART_URI`, and `ALBUM_ART_URI` candidates
+are tried in that order. Only locally accessible `content://`,
+`android.resource://`, and `file://` sources are read. HTTP/HTTPS artwork is
+**never fetched**, on Android or the server. There is no URL proxy, account
+integration, YouTube/Google/Spotify API, or source URI storage/transmission.
+Each session also obtains its PackageManager application icon, with processing
+cached for the lifetime of the process.
+
+A separate background dispatcher decodes and re-encodes each image, strips
+metadata, preserves aspect ratio, never upscales, and limits both dimensions to
+160 px. Useful transparency produces PNG; otherwise JPEG is preferred. Only
+JPEG/PNG bytes of at most 256 KiB are retained; compression quality/dimensions
+are reduced if needed. Local URI dimensions are inspected before decoding:
+invalid dimensions, sides above 8192 px, or more than 16 megapixels are rejected;
+accepted images are sampled before allocation. Unusable candidates fall through
+silently. Original/full-resolution images never leave Android.
+
+SHA-256 of the final normalized bytes, represented as 64 lowercase hexadecimal
+characters, is the identity. Activity/checkpoint JSON contains nullable
+`artwork_sha256` and `app_icon_sha256` references, never image bytes. Late artwork
+and new non-null artwork enrich/replace the existing logical activity; blank or
+missing updates do not erase known images. Application icons follow the same
+non-destructive rule. Neither image affects package/title merge identity, the
+10-second threshold, STATE_PLAYING timing, trusted time, or summary union timing.
+
+Android keeps at most 128 pending images in an app-private, enrollment-generation
+scoped `media_activity_assets` directory. Successful activity commits durably mark
+their images eligible **before** local interval acknowledgement. A separate
+WorkManager worker uploads eligible bytes only after ordinary telemetry drains,
+using `PUT /api/mdm/checkin/media-assets/{sha256}` with the captured device token
+and enrollment generation. The existing JSON request/body budget stays separate.
+Temporary image failures leave an independent durable retry queue; permanent
+image rejection drops only the image. 201/204 removes pending bytes and marks the
+hash uploaded in-process. Restart/recreation may PUT an identical hash again;
+the server returns 204. Unenrollment clears files, eligibility, and scheduled
+asset work; stale-generation processing and uploads cannot enter a new enrollment.
+
+Core verifies the exact MIME (`image/jpeg` or `image/png`), 256 KiB limit, hash,
+image decoding, and 1..160 px dimensions. It accepts a blob only when that device
+has a retained activity referencing it; otherwise 425 asks Android to retry.
+Invalid images return 400, oversized bodies 413, stale generations 409, new
+assets 201, and existing device/hash pairs 204. PostgreSQL stores normalized
+bytes in `media_activity_assets`, keyed by `(device_id, sha256)` with device-delete
+cascade. Deduplication and lookup are per device, never global. Activity ingest
+allows references before their bytes arrive and null updates never erase hashes.
+
+The existing hourly 30-day cleanup removes assets after their last retained
+activity reference disappears, preserving assets shared by retained activities.
+There is no separate archive and **no backfill**: migrated old rows have null
+hashes and continue to use the available fallback.
+
+`GET /api/teacher/media-activities` exposes both hashes. Each package summary
+adds `icon_device_id` and `app_icon_sha256` from its most recently observed valid
+app icon across the selected devices. Timing/pagination/range clipping are
+unchanged. `GET /api/teacher/media-assets/{device_id}/{sha256}` requires teacher
+authentication and device ownership, with normal dev/impersonation rules,
+`Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`. Artwork
+responses are never stored in the browser HTTP cache; there is no persistent
+browser image cache or public artwork URL.
+Dashboard images use authenticated blob requests, JPEG/PNG and size validation,
+context/device/hash-scoped request deduplication, reference-counted object URLs,
+and revocation on release or context change. Load/decode failures fall through
+to app icons or the generic placeholder without affecting the timeline.
+
+Deploy migration `7f2a9c1e6b84` before the updated Core/Admin services, then deploy
+the dashboard and Android client. Existing clients and null-hash records remain
+compatible; no artwork inference or data migration job is required.

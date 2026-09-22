@@ -12,6 +12,15 @@ import (
 func CleanupMediaActivities(ctx context.Context, now time.Time) error {
 	cutoff := now.UTC().Add(-mediaActivityRetention)
 	return withDBTransaction(ctx, func(executor sqlExecutor) error {
+		// Reference changes and asset uploads lock the same device rows.
+		// Acquire these before deleting so a concurrent enrichment cannot add
+		// a reference behind the orphan DELETE's statement snapshot.
+		if _, err := executor.Exec(ctx, `SELECT id FROM devices
+            WHERE id IN (SELECT device_id FROM media_activities
+                         UNION SELECT device_id FROM media_activity_assets)
+            ORDER BY id FOR UPDATE`); err != nil {
+			return err
+		}
 		_, err := executor.Exec(ctx,
 			`WITH expired AS (
 			     DELETE FROM media_activity_intervals
@@ -54,6 +63,13 @@ func CleanupMediaActivities(ctx context.Context, now time.Time) error {
 			   )`,
 			cutoff,
 		)
+		if err != nil {
+			return err
+		}
+		_, err = executor.Exec(ctx, `DELETE FROM media_activity_assets asset
+            WHERE NOT EXISTS (SELECT 1 FROM media_activities a
+                WHERE a.device_id = asset.device_id
+                  AND (a.artwork_sha256 = asset.sha256 OR a.app_icon_sha256 = asset.sha256))`)
 		return err
 	})
 }

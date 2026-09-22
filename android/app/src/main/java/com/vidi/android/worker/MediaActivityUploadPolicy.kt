@@ -26,6 +26,8 @@ internal fun MediaActivityRecord.toWireBody(
     creator = creator,
     subtitle = subtitle,
     media_duration_ms = media_duration_ms,
+    artwork_sha256 = artwork_sha256,
+    app_icon_sha256 = app_icon_sha256,
     first_started_at = Instant.ofEpochMilli(first_started_at_ms).toString(),
     last_ended_at = Instant.ofEpochMilli(last_ended_at_ms).toString(),
     observed_playing_ms = observed_playing_ms,
