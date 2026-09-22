@@ -4,7 +4,10 @@
 
 Starting feature head: `b4d4bfe00c369e901cb44af4af34d53ea1379869`; freshly fetched
 master: `f8a3ff6a455cad56b01697a76cb35809a642da2b`. No intervening feature commits
-were present. This pass changes R2-01/02/03 only, preserving the existing server
+were present. Before push, master advanced to `f6e6328d6e91992911e0d7ff8543903690afc9f5`
+(PR #56) and was merged intact. The two additive Alembic heads are joined by
+no-op merge revision `9a5b2c3d4e60`; production-chain checks must include both.
+This pass changes R2-01/02/03 only, preserving the existing server
 operation/schema/dispatch contracts. The final pushed SHA and inspected CI run
 are recorded in PR #55; older evidence below is historical, not proof for R2.
 
@@ -30,7 +33,8 @@ space navigation/reconnect journeys to respect the unchanged production 10r/s,
 burst-20 limiter. A prior unpaced Firefox return received an availability error;
 that failed run is not counted as passed validation.
 
-R2 local validation (same implementation tree; exact pushed-head CI is recorded
+R2 local validation before incorporating the subsequently landed master (final
+combined-tree results and exact pushed-head CI are recorded
 in PR #55):
 
 | Check | Exact command / result |

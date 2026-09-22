@@ -8,7 +8,11 @@ Original base: `f8a3ff6a455cad56b01697a76cb35809a642da2b`.
 Continuation started at `816a3db963f9005e9d5fd5ed1faaa14c22cf6e0a`.
 The R2 correction pass fetched both refs on 2026-09-22: feature head
 `b4d4bfe00c369e901cb44af4af34d53ea1379869`, with master still at the original base.
-No later feature commits were present.
+No later feature commits were present. A pre-push fetch found master had advanced
+to `f6e6328d6e91992911e0d7ff8543903690afc9f5` (PR #56). It was merged without
+changing its media behavior. No-op Alembic merge revision `9a5b2c3d4e60` joins
+its media-assets head and the retained operation-metadata head; both original
+migrations and their data remain intact.
 Work is isolated from the original checkout and its unrelated files.
 
 ## Traceability and source inventory
