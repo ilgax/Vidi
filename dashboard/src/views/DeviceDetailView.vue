@@ -922,12 +922,12 @@ function handleWsScreenTime(data: unknown) {
   if (result.device_id === id) void fetchScreenTime(false)
 }
 
-wsStore.on('dns_log', handleWsDns)
+wsStore.on('dns_log', handleWsDns, {device: id})
 wsStore.on('alert', handleWsAlert)
-wsStore.on('device_health', handleWsDeviceHealth)
+wsStore.on('device_health', handleWsDeviceHealth, {device: id})
 wsStore.on('alert_resolved', handleWsAlertResolved)
-wsStore.on('screen_time_result', handleWsScreenTime)
-wsStore.on('android_user_switch', handleWsUserSwitch)
+wsStore.on('screen_time_result', handleWsScreenTime, {device: id})
+wsStore.on('android_user_switch', handleWsUserSwitch, {device: id})
 onUnmounted(() => {
   viewDisposed = true
   wsStore.off('dns_log', handleWsDns)

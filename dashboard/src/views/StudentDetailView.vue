@@ -370,6 +370,7 @@ function handleWsDns(data: unknown) {
   const log = data as DNSLog & { device_id: string }
   if (devices.value.some(d => d.id === log.device_id)) {
     dnsBuffer.unshift(log)
+    if (dnsBuffer.length > 20) dnsBuffer.length = 20
     
     if (!dnsRaf) {
       const loop = (time: number) => {
@@ -392,7 +393,7 @@ function handleWsAlert(data: unknown) {
   }
 }
 
-wsStore.on('dns_log', handleWsDns)
+wsStore.on('dns_log', handleWsDns, {student: id})
 wsStore.on('alert', handleWsAlert)
 onUnmounted(() => {
   wsStore.off('dns_log', handleWsDns)

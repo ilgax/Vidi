@@ -91,6 +91,7 @@ let coalesceTimer: ReturnType<typeof setTimeout> | undefined
 let pollTimer: ReturnType<typeof setTimeout> | undefined
 let boundaryTimer: ReturnType<typeof setTimeout> | undefined
 let recoveryTimer: ReturnType<typeof setTimeout> | undefined
+let expiryTimer: ReturnType<typeof setTimeout> | undefined
 let observationDeadline = 0
 let collectionSettled = false
 let lastReadObservedCollection = false
@@ -190,6 +191,7 @@ function requestRefresh() {
 }
 
 function stopObservation() {
+  clearTimeout(expiryTimer); expiryTimer = undefined
   if (pollTimer !== undefined) { clearTimeout(pollTimer); pollTimer = undefined }
   usageRefreshing.value = false
 }
@@ -199,7 +201,7 @@ function ensureObservationActive() {
   // Settled or cancelled observations never restart, even when a failed read
   // continuation reaches this point.
   if (!usageRefreshing.value) return
-  const remaining = observationDeadline - Date.now()
+  const remaining = observationDeadline - monotonicNow()
   if (remaining <= 0) { usageRefreshing.value = false; return }
   if (pollTimer !== undefined || document.hidden) return
   // The poll cadence stays five seconds but never outlives the original
@@ -212,7 +214,7 @@ function ensureObservationActive() {
 
 async function pollObservation() {
   if (disposed) return
-  if (Date.now() >= observationDeadline) { usageRefreshing.value = false; return }
+  if (monotonicNow() >= observationDeadline) { usageRefreshing.value = false; return }
   await readAggregate()
   if (disposed) return
   if (collectionSettled && lastReadObservedCollection && lastObservedPending === 0) { stopObservation(); return }
@@ -405,7 +407,9 @@ async function requestCollection() {
   if (disposed) return
   usageRefreshing.value = true
   collectionSettled = false
-  observationDeadline = Date.now() + 60_000
+  observationDeadline = monotonicNow() + 60_000
+  clearTimeout(expiryTimer)
+  expiryTimer = setTimeout(stopObservation, 60_000)
   try {
     const response = await api.post('/teacher/overview/usage-refresh', undefined, {timeout: 15_000})
     if (disposed) return
@@ -466,7 +470,7 @@ function handleVisibilityChange() {
   wasHidden = false
   // An expired observation must stop presenting a spinner even when the
   // returning read fails or is malformed.
-  if (Date.now() >= observationDeadline) {
+  if (monotonicNow() >= observationDeadline) {
     stopObservation()
   } else if (usageRefreshing.value) {
     // Resume the unfinished observation window before the returning read, so
@@ -500,6 +504,7 @@ onUnmounted(() => {
   document.removeEventListener('visibilitychange', handleVisibilityChange)
   clearTimeout(coalesceTimer)
   clearTimeout(pollTimer)
+  clearTimeout(expiryTimer)
   clearBoundaryTimer()
   clearRecoveryTimer()
   if (controller) controller.abort()

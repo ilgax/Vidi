@@ -272,6 +272,7 @@
       }
     },
     "analytics": {
+      "incomplete": "DNS totals are incomplete. Refreshing the snapshot…",
       "title": "DNS activity",
       "description": "Allowed and blocked DNS queries.",
       "range_today": "Today",

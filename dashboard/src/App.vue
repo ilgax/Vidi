@@ -36,6 +36,7 @@
 
 <script setup lang="ts">
 import api from './api'
+import {invalidateRefreshScope} from './composables/useRefreshResource'
 import WorkspaceNavigation from './components/WorkspaceNavigation.vue'
 import CommandMenu from './components/CommandMenu.vue'
 import UiIcon from './components/UiIcon.vue'
@@ -53,7 +54,7 @@ import ConfirmModal from './components/ConfirmModal.vue'
 const auth = useAuthStore()
 const wsStore = useWsStore()
 const ownershipRevision = ref(0)
-function ownershipChanged() { ownershipRevision.value++; fcmToast.value = null; wsStore.resetPendingCount() }
+function ownershipChanged() { invalidateRefreshScope(); ownershipRevision.value++; fcmToast.value = null; wsStore.resetPendingCount() }
 wsStore.on('student_transferred', ownershipChanged)
 onUnmounted(() => wsStore.off('student_transferred', ownershipChanged))
 const route = useRoute()

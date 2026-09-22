@@ -38,7 +38,9 @@
 </template>
 
 <script setup lang="ts">
-import {ref, onMounted, onUnmounted} from 'vue'
+import {ref, watch, onUnmounted} from 'vue'
+import {currentResourceKey, useRefreshResource} from '../composables/useRefreshResource'
+import {useWsStore} from '../stores/ws'
 import {useI18n} from 'vue-i18n'
 import api from '../api'
 import {canRequestDnsRetry, dnsRetryRequestState, type DnsRetryRequest} from '../dnsRetry'
@@ -50,25 +52,32 @@ const requests = ref<DnsRetryRequest[]>([])
 const now = ref(Date.now())
 const busy = ref(false)
 const error = ref('')
-let fetching = false
-let timer: ReturnType<typeof setInterval> | undefined
 let disposed = false
 const readGuard = new VpnRequestReadGuard()
 const date = (value: string | number) => new Date(value).toLocaleString()
 
-async function refresh() {
-  if (fetching || disposed || props.compact) return
-  fetching = true
-  const revision = readGuard.beginRead()
-  try {
-    const response = await api.get(`/teacher/devices/${props.deviceId}/dns-retry`)
-    if (!disposed && readGuard.isCurrent(revision)) requests.value = response.data.data
-  } catch {
-    if (!disposed) error.value = t('dns_retry.load_failed')
-  } finally {
-    fetching = false
-  }
-}
+const ws = useWsStore()
+const resource = useRefreshResource(currentResourceKey('dns-retry', props.deviceId), {
+  async read(signal) {
+    const revision = readGuard.beginRead()
+    const response = await api.get(`/teacher/devices/${props.deviceId}/dns-retry`, {signal})
+    const rows = response.data?.data
+    if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== 'string' || typeof row.status !== 'string' || !Number.isFinite(Date.parse(row.expires_at)))) throw new Error('Invalid operation history')
+    return {rows: rows as DnsRetryRequest[], revision}
+  },
+  pending: value => !readGuard.isCurrent(value.revision) || value.rows.some(row => !row.completed_at && !['expired', 'failed'].includes(row.status)),
+  passiveMs: 30_000,
+})
+watch(resource.snapshot, value => {
+  if (!value) { requests.value = []; return }
+  if (!readGuard.isCurrent(value.revision)) return
+  requests.value = value.rows; now.value = Date.now()
+}, {immediate: true})
+watch(resource.error, value => { if (value) error.value = t('dns_retry.load_failed') })
+function refresh() { resource.refresh() }
+ws.on('operation_updated', refresh, {device: props.deviceId})
+ws.on('reconcile', refresh)
+ws.on('resync_required', refresh)
 
 async function retry() {
   if (busy.value || !canRequestDnsRetry(requests.value[0], Date.now())) return
@@ -76,27 +85,25 @@ async function retry() {
   error.value = ''
   try {
     const response = await api.post(`/teacher/devices/${props.deviceId}/dns-retry`)
+    if (disposed) return
     readGuard.requestSubmitted()
+    resource.observe(60_000)
     requests.value = [response.data.data, ...requests.value.filter(r => r.id !== response.data.data.id)].slice(0, 20)
   } catch (cause: unknown) {
+    if (disposed) return
     const code = (cause as {response?: {status?: number}}).response?.status
     error.value = t(code === 409 ? 'dns_retry.not_degraded' : code === 429 ? 'dns_retry.cooldown' : 'dns_retry.request_failed')
     await refresh()
   } finally {
-    busy.value = false
+    if (!disposed) busy.value = false
   }
 }
 
 defineExpose({retry})
-onMounted(() => {
-  if (!props.compact) void refresh()
-  timer = setInterval(() => {
-    now.value = Date.now()
-    if (requests.value[0] && !requests.value[0].completed_at) void refresh()
-  }, 5000)
-})
 onUnmounted(() => {
   disposed = true
-  if (timer) clearInterval(timer)
+  ws.off('operation_updated', refresh)
+  ws.off('reconcile', refresh)
+  ws.off('resync_required', refresh)
 })
 </script>

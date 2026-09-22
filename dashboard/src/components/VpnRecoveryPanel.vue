@@ -35,7 +35,9 @@
 </template>
 
 <script setup lang="ts">
-import {ref, onMounted, onUnmounted} from 'vue'
+import {ref, watch, onUnmounted} from 'vue'
+import {currentResourceKey, useRefreshResource} from '../composables/useRefreshResource'
+import {useWsStore} from '../stores/ws'
 import {useI18n} from 'vue-i18n'
 import api from '../api'
 import {alwaysOnState, canRequestVpnRestart, vpnHealthState, vpnRequestState, VpnRequestReadGuard, type VpnRecoveryHealth, type VpnRecoveryRequest} from '../vpnRecovery'
@@ -46,22 +48,32 @@ const requests = ref<VpnRecoveryRequest[]>([])
 const now = ref(Date.now())
 const busy = ref(false)
 const error = ref('')
-let fetching = false
-let timer: ReturnType<typeof setInterval> | undefined
 let disposed = false
 const readGuard = new VpnRequestReadGuard()
 const date = (value: string | number) => new Date(value).toLocaleString()
 
-async function refresh() {
-  if (fetching || disposed) return
-  fetching = true
-  const revision = readGuard.beginRead()
-  try {
-    const response = await api.get(`/teacher/devices/${props.deviceId}/vpn-recovery`)
-    if (!disposed && readGuard.isCurrent(revision)) requests.value = response.data.data
-  } catch { if (!disposed) error.value = t('vpn_recovery.load_failed') }
-  finally { fetching = false }
-}
+const ws = useWsStore()
+const resource = useRefreshResource(currentResourceKey('vpn-recovery', props.deviceId), {
+  async read(signal) {
+    const revision = readGuard.beginRead()
+    const response = await api.get(`/teacher/devices/${props.deviceId}/vpn-recovery`, {signal})
+    const rows = response.data?.data
+    if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== 'string' || typeof row.status !== 'string' || !Number.isFinite(Date.parse(row.expires_at)))) throw new Error('Invalid operation history')
+    return {rows: rows as VpnRecoveryRequest[], revision}
+  },
+  pending: value => !readGuard.isCurrent(value.revision) || value.rows.some(row => !row.completed_at && !['expired', 'failed'].includes(row.status)),
+  passiveMs: 30_000,
+})
+watch(resource.snapshot, value => {
+  if (!value) { requests.value = []; return }
+  if (!readGuard.isCurrent(value.revision)) return
+  requests.value = value.rows; now.value = Date.now()
+}, {immediate: true})
+watch(resource.error, value => { if (value) error.value = t('vpn_recovery.load_failed') })
+function refresh() { resource.refresh() }
+ws.on('operation_updated', refresh, {device: props.deviceId})
+ws.on('reconcile', refresh)
+ws.on('resync_required', refresh)
 
 async function restart() {
   if (busy.value || !canRequestVpnRestart(requests.value[0], Date.now())) return
@@ -69,22 +81,23 @@ async function restart() {
   error.value = ''
   try {
     const response = await api.post(`/teacher/devices/${props.deviceId}/vpn-recovery`)
+    if (disposed) return
     readGuard.requestSubmitted()
+    resource.observe(60_000)
     requests.value = [response.data.data, ...requests.value.filter(r => r.id !== response.data.data.id)].slice(0, 20)
   } catch (cause: unknown) {
+    if (disposed) return
     const code = (cause as {response?: {status?: number}}).response?.status
     error.value = t(code === 409 ? 'vpn_recovery.states.upgrade_required' : code === 429 ? 'vpn_recovery.cooldown' : 'vpn_recovery.request_failed')
     await refresh()
-  } finally { busy.value = false }
+  } finally { if (!disposed) busy.value = false }
 }
 
 defineExpose({restart})
-onMounted(() => {
-  if (!props.compact) void refresh()
-  timer = setInterval(() => {
-    now.value = Date.now()
-    if (requests.value[0] && !requests.value[0].completed_at) void refresh()
-  }, 5000)
+onUnmounted(() => {
+  disposed = true
+  ws.off('operation_updated', refresh)
+  ws.off('reconcile', refresh)
+  ws.off('resync_required', refresh)
 })
-onUnmounted(() => { disposed = true; if (timer) clearInterval(timer) })
 </script>

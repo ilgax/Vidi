@@ -68,7 +68,7 @@ describe('user-switch dashboard contract', () => {
     expect(homeSource).toContain('loadVisibleUserSwitchSummaries(alerts.value.slice(0, 5))')
     expect(homeSource).toContain('fetchUserSwitchSummary(alert.device_id, true)')
     expect(homeSource).not.toContain("filter((device) => device.platform === 'android')")
-    expect(deviceSource).toContain("wsStore.on('android_user_switch', handleWsUserSwitch)")
+    expect(deviceSource).toContain("wsStore.on('android_user_switch', handleWsUserSwitch, {device: id})")
     expect(deviceSource).toContain('void fetchUserSwitchHistory(false)')
     expect(panelSource).toContain("$t(`user_switch.sources.${event.source}`)")
     expect(panelSource).not.toContain('{{ event.source }}')

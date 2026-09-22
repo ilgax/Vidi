@@ -272,6 +272,7 @@
       }
     },
     "analytics": {
+      "incomplete": "DNS toplamları eksik. Anlık görüntü yenileniyor…",
       "title": "DNS etkinliği",
       "description": "İzin verilen ve engellenen DNS sorguları.",
       "range_today": "Bugün",

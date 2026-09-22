@@ -1,138 +1,148 @@
 import {defineStore} from 'pinia'
-import {ref} from 'vue'
+import {onScopeDispose, ref} from 'vue'
 import {vidiWsUrl} from '../vidiOrigin'
+import {invalidateRefreshScope} from '../composables/useRefreshResource'
 import {storedTeacherImpersonationId} from '../impersonation'
 
 type MessageHandler = (data: unknown) => void
-
+export type SubscriptionTopic = 'dns_log' | 'dns_statistics' | 'screen_time_result' | 'device_health' | 'android_user_switch' | 'operation_updated' | 'browsing_activity'
+export type ResourceScope = {authorized: true} | {device: string} | {student: string}
+export interface SubscriptionDescriptor {topic: SubscriptionTopic; scope: ResourceScope}
+const topics = new Set<string>(['dns_log', 'dns_statistics', 'screen_time_result', 'device_health', 'android_user_switch', 'operation_updated', 'browsing_activity'])
+export function normalizeDnsEvents(data: unknown, batch = false): Record<string, unknown>[] {
+  const rows = batch ? data : [data]
+  if (!Array.isArray(rows) || rows.length > 50) return []
+  return rows.filter((row): row is Record<string, unknown> => !!row && typeof row === 'object' && Number.isSafeInteger(row.id) && typeof row.device_id === 'string' && typeof row.domain === 'string' && typeof row.queried_at === 'string' && Number.isFinite(Date.parse(row.queried_at)) && typeof row.blocked === 'boolean')
+}
 export const useWsStore = defineStore('ws', () => {
   const status = ref<'disconnected' | 'connecting' | 'connected'>('disconnected')
   const pendingCount = ref(0)
-
-  // Internal connection state — not reactive (no need to expose raw socket)
+  const protocolVersion = ref<1 | 2>(1)
   let ws: WebSocket | null = null
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
-  let dead = false
+  let subscriptionTimer: ReturnType<typeof setTimeout> | null = null
   let currentToken: string | null = null
+  let currentTeacher: string | null = null
+  let epoch = 0
+  let generation = 0
+  let acknowledged = 0
   let reconnectDelay = 3000
-  const MAX_RECONNECT_DELAY = 60000
-
-  // Event bus: type → set of handlers
   const handlers = new Map<string, Set<MessageHandler>>()
-
-  function _emit(type: string, data: unknown): void {
-    handlers.get(type)?.forEach((fn) => fn(data))
+  const references = new Map<string, {descriptor: SubscriptionDescriptor; count: number}>()
+  const listeners = new Map<string, Map<MessageHandler, () => void>>()
+  const hidden = () => typeof document !== 'undefined' && document.hidden
+  function emit(type: string, data: unknown): void { handlers.get(type)?.forEach(fn => fn(data)) }
+  function clearTimers() {
+    if (reconnectTimer !== null) clearTimeout(reconnectTimer)
+    if (subscriptionTimer !== null) clearTimeout(subscriptionTimer)
+    reconnectTimer = subscriptionTimer = null
   }
-
-  function _clearReconnect(): void {
-    if (reconnectTimer !== null) {
-      clearTimeout(reconnectTimer)
-      reconnectTimer = null
+  function sendSubscriptions() {
+    subscriptionTimer = null
+    if (status.value !== 'connected' || protocolVersion.value !== 2 || !ws) return
+    acknowledged = 0
+    ws.send(JSON.stringify({type: 'subscriptions_set', generation: ++generation, subscriptions: hidden() ? [] : [...references.values()].map(v => v.descriptor)}))
+  }
+  function scheduleSubscriptions() {
+    if (subscriptionTimer === null) subscriptionTimer = setTimeout(sendSubscriptions, 250)
+  }
+  function subscribe(descriptor: SubscriptionDescriptor): () => void {
+    const key = JSON.stringify(descriptor)
+    const previous = references.get(key)
+    if (previous) previous.count++
+    else {
+      if (references.size >= 32) throw new Error('Too many realtime resource scopes')
+      references.set(key, {descriptor, count: 1}); scheduleSubscriptions()
+    }
+    let disposed = false
+    return () => {
+      if (disposed) return
+      disposed = true
+      const entry = references.get(key)
+      if (entry && --entry.count === 0) { references.delete(key); scheduleSubscriptions() }
     }
   }
-
-  function _openSocket(token: string): void {
-    const wsUrl = vidiWsUrl()
+  function openSocket(token: string, teacher: string | null) {
+    const localEpoch = ++epoch
     status.value = 'connecting'
-
-    ws = new WebSocket(wsUrl)
-
-    ws.onopen = () => {
-      const impersonateId = storedTeacherImpersonationId()
-      ws?.send(JSON.stringify({
-        type: 'auth',
-        token,
-        ...(impersonateId ? { impersonate_id: impersonateId } : {}),
-      }))
+    const socket = new WebSocket(vidiWsUrl())
+    ws = socket
+    const current = () => epoch === localEpoch && ws === socket
+    socket.onopen = () => {
+      if (current()) socket.send(JSON.stringify({type: 'auth', token, protocol_version: 2, ...(teacher ? {impersonate_id: teacher} : {})}))
     }
-
-    ws.onmessage = (event) => {
+    socket.onmessage = event => {
+      if (!current()) return
       try {
         const msg = JSON.parse(event.data)
         if (msg.type === 'auth_ok') {
-          status.value = 'connected'
-          reconnectDelay = 3000
+          protocolVersion.value = msg.protocol_version === 2 ? 2 : 1
+          status.value = 'connected'; reconnectDelay = 3000; generation = acknowledged = 0
+          if (protocolVersion.value === 2) sendSubscriptions()
+          else emit('reconcile', {reason: 'legacy_reconnect'})
           return
         }
-        if (msg.type && msg.data !== undefined) {
-          if (msg.type === 'dns_log' && pendingCount.value < 99) {
-            pendingCount.value++
-          }
-          _emit(msg.type, msg.data)
+        if (msg.type === 'subscriptions_ack') {
+          if (msg.data?.generation === generation && msg.data?.accepted === true) {
+            acknowledged = generation
+            if (!hidden()) emit('reconcile', {reason: 'subscriptions'})
+          } else if (msg.data?.generation === generation) emit('resync_required', {reason: 'subscription_rejected'})
+          return
         }
-      } catch {
-        // ignore malformed frames
-      }
+        if (msg.generation !== undefined && (msg.generation !== generation || acknowledged !== generation)) return
+        if (msg.type === 'dns_log' || msg.type === 'dns_logs_batch') {
+          if (hidden()) return
+          for (const row of normalizeDnsEvents(msg.data, msg.type === 'dns_logs_batch')) {
+            pendingCount.value = Math.min(99, pendingCount.value + 1); emit('dns_log', row)
+          }
+        } else if (msg.type === 'resource_invalidated' && topics.has(msg.data?.resource)) emit(msg.data.resource, msg.data)
+        else if (typeof msg.type === 'string' && msg.data !== undefined) emit(msg.type, msg.data)
+      } catch { /* Invalid frames cannot update consumers. */ }
     }
-
-    ws.onclose = () => {
-      status.value = 'disconnected'
-      if (dead) return
-      // Exponential backoff: start at 3s, double each retry, cap at 60s
-      const delay = reconnectDelay
-      reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_DELAY)
-      reconnectTimer = setTimeout(() => {
-        if (!dead && currentToken) _openSocket(currentToken)
-      }, delay)
+    socket.onclose = () => {
+      if (!current()) return
+      status.value = 'disconnected'; acknowledged = 0
+      const delay = reconnectDelay; reconnectDelay = Math.min(reconnectDelay * 2, 60000)
+      reconnectTimer = setTimeout(() => { reconnectTimer = null; if (current() && currentToken) openSocket(currentToken, currentTeacher) }, delay)
     }
-
-    ws.onerror = () => {
-      ws?.close()
-    }
+    socket.onerror = () => { if (current()) socket.close() }
   }
-
-  /**
-   * Open (or reopen) the WebSocket with the given token.
-   * Safe to call multiple times — will close any existing connection first.
-   */
-  function connect(token: string): void {
-    // If already connected with the same token, do nothing
-    if (!dead && currentToken === token && ws && ws.readyState === WebSocket.OPEN) return
-
-    disconnect()
-
-    dead = false
-    currentToken = token
-    reconnectDelay = 3000
-    _openSocket(token)
+  function disconnect() {
+    ++epoch; currentToken = null; currentTeacher = null; clearTimers()
+    ws?.close(); ws = null; status.value = 'disconnected'; acknowledged = 0; pendingCount.value = 0
+    invalidateRefreshScope(); emit('scope_changed', {})
   }
-
-  /**
-   * Permanently close the WebSocket (e.g. on logout).
-   * All subscribed handlers are preserved — they will re-fire after the next connect().
-   */
-  function disconnect(): void {
-    dead = true
-    currentToken = null
-    _clearReconnect()
-    if (ws) {
-      ws.onclose = null // suppress reconnect on intentional close
-      ws.close()
-      ws = null
-    }
-    status.value = 'disconnected'
+  function sessionIdentity(token: string | null): string | null {
+    if (!token) return null
+    try { const claims = JSON.parse(atob(token.split('.')[1]!.replace(/-/g, '+').replace(/_/g, '/'))); return `${claims.sub}:${claims.ver}` } catch { return token }
   }
-
-  /**
-   * Subscribe to a specific message type.
-   * @param type  WS message type string (e.g. 'dns_log', 'alert')
-   * @param handler  Callback receiving the message's `data` field
-   */
-  function on(type: string, handler: MessageHandler): void {
+  function connect(token: string) {
+    const teacher = storedTeacherImpersonationId()
+    if (currentToken === token && currentTeacher === teacher && ws && ws.readyState < 2) return
+    const changed = currentTeacher !== teacher || sessionIdentity(currentToken) !== sessionIdentity(token)
+    ++epoch; clearTimers(); ws?.close(); ws = null
+    currentToken = token; currentTeacher = teacher; reconnectDelay = 3000
+    if (changed) { invalidateRefreshScope(); pendingCount.value = 0; emit('scope_changed', {}) }
+    openSocket(token, teacher)
+  }
+  function on(type: string, handler: MessageHandler, scope: ResourceScope = {authorized: true}): void {
     if (!handlers.has(type)) handlers.set(type, new Set())
+    if (handlers.get(type)!.has(handler)) return
     handlers.get(type)!.add(handler)
+    if (topics.has(type)) {
+      if (!listeners.has(type)) listeners.set(type, new Map())
+      listeners.get(type)!.set(handler, subscribe({topic: type as SubscriptionTopic, scope}))
+    }
   }
-
-  /**
-   * Unsubscribe a previously registered handler.
-   */
   function off(type: string, handler: MessageHandler): void {
-    handlers.get(type)?.delete(handler)
+    handlers.get(type)?.delete(handler); listeners.get(type)?.get(handler)?.(); listeners.get(type)?.delete(handler)
   }
-
-  function resetPendingCount(): void {
-    pendingCount.value = 0
+  function visibilityChanged() {
+    if (protocolVersion.value === 2) sendSubscriptions()
+    else if (!hidden()) emit('reconcile', {reason: 'visibility'})
   }
-
-  return { status, pendingCount, connect, disconnect, on, off, resetPendingCount }
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', visibilityChanged)
+  onScopeDispose(() => { disconnect(); if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', visibilityChanged) })
+  function resetPendingCount() { pendingCount.value = 0 }
+  return {status, pendingCount, protocolVersion, connect, disconnect, on, off, subscribe, resetPendingCount}
 })
