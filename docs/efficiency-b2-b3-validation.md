@@ -68,6 +68,14 @@ tests. The superseding final pushed SHA, complete build count, and actual CI
 checkout/steps/results are recorded in the current R2 section of PR #55. This
 checkpoint's results are not represented as a later commit's exact-head run.
 
+The first integrated CI run at `622ac465` exposed the overview migration test's
+scalar-only regex for `down_revision`: it misclassified both parents of a valid
+Alembic merge as additional heads. The helper now reads Alembic's actual revision
+graph, retaining the one-head assertion. A focused regression accepts a merged
+graph and rejects an additional unmerged branch. The actual production-chain
+overview parity probe remains enabled and unchanged; no selector or schema check
+was bypassed. That failed run is superseded, not reported as successful validation.
+
 ## Earlier combined-feature evidence
 
 

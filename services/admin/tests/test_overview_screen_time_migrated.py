@@ -11,7 +11,6 @@ import asyncio
 import datetime
 import json
 import os
-import re
 import subprocess
 import sys
 import uuid
@@ -20,6 +19,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import asyncpg
 import pytest
+from alembic.script import ScriptDirectory
 
 ROOT = Path(__file__).resolve().parents[2]
 REPO = ROOT.parent
@@ -28,20 +28,28 @@ FIXTURE = ROOT / "core" / "internal" / "api" / "testdata" / "overview_screen_tim
 FIXTURE_CASE = "istanbul_production_representable"
 
 
-def alembic_head() -> str:
-    revisions: set[str] = set()
-    parents: set[str] = set()
-    for path in VERSIONS.glob("*.py"):
-        text = path.read_text(encoding="utf-8")
-        revision = re.search(r"^revision(?:\s*:\s*str)?\s*=\s*[\"']([^\"']+)[\"']", text, re.MULTILINE)
-        parent = re.search(r"^down_revision(?:\s*:[^=]+)?\s*=\s*[\"']([^\"']+)[\"']", text, re.MULTILINE)
-        if revision:
-            revisions.add(revision.group(1))
-        if parent:
-            parents.add(parent.group(1))
-    heads = revisions - parents
+def alembic_head(script_path: Path = VERSIONS.parent) -> str:
+    # Alembic supports tuple-valued down_revision for merge revisions. A regex
+    # for only scalar parents incorrectly counts both merged parents as heads.
+    heads = ScriptDirectory(str(script_path)).get_heads()
     assert len(heads) == 1, f"expected one migration head, got {sorted(heads)}"
-    return heads.pop()
+    return heads[0]
+
+
+def test_head_detection_supports_merges_but_rejects_unmerged_branches(tmp_path):
+    versions = tmp_path / "versions"
+    versions.mkdir()
+    revisions = {"root": None, "left": "root", "right": "root", "joined": ("left", "right")}
+    for revision, parent in revisions.items():
+        (versions / f"{revision}.py").write_text(
+            f"revision = {revision!r}\ndown_revision = {parent!r}\n", encoding="utf-8"
+        )
+    assert alembic_head(tmp_path) == "joined"
+    (versions / "unmerged.py").write_text(
+        "revision = 'unmerged'\ndown_revision = 'root'\n", encoding="utf-8"
+    )
+    with pytest.raises(AssertionError, match="expected one migration head"):
+        alembic_head(tmp_path)
 
 
 def with_database(dsn: str, name: str) -> str:
