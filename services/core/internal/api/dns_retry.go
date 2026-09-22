@@ -182,7 +182,7 @@ func HandleTeacherCreateDNSRetry(w http.ResponseWriter, r *http.Request) {
 		cancel()
 	}
 	request.Status = dnsRetryRequestStatus(request, now)
-	writeJSON(w, responseCode, request)
+	writeJSONMeta(w, responseCode, request, map[string]any{"server_time": time.Now().UTC()})
 }
 
 func HandleTeacherGetDNSRetry(w http.ResponseWriter, r *http.Request) {
@@ -216,7 +216,7 @@ func HandleTeacherGetDNSRetry(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "DNS retry unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	writeJSON(w, http.StatusOK, requests)
+	writeJSONMeta(w, http.StatusOK, requests, map[string]any{"server_time": time.Now().UTC()})
 }
 
 func pendingDNSRetry(ctx context.Context, deviceID uuid.UUID, now time.Time) (*DNSRetryRequest, error) {

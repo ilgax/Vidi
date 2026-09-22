@@ -209,6 +209,12 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"data": v})
 }
 
+func writeJSONMeta(w http.ResponseWriter, status int, v any, meta map[string]any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"data": v, "meta": meta})
+}
+
 func auditEvent(ctx context.Context, actorID, actorRole, action, targetType, targetID string) {
 	auditEventWithDB(ctx, db.Pool, actorID, actorRole, action, targetType, targetID)
 }

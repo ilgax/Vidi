@@ -76,12 +76,19 @@ function createResource<T>(options: RefreshOptions<T>, remove: () => void): Reso
   let deadline = 0
   let observed = false
   let retry = 0
+  // Four retries, at 5/10/20/30 seconds, also cover a failed first read.
+  // This budget belongs to reads; it never accepts or prolongs device work.
+  let recoveryDeadline = 0
   let notBefore = 0
   let controller: AbortController | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
   let scheduledFor = 0
   let expiry: ReturnType<typeof setTimeout> | undefined
   const delays = [5000, 10000, 20000, 30000]
+  function recovering() {
+    return error.value !== null && retry <= delays.length && now() < recoveryDeadline &&
+      (!observed || now() < deadline)
+  }
   function stopObservation() {
     observing.value = false
     clearTimeout(expiry); expiry = undefined
@@ -102,7 +109,12 @@ function createResource<T>(options: RefreshOptions<T>, remove: () => void): Reso
     const due = now() + Math.max(delay, notBefore - now())
     if (timer !== undefined && scheduledFor <= due) return
     clearTimeout(timer); scheduledFor = due
-    timer = setTimeout(() => { timer = undefined; expire(); if (!dirty && !observing.value && !options.passiveMs) return; void read() }, Math.max(delay, notBefore - now()))
+    timer = setTimeout(() => {
+      timer = undefined; expire()
+      if (!dirty && error.value !== null && !recovering()) return
+      if (!dirty && !recovering() && !observing.value && !options.passiveMs) return
+      void read()
+    }, Math.max(delay, notBefore - now()))
   }
   function refresh() {
     if (disposed || unauthorized) return
@@ -121,7 +133,7 @@ function createResource<T>(options: RefreshOptions<T>, remove: () => void): Reso
     try {
       const value = await options.read(controller.signal)
       if (disposed || generation !== epoch || revision !== readRevision) return
-      snapshot.value = value; error.value = null; stale.value = false; retry = 0; notBefore = 0
+      snapshot.value = value; error.value = null; stale.value = false; retry = 0; notBefore = 0; recoveryDeadline = 0
       if (options.pending) {
         if (!options.pending(value)) stopObservation()
         else if (!observed) { observed = true; deadline = now() + 60_000; observing.value = true; armExpiry() }
@@ -133,6 +145,7 @@ function createResource<T>(options: RefreshOptions<T>, remove: () => void): Reso
       if (response?.status === 401 || response?.status === 403 || response?.status === 404) {
         unauthorized = true; snapshot.value = null; stopObservation(); return
       }
+      if (retry === 0) recoveryDeadline = now() + 90_000
       let delay = delays[Math.min(retry++, delays.length - 1)]!
       const raw = response?.headers?.['retry-after']
       const seconds = Number(raw)
@@ -147,6 +160,9 @@ function createResource<T>(options: RefreshOptions<T>, remove: () => void): Reso
       if (!disposed && generation === epoch) {
         loading.value = false; controller = null; expire()
         if (trailing || dirty) refresh()
+        else if (error.value !== null) {
+          if (recovering() && notBefore < recoveryDeadline && (!observed || notBefore < deadline)) schedule(notBefore - now())
+        }
         else if (observing.value) schedule(Math.min(5000, Math.max(1, deadline - now())))
         else if (options.passiveMs && (!options.pending || snapshot.value !== null && options.pending(snapshot.value))) schedule(options.passiveMs)
       }

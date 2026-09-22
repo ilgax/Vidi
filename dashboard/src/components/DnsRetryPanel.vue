@@ -38,8 +38,9 @@
 </template>
 
 <script setup lang="ts">
-import {ref, watch, onUnmounted} from 'vue'
+import {computed, ref, watch, onUnmounted} from 'vue'
 import {currentResourceKey, useRefreshResource} from '../composables/useRefreshResource'
+import {responseTimeAnchor, useServerBoundaryClock, type ServerTimeAnchor} from '../composables/useServerBoundaryClock'
 import {useWsStore} from '../stores/ws'
 import {useI18n} from 'vue-i18n'
 import api from '../api'
@@ -48,9 +49,12 @@ import {canRequestDnsRetry, dnsRetryRequestState, type DnsRetryRequest} from '..
 const props = withDefaults(defineProps<{deviceId: string; degraded?: boolean; compact?: boolean; prominent?: boolean}>(), {degraded: false, compact: false})
 const {t} = useI18n()
 const requests = ref<DnsRetryRequest[]>([])
-const now = ref(Date.now())
+const timeAnchor = ref<ServerTimeAnchor | null>(null)
+const {now, update: updateClock} = useServerBoundaryClock(timeAnchor, () => [
+  ...requests.value.flatMap(row => [Date.parse(row.requested_at) + 10_000, Date.parse(row.requested_at) + 60_000, Date.parse(row.expires_at)]),
+])
 const busy = ref(false)
-const error = ref('')
+const mutationError = ref('')
 let disposed = false
 const date = (value: string | number) => new Date(value).toLocaleString()
 
@@ -60,35 +64,37 @@ const resource = useRefreshResource(currentResourceKey('dns-retry', props.device
     const response = await api.get(`/teacher/devices/${props.deviceId}/dns-retry`, {signal})
     const rows = response.data?.data
     if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== 'string' || typeof row.status !== 'string' || !Number.isFinite(Date.parse(row.expires_at)))) throw new Error('Invalid operation history')
-    return rows as DnsRetryRequest[]
+    return {rows: rows as DnsRetryRequest[], ...responseTimeAnchor(response)}
   },
-  pending: value => value.some(row => !row.completed_at && !['expired', 'failed'].includes(row.status)),
+  pending: value => value.rows.some(row => !row.completed_at && !['expired', 'failed'].includes(row.status)),
   passiveMs: 30_000,
 })
 watch(resource.snapshot, value => {
-  if (!value) { requests.value = []; return }
-  requests.value = value; now.value = Date.now()
+  if (!value) { requests.value = []; timeAnchor.value = null; return }
+  requests.value = value.rows; timeAnchor.value = value
 }, {immediate: true})
-watch(resource.error, value => { if (value) error.value = t('dns_retry.load_failed') })
+const error = computed(() => mutationError.value || (resource.error.value ? t('dns_retry.load_failed') : ''))
 function refresh() { resource.refresh() }
 ws.on('operation_updated', refresh, {device: props.deviceId})
 ws.on('reconcile', refresh)
 ws.on('resync_required', refresh)
 
 async function retry() {
-  if (busy.value || !canRequestDnsRetry(requests.value[0], Date.now())) return
+  updateClock()
+  if (busy.value || !canRequestDnsRetry(requests.value[0], now.value)) return
   busy.value = true
-  error.value = ''
+  mutationError.value = ''
   try {
     const response = await api.post(`/teacher/devices/${props.deviceId}/dns-retry`)
     if (disposed) return
+    timeAnchor.value = responseTimeAnchor(response)
     resource.fenceRead()
     resource.observe(60_000)
     requests.value = [response.data.data, ...requests.value.filter(r => r.id !== response.data.data.id)].slice(0, 20)
   } catch (cause: unknown) {
     if (disposed) return
     const code = (cause as {response?: {status?: number}}).response?.status
-    error.value = t(code === 409 ? 'dns_retry.not_degraded' : code === 429 ? 'dns_retry.cooldown' : 'dns_retry.request_failed')
+    mutationError.value = t(code === 409 ? 'dns_retry.not_degraded' : code === 429 ? 'dns_retry.cooldown' : 'dns_retry.request_failed')
     await refresh()
   } finally {
     if (!disposed) busy.value = false
