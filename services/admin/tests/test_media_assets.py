@@ -44,7 +44,8 @@ def test_owned_asset_mime_and_headers(
     assert response.content == b"normalized"
     assert response.headers["content-type"] == mime
     assert response.headers["x-content-type-options"] == "nosniff"
-    assert "private" in response.headers["cache-control"]
+    assert response.headers["cache-control"] == "private, no-store"
+    assert "etag" not in response.headers
     mock_session.get.assert_awaited_once_with(MediaActivityAsset, (device_id, HASH))
 
 

@@ -271,6 +271,8 @@ async def get_media_asset(
         media_type=asset.mime_type,
         headers={
             "X-Content-Type-Options": "nosniff",
-            "Cache-Control": "private, max-age=86400, immutable",
+            # The HTTP cache outlives auth/impersonation contexts; only the
+            # dashboard's scoped in-memory cache may reuse artwork responses.
+            "Cache-Control": "private, no-store",
         },
     )

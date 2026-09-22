@@ -314,13 +314,15 @@ hashes and continue to use the available fallback.
 adds `icon_device_id` and `app_icon_sha256` from its most recently observed valid
 app icon across the selected devices. Timing/pagination/range clipping are
 unchanged. `GET /api/teacher/media-assets/{device_id}/{sha256}` requires teacher
-authentication and device ownership, with normal dev/impersonation rules, private
-caching and `X-Content-Type-Options: nosniff`. There are no public artwork URLs.
+authentication and device ownership, with normal dev/impersonation rules,
+`Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`. Artwork
+responses are never stored in the browser HTTP cache; there is no persistent
+browser image cache or public artwork URL.
 Dashboard images use authenticated blob requests, JPEG/PNG and size validation,
 context/device/hash-scoped request deduplication, reference-counted object URLs,
 and revocation on release or context change. Load/decode failures fall through
 to app icons or the generic placeholder without affecting the timeline.
 
-Deploy migration `d5e6f7a8b9c0` before the updated Core/Admin services, then deploy
+Deploy migration `7f2a9c1e6b84` before the updated Core/Admin services, then deploy
 the dashboard and Android client. Existing clients and null-hash records remain
 compatible; no artwork inference or data migration job is required.
