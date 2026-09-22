@@ -105,6 +105,10 @@ func enqueueCommandPlists(ctx context.Context, deviceID uuid.UUID, enrollmentID 
 		}
 		outcome, err := nanoEnqueueRaw(ctx, enrollmentID, plist)
 		if err != nil {
+			if recoverableReadCommand(purpose) && errors.Is(err, errTransientNanoEnqueue) {
+				results = append(results, record)
+				continue
+			}
 			_ = markCommandFailed(ctx, cmdUUID, err.Error())
 			slog.Error("mdm command enqueue failed", "device_id", deviceID, "enrollment_id", enrollmentID, "purpose", purpose, "request_type", requestType, "command_uuid", cmdUUID, "status", "failed", "err", err)
 			return nil, err
@@ -215,15 +219,25 @@ func insertQueuedCommandWithExecutor(
 	if err := checkRelayCommandGate(plist, profileIdentifier); err != nil {
 		return mdmCommandResult{}, err
 	}
+	desiredRevision := desiredRevisionForIdentifier(profileIdentifier)
+	if revision, ok := ctx.Value(lockOperationRevisionKey{}).(int64); ok && purpose == CommandPurposeDeviceLock {
+		desiredRevision = revision
+	}
 	_, err := exec.Exec(ctx,
 		`INSERT INTO mdm_commands
-		 (id, device_id, enrollment_id, command_uuid, request_type, purpose, profile_identifier, desired_revision, plist, state, created_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		 (id, device_id, enrollment_id, command_uuid, request_type, purpose, profile_identifier, desired_revision, plist, state, created_at, read_dispatch_lease_until, read_dispatch_claim)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,CASE WHEN $6 IN ('ios:InstalledAppList','ios:DeviceInformation','ios:ProfileList') THEN now()+interval '30 seconds' END,CASE WHEN $6 IN ('ios:InstalledAppList','ios:DeviceInformation','ios:ProfileList') THEN $4::uuid END)`,
 		uuid.New(), deviceID, enrollmentID, cmdUUID, requestType, purpose, profileIdentifier,
-		desiredRevisionForIdentifier(profileIdentifier), string(plist), CommandStatePending, time.Now().UTC(),
+		desiredRevision, string(plist), CommandStatePending, time.Now().UTC(),
 	)
 	if err != nil {
 		return mdmCommandResult{}, fmt.Errorf("record queued command: %w", err)
+	}
+	if purpose == CommandPurposeDeviceLock && desiredRevision > 0 {
+		_, err = exec.Exec(ctx, `INSERT INTO device_operation_commands(operation_id,command_uuid) SELECT operation_id,$2 FROM device_operations WHERE device_id=$1 AND lock_revision=$3 ON CONFLICT DO NOTHING`, deviceID, cmdUUID, desiredRevision)
+		if err != nil {
+			return mdmCommandResult{}, err
+		}
 	}
 	return mdmCommandResult{CommandUUID: cmdUUID, RequestType: requestType}, nil
 }
@@ -308,12 +322,12 @@ func detectEnqueueErrors(resp *http.Response) (nanoEnqueueOutcome, error) {
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	if err != nil {
-		return outcome, fmt.Errorf("NanoMDM enqueue: read response: %w", err)
+		return outcome, fmt.Errorf("%w: NanoMDM enqueue: read response", errTransientNanoEnqueue)
 	}
 	var result map[string]json.RawMessage
 	if err := json.Unmarshal(body, &result); err != nil {
 		if resp.StatusCode == http.StatusMultiStatus {
-			return outcome, fmt.Errorf("NanoMDM enqueue: HTTP 207 body is invalid JSON: %w", err)
+			return outcome, fmt.Errorf("%w: NanoMDM enqueue: HTTP 207 body is invalid JSON", errTransientNanoEnqueue)
 		}
 		// Preserve NanoMDM's older 200 compatibility behavior when there is no
 		// parseable JSON error envelope.
@@ -335,14 +349,14 @@ func detectEnqueueErrors(resp *http.Response) (nanoEnqueueOutcome, error) {
 	statusRaw, hasStatus := result["status"]
 	if !hasStatus {
 		if resp.StatusCode == http.StatusMultiStatus {
-			return outcome, fmt.Errorf("NanoMDM enqueue: HTTP 207 body missing status map")
+			return outcome, fmt.Errorf("%w: NanoMDM enqueue: HTTP 207 body missing status map", errTransientNanoEnqueue)
 		}
 		return outcome, nil
 	}
 	var status map[string]json.RawMessage
 	if err := json.Unmarshal(statusRaw, &status); err != nil || len(status) == 0 {
 		if resp.StatusCode == http.StatusMultiStatus {
-			return outcome, fmt.Errorf("NanoMDM enqueue: HTTP 207 status map is malformed or empty")
+			return outcome, fmt.Errorf("%w: NanoMDM enqueue: HTTP 207 status map is malformed or empty", errTransientNanoEnqueue)
 		}
 		return outcome, nil
 	}
@@ -352,7 +366,7 @@ func detectEnqueueErrors(resp *http.Response) (nanoEnqueueOutcome, error) {
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(rawStatus, &fields); err != nil || fields == nil {
 			if resp.StatusCode == http.StatusMultiStatus {
-				return outcome, fmt.Errorf("NanoMDM enqueue: HTTP 207 status for enrollment %s is malformed", id)
+				return outcome, fmt.Errorf("%w: NanoMDM enqueue: HTTP 207 status is malformed", errTransientNanoEnqueue)
 			}
 			continue
 		}
@@ -373,7 +387,7 @@ func detectEnqueueErrors(resp *http.Response) (nanoEnqueueOutcome, error) {
 		}
 	}
 	if resp.StatusCode == http.StatusMultiStatus && !usableStatus {
-		return outcome, fmt.Errorf("NanoMDM enqueue: HTTP 207 status map has no usable command status")
+		return outcome, fmt.Errorf("%w: NanoMDM enqueue: HTTP 207 status map has no usable command status", errTransientNanoEnqueue)
 	}
 	return outcome, nil
 }

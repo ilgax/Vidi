@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"time"
@@ -121,6 +122,12 @@ func scanDevice(s scanner) (*deviceResponse, error) {
 			return nil, err
 		}
 		d.ProtectionHealth = &health
+	}
+	// pgx may decode timestamps in the process's local zone. The persistent
+	// Android sentinel must stay within RFC3339's year range when serialized.
+	if d.LockedUntil != nil {
+		value := d.LockedUntil.UTC()
+		d.LockedUntil = &value
 	}
 	difyIntegrityResponse(&d)
 	// Legacy suspicion rows are history after cutover, not current telemetry.
@@ -424,7 +431,11 @@ func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body deviceLockRequest
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	decoder := json.NewDecoder(r.Body)
+	if err := decoder.Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		http.Error(w, "invalid lock request", http.StatusBadRequest)
+		return
+	}
 
 	owned, err := deviceOwned(r.Context(), db.Pool, deviceID, t)
 	if err != nil {
@@ -449,49 +460,96 @@ func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 	lockedUntil := deviceLockUntil(platform, body.DurationMins, time.Now())
 
 	var lockRevision int64
-	if err := db.Pool.QueryRow(r.Context(),
-		`UPDATE devices
+	var lockSource uuid.UUID
+	var lockCommand uuid.UUID
+	replayed := false
+	acceptedCode := http.StatusOK
+	if r.Header.Get("Idempotency-Key") != "" {
+		acceptedCode = http.StatusAccepted
+	}
+	operationID, acceptErr := acceptDeviceOperation(r, deviceID, "lock", body, &acceptedCode, func(tx sqlExecutor) error {
+		if err := tx.QueryRow(r.Context(), `UPDATE devices
 		 SET locked_until = $1,
 		     lock_message = $2,
 		     lock_image_url = $3,
 		     lock_revision = lock_revision + 1
 		 WHERE id = $4
 		 RETURNING lock_revision`,
-		lockedUntil, body.Message, body.ImageURL, deviceID,
-	).Scan(&lockRevision); err != nil {
-		slog.Error("lock device: update failed", "device_id", deviceID, "err", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+			lockedUntil, body.Message, body.ImageURL, deviceID,
+		).Scan(&lockRevision); err != nil {
+			return err
+		}
+		if platform == "ios" {
+			// Accept desired state and its existing MDM source atomically. A
+			// crash before enqueue is recovered by the bounded MDM reconciler.
+			nested := withDBPool(r.Context(), incidentTxDB{tx})
+			nested = context.WithValue(nested, lockOperationRevisionKey{}, lockRevision)
+			lockCommand = uuid.New()
+			message := ""
+			if body.Message != nil {
+				message = *body.Message
+			}
+			_, err := insertQueuedCommandWithExecutor(nested, tx, deviceID, udid, lockCommand, replaceCommandUUID(DeviceLockCommandPlist(message, ""), lockCommand.String()), CommandPurposeDeviceLock, "")
+			if err != nil {
+				return err
+			}
+		}
+		if r.Header.Get("Idempotency-Key") == "" {
+			return nil
+		}
+		return tx.QueryRow(r.Context(), `SELECT lock_source_id FROM device_operations WHERE device_id=$1 AND lock_revision=$2`, deviceID, lockRevision).Scan(&lockSource)
+	}, func() uuid.UUID { return lockSource }, func(tx sqlExecutor, source uuid.UUID) error {
+		replayed = true
+		return tx.QueryRow(r.Context(), `SELECT lock_revision FROM device_operations WHERE lock_source_id=$1 AND device_id=$2`, source, deviceID).Scan(&lockRevision)
+	})
+	if acceptErr != nil {
+		code := http.StatusInternalServerError
+		if errors.Is(acceptErr, errOperationIntentConflict) {
+			code = http.StatusConflict
+		}
+		if errors.Is(acceptErr, errOperationKeyInvalid) {
+			code = http.StatusBadRequest
+		}
+		http.Error(w, "device operation unavailable", code)
 		return
 	}
 
 	actorID, actorRole := auditActor(t)
 	auditDB := db.Pool
-	go auditEventWithDB(
-		context.Background(), auditDB,
-		actorID.String(), actorRole, "device_lock", "device", deviceID.String(),
-	)
+	if !replayed {
+		go auditEventWithDB(
+			context.Background(), auditDB,
+			actorID.String(), actorRole, "device_lock", "device", deviceID.String(),
+		)
+	}
 
 	commandCtx, cancelCommand := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancelCommand()
 	deliveryStatus := "sent"
 	responseStatus := http.StatusOK
-	if err := sendDeviceLockCommand(
-		commandCtx, deviceID, udid, platform, pushToken, lockedUntil,
-		body.Message, body.ImageURL, lockRevision,
-	); err != nil {
-		slog.Error("lock device: command delivery failed", "device_id", deviceID, "err", err)
+	if !replayed && platform == "ios" {
+		_ = dispatchTrackedReadCommand(commandCtx, lockCommand)
 		deliveryStatus = "pending_reconciliation"
 		responseStatus = http.StatusAccepted
-	} else if platform == "ios" {
-		// NanoMDM enqueue stores the command for the device's next check-in.
-		// Delivery depends on APNs push (provisioned separately), so a success-
-		// full enqueue is not yet a confirmed lock — report pending until the
-		// device picks up the command.
-		slog.Info("lock device: MDM enqueued, awaiting check-in", "device_id", deviceID)
-		deliveryStatus = "pending_reconciliation"
-		responseStatus = http.StatusAccepted
-	}
+	} else if !replayed {
+		if err := sendDeviceLockCommand(
+			commandCtx, deviceID, udid, platform, pushToken, lockedUntil,
+			body.Message, body.ImageURL, lockRevision,
+		); err != nil {
+			slog.Error("lock device: command delivery failed", "device_id", deviceID, "err", err)
+			deliveryStatus = "pending_reconciliation"
+			responseStatus = http.StatusAccepted
+		} else if platform == "ios" {
+			// NanoMDM enqueue stores the command for the device's next check-in.
+			// Delivery depends on APNs push (provisioned separately), so a success-
+			// full enqueue is not yet a confirmed lock — report pending until the
+			// device picks up the command.
+			slog.Info("lock device: MDM enqueued, awaiting check-in", "device_id", deviceID)
+			deliveryStatus = "pending_reconciliation"
+			responseStatus = http.StatusAccepted
+		}
 
+	}
 	row := db.Pool.QueryRow(r.Context(),
 		`SELECT `+deviceCols+` FROM devices d WHERE d.id = $1`, deviceID)
 	d, err := scanDevice(row)
@@ -499,8 +557,12 @@ func HandleTeacherLockDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
+	if r.Header.Get("Idempotency-Key") != "" {
+		responseStatus = acceptedCode
+		deliveryStatus = "pending_reconciliation"
+	}
 	d.CommandDelivery = deliveryStatus
-	writeJSON(w, responseStatus, d)
+	writeJSONMeta(w, responseStatus, d, operationMetadata(operationID))
 }
 
 // ── POST /api/teacher/devices/{id}/unlock ────────────────────────────────────
@@ -534,31 +596,56 @@ func HandleTeacherUnlockDevice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var lockRevision int64
-	if err := db.Pool.QueryRow(r.Context(),
-		`UPDATE devices
+	var lockSource uuid.UUID
+	replayed := false
+	acceptedCode := http.StatusOK
+	if r.Header.Get("Idempotency-Key") != "" {
+		acceptedCode = http.StatusAccepted
+	}
+	operationID, acceptErr := acceptDeviceOperation(r, deviceID, "lock", struct{ Unlock bool }{true}, &acceptedCode, func(tx sqlExecutor) error {
+		if err := tx.QueryRow(r.Context(), `UPDATE devices
 		 SET locked_until = NULL,
 		     lock_message = NULL,
 		     lock_image_url = NULL,
 		     lock_revision = lock_revision + 1
 		 WHERE id = $1
 		 RETURNING lock_revision`,
-		deviceID,
-	).Scan(&lockRevision); err != nil {
-		slog.Error("unlock device: update failed", "device_id", deviceID, "err", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+			deviceID,
+		).Scan(&lockRevision); err != nil {
+			return err
+		}
+		if r.Header.Get("Idempotency-Key") == "" {
+			return nil
+		}
+		return tx.QueryRow(r.Context(), `SELECT lock_source_id FROM device_operations WHERE device_id=$1 AND lock_revision=$2`, deviceID, lockRevision).Scan(&lockSource)
+	}, func() uuid.UUID { return lockSource }, func(tx sqlExecutor, source uuid.UUID) error {
+		replayed = true
+		return tx.QueryRow(r.Context(), `SELECT lock_revision FROM device_operations WHERE lock_source_id=$1 AND device_id=$2`, source, deviceID).Scan(&lockRevision)
+	})
+	if acceptErr != nil {
+		code := http.StatusInternalServerError
+		if errors.Is(acceptErr, errOperationIntentConflict) {
+			code = http.StatusConflict
+		}
+		if errors.Is(acceptErr, errOperationKeyInvalid) {
+			code = http.StatusBadRequest
+		}
+		http.Error(w, "device operation unavailable", code)
 		return
 	}
 
 	actorID, actorRole := auditActor(t)
 	auditDB := db.Pool
-	go auditEventWithDB(
-		context.Background(), auditDB,
-		actorID.String(), actorRole, "device_unlock", "device", deviceID.String(),
-	)
+	if !replayed {
+		go auditEventWithDB(
+			context.Background(), auditDB,
+			actorID.String(), actorRole, "device_unlock", "device", deviceID.String(),
+		)
+	}
 
 	deliveryStatus := "sent"
 	responseStatus := http.StatusOK
-	if platform == "android" {
+	if !replayed && platform == "android" {
 		commandCtx, cancelCommand := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancelCommand()
 		if err := sendAndroidLockNudge(commandCtx, pushToken); err != nil {
@@ -575,13 +662,19 @@ func HandleTeacherUnlockDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
+	if r.Header.Get("Idempotency-Key") != "" {
+		responseStatus = acceptedCode
+		deliveryStatus = "pending_reconciliation"
+	}
 	d.CommandDelivery = deliveryStatus
-	writeJSON(w, responseStatus, d)
+	writeJSONMeta(w, responseStatus, d, operationMetadata(operationID))
 }
 
 // ── sendDeviceLockCommand ─────────────────────────────────────────────────────
 // Extracted for testability: triggers the platform-specific lock command.
 // For iOS it enqueues a NanoMDM DeviceLock. For Android it sends FCM.
+
+type lockOperationRevisionKey struct{}
 
 var sendAndroidCommand = fcm.SendCommand
 var firebaseCommandReady = fcm.Ready
@@ -616,7 +709,7 @@ func sendDeviceLockCommand(
 		if message != nil {
 			lockMessage = *message
 		}
-		return enqueueIOSDeviceLock(ctx, deviceID, udid, lockMessage, "")
+		return enqueueIOSDeviceLock(context.WithValue(ctx, lockOperationRevisionKey{}, revision), deviceID, udid, lockMessage, "")
 
 	case "android":
 		// Content-free nudge: FCM is not authenticated, so it never carries

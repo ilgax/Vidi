@@ -40,10 +40,6 @@ describe('compact device detail contract', () => {
     expect(deviceSource).toContain('if (requestingScreenTime.value || screenTime.value?.pending_request) return')
   })
 
-  it('deduplicates overlapping Screen Time reads', () => {
-    expect(deviceSource).toContain('if (screenTimeFetchInFlight) return screenTimeFetchInFlight')
-    expect(deviceSource).toContain('if (screenTimeFetchInFlight === request) screenTimeFetchInFlight = null')
-  })
 
   it('uses one shared relative clock and preserves expandable DNS data', () => {
     expect(deviceSource).toContain('relativeClock = setInterval')

@@ -51,6 +51,7 @@ on:
           - dashboard
           - android
           - operations
+          - realtime-operations
           - full
 
 concurrency:
@@ -274,6 +275,11 @@ jobs:
               core|dns|admin|dashboard|android|operations)
                 set_scope "$DISPATCH_SCOPE"
                 ;;
+              realtime-operations)
+                # Exact-head combined device-operation validation, using the
+                # existing jobs and browser concurrency. No image publication.
+                for name in core admin dashboard; do set_scope "$name"; done
+                ;;
               full)
                 for name in core dns admin dashboard android backup operations ci full; do
                   set_scope "$name"
@@ -364,12 +370,13 @@ jobs:
         run: |
           python3 ../../scripts/tests/operations-health-projection.py "$VIDI_TEST_OPERATIONS_HEALTH_REPORT"
           go test -race -tags=integration ./internal/api -run '^TestRelay' -count=1
-          go test -tags=integration ./internal/api -run '^Test(RelayPostgres|IOSDNSPostgres|OverviewUsagePostgres|OverviewScreenTimePostgres|IncidentsPostgres|VPNRecoveryPostgresLifecycle|VPNResilienceIncidentsPostgres|RemovalEntryPointsUseIncidentLifecyclePostgres|AppAccessPostgres|MediaActivityPostgres|OwnershipGate|QueuedWebsocketPayload|TeacherDeviceListEnrichesIOS|TransferredAccessIncidents)' -count=1
+          go test -race -tags=integration ./internal/api -run '^Test(WSSubscriptionsPostgres|OwnershipGate|QueuedWebsocketPayload)' -count=1
+          go test -tags=integration ./internal/api -run '^Test(RelayPostgres|IOSDNSPostgres|OverviewUsagePostgres|OverviewScreenTimePostgres|WSSubscriptionsPostgres|IncidentsPostgres|VPNRecoveryPostgresLifecycle|VPNResilienceIncidentsPostgres|RemovalEntryPointsUseIncidentLifecyclePostgres|AppAccessPostgres|MediaActivityPostgres|OwnershipGate|QueuedWebsocketPayload|TeacherDeviceListEnrichesIOS|TransferredAccessIncidents)' -count=1
           go test -tags=integration ./internal/db -run '^Test(IOSComplianceMigration|NativeRetirementMigration|BackgroundWorkMigration)Postgres$' -count=1
       - name: Vet Core
         run: go vet ./...
       - name: Race test Core for full verification
-        if: ${{ needs.changes.outputs.full == 'true' }}
+        if: ${{ needs.changes.outputs.full == 'true' || inputs.scope == 'realtime-operations' }}
         env:
           GORACE: halt_on_error=1
         run: CGO_ENABLED=1 go test -race ./...
@@ -491,7 +498,7 @@ jobs:
           go-version-file: services/core/go.mod
           cache-dependency-path: services/core/go.sum
       - name: Build cross-service transfer acceptance probe
-        run: go -C ../core test -c -tags=integration -o "$RUNNER_TEMP/student-transfer-core-probe" ./internal/api
+        run: go -C ../core test -c -race -tags=integration -o "$RUNNER_TEMP/student-transfer-core-probe" ./internal/api
       - name: Test, lint, and typecheck Admin
         env:
           VIDI_TEST_POSTGRES_URL: postgres://vidi_test:vidi_test_password@127.0.0.1:${{ job.services.lifecycle-postgres.ports['5432'] }}/vidi_test
@@ -501,9 +508,20 @@ jobs:
             cd ../core/internal/api
             "$VIDI_TRANSFER_CORE_PROBE" -test.run='^Test(OwnershipGateSerializesAgainstTransferAndReusesConnection|QueuedWebsocketPayloadRechecksTransferredOwnership)$'
           )
-          python -m pytest tests/ -v --cov=app --cov-report=term
+          python -m pytest tests/ --ignore=tests/test_device_operations_migrated.py -v --cov=app --cov-report=term
           ruff check .
           mypy app/
+      - name: Test operation and inventory recovery through the production migration chain
+        env:
+          VIDI_TEST_POSTGRES_URL: postgres://vidi_test:vidi_test_password@127.0.0.1:${{ job.services.lifecycle-postgres.ports['5432'] }}/vidi_test
+          VIDI_TRANSFER_CORE_PROBE: ${{ runner.temp }}/student-transfer-core-probe
+          VIDI_REALTIME_MEASUREMENTS: ${{ runner.temp }}/realtime-measurements.json
+        run: python -m pytest tests/test_device_operations_migrated.py -v -s
+      - uses: actions/upload-artifact@v7
+        with:
+          name: realtime-fixture-measurements
+          path: ${{ runner.temp }}/realtime-measurements.json
+          retention-days: 7
 
   dashboard-check:
     runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-medium"]') }}
@@ -526,9 +544,16 @@ jobs:
           npx playwright install chromium firefox
           npx playwright install-deps chromium firefox || true
       - name: Typecheck
-        run: npx vue-tsc --noEmit
+        run: npx vue-tsc -b
       - name: Build
+        env:
+          VIDI_HTTP_MEASUREMENTS: ${{ runner.temp }}/http-render-measurements.json
         run: npm run build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: http-render-fixture-measurements
+          path: ${{ runner.temp }}/http-render-measurements.json
+          retention-days: 7
       - name: Upload dashboard dist for proxy contract
         if: ${{ needs.changes.outputs.proxy-image == 'true' }}
         uses: actions/upload-artifact@v7
@@ -536,8 +561,17 @@ jobs:
           name: dashboard-dist
           path: dashboard/dist
           retention-days: 1
-      - name: Render the production proxy and run the browser CSP smoke suite
-        run: npm run test:csp
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: services/core/go.mod
+          cache-dependency-path: services/core/go.sum
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install production-schema browser fixture dependencies
+        run: python -m pip install -r ../services/admin/requirements-dev.txt
+      - name: Render the production proxy and run CSP plus actual Core operation workflows
+        run: npm run test:csp -- --operations
 
   android-verify:
     runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-heavy"]') }}

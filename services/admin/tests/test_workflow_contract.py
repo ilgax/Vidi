@@ -159,7 +159,11 @@ class WorkflowContractTests(TestCase):
         admin = _section(CI, "  admin-check:\n", "  dashboard-check:\n")
         self.assertEqual(admin.count("actions/checkout@v6"), 1)
         self.assertEqual(admin.count("pip install"), 1)
-        self.assertEqual(admin.count("python -m pytest"), 1)
+        # One install/runner; the production-chain probe runs once separately so
+        # its actual child selectors and measurement evidence remain visible.
+        self.assertEqual(admin.count("python -m pytest"), 2)
+        self.assertIn("--ignore=tests/test_device_operations_migrated.py", admin)
+        self.assertIn("python -m pytest tests/test_device_operations_migrated.py -v -s", admin)
         self.assertIn("python -m pytest tests/", admin)
         for command in ("python -m pytest", "ruff check .", "mypy app/"):
             self.assertIn(command, admin)

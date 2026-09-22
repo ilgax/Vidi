@@ -22,6 +22,7 @@ function effective() { return deviceValue === 'enabled' || (deviceValue === 'inh
 async function panel(locale = 'en') {
   const wrapper = mount(IOSProfileIntegrityPanel, { props: { deviceId: 'fixture' }, global: { plugins: [createI18n({ legacy: false, locale, messages: { en, tr } })] } })
   wrappers.push(wrapper)
+  await vi.advanceTimersByTimeAsync(300)
   await flushPromises()
   return wrapper
 }
@@ -40,11 +41,13 @@ async function answer(accepted: boolean) {
   await flushPromises()
 }
 beforeEach(() => {
+  vi.useFakeTimers(); Object.defineProperty(document, 'hidden', {value: false, configurable: true})
   vi.resetAllMocks()
   auth.user = { role: 'dev' }; auth.impersonateUser = null
   globalValue = 'disabled'; deviceValue = 'inherit'
   useConfirmState().value = null
   vi.mocked(api.get).mockImplementation(async path => {
+    if (path.endsWith('/operations')) return {data: {data: {active: [], items: [], next_cursor: ''}, meta: {server_time: new Date().toISOString()}}}
     if (path === globalPath) return { data: { data: { value: globalValue } } }
     if (path === devicePath) return { data: { data: { value: deviceValue } } }
     if (path === compliancePath) return { data: { data: { repair_enabled: effective(), profiles: [] } } }
@@ -59,6 +62,7 @@ beforeEach(() => {
   })
 })
 afterEach(() => {
+  vi.useRealTimers()
   wrappers.splice(0).forEach(w => w.unmount())
   useConfirmState().value?.resolve(false)
   useConfirmState().value = null
@@ -93,7 +97,7 @@ it.each(['global', 'device'])('requires confirmation for explicit %s enable and 
   expect(api.put).toHaveBeenCalledExactlyOnceWith(scope === 'global' ? globalPath : devicePath, { value: 'enabled' })
   expect(api.get).toHaveBeenCalledWith(globalPath)
   expect(api.get).toHaveBeenCalledWith(devicePath)
-  expect(api.get).toHaveBeenCalledWith(compliancePath)
+  expect(api.get).toHaveBeenCalledWith(compliancePath, {signal: expect.any(AbortSignal)})
   expect(w.get('[data-testid="profile-repair-effective"]').text()).toBe('Effective repair: Enabled')
 })
 it.each(['global', 'device'])('cancels %s enabling without mutation or optimistic state', async scope => {

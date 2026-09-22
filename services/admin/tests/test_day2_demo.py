@@ -165,7 +165,7 @@ def test_day2_gateway_preserves_route_ownership_and_websocket_upgrade():
     assert "location /api/ws {" in gateway
     assert "proxy_set_header Upgrade $http_upgrade;" in gateway
     assert (
-        "location ~ ^/api/teacher/(devices|overview|blocks|app-blocking|access-requests|categories|incidents|system-incidents|alerts|maintenance|relay)(?:/|$)"
+        "location ~ ^/api/teacher/(devices|operations|overview|blocks|app-blocking|access-requests|categories|incidents|system-incidents|alerts|maintenance|relay)(?:/|$)"
         in gateway
     )
     assert "proxy_pass http://day2_core;" in gateway
@@ -178,8 +178,11 @@ def test_day2_gateway_preserves_route_ownership_and_websocket_upgrade():
     # production: the new aggregate read and the existing collection POST reach
     # Core, while the Admin media read stays on the Admin prefix.
     core_pattern = re.compile(
-        r"^/api/teacher/(devices|overview|blocks|app-blocking|access-requests|categories|incidents|system-incidents|alerts|maintenance|relay)(?:/|$)"
+        r"^/api/teacher/(devices|operations|overview|blocks|app-blocking|access-requests|categories|incidents|system-incidents|alerts|maintenance|relay)(?:/|$)"
     )
+    assert core_pattern.search("/api/teacher/operations/lookup")
+    assert core_pattern.search("/api/teacher/operations/op_fixture")
+    assert core_pattern.search("/api/teacher/devices/device-1/operations")
     assert core_pattern.search("/api/teacher/overview/screen-time")
     assert core_pattern.search("/api/teacher/overview/usage-refresh")
     assert not core_pattern.search("/api/teacher/media-activities")

@@ -32,6 +32,7 @@ function keep<T extends VueWrapper>(wrapper: T): T { wrappers.push(wrapper); ret
 const rowStubs = { RouterLink: { template: '<a href="/students/student-one"><slot /></a>' } }
 const button = (wrapper: VueWrapper, text: string) => wrapper.findAll('button').find(b => b.text() === text)!
 beforeEach(() => {
+  Object.defineProperty(document, 'hidden', {value: false, configurable: true})
   vi.clearAllMocks()
   post.mockResolvedValue({ data: { data: {} } }); put.mockResolvedValue({ data: { data: {} } }); remove.mockResolvedValue({ data: { data: {} } })
   get.mockImplementation(async (url: string) => {
@@ -172,7 +173,7 @@ describe('student and policy workflows', () => {
     expect(wrapper.find('browsing-activity-panel-stub').exists()).toBe(true)
     await router.replace('/students/student-one?tab=invalid'); await flushPromises()
     expect(wrapper.get('[aria-selected=true]').text()).toBe('Overview')
-    expect(get).toHaveBeenCalledWith('/teacher/dns-stats', { params: { student_id: student.id, window: 'today' } })
+    await vi.waitFor(() => expect(get).toHaveBeenCalledWith('/teacher/dns-stats', { params: { student_id: student.id, window: 'today' }, signal: expect.any(AbortSignal) }), {timeout: 1500})
   })
   it('requires the existing confirmation before deleting a student from overflow', async () => {
     const router = await route('/students')

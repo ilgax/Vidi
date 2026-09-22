@@ -24,6 +24,10 @@ type overviewUsageDelivery struct {
 }
 
 func HandleTeacherRefreshOverviewUsage(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Idempotency-Key") != "" {
+		handleIdempotentOverviewUsage(w, r)
+		return
+	}
 	teacher := teacherFromCtx(r.Context())
 	rows, err := dbForContext(r.Context()).Query(r.Context(), "SELECT d.id"+overviewUsageDevices, teacher.ID)
 	if err != nil {

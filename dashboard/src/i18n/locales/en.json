@@ -111,7 +111,8 @@
       "dev": "Developer",
       "teacher": "Teacher",
       "student": "Student"
-    }
+    },
+    "data_stale": "Displayed data may be out of date. Waiting for a successful refresh."
   },
   "web_activity": {
     "title": "Web activity",
@@ -272,6 +273,7 @@
       }
     },
     "analytics": {
+      "incomplete": "DNS totals are incomplete. Refreshing the snapshot…",
       "title": "DNS activity",
       "description": "Allowed and blocked DNS queries.",
       "range_today": "Today",
@@ -1644,11 +1646,31 @@
         "dev_title": "Notification queue delayed",
         "dev_description": "Scheduled notification attempts are overdue. Future retries are excluded."
       },
-      "host_capacity_pressure": {"title": "Host resource pressure", "dev_title": "Host resource pressure", "dev_description": "A fresh resource measurement reached its warning threshold."},
-      "host_service_failed": {"title": "Host service needs attention", "dev_title": "Host service needs attention", "dev_description": "A service reported a failed state or health check."},
-      "host_timer_failed": {"title": "Backup schedule needs attention", "dev_title": "Backup schedule needs attention", "dev_description": "The timer definition, activation or last job needs review."},
-      "host_worker_stale": {"title": "Host worker evidence is late", "dev_title": "Host worker evidence is late", "dev_description": "The worker heartbeat or resource observation is overdue."},
-      "operations_health_unavailable": {"title": "Operations health feed unavailable", "dev_title": "Operations health feed unavailable", "dev_description": "The previously connected health feed has no valid current report."},
+      "host_capacity_pressure": {
+        "title": "Host resource pressure",
+        "dev_title": "Host resource pressure",
+        "dev_description": "A fresh resource measurement reached its warning threshold."
+      },
+      "host_service_failed": {
+        "title": "Host service needs attention",
+        "dev_title": "Host service needs attention",
+        "dev_description": "A service reported a failed state or health check."
+      },
+      "host_timer_failed": {
+        "title": "Backup schedule needs attention",
+        "dev_title": "Backup schedule needs attention",
+        "dev_description": "The timer definition, activation or last job needs review."
+      },
+      "host_worker_stale": {
+        "title": "Host worker evidence is late",
+        "dev_title": "Host worker evidence is late",
+        "dev_description": "The worker heartbeat or resource observation is overdue."
+      },
+      "operations_health_unavailable": {
+        "title": "Operations health feed unavailable",
+        "dev_title": "Operations health feed unavailable",
+        "dev_description": "The previously connected health feed has no valid current report."
+      },
       "certificate_expiring": {
         "title": "Certificate nearing expiry",
         "dev_title": "Certificate nearing expiry",
@@ -2007,5 +2029,40 @@
     "desired_enabled": "Enabled",
     "desired_disabled": "Disabled",
     "desired_unknown": "Unknown"
+  },
+  "device_operations": {
+    "observation_ended": "Observation ended without confirmation. Accepted device work may still finish.",
+    "read_failed": "Operation status is unavailable. Showing the last confirmed status.",
+    "states": {
+      "accepted": "Accepted",
+      "queued": "Queued",
+      "waiting_for_device": "Waiting for device",
+      "device_received": "Received by device",
+      "verifying": "Checking result",
+      "verified": "Result verified",
+      "failed": "Failed",
+      "rejected": "Request rejected",
+      "unsupported": "Unsupported",
+      "expired": "Expired",
+      "superseded": "Replaced by newer intent",
+      "cancelled": "Cancelled",
+      "partial": "Partially completed",
+      "responded_without_verification": "Device responded; physical outcome is not verified"
+    },
+    "results": {
+      "lock_cleared": "Lock request cleared on the server. This does not remotely unlock the iPad.",
+      "lock_acknowledged": "Device acknowledged the lock command. The physical lock state is not verified.",
+      "lock_reported": "The device reports that it applied the requested state. Secure physical enforcement is not independently verified.",
+      "dns_degraded": "DNS check completed. Protection is still degraded.",
+      "profile_pending": "Device acknowledged the profile command. Repair verification is pending observed profile evidence.",
+      "command_acknowledged": "Device acknowledged the command. The result is not verified.",
+      "unconfirmed": "The operation outcome is not confirmed.",
+      "device_busy": "Device is busy; waiting for it to accept the command.",
+      "consent_required": "Device consent is required.",
+      "background_start_restricted": "The device restricted recovery in the background.",
+      "monitoring_not_expected": "Protection monitoring is not expected in the current device state.",
+      "check_failed": "The device could not complete the protection check.",
+      "permission_denied": "The device denied collection permission."
+    }
   }
 }

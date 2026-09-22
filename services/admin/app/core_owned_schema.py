@@ -24,7 +24,20 @@ def include_object(
                 "dns_retry_requests",
                 "ios_native_clients",
                 "device_blackbox_events",
+                "device_operations",
+                "device_operation_receipts",
+                "device_operation_commands",
+                "mdm_inventory_receipts",
             }
+            or (
+                kind == "column"
+                and (
+                    str(table.name) == "mdm_commands"
+                    and name in {"read_dispatch_lease_until", "read_dispatch_after", "read_dispatch_attempts", "read_dispatch_claim"}
+                    or str(table.name) in {"mdm_inventory", "mdm_installed_app_inventory"}
+                    and name in {"command_uuid", "generation"}
+                )
+            )
             or (
                 str(table.name) == "devices"
                 and kind == "column"

@@ -40,7 +40,6 @@ from app.routers import (
     teacher_student_groups,
     teacher_students,
     teacher_tokens,
-    ws,
 )
 from app.schemas import DataResponse
 
@@ -263,7 +262,6 @@ app.include_router(dev.router)
 app.include_router(dev_backups.router)
 app.include_router(dev_blackbox.router)
 app.include_router(dev_transfers.router)
-app.include_router(ws.router)
 app.include_router(teacher_students.router)
 app.include_router(teacher_student_groups.router)
 app.include_router(teacher_tokens.router)

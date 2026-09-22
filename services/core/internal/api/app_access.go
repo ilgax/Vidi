@@ -480,7 +480,7 @@ func HandleTeacherListAccess(w http.ResponseWriter, r *http.Request) {
 		accessError(w, err)
 		return
 	}
-	writeJSON(w, 200, result)
+	writeJSONMeta(w, 200, result, map[string]any{"server_time": time.Now().UTC()})
 }
 
 // A fresh online check is the only source of Android bypass authority. Nothing

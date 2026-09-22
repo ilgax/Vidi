@@ -37,7 +37,7 @@ func TestCORSPreflightAllowsApprovedOriginHeaders(t *testing.T) {
 
 	rec := serveCORS("https://panel.example.com", http.MethodOptions, map[string]string{
 		"Access-Control-Request-Method":  "PATCH",
-		"Access-Control-Request-Headers": "Authorization, X-Impersonate",
+		"Access-Control-Request-Headers": "Authorization, X-Impersonate, Idempotency-Key",
 	})
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("preflight status = %d, want %d", rec.Code, http.StatusNoContent)
@@ -45,7 +45,7 @@ func TestCORSPreflightAllowsApprovedOriginHeaders(t *testing.T) {
 	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "https://panel.example.com" {
 		t.Fatalf("preflight allow origin = %q", got)
 	}
-	if got := rec.Header().Get("Access-Control-Allow-Headers"); got != "Authorization, X-Impersonate" {
+	if got := rec.Header().Get("Access-Control-Allow-Headers"); got != "Authorization, X-Impersonate, Idempotency-Key" {
 		t.Fatalf("preflight allow headers = %q", got)
 	}
 }

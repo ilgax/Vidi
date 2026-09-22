@@ -93,6 +93,7 @@ function mediaRequest() {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers(); Object.defineProperty(document, 'hidden', {value: false, configurable: true})
   vi.clearAllMocks()
   get.mockImplementation(async (url: string) => {
     let data: unknown = []
@@ -109,6 +110,7 @@ beforeEach(() => {
 afterEach(() => {
   wrappers.splice(0).forEach(wrapper => wrapper.unmount())
   document.body.innerHTML = ''
+  vi.useRealTimers()
 })
 
 describe('student media activity', () => {
@@ -153,6 +155,7 @@ describe('student media activity', () => {
     get.mockClear()
 
     await button(wrapper, en.student_detail.activity.range_7d)!.trigger('click')
+    await vi.advanceTimersByTimeAsync(1000)
     await flushPromises()
 
     const statsCall = get.mock.calls.find(call => call[0] === '/teacher/dns-stats')
