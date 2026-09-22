@@ -39,12 +39,25 @@ CREATE TABLE media_activities (
     creator text,
     subtitle text,
     media_duration_ms bigint,
+    artwork_sha256 text,
+    app_icon_sha256 text,
     first_started_at timestamptz NOT NULL,
     last_ended_at timestamptz NOT NULL,
     observed_playing_ms bigint NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (device_id, client_activity_id)
+);
+CREATE TABLE media_activity_assets (
+    device_id uuid NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    sha256 text NOT NULL,
+    mime_type text NOT NULL,
+    width integer NOT NULL,
+    height integer NOT NULL,
+    byte_size integer NOT NULL,
+    body bytea NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(device_id, sha256)
 );
 CREATE TABLE media_activity_intervals (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

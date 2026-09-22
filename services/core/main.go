@@ -193,6 +193,7 @@ func main() {
 		r.Post("/api/mdm/checkin", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleCheckin))
 		r.Post("/api/mdm/checkin/screen-time", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleScreenTimeCheckin))
 		r.Post("/api/mdm/checkin/media-activity", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleMediaActivityCheckin))
+		r.Put("/api/mdm/checkin/media-assets/{sha256}", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleMediaAssetCheckin))
 		r.Post("/api/mdm/app-access", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDeviceCreateAccess))
 		r.Get("/api/mdm/app-access", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDeviceAccessState))
 		r.Post("/api/mdm/checkin/vpn-recovery", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleVPNRecoveryReport))

@@ -215,6 +215,7 @@ class HeartbeatWorker(
                             WorkManager.getInstance(context).cancelUniqueWork(
                                 MediaActivityUploadScheduler.UNIQUE_WORK,
                             )
+                            WorkManager.getInstance(context).cancelUniqueWork("media_asset_upload")
                         },
                         cancelHeartbeatWork = {
                             WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_WORK_NAME)

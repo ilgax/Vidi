@@ -15,6 +15,8 @@ class MediaActivityRead(BaseModel):
     title: str | None
     creator: str | None
     subtitle: str | None
+    artwork_sha256: str | None = None
+    app_icon_sha256: str | None = None
     media_duration_ms: int | None
     first_started_at: datetime
     last_ended_at: datetime
@@ -26,6 +28,8 @@ class MediaActivityRead(BaseModel):
 
 
 class MediaAppTotal(BaseModel):
+    icon_device_id: uuid.UUID | None = None
+    app_icon_sha256: str | None = None
     package_name: str
     app_name: str
     playing_ms: int
