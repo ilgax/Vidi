@@ -46,7 +46,6 @@ CERT_SYNC_SCRIPT = REPO_ROOT / "deploy" / "sync-proxy-certificates.sh"
 PRODUCTION_DEPLOY_SCRIPT = REPO_ROOT / "deploy" / "production" / "deploy.sh"
 ADMIN_CONFIG = REPO_ROOT / "services" / "admin" / "app" / "config.py"
 ADMIN_MAIN = REPO_ROOT / "services" / "admin" / "app" / "main.py"
-WS_ROUTER = REPO_ROOT / "services" / "admin" / "app" / "routers" / "ws.py"
 DEV_SCRIPT = REPO_ROOT / "scripts" / "dev.ps1"
 PRODUCTION_RUNBOOK = REPO_ROOT / "docs" / "production-deployment.md"
 PROXY_CERT_RUNBOOK = REPO_ROOT / "docs" / "proxy-certificates.md"
@@ -1002,7 +1001,7 @@ def test_tagged_release_verifies_every_module_before_signing_or_publication():
 def test_production_domain_defaults_and_development_overrides_are_explicit():
     config = ADMIN_CONFIG.read_text(encoding="utf-8")
     main = ADMIN_MAIN.read_text(encoding="utf-8")
-    ws = WS_ROUTER.read_text(encoding="utf-8")
+    ws = (COMPOSE_FILE.parent / "services/core/internal/api/ws.go").read_text(encoding="utf-8")
     dev_script = DEV_SCRIPT.read_text(encoding="utf-8")
 
     assert 'RP_ID: str = "panel.example.com"' in config
@@ -1014,7 +1013,7 @@ def test_production_domain_defaults_and_development_overrides_are_explicit():
     assert 'MDM_SERVER_URL: str = "https://mdm.example.com"' in config
     assert 'or [settings.RP_ORIGIN.rstrip("/")]' in main
     assert 'expose_headers=["X-New-Token"]' in main
-    assert 'settings.CORS_ORIGINS.split(",")' in ws
+    assert 'os.Getenv("WS_ALLOWED_ORIGINS")' in ws
     assert '"http://localhost:5173"' not in ws
     assert 'RP_ID = "localhost"' in dev_script
     assert 'RP_ORIGIN = "http://localhost:5173"' in dev_script
