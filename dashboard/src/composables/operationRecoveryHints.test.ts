@@ -124,3 +124,11 @@ it('tolerates unavailable storage and does not persist action bodies', async () 
   await expect(submitDeviceOperation(device, kind, '/refresh', {private: 'not stored'})).resolves.toBeDefined()
   await expect(recoverDeviceOperationSubmission(device, kind)).resolves.toBeNull()
 })
+
+it('allows ordinary refresh-on-open after a confirmed hint ages out', async () => {
+  writeRecoveryHint(submissionStorageKey(device, kind), {...newRecoveryHint(client), operation_id: receipt().data.data.operation.operation_id})
+  await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000)
+  await expect(recoverDeviceOperationSubmission(device, kind)).resolves.toBeNull()
+  expect(sessionStorage.length).toBe(0)
+  expect(api.get).not.toHaveBeenCalled()
+})

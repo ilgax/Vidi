@@ -51,6 +51,23 @@ CI uses the repository-pinned toolchains. No workflow, selector, permission,
 concurrency, secret or production policy changes are part of this correction. Deployment and physical
 device verification remain unperformed.
 
+### Integrated-base checkpoint
+
+At `acbc4f92416c25079593f36ac129e855c43a26b4`, local `npm run build` passed
+**98 files / 709 tests**, plus worker/type/build/CSP checks. Full Core unit,
+full race and vet passed again. The production migration-chain operation probe
+and broad socket/overview/media/ownership/database selectors passed with Alembic
+merge head `9a5b2c3d4e60`, retaining both prior branches. All **48** built-browser
+cases passed against that integrated tree, including reload/token rotation and
+actor/impersonation/authentication-version rejection in both engines.
+
+A final retention regression distinguishes expired **confirmed** hints (ordinary
+refresh-on-open remains allowed) from expired unresolved acceptance (no silent
+resubmission on that visit). The focused hint/inventory selection passes **33**
+tests. The superseding final pushed SHA, complete build count, and actual CI
+checkout/steps/results are recorded in the current R2 section of PR #55. This
+checkpoint's results are not represented as a later commit's exact-head run.
+
 ## Earlier combined-feature evidence
 
 

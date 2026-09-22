@@ -217,7 +217,10 @@ version, effective teacher/self context, public target and family; neither JWTs
 nor the ephemeral ownership counter are persisted. Cold startup keeps matching
 hints while invalidating memory caches. Token rotation preserves the same context;
 logout, account/impersonation/version changes and ownership invalidation clear
-hints and fence late results. Invalid/obsolete storage is discarded safely. An ambiguous inventory acceptance
+hints and fence late results. Invalid/obsolete storage is discarded safely.
+Expired confirmed hints no longer represent an unresolved action and do not
+block ordinary refresh-on-open; an expired unresolved hint cannot silently
+resubmit its intent on the returning visit. An ambiguous inventory acceptance
 is looked up on reload before any refresh-on-open submission. Missing/expired
 receipt does not silently resubmit that intent; an explicit new action is needed.
 A committed revision is fetched once across mounted consumers, including empty

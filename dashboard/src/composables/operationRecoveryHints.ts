@@ -49,6 +49,9 @@ export function readRecoveryHint(key: string | null): RecoveryHint | null {
   if (!value || value.version !== 2 || !uuid.test(value.client_request_id) || !Number.isFinite(value.created_at) || !Number.isFinite(value.expires_at) || value.expires_at - value.created_at !== receiptLifetime || (value.operation_id !== undefined && !/^op_[0-9a-f]{32}$/.test(value.operation_id))) {removeRecoveryHint(key); return null}
   if (Date.now() < value.created_at || Date.now() >= value.expires_at) {
     removeRecoveryHint(key)
+    // A previously confirmed action is no longer an unresolved intent. Its
+    // expired hint must not disable ordinary refresh-on-open.
+    if (value.operation_id) return null
     // This visit must not interpret expired correlation as rejected acceptance.
     throw new Error('Acceptance receipt window ended; explicit action required')
   }
