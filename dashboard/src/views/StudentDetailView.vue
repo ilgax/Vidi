@@ -1,5 +1,7 @@
 <template>
   <div class="student-detail-page space-y-6">
+    <p v-if="detailsResource.error.value || feedResource.error.value || feedResource.snapshot.value && feedResource.stale.value" role="status" class="text-xs text-amber-700">{{ $t('app.data_stale') }}</p>
+    <p v-if="statsResource.error.value || statsResource.snapshot.value && statsResource.stale.value" role="status" class="text-xs text-amber-700">{{ $t('home.analytics.incomplete') }}</p>
     <RouterLink to="/students" class="back-link">&larr; {{ $t('student_detail.breadcrumbs.students') }}</RouterLink>
     <div v-if="loading" role="status" class="space-y-4"><span class="sr-only">{{ $t('incidents.loading') }}</span><div class="skeleton h-16" /><div class="skeleton h-64" /></div>
     <template v-else-if="student">
@@ -228,7 +230,8 @@ import IncidentSummary from '../components/IncidentSummary.vue'
 import IssueTokenDialog from '../components/IssueTokenDialog.vue'
 import StudentTransfer from '../components/StudentTransfer.vue'
 import { useAuthStore } from '../stores/auth'
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, toRaw } from 'vue'
+import {useRefreshResource, acquireRefreshResource, currentResourceKey} from '../composables/useRefreshResource'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
@@ -358,7 +361,8 @@ function flushDns() {
     dnsRaf = null
     return
   }
-  dnsLogs.value.unshift(...dnsBuffer)
+  const seen = new Set<string>()
+  dnsLogs.value = [...dnsBuffer, ...dnsLogs.value].filter(row => {const key = String(row.id); if (seen.has(key)) return false; seen.add(key); return true})
   if (dnsLogs.value.length > 20) dnsLogs.value = dnsLogs.value.slice(0, 20)
   wsStore.pendingCount = Math.max(0, wsStore.pendingCount - dnsBuffer.length)
   dnsBuffer.length = 0
@@ -411,45 +415,48 @@ const studentName = computed(() => {
   return name ?? surname ?? id
 })
 
-async function load() {
-  loading.value = true
-  try {
-    const [sRes, dRes, schRes, stRes, lRes, aRes] = await Promise.all([
-      api.get(`/teacher/students/${id}`),
-      api.get('/teacher/devices'),
-      api.get('/teacher/schedules'),
-      api.get('/teacher/dns-stats', { params: { student_id: id, window: activityRange.value } }),
-      api.get('/teacher/dns-logs', { params: { student_id: id, limit: 10 } }),
-      Promise.resolve({data:{data:[]}}),
+const detailsResource = useRefreshResource(currentResourceKey('student-details', id), {
+  async read(signal) {
+    const [sRes, dRes, schRes] = await Promise.all([
+      api.get(`/teacher/students/${id}`, {signal}), api.get('/teacher/devices', {signal}), api.get('/teacher/schedules', {signal}),
     ])
-
-    student.value = sRes.data.data
-    devices.value = (dRes.data.data as Device[]).filter(d => d.student_id === id)
-    schedules.value = (schRes.data.data as Schedule[]).filter(s => s.student_id === id)
-    stats.value = stRes.data.data ?? null
-    dnsLogs.value = lRes.data.data.items || []
-    alerts.value = (aRes.data.data as Alert[]).filter(a => devices.value.some(d => d.id === a.device_id))
-  } catch (e: any) {
-    toast.add(t('student_detail.script.err_load'))
-  } finally {
-    loading.value = false
-  }
-}
-
-async function refreshStats() {
-  try {
-    const response = await api.get('/teacher/dns-stats', {
-      params: { student_id: id, window: activityRange.value },
-    })
-    stats.value = response.data.data ?? null
-  } catch {
-    // Keep the previous snapshot on a transient failure.
-  }
-}
-
-watch(activityRange, () => {
-  void refreshStats()
+    if (sRes.data?.data?.id !== id || !Array.isArray(dRes.data?.data) || !Array.isArray(schRes.data?.data)) throw new Error('Invalid student snapshot')
+    return {student: sRes.data.data as Student, devices: (dRes.data.data as Device[]).filter(d => d.student_id === id), schedules: (schRes.data.data as Schedule[]).filter(s => s.student_id === id)}
+  },
 })
+watch(detailsResource.snapshot, value => {
+  student.value = value?.student ?? null; devices.value = structuredClone(toRaw(value?.devices ?? [])); schedules.value = value?.schedules ?? []
+})
+watch(detailsResource.loading, value => {loading.value = value}, {immediate: true})
+const feedResource = useRefreshResource(currentResourceKey('student-dns-feed', id), {
+  async read(signal) {
+    const response = await api.get('/teacher/dns-logs', {params: {student_id: id, limit: 20}, signal})
+    const rows = response.data?.data?.items
+    if (!Array.isArray(rows) || rows.some(row => !row || typeof row.domain !== 'string' || !Number.isFinite(Date.parse(row.queried_at)))) throw new Error('Invalid DNS feed')
+    return rows as DNSLog[]
+  },
+})
+watch(feedResource.snapshot, rows => {if (rows) {dnsBuffer.length = 0; dnsLogs.value = rows}})
+function createStatsResource() {
+  const window = activityRange.value
+  return acquireRefreshResource(currentResourceKey('student-dns-statistics', id, window), {
+    async read(signal) {
+      const response = await api.get('/teacher/dns-stats', {params: {student_id: id, window}, signal})
+      const value = response.data?.data
+      if (!value || !Number.isFinite(value.total) || !Number.isFinite(value.blocked) || value.total < 0 || value.blocked < 0) throw new Error('Invalid DNS statistics')
+      return value as DNSStats
+    }, coalesceMs: 1000,
+  })
+}
+let statsResource = createStatsResource()
+let stopStats = watch(statsResource.snapshot, value => {stats.value = value}, {immediate: true})
+function refreshStats() {statsResource.refresh()}
+function reconcileReads() {dnsBuffer.length = 0; detailsResource.fenceRead(); feedResource.fenceRead(); statsResource.fenceRead()}
+async function load() {detailsResource.fenceRead(); await detailsResource.readNow(); feedResource.refresh(); statsResource.refresh()}
+watch(activityRange, () => {stopStats(); statsResource.release(); stats.value = null; statsResource = createStatsResource(); stopStats = watch(statsResource.snapshot, value => {stats.value = value}, {immediate: true})})
+wsStore.on('dns_statistics', refreshStats, {student: id})
+wsStore.on('device_health', reconcileReads, {student: id}); wsStore.on('reconcile', reconcileReads); wsStore.on('resync_required', reconcileReads)
+onUnmounted(() => {stopStats(); statsResource.release(); wsStore.off('device_health', reconcileReads); wsStore.off('dns_statistics', refreshStats); wsStore.off('reconcile', reconcileReads); wsStore.off('resync_required', reconcileReads); dnsBuffer.length = 0})
 
 async function unenroll(deviceId: string) {
   if (!(await confirm.show(t('student_detail.script.confirm_unenroll')))) return

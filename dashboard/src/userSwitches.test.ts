@@ -63,13 +63,11 @@ describe('user-switch dashboard contract', () => {
   })
 
   it('preserves owned user-switch history while incident resolution follows telemetry', () => {
-    expect(homeSource).toContain("wsStore.on('android_user_switch', handleWsUserSwitch)")
-    expect(homeSource).toContain('fetchUserSwitchSummary(update.device_id, true)')
-    expect(homeSource).toContain('loadVisibleUserSwitchSummaries(alerts.value.slice(0, 5))')
-    expect(homeSource).toContain('fetchUserSwitchSummary(alert.device_id, true)')
-    expect(homeSource).not.toContain("filter((device) => device.platform === 'android')")
+    expect(homeSource).not.toContain("wsStore.on('android_user_switch'")
+    expect(homeSource).not.toContain('fetchUserSwitchSummary(')
     expect(deviceSource).toContain("wsStore.on('android_user_switch', handleWsUserSwitch, {device: id})")
-    expect(deviceSource).toContain('void fetchUserSwitchHistory(false)')
+    expect(deviceSource).toContain('userSwitchResource?.refresh()')
+    expect(deviceSource).toContain('userSwitchResource?.fenceRead()')
     expect(panelSource).toContain("$t(`user_switch.sources.${event.source}`)")
     expect(panelSource).not.toContain('{{ event.source }}')
     expect(routerSource).toContain("import('./views/IncidentsView.vue')")

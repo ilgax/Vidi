@@ -15,6 +15,7 @@
     <button type="button" :class="[prominent ? 'btn-primary' : 'btn-secondary', 'px-3 py-1.5 text-xs']" :disabled="busy || !canRequestVpnRestart(requests[0], now) || (!compact && (!health || health.capability_version < 2))" @click="restart">
       {{ t('vpn_recovery.restart') }}
     </button>
+    <DeviceOperationStatus :device-id="deviceId" kind="vpn_recovery" />
     <p v-if="error" role="alert" class="text-xs text-rose-600">{{ error }}</p>
     <p v-if="requests[0] && (compact || !['already_running', 'recovered'].includes(vpnRequestState(requests[0], now)))" role="status" class="text-xs mt-2">{{ t(`vpn_recovery.states.${vpnRequestState(requests[0], now)}`) }}</p>
     <details v-if="!compact && requests.length" class="text-xs">
@@ -36,8 +37,10 @@
 
 <script setup lang="ts">
 import {computed, ref, watch, onUnmounted} from 'vue'
-import {currentResourceKey, useRefreshResource} from '../composables/useRefreshResource'
+import {currentResourceKey, useScopedRefreshResource} from '../composables/useRefreshResource'
 import {responseTimeAnchor, useServerBoundaryClock, type ServerTimeAnchor} from '../composables/useServerBoundaryClock'
+import {useDeviceOperations, submitDeviceOperation} from '../composables/useDeviceOperations'
+import DeviceOperationStatus from './DeviceOperationStatus.vue'
 import {useWsStore} from '../stores/ws'
 import {useI18n} from 'vue-i18n'
 import api from '../api'
@@ -57,44 +60,49 @@ let disposed = false
 const date = (value: string | number) => new Date(value).toLocaleString()
 
 const ws = useWsStore()
-const resource = useRefreshResource(currentResourceKey('vpn-recovery', props.deviceId), {
+const operations = useDeviceOperations(() => props.deviceId)
+const resource = useScopedRefreshResource(() => currentResourceKey('vpn-recovery', props.deviceId), key => ({
   async read(signal) {
-    const response = await api.get(`/teacher/devices/${props.deviceId}/vpn-recovery`, {signal})
+    const response = await api.get(`/teacher/devices/${key.target}/vpn-recovery`, {signal})
     const rows = response.data?.data
     if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== 'string' || typeof row.status !== 'string' || !Number.isFinite(Date.parse(row.expires_at)))) throw new Error('Invalid operation history')
     return {rows: rows as VpnRecoveryRequest[], ...responseTimeAnchor(response)}
   },
-  pending: value => value.rows.some(row => !row.completed_at && !['expired', 'failed'].includes(row.status)),
-  passiveMs: 30_000,
-})
+}))
 watch(resource.snapshot, value => {
   if (!value) { requests.value = []; timeAnchor.value = null; return }
   requests.value = value.rows; timeAnchor.value = value
 }, {immediate: true})
 const error = computed(() => mutationError.value || (resource.error.value ? t('vpn_recovery.load_failed') : ''))
 function refresh() { resource.refresh() }
-ws.on('operation_updated', refresh, {device: props.deviceId})
+watch(() => operations.snapshot.value?.operations.filter(o => o.kind === 'vpn_recovery').map(o => `${o.operation_id}:${o.version}:${o.state}`).join(','), value => { if (value) resource.refresh() })
+watch(() => props.deviceId, device => {
+  mutationError.value = ''; busy.value = false
+  ws.off('operation_updated', refresh)
+  if (device) ws.on('operation_updated', refresh, {device})
+}, {immediate: true, flush: 'sync'})
 ws.on('reconcile', refresh)
 ws.on('resync_required', refresh)
 
 async function restart() {
   updateClock()
   if (busy.value || !canRequestVpnRestart(requests.value[0], now.value)) return
+  const requestedDevice = props.deviceId
   busy.value = true
   mutationError.value = ''
   try {
-    const response = await api.post(`/teacher/devices/${props.deviceId}/vpn-recovery`)
-    if (disposed) return
-    timeAnchor.value = responseTimeAnchor(response)
+    const response = await submitDeviceOperation(props.deviceId, 'vpn_recovery', `/teacher/devices/${props.deviceId}/vpn-recovery`)
+    if (disposed || props.deviceId !== requestedDevice) return
+    if (response.data.data) timeAnchor.value = responseTimeAnchor(response)
     resource.fenceRead()
-    resource.observe(60_000)
-    requests.value = [response.data.data, ...requests.value.filter(r => r.id !== response.data.data.id)].slice(0, 20)
+    operations.fenceRead(); operations.observe(60_000)
+    if (response.data.data) requests.value = [response.data.data, ...requests.value.filter(r => r.id !== response.data.data.id)].slice(0, 20)
   } catch (cause: unknown) {
-    if (disposed) return
+    if (disposed || props.deviceId !== requestedDevice) return
     const code = (cause as {response?: {status?: number}}).response?.status
     mutationError.value = t(code === 409 ? 'vpn_recovery.states.upgrade_required' : code === 429 ? 'vpn_recovery.cooldown' : 'vpn_recovery.request_failed')
     await refresh()
-  } finally { if (!disposed) busy.value = false }
+  } finally { if (!disposed && props.deviceId === requestedDevice) busy.value = false }
 }
 
 defineExpose({restart})

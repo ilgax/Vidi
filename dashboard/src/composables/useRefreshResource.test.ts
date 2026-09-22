@@ -73,3 +73,22 @@ it('retains a successful snapshot on malformed/error reads and stops on authoriz
   resource.refresh(); await vi.advanceTimersByTimeAsync(30000)
   expect(read).toHaveBeenCalledTimes(3)
 })
+
+it('observes a newly accepted identity but does not restart the expired original operation', async () => {
+  let ids = ['first']
+  let resource!: ReturnType<typeof useRefreshResource<string[]>>
+  const read = vi.fn(async () => ids)
+  wrappers.push(mount(defineComponent({setup() {
+    resource = useRefreshResource(key, {read, pending: page => page.length > 0, observationIDs: page => page, passiveMs: 30000})
+    return () => h('p', String(resource.observing.value))
+  }})))
+  await vi.advanceTimersByTimeAsync(60300)
+  expect(resource.observing.value).toBe(false)
+  resource.refresh(); await vi.advanceTimersByTimeAsync(300)
+  expect(resource.observing.value).toBe(false)
+  ids = ['first', 'second']; resource.refresh(); await vi.advanceTimersByTimeAsync(300)
+  expect(resource.observing.value).toBe(true)
+  const before = read.mock.calls.length
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(read.mock.calls.length).toBe(before + 1)
+})

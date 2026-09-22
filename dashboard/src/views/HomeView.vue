@@ -25,14 +25,15 @@
 
     <template v-else>
       <div class="overview-stats">
-        <RouterLink to="/students" class="overview-stat"><div class="stat-label">{{ $t('home.summary.students') }}<UiIcon name="people" /></div><strong>{{ studentCount.toLocaleString() }}</strong><span class="stat-footnote">{{ $t('console.student_directory') }}<UiIcon name="arrow" /></span></RouterLink>
-        <RouterLink to="/students" class="overview-stat"><div class="stat-label">{{ $t('home.summary.devices') }}<UiIcon name="device" /></div><strong>{{ deviceCount.toLocaleString() }}</strong><span class="stat-footnote">{{ $t('console.across_workspace') }}<UiIcon name="arrow" /></span></RouterLink>
+        <RouterLink to="/students" class="overview-stat"><div class="stat-label">{{ $t('home.summary.students') }}<UiIcon name="people" /></div><strong>{{ studentCount?.toLocaleString() ?? '—' }}</strong><span class="stat-footnote">{{ $t('console.student_directory') }}<UiIcon name="arrow" /></span></RouterLink>
+        <RouterLink to="/students" class="overview-stat"><div class="stat-label">{{ $t('home.summary.devices') }}<UiIcon name="device" /></div><strong>{{ deviceCount?.toLocaleString() ?? '—' }}</strong><span class="stat-footnote">{{ $t('console.across_workspace') }}<UiIcon name="arrow" /></span></RouterLink>
         <RouterLink to="/alerts" class="overview-stat"><div class="stat-label">{{ $t('incidents.attention') }}<UiIcon name="bell" /></div><strong :class="{ 'text-amber-600 dark:text-amber-400': (alertCount ?? 0) > 0 }">{{ alertCount?.toLocaleString() ?? $t('app.not_available') }}</strong><span class="stat-footnote">{{ $t('console.open_attention') }}<UiIcon name="arrow" /></span></RouterLink>
         <div class="overview-stat"><div class="stat-label">{{ $t('console.dns_queries') }}<UiIcon name="globe" /></div><strong>{{ dnsTotal?.toLocaleString() ?? $t('app.not_available') }}</strong><span class="stat-footnote">{{ $t(dnsWindowLabel) }} · {{ dnsBlocked?.toLocaleString() ?? $t('app.not_available') }} {{ $t('home.analytics.blocked') }}</span></div>
       </div>
 
       <p v-if="incidentCounts.error.value" role="status" class="text-xs text-amber-700 dark:text-amber-300">{{ $t('app.not_available') }}</p>
-      <p v-if="dnsFeedResource.error.value" role="status" class="text-xs text-amber-700 dark:text-amber-300">{{ $t('app.not_available') }}</p>
+      <p v-if="dnsFeedResource.error.value || dnsFeedResource.snapshot.value && dnsFeedResource.stale.value" role="status" class="text-xs text-amber-700 dark:text-amber-300">{{ $t('app.data_stale') }}</p>
+      <p v-if="studentsResource.error.value || devicesResource.error.value" role="status" class="text-xs text-amber-700 dark:text-amber-300">{{ $t('app.data_stale') }}</p>
       <p v-if="dnsIncomplete || dnsResource.error.value" role="status" class="text-xs text-amber-700 dark:text-amber-300">{{ $t('home.analytics.incomplete') }}</p>
       <div class="overview-primary-grid">
       <section class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900" :aria-busy="dnsRefreshing">
@@ -194,14 +195,13 @@
 <script setup lang="ts">
 import UiIcon from '../components/UiIcon.vue'
 import IncidentSummary from '../components/IncidentSummary.vue'
-import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
+import {computed, onUnmounted, ref, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import api from '../api'
 import {useIncidentCounts} from '../composables/useIncidentCounts'
-import {acquireRefreshResource, currentResourceKey} from '../composables/useRefreshResource'
+import {acquireRefreshResource, currentResourceKey, useRefreshResource} from '../composables/useRefreshResource'
 import {useWsStore} from '../stores/ws'
 import {useAuthStore} from '../stores/auth'
-import {useToast} from '../composables/useToast'
 import {useConfirm} from '../composables/useConfirm'
 import DnsActivityArea from '../components/charts/DnsActivityArea.vue'
 import StudentScreenTimeCard from '../components/StudentScreenTimeCard.vue'
@@ -225,16 +225,8 @@ import type {
   DnsStatusFilter,
   DnsWindow,
 } from '../components/charts/types'
-import {mergeUserSwitchLiveSummary, normalizeUserSwitchHistory, type UserSwitchHistory, type UserSwitchLiveSummary} from '../userSwitches'
 
-interface Alert {
-  id: string
-  device_id: string
-  type: string
-  score: number
-  triggered_at: string
-  acknowledged: boolean
-}
+
 
 interface Device {
   id: string
@@ -255,7 +247,6 @@ interface Student {
 }
 
 const DNS_PAGE = 15
-const toast = useToast()
 const confirm = useConfirm()
 const wsStore = useWsStore()
 const authStore = useAuthStore()
@@ -263,16 +254,12 @@ const {t, locale} = useI18n()
 const isDev = computed(() => authStore.effectiveRole === 'dev')
 
 const loading = ref(true)
-const studentCount = ref(0)
-const deviceCount = ref(0)
+const studentCount = ref<number | null>(null)
+const deviceCount = ref<number | null>(null)
 const incidentCounts = useIncidentCounts()
 const alertCount = computed(() => incidentCounts.counts.value?.teacher ?? null)
-function refreshIncidentCount() { incidentCounts.refresh() }
-const alerts = ref<Alert[]>([])
 const deviceMap = ref<Map<string, Device>>(new Map())
 const studentMap = ref<Map<string, Student>>(new Map())
-const userSwitchSummaries = ref<Record<string, UserSwitchHistory>>({})
-const userSwitchLoading = ref<Record<string, boolean>>({})
 const dnsSnapshot = ref<DnsStatsSnapshot | null>(null)
 const dnsWindow = ref<DnsWindow>('today')
 const dnsRefreshing = ref(false)
@@ -461,29 +448,6 @@ function handleWsMessage(data: unknown) {
   }
 }
 
-function handleWsAlert(data: unknown) {
-  const alert = data as Alert
-  if (!alerts.value.find((item) => item.id === alert.id)) {
-    alerts.value.unshift(alert)
-    void refreshIncidentCount()
-    if (alert.type === 'android_user_switch') void fetchUserSwitchSummary(alert.device_id, true)
-  }
-}
-
-function handleWsAlertResolved(data: unknown) {
-  const resolved = data as {id: string}
-  alerts.value = alerts.value.filter((alert) => alert.id !== resolved.id)
-  void refreshIncidentCount()
-}
-
-function handleWsUserSwitch(data: unknown) {
-  const update = data as Partial<UserSwitchLiveSummary>
-  if (typeof update.device_id !== 'string') return
-  const merged = mergeUserSwitchLiveSummary(userSwitchSummaries.value[update.device_id], update)
-  if (merged) userSwitchSummaries.value = {...userSwitchSummaries.value, [update.device_id]: merged}
-  void fetchUserSwitchSummary(update.device_id, true)
-}
-
 function createDnsResource(windowName: DnsWindow) {
   return acquireRefreshResource(currentResourceKey('dns-statistics', undefined, windowName), {
     async read(signal) {
@@ -583,31 +547,6 @@ function fmtTime(iso: string): string {
   return new Date(iso).toLocaleTimeString()
 }
 
-function loadVisibleUserSwitchSummaries(alertsToCheck: Alert[]): void {
-  const deviceIds = [...new Set(
-    alertsToCheck
-      .filter((alert) => alert.type === 'android_user_switch')
-      .map((alert) => alert.device_id),
-  )]
-  void Promise.all(deviceIds.map((deviceId) => fetchUserSwitchSummary(deviceId)))
-}
-
-async function fetchUserSwitchSummary(deviceId: string, force = false): Promise<void> {
-  if (!force && (userSwitchSummaries.value[deviceId] || userSwitchLoading.value[deviceId])) return
-  userSwitchLoading.value = {...userSwitchLoading.value, [deviceId]: true}
-  try {
-    const response = await api.get(`/teacher/devices/${encodeURIComponent(deviceId)}/user-switches`, {params: {limit: 1}})
-    userSwitchSummaries.value = {
-      ...userSwitchSummaries.value,
-      [deviceId]: normalizeUserSwitchHistory(response.data?.data),
-    }
-  } catch {
-    // Keep the home view usable when an older Core has not deployed T85 yet.
-  } finally {
-    userSwitchLoading.value = {...userSwitchLoading.value, [deviceId]: false}
-  }
-}
-
 function toggleDnsPause() {
   dnsPaused.value = !dnsPaused.value
   if (!dnsPaused.value) {
@@ -631,58 +570,43 @@ wsStore.on('dns_log', handleWsMessage)
 wsStore.on('dns_statistics', refreshDnsAnalytics)
 wsStore.on('reconcile', resyncDns)
 wsStore.on('resync_required', resyncDns)
-wsStore.on('alert', handleWsAlert)
-wsStore.on('alert_resolved', handleWsAlertResolved)
-wsStore.on('android_user_switch', handleWsUserSwitch)
 
-let startupPending = true
-async function loadHome() {
-  if (document.hidden || homeDisposed || !startupPending) return
-  startupPending = false
-  void refreshIncidentCount()
-  try {
-    const [studentsResponse, devicesResponse, alertsResponse, , maintenanceResponse] = await Promise.all([
-      api.get('/teacher/students'),
-      api.get('/teacher/devices'),
-      Promise.resolve({data:{data:[]}}),
-      Promise.resolve(null),
-      isDev.value ? api.get('/teacher/maintenance') : Promise.resolve({data: {data: {enabled: false}}}),
-    ])
-
-    if (homeDisposed) return
-    const students = studentsResponse.data.data as Student[]
-    const devices = devicesResponse.data.data as Device[]
-    studentCount.value = students.length
-    deviceCount.value = devices.length
-    deviceMap.value = new Map(devices.map((device) => [device.id, device]))
-    studentMap.value = new Map(students.map((student) => [student.id, student]))
-
-    alerts.value = alertsResponse.data.data as Alert[]
-    void refreshIncidentCount()
-    loadVisibleUserSwitchSummaries(alerts.value.slice(0, 5))
-
-    const maintenanceData = maintenanceResponse.data.data as any
-    maintenanceOn.value = maintenanceData.enabled !== undefined ? maintenanceData.enabled : Boolean(maintenanceData)
-
-  } catch (error: any) {
-    toast.add(t('home.script.err_load'))
-  } finally {
-    if (!homeDisposed) loading.value = false
-  }
+const studentsResource = useRefreshResource(currentResourceKey('workspace-students'), {
+  async read(signal) {
+    const response = await api.get('/teacher/students', {signal})
+    const rows = response.data?.data
+    if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== 'string')) throw new Error('Invalid student list')
+    return rows as Student[]
+  },
+})
+const devicesResource = useRefreshResource(currentResourceKey('workspace-devices'), {
+  async read(signal) {
+    const response = await api.get('/teacher/devices', {signal})
+    const rows = response.data?.data
+    if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== 'string' || typeof row.student_id !== 'string')) throw new Error('Invalid device list')
+    return rows as Device[]
+  },
+})
+watch(studentsResource.snapshot, rows => {studentCount.value = rows?.length ?? null; studentMap.value = new Map((rows ?? []).map(row => [row.id, row]))})
+watch(devicesResource.snapshot, rows => {deviceCount.value = rows?.length ?? null; deviceMap.value = new Map((rows ?? []).map(row => [row.id, row]))})
+watch([studentsResource.loading, devicesResource.loading], () => {loading.value = studentsResource.loading.value || devicesResource.loading.value})
+if (isDev.value) {
+  const maintenance = useRefreshResource(currentResourceKey('maintenance'), {
+    async read(signal) {const response = await api.get('/teacher/maintenance', {signal}); const value = response.data?.data; if (typeof value?.enabled !== 'boolean') throw new Error('Invalid maintenance state'); return value.enabled as boolean},
+  })
+  watch(maintenance.snapshot, value => {if (value !== null) maintenanceOn.value = value})
 }
-onMounted(() => { void loadHome(); document.addEventListener('visibilitychange', loadHome) })
+function reconcileHomeReads() {studentsResource.fenceRead(); devicesResource.fenceRead()}
+wsStore.on('reconcile', reconcileHomeReads); wsStore.on('resync_required', reconcileHomeReads)
 
 onUnmounted(() => {
   homeDisposed = true; dnsRequestSerial++; dnsFeedResource.release(); stopDnsFeed(); dnsResource.release(); stopDnsSnapshot(); stopDnsLoading()
   pendingDnsEvents.clear(); dnsBuffer.length = 0
-  document.removeEventListener('visibilitychange', loadHome)
+  wsStore.off('reconcile', reconcileHomeReads); wsStore.off('resync_required', reconcileHomeReads)
   wsStore.off('dns_statistics', refreshDnsAnalytics)
   wsStore.off('reconcile', resyncDns)
   wsStore.off('resync_required', resyncDns)
   wsStore.off('dns_log', handleWsMessage)
-  wsStore.off('alert', handleWsAlert)
-  wsStore.off('alert_resolved', handleWsAlertResolved)
-  wsStore.off('android_user_switch', handleWsUserSwitch)
   if (dnsRaf !== null) {
     cancelAnimationFrame(dnsRaf)
     dnsRaf = null

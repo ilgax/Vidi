@@ -29,11 +29,12 @@ beforeEach(() => {
   api.get.mockImplementation(async (url: string) => {
     let data: unknown = {}
     if (url === '/teacher/devices/device-1') data = {id: 'device-1', student_id: 'student-1', name: 'Tablet', platform: 'android', enrollment_status: 'enrolled', dns_status: 'active', management_status: 'online'}
+    else if (url.endsWith('/operations')) data = {active: [], items: [], next_cursor: ''}
     else if (url.endsWith('/screen-time')) data = read
     else if (url.includes('/dns-stats')) data = {total: 0, blocked: 0, top_domains: []}
     else if (url.includes('/dns-logs') || url.endsWith('/user-switches')) data = {items: [], next_cursor: null}
     else if (url.includes('/students/')) data = {name: 'Ada', surname: 'Student'}
-    return {data: {data}}
+    return {data: {data, meta: {server_time: new Date().toISOString()}}}
   })
 })
 afterEach(() => {for (const wrapper of wrappers.splice(0)) wrapper.unmount(); vi.useRealTimers()})
@@ -59,7 +60,7 @@ describe('Overview Screen Time integration', () => {
   it('renders existing API data and retains timezone, timestamp, app details and selection clearing', async () => {
     const wrapper = await render()
     const card = screenTimeCard(wrapper)
-    expect(api.get).toHaveBeenCalledWith('/teacher/devices/device-1/screen-time')
+    expect(api.get).toHaveBeenCalledWith('/teacher/devices/device-1/screen-time', {signal: expect.any(AbortSignal)})
     expect(card.get('.breakdown-readout strong').text()).toBe('1h 40m')
     expect(card.text()).toContain('Europe/Istanbul')
     expect(card.text()).toContain('Updated')
@@ -111,7 +112,7 @@ describe('Overview Screen Time integration', () => {
   })
 
   it('preserves cached chart and status while a refresh is pending', async () => {
-    read.pending_request = {expires_at: new Date().toISOString()}
+    read.pending_request = {id: 'pending-1', expires_at: new Date(Date.now()+60000).toISOString()}
     const card = screenTimeCard(await render())
     expect(card.attributes('aria-busy')).toBe('true')
     expect(card.text()).toContain('Refreshing')

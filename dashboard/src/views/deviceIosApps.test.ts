@@ -4,6 +4,7 @@ import {mount, type VueWrapper} from '@vue/test-utils'
 import {createI18n} from 'vue-i18n'
 import DeviceDetailView from './DeviceDetailView.vue'
 import en from '../i18n/locales/en.json'
+import {currentResourceKey} from '../composables/useRefreshResource'
 
 const api = vi.hoisted(() => ({get: vi.fn(), post: vi.fn()}))
 const toast = vi.hoisted(() => ({add: vi.fn()}))
@@ -22,6 +23,10 @@ const CACHED_APPS: IOSAppRow[] = [
 const DEVICE_URL = '/teacher/devices/device-1'
 const APPS_URL = '/teacher/devices/device-1/ios/apps'
 const REFRESH_URL = '/teacher/devices/device-1/ios/apps/refresh'
+const OPERATIONS_URL = '/teacher/devices/device-1/operations'
+const OP_ID = 'op_00000000000000000000000000000001'
+let operation: any = null
+let inventoryRevision = 'inv_cached'
 const SCREEN_TIME_URL = '/teacher/devices/device-1/screen-time'
 
 let device: any
@@ -65,9 +70,11 @@ function markFreshSnapshot(timestamp: string, apps: IOSAppRow[] = []): void {
   device.ios.installed_apps_timestamp = timestamp
   device.ios.apps_state = 'success'
   installedApps = apps
+  inventoryRevision = 'inv_completed'
+  operation = {...operation, version: 2, terminal: true, state: 'verified', snapshot: {revision: inventoryRevision, captured_at: timestamp}}
 }
 
-const deviceStatusGets = () => api.get.mock.calls.filter(([url]) => url === DEVICE_URL).length
+const operationStatusGets = () => api.get.mock.calls.filter(([url]) => url === OPERATIONS_URL).length
 const iosAppsGets = () => api.get.mock.calls.filter(([url]) => url === APPS_URL).length
 const screenTimeGets = () => api.get.mock.calls.filter(([url]) => url === SCREEN_TIME_URL).length
 const refreshPosts = () => api.post.mock.calls.filter(([url]) => url === REFRESH_URL).length
@@ -77,24 +84,30 @@ async function settle(ms = 0): Promise<void> {
 }
 
 beforeEach(() => {
+  sessionStorage.clear()
   Object.defineProperty(document, 'hidden', {value: false, configurable: true})
   vi.useFakeTimers()
   vi.resetAllMocks()
+  operation = null; inventoryRevision = 'inv_cached'
   device = iosDevice()
   installedApps = clone(CACHED_APPS)
   screenTime = {pending_request: null, snapshot: null, latest_result: null}
   api.get.mockImplementation(async (url: string) => {
     let data: unknown
     if (url === DEVICE_URL) data = clone(device)
-    else if (url === APPS_URL) data = clone(installedApps)
+    else if (url === OPERATIONS_URL) data = {active: operation && !operation.terminal ? [clone(operation)] : [], items: operation ? [clone(operation)] : [], next_cursor: ''}
+    else if (url === APPS_URL) return {data: {data: clone(installedApps), meta: {captured_at: device.ios.installed_apps_timestamp, revision: inventoryRevision}}}
     else if (url === SCREEN_TIME_URL) data = clone(screenTime)
     else if (url.includes('/dns-stats')) data = {total: 0, blocked: 0, top_domains: []}
     else if (url.includes('/dns-logs') || url.endsWith('/user-switches')) data = {items: [], next_cursor: null}
     else if (url.includes('/students/')) data = {name: 'Ada', surname: 'Student'}
     else data = {}
-    return {data: {data}}
+    return {data: {data, meta: {server_time: new Date().toISOString()}}}
   })
-  api.post.mockResolvedValue({data: {data: {delivery: 'pending_reconciliation'}}})
+  api.post.mockImplementation(async () => {
+    operation ??= {protocol_version: 1, operation_id: OP_ID, kind: 'ios_inventory', device_id: 'device-1', version: 1, state: 'waiting_for_device', terminal: false, evidence: 'none', accepted_at: new Date().toISOString(), updated_at: new Date().toISOString(), expires_at: null}
+    return {data: {data: {delivery: 'pending_reconciliation'}, meta: {operation: {operation_id: OP_ID}, server_time: new Date().toISOString()}}}
+  })
 })
 
 afterEach(() => {
@@ -113,7 +126,7 @@ async function render(): Promise<VueWrapper> {
     },
   }})
   wrappers.push(wrapper)
-  await settle(300)
+  await settle(600)
   return wrapper
 }
 
@@ -139,20 +152,21 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
 
     expect(iosAppsGets()).toBe(1)
     expect(refreshPosts()).toBe(1)
+    expect(api.get.mock.calls.filter(([url]) => url === DEVICE_URL)).toHaveLength(1)
     expect(wrapper.text()).toContain('Old Cached App')
     expect(wrapper.text()).toContain('Refreshing…')
     expect(wrapper.text()).toContain('Showing last known inventory while the device refreshes.')
     expect(appsRefreshDisabled(wrapper)).toBe(true)
 
-    const deviceGetsAfterOpen = deviceStatusGets()
-    await settle(3000)
-    expect(deviceStatusGets()).toBe(deviceGetsAfterOpen + 1)
+    const deviceGetsAfterOpen = operationStatusGets()
+    await settle(5300)
+    expect(operationStatusGets()).toBe(deviceGetsAfterOpen + 1)
     expect(iosAppsGets()).toBe(1)
     expect(wrapper.text()).toContain('Refreshing…')
     expect(appsRefreshDisabled(wrapper)).toBe(true)
 
-    await settle(3000)
-    expect(deviceStatusGets()).toBe(deviceGetsAfterOpen + 2)
+    await settle(5300)
+    expect(operationStatusGets()).toBe(deviceGetsAfterOpen + 2)
     expect(iosAppsGets()).toBe(1)
     expect(wrapper.text()).toContain('Old Cached App')
     expect(wrapper.text()).toContain('Refreshing…')
@@ -164,18 +178,18 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
 
     expect(refreshPosts()).toBe(0)
     expect(iosAppsGets()).toBe(0)
-    expect(api.get).toHaveBeenCalledWith(SCREEN_TIME_URL)
+    expect(api.get).toHaveBeenCalledWith(SCREEN_TIME_URL, {signal: expect.any(AbortSignal)})
     expect(wrapper.text()).toContain('Screen Time')
   })
 
-  it('replaces the visible list and stops polling when a newer timestamp arrives', async () => {
+  it('downloads a committed revision once and stops fast status polling', async () => {
     const wrapper = await render()
     expect(wrapper.text()).toContain('Old Cached App')
 
     markFreshSnapshot('2026-09-19T12:01:00Z', [
       {bundle_id: 'com.vidi.new', name: 'New Fresh App', version: '2.0', captured_at: '2026-09-19T12:01:00Z'},
     ])
-    await settle(3000)
+    await settle(5300)
 
     expect(iosAppsGets()).toBe(2)
     expect(wrapper.text()).toContain('New Fresh App')
@@ -185,9 +199,9 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
     expect(wrapper.text()).toContain('Received')
     expect(appsRefreshDisabled(wrapper)).toBe(false)
 
-    const deviceGetsAfterSwap = deviceStatusGets()
-    await settle(3000)
-    expect(deviceStatusGets()).toBe(deviceGetsAfterSwap)
+    const deviceGetsAfterSwap = operationStatusGets()
+    await settle(5300)
+    expect(operationStatusGets()).toBe(deviceGetsAfterSwap)
   })
 
   it('recognizes the first snapshot when there is no baseline timestamp', async () => {
@@ -199,7 +213,7 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
     markFreshSnapshot('2026-09-19T19:30:15Z', [
       {bundle_id: 'com.vidi.first', name: 'First Inventory', version: '1.0', captured_at: '2026-09-19T19:30:15Z'},
     ])
-    await settle(3000)
+    await settle(5300)
 
     expect(iosAppsGets()).toBe(2)
     expect(wrapper.text()).toContain('First Inventory')
@@ -219,7 +233,7 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
     expect(appsRefreshDisabled(wrapper)).toBe(true)
 
     markFreshSnapshot('2026-09-19T19:30:15Z')
-    await settle(3000)
+    await settle(5300)
 
     expect(wrapper.text()).toContain('The device reported an empty visible-app list.')
     expect(wrapper.text()).not.toContain('Refreshing…')
@@ -233,7 +247,7 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
     expect(wrapper.text()).toContain('Showing last known inventory while the device refreshes.')
 
     markFreshSnapshot('2026-09-19T12:01:00Z')
-    await settle(3000)
+    await settle(5300)
 
     expect(iosAppsGets()).toBe(2)
     expect(wrapper.text()).not.toContain('Old Cached App')
@@ -242,12 +256,12 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
     expect(wrapper.text()).not.toContain('Showing last known inventory while the device refreshes.')
     expect(appsRefreshDisabled(wrapper)).toBe(false)
 
-    const deviceGetsAfterSwap = deviceStatusGets()
-    await settle(3000)
-    expect(deviceStatusGets()).toBe(deviceGetsAfterSwap)
+    const deviceGetsAfterSwap = operationStatusGets()
+    await settle(5300)
+    expect(operationStatusGets()).toBe(deviceGetsAfterSwap)
   })
 
-  it('ends the refreshing state when the fresh inventory reload fails after a newer timestamp', async () => {
+  it('retains cached inventory and retries a failed committed-revision download without another scan', async () => {
     const wrapper = await render()
     const original = api.get.getMockImplementation()!
     api.get.mockImplementation((url: string) => url === APPS_URL
@@ -255,17 +269,18 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
       : original(url))
 
     markFreshSnapshot('2026-09-19T12:01:00Z')
-    await settle(3000)
+    await settle(5300)
 
     expect(iosAppsGets()).toBe(2)
     expect(wrapper.text()).toContain('Old Cached App')
     expect(wrapper.text()).not.toContain('Refreshing…')
     expect(appsRefreshDisabled(wrapper)).toBe(false)
-    expect(toast.add).toHaveBeenCalledWith('Failed to load installed apps.')
+    expect(wrapper.text()).toContain('Failed to load installed apps.')
+    expect(refreshPosts()).toBe(1)
 
-    const deviceGetsAfterSwap = deviceStatusGets()
-    await settle(3000)
-    expect(deviceStatusGets()).toBe(deviceGetsAfterSwap)
+    const deviceGetsAfterSwap = operationStatusGets()
+    await settle(5300)
+    expect(operationStatusGets()).toBe(deviceGetsAfterSwap)
   })
 
   it('shows the local refreshing state while the server keeps reporting apps_state success', async () => {
@@ -273,7 +288,7 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
     expect(device.ios.apps_state).toBe('success')
     expect(wrapper.text()).toContain('Old Cached App')
 
-    await settle(3000)
+    await settle(5300)
     expect(device.ios.apps_state).toBe('success')
 
     expect(wrapper.text()).toContain('Refreshing…')
@@ -296,9 +311,9 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
     expect(appsRefreshDisabled(wrapper)).toBe(false)
     expect(toast.add).not.toHaveBeenCalled()
 
-    const deviceGetsAfterOpen = deviceStatusGets()
-    await settle(3000)
-    expect(deviceStatusGets()).toBe(deviceGetsAfterOpen)
+    const deviceGetsAfterOpen = operationStatusGets()
+    await settle(5300)
+    expect(operationStatusGets()).toBe(deviceGetsAfterOpen)
   })
 
   it('ends the manual refresh state with the existing error toast when the POST fails', async () => {
@@ -323,19 +338,19 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
   it('keeps cached apps and retries on schedule when one status poll fails', async () => {
     const wrapper = await render()
     const original = api.get.getMockImplementation()!
-    api.get.mockImplementation((url: string) => url === DEVICE_URL
+    api.get.mockImplementation((url: string) => url === OPERATIONS_URL
       ? Promise.reject(new Error('offline'))
       : original(url))
 
-    const deviceGetsAfterOpen = deviceStatusGets()
-    await settle(3000)
-    expect(deviceStatusGets()).toBe(deviceGetsAfterOpen + 1)
+    const deviceGetsAfterOpen = operationStatusGets()
+    await settle(5300)
+    expect(operationStatusGets()).toBe(deviceGetsAfterOpen + 1)
     expect(wrapper.text()).toContain('Old Cached App')
     expect(wrapper.text()).toContain('Refreshing…')
     expect(appsRefreshDisabled(wrapper)).toBe(true)
 
-    await settle(3000)
-    expect(deviceStatusGets()).toBe(deviceGetsAfterOpen + 2)
+    await settle(5300)
+    expect(operationStatusGets()).toBe(deviceGetsAfterOpen + 2)
     expect(wrapper.text()).toContain('Old Cached App')
     expect(wrapper.text()).toContain('Refreshing…')
     expect(refreshPosts()).toBe(1)
@@ -343,16 +358,16 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
 
   it('stops polling after the 60 second window without touching cached apps or the command', async () => {
     const wrapper = await render()
-    const deviceGetsAfterOpen = deviceStatusGets()
+    const deviceGetsAfterOpen = operationStatusGets()
 
     await settle(60000)
-    const checks = deviceStatusGets() - deviceGetsAfterOpen
+    const checks = operationStatusGets() - deviceGetsAfterOpen
     expect(checks).toBeGreaterThan(0)
     expect(checks).toBeLessThanOrEqual(20)
 
-    const deviceGetsAtTimeout = deviceStatusGets()
-    await settle(3000)
-    expect(deviceStatusGets()).toBe(deviceGetsAtTimeout)
+    const deviceGetsAtTimeout = operationStatusGets()
+    await settle(5300)
+    expect(operationStatusGets()).toBe(deviceGetsAtTimeout)
     expect(iosAppsGets()).toBe(1)
     expect(refreshPosts()).toBe(1)
     expect(wrapper.text()).toContain('Old Cached App')
@@ -378,55 +393,56 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
     expect(wrapper.text()).toContain('Refreshing…')
     expect(appsRefreshDisabled(wrapper)).toBe(true)
 
-    const deviceGetsAfterClick = deviceStatusGets()
-    await settle(3000)
-    expect(deviceStatusGets()).toBe(deviceGetsAfterClick + 1)
+    await settle(300)
+    const deviceGetsAfterClick = operationStatusGets()
+    await settle(5300)
+    expect(operationStatusGets()).toBe(deviceGetsAfterClick + 1)
     expect(wrapper.text()).toContain('Refreshing…')
     expect(appsRefreshDisabled(wrapper)).toBe(true)
 
     markFreshSnapshot('2026-09-19T13:00:00Z', [
       {bundle_id: 'com.vidi.manual', name: 'Manual Refresh App', version: '3.0', captured_at: '2026-09-19T13:00:00Z'},
     ])
-    await settle(3000)
+    await settle(5300)
 
     expect(iosAppsGets()).toBe(2)
     expect(wrapper.text()).toContain('Manual Refresh App')
     expect(wrapper.text()).not.toContain('Refreshing…')
     expect(appsRefreshDisabled(wrapper)).toBe(false)
 
-    const deviceGetsAfterSwap = deviceStatusGets()
-    await settle(3000)
-    expect(deviceStatusGets()).toBe(deviceGetsAfterSwap)
+    const deviceGetsAfterSwap = operationStatusGets()
+    await settle(5300)
+    expect(operationStatusGets()).toBe(deviceGetsAfterSwap)
   })
 
   it('ignores a delayed status response that resolves after unmount', async () => {
     const wrapper = await render()
     let resolvePoll: ((value: unknown) => void) | null = null
     const original = api.get.getMockImplementation()!
-    api.get.mockImplementation((url: string) => url === DEVICE_URL
+    api.get.mockImplementation((url: string) => url === OPERATIONS_URL
       ? new Promise(resolve => { resolvePoll = resolve })
       : original(url))
 
-    await settle(3000)
+    await settle(5300)
     expect(resolvePoll).not.toBeNull()
 
     dispose(wrapper)
     device.ios.installed_apps_timestamp = '2026-09-19T19:30:15Z'
-    resolvePoll!({data: {data: clone(device)}})
+    resolvePoll!({data: {data: {active: [], items: [], next_cursor: ''}, meta: {server_time: new Date().toISOString()}}})
     await settle()
 
     expect(iosAppsGets()).toBe(1)
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('clears the Android ScreenTime poll and relative clock on unmount', async () => {
+  it('observes Android work through compact operations and clears timers on unmount', async () => {
     device = androidDevice()
     screenTime = {pending_request: {id: 'request-1', status: 'pending', expires_at: '2026-09-19T13:00:00Z', requested_at: '2026-09-19T12:00:00Z'}, snapshot: null, latest_result: null}
     const wrapper = await render()
 
     expect(screenTimeGets()).toBe(1)
-    await settle(3000)
-    expect(screenTimeGets()).toBe(2)
+    await settle(5300)
+    expect(screenTimeGets()).toBe(1) // pending status does not repeatedly download the snapshot
 
     dispose(wrapper)
     const readsAtUnmount = screenTimeGets()
@@ -434,4 +450,31 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
     expect(screenTimeGets()).toBe(readsAtUnmount)
     expect(vi.getTimerCount()).toBe(0)
   })
+})
+
+it('reload resolves an ambiguous inventory acceptance without another POST', async () => {
+  const storage = `vidi-operation:${JSON.stringify(currentResourceKey('ios_inventory', 'device-1'))}`
+  sessionStorage.setItem(storage, JSON.stringify({client_request_id: '11111111-1111-4111-8111-111111111111'}))
+  operation = {protocol_version: 1, operation_id: OP_ID, kind: 'ios_inventory', device_id: 'device-1', version: 1, state: 'waiting_for_device', terminal: false, evidence: 'none', accepted_at: new Date().toISOString(), updated_at: new Date().toISOString(), expires_at: null}
+  const original = api.get.getMockImplementation()!
+  api.get.mockImplementation((url: string, options?: any) => url === '/teacher/operations/lookup'
+    ? Promise.resolve({data: {data: {confirmed: true, operation: clone(operation)}, meta: {server_time: new Date().toISOString()}}}) : original(url, options))
+  const wrapper = await render()
+  expect(refreshPosts()).toBe(0)
+  markFreshSnapshot('2026-09-22T12:00:00Z', [])
+  await settle(5500)
+  expect(wrapper.text()).not.toContain('Old Cached App')
+  expect(iosAppsGets()).toBe(2)
+})
+
+it('a missing receipt after reload remains unconfirmed and never silently resubmits', async () => {
+  sessionStorage.setItem(`vidi-operation:${JSON.stringify(currentResourceKey('ios_inventory', 'device-1'))}`, JSON.stringify({client_request_id: '11111111-1111-4111-8111-111111111111'}))
+  const original = api.get.getMockImplementation()!
+  api.get.mockImplementation((url: string, options?: any) => url === '/teacher/operations/lookup'
+    ? Promise.resolve({data: {data: {confirmed: false}}}) : original(url, options))
+  const wrapper = await render()
+  await settle(65000)
+  expect(refreshPosts()).toBe(0)
+  expect(wrapper.text()).toContain('Old Cached App')
+  expect(wrapper.text()).toContain(en.device_operations.observation_ended)
 })

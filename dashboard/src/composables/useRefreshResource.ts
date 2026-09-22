@@ -1,4 +1,4 @@
-import {onScopeDispose, readonly, ref, shallowRef, type Ref} from 'vue'
+import {computed, onScopeDispose, readonly, ref, shallowRef, watch, type Ref} from 'vue'
 
 export interface ResourceKey {
   actor: string
@@ -13,6 +13,9 @@ export interface RefreshOptions<T> {
   pending?: (snapshot: T) => boolean
   passiveMs?: number
   coalesceMs?: number
+  recoverWhen?: () => boolean
+  observationMs?: (snapshot: T) => number
+  observationIDs?: (snapshot: T) => string[]
 }
 interface Resource<T> {
   snapshot: Ref<T | null>
@@ -20,7 +23,9 @@ interface Resource<T> {
   stale: Ref<boolean>
   loading: Ref<boolean>
   observing: Ref<boolean>
+  settled: Ref<number>
   refresh: () => void
+  readNow: (manual?: boolean) => Promise<void>
   fenceRead: () => void
   observe: (durationMs: number) => void
   stopObservation: () => void
@@ -34,6 +39,7 @@ const now = () => performance.now()
 let ownership = 0
 export function invalidateRefreshScope() {
   ownership++
+  if (typeof sessionStorage !== 'undefined') for (const key of Object.keys(sessionStorage)) if (key.startsWith('vidi-operation:')) sessionStorage.removeItem(key)
   for (const resource of resources.values()) resource.invalidate()
   resources.clear()
 }
@@ -60,12 +66,30 @@ export function useRefreshResource<T>(key: ResourceKey, options: RefreshOptions<
   onScopeDispose(resource.release)
   return resource
 }
+/** Rebind a mounted consumer without retaining a previous target's data/work. */
+export function useScopedRefreshResource<T>(key: () => ResourceKey, options: (key: ResourceKey) => RefreshOptions<T>) {
+  const current = shallowRef(acquireRefreshResource(key(), options(key())))
+  watch(key, next => {
+    current.value.release()
+    current.value = acquireRefreshResource(next, options(next))
+  }, {deep: true, flush: 'sync'})
+  onScopeDispose(() => current.value.release())
+  return {
+    snapshot: computed(() => current.value.snapshot.value), error: computed(() => current.value.error.value),
+    stale: computed(() => current.value.stale.value), loading: computed(() => current.value.loading.value),
+    observing: computed(() => current.value.observing.value), settled: computed(() => current.value.settled.value),
+    refresh: () => current.value.refresh(), fenceRead: () => current.value.fenceRead(),
+    readNow: (manual = false) => current.value.readNow(manual), observe: (ms: number) => current.value.observe(ms),
+    stopObservation: () => current.value.stopObservation(),
+  }
+}
 function createResource<T>(options: RefreshOptions<T>, remove: () => void): Resource<T> {
   const snapshot = shallowRef<T | null>(null)
   const error = shallowRef<unknown>(null)
   const stale = ref(true)
   const loading = ref(false)
   const observing = ref(false)
+  const settled = ref(0)
   let consumers = 1
   let disposed = false
   let unauthorized = false
@@ -75,18 +99,21 @@ function createResource<T>(options: RefreshOptions<T>, remove: () => void): Reso
   let readRevision = 0
   let deadline = 0
   let observed = false
+  let observationIDs = new Set<string>()
   let retry = 0
   // Four retries, at 5/10/20/30 seconds, also cover a failed first read.
   // This budget belongs to reads; it never accepts or prolongs device work.
   let recoveryDeadline = 0
   let notBefore = 0
+  let retryAfterUntil = 0
+  let inFlight: Promise<void> | null = null
   let controller: AbortController | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
   let scheduledFor = 0
   let expiry: ReturnType<typeof setTimeout> | undefined
   const delays = [5000, 10000, 20000, 30000]
   function recovering() {
-    return error.value !== null && retry <= delays.length && now() < recoveryDeadline &&
+    return (options.recoverWhen?.() ?? true) && error.value !== null && retry <= delays.length && now() < recoveryDeadline &&
       (!observed || now() < deadline)
   }
   function stopObservation() {
@@ -113,7 +140,7 @@ function createResource<T>(options: RefreshOptions<T>, remove: () => void): Reso
       timer = undefined; expire()
       if (!dirty && error.value !== null && !recovering()) return
       if (!dirty && !recovering() && !observing.value && !options.passiveMs) return
-      void read()
+      void readNow()
     }, Math.max(delay, notBefore - now()))
   }
   function refresh() {
@@ -122,6 +149,15 @@ function createResource<T>(options: RefreshOptions<T>, remove: () => void): Reso
     if (hidden()) return
     if (loading.value) { trailing = true; return }
     schedule(options.coalesceMs ?? 300)
+  }
+  async function readNow(manual = false) {
+    if (manual) notBefore = retryAfterUntil
+    if (inFlight) return inFlight
+    clearTimeout(timer); timer = undefined
+    if (notBefore > now()) { dirty = true; schedule(notBefore - now()); return }
+    const promise = read()
+    inFlight = promise
+    try { await promise } finally { if (inFlight === promise) inFlight = null }
   }
   async function read() {
     if (disposed || unauthorized || hidden()) { dirty = true; return }
@@ -133,10 +169,17 @@ function createResource<T>(options: RefreshOptions<T>, remove: () => void): Reso
     try {
       const value = await options.read(controller.signal)
       if (disposed || generation !== epoch || revision !== readRevision) return
-      snapshot.value = value; error.value = null; stale.value = false; retry = 0; notBefore = 0; recoveryDeadline = 0
+      snapshot.value = value; error.value = null; stale.value = false; retry = 0; notBefore = 0; retryAfterUntil = 0; recoveryDeadline = 0
       if (options.pending) {
+        const nextIDs = options.observationIDs?.(value)
+        const newOperation = nextIDs?.some(id => !observationIDs.has(id)) ?? false
+        if (nextIDs) observationIDs = new Set(nextIDs)
         if (!options.pending(value)) stopObservation()
-        else if (!observed) { observed = true; deadline = now() + 60_000; observing.value = true; armExpiry() }
+        else {
+          const budget = Math.max(0, Math.min(60_000, options.observationMs?.(value) ?? 60_000))
+          if (!observed || newOperation) {observed = true; deadline = now() + budget; observing.value = budget > 0; armExpiry()}
+          else if (observing.value && options.observationMs) {deadline = Math.min(deadline, now() + budget); expire(); armExpiry()}
+        }
       }
     } catch (cause) {
       if (disposed || generation !== epoch || revision !== readRevision) return
@@ -149,16 +192,16 @@ function createResource<T>(options: RefreshOptions<T>, remove: () => void): Reso
       let delay = delays[Math.min(retry++, delays.length - 1)]!
       const raw = response?.headers?.['retry-after']
       const seconds = Number(raw)
-      if (raw !== undefined && Number.isFinite(seconds) && seconds >= 0) delay = Math.max(delay, Math.min(seconds * 1000, 86400000))
+      if (raw !== undefined && Number.isFinite(seconds) && seconds >= 0) { retryAfterUntil = now() + Math.min(seconds * 1000, 86400000); delay = Math.max(delay, retryAfterUntil - now()) }
       // HTTP-date Retry-After uses the authenticated response Date as its anchor.
       else if (typeof raw === 'string' && typeof response?.headers?.date === 'string') {
         const delta = Date.parse(raw) - Date.parse(response.headers.date)
-        if (Number.isFinite(delta) && delta >= 0) delay = Math.max(delay, Math.min(delta, 86400000))
+        if (Number.isFinite(delta) && delta >= 0) { retryAfterUntil = now() + Math.min(delta, 86400000); delay = Math.max(delay, retryAfterUntil - now()) }
       }
       notBefore = now() + delay
     } finally {
       if (!disposed && generation === epoch) {
-        loading.value = false; controller = null; expire()
+        loading.value = false; controller = null; settled.value++; expire()
         if (trailing || dirty) refresh()
         else if (error.value !== null) {
           if (recovering() && notBefore < recoveryDeadline && (!observed || notBefore < deadline)) schedule(notBefore - now())
@@ -184,5 +227,23 @@ function createResource<T>(options: RefreshOptions<T>, remove: () => void): Reso
     snapshot.value = null; error.value = null; loading.value = false; observing.value = false
     remove()
   }
-  return {snapshot: readonly(snapshot) as Ref<T | null>, error: readonly(error), stale: readonly(stale), loading: readonly(loading), observing: readonly(observing), refresh, fenceRead() { readRevision++; refresh() }, observe, stopObservation, dispose, invalidate() { consumers = 1; dispose() }, retain() { consumers++ }}
+  return {snapshot: readonly(snapshot) as Ref<T | null>, error: readonly(error), stale: readonly(stale), loading: readonly(loading), observing: readonly(observing), settled: readonly(settled), refresh, readNow, fenceRead() { readRevision++; refresh() }, observe, stopObservation, dispose, invalidate() { consumers = 1; dispose() }, retain() { consumers++ }}
+}
+
+/** A consumer's observation budget does not extend when another panel starts work. */
+export function useObservationWindow() {
+  const active = ref(false)
+  let deadline = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+  function stop() { active.value = false; clearTimeout(timer); timer = undefined }
+  function check() {
+    clearTimeout(timer)
+    if (!active.value) return
+    if (now() >= deadline) { stop(); return }
+    if (!hidden()) timer = setTimeout(check, Math.max(1, deadline - now()))
+  }
+  function start(durationMs: number) { deadline = now() + durationMs; active.value = true; check() }
+  document.addEventListener('visibilitychange', check)
+  onScopeDispose(() => {stop(); document.removeEventListener('visibilitychange', check)})
+  return {active: readonly(active), start, stop}
 }

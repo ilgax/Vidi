@@ -109,7 +109,7 @@ describe('overview screen time', () => {
     await render()
     expect(api.get).toHaveBeenCalledWith(SUMMARY_URL, expect.objectContaining({params: {window: 'today'}}))
     expect(api.get.mock.calls.every(call => call[0] === SUMMARY_URL)).toBe(true)
-    expect(api.post).toHaveBeenCalledExactlyOnceWith('/teacher/overview/usage-refresh', undefined, {timeout: 15_000})
+    expect(api.post).toHaveBeenCalledExactlyOnceWith('/teacher/overview/usage-refresh', undefined, {timeout: 15_000, headers: {'Idempotency-Key': expect.any(String)}})
     const urls = [...api.get.mock.calls, ...api.post.mock.calls].map(call => String(call[0]))
     expect(urls.some(url => url.includes('media'))).toBe(false)
     expect(urls.some(url => url.includes('/teacher/devices'))).toBe(false)
@@ -141,6 +141,7 @@ describe('overview screen time', () => {
     api.get.mockReturnValue(second.promise)
     first.resolve(aggregate())
     await flushPromises()
+    await vi.advanceTimersByTimeAsync(300)
     expect(summaryCalls()).toBe(3)
     handler()
     await vi.advanceTimersByTimeAsync(300)
@@ -377,7 +378,7 @@ describe('overview screen time', () => {
     expect(wrapper.text()).toContain('Some devices could not be loaded.')
     const afterMalformed = summaryCalls()
     api.get.mockResolvedValue(aggregate({pending_requests: 1}))
-    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.advanceTimersByTimeAsync(10_000)
     expect(summaryCalls()).toBeGreaterThan(afterMalformed)
   })
 
@@ -1083,4 +1084,16 @@ it('expires observation while the final aggregate GET remains unresolved', async
   await flushPromises()
   expect(wrapper.text()).not.toContain('Refreshing…')
   expect(api.post).toHaveBeenCalledTimes(1)
+})
+it('recovers lost collection acceptance by receipt without resubmitting work', async () => {
+  api.post.mockRejectedValue(new Error('lost response'))
+  api.get.mockImplementation(async (url: string) => url === '/teacher/operations/lookup'
+    ? {data: {data: {confirmed: true, kind: 'overview_collection', acceptance: {requested: 2, pending: 2, failed: 0}}}}
+    : aggregate({pending_requests: 0}))
+  const wrapper = await render()
+  await vi.advanceTimersByTimeAsync(600)
+  expect(wrapper.find('.collection-warning').exists()).toBe(false)
+  expect(api.post).toHaveBeenCalledTimes(1)
+  const key = api.post.mock.calls[0]![2].headers['Idempotency-Key']
+  expect(api.get).toHaveBeenCalledWith('/teacher/operations/lookup', {params: {client_request_id: key}, timeout: 15_000})
 })
