@@ -50,6 +50,7 @@ export const useAuthStore = defineStore('auth', () => {
     token.value = nextToken
     if (nextToken) localStorage.setItem('token', nextToken)
     else localStorage.removeItem('token')
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('vidi:media-asset-context'))
   }
 
   function startImpersonating(target: User): void {
@@ -57,6 +58,7 @@ export const useAuthStore = defineStore('auth', () => {
     impersonateUser.value = target
     localStorage.setItem('impersonate_id', target.id)
     localStorage.setItem('impersonate_user', JSON.stringify(target))
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('vidi:media-asset-context'))
     if (token.value) useWsStore().connect(token.value)
   }
 
@@ -64,6 +66,7 @@ export const useAuthStore = defineStore('auth', () => {
     impersonateUser.value = null
     localStorage.removeItem('impersonate_id')
     localStorage.removeItem('impersonate_user')
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('vidi:media-asset-context'))
     if (token.value) useWsStore().connect(token.value)
   }
 

@@ -3,8 +3,9 @@ package com.vidi.android.worker
 /**
  * Provider-agnostic metadata normalization for Android MediaSession metadata.
  *
- * Only title/subtitle/creator/duration are retained. Album, artwork, artwork
- * URIs and bitmaps are deliberately never read, persisted, or uploaded.
+ * Title/subtitle/creator/duration and normalized artwork hashes are retained.
+ * Artwork is processed separately by MediaArtworkProcessor; album names and
+ * source URIs are never persisted or uploaded.
  */
 object MediaMetadataPolicy {
     fun normalizeText(

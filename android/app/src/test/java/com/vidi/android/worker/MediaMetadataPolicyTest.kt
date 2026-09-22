@@ -215,9 +215,11 @@ class MediaMetadataPolicyTest {
     )
 
     private fun MediaActivityBody.albumOrArtworkFieldIfAny(): Any? {
-        // The wire model deliberately has no album/artwork fields.
+        // Only normalized hash references may cross the activity JSON boundary.
         val names = MediaActivityBody::class.java.declaredFields.map { it.name }
-        assertTrue(names.none { it.contains("album") || it.contains("artwork") || it.contains("thumbnail") })
+        assertTrue(names.contains("artwork_sha256"))
+        assertTrue(names.contains("app_icon_sha256"))
+        assertTrue(names.none { it.contains("album") || it.contains("uri") || it.contains("bytes") || it.contains("bitmap") })
         return null
     }
 

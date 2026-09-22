@@ -13,7 +13,10 @@
       <p class="mt-0.5 text-lg font-semibold text-slate-900 dark:text-white">{{ fmtPlayed(summary.total_playing_ms) }}</p>
       <ul v-if="summary.apps.length" class="mt-1.5 space-y-0.5">
         <li v-for="app in summary.apps" :key="app.package_name" class="flex items-center justify-between gap-3 text-xs">
-          <span class="truncate text-slate-600 dark:text-slate-300">{{ app.app_name || app.package_name }}</span>
+          <span class="flex min-w-0 items-center gap-1.5 text-slate-600 dark:text-slate-300">
+            <MediaActivityImage :device-id="app.icon_device_id" :app-icon-sha256="app.app_icon_sha256" small />
+            <span class="truncate">{{ app.app_name || app.package_name }}</span>
+          </span>
           <span class="shrink-0 font-medium text-slate-800 dark:text-slate-200">{{ fmtPlayed(app.playing_ms) }}</span>
         </li>
       </ul>
@@ -34,13 +37,7 @@
 
       <ul v-if="activities.length" class="divide-y divide-slate-100 dark:divide-slate-800">
         <li v-for="activity in visibleActivities" :key="activity.id" class="media-entry flex gap-3 py-3 first:pt-0 last:pb-0">
-          <span class="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-200 text-slate-500 dark:border-slate-700 dark:text-slate-400" aria-hidden="true">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" d="M9 18V6l10-2v12" />
-              <circle cx="6.5" cy="18" r="2.5" stroke-width="1.6" />
-              <circle cx="16.5" cy="16" r="2.5" stroke-width="1.6" />
-            </svg>
-          </span>
+          <MediaActivityImage :device-id="activity.device_id" :artwork-sha256="activity.artwork_sha256" :app-icon-sha256="activity.app_icon_sha256" />
           <div class="min-w-0 flex-1">
             <p class="truncate text-xs text-slate-500 dark:text-slate-400" :title="formatAbsolute(activity.last_ended_at)">
               {{ $t('media_activity.entry_range', { range: rangeLabel(activity), app: activity.app_name || activity.package_name }) }}
@@ -74,6 +71,7 @@
 import {computed, onMounted, ref, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import api from '../api'
+import MediaActivityImage from './MediaActivityImage.vue'
 import {formatDeviceDate, formatDeviceDateTime, formatDeviceTime} from '../deviceDetailFormatting'
 import {
   mediaActivityBelongsToScope,
