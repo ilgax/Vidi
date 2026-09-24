@@ -123,7 +123,16 @@ test.describe('real Core operations behind the rendered production policy', () =
       for (const descriptor of deviceSet) {
         if (['dns_log', 'browsing_activity', 'device_health', 'operation_updated'].includes(descriptor.topic)) expect(descriptor.scope).toEqual({device: fixture.device})
       }
-      await expect.poll(() => requests().filter(r => r.method === 'GET' && r.path === appsPath).length).toBe(1)
+      try {
+        await expect.poll(() => requests().filter(r => r.method === 'GET' && r.path === appsPath).length).toBe(1)
+      } catch (error) {
+        console.log('Inventory read state:', {
+          visible: await page.evaluate(() => !document.hidden),
+          statuses: await page.getByRole('status').allTextContents(),
+          appReads: requests().filter(r => r.path === appsPath).map(r => r.method),
+        })
+        throw error
+      }
       const beforeCompletion = requests().filter(r => r.method === 'GET' && r.path === `/api/teacher/devices/${fixture.device}`).length
       // One compact fallback is observed while the OS result is pending.
       await expect.poll(() => requests().filter(r => r.method === 'GET' && r.path === operationPath).length, {timeout: 12_000}).toBeGreaterThanOrEqual(2)

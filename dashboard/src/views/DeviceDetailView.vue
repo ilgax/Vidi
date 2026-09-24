@@ -473,6 +473,9 @@ async function loadApps() {
   if (!device.value || disposed) return
   appsLoading.value = true
   appsError.value = false
+  // The installed inventory is independent of the app policy catalog. A
+  // catalog read failure must not prevent iOS inventory from loading.
+  const inventory = device.value.platform === 'ios' ? loadIOSApps() : null
   try {
     const r = await api.get('/teacher/app-blocking', {
       params: {
@@ -482,7 +485,7 @@ async function loadApps() {
       },
     })
     if (!disposed) catalog.value = r.data.data.apps ?? []
-    if (device.value.platform === 'ios') await loadIOSApps()
+    await inventory
     appsLoaded = true
   } catch {
     if (!disposed) appsError.value = true
