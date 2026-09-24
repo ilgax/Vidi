@@ -47,7 +47,7 @@ func ReconcileDNSBackendIncidents(ctx context.Context) error {
 	}
 	failed := map[uuid.UUID]evidence{}
 	for id, e := range all {
-		if !e.ended && e.fresh && !IsDevMode(id) && e.health.DNSProtection == "degraded" && e.health.DNSProtectionDegradedReason == "http_5xx" && e.health.DNSProtectionDegradedDurationMS != nil && *e.health.DNSProtectionDegradedDurationMS >= 120000 {
+		if !e.ended && e.fresh && !IsDevMode(ctx, id) && e.health.DNSProtection == "degraded" && e.health.DNSProtectionDegradedReason == "http_5xx" && e.health.DNSProtectionDegradedDurationMS != nil && *e.health.DNSProtectionDegradedDurationMS >= 120000 {
 			active, err := isStudentInActiveHours(ctx, e.student)
 			if err != nil {
 				return err

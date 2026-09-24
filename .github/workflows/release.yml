@@ -23,9 +23,10 @@ env:
   PRODUCTION_VIDI_URL: ${{ vars.PRODUCTION_VIDI_URL }}
   PRODUCTION_PANEL_URL: ${{ vars.PRODUCTION_PANEL_URL }}
   PRODUCTION_MDM_URL: ${{ vars.PRODUCTION_MDM_URL }}
-  # Android release builds target the canonical Vidi origin, never the
-  # alternate personalized panel hostname.
+  # Android API traffic targets the canonical Vidi origin. Credential Manager
+  # separately needs the passkey RP origin for the Digital Asset Links statement.
   VIDI_API_BASE_URL: ${{ vars.PRODUCTION_VIDI_URL }}
+  VIDI_PASSKEY_ORIGIN: ${{ vars.PRODUCTION_PANEL_URL }}
 
 # Set repository variable CI_RUNNER_MODE=github to use GitHub-hosted ubuntu-latest.
 # Unset or any other value preserves the existing self-hosted Vidi runner labels.

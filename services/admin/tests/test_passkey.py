@@ -13,13 +13,16 @@ from sqlalchemy.dialects import postgresql
 from app.routers.passkey import (
     _CHALLENGE_TTL,
     DeletePasskeyBody,
+    _android_app_origins,
     _AuthCompleteBody,
+    _DevTransactionComplete,
     _get_rp_params,
     _pop_challenge,
     _RegisterCompleteRequest,
     _store_challenge,
     auth_complete,
     delete_credentials,
+    devportal_complete,
 )
 
 
@@ -122,6 +125,33 @@ class TestGetRpParams:
         monkeypatch.setattr(settings, "RP_ORIGIN", "https://vidi.example.com")
 
         assert _get_rp_params() == ("vidi.example.com", "https://vidi.example.com")
+
+
+def test_android_app_origin_uses_signing_certificate_hash(monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "ANDROID_RELEASE_CERT_SHA256", "00:" * 31 + "00")
+
+    origins = _android_app_origins()
+
+    assert len(origins) == 1
+    assert origins[0].startswith("android:apk-key-hash:")
+    assert origins[0] == "android:apk-key-hash:" + ("A" * 43)
+
+
+@pytest.mark.asyncio
+async def test_devportal_passkey_only_verifies_dev_role(monkeypatch):
+    monkeypatch.setattr("app.routers.passkey.settings.INTERNAL_API_KEY", "internal-test")
+    request = MagicMock()
+    request.headers = {"X-Internal-Key": "internal-test"}
+    user = MagicMock(id=uuid.uuid4())
+    body = _DevTransactionComplete(transaction_id="a" * 43, credential={})
+    with (patch("app.routers.passkey._android_app_origins", return_value=["android:apk-key-hash:test"]),
+          patch("app.routers.passkey._verify_authentication", AsyncMock(return_value=user)) as verify):
+        response = await devportal_complete(request, body, AsyncMock())
+    assert response.data == {"actor_id": str(user.id)}
+    assert verify.call_args.kwargs["allowed_roles"] == ("dev",)
+    assert verify.call_args.kwargs["challenge_key"] == "portal:" + "a" * 43
 
 
 def test_registration_request_accepts_browser_camel_case_fields():

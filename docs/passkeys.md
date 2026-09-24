@@ -116,6 +116,22 @@ The RP identity continues to come only from trusted deployment configuration in
 `services/admin/app/routers/passkey.py`; request `Host`/`Origin` headers never
 select it.
 
+## Android developer portal
+
+The hidden Android developer portal can use the same discoverable WebAuthn
+credentials as the dashboard. The app uses Android Credential Manager with
+`preferImmediatelyAvailableCredentials=false`, so an explicit user action may
+select a local passkey, a synced passkey, a roaming USB/NFC security key, or a
+hybrid credential provider. Developers can explicitly configure the legacy ring
+pattern alone or alongside the passkey factor in either order.
+
+Android developer authentication uses Core-owned ordered factor transactions,
+with passkeys required by default. Admin verifies the existing credential against
+the configured production app origin; Core issues a scoped, opaque portal
+capability only after every required factor completes. Remote controls use a
+separate short browser passkey elevation. See [Developer controls](developer-controls.md)
+for factor policies, desired/actual state, app association and migration behavior.
+
 ## Deployment and rollback
 
 1. Run the normal production database backup and migration process.

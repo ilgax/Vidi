@@ -291,16 +291,31 @@ class AndroidPackagingContractTest {
         assertFalse(diagnostic.contains("delay(2000); finish()"))
         assertTrue(diagnostic.contains("PatternScreen"))
         assertTrue(diagnostic.contains("DevPortalPatternPolicy.serialize"))
-        assertTrue(diagnostic.contains("DeviceIdDisplayPolicy.compact"))
-        assertTrue(diagnostic.contains("LaunchedEffect(isPromptReady)"))
-        assertTrue(diagnostic.contains("verifyDevPortalPassphrase"))
         assertFalse(diagnostic.contains("PinScreen"))
-        assertTrue(api.contains("data class DevPortalPassphraseRequest(val passphrase: String)"))
-        assertTrue(api.contains("data class DevPortalAuthRequest(val challenge: String, val pattern: String)"))
         assertFalse(api.contains("val passphrase: String, val pin: String"))
         assertFalse(fallback.any { it.startsWith("diagnostic_") })
         assertFalse(english.any { it.startsWith("diagnostic_") })
         assertFalse(turkish.any { it.startsWith("diagnostic_") })
+    }
+
+    @Test
+    fun androidDevPortalUsesCredentialManagerPasskeys() {
+        val manifest = appFile("src/main/AndroidManifest.xml").readText()
+        val gradle = appFile("build.gradle.kts").readText()
+        val diagnostic = appFile("src/main/java/com/vidi/android/ui/DiagnosticActivity.kt").readText()
+        val api = appFile("src/main/java/com/vidi/android/data/api/VidiApi.kt").readText()
+
+        assertTrue(manifest.contains("android:name=\"asset_statements\""))
+        assertTrue(gradle.contains("androidx.credentials:credentials:1.3.0"))
+        assertTrue(gradle.contains("VIDI_PASSKEY_ORIGIN"))
+        val factors = appFile("src/main/java/com/vidi/android/ui/DevAuthFactors.kt").readText()
+        assertTrue(factors.contains("CredentialManager.create(activity).getCredential"))
+        assertTrue(factors.contains("GetPublicKeyCredentialOption"))
+        assertTrue(factors.contains("preferImmediatelyAvailableCredentials = false"))
+        assertTrue(diagnostic.contains("DevAuthOrchestrator.current"))
+        assertTrue(api.contains("/api/mdm/devportal/transactions"))
+        assertTrue(api.contains("X-Dev-Portal-Session"))
+        assertFalse(api.contains("/api/auth/passkey/devportal/complete"))
     }
 
     @Test

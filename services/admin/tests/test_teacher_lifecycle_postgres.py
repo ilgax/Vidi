@@ -106,6 +106,11 @@ async def lifecycle_db(monkeypatch):
             ).read_text(encoding="utf-8")
         )
         await connection.execute((core / "blackbox.sql").read_text(encoding="utf-8"))
+        # Core's monitoring decisions share the persistent developer state.
+        # Include its real schema and revocation trigger in transfer/purge drills.
+        await connection.execute(
+            (ROOT / "admin/alembic/versions/62c0e91a4d73_developer_controls.sql").read_text(encoding="utf-8")
+        )
         invalidate = AsyncMock()
         monkeypatch.setattr(
             "app.routers.teacher_students._invalidate_core_device_cache", invalidate

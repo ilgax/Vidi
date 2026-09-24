@@ -63,7 +63,7 @@ func reconcileSystemIncidents(ctx context.Context) error {
 
 func applySystemMDMFailures(ctx context.Context, all []mdmIncidentEvidence) error {
 	type evidence = mdmIncidentEvidence
-	groups := aggregateMDMFailures(all)
+	groups := aggregateMDMFailures(ctx, all)
 	// Include open roots with no current failures so recovery is observed.
 	roots, err := dbForContext(ctx).Query(ctx, `SELECT details->>'request_type' FROM incidents WHERE type='mdm_pipeline_failure' AND resolved_at IS NULL`)
 	if err != nil {
@@ -133,10 +133,10 @@ func applySystemMDMFailures(ctx context.Context, all []mdmIncidentEvidence) erro
 }
 
 // Each purpose contributes evidence, but each device contributes one membership.
-func aggregateMDMFailures(all []mdmIncidentEvidence) map[string]map[uuid.UUID]mdmIncidentEvidence {
+func aggregateMDMFailures(ctx context.Context, all []mdmIncidentEvidence) map[string]map[uuid.UUID]mdmIncidentEvidence {
 	groups := map[string]map[uuid.UUID]mdmIncidentEvidence{}
 	for _, e := range all {
-		if e.state != CommandStateFailed || IsDevMode(e.device) {
+		if e.state != CommandStateFailed || IsDevMode(ctx, e.device) {
 			continue
 		}
 		if groups[e.request] == nil {

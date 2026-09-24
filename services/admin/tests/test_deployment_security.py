@@ -284,7 +284,8 @@ def test_webauthn_rp_identity_is_deployment_config_only():
     ).read_text(encoding="utf-8")
 
     assert "def _get_rp_params() -> tuple[str, str]:" in source
-    assert "request.headers" not in source
+    rp_function = source.split("def _get_rp_params()", 1)[1].split("\ndef ", 1)[0]
+    assert "request.headers" not in rp_function
     rp_params = source.split("def _get_rp_params()", 1)[1].split("\n    return ", 1)[1]
     assert rp_params.split("\n", 1)[0] == "settings.RP_ID, settings.RP_ORIGIN"
 
@@ -617,9 +618,12 @@ def test_proxy_routes_monitored_doh_and_waits_for_dns():
 
 def test_proxy_routes_dev_portal_to_core():
     proxy = render_proxy()
-    for route in ("/api/mdm/devportal/passphrase", "/api/mdm/devportal/auth"):
-        block = proxy.split(f"location = {route}", 1)[1].split("}", 1)[0]
-        assert "proxy_pass http://core:8002" in block
+    block = proxy.split("location /api/mdm/devportal/ {", 1)[1].split("}", 1)[0]
+    assert "proxy_pass http://core:8002" in block
+    internal = proxy.split("location ^~ /api/auth/passkey/internal/ {", 1)[1].split("}", 1)[0]
+    assert "return 404" in internal
+    policy = proxy.split("location /api/teacher/dev-controls/ {", 1)[1].split("}", 1)[0]
+    assert "proxy_pass http://core:8002" in policy
 
 
 def test_proxy_routes_android_play_apis_to_core_before_generic_admin_api():
@@ -751,7 +755,7 @@ def test_proxy_routes_teacher_apis_to_their_owning_services():
         "location ~ ^/api/teacher/(devices|operations|overview|blocks|app-blocking|access-requests|categories|incidents|system-incidents|alerts|maintenance|relay|android-update-policy)(?:/|$)",
         1,
     )[1].split("}", 1)[0]
-    admin_routes = proxy.split("location /api/teacher", 1)[1].split("}", 1)[0]
+    admin_routes = proxy.split("location /api/teacher {", 1)[1].split("}", 1)[0]
     lock_image = proxy.split("location = /api/teacher/lock-image", 1)[1].split("}", 1)[
         0
     ]

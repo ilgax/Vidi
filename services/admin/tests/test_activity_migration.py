@@ -15,9 +15,10 @@ def test_activity_follows_both_artwork_and_operations_with_one_unique_head():
     config = Config(str(ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == [HEAD]
+    assert len(scripts.get_heads()) == 1
     assert scripts.get_revision(HEAD).down_revision == "9a5b2c3d4e60"
     history = [r.revision for r in scripts.walk_revisions()]
+    assert HEAD in history
     assert len(history) == len(set(history))
     for parent in ("7f2a9c1e6b84", "d5e6f7a8b9c0", "c4d5e6f7a8b9"):
         assert parent in history

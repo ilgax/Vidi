@@ -5,29 +5,7 @@ import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
 import kotlinx.serialization.Serializable
-
-@Serializable
-data class DevModeRequest(val dev_mode: Boolean, val proof: String? = null)
-
-@Serializable
-data class DevPortalPassphraseRequest(val passphrase: String)
-
-@Serializable
-data class DevPortalPassphraseResponse(
-    val authorized: Boolean,
-    val challenge: String,
-    val expires_in_seconds: Int,
-)
-
-@Serializable
-data class DevPortalAuthRequest(val challenge: String, val pattern: String)
-
-@Serializable
-data class DevPortalAuthResponse(
-    val authorized: Boolean,
-    val proof: String,
-    val expires_in_seconds: Int,
-)
+import kotlinx.serialization.json.JsonElement
 
 interface VidiApi {
     @POST("/api/mdm/app-access")
@@ -71,16 +49,26 @@ interface VidiApi {
         @Body body: okhttp3.RequestBody,
     ): Response<Unit>
 
-    @POST("/api/mdm/checkin/devmode")
-    suspend fun setDevMode(@Body body: DevModeRequest): Response<Unit>
+    @POST("/api/mdm/devportal/transactions")
+    suspend fun beginDevAuth(): Response<DataResponse<DevAuthTransaction>>
 
-    @POST("/api/mdm/devportal/passphrase")
-    suspend fun verifyDevPortalPassphrase(
-        @Body body: DevPortalPassphraseRequest,
-    ): Response<DataResponse<DevPortalPassphraseResponse>>
+    @POST("/api/mdm/devportal/transactions/{transaction}/factors/{factor}/begin")
+    suspend fun beginDevFactor(@retrofit2.http.Path("transaction") transaction: String, @retrofit2.http.Path("factor") factor: String): Response<DataResponse<DevPasskeyOptions>>
 
-    @POST("/api/mdm/devportal/auth")
-    suspend fun devPortalAuth(@Body body: DevPortalAuthRequest): Response<DataResponse<DevPortalAuthResponse>>
+    @POST("/api/mdm/devportal/transactions/{transaction}/factors/{factor}")
+    suspend fun completeDevFactor(@retrofit2.http.Path("transaction") transaction: String, @retrofit2.http.Path("factor") factor: String, @Body input: DevFactorInput): Response<DataResponse<DevAuthTransaction>>
+
+    @POST("/api/mdm/devportal/close")
+    suspend fun closeDevPortal(@retrofit2.http.Header("X-Dev-Portal-Session") session: String): Response<Unit>
+
+    @GET("/api/mdm/devportal/state")
+    suspend fun getDevState(@retrofit2.http.Header("X-Device-ID") device: String): Response<DataResponse<DevState>>
+
+    @retrofit2.http.PATCH("/api/mdm/devportal/state")
+    suspend fun mutateDevState(@retrofit2.http.Header("X-Device-ID") device: String, @retrofit2.http.Header("X-Dev-Portal-Session") session: String, @Body input: DevStateMutation): Response<DataResponse<DevState>>
+
+    @POST("/api/mdm/devportal/state")
+    suspend fun reportDevState(@retrofit2.http.Header("X-Device-ID") device: String, @Body input: DevStateReport): Response<DataResponse<DevState>>
 
     @POST("/api/mdm/integrity/challenge")
     suspend fun getIntegrityChallenge(): Response<DataResponse<IntegrityChallengeResponse>>

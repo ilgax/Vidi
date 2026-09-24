@@ -206,10 +206,8 @@ func TestEnroll_ReactivatesRemovedDeviceInPlace(t *testing.T) {
 	})
 
 	deviceToStudentCache.Store(oldDeviceID, dnsDeviceIdentity{studentID: studentID})
-	SetDevMode(oldDeviceID, true)
 	t.Cleanup(func() {
 		deviceToStudentCache.Delete(oldDeviceID)
-		SetDevMode(oldDeviceID, false)
 	})
 	rec := httptest.NewRecorder()
 	HandleEnroll(rec, enrollmentRequest())
@@ -236,7 +234,7 @@ func TestEnroll_ReactivatesRemovedDeviceInPlace(t *testing.T) {
 	returnedDeviceID, err := security.VerifyDeviceToken(response.Data.ID, "test-secret", "")
 	assert.NoError(t, err)
 	assert.Equal(t, oldDeviceID, returnedDeviceID)
-	assert.False(t, IsDevMode(oldDeviceID))
+	assert.False(t, IsDevMode(context.Background(), oldDeviceID))
 	_, cached := deviceToStudentCache.Load(oldDeviceID)
 	assert.False(t, cached)
 }

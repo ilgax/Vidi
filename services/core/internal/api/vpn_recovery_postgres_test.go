@@ -325,8 +325,7 @@ func TestVPNResilienceIncidentsPostgresAuthorizedStop(t *testing.T) {
 	if err := reconcileVPNIncidents(f.ctx, f.device, f.student, health, now); err != nil {
 		t.Fatal(err)
 	}
-	SetDevMode(f.device, true)
-	t.Cleanup(func() { SetDevMode(f.device, false) })
+	f.enableDevMode(t)
 	health.MonitoringExpected = false
 	if err := reconcileVPNIncidents(f.ctx, f.device, f.student, health, now.Add(time.Second)); err != nil {
 		t.Fatal(err)

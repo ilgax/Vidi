@@ -59,7 +59,7 @@ func TestTeacherDeviceListEnrichesIOSWithOwnershipLease(t *testing.T) {
 	_, err := f.pool.Exec(f.ctx, `ALTER TABLE devices
  ADD model text, ADD last_checkin timestamptz, ADD last_dns_at timestamptz,
  ADD last_ip text, ADD last_asn text, ADD last_ip_type text,
- ADD grace_period_mins int DEFAULT 20, ADD dev_portal_blocked boolean DEFAULT false,
+ ADD grace_period_mins int DEFAULT 20,
  ADD push_token text, ADD locked_until timestamptz, ADD lock_message text, ADD lock_image_url text,
  ADD lock_revision bigint DEFAULT 0, ADD enrolled_at timestamptz DEFAULT now(),
  ADD integrity_state text, ADD integrity_verdict_json jsonb, ADD integrity_last_attempted_at timestamptz,

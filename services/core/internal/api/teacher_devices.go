@@ -320,11 +320,8 @@ func HandleTeacherUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// If the dev portal is now blocked, revoke any active dev mode so monitoring
-	// resumes immediately.
-	if body.DevPortalBlocked != nil && *body.DevPortalBlocked {
-		SetDevMode(deviceID, false)
-	}
+	// The device gate's database trigger revokes sessions and resets desired
+	// developer settings in the same transaction as the block update.
 
 	row := db.Pool.QueryRow(r.Context(),
 		`SELECT `+deviceCols+` FROM devices d WHERE d.id = $1`, deviceID)
@@ -409,7 +406,6 @@ func HandleTeacherPurgeDevice(w http.ResponseWriter, r *http.Request) {
 			actorID.String(), actorRole, "device_purge", "device", deviceID.String(),
 		)
 		deviceToStudentCache.Delete(deviceID)
-		SetDevMode(deviceID, false)
 		writeJSON(w, http.StatusOK, map[string]string{"purged": deviceID.String()})
 	}
 }

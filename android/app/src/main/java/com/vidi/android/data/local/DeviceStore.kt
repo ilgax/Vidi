@@ -143,6 +143,7 @@ class DeviceStore internal constructor(
         val LOCK_IMAGE_URL = stringPreferencesKey("lock_image_url")
         val LOCK_MESSAGE = stringPreferencesKey("lock_message")
         val LOCK_REVISION = longPreferencesKey("lock_revision")
+        val DEV_SETTINGS_REVISION = androidx.datastore.preferences.core.longPreferencesKey("dev_settings_revision")
         val DEV_MODE = booleanPreferencesKey("dev_mode")
         val DEV_PORTAL_BLOCKED = booleanPreferencesKey("dev_portal_blocked")
         val BYPASS_BLOCKING = booleanPreferencesKey("bypass_blocking")
@@ -200,6 +201,13 @@ class DeviceStore internal constructor(
 
     suspend fun saveDeviceData(deviceId: String, generation: String?) {
         dataStore.edit { prefs ->
+            if (prefs[DEVICE_ID] != deviceId) {
+                prefs.remove(DEV_SETTINGS_REVISION)
+                prefs[DEV_MODE] = false
+                prefs[BYPASS_BLOCKING] = false
+                prefs[STEALTH_MODE] = false
+                prefs.remove(HIDDEN_SCREEN_TIME_PACKAGES)
+            }
             prefs[DEVICE_ID] = deviceId
             // The server is the sole source of the enrollment instance
             // identifier. Never invent one locally.
@@ -318,6 +326,29 @@ class DeviceStore internal constructor(
             ),
             allowEqualRevision = true,
         )
+    }
+
+    val devSettingsRevisionFlow: Flow<Long> = dataStore.data.map { it[DEV_SETTINGS_REVISION] ?: 0L }
+
+    suspend fun readDevSettings(): com.vidi.android.data.api.DevSettings {
+        val prefs = dataStore.data.first()
+        return com.vidi.android.data.api.DevSettings(
+            prefs[DEV_MODE] ?: false, prefs[BYPASS_BLOCKING] ?: false,
+            prefs[STEALTH_MODE] ?: false,
+            ScreenTimeCompletionLedger.decode(prefs[HIDDEN_SCREEN_TIME_PACKAGES]).distinct().sorted(),
+        )
+    }
+
+    suspend fun applyDevSettings(revision: Long, settings: com.vidi.android.data.api.DevSettings, expectedDevice: String? = null) {
+        dataStore.edit { prefs ->
+            require(expectedDevice == null || prefs[DEVICE_ID] == expectedDevice)
+            require(revision > 0 && revision >= (prefs[DEV_SETTINGS_REVISION] ?: 0L))
+            prefs[DEV_MODE] = settings.dev_mode
+            prefs[BYPASS_BLOCKING] = settings.bypass_blocking
+            prefs[STEALTH_MODE] = settings.stealth_mode
+            prefs[HIDDEN_SCREEN_TIME_PACKAGES] = ScreenTimeCompletionLedger.encode(settings.hidden_packages.distinct().sorted())
+            prefs[DEV_SETTINGS_REVISION] = revision
+        }
     }
 
     suspend fun saveDevMode(enabled: Boolean) {

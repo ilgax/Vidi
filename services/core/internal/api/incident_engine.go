@@ -123,7 +123,7 @@ func ObserveIncident(ctx context.Context, o IncidentObservation) (uuid.UUID, err
 	if retiringVPN || retiringHost {
 		c.Stability = 0 // An authorized monitoring end does not establish healthy recovery.
 	}
-	if o.DeviceID != nil && IsDevMode(*o.DeviceID) && !retiringCompliance && o.Type != "app_access_request" {
+	if o.DeviceID != nil && IsDevMode(ctx, *o.DeviceID) && !retiringCompliance && o.Type != "app_access_request" {
 		return uuid.Nil, nil
 	}
 	if on, err := IsMaintenanceMode(ctx); err != nil {

@@ -132,6 +132,11 @@ func (m *MockDB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row 
 	if m.QueryRowFunc != nil {
 		return m.QueryRowFunc(ctx, sql, args...)
 	}
+	// Older scripted fixtures have no developer desired-state row. Keep that
+	// explicit default separate from their ordered domain query responses.
+	if strings.Contains(sql, "FROM dev_device_state") {
+		return &MockRow{ScanFunc: func(...any) error { return pgx.ErrNoRows }}
+	}
 	if len(m.queryRowScanFns) > 0 && m.queryRowNext < len(m.queryRowScanFns) {
 		fn := m.queryRowScanFns[m.queryRowNext]
 		m.queryRowNext++

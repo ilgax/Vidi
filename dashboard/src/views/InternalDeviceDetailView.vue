@@ -111,6 +111,7 @@
         <OverflowMenu :label="$t('refinement.actions_for', { name: deviceTitle })" :items="[{ id: 'delete', label: $t('device_detail.purge.button'), destructive: true, disabled: purging }]" @select="purgeDevice" />
       </section>
 
+      <RemoteDevControls v-if="isDev && device.platform === 'android' && device.enrollment_status !== 'removed'" :key="device.id" :device-id="device.id" :blocked="!!device.dev_portal_blocked" />
       <!-- Dev-only: dev portal access control -->
       <section
         v-if="isDev && device.platform === 'android'"
@@ -668,6 +669,7 @@
 </template>
 
 <script setup lang="ts">
+import RemoteDevControls from '../components/RemoteDevControls.vue'
 import IOSRelayPanel from '../components/IOSRelayPanel.vue'
 import OverflowMenu from '../components/OverflowMenu.vue'
 import IncidentSummary from '../components/IncidentSummary.vue'
