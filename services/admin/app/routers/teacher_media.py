@@ -28,6 +28,7 @@ from app.schemas.media_activity import (
     MediaActivitySummary,
     MediaAppTotal,
 )
+from app.services.activity import ActivityScope, authorize_scope, scope_predicates
 from app.services.media_activity import app_totals, clip_interval, clips_for_activity
 
 router = APIRouter(prefix="/api/teacher", tags=["teacher-media"])
@@ -96,6 +97,7 @@ async def list_media_activities(
     session: Annotated[AsyncSession, Depends(get_session)],
     device_id: Annotated[uuid.UUID | None, Query()] = None,
     student_id: Annotated[uuid.UUID | None, Query()] = None,
+    group_id: Annotated[uuid.UUID | None, Query()] = None,
     since: Annotated[datetime | None, Query()] = None,
     until: Annotated[datetime | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
@@ -114,6 +116,10 @@ async def list_media_activities(
             await _get_owned_device(device_id, teacher, session)
         if student_id is not None:
             await _get_owned_student(student_id, teacher, session)
+
+    scope = ActivityScope(device_id, student_id, group_id)
+    if group_id is not None:
+        await authorize_scope(session, teacher, scope)
 
     interval_in_range = exists().where(
         MediaActivityInterval.media_activity_id == MediaActivity.id,
@@ -143,6 +149,7 @@ async def list_media_activities(
     if student_id is not None:
         query = query.where(User.id == student_id)
 
+    query = query.where(*scope_predicates(teacher, scope))
     activities = (await session.execute(query.limit(limit))).scalars().all()
 
     clips: dict[uuid.UUID, list[tuple[datetime, datetime]]] = {}
@@ -201,6 +208,7 @@ async def list_media_activities(
     if student_id is not None:
         summary_query = summary_query.where(User.id == student_id)
 
+    summary_query = summary_query.where(*scope_predicates(teacher, scope))
     summary_rows = (await session.execute(summary_query)).all()
     clipped_rows: list[tuple[str, str, datetime, datetime]] = []
     icons: dict[str, tuple[datetime, uuid.UUID, str]] = {}

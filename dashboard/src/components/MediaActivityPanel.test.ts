@@ -66,7 +66,7 @@ function render(props: Record<string, unknown> = {}) {
       until: '2026-09-20T23:59:59Z',
       ...props,
     },
-    global: {plugins: [createI18n({legacy: false, locale: 'en', messages: {en}})]},
+    global: {plugins: [createI18n({legacy: false, locale: 'en', messages: {en}})], stubs: {RouterLink: {props: ['to'], template: '<a :href="to"><slot /></a>'}}},
   })
   wrappers.push(wrapper)
   return wrapper
@@ -185,7 +185,7 @@ describe('media activity panel', () => {
   })
 })
 
-it('renders summary application icons separately from timeline artwork', async () => {
+it.each(['student', 'global'])('renders artwork and summary icons in %s Activity', async scope => {
   const artwork = 'a'.repeat(64)
   const icon = 'b'.repeat(64)
   const page = mediaPage()
@@ -195,11 +195,16 @@ it('renders summary application icons separately from timeline artwork', async (
     : {status: 200, data: new Blob(['image'], {type: 'image/png'})}))
   URL.createObjectURL = vi.fn().mockReturnValueOnce('blob:app-icon').mockReturnValueOnce('blob:artwork')
   URL.revokeObjectURL = vi.fn()
-  const wrapper = render()
+  const wrapper = render(scope === 'global' ? {globalScope: true, studentId: undefined, deviceIds: [], groupId: 'group-1', deviceNames: {'device-1': 'Ada’s tablet'}} : {})
   await flushPromises()
   expect(wrapper.findAll('img')).toHaveLength(2)
   expect(wrapper.findAll('img')[0]!.classes()).toContain('object-contain')
   expect(wrapper.findAll('img')[1]!.classes()).toContain('object-cover')
   expect(api.get).toHaveBeenCalledWith(`/teacher/media-assets/device-1/${icon}`, expect.objectContaining({responseType: 'blob'}))
   expect(wrapper.text()).toContain('4m 12s')
+  expect(api.get).toHaveBeenCalledWith(`/teacher/media-assets/device-1/${artwork}`, expect.objectContaining({responseType: 'blob'}))
+  if (scope === 'global') {
+    expect(wrapper.get('a[href="/devices/device-1"]').text()).toBe('Ada’s tablet')
+    expect(api.get).toHaveBeenCalledWith('/teacher/media-activities', expect.objectContaining({params: expect.objectContaining({group_id: 'group-1'})}))
+  }
 })

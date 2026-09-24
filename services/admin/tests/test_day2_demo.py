@@ -266,7 +266,7 @@ def test_day45_dns_labels_and_status_badges_are_human_readable_and_spaced():
         assert all(value.strip() for value in categories["modes"].values())
 
     views = _root() / "dashboard" / "src" / "views"
-    for view_name in ("HomeView.vue", "StudentDetailView.vue", "DeviceDetailView.vue"):
+    for view_name in ("HomeView.vue", "InternalDeviceDetailView.vue"):
         source = (views / view_name).read_text(encoding="utf-8")
         assert "block_categories?.length" in source
         assert re.search(r'class="[^"]*\bitems-center\b[^"]*\bgap-2\b[^"]*"', source)
@@ -285,7 +285,7 @@ def test_device_breadcrumb_is_localized_in_every_supported_locale():
         _root() / "dashboard" / "src" / "views" / "DeviceDetailView.vue"
     ).read_text(encoding="utf-8")
     assert "{{ studentName }}" in device_view
-    assert "[student.name, student.surname]" in device_view
+    assert "[student.data.data.name, student.data.data.surname]" in device_view
     assert "sRes.data.data.email" not in device_view
 
 

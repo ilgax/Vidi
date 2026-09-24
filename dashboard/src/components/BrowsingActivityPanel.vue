@@ -99,6 +99,9 @@ import {
 
 const props = withDefaults(defineProps<{
   deviceId?: string
+  globalScope?: boolean
+  groupId?: string
+  deviceNames?: Record<string, string>
   studentId?: string
   deviceIds?: readonly string[]
   since?: string
@@ -121,7 +124,7 @@ const loadError = ref(false)
 const loadMoreError = ref(false)
 const expanded = ref(false)
 const isDev = computed(() => auth.effectiveRole === 'dev')
-const hasScope = computed(() => Boolean(props.deviceId || props.studentId))
+const hasScope = computed(() => Boolean(props.globalScope || props.deviceId || props.studentId))
 const visibleActivities = computed(() => expanded.value ? activities.value : activities.value.slice(0, 8))
 const shouldShowControls = computed(() => activities.value.length > 8 || nextCursor.value !== null || expanded.value)
 const relativeLabels = computed<RelativeTimeLabels>(() => ({
@@ -148,7 +151,7 @@ let scopeGeneration = 0
 let pageController: AbortController | undefined
 
 function inScope(activity: BrowsingActivity): boolean {
-  return browsingActivityBelongsToScope(activity, {
+  return (props.globalScope && !props.deviceId) || browsingActivityBelongsToScope(activity, {
     deviceId: props.deviceId,
     deviceIds: props.deviceIds,
   })
@@ -167,10 +170,10 @@ function bindResource() {
   wsStore.off('browsing_activity', handleWsBrowsingActivity)
   activities.value = []; nextCursor.value = null; loadError.value = false; loadingMore.value = false
   if (!hasScope.value) { loading.value = false; return }
-  const scope = {deviceId: props.deviceId, studentId: props.studentId, since: props.since, until: props.until}
-  const descriptor = props.deviceId ? {device: props.deviceId} : {student: props.studentId!}
+  const scope = {deviceId: props.deviceId, studentId: props.studentId, groupId: props.groupId, since: props.since, until: props.until}
+  const descriptor = props.deviceId ? {device: props.deviceId} : props.studentId ? {student: props.studentId} : {authorized: true as const}
   wsStore.on('browsing_activity', handleWsBrowsingActivity, descriptor)
-  resource = acquireRefreshResource(currentResourceKey('browsing-activities', JSON.stringify(descriptor), JSON.stringify([props.since, props.until])), {
+  resource = acquireRefreshResource(currentResourceKey('browsing-activities', JSON.stringify(descriptor), JSON.stringify([props.groupId, props.since, props.until])), {
     async read(signal) { return fetchPage(scope, null, signal) },
   })
   loading.value = true
@@ -184,8 +187,8 @@ function bindResource() {
   stopLoading = watch(resource.loading, value => { loading.value = value && activities.value.length === 0 })
   stopError = watch(resource.error, value => { loadError.value = Boolean(value) })
 }
-async function fetchPage(scope: {deviceId?: string; studentId?: string; since?: string; until?: string}, before: string | null, signal: AbortSignal): Promise<BrowsingActivityPage> {
-  const response = await api.get('/teacher/browsing-activities', {params: browsingActivityRequestParams({...scope, before}), signal})
+async function fetchPage(scope: {deviceId?: string; studentId?: string; groupId?: string; since?: string; until?: string}, before: string | null, signal: AbortSignal): Promise<BrowsingActivityPage> {
+  const response = await api.get('/teacher/browsing-activities', {params: {...browsingActivityRequestParams({...scope, before}), group_id: scope.groupId}, signal})
   const value = response.data?.data
   if (!value || !Array.isArray(value.items) || value.items.some((item: unknown) => !normalizeBrowsingActivity(item)) || (value.next_cursor !== null && typeof value.next_cursor !== 'string')) throw new Error('Invalid browsing activity page')
   return scopedPage(normalizeBrowsingActivityPage(value))
@@ -200,7 +203,7 @@ async function loadMore(): Promise<void> {
   loadingMore.value = true
   loadMoreError.value = false
   try {
-    const page = await fetchPage({deviceId: props.deviceId, studentId: props.studentId, since: props.since, until: props.until}, nextCursor.value, pageController.signal)
+    const page = await fetchPage({deviceId: props.deviceId, studentId: props.studentId, groupId: props.groupId, since: props.since, until: props.until}, nextCursor.value, pageController.signal)
     if (generation !== scopeGeneration) return
     activities.value = mergeBrowsingActivities(activities.value, page.items)
     nextCursor.value = page.next_cursor
@@ -212,6 +215,7 @@ async function loadMore(): Promise<void> {
 }
 
 function handleWsBrowsingActivity(data: unknown): void {
+  if (props.globalScope) { void refreshNewest(); return }
   const activity = normalizeBrowsingActivity(data)
   if (!activity || !inScope(activity)) return
   activities.value = upsertBrowsingActivity(activities.value, activity)
@@ -231,7 +235,7 @@ function browserLabel(activity: BrowsingActivity): string {
 
 wsStore.on('reconcile', refreshNewest)
 wsStore.on('resync_required', refreshNewest)
-watch(() => [props.deviceId, props.studentId, props.since, props.until], bindResource, {immediate: true})
+watch(() => [props.deviceId, props.studentId, props.groupId, props.globalScope, props.since, props.until], bindResource, {immediate: true})
 
 onMounted(() => {
   relativeClock = setInterval(() => {

@@ -94,6 +94,7 @@ func summarizeOverviewScreenTime(
 	totalStudents int,
 	eligibleDevices int,
 	pendingRequests int,
+	rangeDays ...int,
 ) overviewScreenTimeSummary {
 	days := 30
 	switch window {
@@ -101,6 +102,9 @@ func summarizeOverviewScreenTime(
 		days = 1
 	case "7d":
 		days = 7
+	}
+	if len(rangeDays) > 0 {
+		days = rangeDays[0]
 	}
 	today := overviewScreenTimeDayNumber(now, location)
 
@@ -217,7 +221,17 @@ func HandleTeacherOverviewScreenTime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := r.Context()
+	scope, scopeErr := parseActivityScope(r)
+	if scopeErr != nil {
+		http.Error(w, scopeErr.Error(), http.StatusBadRequest)
+		return
+	}
+	start, rangeEnd, err := activityScreenRange(r, start, now)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	ctx := withActivityScope(r.Context(), scope)
 	pool := dbForContext(ctx)
 	totalStudents, err := countOverviewScreenTimeRoster(ctx, pool, t)
 	if err != nil {
@@ -240,12 +254,18 @@ func HandleTeacherOverviewScreenTime(w http.ResponseWriter, r *http.Request) {
 		overviewScreenTimeUnavailable(w, "pending read failed", err)
 		return
 	}
-	observations, err := readOverviewScreenTimeObservations(ctx, pool, deviceIDs, studentByDevice, start, now)
+	observations, err := readOverviewScreenTimeObservations(ctx, pool, deviceIDs, studentByDevice, start, rangeEnd)
 	if err != nil {
 		overviewScreenTimeUnavailable(w, "history read failed", err)
 		return
 	}
-	summary := summarizeOverviewScreenTime(observations, schoolLocation(), now, window, totalStudents, len(devices), pending)
+	lastDay := rangeEnd
+	if r.URL.Query().Get("until") != "" {
+		lastDay = lastDay.Add(-time.Nanosecond)
+	}
+	days := int(overviewScreenTimeDayNumber(lastDay, schoolLocation()) - overviewScreenTimeDayNumber(start, schoolLocation()) + 1)
+	summary := summarizeOverviewScreenTime(observations, schoolLocation(), lastDay, window, totalStudents, len(devices), pending, days)
+	summary.GeneratedAt = now
 	writeJSON(w, http.StatusOK, summary)
 }
 
@@ -264,6 +284,7 @@ func countOverviewScreenTimeRoster(ctx context.Context, pool sqlExecutor, t teac
 		query += ` AND is_active AND created_by = $1`
 		args = append(args, t.ID)
 	}
+	query, args = appendActivityScope(ctx, query, args, "users.id", "")
 	var count int
 	if err := pool.QueryRow(ctx, query, args...).Scan(&count); err != nil {
 		return 0, err
@@ -282,6 +303,7 @@ func readOverviewScreenTimeDevices(ctx context.Context, pool sqlExecutor, t teac
 		query += ` AND u.is_active AND u.created_by = $1`
 		args = append(args, t.ID)
 	}
+	query, args = appendActivityScope(ctx, query, args, "u.id", "d.id")
 	rows, err := pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err

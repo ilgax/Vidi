@@ -154,7 +154,7 @@ describe('alert triage', () => {
 
 describe('student and policy workflows', () => {
   async function route(path: string) {
-    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/students/:id', component: StudentDetailView }, { path: '/students', component: StudentsView }, { path: '/devices/:id', component: { template: '<div />' } }] })
+    const router = createRouter({ history: createMemoryHistory(), routes: [{path: '/activity/:section', component: {template: '<div />'}}, { path: '/students/:id', component: StudentDetailView }, { path: '/students', component: StudentsView }, { path: '/devices/:id', component: { template: '<div />' } }] })
     await router.push(path); await router.isReady(); return router
   }
   it('switches student panels through query state, preserves other query filters, and restores a direct tab link', async () => {
@@ -169,11 +169,12 @@ describe('student and policy workflows', () => {
     expect(wrapper.find('.student-device-grid').exists()).toBe(false)
     expect(wrapper.text()).toContain(en.student_detail.schedules.title)
     await router.replace('/students/student-one?tab=activity'); await flushPromises()
-    expect(wrapper.get('[aria-selected=true]').text()).toBe('Activity')
-    expect(wrapper.find('browsing-activity-panel-stub').exists()).toBe(true)
+    expect(router.currentRoute.value.path).toBe('/activity/overview')
+    expect(router.currentRoute.value.query.student_id).toBe('student-one')
     await router.replace('/students/student-one?tab=invalid'); await flushPromises()
     expect(wrapper.get('[aria-selected=true]').text()).toBe('Overview')
-    await vi.waitFor(() => expect(get).toHaveBeenCalledWith('/teacher/dns-stats', { params: { student_id: student.id, window: 'today' }, signal: expect.any(AbortSignal) }), {timeout: 1500})
+    await vi.waitFor(() => expect(get).toHaveBeenCalledWith('/teacher/students/' + student.id, {signal: expect.any(AbortSignal)}), {timeout: 1500})
+    expect(get.mock.calls.some(call => call[0] === '/teacher/dns-logs')).toBe(false)
   })
   it('requires the existing confirmation before deleting a student from overflow', async () => {
     const router = await route('/students')

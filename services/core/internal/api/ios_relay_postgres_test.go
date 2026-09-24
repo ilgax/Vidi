@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
@@ -108,13 +107,27 @@ func TestRelayPostgresReconcileRuntimeAndOwnership(t *testing.T) {
 	router.Get("/devices/{id}/network-activity", HandleRelayActivity)
 	for _, handler := range []string{"relay", "network-activity"} {
 		for _, tc := range []struct {
-			id   uuid.UUID
-			want int
-		}{{f.teacher, 200}, {f.other, 403}} {
-			request := httptest.NewRequest(http.MethodGet, "/devices/"+f.device.String()+"/"+handler, strings.NewReader("")).WithContext(context.WithValue(f.ctx, ctxTeacherKey{}, teacherCtx{ID: tc.id, Role: "teacher"}))
+			name  string
+			actor teacherCtx
+			want  int
+		}{
+			{"owner teacher", teacherCtx{ID: f.teacher, Role: "teacher"}, http.StatusForbidden},
+			{"other teacher", teacherCtx{ID: f.other, Role: "teacher"}, http.StatusForbidden},
+			{"impersonated teacher", teacherCtx{ID: f.teacher, Role: "teacher", ActorID: f.dev, ActorRole: "dev"}, http.StatusForbidden},
+			{"real developer", teacherCtx{ID: f.dev, Role: "dev", ActorID: f.dev, ActorRole: "dev"}, http.StatusOK},
+		} {
+			request := httptest.NewRequest(http.MethodGet, "/devices/"+f.device.String()+"/"+handler, strings.NewReader("")).WithContext(context.WithValue(f.ctx, ctxTeacherKey{}, tc.actor))
 			response := httptest.NewRecorder()
 			router.ServeHTTP(response, request)
-			require.Equal(t, tc.want, response.Code, response.Body.String())
+			require.Equal(t, tc.want, response.Code, tc.name+": "+response.Body.String())
+			if tc.want == http.StatusOK {
+				if handler == "relay" {
+					require.Contains(t, response.Body.String(), `"desired"`)
+					require.NotContains(t, response.Body.String(), `"classification"`)
+				} else {
+					require.Contains(t, response.Body.String(), `"buckets"`)
+				}
+			}
 		}
 	}
 }
@@ -273,7 +286,7 @@ func TestRelayPostgresRuntimeAPIs(t *testing.T) {
 	router.Put("/relay/config", HandleRelayConfig)
 	router.Get("/relay/config", HandleRelayConfig)
 	request := func(method, path, body, role string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(context.WithValue(f.ctx, ctxTeacherKey{}, teacherCtx{ID: f.dev, Role: role}))
+		r := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(context.WithValue(f.ctx, ctxTeacherKey{}, teacherCtx{ID: f.dev, Role: role, ActorID: f.dev, ActorRole: role}))
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, r)
 		return w

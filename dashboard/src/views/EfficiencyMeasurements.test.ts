@@ -11,7 +11,7 @@ import en from '../i18n/locales/en.json'
 const fixture = vi.hoisted(() => ({get: vi.fn(), post: vi.fn(), listeners: new Map<string, Set<(data?: any) => void>>(), ws: null as any}))
 vi.mock('../api', () => ({default: {get: fixture.get, post: fixture.post}}))
 vi.mock('../stores/auth', () => ({useAuthStore: () => ({effectiveRole: 'teacher', user: {id: 'teacher-fixture'}})}))
-vi.mock('vue-router', () => ({useRoute: () => ({params: {id: 'device-0'}, query: {}}), useRouter: () => ({push: vi.fn()})}))
+vi.mock('vue-router', () => ({useRoute: () => ({params: {id: 'device-0', section: 'apps'}, query: {}}), useRouter: () => ({push: vi.fn()})}))
 vi.mock('../stores/ws', async () => {
   const {reactive} = await import('vue')
   fixture.ws = reactive({status: 'connected', pendingCount: 0,
@@ -32,7 +32,7 @@ for (const count of [10, 100, 500]) it(`measures actual mounted reads and render
   vi.useFakeTimers(); vi.setSystemTime(new Date('2026-09-22T12:00:00Z')); visibility(false); fixture.listeners.clear(); sessionStorage.clear()
   let phase = 'mount', chartUpdates = 0, completion = false, accepted = false
   const requests: Array<{phase: string; method: string; url: string; bytes: number}> = []
-  const devices = Array.from({length: count}, (_, i) => ({id: `device-${i}`, student_id: `student-${i}`, platform: 'ios', name: `Tablet ${i}`, model: 'iPad', enrolled_at: '2026-01-01T00:00:00Z', last_checkin: null, last_dns_at: null, locked_until: null, protection_health: null, ios: {mdm_state: 'enrolled', profiles: [], inventory_timestamp: null, profiles_state: 'not_requested', inventory_state: 'not_requested', installed_apps_timestamp: '2026-09-21T12:00:00Z', apps_state: 'success'}}))
+  const devices = Array.from({length: count}, (_, i) => ({id: `device-${i}`, student_id: `student-${i}`, platform: 'ios', enrollment_status: 'enrolled', management_status: 'online', name: `Tablet ${i}`, model: 'iPad', enrolled_at: '2026-01-01T00:00:00Z', last_checkin: null, last_dns_at: null, locked_until: null, protection_health: null, ios: {mdm_state: 'enrolled', profiles: [], inventory_timestamp: null, profiles_state: 'not_requested', inventory_state: 'not_requested', installed_apps_timestamp: '2026-09-21T12:00:00Z', apps_state: 'success'}}))
   const students = devices.map(d => ({id: d.student_id, name: 'Fixture', surname: d.student_id}))
   const operation = () => ({protocol_version: 1, operation_id: operationID, kind: 'ios_inventory', device_id: 'device-0', version: completion ? 2 : 1, state: completion ? 'verified' : 'waiting_for_device', terminal: completion, evidence: completion ? 'committed_snapshot' : 'none', accepted_at: '2026-09-22T12:00:00Z', updated_at: new Date().toISOString(), expires_at: null, ...(completion ? {snapshot: {revision: 'inv_completed', captured_at: '2026-09-22T12:00:30Z'}} : {})})
   function response(method: string, url: string, data: unknown, extra: Record<string, unknown> = {}) {

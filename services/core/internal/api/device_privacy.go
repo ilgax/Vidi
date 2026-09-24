@@ -23,6 +23,20 @@ func scrubDeviceInternals(value any) any {
 		for _, key := range []string{"udid", "pre_device_id", "push_token", "message_id", "command_uuid", "enrollment_id"} {
 			delete(v, key)
 		}
+		// Technical reasons remain in persisted records, logs and real-dev
+		// responses. Teacher and impersonated-teacher payloads are projected.
+		for _, key := range []string{"dns_protection_degraded_reason", "dns_protection_degraded_duration_ms", "last_error_category", "last_error_message", "authentication", "revision", "policy_state", "last_authenticated_at", "command_id", "certificate_uuid", "desired_hash", "observed_hash", "repair_command_uuid", "observed_payload_uuid", "observed_payload_identifier", "desired_revision", "observed_payload_version", "last_profile_list_at", "last_dns_at", "dns_protection_probe", "ingestion_state", "integrity"} {
+			delete(v, key)
+		}
+		if recovery, ok := v["vpn_recovery"].(map[string]any); ok {
+			for _, key := range []string{"history", "interruptions", "last_result", "build_id", "retry_at_ms", "observed_at_ms", "last_established_at_ms"} {
+				delete(recovery, key)
+			}
+		}
+		if _, ok := v["mdm_state"]; ok {
+			delete(v, "profiles")
+			delete(v, "dns_last_activity")
+		}
 		// Screen-time refreshes compare this identity across HTTP and WebSocket.
 		// Keep a stable public reference while withholding the correlation UUID.
 		if raw, ok := v["request_id"].(string); ok && raw != "" {

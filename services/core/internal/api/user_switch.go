@@ -471,13 +471,18 @@ func HandleTeacherGetUserSwitches(w http.ResponseWriter, r *http.Request) {
 	lastReturn = optionalRFC3339(lastReturnValue)
 	lastReported = optionalRFC3339(lastReportedValue)
 
+	since, until, rangeErr := activityScreenRange(r, time.Now().Add(-30*24*time.Hour), time.Now())
+	if rangeErr != nil {
+		http.Error(w, rangeErr.Error(), http.StatusBadRequest)
+		return
+	}
 	rows, err := dbForContext(r.Context()).Query(r.Context(),
 		`SELECT client_event_id, background_at, returned_at, duration_ms, source
-		 FROM android_user_switch_events
-		 WHERE device_id = $1
-		   AND (returned_at IS NULL OR background_at >= now() - INTERVAL '30 days')
-		 ORDER BY background_at DESC LIMIT $2`,
-		deviceID, limit,
+         FROM android_user_switch_events WHERE device_id=$1
+         AND (($3::timestamptz IS NULL AND returned_at IS NULL) OR background_at >= COALESCE($3, now()-INTERVAL '30 days'))
+         AND ($4::timestamptz IS NULL OR background_at < $4)
+         ORDER BY background_at DESC LIMIT $2`, deviceID, limit,
+		optionalActivityRange(r.URL.Query().Get("since"), since), optionalActivityRange(r.URL.Query().Get("until"), until),
 	)
 	if err != nil {
 		http.Error(w, "internal server error", http.StatusInternalServerError)

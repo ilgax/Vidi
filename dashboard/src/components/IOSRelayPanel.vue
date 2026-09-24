@@ -1,5 +1,5 @@
 <template>
-  <section class="rounded-md border border-slate-200 bg-white p-4 space-y-4 shadow-sm dark:border-slate-800 dark:bg-slate-900" data-testid="ios-relay">
+  <section v-if="developer" class="rounded-md border border-slate-200 bg-white p-4 space-y-4 shadow-sm dark:border-slate-800 dark:bg-slate-900" data-testid="ios-relay">
     <div class="flex items-center justify-between"><h2 class="font-semibold">{{ text.title }}</h2><button class="btn-secondary text-xs" :disabled="busy" @click="load">{{ text.refresh }}</button></div>
     <p v-if="error" role="alert" class="text-sm text-amber-700 dark:text-amber-300">{{ text.error }}</p>
     <template v-if="status">
@@ -45,7 +45,7 @@ import {relayCopy, relayStateLabel, type RelayStatus, type RelayConfig, type Rel
 const props = defineProps<{deviceId: string}>()
 const {locale} = useI18n()
 const auth = useAuthStore()
-const developer = computed(() => auth.effectiveRole === 'dev')
+const developer = computed(() => auth.effectiveRole === 'dev' && !auth.impersonateUser)
 const text = computed(() => relayCopy(locale.value))
 const label = (value: string) => relayStateLabel(locale.value, value)
 const status = ref<RelayStatus | null>(null), config = ref<RelayConfig | null>(null), activity = ref<RelayActivity | null>(null)
@@ -55,6 +55,7 @@ const totals = computed(() => summary.value.totals), destinations = computed(() 
 const bytes = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`
 let generation = 0
 async function load() {
+  if (!developer.value) return
   const current = ++generation
   busy.value = true; error.value = false
   try {

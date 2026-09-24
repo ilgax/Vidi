@@ -10,6 +10,7 @@ export interface NavigationItem {
 const items: NavigationItem[] = [
   { path: '/', label: 'console.overview', icon: 'grid', group: 'workspace' },
   { path: '/alerts', label: 'nav.alerts', icon: 'bell', group: 'workspace', audience: 'teacher' },
+  { path: '/activity', label: 'activity.title', icon: 'pulse', group: 'workspace' },
   { path: '/students', label: 'nav.students', icon: 'people', group: 'workspace' },
   { path: '/tokens', label: 'nav.tokens', icon: 'enroll', group: 'workspace' },
   { path: '/blocks', label: 'nav.blocks', icon: 'shield', group: 'workspace' },
