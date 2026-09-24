@@ -16,10 +16,38 @@ import (
 )
 
 var panelReferencePattern = regexp.MustCompile(`dvc_[0-9a-f]{32}`)
+var publicSnapshotRevisionPattern = regexp.MustCompile(`^(inv|op)_[0-9a-f]{32}$`)
+
+// Inventory and operation snapshots use opaque correlation revisions to avoid
+// downloading the full app list on every status read. Retain only these public
+// tokens; other revision fields remain internal.
+func publicSnapshotRevision(value any) string {
+	revision, _ := value.(string)
+	if publicSnapshotRevisionPattern.MatchString(revision) {
+		return revision
+	}
+	return ""
+}
 
 func scrubDeviceInternals(value any) any {
 	switch v := value.(type) {
 	case map[string]any:
+		var snapshotRevision, inventoryRevision string
+		var hasInventoryRevision bool
+		if kind, _ := v["kind"].(string); (kind == "ios_inventory" || kind == "ios_status" || kind == "screen_time") && v["protocol_version"] != nil && v["operation_id"] != nil {
+			if snapshot, ok := v["snapshot"].(map[string]any); ok {
+				snapshotRevision = publicSnapshotRevision(snapshot["revision"])
+			}
+		}
+		if _, hasData := v["data"].([]any); hasData {
+			if meta, ok := v["meta"].(map[string]any); ok {
+				if _, hasCapture := meta["captured_at"]; hasCapture {
+					if raw, ok := meta["revision"].(string); ok && (raw == "" || publicSnapshotRevision(raw) != "") {
+						inventoryRevision, hasInventoryRevision = raw, true
+					}
+				}
+			}
+		}
 		for _, key := range []string{"udid", "pre_device_id", "push_token", "message_id", "command_uuid", "enrollment_id"} {
 			delete(v, key)
 		}
@@ -45,6 +73,12 @@ func scrubDeviceInternals(value any) any {
 		}
 		for key, item := range v {
 			v[key] = scrubDeviceInternals(item)
+		}
+		if snapshotRevision != "" {
+			v["snapshot"].(map[string]any)["revision"] = snapshotRevision
+		}
+		if hasInventoryRevision {
+			v["meta"].(map[string]any)["revision"] = inventoryRevision
 		}
 	case []any:
 		for n, item := range v {
