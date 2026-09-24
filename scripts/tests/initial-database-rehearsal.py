@@ -56,6 +56,19 @@ def main():
             raise RuntimeError("Could not start the isolated, preloaded Timescale image")
         created = True
         for _ in range(60):
+            # The image first starts a Unix-socket-only server to initialize
+            # TimescaleDB, then stops it and starts the final TCP server.
+            # A successful SQL query against the temporary server is not a
+            # readiness signal for the assertions below.
+            ready = subprocess.run(
+                docker + [
+                    "exec", name, "pg_isready", "--host=127.0.0.1", "--port=5432",
+                    "--username=fixture", "--dbname=initial_test",
+                ], capture_output=True, text=True, timeout=10, check=False,
+            )
+            if ready.returncode:
+                time.sleep(1)
+                continue
             try:
                 if sql("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname='timescaledb');") == "t":
                     break
