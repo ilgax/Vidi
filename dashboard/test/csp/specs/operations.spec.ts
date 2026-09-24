@@ -17,6 +17,18 @@ test.describe('real Core operations behind the rendered production policy', () =
   test.skip(!state.operations, 'run the existing harness with --operations')
   // Keep the rendered 10r/s, burst-20 policy intact between fixture journeys.
   test.beforeEach(async ({page}) => {
+    // A panel-origin request also incurs a CORS preflight at the canonical API.
+    // Space this test's background requests so the rendered 10r/s proxy policy
+    // does not reject the operation under test during the dashboard page load.
+    let nextPanelRequest = 0
+    await page.route(`${state.canonical}/api/**`, async route => {
+      if (page.url().startsWith(state.panel)) {
+        const scheduled = Math.max(Date.now(), nextPanelRequest)
+        nextPanelRequest = scheduled + 250
+        await new Promise(resolve => setTimeout(resolve, Math.max(0, scheduled - Date.now())))
+      }
+      await route.continue()
+    })
     page.on('response', async response => {
       if (!response.url().match(/\/devices\/[^/]+\/operations$/) || !response.ok()) return
       const body = await response.json().catch(() => null)
