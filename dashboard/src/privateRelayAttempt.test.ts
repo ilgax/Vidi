@@ -5,7 +5,7 @@ import {
   privateRelayAttemptStateFor,
 } from './privateRelayAttempt'
 
-const deviceSource = readFileSync(new URL('./views/DeviceDetailView.vue', import.meta.url), 'utf8')
+const deviceSource = readFileSync(new URL('./views/InternalDeviceDetailView.vue', import.meta.url), 'utf8')
 
 describe('iCloud Private Relay attempt presentation', () => {
   it('classifies no detection, a recent attempt, and an older attempt factually', () => {

@@ -16,12 +16,54 @@ import (
 )
 
 var panelReferencePattern = regexp.MustCompile(`dvc_[0-9a-f]{32}`)
+var publicSnapshotRevisionPattern = regexp.MustCompile(`^(inv|op)_[0-9a-f]{32}$`)
+
+// Inventory and operation snapshots use opaque correlation revisions to avoid
+// downloading the full app list on every status read. Retain only these public
+// tokens; other revision fields remain internal.
+func publicSnapshotRevision(value any) string {
+	revision, _ := value.(string)
+	if publicSnapshotRevisionPattern.MatchString(revision) {
+		return revision
+	}
+	return ""
+}
 
 func scrubDeviceInternals(value any) any {
 	switch v := value.(type) {
 	case map[string]any:
+		var snapshotRevision, inventoryRevision string
+		var hasInventoryRevision bool
+		if kind, _ := v["kind"].(string); (kind == "ios_inventory" || kind == "ios_status" || kind == "screen_time") && v["protocol_version"] != nil && v["operation_id"] != nil {
+			if snapshot, ok := v["snapshot"].(map[string]any); ok {
+				snapshotRevision = publicSnapshotRevision(snapshot["revision"])
+			}
+		}
+		if _, hasData := v["data"].([]any); hasData {
+			if meta, ok := v["meta"].(map[string]any); ok {
+				if _, hasCapture := meta["captured_at"]; hasCapture {
+					if raw, ok := meta["revision"].(string); ok && (raw == "" || publicSnapshotRevision(raw) != "") {
+						inventoryRevision, hasInventoryRevision = raw, true
+					}
+				}
+			}
+		}
 		for _, key := range []string{"udid", "pre_device_id", "push_token", "message_id", "command_uuid", "enrollment_id"} {
 			delete(v, key)
+		}
+		// Technical reasons remain in persisted records, logs and real-dev
+		// responses. Teacher and impersonated-teacher payloads are projected.
+		for _, key := range []string{"dns_protection_degraded_reason", "dns_protection_degraded_duration_ms", "last_error_category", "last_error_message", "authentication", "revision", "policy_state", "last_authenticated_at", "command_id", "certificate_uuid", "desired_hash", "observed_hash", "repair_command_uuid", "observed_payload_uuid", "observed_payload_identifier", "desired_revision", "observed_payload_version", "last_profile_list_at", "last_dns_at", "dns_protection_probe", "ingestion_state", "integrity"} {
+			delete(v, key)
+		}
+		if recovery, ok := v["vpn_recovery"].(map[string]any); ok {
+			for _, key := range []string{"history", "interruptions", "last_result", "build_id", "retry_at_ms", "observed_at_ms", "last_established_at_ms"} {
+				delete(recovery, key)
+			}
+		}
+		if _, ok := v["mdm_state"]; ok {
+			delete(v, "profiles")
+			delete(v, "dns_last_activity")
 		}
 		// Screen-time refreshes compare this identity across HTTP and WebSocket.
 		// Keep a stable public reference while withholding the correlation UUID.
@@ -31,6 +73,12 @@ func scrubDeviceInternals(value any) any {
 		}
 		for key, item := range v {
 			v[key] = scrubDeviceInternals(item)
+		}
+		if snapshotRevision != "" {
+			v["snapshot"].(map[string]any)["revision"] = snapshotRevision
+		}
+		if hasInventoryRevision {
+			v["meta"].(map[string]any)["revision"] = inventoryRevision
 		}
 	case []any:
 		for n, item := range v {

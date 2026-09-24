@@ -2,7 +2,7 @@ import {readFileSync} from 'node:fs'
 import {describe, expect, it} from 'vitest'
 
 const studentSource = readFileSync(new URL('./views/StudentDetailView.vue', import.meta.url), 'utf8')
-const deviceSource = readFileSync(new URL('./views/DeviceDetailView.vue', import.meta.url), 'utf8')
+const deviceSource = readFileSync(new URL('./views/InternalDeviceDetailView.vue', import.meta.url), 'utf8')
 const homeSource = readFileSync(new URL('./views/HomeView.vue', import.meta.url), 'utf8')
 const appSource = readFileSync(new URL('./App.vue', import.meta.url), 'utf8')
 const consoleStyles = readFileSync(new URL('./console.css', import.meta.url), 'utf8')

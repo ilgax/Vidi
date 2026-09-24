@@ -1,7 +1,6 @@
 <template>
   <div class="student-detail-page space-y-6">
-    <p v-if="detailsResource.error.value || feedResource.error.value || feedResource.snapshot.value && feedResource.stale.value" role="status" class="text-xs text-amber-700">{{ $t('app.data_stale') }}</p>
-    <p v-if="statsResource.error.value || statsResource.snapshot.value && statsResource.stale.value" role="status" class="text-xs text-amber-700">{{ $t('home.analytics.incomplete') }}</p>
+    <p v-if="detailsResource.error.value" role="status" class="text-xs text-amber-700">{{ $t('app.data_stale') }}</p>
     <RouterLink to="/students" class="back-link">&larr; {{ $t('student_detail.breadcrumbs.students') }}</RouterLink>
     <div v-if="loading" role="status" class="space-y-4"><span class="sr-only">{{ $t('incidents.loading') }}</span><div class="skeleton h-16" /><div class="skeleton h-64" /></div>
     <template v-else-if="student">
@@ -92,92 +91,7 @@
             </div>
           </div>
         </section>
-        <section v-if="activeTab === 'activity'" class="space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="flex rounded-lg border border-slate-200 p-0.5 dark:border-slate-700" role="group" :aria-label="$t('student_detail.activity.categories')">
-            <button
-              v-for="option in activityCategories"
-              :key="option.value"
-              type="button"
-              :class="activityCategory === option.value ? 'rounded-md bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white dark:bg-slate-100 dark:text-slate-900' : 'rounded-md px-2.5 py-1 text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'"
-              :aria-pressed="activityCategory === option.value"
-              @click="activityCategory = option.value"
-            >
-              {{ $t(option.labelKey) }}
-            </button>
-          </div>
-          <div class="flex rounded-lg border border-slate-200 p-0.5 dark:border-slate-700" role="group" :aria-label="$t('student_detail.activity.range')">
-            <button
-              v-for="option in activityRanges"
-              :key="option.value"
-              type="button"
-              :class="activityRange === option.value ? 'rounded-md bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white dark:bg-slate-100 dark:text-slate-900' : 'rounded-md px-2.5 py-1 text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'"
-              :aria-pressed="activityRange === option.value"
-              @click="activityRange = option.value"
-            >
-              {{ $t(option.labelKey) }}
-            </button>
-          </div>
-        </div>
-
-        <template v-if="activityCategory !== 'media'">
-        <BrowsingActivityPanel
-          v-if="androidDeviceIds.length"
-          :student-id="id"
-          :device-ids="androidDeviceIds"
-          :since="activitySince"
-          :until="activityUntil"
-        />
-
-        <!-- DNS Logs -->
-        <div class="space-y-3 pt-2">
-          <div class="flex items-center justify-between">
-            <h3 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{{ $t('student_detail.live.title') }}</h3>
-            <span class="inline-flex items-center gap-1.5" :class="wsStore.status === 'connected' ? 'badge-green' : 'badge-gray'"><span class="w-1.5 h-1.5 rounded-full" :class="wsStore.status === 'connected' ? 'bg-emerald-500' : 'bg-slate-400'"></span> {{ $t('app.' + wsStore.status) }}</span>
-          </div>
-          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-md overflow-x-auto">
-            <table class="w-full min-w-[640px] text-sm text-left">
-              <thead class="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-slate-700/50">
-                <tr>
-                  <th class="px-5 py-3 w-24">{{ $t('student_detail.live.columns.time') }}</th>
-                  <th class="px-5 py-3">{{ $t('student_detail.live.columns.domain') }}</th>
-                  <th class="px-5 py-3">{{ $t('student_detail.live.columns.device') }}</th>
-                  <th class="px-5 py-3 text-right">{{ $t('student_detail.live.columns.status') }}</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-100 dark:divide-slate-800/50">
-                <tr v-for="l in dnsLogs" :key="l.id" class="even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-                  <td class="px-5 py-2.5 text-slate-400 dark:text-slate-500 text-xs whitespace-nowrap">{{ fmtDate(l.queried_at).split(', ')[1] }}</td>
-                  <td class="px-5 py-2.5 text-slate-700 dark:text-slate-300 font-medium break-all">{{ l.domain }}</td>
-                  <td class="px-5 py-2.5 text-slate-500 dark:text-slate-400 whitespace-nowrap">{{ deviceDisplayName(devices.find(d => d.id === l.device_id) ?? {}) || $t('student_detail.stats.device_fallback') }}</td>
-                  <td class="px-5 py-2.5 text-right whitespace-nowrap">
-                  <div v-if="l.blocked" class="flex justify-end items-center gap-2">
-                      <span
-                        v-if="l.block_categories?.length"
-                        class="badge-yellow"
-                        :title="l.block_categories.map(category => $t(`blocks.categories.names.${category}`)).join(', ')"
-                      >{{ $t(`blocks.categories.names.${l.block_categories[0]}`) }}</span>
-                      <span class="badge-red">{{ $t('student_detail.live.status_blocked') }}</span>
-                    </div>
-                  </td>
-                </tr>
-                <tr v-if="dnsLogs.length === 0">
-                  <td colspan="4" class="px-5 py-12 text-center text-slate-400 dark:text-slate-500 italic">{{ $t('student_detail.live.waiting') }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-        </template>
-
-        <MediaActivityPanel
-          v-if="activityCategory !== 'web' && androidDeviceIds.length"
-          :student-id="id"
-          :device-ids="androidDeviceIds"
-          :since="activitySince"
-          :until="activityUntil"
-        />
-        </section>
+        <RouterLink v-if="activeTab === 'activity'" class="text-action" :to="{path: '/activity/overview', query: {student_id: id}}">{{ $t('activity.view_all') }} →</RouterLink>
         <IncidentSummary v-if="activeTab === 'alerts'" :student-id="id" dense />
       </div>
       <IssueTokenDialog :developer="auth.effectiveRole === 'dev'" v-if="showIssue" :student-id="id" :student-name="studentName" @close="showIssue = false" />
@@ -231,14 +145,12 @@ import IssueTokenDialog from '../components/IssueTokenDialog.vue'
 import StudentTransfer from '../components/StudentTransfer.vue'
 import { useAuthStore } from '../stores/auth'
 import { ref, computed, onMounted, onUnmounted, watch, toRaw } from 'vue'
-import {useRefreshResource, acquireRefreshResource, currentResourceKey} from '../composables/useRefreshResource'
+import {useRefreshResource, currentResourceKey} from '../composables/useRefreshResource'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
-import BrowsingActivityPanel from '../components/BrowsingActivityPanel.vue'
-import MediaActivityPanel from '../components/MediaActivityPanel.vue'
+import {useWsStore} from '../stores/ws'
 import { deviceDisplayName } from '../deviceDisplay'
-import { useWsStore } from '../stores/ws'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
 
@@ -280,24 +192,6 @@ interface DNSStats {
   blocked: number
 }
 
-interface DNSLog {
-  id: string
-  domain: string
-  blocked: boolean
-  queried_at: string
-  device_id: string
-  block_reason?: 'manual' | 'category'
-  block_categories?: string[]
-}
-
-interface Alert {
-  id: string
-  device_id: string
-  type: string
-  score: number
-  triggered_at: string
-}
-
 const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const
 const DAY_KEYS: Record<number, string> = {0: 'sun', 1: 'mon', 2: 'tue', 3: 'wed', 4: 'thu', 5: 'fri', 6: 'sat'}
 
@@ -321,92 +215,9 @@ const student = ref<Student | null>(null)
 const devices = ref<Device[]>([])
 const schedules = ref<Schedule[]>([])
 const stats = ref<DNSStats | null>(null)
-const dnsLogs = ref<DNSLog[]>([])
-const alerts = ref<Alert[]>([])
 const actingId = ref<string | null>(null)
 const lastActivity = computed(() => devices.value.flatMap(d => [d.last_dns_at, d.last_management_checkin ?? d.last_checkin]).filter((v): v is string => !!v && Number.isFinite(Date.parse(v))).sort((a, b) => Date.parse(b) - Date.parse(a))[0])
-const androidDeviceIds = computed(() => devices.value.filter((device) => device.platform === 'android').map((device) => device.id))
-
-const activityCategories = [
-  { value: 'all' as const, labelKey: 'student_detail.activity.filter_all' },
-  { value: 'web' as const, labelKey: 'student_detail.activity.filter_web' },
-  { value: 'media' as const, labelKey: 'student_detail.activity.filter_media' },
-]
-const activityRanges = [
-  { value: 'today' as const, labelKey: 'student_detail.activity.range_today' },
-  { value: '7d' as const, labelKey: 'student_detail.activity.range_7d' },
-  { value: '30d' as const, labelKey: 'student_detail.activity.range_30d' },
-]
-const activityCategory = ref<'all' | 'web' | 'media'>('all')
-const activityRange = ref<'today' | '7d' | '30d'>('today')
-const activityBounds = computed(() => {
-  const end = new Date()
-  const start = new Date()
-  start.setHours(0, 0, 0, 0)
-  if (activityRange.value === '7d') start.setDate(start.getDate() - 6)
-  if (activityRange.value === '30d') start.setDate(start.getDate() - 29)
-  return { since: start.toISOString(), until: end.toISOString() }
-})
-const activitySince = computed(() => activityBounds.value.since)
-const activityUntil = computed(() => activityBounds.value.until)
-
-const wsStore = useWsStore()
-
-let dnsRaf: number | null = null
-let lastFlush = performance.now()
-const dnsBuffer: (DNSLog & { device_id: string })[] = []
-
-function flushDns() {
-  if (dnsBuffer.length === 0) {
-    dnsRaf = null
-    return
-  }
-  const seen = new Set<string>()
-  dnsLogs.value = [...dnsBuffer, ...dnsLogs.value].filter(row => {const key = String(row.id); if (seen.has(key)) return false; seen.add(key); return true})
-  if (dnsLogs.value.length > 20) dnsLogs.value = dnsLogs.value.slice(0, 20)
-  wsStore.pendingCount = Math.max(0, wsStore.pendingCount - dnsBuffer.length)
-  dnsBuffer.length = 0
-  dnsRaf = null
-}
-
-// Subscribe to this student's device events from the shared WebSocket store.
-function handleWsDns(data: unknown) {
-  const log = data as DNSLog & { device_id: string }
-  if (devices.value.some(d => d.id === log.device_id)) {
-    dnsBuffer.unshift(log)
-    if (dnsBuffer.length > 20) dnsBuffer.length = 20
-    
-    if (!dnsRaf) {
-      const loop = (time: number) => {
-        if (time - lastFlush >= 500) {
-          flushDns()
-          lastFlush = time
-        } else {
-          dnsRaf = requestAnimationFrame(loop)
-        }
-      }
-      dnsRaf = requestAnimationFrame(loop)
-    }
-  }
-}
-
-function handleWsAlert(data: unknown) {
-  const a = data as Alert
-  if (devices.value.some(d => d.id === a.device_id) && !alerts.value.find(x => x.id === a.id)) {
-    alerts.value.unshift(a)
-  }
-}
-
-wsStore.on('dns_log', handleWsDns, {student: id})
-wsStore.on('alert', handleWsAlert)
-onUnmounted(() => {
-  wsStore.off('dns_log', handleWsDns)
-  wsStore.off('alert', handleWsAlert)
-  if (dnsRaf !== null) {
-    cancelAnimationFrame(dnsRaf)
-    dnsRaf = null
-  }
-})
+watch(activeTab, tab => {if (tab === 'activity') void router.replace({path: '/activity/overview', query: {student_id: id, window: 'today'}})}, {immediate: true})
 
 const studentName = computed(() => {
   if (!student.value) return id
@@ -428,35 +239,13 @@ watch(detailsResource.snapshot, value => {
   student.value = value?.student ?? null; devices.value = structuredClone(toRaw(value?.devices ?? [])); schedules.value = value?.schedules ?? []
 })
 watch(detailsResource.loading, value => {loading.value = value}, {immediate: true})
-const feedResource = useRefreshResource(currentResourceKey('student-dns-feed', id), {
-  async read(signal) {
-    const response = await api.get('/teacher/dns-logs', {params: {student_id: id, limit: 20}, signal})
-    const rows = response.data?.data?.items
-    if (!Array.isArray(rows) || rows.some(row => !row || typeof row.domain !== 'string' || !Number.isFinite(Date.parse(row.queried_at)))) throw new Error('Invalid DNS feed')
-    return rows as DNSLog[]
-  },
-})
-watch(feedResource.snapshot, rows => {if (rows) {dnsBuffer.length = 0; dnsLogs.value = rows}})
-function createStatsResource() {
-  const window = activityRange.value
-  return acquireRefreshResource(currentResourceKey('student-dns-statistics', id, window), {
-    async read(signal) {
-      const response = await api.get('/teacher/dns-stats', {params: {student_id: id, window}, signal})
-      const value = response.data?.data
-      if (!value || !Number.isFinite(value.total) || !Number.isFinite(value.blocked) || value.total < 0 || value.blocked < 0) throw new Error('Invalid DNS statistics')
-      return value as DNSStats
-    }, coalesceMs: 1000,
-  })
-}
-let statsResource = createStatsResource()
-let stopStats = watch(statsResource.snapshot, value => {stats.value = value}, {immediate: true})
-function refreshStats() {statsResource.refresh()}
-function reconcileReads() {dnsBuffer.length = 0; detailsResource.fenceRead(); feedResource.fenceRead(); statsResource.fenceRead()}
-async function load() {detailsResource.fenceRead(); await detailsResource.readNow(); feedResource.refresh(); statsResource.refresh()}
-watch(activityRange, () => {stopStats(); statsResource.release(); stats.value = null; statsResource = createStatsResource(); stopStats = watch(statsResource.snapshot, value => {stats.value = value}, {immediate: true})})
-wsStore.on('dns_statistics', refreshStats, {student: id})
-wsStore.on('device_health', reconcileReads, {student: id}); wsStore.on('reconcile', reconcileReads); wsStore.on('resync_required', reconcileReads)
-onUnmounted(() => {stopStats(); statsResource.release(); wsStore.off('device_health', reconcileReads); wsStore.off('dns_statistics', refreshStats); wsStore.off('reconcile', reconcileReads); wsStore.off('resync_required', reconcileReads); dnsBuffer.length = 0})
+function reconcileReads() {detailsResource.fenceRead()}
+async function load() {detailsResource.fenceRead(); await detailsResource.readNow()}
+const wsStore = useWsStore()
+wsStore.on('device_health', reconcileReads, {student: id})
+wsStore.on('reconcile', reconcileReads)
+wsStore.on('resync_required', reconcileReads)
+onUnmounted(() => {wsStore.off('device_health', reconcileReads); wsStore.off('reconcile', reconcileReads); wsStore.off('resync_required', reconcileReads)})
 
 async function unenroll(deviceId: string) {
   if (!(await confirm.show(t('student_detail.script.confirm_unenroll')))) return

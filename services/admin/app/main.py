@@ -32,6 +32,7 @@ from app.routers import (
     dev_blackbox,
     dev_transfers,
     passkey,
+    teacher_activity,
     teacher_dns,
     teacher_domain_icons,
     teacher_lock_image,
@@ -265,6 +266,7 @@ app.include_router(dev_transfers.router)
 app.include_router(teacher_students.router)
 app.include_router(teacher_student_groups.router)
 app.include_router(teacher_tokens.router)
+app.include_router(teacher_activity.router)
 app.include_router(teacher_dns.router)
 app.include_router(teacher_media.router)
 app.include_router(teacher_domain_icons.router)

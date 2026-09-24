@@ -9,7 +9,7 @@ import {newRecoveryHint, submissionStorageKey, writeRecoveryHint} from '../compo
 const api = vi.hoisted(() => ({get: vi.fn(), post: vi.fn()}))
 const toast = vi.hoisted(() => ({add: vi.fn()}))
 vi.mock('../api', () => ({default: api}))
-vi.mock('vue-router', () => ({useRoute: () => ({params: {id: 'device-1'}, query: {}}), useRouter: () => ({push: vi.fn()})}))
+vi.mock('vue-router', () => ({useRoute: () => ({params: {id: 'device-1', section: 'apps'}, query: {}}), useRouter: () => ({push: vi.fn()})}))
 vi.mock('../stores/auth', () => ({useAuthStore: () => ({effectiveRole: 'teacher'})}))
 vi.mock('../stores/ws', () => ({useWsStore: () => ({on: vi.fn(), off: vi.fn()})}))
 vi.mock('../composables/useToast', () => ({useToast: () => toast}))
@@ -27,7 +27,7 @@ const OPERATIONS_URL = '/teacher/devices/device-1/operations'
 const OP_ID = 'op_00000000000000000000000000000001'
 let operation: any = null
 let inventoryRevision = 'inv_cached'
-const SCREEN_TIME_URL = '/teacher/devices/device-1/screen-time'
+const SCREEN_TIME_URL = '/teacher/devices/device-1/screen-time?summary=true'
 
 let device: any
 let installedApps: IOSAppRow[]
@@ -71,7 +71,7 @@ function markFreshSnapshot(timestamp: string, apps: IOSAppRow[] = []): void {
   device.ios.apps_state = 'success'
   installedApps = apps
   inventoryRevision = 'inv_completed'
-  operation = {...operation, version: 2, terminal: true, state: 'verified', snapshot: {revision: inventoryRevision, captured_at: timestamp}}
+  operation = {...operation, version: 2, terminal: true, state: 'verified', evidence: 'committed_snapshot', result_code: 'snapshot_committed', snapshot: {revision: inventoryRevision, captured_at: timestamp}}
 }
 
 const operationStatusGets = () => api.get.mock.calls.filter(([url]) => url === OPERATIONS_URL).length
@@ -180,7 +180,7 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
     expect(refreshPosts()).toBe(0)
     expect(iosAppsGets()).toBe(0)
     expect(api.get).toHaveBeenCalledWith(SCREEN_TIME_URL, {signal: expect.any(AbortSignal)})
-    expect(wrapper.text()).toContain('Screen Time')
+    expect(wrapper.text()).toContain('Apps')
   })
 
   it('downloads a committed revision once and stops fast status polling', async () => {
@@ -194,6 +194,7 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
 
     expect(iosAppsGets()).toBe(2)
     expect(wrapper.text()).toContain('New Fresh App')
+    expect(wrapper.findAll('[role="status"]').some(status => status.text().includes('Result verified'))).toBe(true)
     expect(wrapper.text()).not.toContain('Old Cached App')
     expect(wrapper.text()).not.toContain('Refreshing…')
     expect(wrapper.text()).not.toContain('Showing last known inventory while the device refreshes.')

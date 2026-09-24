@@ -3,7 +3,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {flushPromises, mount, type VueWrapper} from '@vue/test-utils'
 import {createI18n} from 'vue-i18n'
 import {createMemoryHistory, createRouter} from 'vue-router'
-import StudentDetailView from './StudentDetailView.vue'
+import ActivityView from './ActivityView.vue'
 import en from '../i18n/locales/en.json'
 
 const {get, ws} = vi.hoisted(() => ({
@@ -63,20 +63,20 @@ async function render() {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
-      {path: '/students/:id', component: StudentDetailView},
+      {path: '/activity/:section', component: ActivityView},
       {path: '/devices/:id', component: {template: '<div />'}},
     ],
   })
-  await router.push('/students/student-one?tab=activity')
+  await router.push('/activity/media?student_id=student-one&window=today')
   await router.isReady()
-  const wrapper = mount(StudentDetailView, {
+  const wrapper = mount(ActivityView, {
     attachTo: document.body,
     global: {
       plugins: [
         createI18n({legacy: false, locale: 'en', messages: {en}}),
         router,
       ],
-      stubs: {BrowsingActivityPanel: true, IncidentSummary: true, IssueTokenDialog: true, StudentTransfer: true},
+      stubs: {ActivityNetworkSummary: true, BrowsingActivityPanel: true, IncidentSummary: true, IssueTokenDialog: true, StudentTransfer: true},
     },
   })
   wrappers.push(wrapper)
@@ -99,6 +99,8 @@ beforeEach(() => {
     let data: unknown = []
     if (url === '/teacher/students/student-one') data = student
     if (url === '/teacher/devices') data = [device]
+    if (url === '/teacher/students') data = [student]
+    if (url === '/teacher/activity') data = {items: [], next_cursor: null}
     if (url === '/teacher/schedules') data = []
     if (url === '/teacher/dns-stats') data = {total: 0, blocked: 0}
     if (url === '/teacher/dns-logs') data = {items: []}
@@ -113,63 +115,39 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-describe('student media activity', () => {
-  it('adds a Media filter to the Activity page and renders media alongside All', async () => {
+describe('global Activity media with a student scope', () => {
+  it('renders the existing media intervals and server summary', async () => {
     const wrapper = await render()
-
-    expect(button(wrapper, en.student_detail.activity.filter_all)).toBeTruthy()
-    expect(button(wrapper, en.student_detail.activity.filter_web)).toBeTruthy()
-    expect(button(wrapper, en.student_detail.activity.filter_media)).toBeTruthy()
-    expect(wrapper.find('browsing-activity-panel-stub').exists()).toBe(true)
-    expect(wrapper.text()).toContain(en.media_activity.total_label)
     expect(wrapper.text()).toContain('Usseewa')
-
-    const request = mediaRequest()
-    expect(request?.[1]).toMatchObject({
-      params: {
-        limit: 20,
-        student_id: 'student-one',
-      },
-    })
-    expect(request?.[1].params.since).toEqual(expect.any(String))
-    expect(request?.[1].params.until).toEqual(expect.any(String))
+    expect(wrapper.text()).toContain('Ado')
+    expect(wrapper.text()).toContain('43m')
+    expect(wrapper.text()).toContain('Spotify')
+    expect(mediaRequest()?.[1]).toMatchObject({params: {limit: 20, student_id: 'student-one', since: expect.any(String), until: expect.any(String)}})
   })
-
-  it('switches between Web and Media categories without redesigning the page', async () => {
+  it('switches between Network and Media using durable routes', async () => {
     const wrapper = await render()
-
-    await button(wrapper, en.student_detail.activity.filter_media)!.trigger('click')
-    await flushPromises()
-    expect(wrapper.find('browsing-activity-panel-stub').exists()).toBe(false)
-    expect(wrapper.text()).toContain(en.media_activity.total_label)
-
-    await button(wrapper, en.student_detail.activity.filter_web)!.trigger('click')
+    await button(wrapper, en.activity.sections.network)!.trigger('click')
     await flushPromises()
     expect(wrapper.find('browsing-activity-panel-stub').exists()).toBe(true)
     expect(wrapper.text()).not.toContain(en.media_activity.total_label)
+    await button(wrapper, en.activity.sections.media)!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('browsing-activity-panel-stub').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Usseewa')
+    expect(mediaRequest()?.[1].params.student_id).toBe('student-one')
   })
-
-  it('applies the selected date range to media activity and DNS stats', async () => {
+  it('applies the selected date range to the existing media query', async () => {
     const wrapper = await render()
     const initialSince = mediaRequest()?.[1].params.since
-    get.mockClear()
-
-    await button(wrapper, en.student_detail.activity.range_7d)!.trigger('click')
-    await vi.advanceTimersByTimeAsync(1000)
+    await button(wrapper, en.activity.ranges['7d'])!.trigger('click')
     await flushPromises()
-
-    const statsCall = get.mock.calls.find(call => call[0] === '/teacher/dns-stats')
-    expect(statsCall?.[1]).toMatchObject({params: {student_id: 'student-one', window: '7d'}})
-    const mediaCall = mediaRequest()
-    expect(mediaCall?.[1].params.since).not.toBe(initialSince)
+    expect(mediaRequest()?.[1].params.since).not.toBe(initialSince)
+    expect(mediaRequest()?.[1].params.student_id).toBe('student-one')
   })
-
-  it('renders overall media time and the per-app breakdown', async () => {
+  it('passes a custom date range through the URL-backed filter', async () => {
     const wrapper = await render()
-
-    expect(wrapper.text()).toContain(en.media_activity.total_label)
-    expect(wrapper.text()).toContain('43m')
-    expect(wrapper.text()).toContain('Spotify')
-    expect(wrapper.text()).toContain('Ado')
+    await wrapper.findAll('input[type=date]')[0]!.setValue('2026-09-01')
+    await flushPromises()
+    expect(mediaRequest()?.[1].params.since).toBe(new Date('2026-09-01T00:00:00').toISOString())
   })
 })

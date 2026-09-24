@@ -731,7 +731,7 @@ func HandleTeacherListAppBlocking(w http.ResponseWriter, r *http.Request) {
 	populateAppBlockViews(apps, records, studentID, deviceID, platform)
 
 	attempts := []appBlockAttemptView{}
-	if platform == appBlockAndroid {
+	if platform == appBlockAndroid && r.URL.Query().Get("include_attempts") != "false" {
 		attempts, err = listAppBlockAttempts(r.Context(), t, studentID, deviceID)
 		if err != nil {
 			http.Error(w, "app attempt history unavailable", http.StatusServiceUnavailable)

@@ -155,6 +155,24 @@ async function api(req, res) {
   })
   if (path.endsWith('/user-switches')) return send({ items: [], next_cursor: null })
   if (path.endsWith('/ios/apps')) return send({ items: [] })
+  if (path.endsWith('/protection')) {
+    const offline = path.includes('device-2-')
+    return send({classification: offline ? 'offline' : 'healthy', state: offline ? 'unavailable' : 'active', checks: ['management', 'restrictions', 'dns', 'network'].map(name => ({name, state: offline ? 'unavailable' : 'active'})), can_retry: true, can_relaunch: false, can_retry_dns: false, can_repair_profile: false})
+  }
+  if (path.endsWith('/apps-summary')) return send({count: 74, refreshed_at: ago(2)})
+  if (path === '/teacher/app-blocking') return send({apps: [{package_name: 'com.google.android.youtube', app_label: 'YouTube', observed: true, rules: {}}, {package_name: 'com.android.chrome', app_label: 'Chrome', observed: true, rules: {}}]})
+  if (path === '/teacher/activity/network-summary') return send({totals: {uploaded: 12300, downloaded: 34500}, series: [{start: ago(30), bytes: 25000}, {start: ago(15), bytes: 12000}], destinations: [{name: 'youtube.com', uploaded: 12300, downloaded: 34500, connections: 12, blocked: 0}]})
+  if (path === '/teacher/activity' || path === '/teacher/activity/recent') {
+    const device = devices.find(d => d.id === url.searchParams.get('device_id')) || devices[0]
+    const student = students.find(s => s.id === device.student_id)
+    let items = ['Physics lecture', 'youtube.com', 'Discord', 'wikipedia.org', 'Music lesson'].map((title, i) => ({key: `event-${i}`, title, timestamp: ago(3+i*4), type: ['media', 'network', 'blocked', 'network', 'media'][i], target: ['media', 'network', 'blocks', 'network', 'media'][i], subtitle: i === 0 ? 'YouTube' : null, device_id: device.id, device_name: device.name, student_id: student.id, student_name: `${student.name} ${student.surname}`, uploaded: 0, downloaded: 0, connections: 1}))
+    const kind = url.searchParams.get('kind')
+    if (kind === 'network') items = items.filter(i => i.type === 'network')
+    if (kind === 'blocks') items = items.filter(i => i.type === 'blocked')
+    return send({items, next_cursor: null})
+  }
+  if (path === '/teacher/media-activities') return send({items: [], next_cursor: null, summary: {total_playing_ms: 0, apps: []}})
+  if (path === '/teacher/browsing-activities') return send({items: [], next_cursor: null})
   if (path === '/teacher/devices') return send(devices)
   if (path === '/teacher/dns-stats') return send(dnsStats(url.searchParams.get('window')))
   if (path === '/teacher/dns-logs') return send({ items: logs.filter(log => !url.searchParams.get('student_id') || devices.find(d => d.id === log.device_id)?.student_id === url.searchParams.get('student_id')) })

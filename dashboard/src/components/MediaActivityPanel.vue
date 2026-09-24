@@ -44,6 +44,7 @@
             </p>
             <p class="truncate font-semibold text-slate-900 dark:text-slate-100" :title="activity.title ?? undefined">{{ activity.title ?? $t('media_activity.untitled') }}</p>
             <p v-if="secondaryLine(activity)" class="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">{{ secondaryLine(activity) }}</p>
+            <RouterLink v-if="globalScope" class="text-action text-xs" :to="'/devices/' + activity.device_id">{{ deviceNames?.[activity.device_id] || $t('activity.device') }}</RouterLink>
             <p class="mt-0.5 text-xs text-slate-400">{{ $t('media_activity.played', { duration: fmtPlayed(activity.playing_ms) }) }}</p>
           </div>
         </li>
@@ -86,6 +87,9 @@ import {
 } from '../mediaActivity'
 
 const props = withDefaults(defineProps<{
+  globalScope?: boolean
+  groupId?: string
+  deviceNames?: Record<string, string>
   studentId?: string
   deviceId?: string
   deviceIds?: readonly string[]
@@ -106,12 +110,12 @@ const loadError = ref(false)
 const loadMoreError = ref(false)
 const expanded = ref(false)
 
-const hasScope = computed(() => Boolean(props.deviceId || props.studentId))
+const hasScope = computed(() => Boolean(props.globalScope || props.deviceId || props.studentId))
 const visibleActivities = computed(() => expanded.value ? activities.value : activities.value.slice(0, 8))
 const shouldShowControls = computed(() => activities.value.length > 8 || nextCursor.value !== null || expanded.value)
 
 function inScope(activity: MediaActivity): boolean {
-  return mediaActivityBelongsToScope(activity, {
+  return (props.globalScope && !props.deviceId) || mediaActivityBelongsToScope(activity, {
     deviceId: props.deviceId,
     deviceIds: props.deviceIds,
   })
@@ -119,13 +123,13 @@ function inScope(activity: MediaActivity): boolean {
 
 async function fetchPage(before: string | null = null): Promise<MediaActivityPage> {
   const response = await api.get('/teacher/media-activities', {
-    params: mediaActivityRequestParams({
+    params: {student_id: props.studentId, group_id: props.groupId, ...mediaActivityRequestParams({
       deviceId: props.deviceId,
       studentId: props.studentId,
       since: props.since,
       until: props.until,
       before,
-    }),
+    })},
   })
   const page = normalizeMediaActivityPage(response.data?.data)
   return {

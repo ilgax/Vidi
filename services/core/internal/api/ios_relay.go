@@ -312,8 +312,8 @@ func StartRelayReconciler(ctx context.Context) {
 		}
 	}()
 }
-func relayDeviceAccess(w http.ResponseWriter, r *http.Request, write bool) (uuid.UUID, bool) {
-	if write && teacherFromCtx(r.Context()).Role != "dev" {
+func relayDeviceAccess(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	if !complianceDeveloper(r) {
 		http.Error(w, "dev role required", http.StatusForbidden)
 		return uuid.Nil, false
 	}
@@ -330,7 +330,8 @@ func relayDeviceAccess(w http.ResponseWriter, r *http.Request, write bool) (uuid
 	return id, true
 }
 func HandleGetRelay(w http.ResponseWriter, r *http.Request) {
-	id, ok := relayDeviceAccess(w, r, false)
+	// Internal contract only; teachers use the separate protection projection.
+	id, ok := relayDeviceAccess(w, r)
 	if !ok {
 		return
 	}
@@ -342,7 +343,7 @@ func HandleGetRelay(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s)
 }
 func HandleSetRelay(w http.ResponseWriter, r *http.Request) {
-	id, ok := relayDeviceAccess(w, r, true)
+	id, ok := relayDeviceAccess(w, r)
 	if !ok {
 		return
 	}
@@ -429,7 +430,7 @@ func HandleRelayConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, c)
 }
 func HandleRelayActivity(w http.ResponseWriter, r *http.Request) {
-	id, ok := relayDeviceAccess(w, r, false)
+	id, ok := relayDeviceAccess(w, r)
 	if !ok {
 		return
 	}

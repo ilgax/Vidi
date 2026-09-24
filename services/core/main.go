@@ -225,6 +225,8 @@ func main() {
 		r.Get("/api/teacher/overview/screen-time", api.HandleTeacherOverviewScreenTime)
 		r.Post("/api/teacher/overview/usage-refresh", api.HandleTeacherRefreshOverviewUsage)
 		r.Get("/api/teacher/devices/{id}", api.HandleTeacherGetDevice)
+		r.Get("/api/teacher/devices/{id}/protection", api.HandleTeacherProtection)
+		r.Get("/api/teacher/devices/{id}/apps-summary", api.HandleTeacherAppsSummary)
 		r.Get("/api/teacher/devices/{id}/relay", api.HandleGetRelay)
 		r.Put("/api/teacher/devices/{id}/relay", api.HandleSetRelay)
 		r.Get("/api/teacher/devices/{id}/network-activity", api.HandleRelayActivity)

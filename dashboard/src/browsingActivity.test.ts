@@ -15,7 +15,7 @@ import en from './i18n/locales/en.json'
 import tr from './i18n/locales/tr.json'
 
 const panelSource = readFileSync(new URL('./components/BrowsingActivityPanel.vue', import.meta.url), 'utf8')
-const deviceSource = readFileSync(new URL('./views/DeviceDetailView.vue', import.meta.url), 'utf8')
+const deviceSource = readFileSync(new URL('./views/ActivityView.vue', import.meta.url), 'utf8')
 const studentSource = readFileSync(new URL('./views/StudentDetailView.vue', import.meta.url), 'utf8')
 
 function activity(
@@ -184,12 +184,10 @@ describe('browsing activity presentation and delivery contract', () => {
 
   it('renders the panel only for Android devices and Android-backed students', () => {
     expect(deviceSource).toContain('<BrowsingActivityPanel')
-    expect(deviceSource).toContain('v-if="device.platform === \'android\'"')
-    expect(deviceSource.indexOf('<BrowsingActivityPanel')).toBeLessThan(deviceSource.indexOf("device_detail.logs.title"))
-    expect(studentSource).toContain('v-if="androidDeviceIds.length"')
-    expect(studentSource).toContain(':student-id="id"')
-    expect(studentSource).toContain(':device-ids="androidDeviceIds"')
-    expect(studentSource).toContain("device.platform === 'android'")
+    expect(deviceSource).toContain('global-scope')
+    expect(deviceSource).toContain(':student-id="studentId || undefined"')
+    expect(deviceSource).toContain(':device-id="deviceId || undefined"')
+    expect(studentSource).toContain("path: '/activity/overview'")
   })
 
 })

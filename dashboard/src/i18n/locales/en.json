@@ -2064,5 +2064,111 @@
       "check_failed": "The device could not complete the protection check.",
       "permission_denied": "The device denied collection permission."
     }
+  },
+  "device_ia": {
+    "overview": "Overview",
+    "apps": "Apps",
+    "protection": "Protection",
+    "settings": "Settings",
+    "sections": "Device sections",
+    "device": "Device",
+    "device_name": "Device name",
+    "view_apps": "View apps",
+    "view_protection": "View protection",
+    "app_count": "{count} apps",
+    "apps_unknown": "App inventory not yet available",
+    "android_apps": "Android shows apps observed in recent usage reports; this is not a complete installed-app inventory.",
+    "policy_applies": "Policy applies",
+    "manage": "Manage",
+    "retry": "Retry check",
+    "repair": "Restore protection profile",
+    "action_error": "The action could not be completed. Please try again.",
+    "internal": "Internal device tools",
+    "unverified": "Vidi cannot currently verify protection. Try checking again.",
+    "classifications": {
+      "healthy": "Healthy",
+      "device": "Device issue",
+      "vidi": "Vidi issue",
+      "offline": "Offline"
+    },
+    "states": {
+      "active": "Active",
+      "needs_attention": "Needs attention",
+      "unavailable": "Unavailable",
+      "checking": "Checking"
+    },
+    "checks": {
+      "management": "Management",
+      "restrictions": "Restrictions",
+      "dns": "DNS protection",
+      "network": "Network protection"
+    },
+    "explanations": {
+      "healthy": "The required protection checks are active.",
+      "device": "Protection needs attention. A component on this device needs checking.",
+      "vidi": "Protection is temporarily unavailable. Vidi cannot currently verify all protection checks; the device is not the identified cause.",
+      "offline": "Live protection cannot be confirmed. The device may be offline or has not provided enough recent information."
+    }
+  },
+  "activity": {
+    "title": "Activity",
+    "description": "History across your students and devices.",
+    "recent": "Recent activity",
+    "view_all": "View all activity",
+    "view_blocks": "View block history",
+    "empty": "No activity in this scope.",
+    "loading": "Loading activity…",
+    "error": "Activity could not be loaded. Please try again.",
+    "scope_error": "Filter options could not be loaded. Your selected scope is still applied.",
+    "filters": "Activity filters",
+    "group": "Group",
+    "student": "Student",
+    "device": "Device",
+    "all_students": "All students",
+    "all_devices": "All devices",
+    "from": "From",
+    "to": "To",
+    "clear": "Clear scope",
+    "invalid_range": "Choose a valid date range of up to 90 days.",
+    "previous": "Previous",
+    "next": "Next",
+    "page": "Page {page}",
+    "network_notice": "Network activity can include background traffic. It does not measure app usage or screen time.",
+    "screen_android": "Screen time is available for Android devices.",
+    "profile_switch": "Another device profile was used",
+    "traffic": "↑ {upload} · ↓ {download} · {count} connections",
+    "transfer": "Uploaded {upload} · Downloaded {download}",
+    "connections": "{count} connections · {blocked} blocked",
+    "network_summary": "Network summary",
+    "traffic_chart": "Network traffic over time",
+    "top_destinations": "Top 20 destinations by traffic",
+    "sections": {
+      "overview": "Overview",
+      "screen-time": "Screen Time",
+      "media": "Media",
+      "network": "Network",
+      "blocks": "Blocks"
+    },
+    "types": {
+      "media": "Media",
+      "network": "Network",
+      "blocked": "Blocked",
+      "device": "Device activity"
+    },
+    "ranges": {
+      "today": "Today",
+      "7d": "7 days",
+      "30d": "30 days"
+    },
+    "reasons": {
+      "manual": "Teacher block rule",
+      "policy": "Protection policy",
+      "always_block": "Always blocked",
+      "temporary_block": "Temporary block",
+      "daily_allowance": "Daily allowance reached",
+      "weekly_allowance": "Weekly allowance reached",
+      "curfew": "Scheduled restriction"
+    },
+    "snapshot_day": "Snapshot day"
   }
 }

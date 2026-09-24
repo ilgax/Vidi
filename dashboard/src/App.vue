@@ -128,7 +128,8 @@ onUnmounted(() => window.removeEventListener(TOKEN_REFRESHED_EVENT, handleTokenR
 const showNav = computed(() => route.meta.public !== true && !!auth.user)
 const routerViewKey = computed(() => {
   const identity = auth.impersonateUser?.id ?? auth.user?.id
-  return `${identity}:${route.path}:${ownershipRevision.value}`
+  const page = route.path.startsWith('/devices/') ? `/devices/${route.params.id}` : route.path
+  return `${identity}:${page}:${ownershipRevision.value}`
 })
 const impersonateName = computed(() => {
   const u = auth.impersonateUser

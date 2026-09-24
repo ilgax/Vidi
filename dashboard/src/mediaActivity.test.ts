@@ -18,7 +18,7 @@ const panelSource = readFileSync(
   'utf8',
 )
 const studentSource = readFileSync(
-  new URL('./views/StudentDetailView.vue', import.meta.url),
+  new URL('./views/ActivityView.vue', import.meta.url),
   'utf8',
 )
 
@@ -135,10 +135,10 @@ describe('media activity duration', () => {
 describe('media activity UI contract', () => {
   it('shows the Media filter on the student Activity page with a range control', () => {
     expect(studentSource).toContain('MediaActivityPanel')
-    expect(studentSource).toContain("student_detail.activity.filter_media")
-    expect(studentSource).toContain(':since="activitySince"')
-    expect(studentSource).toContain(':until="activityUntil"')
-    expect(studentSource).toContain('activityRange')
+    expect(studentSource).toContain("section === 'media'")
+    expect(studentSource).toContain(':since="range.since"')
+    expect(studentSource).toContain(':until="range.until"')
+    expect(studentSource).toContain('setWindow')
   })
 
   it('uses authenticated artwork without album names or foreground inference', () => {
