@@ -43,6 +43,6 @@ describe('iOS installed-app freshness helpers', () => {
     expect(routerSource).not.toContain('afterEach')
     expect(routerSource).not.toContain('/ios/apps')
     expect(deviceSource).toContain('startIOSAppsRefresh')
-    expect(deviceSource).toContain('installed_apps_timestamp')
+    expect(readFileSync(new URL('./composables/useIOSDeviceApps.ts', import.meta.url), 'utf8')).toContain('installed_apps_timestamp')
   })
 })

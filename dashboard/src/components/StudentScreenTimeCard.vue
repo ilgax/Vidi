@@ -8,7 +8,7 @@
         <span v-if="collectionWarningKey" class="collection-warning mt-1 block text-xs font-medium text-amber-700 dark:text-amber-300" role="status">{{ t(collectionWarningKey) }}</span>
         <span v-if="periodWarning" class="period-warning mt-1 block text-xs font-medium text-amber-700 dark:text-amber-300" role="status">{{ periodWarning }}</span>
       </div>
-      <span class="today-badge">{{ t(rangeLabel) }}</span>
+      <span class="today-badge">{{ customRangeLabel || t(rangeLabel) }}</span>
     </div>
     <p v-if="loading && !summary" class="empty-state" role="status">{{ t('home.screen_time.loading') }}</p>
     <div v-else-if="reportingStudents" class="screen-time-content">
@@ -66,7 +66,7 @@ import {useWsStore} from '../stores/ws'
 import {acquireRefreshResource, currentResourceKey} from '../composables/useRefreshResource'
 import {monotonicNow, nextSchoolMidnight, normalizeOverviewScreenTime, overviewScreenTimeCategories, schoolLocalDay, type OverviewScreenTimeCategory, type OverviewScreenTimeResponse} from './charts/overviewScreenTime'
 
-const props = defineProps<{window?: DnsWindow}>()
+const props = defineProps<{window?: DnsWindow; scope?: Record<string, string | undefined>; customRangeLabel?: string}>()
 const {t, locale} = useI18n()
 const ws = useWsStore()
 
@@ -238,7 +238,7 @@ function markPeriodStaleIfNeeded() {
 
 function scheduleBoundary() {
   clearBoundaryTimer()
-  if (disposed || !serverClock) return
+  if (disposed || !serverClock || props.customRangeLabel) return
   const estimated = estimatedServerNow()
   if (estimated === null) return
   const next = nextSchoolMidnight(serverClock.timezone, Math.floor(estimated))
@@ -314,10 +314,11 @@ function commitSummary(data: OverviewScreenTimeResponse, observedCollection: boo
 function bindAggregate() {
   stopSnapshot?.(); stopError?.(); stopLoading?.(); stopObserving?.(); resource?.release()
   const requestWindow = selectedWindow.value
-  resource = acquireRefreshResource(currentResourceKey('overview-screen-time', undefined, requestWindow), {
+  const scope = {...props.scope}
+  resource = acquireRefreshResource(currentResourceKey('overview-screen-time', JSON.stringify(scope), requestWindow), {
     async read(signal) {
       const observedCollection = collectionSettled
-      const response = await api.get('/teacher/overview/screen-time', {params: {window: requestWindow}, timeout: 10_000, signal})
+      const response = await api.get('/teacher/overview/screen-time', {params: {window: requestWindow, ...scope}, timeout: 10_000, signal})
       const data = normalizeOverviewScreenTime(response.data?.data, requestWindow)
       if (!data) throw new Error('malformed overview summary')
       return {data, observedCollection}
@@ -421,7 +422,7 @@ async function requestCollection() {
   }
 }
 
-watch(selectedWindow, () => {
+watch(() => [selectedWindow.value, JSON.stringify(props.scope)], () => {
   generation++
   clearSelection()
   resetCalendarState()

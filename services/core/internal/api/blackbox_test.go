@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -37,4 +38,55 @@ func TestTeacherDeviceInternalsAreRemovedRecursively(t *testing.T) {
 	require.NotContains(t, string(payload), "private")
 	require.NotContains(t, string(payload), "secret")
 	require.Contains(t, string(payload), "public-ref")
+}
+
+func TestTeacherInventoryCorrelationRevisionsSurviveProjection(t *testing.T) {
+	const inventoryRevision = "inv_11111111111111111111111111111111"
+	const operationRevision = "op_22222222222222222222222222222222"
+	operation := map[string]any{
+		"protocol_version": 1, "operation_id": operationRevision, "kind": "ios_inventory",
+		"snapshot": map[string]any{
+			"revision": inventoryRevision, "captured_at": "2026-09-24T12:00:00Z",
+			"command_uuid": "private-command",
+		},
+		"policy_state": "private-policy",
+	}
+	apps := map[string]any{
+		"data": []any{},
+		"meta": map[string]any{
+			"revision": inventoryRevision, "captured_at": "2026-09-24T12:00:00Z",
+			"certificate_uuid": "private-certificate",
+		},
+	}
+	for _, value := range []map[string]any{operation, apps} {
+		payload, err := json.Marshal(scrubDeviceInternals(value))
+		require.NoError(t, err)
+		require.Contains(t, string(payload), inventoryRevision)
+		require.NotContains(t, string(payload), "private-")
+	}
+	beforeFirstReceipt := map[string]any{"data": []any{}, "meta": map[string]any{"captured_at": nil, "revision": ""}}
+	scrubDeviceInternals(beforeFirstReceipt)
+	require.Equal(t, "", beforeFirstReceipt["meta"].(map[string]any)["revision"])
+	// Other revisions, including technical state and unrecognized tokens, stay private.
+	other := map[string]any{
+		"revision": "private-revision",
+		"snapshot": map[string]any{"revision": "private-revision"},
+		"meta":     map[string]any{"revision": "private-revision", "captured_at": "2026-09-24T12:00:00Z"},
+	}
+	payload, err := json.Marshal(scrubDeviceInternals(other))
+	require.NoError(t, err)
+	require.NotContains(t, string(payload), "private-revision")
+}
+
+func TestTeacherInventoryHTTPProjectionKeepsOnlyPublicCorrelationRevision(t *testing.T) {
+	const revision = "inv_11111111111111111111111111111111"
+	for _, input := range []string{
+		`{"data":{"active":[],"items":[{"protocol_version":1,"operation_id":"op_22222222222222222222222222222222","kind":"ios_inventory","evidence":"committed_snapshot","snapshot":{"captured_at":"2026-09-24T12:00:00Z","revision":"` + revision + `","command_uuid":"private"}}],"next_cursor":""}}`,
+		`{"data":[],"meta":{"captured_at":"2026-09-24T12:00:00Z","revision":"` + revision + `","certificate_uuid":"private"}}`,
+	} {
+		projected, err := panelDeviceResponse(context.Background(), []byte(input))
+		require.NoError(t, err)
+		require.Contains(t, string(projected), `"revision":"`+revision+`"`)
+		require.NotContains(t, string(projected), "private")
+	}
 }

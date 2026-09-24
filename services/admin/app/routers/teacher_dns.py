@@ -24,6 +24,7 @@ from app.routers._teacher_helpers import _get_owned_device, _get_owned_student
 from app.schemas import DataResponse
 from app.schemas.browsing_activity import BrowsingActivityPage, BrowsingActivityRead
 from app.schemas.dns_log import (
+    KNOWN_BLOCK_CATEGORIES,
     DNSActivityBucket,
     DNSBlockBreakdown,
     DNSChart,
@@ -32,34 +33,12 @@ from app.schemas.dns_log import (
     DNSStats,
     DomainStat,
 )
+from app.services.activity import ActivityScope, authorize_scope, scope_predicates
 
 router = APIRouter(prefix="/api/teacher", tags=["teacher-dns"])
 
 DNSChartWindow = Literal["today", "7d", "30d"]
 DNSChartGranularity = Literal["hour", "day"]
-
-KNOWN_BLOCK_CATEGORIES = frozenset(
-    {
-        "abuse",
-        "ads",
-        "crypto",
-        "drugs",
-        "facebook",
-        "fraud",
-        "gambling",
-        "malware",
-        "phishing",
-        "piracy",
-        "porn",
-        "ransomware",
-        "redirect",
-        "scam",
-        "tiktok",
-        "torrent",
-        "tracking",
-        "twitter",
-    }
-)
 
 
 @dataclass(frozen=True)
@@ -112,7 +91,13 @@ def _decode_browsing_activity_cursor(value: str) -> tuple[datetime, int]:
         if started_at.tzinfo is None or not 2000 <= started_at.year <= 2100:
             raise ValueError("invalid cursor timestamp")
         return started_at.astimezone(UTC), activity_id
-    except (binascii.Error, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+    except (
+        binascii.Error,
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+        TypeError,
+        ValueError,
+    ):
         raise HTTPException(
             status_code=400,
             detail="Invalid browsing activity cursor",
@@ -245,12 +230,17 @@ async def list_browsing_activities(
     session: Annotated[AsyncSession, Depends(get_session)],
     device_id: Annotated[uuid.UUID | None, Query()] = None,
     student_id: Annotated[uuid.UUID | None, Query()] = None,
+    group_id: Annotated[uuid.UUID | None, Query()] = None,
     since: Annotated[datetime | None, Query()] = None,
     until: Annotated[datetime | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     before: Annotated[str | None, Query()] = None,
 ) -> DataResponse[BrowsingActivityPage]:
     """Return only confirmed browsing clusters, never raw DNS background traffic."""
+    scope = ActivityScope(device_id, student_id, group_id)
+    if group_id is not None:
+        await authorize_scope(session, teacher, scope)
+
     if teacher.role != "dev":
         if device_id is not None:
             await _get_owned_device(device_id, teacher, session)
@@ -283,6 +273,7 @@ async def list_browsing_activities(
     if until is not None:
         query = query.where(BrowsingActivity.started_at <= until)
 
+    query = query.where(*scope_predicates(teacher, scope))
     activities = (await session.execute(query.limit(limit))).scalars().all()
     return DataResponse(
         data=BrowsingActivityPage(
@@ -361,6 +352,7 @@ async def get_dns_stats(
     session: Annotated[AsyncSession, Depends(get_session)],
     device_id: Annotated[uuid.UUID | None, Query()] = None,
     student_id: Annotated[uuid.UUID | None, Query()] = None,
+    group_id: Annotated[uuid.UUID | None, Query()] = None,
     since: Annotated[datetime | None, Query()] = None,
     until: Annotated[datetime | None, Query()] = None,
     window: Annotated[DNSChartWindow | None, Query()] = None,
@@ -371,6 +363,10 @@ async def get_dns_stats(
             status_code=422,
             detail="window cannot be combined with since or until",
         )
+
+    scope = ActivityScope(device_id, student_id, group_id)
+    if group_id is not None:
+        await authorize_scope(session, teacher, scope)
 
     if teacher.role != "dev":
         if device_id is not None:
@@ -402,7 +398,7 @@ async def get_dns_stats(
             q = q.where(DnsLog.queried_at <= effective_until)
         if cutoff is not None:
             q = q.where(DnsLog.id <= cutoff)
-        return q
+        return q.where(*scope_predicates(teacher, scope))
 
     cutoff: int | None = None
     if chart_range is not None:

@@ -5,28 +5,28 @@
       <div class="grid grid-cols-1 gap-3 md:grid-cols-4">
         <label class="space-y-1">
           <span class="field-label">{{ $t('blocks.apps.platform') }}</span>
-          <select v-model="platform" class="input w-full" @change="onPlatformChange">
+          <select :disabled="!!fixedDevice" v-model="platform" class="input w-full" @change="onPlatformChange">
             <option value="android">{{ $t('blocks.apps.platforms.android') }}</option>
             <option value="ios">{{ $t('blocks.apps.platforms.ios') }}</option>
           </select>
         </label>
         <label class="space-y-1">
           <span class="field-label">{{ $t('blocks.apps.scope') }}</span>
-          <select v-model="targeting" class="input w-full" @change="onTargetingChange">
+          <select :disabled="!!fixedDevice" v-model="targeting" class="input w-full" @change="onTargetingChange">
             <option value="all_students">{{ $t('blocks.apps.scopes.all_students') }}</option>
             <option value="student">{{ $t('blocks.apps.scopes.student') }}</option>
           </select>
         </label>
         <label v-if="targeting === 'student'" class="space-y-1">
           <span class="field-label">{{ $t('blocks.apps.student') }}</span>
-          <select v-model="studentId" class="input w-full" @change="onStudentChange">
+          <select :disabled="!!fixedDevice" v-model="studentId" class="input w-full" @change="onStudentChange">
             <option value="">{{ $t('blocks.apps.choose_student') }}</option>
             <option v-for="student in students" :key="student.id" :value="student.id">{{ studentName(student) }}</option>
           </select>
         </label>
         <label v-if="targeting === 'student' && selectedDevices.length > 1" class="space-y-1">
           <span class="field-label">{{ $t('blocks.apps.device') }}</span>
-          <select v-model="applyTo" class="input w-full" @change="onApplyToChange">
+          <select :disabled="!!fixedDevice" v-model="applyTo" class="input w-full" @change="onApplyToChange">
             <option value="all">{{ $t('blocks.apps.all_devices') }}</option>
             <option v-for="device in selectedDevices" :key="device.id" :value="device.id">{{ deviceLabel(device) }}</option>
           </select>
@@ -104,19 +104,7 @@
       </article>
     </section>
 
-    <section class="space-y-3 rounded-md border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-      <div class="flex items-center justify-between gap-3">
-        <h3 class="font-semibold text-slate-900 dark:text-white">{{ $t('blocks.apps.attempts_title') }}</h3>
-        <button class="btn-secondary px-3 py-1 text-xs" @click="loadPolicy">{{ $t('btn.refresh') }}</button>
-      </div>
-      <p v-if="attempts.length === 0" class="text-sm italic text-slate-500">{{ $t('blocks.apps.attempts_empty') }}</p>
-      <div v-else class="overflow-x-auto">
-        <table class="w-full text-left text-xs">
-          <thead class="border-b border-slate-200 text-slate-500 dark:border-slate-700"><tr><th class="px-2 py-2">{{ $t('blocks.apps.app') }}</th><th class="px-2 py-2">{{ $t('blocks.apps.reason') }}</th><th class="px-2 py-2">{{ $t('blocks.apps.attempted_at') }}</th></tr></thead>
-          <tbody class="divide-y divide-slate-100 dark:divide-slate-800"><tr v-for="attempt in attempts" :key="attempt.client_event_id"><td class="px-2 py-2"><span class="font-medium">{{ attempt.app_label || attempt.package_name }}</span><span class="block font-mono text-slate-400">{{ attempt.device_id }}</span></td><td class="px-2 py-2">{{ reasonLabel(attempt.reason) }}</td><td class="px-2 py-2 text-slate-500">{{ fmtDate(attempt.attempted_at) }}</td></tr></tbody>
-        </table>
-      </div>
-    </section>
+    <RouterLink class="text-action" :to="{path: '/activity/blocks', query: {device_id: fixedDevice?.id, student_id: studentId || undefined}}">{{ $t('activity.view_blocks') }} →</RouterLink>
   </div>
 </template>
 
@@ -152,17 +140,18 @@ interface Student { id: string; name: string | null; surname: string | null }
 interface Device { id: string; student_id: string; name?: string | null; model?: string | null; platform?: string }
 interface RuleView { mode: RuleMode; effective_mode: RuleMode; source: string; config?: Record<string, unknown> }
 interface AppView { package_name: string; app_label?: string | null; observed?: boolean; pending?: boolean; policyKey?: string; rules: Partial<Record<RuleType, RuleView>> }
-interface Attempt { client_event_id: string; device_id: string; package_name: string; app_label?: string | null; attempted_at: string; reason: string }
+
 interface RuleDraft { allow_access_requests: boolean; mode: RuleMode; duration_minutes: number | null; limit_minutes: number | null; start: string; end: string; days: string; error: string }
 
+const props = defineProps<{fixedDevice?: Device}>()
 const { t } = useI18n()
 const toast = useToast()
 const ruleTypes: RuleType[] = appBlockingRuleTypes
 const temporaryDurations = [15, 30, 45, 60, 120, 240, 480, 1440]
-const platform = ref<Platform>('android')
-const targeting = ref<Targeting>('all_students')
-const studentId = ref('')
-const applyTo = ref('all')
+const platform = ref<Platform>(props.fixedDevice?.platform === 'ios' ? 'ios' : 'android')
+const targeting = ref<Targeting>(props.fixedDevice ? 'student' : 'all_students')
+const studentId = ref(props.fixedDevice?.student_id ?? '')
+const applyTo = ref(props.fixedDevice?.id ?? 'all')
 const search = ref('')
 const manualPackage = ref('')
 const manualLabel = ref('')
@@ -170,9 +159,9 @@ const manualError = ref('')
 const loading = ref(false)
 const saving = ref('')
 const apps = ref<AppView[]>([])
-const attempts = ref<Attempt[]>([])
+
 const students = ref<Student[]>([])
-const devices = ref<Device[]>([])
+const devices = ref<Device[]>(props.fixedDevice ? [props.fixedDevice] : [])
 const drafts = reactive<Record<string, RuleDraft>>({})
 const loadedPolicyKey = ref('')
 let policyGeneration = 0
@@ -190,14 +179,9 @@ const filteredApps = computed(() => {
 
 function studentName(student: Student): string { return [student.name, student.surname].filter(Boolean).join(' ') || student.id }
 function deviceLabel(device: Device): string { return device.name || device.model || device.id }
-function fmtDate(value: string): string { return new Date(value).toLocaleString() }
+
 function modeLabel(mode: string): string { return t(`blocks.apps.modes.${mode}`) }
 function sourceLabel(source: string): string { return t(`blocks.apps.sources.${source}`) }
-function reasonLabel(reason: string): string {
-  const key = `blocks.apps.reasons.${reason}`
-  const translated = t(key)
-  return translated === key ? t('blocks.apps.reasons.unknown') : translated
-}
 function draftKey(app: AppView, kind: RuleType): string { return `${platform.value}:${app.package_name}:${kind}` }
 function resetDrafts() { Object.keys(drafts).forEach(key => { delete drafts[key] }) }
 function isRuleSupported(kind: RuleType): boolean { return isAppBlockingRuleSupported(platform.value, kind) }
@@ -373,8 +357,7 @@ async function loadPolicy() {
   const policyKey = appBlockingPolicyKey(snapshot)
   if (targeting.value === 'student' && !studentId.value) {
     apps.value = []
-    attempts.value = []
-    loadedPolicyKey.value = ''
+      loadedPolicyKey.value = ''
     loading.value = false
     resetDrafts()
     return
@@ -383,14 +366,13 @@ async function loadPolicy() {
   activePolicyController = controller
   loading.value = true
   try {
-    const params: Record<string, string> = {}
+    const params: Record<string, string> = {include_attempts: 'false'}
     params.platform = snapshot.platform
     if (snapshot.studentId) params.student_id = snapshot.studentId
     if (snapshot.scope === 'device') params.device_id = snapshot.applyTo
     const response = await api.get('/teacher/app-blocking', { params, signal: controller.signal })
     if (!policyResponseOwnsCurrentSelection(generation, policyGeneration, policyKey, currentPolicyKey())) return
     apps.value = (response.data.data?.apps || []).map((app: AppView) => ({ ...app, policyKey }))
-    attempts.value = response.data.data?.attempts || []
     loadedPolicyKey.value = policyKey
     resetDrafts()
   } catch {
@@ -405,6 +387,11 @@ async function loadPolicy() {
 }
 
 async function loadReferenceData() {
+  if (props.fixedDevice) {
+    const response = await api.get('/teacher/students/' + props.fixedDevice.student_id)
+    students.value = [response.data.data]
+    return
+  }
   try {
     const [studentResponse, deviceResponse] = await Promise.all([api.get('/teacher/students'), api.get('/teacher/devices')])
     students.value = studentResponse.data.data || []

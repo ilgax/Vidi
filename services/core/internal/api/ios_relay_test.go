@@ -77,3 +77,31 @@ func TestRelayIncidentGateAndAbsenceWindows(t *testing.T) {
 		t.Fatal(o)
 	}
 }
+
+func TestRelayDiagnosticsRequireRealDeveloper(t *testing.T) {
+	dev := uuid.New()
+	for _, identity := range []teacherCtx{
+		{ID: uuid.New(), Role: "teacher"},
+		{ID: uuid.New(), Role: "teacher", ActorID: dev, ActorRole: "dev"},
+		{ID: uuid.New(), Role: "dev", ActorID: dev, ActorRole: "dev"},
+		{},
+	} {
+		for _, handler := range []http.HandlerFunc{HandleGetRelay, HandleRelayActivity} {
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r = r.WithContext(context.WithValue(r.Context(), ctxTeacherKey{}, identity))
+			w := httptest.NewRecorder()
+			handler(w, r)
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("diagnostics must reject before database access: %d %s", w.Code, w.Body.String())
+			}
+		}
+	}
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header.Set("X-Impersonate", uuid.NewString())
+	r = r.WithContext(context.WithValue(r.Context(), ctxTeacherKey{}, teacherCtx{ID: dev, Role: "dev", ActorID: dev, ActorRole: "dev"}))
+	w := httptest.NewRecorder()
+	HandleGetRelay(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Fatal(w.Code)
+	}
+}

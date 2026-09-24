@@ -2064,5 +2064,111 @@
       "check_failed": "Cihaz koruma kontrolünü tamamlayamadı.",
       "permission_denied": "Cihaz toplama iznini reddetti."
     }
+  },
+  "device_ia": {
+    "overview": "Genel Bakış",
+    "apps": "Uygulamalar",
+    "protection": "Koruma",
+    "settings": "Ayarlar",
+    "sections": "Cihaz bölümleri",
+    "device": "Cihaz",
+    "device_name": "Cihaz adı",
+    "view_apps": "Uygulamaları görüntüle",
+    "view_protection": "Korumayı görüntüle",
+    "app_count": "{count} uygulama",
+    "apps_unknown": "Uygulama envanteri henüz mevcut değil",
+    "android_apps": "Android, son kullanım raporlarında gözlemlenen uygulamaları gösterir; bu liste yüklü uygulamaların tamamını kapsamaz.",
+    "policy_applies": "Kural uygulanıyor",
+    "manage": "Yönet",
+    "retry": "Yeniden kontrol et",
+    "repair": "Koruma profilini geri yükle",
+    "action_error": "İşlem tamamlanamadı. Lütfen tekrar deneyin.",
+    "internal": "Dahili cihaz araçları",
+    "unverified": "Vidi şu anda korumayı doğrulayamıyor. Yeniden kontrol edin.",
+    "classifications": {
+      "healthy": "Sağlıklı",
+      "device": "Cihaz sorunu",
+      "vidi": "Vidi sorunu",
+      "offline": "Çevrimdışı"
+    },
+    "states": {
+      "active": "Etkin",
+      "needs_attention": "İlgilenilmesi gerekiyor",
+      "unavailable": "Kullanılamıyor",
+      "checking": "Kontrol ediliyor"
+    },
+    "checks": {
+      "management": "Yönetim",
+      "restrictions": "Kısıtlamalar",
+      "dns": "DNS koruması",
+      "network": "Ağ koruması"
+    },
+    "explanations": {
+      "healthy": "Gerekli koruma kontrolleri etkin.",
+      "device": "Koruma için ilgilenilmesi gerekiyor. Bu cihazdaki bir bileşen kontrol edilmeli.",
+      "vidi": "Koruma geçici olarak kullanılamıyor. Vidi şu anda tüm koruma kontrollerini doğrulayamıyor; sorunun kaynağı olarak cihaz belirlenmedi.",
+      "offline": "Canlı koruma durumu doğrulanamıyor. Cihaz çevrimdışı olabilir veya yeterli güncel bilgi göndermemiş olabilir."
+    }
+  },
+  "activity": {
+    "title": "Etkinlik",
+    "description": "Öğrenci ve cihazlarınızın geçmiş etkinlikleri.",
+    "recent": "Son etkinlikler",
+    "view_all": "Tüm etkinlikleri görüntüle",
+    "view_blocks": "Engelleme geçmişini görüntüle",
+    "empty": "Bu kapsamda etkinlik yok.",
+    "loading": "Etkinlik yükleniyor…",
+    "error": "Etkinlik yüklenemedi. Lütfen tekrar deneyin.",
+    "scope_error": "Filtre seçenekleri yüklenemedi. Seçili kapsamınız uygulanmaya devam ediyor.",
+    "filters": "Etkinlik filtreleri",
+    "group": "Grup",
+    "student": "Öğrenci",
+    "device": "Cihaz",
+    "all_students": "Tüm öğrenciler",
+    "all_devices": "Tüm cihazlar",
+    "from": "Başlangıç",
+    "to": "Bitiş",
+    "clear": "Kapsamı temizle",
+    "invalid_range": "En fazla 90 günlük geçerli bir tarih aralığı seçin.",
+    "previous": "Önceki",
+    "next": "Sonraki",
+    "page": "Sayfa {page}",
+    "network_notice": "Ağ etkinliği arka plan trafiğini içerebilir. Uygulama kullanımını veya ekran süresini ölçmez.",
+    "screen_android": "Ekran süresi Android cihazlarda kullanılabilir.",
+    "profile_switch": "Başka bir cihaz profili kullanıldı",
+    "traffic": "↑ {upload} · ↓ {download} · {count} bağlantı",
+    "transfer": "Yüklenen {upload} · İndirilen {download}",
+    "connections": "{count} bağlantı · {blocked} engellendi",
+    "network_summary": "Ağ özeti",
+    "traffic_chart": "Zaman içinde ağ trafiği",
+    "top_destinations": "Trafiğe göre ilk 20 hedef",
+    "sections": {
+      "overview": "Genel Bakış",
+      "screen-time": "Ekran Süresi",
+      "media": "Medya",
+      "network": "Ağ",
+      "blocks": "Engellemeler"
+    },
+    "types": {
+      "media": "Medya",
+      "network": "Ağ",
+      "blocked": "Engellendi",
+      "device": "Cihaz etkinliği"
+    },
+    "ranges": {
+      "today": "Bugün",
+      "7d": "7 gün",
+      "30d": "30 gün"
+    },
+    "reasons": {
+      "manual": "Öğretmen engelleme kuralı",
+      "policy": "Koruma politikası",
+      "always_block": "Her zaman engelli",
+      "temporary_block": "Geçici engelleme",
+      "daily_allowance": "Günlük süre sınırına ulaşıldı",
+      "weekly_allowance": "Haftalık süre sınırına ulaşıldı",
+      "curfew": "Zamanlanmış kısıtlama"
+    },
+    "snapshot_day": "Kayıt günü"
   }
 }

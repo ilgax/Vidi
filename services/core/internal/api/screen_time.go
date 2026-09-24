@@ -324,7 +324,16 @@ func HandleTeacherGetScreenTime(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		snapshots, err := readScreenTimeHistory(r.Context(), deviceID, start, now)
+		start, end, err := activityScreenRange(r, start, now)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		// Existing window reads stay inclusive. Explicit ranges end exclusively.
+		if r.URL.Query().Get("until") != "" {
+			end = end.Add(-time.Nanosecond)
+		}
+		snapshots, err := readScreenTimeHistory(r.Context(), deviceID, start, end)
 		if err != nil {
 			http.Error(w, "screen-time history unavailable", http.StatusInternalServerError)
 			return
@@ -375,7 +384,11 @@ func HandleTeacherGetScreenTime(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "screen-time read unavailable", http.StatusInternalServerError)
 			return
 		}
-		entries, err := readScreenTimeEntries(r.Context(), snapshotRequestID)
+		var entries []screenTimeEntryResponse
+		var err error
+		if r.URL.Query().Get("summary") != "true" {
+			entries, err = readScreenTimeEntries(r.Context(), snapshotRequestID)
+		}
 		if err != nil {
 			http.Error(w, "screen-time read unavailable", http.StatusInternalServerError)
 			return

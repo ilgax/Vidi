@@ -41,7 +41,10 @@ export function setControl(control: Record<string, string>): void {
 }
 
 export function requests(): FixtureRequest[] {
-  return readFileSync(`${state.stateDir}/requests.jsonl`, 'utf8')
+  // The fixture and Core append concurrently. Ignore an unfinished trailing
+  // write when a Playwright assertion reads the file between those writes.
+  const contents = readFileSync(`${state.stateDir}/requests.jsonl`, 'utf8')
+  return contents.slice(0, contents.lastIndexOf('\n') + 1)
     .split('\n')
     .filter(Boolean)
     .map((line) => JSON.parse(line) as FixtureRequest)

@@ -3,11 +3,11 @@ import {describe, expect, it} from 'vitest'
 import {formatDeviceDate, formatDeviceTime} from './deviceDetailFormatting'
 import {shouldAutoRequestScreenTime} from './screenTimeRefresh'
 
-const deviceSource = readFileSync(new URL('./views/DeviceDetailView.vue', import.meta.url), 'utf8')
+const deviceSource = readFileSync(new URL('./views/InternalDeviceDetailView.vue', import.meta.url), 'utf8')
 const englishLocale = readFileSync(new URL('./i18n/locales/en.json', import.meta.url), 'utf8')
 const turkishLocale = readFileSync(new URL('./i18n/locales/tr.json', import.meta.url), 'utf8')
 
-describe('compact device detail contract', () => {
+describe('retained internal device inspection contract', () => {
   it('uses date-only enrollment and minute-only device timestamps', () => {
     expect(deviceSource).toContain('formatDeviceDate(device.enrolled_at)')
     expect(deviceSource).toContain('fmtRelative(lastCheckinTimestamp(device))')

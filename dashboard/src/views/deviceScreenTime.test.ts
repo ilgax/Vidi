@@ -2,7 +2,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {flushPromises, mount, type VueWrapper} from '@vue/test-utils'
 import {createI18n} from 'vue-i18n'
-import DeviceDetailView from './DeviceDetailView.vue'
+import DeviceDetailView from '../components/DeviceScreenTimePanel.vue'
 import en from '../i18n/locales/en.json'
 
 const api = vi.hoisted(() => ({get: vi.fn(), post: vi.fn()}))
@@ -39,8 +39,8 @@ beforeEach(() => {
 })
 afterEach(() => {for (const wrapper of wrappers.splice(0)) wrapper.unmount(); vi.useRealTimers()})
 
-async function render() {
-  const wrapper = mount(DeviceDetailView, {global: {
+async function render(history?: {window: string; since?: string; until?: string}) {
+  const wrapper = mount(DeviceDetailView, {props: {deviceId: 'device-1', history}, global: {
     plugins: [createI18n({legacy: false, locale: 'en', messages: {en}})],
     stubs: {
       RouterLink: true, IncidentSummary: true, BrowsingActivityPanel: true, UserSwitchPanel: true,
@@ -56,7 +56,7 @@ function screenTimeCard(wrapper: VueWrapper) {
   return wrapper.findAll('section').find(section => section.find('h2').exists() && section.find('h2').text() === 'Screen Time')!
 }
 
-describe('Overview Screen Time integration', () => {
+describe('Activity Screen Time integration', () => {
   it('renders existing API data and retains timezone, timestamp, app details and selection clearing', async () => {
     const wrapper = await render()
     const card = screenTimeCard(wrapper)
@@ -118,4 +118,18 @@ describe('Overview Screen Time integration', () => {
     expect(card.text()).toContain('Refreshing')
     expect(card.findAll('.breakdown-slice')).toHaveLength(2)
   })
+  it('inspects retained daily snapshots without queuing historical collection', async () => {
+    const older = {...snapshot([{package_name: 'chrome', app_label: 'Chrome', foreground_ms: 60_000}], 60_000), request_id: 'older', captured_at: '2026-09-20T12:00:00Z', day_start: '2026-09-19T21:00:00Z'}
+    const newer = {...snapshot(), request_id: 'newer', captured_at: '2026-09-21T12:00:00Z', day_start: '2026-09-20T21:00:00Z'}
+    api.get.mockResolvedValue({data: {data: {snapshots: [older, newer]}}})
+    const history = {window: '7d', since: '2026-09-19T21:00:00Z', until: '2026-09-21T21:00:00Z'}
+    const wrapper = await render(history)
+    expect(api.get).toHaveBeenCalledWith('/teacher/devices/device-1/screen-time', {params: history, signal: expect.any(AbortSignal)})
+    expect(wrapper.get('select').element.value).toBe('newer')
+    expect(wrapper.get('.breakdown-readout strong').text()).toBe('1h 40m')
+    await wrapper.get('select').setValue('older')
+    expect(wrapper.get('.breakdown-readout strong').text()).toBe('1m')
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
 })

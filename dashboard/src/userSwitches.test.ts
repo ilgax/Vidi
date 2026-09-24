@@ -9,7 +9,7 @@ import {
 
 const homeSource = readFileSync(new URL('./views/HomeView.vue', import.meta.url), 'utf8')
 const routerSource = readFileSync(new URL('./router.ts', import.meta.url), 'utf8')
-const deviceSource = readFileSync(new URL('./views/DeviceDetailView.vue', import.meta.url), 'utf8')
+const deviceSource = readFileSync(new URL('./views/InternalDeviceDetailView.vue', import.meta.url), 'utf8')
 const panelSource = readFileSync(new URL('./components/UserSwitchPanel.vue', import.meta.url), 'utf8')
 
 describe('user-switch dashboard contract', () => {

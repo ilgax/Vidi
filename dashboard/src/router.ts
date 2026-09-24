@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { sessionGuard } from './sessionGuard'
+import {legacyDeviceLocation} from './activityNavigation'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -20,7 +21,11 @@ const router = createRouter({
     { path: '/', component: () => import('./views/HomeView.vue') },
     { path: '/students', component: () => import('./views/StudentsView.vue') },
     { path: '/students/:id', component: () => import('./views/StudentDetailView.vue') },
-    { path: '/devices/:id', component: () => import('./views/DeviceDetailView.vue') },
+    { path: '/devices/:id/:section(overview|apps|protection|settings)?', component: () => import('./views/DeviceDetailView.vue') },
+    { path: '/devices/:id/:legacy(media|network|blocks|screen-time)', redirect: to => ({path: '/activity/' + to.params.legacy, query: {...to.query, device_id: to.params.id}}) },
+    { path: '/activity', redirect: to => ({path: '/activity/overview', query: to.query}) },
+    { path: '/activity/:section(overview|screen-time|media|network|blocks)', component: () => import('./views/ActivityView.vue') },
+    { path: '/operations/devices/:id', component: () => import('./views/InternalDeviceDetailView.vue'), meta: {requiresRole: 'dev'} },
     { path: '/teachers', component: () => import('./views/TeachersView.vue'), meta: { requiresRole: 'dev' } },
     { path: '/impersonate', redirect: '/teachers' },
     { path: '/metrics', component: () => import('./views/MetricsView.vue'), meta: { requiresRole: 'dev' } },
@@ -38,5 +43,6 @@ const router = createRouter({
 })
 
 router.beforeEach(sessionGuard)
+router.beforeEach(to => to.path.startsWith('/devices/') ? legacyDeviceLocation(String(to.params.id), to.hash) : undefined)
 
 export default router

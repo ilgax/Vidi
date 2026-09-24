@@ -4,6 +4,30 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+KNOWN_BLOCK_CATEGORIES = frozenset(
+    {
+        "abuse",
+        "ads",
+        "crypto",
+        "drugs",
+        "facebook",
+        "fraud",
+        "gambling",
+        "malware",
+        "phishing",
+        "piracy",
+        "porn",
+        "ransomware",
+        "redirect",
+        "scam",
+        "tiktok",
+        "torrent",
+        "tracking",
+        "twitter",
+    }
+)
+
+
 # Posted by the CoreDNS plugin
 
 
