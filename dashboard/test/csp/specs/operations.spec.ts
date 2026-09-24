@@ -26,7 +26,7 @@ test.describe('real Core operations behind the rendered production policy', () =
         lookups.push(new URL(route.request().url()).searchParams.get('client_request_id')!)
         if (!lookupFailed) {lookupFailed = true; await route.abort('failed')} else await route.continue()
       })
-      await page.goto(`${origin}/devices/${fixture.device}`)
+      await page.goto(`${origin}/devices/${fixture.device}/apps`)
       await expect.poll(() => lookupFailed).toBe(true)
       const hints = () => page.evaluate(() => Object.entries(sessionStorage).filter(([key]) => key.startsWith('vidi-operation:')).map(([,value]) => JSON.parse(value)))
       await expect.poll(async () => (await hints()).some(h => h.client_request_id === requestID && !h.operation_id)).toBe(true)
@@ -37,7 +37,7 @@ test.describe('real Core operations behind the rendered production policy', () =
       await page.waitForTimeout(2500)
       // Pause the actual reload until the original operation is already terminal.
       // Pending-command deduplication therefore cannot hide a second submission.
-      await page.route(`${origin}/devices/${fixture.device}`, async route => {
+      await page.route(`${origin}/devices/${fixture.device}/apps`, async route => {
         setControl({operations: 'on', inventory: 'complete'})
         await expect.poll(async () => {
           const response = await page.request.get(`${state.canonical}/api/teacher/operations/${operationID}`, {headers: {Authorization: `Bearer ${fixture.token}`}})
@@ -79,7 +79,7 @@ test.describe('real Core operations behind the rendered production policy', () =
       await submitPasswordLogin(page, origin)
       await waitForDashboard(page, origin)
       await expect.poll(() => received.some(frame => frame.type === 'auth_ok' && frame.protocol_version === 2)).toBe(true)
-      await page.goto(`${origin}/devices/${fixture.device}`)
+      await page.goto(`${origin}/devices/${fixture.device}/apps`)
       const refreshPath = `/api/teacher/devices/${fixture.device}/ios/apps/refresh`
       const appsPath = `/api/teacher/devices/${fixture.device}/ios/apps`
       const operationPath = `/api/teacher/devices/${fixture.device}/operations`
@@ -134,7 +134,7 @@ test.describe('real Core operations behind the rendered production policy', () =
         await route.fetch(); await route.abort('failed')
       })
       await page.route('**/api/teacher/operations/lookup?*', async route => {lookups++; await route.abort('failed')})
-      await page.goto(`${state.canonical}/devices/${fixture.device}`)
+      await page.goto(`${state.canonical}/devices/${fixture.device}/apps`)
       await expect.poll(() => lookups).toBe(1)
       await expect.poll(() => page.evaluate(() => Object.keys(sessionStorage).filter(k => k.startsWith('vidi-operation:')).length)).toBe(1)
       await page.waitForTimeout(2500)
