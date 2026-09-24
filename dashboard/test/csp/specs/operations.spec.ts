@@ -1,11 +1,30 @@
-import {expect, test} from '@playwright/test'
+import {expect, test, type Page} from '@playwright/test'
 import {readFileSync} from 'node:fs'
 import {clearRequests, cspViolations, requests, setControl, state, submitPasswordLogin, trackCspViolations, waitForDashboard} from '../helpers'
+
+
+async function expectVerifiedInventory(page: Page) {
+  try {
+    await expect(page.getByRole('status').filter({hasText: 'Result verified'}).first()).toBeVisible()
+  } catch (error) {
+    // Keep failure diagnostics bounded and free of tokens/device identifiers.
+    console.log('Inventory status labels:', await page.getByRole('status').allTextContents())
+    throw error
+  }
+}
 
 test.describe('real Core operations behind the rendered production policy', () => {
   test.skip(!state.operations, 'run the existing harness with --operations')
   // Keep the rendered 10r/s, burst-20 policy intact between fixture journeys.
-  test.beforeEach(async ({page}) => {await page.waitForTimeout(2500)})
+  test.beforeEach(async ({page}) => {
+    page.on('response', async response => {
+      if (!response.url().match(/\/devices\/[^/]+\/operations$/) || !response.ok()) return
+      const body = await response.json().catch(() => null)
+      const completed = body?.data?.items?.filter((item: any) => item.kind === 'ios_inventory' && item.terminal)
+      if (completed?.length) console.log('Inventory completion evidence:', completed.slice(0, 1).map(({kind, state, evidence, result_code}: any) => ({kind, state, evidence, result_code})))
+    })
+    await page.waitForTimeout(2500)
+  })
   for (const origin of [state.canonical, state.panel]) {
     test(`recovers ambiguous completed inventory across a real reload from ${origin}`, async ({page}) => {
       const fixture = JSON.parse(readFileSync(`${state.stateDir}/operations.json`, 'utf8')) as {device: string; token: string; rotatedToken: string}
@@ -49,7 +68,7 @@ test.describe('real Core operations behind the rendered production policy', () =
       await expect.poll(() => lookups.length).toBe(2)
       expect(lookups).toEqual([requestID, requestID])
       await expect(page.getByText('The device reported an empty visible-app list.', {exact: true})).toBeVisible()
-      await expect(page.getByRole('status').filter({hasText: 'Result verified'}).first()).toBeVisible()
+      await expectVerifiedInventory(page)
       await page.waitForTimeout(1200)
       expect(submissions).toBe(1)
       expect(requests().filter(r => r.method === 'POST' && r.path === refreshPath)).toHaveLength(1)
@@ -79,6 +98,7 @@ test.describe('real Core operations behind the rendered production policy', () =
       await submitPasswordLogin(page, origin)
       await waitForDashboard(page, origin)
       await expect.poll(() => received.some(frame => frame.type === 'auth_ok' && frame.protocol_version === 2)).toBe(true)
+      await page.waitForTimeout(2500)
       await page.goto(`${origin}/devices/${fixture.device}/apps`)
       const refreshPath = `/api/teacher/devices/${fixture.device}/ios/apps/refresh`
       const appsPath = `/api/teacher/devices/${fixture.device}/ios/apps`
@@ -100,7 +120,7 @@ test.describe('real Core operations behind the rendered production policy', () =
       await expect.poll(() => received.some(frame => JSON.stringify(frame).includes('operation_updated'))).toBe(true)
       await expect.poll(() => requests().filter(r => r.method === 'GET' && r.path === appsPath).length).toBe(2)
       await expect(page.getByText('Cached Fixture App', {exact: true})).toHaveCount(0)
-      await expect(page.getByRole('status').filter({hasText: 'Result verified'}).first()).toBeVisible()
+      await expectVerifiedInventory(page)
       // Repeated completion evidence must not submit another scan or download.
       await page.waitForTimeout(1200)
       expect(requests().filter(r => r.method === 'POST' && r.path === refreshPath)).toHaveLength(1)

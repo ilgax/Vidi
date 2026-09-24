@@ -71,7 +71,7 @@ function markFreshSnapshot(timestamp: string, apps: IOSAppRow[] = []): void {
   device.ios.apps_state = 'success'
   installedApps = apps
   inventoryRevision = 'inv_completed'
-  operation = {...operation, version: 2, terminal: true, state: 'verified', snapshot: {revision: inventoryRevision, captured_at: timestamp}}
+  operation = {...operation, version: 2, terminal: true, state: 'verified', evidence: 'committed_snapshot', result_code: 'snapshot_committed', snapshot: {revision: inventoryRevision, captured_at: timestamp}}
 }
 
 const operationStatusGets = () => api.get.mock.calls.filter(([url]) => url === OPERATIONS_URL).length
@@ -194,6 +194,7 @@ describe('iOS device detail installed-app inventory lifecycle', () => {
 
     expect(iosAppsGets()).toBe(2)
     expect(wrapper.text()).toContain('New Fresh App')
+    expect(wrapper.findAll('[role="status"]').some(status => status.text().includes('Result verified'))).toBe(true)
     expect(wrapper.text()).not.toContain('Old Cached App')
     expect(wrapper.text()).not.toContain('Refreshing…')
     expect(wrapper.text()).not.toContain('Showing last known inventory while the device refreshes.')

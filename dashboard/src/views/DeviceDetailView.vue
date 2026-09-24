@@ -567,7 +567,8 @@ async function load() {
     studentName.value = [student.data.data.name, student.data.data.surname]
       .filter(Boolean)
       .join(' ')
-    await Promise.all([loadProtection(), loadRecent(), loadSummary()])
+    if (activeTab.value === 'overview') await Promise.all([loadProtection(), loadRecent(), loadSummary()])
+    else if (activeTab.value === 'protection') await loadProtection()
     if (device.value?.enrollment_status === 'enrolled') {
       if (device.value.platform === 'ios')
         void startIOSAppsRefresh({ silent: true })
@@ -584,19 +585,19 @@ function healthChanged(data: unknown) {
   if ((data as { device_id?: string })?.device_id !== id || healthTimer) return
   healthTimer = setTimeout(() => {
     healthTimer = undefined
-    void loadProtection()
-    void loadSummary()
-    if (activeTab.value === 'overview') void loadRecent()
+    if (activeTab.value === 'overview' || activeTab.value === 'protection') void loadProtection()
+    if (activeTab.value === 'overview') { void loadSummary(); void loadRecent() }
     if (activeTab.value === 'apps') void loadApps()
     else appsLoaded = false
   }, 500)
 }
 watch(activeTab, (tab) => {
   if (tab === 'apps' && !appsLoaded) void loadApps()
-  if (tab === 'overview') void loadRecent()
+  if (tab === 'overview') { void loadRecent(); void loadSummary(); void loadProtection() }
+  if (tab === 'protection') void loadProtection()
 })
 watch(iosAppsRefreshing, (next, previous) => {
-  if (!next && previous) void loadSummary()
+  if (!next && previous && activeTab.value === 'overview') void loadSummary()
 })
 onMounted(() => {
   relativeClock = setInterval(() => {
