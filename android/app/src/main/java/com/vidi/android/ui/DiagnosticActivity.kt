@@ -217,7 +217,7 @@ class DiagnosticActivity : ComponentActivity() {
                         finally { busy = false }
                     } }) { Text("Use security key or passkey") }
                 }
-                if (busy) CircularProgressIndicator(color = TermGreen)
+                if (busy) Text("[AUTH]   Contacting developer service...", color = TextMuted, fontFamily = FontFamily.Monospace)
                 if (error.isNotBlank()) Text(error, color = AccentRed)
                 TextButton(enabled = !busy, onClick = { transaction = null; begin() }) { Text("Start new authentication") }
                 TextButton(onClick = { finish() }) { Text("Close") }
@@ -496,7 +496,7 @@ class DiagnosticActivity : ComponentActivity() {
             Text(DiagnosticText.consoleTitle, color = TextPrim, fontSize = 22.sp)
             Text("Authorized for this portal session · 5 minutes", color = TextMuted)
             Text("Changes require a connection and synchronize with Core.", color = TextMuted)
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (busy) Text("Synchronizing settings...", color = TextMuted)
             if (error.isNotBlank()) Text(error, color = AccentRed)
             val current = state
             if (current != null) {
