@@ -110,3 +110,80 @@ func TestIncidentsPostgresRunnerHealthConcurrent(t *testing.T) {
 	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM incident_deliveries"))
 	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM incident_observation_receipts"))
 }
+
+func TestRunnerMaintenanceMissingPersistenceAndRecovery(t *testing.T) {
+	f := newIncidentFixture(t)
+	hosts := []string{"cynicalvm", "nexum"}
+	now := time.Now().UTC()
+	require.NoError(t, reconcileRunnerMaintenanceMissing(f.ctx, hosts, now.Add(-46*time.Minute)))
+	require.Equal(t, 2, f.count(t, "SELECT count(*) FROM runner_health_expectations WHERE expected"))
+	require.Zero(t, f.count(t, "SELECT count(*) FROM incidents WHERE type='runner_maintenance_missing'"))
+	require.NoError(t, reconcileRunnerMaintenanceMissing(f.ctx, hosts, now))
+	require.Equal(t, 2, f.count(t, "SELECT count(*) FROM incidents WHERE type='runner_maintenance_missing' AND audience='dev' AND component='system' AND dev_severity='warning' AND requires_attention AND resolved_at IS NULL"))
+	require.NoError(t, reconcileRunnerMaintenanceMissing(f.ctx, hosts, now.Add(time.Minute)))
+	require.Equal(t, 2, f.count(t, "SELECT count(*) FROM incidents WHERE type='runner_maintenance_missing'"))
+	var concurrent sync.WaitGroup
+	failures := make(chan error, 4)
+	for i := 0; i < 4; i++ {
+		concurrent.Add(1)
+		go func() {
+			defer concurrent.Done()
+			failures <- reconcileRunnerMaintenanceMissing(f.ctx, hosts, now.Add(time.Minute))
+		}()
+	}
+	concurrent.Wait()
+	close(failures)
+	for failure := range failures {
+		require.NoError(t, failure)
+	}
+	require.Equal(t, 2, f.count(t, "SELECT count(*) FROM incidents WHERE type='runner_maintenance_missing'"))
+	h := testRunnerHealth(74, time.Now().UTC())
+	h.RunnerName = "cynicalvm"
+	require.NoError(t, observeRunnerHealth(f.ctx, h))
+	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM incidents WHERE type='runner_maintenance_missing' AND resolved_at IS NULL"))
+	require.NoError(t, reconcileRunnerMaintenanceMissing(f.ctx, []string{"cynicalvm"}, now.Add(2*time.Minute)))
+	require.Zero(t, f.count(t, "SELECT count(*) FROM incidents WHERE type='runner_maintenance_missing' AND resolved_at IS NULL"))
+	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM runner_health_expectations WHERE expected"))
+	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM runner_health_expectations WHERE host_name='nexum' AND NOT expected"))
+}
+
+func TestRunnerHealthV2PayloadPostgres(t *testing.T) {
+	f := newIncidentFixture(t)
+	t.Setenv("RUNNER_HEALTH_AUTH_KEY", runnerHealthTestKey)
+	h := testRunnerHealthV2("shared", 6)
+	h.ObservedAt = time.Now().UTC().Add(-3 * time.Minute)
+	raw, err := json.Marshal(h)
+	require.NoError(t, err)
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal(raw, &payload))
+	for _, name := range []string{"runner_toolcache_bytes", "runner_update_bytes", "runner_diag_bytes", "docker_total_bytes", "docker_reclaimable_bytes", "journal_bytes"} {
+		payload[name] = nil
+	}
+	payload["cleanup_reclaimed_bytes"] = 0
+	raw, err = json.Marshal(payload)
+	require.NoError(t, err)
+	r := httptest.NewRequest("POST", "/api/internal/runner-health", strings.NewReader(string(raw))).WithContext(f.ctx)
+	r.Header.Set("Authorization", "Bearer "+runnerHealthTestKey)
+	w := httptest.NewRecorder()
+	HandleRunnerHealth(w, r)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM incidents WHERE type='runner_disk_pressure' AND audience='dev' AND component='system' AND dev_severity='critical'"))
+	payload["unknown"] = true
+	raw, err = json.Marshal(payload)
+	require.NoError(t, err)
+	r = httptest.NewRequest("POST", "/api/internal/runner-health", strings.NewReader(string(raw))).WithContext(f.ctx)
+	r.Header.Set("Authorization", "Bearer "+runnerHealthTestKey)
+	w = httptest.NewRecorder()
+	HandleRunnerHealth(w, r)
+	require.Equal(t, 400, w.Code)
+	h.FreeBytes = 14 << 30 // Watch does not resolve an active critical incident.
+	h.FreeBytesAfterCleanup = h.FreeBytes
+	h.ObservedAt = h.ObservedAt.Add(time.Minute)
+	require.NoError(t, observeRunnerHealth(f.ctx, h))
+	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM incidents WHERE type='runner_disk_pressure' AND resolved_at IS NULL"))
+	h.FreeBytes = 16 << 30
+	h.FreeBytesAfterCleanup = h.FreeBytes
+	h.ObservedAt = h.ObservedAt.Add(time.Minute)
+	require.NoError(t, observeRunnerHealth(f.ctx, h))
+	require.Zero(t, f.count(t, "SELECT count(*) FROM incidents WHERE type='runner_disk_pressure' AND resolved_at IS NULL"))
+}

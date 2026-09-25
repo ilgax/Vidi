@@ -205,8 +205,10 @@ jobs:
           : > .env
           bash -n deploy/runner-maintenance.sh
           bash -n deploy/runner-job-start.sh
+          bash -n deploy/runner-job-completed.sh
           bash -n deploy/install-runner-maintenance.sh
-          shellcheck deploy/runner-maintenance.sh deploy/runner-job-start.sh deploy/install-runner-maintenance.sh
+          shellcheck deploy/runner-maintenance.sh deploy/runner-job-start.sh deploy/runner-job-completed.sh deploy/install-runner-maintenance.sh
+          python3 -m py_compile deploy/runner-maintenance-v2.py deploy/runner-job-guard.py
           systemd-analyze verify deploy/systemd/vidi-runner-maintenance.service deploy/systemd/vidi-runner-maintenance.timer
           python3 scripts/tests/test_systemd_units.py -v
           python3 scripts/tests/test_runner_maintenance.py -v

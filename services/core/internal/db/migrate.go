@@ -12,6 +12,9 @@ import (
 //go:embed relay_commands.sql
 var relayCommandSchema string
 
+//go:embed runner_health_expectations.sql
+var runnerHealthExpectationsSchema string
+
 // txStarter is implemented by pgxpool.Pool; lightweight test doubles expose
 // only the DB interface and intentionally skip real DDL.
 type txStarter interface {
@@ -197,7 +200,7 @@ func MigrateSchema(ctx context.Context) error {
 		return fmt.Errorf("create migration ledger: %w", err)
 	}
 
-	for i, step := range append(append([]string{}, schemaMigrations...), incidentSchema, incidentReviewSchema, iosComplianceSchema, iosComplianceObservationTimeSchema, VPNResilienceSchema, nativeRetirementSchema, AppAccessSchema, TransferHistorySchema, blackboxSchema, relayCommandSchema, iosAppRemediationSchema, iosProfileIntegritySchema, DNSRetrySchema, deviceOperationsSchema) {
+	for i, step := range append(append([]string{}, schemaMigrations...), incidentSchema, incidentReviewSchema, iosComplianceSchema, iosComplianceObservationTimeSchema, VPNResilienceSchema, nativeRetirementSchema, AppAccessSchema, TransferHistorySchema, blackboxSchema, relayCommandSchema, iosAppRemediationSchema, iosProfileIntegritySchema, DNSRetrySchema, deviceOperationsSchema, runnerHealthExpectationsSchema) {
 		name := fmt.Sprintf("%03d_ios_mdm", i+1)
 		if i == len(schemaMigrations) {
 			name = "alerts_v2_20260908"
@@ -240,6 +243,9 @@ func MigrateSchema(ctx context.Context) error {
 		}
 		if i == len(schemaMigrations)+13 {
 			name = "device_operations_20260922"
+		}
+		if i == len(schemaMigrations)+14 {
+			name = "runner_health_expectations_20260925"
 		}
 		var exists string
 		if err := tx.QueryRow(ctx,

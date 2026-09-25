@@ -50,7 +50,7 @@ func TestRunnerHealthRejectsUnsafePayloads(t *testing.T) {
 	require.NoError(t, err)
 	for name, body := range map[string]string{
 		"malformed": "{", "null": "null", "array": "[]", "missing": "{}",
-		"oversized": `{"runner_name":"` + strings.Repeat("x", 5000) + `"}`,
+		"oversized": `{"runner_name":"` + strings.Repeat("x", 9000) + `"}`,
 		"trailing":  string(raw) + `{}`, "duplicate": strings.Replace(string(raw), `"used_percent":80`, `"used_percent":80,"used_percent":20`, 1),
 		"arbitrary type":     strings.Replace(string(raw), `"runner_name":`, `"type":"mdm_removed","runner_name":`, 1),
 		"missing zero field": strings.Replace(string(raw), `"used_percent":80,`, "", 1),
@@ -120,5 +120,71 @@ func TestRunnerHealthCatalogPolicy(t *testing.T) {
 		} else {
 			require.Equal(t, "warning", severity)
 		}
+	}
+}
+
+func testRunnerHealthV2(mode string, freeGiB int64) runnerHealth {
+	version := 2
+	h := testRunnerHealth(60, time.Now().UTC())
+	h.SchemaVersion, h.HostMode, h.RegisteredRunnerCount = &version, mode, 2
+	h.TotalBytes = 50 << 30
+	h.UsedBytes = 30 << 30
+	h.FreeBytes = freeGiB << 30
+	h.FreeBytesAfterCleanup = h.FreeBytes
+	h.CleanupLevel, h.CleanupAttempted, h.CleanupSucceeded, h.CleanupStatus = "none", false, false, "not_needed"
+	h.RunnerToolcacheStatus, h.RunnerUpdateStatus, h.RunnerDiagStatus = "unavailable", "unavailable", "unavailable"
+	h.DockerTotalStatus, h.DockerReclaimableStatus, h.JournalStatus = "unavailable", "unavailable", "unavailable"
+	return h
+}
+
+func TestRunnerHealthV2PolicyAndValidation(t *testing.T) {
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		mode                       string
+		free                       int64
+		healthy, warning, critical bool
+	}{
+		{"dedicated", 13, true, false, false},
+		{"dedicated", 11, false, false, false},
+		{"dedicated", 7, false, true, false},
+		{"dedicated", 4, false, true, true},
+		{"shared", 16, true, false, false},
+		{"shared", 14, false, false, false},
+		{"shared", 9, false, true, false},
+		{"shared", 6, false, true, true},
+	} {
+		h := testRunnerHealthV2(tc.mode, tc.free)
+		require.True(t, h.valid(now), "%+v", tc)
+		healthy, warning, critical := runnerDiskPolicy(h)
+		require.Equal(t, tc.healthy, healthy)
+		require.Equal(t, tc.warning, warning)
+		require.Equal(t, tc.critical, critical)
+	}
+	legacy := testRunnerHealth(75, now)
+	require.True(t, legacy.valid(now))
+	_, warning, critical := runnerDiskPolicy(legacy)
+	require.False(t, warning)
+	require.False(t, critical)
+	bad := testRunnerHealthV2("personal", 11)
+	require.False(t, bad.valid(now))
+	bad = testRunnerHealthV2("shared", 11)
+	bad.SchemaVersion = new(int)
+	require.False(t, bad.valid(now))
+	bad = testRunnerHealthV2("shared", 11)
+	bad.DockerTotalStatus = "measured"
+	require.False(t, bad.valid(now))
+	bad = testRunnerHealthV2("shared", 11)
+	value := int64(-1)
+	bad.RunnerUpdateBytes, bad.RunnerUpdateStatus = &value, "measured"
+	require.False(t, bad.valid(now))
+}
+
+func TestExpectedRunnerHostsValidation(t *testing.T) {
+	hosts, err := expectedRunnerHosts("racknerd-b91a97f,cynicalvm,nexum")
+	require.NoError(t, err)
+	require.Len(t, hosts, 3)
+	for _, bad := range []string{"a,,b", "a,a", " leading", "trailing ", "a..b", "-bad", "bad-", "bad/host"} {
+		_, err = expectedRunnerHosts(bad)
+		require.Error(t, err, bad)
 	}
 }

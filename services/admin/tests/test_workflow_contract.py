@@ -65,7 +65,9 @@ class WorkflowContractTests(TestCase):
         operations = _section(CI, "            operations:\n", "            ci:\n")
         for path in (
             "deploy/runner-maintenance.sh",
+            "deploy/runner-maintenance-v2.py",
             "deploy/runner-job-start.sh",
+            "deploy/runner-job-completed.sh",
             "deploy/runner-job-guard.py",
             "deploy/install-runner-maintenance.sh",
             "deploy/systemd/vidi-runner-maintenance.*",

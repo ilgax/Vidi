@@ -3,6 +3,8 @@ name: vidi-backup-integration
 services:
   source-db:
     image: postgres:16-bookworm
+    labels:
+      vidi.ci.ephemeral: "true"
     environment:
       POSTGRES_DB: vidi
       POSTGRES_USER: vidi
@@ -20,6 +22,8 @@ services:
 
   minio:
     image: quay.io/minio/minio@sha256:a1ea29fa28355559ef137d71fc570e508a214ec84ff8083e39bc5428980b015e
+    labels:
+      vidi.ci.ephemeral: "true"
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
       MINIO_ROOT_USER: integration-access
@@ -34,6 +38,10 @@ services:
     build:
       context: ..
       dockerfile: Dockerfile
+      labels:
+        vidi.ci.ephemeral: "true"
+    labels:
+      vidi.ci.ephemeral: "true"
     command: ["bash", "/tests/backup-integration.sh"]
     environment:
       POSTGRES_HOST: source-db
@@ -71,3 +79,10 @@ services:
 
 volumes:
   integration-state:
+    labels:
+      vidi.ci.ephemeral: "true"
+
+networks:
+  default:
+    labels:
+      vidi.ci.ephemeral: "true"

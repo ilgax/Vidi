@@ -1,215 +1,277 @@
-# Runner disk-pressure protection
+# Runner Maintenance V2
 
-The watchdog checks the root filesystem every 15 minutes and about five minutes
-after boot. It works on standalone Linux Docker Actions runners without an
-`/opt/vidi` checkout. Each host reports a stable runner identity through Core's
-Alerts v2 source receipts and incident lifecycle. There is no missing-runner
-detector or separate notification service.
+Runner Maintenance V2 is a host-level disk governor for self-hosted Vidi CI. It
+checks disk space every 15 minutes and synchronously before each job starts. A
+completed-job hook clears only the completed runner's temporary data and verified
+checkout build outputs. It never restarts a GitHub runner. Deploy Core/dashboard
+first, then upgrade hosts one at a time after merge.
 
-| Filesystem usage | Action |
-| --- | --- |
-| Below 75% | No Docker cleanup; report healthy and resolve an existing incident. |
-| At least 75% | When idle, prune aged unused Docker objects, then measure again. |
-| 75–79% after cleanup | Do not open an incident. Keep an existing incident active until below 75%. |
-| 80–89% after cleanup | One DEV/system warning with attention and normal DEV push delivery. |
-| At least 90% after aged cleanup | When idle, prune unused resources without the age filter and remeasure. Still at least 90% means critical; otherwise use the new reading. |
+## Host modes and thresholds
 
-Cleanup from 92% to 70% reports healthy, never critical. Repeated reports update
-one incident per runner; warning-to-critical escalation uses the normal DEV push
-policy. Teachers cannot access these system incidents. Filesystem `df` usage is
-authoritative, including reserved blocks; `docker system df` is not used.
+`VIDI_RUNNER_HOST_MODE=dedicated` is for hosts used only for CI. `shared` is for
+personal or mixed-use hosts such as nexum. No other value is accepted.
 
-## Deletion and job safety
+| Mode | Routine | Pressure / warning | Critical | Job floor | Second-job floor |
+| --- | --- | --- | --- | --- | --- |
+| Dedicated | used ≥70% or free <12 GiB | used ≥80% or free <8 GiB | used ≥90% or free <5 GiB | free <4 GiB | free <10 GiB |
+| Shared | used ≥70% or free <15 GiB | used ≥80% or free <10 GiB | used ≥90% or free <7 GiB | free <5 GiB | free <10 GiB |
 
-The **only deletion commands** are:
+Either percentage or absolute free space triggers a tier. Filesystem available
+space is used, so exhausted reserved blocks count as full. Local cleanup
+thresholds can be overridden in `/etc/vidi/runner-maintenance.env`; Core's alert
+policy remains fixed to this table. A pre-job cleanup aims to restore 10 GiB free.
+The hard job floor is separate: a job is rejected only after applicable cleanup
+still leaves less than 4 GiB dedicated or 5 GiB shared. If another Worker is
+already running, cleanup is skipped and a new job is rejected below 10 GiB. This
+also protects nexum when personal workloads, rather than Vidi, used the disk.
+The hook fails closed if its policy, registry, lock or disk measurement is unsafe.
+
+## Exact deletion boundary
+
+All Docker commands operate on Docker's unused objects. V2 never runs
+`docker system prune`, deletes daemon storage, deletes `_actions` or `_update`,
+or sweeps `/tmp`, `/var/tmp`, user caches or Android SDK files.
+
+| Tier | Dedicated CI host | Shared host |
+| --- | --- | --- |
+| Routine | Unused builder cache, images, stopped containers and networks older than 72h; unused Vidi-labeled ephemeral volumes; old runner `_temp` entries and `_diag` files; journal bounded to 500 MB when pressure cleanup runs | Only unused Vidi-labeled images, containers, networks and volumes; old registered-runner `_temp` entries and `_diag` files |
+| Pressure | Routine operations at 24h Docker age; trim recognized toolcache versions | Routine label-filtered Docker operations; trim recognized toolcache versions |
+| Critical | All unused builder cache, images, stopped containers and networks; labeled volumes; aggressive recognized toolcache trim | Only label-filtered unused Docker objects and aggressive runner-owned cache trim |
+
+The one Docker ownership label is `vidi.ci.ephemeral=true`. It means maintenance
+may delete the resource once Docker considers it unused. Named volumes are
+included only with this filter. Production volumes never get the label. CI
+Compose test containers, networks and disposable volumes carry it; loaded CI
+images carry it and are removed by an `if: always()` step after Trivy scanning.
+Existing unlabeled CI volumes on shared hosts require a separate, reviewed manual
+cleanup; V2 intentionally leaves them alone.
+
+Only roots in `/etc/vidi/runner-maintenance.runners` are eligible for path
+cleanup or measurement. `_work/_temp` entries older than 24h and `_diag` entries
+older than 14 days are removed without removing their parent directories. At
+pressure, `_work/_tool` keeps the newest two complete versions of Python, go,
+and node, plus the newest complete Java_Zulu_jdk version. Critical keeps one
+complete version per recognized family. A version requires paired architecture
+directory and `.complete` marker. Unknown families and malformed layouts remain.
+`_work/_update` is measured and reported but never automatically deleted.
+
+The completed-job hook holds the host interlock and accepts `RUNNER_TEMP` only
+at a registered root's `_work/_temp`. `GITHUB_WORKSPACE` must be the expected
+`_work/<repo>/<repo>` checkout with an actual `.git` directory and matching Git
+top-level path before `git clean -ffdx` runs. It keeps the checkout directory.
+Symlinked path components and outside paths are rejected. Post-job hygiene
+failure is bounded and does not overwrite runner configuration.
+
+## Locks and multi-runner behavior
+
+`maintenance.lock` is a root-owned mode 0600 singleton for a full timer run.
+`host.lock` is a root-owned mode 0644 admission gate shared by all registered
+runners. Timer cleanup and pre-job admission hold it exclusively for disk
+measurement, worker/registration checks, cleanup and final measurement, then
+release it before workflow steps. Docker pruning is never killed midway: a
+daemon-side prune might otherwise continue after the gate opens. The timer's
+existing process guard verifies the registered hooks and listeners; active jobs
+or uncertain registration defer cleanup. Reporting and read-only diagnostics do
+not hold the host gate. Register every runner using the same Docker daemon and
+PID namespace. The installer never stops a listener or worker itself.
+
+## Install or upgrade
+
+Prerequisites: Linux, systemd, Docker daemon and CLI, Bash, Python 3, `flock`,
+GNU `df`/`du`, `timeout`, and `journalctl` on dedicated hosts. Use a reviewed
+post-merge checkout. Wait for jobs to finish, stop every runner service on the
+host, and confirm `pgrep -af 'Runner.Listener|Runner.Worker'` returns no runner.
+The installer refuses any remaining listener or worker. Do not run it on a live
+job.
 
 ```bash
-docker builder prune -af --filter "until=168h"
-docker image prune -af --filter "until=168h"
-docker container prune -f --filter "until=168h"
+sudo bash deploy/install-runner-maintenance.sh --host-mode dedicated /opt/actions-runner
+# Shared host:
+sudo bash deploy/install-runner-maintenance.sh --host-mode shared /opt/actions-runner
+# Two runners sharing one daemon:
+sudo bash deploy/install-runner-maintenance.sh --host-mode dedicated \
+  /opt/actions-runner /opt/actions-runner-medium
 ```
 
-Aggressive cleanup uses these same three commands without `--filter`. Docker
-decides which objects are unused. Stopped containers and their writable layers
-must be disposable on these dedicated CI hosts. Do not install on hosts that
-store persistent data in stopped containers' writable layers. Conservative
-container cleanup also uses the seven-day filter.
+`--host-mode` is required on first V2 install or V1 migration. An ordinary
+upgrade preserves a stored valid mode; changing mode requires the explicit
+option. Untouched V1 `75/80/90/75/168h` defaults migrate to V2 defaults;
+operator overrides remain. Runner `.env` lines unrelated to hooks remain. A
+conflicting custom start or completed hook is rejected. Hook, config, policy
+and registry replacements are staged and rolled back on recoverable I/O failure.
+The existing lock inodes are preserved. The installer loads systemd units but
+does not enable the timer until the canary operator inspects the first run.
 
-**Docker volumes are never pruned**, including anonymous, named and local volumes.
-The watchdog never uses `docker system prune`, deletes daemon directories, clears
-`/var/lib/docker` or `/var/lib/containerd`, or removes workspace files. Docker
-errors only become bounded diagnostic statuses; there is no deletion fallback.
-Custom Buildx builders and external toolchain caches are not swept by this feature.
-
-The configured `_work` directory is measured read-only with `du` and a bounded
-measurement time. Its path is never reported. Failed measurements are `null` /
-`unavailable`, not zero. DEV diagnostics expose workspace bytes for investigating
-unusually large workspaces later; there is no workspace deletion.
-
-Maintenance holds a root-only singleton `flock` on
-`/var/lib/vidi-runner-maintenance/maintenance.lock` (mode `0600`) throughout the
-run, including workspace measurement and reporting. After the initial disk
-measurement reaches the cleanup threshold, it takes the separate exclusive job
-gate `/var/lib/vidi-runner-maintenance/host.lock` (mode `0644`) and remeasures.
-If usage has fallen below the cleanup threshold, it skips cleanup. The synchronous
-`ACTIONS_RUNNER_HOOK_JOB_STARTED` hook takes a shared lock before admitting a job.
-While holding the exclusive lock, maintenance verifies registered hooks and scans
-host processes. An existing `Runner.Worker` defers cleanup; a newly assigned job
-waits at its hook until cleanup and the final disk measurement finish. The gate
-is released before workspace measurement and health reporting: slow diagnostics
-or reporting cannot delay jobs, while the singleton still prevents overlap.
-Healthy checks never acquire the job gate. This closes the idle-check/start
-race. Unknown listeners, missing hooks or unreadable process information defer
-cleanup with `guard_unavailable`. Measurements/reporting continue when deferred.
-
-The interlock uses GitHub's [synchronous pre-job hook](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/run-scripts).
-Cleanup follows Docker's [unused-object pruning semantics](https://docs.docker.com/engine/manage-resources/pruning/).
-
-Register **every runner sharing this Docker daemon**, including runners added
-later. All must run as host processes in the same PID namespace. Containerized
-runner controllers are not supported by this interlock. Do not override/remove
-the hook while the timer is enabled. Existing custom pre-job hooks are rejected
-rather than overwritten; integrating a custom hook requires a reviewed wrapper
-and corresponding guard configuration before enabling cleanup.
-
-Docker pruning is intentionally not killed on a timeout: killing its client can
-leave daemon-side cleanup running after a job gate opens. A hung Docker command
-keeps the gate held and the maintenance service running. Investigate the daemon
-before manually stopping maintenance or admitting more jobs.
-
-## Install
-
-Prerequisites: Linux, systemd, Docker CLI/daemon, Bash, Python 3, `flock`, GNU
-`df`/`du`/`timeout`. Download or check out the reviewed release anywhere on the host.
-Wait for jobs to finish and stop each runner using its existing `svc.sh stop`.
-The installer refuses hook changes while **any** listener or worker is running;
-it never kills jobs or stops runners for you.
-
-```bash
-cd /path/to/reviewed/Vidi
-sudo bash deploy/install-runner-maintenance.sh /opt/actions-runner
-# Multiple runners sharing a daemon: pass every installation directory.
-# sudo bash deploy/install-runner-maintenance.sh /opt/runner-a /opt/runner-b
-sudoedit /etc/vidi/runner-maintenance.env
-```
-
-Set these values in the root-owned, mode `0600` systemd environment file:
+Edit `/etc/vidi/runner-maintenance.env` with `sudoedit`. Keep it root-owned,
+mode 0600. Use one stable host name per host, including multi-runner hosts:
 
 ```ini
-VIDI_RUNNER_NAME="My Linux Runner"
-VIDI_RUNNER_WORK_DIR=/opt/actions-runner/_work
+VIDI_RUNNER_NAME=cynicalvm
+VIDI_RUNNER_HOST_MODE=dedicated
 VIDI_RUNNER_DISK_PATH=/
-VIDI_RUNNER_CLEANUP_THRESHOLD=75
+VIDI_RUNNER_CLEANUP_THRESHOLD=70
 VIDI_RUNNER_WARNING_THRESHOLD=80
 VIDI_RUNNER_CRITICAL_THRESHOLD=90
-VIDI_RUNNER_RESOLVE_THRESHOLD=75
-VIDI_RUNNER_CACHE_MAX_AGE=168h
+VIDI_RUNNER_RESOLVE_THRESHOLD=70
+VIDI_RUNNER_CLEANUP_FREE_GIB=12
+VIDI_RUNNER_WARNING_FREE_GIB=8
+VIDI_RUNNER_CRITICAL_FREE_GIB=5
+VIDI_RUNNER_ADMISSION_FREE_GIB=4
+VIDI_RUNNER_CONCURRENT_ADMISSION_FREE_GIB=10
+VIDI_RUNNER_CACHE_MAX_AGE=72h
+VIDI_RUNNER_DIAG_MAX_AGE=336h
+VIDI_RUNNER_TEMP_MAX_AGE=24h
 VIDI_RUNNER_HEALTH_URL=https://vidi.example.com/api/internal/runner-health
-VIDI_RUNNER_HEALTH_KEY=PASTE_THE_DEDICATED_KEY_HERE
+VIDI_RUNNER_HEALTH_KEY=SET_USING_A_SECRET_MANAGER
 ```
 
-Use a unique stable host name (1–80 ASCII letters/digits/spaces/`.`/`_`/`-`, starting
-with a letter/digit and no trailing space). It need not be `Vidi Heavy`. Changing
-the name creates a different identity. For multiple runners on a host, select one
-host identity and representative `_work` directory; every runner joins the same
-interlock. Local thresholds are configurable; Core owns the fixed 80/90/75 alert
-policy, so keep the defaults for matching behavior.
+For shared mode, free-space defaults are `15/10/7/5` GiB. The start hook reads
+only `/etc/vidi/runner-maintenance.policy` (mode 0644), containing no health
+secret. The root timer refreshes it atomically from the private environment
+file. After changing thresholds, run the maintenance service and `--doctor`
+before admitting another job. The two installed hook values are exactly:
 
-The installer copies scripts into `/usr/local/lib/vidi`, units into
-`/etc/systemd/system`, and enables the timer. It preserves existing maintenance
-configuration and other runner `.env` settings. It validates all runners first,
-installs runtime files, locks, configuration and units before committing hooks
-and the registry, and enables the timer only after success. Recoverable hook-write
-failures roll back earlier runner changes; keep runners stopped if rollback itself
-fails and recover the reported `.vidi-runner-*` backup files locally.
-
-It preserves both lock inodes on upgrades. The existing `host.lock` remains the
-job gate, so upgrading from the original single-lock version requires no hook
-path change. Re-run with idle, stopped runners to upgrade; a busy maintenance
-process causes the installer to refuse until it finishes. Then start each runner
-with its normal `svc.sh start` to load the hook.
-
-## Retire one registered runner
-
-Wait for jobs to finish and stop **all** host runner services, then explicitly
-remove the retired installation from the registry:
-
-```bash
-sudo bash deploy/install-runner-maintenance.sh --remove-runner /opt/retired-runner
+```ini
+ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/lib/vidi/runner-job-start.sh
+ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/usr/local/lib/vidi/runner-job-completed.sh
 ```
 
-This removes only that registration and the exact Vidi pre-job hook line from
-its `.env`, preserving unrelated settings, custom hooks and other runners. It
-also supports a registered directory that has already been deleted. Normal
-installation remains additive: a missing registered directory blocks cleanup
-and is never silently retired. Unknown runner paths are rejected. Restart only
-the remaining runner services after success; do not run an unregistered runner
-alongside maintenance. Removing the last runner is refused: use full uninstall
-below instead. If necessary, update the representative work directory in the
-maintenance configuration; preserve the stable reporting identity for the host.
+The read-only `sudo /usr/local/lib/vidi/runner-maintenance.sh --doctor` reports
+mode, disk state, timer, hooks, registry, runtime, locks, Docker, reporting
+configuration and bounded work/tool/update/diagnostic/Docker/journal sizes. It
+never prints the health key or sends a heartbeat. It exits nonzero while the
+timer is still disabled or the public policy has not yet been refreshed after
+editing config; both are expected at the preliminary canary check.
+After inspecting the first manual service run, enable the timer and repeat
+doctor until `Result: HEALTHY`.
 
-## Configure Core once
+## Core reporting and missing heartbeat
 
-Generate a dedicated secret in your secure provisioning flow:
+Set `RUNNER_HEALTH_AUTH_KEY` in production Core secret provisioning and the same
+secret as `VIDI_RUNNER_HEALTH_KEY` on each host. At least 32 characters are
+required. Set `RUNNER_HEALTH_EXPECTED_HOSTS` in production configuration after
+Core's migration is deployed. Current fleet example:
 
-```bash
-openssl rand -hex 32
+```ini
+RUNNER_HEALTH_EXPECTED_HOSTS=racknerd-b91a97f,racknerd-33b2875,cynicalvm,nexum
 ```
 
-Save it as `RUNNER_HEALTH_AUTH_KEY` in the production Compose environment/secret
-provisioning used for Core. Protect the file with mode `0600`; do not commit the
-key or put it in command arguments/logs. Recreate Core through the normal
-deployment process to load the key. Deploy the updated proxy too: only the exact
-ingestion route is forwarded to Core. Put the same key in
-`VIDI_RUNNER_HEALTH_KEY` on the runner using `sudoedit` or your secret manager.
-Rotate both sides together. This key is independent of DNS proxy auth, NanoMDM,
-user JWTs and device credentials.
+Core accepts both current V1 reports and V2 `schema_version=2` reports during
+the staged rollout. V2 sends fixed, bounded fields for filesystem, registered
+runner count, runner work/tool/update/diagnostic usage, Docker total/reclaimable,
+journal usage and cleanup reclaimed bytes. Unavailable measurements use `null`
+plus `unavailable`, never fake zero. It transmits no category path or raw Docker
+output. Reporting uses HTTPS without URL credentials or query strings, follows
+no redirect, bypasses environment proxies and does not print the key. Reporting
+failure never disables local disk protection.
 
-The optional Compose value defaults to empty. No key (or a key shorter than 32
-characters) returns 503 without ingestion; bad auth returns 401. The endpoint
-accepts only a strictly validated 4 KiB runner-health object. Arbitrary incident
-types, audience, actions and unknown fields are rejected. Observations must be
-within the past 30 minutes and at most two minutes into the future. Keep clocks
-synchronized. Equal/older timestamps are acknowledged without changing current
-state, even after recovery.
+Core derives pressure severity from fixed mode thresholds. A watch reading does
+not open a new incident or resolve an active one; only fully healthy does.
+Missing maintenance heartbeats are a separate DEV/system warning after more
+than 45 minutes. Expected-host enrollment is persisted across Core restarts;
+removal from the expected list resolves the missing condition. A valid next
+report resolves it. This says nothing definite about GitHub runner online
+state: the host, timer, installation or reporting path may be down. Teachers
+cannot see either system incident.
 
-Use **HTTPS** with a valid certificate. The watchdog rejects HTTP, credentials or
-query strings in URLs, follows no redirects, bypasses environment proxies and
-sends the key only in the Authorization header. Response bodies/raw Docker output
-are never logged or stored in evidence. Reporting failures do not prevent local
-cleanup; the next timer sends a fresh reading. No historical reports accumulate.
+## Canary rollout after merge
 
-## Verify and operate
+Deploy the Core/dashboard V2 release and its `runner_health_expectations_20260925`
+migration first. Provision `RUNNER_HEALTH_AUTH_KEY` and the expected-host list
+above. Obtain the reviewed merged checkout on each runner host manually over
+SSH. Do not copy a live worktree into a running Actions workspace.
+
+For **each stage**, wait until its jobs finish. Stop every runner listener
+listed for that host, verify no `Runner.Listener` or `Runner.Worker` remains,
+run the listed installer, and set `VIDI_RUNNER_NAME` to the exact host name in
+the private config. Run preliminary `--doctor`; it may report only the disabled
+timer. Start the service once, inspect its journal and free space, enable and
+verify the timer, rerun doctor, restart all runner services, run/observe CI and
+confirm GitHub logs show both job hooks. Move to the next host only then.
+
+Common commands after the host-specific stop/install below:
 
 ```bash
-systemctl status vidi-runner-maintenance.timer
-systemctl list-timers vidi-runner-maintenance.timer
+pgrep -af 'Runner.Listener|Runner.Worker' || true
+sudoedit /etc/vidi/runner-maintenance.env
+sudo /usr/local/lib/vidi/runner-maintenance.sh --doctor
 sudo systemctl start vidi-runner-maintenance.service
-journalctl -u vidi-runner-maintenance.service
+sudo journalctl -u vidi-runner-maintenance.service -n 80 --no-pager
 df -h /
+sudo systemctl enable --now vidi-runner-maintenance.timer
+systemctl status vidi-runner-maintenance.timer --no-pager
+sudo /usr/local/lib/vidi/runner-maintenance.sh --doctor
 ```
 
-Expect `state=healthy` and no cleanup below 75%. The journal exposes only bounded
-state/percentage/cleanup/workspace diagnostics. Look for `Runner health
-observation accepted`. Persistent pressure appears in DEV **System alerts** with
-free bytes, workspace size and cleanup results. `job_active` waits for the next
-idle check without hiding disk pressure. For `guard_unavailable`, verify runner
-registration, hook configuration and listener environment.
+1. **racknerd-b91a97f**, 40 GB, dedicated, Vidi Light:
 
-## Disable or uninstall
+   ```bash
+   cd /opt/actions-runner && sudo ./svc.sh stop
+   cd /path/to/reviewed/Vidi
+   sudo bash deploy/install-runner-maintenance.sh --host-mode dedicated /opt/actions-runner
+   # After the common verification commands:
+   cd /opt/actions-runner && sudo ./svc.sh start
+   ```
 
-```bash
-sudo systemctl disable --now vidi-runner-maintenance.timer
-systemctl status vidi-runner-maintenance.service
-```
+2. **racknerd-33b2875**, 40 GB, dedicated, Vidi Light Fast:
 
-Disabling the timer does not interrupt an in-progress service. Let it finish
-before removing runtime files. Leaving the hook and both locks installed is safe.
-For full uninstall, wait for jobs, stop all runner services, remove only the
-`ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/lib/vidi/runner-job-start.sh` line from
-each registered runner's `.env`, then restart runners. Remove the two maintenance
-unit files and three installed runtime files; run `systemctl daemon-reload`.
-Keep or securely remove its config, registry and lock directory only after no
-process can hold either lock. Never unlink/recreate a lock while maintenance or
-a hook is running. This deletes no Docker/workspace data. To retire
-reporting, remove Core's dedicated secret through provisioning and redeploy Core.
+   ```bash
+   cd /opt/actions-runner && sudo ./svc.sh stop
+   cd /path/to/reviewed/Vidi
+   sudo bash deploy/install-runner-maintenance.sh --host-mode dedicated /opt/actions-runner
+   # After the common verification commands:
+   cd /opt/actions-runner && sudo ./svc.sh start
+   ```
+
+3. **cynicalvm**, 50 GB, dedicated, Vidi Medium and Vidi Runner:
+
+   ```bash
+   cd /opt/actions-runner && sudo ./svc.sh stop
+   cd /opt/actions-runner-medium && sudo ./svc.sh stop
+   cd /path/to/reviewed/Vidi
+   sudo bash deploy/install-runner-maintenance.sh --host-mode dedicated \
+     /opt/actions-runner /opt/actions-runner-medium
+   # After the common verification commands:
+   cd /opt/actions-runner && sudo ./svc.sh start
+   cd /opt/actions-runner-medium && sudo ./svc.sh start
+   ```
+
+4. **nexum**, 60 GB, shared/personal, Vidi Heavy, already has the V1 start
+   hook. Treat its current 99% disk pressure as urgent, but preserve personal
+   workloads. V2 may clean only registered runner paths and labeled unused
+   Docker objects. If it cannot reach 5 GiB free, the start hook blocks new
+   jobs. Review personal storage separately with the host owner.
+
+   ```bash
+   cd /opt/actions-runner && sudo ./svc.sh stop
+   cd /path/to/reviewed/Vidi
+   sudo bash deploy/install-runner-maintenance.sh --host-mode shared /opt/actions-runner
+   # Set VIDI_RUNNER_NAME=nexum; then run the common verification commands.
+   cd /opt/actions-runner && sudo ./svc.sh start
+   ```
+
+## Retirement, disablement and full-disk recovery
+
+To retire one of several runners, wait for jobs, stop **all** listeners on its
+host, then run `sudo bash deploy/install-runner-maintenance.sh --remove-runner
+/opt/retired-runner`. This removes the exact two Vidi hook lines and only that
+registration. Ordinary installation never silently retires a missing root.
+The last runner cannot be retired with this option.
+
+To disable maintenance, run `sudo systemctl disable --now
+vidi-runner-maintenance.timer` and wait for any service run to finish. For full
+uninstall, stop all runners, remove the exact two Vidi hook lines from each
+registered `.env`, remove the service/timer and installed runtime only after
+both locks are idle, then `systemctl daemon-reload`. Do not unlink or recreate
+a held lock. Preserve the config, registry and keys until manually reviewed.
+
+When the root disk is already full, first stop new CI admissions and finish or
+stop jobs through the normal runner process. Inspect `df -h /`, `docker system
+df`, registered `_work` sizes and journal usage. Do not delete Docker daemon
+directories, unknown volumes or `_update`. Reclaim known disposable resources
+manually according to the host mode; on a shared host, coordinate non-CI disk
+usage with its owner. Restore enough free space to run the installer and timer,
+then verify doctor and the first accepted health report. Disk space returning
+does not itself restart a crashed runner listener; start its service manually
+after verifying the host. V2 intentionally adds no auto-restart or remote
+updater.

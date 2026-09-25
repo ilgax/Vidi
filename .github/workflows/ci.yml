@@ -170,7 +170,9 @@ jobs:
               - 'scripts/tests/test_operations_release.py'
               - 'deploy/systemd/vidi-operations*'
               - 'deploy/runner-maintenance.sh'
+              - 'deploy/runner-maintenance-v2.py'
               - 'deploy/runner-job-start.sh'
+              - 'deploy/runner-job-completed.sh'
               - 'deploy/runner-job-guard.py'
               - 'deploy/install-runner-maintenance.sh'
               - 'deploy/systemd/vidi-runner-maintenance.*'
@@ -371,7 +373,7 @@ jobs:
           python3 ../../scripts/tests/operations-health-projection.py "$VIDI_TEST_OPERATIONS_HEALTH_REPORT"
           go test -race -tags=integration ./internal/api -run '^TestRelay' -count=1
           go test -race -tags=integration ./internal/api -run '^Test(WSSubscriptionsPostgres|OwnershipGate|QueuedWebsocketPayload)' -count=1
-          go test -tags=integration ./internal/api -run '^Test(RelayPostgres|IOSDNSPostgres|OverviewUsagePostgres|OverviewScreenTimePostgres|WSSubscriptionsPostgres|IncidentsPostgres|VPNRecoveryPostgresLifecycle|VPNResilienceIncidentsPostgres|RemovalEntryPointsUseIncidentLifecyclePostgres|AppAccessPostgres|MediaActivityPostgres|OwnershipGate|QueuedWebsocketPayload|TeacherDeviceListEnrichesIOS|TransferredAccessIncidents)' -count=1
+          go test -tags=integration ./internal/api -run '^Test(RelayPostgres|IOSDNSPostgres|OverviewUsagePostgres|OverviewScreenTimePostgres|WSSubscriptionsPostgres|IncidentsPostgres|RunnerMaintenanceMissingPersistenceAndRecovery|RunnerHealthV2PayloadPostgres|VPNRecoveryPostgresLifecycle|VPNResilienceIncidentsPostgres|RemovalEntryPointsUseIncidentLifecyclePostgres|AppAccessPostgres|MediaActivityPostgres|OwnershipGate|QueuedWebsocketPayload|TeacherDeviceListEnrichesIOS|TransferredAccessIncidents)' -count=1
           go test -tags=integration ./internal/db -run '^Test(IOSComplianceMigration|NativeRetirementMigration|BackgroundWorkMigration)Postgres$' -count=1
       - name: Vet Core
         run: go vet ./...
@@ -691,8 +693,10 @@ jobs:
           : > .env
           bash -n deploy/runner-maintenance.sh
           bash -n deploy/runner-job-start.sh
+          bash -n deploy/runner-job-completed.sh
           bash -n deploy/install-runner-maintenance.sh
-          shellcheck deploy/runner-maintenance.sh deploy/runner-job-start.sh deploy/install-runner-maintenance.sh
+          shellcheck deploy/runner-maintenance.sh deploy/runner-job-start.sh deploy/runner-job-completed.sh deploy/install-runner-maintenance.sh
+          python3 -m py_compile deploy/runner-maintenance-v2.py deploy/runner-job-guard.py
           systemd-analyze verify deploy/systemd/vidi-runner-maintenance.service deploy/systemd/vidi-runner-maintenance.timer
           python3 scripts/tests/test_runner_maintenance.py -v
           bash -n services/mdm/init-db.sh services/proxy/cert-init.sh
@@ -768,6 +772,7 @@ jobs:
           push: false
           load: true
           tags: core:ci
+          labels: vidi.ci.ephemeral=true
       - name: Trivy scan Core
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
@@ -777,6 +782,10 @@ jobs:
           ignore-unfixed: true
           severity: CRITICAL
           cache: false
+
+      - name: Remove scanned Core image
+        if: always()
+        run: docker image rm core:ci || true
 
   docker-build-dns:
     runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-docker"]') }}
@@ -796,6 +805,7 @@ jobs:
           push: false
           load: true
           tags: dns:ci
+          labels: vidi.ci.ephemeral=true
       - name: Trivy scan DNS
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
@@ -805,6 +815,10 @@ jobs:
           ignore-unfixed: true
           severity: CRITICAL
           cache: false
+
+      - name: Remove scanned DNS image
+        if: always()
+        run: docker image rm dns:ci || true
 
   docker-build-mdm:
     runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-docker"]') }}
@@ -824,6 +838,7 @@ jobs:
           push: false
           load: true
           tags: mdm:ci
+          labels: vidi.ci.ephemeral=true
       - name: Trivy scan MDM
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
@@ -833,6 +848,10 @@ jobs:
           ignore-unfixed: true
           severity: CRITICAL
           cache: false
+
+      - name: Remove scanned MDM image
+        if: always()
+        run: docker image rm mdm:ci || true
 
   docker-build-admin:
     runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-docker"]') }}
@@ -852,6 +871,7 @@ jobs:
           push: false
           load: true
           tags: admin:ci
+          labels: vidi.ci.ephemeral=true
       - name: Trivy scan Admin
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
@@ -861,6 +881,10 @@ jobs:
           ignore-unfixed: true
           severity: CRITICAL
           cache: false
+
+      - name: Remove scanned Admin image
+        if: always()
+        run: docker image rm admin:ci || true
 
   docker-build-proxy:
     runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-docker"]') }}
@@ -885,6 +909,7 @@ jobs:
           push: false
           load: true
           tags: proxy:ci
+          labels: vidi.ci.ephemeral=true
       - name: Trivy scan Proxy
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
@@ -894,6 +919,10 @@ jobs:
           ignore-unfixed: true
           severity: CRITICAL
           cache: false
+
+      - name: Remove scanned Proxy image
+        if: always()
+        run: docker image rm proxy:ci || true
 
   docker-build-backup:
     runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-docker"]') }}
@@ -913,6 +942,7 @@ jobs:
           push: false
           load: true
           tags: backup:ci
+          labels: vidi.ci.ephemeral=true
       - name: Trivy scan Backup
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
@@ -922,3 +952,7 @@ jobs:
           ignore-unfixed: true
           severity: CRITICAL
           cache: false
+
+      - name: Remove scanned Backup image
+        if: always()
+        run: docker image rm backup:ci || true

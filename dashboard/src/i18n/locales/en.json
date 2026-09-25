@@ -1701,6 +1701,11 @@
         "dev_title": "Runner disk pressure",
         "dev_description": "The runner filesystem remains under pressure. Review disk usage and automatic cleanup evidence."
       },
+      "runner_maintenance_missing": {
+        "title": "Runner maintenance heartbeat missing",
+        "dev_title": "Runner maintenance heartbeat missing",
+        "dev_description": "No maintenance heartbeat has been received for an expected host for over 45 minutes."
+      },
       "vpn_repeated_interruptions": {
         "title": "VPN protection has been interrupted repeatedly",
         "description": "The connection has repeatedly stopped, even after reconnecting.",
@@ -1739,6 +1744,17 @@
       }
     },
     "runner_disk": {
+      "host": "Host",
+      "mode": "Host mode",
+      "dedicated": "Dedicated runner host",
+      "shared": "Shared host",
+      "toolcache": "Toolcache",
+      "update": "Runner update cache",
+      "docker": "Docker usage",
+      "reclaimable": "Docker reclaimable",
+      "journal": "Journal",
+      "cleanup_level": "Cleanup level",
+      "reclaimed": "Space reclaimed",
       "warning": "Disk usage remains at 80–89%. Check cleanup results and workspace size before the disk fills.",
       "critical": "Disk usage remains at or above 90%. CI builds may fail; developer attention is required.",
       "resolved": "Disk usage is below 75%. This incident has resolved.",
@@ -1753,7 +1769,10 @@
       "job_active": "Cleanup deferred while a CI job is active",
       "guard_unavailable": "Cleanup deferred: runner job interlock needs checking",
       "unavailable": "Unavailable",
-      "workspace_hint": "The workspace is measured only. Inspect unusually large workspaces when the runner is idle. Docker volumes are never pruned."
+      "workspace_hint": "Only registered runner paths and unused Docker resources allowed by the host mode are cleaned. Runner update caches are measured only."
+    },
+    "runner_missing": {
+      "explanation": "Vidi has not received a runner-maintenance heartbeat from this expected host for over 45 minutes. The host may be offline, maintenance may be disabled or uninstalled, or health reporting may be broken. Check the host timer and reporting configuration."
     }
   },
   "compliance": {
