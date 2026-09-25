@@ -526,7 +526,9 @@ jobs:
           retention-days: 7
 
   dashboard-check:
-    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'github' && '["ubuntu-latest"]' || '["self-hosted","Linux","X64","vidi-medium"]') }}
+    # Browser system libraries require root package installation; the current
+    # medium runner has no passwordless sudo. Keep this check on a fresh image.
+    runs-on: ubuntu-latest
     needs: changes
     if: ${{ needs.changes.outputs.dashboard == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.full == 'true' }}
     defaults:
@@ -544,7 +546,7 @@ jobs:
       - name: Install Playwright browsers for the CSP smoke suite
         run: |
           npx playwright install chromium firefox
-          npx playwright install-deps chromium firefox || true
+          npx playwright install-deps chromium firefox
       - name: Typecheck
         run: npx vue-tsc -b
       - name: Build
@@ -719,7 +721,7 @@ jobs:
       - name: Pull backup integration images
         run: |
           for attempt in 1 2 3; do
-            if docker compose -f scripts/tests/backup-compose.yml pull source-db minio; then
+            if docker compose -f scripts/tests/backup-compose.yml pull source-db; then
               exit 0
             fi
             if [ "$attempt" -eq 3 ]; then
