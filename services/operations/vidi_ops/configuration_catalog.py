@@ -336,6 +336,7 @@ add(
     "release",
 )
 add("RUNNER_HEALTH_AUTH_KEY", "secret", "runners", "core", "paired_rotation")
+add("RUNNER_HEALTH_EXPECTED_HOSTS", "string", "runners", "core", "restart")
 add("CLOUDINARY_CLOUD_NAME", "identifier", "cloudinary", "admin", "provider_replace")
 add(
     "CLOUDINARY_API_KEY CLOUDINARY_API_SECRET",

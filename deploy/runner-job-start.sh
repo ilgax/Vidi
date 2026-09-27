@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Synchronous GitHub pre-job hook. A job cannot pass this gate while cleanup
-# holds the exclusive lock. Failure to open/acquire the lock fails the job.
-exec 9</var/lib/vidi-runner-maintenance/host.lock
-flock --shared 9
+# The V2 governor reads a secret-free policy. Missing policy or runtime fails
+# the job closed, including on a shared host pressured by unrelated workloads.
+exec python3 /usr/local/lib/vidi/runner-maintenance-v2.py admit

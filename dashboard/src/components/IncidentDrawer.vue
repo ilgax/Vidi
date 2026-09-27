@@ -122,6 +122,10 @@
           v-if="system && detail.incident.type === 'runner_disk_pressure'"
           :incident="detail.incident"
         />
+        <RunnerMaintenanceMissingEvidence
+          v-if="system && detail.incident.type === 'runner_maintenance_missing'"
+          :incident="detail.incident"
+        />
         <BackgroundWorkEvidence
           v-if="system && ['job_backlog', 'recovery_worker_failure'].includes(detail.incident.type)"
           :incident="detail.incident"
@@ -197,6 +201,7 @@ import { useIncidentPresentation } from '../composables/useIncidentPresentation'
 import UiDialog from './UiDialog.vue'
 import UiIcon from './UiIcon.vue'
 import RunnerDiskEvidence from './RunnerDiskEvidence.vue'
+import RunnerMaintenanceMissingEvidence from './RunnerMaintenanceMissingEvidence.vue'
 import BackgroundWorkEvidence from './BackgroundWorkEvidence.vue'
 import OperationsHealthEvidence from './OperationsHealthEvidence.vue'
 import VpnRecoveryPanel from './VpnRecoveryPanel.vue'

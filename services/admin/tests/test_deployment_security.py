@@ -1344,7 +1344,7 @@ def test_runner_health_is_optional_dedicated_and_narrow():
     )
     assert 'os.Getenv("RUNNER_HEALTH_AUTH_KEY")' in source
     assert "subtle.ConstantTimeCompare" in source
-    assert "http.MaxBytesReader(w, r.Body, 4096)" in source
+    assert "http.MaxBytesReader(w, r.Body, 8192)" in source
     assert "DisallowUnknownFields" in source
     assert "ObserveIncident(ctx, IncidentObservation" in source
     assert "incident_observation_receipts" in source
@@ -1361,7 +1361,7 @@ def test_runner_health_is_optional_dedicated_and_narrow():
             .split("location = /api/internal/runner-health {", 1)[1]
             .split("}", 1)[0]
         )
-        assert "client_max_body_size 4k;" in route
+        assert "client_max_body_size 8k;" in route
         assert "proxy_pass http://core:8002;" in route
 
 
@@ -1381,8 +1381,10 @@ def test_runner_maintenance_is_installed_outside_application_checkout():
     assert "OnBootSec=5min" in timer
     assert "OnCalendar=*:0/15" in timer
     assert "Persistent=true" in timer
-    assert 'if [[ ! -e "$config" ]]' in installer
-    assert 'chmod 0600 "$config"' in installer
+    guard = (REPO_ROOT / "deploy/runner-job-guard.py").read_text(encoding="utf-8")
+    assert 'prepare_config(config, mode)' in guard
+    assert 'changes.append((config, config_content, 0o600))' in guard
+    assert 'changes.append((policy, policy_content, 0o644))' in guard
     assert (
         'chmod 0600 "$dest/var/lib/vidi-runner-maintenance/maintenance.lock"'
         in installer
@@ -1391,8 +1393,9 @@ def test_runner_maintenance_is_installed_outside_application_checkout():
     hook_commit = installer.index('python3 "$source_dir/runner-job-guard.py" --install')
     assert installer.index("install -m 0755") < hook_commit
     assert installer.index("install -m 0644") < hook_commit
-    assert installer.index('chmod 0600 "$config"') < hook_commit
-    assert hook_commit < installer.index("systemctl enable --now")
+    assert installer.index('--validate --install "$registry" --config') < hook_commit
+    assert hook_commit < installer.index("systemctl daemon-reload")
+    assert "systemctl enable --now vidi-runner-maintenance.timer" not in installer
 
 
 def render_proxy():

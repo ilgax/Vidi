@@ -97,9 +97,20 @@ describe('Alerts v2 dashboard integration', () => {
   })
   it('keeps runner diagnostics in the system view and translates operational evidence', () => {
     expect(drawer).toContain(`v-if="system && detail.incident.type === 'runner_disk_pressure'"`)
+    expect(drawer).toContain(`v-if="system && detail.incident.type === 'runner_maintenance_missing'"`)
+    const evidence = readFileSync(new URL('./components/RunnerDiskEvidence.vue', import.meta.url), 'utf8')
+    for (const field of ['host_mode', 'runner_toolcache_bytes', 'runner_update_bytes', 'docker_total_bytes', 'docker_reclaimable_bytes', 'journal_bytes', 'cleanup_reclaimed_bytes']) {
+      expect(evidence).toContain(field)
+    }
+    expect(evidence).toContain("t('incidents.runner_disk.unavailable')")
     for (const locale of ['en', 'tr']) {
       const messages = JSON.parse(readFileSync(new URL(`./i18n/locales/${locale}.json`, import.meta.url), 'utf8'))
       expect(messages.incidents.types.runner_disk_pressure.dev_title).toBeTruthy()
+      expect(messages.incidents.types.runner_maintenance_missing.dev_title).toBeTruthy()
+      expect(messages.incidents.runner_missing.explanation).toBeTruthy()
+      for (const key of ['host', 'mode', 'dedicated', 'shared', 'toolcache', 'update', 'docker', 'reclaimable', 'journal', 'cleanup_level', 'reclaimed', 'unavailable']) {
+        expect(messages.incidents.runner_disk[key]).toBeTruthy()
+      }
       for (const key of ['warning', 'critical', 'watch', 'resolved', 'workspace', 'succeeded', 'failed', 'job_active', 'guard_unavailable']) {
         expect(messages.incidents.runner_disk[key]).toBeTruthy()
       }

@@ -111,6 +111,7 @@ func makeIncidentCatalog() map[string]IncidentType {
 		result[name] = c
 	}
 	result[runnerDiskPressure] = IncidentType{Type: runnerDiskPressure, Audience: "dev", Component: "system", Severity: "warning", AttentionAfter: 0, Stability: 0, Wired: true}
+	result[runnerMaintenanceMissing] = IncidentType{Type: runnerMaintenanceMissing, Audience: "dev", Component: "system", Severity: "warning", AttentionAfter: 0, Stability: 0, Wired: true}
 	for name, c := range result {
 		c.EvidenceClass = EvidenceState
 		if c.Tamper {
