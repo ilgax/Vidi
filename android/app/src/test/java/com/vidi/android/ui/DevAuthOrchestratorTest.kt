@@ -10,8 +10,10 @@ class DevAuthOrchestratorTest {
     )
 
     @Test fun everyOrderedSubsetUsesServerProgress() {
+        var count = 0
         fun visit(chain: List<String>) {
             if (chain.isNotEmpty()) {
+                count++
                 chain.indices.forEach { index ->
                     assertEquals(chain[index], DevAuthOrchestrator.current(transaction(chain, index))!!.id)
                 }
@@ -20,6 +22,7 @@ class DevAuthOrchestratorTest {
             DevAuthOrchestrator.factors.keys.filter { it !in chain }.forEach { visit(chain + it) }
         }
         visit(emptyList())
+        assertEquals(15, count)
     }
 
     @Test fun malformedProgressNeverUnlocksOrChoosesFallback() {
@@ -30,8 +33,8 @@ class DevAuthOrchestratorTest {
             assertTrue(runCatching { DevAuthOrchestrator.current(it) }.isFailure)
         }
         assertFalse(DevAuthOrchestrator.factors.getValue("passkey").legacy)
-        assertEquals(setOf("passkey", "ring"), DevAuthOrchestrator.factors.keys)
-        assertTrue(runCatching { DevAuthOrchestrator.current(transaction(listOf("passphrase"), 0)) }.isFailure)
+        assertEquals(setOf("passkey", "passphrase", "ring"), DevAuthOrchestrator.factors.keys)
+        assertTrue(DevAuthOrchestrator.factors.getValue("passphrase").legacy)
         assertTrue(DevAuthOrchestrator.factors.getValue("ring").legacy)
     }
 }

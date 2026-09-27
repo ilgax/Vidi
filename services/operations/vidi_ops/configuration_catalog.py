@@ -125,6 +125,7 @@ add(
 add("OPS_PUBLIC_ORIGIN", "origin", "access", "admin", "management_origin")
 add("ANDROID_PACKAGE_NAME", "identifier", "access", "admin", "origin_change", ("RP_ID", "ANDROID_RELEASE_CERT_SHA256"))
 add("ANDROID_RELEASE_CERT_SHA256", "fingerprint", "access", "admin", "origin_change", ("RP_ID", "ANDROID_PACKAGE_NAME"))
+add("DEV_PORTAL_PASSPHRASE", "secret", "access", "core", "paired_rotation")
 add(
     "DEV_PORTAL_PATTERN",
     "secret",

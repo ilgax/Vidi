@@ -42,6 +42,13 @@ class PasskeyFactor : DevAuthFactor {
     }
 }
 
+class PassphraseFactor : DevAuthFactor {
+    override val id = "passphrase"
+    override val legacy = true
+    override suspend fun satisfy(activity: Activity, transaction: DevAuthTransaction, value: String) =
+        ApiClient.api.completeDevFactor(transaction.transaction_id, id, DevFactorInput(value)).devData()
+}
+
 class RingFactor : DevAuthFactor {
     override val id = "ring"
     override val legacy = true
@@ -51,7 +58,7 @@ class RingFactor : DevAuthFactor {
 
 /** Rendering follows server progress; it never chooses or advances a factor. */
 object DevAuthOrchestrator {
-    val factors: Map<String, DevAuthFactor> = listOf(PasskeyFactor(), RingFactor()).associateBy { it.id }
+    val factors: Map<String, DevAuthFactor> = listOf(PasskeyFactor(), PassphraseFactor(), RingFactor()).associateBy { it.id }
     fun current(transaction: DevAuthTransaction): DevAuthFactor? {
         val policy = transaction.policy_snapshot
         require(policy.isNotEmpty() && policy.distinct().size == policy.size && policy.all { factors.containsKey(it) })

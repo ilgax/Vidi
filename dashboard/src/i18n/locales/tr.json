@@ -2194,6 +2194,7 @@
     "policy_title": "Android geliştirici kimlik doğrulaması",
     "policy_description": "Gizli Android geliştirici portalı için gerekli faktörleri ve sıralarını seçin. Seçilen her faktör tamamlanmalıdır.",
     "passkey": "Güvenlik Anahtarı veya Geçiş Anahtarı",
+    "passphrase": "Parola",
     "ring": "Halka deseni",
     "legacy": "Eski yöntem",
     "move_up": "{factor} yukarı",

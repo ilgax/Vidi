@@ -15,17 +15,53 @@ const receipt = {device_id: 'tablet', revision: 42, applied_revision: 41, desire
 beforeEach(() => {vi.resetAllMocks(); localStorage.setItem('token', 'login')})
 afterEach(() => vi.useRealTimers())
 
-it('preserves factor order and labels only the legacy factor', async () => {
-  const policy = {factors: ['passkey', 'ring'], available_factors: [{id: 'passkey', legacy: false}, {id: 'ring', legacy: true}]}
+const metadata = [{id: 'passkey', legacy: false}, {id: 'passphrase', legacy: true}, {id: 'ring', legacy: true}]
+function orderedPolicies(prefix: string[] = []): string[][] {
+  return [...(prefix.length ? [prefix] : []), ...metadata.filter(factor => !prefix.includes(factor.id)).flatMap(factor => orderedPolicies([...prefix, factor.id]))]
+}
+
+it('preserves factor order and labels only legacy factors from server metadata', async () => {
+  const policy = {factors: ['passkey', 'ring'], available_factors: metadata}
   vi.mocked(api.get).mockResolvedValue({data: {data: policy}})
   vi.mocked(api.put).mockResolvedValue({data: {data: {...policy, factors: ['ring', 'passkey']}}})
   const wrapper = mount(DevAuthPolicy, {global})
   await flushPromises()
   expect(wrapper.findAll('li').map(row => row.text().includes('Legacy'))).toEqual([false, true])
+  expect(wrapper.text()).toContain('+ Passphrase(Legacy)')
   await wrapper.get('[aria-label="Move ring up"]').trigger('click')
   await wrapper.get('.btn-primary').trigger('click')
   await flushPromises()
   expect(api.put).toHaveBeenCalledWith('/teacher/dev-controls/policy', {factors: ['ring', 'passkey']})
+  wrapper.unmount()
+})
+
+it.each(orderedPolicies().map(policy => [policy.join(' → '), policy] as const))('creates and reorders policy %s', async (_, factors) => {
+  expect(orderedPolicies()).toHaveLength(15)
+  const policy = {factors: ['passkey'], available_factors: metadata}
+  vi.mocked(api.get).mockResolvedValue({data: {data: policy}})
+  vi.mocked(api.put).mockResolvedValue({data: {data: {...policy, factors}}})
+  const wrapper = mount(DevAuthPolicy, {global})
+  await flushPromises()
+  // The default remains passkey only. Build from metadata, then exercise ordering.
+  expect(wrapper.findAll('li')).toHaveLength(1)
+  await wrapper.findAll('button').find(button => button.text() === 'Remove')!.trigger('click')
+  expect(wrapper.get('.btn-primary').attributes('disabled')).toBeDefined()
+  for (const factor of [...factors].reverse()) {
+    const label = en.dev_controls[factor as 'passkey' | 'passphrase' | 'ring']
+    await wrapper.findAll('button').find(button => button.text().startsWith(`+ ${label}`))!.trigger('click')
+  }
+  const order = [...factors].reverse()
+  for (const [index, factor] of factors.entries()) {
+    while (order.indexOf(factor) > index) {
+      const from = order.indexOf(factor)
+      await wrapper.get(`[aria-label="Move ${factor} up"]`).trigger('click')
+      order.splice(from, 1); order.splice(from - 1, 0, factor)
+    }
+  }
+  expect(wrapper.findAll('li').map(row => row.text().includes('Legacy'))).toEqual(factors.map(factor => factor !== 'passkey'))
+  await wrapper.get('.btn-primary').trigger('click')
+  await flushPromises()
+  expect(api.put).toHaveBeenCalledWith('/teacher/dev-controls/policy', {factors})
   wrapper.unmount()
 })
 

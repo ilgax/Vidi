@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/getsentry/sentry-go"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -128,6 +129,30 @@ type devAuthFactor interface {
 	Begin(context.Context, string) (any, error)
 	Verify(context.Context, string, devFactorInput) (*uuid.UUID, error)
 }
+type devPassphraseFactor struct{}
+
+func (devPassphraseFactor) Metadata() devFactorMetadata { return devFactorMetadata{"passphrase", true} }
+func (devPassphraseFactor) Begin(context.Context, string) (any, error) {
+	if os.Getenv("DEV_PORTAL_PASSPHRASE") == "" {
+		return nil, devFail("factor_not_configured", 503)
+	}
+	return nil, nil
+}
+func (devPassphraseFactor) Verify(_ context.Context, _ string, in devFactorInput) (*uuid.UUID, error) {
+	expected := os.Getenv("DEV_PORTAL_PASSPHRASE")
+	if expected == "" {
+		return nil, devFail("factor_not_configured", 503)
+	}
+	// Compare fixed-length digests so comparison timing does not reveal the
+	// configured secret's length. Neither value is logged or returned.
+	want := sha256.Sum256([]byte(expected))
+	got := sha256.Sum256([]byte(in.Value))
+	if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+		return nil, devFail("invalid_passphrase", 403)
+	}
+	return nil, nil
+}
+
 type devRingFactor struct{}
 
 func (devRingFactor) Metadata() devFactorMetadata { return devFactorMetadata{"ring", true} }
@@ -207,7 +232,7 @@ func (devPasskeyFactor) Verify(ctx context.Context, id string, in devFactorInput
 }
 
 var devFactors = map[string]devAuthFactor{
-	"passkey": devPasskeyFactor{}, "ring": devRingFactor{},
+	"passkey": devPasskeyFactor{}, "passphrase": devPassphraseFactor{}, "ring": devRingFactor{},
 }
 
 func validateDevPolicy(policy []string) error {
@@ -284,7 +309,7 @@ func handleDevAuthPolicy(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	metadata := []devFactorMetadata{}
-	for _, id := range []string{"passkey", "ring"} {
+	for _, id := range []string{"passkey", "passphrase", "ring"} {
 		metadata = append(metadata, devFactors[id].Metadata())
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -331,6 +356,11 @@ func (t devAuthTransaction) expected(device uuid.UUID, factor string, now time.T
 	return nil
 }
 func HandleDevAuthTransaction(w http.ResponseWriter, r *http.Request) {
+	// Sentry's HTTP middleware buffers bodies even with SendDefaultPII=false.
+	// Detach that buffer before any factor input is read, including error paths.
+	if hub := sentry.GetHubFromContext(r.Context()); hub != nil {
+		hub.Scope().SetRequestBody(nil)
+	}
 	if err := handleDevAuthTransaction(w, r); err != nil {
 		devErrorResponse(w, err)
 	}

@@ -18,7 +18,7 @@
         </li>
       </ol>
       <div class="flex flex-wrap gap-2">
-        <button v-for="factor in available" :key="factor.id" class="btn-secondary" :disabled="busy" @click="factors.push(factor.id)">+ {{ t(`dev_controls.${factor.id}`) }}</button>
+        <button v-for="factor in available" :key="factor.id" class="btn-secondary" :disabled="busy" @click="factors.push(factor.id)">+ {{ t(`dev_controls.${factor.id}`) }}<span v-if="factor.legacy" class="ml-1 text-xs">({{ t('dev_controls.legacy') }})</span></button>
       </div>
       <p class="text-xs text-slate-500">{{ t('dev_controls.policy_snapshot') }}</p>
       <button class="btn-primary" :disabled="busy || factors.length === 0" @click="save">{{ t('dev_controls.save_policy') }}</button>

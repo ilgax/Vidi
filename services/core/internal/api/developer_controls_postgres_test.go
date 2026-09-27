@@ -37,6 +37,7 @@ func TestDeveloperControlsMigratedSchemaProbe(t *testing.T) {
 	defer func() { db.Pool = old }()
 	t.Setenv("SECRET_KEY", "dev-controls-test-secret")
 	t.Setenv("DEV_PORTAL_PATTERN", "0-1-2-1-0")
+	t.Setenv("DEV_PORTAL_PASSPHRASE", "test-only long secret")
 	dev, teacher, student, device, other := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	for _, entry := range []struct {
 		id   uuid.UUID
@@ -101,17 +102,19 @@ func TestDeveloperControlsMigratedSchemaProbe(t *testing.T) {
 	}
 	auth := map[string]string{"Authorization": login}
 	var policy struct {
-		Factors []string `json:"factors"`
+		Factors   []string            `json:"factors"`
+		Available []devFactorMetadata `json:"available_factors"`
 	}
 	decode(call("GET", "/policy", "", auth), &policy)
 	require.Equal(t, []string{"passkey"}, policy.Factors)
-	for _, body := range []string{`{"factors":[]}`, `{"factors":["other"]}`, `{"factors":["passphrase"]}`, `{"factors":["ring","ring"]}`} {
+	require.Equal(t, []devFactorMetadata{{"passkey", false}, {"passphrase", true}, {"ring", true}}, policy.Available)
+	for _, body := range []string{`{"factors":[]}`, `{"factors":["other"]}`, `{"factors":["ring","ring"]}`} {
 		require.Equal(t, 400, call("PUT", "/policy", body, auth).Code)
 	}
 	require.Equal(t, 403, call("PUT", "/policy", `{"factors":["ring"]}`, map[string]string{"Authorization": jwtFor(teacher)}).Code)
 	require.Equal(t, 403, call("PUT", "/policy", `{"factors":["ring"]}`, map[string]string{"Authorization": jwtFor(student)}).Code)
 	var portal string
-	for _, chain := range [][]string{{"passkey"}, {"passkey", "ring"}, {"ring", "passkey"}, {"ring"}} {
+	for _, chain := range [][]string{{"passkey"}, {"passphrase", "ring"}, {"passkey", "ring"}, {"passkey", "passphrase", "ring"}, {"ring", "passkey", "passphrase"}} {
 		raw, _ := json.Marshal(map[string]any{"factors": chain})
 		require.Equal(t, 200, call("PUT", "/policy", string(raw), auth).Code)
 		var txn devAuthTransaction
@@ -119,7 +122,7 @@ func TestDeveloperControlsMigratedSchemaProbe(t *testing.T) {
 		require.Equal(t, chain, txn.Policy)
 		// Global edits cannot change a transaction snapshot.
 		require.Equal(t, 200, call("PUT", "/policy", `{"factors":["passkey"]}`, auth).Code)
-		for _, factor := range chain {
+		for index, factor := range chain {
 			path := "/transactions/" + txn.ID + "/factors/" + factor
 			require.Equal(t, 403, call("POST", path, `{}`, map[string]string{"X-Device-ID": testDeviceToken(other.String(), "dev-controls-test-secret")}).Code)
 			wrong := "ring"
@@ -131,17 +134,37 @@ func TestDeveloperControlsMigratedSchemaProbe(t *testing.T) {
 			if factor == "ring" {
 				value = "0-1-2-1-0"
 			}
-			if factor == "passkey" {
-				require.Equal(t, 200, call("POST", path+"/begin", `{}`, nil).Code)
+			if factor == "passphrase" {
+				value = "test-only long secret"
 			}
+			require.Equal(t, 200, call("POST", path+"/begin", `{}`, nil).Code)
 			input, _ := json.Marshal(devFactorInput{Value: value, Credential: json.RawMessage(`{}`)})
 			decode(call("POST", path, string(input), nil), &txn)
+			require.Equal(t, index+1, txn.Index)
+			require.Equal(t, chain[:index+1], txn.Completed)
+			if index < len(chain)-1 {
+				require.Empty(t, txn.Session, "intermediate factors cannot issue portal capabilities")
+			}
 		}
 		require.Equal(t, "completed", txn.Status)
 		require.NotEmpty(t, txn.Session)
 		portal = txn.Session
 		require.Equal(t, 409, call("POST", "/transactions/"+txn.ID+"/factors/"+chain[0], `{}`, nil).Code)
 	}
+	// Failed passphrases never advance and consume the same bounded attempt budget.
+	require.Equal(t, 200, call("PUT", "/policy", `{"factors":["passphrase","ring"]}`, auth).Code)
+	var failed devAuthTransaction
+	decode(call("POST", "/transactions", "", nil), &failed)
+	failPath := "/transactions/" + failed.ID + "/factors/passphrase"
+	for attempt := 0; attempt < 5; attempt++ {
+		require.Equal(t, 403, call("POST", failPath, `{"value":"incorrect"}`, nil).Code)
+	}
+	require.NoError(t, pool.QueryRow(ctx, `SELECT status,current_factor_index,completed_factors,attempts FROM dev_auth_transactions WHERE id=$1`, failed.ID).Scan(&failed.Status, &failed.Index, &failed.Completed, &failed.Attempts))
+	require.Equal(t, "failed", failed.Status)
+	require.Zero(t, failed.Index)
+	require.Empty(t, failed.Completed)
+	require.Equal(t, 5, failed.Attempts)
+	require.Equal(t, 409, call("POST", failPath, `{"value":"test-only long secret"}`, nil).Code)
 	// Concurrent final-factor submissions issue exactly one scoped session.
 	require.Equal(t, 200, call("PUT", "/policy", `{"factors":["ring"]}`, auth).Code)
 	var racing devAuthTransaction
@@ -237,23 +260,60 @@ func TestDeveloperControlsMigratedSchemaProbe(t *testing.T) {
 	_, err = pool.Exec(ctx, `UPDATE dev_control_elevations SET expires_at=now()-interval '1 second'`)
 	require.NoError(t, err)
 	require.Equal(t, 403, call("PATCH", devicePath, mutation(6), elevated).Code)
+	// Keep valid remote authorization so block denial cannot be mistaken for expiry.
+	_, err = pool.Exec(ctx, `UPDATE dev_control_elevations SET expires_at=now()+interval '5 minutes'`)
+	require.NoError(t, err)
+	var beforeBlock, afterBlock []byte
+	require.NoError(t, pool.QueryRow(ctx, `SELECT to_jsonb(s) FROM dev_device_state s WHERE device_id=$1`, device).Scan(&beforeBlock))
+	var auditBefore, auditAfter int
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM dev_control_audit WHERE device_id=$1`, device).Scan(&auditBefore))
 	_, err = pool.Exec(ctx, `UPDATE devices SET dev_portal_blocked=true WHERE id=$1`, device)
 	require.NoError(t, err)
 	require.Equal(t, 403, call("POST", "/transactions", "", nil).Code)
 	require.Equal(t, 403, call("PATCH", devicePath, mutation(6), elevated).Code)
 	require.Equal(t, 403, call("PATCH", "/state", mutation(6), map[string]string{"X-Dev-Portal-Session": portal}).Code)
 	decode(call("GET", "/state", "", nil), &state)
-	require.False(t, state.Desired.DevMode)
-	require.Equal(t, int64(7), state.Revision)
-	require.False(t, IsDevMode(ctx, device))
+	require.Equal(t, settings, state.Desired)
+	require.Equal(t, settings, *state.Actual)
+	require.Equal(t, int64(6), state.Revision)
+	require.Equal(t, int64(4), state.AppliedRevision)
+	require.True(t, IsDevMode(ctx, device))
+	require.NoError(t, pool.QueryRow(ctx, `SELECT to_jsonb(s) FROM dev_device_state s WHERE device_id=$1`, device).Scan(&afterBlock))
+	require.JSONEq(t, string(beforeBlock), string(afterBlock))
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM dev_portal_sessions WHERE device_id=$1`, device).Scan(&sessions))
+	require.Zero(t, sessions)
+	var transactionStatus string
+	require.NoError(t, pool.QueryRow(ctx, `SELECT status FROM dev_auth_transactions WHERE id=$1`, txn.ID).Scan(&transactionStatus))
+	require.Equal(t, "failed", transactionStatus)
+	require.Equal(t, 403, call("POST", "/transactions/"+txn.ID+"/factors/passkey", `{}`, nil).Code)
 	_, err = pool.Exec(ctx, `UPDATE devices SET dev_portal_blocked=false WHERE id=$1`, device)
 	require.NoError(t, err)
-	require.Equal(t, 403, call("PATCH", "/state", mutation(7), map[string]string{"X-Dev-Portal-Session": portal}).Code)
+	require.Equal(t, 403, call("PATCH", "/state", mutation(6), map[string]string{"X-Dev-Portal-Session": portal}).Code)
+	require.Equal(t, 409, call("POST", "/transactions/"+txn.ID+"/factors/passkey", `{}`, nil).Code)
+	require.NoError(t, pool.QueryRow(ctx, `SELECT to_jsonb(s) FROM dev_device_state s WHERE device_id=$1`, device).Scan(&afterBlock))
+	require.JSONEq(t, string(beforeBlock), string(afterBlock))
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM dev_control_audit WHERE device_id=$1`, device).Scan(&auditAfter))
+	require.Equal(t, auditBefore, auditAfter, "blocking/unblocking must not rewrite settings history")
+	// New authentication works after unblocking, but old authorization stays revoked.
+	decode(call("POST", "/transactions", "", nil), &txn)
 	var audits int
 	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM dev_control_audit`).Scan(&audits))
 	require.Greater(t, audits, 15)
 	// Invalid persisted policy fails closed.
+	// Age earlier attempts so this assertion tests policy validation, not start limits.
+	_, err = pool.Exec(ctx, `UPDATE dev_auth_transactions SET created_at=now()-interval '6 minutes' WHERE device_id=$1`, device)
+	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `UPDATE dev_auth_policy SET factors='["unknown"]'`)
 	require.NoError(t, err)
 	require.Equal(t, 503, call("POST", "/transactions", "", nil).Code)
+	// Permanent removal retains its separate safe cleanup behavior.
+	_, err = pool.Exec(ctx, `UPDATE devices SET removed_at=now() WHERE id=$1`, device)
+	require.NoError(t, err)
+	var desired devSettings
+	var revision int64
+	var raw []byte
+	require.NoError(t, pool.QueryRow(ctx, `SELECT desired,revision FROM dev_device_state WHERE device_id=$1`, device).Scan(&raw, &revision))
+	require.NoError(t, json.Unmarshal(raw, &desired))
+	require.Equal(t, devSettings{HiddenPackages: []string{}}, desired)
+	require.Equal(t, int64(7), revision)
 }

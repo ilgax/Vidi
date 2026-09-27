@@ -2194,6 +2194,7 @@
     "policy_title": "Android developer authentication",
     "policy_description": "Choose the required factors and their order for the hidden Android developer portal. Every selected factor must succeed.",
     "passkey": "Security Key or Passkey",
+    "passphrase": "Passphrase",
     "ring": "Ring pattern",
     "legacy": "Legacy",
     "move_up": "Move {factor} up",

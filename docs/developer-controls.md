@@ -1,8 +1,8 @@
 # Android developer authentication and controls
 
 Android developer access uses an ordered, server-authoritative factor policy.
-The default is `["passkey"]`. Available factors are `passkey` (current) and
-`ring` (legacy pattern). Every selected factor is required;
+The default is `["passkey"]`. Available factors are `passkey` (not legacy),
+`passphrase` (legacy), and `ring` (legacy pattern). Every selected factor is required;
 legacy labels describe individual factors, never an entire chain. Any non-empty
 ordered subset works. Failure never skips a factor or selects a weaker method.
 
@@ -11,10 +11,16 @@ are persistent and immediate for new attempts; no APK update, service redeploy,
 or Android restart is needed. Existing attempts retain their policy snapshot.
 Teachers, students, inactive accounts, and impersonation cannot edit policy or
 use remote developer controls. Invalid input and invalid persisted policy fail
-closed. The four policies are `["passkey"]`, `["ring"]`, `["passkey", "ring"]`,
-and `["ring", "passkey"]`. An authenticated developer can deliberately select
-the ring pattern for recovery; its existing `DEV_PORTAL_PATTERN` server
-configuration is retained. The pattern is never sent to Android or returned by APIs.
+closed. All 15 ordered non-empty policies without repeated factors are supported.
+An authenticated developer can deliberately select either legacy factor in any
+position. Neither is silently added or used as fallback. The existing server-only
+`DEV_PORTAL_PASSPHRASE` and `DEV_PORTAL_PATTERN` settings are retained. Expected
+secrets are never sent to Android or returned by APIs. Passphrase verification
+compares fixed-length digests in constant time and consumes the same transaction
+failure budget. Android masks entry, uses a password keyboard, holds input only
+in memory, and clears it on submission or a change of transaction/step.
+Core excludes factor request bodies from Sentry capture, and Android never logs
+request bodies. Error responses contain codes, not submitted factor values.
 
 ## Authentication and WebAuthn
 
@@ -103,9 +109,11 @@ for the mounted controls panel, reusing it during its short validity.
 
 The existing dev-access block gates new transactions, factor completion and all
 human state mutations. A database trigger atomically revokes portal capabilities
-and pending attempts and creates an audited reset revision when blocking or
-removing the device. Unblocking does not revive old authorization. Device
-reconciliation remains available while blocked so it can apply the reset.
+and pending attempts when blocking or removing the device. Blocking preserves
+the entire desired/actual settings row, hidden packages, revision, timestamps,
+and settings audit history. Unblocking leaves that configuration unchanged and
+does not revive old authorization. Device reconciliation remains available while
+blocked. Permanent device removal separately creates an audited safe reset.
 
 ## APIs
 
@@ -145,8 +153,8 @@ Deploy matching Core, Admin, proxy, dashboard and Android versions together.
 Policy and settings audits commit in the same transaction as their mutations.
 Entries retain actor, device, source, setting, old/new JSON values and time even
 after account/device deletion. Local legacy-only sessions can have a null actor;
-their device and `android_dev_portal` source are retained. Gate resets record
-`device_access_revoked`. Assertions, patterns and session tokens are
+their device and `android_dev_portal` source are retained. Removal resets record
+`device_access_revoked`. Assertions, passphrases, patterns and session tokens are
 never audit values. Android redacts both device and portal capability headers.
 
 Prefer a forward fix and retain the additive schema. A downgrade removes the
@@ -165,7 +173,10 @@ covers chain snapshots, skipping/order, expiry/replay, device mismatch, roles,
 blocking/revocation, elevation scope/expiry, offline state, CAS races, receipts,
 package sets and audits. Real ES256/WebAuthn tests reuse the existing credential
 fixture for browser login, Android origins/UV/ownership/replay and elevation.
-Android tests cover every factor permutation, malformed progress, atomic setting
+Core and Android tests cover all 15 ordered policies, including passphrase in
+every position. Migration integration coverage verifies that blocking revokes
+capabilities and pending attempts without changing any settings or history, and
+that unblocking cannot revive them. Android tests also cover malformed progress, atomic setting
 application, stale/equal revisions, readback, failure and cancellation receipts.
 Dashboard tests/build include localization and receipt/elevation behavior.
 

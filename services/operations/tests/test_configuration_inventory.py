@@ -58,7 +58,8 @@ def test_catalog_covers_shipped_production_environment_readers():
 
 
 def test_developer_access_catalog_exposes_only_valid_public_signing_metadata():
-    assert "DEV_PORTAL_PASSPHRASE" not in CATALOG
+    assert CATALOG["DEV_PORTAL_PASSPHRASE"].kind == "secret"
+    assert public_value("secret", "private-canary") is None
     assert CATALOG["DEV_PORTAL_PATTERN"].kind == "secret"
     assert CATALOG["ANDROID_RELEASE_CERT_SHA256"].kind == "fingerprint"
     assert public_value("fingerprint", "AB:" * 31 + "AB") == "AB:" * 31 + "AB"

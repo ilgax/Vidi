@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,6 +32,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -168,6 +171,8 @@ class DiagnosticActivity : ComponentActivity() {
         var transaction by remember { mutableStateOf<DevAuthTransaction?>(null) }
         var error by remember { mutableStateOf("") }
         var busy by remember { mutableStateOf(false) }
+        // Memory only, cleared for every submission and server-selected step.
+        var passphrase by remember(transaction?.transaction_id, transaction?.current_factor_index) { mutableStateOf("") }
         val scope = rememberCoroutineScope()
         fun begin() { scope.launch {
             busy = true; error = ""
@@ -209,13 +214,39 @@ class DiagnosticActivity : ComponentActivity() {
                     Text(current.policy_snapshot.joinToString(" → "), color = TextPrim)
                     Spacer(Modifier.height(16.dp))
                     Text(if (factor.legacy) "${factor.id} · Legacy" else "Security Key or Passkey", color = TermGreen)
-                    Button(enabled = !busy, onClick = { scope.launch {
-                        busy = true; error = ""
-                        try { transaction = factor.satisfy(this@DiagnosticActivity, current, "")
-                        } catch (cancelled: CancellationException) { throw cancelled
-                        } catch (failure: Exception) { error = devErrorText(failure) }
-                        finally { busy = false }
-                    } }) { Text("Use security key or passkey") }
+                    if (factor.id == "passphrase") {
+                        OutlinedTextField(
+                            value = passphrase,
+                            onValueChange = { passphrase = it },
+                            label = { Text("Passphrase") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = TermGreen,
+                                unfocusedTextColor = TermGreen,
+                                disabledTextColor = TextMuted,
+                                cursorColor = TermGreen,
+                                focusedLabelColor = TermGreen,
+                                unfocusedLabelColor = TextMuted,
+                                focusedBorderColor = TermGreen,
+                                unfocusedBorderColor = TextMuted,
+                            ),
+                            singleLine = true,
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Button(enabled = !busy && (factor.id != "passphrase" || passphrase.isNotEmpty()), onClick = {
+                        val value = passphrase
+                        passphrase = ""
+                        scope.launch {
+                            busy = true; error = ""
+                            try { transaction = factor.satisfy(this@DiagnosticActivity, current, value)
+                            } catch (cancelled: CancellationException) { throw cancelled
+                            } catch (failure: Exception) { error = devErrorText(failure) }
+                            finally { busy = false }
+                        }
+                    }) { Text(if (factor.id == "passphrase") "Verify passphrase" else "Use security key or passkey") }
                 }
                 if (busy) Text("[AUTH]   Contacting developer service...", color = TextMuted, fontFamily = FontFamily.Monospace)
                 if (error.isNotBlank()) Text(error, color = AccentRed)
@@ -232,6 +263,8 @@ class DiagnosticActivity : ComponentActivity() {
         "transaction_expired", "transaction_used" -> "Authentication expired or was used. Start again."
         "unexpected_factor" -> "Authentication state changed. Start again."
         "invalid_ring" -> "Incorrect ring pattern."
+        "invalid_passphrase" -> "Incorrect passphrase."
+        "factor_not_configured" -> "This authentication factor is not configured. Contact a developer."
         "webauthn_validation_failed" -> "Passkey verification failed. Use an active developer account's credential."
         "stale_revision" -> "A newer setting exists. Refresh and try again."
         "portal_session_expired", "portal_session_required" -> "Portal authorization expired. Close and authenticate again."

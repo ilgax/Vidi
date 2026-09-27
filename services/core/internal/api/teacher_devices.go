@@ -320,8 +320,8 @@ func HandleTeacherUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The device gate's database trigger revokes sessions and resets desired
-	// developer settings in the same transaction as the block update.
+	// The device gate's database trigger revokes sessions and pending attempts
+	// in this transaction, preserving developer settings and their history.
 
 	row := db.Pool.QueryRow(r.Context(),
 		`SELECT `+deviceCols+` FROM devices d WHERE d.id = $1`, deviceID)

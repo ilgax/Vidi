@@ -200,6 +200,7 @@ func main() {
 		r.Post("/api/mdm/checkin/dns-retry", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDNSRetryReport))
 		r.Post("/api/mdm/checkin/devmode", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleRetiredDevPortal))
 		r.Post("/api/mdm/devportal/auth", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleRetiredDevPortal))
+		r.Post("/api/mdm/devportal/passphrase", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleRetiredDevPortal))
 		r.Post("/api/mdm/devportal/passkey", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleRetiredDevPortal))
 		r.Post("/api/mdm/devportal/transactions", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDevAuthTransaction))
 		r.Post("/api/mdm/devportal/transactions/{transaction}/factors/{factor}/begin", api.WithRateLimit(api.RateLimitDevice(deviceLimiter), api.HandleDevAuthTransaction))

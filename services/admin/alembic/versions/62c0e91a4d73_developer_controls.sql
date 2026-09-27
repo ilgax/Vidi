@@ -56,9 +56,10 @@ CREATE TABLE dev_control_audit (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
--- The existing gate also revokes live capabilities and overrides. Serialize
--- with auth/state handlers through the device row so block/unblock cannot revive
--- an old transaction or session. Reconciliation delivers the reset revision.
+-- Blocking is only an authorization gate: revoke capabilities and attempts,
+-- preserving the complete settings row and audit history. Only permanent device
+-- removal resets overrides. Both transitions serialize with auth/state handlers
+-- through the device row, so unblocking cannot revive old authorization.
 CREATE FUNCTION reset_blocked_developer_state() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE old_state jsonb;
         reset_state jsonb := '{"dev_mode":false,"bypass_blocking":false,"stealth_mode":false,"hidden_packages":[]}';
@@ -67,6 +68,8 @@ BEGIN
        OR (NEW.removed_at IS NOT NULL AND OLD.removed_at IS NULL) THEN
         DELETE FROM dev_portal_sessions WHERE device_id=NEW.id;
         UPDATE dev_auth_transactions SET status='failed' WHERE device_id=NEW.id AND status='pending';
+    END IF;
+    IF NEW.removed_at IS NOT NULL AND OLD.removed_at IS NULL THEN
         SELECT desired INTO old_state FROM dev_device_state WHERE device_id=NEW.id FOR UPDATE;
         IF FOUND THEN
             UPDATE dev_device_state SET revision=revision+1,desired=reset_state,
